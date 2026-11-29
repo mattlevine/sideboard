@@ -9,6 +9,7 @@ import {
 } from '../git/worktree-labels.js';
 import { latestPendingPlanQuestions, type PlanQuestion } from '../plan/ask-user.js';
 import { PLAN_FILE_REL } from '../plan/plan-present.js';
+import { phoneArtifactAckText, phoneSchemaSubmitText } from '../remote/phone-outbound.js';
 import { threadCardBlockFields, visibleAgentBlock, worktreeBoardStatus } from './agent-block-view.js';
 import { issueBlockedByIds } from './issue-blocked-view.js';
 import { isApprovedOpenPr, isMergedPrState, isOpenPrState } from './pr-state.js';
@@ -20,7 +21,7 @@ import {
   type BoardOwnershipFilter,
   type WorktreeOwnership,
 } from './worktree-ownership.js';
-import type { AgentBlock, AgentBlockSource, AgentPermissionPrompt } from '../types/agent-block.js';
+import type { AgentBlock, AgentBlockSource, AgentDecision, AgentPermissionPrompt } from '../types/agent-block.js';
 import type { IssueInfo, MessagePart, PrInfo, Thread, ThreadMessage } from '../types/thread.js';
 
 /** Keep in sync with store/global-workspace GLOBAL_WORKSPACE_ID (avoid importing that file — Node). */
@@ -289,11 +290,25 @@ export function needsYouPlanApproveText(): string {
   return `Implement the plan in ${PLAN_FILE_REL}.`;
 }
 
+/**
+ * Same text the phone list sends for an artifact acknowledge or a schema
+ * submit. Field values come from the row; an empty list is the done action
+ * for a form with nothing to fill in.
+ */
+export function needsYouDecisionText(
+  decision: Pick<AgentDecision, 'kind' | 'title' | 'omitted'>,
+  fields?: Array<{ label: string; value: string }>,
+): string {
+  if (decision.kind === 'artifact') return phoneArtifactAckText(decision.title);
+  return phoneSchemaSubmitText(decision.title, fields ?? [], decision.omitted);
+}
+
 /** Choices a Home row can send without opening the chat. */
 export type NeedsYouAnswer =
   | { kind: 'ask'; questions: PlanQuestion[] }
   | { kind: 'permission'; permission: AgentPermissionPrompt }
-  | { kind: 'plan'; text: string };
+  | { kind: 'plan'; text: string }
+  | { kind: 'decision'; decision: AgentDecision };
 
 /** One blocked chat on Home. `thread.id` is the chat a row can answer. */
 export type NeedsYouChat<T extends { id: string }> = {
@@ -302,8 +317,9 @@ export type NeedsYouChat<T extends { id: string }> = {
   source: AgentBlockSource;
   at: string;
   /**
-   * Question, plan, or permission payload. Null for a reported block or a
-   * decision — those still list, and the chat answers them.
+   * Question, plan, permission, or decision payload. Null for a reported
+   * block, or a decision the list cannot complete — those still list, and
+   * the chat answers them.
    */
   answer: NeedsYouAnswer | null;
 };
@@ -351,6 +367,12 @@ function needsYouAnswer(thread: NeedsYouThread, block: AgentBlock): NeedsYouAnsw
     return { kind: 'permission', permission };
   }
   if (block.source === 'plan') return { kind: 'plan', text: needsYouPlanApproveText() };
+  if (block.source === 'decision') {
+    const decision = block.decision;
+    if (!decision?.id?.trim() || !decision.title?.trim()) return null;
+    if (decision.kind !== 'artifact' && decision.kind !== 'schema') return null;
+    return { kind: 'decision', decision };
+  }
   if (block.source !== 'ask_user') return null;
   const pending = latestPendingPlanQuestions({
     messages: thread.messages ?? [],

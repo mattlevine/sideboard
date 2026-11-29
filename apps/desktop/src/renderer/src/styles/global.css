@@ -12191,6 +12191,11 @@ body:has(.update-banner) .team-toast-stack {
   font-weight: 650;
 }
 
+.needs-you-decision.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+}
+
 .needs-you-approve {
   align-self: flex-start;
   min-width: 112px;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { phoneArtifactAckText, phoneSchemaSubmitText } from '../remote/phone-outbound.js';
 import type { Thread } from '../types/thread.js';
 import {
   BOARD_PAGE_SIZE,
@@ -15,6 +16,7 @@ import {
   DEFAULT_WORKTREE_SORT,
   isHomeBoardThread,
   listNeedsYouChats,
+  needsYouDecisionText,
   needsYouPlanApproveText,
   compactPreview,
   markdownPreviewSource,
@@ -1349,31 +1351,61 @@ describe('listNeedsYouChats', () => {
     expect(rows.map((row) => row.thread.id)).toEqual(['ask', 'perm']);
   });
 
-  it('attaches the plan approve text and leaves a decision without choices', () => {
+  it('attaches the plan approve text and a decision the list can answer', () => {
+    const artifact = { kind: 'artifact' as const, id: 'a', title: 'Notes', summary: 'Ship notes' };
+    const schema = {
+      kind: 'schema' as const,
+      id: 's',
+      title: 'Publish post',
+      fields: [{ name: 'title', label: 'Title', required: true, value: 'Hello' }],
+      omitted: ['Slug'],
+    };
     const rows = listNeedsYouChats([
       thread({
         id: 'plan',
         agentBlock: {
           source: 'plan',
           reason: 'Plan is ready',
-          at: '2026-11-02T00:00:00.000Z',
+          at: '2026-11-03T00:00:00.000Z',
         },
       }),
       thread({
         id: 'doc',
         agentBlock: {
           source: 'decision',
-          reason: 'Acknowledge the notes',
+          reason: 'Acknowledge "Notes"',
+          at: '2026-11-02T00:00:00.000Z',
+          decision: artifact,
+        },
+      }),
+      thread({
+        id: 'form',
+        agentBlock: {
+          source: 'decision',
+          reason: 'Complete "Publish post"',
           at: '2026-11-01T00:00:00.000Z',
-          decision: { kind: 'artifact', id: 'a', title: 'Notes' },
+          decision: schema,
+        },
+      }),
+      thread({
+        id: 'bare',
+        agentBlock: {
+          source: 'decision',
+          reason: 'Waiting on a decision',
+          at: '2026-10-31T00:00:00.000Z',
         },
       }),
     ]);
-    expect(rows.map((row) => row.thread.id)).toEqual(['plan', 'doc']);
+    expect(rows.map((row) => row.thread.id)).toEqual(['plan', 'doc', 'form', 'bare']);
     expect(rows[0]?.answer).toEqual({ kind: 'plan', text: needsYouPlanApproveText() });
-    expect(rows[0]?.answer && rows[0].answer.kind === 'plan' ? rows[0].answer.text : '').toMatch(
-      /Implement the plan in/,
+    expect(rows[1]?.answer).toEqual({ kind: 'decision', decision: artifact });
+    expect(rows[2]?.answer).toEqual({ kind: 'decision', decision: schema });
+    expect(rows[3]?.answer).toBeNull();
+    expect(needsYouDecisionText(artifact)).toBe(phoneArtifactAckText('Notes'));
+    const filled = [{ label: 'Title', value: 'Hello' }];
+    expect(needsYouDecisionText(schema, filled)).toBe(
+      phoneSchemaSubmitText('Publish post', filled, ['Slug']),
     );
-    expect(rows[1]?.answer).toBeNull();
+    expect(needsYouDecisionText(schema)).toBe(phoneSchemaSubmitText('Publish post', [], ['Slug']));
   });
 });

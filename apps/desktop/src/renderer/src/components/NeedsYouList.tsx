@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Thread, Workspace } from '@sideboard-ai/core';
+import type { AgentDecision, Thread, Workspace } from '@sideboard-ai/core';
 import {
   formatPlanQuestionAnswers,
   type PlanQuestion,
@@ -8,7 +8,7 @@ import {
 import { workspaceNameLabel, worktreeAnchorLabel } from '@sideboard/worktree-labels';
 import { threadDisplayTitle } from '../lib/global-workspace';
 import type { NeedsYouChat } from '../lib/home-board';
-import { approveNeedsYouPlan, sendNeedsYouMessage } from '../lib/composer-send';
+import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from '../lib/composer-send';
 import { ToolPermissionBar } from './ToolPermissionBar';
 
 function relativeTime(iso: string, now = Date.now()): string {
@@ -69,7 +69,17 @@ function needsYouSubject(row: NeedsYouChat<Thread>): string {
   }
   if (answer?.kind === 'permission') return answer.permission.title?.trim() || row.reason.trim();
   if (answer?.kind === 'plan') return row.reason.trim();
+  if (answer?.kind === 'decision') return answer.decision.title.trim() || row.reason.trim();
   return row.reason.trim();
+}
+
+/** The stamped reason already says Acknowledge "Title" or Complete "Title". */
+function decisionReasonEchoesTitle(reason: string, decision: AgentDecision): boolean {
+  const text = reason.trim();
+  const name = decision.title.trim();
+  if (!text || !name) return false;
+  const expected = decision.kind === 'schema' ? `Complete "${name}"` : `Acknowledge "${name}"`;
+  return text === expected;
 }
 
 function reasonWorthShowing(title: string, reason: string): boolean {
@@ -104,7 +114,7 @@ export function NeedsYouList({
       <div className="board-body is-empty">
         <div className="chat-empty">
           <h3>Nothing needs you</h3>
-          <p>Questions, plans, and permissions show up here. Answer them without opening the chat.</p>
+          <p>Questions, plans, permissions, and decisions show up here. Answer them without opening the chat.</p>
         </div>
       </div>
     );
@@ -143,11 +153,13 @@ function NeedsYouRow({
   const place = needsYouPlace(row.thread, workspaces);
   const worktreeName = place.worktree;
   const chatName = place.chat;
+  const answer = row.answer;
   const subject = needsYouSubject(row);
   const showSubject = Boolean(subject) && subject !== chatName && subject !== worktreeName;
   const open = () => onOpenThread(row.thread.id);
   const showReason = reasonWorthShowing(showSubject ? subject : chatName, row.reason)
-    && row.reason.trim() !== worktreeName;
+    && row.reason.trim() !== worktreeName
+    && !(answer?.kind === 'decision' && decisionReasonEchoesTitle(row.reason, answer.decision));
 
   async function send(text: string) {
     if (busy || sent) return;
@@ -177,7 +189,20 @@ function NeedsYouRow({
     }
   }
 
-  const answer = row.answer;
+  async function submitDecision(fields?: Array<{ label: string; value: string }>) {
+    if (busy || sent || row.answer?.kind !== 'decision') return;
+    setBusy(true);
+    setError('');
+    try {
+      await submitNeedsYouDecision(row.thread.id, row.answer.decision, fields);
+      setSent(true);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  }
+
   const permissionDetail =
     answer?.kind === 'permission' && answer.permission.detail && answer.permission.detail !== row.reason
       ? answer.permission.detail
@@ -239,6 +264,14 @@ function NeedsYouRow({
         </div>
       ) : answer?.kind === 'ask' ? (
         <NeedsYouAsk questions={answer.questions} reason={row.reason} busy={busy} onSend={(text) => void send(text)} />
+      ) : answer?.kind === 'decision' ? (
+        <NeedsYouDecision
+          key={`${answer.decision.kind}:${answer.decision.id}`}
+          decision={answer.decision}
+          reason={row.reason}
+          busy={busy}
+          onSubmit={(fields) => void submitDecision(fields)}
+        />
       ) : null}
       {error ? <p className="needs-you-error">{error}</p> : null}
     </article>
@@ -390,4 +423,146 @@ function NeedsYouAskForm({
 
 function formatAskAnswer(questions: PlanQuestion[], answers: PlanQuestionAnswer[]): string {
   return formatPlanQuestionAnswers(questions, answers);
+}
+
+function decisionFields(decision: AgentDecision): NonNullable<AgentDecision['fields']> {
+  return (decision.fields ?? []).filter((field) => field.name.trim() && field.label.trim());
+}
+
+function decisionSummary(reason: string, decision: AgentDecision): string {
+  const text = decision.summary?.replace(/\s+/g, ' ').trim() ?? '';
+  if (!text) return '';
+  if (text === decision.title.trim()) return '';
+  if (reason.includes(text)) return '';
+  return text;
+}
+
+function fieldDomId(decisionId: string, name: string): string {
+  return `needs-you-field-${`${decisionId}-${name}`.replace(/[^A-Za-z0-9_-]/g, '-')}`;
+}
+
+function NeedsYouDecision({
+  decision,
+  reason,
+  busy,
+  onSubmit,
+}: {
+  decision: AgentDecision;
+  reason: string;
+  busy: boolean;
+  onSubmit: (fields?: Array<{ label: string; value: string }>) => void;
+}) {
+  const fields = decision.kind === 'schema' ? decisionFields(decision) : [];
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    const next: Record<string, string> = {};
+    for (const field of fields) next[field.name] = field.value ?? '';
+    return next;
+  });
+  const summary = decisionSummary(reason, decision);
+  const omitted = (decision.omitted ?? []).map((label) => label.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const omittedShown = omitted.slice(0, 12);
+  const omittedRest = omitted.length - omittedShown.length;
+  const ready = fields.every((field) => !field.required || (values[field.name] ?? '').trim());
+  const label = decision.kind === 'artifact' ? 'Acknowledge' : 'Submit';
+
+  function setValue(name: string, next: string) {
+    setValues((prev) => ({ ...prev, [name]: next }));
+  }
+
+  function submit() {
+    if (!ready || busy) return;
+    if (fields.length === 0) {
+      onSubmit();
+      return;
+    }
+    onSubmit(fields.map((field) => ({ label: field.label, value: values[field.name] ?? '' })));
+  }
+
+  return (
+    <div className="needs-you-actions">
+      {summary ? <p className="needs-you-detail">{summary}</p> : null}
+      {fields.map((field) => {
+        const current = values[field.name] ?? '';
+        const inputId = fieldDomId(decision.id, field.name);
+        const choice = Boolean(field.options?.length) || field.type === 'boolean';
+        return (
+          <div key={field.name} className="needs-you-question">
+            <label className="needs-you-choice-label" htmlFor={choice ? undefined : inputId}>
+              {field.label}
+              {field.required ? <span className="needs-you-choice-desc"> Required</span> : null}
+            </label>
+            {field.options?.length ? (
+              <div className="needs-you-choices" role="group" aria-label={field.label}>
+                {field.options.map((option) => {
+                  const selected = current === option;
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      className={`needs-you-choice${selected ? ' is-selected' : ''}`}
+                      aria-pressed={selected}
+                      disabled={busy}
+                      onClick={() => setValue(field.name, option)}
+                    >
+                      <span className="needs-you-choice-label">{option}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : field.type === 'boolean' ? (
+              <div className="needs-you-decisions" role="group" aria-label={field.label}>
+                {(
+                  [
+                    ['true', 'Yes'],
+                    ['false', 'No'],
+                  ] as const
+                ).map(([value, name]) => {
+                  const selected = current === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      className={`needs-you-decision${selected ? ' is-selected' : ''}`}
+                      aria-pressed={selected}
+                      disabled={busy}
+                      onClick={() => setValue(field.name, value)}
+                    >
+                      {name}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <input
+                id={inputId}
+                className="needs-you-note"
+                value={current}
+                disabled={busy}
+                placeholder={field.required ? 'Required' : ''}
+                aria-label={field.label}
+                inputMode={field.type === 'number' || field.type === 'integer' ? 'numeric' : 'text'}
+                autoComplete="off"
+                onChange={(e) => setValue(field.name, e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    submit();
+                  }
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
+      {omittedShown.length ? (
+        <p className="needs-you-detail">
+          Not shown here: {omittedShown.join(', ')}
+          {omittedRest > 0 ? ` and ${omittedRest} more` : ''}.
+        </p>
+      ) : null}
+      <button type="button" className="primary needs-you-approve" disabled={busy || !ready} onClick={submit}>
+        {label}
+      </button>
+    </div>
+  );
 }
