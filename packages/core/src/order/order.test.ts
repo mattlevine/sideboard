@@ -667,6 +667,21 @@ describe('order of operations', () => {
     expect(ran.start.map((step) => step.label)).toContain('App');
     expect(ran.mergeHeld).toHaveLength(0);
   });
+
+  it('stores review-tab checkDifferentHarness on the edge', async () => {
+    const { setOrderPlan, setOrderDependency } = await store();
+    setOrderPlan({ title: 'Harness review', summary: 'Other agent.' });
+    const edge = setOrderDependency({
+      waitsOn: { kind: 'pr', ref: '200', label: 'API' },
+      gate: 'in-main',
+      subject: { kind: 'workspace', ref: 'impl', label: 'App' },
+      hold: 'start',
+      checkKind: 'review-tab',
+      checkDifferentHarness: true,
+    }).edge;
+    expect(edge.checkKind).toBe('review-tab');
+    expect(edge.checkDifferentHarness).toBe(true);
+  });
 });
 
 describe('showPlanDocuments', () => {

@@ -1,8 +1,6 @@
 /**
  * Fleet order of operations. A step waits until an earlier PR, issue, or
- * workspace reaches a gate (in main, or in production) before it can start
- * or merge. The sidebar Orchestration item opens that chat.
- * Pure: no filesystem. The store in `order.ts` persists the edges.
+ * workspace reaches a gate before it can start or merge. Pure: no filesystem.
  */
 
 export type OrderPlanStatus = 'draft' | 'active';
@@ -13,14 +11,11 @@ export interface OrderPlan {
   ownerThreadId: string;
   title: string;
   summary: string;
-  /** Outcome the steps are trying to reach. */
   goal: string;
-  /** Draft is for discussion. Active means the user agreed to run it. */
+  /** Draft for discussion; active after the user agrees to run it. */
   status: OrderPlanStatus;
   updatedAt: string;
-  /** Optional USD cap on this orchestration chat's recorded spend. */
   spendLimitUsd?: number;
-  /** Optional token budget (billed input + output + cache) for this chat. */
   tokenBudget?: number;
 }
 
@@ -46,17 +41,18 @@ export interface OrderEdge {
   gate: OrderGate;
   subject: OrderTarget;
   hold: OrderHold;
-  /** True when this step returns to an earlier one. It does not block the first pass. */
+  /** Return to an earlier step; does not block the first pass. */
   loop?: boolean;
   /**
-   * Optional step check once the gate is otherwise met. `command` (default when
-   * `check` is set) runs a shell in the subject worktree; `ci-green` requires
-   * the subject PR's CI to be green; `review-tab` requires a Review tab /
-   * sibling review chat on the subject checkout to approve (or match `check`
-   * when it names an outcome). execute_plan stops when it fails.
+   * Optional step check once the gate is met (`command` / `ci-green` /
+   * `review-tab`). With `review-tab`, `checkDifferentHarness` requires the
+   * approving Review chat to use a different agent harness than the writer.
+   * execute_plan stops when it fails.
    */
   check?: string;
   checkKind?: OrderCheckKind;
+  /** With review-tab: approving Review must differ in harness from the writer. */
+  checkDifferentHarness?: boolean;
   note: string;
   createdByThreadId: string | null;
   createdAt: string;
@@ -81,8 +77,10 @@ export interface OrderThreadSnapshot {
   prState: string | null;
   prTitle: string | null;
   status: string;
-  /** Orchestration chat that opened this one, when it was spawned from a plan. */
   parentThreadId?: string | null;
+  /** Agent harness (claude, cursor, …). */
+  agent?: string;
+  acpHarness?: string;
 }
 
 export interface OrderRow {
@@ -92,20 +90,16 @@ export interface OrderRow {
   gate: OrderGate;
   hold: OrderHold;
   note: string;
-  /** Return to an earlier step. It does not block the first pass. */
   loop?: boolean;
-  /** Optional step check; see {@link OrderEdge.check}. */
   check?: string;
   checkKind?: OrderCheckKind;
-  /** Subject depth. Roots that nothing waits on are 1 for the first dependent. */
+  checkDifferentHarness?: boolean;
   depth: number;
   met: boolean;
-  /** True when a person or agent marked the gate, rather than a merged PR. */
   marked: boolean;
   detail: string;
   waitsOnLabel: string;
   subjectLabel: string;
-  /** Live chat for the subject, when one is on the board. */
   chatId?: string;
 }
 
@@ -260,7 +254,11 @@ export function orderSnapshotFromThread(thread: {
   prTitle?: string | null;
   status: string;
   parentThreadId?: string | null;
+  agent?: string | null;
+  acpHarness?: string | null;
 }): OrderThreadSnapshot {
+  const agent = thread.agent?.trim() || undefined;
+  const acpHarness = thread.acpHarness?.trim() || undefined;
   return {
     id: thread.id,
     title: thread.title,
@@ -274,6 +272,8 @@ export function orderSnapshotFromThread(thread: {
     status: thread.status,
     parentThreadId:
       'parentThreadId' in thread ? (thread.parentThreadId ?? null) : null,
+    ...(agent ? { agent } : {}),
+    ...(acpHarness ? { acpHarness } : {}),
   };
 }
 
@@ -468,6 +468,7 @@ export function resolveOrderRows(
       const status = orderGateStatus(edge, threads, marks);
       const check = edge.check?.trim();
       const checkKind = edge.checkKind;
+      const checkDifferentHarness = edge.checkDifferentHarness === true;
       return {
         id: edge.id,
         waitsOn: edge.waitsOn,
@@ -478,6 +479,7 @@ export function resolveOrderRows(
         loop: edge.loop === true,
         ...(check ? { check } : {}),
         ...(checkKind ? { checkKind } : {}),
+        ...(checkDifferentHarness ? { checkDifferentHarness } : {}),
         depth: depths.get(targetKey(edge.subject)) ?? 1,
         met: status.met,
         marked: status.marked,

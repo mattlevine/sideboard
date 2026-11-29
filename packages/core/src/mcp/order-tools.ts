@@ -120,7 +120,7 @@ export function registerOrderTools(server: McpServer): void {
     'set_dependency',
     worktree
       ? 'Change what this checkout waits on. Omit subject to mean this workspace (hold=merge uses this PR; hold=start on a ticket uses this issue). gate=in-main (met when that PR is merged) or in-prod (stays waiting until satisfy_dependency). hold=start means do not begin; hold=merge means do not merge. You cannot set a dependency for a different checkout. show_plan so the user sees the change.'
-      : 'Record a step on this orchestration plan. waitsOn must reach gate before subject can hold. gate=in-main is met when that PR is merged; gate=in-prod stays waiting until satisfy_dependency. hold=start blocks starting the subject; hold=merge blocks merging it. Optional checkKind=command with check (shell exit 0 in the subject worktree), checkKind=ci-green (subject PR CI green), or checkKind=review-tab (Review tab / sibling review chat on the subject must Approve, or match check when it names an outcome); execute_plan stops if it fails. Example: PR 1 in prod before PR 2 can merge; PR 3 in main before issue 4 can start. Pass repoPath when the same PR number exists in more than one project. Worktree agents set their own checkout and can omit subject. Then show_plan so the user sees it.',
+      : 'Record a step on this orchestration plan. waitsOn must reach gate before subject can hold. gate=in-main is met when that PR is merged; gate=in-prod stays waiting until satisfy_dependency. hold=start blocks starting the subject; hold=merge blocks merging it. Optional checkKind=command with check (shell exit 0 in the subject worktree), checkKind=ci-green (subject PR CI green), or checkKind=review-tab (Review tab / sibling review chat on the subject must Approve, or match check when it names an outcome); with review-tab, optional checkDifferentHarness requires that approval from a different agent harness than the subject writing agent; execute_plan stops if it fails. Example: PR 1 in prod before PR 2 can merge; PR 3 in main before issue 4 can start. Pass repoPath when the same PR number exists in more than one project. Worktree agents set their own checkout and can omit subject. Then show_plan so the user sees it.',
     {
       waitsOnKind: kindSchema.describe('What must happen first: pr, issue, workspace, or orchestration'),
       waitsOnRef: z
@@ -155,6 +155,12 @@ export function registerOrderTools(server: McpServer): void {
         .optional()
         .describe(
           'command: run `check` in the subject worktree. ci-green: subject PR CI must be green (getPrCiChecks). review-tab: Review tab / sibling review chat on the subject must Approve (or match named `check` outcome). execute_plan stops and reports when it fails.',
+        ),
+      checkDifferentHarness: z
+        .boolean()
+        .optional()
+        .describe(
+          'Only with checkKind=review-tab. Require the approving Review chat to use a different agent harness than the subject checkout writing agent (e.g. writer=cursor, reviewer=claude). execute_plan stops when only a same-harness or missing approval is present.',
         ),
     },
     async (args) => {
@@ -199,6 +205,7 @@ export function registerOrderTools(server: McpServer): void {
           hold,
           check: args.check,
           checkKind: args.checkKind,
+          checkDifferentHarness: args.checkDifferentHarness,
           note: args.note,
           createdByThreadId: caller?.id ?? null,
           ownerThreadId: orchestrationOwnerId(worktree),
@@ -212,6 +219,9 @@ export function registerOrderTools(server: McpServer): void {
           subject: result.edge.subject,
           ...(result.edge.check ? { check: result.edge.check } : {}),
           ...(result.edge.checkKind ? { checkKind: result.edge.checkKind } : {}),
+          ...(result.edge.checkDifferentHarness
+            ? { checkDifferentHarness: true }
+            : {}),
         });
       } catch (err) {
         return mcpJson({ error: err instanceof Error ? err.message : String(err) }, true);
@@ -260,7 +270,7 @@ export function registerOrderTools(server: McpServer): void {
 
     server.tool(
       'execute_plan',
-      'Mark the plan active after the user has seen it and told you to run it. Returns start (open or continue these, including the first step others wait on), waiting (hold=start is still unmet; leave them alone), and mergeHeld (work may proceed; do not merge). When a met gate has a check (command, ci-green, or review-tab) that fails, or this chat\'s recorded usage already meets a spendLimitUsd / tokenBudget on the plan, stops here and reports the reason (does not start or continue steps). Does not create workspaces. Pass agreed: true only after they agree. Merge only if they asked.',
+      'Mark the plan active after the user has seen it and told you to run it. Returns start (open or continue these, including the first step others wait on), waiting (hold=start is still unmet; leave them alone), and mergeHeld (work may proceed; do not merge). When a met gate has a check (command, ci-green, or review-tab, including checkDifferentHarness) that fails, or this chat\'s recorded usage already meets a spendLimitUsd / tokenBudget on the plan, stops here and reports the reason (does not start or continue steps). Does not create workspaces. Pass agreed: true only after they agree. Merge only if they asked.',
       {
         agreed: z
           .literal(true)

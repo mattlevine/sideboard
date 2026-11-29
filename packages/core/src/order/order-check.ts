@@ -1,8 +1,7 @@
 /**
- * Optional checks on a plan step. A command must exit 0 in the subject
- * worktree; ci-green requires the subject PR's CI to be green; review-tab
- * requires a Review tab / sibling review chat to approve. Used by
- * execute_plan so a failure stops there.
+ * Optional plan-step checks: command (exit 0), ci-green, or review-tab
+ * (optionally from a different agent harness than the writer). execute_plan
+ * stops on failure.
  */
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -44,6 +43,8 @@ export type ReviewTabOutcome =
 export type OrderReviewTabSignal = {
   text: string;
   chatLabel: string;
+  agent?: string;
+  acpHarness?: string;
 };
 
 export type OrderReviewTabFetcher = (input: {
@@ -51,29 +52,57 @@ export type OrderReviewTabFetcher = (input: {
   threads: OrderThreadSnapshot[];
 }) => Promise<OrderReviewTabSignal | null>;
 
+export type NormalizedOrderCheck = {
+  check?: string;
+  checkKind?: OrderCheckKind;
+  checkDifferentHarness?: boolean;
+};
+
 /** Normalize persisted / tool check fields. Legacy string-only = command. */
 export function normalizeOrderCheck(input: {
   check?: string | null;
   checkKind?: string | null;
-}): { check?: string; checkKind?: OrderCheckKind } {
+  checkDifferentHarness?: boolean | null;
+}): NormalizedOrderCheck {
   const kindRaw = input.checkKind?.trim().toLowerCase().replace(/[\s_]+/g, '-');
+  let kind: OrderCheckKind | undefined;
+  let check: string | undefined;
   if (kindRaw === 'ci-green' || kindRaw === 'cigreen' || kindRaw === 'ci') {
-    return { checkKind: 'ci-green' };
+    kind = 'ci-green';
+  } else if (kindRaw === 'review-tab' || kindRaw === 'reviewtab' || kindRaw === 'review') {
+    kind = 'review-tab';
+    check = input.check?.trim().slice(0, 500) || undefined;
+  } else {
+    const command = input.check?.trim().slice(0, 500) || undefined;
+    if (!command) {
+      return {};
+    }
+    const lower = command.toLowerCase();
+    if (lower === 'ci-green' || lower === 'ci') kind = 'ci-green';
+    else if (lower === 'review-tab' || lower === 'review') kind = 'review-tab';
+    else {
+      kind = 'command';
+      check = command;
+    }
   }
-  if (kindRaw === 'review-tab' || kindRaw === 'reviewtab' || kindRaw === 'review') {
-    const named = input.check?.trim().slice(0, 500) || undefined;
-    return named ? { check: named, checkKind: 'review-tab' } : { checkKind: 'review-tab' };
+  const out: NormalizedOrderCheck = { checkKind: kind };
+  if (check) out.check = check;
+  if (kind === 'review-tab' && input.checkDifferentHarness === true) {
+    out.checkDifferentHarness = true;
   }
-  const command = input.check?.trim().slice(0, 500) || undefined;
-  if (!command) return {};
-  const lower = command.toLowerCase();
-  if (lower === 'ci-green' || lower === 'ci') {
-    return { checkKind: 'ci-green' };
-  }
-  if (lower === 'review-tab' || lower === 'review') {
-    return { checkKind: 'review-tab' };
-  }
-  return { check: command, checkKind: 'command' };
+  return out;
+}
+
+/** Stable harness id for writer/reviewer comparison (acp includes CLI). */
+export function orderHarnessKey(input: {
+  agent?: string | null;
+  acpHarness?: string | null;
+}): string | null {
+  const agent = input.agent?.trim().toLowerCase();
+  if (!agent) return null;
+  if (agent !== 'acp') return agent;
+  const cli = input.acpHarness?.trim().toLowerCase();
+  return cli ? `acp:${cli}` : 'acp';
 }
 
 /** Subject checkout cwd for a command check, or null when none is on disk. */
@@ -139,8 +168,8 @@ export function isReviewTabThread(
   return thread.title.trim() === REVIEW_TAB_TITLE || thread.sourceType === 'pr';
 }
 
-/** Live Review-tab / review-inbox chats on the subject checkout. */
-export function subjectReviewThreads(
+/** Live chats on the subject checkout (matched id/ref or shared worktree). */
+export function subjectCheckoutThreads(
   subject: OrderTarget,
   threads: OrderThreadSnapshot[],
 ): OrderThreadSnapshot[] {
@@ -155,13 +184,33 @@ export function subjectReviewThreads(
     const ref = subject.ref.trim().replace(/\/+$/, '');
     if (ref) worktrees.add(ref);
   }
-  const onCheckout = live.filter((thread) => {
+  return live.filter((thread) => {
     if (matched.some((row) => row.id === thread.id)) return true;
     const wt = thread.worktreePath?.trim();
     if (!wt || worktrees.size === 0) return false;
     return [...worktrees].some((path) => samePath(path, wt));
   });
-  return onCheckout.filter(isReviewTabThread);
+}
+
+/** Live Review-tab / review-inbox chats on the subject checkout. */
+export function subjectReviewThreads(
+  subject: OrderTarget,
+  threads: OrderThreadSnapshot[],
+): OrderThreadSnapshot[] {
+  return subjectCheckoutThreads(subject, threads).filter(isReviewTabThread);
+}
+
+/** Writing agent harness on the subject checkout (non-Review chat). */
+export function subjectWritingHarness(
+  subject: OrderTarget,
+  threads: OrderThreadSnapshot[],
+): string | null {
+  const writers = subjectCheckoutThreads(subject, threads).filter(
+    (thread) => !isReviewTabThread(thread),
+  );
+  const hit =
+    writers.find((thread) => orderTargetMatches(subject, thread)) ?? writers[0];
+  return hit ? orderHarnessKey(hit) : null;
 }
 
 /** Parse Approve / Approve with nits / Request changes / Needs more information. */
@@ -206,16 +255,13 @@ export function normalizeReviewTabOutcome(
 }
 
 function formatReviewOutcome(outcome: ReviewTabOutcome): string {
-  switch (outcome) {
-    case 'approve':
-      return 'Approve';
-    case 'approve-with-nits':
-      return 'Approve with nits';
-    case 'request-changes':
-      return 'Request changes';
-    case 'needs-more-information':
-      return 'Needs more information';
-  }
+  const labels: Record<ReviewTabOutcome, string> = {
+    approve: 'Approve',
+    'approve-with-nits': 'Approve with nits',
+    'request-changes': 'Request changes',
+    'needs-more-information': 'Needs more information',
+  };
+  return labels[outcome];
 }
 
 function lastAgentText(messages: ThreadMessage[] | undefined): string {
@@ -229,10 +275,23 @@ function lastAgentText(messages: ThreadMessage[] | undefined): string {
   return '';
 }
 
-/** True when the Review tab signal meets the required (or default approving) outcome. */
+function signalFromReviewThread(tab: OrderThreadSnapshot): OrderReviewTabSignal {
+  const full = readThread(tab.id);
+  const agent = full?.agent?.trim() || tab.agent?.trim() || undefined;
+  const acpHarness = full?.acpHarness?.trim() || tab.acpHarness?.trim() || undefined;
+  return {
+    text: lastAgentText(full?.messages),
+    chatLabel: tab.title.trim() || REVIEW_TAB_TITLE,
+    ...(agent ? { agent } : {}),
+    ...(acpHarness ? { acpHarness } : {}),
+  };
+}
+
+/** True when Review meets the required/default outcome; optional different-harness gate. */
 export function summarizeReviewTab(
   signal: OrderReviewTabSignal | null,
   requiredRaw?: string | null,
+  opts?: { differentHarness?: boolean; writerHarness?: string | null },
 ): OrderCheckResult {
   if (!signal) {
     return { ok: false, reason: 'no Review tab on subject checkout' };
@@ -250,10 +309,25 @@ export function summarizeReviewTab(
         reason: `${label} is ${formatReviewOutcome(outcome)} (need ${formatReviewOutcome(required)})`,
       };
     }
-    return { ok: true };
+  } else if (outcome !== 'approve' && outcome !== 'approve-with-nits') {
+    return { ok: false, reason: `${label} is ${formatReviewOutcome(outcome)}` };
   }
-  if (outcome === 'approve' || outcome === 'approve-with-nits') return { ok: true };
-  return { ok: false, reason: `${label} is ${formatReviewOutcome(outcome)}` };
+  if (!opts?.differentHarness) return { ok: true };
+  const writer = opts.writerHarness?.trim() || null;
+  if (!writer) {
+    return { ok: false, reason: 'no writing agent harness on subject checkout' };
+  }
+  const reviewer = orderHarnessKey(signal);
+  if (!reviewer) {
+    return { ok: false, reason: `${label} has no agent harness` };
+  }
+  if (reviewer === writer) {
+    return {
+      ok: false,
+      reason: `${label} is same harness as writer (${writer})`,
+    };
+  }
+  return { ok: true };
 }
 
 async function defaultFetchReviewTab(input: {
@@ -264,9 +338,32 @@ async function defaultFetchReviewTab(input: {
   if (reviews.length === 0) return null;
   const tab =
     reviews.find((thread) => thread.title.trim() === REVIEW_TAB_TITLE) ?? reviews[0]!;
-  const full = readThread(tab.id);
-  const text = lastAgentText(full?.messages);
-  return { text, chatLabel: tab.title.trim() || REVIEW_TAB_TITLE };
+  return signalFromReviewThread(tab);
+}
+
+/** Prefer an approving Review from a different harness than the writer. */
+function pickDifferentHarnessReview(
+  subject: OrderTarget,
+  threads: OrderThreadSnapshot[],
+  requiredRaw: string | null | undefined,
+  writerHarness: string | null,
+): OrderReviewTabSignal | null {
+  const reviews = subjectReviewThreads(subject, threads);
+  if (reviews.length === 0) return null;
+  let sameHarness: OrderReviewTabSignal | null = null;
+  let failing: OrderReviewTabSignal | null = null;
+  for (const tab of reviews) {
+    const signal = signalFromReviewThread(tab);
+    const outcomeOnly = summarizeReviewTab(signal, requiredRaw);
+    if (!outcomeOnly.ok) {
+      failing ??= signal;
+      continue;
+    }
+    const reviewer = orderHarnessKey(signal);
+    if (reviewer && writerHarness && reviewer !== writerHarness) return signal;
+    sameHarness ??= signal;
+  }
+  return sameHarness ?? failing;
 }
 
 /** Run `command` with /bin/sh in `cwd`. Exit 0 is ok. */
@@ -320,11 +417,7 @@ async function defaultFetchCi(input: {
   return getPrCiChecks(input.cwd, input.selector);
 }
 
-/**
- * When a gate is otherwise met and the step names a check, run it. First
- * failure throws so execute_plan stops. Command checks are sync; ci-green
- * and review-tab use injectable fetchers for tests.
- */
+/** Run met-gate step checks; first failure throws so execute_plan stops. */
 export async function assertOrderStepChecks(
   rows: OrderRow[],
   threads: OrderThreadSnapshot[],
@@ -357,8 +450,18 @@ export async function assertOrderStepChecks(
       continue;
     }
     if (kind === 'review-tab') {
-      const signal = await fetchReviewTab({ subject: row.subject, threads });
-      const result = summarizeReviewTab(signal, row.check);
+      const different = row.checkDifferentHarness === true;
+      const writerHarness = different
+        ? subjectWritingHarness(row.subject, threads)
+        : null;
+      const signal =
+        different && !opts?.fetchReviewTab
+          ? pickDifferentHarnessReview(row.subject, threads, row.check, writerHarness)
+          : await fetchReviewTab({ subject: row.subject, threads });
+      const result = summarizeReviewTab(signal, row.check, {
+        differentHarness: different,
+        writerHarness,
+      });
       if (!result.ok) {
         throw new Error(`Check failed for ${row.subjectLabel}: ${result.reason}`);
       }
@@ -384,31 +487,3 @@ export async function assertOrderStepChecks(
   }
 }
 
-/** @deprecated Prefer {@link assertOrderStepChecks}. */
-export function assertOrderCommandChecks(
-  rows: OrderRow[],
-  threads: OrderThreadSnapshot[],
-  run: OrderCheckRunner = runOrderCommandCheck,
-): void {
-  for (const row of rows) {
-    const command = row.check?.trim();
-    if (
-      !command ||
-      row.checkKind === 'ci-green' ||
-      row.checkKind === 'review-tab' ||
-      !row.met
-    ) {
-      continue;
-    }
-    const cwd = subjectWorktreePath(row.subject, threads);
-    if (!cwd) {
-      throw new Error(
-        `Check failed for ${row.subjectLabel}: no subject worktree to run \`${command}\``,
-      );
-    }
-    const result = run({ command, cwd });
-    if (!result.ok) {
-      throw new Error(`Check failed for ${row.subjectLabel}: ${result.reason}`);
-    }
-  }
-}

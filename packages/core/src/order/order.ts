@@ -76,25 +76,22 @@ export {
   resolveOrderRows,
 } from './order-view.js';
 
+type OrderTargetInput = {
+  kind: string;
+  ref: string;
+  repoPath?: string | null;
+  label?: string | null;
+};
+
 export interface SetOrderDependencyInput {
-  waitsOn: {
-    kind: string;
-    ref: string;
-    repoPath?: string | null;
-    label?: string | null;
-  };
+  waitsOn: OrderTargetInput;
   gate: string;
-  subject: {
-    kind: string;
-    ref: string;
-    repoPath?: string | null;
-    label?: string | null;
-  };
+  subject: OrderTargetInput;
   hold: string;
-  /** Shell command when checkKind is command; named Review outcome when review-tab. */
   check?: string | null;
-  /** `command`, `ci-green` (subject PR CI green), or `review-tab` (Review tab approves). */
   checkKind?: string | null;
+  /** With review-tab: approving Review must use a different harness than the writer. */
+  checkDifferentHarness?: boolean | null;
   note?: string | null;
   createdByThreadId?: string | null;
   planId?: string | null;
@@ -120,21 +117,18 @@ function asPlan(value: unknown, fallbackId: string): OrderPlan | null {
   const row = value as OrderPlan;
   const title = typeof row.title === 'string' ? row.title.trim().slice(0, 120) : '';
   if (!title) return null;
-  const summary = typeof row.summary === 'string' ? row.summary.trim().slice(0, 600) : '';
-  const goal = typeof row.goal === 'string' ? row.goal.trim().slice(0, 400) : '';
-  const status = row.status === 'active' ? 'active' : 'draft';
-  const updatedAt =
-    typeof row.updatedAt === 'string' && row.updatedAt ? row.updatedAt : new Date().toISOString();
   const id = typeof row.id === 'string' && row.id.trim() ? row.id.trim() : fallbackId;
-  const ownerThreadId = typeof row.ownerThreadId === 'string' ? row.ownerThreadId.trim() : '';
   return {
     id,
-    ownerThreadId,
+    ownerThreadId: typeof row.ownerThreadId === 'string' ? row.ownerThreadId.trim() : '',
     title,
-    summary,
-    goal,
-    status,
-    updatedAt,
+    summary: typeof row.summary === 'string' ? row.summary.trim().slice(0, 600) : '',
+    goal: typeof row.goal === 'string' ? row.goal.trim().slice(0, 400) : '',
+    status: row.status === 'active' ? 'active' : 'draft',
+    updatedAt:
+      typeof row.updatedAt === 'string' && row.updatedAt
+        ? row.updatedAt
+        : new Date().toISOString(),
     ...orderSpendFields(parseOrderSpendLimit(row)),
   };
 }
@@ -170,6 +164,7 @@ function asEdge(value: unknown): OrderEdge | null {
   const normalized = normalizeOrderCheck({
     check: typeof row.check === 'string' ? row.check : null,
     checkKind: typeof row.checkKind === 'string' ? row.checkKind : null,
+    checkDifferentHarness: row.checkDifferentHarness === true,
   });
   return {
     id: row.id,
@@ -180,6 +175,7 @@ function asEdge(value: unknown): OrderEdge | null {
     ...(row.loop === true ? { loop: true } : {}),
     ...(normalized.check ? { check: normalized.check } : {}),
     ...(normalized.checkKind ? { checkKind: normalized.checkKind } : {}),
+    ...(normalized.checkDifferentHarness ? { checkDifferentHarness: true } : {}),
     note: typeof row.note === 'string' ? row.note.slice(0, 400) : '',
     createdByThreadId: row.createdByThreadId?.trim() || null,
     createdAt: typeof row.createdAt === 'string' ? row.createdAt : new Date().toISOString(),
@@ -441,7 +437,11 @@ export function setOrderDependency(
     throw new Error(cycleDependencyMessage(draft));
   }
   const loop = dependencyWouldCycle(scoped, draft);
-  const normalized = normalizeOrderCheck({ check: input.check, checkKind: input.checkKind });
+  const normalized = normalizeOrderCheck({
+    check: input.check,
+    checkKind: input.checkKind,
+    checkDifferentHarness: input.checkDifferentHarness,
+  });
   const edge: OrderEdge = {
     id: randomUUID(),
     planId: plan.id,
@@ -452,6 +452,7 @@ export function setOrderDependency(
     ...(loop ? { loop: true } : {}),
     ...(normalized.check ? { check: normalized.check } : {}),
     ...(normalized.checkKind ? { checkKind: normalized.checkKind } : {}),
+    ...(normalized.checkDifferentHarness ? { checkDifferentHarness: true } : {}),
     note: input.note?.trim().slice(0, 400) ?? '',
     createdByThreadId: input.createdByThreadId?.trim() || null,
     createdAt: new Date().toISOString(),
