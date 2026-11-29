@@ -1439,7 +1439,7 @@ export default function App() {
             style={styles.input}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="Filter by title, workspace, project, or agent"
+            placeholder="Search titles and archived transcripts"
             placeholderTextColor={palette.muted}
             value={historyQuery}
             onChangeText={onHistoryQuery}

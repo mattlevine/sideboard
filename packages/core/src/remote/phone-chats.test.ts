@@ -531,7 +531,7 @@ describe('phone orchestration chats', () => {
     expect(listPhoneSidebar().projects.some((row) => row.path === '/tmp/sideboard')).toBe(false);
   });
 
-  it('pages a long archive and filters before paging', () => {
+  it('pages a long archive; empty query stays metadata-only', () => {
     for (let i = 0; i < 41; i += 1) {
       const thread = createEmptyThread({
         title: i === 7 ? 'needle in the archive' : `chat-${i}`,
@@ -566,6 +566,76 @@ describe('phone orchestration chats', () => {
     expect(found.total).toBe(1);
     expect(found.chats.map((chat) => chat.title)).toEqual(['needle in the archive']);
     expect(found.next).toBeUndefined();
+  });
+
+  it('full-text History search finds a phrase only in archived messages', () => {
+    const PHRASE = 'quartz-harpsichord-phone-8c2e';
+    const hit = createEmptyThread({
+      title: 'Fix install',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'matt/fix-install',
+      worktreePath: '/tmp/fix-install',
+      repoPath: '__global__',
+      agent: 'claude',
+      messages: [
+        {
+          role: 'agent',
+          text: `The lockfile failed until we set the ${PHRASE} flag.`,
+          ts: '2026-11-01T00:00:00.000Z',
+        },
+        {
+          role: 'user',
+          text: 'Ship it.',
+          ts: '2026-11-01T00:01:00.000Z',
+        },
+      ],
+    });
+    writeThread(hit);
+    updateThread(hit.id, {
+      status: 'archived',
+      archivedAt: '2026-11-01T00:00:00.000Z',
+    });
+
+    const decoy = createEmptyThread({
+      title: 'Unrelated notes',
+      sourceType: 'branch',
+      sourceRef: PHRASE,
+      branchName: PHRASE,
+      worktreePath: '/tmp/decoy',
+      repoPath: '__global__',
+      agent: 'claude',
+      messages: [
+        {
+          role: 'agent',
+          text: 'Nothing about the install flag here.',
+          ts: '2026-11-02T00:00:00.000Z',
+        },
+      ],
+    });
+    writeThread(decoy);
+    updateThread(decoy.id, {
+      status: 'archived',
+      archivedAt: '2026-11-02T00:00:00.000Z',
+    });
+
+    const empty = listPhoneHistory();
+    expect(empty.chats.map((chat) => chat.id).sort()).toEqual([decoy.id, hit.id].sort());
+    expect(empty.chats.find((chat) => chat.id === hit.id)?.preview).toBe('Ship it.');
+    expect(empty.chats.every((chat) => !chat.preview.includes(PHRASE))).toBe(true);
+
+    const found = listPhoneHistory({ query: PHRASE });
+    expect(found.total).toBe(1);
+    expect(found.chats).toHaveLength(1);
+    expect(found.chats[0]).toMatchObject({
+      id: hit.id,
+      title: 'Fix install',
+      where: 'Orchestration',
+      agent: 'claude',
+    });
+    expect(found.chats[0]?.preview).toContain(PHRASE);
+    expect(found.chats[0]?.preview.length).toBeLessThan(300);
+    expect(found.chats[0]).not.toHaveProperty('messages');
   });
 
   it('puts ask, permission, and plan answers on the list without opening the chat', () => {
