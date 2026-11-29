@@ -116,3 +116,18 @@ export function clearPersonPost(threadId: string): void {
     // ignore
   }
 }
+
+/**
+ * Prepare a message for appendMessage: drop leftover posts on user turns;
+ * prefer post_to_person as agent text when the turn finished (durationMs set).
+ */
+export function messageForAppend(threadId: string, message: ThreadMessage): ThreadMessage {
+  if (message.role === 'user') {
+    clearPersonPost(threadId);
+    return message;
+  }
+  if (message.role === 'agent' && message.durationMs != null) {
+    return applyPersonPostToAgentMessage(message, takePersonPost(threadId));
+  }
+  return message;
+}
