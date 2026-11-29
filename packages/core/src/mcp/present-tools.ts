@@ -1,0 +1,138 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import { presentArtifactResult } from '../agent-rpc/handlers.js';
+import { stampPresentedDecision } from '../orchestrator/agent-block.js';
+import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
+import { mcpJson } from './issue-list.js';
+import { SIDEBOARD_THREAD_ID_ENV } from './profile.js';
+
+/** Side-column documents. needs_decision is what puts one on the Needs you list. */
+export function registerPresentArtifactTool(server: McpServer, catalog: Set<string>): void {
+  if (catalog.has('present_artifact')) {
+    server.tool(
+      'present_artifact',
+      `Show a document or live log in Sideboard’s side column. For html/svg/markdown/react, pass the FULL document and do not also fence that same body in chat. For type=log, pass only NEW lines (same artifact_id appends). Prefer type=log for long-running job output — do not resend HTML. type=react is a single default-export component (JSX/TSX); only react/react-dom imports. ${NEEDS_DECISION_HINT}`,
+      {
+        title: z.string().describe('Short title shown in the artifact pane header'),
+        type: z
+          .enum(['html', 'svg', 'markdown', 'react', 'log'])
+          .describe(
+            'html/svg/markdown/react replace the pane. log appends content to the same artifact_id (new lines only).',
+          ),
+        content: z
+          .string()
+          .describe(
+            'html/svg/markdown/react: full document. log: only the new lines since the last call (empty is ok for a status-only update).',
+          ),
+        artifact_id: z
+          .string()
+          .optional()
+          .describe('Stable id. Required for type=log so later calls append to the same pane.'),
+        status: z
+          .enum(['running', 'ok', 'failed', 'idle'])
+          .optional()
+          .describe('Log header pill: running (working), ok (done), failed, idle'),
+        phase: z.string().optional().describe('Log subtitle (Signing, Notarizing, …)'),
+        mode: z
+          .enum(['append', 'replace'])
+          .optional()
+          .describe('log only: append (default) or replace the buffer'),
+        needs_decision: z
+          .boolean()
+          .optional()
+          .describe(
+            'When true, the person must acknowledge this document. It joins the Needs you list. Then stop and wait.',
+          ),
+      },
+      async ({ title, type, content, artifact_id, status, phase, mode, needs_decision }) => {
+        // Desktop opens the pane from tool_use input. Do not echo `content` —
+        // it would double the document in the model's context.
+        const result = presentArtifactResult({ title, type, artifact_id, status, phase, mode });
+        if (needs_decision) {
+          stampPresentedDecision(process.env[SIDEBOARD_THREAD_ID_ENV]?.trim(), 'artifact', {
+            needs_decision: true,
+            title,
+            type,
+            content,
+            artifact_id: result.artifact_id,
+          });
+          result.message =
+            'Artifact accepted. It is on the Needs you list until the person acknowledges it. Stop and wait.';
+        }
+        return mcpJson(result);
+      },
+    );
+  }
+}
+
+/** Schema form or table. needs_decision is what puts the form on the Needs you list. */
+export function registerPresentSchemaTool(server: McpServer): void {
+  server.tool(
+    'present_schema',
+    `Open Sideboard’s schema-driven side column (filterable table and/or form) when the user needs to filter, edit, publish, or persist records. Do not call this just to re-display rows you already wrote as a markdown table. If the user asks for an editable / interactive table, call this even if chat already showed those rows. Pass JSON Schema + optional schemaUi. Prefer datasource=inline with embedded resource/records. Use datasource=brightsy with resource_id only when the user is logged into Brightsy. ${NEEDS_DECISION_HINT}`,
+    {
+      title: z.string().describe('Pane title'),
+      mode: z
+        .enum(['table', 'form'])
+        .optional()
+        .describe('table = list/filter records; form = edit one record'),
+      datasource: z
+        .enum(['brightsy', 'inline'])
+        .optional()
+        .describe('brightsy resolves via login; inline uses embedded resource/records'),
+      resource_id: z
+        .string()
+        .optional()
+        .describe('Brightsy record type UUID (or generic resource id)'),
+      record_id: z.string().optional().describe('Record id when opening form mode'),
+      resource: z
+        .record(z.unknown())
+        .optional()
+        .describe('Inline { id, title, schema, schemaUi?, slug? }'),
+      record: z.record(z.unknown()).optional().describe('Inline record { id, data, published_at? }'),
+      records: z
+        .array(z.record(z.unknown()))
+        .optional()
+        .describe('Inline records for table mode'),
+      pane_id: z.string().optional().describe('Stable pane id across updates'),
+      needs_decision: z
+        .boolean()
+        .optional()
+        .describe(
+          'When true, the person must submit this form. It joins the Needs you list. Include schema properties and the current record so the phone can show the fields. Then stop and wait.',
+        ),
+    },
+    async (args) => {
+      const id =
+        args.pane_id?.trim() ||
+        `schema_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      if (args.needs_decision) {
+        stampPresentedDecision(process.env[SIDEBOARD_THREAD_ID_ENV]?.trim(), 'schema', {
+          needs_decision: true,
+          title: args.title,
+          mode: args.mode,
+          datasource: args.datasource,
+          resource_id: args.resource_id,
+          record_id: args.record_id,
+          resource: args.resource,
+          record: args.record,
+          records: args.records,
+          pane_id: id,
+        });
+      }
+      const payload = {
+        ok: true,
+        pane_id: id,
+        title: args.title,
+        mode: args.mode ?? (args.record_id || args.record ? 'form' : 'table'),
+        datasource: args.datasource ?? (args.resource ? 'inline' : 'brightsy'),
+        resource_id: args.resource_id,
+        record_id: args.record_id,
+        message: args.needs_decision
+          ? 'Schema pane accepted. It is on the Needs you list until the person submits the form. Stop and wait.'
+          : 'Schema pane accepted. Sideboard desktop opens the CMS column beside chat.',
+      };
+      return mcpJson(payload);
+    },
+  );
+}
