@@ -184,12 +184,11 @@ Orca's tasks carry status and gates. Sideboard's plans carry dependencies.
 
 ### 10. One list of what needs you
 
-Done for this Mac. The phone list shipped in PRs 425, 427, and 428. Desktop Home shipped in PR 431. This was added, not skipped. Each list shows what is waiting across projects. A question, a plan approval, or a permission is answered there, and the chat stays closed. A desktop row names the worktree and the chat. **Done when** is met on this Mac: a person clears a pending question from the phone list or from Home without opening the chat.
+Done for this Mac. The phone list shipped in PRs 425, 427, and 428. Desktop Home shipped in PR 431. An artifact or a schema decision is answered on that row too (PR 432). This was added, not skipped. Each list shows what is waiting across projects. A question, a plan approval, a permission, or an artifact or schema decision is answered there, and the chat stays closed. A desktop row names the worktree and the chat. **Done when** is met on this Mac: a person clears a pending question from the phone list or from Home without opening the chat.
 
 Residual follow-ups:
 
 - PRs that wait for this person's review are on the phone list. They are not a second source on desktop Home. `list_prs` still polls GitHub, and they are not in the push watch.
-- An artifact or a schema decision is on the phone list. Desktop Home still lists that row and opens the chat to answer it.
 - After item 5, the list covers every host.
 
 ### 11. A conversation that is not the session
@@ -211,11 +210,11 @@ What is missing:
 
 Steps:
 
-1. **Hide the collapsed trace.** A finished turn already folds thinking and tool calls into "Worked for …" headers. This step removes those headers from the column and keeps the session one click away. The agent's own narration stays, which is also what the phone shows. This does not separate a conversation from a session.
+1. **Keep collapsed sections inline.** A finished turn folds thinking and tool calls into "Worked for …" headers where the work happened. Those headers stay in the desktop chat. PR 433 closed without merge. It would have taken those headers out of the column. A prior call on 2026-11-28 keeps them where the work happened. This does not separate a conversation from a session.
 2. **A tool the agent calls to post to the person.** When a turn uses it, that post is the reply. `get_turn_result`, the Slack and Brightsy reply, and the phone transcript all take the last agent message today, so each of them has to prefer the post. A harness that never calls it behaves as it does today. The tool joins every harness's cached prefix, which [agent-orchestration.md](system/agent-orchestration.md) keeps small, and the worktree playbook has to mention it.
 3. **One conversation per piece of work.** An orchestrator and its children all post into it.
 
-Step 1 is a small view. Steps 2 and 3 are the change the post describes, and they wait on open decision 6.
+Steps 2 and 3 are the change the post describes, and they wait on open decision 6. Step 1 leaves the collapsed headers in the chat. The conversation and the session stay one transcript until those steps.
 
 **Done when** a person follows a plan with five child workspaces from one conversation, and opens a session only to debug.
 
@@ -252,4 +251,4 @@ Step 1 is a small view. Steps 2 and 3 are the change the post describes, and the
 3. **Which of items 5 and 6 goes first.** They do not depend on each other. Item 6 is the smaller change.
 4. **Whether a sandbox can be a host.** The desktop cannot open another host today, and `sideboard serve` has no Linux vault. Both are item 5. A sandbox someone else starts is usable only after those two. Checkpoint and clone, and agents that start machines themselves, need Sideboard to provision a machine, which item 5 rules out.
 5. **Whether permissions ever leave the machine.** Today one person owns the machine and agents run as that user. The sketch's shared filesystem with access control matters only when a team shares a fleet. The shared team board under Later is the first place that comes up.
-6. **Whether the conversation becomes the desktop's main surface.** Item 11 step 1 hides headers that are already collapsed. Steps 2 and 3 change what a reply is. The sketch's claim is that apps which do not make that change will not last.
+6. **Whether the conversation becomes the desktop's main surface.** Item 11 steps 2 and 3 change what a reply is. The sketch's claim is that apps which do not make that change will not last. Finished-turn "Worked for …" headers stay inline in the chat.
