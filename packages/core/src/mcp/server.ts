@@ -79,6 +79,7 @@ import { registerScheduleTools } from './schedule-tools.js';
 import { registerFollowUpTools } from './follow-up-tools.js';
 import { classifyTurnFailure } from '../agents/turn-failure-class.js';
 import { registerOrderTools } from './order-tools.js';
+import { registerPeerTools } from './peer-tools.js';
 import { registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
 import { AGENT_GIT_ACTIONS } from '../git/agent-git-actions.js';
 import { formatGhLandError } from '../git/gh-errors.js';
@@ -736,6 +737,7 @@ export async function startMcpServer(): Promise<void> {
   registerScheduleTools(server);
   registerFollowUpTools(server);
   registerOrderTools(server);
+  registerPeerTools(server);
 
   server.tool(
     'set_workspace_tags',

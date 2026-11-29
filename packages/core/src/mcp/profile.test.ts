@@ -96,6 +96,8 @@ describe('sideboardMcpProfile', () => {
       'computer_use',
       'get_orchestrator',
       'notify_orchestrator',
+      'list_peers',
+      'send_to_peer',
       'set_workspace_tags',
       'set_wake_on_github_edges',
       'get_viewer_context',

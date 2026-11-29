@@ -2,7 +2,7 @@
 
 How Sideboard coordinates worktree agents, and what we are **not** building yet.
 
-The topology stays a **star**: one Global orchestrator talks down to worktree children via `create_workspace` → `send_to_chat` → `wait_for_turn`. Worktree MCP stays small (`present_*` / `ask_user` / jobs / run scripts / `notify_orchestrator` / issue tools) so the cached tool prefix does not grow. Children do not call `send_to_chat`.
+The topology stays a **star**: one Global orchestrator talks down to worktree children via `create_workspace` → `send_to_chat` → `wait_for_turn`. Worktree MCP stays small (`present_*` / `ask_user` / jobs / run scripts / `notify_orchestrator` / `list_peers` / `send_to_peer` / issue tools) so the cached tool prefix does not grow. Children do not call `send_to_chat` (peer notes use `send_to_peer` only).
 
 ## Task state (shipped)
 
@@ -78,10 +78,15 @@ No parent (user-driven worktree) → the tool errors; `ask_user` still shows the
 
 Helpers: `packages/core/src/orchestrator/notify-orchestrator.ts`.
 
+## Peer notes (shipped)
+
+Worktree MCP `list_peers` / `send_to_peer` (≤3 terse tools). `list_peers` returns sibling chats on the same checkout (`fork_chat` / Review tab) and other worktree agents on the same orchestration plan — ids, titles, status, agent, scope, and `sideboard://chat` links, without transcripts. `send_to_peer` queues an information-only prompt on one peer (`followUp: 'queue'` — never force-stops or steers; never a merge). Use only when that sibling actually needs the note — not automatic on every merge.
+
+Helpers: `packages/core/src/mcp/peer-tools.ts`.
+
 ## Follow-ups (not in this change)
 
-1. **`list_peers` / `send_to_peer`** on the worktree MCP profile (≤3 terse tools). Information-only, when a sibling actually needs it — not automatic on every merge.
-2. **A2A Agent Card** for the fleet (localhost or the relay) only if an external orchestrator needs to delegate onto this Mac.
+1. **A2A Agent Card** for the fleet (localhost or the relay) only if an external orchestrator needs to delegate onto this Mac.
 
 ## Capacity (shipped)
 
@@ -108,6 +113,7 @@ Helpers: `packages/core/src/slack/deferred-reply.ts`, `packages/core/src/orchest
 | `taskState` | `packages/core/src/orchestrator/task-state.ts` |
 | blocked attention | `packages/core/src/orchestrator/agent-block.ts` |
 | Child → parent notify | `packages/core/src/orchestrator/notify-orchestrator.ts` |
+| Peer list / send | `packages/core/src/mcp/peer-tools.ts` |
 | Outbound cloud / Slack replies | `packages/core/src/orchestrator/outbound-turn-reply.ts` |
 | MCP wait hints | `packages/core/src/mcp/wait-for-turn.ts` |
 | Injected Slack replies | `packages/core/src/threads/injected-notices.ts` |
