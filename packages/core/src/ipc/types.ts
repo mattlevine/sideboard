@@ -62,6 +62,7 @@ import type {
   UpdateScheduledTaskPatch,
 } from '../store/schedules.js';
 import type { OrderIpc } from './order-api.js';
+import type { HistorySearchIpc } from './history-search-api.js';
 import type { SlackWorkspaceInfo } from '../slack/workspaces.js';
 import type { ListIssuesOptions, ListIssuesResult } from '../integrations/issues.js';
 import type { RelayAccountProvider } from '../relay/account-oauth.js';
@@ -84,7 +85,8 @@ import type { SlackOrgIpc } from './slack-org.js';
 import type { WorktreeOpener, WorktreeOpenerId } from './worktree-opener.js';
 export type { WorktreeOpener, WorktreeOpenerId };
 
-export interface IpcApi extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc {
+export interface IpcApi
+  extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc, HistorySearchIpc {
   detectAgents(): Promise<AgentStatus[]>;
   /** Install recipe + docs for Settings → Agents. */
   getAgentSetupInfo(agent: AgentKind): Promise<AgentSetupInfo>;

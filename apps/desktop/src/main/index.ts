@@ -40,6 +40,7 @@ import {
   transcribeWavFile,
 } from './speech-dictate';
 import { registerGitHostIpc } from './git-host-ipc';
+import { registerHistorySearchIpc } from './history-search-ipc';
 import { formatUpdaterCheckError } from './updater-error';
 import {
   bindPhoneOpenFile,
@@ -1680,13 +1681,10 @@ function registerIpc(): void {
       opts?: { dryRun?: boolean; maxCount?: number; repoPath?: string },
     ) => orch.cleanupOrphans(opts),
   );
-  ipcMain.handle(
-    'cleanupHistory',
-    (
-      _e,
-      opts?: { dryRun?: boolean; purgeOlderThanDays?: number; force?: boolean },
-    ) => orch.cleanupHistory(opts),
+  ipcMain.handle('cleanupHistory', (_e, opts?: { dryRun?: boolean; purgeOlderThanDays?: number; force?: boolean }) =>
+    orch.cleanupHistory(opts),
   );
+  registerHistorySearchIpc(orch);
   ipcMain.handle(
     'bestOfN',
     (

@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AdvancedAppSettings,
   AgentDoneSound,
@@ -22,7 +22,6 @@ import {
   planHistoryAgePurge,
 } from '@sideboard/history-retention';
 import { ORCHESTRATOR_AGENT_KINDS } from '@sideboard/orchestrator-capable';
-import { threadDisplayLabel, workspaceNameLabel } from '@sideboard/worktree-labels';
 import {
   AGENT_DONE_SOUND_OPTIONS,
   isAgentDoneSound,
@@ -46,6 +45,7 @@ import { CollaborationSettings } from './CollaborationSettings';
 import { SettingsNumberField } from './SettingsNumberField';
 import { RemoteSettings } from './RemoteSettings';
 import { AgentOptionsPicker } from './AgentOptionsPicker';
+import { SettingsHistorySearch } from './SettingsHistorySearch';
 import { parseThinkingEffort, thinkingEffortLabel } from './ThinkingEffortChip';
 
 export type SettingsNavId =
@@ -347,7 +347,6 @@ export function SettingsModal({
   const [agentPanel, setAgentPanel] = useState<AgentPanel | null>(null);
   const [gitPanel, setGitPanel] = useState<GitSettingsPanel | null>(null);
   const [gitHostReady, setGitHostReady] = useState({ github: false, cursor: false, entire: false });
-  const [historyQuery, setHistoryQuery] = useState('');
   const [settings, setSettings] = useState<PublicAppSettings>(emptyAppSettings);
   const [statuses, setStatuses] = useState<AgentStatus[]>([]);
   const [busy, setBusy] = useState(false);
@@ -769,18 +768,6 @@ export function SettingsModal({
   const orchEffort = orchDefaults.effort;
   const orchFast = orchDefaults.fast;
   const orchAutonomy = orchDefaults.autonomy;
-  const deferredHistoryQuery = useDeferredValue(historyQuery);
-  const filteredArchived = useMemo(() => {
-    const q = deferredHistoryQuery.trim().toLowerCase();
-    const list = [...archived].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    if (!q) return list;
-    return list.filter((t) => {
-      const repo = t.repoPath.split('/').filter(Boolean).pop() ?? t.repoPath;
-      const hay = `${threadDisplayLabel(t)} ${t.title} ${t.branchName} ${t.agent} ${repo} ${workspaceNameLabel(t) ?? ''}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [archived, deferredHistoryQuery]);
-
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -2348,77 +2335,13 @@ export function SettingsModal({
                     </button>
                   </div>
                 </div>
-                <div className="settings-section settings-section-card">
-                  <label className="settings-section-title" htmlFor="history-search">
-                    Search history
-                  </label>
-                  <input
-                    id="history-search"
-                    className="settings-history-search"
-                    type="search"
-                    placeholder="Filter by title, branch, workspace, agent, or project…"
-                    value={historyQuery}
-                    onChange={(e) => setHistoryQuery(e.target.value)}
-                    spellCheck={false}
-                    autoFocus
-                  />
-                  <div className="settings-history-list" role="list">
-                    {filteredArchived.length === 0 ? (
-                      <div className="settings-empty">
-                        {archived.length === 0
-                          ? 'No archived chats yet.'
-                          : 'No archived chats match that search.'}
-                      </div>
-                    ) : (
-                      filteredArchived.map((t) => {
-                        const repo = t.repoPath.split('/').filter(Boolean).pop() ?? t.repoPath;
-                        const workspace = workspaceNameLabel(t);
-                        return (
-                          <div key={t.id} className="settings-history-row" role="listitem">
-                            <button
-                              type="button"
-                              className="settings-history-open"
-                              onClick={() => onOpenArchived?.(t.id)}
-                              title="Open archived chat"
-                            >
-                              <span className="settings-history-heading">
-                                <span className="settings-history-title">{threadDisplayLabel(t)}</span>
-                                {workspace ? (
-                                  <span className="settings-history-workspace" title={workspace}>{workspace}</span>
-                                ) : null}
-                              </span>
-                              <span className="settings-history-meta">{repo} · {t.agent} · archived</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="settings-history-restore"
-                              onClick={() => onRestoreArchived?.(t.id)}
-                            >
-                              Restore
-                            </button>
-                            <button
-                              type="button"
-                              className="settings-history-delete"
-                              onClick={() => {
-                                const label = threadDisplayLabel(t);
-                                if (
-                                  !window.confirm(
-                                    `Delete “${label}” from History? The transcript is removed. The git branch is kept.`,
-                                  )
-                                ) {
-                                  return;
-                                }
-                                onPurgeArchived?.(t.id);
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
+                <SettingsHistorySearch
+                  archived={archived}
+                  onOpenArchived={onOpenArchived}
+                  onRestoreArchived={onRestoreArchived}
+                  onPurgeArchived={onPurgeArchived}
+                  onError={setError}
+                />
               </div>
             )}
           </div>

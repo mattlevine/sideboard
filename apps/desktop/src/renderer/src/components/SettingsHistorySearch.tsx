@@ -1,0 +1,180 @@
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import type { Thread } from '@sideboard-ai/core';
+import { threadDisplayLabel, workspaceNameLabel } from '@sideboard/worktree-labels';
+
+/** Slim History search hit from main (snippet only — no transcript body). */
+type HistorySearchHit = {
+  id: string;
+  title: string;
+  snippet: string;
+  updatedAt: string;
+};
+
+type HistoryRow = { thread: Thread; snippet: string | null };
+
+type Props = {
+  archived: Thread[];
+  onOpenArchived?: (id: string) => void;
+  onRestoreArchived?: (id: string) => void;
+  onPurgeArchived?: (id: string) => void;
+  onError?: (message: string) => void;
+};
+
+/**
+ * Settings → History search field + archived list. Empty query keeps the slim
+ * metadata list; non-empty runs host-side full-text (snippet only).
+ */
+export function SettingsHistorySearch({
+  archived,
+  onOpenArchived,
+  onRestoreArchived,
+  onPurgeArchived,
+  onError,
+}: Props) {
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historySearchHits, setHistorySearchHits] = useState<HistorySearchHit[] | null>(null);
+  const [historySearchBusy, setHistorySearchBusy] = useState(false);
+  const deferredHistoryQuery = useDeferredValue(historyQuery);
+  const archivedById = useMemo(() => new Map(archived.map((t) => [t.id, t])), [archived]);
+  const sortedArchived = useMemo(
+    () => [...archived].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [archived],
+  );
+
+  useEffect(() => {
+    const q = deferredHistoryQuery.trim();
+    if (!q) {
+      setHistorySearchHits(null);
+      setHistorySearchBusy(false);
+      return;
+    }
+    let cancelled = false;
+    setHistorySearchBusy(true);
+    void window.sideboard
+      .searchHistoryChats(q)
+      .then((view) => {
+        if (cancelled) return;
+        setHistorySearchHits(view.hits);
+        setHistorySearchBusy(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setHistorySearchHits([]);
+        setHistorySearchBusy(false);
+        onError?.(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [deferredHistoryQuery, onError]);
+
+  const historyRows: HistoryRow[] = useMemo(() => {
+    if (!deferredHistoryQuery.trim()) {
+      return sortedArchived.map((thread) => ({ thread, snippet: null }));
+    }
+    const hits = historySearchHits ?? [];
+    const rows: HistoryRow[] = [];
+    for (const hit of hits) {
+      const thread = archivedById.get(hit.id);
+      if (!thread) continue;
+      rows.push({ thread, snippet: hit.snippet });
+    }
+    return rows;
+  }, [archivedById, deferredHistoryQuery, historySearchHits, sortedArchived]);
+
+  return (
+    <div className="settings-section settings-section-card">
+      <label className="settings-section-title" htmlFor="history-search">
+        Search history
+      </label>
+      <input
+        id="history-search"
+        className="settings-history-search"
+        type="search"
+        placeholder="Search titles and messages in archived chats…"
+        value={historyQuery}
+        onChange={(e) => setHistoryQuery(e.target.value)}
+        spellCheck={false}
+        autoFocus
+      />
+      <div className="settings-history-list" role="list">
+        {historyRows.length === 0 ? (
+          <div className="settings-empty">
+            {archived.length === 0
+              ? 'No archived chats yet.'
+              : historySearchBusy
+                ? 'Searching archived chats…'
+                : 'No archived chats match that search.'}
+          </div>
+        ) : (
+          historyRows.map(({ thread: t, snippet }) => {
+            const repo = t.repoPath.split('/').filter(Boolean).pop() ?? t.repoPath;
+            const workspace = workspaceNameLabel(t);
+            return (
+              <div key={t.id} className="settings-history-row" role="listitem">
+                <button
+                  type="button"
+                  className="settings-history-open"
+                  onClick={() => onOpenArchived?.(t.id)}
+                  title="Open archived chat"
+                >
+                  <span className="settings-history-heading">
+                    <span className="settings-history-title">{threadDisplayLabel(t)}</span>
+                    {workspace ? (
+                      <span className="settings-history-workspace" title={workspace}>
+                        {workspace}
+                      </span>
+                    ) : null}
+                  </span>
+                  {snippet ? (
+                    <span
+                      className="settings-history-meta"
+                      title={snippet}
+                      style={{
+                        whiteSpace: 'normal',
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {snippet}
+                    </span>
+                  ) : (
+                    <span className="settings-history-meta">
+                      {repo} · {t.agent} · archived
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="settings-history-restore"
+                  onClick={() => onRestoreArchived?.(t.id)}
+                >
+                  Restore
+                </button>
+                <button
+                  type="button"
+                  className="settings-history-delete"
+                  onClick={() => {
+                    const label = threadDisplayLabel(t);
+                    if (
+                      !window.confirm(
+                        `Delete “${label}” from History? The transcript is removed. The git branch is kept.`,
+                      )
+                    ) {
+                      return;
+                    }
+                    onPurgeArchived?.(t.id);
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
