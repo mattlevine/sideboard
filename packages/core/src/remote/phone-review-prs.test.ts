@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LiveCreateMatchThread } from '../board/home-board.js';
 import { listPhoneSidebar } from './phone-chats.js';
 import {
+  ensurePhoneReviewPrs,
   phoneReviewPrFields,
   refreshPhoneReviewPrs,
   resetPhoneReviewPrSnapshot,
@@ -133,6 +134,28 @@ describe('phone review prs', () => {
     expect(snap.ready).toBe(true);
     expect(snap.error).toBe("Couldn't load pull requests waiting on your review.");
     expect(phoneReviewPrFields().reviewsError).toBe(snap.error);
+  });
+
+  it('reuses a fresh inbox until refresh is requested', async () => {
+    let calls = 0;
+    const listMine = async () => {
+      calls += 1;
+      return [
+        {
+          number: 3,
+          title: 'Please review',
+          url: 'https://github.com/acme/app/pull/3',
+          headRefName: 'review',
+          isDraft: false,
+        },
+      ];
+    };
+    const first = await ensurePhoneReviewPrs({ deps: deps({ listMine }) });
+    const second = await ensurePhoneReviewPrs({ deps: deps({ listMine }) });
+    expect(second.prs.map((pr) => pr.number)).toEqual(first.prs.map((pr) => pr.number));
+    expect(calls).toBe(1);
+    await ensurePhoneReviewPrs({ refresh: true, deps: deps({ listMine }) });
+    expect(calls).toBe(2);
   });
 
   it('joins the phone sidebar the list already sends', async () => {

@@ -1282,6 +1282,7 @@ export function App() {
             setMultiSelected(new Set([id]));
             void refreshThread(id);
           }}
+          onCreatedThread={selectCreatedThread}
           worktreeSort={worktreeSort}
           onWorktreeSortChange={onWorktreeSortChange}
           ownership={worktreeOwnership}

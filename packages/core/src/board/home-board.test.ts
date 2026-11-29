@@ -15,6 +15,7 @@ import {
   DEFAULT_WORKTREE_SORT,
   isHomeBoardThread,
   listNeedsYouChats,
+  needsYouReviewChatId,
   compactPreview,
   markdownPreviewSource,
   latestVisibleMessageText,
@@ -1346,5 +1347,22 @@ describe('listNeedsYouChats', () => {
       }),
     ]);
     expect(rows.map((row) => row.thread.id)).toEqual(['ask', 'perm']);
+  });
+});
+
+describe('needsYouReviewChatId', () => {
+  const pr = { repoPath: '/repos/sideboard', number: 12, title: 'Fix login', url: 'https://github.com/acme/app/pull/12' };
+  const row = (id: string, patch: Partial<Thread> = {}) =>
+    thread({ id, repoPath: pr.repoPath, sourceType: 'pr', sourceRef: '12', title: pr.title, prUrl: pr.url, ...patch });
+
+  it('opens the live checkout and skips another repo', () => {
+    expect(needsYouReviewChatId(pr, [row('other', { repoPath: '/repos/other' }), row('live')])).toBe('live');
+  });
+
+  it('keeps a live hint and drops an archived one', () => {
+    expect(needsYouReviewChatId({ ...pr, chatId: 'hinted' }, [
+      thread({ id: 'hinted', repoPath: pr.repoPath, sourceType: 'branch', sourceRef: 'wip' }),
+    ])).toBe('hinted');
+    expect(needsYouReviewChatId({ ...pr, chatId: 'gone' }, [row('gone', { status: 'archived' })])).toBeUndefined();
   });
 });

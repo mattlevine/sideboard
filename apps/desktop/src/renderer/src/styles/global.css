@@ -12220,6 +12220,29 @@ body:has(.update-banner) .team-toast-stack {
   line-height: 1.4;
 }
 
+.needs-you-card.needs-you-review {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+
+.needs-you-kind.is-review {
+  color: var(--warn);
+}
+
+.needs-you-kicker .board-badge {
+  margin-left: 0;
+}
+
+.needs-you-card.is-busy {
+  opacity: 0.55;
+}
+
+.needs-you-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 .board-card-worktree:hover {
   border-color: color-mix(in srgb, var(--border) 35%, var(--text));
 }

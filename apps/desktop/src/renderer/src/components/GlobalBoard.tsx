@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { OrchestratorRuntime, Thread, Workspace } from '@sideboard-ai/core';
 import {
   normalizeWorktreePath, workspaceTagsFromGroup,
@@ -12,6 +12,7 @@ import {
   groupHomeBoardWorktrees,
   isHomeBoardThread,
   listNeedsYouChats,
+  needsYouReviewChatId,
   visiblePage,
   sidebarQuestionThreadId,
   worktreeAgentBlock,
@@ -20,6 +21,8 @@ import {
   reviewLabelForRepo,
   type BoardColumnId,
   type BoardOwnershipFilter,
+  type NeedsYouReviewPr,
+  type NeedsYouReviewSnapshot,
   type WorktreeSortMode,
 } from '../lib/home-board';
 import { WorktreeSortSelect } from './WorktreeSortSelect';
@@ -44,6 +47,8 @@ interface Props {
   /** Last-opened chat — wrapper click reopens that tab when it belongs to the card. */
   selectedId?: string | null;
   onOpenThread: (id: string) => void;
+  /** Workspace created from a review row — same focus path as Create. */
+  onCreatedThread: (thread: Thread) => void;
   onAddToBoard: () => void;
   onNewOrchestration: () => void;
   onRefresh: () => void;
@@ -80,6 +85,7 @@ export function GlobalBoard({
   runtime,
   selectedId = null,
   onOpenThread,
+  onCreatedThread,
   onAddToBoard,
   onNewOrchestration,
   onRefresh,
@@ -94,6 +100,43 @@ export function GlobalBoard({
 }: Props) {
   const [shownByCol, setShownByCol] = useState<Partial<Record<BoardColumnId, number>>>({});
   const [needsYouOpen, setNeedsYouOpen] = useState(false);
+  const [reviews, setReviews] = useState<NeedsYouReviewSnapshot>({ prs: [], ready: false });
+
+  const reviewRequest = useRef(0);
+  const pullReviews = useCallback((refresh: boolean) => {
+    const request = reviewRequest.current + 1;
+    reviewRequest.current = request;
+    void window.sideboard
+      .needsYouReviewPrs(refresh ? { refresh: true } : undefined)
+      .then((snap) => {
+        if (reviewRequest.current !== request) return;
+        setReviews({
+          prs: snap.prs ?? [],
+          ready: snap.ready === true,
+          ...(snap.error ? { error: snap.error } : {}),
+        });
+      })
+      .catch((err: unknown) => {
+        if (reviewRequest.current !== request) return;
+        const message = err instanceof Error
+          ? err.message
+          : "Couldn't load pull requests waiting on your review.";
+        setReviews((prev) => ({
+          prs: prev.prs,
+          ready: true,
+          error: message,
+        }));
+      });
+  }, []);
+
+  useEffect(() => {
+    pullReviews(false);
+    const timer = window.setInterval(() => pullReviews(false), 60_000);
+    return () => {
+      window.clearInterval(timer);
+      reviewRequest.current += 1;
+    };
+  }, [pullReviews]);
 
   const allWorktrees = useMemo(
     () =>
@@ -127,6 +170,15 @@ export function GlobalBoard({
   }, [worktrees]);
 
   const needsYouRows = useMemo(() => listNeedsYouChats(threads), [threads]);
+  const reviewRows = useMemo(
+    () =>
+      reviews.prs.map((pr): NeedsYouReviewPr => ({
+        ...pr,
+        chatId: needsYouReviewChatId(pr, threads),
+      })),
+    [reviews.prs, threads],
+  );
+  const needsYouCount = needsYouRows.length + reviewRows.length;
 
   const worktreeCount = worktrees.length;
   const hasBoardContent = allWorktrees.length > 0;
@@ -187,16 +239,18 @@ export function GlobalBoard({
             onClick={() => setNeedsYouOpen(true)}
           >
             Needs you
-            {needsYouRows.length > 0 ? (
-              <span className="needs-you-tab-count">{needsYouRows.length}</span>
+            {needsYouCount > 0 ? (
+              <span className="needs-you-tab-count">{needsYouCount}</span>
             ) : null}
           </button>
         </div>
         <span className="thread-meta">
           {needsYouOpen
-            ? needsYouRows.length === 0
-              ? 'Nothing waiting'
-              : `${needsYouRows.length} waiting`
+            ? needsYouCount === 0
+              ? reviews.ready
+                ? 'Nothing waiting'
+                : 'Checking reviews…'
+              : `${needsYouCount} waiting`
             : runtime
               ? `${runtime.running}/${runtime.maxConcurrent} running · ${worktreeCount} workspace${worktreeCount === 1 ? '' : 's'}`
               : '…'}
@@ -209,7 +263,13 @@ export function GlobalBoard({
               className="worktree-sort board-sort"
             />
           ) : null}
-          <button type="button" onClick={onRefresh}>
+          <button
+            type="button"
+            onClick={() => {
+              onRefresh();
+              pullReviews(true);
+            }}
+          >
             Refresh
           </button>
           <button
@@ -232,8 +292,12 @@ export function GlobalBoard({
       {needsYouOpen ? (
         <NeedsYouList
           rows={needsYouRows}
+          reviews={reviewRows}
+          reviewsReady={reviews.ready}
+          reviewsError={reviews.error}
           workspaces={workspaces}
           onOpenThread={onOpenThread}
+          onCreatedThread={onCreatedThread}
           onRefresh={onRefresh}
         />
       ) : hasBoardContent ? (

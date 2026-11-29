@@ -324,6 +324,26 @@ export type NeedsYouChat<T extends { id: string }> = {
   answer: NeedsYouAnswer | null;
 };
 
+/**
+ * One open pull request waiting on this person's review.
+ * Same row as the phone Needs you list (`review-requested:@me`, drafts excluded).
+ */
+export type NeedsYouReviewPr = {
+  repoPath: string;
+  repoName: string;
+  number: number;
+  title: string;
+  url: string;
+  /** Set when the poll already found a live chat. Home rechecks against current threads. */
+  chatId?: string;
+};
+
+export type NeedsYouReviewSnapshot = {
+  prs: NeedsYouReviewPr[];
+  error?: string;
+  ready: boolean;
+};
+
 type NeedsYouThread = Pick<
   Thread,
   'id' | 'status' | 'sourceType' | 'repoPath' | 'agentBlock' | 'dismissedQuestionSignature'
@@ -358,6 +378,35 @@ export function listNeedsYouChats<T extends NeedsYouThread>(threads: T[]): Needs
     return a.thread.id.localeCompare(b.thread.id);
   });
   return rows;
+}
+
+/**
+ * Live chat for a review-requested pull request, when this Home already has
+ * that checkout. Prefers a fresh match over the id stored at poll time.
+ * Archived chats are not a match — the row creates a workspace instead.
+ */
+export function needsYouReviewChatId<T extends LiveCreateMatchThread>(
+  pr: Pick<NeedsYouReviewPr, 'repoPath' | 'number' | 'title' | 'url' | 'chatId'> & {
+    headRefName?: string;
+  },
+  threads: T[],
+): string | undefined {
+  const live = findLiveThreadForCreate(
+    {
+      sourceType: 'pr',
+      sourceRef: String(pr.number),
+      repoPath: pr.repoPath,
+      title: pr.title,
+      prUrl: pr.url,
+      headRefName: pr.headRefName,
+    },
+    threads,
+  );
+  if (live) return live.id;
+  const hinted = pr.chatId?.trim();
+  if (!hinted) return undefined;
+  const thread = threads.find((row) => row.id === hinted && row.status !== 'archived');
+  return thread?.id;
 }
 
 function needsYouAnswer(thread: NeedsYouThread, block: AgentBlock): NeedsYouAnswer | null {

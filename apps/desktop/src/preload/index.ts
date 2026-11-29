@@ -106,6 +106,7 @@ const api: IpcApi = {
   },
   listIssues: (repoPath, opts) => ipcRenderer.invoke('listIssues', repoPath, opts),
   loadHomeBoard: (opts) => ipcRenderer.invoke('loadHomeBoard', opts),
+  needsYouReviewPrs: (opts) => ipcRenderer.invoke('needsYouReviewPrs', opts),
   addBoardItem: (input) => ipcRenderer.invoke('addBoardItem', input),
   removeBoardItem: (id) => ipcRenderer.invoke('removeBoardItem', id),
   listBranches: (repoPath, opts) => ipcRenderer.invoke('listBranches', repoPath, opts),
