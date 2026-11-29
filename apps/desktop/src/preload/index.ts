@@ -131,6 +131,9 @@ const api: IpcApi = {
   setWorkspaceTags: (threadRef, tags) => ipcRenderer.invoke('setWorkspaceTags', threadRef, tags),
   setWakeOnGithubEdges: (threadRef, enabled) =>
     ipcRenderer.invoke('setWakeOnGithubEdges', threadRef, enabled),
+  listRepoListeners: () => ipcRenderer.invoke('listRepoListeners'),
+  setRepoListenerEnabled: (repoPath, id, enabled) =>
+    ipcRenderer.invoke('setRepoListenerEnabled', repoPath, id, enabled),
   setAttachments: (threadRef, attachments) =>
     ipcRenderer.invoke('setAttachments', threadRef, attachments),
   attachComposerFiles: (threadRef, opts) =>

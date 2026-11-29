@@ -296,6 +296,7 @@ import {
 } from '../store/global-workspace.js';
 import { releaseCaffeinateHoldForThread } from '../store/caffeinate-hold.js';
 import { armGithubEdgeWatch } from './github-edge-watch.js';
+import { armListenerWatch } from './listener-watch.js';
 import { armSchedules } from './schedule-runner.js'; import { armChatFollowUps } from './chat-follow-up-runner.js';
 import {
   coordinatorSystemPrompt,
@@ -599,6 +600,7 @@ export class Orchestrator {
     this.schedulePendingQuotaResumes();
     armSchedules(); armChatFollowUps();
     armGithubEdgeWatch();
+    armListenerWatch();
   }
 
   /** Surface (and, when enabled, clean up) worktrees git knows about but no thread owns. */

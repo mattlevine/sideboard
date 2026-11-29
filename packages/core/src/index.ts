@@ -45,6 +45,23 @@ export * from './store/schedules.js';
 export * from './order/order.js';
 export { armSchedules, fireSchedule, formatScheduledPrompt } from './orchestrator/schedule-runner.js';
 export { armGithubEdgeWatch } from './orchestrator/github-edge-watch.js';
+export {
+  armListenerWatch,
+  listRepoListenersForSettings,
+  resetListenerWatchForTests,
+} from './orchestrator/listener-watch.js';
+export {
+  discoverRepoListeners,
+  listenerKey,
+  LISTENERS_DIR,
+  LISTENER_RUN,
+} from './listeners/discover.js';
+export type { DiscoveredListener } from './listeners/discover.js';
+export {
+  isRepoListenerEnabled,
+  setRepoListenerEnabled,
+} from './listeners/enable.js';
+export { formatListenerWakePrompt } from './listeners/format-wake.js';
 export { applyWakeOnGithubEdges } from './threads/wake-on-github-edges.js';
 export { hostKeepsMacAwake } from './host/awake.js';
 export { headlessHostBlockedReason, lanRelayUrls, startHeadlessHost } from './host/serve.js';

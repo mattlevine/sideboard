@@ -41,6 +41,8 @@ import {
 } from './speech-dictate';
 import { registerGitHostIpc } from './git-host-ipc';
 import { registerHistorySearchIpc } from './history-search-ipc';
+import { registerListenersIpc } from './listeners-ipc';
+import { armDesktopHostWatchers } from './host-watchers';
 import { formatUpdaterCheckError } from './updater-error';
 import {
   bindPhoneOpenFile,
@@ -187,7 +189,6 @@ import {
   deleteSchedule,
   fireSchedule,
   armSchedules,
-  armGithubEdgeWatch,
   applyWakeOnGithubEdges,
   answerToolPermission,
   hasEnabledSchedules,
@@ -1026,7 +1027,7 @@ function registerIpc(): void {
       syncCaffeinate();
     }
     if ('wakeOrchestratorOnGithubEdges' in patch) {
-      armGithubEdgeWatch();
+      armDesktopHostWatchers();
     }
     syncComputerUseFromPatch(patch);
     return toPublicAppSettings(saved);
@@ -1685,6 +1686,7 @@ function registerIpc(): void {
     orch.cleanupHistory(opts),
   );
   registerHistorySearchIpc(orch);
+  registerListenersIpc();
   ipcMain.handle(
     'bestOfN',
     (
@@ -1967,7 +1969,7 @@ app.whenReady().then(async () => {
       // Next tick retries.
     }
     try {
-      armGithubEdgeWatch();
+      armDesktopHostWatchers();
     } catch {
       // Next tick retries.
     }
@@ -1995,7 +1997,7 @@ app.whenReady().then(async () => {
     // Best-effort; UI can still open.
   }
   armSchedules();
-  armGithubEdgeWatch();
+  armDesktopHostWatchers();
   syncCaffeinate();
   orch.listWorkspaces();
   createWindow();
