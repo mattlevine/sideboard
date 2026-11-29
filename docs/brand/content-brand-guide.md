@@ -93,11 +93,10 @@
 4. Each agent gets its own git worktree.
 5. The Board runs New, Draft, Review, Approved, Merged.
 6. The CLI handles mechanical control at no token cost. The phone, MCP and Slack reach the same Mac.
-7. Agents can run against a VPN-only API with nothing uploaded.
-8. Sideboard is open source (Apache-2.0).
-9. Apple Silicon Macs only. State this wherever platform fit matters.
-10. What only Sideboard does: a local global board, plus an orchestrator other agents can drive over MCP.
-11. Sideboard is an agent IDE whose wedge is the orchestration tier: a file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The desktop has a file editor, a terminal, and a URL preview. `attach` returns to the harness session.
+7. Sideboard is open source (Apache-2.0).
+8. Apple Silicon Macs only. State this wherever platform fit matters.
+9. What only Sideboard does: a local global board, plus an orchestrator other agents can drive over MCP.
+10. Sideboard is an agent IDE whose wedge is the orchestration tier: a file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The desktop has a file editor, a terminal, and a URL preview. `attach` returns to the harness session.
 
 **Needs proof that does not exist yet. Leave out until it does.**
 - Who uses Sideboard, usage numbers, customer outcomes or testimonials.
@@ -112,40 +111,41 @@
 - Guarantees or offers.
 - Support for any platform other than Apple Silicon Macs.
 - Table-stakes features as the lead: parallel worktrees, bring-your-own-subscription, a mobile companion, bots.
+- Running against a VPN-only API. Every rival already does that.
 
 ## 6. Page-by-page beat sheet
 Each page carries one ABT beat, one Moral line and one next action. None repeats another page's Backstory, and the call to action always follows the resolution.
 
-**Home** (Ruler/Manager). Steps 2 to 6, 8 and 10.
+**Home** (Ruler/Manager). Steps 2 to 7 and 9.
 1. Open on the Board: every agent, its task, its state.
 2. Put the local-only fact directly beneath it as the Guardian proof.
 3. Write one factual "But" on terminals, with its cause.
 4. Add one echo line of The Cloud Move in the footer band.
 5. Close on what the reader controls, then the Get started call to action.
 
-**How it works** (Ruler/Manager). Steps 6 and 7.
+**How it works** (Ruler/Manager). Step 6.
 - Walk the journey: worktree per agent, the Board states, the CLI, then phone, MCP and Slack reaching the same Mac.
 - Sections follow the Board states.
 
-**Boundary: what stays on your machine** (Guardian). Steps 3, 5, 8 and 9.
+**Boundary: what stays on your machine** (Guardian). Steps 3, 5, 7 and 8.
 1. One recognising line.
 2. Lead the "But" on the upload wall and on not being able to say what leaves the machine.
 3. State the checkable facts: nothing is uploaded, and a routing token and ciphertext are all that leave.
 4. Close on the reader's outcome: you can tell your security lead exactly what leaves.
 5. Moral: "A boundary anyone can read is a boundary you can trust."
 
-**Why local** (Outlaw hook, Ruler close). Steps 1, 4, 5 and 9.
+**Why local** (Outlaw hook, Ruler close). Steps 1, 4, 5 and 8.
 1. Open with a one-line hook.
 2. Tell The Cloud Move. Name The Rented Control Plane once. Show calm defiance.
 3. Close on what the reader controls: "The control room should live where the work does."
 
-**Fit test, "Use something else if..."** (Candid). Step 10.
+**Fit test, "Use something else if..."** (Candid). Step 9.
 - A plain list of when Sideboard is the wrong choice.
 - It must include Apple Silicon Macs only.
 - Add other cases only if the records state them. Never invent them.
 
-**Get started / docs** (Ruler/Manager). Steps 7 and 10.
-- Setup steps, including the route to a VPN-only API with nothing uploaded.
+**Get started / docs** (Ruler/Manager). Step 9.
+- Setup steps.
 - End on the ritual: open the Board, review the diff, approve, merge.
 - Take commands and steps only from real product material. If none is supplied, flag it and do not invent any.
 
@@ -157,7 +157,7 @@ Illustrations, not approved copy. Never reuse their wording as a claim you have 
 | Home hero | Every agent, its task, its state, on one board on your own Mac. | Take control of your AI chaos and supercharge your whole team! | State first, no hype. |
 | Boundary | Your repos and secrets stay on your Mac. A routing token and ciphertext are the only things that leave. | Don't worry, your code is totally safe with us. | Protective, not reassuring. |
 | Why local | Your control room shouldn't come with a subscription and an upload wall. | Cloud agent tools are a scam and their users are being fleeced. | Defiant, not ranting. |
-| Launch note | Sideboard now runs against VPN-only APIs with nothing uploaded. Here is the setup. | Huge news! Sideboard just changed everything! | Candid and Grounded. |
+| Launch note | Each agent now gets its own git worktree. Open the Board to see them. | Huge news! Sideboard just changed everything! | Candid and Grounded. |
 
 ## 8. Instructions for the rewriting agent
 1. **Inputs you need.** The current sideboard.build page list and copy, the real setup steps and commands, and the licence text. If any is missing, write around it and list it under Missing. Never invent commands, URLs, numbers or contact routes.
