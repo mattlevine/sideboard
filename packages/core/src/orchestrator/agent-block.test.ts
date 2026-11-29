@@ -460,6 +460,22 @@ describe('presented decisions', () => {
     expect(block?.reason).toBe('Complete "Publish post"');
   });
 
+  it('keeps required fields when the phone row is capped', () => {
+    const properties: Record<string, { type: string; title: string }> = {
+      body: { type: 'object', title: 'Body' },
+      slug: { type: 'string', title: 'Slug' },
+    };
+    for (const name of ['a', 'b', 'c', 'd', 'e', 'f']) properties[name] = { type: 'string', title: name.toUpperCase() };
+    const decision = decisionBlockFromInput('schema', {
+      needs_decision: true,
+      title: 'Publish post',
+      resource: { schema: { type: 'object', required: ['slug'], properties } },
+    })?.decision;
+    expect(decision?.fields?.map((field) => field.name)).toEqual(['slug', 'a', 'b', 'c', 'd', 'e']);
+    expect(decision?.fields?.[0]?.required).toBe(true);
+    expect(decision?.omitted).toEqual(['F']);
+  });
+
   it('keeps a marked decision after a later tool and drops an unmarked present', () => {
     expect(agentBlockAfterTurn({
       existing: null,

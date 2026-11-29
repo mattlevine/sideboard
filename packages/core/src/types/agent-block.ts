@@ -43,6 +43,8 @@ export interface AgentDecision {
   /** Short excerpt. The full document stays in the transcript. */
   summary?: string;
   fields?: AgentDecisionField[];
+  /** Scalar fields that did not fit on the phone row, required ones first. */
+  omitted?: string[];
 }
 
 /** Composer Allow / Deny while a tool waits on the user. */

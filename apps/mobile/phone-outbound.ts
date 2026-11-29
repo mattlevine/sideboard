@@ -210,11 +210,12 @@ export function usePhoneOutbound<T extends SendTranscript>(input: {
 
 /**
  * Schema submit from the Needs you list. Wording matches
- * `phoneSchemaSubmitText` in packages/core/src/remote/phone-outbound.ts.
+ * `phoneSchemaSubmitText` / `omittedFieldNote` in packages/core/src/remote/phone-outbound.ts.
  */
 export function schemaDecisionPrompt(
   title: string,
   fields: Array<{ label: string; value: string }>,
+  omitted?: string[],
 ): string {
   const name = title.replace(/\s+/g, ' ').trim() || 'the form';
   const lines = fields.map((field) => {
@@ -222,6 +223,14 @@ export function schemaDecisionPrompt(
     const value = field.value.replace(/\s+/g, ' ').trim().slice(0, 200);
     return `- ${label}: ${value || '—'}`;
   });
-  if (!lines.length) return `Submitted the schema form "${name}".`;
-  return `Submitted the schema form "${name}":\n${lines.join('\n')}`;
+  const names = (omitted ?? []).map((label) => label.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const shown = names.slice(0, 12);
+  const rest = names.length - shown.length;
+  const note = names.length
+    ? `Not shown on the phone: ${shown.join(', ')}${rest > 0 ? ` and ${rest} more` : ''}.`
+    : '';
+  const head = lines.length
+    ? `Submitted the schema form "${name}":\n${lines.join('\n')}`
+    : `Submitted the schema form "${name}".`;
+  return note ? `${head}\n${note}` : head;
 }

@@ -39,6 +39,15 @@ describe('phoneListDecision', () => {
         fields: [{ name: 'title', label: 'Title', required: true, value: 'Hello' }],
       }).fields,
     ).toEqual([{ name: 'title', label: 'Title', required: true, value: 'Hello' }]);
+    expect(
+      phoneListDecision({
+        kind: 'schema',
+        id: 'post',
+        title: 'Publish post',
+        fields: [{ name: 'title', label: 'Title', required: true, value: 'Hello' }],
+        omitted: ['Slug'],
+      }).omitted,
+    ).toEqual(['Slug']);
   });
 });
 

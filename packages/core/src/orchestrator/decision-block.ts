@@ -39,6 +39,7 @@ export function decisionIdentity(block: AgentBlock | null | undefined): string {
     decision.mode ?? '',
     decision.summary ?? '',
     fields,
+    (decision.omitted ?? []).join('\u0002'),
   ].join('\u0001');
 }
 
@@ -107,12 +108,15 @@ function fieldOptions(spec: Record<string, unknown>): string[] | undefined {
   return options.length ? options : undefined;
 }
 
-function schemaFields(input: Record<string, unknown>): AgentDecisionField[] {
+function schemaFields(input: Record<string, unknown>): {
+  fields: AgentDecisionField[];
+  omitted: string[];
+} {
   const resource = asRecord(input.resource);
   const schema =
     asRecord(resource?.schema) ?? asRecord(resource?.json_schema) ?? asRecord(input.schema);
   const props = asRecord(schema?.properties);
-  if (!props) return [];
+  if (!props) return { fields: [], omitted: [] };
   const required = new Set(
     Array.isArray(schema?.required)
       ? schema.required.filter((item): item is string => typeof item === 'string')
@@ -120,15 +124,14 @@ function schemaFields(input: Record<string, unknown>): AgentDecisionField[] {
   );
   const record = asRecord(input.record);
   const data = asRecord(record?.data) ?? asRecord(record?.fields) ?? {};
-  const fields: AgentDecisionField[] = [];
+  const candidates: AgentDecisionField[] = [];
   for (const [name, raw] of Object.entries(props)) {
-    if (fields.length >= MAX_DECISION_FIELDS) break;
     const spec = asRecord(raw) ?? {};
     const type = str(spec.type);
     if (type === 'object' || type === 'array') continue;
     const options = fieldOptions(spec);
     const value = fieldValue(data[name]);
-    fields.push({
+    candidates.push({
       name,
       label: fieldLabel(name, spec),
       ...(type ? { type } : {}),
@@ -137,7 +140,15 @@ function schemaFields(input: Record<string, unknown>): AgentDecisionField[] {
       ...(options ? { options } : {}),
     });
   }
-  return fields;
+  // Required fields stay on the phone when the row is capped.
+  const ordered = [
+    ...candidates.filter((field) => field.required),
+    ...candidates.filter((field) => !field.required),
+  ];
+  return {
+    fields: ordered.slice(0, MAX_DECISION_FIELDS),
+    omitted: ordered.slice(MAX_DECISION_FIELDS).map((field) => field.label),
+  };
 }
 
 /**
@@ -159,12 +170,14 @@ export function decisionBlockFromInput(
   const mode = oneLine(str(kind === 'artifact' ? input.type : input.mode), 20);
   let summary = '';
   let fields: AgentDecisionField[] | undefined;
+  let omitted: string[] | undefined;
   if (kind === 'artifact') {
     summary = decisionExcerpt(str(input.content));
     if (summary.toLowerCase() === title.toLowerCase()) summary = '';
   } else {
     const parsed = schemaFields(input);
-    if (parsed.length) fields = parsed;
+    if (parsed.fields.length) fields = parsed.fields;
+    if (parsed.omitted.length) omitted = parsed.omitted;
   }
   const reason = kind === 'schema' ? `Complete "${title}"` : `Acknowledge "${title}"`;
   return {
@@ -176,6 +189,7 @@ export function decisionBlockFromInput(
       ...(mode ? { mode } : {}),
       ...(summary ? { summary } : {}),
       ...(fields ? { fields } : {}),
+      ...(omitted ? { omitted } : {}),
     },
   };
 }

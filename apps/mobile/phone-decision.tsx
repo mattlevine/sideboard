@@ -56,6 +56,7 @@ export function DecisionFields({
     ? schemaDecisionPrompt(
         decision.title,
         fields.map((field) => ({ label: field.label, value: values[field.name] ?? '' })),
+        decision.omitted,
       )
     : decision.text;
   return (

@@ -46,6 +46,8 @@ export type PhoneListDecision = {
   summary?: string;
   text: string;
   fields?: PhoneDecisionField[];
+  /** Scalar fields that did not fit on this row. */
+  omitted?: string[];
 };
 
 /** Open PR waiting on this person's review. Same row the Needs you list shows beside a blocked chat. */

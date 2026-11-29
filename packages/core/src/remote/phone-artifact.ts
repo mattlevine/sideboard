@@ -307,6 +307,8 @@ export interface PhoneListDecision {
   summary?: string;
   text: string;
   fields?: PhoneDecisionField[];
+  /** Scalar fields that did not fit on this row. */
+  omitted?: string[];
 }
 
 /** Shape an agent decision for the phone list. Drops empty optional bits. */
@@ -321,10 +323,11 @@ export function phoneListDecision(decision: AgentDecision): PhoneListDecision {
       ...(field.options?.length ? { options: field.options } : {}),
     }))
     .filter((field) => field.name && field.label);
+  const omitted = decision.omitted?.map((label) => label.trim()).filter(Boolean);
   const text =
     decision.kind === 'artifact'
       ? phoneArtifactAckText(decision.title)
-      : phoneSchemaSubmitText(decision.title, []);
+      : phoneSchemaSubmitText(decision.title, [], omitted);
   return {
     kind: decision.kind,
     id: decision.id,
@@ -332,5 +335,6 @@ export function phoneListDecision(decision: AgentDecision): PhoneListDecision {
     ...(decision.summary?.trim() ? { summary: decision.summary.trim() } : {}),
     text,
     ...(fields?.length ? { fields } : {}),
+    ...(omitted?.length ? { omitted } : {}),
   };
 }

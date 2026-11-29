@@ -12,5 +12,8 @@ describe('phone decision prompts', () => {
         { label: 'Status', value: '   ' },
       ]),
     ).toBe('Submitted the schema form "Publish post":\n- Title: Hello\n- Status: —');
+    expect(phoneSchemaSubmitText('Publish post', [{ label: 'Title', value: 'Hello' }], ['Slug', 'F'])).toBe(
+      'Submitted the schema form "Publish post":\n- Title: Hello\nNot shown on the phone: Slug, F.',
+    );
   });
 });

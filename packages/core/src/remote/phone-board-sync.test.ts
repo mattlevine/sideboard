@@ -168,6 +168,21 @@ describe('phone board sync', () => {
     expect(phoneBoardKey(board({ orchestration: [required] }))).not.toBe(
       phoneBoardKey(board({ orchestration: [post] })),
     );
+    const trimmed = chat({
+      needsYou: true,
+      blockedReason: 'Acknowledge "Notes"',
+      decision: {
+        kind: 'schema',
+        id: 'post',
+        title: 'Publish post',
+        text: 'Submitted the schema form "Publish post".',
+        fields: [{ name: 'title', label: 'Title', value: 'Hello' }],
+        omitted: ['Slug'],
+      },
+    });
+    expect(phoneBoardKey(board({ orchestration: [trimmed] }))).not.toBe(
+      phoneBoardKey(board({ orchestration: [post] })),
+    );
   });
 
   it('ignores bookkeeping timestamps when the list itself is unchanged', () => {

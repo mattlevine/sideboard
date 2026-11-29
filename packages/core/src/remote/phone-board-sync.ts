@@ -53,6 +53,7 @@ function pendingKey(row: PhoneChatSummary): string {
       row.decision.summary ?? '',
       row.decision.text,
       fields,
+      (row.decision.omitted ?? []).join(','),
     ].join('\u0001');
   }
   return '';
