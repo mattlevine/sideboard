@@ -534,6 +534,8 @@ New worktrees run setup automatically (create / fork / stack layer) in the backg
 
 If the repo already has `.claude/skills/review/SKILL.md`, Review and **Customize guidelines…** use that file. Otherwise Sideboard copies `.sideboard/review.md` into the worktree’s `.context/review.md` (or seeds that file from the stock template). It does not create a review skill. Workspace-local chat scratch (plans, drops) lives under `.context/attachments/` — same idea as Conductor’s `.context` vs committed `.sideboard/` / `.claude/` config.
 
+When the user already asked to review, fix, and merge, follow [`.claude/skills/review-and-merge/SKILL.md`](.claude/skills/review-and-merge/SKILL.md) (`/review-and-merge`). `/review` still stops after the recommendation.
+
 ### Process skills
 
 When the same shape of work will happen again, write a Claude Code project skill at `.claude/skills/<name>/SKILL.md` and commit it. Sideboard’s composer `/name` expander, Claude Code, and `attach` all load that path — so the guide works outside Sideboard. Do not put new skills in `.sideboard/skills` (Sideboard still scans it; other agents do not). Point Codex/OpenCode at the file from `AGENTS.md`. Optional: symlink `.cursor/skills/<name>` to the Claude skill.
