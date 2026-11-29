@@ -3809,6 +3809,12 @@ mark.chat-search-hit.chat-search-current {
   transform: rotate(90deg);
 }
 
+/* Session content opens above the footer control, so the mark points up. */
+.turn-chevron.above,
+.turn-chevron.above.open {
+  transform: rotate(-90deg);
+}
+
 .turn-summary:not(:hover):not(:focus-visible) .turn-chevron {
   opacity: 0;
 }

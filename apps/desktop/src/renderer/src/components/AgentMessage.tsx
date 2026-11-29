@@ -153,9 +153,9 @@ function traceHeader(
   return { text: thoughtLabel(spanMs) };
 }
 
-function TurnChevron({ open }: { open: boolean }) {
+function TurnChevron({ open, above = false }: { open: boolean; above?: boolean }) {
   return (
-    <span className={`turn-chevron${open ? ' open' : ''}`} aria-hidden>
+    <span className={`turn-chevron${open ? ' open' : ''}${above ? ' above' : ''}`} aria-hidden>
       <svg viewBox="0 0 12 12" width="10" height="10">
         <path
           d="M4.25 2.4 8.5 6 4.25 9.6"
@@ -671,8 +671,8 @@ export function AgentMessage({
                 title={sessionOpen ? 'Hide thinking and tools' : 'Show thinking and tools'}
                 onClick={() => setSessionOpen((open) => !open)}
               >
+                <TurnChevron open={sessionOpen} above />
                 <span>Session</span>
-                <TurnChevron open={sessionOpen} />
               </button>
             )}
             {durationLabel && (
