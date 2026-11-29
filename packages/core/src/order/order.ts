@@ -86,9 +86,9 @@ export interface SetOrderDependencyInput {
     label?: string | null;
   };
   hold: string;
-  /** Shell command when checkKind is command (default). */
+  /** Shell command when checkKind is command; named Review outcome when review-tab. */
   check?: string | null;
-  /** `command` or `ci-green` (subject PR CI must be green). */
+  /** `command`, `ci-green` (subject PR CI green), or `review-tab` (Review tab approves). */
   checkKind?: string | null;
   note?: string | null;
   createdByThreadId?: string | null;
