@@ -9,9 +9,10 @@ import {
   markWorkingChains,
   cycleDependencyMessage,
   dependencyIdentity,
-  assertOrderCommandChecks,
+  assertOrderStepChecks,
   dependencyWouldCycle,
   executionSlice,
+  normalizeOrderCheck,
   normalizeOrderTarget,
   orderEdgeTouches,
   orderSnapshotFromThread,
@@ -85,8 +86,10 @@ export interface SetOrderDependencyInput {
     label?: string | null;
   };
   hold: string;
-  /** Shell command that must exit 0 in the subject worktree once the gate is met. */
+  /** Shell command when checkKind is command (default). */
   check?: string | null;
+  /** `command` or `ci-green` (subject PR CI must be green). */
+  checkKind?: string | null;
   note?: string | null;
   createdByThreadId?: string | null;
   planId?: string | null;
@@ -150,8 +153,10 @@ function asEdge(value: unknown): OrderEdge | null {
   if (!waitsOn || !subject) return null;
   if (row.gate !== 'in-main' && row.gate !== 'in-prod') return null;
   if (row.hold !== 'start' && row.hold !== 'merge') return null;
-  const check =
-    typeof row.check === 'string' && row.check.trim() ? row.check.trim().slice(0, 500) : undefined;
+  const normalized = normalizeOrderCheck({
+    check: typeof row.check === 'string' ? row.check : null,
+    checkKind: typeof row.checkKind === 'string' ? row.checkKind : null,
+  });
   return {
     id: row.id,
     waitsOn,
@@ -159,7 +164,8 @@ function asEdge(value: unknown): OrderEdge | null {
     subject,
     hold: row.hold,
     ...(row.loop === true ? { loop: true } : {}),
-    ...(check ? { check } : {}),
+    ...(normalized.check ? { check: normalized.check } : {}),
+    ...(normalized.checkKind ? { checkKind: normalized.checkKind } : {}),
     note: typeof row.note === 'string' ? row.note.slice(0, 400) : '',
     createdByThreadId: row.createdByThreadId?.trim() || null,
     createdAt: typeof row.createdAt === 'string' ? row.createdAt : new Date().toISOString(),
@@ -280,12 +286,12 @@ export function setOrderPlan(input: {
   return plan;
 }
 
-export function executeOrderPlan(ownerThreadId?: string): {
+export async function executeOrderPlan(ownerThreadId?: string): Promise<{
   plan: OrderPlan;
   start: PlanWork[];
   waiting: PlanWork[];
   mergeHeld: PlanWork[];
-} {
+}> {
   const file = readFile();
   const current = planByOwner(file, ownerThreadId);
   if (!current) throw new Error('set_plan first. This chat has no plan yet.');
@@ -297,7 +303,7 @@ export function executeOrderPlan(ownerThreadId?: string): {
   const ids = new Set(edges.map((edge) => edge.id));
   const rows = resolveOrchestrationGates(file.plans, file.edges, threads, file.marks);
   const planRows = rows.filter((row) => ids.has(row.id));
-  assertOrderCommandChecks(planRows, threads);
+  await assertOrderStepChecks(planRows, threads);
   const plan: OrderPlan = { ...current, status: 'active', updatedAt: new Date().toISOString() };
   const index = file.plans.findIndex((row) => row.id === current.id);
   file.plans[index] = plan;
@@ -411,7 +417,7 @@ export function setOrderDependency(
     throw new Error(cycleDependencyMessage(draft));
   }
   const loop = dependencyWouldCycle(scoped, draft);
-  const check = input.check?.trim().slice(0, 500) || undefined;
+  const normalized = normalizeOrderCheck({ check: input.check, checkKind: input.checkKind });
   const edge: OrderEdge = {
     id: randomUUID(),
     planId: plan.id,
@@ -420,7 +426,8 @@ export function setOrderDependency(
     subject,
     hold,
     ...(loop ? { loop: true } : {}),
-    ...(check ? { check } : {}),
+    ...(normalized.check ? { check: normalized.check } : {}),
+    ...(normalized.checkKind ? { checkKind: normalized.checkKind } : {}),
     note: input.note?.trim().slice(0, 400) ?? '',
     createdByThreadId: input.createdByThreadId?.trim() || null,
     createdAt: new Date().toISOString(),

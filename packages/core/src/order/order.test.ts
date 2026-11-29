@@ -339,13 +339,13 @@ describe('order of operations', () => {
       hold: 'merge',
     }).edge;
     expect(getOrderPlan()?.status).toBe('draft');
-    const ran = executeOrderPlan();
+    const ran = await executeOrderPlan();
     expect(ran.plan.status).toBe('active');
     expect(ran.start.map((step) => step.target.ref)).toEqual(['1', '2']);
     expect(ran.waiting).toHaveLength(0);
     expect(ran.mergeHeld.map((step) => step.target.ref)).toEqual(['2']);
     satisfyOrderDependency(edge.id, true);
-    const clear = executeOrderPlan();
+    const clear = await executeOrderPlan();
     expect(clear.start.map((step) => step.target.ref)).toEqual(['2']);
     expect(clear.waiting).toHaveLength(0);
     expect(clear.mergeHeld).toHaveLength(0);
@@ -360,7 +360,7 @@ describe('order of operations', () => {
       subject: { kind: 'pr', ref: '71', label: 'Reporting' },
       hold: 'start',
     });
-    const ran = executeOrderPlan();
+    const ran = await executeOrderPlan();
     expect(ran.start.map((step) => step.target.ref)).toEqual(['70']);
     expect(ran.waiting.map((step) => step.target.ref)).toEqual(['71']);
     expect(ran.mergeHeld).toHaveLength(0);
@@ -383,7 +383,7 @@ describe('order of operations', () => {
       subject: { kind: 'pr', ref: '3', label: 'Billing' },
       hold: 'start',
     }).edge;
-    const ran = executeOrderPlan();
+    const ran = await executeOrderPlan();
     expect(ran.start.map((step) => step.target.ref).sort()).toEqual(['1', '2']);
     expect(ran.waiting.map((step) => step.target.ref)).toEqual(['3']);
     expect(ran.mergeHeld).toHaveLength(0);
@@ -393,7 +393,7 @@ describe('order of operations', () => {
     expect(held).toContain('Do not start:');
     expect(held).not.toContain('Do not merge:');
     satisfyOrderDependency(startEdge.id, true);
-    const open = executeOrderPlan();
+    const open = await executeOrderPlan();
     expect(open.waiting).toHaveLength(0);
     expect(open.start.map((step) => step.target.ref).sort()).toEqual(['1', '3']);
     expect(open.mergeHeld.map((step) => step.target.ref)).toEqual(['3']);
@@ -418,7 +418,7 @@ describe('order of operations', () => {
       subject: { kind: 'pr', ref: '1' },
       hold: 'start',
     });
-    const ran = executeOrderPlan();
+    const ran = await executeOrderPlan();
     expect(ran.start.map((step) => step.target.ref).sort()).toEqual(['1', '2']);
     expect(ran.waiting).toHaveLength(0);
     expect(ran.mergeHeld.map((step) => step.target.ref)).toEqual(['2']);
@@ -626,7 +626,7 @@ describe('order of operations', () => {
       check: 'exit 1',
     }).edge;
     expect(edge.check).toBe('exit 1');
-    const ran = executeOrderPlan();
+    const ran = await executeOrderPlan();
     expect(ran.plan.status).toBe('active');
     expect(ran.waiting.map((step) => step.label)).toEqual(['App']);
     expect(getOrderPlan()?.status).toBe('active');
@@ -645,7 +645,7 @@ describe('order of operations', () => {
       check: 'echo boom >&2; exit 7',
     }).edge;
     satisfyOrderDependency(edge.id, true);
-    expect(() => executeOrderPlan()).toThrow(/Check failed for App: exit 7: boom/);
+    await expect(executeOrderPlan()).rejects.toThrow(/Check failed for App: exit 7: boom/);
     expect(getOrderPlan()?.status).toBe('draft');
   });
 
@@ -662,7 +662,7 @@ describe('order of operations', () => {
       check: 'exit 0',
     }).edge;
     satisfyOrderDependency(edge.id, true);
-    const ran = executeOrderPlan();
+    const ran = await executeOrderPlan();
     expect(ran.plan.status).toBe('active');
     expect(ran.start.map((step) => step.label)).toContain('App');
     expect(ran.mergeHeld).toHaveLength(0);
