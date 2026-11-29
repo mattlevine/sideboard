@@ -34,7 +34,7 @@ What is still Sideboard's:
 | A phone app people can install | Orca (App Store, Android APK), Conductor (iOS), ChatGPT and Claude apps | TestFlight link ships on the site and in Settings → Remote. No App Store or Play listing yet. Source docs remain for contributors. |
 | Push on a relay you host | Orca, Codex, Claude, Multica channels | The Sideboard relay pushes when a chat needs you, a turn finishes, or a chat fails. A custom relay does not. Alerts name the Mac and carry no message text. |
 | Agents keep working with the laptop closed | Orca and Emdash (SSH, your VPS), Codex (Remote SSH), Conductor / Cursor / Claude (their cloud) | Always this Mac. A connected phone keeps it awake with the lid closed on power. |
-| Many harnesses | Orca 27, Emdash 34, Superset "any CLI", Multica 31 | Four coding harnesses plus Brightsy. Each is a hand-written adapter. |
+| Many harnesses | Orca 27, Emdash 34, Superset "any CLI", Multica 31 | Four hand-written coding harnesses plus Brightsy, plus one ACP adapter (Gemini CLI and Copilot CLI via `acp-harness.ts`, AgentKind `acp`). Item 6 **Done when** met. |
 | Work that starts from an event | Conductor Cloud routines (webhook trigger, per a third-party migration guide), Multica (CI finish, inbox) | Ticket-assigned (and related) event triggers ship on this Mac (PR 424 / event-ticket-assign). GitHub wakes remain information-only. Clock automations remain. A chat can register its own follow-up for CI or a time. Agent-written listeners are still item 7 step 2. Codex automations are clock-only too. |
 | Search across past chats | Orca (transcript search), Conductor (`run_sql`) | Find remains one open chat. MCP `search_chats` and History UIs (Settings → History, phone History) full-text-search stored transcripts (**Done when** met). |
 | Company controls | Conductor Enterprise (provisioning, security controls) | No audit log and no managed policy. Agents run as the local user. |
@@ -136,17 +136,7 @@ The README, the site, [COMPARE.md](COMPARE.md), and [safety.md](system/safety.md
 
 ### 6. Agent Client Protocol adapter (decided)
 
-Peers list dozens of agents. Sideboard adds each by hand, and has four coding harnesses.
-
-- Add one adapter that speaks the Agent Client Protocol. Gemini CLI, GitHub Copilot CLI, Cursor's CLI, Grok, Amp, Kiro, and about forty others implement it.
-- It is a runner, like `claude-runner.ts` and `cursor-runner.ts`: it takes a turn request on stdin, runs the harness as a subprocess, and prints events as lines. `AgentAdapter.buildTurn` and `parseEvent` stay as they are.
-- The runner hands the Sideboard MCP server to the harness when it opens the session, so an ACP harness gets the board, `ask_user`, and orchestration tools.
-- `AgentKind` gains one kind. Which harness it launches is a setting, with a short built-in list to start.
-- The hand-written adapters stay first-class and keep `attach`, plan usage meters, and their own session resume.
-- An ACP harness resumes a session only when it reports that it can load one. When it cannot, the runner replays the transcript into a new session (it does not stay alive between turns).
-- `attach` is hidden for an ACP harness. It ships without it.
-
-**Done when** Gemini CLI and Copilot CLI each run a worktree turn, appear on the board, and can be a child of an orchestration chat.
+Done (shipped path via `packages/core/src/agents/acp-harness.ts`, AgentKind `acp`, in PR 404 / merge `7468cec1`). Gemini CLI and Copilot CLI are the built-in ACP harnesses: each runs a worktree turn, appears on the board, and can be a child of an orchestration chat. One adapter speaks ACP over stdio (`acp-runner.ts`); which CLI launches is the harness id. The runner hands the Sideboard MCP server to the harness so it gets the board, `ask_user`, and orchestration tools. Hand-written adapters stay first-class and keep `attach`. An ACP harness resumes with `loadSession` only when it reports that it can; otherwise the runner replays the transcript into a new session. `attach` stays hidden for ACP. **Done when** is met: Gemini CLI and Copilot CLI each run a worktree turn, appear on the board, and can be a child of an orchestration chat.
 
 ### 7. Automations that start from an event
 
@@ -239,7 +229,7 @@ Steps 2 and 3 are the change the post describes, and they wait on open decision 
 
 1. **How to learn what is used.** Opt-in anonymous counts, or interviews. Without one, the next roadmap has the same blind spot.
 2. **Where this is tracked.** Items 1–4 are small enough to file as issues now.
-3. **Which of items 5 and 6 goes first.** They do not depend on each other. Item 6 is the smaller change.
+3. **Which of items 5 and 6 goes first.** Settled by shipping: item 6 is Done (ACP adapter on origin/main). Item 5 stays deferred — desktop-as-client (step 1) is still missing. They did not depend on each other.
 4. **Whether a sandbox can be a host.** The desktop cannot open another host today, and `sideboard serve` has no Linux vault. Both are item 5. A sandbox someone else starts is usable only after those two. Checkpoint and clone, and agents that start machines themselves, need Sideboard to provision a machine, which item 5 rules out.
 5. **Whether permissions ever leave the machine.** Today one person owns the machine and agents run as that user. The sketch's shared filesystem with access control matters only when a team shares a fleet. The shared team board under Later is the first place that comes up.
 6. **Whether the conversation becomes the desktop's main surface.** Item 11 steps 2 and 3 change what a reply is. The sketch's claim is that apps which do not make that change will not last. Finished-turn "Worked for …" headers stay inline in the chat.
