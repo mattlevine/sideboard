@@ -356,8 +356,8 @@ export function agentBlockFields(thread: {
 }
 
 /**
- * Mid-turn mark. Permission and reported prompts stay on screen.
- * A call without needs_decision does not write a block.
+ * Mid-turn mark. Permission, reported, and an ask whose choices live on
+ * the block stay on screen. A call without needs_decision does not write.
  */
 export function stampPresentedDecision(
   threadId: string | undefined,
@@ -371,7 +371,14 @@ export function stampPresentedDecision(
   try {
     const thread = readThread(id);
     if (!thread || thread.status === 'archived') return;
-    if (thread.agentBlock?.source === 'permission' || thread.agentBlock?.source === 'reported') return;
+    const current = thread.agentBlock;
+    if (
+      current?.source === 'permission' ||
+      current?.source === 'reported' ||
+      (current?.source === 'ask_user' && current.questions?.length)
+    ) {
+      return;
+    }
     const next = preferDecisionStamp(thread.agentBlock, block);
     if (
       thread.agentBlock?.source === next.source &&

@@ -154,6 +154,20 @@ describe('phone board sync', () => {
     expect(phoneBoardKey(board({ orchestration: [notes] }))).not.toBe(
       phoneBoardKey(board({ orchestration: [post] })),
     );
+    const required = chat({
+      needsYou: true,
+      blockedReason: 'Acknowledge "Notes"',
+      decision: {
+        kind: 'schema',
+        id: 'post',
+        title: 'Publish post',
+        text: 'Submitted the schema form "Publish post".',
+        fields: [{ name: 'title', label: 'Title', value: 'Hello', required: true, type: 'string' }],
+      },
+    });
+    expect(phoneBoardKey(board({ orchestration: [required] }))).not.toBe(
+      phoneBoardKey(board({ orchestration: [post] })),
+    );
   });
 
   it('ignores bookkeeping timestamps when the list itself is unchanged', () => {

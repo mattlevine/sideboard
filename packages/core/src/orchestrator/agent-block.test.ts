@@ -509,6 +509,20 @@ describe('presented decisions', () => {
     })).toBe(permission);
   });
 
+  it('keeps an ask whose choices live only on the block', () => {
+    const ask = {
+      ...makeAgentBlock('ask_user', 'Asked the user: Which API?', 't'),
+      onScreen: true,
+      questions: [{ question: 'Which API?', options: [{ label: 'REST' }] }],
+    };
+    expect(agentBlockAfterTurn({
+      existing: ask,
+      parts: [artifact],
+      planMode: false,
+      failed: false,
+    })).toBe(ask);
+  });
+
   it('does not treat a nested present as the decision', () => {
     expect(agentBlockAfterTurn({
       existing: null,
@@ -554,8 +568,22 @@ describe('presented decisions', () => {
         artifact_id: 'other',
       });
       expect(readThread(thread.id)?.agentBlock?.source).toBe('permission');
+      writeAgentBlock(thread.id, {
+        ...makeAgentBlock('ask_user', 'Asked the user: Which API?'),
+        onScreen: true,
+        questions: [{ question: 'Which API?', options: [{ label: 'REST' }] }],
+      });
+      stampPresentedDecision(thread.id, 'artifact', {
+        needs_decision: true,
+        title: 'Notes',
+        type: 'markdown',
+        content: 'Ship the notes.',
+        artifact_id: 'notes',
+      });
+      expect(readThread(thread.id)?.agentBlock?.source).toBe('ask_user');
+      expect(readThread(thread.id)?.agentBlock?.questions?.[0]?.question).toBe('Which API?');
       stampPresentedDecision(thread.id, 'artifact', { title: 'Quiet', type: 'markdown', content: 'x' });
-      expect(readThread(thread.id)?.agentBlock?.source).toBe('permission');
+      expect(readThread(thread.id)?.agentBlock?.source).toBe('ask_user');
     } finally {
       invalidateThreadListCache();
       vi.unstubAllEnvs();
