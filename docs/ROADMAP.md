@@ -174,13 +174,7 @@ Settings → History (PR 440 / merge `47dc5cee`) and phone History (PR 439 / mer
 
 ### 9. Plans that know when a step is done
 
-Orca's tasks carry status and gates. Sideboard's plans carry dependencies.
-
-- A plan step names its check: CI green, a test command passes, or a review tab approves.
-- A spend limit per orchestration chat. Token counts are already recorded per chat.
-- `list_peers` / `send_to_peer`, already listed as a follow-up in [agent-orchestration.md](system/agent-orchestration.md).
-- A step can require review by a different harness than the one that wrote the change. The Review tab already opens a second chat on the same checkout.
-- **Done when** `execute_plan` stops at a failed check and reports the reason.
+Done (shipped in PRs 442–447). Orca's tasks carry status and gates; Sideboard's plans carry dependencies plus checks. A plan step can name a command check (PR 442), require the subject PR's CI to be green (PR 443), or require a Review-tab approval (PR 444). An orchestration plan can set a spend limit or token budget (PR 445); `execute_plan` stops when the owner chat is at or over it. Worktree MCP `list_peers` and `send_to_peer` ship in PR 446 (sibling chats on the same checkout or plan; information-only notes). A step can require review by a different harness than the one that wrote the change via `checkDifferentHarness` with `checkKind=review-tab` (PR 447). **Done when** is met: `execute_plan` stops at a failed check (command / CI / review-tab / different-harness) and reports the reason; spend limit and peers are shipped.
 
 ### 10. One list of what needs you
 
