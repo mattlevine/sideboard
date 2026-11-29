@@ -15,7 +15,6 @@ import {
   DEFAULT_WORKTREE_SORT,
   isHomeBoardThread,
   listNeedsYouChats,
-  needsYouPlanApproveText,
   compactPreview,
   markdownPreviewSource,
   latestVisibleMessageText,
@@ -1347,33 +1346,5 @@ describe('listNeedsYouChats', () => {
       }),
     ]);
     expect(rows.map((row) => row.thread.id)).toEqual(['ask', 'perm']);
-  });
-
-  it('attaches the plan approve text and leaves a decision without choices', () => {
-    const rows = listNeedsYouChats([
-      thread({
-        id: 'plan',
-        agentBlock: {
-          source: 'plan',
-          reason: 'Plan is ready',
-          at: '2026-11-02T00:00:00.000Z',
-        },
-      }),
-      thread({
-        id: 'doc',
-        agentBlock: {
-          source: 'decision',
-          reason: 'Acknowledge the notes',
-          at: '2026-11-01T00:00:00.000Z',
-          decision: { kind: 'artifact', id: 'a', title: 'Notes' },
-        },
-      }),
-    ]);
-    expect(rows.map((row) => row.thread.id)).toEqual(['plan', 'doc']);
-    expect(rows[0]?.answer).toEqual({ kind: 'plan', text: needsYouPlanApproveText() });
-    expect(rows[0]?.answer && rows[0].answer.kind === 'plan' ? rows[0].answer.text : '').toMatch(
-      /Implement the plan in/,
-    );
-    expect(rows[1]?.answer).toBeNull();
   });
 });

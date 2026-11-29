@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Thread, Workspace } from '@sideboard-ai/core';
+import type { AgentDecision, Thread, Workspace } from '@sideboard-ai/core';
 import {
   formatPlanQuestionAnswers,
   type PlanQuestion,
@@ -8,7 +8,8 @@ import {
 import { workspaceNameLabel, worktreeAnchorLabel } from '@sideboard/worktree-labels';
 import { threadDisplayTitle } from '../lib/global-workspace';
 import type { NeedsYouChat } from '../lib/home-board';
-import { approveNeedsYouPlan, sendNeedsYouMessage } from '../lib/composer-send';
+import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from '../lib/composer-send';
+import { NeedsYouDecision } from './NeedsYouDecision';
 import { ToolPermissionBar } from './ToolPermissionBar';
 
 function relativeTime(iso: string, now = Date.now()): string {
@@ -69,7 +70,17 @@ function needsYouSubject(row: NeedsYouChat<Thread>): string {
   }
   if (answer?.kind === 'permission') return answer.permission.title?.trim() || row.reason.trim();
   if (answer?.kind === 'plan') return row.reason.trim();
+  if (answer?.kind === 'decision') return answer.decision.title.trim() || row.reason.trim();
   return row.reason.trim();
+}
+
+/** The stamped reason already says Acknowledge "Title" or Complete "Title". */
+function decisionReasonEchoesTitle(reason: string, decision: AgentDecision): boolean {
+  const text = reason.trim();
+  const name = decision.title.trim();
+  if (!text || !name) return false;
+  const expected = decision.kind === 'schema' ? `Complete "${name}"` : `Acknowledge "${name}"`;
+  return text === expected;
 }
 
 function reasonWorthShowing(title: string, reason: string): boolean {
@@ -104,7 +115,7 @@ export function NeedsYouList({
       <div className="board-body is-empty">
         <div className="chat-empty">
           <h3>Nothing needs you</h3>
-          <p>Questions, plans, and permissions show up here. Answer them without opening the chat.</p>
+          <p>Questions, plans, permissions, and decisions show up here. Answer them without opening the chat.</p>
         </div>
       </div>
     );
@@ -143,11 +154,13 @@ function NeedsYouRow({
   const place = needsYouPlace(row.thread, workspaces);
   const worktreeName = place.worktree;
   const chatName = place.chat;
+  const answer = row.answer;
   const subject = needsYouSubject(row);
   const showSubject = Boolean(subject) && subject !== chatName && subject !== worktreeName;
   const open = () => onOpenThread(row.thread.id);
   const showReason = reasonWorthShowing(showSubject ? subject : chatName, row.reason)
-    && row.reason.trim() !== worktreeName;
+    && row.reason.trim() !== worktreeName
+    && !(answer?.kind === 'decision' && decisionReasonEchoesTitle(row.reason, answer.decision));
 
   async function send(text: string) {
     if (busy || sent) return;
@@ -177,7 +190,20 @@ function NeedsYouRow({
     }
   }
 
-  const answer = row.answer;
+  async function submitDecision(fields?: Array<{ label: string; value: string }>) {
+    if (busy || sent || row.answer?.kind !== 'decision') return;
+    setBusy(true);
+    setError('');
+    try {
+      await submitNeedsYouDecision(row.thread.id, row.answer.decision, fields);
+      setSent(true);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  }
+
   const permissionDetail =
     answer?.kind === 'permission' && answer.permission.detail && answer.permission.detail !== row.reason
       ? answer.permission.detail
@@ -239,6 +265,14 @@ function NeedsYouRow({
         </div>
       ) : answer?.kind === 'ask' ? (
         <NeedsYouAsk questions={answer.questions} reason={row.reason} busy={busy} onSend={(text) => void send(text)} />
+      ) : answer?.kind === 'decision' ? (
+        <NeedsYouDecision
+          key={`${answer.decision.kind}:${answer.decision.id}`}
+          decision={answer.decision}
+          reason={row.reason}
+          busy={busy}
+          onSubmit={(fields) => void submitDecision(fields)}
+        />
       ) : null}
       {error ? <p className="needs-you-error">{error}</p> : null}
     </article>

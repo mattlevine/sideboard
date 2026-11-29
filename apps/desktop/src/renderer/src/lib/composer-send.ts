@@ -1,6 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import type { ThreadAttachment } from '@sideboard-ai/core';
-import { needsYouPlanApproveText } from '@sideboard/home-board';
+import type { AgentDecision, ThreadAttachment } from '@sideboard-ai/core';
+import { needsYouDecisionText, needsYouPlanApproveText } from '@sideboard/home-board';
 import {
   joinSteerPrompt,
   openUserText,
@@ -240,6 +240,19 @@ export async function approveNeedsYouPlan(threadId: string): Promise<void> {
   if (!threadId) return;
   await window.sideboard.setThreadOptions(threadId, { planMode: false });
   await sendNeedsYouMessage(threadId, needsYouPlanApproveText());
+}
+
+/**
+ * Acknowledge an artifact or submit a schema form from Home.
+ * Same text the phone list sends. Does not open the chat.
+ */
+export async function submitNeedsYouDecision(
+  threadId: string,
+  decision: Pick<AgentDecision, 'kind' | 'title' | 'omitted'>,
+  fields?: Array<{ label: string; value: string }>,
+): Promise<void> {
+  if (!threadId) return;
+  await sendNeedsYouMessage(threadId, needsYouDecisionText(decision, fields));
 }
 
 /** Plan-question reply. Shows the pending bubble, then sends that text as-is. */

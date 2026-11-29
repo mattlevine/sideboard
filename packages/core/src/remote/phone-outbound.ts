@@ -1,7 +1,7 @@
 /**
- * Prompts the phone sends when a person clears an artifact or schema
- * decision from the Needs you list. The message goes to that chat.
- * The next user turn clears the decision block.
+ * Prompts sent when a person clears an artifact or schema decision from
+ * Needs you. The phone list and desktop Home send this same text. The
+ * message goes to that chat. The next user turn clears the decision block.
  */
 
 /** Acknowledge an artifact without opening the transcript. */
