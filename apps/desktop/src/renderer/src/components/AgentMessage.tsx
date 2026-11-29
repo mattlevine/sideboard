@@ -153,9 +153,9 @@ function traceHeader(
   return { text: thoughtLabel(spanMs) };
 }
 
-function TurnChevron({ open, above = false }: { open: boolean; above?: boolean }) {
+function TurnChevron({ open }: { open: boolean }) {
   return (
-    <span className={`turn-chevron${open ? ' open' : ''}${above ? ' above' : ''}`} aria-hidden>
+    <span className={`turn-chevron${open ? ' open' : ''}`} aria-hidden>
       <svg viewBox="0 0 12 12" width="10" height="10">
         <path
           d="M4.25 2.4 8.5 6 4.25 9.6"
@@ -551,6 +551,18 @@ export function AgentMessage({
 
   return (
     <div className={`agent-msg${streaming ? ' streaming' : ''}`}>
+      {showSession && (
+        <button
+          type="button"
+          className={`turn-summary session${sessionOpen ? ' open' : ''}`}
+          aria-expanded={sessionOpen}
+          title={sessionOpen ? 'Hide thinking and tools' : 'Show thinking and tools'}
+          onClick={() => setSessionOpen((open) => !open)}
+        >
+          <span className="turn-summary-text">Session</span>
+          <TurnChevron open={sessionOpen} />
+        </button>
+      )}
       {phases.map((phase, i) => {
         if (phase.kind === 'text') {
           if (hideAnswer || toolsOnly) return null;
@@ -653,8 +665,7 @@ export function AgentMessage({
       )}
 
       {!toolsOnly &&
-        (showSession ||
-        durationLabel ||
+        (durationLabel ||
         usage ||
         occupancyTokens != null ||
         chips.length > 0 ||
@@ -663,18 +674,6 @@ export function AgentMessage({
         onForkWorkspace) && (
         <div className="msg-footer">
           <div className="msg-footer-left">
-            {showSession && (
-              <button
-                type="button"
-                className={`msg-session${sessionOpen ? ' open' : ''}`}
-                aria-expanded={sessionOpen}
-                title={sessionOpen ? 'Hide thinking and tools' : 'Show thinking and tools'}
-                onClick={() => setSessionOpen((open) => !open)}
-              >
-                <TurnChevron open={sessionOpen} above />
-                <span>Session</span>
-              </button>
-            )}
             {durationLabel && (
               <span className={`msg-age${startedAt != null || streaming ? ' live' : ''}`}>
                 {durationLabel}
