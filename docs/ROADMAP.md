@@ -48,7 +48,7 @@ The post describes a hosted platform with many tenants. Sideboard is a local app
 
 | Part | What the post says | What Sideboard has | Where it goes |
 |------|--------------------|--------------------|---------------|
-| Session and conversation | The person talks to a conversation, like a Slack channel or an email thread. The agent posts to it with a tool call. The session and its tool calls are for debugging. | The phone chat shows what the person and the agent wrote and one activity line, not the tool calls. Slack and Brightsy get the finished reply, not the transcript. `ask_user`, `present_artifact`, and `slack_post` are tool calls aimed at a person. The desktop chat is the session, with thinking and tool calls collapsed. | Item 11 |
+| Session and conversation | The person talks to a conversation, like a Slack channel or an email thread. The agent posts to it with a tool call. The session and its tool calls are for debugging. | The phone chat shows what the person and the agent wrote and one activity line, not the tool calls. Slack and Brightsy get the finished reply, not the transcript. `ask_user`, `present_artifact`, and `slack_post` are tool calls aimed at a person. A finished desktop turn shows the agent's narration. The session opens in one click. | Item 11 |
 | Inbox | People work a queue of approvals and questions and stop reading conversations. The queue also holds small apps for reviewing work in progress. | The phone and desktop Home each list the pending question, plan, or permission and answer it without opening the chat. The row names the worktree and the chat. A list that covers every host waits on item 5. | Item 10 |
 | Listeners and monitors | An agent defines its own stream of outside events and a filter over it, as code or as an agent, without waiting for the platform to support that source. | Clock automations, a chat's own follow-up for CI or a time, an opt-in poll for failing checks and review requests, and Slack Listen. Every source is built in. | Item 7, step 2 |
 | Agents as actors | Each harness gets its own runtime, so different agent loops share one backend and an agent can write its own extensions. An agent's definition is separate from its instances and sessions. Narrow agents are preferred to one agent that holds every tool. | A turn spawns a harness process and that process exits. The next turn resumes it by session id. Four adapters share the host. An agent can write a skill into the repo. | Later: agent definitions. A long-lived runtime is not planned |
@@ -201,17 +201,17 @@ What exists:
 - The phone chat leaves out tool calls. It shows what the person and the agent wrote, and one activity line.
 - Slack and Brightsy receive the finished reply, not the transcript.
 - `ask_user`, `present_artifact`, `present_schema`, and `slack_post` are tool calls whose output is for a person.
-- The desktop chat collapses thinking and tool calls into "Worked for …" blocks and leaves the agent's text visible.
+- A finished desktop turn shows the agent's narration. Thinking and tool calls stay out of the column until the person opens the session.
 
 What is missing:
 
-- The desktop chat is still the session, in order. The collapsed blocks sit in the same column as the answer.
+- The desktop chat is still the session. Opening it shows thinking and tool calls in the same column as the answer.
 - What reaches the person is whatever text the agent wrote. An agent has no tool that says "this part is for the person".
 - A conversation belongs to one chat. An orchestrator and its children are separate transcripts, read one at a time.
 
 Steps:
 
-1. **Hide the collapsed trace.** A finished turn already folds thinking and tool calls into "Worked for …" headers. This step removes those headers from the column and keeps the session one click away. The agent's own narration stays, which is also what the phone shows. This does not separate a conversation from a session.
+1. **Hide the collapsed trace.** Done. A finished turn no longer shows "Worked for …" or "Thought …" headers in the column. The agent's narration stays, which is also what the phone shows. One control on the turn opens the session (thinking and tool calls). This does not separate a conversation from a session.
 2. **A tool the agent calls to post to the person.** When a turn uses it, that post is the reply. `get_turn_result`, the Slack and Brightsy reply, and the phone transcript all take the last agent message today, so each of them has to prefer the post. A harness that never calls it behaves as it does today. The tool joins every harness's cached prefix, which [agent-orchestration.md](system/agent-orchestration.md) keeps small, and the worktree playbook has to mention it.
 3. **One conversation per piece of work.** An orchestrator and its children all post into it.
 

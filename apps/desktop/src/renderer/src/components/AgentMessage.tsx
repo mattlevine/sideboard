@@ -153,6 +153,23 @@ function traceHeader(
   return { text: thoughtLabel(spanMs) };
 }
 
+function TurnChevron({ open }: { open: boolean }) {
+  return (
+    <span className={`turn-chevron${open ? ' open' : ''}`} aria-hidden>
+      <svg viewBox="0 0 12 12" width="10" height="10">
+        <path
+          d="M4.25 2.4 8.5 6 4.25 9.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
+  );
+}
+
 function toolChips(parts: MessagePart[], streaming = false): ToolPart[] {
   const tools = parts.filter((p): p is ToolPart => p.type === 'tool');
   if (streaming) {
@@ -333,6 +350,7 @@ export function AgentMessage({
   const [openPhases, setOpenPhases] = useState<Set<number>>(
     () => (streaming ? new Set([0]) : new Set()),
   );
+  const [sessionOpen, setSessionOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [diffTool, setDiffTool] = useState<ToolPart | null>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
@@ -408,6 +426,8 @@ export function AgentMessage({
     return -1;
   })();
   const hasTextPhase = phases.some((p) => p.kind === 'text');
+  const showSession =
+    !streaming && !toolsOnly && phases.some((phase) => phase.kind === 'trace');
 
   function togglePhase(index: number) {
     userToggledPhases.current.add(index);
@@ -558,6 +578,19 @@ export function AgentMessage({
         const live = Boolean(streaming && i === livePhaseIndex);
         const open = openPhases.has(i);
         const keepMcpApps = !open && persistentTracePartIndexes(phase.parts, agent).length > 0;
+        // A finished turn keeps narration in the column. The session (thinking
+        // and tools) stays one click away, without a Worked/Thought header.
+        if (!streaming) {
+          const showBody = sessionOpen || keepMcpApps;
+          if (!showBody) return null;
+          return (
+            <div key={`${phase.kind}-${i}`} className="turn-transcript">
+              <div className="turn-details">
+                {renderParts(phase.parts, `trace-${i}`, !sessionOpen && keepMcpApps)}
+              </div>
+            </div>
+          );
+        }
         const header = traceHeader(
           phase.parts,
           live,
@@ -574,18 +607,7 @@ export function AgentMessage({
               <span className="turn-summary-text">
                 {'wave' in header ? <StreamingVerb verb={header.wave} /> : header.text}
               </span>
-              <span className={`turn-chevron${open ? ' open' : ''}`} aria-hidden>
-                <svg viewBox="0 0 12 12" width="10" height="10">
-                  <path
-                    d="M4.25 2.4 8.5 6 4.25 9.6"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </span>
+              <TurnChevron open={open} />
             </button>
             {(open || keepMcpApps) && (
               <div className="turn-details">
@@ -631,7 +653,8 @@ export function AgentMessage({
       )}
 
       {!toolsOnly &&
-        (durationLabel ||
+        (showSession ||
+        durationLabel ||
         usage ||
         occupancyTokens != null ||
         chips.length > 0 ||
@@ -640,6 +663,18 @@ export function AgentMessage({
         onForkWorkspace) && (
         <div className="msg-footer">
           <div className="msg-footer-left">
+            {showSession && (
+              <button
+                type="button"
+                className={`msg-session${sessionOpen ? ' open' : ''}`}
+                aria-expanded={sessionOpen}
+                title={sessionOpen ? 'Hide thinking and tools' : 'Show thinking and tools'}
+                onClick={() => setSessionOpen((open) => !open)}
+              >
+                <span>Session</span>
+                <TurnChevron open={sessionOpen} />
+              </button>
+            )}
             {durationLabel && (
               <span className={`msg-age${startedAt != null || streaming ? ' live' : ''}`}>
                 {durationLabel}

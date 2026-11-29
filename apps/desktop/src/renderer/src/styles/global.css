@@ -4348,6 +4348,35 @@ mark.chat-search-hit.chat-search-current {
   position: relative;
 }
 
+.msg-session {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: var(--letter-tight);
+  cursor: pointer;
+}
+
+.msg-session:hover,
+.msg-session.open {
+  color: var(--text);
+}
+
+.msg-session .turn-chevron {
+  opacity: 0.7;
+}
+
+.msg-session:hover .turn-chevron,
+.msg-session.open .turn-chevron {
+  opacity: 1;
+}
+
 .msg-age {
   font-size: 11px;
   margin-right: 2px;
