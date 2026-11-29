@@ -222,18 +222,33 @@ export function registerOrderTools(server: McpServer): void {
   if (!worktree) {
     server.tool(
       'set_plan',
-      'Draft or retitle this chat\'s plan. It stays draft until execute_plan. Pass goal for the outcome the steps are trying to reach. Then set_dependency for each gate. A step may loop back to an earlier one. Call show_plan so the user sees it. Do not paste the diagram in chat. Do not start workspaces while it is draft.',
+      'Draft or retitle this chat\'s plan. It stays draft until execute_plan. Pass goal for the outcome the steps are trying to reach. Optional spendLimitUsd and/or tokenBudget cap this orchestration chat\'s recorded usage; execute_plan stops when the chat is already at or over that limit. Then set_dependency for each gate. A step may loop back to an earlier one. Call show_plan so the user sees it. Do not paste the diagram in chat. Do not start workspaces while it is draft.',
       {
         title: z.string().describe('Short name for the plan'),
         summary: z.string().optional().describe('What this order is for, in a sentence or two'),
         goal: z.string().optional().describe('Outcome the steps are trying to reach'),
+        spendLimitUsd: z
+          .number()
+          .positive()
+          .nullable()
+          .optional()
+          .describe('USD cap on this chat\'s recorded spend (costUsd). null clears. execute_plan stops at/over this.'),
+        tokenBudget: z
+          .number()
+          .int()
+          .positive()
+          .nullable()
+          .optional()
+          .describe('Token budget for this chat (input+output+cache). null clears. execute_plan stops at/over this.'),
       },
-      async ({ title, summary, goal }) => {
+      async ({ title, summary, goal, spendLimitUsd, tokenBudget }) => {
         try {
           const plan = setOrderPlan({
             title,
             summary,
             goal,
+            spendLimitUsd,
+            tokenBudget,
             ownerThreadId: orchestrationOwnerId(false),
           });
           return mcpJson({ ok: true, ...plan });
@@ -245,7 +260,7 @@ export function registerOrderTools(server: McpServer): void {
 
     server.tool(
       'execute_plan',
-      'Mark the plan active after the user has seen it and told you to run it. Returns start (open or continue these, including the first step others wait on), waiting (hold=start is still unmet; leave them alone), and mergeHeld (work may proceed; do not merge). When a met gate has a check (command or ci-green) that fails, stops here and reports the step and reason. Does not create workspaces. Pass agreed: true only after they agree. Merge only if they asked.',
+      'Mark the plan active after the user has seen it and told you to run it. Returns start (open or continue these, including the first step others wait on), waiting (hold=start is still unmet; leave them alone), and mergeHeld (work may proceed; do not merge). When a met gate has a check (command, ci-green, or review-tab) that fails, or this chat\'s recorded usage already meets a spendLimitUsd / tokenBudget on the plan, stops here and reports the reason (does not start or continue steps). Does not create workspaces. Pass agreed: true only after they agree. Merge only if they asked.',
       {
         agreed: z
           .literal(true)

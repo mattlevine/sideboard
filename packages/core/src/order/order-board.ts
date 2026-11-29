@@ -109,6 +109,8 @@ function blankPlan(partial?: Partial<OrderPlan> | null): OrderPlan {
     goal: partial?.goal ?? '',
     status: partial?.status === 'active' ? 'active' : 'draft',
     updatedAt: partial?.updatedAt ?? '',
+    ...(partial?.spendLimitUsd != null ? { spendLimitUsd: partial.spendLimitUsd } : {}),
+    ...(partial?.tokenBudget != null ? { tokenBudget: partial.tokenBudget } : {}),
   };
 }
 
