@@ -1,31 +1,27 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import type { MessagePart, OrchestratorRuntime, Thread, Workspace } from '@sideboard-ai/core';
-import { hidesLastErrorPreview } from '../lib/pane-progress';
+import type { OrchestratorRuntime, Thread, Workspace } from '@sideboard-ai/core';
 import {
   normalizeWorktreePath, workspaceTagsFromGroup,
   worktreeDisplayLabelForGroup,
 } from '@sideboard/worktree-labels';
-import { CLOUD_ORCHESTRATOR_GOAL, threadDisplayTitle } from '../lib/global-workspace';
 import {
   BOARD_COLUMN_DEFS,
   BOARD_PAGE_SIZE,
   classifyWorktreeColumn,
-  compactPreview,
-  markdownPreviewSource,
   DEFAULT_WORKTREE_SORT,
-  latestVisibleMessageText,
   groupHomeBoardWorktrees,
   isHomeBoardThread,
+  listNeedsYouChats,
   visiblePage,
   sidebarQuestionThreadId,
-  visibleAgentBlock, worktreeAgentBlock, worktreeBoardStatus,
+  worktreeAgentBlock,
+  worktreeBoardStatus,
   worktreeMatchesOwnership,
   reviewLabelForRepo,
   type BoardColumnId,
   type BoardOwnershipFilter,
   type WorktreeSortMode,
 } from '../lib/home-board';
-import { WorktreeOwnershipFilter } from './WorktreeOwnershipFilter';
 import { WorktreeSortSelect } from './WorktreeSortSelect';
 import {
   isWorktreeUnread,
@@ -33,12 +29,12 @@ import {
   unreadWorktreeKey,
 } from '../lib/unread-worktrees';
 import { orderWorktreeChatsForKey, pickWorktreeChat } from '../lib/worktree-tabs';
-import { useLiveThread } from '../lib/live-paint-context';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
 import { FleetActivityBar } from './FleetActivityBar';
-import { MarkdownMessage } from './MarkdownMessage';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
+import { ChatCard } from './BoardChatCard';
+import { NeedsYouList } from './NeedsYouList';
 import { WorkspaceTags } from './WorkspaceTags';
 
 interface Props {
@@ -56,7 +52,6 @@ interface Props {
   worktreeSort?: WorktreeSortMode;
   onWorktreeSortChange?: (mode: WorktreeSortMode) => void;
   ownership?: BoardOwnershipFilter;
-  onOwnershipChange?: (filter: BoardOwnershipFilter) => void;
   githubLogin?: string | null;
   projectReviewLabels?: Record<string, string>;
   leftSidebarToggle?: ReactNode;
@@ -72,25 +67,6 @@ function relativeTime(iso: string, now = Date.now()): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
-function previewForThread(
-  t: Thread,
-  liveParts: MessagePart[] | undefined,
-): { text: string; markdown: boolean } {
-  if (
-    t.lastError &&
-    t.status !== 'running' &&
-    t.status !== 'queued' &&
-    !hidesLastErrorPreview(t.lastError, t.messages.length)
-  ) {
-    return { text: t.lastError, markdown: false };
-  }
-  const text = latestVisibleMessageText(t.messages, liveParts);
-  if (text) return { text, markdown: true };
-  if (t.sourceRef?.trim() && t.sourceRef !== CLOUD_ORCHESTRATOR_GOAL) {
-    return { text: t.sourceRef, markdown: false };
-  }
-  return { text: '', markdown: false };
-}
 
 function workspaceName(path: string, workspaces: Workspace[]): string {
   return workspaces.find((w) => w.path === path)?.name
@@ -112,12 +88,12 @@ export function GlobalBoard({
   worktreeSort = DEFAULT_WORKTREE_SORT,
   onWorktreeSortChange,
   ownership = 'all',
-  onOwnershipChange,
   githubLogin = null,
   projectReviewLabels = {},
   leftSidebarToggle,
 }: Props) {
   const [shownByCol, setShownByCol] = useState<Partial<Record<BoardColumnId, number>>>({});
+  const [needsYouOpen, setNeedsYouOpen] = useState(false);
 
   const allWorktrees = useMemo(
     () =>
@@ -149,6 +125,8 @@ export function GlobalBoard({
     }
     return map;
   }, [worktrees]);
+
+  const needsYouRows = useMemo(() => listNeedsYouChats(threads), [threads]);
 
   const worktreeCount = worktrees.length;
   const hasBoardContent = allWorktrees.length > 0;
@@ -191,22 +169,40 @@ export function GlobalBoard({
         </div>
       )}
       <div className="panel-header">
-        <h2>Board</h2>
+        <div className="worktree-ownership-tabs board-view-tabs" role="tablist" aria-label="Home">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!needsYouOpen}
+            className={needsYouOpen ? undefined : 'active'}
+            onClick={() => setNeedsYouOpen(false)}
+          >
+            Board
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={needsYouOpen}
+            className={needsYouOpen ? 'active' : undefined}
+            onClick={() => setNeedsYouOpen(true)}
+          >
+            Needs you
+            {needsYouRows.length > 0 ? (
+              <span className="needs-you-tab-count">{needsYouRows.length}</span>
+            ) : null}
+          </button>
+        </div>
         <span className="thread-meta">
-          {runtime
-            ? `${runtime.running}/${runtime.maxConcurrent} running · ${worktreeCount} workspace${worktreeCount === 1 ? '' : 's'}`
-            : '…'}
+          {needsYouOpen
+            ? needsYouRows.length === 0
+              ? 'Nothing waiting'
+              : `${needsYouRows.length} waiting`
+            : runtime
+              ? `${runtime.running}/${runtime.maxConcurrent} running · ${worktreeCount} workspace${worktreeCount === 1 ? '' : 's'}`
+              : '…'}
         </span>
         <div className="actions">
-          {onOwnershipChange ? (
-            <WorktreeOwnershipFilter
-              value={ownership}
-              onChange={onOwnershipChange}
-              githubLogin={githubLogin}
-              className="worktree-ownership board-ownership"
-            />
-          ) : null}
-          {onWorktreeSortChange ? (
+          {!needsYouOpen && onWorktreeSortChange ? (
             <WorktreeSortSelect
               value={worktreeSort}
               onChange={onWorktreeSortChange}
@@ -233,7 +229,14 @@ export function GlobalBoard({
         </div>
       </div>
 
-      {hasBoardContent ? (
+      {needsYouOpen ? (
+        <NeedsYouList
+          rows={needsYouRows}
+          workspaces={workspaces}
+          onOpenThread={onOpenThread}
+          onRefresh={onRefresh}
+        />
+      ) : hasBoardContent ? (
         <>
           <FleetActivityBar runtime={runtime} compact />
           <div className="board-body board-kanban-wrap">
@@ -313,6 +316,7 @@ export function GlobalBoard({
     </section>
   );
 }
+
 
 function worktreeSourceLabel(t: Thread): string | null {
   if (t.sourceType === 'ticket' || t.sourceType === 'pr') return `${t.sourceType}:${t.sourceRef}`;
@@ -456,90 +460,3 @@ function WorktreeCard({
   );
 }
 
-function ChatCard({
-  thread: t,
-  archiving,
-  onOpenThread,
-  onRefresh,
-}: {
-  thread: Thread;
-  archiving: boolean;
-  onOpenThread: (id: string) => void;
-  onRefresh: () => void;
-}) {
-  const live = useLiveThread(t.id);
-  const streaming = t.status === 'running' || t.status === 'queued';
-  const { text: previewText, markdown: previewIsMarkdown } = previewForThread(t, live.parts);
-  // Streaming cards update every animation frame — skip remark-gfm so five
-  // live worktrees cannot block clicks on Home.
-  const preview = previewText
-    ? streaming || !previewIsMarkdown
-      ? compactPreview(previewText)
-      : markdownPreviewSource(previewText)
-    : '';
-  const canStop = t.status === 'running' || t.status === 'queued';
-  const block = visibleAgentBlock(t);
-  return (
-    <div
-      className={`board-card board-card-chat${block ? ' is-blocked' : ''}`}
-      role="button"
-      tabIndex={0}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!archiving) onOpenThread(t.id);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!archiving) onOpenThread(t.id);
-        }
-      }}
-    >
-      <div className="board-card-top">
-        <span className={`dot ${block ? 'blocked' : t.status}`} title={block?.reason ?? t.status} />
-        <div className="board-open">
-          <div className="thread-title">{threadDisplayTitle(t)}</div>
-          <div className="thread-meta">
-            {[
-              t.agent,
-              block ? 'blocked' : t.status,
-              t.queue.length ? `q${t.queue.length}` : null,
-              relativeTime(t.updatedAt),
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </div>
-          {block ? <div className="thread-blocked-reason" title={block.reason}>{block.reason}</div> : null}
-        </div>
-      </div>
-      {preview ? (
-        <div className="board-preview board-preview-compact">
-          {previewIsMarkdown && !streaming ? (
-            <MarkdownMessage
-              text={preview}
-              className="md md-compact"
-              expandImages={false}
-              onThreadLinkClick={onOpenThread}
-            />
-          ) : (
-            preview
-          )}
-        </div>
-      ) : null}
-      {canStop && (
-        <div className="board-row-actions">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              void window.sideboard.stopThread(t.id).then(onRefresh);
-            }}
-          >
-            Stop
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}

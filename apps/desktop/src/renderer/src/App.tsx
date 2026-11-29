@@ -1285,7 +1285,6 @@ export function App() {
           worktreeSort={worktreeSort}
           onWorktreeSortChange={onWorktreeSortChange}
           ownership={worktreeOwnership}
-          onOwnershipChange={onWorktreeOwnershipChange}
           githubLogin={githubLogin}
           projectReviewLabels={projectReviewLabels}
           onRefresh={() => void refresh()}

@@ -1,0 +1,129 @@
+import type { MessagePart, Thread } from '@sideboard-ai/core';
+import { hidesLastErrorPreview } from '../lib/pane-progress';
+import { CLOUD_ORCHESTRATOR_GOAL, threadDisplayTitle } from '../lib/global-workspace';
+import {
+  compactPreview,
+  latestVisibleMessageText,
+  markdownPreviewSource,
+  visibleAgentBlock,
+} from '../lib/home-board';
+import { useLiveThread } from '../lib/live-paint-context';
+import { MarkdownMessage } from './MarkdownMessage';
+
+function relativeTime(iso: string, now = Date.now()): string {
+  const ms = now - new Date(iso).getTime();
+  const mins = Math.floor(ms / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+function previewForThread(
+  t: Thread,
+  liveParts: MessagePart[] | undefined,
+): { text: string; markdown: boolean } {
+  if (
+    t.lastError &&
+    t.status !== 'running' &&
+    t.status !== 'queued' &&
+    !hidesLastErrorPreview(t.lastError, t.messages.length)
+  ) {
+    return { text: t.lastError, markdown: false };
+  }
+  const text = latestVisibleMessageText(t.messages, liveParts);
+  if (text) return { text, markdown: true };
+  if (t.sourceRef?.trim() && t.sourceRef !== CLOUD_ORCHESTRATOR_GOAL) {
+    return { text: t.sourceRef, markdown: false };
+  }
+  return { text: '', markdown: false };
+}
+
+export function ChatCard({
+  thread: t,
+  archiving,
+  onOpenThread,
+  onRefresh,
+}: {
+  thread: Thread;
+  archiving: boolean;
+  onOpenThread: (id: string) => void;
+  onRefresh: () => void;
+}) {
+  const live = useLiveThread(t.id);
+  const streaming = t.status === 'running' || t.status === 'queued';
+  const { text: previewText, markdown: previewIsMarkdown } = previewForThread(t, live.parts);
+  // Streaming cards update every animation frame — skip remark-gfm so five
+  // live worktrees cannot block clicks on Home.
+  const preview = previewText
+    ? streaming || !previewIsMarkdown
+      ? compactPreview(previewText)
+      : markdownPreviewSource(previewText)
+    : '';
+  const canStop = t.status === 'running' || t.status === 'queued';
+  const block = visibleAgentBlock(t);
+  return (
+    <div
+      className={`board-card board-card-chat${block ? ' is-blocked' : ''}`}
+      role="button"
+      tabIndex={0}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!archiving) onOpenThread(t.id);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!archiving) onOpenThread(t.id);
+        }
+      }}
+    >
+      <div className="board-card-top">
+        <span className={`dot ${block ? 'blocked' : t.status}`} title={block?.reason ?? t.status} />
+        <div className="board-open">
+          <div className="thread-title">{threadDisplayTitle(t)}</div>
+          <div className="thread-meta">
+            {[
+              t.agent,
+              block ? 'blocked' : t.status,
+              t.queue.length ? `q${t.queue.length}` : null,
+              relativeTime(t.updatedAt),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
+          {block ? <div className="thread-blocked-reason" title={block.reason}>{block.reason}</div> : null}
+        </div>
+      </div>
+      {preview ? (
+        <div className="board-preview board-preview-compact">
+          {previewIsMarkdown && !streaming ? (
+            <MarkdownMessage
+              text={preview}
+              className="md md-compact"
+              expandImages={false}
+              onThreadLinkClick={onOpenThread}
+            />
+          ) : (
+            preview
+          )}
+        </div>
+      ) : null}
+      {canStop && (
+        <div className="board-row-actions">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void window.sideboard.stopThread(t.id).then(onRefresh);
+            }}
+          >
+            Stop
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

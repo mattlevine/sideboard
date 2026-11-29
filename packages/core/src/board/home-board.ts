@@ -7,7 +7,9 @@ import {
   workspaceTagsFromGroup,
   worktreeDisplayLabelForGroup,
 } from '../git/worktree-labels.js';
-import { threadCardBlockFields, worktreeBoardStatus } from './agent-block-view.js';
+import { latestPendingPlanQuestions, type PlanQuestion } from '../plan/ask-user.js';
+import { PLAN_FILE_REL } from '../plan/plan-present.js';
+import { threadCardBlockFields, visibleAgentBlock, worktreeBoardStatus } from './agent-block-view.js';
 import { issueBlockedByIds } from './issue-blocked-view.js';
 import { isApprovedOpenPr, isMergedPrState, isOpenPrState } from './pr-state.js';
 import {
@@ -18,7 +20,7 @@ import {
   type BoardOwnershipFilter,
   type WorktreeOwnership,
 } from './worktree-ownership.js';
-import type { AgentBlockSource } from '../types/agent-block.js';
+import type { AgentBlock, AgentBlockSource, AgentPermissionPrompt } from '../types/agent-block.js';
 import type { IssueInfo, MessagePart, PrInfo, Thread, ThreadMessage } from '../types/thread.js';
 
 /** Keep in sync with store/global-workspace GLOBAL_WORKSPACE_ID (avoid importing that file — Node). */
@@ -281,6 +283,84 @@ export {
   worktreeAgentBlock,
   worktreeBoardStatus,
 } from './agent-block-view.js';
+
+/** Same Approve message as the desktop composer with an empty notes field. */
+export function needsYouPlanApproveText(): string {
+  return `Implement the plan in ${PLAN_FILE_REL}.`;
+}
+
+/** Choices a Home row can send without opening the chat. */
+export type NeedsYouAnswer =
+  | { kind: 'ask'; questions: PlanQuestion[] }
+  | { kind: 'permission'; permission: AgentPermissionPrompt }
+  | { kind: 'plan'; text: string };
+
+/** One blocked chat on Home. `thread.id` is the chat a row can answer. */
+export type NeedsYouChat<T extends { id: string }> = {
+  thread: T;
+  reason: string;
+  source: AgentBlockSource;
+  at: string;
+  /**
+   * Question, plan, or permission payload. Null for a reported block or a
+   * decision — those still list, and the chat answers them.
+   */
+  answer: NeedsYouAnswer | null;
+};
+
+type NeedsYouThread = Pick<
+  Thread,
+  'id' | 'status' | 'sourceType' | 'repoPath' | 'agentBlock' | 'dismissedQuestionSignature'
+> & {
+  messages?: Thread['messages'];
+};
+
+/**
+ * Every currently blocked Home chat, across projects. One row per chat —
+ * sibling tabs on the same checkout each stay on the list. Uses the same
+ * visibility rules as the board card (`visibleAgentBlock`): in-flight asks
+ * stay hidden until they are on screen, and dismissed, answered, error, and
+ * archived chats stay off. Newest block first.
+ */
+export function listNeedsYouChats<T extends NeedsYouThread>(threads: T[]): NeedsYouChat<T>[] {
+  const rows: NeedsYouChat<T>[] = [];
+  for (const thread of threads) {
+    if (!isHomeBoardThread(thread)) continue;
+    const block = visibleAgentBlock(thread);
+    if (!block) continue;
+    rows.push({
+      thread,
+      reason: block.reason,
+      source: block.source,
+      at: block.at,
+      answer: needsYouAnswer(thread, block),
+    });
+  }
+  rows.sort((a, b) => {
+    const at = b.at.localeCompare(a.at);
+    if (at !== 0) return at;
+    return a.thread.id.localeCompare(b.thread.id);
+  });
+  return rows;
+}
+
+function needsYouAnswer(thread: NeedsYouThread, block: AgentBlock): NeedsYouAnswer | null {
+  if (block.source === 'permission') {
+    const permission = block.permission;
+    if (!permission?.id || !permission.title) return null;
+    return { kind: 'permission', permission };
+  }
+  if (block.source === 'plan') return { kind: 'plan', text: needsYouPlanApproveText() };
+  if (block.source !== 'ask_user') return null;
+  const pending = latestPendingPlanQuestions({
+    messages: thread.messages ?? [],
+    agentBlock: block,
+    dismissedQuestionSignature: thread.dismissedQuestionSignature,
+    status: thread.status,
+  });
+  if (!pending?.questions.length) return null;
+  return { kind: 'ask', questions: pending.questions };
+}
 
 function normalizeIssueKey(value: string): string {
   return value.trim().toLowerCase().replace(/^#/, '');
