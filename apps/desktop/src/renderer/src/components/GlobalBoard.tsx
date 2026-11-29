@@ -1,5 +1,10 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { MessagePart, OrchestratorRuntime, Thread, Workspace } from '@sideboard-ai/core';
+import {
+  formatPlanQuestionAnswers,
+  type PlanQuestion,
+  type PlanQuestionAnswer,
+} from '@sideboard/plan-ask-user';
 import { hidesLastErrorPreview } from '../lib/pane-progress';
 import {
   normalizeWorktreePath, workspaceTagsFromGroup,
@@ -16,6 +21,7 @@ import {
   latestVisibleMessageText,
   groupHomeBoardWorktrees,
   isHomeBoardThread,
+  listNeedsYouChats,
   visiblePage,
   sidebarQuestionThreadId,
   visibleAgentBlock, worktreeAgentBlock, worktreeBoardStatus,
@@ -23,8 +29,10 @@ import {
   reviewLabelForRepo,
   type BoardColumnId,
   type BoardOwnershipFilter,
+  type NeedsYouChat,
   type WorktreeSortMode,
 } from '../lib/home-board';
+import { approveNeedsYouPlan, sendNeedsYouMessage } from '../lib/composer-send';
 import { WorktreeOwnershipFilter } from './WorktreeOwnershipFilter';
 import { WorktreeSortSelect } from './WorktreeSortSelect';
 import {
@@ -39,6 +47,7 @@ import { FleetActivityBar } from './FleetActivityBar';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
+import { ToolPermissionBar } from './ToolPermissionBar';
 import { WorkspaceTags } from './WorkspaceTags';
 
 interface Props {
@@ -118,6 +127,7 @@ export function GlobalBoard({
   leftSidebarToggle,
 }: Props) {
   const [shownByCol, setShownByCol] = useState<Partial<Record<BoardColumnId, number>>>({});
+  const [needsYouOpen, setNeedsYouOpen] = useState(false);
 
   const allWorktrees = useMemo(
     () =>
@@ -149,6 +159,8 @@ export function GlobalBoard({
     }
     return map;
   }, [worktrees]);
+
+  const needsYouRows = useMemo(() => listNeedsYouChats(threads), [threads]);
 
   const worktreeCount = worktrees.length;
   const hasBoardContent = allWorktrees.length > 0;
@@ -191,14 +203,40 @@ export function GlobalBoard({
         </div>
       )}
       <div className="panel-header">
-        <h2>Board</h2>
+        <div className="worktree-ownership-tabs board-view-tabs" role="tablist" aria-label="Home">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!needsYouOpen}
+            className={needsYouOpen ? undefined : 'active'}
+            onClick={() => setNeedsYouOpen(false)}
+          >
+            Board
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={needsYouOpen}
+            className={needsYouOpen ? 'active' : undefined}
+            onClick={() => setNeedsYouOpen(true)}
+          >
+            Needs you
+            {needsYouRows.length > 0 ? (
+              <span className="needs-you-tab-count">{needsYouRows.length}</span>
+            ) : null}
+          </button>
+        </div>
         <span className="thread-meta">
-          {runtime
-            ? `${runtime.running}/${runtime.maxConcurrent} running · ${worktreeCount} workspace${worktreeCount === 1 ? '' : 's'}`
-            : '…'}
+          {needsYouOpen
+            ? needsYouRows.length === 0
+              ? 'Nothing waiting'
+              : `${needsYouRows.length} waiting`
+            : runtime
+              ? `${runtime.running}/${runtime.maxConcurrent} running · ${worktreeCount} workspace${worktreeCount === 1 ? '' : 's'}`
+              : '…'}
         </span>
         <div className="actions">
-          {onOwnershipChange ? (
+          {!needsYouOpen && onOwnershipChange ? (
             <WorktreeOwnershipFilter
               value={ownership}
               onChange={onOwnershipChange}
@@ -206,7 +244,7 @@ export function GlobalBoard({
               className="worktree-ownership board-ownership"
             />
           ) : null}
-          {onWorktreeSortChange ? (
+          {!needsYouOpen && onWorktreeSortChange ? (
             <WorktreeSortSelect
               value={worktreeSort}
               onChange={onWorktreeSortChange}
@@ -233,7 +271,14 @@ export function GlobalBoard({
         </div>
       </div>
 
-      {hasBoardContent ? (
+      {needsYouOpen ? (
+        <NeedsYouList
+          rows={needsYouRows}
+          workspaces={workspaces}
+          onOpenThread={onOpenThread}
+          onRefresh={onRefresh}
+        />
+      ) : hasBoardContent ? (
         <>
           <FleetActivityBar runtime={runtime} compact />
           <div className="board-body board-kanban-wrap">
@@ -312,6 +357,325 @@ export function GlobalBoard({
       )}
     </section>
   );
+}
+
+function needsYouKindLabel(source: NeedsYouChat<Thread>['source']): string {
+  switch (source) {
+    case 'permission':
+      return 'Permission';
+    case 'reported':
+      return 'Blocked';
+    case 'plan':
+      return 'Plan';
+    case 'ask_user':
+      return 'Question';
+    case 'decision':
+      return 'Decision';
+  }
+}
+
+function reasonWorthShowing(title: string, reason: string): boolean {
+  const text = reason.trim();
+  const name = title.trim();
+  if (!text) return false;
+  if (text === name) return false;
+  if (name && text === `Asked the user: ${name}`) return false;
+  return true;
+}
+
+function questionHeading(reason: string, question: string, count: number): string {
+  const text = question.trim();
+  if (!text) return '';
+  if (count === 1 && reason.includes(text)) return '';
+  return text;
+}
+
+function NeedsYouList({
+  rows,
+  workspaces,
+  onOpenThread,
+  onRefresh,
+}: {
+  rows: NeedsYouChat<Thread>[];
+  workspaces: Workspace[];
+  onOpenThread: (id: string) => void;
+  onRefresh: () => void;
+}) {
+  if (rows.length === 0) {
+    return (
+      <div className="board-body is-empty">
+        <div className="chat-empty">
+          <h3>Nothing needs you</h3>
+          <p>Questions, plans, and permissions show up here. Answer them without opening the chat.</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="board-body needs-you">
+      <div className="needs-you-list">
+        {rows.map((row) => (
+          <NeedsYouRow
+            key={row.thread.id}
+            row={row}
+            workspaces={workspaces}
+            onOpenThread={onOpenThread}
+            onRefresh={onRefresh}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function NeedsYouRow({
+  row,
+  workspaces,
+  onOpenThread,
+  onRefresh,
+}: {
+  row: NeedsYouChat<Thread>;
+  workspaces: Workspace[];
+  onOpenThread: (id: string) => void;
+  onRefresh: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState('');
+  const title = threadDisplayTitle(row.thread);
+  const repo = workspaceName(row.thread.repoPath, workspaces);
+  const branch = row.thread.branchName?.trim() || '';
+  const meta = [repo || null, branch && branch !== title && branch !== repo ? branch : null]
+    .filter(Boolean)
+    .join(' · ');
+  const open = () => onOpenThread(row.thread.id);
+  const showReason = reasonWorthShowing(title, row.reason);
+
+  async function send(text: string) {
+    if (busy || sent) return;
+    setBusy(true);
+    setError('');
+    try {
+      await sendNeedsYouMessage(row.thread.id, text);
+      setSent(true);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  }
+
+  async function approve() {
+    if (busy || sent) return;
+    setBusy(true);
+    setError('');
+    try {
+      await approveNeedsYouPlan(row.thread.id);
+      setSent(true);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  }
+
+  const answer = row.answer;
+  const permissionDetail =
+    answer?.kind === 'permission' && answer.permission.detail && answer.permission.detail !== row.reason
+      ? answer.permission.detail
+      : '';
+  const permissionPath =
+    answer?.kind === 'permission' && answer.permission.path && !row.reason.includes(answer.permission.path)
+      ? answer.permission.path
+      : '';
+
+  return (
+    <article className="board-card needs-you-card is-blocked">
+      <div className="needs-you-kicker">
+        <span className="needs-you-kind">{needsYouKindLabel(row.source)}</span>
+        <span className="needs-you-sep" aria-hidden>·</span>
+        <span>{relativeTime(row.at)}</span>
+        <button type="button" className="needs-you-open" onClick={open}>
+          Open
+        </button>
+      </div>
+      <button type="button" className="board-open needs-you-title" onClick={open}>
+        {title}
+      </button>
+      {meta ? <div className="needs-you-meta">{meta}</div> : null}
+      {showReason ? <p className="needs-you-reason">{row.reason}</p> : null}
+      {permissionDetail ? <p className="needs-you-detail">{permissionDetail}</p> : null}
+      {permissionPath ? <p className="needs-you-detail">{permissionPath}</p> : null}
+      {sent ? (
+        <p className="needs-you-sent">Sent</p>
+      ) : answer?.kind === 'permission' ? (
+        <ToolPermissionBar
+          prompt={answer.permission}
+          compact
+          onSettled={() => {
+            setSent(true);
+            onRefresh();
+          }}
+        />
+      ) : answer?.kind === 'plan' ? (
+        <div className="needs-you-actions">
+          <button type="button" className="primary needs-you-approve" disabled={busy} onClick={() => void approve()}>
+            Approve
+          </button>
+        </div>
+      ) : answer?.kind === 'ask' ? (
+        <NeedsYouAsk questions={answer.questions} reason={row.reason} busy={busy} onSend={(text) => void send(text)} />
+      ) : null}
+      {error ? <p className="needs-you-error">{error}</p> : null}
+    </article>
+  );
+}
+
+function NeedsYouAsk({
+  questions,
+  reason,
+  busy,
+  onSend,
+}: {
+  questions: PlanQuestion[];
+  reason: string;
+  busy: boolean;
+  onSend: (text: string) => void;
+}) {
+  const singleTap =
+    questions.length === 1 && !questions[0]?.multiSelect && (questions[0]?.options.length ?? 0) > 0;
+  if (singleTap) {
+    const question = questions[0]!;
+    return (
+      <div className="needs-you-choices">
+        {question.options.map((option) => (
+          <button
+            key={option.label}
+            type="button"
+            className="needs-you-choice"
+            disabled={busy}
+            onClick={() => onSend(formatAskAnswer(questions, [{ questionIndex: 0, selected: [option.label] }]))}
+          >
+            <span className="needs-you-choice-label">{option.label}</span>
+            {option.description ? <span className="needs-you-choice-desc">{option.description}</span> : null}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  return <NeedsYouAskForm questions={questions} reason={reason} busy={busy} onSend={onSend} />;
+}
+
+function NeedsYouAskForm({
+  questions,
+  reason,
+  busy,
+  onSend,
+}: {
+  questions: PlanQuestion[];
+  reason: string;
+  busy: boolean;
+  onSend: (text: string) => void;
+}) {
+  const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
+  const [notes, setNotes] = useState<string[]>(() => questions.map(() => ''));
+
+  function toggle(index: number, label: string, multi: boolean) {
+    setPicked((prev) => {
+      const next = prev.map((row) => [...row]);
+      const current = new Set(next[index] ?? []);
+      if (multi) {
+        if (current.has(label)) current.delete(label);
+        else current.add(label);
+      } else {
+        current.clear();
+        current.add(label);
+      }
+      next[index] = [...current];
+      return next;
+    });
+  }
+
+  const ready = questions.every((question, index) => {
+    if ((picked[index]?.length ?? 0) > 0) return true;
+    if (question.options.length === 0 && notes[index]?.trim()) return true;
+    return false;
+  });
+
+  function submit() {
+    if (!ready || busy) return;
+    const answers: PlanQuestionAnswer[] = questions.map((question, index) => ({
+      questionIndex: index,
+      selected: picked[index] ?? [],
+      other: question.options.length === 0 ? notes[index]?.trim() || undefined : undefined,
+    }));
+    onSend(formatAskAnswer(questions, answers));
+  }
+
+  return (
+    <div className="needs-you-actions">
+      {questions.map((question, index) => {
+        const heading = questionHeading(reason, question.question, questions.length);
+        return (
+          <div key={question.question} className="needs-you-question">
+            {question.header ? <div className="needs-you-question-header">{question.header}</div> : null}
+            {heading ? <p className="needs-you-question-text">{heading}</p> : null}
+            {question.options.length > 0 ? (
+              <div className="needs-you-choices">
+                {question.options.map((option) => {
+                  const selected = picked[index]?.includes(option.label) ?? false;
+                  return (
+                    <button
+                      key={option.label}
+                      type="button"
+                      className={`needs-you-choice${selected ? ' is-selected' : ''}`}
+                      aria-pressed={selected}
+                      disabled={busy}
+                      onClick={() => toggle(index, option.label, Boolean(question.multiSelect))}
+                    >
+                      <span className="needs-you-choice-label">{option.label}</span>
+                      {option.description ? (
+                        <span className="needs-you-choice-desc">{option.description}</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <input
+                className="needs-you-note"
+                value={notes[index] ?? ''}
+                disabled={busy}
+                placeholder="Your answer"
+                aria-label={question.question || 'Your answer'}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setNotes((prev) => {
+                    const next = [...prev];
+                    next[index] = value;
+                    return next;
+                  });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    submit();
+                  }
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
+      <button type="button" className="primary needs-you-approve" disabled={busy || !ready} onClick={submit}>
+        Answer
+      </button>
+    </div>
+  );
+}
+
+function formatAskAnswer(questions: PlanQuestion[], answers: PlanQuestionAnswer[]): string {
+  return formatPlanQuestionAnswers(questions, answers);
 }
 
 function worktreeSourceLabel(t: Thread): string | null {

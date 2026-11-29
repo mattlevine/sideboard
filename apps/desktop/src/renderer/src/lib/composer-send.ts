@@ -1,5 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ThreadAttachment } from '@sideboard-ai/core';
+import { needsYouPlanApproveText } from '@sideboard/home-board';
 import {
   joinSteerPrompt,
   openUserText,
@@ -222,6 +223,23 @@ async function flushPendingSends(input: ComposerSendInput) {
     input.sendGate.end();
     if (input.pendingSendsRef.current.length > 0) void flushPendingSends(input);
   }
+}
+
+/**
+ * Answer a chat from Home without opening it. Same send as the composer.
+ * Throws when the send fails so the row can stay and show the error.
+ */
+export async function sendNeedsYouMessage(threadId: string, text: string): Promise<void> {
+  const body = text.trim();
+  if (!threadId || !body) return;
+  await window.sideboard.sendToThread(threadId, body);
+}
+
+/** Approve a plan from Home. Turns plan mode off, then sends the implement prompt. */
+export async function approveNeedsYouPlan(threadId: string): Promise<void> {
+  if (!threadId) return;
+  await window.sideboard.setThreadOptions(threadId, { planMode: false });
+  await sendNeedsYouMessage(threadId, needsYouPlanApproveText());
 }
 
 /** Plan-question reply. Shows the pending bubble, then sends that text as-is. */

@@ -14,6 +14,8 @@ import {
   groupHomeBoardWorktrees,
   DEFAULT_WORKTREE_SORT,
   isHomeBoardThread,
+  listNeedsYouChats,
+  needsYouPlanApproveText,
   compactPreview,
   markdownPreviewSource,
   latestVisibleMessageText,
@@ -1212,5 +1214,166 @@ describe('assembleHomeBoard', () => {
       pr({ number: 4, title: 'Two', repoPath: '/b', url: 'https://github.com/acme/b/pull/4' }),
     ];
     expect(findBoardPr(prs, '#4', '/b')?.title).toBe('Two');
+  });
+});
+
+describe('listNeedsYouChats', () => {
+  it('lists every blocked chat across projects, newest first', () => {
+    const rows = listNeedsYouChats([
+      thread({
+        id: 'old',
+        title: 'API question',
+        repoPath: '/repos/alpha',
+        worktreePath: '/wt/old',
+        agentBlock: {
+          source: 'ask_user',
+          reason: 'Asked the user: Which API?',
+          at: '2026-11-01T00:00:00.000Z',
+          onScreen: true,
+          questions: [{ question: 'Which API?', options: [{ label: 'REST' }, { label: 'GraphQL' }] }],
+        },
+      }),
+      thread({
+        id: 'new',
+        title: 'Allow edit',
+        repoPath: '/repos/beta',
+        worktreePath: '/wt/new',
+        status: 'running',
+        agentBlock: {
+          source: 'permission',
+          reason: 'Allow the edit?',
+          at: '2026-11-02T00:00:00.000Z',
+          permission: {
+            id: 'perm-1',
+            title: 'Edit file',
+            detail: 'Write README.md',
+            allowSession: true,
+          },
+        },
+      }),
+      thread({
+        id: 'clear',
+        title: 'Working',
+        repoPath: '/repos/alpha',
+      }),
+    ]);
+    expect(rows.map((row) => row.thread.id)).toEqual(['new', 'old']);
+    expect(rows[0]).toMatchObject({
+      reason: 'Allow the edit?',
+      source: 'permission',
+      answer: { kind: 'permission', permission: { id: 'perm-1', title: 'Edit file' } },
+    });
+    expect(rows[1]?.answer).toMatchObject({
+      kind: 'ask',
+      questions: [{ question: 'Which API?', options: [{ label: 'REST' }, { label: 'GraphQL' }] }],
+    });
+  });
+
+  it('keeps each blocked sibling and drops chats that are not waiting', () => {
+    const rows = listNeedsYouChats([
+      thread({
+        id: 'perm',
+        worktreePath: '/wt/same',
+        status: 'running',
+        agentBlock: {
+          source: 'permission',
+          reason: 'Allow the edit?',
+          at: '2026-11-02T00:00:00.000Z',
+          permission: {
+            id: 'perm-2',
+            title: 'Edit file',
+            detail: '',
+            allowSession: false,
+          },
+        },
+      }),
+      thread({
+        id: 'ask',
+        worktreePath: '/wt/same',
+        agentBlock: {
+          source: 'ask_user',
+          reason: 'Asked the user: Which API?',
+          at: '2026-11-03T00:00:00.000Z',
+          onScreen: true,
+          questions: [{ question: 'Which API?', options: [{ label: 'REST' }] }],
+        },
+      }),
+      thread({
+        id: 'inflight',
+        status: 'running',
+        agentBlock: {
+          source: 'ask_user',
+          reason: 'Asked the user: Hidden?',
+          at: '2026-11-04T00:00:00.000Z',
+        },
+      }),
+      thread({
+        id: 'skipped',
+        agentBlock: {
+          source: 'ask_user',
+          reason: 'Asked the user: Which API?',
+          at: '2026-11-04T00:00:00.000Z',
+          questionSignature: 'sig',
+        },
+        dismissedQuestionSignature: 'sig',
+      }),
+      thread({
+        id: 'orch',
+        sourceType: 'orchestration',
+        repoPath: '/repos/alpha',
+        agentBlock: {
+          source: 'reported',
+          reason: 'Need a token',
+          at: '2026-11-05T00:00:00.000Z',
+        },
+      }),
+      thread({
+        id: 'archived',
+        status: 'archived',
+        agentBlock: {
+          source: 'reported',
+          reason: 'Old',
+          at: '2026-11-05T00:00:00.000Z',
+        },
+      }),
+      thread({
+        id: 'errored',
+        status: 'error',
+        agentBlock: {
+          source: 'reported',
+          reason: 'Broke',
+          at: '2026-11-05T00:00:00.000Z',
+        },
+      }),
+    ]);
+    expect(rows.map((row) => row.thread.id)).toEqual(['ask', 'perm']);
+  });
+
+  it('attaches the plan approve text and leaves a decision without choices', () => {
+    const rows = listNeedsYouChats([
+      thread({
+        id: 'plan',
+        agentBlock: {
+          source: 'plan',
+          reason: 'Plan is ready',
+          at: '2026-11-02T00:00:00.000Z',
+        },
+      }),
+      thread({
+        id: 'doc',
+        agentBlock: {
+          source: 'decision',
+          reason: 'Acknowledge the notes',
+          at: '2026-11-01T00:00:00.000Z',
+          decision: { kind: 'artifact', id: 'a', title: 'Notes' },
+        },
+      }),
+    ]);
+    expect(rows.map((row) => row.thread.id)).toEqual(['plan', 'doc']);
+    expect(rows[0]?.answer).toEqual({ kind: 'plan', text: needsYouPlanApproveText() });
+    expect(rows[0]?.answer && rows[0].answer.kind === 'plan' ? rows[0].answer.text : '').toMatch(
+      /Implement the plan in/,
+    );
+    expect(rows[1]?.answer).toBeNull();
   });
 });
