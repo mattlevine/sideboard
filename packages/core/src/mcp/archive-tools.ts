@@ -2,15 +2,16 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { formatFleetArchive, listFleetArchive } from '../archive/fleet-archive.js';
 import type { Orchestrator } from '../orchestrator/orchestrator.js';
+import { searchChats } from '../store/search-chats.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { mcpArchiveBlockedReason } from './archive-guard.js';
 import { mcpJson } from './issue-list.js';
 
-/** Settings → History tools for orchestration: list, archive, and restore. */
+/** Settings → History tools: list, search transcripts, archive, and restore. */
 export function registerArchiveTools(server: McpServer, orch: Orchestrator): void {
   server.tool(
     'list_archive',
-    'Browse Settings → History (archived workspaces and agents), newest first. A workspace row is a checkout with no live agents — it is off Home and list_board. Nested lines are that workspace\'s agents; any of those ids restores the whole checkout. An agent row is an orchestration chat, or one agent archived while its workspace stayed live (workspace-live). kind=agent lists every archived agent, including agents on an archived workspace (workspace-archived). query matches title, branch, repo, agent, ticket, or PR. limit default 40, max 250. Then restore_workspace (whole checkout) or restore_chat (one agent).',
+    'Browse Settings → History (archived workspaces and agents), newest first. A workspace row is a checkout with no live agents — it is off Home and list_board. Nested lines are that workspace\'s agents; any of those ids restores the whole checkout. An agent row is an orchestration chat, or one agent archived while its workspace stayed live (workspace-live). kind=agent lists every archived agent, including agents on an archived workspace (workspace-archived). query matches title, branch, repo, agent, ticket, or PR. A phrase inside messages is search_chats. limit default 40, max 250. Then restore_workspace (whole checkout) or restore_chat (one agent).',
     {
       query: z
         .string()
@@ -32,6 +33,22 @@ export function registerArchiveTools(server: McpServer, orch: Orchestrator): voi
       const view = listFleetArchive(orch.getThreads(true), { query, kind, limit });
       return { content: [{ type: 'text', text: formatFleetArchive(view) }] };
     },
+  );
+
+  server.tool(
+    'search_chats',
+    'Full-text search over stored chat messages, live and archived. Matches message text, compacted history, and tool results. Returns id, title, status, a short snippet, and sideboard://chat/<id>. Use this to find how a problem was solved last time. Title, branch, and repo matches stay on list_archive. limit default 20, max 50.',
+    {
+      query: z.string().min(1).describe('Phrase from a stored transcript'),
+      limit: z
+        .number()
+        .int()
+        .positive()
+        .max(50)
+        .optional()
+        .describe('Page size (default 20, max 50)'),
+    },
+    async ({ query, limit }) => mcpJson(searchChats(orch.getThreads(true), { query, limit })),
   );
 
   server.tool(

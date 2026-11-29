@@ -211,7 +211,7 @@ export async function startMcpServer(): Promise<void> {
 
   server.tool(
     'list_chats',
-    'List live chats across all projects (one summary line each — token-frugal). Includes parent id, last message preview, blocked: when an agent is waiting on a person, and live progress so you can see workspace children. Each line ends with sideboard://chat/<id> — use that URL in markdown links so the UI can open the chat. Archived workspaces and agents are list_archive, not this list.',
+    'List live chats across all projects (one summary line each — token-frugal). Includes parent id, last message preview, blocked: when an agent is waiting on a person, and live progress so you can see workspace children. Each line ends with sideboard://chat/<id> — use that URL in markdown links so the UI can open the chat. Archived workspaces and agents are list_archive, not this list. search_chats finds a phrase in stored messages, including archived chats.',
     {},
     async () => {
       const threads = orch.getThreads();
