@@ -49,7 +49,7 @@ The post describes a hosted platform with many tenants. Sideboard is a local app
 | Part | What the post says | What Sideboard has | Where it goes |
 |------|--------------------|--------------------|---------------|
 | Session and conversation | The person talks to a conversation, like a Slack channel or an email thread. The agent posts to it with a tool call. The session and its tool calls are for debugging. | The phone chat shows what the person and the agent wrote and one activity line, not the tool calls. Slack and Brightsy get the finished reply, not the transcript. `ask_user`, `present_artifact`, and `slack_post` are tool calls aimed at a person. The desktop chat is the session, with thinking and tool calls collapsed. | Item 11 |
-| Inbox | People work a queue of approvals and questions and stop reading conversations. The queue also holds small apps for reviewing work in progress. | Every chat carries a blocked reason from four sources: a question, a plan, a reported block, a permission. The phone list, the sidebar, and the board mark those chats, and the phone gets a push. Nothing lists the pending items themselves. | Item 10 |
+| Inbox | People work a queue of approvals and questions and stop reading conversations. The queue also holds small apps for reviewing work in progress. | The phone and desktop Home each list the pending question, plan, or permission and answer it without opening the chat. The row names the worktree and the chat. A list that covers every host waits on item 5. | Item 10 |
 | Listeners and monitors | An agent defines its own stream of outside events and a filter over it, as code or as an agent, without waiting for the platform to support that source. | Clock automations, a chat's own follow-up for CI or a time, an opt-in poll for failing checks and review requests, and Slack Listen. Every source is built in. | Item 7, step 2 |
 | Agents as actors | Each harness gets its own runtime, so different agent loops share one backend and an agent can write its own extensions. An agent's definition is separate from its instances and sessions. Narrow agents are preferred to one agent that holds every tool. | A turn spawns a harness process and that process exits. The next turn resumes it by session id. Four adapters share the host. An agent can write a skill into the repo. | Later: agent definitions. A long-lived runtime is not planned |
 | Environments and computers | Two kinds of computer: clones of checkpointed sandboxes, and people's own machines. Any number of agents use any number of computers. Agents configure the environment. | One Mac. Setup scripts configure each checkout. | Item 5 covers machines people own. Sandboxes are open decision 4 |
@@ -184,14 +184,13 @@ Orca's tasks carry status and gates. Sideboard's plans carry dependencies.
 
 ### 10. One list of what needs you
 
-From the [2027 platform sketch](#the-2027-platform-sketch). Sideboard already knows which chats are blocked and why. The person still opens each chat to answer.
+Done for this Mac. The phone list shipped in PRs 425, 427, and 428. Desktop Home shipped in PR 431. This was added, not skipped. Each list shows what is waiting across projects. A question, a plan approval, or a permission is answered there, and the chat stays closed. A desktop row names the worktree and the chat. **Done when** is met on this Mac: a person clears a pending question from the phone list or from Home without opening the chat.
 
-- One list, on the desktop and the phone, of every chat that is blocked, across all projects. A chat holds one block. A permission or a reported block outranks a question, so the list shows the one that is on screen.
-- A question and a plan approval are answered by sending a message to that chat, which is what the composer does today. Allow or deny uses the permission call. The list does not have to open the transcript. The answer still goes to that chat.
-- PRs that wait for this person's review are a second source. `list_prs` polls GitHub. They are not in the push watch, which only diffs chats that need you.
-- An artifact or a schema form joins the list only once an agent can mark it as needing a decision. That is a new block source. The structure column already renders both.
+Residual follow-ups:
+
+- PRs that wait for this person's review are on the phone list. They are not a second source on desktop Home. `list_prs` still polls GitHub, and they are not in the push watch.
+- An artifact or a schema decision is on the phone list. Desktop Home still lists that row and opens the chat to answer it.
 - After item 5, the list covers every host.
-- **Done when** a person clears every pending question on the fleet from that list without opening a chat.
 
 ### 11. A conversation that is not the session
 
