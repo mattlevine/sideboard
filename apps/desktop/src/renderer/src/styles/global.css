@@ -2957,10 +2957,14 @@ button.workspace-tag.is-selected:hover:not(:disabled) {
   border-bottom: 1px solid var(--border);
 }
 
-/* Home board: title row is also a window drag surface (buttons stay clickable). */
+/* Home board: title row is also a window drag surface (buttons stay clickable).
+   Needs you sits in this row, so the status line is the only thing that
+   shrinks. Controls stay one line and drop to a second row together. */
 .board > .panel-header {
   -webkit-app-region: drag;
   background: var(--bg);
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 
 .board > .panel-header button,
@@ -11596,11 +11600,28 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .board > .panel-header .thread-meta {
+  flex: 1 1 auto;
+  min-width: 0;
   margin-right: auto;
 }
 
 .board > .panel-header .actions {
+  flex: 0 0 auto;
   flex-wrap: nowrap;
+  margin-left: auto;
+}
+
+.board > .panel-header .actions > button,
+.board > .panel-header .actions .worktree-sort,
+.board > .panel-header .actions .worktree-sort-label,
+.board > .panel-header .actions .worktree-sort-select {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.board > .panel-header .worktree-sort-select {
+  width: auto;
+  min-width: max-content;
 }
 
 .board-view-toggle {
@@ -11947,6 +11968,12 @@ body:has(.update-banner) .team-toast-stack {
   flex: 0 0 auto;
 }
 
+.board-view-tabs button {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
 .needs-you-tab-count {
   display: inline-block;
   margin-left: 6px;
@@ -11958,7 +11985,7 @@ body:has(.update-banner) .team-toast-stack {
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  line-height: 16px;
+  line-height: 14px;
   letter-spacing: 0;
   text-transform: none;
 }
@@ -12022,12 +12049,36 @@ body:has(.update-banner) .team-toast-stack {
   background: var(--bg-hover);
 }
 
-.needs-you-title {
+.needs-you-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
   font-size: 15px;
-  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: var(--letter-tight);
+}
+
+.needs-you-project {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.needs-you-worktree,
+.needs-you-chat {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.needs-you-title {
+  font-size: 14px;
+  font-weight: 500;
   letter-spacing: var(--letter-tight);
   color: var(--text);
-  line-height: 1.3;
+  line-height: 1.35;
+  text-align: left;
 }
 
 .needs-you-title:hover {
