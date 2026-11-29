@@ -33,6 +33,19 @@ function pendingKey(row: PhoneChatSummary): string {
     ].join('\u0001');
   }
   if (row.plan) return row.plan.text;
+  if (row.decision) {
+    const fields = (row.decision.fields ?? [])
+      .map((field) => `${field.name}:${field.value ?? ''}:${(field.options ?? []).join(',')}`)
+      .join('|');
+    return [
+      row.decision.kind,
+      row.decision.id,
+      row.decision.title,
+      row.decision.summary ?? '',
+      row.decision.text,
+      fields,
+    ].join('\u0001');
+  }
   return '';
 }
 

@@ -3,6 +3,7 @@ import {
   isAskUserToolName,
   lastTopLevelToolIsAskUser,
 } from '../plan/ask-user.js';
+import type { AgentBlockSource } from '../types/agent-block.js';
 import type { MessagePart, ThreadStatus, TokenUsage } from '../types/thread.js';
 
 /**
@@ -132,5 +133,5 @@ export type TurnResult = {
   lastActivityAt: string | null;
   usage: TokenUsage | null;
   blockedReason?: string | null;
-  blockedSource?: 'ask_user' | 'plan' | 'reported' | 'permission' | null;
+  blockedSource?: AgentBlockSource | null;
 };

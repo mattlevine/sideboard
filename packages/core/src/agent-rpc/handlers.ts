@@ -11,6 +11,7 @@ import {
 } from '../mcp/wait-for-turn.js';
 import { macosComputerUseRunner, performComputerUse } from '../computer-use/computer-use.js';
 import { computerUseEnabled } from '../store/app-settings.js';
+import { stampPresentedDecision } from '../orchestrator/agent-block.js';
 import { handlePermissionAsk } from './permission-handler.js';
 import {
   AGENT_RPC_JOB_HOLD_MAX_MS,
@@ -127,7 +128,7 @@ export async function handlePresentArtifact(
     modeRaw === 'append' || modeRaw === 'replace'
       ? modeRaw
       : undefined;
-  return presentArtifactResult({
+  const result = presentArtifactResult({
     title,
     type: type as PresentArtifactParams['type'],
     artifact_id: str(rec.artifact_id) || undefined,
@@ -135,6 +136,18 @@ export async function handlePresentArtifact(
     phase: str(rec.phase) || undefined,
     mode,
   });
+  if (rec.needs_decision === true) {
+    stampPresentedDecision(_ctx.threadId ?? undefined, 'artifact', {
+      needs_decision: true,
+      title,
+      type,
+      content: str(rec.content),
+      artifact_id: result.artifact_id,
+    });
+    result.message =
+      'Artifact accepted. It is on the Needs you list until the person acknowledges it. Stop and wait.';
+  }
+  return result;
 }
 
 export type JobWaitFn = (

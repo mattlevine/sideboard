@@ -1,4 +1,6 @@
+import type { AgentDecision } from '../types/agent-block.js';
 import type { MessagePart } from '../types/thread.js';
+import { phoneArtifactAckText, phoneSchemaSubmitText } from './phone-outbound.js';
 
 /** Phone tap: ask the Mac for this document and show it on the phone. */
 export type PhoneOpenArtifact = {
@@ -282,4 +284,53 @@ export function pickArtifactMatch<T extends { title: string; content?: string }>
     if (items[i]?.title === title) return items[i] ?? null;
   }
   return null;
+}
+
+/** One schema field the Needs you row can edit. */
+export interface PhoneDecisionField {
+  name: string;
+  label: string;
+  value?: string;
+  required?: boolean;
+  type?: string;
+  options?: string[];
+}
+
+/**
+ * Payload for a Needs you row. `text` is the prompt for an artifact
+ * acknowledge, or for a schema form that has no fields to fill in.
+ */
+export interface PhoneListDecision {
+  kind: 'artifact' | 'schema';
+  id: string;
+  title: string;
+  summary?: string;
+  text: string;
+  fields?: PhoneDecisionField[];
+}
+
+/** Shape an agent decision for the phone list. Drops empty optional bits. */
+export function phoneListDecision(decision: AgentDecision): PhoneListDecision {
+  const fields = decision.fields
+    ?.map((field) => ({
+      name: field.name,
+      label: field.label,
+      ...(field.value ? { value: field.value } : {}),
+      ...(field.required ? { required: true } : {}),
+      ...(field.type ? { type: field.type } : {}),
+      ...(field.options?.length ? { options: field.options } : {}),
+    }))
+    .filter((field) => field.name && field.label);
+  const text =
+    decision.kind === 'artifact'
+      ? phoneArtifactAckText(decision.title)
+      : phoneSchemaSubmitText(decision.title, []);
+  return {
+    kind: decision.kind,
+    id: decision.id,
+    title: decision.title,
+    ...(decision.summary?.trim() ? { summary: decision.summary.trim() } : {}),
+    text,
+    ...(fields?.length ? { fields } : {}),
+  };
 }

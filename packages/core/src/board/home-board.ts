@@ -18,6 +18,7 @@ import {
   type BoardOwnershipFilter,
   type WorktreeOwnership,
 } from './worktree-ownership.js';
+import type { AgentBlockSource } from '../types/agent-block.js';
 import type { IssueInfo, MessagePart, PrInfo, Thread, ThreadMessage } from '../types/thread.js';
 
 /** Keep in sync with store/global-workspace GLOBAL_WORKSPACE_ID (avoid importing that file — Node). */
@@ -986,7 +987,7 @@ export type HomeBoardThreadCard = {
   prUrl: string | null;
   link: string;
   /** Live chat tabs on this checkout. Omitted when 1. */
-  chatCount?: number; blockedReason?: string; blockedSource?: 'ask_user' | 'plan' | 'reported' | 'permission';
+  chatCount?: number; blockedReason?: string; blockedSource?: AgentBlockSource;
   /**
    * Issues blocking this workspace's source ticket. Omitted when it is not
    * blocked. Separate from `blockedReason` (an agent waiting on a person).

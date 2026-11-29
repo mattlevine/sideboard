@@ -90,6 +90,7 @@ function clearListBlock(chatId: string, patchChat: (chatId: string, patch: Parti
     ask: undefined,
     permission: undefined,
     plan: undefined,
+    decision: undefined,
     status: 'running',
     updatedAt: new Date().toISOString(),
   });
@@ -205,4 +206,22 @@ export function usePhoneOutbound<T extends SendTranscript>(input: {
   };
 
   return { sendText, answerFromList, decideFromList };
+}
+
+/**
+ * Schema submit from the Needs you list. Wording matches
+ * `phoneSchemaSubmitText` in packages/core/src/remote/phone-outbound.ts.
+ */
+export function schemaDecisionPrompt(
+  title: string,
+  fields: Array<{ label: string; value: string }>,
+): string {
+  const name = title.replace(/\s+/g, ' ').trim() || 'the form';
+  const lines = fields.map((field) => {
+    const label = field.label.replace(/\s+/g, ' ').trim() || 'Field';
+    const value = field.value.replace(/\s+/g, ' ').trim().slice(0, 200);
+    return `- ${label}: ${value || '—'}`;
+  });
+  if (!lines.length) return `Submitted the schema form "${name}".`;
+  return `Submitted the schema form "${name}":\n${lines.join('\n')}`;
 }

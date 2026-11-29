@@ -130,6 +130,30 @@ describe('phone board sync', () => {
     expect(phoneBoardKey(board({ orchestration: [allowed] }))).not.toBe(
       phoneBoardKey(board({ orchestration: [denied] })),
     );
+    const notes = chat({
+      needsYou: true,
+      blockedReason: 'Acknowledge "Notes"',
+      decision: {
+        kind: 'artifact',
+        id: 'notes',
+        title: 'Notes',
+        text: 'Acknowledged the artifact "Notes".',
+      },
+    });
+    const post = chat({
+      needsYou: true,
+      blockedReason: 'Acknowledge "Notes"',
+      decision: {
+        kind: 'schema',
+        id: 'post',
+        title: 'Publish post',
+        text: 'Submitted the schema form "Publish post".',
+        fields: [{ name: 'title', label: 'Title', value: 'Hello' }],
+      },
+    });
+    expect(phoneBoardKey(board({ orchestration: [notes] }))).not.toBe(
+      phoneBoardKey(board({ orchestration: [post] })),
+    );
   });
 
   it('ignores bookkeeping timestamps when the list itself is unchanged', () => {

@@ -29,7 +29,8 @@ import { connectedOrchestrator } from '../threads/connected-orchestrator.js';
 import { applyWorkspaceTags, workspaceTagTargetRef } from '../threads/workspace-tags.js';
 import { applyWakeOnGithubEdges, wakeOnGithubEdgesTargetRef } from '../threads/wake-on-github-edges.js';
 import { createOrchChildThread } from './create-orch-child.js';
-import { agentBlockFields, chatBlockedSuffix, stampAskUserBlock, stampNotifyBlock, stampPlanBlock } from '../orchestrator/agent-block.js';
+import { agentBlockFields, chatBlockedSuffix, stampAskUserBlock, stampNotifyBlock, stampPlanBlock, stampPresentedDecision } from '../orchestrator/agent-block.js';
+import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
 import { notifyOrchestrator, resolveNotifyCallerThread } from '../orchestrator/notify-orchestrator.js';
 import {
   activeRunPreview,
@@ -350,7 +351,7 @@ export async function startMcpServer(): Promise<void> {
   if (mcpCatalog.has('present_artifact')) {
     server.tool(
       'present_artifact',
-      'Show a document or live log in Sideboard’s side column. For html/svg/markdown/react, pass the FULL document and do not also fence that same body in chat. For type=log, pass only NEW lines (same artifact_id appends). Prefer type=log for long-running job output — do not resend HTML. type=react is a single default-export component (JSX/TSX); only react/react-dom imports.',
+      `Show a document or live log in Sideboard’s side column. For html/svg/markdown/react, pass the FULL document and do not also fence that same body in chat. For type=log, pass only NEW lines (same artifact_id appends). Prefer type=log for long-running job output — do not resend HTML. type=react is a single default-export component (JSX/TSX); only react/react-dom imports. ${NEEDS_DECISION_HINT}`,
       {
         title: z.string().describe('Short title shown in the artifact pane header'),
         type: z
@@ -376,13 +377,29 @@ export async function startMcpServer(): Promise<void> {
           .enum(['append', 'replace'])
           .optional()
           .describe('log only: append (default) or replace the buffer'),
+        needs_decision: z
+          .boolean()
+          .optional()
+          .describe(
+            'When true, the person must acknowledge this document. It joins the Needs you list. Then stop and wait.',
+          ),
       },
-      async ({ title, type, artifact_id, status, phase, mode }) => {
+      async ({ title, type, content, artifact_id, status, phase, mode, needs_decision }) => {
         // Desktop opens the pane from tool_use input. Do not echo `content` —
         // it would double the document in the model's context.
-        return mcpJson(
-          presentArtifactResult({ title, type, artifact_id, status, phase, mode }),
-        );
+        const result = presentArtifactResult({ title, type, artifact_id, status, phase, mode });
+        if (needs_decision) {
+          stampPresentedDecision(process.env[SIDEBOARD_THREAD_ID_ENV]?.trim(), 'artifact', {
+            needs_decision: true,
+            title,
+            type,
+            content,
+            artifact_id: result.artifact_id,
+          });
+          result.message =
+            'Artifact accepted. It is on the Needs you list until the person acknowledges it. Stop and wait.';
+        }
+        return mcpJson(result);
       },
     );
   }
@@ -485,7 +502,7 @@ export async function startMcpServer(): Promise<void> {
 
   server.tool(
     'present_schema',
-    'Open Sideboard’s schema-driven side column (filterable table and/or form) when the user needs to filter, edit, publish, or persist records. Do not call this just to re-display rows you already wrote as a markdown table. If the user asks for an editable / interactive table, call this even if chat already showed those rows. Pass JSON Schema + optional schemaUi. Prefer datasource=inline with embedded resource/records. Use datasource=brightsy with resource_id only when the user is logged into Brightsy.',
+    `Open Sideboard’s schema-driven side column (filterable table and/or form) when the user needs to filter, edit, publish, or persist records. Do not call this just to re-display rows you already wrote as a markdown table. If the user asks for an editable / interactive table, call this even if chat already showed those rows. Pass JSON Schema + optional schemaUi. Prefer datasource=inline with embedded resource/records. Use datasource=brightsy with resource_id only when the user is logged into Brightsy. ${NEEDS_DECISION_HINT}`,
     {
       title: z.string().describe('Pane title'),
       mode: z
@@ -511,11 +528,31 @@ export async function startMcpServer(): Promise<void> {
         .optional()
         .describe('Inline records for table mode'),
       pane_id: z.string().optional().describe('Stable pane id across updates'),
+      needs_decision: z
+        .boolean()
+        .optional()
+        .describe(
+          'When true, the person must submit this form. It joins the Needs you list. Include schema properties and the current record so the phone can show the fields. Then stop and wait.',
+        ),
     },
     async (args) => {
       const id =
         args.pane_id?.trim() ||
         `schema_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      if (args.needs_decision) {
+        stampPresentedDecision(process.env[SIDEBOARD_THREAD_ID_ENV]?.trim(), 'schema', {
+          needs_decision: true,
+          title: args.title,
+          mode: args.mode,
+          datasource: args.datasource,
+          resource_id: args.resource_id,
+          record_id: args.record_id,
+          resource: args.resource,
+          record: args.record,
+          records: args.records,
+          pane_id: id,
+        });
+      }
       const payload = {
         ok: true,
         pane_id: id,
@@ -524,8 +561,9 @@ export async function startMcpServer(): Promise<void> {
         datasource: args.datasource ?? (args.resource ? 'inline' : 'brightsy'),
         resource_id: args.resource_id,
         record_id: args.record_id,
-        message:
-          'Schema pane accepted. Sideboard desktop opens the CMS column beside chat.',
+        message: args.needs_decision
+          ? 'Schema pane accepted. It is on the Needs you list until the person submits the form. Stop and wait.'
+          : 'Schema pane accepted. Sideboard desktop opens the CMS column beside chat.',
       };
       return mcpJson(payload);
     },
