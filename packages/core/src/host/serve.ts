@@ -12,6 +12,7 @@ import {
 import { ensureRemoteHostCredentials, saveRemotePhoneToken } from '../store/device-identity.js';
 import { hasEnabledSchedules } from '../store/schedules.js';
 import { armGithubEdgeWatch } from '../orchestrator/github-edge-watch.js';
+import { armListenerWatch } from '../orchestrator/listener-watch.js';
 import { armSchedules } from '../orchestrator/schedule-runner.js';
 import { runRemoteHost } from '../remote/client.js';
 import { remoteRelayUrl } from '../remote/protocol.js';
@@ -58,6 +59,7 @@ export async function startHeadlessHost(opts?: {
   bootstrapSystemCa();
   armSchedules();
   armGithubEdgeWatch();
+  armListenerWatch();
 
   const ac = new AbortController();
   let stopped = false;
@@ -147,6 +149,7 @@ export async function startHeadlessHost(opts?: {
     }
     armSchedules();
     armGithubEdgeWatch();
+    armListenerWatch();
     void refreshRunning().then(() => refreshAwake());
   }, REARM_MS);
   timer.unref?.();

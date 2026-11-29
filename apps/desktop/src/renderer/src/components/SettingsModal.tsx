@@ -36,6 +36,7 @@ import { emptyPublicIntegrations } from '../lib/optional-services';
 import { orchestratorDefaultsFromSettings } from '../lib/thread-defaults';
 import { ComputerUseSetting } from './ComputerUseSetting';
 import { TicketAssignSetting } from './TicketAssignSetting';
+import { RepoListenersSetting } from './RepoListenersSetting';
 import { ConnectorsSettings } from './ConnectorsSettings';
 import { GitSettings, type GitSettingsPanel } from './GitSettings';
 import { GitSettingsNav } from './GitSettingsNav';
@@ -1821,6 +1822,8 @@ export function SettingsModal({
                 </div>
 
                 <TicketAssignSetting on={Boolean(advanced.ticketAssignOpensWorkspace)} busy={busy} setBusy={setBusy} setError={setError} applySettings={applySettings} />
+
+                <RepoListenersSetting busy={busy} setBusy={setBusy} setError={setError} />
 
                 <div className="settings-section">
                   <div className="settings-toggle-row">

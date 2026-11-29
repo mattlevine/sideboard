@@ -106,6 +106,12 @@ A short farewell that promises a later update is not the finished Slack answer. 
 
 Helpers: `packages/core/src/slack/deferred-reply.ts`, `packages/core/src/orchestrator/child-report.ts`, `packages/core/src/orchestrator/deferred-report.ts`.
 
+## Repo listeners (item 7 step 2, first slice)
+
+Agent-written event sources live in the **repo beside skills**: `.sideboard/listeners/<id>/run`. The desktop host (Sideboard.app / `sideboard serve`) discovers them from registered projects, runs only listeners a **person** enabled in Settings (no MCP enable — same bar as GitHub wakes Advanced), and treats each stdout line as one event. The wake is prefixed (`[Listener: <id>]`) and carries the same information-only sentence as a GitHub wake (`followUp: 'queue'`). Not a git-button command. Account-scoped listeners, filters, batch, expire, and spend-limit UI are later.
+
+Helpers: `packages/core/src/listeners/`, `packages/core/src/orchestrator/listener-watch.ts`.
+
 ## Where to change what
 
 | Concern | File |
@@ -114,6 +120,7 @@ Helpers: `packages/core/src/slack/deferred-reply.ts`, `packages/core/src/orchest
 | blocked attention | `packages/core/src/orchestrator/agent-block.ts` |
 | Child → parent notify | `packages/core/src/orchestrator/notify-orchestrator.ts` |
 | Peer list / send | `packages/core/src/mcp/peer-tools.ts` |
+| Repo listeners | `packages/core/src/listeners/`, `packages/core/src/orchestrator/listener-watch.ts` |
 | Outbound cloud / Slack replies | `packages/core/src/orchestrator/outbound-turn-reply.ts` |
 | MCP wait hints | `packages/core/src/mcp/wait-for-turn.ts` |
 | Injected Slack replies | `packages/core/src/threads/injected-notices.ts` |
