@@ -23,6 +23,8 @@ export interface OrderPlan {
 export type OrderGate = 'in-main' | 'in-prod';
 export type OrderHold = 'start' | 'merge';
 export type OrderTargetKind = 'pr' | 'issue' | 'workspace' | 'orchestration';
+/** Optional gate check: shell command, or subject PR CI green. */
+export type OrderCheckKind = 'command' | 'ci-green';
 
 export interface OrderTarget {
   kind: OrderTargetKind;
@@ -43,10 +45,12 @@ export interface OrderEdge {
   /** True when this step returns to an earlier one. It does not block the first pass. */
   loop?: boolean;
   /**
-   * Optional shell command that must exit 0 in the subject worktree once the
-   * gate is otherwise met. execute_plan stops when it fails.
+   * Optional step check once the gate is otherwise met. `command` (default when
+   * `check` is set) runs a shell in the subject worktree; `ci-green` requires
+   * the subject PR's CI to be green. execute_plan stops when it fails.
    */
   check?: string;
+  checkKind?: OrderCheckKind;
   note: string;
   createdByThreadId: string | null;
   createdAt: string;
@@ -84,8 +88,9 @@ export interface OrderRow {
   note: string;
   /** Return to an earlier step. It does not block the first pass. */
   loop?: boolean;
-  /** Optional shell check; see {@link OrderEdge.check}. */
+  /** Optional step check; see {@link OrderEdge.check}. */
   check?: string;
+  checkKind?: OrderCheckKind;
   /** Subject depth. Roots that nothing waits on are 1 for the first dependent. */
   depth: number;
   met: boolean;
@@ -456,6 +461,7 @@ export function resolveOrderRows(
     .map((edge) => {
       const status = orderGateStatus(edge, threads, marks);
       const check = edge.check?.trim();
+      const checkKind = edge.checkKind;
       return {
         id: edge.id,
         waitsOn: edge.waitsOn,
@@ -465,6 +471,7 @@ export function resolveOrderRows(
         note: edge.note,
         loop: edge.loop === true,
         ...(check ? { check } : {}),
+        ...(checkKind ? { checkKind } : {}),
         depth: depths.get(targetKey(edge.subject)) ?? 1,
         met: status.met,
         marked: status.marked,
