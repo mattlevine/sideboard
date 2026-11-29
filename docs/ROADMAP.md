@@ -184,11 +184,11 @@ Orca's tasks carry status and gates. Sideboard's plans carry dependencies.
 
 ### 10. One list of what needs you
 
-Done for this Mac. The phone list shipped in PRs 425, 427, and 428. Desktop Home shipped in PR 431. An artifact or a schema decision is answered on that row too (PR 432). This was added, not skipped. Each list shows what is waiting across projects. A question, a plan approval, a permission, or an artifact or schema decision is answered there, and the chat stays closed. A desktop row names the worktree and the chat. **Done when** is met on this Mac: a person clears a pending question from the phone list or from Home without opening the chat.
+Done for this Mac. The phone list shipped in PRs 425, 427, and 428. Desktop Home shipped in PR 431. Review-requested pull requests are listed there too (PR 435). An artifact or a schema decision is answered on that row too (PR 432). This was added, not skipped. Each list shows what is waiting across projects. A question, a plan approval, a permission, or an artifact or schema decision is answered there, and the chat stays closed. A desktop row names the worktree and the chat. **Done when** is met on this Mac: a person clears a pending question from the phone list or from Home without opening the chat.
 
 Residual follow-ups:
 
-- PRs that wait for this person's review are on the phone list. They are not a second source on desktop Home. `list_prs` still polls GitHub, and they are not in the push watch.
+- PRs that wait for this person's review are on the phone list and on desktop Home. A row opens the PR workspace or creates one (`NeedsYouList`, home-board `reviewPrs`, `ensurePhoneReviewPrs`). `list_prs` still polls GitHub, and they are not in the push watch.
 - After item 5, the list covers every host.
 
 ### 11. A conversation that is not the session
