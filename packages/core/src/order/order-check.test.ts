@@ -7,9 +7,11 @@ import type { PrCheckRun } from '../types/thread.js';
 import {
   assertOrderStepChecks,
   normalizeOrderCheck,
+  orderHarnessKey,
   parseReviewTabOutcome,
   subjectPrSelector,
   subjectReviewThreads,
+  subjectWritingHarness,
   summarizeCiGreen,
   summarizeReviewTab,
 } from './order-check.js';
@@ -102,6 +104,16 @@ describe('normalizeOrderCheck', () => {
     expect(normalizeOrderCheck({ checkKind: 'review', check: 'Approve with nits' })).toEqual({
       check: 'Approve with nits',
       checkKind: 'review-tab',
+    });
+  });
+
+  it('keeps checkDifferentHarness only with review-tab', () => {
+    expect(
+      normalizeOrderCheck({ checkKind: 'review-tab', checkDifferentHarness: true }),
+    ).toEqual({ checkKind: 'review-tab', checkDifferentHarness: true });
+    expect(normalizeOrderCheck({ check: 'pnpm test', checkDifferentHarness: true })).toEqual({
+      check: 'pnpm test',
+      checkKind: 'command',
     });
   });
 });
@@ -378,6 +390,81 @@ describe('review-tab check', () => {
       { fetchReviewTab },
     );
     expect(fetchReviewTab).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves writer harness and requires a different Review harness', () => {
+    const wt = '/wt/app';
+    const writer = thread({ id: 'impl', worktreePath: wt, title: 'App', agent: 'cursor' });
+    const review = thread({
+      id: 'rev',
+      worktreePath: wt,
+      title: REVIEW_TAB_TITLE,
+      agent: 'claude',
+    });
+    expect(subjectWritingHarness({ kind: 'workspace', ref: 'impl' }, [writer, review])).toBe(
+      'cursor',
+    );
+    expect(orderHarnessKey({ agent: 'acp', acpHarness: 'gemini' })).toBe('acp:gemini');
+    expect(
+      summarizeReviewTab(
+        { text: '## Recommendation\n**Approve** — ok.', chatLabel: 'Review', agent: 'cursor' },
+        null,
+        { differentHarness: true, writerHarness: 'cursor' },
+      ),
+    ).toEqual({ ok: false, reason: 'Review is same harness as writer (cursor)' });
+    expect(
+      summarizeReviewTab(
+        { text: '## Recommendation\n**Approve** — ok.', chatLabel: 'Review', agent: 'claude' },
+        null,
+        { differentHarness: true, writerHarness: 'cursor' },
+      ),
+    ).toEqual({ ok: true });
+  });
+
+  it('stops when checkDifferentHarness and Review matches the writer', async () => {
+    await expect(
+      assertOrderStepChecks(
+        [
+          row({
+            id: 'e1',
+            subject: { kind: 'workspace', ref: 'impl', label: 'App' },
+            subjectLabel: 'App',
+            checkKind: 'review-tab',
+            checkDifferentHarness: true,
+          }),
+        ],
+        [thread({ id: 'impl', title: 'App', agent: 'cursor' })],
+        {
+          fetchReviewTab: async () => ({
+            text: '## Recommendation\n**Approve** — ship.',
+            chatLabel: 'Review',
+            agent: 'cursor',
+          }),
+        },
+      ),
+    ).rejects.toThrow(/Check failed for App: Review is same harness as writer \(cursor\)/);
+  });
+
+  it('passes checkDifferentHarness when Review harness differs', async () => {
+    await assertOrderStepChecks(
+      [
+        row({
+          id: 'e1',
+          subject: { kind: 'workspace', ref: 'impl', label: 'App' },
+          subjectLabel: 'App',
+          checkKind: 'review-tab',
+          checkDifferentHarness: true,
+        }),
+      ],
+      [thread({ id: 'impl', title: 'App', agent: 'cursor' })],
+      {
+        fetchReviewTab: async () => ({
+          text: '## Recommendation\n**Approve** — ship.',
+          chatLabel: 'Review',
+          agent: 'claude',
+        }),
+      },
+    );
   });
 });
 
