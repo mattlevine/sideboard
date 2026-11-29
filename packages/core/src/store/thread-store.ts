@@ -15,6 +15,11 @@ import { normalizeThinkingEffort, type ThinkingEffort } from '../types/thinking-
 import { sanitizeMcpServerName } from '../agents/claude-mcp.js';
 import { cursorSdkStoreDir } from '../agents/cursor-store.js';
 import { threadFilePath, threadLockPath, threadsDir } from './paths.js';
+import {
+  applyPersonPostToAgentMessage,
+  clearPersonPost,
+  takePersonPost,
+} from './person-post.js';
 import { deleteSchedulesForThread } from './schedules.js';
 import { normalizeChatFollowUps } from '../threads/chat-follow-ups.js';
 
@@ -476,7 +481,15 @@ export function appendMessage(
 ): Thread {
   const current = readThread(id);
   if (!current) throw new Error(`Thread not found: ${id}`);
-  return updateThread(id, { messages: [...current.messages, message] });
+  // New user turn discards a leftover person post from a prior unfinished turn.
+  if (message.role === 'user') clearPersonPost(id);
+  let nextMessage = message;
+  // Finished agent turns carry durationMs. Prefer post_to_person as message.text
+  // so phone / get_turn_result / Slack / Brightsy show that reply; parts keep the session.
+  if (message.role === 'agent' && message.durationMs != null) {
+    nextMessage = applyPersonPostToAgentMessage(message, takePersonPost(id));
+  }
+  return updateThread(id, { messages: [...current.messages, nextMessage] });
 }
 
 export function setStatus(id: string, status: ThreadStatus, lastError?: string | null): Thread {

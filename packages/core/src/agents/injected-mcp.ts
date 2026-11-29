@@ -43,7 +43,7 @@ export const SIDEBOARD_MCP_ALLOWED_TOOLS = [
 
 /**
  * Worktree Claude turns: auto-approve the UI + schedule tools that the
- * worktree MCP profile always registers (present_* / ask_user / wait_for_job /
+ * worktree MCP profile always registers (present_* / ask_user / post_to_person / wait_for_job /
  * stop_job / run_dev_script / stop_dev_script / get_run_log /
  * notify_orchestrator / set_workspace_tags / schedules / posthog_api). Slack / list_* stay
  * orchestration-only so they stay out of the cached tools prefix.
@@ -53,6 +53,7 @@ export const SIDEBOARD_ARTIFACT_MCP_ALLOWED_TOOLS = [
   'mcp__sideboard__present_schema',
   'mcp__sideboard__present_files',
   'mcp__sideboard__ask_user',
+  'mcp__sideboard__post_to_person',
   'mcp__sideboard__present_plan',
   'mcp__sideboard__wait_for_job',
   'mcp__sideboard__stop_job',

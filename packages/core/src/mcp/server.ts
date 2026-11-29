@@ -81,6 +81,7 @@ import { classifyTurnFailure } from '../agents/turn-failure-class.js';
 import { registerOrderTools } from './order-tools.js';
 import { registerPeerTools } from './peer-tools.js';
 import { registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
+import { registerPostToPersonTool } from './person-post-tools.js';
 import { AGENT_GIT_ACTIONS } from '../git/agent-git-actions.js';
 import { formatGhLandError } from '../git/gh-errors.js';
 import { warmGithubAgentAuth } from '../git/git-auth-mode.js';
@@ -151,7 +152,7 @@ export async function startMcpServer(): Promise<void> {
   }
 
   const server = createClippedMcpServer();
-  // Worktree profile: present_* / ask_user / wait_for_job / stop_job /
+  // Worktree profile: present_* / ask_user / post_to_person / wait_for_job / stop_job /
   // list_run_scripts / run_dev_script / stop_dev_script / get_run_log /
   // notify_orchestrator / viewer context + Account issue tools
   // (GitHub / Linear / AbleTime) + local schedules. Fleet list_*, Slack,
@@ -349,6 +350,7 @@ export async function startMcpServer(): Promise<void> {
 
   const mcpCatalog = new Set(worktreeMcpToolNames());
   registerPresentArtifactTool(server, mcpCatalog);
+  registerPostToPersonTool(server, mcpCatalog);
   server.tool(
     'ask_user',
     'Ask the user a clarifying multiple-choice question in Sideboard’s composer. Call only when work is blocked on choosing among a few concrete options (approach fork, which API, auth vs cookies). Do not call for greetings, check-ins, “hello”, open-ended how-can-I-help, or to invent a menu of possible next tasks — reply in chat instead. If one option is the obvious default, proceed without asking. Before calling, write a short chat message explaining the decision and what each option means. Include a description on every option. After calling, stop and wait for answers. Not for “is the plan ready?”.',
@@ -1077,7 +1079,7 @@ export async function startMcpServer(): Promise<void> {
   if (shouldRegisterMcpWaitForTurn()) {
   server.tool(
     'wait_for_turn',
-    'Wait until the chat finishes its current/queued turn, or return early with a live progress snapshot. MCP clients often kill tools around 60s, so this returns within 45s even while the child is still working. taskState is the A2A-style lifecycle: submitted (queued, not started), working, input-required (ask_user), completed, failed, canceled. stillRunning is true only for submitted/working. blockedReason is why the child is waiting on a person (the question, plan approval, or a reported block) — read it and do not send_to_chat a check-in. If stillRunning, text and usage are empty (they would be the previous turn) — read progress and call wait_for_turn again. Do not send_to_chat a check-in. On failed, read failureClass: auth, quota, and refused are not a retry; timeout or runner can be one. lastError/text is the failure. On canceled, the child did not finish — resume with send_to_chat or tell the user. On input-required, wait for the user in that chat. When finished, text is this turn’s assistant reply and usage is that turn’s tokens + costUsd (this turn, not the Claude session total; sessionCostUsd is the provider session total when present).',
+    'Wait until the chat finishes its current/queued turn, or return early with a live progress snapshot. MCP clients often kill tools around 60s, so this returns within 45s even while the child is still working. taskState is the A2A-style lifecycle: submitted (queued, not started), working, input-required (ask_user), completed, failed, canceled. stillRunning is true only for submitted/working. blockedReason is why the child is waiting on a person (the question, plan approval, or a reported block) — read it and do not send_to_chat a check-in. If stillRunning, text and usage are empty (they would be the previous turn) — read progress and call wait_for_turn again. Do not send_to_chat a check-in. On failed, read failureClass: auth, quota, and refused are not a retry; timeout or runner can be one. lastError/text is the failure. On canceled, the child did not finish — resume with send_to_chat or tell the user. On input-required, wait for the user in that chat. When finished, text is this turn’s assistant reply (preferring post_to_person when that tool was used) and usage is that turn’s tokens + costUsd (this turn, not the Claude session total; sessionCostUsd is the provider session total when present).',
     {
       ref: z.string(),
       timeoutMs: z.number().optional(),
@@ -1107,7 +1109,7 @@ export async function startMcpServer(): Promise<void> {
 
   server.tool(
     'get_turn_result',
-    'Assistant message and last-turn usage when the turn finished. While stillRunning (submitted/working), text and usage are empty so a previous reply cannot be mistaken for this turn — use progress for tools/thinking. Not the full transcript. Includes taskState (A2A lifecycle), failureClass when the turn failed (auth, quota, refused, timeout, runner, other), and blockedReason (why the agent is waiting on a person).',
+    'Assistant message and last-turn usage when the turn finished. When the turn called post_to_person, text is that person-facing post (not other session prose). While stillRunning (submitted/working), text and usage are empty so a previous reply cannot be mistaken for this turn — use progress for tools/thinking. Not the full transcript. Includes taskState (A2A lifecycle), failureClass when the turn failed (auth, quota, refused, timeout, runner, other), and blockedReason (why the agent is waiting on a person).',
     { ref: z.string() },
     async ({ ref }) => {
       const result = orch.getTurnResult(ref);

@@ -84,6 +84,7 @@ describe('sideboardMcpProfile', () => {
     expect([...WORKTREE_MCP_TOOLS]).toEqual([
       'present_artifact',
       'ask_user',
+      'post_to_person',
       'present_plan',
       'present_schema',
       'present_files',

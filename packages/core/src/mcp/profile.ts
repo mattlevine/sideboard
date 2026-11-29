@@ -73,6 +73,7 @@ export function worktreeMcpToolNames(
 export const WORKTREE_MCP_TOOLS = [
   'present_artifact',
   'ask_user',
+  'post_to_person',
   'present_plan',
   'present_schema',
   'present_files',
