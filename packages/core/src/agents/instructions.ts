@@ -203,7 +203,7 @@ export function formatWorktreeDirective(
     '`set_workspace_tags` labels this checkout (omit ref). `set_wake_on_github_edges` opts this checkout in when Advanced is already on (omit ref).',
   );
   lines.push(
-    'Orchestration: `show_plan` opens the diagram and plan.md. `list_order` / `set_dependency`. `list_peers` / `send_to_peer` for an information-only note to a sibling on this checkout or plan (only when they need it).',
+    'Orchestration: `show_plan` / `list_order` / `set_dependency`. `list_peers` / `send_to_peer` (info-only, when needed).',
   );
   lines.push('');
   lines.push(formatProcessGuideDirective({ worktreePath: thread.worktreePath }));
