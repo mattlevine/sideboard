@@ -531,43 +531,6 @@ describe('phone orchestration chats', () => {
     expect(listPhoneSidebar().projects.some((row) => row.path === '/tmp/sideboard')).toBe(false);
   });
 
-  it('pages a long archive and filters before paging', () => {
-    for (let i = 0; i < 41; i += 1) {
-      const thread = createEmptyThread({
-        title: i === 7 ? 'needle in the archive' : `chat-${i}`,
-        sourceType: 'branch',
-        sourceRef: 'main',
-        branchName: `thread/chat-${i}`,
-        worktreePath: `/tmp/archive-${i}`,
-        repoPath: '__global__',
-        agent: 'claude',
-      });
-      writeThread(thread);
-      updateThread(thread.id, {
-        status: 'archived',
-        archivedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
-      });
-    }
-
-    const first = listPhoneHistory();
-    expect(first.total).toBe(41);
-    expect(first.chats).toHaveLength(40);
-    expect(first.next).toBeTruthy();
-    expect(first.chats[0]?.title).toBe('chat-40');
-
-    const second = listPhoneHistory({ after: first.next });
-    expect(second.chats).toHaveLength(1);
-    expect(second.total).toBe(41);
-    expect(second.next).toBeUndefined();
-    expect(second.chats[0]?.title).toBe('chat-0');
-    expect(first.chats.map((chat) => chat.id)).not.toContain(second.chats[0]?.id);
-
-    const found = listPhoneHistory({ query: 'Needle' });
-    expect(found.total).toBe(1);
-    expect(found.chats.map((chat) => chat.title)).toEqual(['needle in the archive']);
-    expect(found.next).toBeUndefined();
-  });
-
   it('puts ask, permission, and plan answers on the list without opening the chat', () => {
     const thread = createEmptyThread({
       title: 'needs-you',

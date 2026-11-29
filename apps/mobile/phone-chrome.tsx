@@ -330,7 +330,7 @@ export function HistoryRow({
           ) : null}
         </View>
         {chat.preview ? (
-          <Text style={styles.preview} numberOfLines={1}>
+          <Text style={styles.preview} numberOfLines={2}>
             {chat.preview}
           </Text>
         ) : null}
