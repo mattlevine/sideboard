@@ -36,7 +36,7 @@ What is still Sideboard's:
 | Agents keep working with the laptop closed | Orca and Emdash (SSH, your VPS), Codex (Remote SSH), Conductor / Cursor / Claude (their cloud) | Always this Mac. A connected phone keeps it awake with the lid closed on power. |
 | Many harnesses | Orca 27, Emdash 34, Superset "any CLI", Multica 31 | Four coding harnesses plus Brightsy. Each is a hand-written adapter. |
 | Work that starts from an event | Conductor Cloud routines (webhook trigger, per a third-party migration guide), Multica (CI finish, inbox) | Automations are clock-only. GitHub wakes are information-only. A chat can register its own follow-up for CI or a time. Codex automations are clock-only too. |
-| Search across past chats | Orca (transcript search), Conductor (`run_sql`) | Find is still one chat on desktop and phone. MCP `search_chats` full-text-searches live and archived transcript bodies (**Done when** met). |
+| Search across past chats | Orca (transcript search), Conductor (`run_sql`) | Find remains one open chat. MCP `search_chats` and History UIs (Settings → History, phone History) full-text-search stored transcripts (**Done when** met). |
 | Company controls | Conductor Enterprise (provisioning, security controls) | No audit log and no managed policy. Agents run as the local user. |
 | Other platforms | Orca, Emdash (Windows, Linux), Multica desktop (Windows, Linux) and iOS from source | Apple Silicon `dmg` and `zip` only. |
 
@@ -170,9 +170,7 @@ Step 2, from the [2027 platform sketch](#the-2027-platform-sketch): a listener a
 
 Done (shipped path via MCP `search_chats` in PR 437 / merge `4e6d7107`). The tool full-text-searches live and archived transcript bodies (message text, compacted history, and tool results), so an orchestrator can find how a problem was solved last time. Find inside one open chat is unchanged. This was the MCP path, not a desktop or phone History UI. **Done when** is met: a phrase from an archived chat finds that chat.
 
-Residual follow-ups:
-
-- Settings → History and phone History still filter title, branch, and repo metadata only. Full-text search in those UIs on desktop and phone remains.
+Settings → History (PR 440 / merge `47dc5cee`) and phone History (PR 439 / merge `d80baabc`) full-text-search archived transcript bodies and return slim rows with a short snippet; lists stay slim. An empty query still shows the metadata archive list.
 
 ### 9. Plans that know when a step is done
 
