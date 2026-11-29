@@ -385,6 +385,7 @@ export {
 export type { SlackListenOptions, SlackInboundMessage } from './slack/listen.js';
 export { RemoteHub } from './remote/hub.js';
 export { runRemoteHost } from './remote/client.js';
+export { ensurePhoneReviewPrs } from './remote/phone-review-prs.js';
 export type { RemoteHostHandle, RemoteHostClientOptions } from './remote/client.js';
 export {
   handleRemoteInbound,

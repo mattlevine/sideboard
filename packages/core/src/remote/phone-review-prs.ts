@@ -9,7 +9,8 @@ import type { PrInfo } from '../types/thread.js';
 /**
  * Open pull requests waiting on this person's review.
  * Same surface as `list_prs` queue=mine (`review-requested:@me`, drafts excluded).
- * Polled on the phone board sync. Not part of the push watch, which only diffs chats.
+ * Polled on the phone board sync and read by desktop Home → Needs you.
+ * Not part of the push watch, which only diffs chats.
  */
 export interface PhoneReviewPr {
   repoPath: string;
@@ -30,7 +31,11 @@ export interface PhoneReviewPrSnapshot {
 
 const EMPTY: PhoneReviewPrSnapshot = { prs: [], ready: false };
 
+/** Desktop and the phone share one poll. A second reader inside this window reuses it. */
+const REVIEW_PR_MAX_AGE_MS = 60_000;
+
 let snapshot: PhoneReviewPrSnapshot = EMPTY;
+let fetchedAt = 0;
 let inflight: Promise<PhoneReviewPrSnapshot> | null = null;
 
 export function phoneReviewPrSnapshot(): PhoneReviewPrSnapshot {
@@ -39,7 +44,23 @@ export function phoneReviewPrSnapshot(): PhoneReviewPrSnapshot {
 
 export function resetPhoneReviewPrSnapshot(): void {
   snapshot = EMPTY;
+  fetchedAt = 0;
   inflight = null;
+}
+
+/**
+ * The inbox Home and the phone both show. Returns the last poll when it is
+ * still fresh so a desktop read does not start a second GitHub listing.
+ * `refresh` always lists again. Not part of the push watch.
+ */
+export async function ensurePhoneReviewPrs(opts?: {
+  refresh?: boolean;
+  maxAgeMs?: number;
+  deps?: PhoneReviewPrDeps;
+}): Promise<PhoneReviewPrSnapshot> {
+  const maxAge = opts?.maxAgeMs ?? REVIEW_PR_MAX_AGE_MS;
+  if (!opts?.refresh && snapshot.ready && Date.now() - fetchedAt < maxAge) return snapshot;
+  return refreshPhoneReviewPrs(opts?.deps);
 }
 
 /** Fields `listPhoneSidebar` spreads. Omitted until the first poll so a file change is not a false empty. */
@@ -170,5 +191,6 @@ async function loadPhoneReviewPrs(deps: PhoneReviewPrDeps): Promise<PhoneReviewP
   prs.sort((a, b) => a.repoName.localeCompare(b.repoName) || b.number - a.number);
   const error = reviewError(failed, repos.length);
   snapshot = { prs, ready: true, ...(error ? { error } : {}) };
+  fetchedAt = Date.now();
   return snapshot;
 }

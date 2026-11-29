@@ -7,9 +7,11 @@ import {
 } from '@sideboard/plan-ask-user';
 import { workspaceNameLabel, worktreeAnchorLabel } from '@sideboard/worktree-labels';
 import { threadDisplayTitle } from '../lib/global-workspace';
-import type { NeedsYouChat } from '../lib/home-board';
+import type { NeedsYouChat, NeedsYouReviewPr } from '../lib/home-board';
 import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from '../lib/composer-send';
+import { loadThreadDefaults } from '../lib/thread-defaults';
 import { NeedsYouDecision } from './NeedsYouDecision';
+import { NeedsYouReviewRow } from './NeedsYouReviewRow';
 import { ToolPermissionBar } from './ToolPermissionBar';
 
 function relativeTime(iso: string, now = Date.now()): string {
@@ -101,25 +103,80 @@ function questionHeading(reason: string, question: string, count: number): strin
 
 export function NeedsYouList({
   rows,
+  reviews,
+  reviewsReady,
+  reviewsError,
   workspaces,
   onOpenThread,
+  onCreatedThread,
   onRefresh,
 }: {
   rows: NeedsYouChat<Thread>[];
+  reviews: NeedsYouReviewPr[];
+  reviewsReady: boolean;
+  reviewsError?: string;
   workspaces: Workspace[];
   onOpenThread: (id: string) => void;
+  onCreatedThread: (thread: Thread) => void;
   onRefresh: () => void;
 }) {
-  if (rows.length === 0) {
+  const [busyUrl, setBusyUrl] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<{ url: string; message: string } | null>(null);
+  const settledEmpty =
+    reviewsReady && !reviewsError && rows.length === 0 && reviews.length === 0;
+
+  async function openReview(pr: NeedsYouReviewPr) {
+    if (busyUrl) return;
+    setOpenError(null);
+    if (pr.chatId) {
+      onOpenThread(pr.chatId);
+      return;
+    }
+    setBusyUrl(pr.url);
+    try {
+      const defaults = await loadThreadDefaults();
+      const thread = await window.sideboard.createThread({
+        sourceType: 'pr',
+        sourceRef: String(pr.number),
+        repoPath: pr.repoPath,
+        title: pr.title,
+        reuseExisting: true,
+        agent: defaults.agent,
+        ...(defaults.agent === 'acp' && defaults.acpHarness
+          ? { acpHarness: defaults.acpHarness }
+          : {}),
+        model: defaults.model,
+        effort: defaults.effort,
+        fast: defaults.fast,
+        autonomy: defaults.autonomy,
+      });
+      onCreatedThread(thread);
+      onRefresh();
+    } catch (err) {
+      setBusyUrl(null);
+      setOpenError({
+        url: pr.url,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  if (settledEmpty) {
     return (
       <div className="board-body is-empty">
         <div className="chat-empty">
           <h3>Nothing needs you</h3>
-          <p>Questions, plans, permissions, and decisions show up here. Answer them without opening the chat.</p>
+          <p>
+            Questions, plans, permissions, decisions, and pull requests waiting on your review show up here.
+            Answer a chat without opening it, or open a review to its workspace.
+          </p>
         </div>
       </div>
     );
   }
+  const checking = !reviewsReady && reviews.length === 0 && !reviewsError;
+  const noReviews =
+    reviewsReady && !reviewsError && reviews.length === 0 && rows.length > 0;
   return (
     <div className="board-body needs-you">
       <div className="needs-you-list">
@@ -132,6 +189,19 @@ export function NeedsYouList({
             onRefresh={onRefresh}
           />
         ))}
+        {reviews.map((pr) => (
+          <NeedsYouReviewRow
+            key={pr.url}
+            pr={pr}
+            busy={busyUrl === pr.url}
+            disabled={busyUrl != null && busyUrl !== pr.url}
+            error={openError?.url === pr.url ? openError.message : ''}
+            onOpen={() => void openReview(pr)}
+          />
+        ))}
+        {reviewsError ? <p className="needs-you-error">{reviewsError}</p> : null}
+        {checking ? <p className="needs-you-status">Checking GitHub…</p> : null}
+        {noReviews ? <p className="needs-you-status">No pull requests waiting on your review</p> : null}
       </div>
     </div>
   );

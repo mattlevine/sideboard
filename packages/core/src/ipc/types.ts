@@ -42,7 +42,7 @@ import type {
 import type { OptionalServiceId } from '../integrations/optional-services.js';
 import type { OptionalServiceCliStatus } from '../integrations/optional-cli.js';
 import type { Workspace } from '../store/workspaces.js';
-import type { AddBoardPinInput, BoardPin, HomeBoardLoaded } from '../board/home-board.js';
+import type { AddBoardPinInput, BoardPin, HomeBoardLoaded, NeedsYouReviewSnapshot } from '../board/home-board.js';
 import type { BrightsyChatTargets } from '../agents/brightsy-targets.js';
 import type { AgentModelInfo, CursorModelInfo } from '../agents/model-info.js';
 import type { ClaudePlanUsage } from '../agents/claude-usage.js';
@@ -279,11 +279,9 @@ export interface IpcApi extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, 
    * GitHub Issues, based on Account preference with GitHub fallback).
    */
   listIssues(repoPath: string, opts?: ListIssuesOptions): Promise<ListIssuesResult>;
-  /**
-   * Home Kanban: pulled items plus a cached Linear/GitHub snapshot used to
-   * sync their metadata. Pass refresh to hit remotes again.
-   */
+  /** Home Kanban snapshot. `needsYouReviewPrs` is the phone review list. Pass refresh to hit remotes again. */
   loadHomeBoard(opts?: { refresh?: boolean }): Promise<HomeBoardLoaded>;
+  needsYouReviewPrs(opts?: { refresh?: boolean }): Promise<NeedsYouReviewSnapshot>;
   addBoardItem(input: AddBoardPinInput): Promise<BoardPin>;
   removeBoardItem(id: string): Promise<boolean>;
   listBranches(repoPath: string, opts?: { unmergedOnly?: boolean }): Promise<BranchInfo[]>;

@@ -123,7 +123,7 @@ import {
   listLinearIssues,
   listIssues,
   type ListIssuesOptions,
-  getHomeBoardInputs,
+  getHomeBoardInputs, ensurePhoneReviewPrs,
   addBoardPin,
   removeBoardPin,
   type AddBoardPinInput,
@@ -1249,6 +1249,7 @@ function registerIpc(): void {
   ipcMain.handle('loadHomeBoard', async (_e, opts?: { refresh?: boolean }) =>
     getHomeBoardInputs(orch.listWorkspaces(), { refresh: opts?.refresh }),
   );
+  ipcMain.handle('needsYouReviewPrs', (_e, opts?: { refresh?: boolean }) => ensurePhoneReviewPrs({ refresh: opts?.refresh === true }));
   ipcMain.handle('addBoardItem', (_e, input: AddBoardPinInput) => addBoardPin(input));
   ipcMain.handle('removeBoardItem', (_e, id: string) => removeBoardPin(id));
   ipcMain.handle('getCloudConnectStatus', () => readCloudConnectStatus());
