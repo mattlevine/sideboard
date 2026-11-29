@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AdvancedAppSettings,
   AgentDoneSound,
@@ -13,14 +13,6 @@ import type {
   Thread,
   Workspace,
 } from '@sideboard-ai/core';
-
-/** Slim History search hit from main (snippet only — no transcript body). */
-type HistorySearchHit = {
-  id: string;
-  title: string;
-  snippet: string;
-  updatedAt: string;
-};
 import { isUsageOnLimit, resolveUsageOnLimit } from '@sideboard/usage-on-limit';
 import {
   HISTORY_MAX_COUNT_DEFAULT,
@@ -30,7 +22,6 @@ import {
   planHistoryAgePurge,
 } from '@sideboard/history-retention';
 import { ORCHESTRATOR_AGENT_KINDS } from '@sideboard/orchestrator-capable';
-import { threadDisplayLabel, workspaceNameLabel } from '@sideboard/worktree-labels';
 import {
   AGENT_DONE_SOUND_OPTIONS,
   isAgentDoneSound,
@@ -54,6 +45,7 @@ import { CollaborationSettings } from './CollaborationSettings';
 import { SettingsNumberField } from './SettingsNumberField';
 import { RemoteSettings } from './RemoteSettings';
 import { AgentOptionsPicker } from './AgentOptionsPicker';
+import { SettingsHistorySearch } from './SettingsHistorySearch';
 import { parseThinkingEffort, thinkingEffortLabel } from './ThinkingEffortChip';
 
 export type SettingsNavId =
@@ -355,10 +347,6 @@ export function SettingsModal({
   const [agentPanel, setAgentPanel] = useState<AgentPanel | null>(null);
   const [gitPanel, setGitPanel] = useState<GitSettingsPanel | null>(null);
   const [gitHostReady, setGitHostReady] = useState({ github: false, cursor: false, entire: false });
-  const [historyQuery, setHistoryQuery] = useState('');
-  /** Non-null when a History query is active; slim hits with snippets from main. */
-  const [historySearchHits, setHistorySearchHits] = useState<HistorySearchHit[] | null>(null);
-  const [historySearchBusy, setHistorySearchBusy] = useState(false);
   const [settings, setSettings] = useState<PublicAppSettings>(emptyAppSettings);
   const [statuses, setStatuses] = useState<AgentStatus[]>([]);
   const [busy, setBusy] = useState(false);
@@ -780,57 +768,6 @@ export function SettingsModal({
   const orchEffort = orchDefaults.effort;
   const orchFast = orchDefaults.fast;
   const orchAutonomy = orchDefaults.autonomy;
-  const deferredHistoryQuery = useDeferredValue(historyQuery);
-  const archivedById = useMemo(() => new Map(archived.map((t) => [t.id, t])), [archived]);
-  const sortedArchived = useMemo(
-    () => [...archived].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [archived],
-  );
-
-  // Empty query keeps today's slim metadata list. Non-empty runs host-side
-  // full-text over archived transcripts (no message dump in the renderer).
-  useEffect(() => {
-    const q = deferredHistoryQuery.trim();
-    if (!q) {
-      setHistorySearchHits(null);
-      setHistorySearchBusy(false);
-      return;
-    }
-    let cancelled = false;
-    setHistorySearchBusy(true);
-    void window.sideboard
-      .searchHistoryChats(q)
-      .then((view) => {
-        if (cancelled) return;
-        setHistorySearchHits(view.hits);
-        setHistorySearchBusy(false);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setHistorySearchHits([]);
-        setHistorySearchBusy(false);
-        setError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [deferredHistoryQuery]);
-
-  type HistoryRow = { thread: Thread; snippet: string | null };
-  const historyRows: HistoryRow[] = useMemo(() => {
-    if (!deferredHistoryQuery.trim()) {
-      return sortedArchived.map((thread) => ({ thread, snippet: null }));
-    }
-    const hits = historySearchHits ?? [];
-    const rows: HistoryRow[] = [];
-    for (const hit of hits) {
-      const thread = archivedById.get(hit.id);
-      if (!thread) continue;
-      rows.push({ thread, snippet: hit.snippet });
-    }
-    return rows;
-  }, [archivedById, deferredHistoryQuery, historySearchHits, sortedArchived]);
-
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -2398,97 +2335,13 @@ export function SettingsModal({
                     </button>
                   </div>
                 </div>
-                <div className="settings-section settings-section-card">
-                  <label className="settings-section-title" htmlFor="history-search">
-                    Search history
-                  </label>
-                  <input
-                    id="history-search"
-                    className="settings-history-search"
-                    type="search"
-                    placeholder="Search titles and messages in archived chats…"
-                    value={historyQuery}
-                    onChange={(e) => setHistoryQuery(e.target.value)}
-                    spellCheck={false}
-                    autoFocus
-                  />
-                  <div className="settings-history-list" role="list">
-                    {historyRows.length === 0 ? (
-                      <div className="settings-empty">
-                        {archived.length === 0
-                          ? 'No archived chats yet.'
-                          : historySearchBusy
-                            ? 'Searching archived chats…'
-                            : 'No archived chats match that search.'}
-                      </div>
-                    ) : (
-                      historyRows.map(({ thread: t, snippet }) => {
-                        const repo = t.repoPath.split('/').filter(Boolean).pop() ?? t.repoPath;
-                        const workspace = workspaceNameLabel(t);
-                        return (
-                          <div key={t.id} className="settings-history-row" role="listitem">
-                            <button
-                              type="button"
-                              className="settings-history-open"
-                              onClick={() => onOpenArchived?.(t.id)}
-                              title="Open archived chat"
-                            >
-                              <span className="settings-history-heading">
-                                <span className="settings-history-title">{threadDisplayLabel(t)}</span>
-                                {workspace ? (
-                                  <span className="settings-history-workspace" title={workspace}>{workspace}</span>
-                                ) : null}
-                              </span>
-                              {snippet ? (
-                                <span
-                                  className="settings-history-meta"
-                                  title={snippet}
-                                  style={{
-                                    whiteSpace: 'normal',
-                                    display: '-webkit-box',
-                                    WebkitLineClamp: 2,
-                                    WebkitBoxOrient: 'vertical',
-                                    overflow: 'hidden',
-                                  }}
-                                >
-                                  {snippet}
-                                </span>
-                              ) : (
-                                <span className="settings-history-meta">
-                                  {repo} · {t.agent} · archived
-                                </span>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              className="settings-history-restore"
-                              onClick={() => onRestoreArchived?.(t.id)}
-                            >
-                              Restore
-                            </button>
-                            <button
-                              type="button"
-                              className="settings-history-delete"
-                              onClick={() => {
-                                const label = threadDisplayLabel(t);
-                                if (
-                                  !window.confirm(
-                                    `Delete “${label}” from History? The transcript is removed. The git branch is kept.`,
-                                  )
-                                ) {
-                                  return;
-                                }
-                                onPurgeArchived?.(t.id);
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
+                <SettingsHistorySearch
+                  archived={archived}
+                  onOpenArchived={onOpenArchived}
+                  onRestoreArchived={onRestoreArchived}
+                  onPurgeArchived={onPurgeArchived}
+                  onError={setError}
+                />
               </div>
             )}
           </div>

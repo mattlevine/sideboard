@@ -40,6 +40,7 @@ import {
   transcribeWavFile,
 } from './speech-dictate';
 import { registerGitHostIpc } from './git-host-ipc';
+import { registerHistorySearchIpc } from './history-search-ipc';
 import { formatUpdaterCheckError } from './updater-error';
 import {
   bindPhoneOpenFile,
@@ -173,8 +174,6 @@ import {
   invalidateThreadListCache,
   invalidateThreadRecord,
   slimThreadForUiList,
-  searchArchivedChats,
-  SEARCH_CHATS_MAX_LIMIT,
   schedulesPath,
   orderPath,
   listOrderBoard,
@@ -1682,21 +1681,10 @@ function registerIpc(): void {
       opts?: { dryRun?: boolean; maxCount?: number; repoPath?: string },
     ) => orch.cleanupOrphans(opts),
   );
-  ipcMain.handle(
-    'cleanupHistory',
-    (
-      _e,
-      opts?: { dryRun?: boolean; purgeOlderThanDays?: number; force?: boolean },
-    ) => orch.cleanupHistory(opts),
+  ipcMain.handle('cleanupHistory', (_e, opts?: { dryRun?: boolean; purgeOlderThanDays?: number; force?: boolean }) =>
+    orch.cleanupHistory(opts),
   );
-  // Settings → History: full-text over archived transcripts only. getThreads
-  // stays slim; hits carry a short snippet, not message bodies.
-  ipcMain.handle('searchHistoryChats', (_e, query: string, limit?: number) =>
-    searchArchivedChats(orch.getThreads(true), {
-      query: typeof query === 'string' ? query : '',
-      limit: limit ?? SEARCH_CHATS_MAX_LIMIT,
-    }),
-  );
+  registerHistorySearchIpc(orch);
   ipcMain.handle(
     'bestOfN',
     (

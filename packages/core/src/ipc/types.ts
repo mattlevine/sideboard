@@ -62,6 +62,7 @@ import type {
   UpdateScheduledTaskPatch,
 } from '../store/schedules.js';
 import type { OrderIpc } from './order-api.js';
+import type { HistorySearchIpc } from './history-search-api.js';
 import type { SlackWorkspaceInfo } from '../slack/workspaces.js';
 import type { ListIssuesOptions, ListIssuesResult } from '../integrations/issues.js';
 import type { RelayAccountProvider } from '../relay/account-oauth.js';
@@ -84,7 +85,8 @@ import type { SlackOrgIpc } from './slack-org.js';
 import type { WorktreeOpener, WorktreeOpenerId } from './worktree-opener.js';
 export type { WorktreeOpener, WorktreeOpenerId };
 
-export interface IpcApi extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc {
+export interface IpcApi
+  extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc, HistorySearchIpc {
   detectAgents(): Promise<AgentStatus[]>;
   /** Install recipe + docs for Settings → Agents. */
   getAgentSetupInfo(agent: AgentKind): Promise<AgentSetupInfo>;
@@ -545,28 +547,6 @@ export interface IpcApi extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, 
     purgeOlderThanDays?: number;
     force?: boolean;
   }): Promise<{ stripped: string[]; purged: string[] }>;
-  /**
-   * Settings → History full-text over archived transcripts. Returns slim hits
-   * with a short snippet (no message dump). Empty query → empty hits; the UI
-   * keeps the metadata archived list from getThreads.
-   */
-  searchHistoryChats(
-    query: string,
-    limit?: number,
-  ): Promise<{
-    query: string;
-    hits: Array<{
-      id: string;
-      title: string;
-      status: Thread['status'];
-      updatedAt: string;
-      snippet: string;
-      link: string;
-    }>;
-    shown: number;
-    hidden: number;
-    total: number;
-  }>;
   bestOfN(opts: {
     prompt: string;
     agents: AgentKind[];
