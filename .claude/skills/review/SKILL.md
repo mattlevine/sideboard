@@ -34,7 +34,7 @@ The report stays in this chat until the user posts it. Do not call `github_comme
 
 After the Recommendation is in chat, stop. Do not call ask_user. The user needs time to read the review and will type the next steps. If they already asked you to post a specific comment or update in this turn, that is confirmation.
 
-When they already asked to review, fix, and merge, follow [`.claude/skills/review-and-merge/SKILL.md`](../review-and-merge/SKILL.md) (`/review-and-merge`) instead of stopping here. That invocation is merge authorization.
+When they already asked to review, fix, and merge, follow [`.claude/skills/review-and-merge/SKILL.md`](../review-and-merge/SKILL.md) (`/review-and-merge`) instead of stopping here. That invocation authorizes merge only after every blocker is gone.
 
 The PR or ticket author sees those writes immediately — a draft review will confuse them. Do not request reviewers, change labels, or assign yourself unless they asked.
 

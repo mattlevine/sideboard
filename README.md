@@ -534,7 +534,7 @@ New worktrees run setup automatically (create / fork / stack layer) in the backg
 
 If the repo already has `.claude/skills/review/SKILL.md`, Review and **Customize guidelines…** use that file. Otherwise Sideboard copies `.sideboard/review.md` into the worktree’s `.context/review.md` (or seeds that file from the stock template). It does not create a review skill. Workspace-local chat scratch (plans, drops) lives under `.context/attachments/` — same idea as Conductor’s `.context` vs committed `.sideboard/` / `.claude/` config.
 
-When the user already asked to review, fix, and merge, follow [`.claude/skills/review-and-merge/SKILL.md`](.claude/skills/review-and-merge/SKILL.md) (`/review-and-merge`). `/review` still stops after the recommendation.
+When the user already asked to review, fix, and merge, follow [`.claude/skills/review-and-merge/SKILL.md`](.claude/skills/review-and-merge/SKILL.md) (`/review-and-merge`). Merge only after every blocker is gone. `/review` still stops after the recommendation.
 
 ### Process skills
 

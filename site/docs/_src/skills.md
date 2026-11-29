@@ -10,4 +10,4 @@ When the repo commits `.claude/skills/skill-improver/SKILL.md` (`/skill-improver
 
 `/long-running` is a **Sideboard product skill** — every worktree agent gets the detach-and-wait playbook (and the helper ships with the app). A committed `.claude/skills/long-running` in a repo still wins if you want to customize it.
 
-Merge-readiness notes go in `.claude/skills/review/SKILL.md` when that skill already exists. Sideboard does not create a review skill. `/review` stops after the recommendation. When the user already asked to land the PR, follow `.claude/skills/review-and-merge/SKILL.md` (`/review-and-merge`): fix blockers and nits, push, then merge.
+Merge-readiness notes go in `.claude/skills/review/SKILL.md` when that skill already exists. Sideboard does not create a review skill. `/review` stops after the recommendation. When the user already asked to land the PR, follow `.claude/skills/review-and-merge/SKILL.md` (`/review-and-merge`): fix blockers and nits, push, then merge once every blocker is gone.
