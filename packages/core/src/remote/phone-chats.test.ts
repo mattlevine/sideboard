@@ -679,4 +679,69 @@ describe('phone orchestration chats', () => {
     expect(row()?.permission).toBeUndefined();
     expect(row()?.plan).toBeUndefined();
   });
+
+  it('puts an artifact or schema decision on the list without opening the chat', () => {
+    const thread = createEmptyThread({
+      title: 'decide',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'thread/decide',
+      worktreePath: join(dataDir, 'wt'),
+      repoPath: GLOBAL_WORKSPACE_ID,
+      agent: 'claude',
+    });
+    writeThread(thread);
+    const row = () => listPhoneSidebar().orchestration.find((chat) => chat.id === thread.id);
+
+    updateThread(thread.id, {
+      agentBlock: {
+        reason: 'Acknowledge "Notes"',
+        source: 'decision',
+        at: '2026-10-17T00:00:07.000Z',
+        decision: {
+          kind: 'artifact',
+          id: 'notes',
+          title: 'Notes',
+          summary: 'Ship the notes.',
+        },
+      },
+    });
+    expect(row()).toMatchObject({
+      needsYou: true,
+      blockedReason: 'Acknowledge "Notes"',
+      decision: {
+        kind: 'artifact',
+        id: 'notes',
+        title: 'Notes',
+        summary: 'Ship the notes.',
+        text: 'Acknowledged the artifact "Notes".',
+      },
+    });
+    expect(row()?.ask).toBeUndefined();
+    expect(row()?.plan).toBeUndefined();
+    expect(row()?.permission).toBeUndefined();
+
+    updateThread(thread.id, {
+      agentBlock: {
+        reason: 'Complete "Publish post"',
+        source: 'decision',
+        at: '2026-10-17T00:00:08.000Z',
+        decision: {
+          kind: 'schema',
+          id: 'post',
+          title: 'Publish post',
+          fields: [
+            { name: 'title', label: 'Title', type: 'string', required: true, value: 'Hello' },
+          ],
+        },
+      },
+    });
+    expect(row()?.decision).toEqual({
+      kind: 'schema',
+      id: 'post',
+      title: 'Publish post',
+      text: 'Submitted the schema form "Publish post".',
+      fields: [{ name: 'title', label: 'Title', type: 'string', required: true, value: 'Hello' }],
+    });
+  });
 });

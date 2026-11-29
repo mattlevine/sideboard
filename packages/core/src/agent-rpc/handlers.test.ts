@@ -37,6 +37,21 @@ describe('agent-rpc handlers', () => {
     expect(JSON.stringify(result)).not.toContain('secret');
   });
 
+  it('tells the agent to wait when the artifact needs a decision', async () => {
+    const result = await handlePresentArtifact(
+      {
+        title: 'Notes',
+        type: 'markdown',
+        content: 'secret body',
+        artifact_id: 'notes',
+        needs_decision: true,
+      },
+      { cwd: '/tmp', notify: () => undefined },
+    );
+    expect(result.message).toMatch(/Needs you/);
+    expect(JSON.stringify(result)).not.toContain('secret body');
+  });
+
   it('rejects presentArtifact without a title', async () => {
     await expect(
       handlePresentArtifact({ type: 'html', content: '' }, {

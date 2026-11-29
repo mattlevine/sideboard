@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MarkdownText } from './markdown';
+import { DecisionFields } from './phone-decision';
 import { palette, styles } from './styles';
 
 type AskOption = { label: string; description?: string };
@@ -28,6 +29,27 @@ export type PhoneListAsk = {
 
 export type PhoneListPlan = { text: string };
 
+export type PhoneDecisionField = {
+  name: string;
+  label: string;
+  value?: string;
+  required?: boolean;
+  type?: string;
+  options?: string[];
+};
+
+/** Artifact acknowledge or schema form on a Needs you row. */
+export type PhoneListDecision = {
+  kind: 'artifact' | 'schema';
+  id: string;
+  title: string;
+  summary?: string;
+  text: string;
+  fields?: PhoneDecisionField[];
+  /** Scalar fields that did not fit on this row. */
+  omitted?: string[];
+};
+
 /** Open PR waiting on this person's review. Same row the Needs you list shows beside a blocked chat. */
 export type PhoneReviewPr = {
   repoPath: string;
@@ -45,6 +67,7 @@ export type PhoneListAnswer = {
   ask?: PhoneListAsk;
   permission?: PhonePermission | null;
   plan?: PhoneListPlan;
+  decision?: PhoneListDecision;
 };
 
 export function PhoneAsks({
@@ -125,11 +148,13 @@ function shownText(reason: string | undefined, value: string | undefined): strin
   return text;
 }
 
+
 /**
  * Choices on a Needs you row. A tap answers that chat and does not open it.
  * Ask picks send the option label, the same prompt PhoneAsks sends.
  * Approve sends the plan text and the caller turns plan mode off.
  * Allow / Deny uses the same decision PhonePermissionBar sends.
+ * An artifact acknowledge or a schema submit sends that prompt too.
  */
 export function PhoneListNeedsYou({
   chat,
@@ -248,6 +273,15 @@ export function PhoneListNeedsYou({
           );
         })}
       </>
+    );
+  } else if (chat.decision && (chat.decision.text || chat.decision.fields?.length)) {
+    body = (
+      <DecisionFields
+        decision={chat.decision}
+        busy={busy}
+        reason={reason}
+        onSubmit={(text) => onAnswer(chat.id, text)}
+      />
     );
   }
   if (!body) return null;

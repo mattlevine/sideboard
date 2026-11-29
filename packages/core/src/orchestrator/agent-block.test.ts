@@ -21,10 +21,12 @@ import {
   agentBlockAfterTurn,
   askBlockAfterLiveParts,
   clampBlockReason,
+  decisionBlockFromInput,
   decisionBlockFromParts,
   dismissAskUserQuestion,
   makeAgentBlock,
   settleAgentBlock,
+  stampPresentedDecision,
   syncAskUserBlockFromLive,
   writeAgentBlock,
 } from './agent-block.js';
@@ -333,6 +335,17 @@ describe('visibleAgentBlock', () => {
         agentBlock: { source: 'permission', reason: 'Allow the edit?', at: 't' },
       })?.reason,
     ).toBe('Allow the edit?');
+    expect(
+      visibleAgentBlock({
+        status: 'running',
+        agentBlock: {
+          source: 'decision',
+          reason: 'Acknowledge "Notes"',
+          at: 't',
+          decision: { kind: 'artifact', id: 'notes', title: 'Notes' },
+        },
+      })?.reason,
+    ).toBe('Acknowledge "Notes"');
   });
 
   it('hides an ask after a later user message in that chat', () => {
@@ -386,6 +399,212 @@ describe('visibleAgentBlock', () => {
         },
       ])?.reason,
     ).toBe('Need a token');
+  });
+});
+
+describe('presented decisions', () => {
+  const artifact: MessagePart = {
+    type: 'tool',
+    id: 'a1',
+    name: 'mcp__sideboard__present_artifact',
+    status: 'done',
+    input: {
+      needs_decision: true,
+      title: 'Notes',
+      type: 'html',
+      artifact_id: 'notes',
+      content: '<p>Hello <b>there</b></p><script>nope</script>',
+    },
+  };
+  const later: MessagePart = { type: 'tool', id: 'r1', name: 'Read', status: 'done' };
+
+  it('builds an artifact mark and ignores a pane that did not ask', () => {
+    expect(decisionBlockFromInput('artifact', { title: 'Notes', type: 'markdown', content: '# Notes' })).toBeNull();
+    expect(decisionBlockFromInput('artifact', artifact.input ?? {}, 't')).toMatchObject({
+      source: 'decision',
+      reason: 'Acknowledge "Notes"',
+      at: 't',
+      decision: {
+        kind: 'artifact',
+        id: 'notes',
+        title: 'Notes',
+        mode: 'html',
+        summary: 'Hello there',
+      },
+    });
+  });
+
+  it('builds schema fields the phone can submit', () => {
+    const block = decisionBlockFromInput('schema', {
+      needs_decision: true,
+      title: 'Publish post',
+      mode: 'form',
+      pane_id: 'post',
+      resource: {
+        schema: {
+          type: 'object',
+          required: ['title'],
+          properties: {
+            title: { type: 'string', title: 'Title' },
+            status: { type: 'string', enum: ['draft', 'live'] },
+            body: { type: 'object' },
+          },
+        },
+      },
+      record: { id: '1', data: { title: 'Hello', status: 'draft' } },
+    }, 't');
+    expect(block?.decision?.fields).toEqual([
+      { name: 'title', label: 'Title', type: 'string', required: true, value: 'Hello' },
+      { name: 'status', label: 'Status', type: 'string', value: 'draft', options: ['draft', 'live'] },
+    ]);
+    expect(block?.reason).toBe('Complete "Publish post"');
+  });
+
+  it('keeps required fields when the phone row is capped', () => {
+    const properties: Record<string, { type: string; title: string }> = {
+      body: { type: 'object', title: 'Body' },
+      slug: { type: 'string', title: 'Slug' },
+    };
+    for (const name of ['a', 'b', 'c', 'd', 'e', 'f']) properties[name] = { type: 'string', title: name.toUpperCase() };
+    const decision = decisionBlockFromInput('schema', {
+      needs_decision: true,
+      title: 'Publish post',
+      resource: { schema: { type: 'object', required: ['slug'], properties } },
+    })?.decision;
+    expect(decision?.fields?.map((field) => field.name)).toEqual(['slug', 'a', 'b', 'c', 'd', 'e']);
+    expect(decision?.fields?.[0]?.required).toBe(true);
+    expect(decision?.omitted).toEqual(['F']);
+  });
+
+  it('keeps a marked decision after a later tool and drops an unmarked present', () => {
+    expect(agentBlockAfterTurn({
+      existing: null,
+      parts: [artifact, later],
+      planMode: false,
+      failed: false,
+    })?.decision?.id).toBe('notes');
+    expect(agentBlockAfterTurn({
+      existing: makeAgentBlock('decision', 'Acknowledge "Notes"', 't'),
+      parts: [{ ...artifact, input: { title: 'Notes', type: 'html', content: '<p>Hello</p>' } }],
+      planMode: false,
+      failed: false,
+    })).toBeNull();
+    expect(agentBlockAfterTurn({
+      existing: {
+        ...makeAgentBlock('decision', 'Acknowledge "Notes"', 't'),
+        decision: { kind: 'artifact', id: 'notes', title: 'Notes' },
+      },
+      parts: [],
+      planMode: false,
+      failed: false,
+    })?.decision?.id).toBe('notes');
+    expect(agentBlockAfterTurn({
+      existing: {
+        ...makeAgentBlock('decision', 'Acknowledge "Notes"', 't'),
+        decision: { kind: 'artifact', id: 'notes', title: 'Notes' },
+      },
+      parts: [artifact],
+      planMode: false,
+      failed: true,
+    })).toBeNull();
+  });
+
+  it('lets an ask or a permission outrank the mark', () => {
+    expect(agentBlockAfterTurn({
+      existing: null,
+      parts: [artifact, askUser],
+      planMode: false,
+      failed: false,
+    })?.source).toBe('ask_user');
+    const permission = makeAgentBlock('permission', 'Allow the edit?', 't');
+    expect(agentBlockAfterTurn({
+      existing: permission,
+      parts: [artifact],
+      planMode: false,
+      failed: false,
+    })).toBe(permission);
+  });
+
+  it('keeps an ask whose choices live only on the block', () => {
+    const ask = {
+      ...makeAgentBlock('ask_user', 'Asked the user: Which API?', 't'),
+      onScreen: true,
+      questions: [{ question: 'Which API?', options: [{ label: 'REST' }] }],
+    };
+    expect(agentBlockAfterTurn({
+      existing: ask,
+      parts: [artifact],
+      planMode: false,
+      failed: false,
+    })).toBe(ask);
+  });
+
+  it('does not treat a nested present as the decision', () => {
+    expect(agentBlockAfterTurn({
+      existing: null,
+      parts: [{ ...artifact, parentId: 'parent' }],
+      planMode: false,
+      failed: false,
+    })).toBeNull();
+  });
+
+  it('stamps the calling thread and leaves a permission prompt in place', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sideboard-decision-'));
+    vi.stubEnv('SIDEBOARD_APP_DATA', dataDir);
+    invalidateThreadListCache();
+    try {
+      const thread = createEmptyThread({
+        title: 'decide',
+        sourceType: 'branch',
+        sourceRef: 'main',
+        branchName: 'thread/decide',
+        worktreePath: '/tmp/decide',
+        repoPath: '/tmp/repo',
+        agent: 'claude',
+      });
+      writeThread(thread);
+      stampPresentedDecision(thread.id, 'artifact', {
+        needs_decision: true,
+        title: 'Notes',
+        type: 'markdown',
+        content: 'Ship the notes.',
+        artifact_id: 'notes',
+      });
+      expect(readThread(thread.id)?.agentBlock).toMatchObject({
+        source: 'decision',
+        reason: 'Acknowledge "Notes"',
+        decision: { kind: 'artifact', id: 'notes', title: 'Notes', summary: 'Ship the notes.' },
+      });
+      writeAgentBlock(thread.id, makeAgentBlock('permission', 'Allow the edit?'));
+      stampPresentedDecision(thread.id, 'artifact', {
+        needs_decision: true,
+        title: 'Other',
+        type: 'markdown',
+        content: 'nope',
+        artifact_id: 'other',
+      });
+      expect(readThread(thread.id)?.agentBlock?.source).toBe('permission');
+      writeAgentBlock(thread.id, {
+        ...makeAgentBlock('ask_user', 'Asked the user: Which API?'),
+        onScreen: true,
+        questions: [{ question: 'Which API?', options: [{ label: 'REST' }] }],
+      });
+      stampPresentedDecision(thread.id, 'artifact', {
+        needs_decision: true,
+        title: 'Notes',
+        type: 'markdown',
+        content: 'Ship the notes.',
+        artifact_id: 'notes',
+      });
+      expect(readThread(thread.id)?.agentBlock?.source).toBe('ask_user');
+      expect(readThread(thread.id)?.agentBlock?.questions?.[0]?.question).toBe('Which API?');
+      stampPresentedDecision(thread.id, 'artifact', { title: 'Quiet', type: 'markdown', content: 'x' });
+      expect(readThread(thread.id)?.agentBlock?.source).toBe('ask_user');
+    } finally {
+      invalidateThreadListCache();
+      vi.unstubAllEnvs();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });
 

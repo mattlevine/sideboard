@@ -33,6 +33,29 @@ function pendingKey(row: PhoneChatSummary): string {
     ].join('\u0001');
   }
   if (row.plan) return row.plan.text;
+  if (row.decision) {
+    const fields = (row.decision.fields ?? [])
+      .map((field) =>
+        [
+          field.name,
+          field.label,
+          field.type ?? '',
+          field.required ? '1' : '0',
+          field.value ?? '',
+          (field.options ?? []).join(','),
+        ].join(':'),
+      )
+      .join('|');
+    return [
+      row.decision.kind,
+      row.decision.id,
+      row.decision.title,
+      row.decision.summary ?? '',
+      row.decision.text,
+      fields,
+      (row.decision.omitted ?? []).join(','),
+    ].join('\u0001');
+  }
   return '';
 }
 

@@ -17,7 +17,13 @@ import { isGlobalThread, listGlobalThreads } from '../store/global-workspace.js'
 import { findThreadByRef, listThreads, readThread } from '../store/thread-store.js';
 import { isRemovedWorkspace, listWorkspaces } from '../store/workspaces.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
-import { parseOpenArtifact, type PhoneOpenArtifact, type PhoneShownReply } from './phone-artifact.js';
+import {
+  parseOpenArtifact,
+  phoneListDecision,
+  type PhoneListDecision,
+  type PhoneOpenArtifact,
+  type PhoneShownReply,
+} from './phone-artifact.js';
 import {
   PHONE_HEADER_GIT_ACTIONS,
   type PhoneHeader,
@@ -89,7 +95,7 @@ export interface PhoneChatSummary {
   prUrl?: string;
   prNumber?: string;
   prStatus?: string;
-  /** Set when this agent is waiting on a person (permission, ask, plan, or a reported block). */
+  /** Set when this agent is waiting on a person (permission, ask, plan, decision, or a reported block). */
   needsYou?: boolean;
   blockedReason?: string;
   /** ask_user choices. Present only when the row can answer without opening the chat. */
@@ -98,6 +104,11 @@ export interface PhoneChatSummary {
   permission?: PhonePermissionView;
   /** Plan approval. Approve sends `text` and turns plan mode off. */
   plan?: PhoneListPlan;
+  /**
+   * Artifact acknowledge or schema form. Present only when the agent marked
+   * needs_decision. The row clears it without opening the chat.
+   */
+  decision?: PhoneListDecision;
 }
 
 export interface PhoneChatMessage extends PhoneMcpAppsField {
@@ -561,10 +572,13 @@ function listAsk(questions: Array<{ question: string; header?: string; options: 
 }
 
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
-function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan'> {
+function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision'> {
   const block = visibleAgentBlock(thread);
   if (!block) return {};
   const base = { needsYou: true as const, blockedReason: block.reason };
+  if (block.source === 'decision' && block.decision) {
+    return { ...base, decision: phoneListDecision(block.decision) };
+  }
   if (block.source === 'permission') {
     const permission = permissionViewFromBlock(block);
     return permission ? { ...base, permission } : base;

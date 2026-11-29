@@ -6,6 +6,7 @@ import {
   phoneArtifactDocuments,
   phoneArtifactReply,
   phoneArtifactText,
+  phoneListDecision,
   pickArtifactMatch,
   PHONE_ARTIFACT_MAX_CHARS,
 } from './phone-artifact.js';
@@ -13,6 +14,42 @@ import {
 const html = `<!DOCTYPE html>
 <html><head><title>Dashboard</title></head>
 <body><p>Hello from the artifact.</p></body></html>`;
+
+describe('phoneListDecision', () => {
+  it('adds the acknowledge prompt and keeps schema fields', () => {
+    expect(
+      phoneListDecision({
+        kind: 'artifact',
+        id: 'notes',
+        title: 'Notes',
+        summary: 'Ship it.',
+      }),
+    ).toEqual({
+      kind: 'artifact',
+      id: 'notes',
+      title: 'Notes',
+      summary: 'Ship it.',
+      text: 'Acknowledged the artifact "Notes".',
+    });
+    expect(
+      phoneListDecision({
+        kind: 'schema',
+        id: 'post',
+        title: 'Publish post',
+        fields: [{ name: 'title', label: 'Title', required: true, value: 'Hello' }],
+      }).fields,
+    ).toEqual([{ name: 'title', label: 'Title', required: true, value: 'Hello' }]);
+    expect(
+      phoneListDecision({
+        kind: 'schema',
+        id: 'post',
+        title: 'Publish post',
+        fields: [{ name: 'title', label: 'Title', required: true, value: 'Hello' }],
+        omitted: ['Slug'],
+      }).omitted,
+    ).toEqual(['Slug']);
+  });
+});
 
 describe('phoneArtifactText', () => {
   it('replaces a document fence with a chip and leaves code fences alone', () => {

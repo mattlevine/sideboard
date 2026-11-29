@@ -1,4 +1,5 @@
 import { COMPUTER_USE_DESCRIPTION } from '../computer-use/computer-use.js';
+import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
 import { AgentRpcClient } from './client.js';
 import type { AgentRpcConnect } from './metadata.js';
 
@@ -13,7 +14,7 @@ export type PilotToolName = (typeof PILOT_TOOL_NAMES)[number];
 
 export const PILOT_TOOL_DESCRIPTIONS: Record<PilotToolName, string> = {
   present_artifact:
-    'Show a document or live log in Sideboard’s side column. For html/svg/markdown/react, pass the FULL document and do not also fence that same body in chat. For type=log, pass only NEW lines (same artifact_id appends). Prefer type=log for long-running job output — do not resend HTML. type=react is a single default-export component (JSX/TSX); only react/react-dom imports.',
+    `Show a document or live log in Sideboard’s side column. For html/svg/markdown/react, pass the FULL document and do not also fence that same body in chat. For type=log, pass only NEW lines (same artifact_id appends). Prefer type=log for long-running job output — do not resend HTML. type=react is a single default-export component (JSX/TSX); only react/react-dom imports. ${NEEDS_DECISION_HINT}`,
   wait_for_job:
     'Wait until a detached long job (tests, pack, deploy, connector CLI) finishes. This call stays open for up to ~2 minutes. stillRunning true means the runtime hit the max hold; call wait_for_job again immediately. If the job is hanging, producing no useful output, or doing the wrong thing, call stop_job instead. Do not end the turn or tell the user you will let them know later.',
   stop_job:
@@ -69,6 +70,11 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
       },
       phase: { type: 'string' },
       mode: { type: 'string', enum: ['append', 'replace'] },
+      needs_decision: {
+        type: 'boolean',
+        description:
+          'When true, the person must acknowledge this document. It joins the Needs you list. Then stop and wait.',
+      },
     },
     required: ['title', 'type', 'content'],
   },

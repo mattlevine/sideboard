@@ -5,6 +5,7 @@ import { agentStatus } from './labels';
 import {
   PhoneListNeedsYou,
   type PhoneListAsk,
+  type PhoneListDecision,
   type PhoneListPlan,
   type PhonePermission,
   type PhonePermissionDecision,
@@ -27,6 +28,7 @@ export type PhoneChat = {
   ask?: PhoneListAsk;
   permission?: PhonePermission | null;
   plan?: PhoneListPlan;
+  decision?: PhoneListDecision;
 };
 
 export type PhonePrBadgeId = 'new' | 'draft' | 'pending' | 'review' | 'approved' | 'merged';
@@ -185,6 +187,7 @@ export function StreamStatus({ verb }: { verb: string }) {
 function canAnswerInline(chat: PhoneChat): boolean {
   if (chat.permission?.id) return true;
   if (chat.plan?.text) return true;
+  if (chat.decision && (chat.decision.text || chat.decision.fields?.length)) return true;
   return Boolean(chat.ask?.questions.some((question) => question.options.length > 0));
 }
 
@@ -207,10 +210,11 @@ export function ChatRow({
   const view = held ?? chat;
   const inline = canAnswerInline(view) && Boolean(onAnswer && onDecide) && (needsYou || held != null);
   const askKey = chat.ask?.questions.map((question) => question.question).join('\n') ?? '';
+  const decisionKey = chat.decision ? `${chat.decision.kind}:${chat.decision.id}` : '';
   useEffect(() => {
     if (!held) return;
     if (chat.needsYou && canAnswerInline(chat)) setHeld(null);
-  }, [held, chat.needsYou, chat.blockedReason, chat.permission?.id, chat.plan?.text, askKey]);
+  }, [held, chat.needsYou, chat.blockedReason, chat.permission?.id, chat.plan?.text, askKey, decisionKey]);
   useEffect(() => {
     if (!held) {
       answering.current = false;

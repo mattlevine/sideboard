@@ -90,6 +90,7 @@ function clearListBlock(chatId: string, patchChat: (chatId: string, patch: Parti
     ask: undefined,
     permission: undefined,
     plan: undefined,
+    decision: undefined,
     status: 'running',
     updatedAt: new Date().toISOString(),
   });
@@ -205,4 +206,31 @@ export function usePhoneOutbound<T extends SendTranscript>(input: {
   };
 
   return { sendText, answerFromList, decideFromList };
+}
+
+/**
+ * Schema submit from the Needs you list. Wording matches
+ * `phoneSchemaSubmitText` / `omittedFieldNote` in packages/core/src/remote/phone-outbound.ts.
+ */
+export function schemaDecisionPrompt(
+  title: string,
+  fields: Array<{ label: string; value: string }>,
+  omitted?: string[],
+): string {
+  const name = title.replace(/\s+/g, ' ').trim() || 'the form';
+  const lines = fields.map((field) => {
+    const label = field.label.replace(/\s+/g, ' ').trim() || 'Field';
+    const value = field.value.replace(/\s+/g, ' ').trim().slice(0, 200);
+    return `- ${label}: ${value || '—'}`;
+  });
+  const names = (omitted ?? []).map((label) => label.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const shown = names.slice(0, 12);
+  const rest = names.length - shown.length;
+  const note = names.length
+    ? `Not shown on the phone: ${shown.join(', ')}${rest > 0 ? ` and ${rest} more` : ''}.`
+    : '';
+  const head = lines.length
+    ? `Submitted the schema form "${name}":\n${lines.join('\n')}`
+    : `Submitted the schema form "${name}".`;
+  return note ? `${head}\n${note}` : head;
 }

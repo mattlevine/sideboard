@@ -10,7 +10,15 @@ import { extractPresentedPlan, isPresentPlanToolName } from '../plan/plan-presen
 import { readThread, updateThread } from '../store/thread-store.js';
 import type { AgentBlock, AgentBlockSource } from '../types/agent-block.js';
 import type { MessagePart } from '../types/thread.js';
+import {
+  decisionBlockFromInput,
+  decisionIdentity,
+  latestPresentedDecision,
+  preferDecisionStamp,
+} from './decision-block.js';
 import { formatAskUserNotifyMessage } from './notify-orchestrator.js';
+
+export { decisionBlockFromInput };
 
 /** Sidebar / orchestrator reasons stay one line. */
 export const MAX_AGENT_BLOCK_REASON = 240;
@@ -103,9 +111,11 @@ function withStampedQuestions(
  * decision in the transcript, or a block stamped earlier in this turn
  * when that tool never showed up in the transcript. An unanswered ask_user
  * stays even when a later tool ran. A skipped question stays down. A plan
- * stamp is stale once a later top-level tool runs. Reported and permission
- * blocks are not replaced by an earlier ask. Reported blocks stay until
- * the next user message.
+ * stamp is stale once a later top-level tool runs. A present_artifact or
+ * present_schema mark stays until the person answers, including after a
+ * later tool, and drops when a later present of that kind omits the mark.
+ * Reported and permission blocks are not replaced by an earlier ask or
+ * decision. Reported blocks stay until the next user message.
  */
 export function agentBlockAfterTurn(input: {
   existing: AgentBlock | null | undefined;
@@ -152,6 +162,18 @@ export function agentBlockAfterTurn(input: {
     !isDismissedAskUserBlock(input.existing, input.dismissedQuestionSignature)
   ) {
     // Live buffer no longer contains the tool (trimmed, or a follow-up turn).
+    return input.existing;
+  }
+  const presented = latestPresentedDecision(input.parts);
+  if (presented.status === 'marked') {
+    if (attentionOutranksAsk(input.existing)) return input.existing ?? null;
+    return preferDecisionStamp(input.existing, presented.block);
+  }
+  if (
+    presented.status === 'absent' &&
+    input.existing?.source === 'decision' &&
+    input.existing.decision
+  ) {
     return input.existing;
   }
   if (
@@ -201,7 +223,8 @@ function askBlocksEqual(
     a.reason === b.reason &&
     a.at === b.at &&
     a.onScreen === b.onScreen &&
-    a.questionSignature === b.questionSignature
+    a.questionSignature === b.questionSignature &&
+    decisionIdentity(a) === decisionIdentity(b)
   );
 }
 
@@ -255,6 +278,11 @@ export function askBlockAfterLiveParts(
     return existing;
   }
   if (last && existing?.source === 'ask_user') return null;
+  if (existing?.source === 'decision') {
+    const presented = latestPresentedDecision(parts);
+    if (presented.status === 'plain') return null;
+    if (presented.status === 'marked') return preferDecisionStamp(existing, presented.block);
+  }
   return existing ?? null;
 }
 
@@ -304,7 +332,8 @@ export function settleAgentBlock(
     prev.at === next.at &&
     prev.questionSignature === next.questionSignature &&
     planQuestionsSignature(prev.questions ?? []) ===
-      planQuestionsSignature(next.questions ?? [])
+      planQuestionsSignature(next.questions ?? []) &&
+    decisionIdentity(prev) === decisionIdentity(next)
   ) {
     return;
   }
@@ -324,6 +353,45 @@ export function agentBlockFields(thread: {
     blockedReason: thread.agentBlock?.reason ?? null,
     blockedSource: thread.agentBlock?.source ?? null,
   };
+}
+
+/**
+ * Mid-turn mark. Permission, reported, and an ask whose choices live on
+ * the block stay on screen. A call without needs_decision does not write.
+ */
+export function stampPresentedDecision(
+  threadId: string | undefined,
+  kind: 'artifact' | 'schema',
+  input: Record<string, unknown>,
+): void {
+  const id = threadId?.trim();
+  if (!id) return;
+  const block = decisionBlockFromInput(kind, input);
+  if (!block) return;
+  try {
+    const thread = readThread(id);
+    if (!thread || thread.status === 'archived') return;
+    const current = thread.agentBlock;
+    if (
+      current?.source === 'permission' ||
+      current?.source === 'reported' ||
+      (current?.source === 'ask_user' && current.questions?.length)
+    ) {
+      return;
+    }
+    const next = preferDecisionStamp(thread.agentBlock, block);
+    if (
+      thread.agentBlock?.source === next.source &&
+      thread.agentBlock.reason === next.reason &&
+      thread.agentBlock.at === next.at &&
+      decisionIdentity(thread.agentBlock) === decisionIdentity(next)
+    ) {
+      return;
+    }
+    writeAgentBlock(id, next);
+  } catch {
+    /* no thread — the pane still opens */
+  }
 }
 
 export function stampAskUserBlock(
