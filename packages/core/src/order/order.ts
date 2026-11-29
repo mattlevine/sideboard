@@ -9,11 +9,16 @@ import {
   markWorkingChains,
   cycleDependencyMessage,
   dependencyIdentity,
+  assertOrderSpendWithinLimit,
   assertOrderStepChecks,
   dependencyWouldCycle,
   executionSlice,
   normalizeOrderCheck,
   normalizeOrderTarget,
+  orchestrationChatUsage,
+  orderSpendFields,
+  parseOrderSpendLimit,
+  resolveSpendLimitField,
   orderEdgeTouches,
   orderSnapshotFromThread,
   parseOrderGate,
@@ -122,7 +127,16 @@ function asPlan(value: unknown, fallbackId: string): OrderPlan | null {
     typeof row.updatedAt === 'string' && row.updatedAt ? row.updatedAt : new Date().toISOString();
   const id = typeof row.id === 'string' && row.id.trim() ? row.id.trim() : fallbackId;
   const ownerThreadId = typeof row.ownerThreadId === 'string' ? row.ownerThreadId.trim() : '';
-  return { id, ownerThreadId, title, summary, goal, status, updatedAt };
+  return {
+    id,
+    ownerThreadId,
+    title,
+    summary,
+    goal,
+    status,
+    updatedAt,
+    ...orderSpendFields(parseOrderSpendLimit(row)),
+  };
 }
 
 function asTarget(value: unknown): OrderTarget | null {
@@ -258,12 +272,20 @@ export function setOrderPlan(input: {
   summary?: string | null;
   goal?: string | null;
   ownerThreadId?: string | null;
+  spendLimitUsd?: number | null;
+  tokenBudget?: number | null;
 }): OrderPlan {
   const title = input.title.trim().slice(0, 120);
   if (!title) throw new Error('Plan title is required');
   const file = readFile();
   const owner = input.ownerThreadId?.trim() ?? '';
   const existing = file.plans.find((plan) => plan.ownerThreadId === owner);
+  const spend = orderSpendFields({
+    spendLimitUsd: resolveSpendLimitField('spendLimitUsd', input.spendLimitUsd, existing?.spendLimitUsd),
+    tokenBudget: resolveSpendLimitField('tokenBudget', input.tokenBudget, existing?.tokenBudget, {
+      integer: true,
+    }),
+  });
   const plan: OrderPlan = {
     id: existing?.id ?? randomUUID(),
     ownerThreadId: owner,
@@ -275,6 +297,7 @@ export function setOrderPlan(input: {
         : (input.goal?.trim().slice(0, 400) ?? ''),
     status: existing?.status === 'active' ? 'active' : 'draft',
     updatedAt: new Date().toISOString(),
+    ...spend,
   };
   if (existing) {
     const index = file.plans.findIndex((row) => row.id === existing.id);
@@ -299,6 +322,7 @@ export async function executeOrderPlan(ownerThreadId?: string): Promise<{
   if (edges.length === 0) {
     throw new Error('The planner is empty. set_plan and set_dependency first.');
   }
+  assertOrderSpendWithinLimit(current, orchestrationChatUsage(current.ownerThreadId));
   const threads = threadSnapshots();
   const ids = new Set(edges.map((edge) => edge.id));
   const rows = resolveOrchestrationGates(file.plans, file.edges, threads, file.marks);

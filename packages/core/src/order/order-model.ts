@@ -18,6 +18,10 @@ export interface OrderPlan {
   /** Draft is for discussion. Active means the user agreed to run it. */
   status: OrderPlanStatus;
   updatedAt: string;
+  /** Optional USD cap on this orchestration chat's recorded spend. */
+  spendLimitUsd?: number;
+  /** Optional token budget (billed input + output + cache) for this chat. */
+  tokenBudget?: number;
 }
 
 export type OrderGate = 'in-main' | 'in-prod';
