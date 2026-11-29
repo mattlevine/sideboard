@@ -247,6 +247,7 @@ const api: IpcApi = {
   listOrphanWorktrees: (repoPath) => ipcRenderer.invoke('listOrphanWorktrees', repoPath),
   cleanupOrphans: (opts) => ipcRenderer.invoke('cleanupOrphans', opts),
   cleanupHistory: (opts) => ipcRenderer.invoke('cleanupHistory', opts),
+  searchHistoryChats: (query, limit) => ipcRenderer.invoke('searchHistoryChats', query, limit),
   bestOfN: (opts) => ipcRenderer.invoke('bestOfN', opts),
   attachThread: (threadRef) => ipcRenderer.invoke('attachThread', threadRef),
   terminal: {

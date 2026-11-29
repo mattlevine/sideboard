@@ -133,3 +133,26 @@ export function searchChats(
 export function searchStoredChats(opts: { query: string; limit?: number }): ChatSearchView {
   return searchChats(listThreads({ includeArchived: true }), opts);
 }
+
+/**
+ * Settings → History full-text: only archived chats. Live chats stay on
+ * search_chats / Find-in-chat. Empty query returns no hits (caller keeps the
+ * metadata archived list).
+ */
+export function searchArchivedChats(
+  threads: Thread[],
+  opts: { query: string; limit?: number },
+): ChatSearchView {
+  return searchChats(
+    threads.filter((thread) => thread.status === 'archived'),
+    opts,
+  );
+}
+
+/** Archived-only search over every stored chat record. */
+export function searchStoredArchivedChats(opts: {
+  query: string;
+  limit?: number;
+}): ChatSearchView {
+  return searchArchivedChats(listThreads({ includeArchived: true }), opts);
+}

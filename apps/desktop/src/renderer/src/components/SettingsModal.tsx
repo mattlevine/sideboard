@@ -13,6 +13,14 @@ import type {
   Thread,
   Workspace,
 } from '@sideboard-ai/core';
+
+/** Slim History search hit from main (snippet only — no transcript body). */
+type HistorySearchHit = {
+  id: string;
+  title: string;
+  snippet: string;
+  updatedAt: string;
+};
 import { isUsageOnLimit, resolveUsageOnLimit } from '@sideboard/usage-on-limit';
 import {
   HISTORY_MAX_COUNT_DEFAULT,
@@ -348,6 +356,9 @@ export function SettingsModal({
   const [gitPanel, setGitPanel] = useState<GitSettingsPanel | null>(null);
   const [gitHostReady, setGitHostReady] = useState({ github: false, cursor: false, entire: false });
   const [historyQuery, setHistoryQuery] = useState('');
+  /** Non-null when a History query is active; slim hits with snippets from main. */
+  const [historySearchHits, setHistorySearchHits] = useState<HistorySearchHit[] | null>(null);
+  const [historySearchBusy, setHistorySearchBusy] = useState(false);
   const [settings, setSettings] = useState<PublicAppSettings>(emptyAppSettings);
   const [statuses, setStatuses] = useState<AgentStatus[]>([]);
   const [busy, setBusy] = useState(false);
@@ -770,16 +781,55 @@ export function SettingsModal({
   const orchFast = orchDefaults.fast;
   const orchAutonomy = orchDefaults.autonomy;
   const deferredHistoryQuery = useDeferredValue(historyQuery);
-  const filteredArchived = useMemo(() => {
-    const q = deferredHistoryQuery.trim().toLowerCase();
-    const list = [...archived].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    if (!q) return list;
-    return list.filter((t) => {
-      const repo = t.repoPath.split('/').filter(Boolean).pop() ?? t.repoPath;
-      const hay = `${threadDisplayLabel(t)} ${t.title} ${t.branchName} ${t.agent} ${repo} ${workspaceNameLabel(t) ?? ''}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [archived, deferredHistoryQuery]);
+  const archivedById = useMemo(() => new Map(archived.map((t) => [t.id, t])), [archived]);
+  const sortedArchived = useMemo(
+    () => [...archived].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [archived],
+  );
+
+  // Empty query keeps today's slim metadata list. Non-empty runs host-side
+  // full-text over archived transcripts (no message dump in the renderer).
+  useEffect(() => {
+    const q = deferredHistoryQuery.trim();
+    if (!q) {
+      setHistorySearchHits(null);
+      setHistorySearchBusy(false);
+      return;
+    }
+    let cancelled = false;
+    setHistorySearchBusy(true);
+    void window.sideboard
+      .searchHistoryChats(q)
+      .then((view) => {
+        if (cancelled) return;
+        setHistorySearchHits(view.hits);
+        setHistorySearchBusy(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setHistorySearchHits([]);
+        setHistorySearchBusy(false);
+        setError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [deferredHistoryQuery]);
+
+  type HistoryRow = { thread: Thread; snippet: string | null };
+  const historyRows: HistoryRow[] = useMemo(() => {
+    if (!deferredHistoryQuery.trim()) {
+      return sortedArchived.map((thread) => ({ thread, snippet: null }));
+    }
+    const hits = historySearchHits ?? [];
+    const rows: HistoryRow[] = [];
+    for (const hit of hits) {
+      const thread = archivedById.get(hit.id);
+      if (!thread) continue;
+      rows.push({ thread, snippet: hit.snippet });
+    }
+    return rows;
+  }, [archivedById, deferredHistoryQuery, historySearchHits, sortedArchived]);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -2356,21 +2406,23 @@ export function SettingsModal({
                     id="history-search"
                     className="settings-history-search"
                     type="search"
-                    placeholder="Filter by title, branch, workspace, agent, or project…"
+                    placeholder="Search titles and messages in archived chats…"
                     value={historyQuery}
                     onChange={(e) => setHistoryQuery(e.target.value)}
                     spellCheck={false}
                     autoFocus
                   />
                   <div className="settings-history-list" role="list">
-                    {filteredArchived.length === 0 ? (
+                    {historyRows.length === 0 ? (
                       <div className="settings-empty">
                         {archived.length === 0
                           ? 'No archived chats yet.'
-                          : 'No archived chats match that search.'}
+                          : historySearchBusy
+                            ? 'Searching archived chats…'
+                            : 'No archived chats match that search.'}
                       </div>
                     ) : (
-                      filteredArchived.map((t) => {
+                      historyRows.map(({ thread: t, snippet }) => {
                         const repo = t.repoPath.split('/').filter(Boolean).pop() ?? t.repoPath;
                         const workspace = workspaceNameLabel(t);
                         return (
@@ -2387,7 +2439,25 @@ export function SettingsModal({
                                   <span className="settings-history-workspace" title={workspace}>{workspace}</span>
                                 ) : null}
                               </span>
-                              <span className="settings-history-meta">{repo} · {t.agent} · archived</span>
+                              {snippet ? (
+                                <span
+                                  className="settings-history-meta"
+                                  title={snippet}
+                                  style={{
+                                    whiteSpace: 'normal',
+                                    display: '-webkit-box',
+                                    WebkitLineClamp: 2,
+                                    WebkitBoxOrient: 'vertical',
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  {snippet}
+                                </span>
+                              ) : (
+                                <span className="settings-history-meta">
+                                  {repo} · {t.agent} · archived
+                                </span>
+                              )}
                             </button>
                             <button
                               type="button"

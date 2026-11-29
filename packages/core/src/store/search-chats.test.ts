@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { listFleetArchive } from '../archive/fleet-archive.js';
 import type { Thread, ThreadMessage } from '../types/thread.js';
-import { searchChats, searchStoredChats } from './search-chats.js';
+import {
+  searchArchivedChats,
+  searchChats,
+  searchStoredArchivedChats,
+  searchStoredChats,
+} from './search-chats.js';
 import {
   createEmptyThread,
   invalidateThreadListCache,
@@ -212,6 +217,45 @@ describe('searchChats', () => {
   });
 });
 
+describe('searchArchivedChats', () => {
+  it('skips a live chat that matches and returns only archived hits with snippets', () => {
+    const archived = chat(
+      {
+        title: 'Fix install',
+        sourceType: 'branch',
+        sourceRef: 'main',
+        branchName: 'matt/fix-install',
+        worktreePath: '/wt/fix-install',
+        repoPath: '/repos/sideboard',
+        agent: 'claude',
+        status: 'archived',
+        archivedAt: '2026-11-01T00:00:00.000Z',
+        messages: [message(`Archived note with ${PHRASE}.`)],
+      },
+      '2026-11-01T00:00:00.000Z',
+    );
+    const live = chat(
+      {
+        title: 'Still open',
+        sourceType: 'branch',
+        sourceRef: 'main',
+        branchName: 'matt/live',
+        worktreePath: '/wt/live',
+        repoPath: '/repos/sideboard',
+        agent: 'claude',
+        status: 'idle',
+        messages: [message(`Live note with ${PHRASE}.`)],
+      },
+      '2026-11-04T00:00:00.000Z',
+    );
+
+    const view = searchArchivedChats([archived, live], { query: PHRASE });
+    expect(view.hits.map((hit) => hit.id)).toEqual([archived.id]);
+    expect(view.hits[0]?.snippet).toContain(PHRASE);
+    expect(searchArchivedChats([archived, live], { query: '   ' }).hits).toEqual([]);
+  });
+});
+
 describe('searchStoredChats', () => {
   let dataDir: string;
 
@@ -274,5 +318,9 @@ describe('searchStoredChats', () => {
     expect(view.hits[0]?.status).toBe('archived');
     expect(view.hits[0]?.link).toBe(`sideboard://chat/${archived.id}`);
     expect(view.hits[0]?.snippet.toLowerCase()).toContain(PHRASE);
+
+    const archivedOnly = searchStoredArchivedChats({ query: PHRASE });
+    expect(archivedOnly.hits.map((hit) => hit.id)).toEqual([archived.id]);
+    expect(archivedOnly.hits[0]?.snippet.toLowerCase()).toContain(PHRASE);
   });
 });

@@ -173,6 +173,8 @@ import {
   invalidateThreadListCache,
   invalidateThreadRecord,
   slimThreadForUiList,
+  searchArchivedChats,
+  SEARCH_CHATS_MAX_LIMIT,
   schedulesPath,
   orderPath,
   listOrderBoard,
@@ -1686,6 +1688,14 @@ function registerIpc(): void {
       _e,
       opts?: { dryRun?: boolean; purgeOlderThanDays?: number; force?: boolean },
     ) => orch.cleanupHistory(opts),
+  );
+  // Settings → History: full-text over archived transcripts only. getThreads
+  // stays slim; hits carry a short snippet, not message bodies.
+  ipcMain.handle('searchHistoryChats', (_e, query: string, limit?: number) =>
+    searchArchivedChats(orch.getThreads(true), {
+      query: typeof query === 'string' ? query : '',
+      limit: limit ?? SEARCH_CHATS_MAX_LIMIT,
+    }),
   );
   ipcMain.handle(
     'bestOfN',

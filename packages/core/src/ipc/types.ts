@@ -545,6 +545,28 @@ export interface IpcApi extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, 
     purgeOlderThanDays?: number;
     force?: boolean;
   }): Promise<{ stripped: string[]; purged: string[] }>;
+  /**
+   * Settings → History full-text over archived transcripts. Returns slim hits
+   * with a short snippet (no message dump). Empty query → empty hits; the UI
+   * keeps the metadata archived list from getThreads.
+   */
+  searchHistoryChats(
+    query: string,
+    limit?: number,
+  ): Promise<{
+    query: string;
+    hits: Array<{
+      id: string;
+      title: string;
+      status: Thread['status'];
+      updatedAt: string;
+      snippet: string;
+      link: string;
+    }>;
+    shown: number;
+    hidden: number;
+    total: number;
+  }>;
   bestOfN(opts: {
     prompt: string;
     agents: AgentKind[];
