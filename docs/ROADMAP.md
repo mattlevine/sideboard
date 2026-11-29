@@ -35,7 +35,7 @@ What is still Sideboard's:
 | Push on a relay you host | Orca, Codex, Claude, Multica channels | The Sideboard relay pushes when a chat needs you, a turn finishes, or a chat fails. A custom relay does not. Alerts name the Mac and carry no message text. |
 | Agents keep working with the laptop closed | Orca and Emdash (SSH, your VPS), Codex (Remote SSH), Conductor / Cursor / Claude (their cloud) | Always this Mac. A connected phone keeps it awake with the lid closed on power. |
 | Many harnesses | Orca 27, Emdash 34, Superset "any CLI", Multica 31 | Four coding harnesses plus Brightsy. Each is a hand-written adapter. |
-| Work that starts from an event | Conductor Cloud routines (webhook trigger, per a third-party migration guide), Multica (CI finish, inbox) | Automations are clock-only. GitHub wakes are information-only. A chat can register its own follow-up for CI or a time. Codex automations are clock-only too. |
+| Work that starts from an event | Conductor Cloud routines (webhook trigger, per a third-party migration guide), Multica (CI finish, inbox) | Ticket-assigned (and related) event triggers ship on this Mac (PR 424 / event-ticket-assign). GitHub wakes remain information-only. Clock automations remain. A chat can register its own follow-up for CI or a time. Agent-written listeners are still item 7 step 2. Codex automations are clock-only too. |
 | Search across past chats | Orca (transcript search), Conductor (`run_sql`) | Find remains one open chat. MCP `search_chats` and History UIs (Settings → History, phone History) full-text-search stored transcripts (**Done when** met). |
 | Company controls | Conductor Enterprise (provisioning, security controls) | No audit log and no managed policy. Agents run as the local user. |
 | Other platforms | Orca, Emdash (Windows, Linux), Multica desktop (Windows, Linux) and iOS from source | Apple Silicon `dmg` and `zip` only. |
@@ -150,10 +150,7 @@ Peers list dozens of agents. Sideboard adds each by hand, and has four coding ha
 
 ### 7. Automations that start from an event
 
-- Triggers from sources Sideboard already reads: a ticket assigned to me, a review requested, a check that starts failing, a new Sentry issue.
-- Polled from this Mac. No inbound webhook, so it works behind the VPN.
-- The human-only rules hold. A trigger can start a workspace or queue a prompt. It cannot merge.
-- **Done when** "when a ticket is assigned to me, open a workspace and plan it" runs unattended.
+Step 1 Done (shipped in PR 424 / event-ticket-assign / merge `67c3d54d`). When Settings → Advanced → "When a ticket is assigned to me, open a workspace" is on, Sideboard polls Linear and GitHub from this Mac and opens a workspace for a newly assigned ticket. An empty automation prompt starts that workspace the same way as choosing the issue and leaving the prompt empty. Other built-in sources Sideboard already reads (a review requested, a check that starts failing, a new Sentry issue) can follow the same polled shape. No inbound webhook, so it works behind the VPN. The human-only rules hold: a trigger can start a workspace or queue a prompt; it cannot merge. **Done when** is met: "when a ticket is assigned to me, open a workspace and plan it" runs unattended.
 
 Step 2, from the [2027 platform sketch](#the-2027-platform-sketch): a listener an agent writes. Step 1 adds sources to Sideboard. Step 2 lets an agent add one without a Sideboard release.
 
