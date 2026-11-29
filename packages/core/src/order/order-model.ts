@@ -23,8 +23,8 @@ export interface OrderPlan {
 export type OrderGate = 'in-main' | 'in-prod';
 export type OrderHold = 'start' | 'merge';
 export type OrderTargetKind = 'pr' | 'issue' | 'workspace' | 'orchestration';
-/** Optional gate check: shell command, or subject PR CI green. */
-export type OrderCheckKind = 'command' | 'ci-green';
+/** Optional gate check: shell command, subject PR CI green, or Review-tab outcome. */
+export type OrderCheckKind = 'command' | 'ci-green' | 'review-tab';
 
 export interface OrderTarget {
   kind: OrderTargetKind;
@@ -47,7 +47,9 @@ export interface OrderEdge {
   /**
    * Optional step check once the gate is otherwise met. `command` (default when
    * `check` is set) runs a shell in the subject worktree; `ci-green` requires
-   * the subject PR's CI to be green. execute_plan stops when it fails.
+   * the subject PR's CI to be green; `review-tab` requires a Review tab /
+   * sibling review chat on the subject checkout to approve (or match `check`
+   * when it names an outcome). execute_plan stops when it fails.
    */
   check?: string;
   checkKind?: OrderCheckKind;
