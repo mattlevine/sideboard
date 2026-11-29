@@ -9,6 +9,7 @@ import {
   markWorkingChains,
   cycleDependencyMessage,
   dependencyIdentity,
+  assertOrderCommandChecks,
   dependencyWouldCycle,
   executionSlice,
   normalizeOrderTarget,
@@ -84,6 +85,8 @@ export interface SetOrderDependencyInput {
     label?: string | null;
   };
   hold: string;
+  /** Shell command that must exit 0 in the subject worktree once the gate is met. */
+  check?: string | null;
   note?: string | null;
   createdByThreadId?: string | null;
   planId?: string | null;
@@ -147,6 +150,8 @@ function asEdge(value: unknown): OrderEdge | null {
   if (!waitsOn || !subject) return null;
   if (row.gate !== 'in-main' && row.gate !== 'in-prod') return null;
   if (row.hold !== 'start' && row.hold !== 'merge') return null;
+  const check =
+    typeof row.check === 'string' && row.check.trim() ? row.check.trim().slice(0, 500) : undefined;
   return {
     id: row.id,
     waitsOn,
@@ -154,6 +159,7 @@ function asEdge(value: unknown): OrderEdge | null {
     subject,
     hold: row.hold,
     ...(row.loop === true ? { loop: true } : {}),
+    ...(check ? { check } : {}),
     note: typeof row.note === 'string' ? row.note.slice(0, 400) : '',
     createdByThreadId: row.createdByThreadId?.trim() || null,
     createdAt: typeof row.createdAt === 'string' ? row.createdAt : new Date().toISOString(),
@@ -287,13 +293,16 @@ export function executeOrderPlan(ownerThreadId?: string): {
   if (edges.length === 0) {
     throw new Error('The planner is empty. set_plan and set_dependency first.');
   }
+  const threads = threadSnapshots();
+  const ids = new Set(edges.map((edge) => edge.id));
+  const rows = resolveOrchestrationGates(file.plans, file.edges, threads, file.marks);
+  const planRows = rows.filter((row) => ids.has(row.id));
+  assertOrderCommandChecks(planRows, threads);
   const plan: OrderPlan = { ...current, status: 'active', updatedAt: new Date().toISOString() };
   const index = file.plans.findIndex((row) => row.id === current.id);
   file.plans[index] = plan;
   writeFile(file);
-  const ids = new Set(edges.map((edge) => edge.id));
-  const rows = resolveOrchestrationGates(file.plans, file.edges, threadSnapshots(), file.marks);
-  const slice = executionSlice(rows.filter((row) => ids.has(row.id)));
+  const slice = executionSlice(planRows);
   return { plan, start: slice.start, waiting: slice.waiting, mergeHeld: slice.mergeHeld };
 }
 
@@ -402,6 +411,7 @@ export function setOrderDependency(
     throw new Error(cycleDependencyMessage(draft));
   }
   const loop = dependencyWouldCycle(scoped, draft);
+  const check = input.check?.trim().slice(0, 500) || undefined;
   const edge: OrderEdge = {
     id: randomUUID(),
     planId: plan.id,
@@ -410,6 +420,7 @@ export function setOrderDependency(
     subject,
     hold,
     ...(loop ? { loop: true } : {}),
+    ...(check ? { check } : {}),
     note: input.note?.trim().slice(0, 400) ?? '',
     createdByThreadId: input.createdByThreadId?.trim() || null,
     createdAt: new Date().toISOString(),

@@ -120,7 +120,7 @@ export function registerOrderTools(server: McpServer): void {
     'set_dependency',
     worktree
       ? 'Change what this checkout waits on. Omit subject to mean this workspace (hold=merge uses this PR; hold=start on a ticket uses this issue). gate=in-main (met when that PR is merged) or in-prod (stays waiting until satisfy_dependency). hold=start means do not begin; hold=merge means do not merge. You cannot set a dependency for a different checkout. show_plan so the user sees the change.'
-      : 'Record a step on this orchestration plan. waitsOn must reach gate before subject can hold. gate=in-main is met when that PR is merged; gate=in-prod stays waiting until satisfy_dependency. hold=start blocks starting the subject; hold=merge blocks merging it. Example: PR 1 in prod before PR 2 can merge; PR 3 in main before issue 4 can start. Pass repoPath when the same PR number exists in more than one project. Worktree agents set their own checkout and can omit subject. Then show_plan so the user sees it.',
+      : 'Record a step on this orchestration plan. waitsOn must reach gate before subject can hold. gate=in-main is met when that PR is merged; gate=in-prod stays waiting until satisfy_dependency. hold=start blocks starting the subject; hold=merge blocks merging it. Optional check is a shell command that must exit 0 in the subject worktree once the gate is met; execute_plan stops if it fails. Example: PR 1 in prod before PR 2 can merge; PR 3 in main before issue 4 can start. Pass repoPath when the same PR number exists in more than one project. Worktree agents set their own checkout and can omit subject. Then show_plan so the user sees it.',
     {
       waitsOnKind: kindSchema.describe('What must happen first: pr, issue, workspace, or orchestration'),
       waitsOnRef: z
@@ -144,6 +144,12 @@ export function registerOrderTools(server: McpServer): void {
       subjectRepoPath: z.string().optional(),
       subjectLabel: z.string().optional(),
       note: z.string().optional().describe('Why this order matters'),
+      check: z
+        .string()
+        .optional()
+        .describe(
+          'Optional shell command that must exit 0 in the subject worktree once the gate is met. execute_plan stops and reports when it fails.',
+        ),
     },
     async (args) => {
       try {
@@ -185,6 +191,7 @@ export function registerOrderTools(server: McpServer): void {
           gate: parseOrderGate(args.gate),
           subject,
           hold,
+          check: args.check,
           note: args.note,
           createdByThreadId: caller?.id ?? null,
           ownerThreadId: orchestrationOwnerId(worktree),
@@ -196,6 +203,7 @@ export function registerOrderTools(server: McpServer): void {
           hold: result.edge.hold,
           waitsOn: result.edge.waitsOn,
           subject: result.edge.subject,
+          ...(result.edge.check ? { check: result.edge.check } : {}),
         });
       } catch (err) {
         return mcpJson({ error: err instanceof Error ? err.message : String(err) }, true);
@@ -229,7 +237,7 @@ export function registerOrderTools(server: McpServer): void {
 
     server.tool(
       'execute_plan',
-      'Mark the plan active after the user has seen it and told you to run it. Returns start (open or continue these, including the first step others wait on), waiting (hold=start is still unmet; leave them alone), and mergeHeld (work may proceed; do not merge). Does not create workspaces. Pass agreed: true only after they agree. Merge only if they asked.',
+      'Mark the plan active after the user has seen it and told you to run it. Returns start (open or continue these, including the first step others wait on), waiting (hold=start is still unmet; leave them alone), and mergeHeld (work may proceed; do not merge). When a step names a check command and that gate is met, runs the command in the subject worktree; a non-zero exit stops here and reports the step and reason. Does not create workspaces. Pass agreed: true only after they agree. Merge only if they asked.',
       {
         agreed: z
           .literal(true)

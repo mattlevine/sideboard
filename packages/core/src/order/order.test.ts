@@ -613,6 +613,60 @@ describe('order of operations', () => {
       map.nodes.find((node) => node.id === 'p1')!.depth,
     );
   });
+
+  it('stores a command check and skips it while the gate is unmet', async () => {
+    const { setOrderPlan, setOrderDependency, executeOrderPlan, getOrderPlan } = await store();
+    const wt = mkdtempSync(join(tmpdir(), 'sb-order-check-'));
+    setOrderPlan({ title: 'Checked step', summary: 'Gate first.' });
+    const edge = setOrderDependency({
+      waitsOn: { kind: 'pr', ref: '80', label: 'API' },
+      gate: 'in-main',
+      subject: { kind: 'workspace', ref: wt, label: 'App' },
+      hold: 'start',
+      check: 'exit 1',
+    }).edge;
+    expect(edge.check).toBe('exit 1');
+    const ran = executeOrderPlan();
+    expect(ran.plan.status).toBe('active');
+    expect(ran.waiting.map((step) => step.label)).toEqual(['App']);
+    expect(getOrderPlan()?.status).toBe('active');
+  });
+
+  it('stops execute_plan when a met gate fails its command check', async () => {
+    const { setOrderPlan, setOrderDependency, satisfyOrderDependency, executeOrderPlan, getOrderPlan } =
+      await store();
+    const wt = mkdtempSync(join(tmpdir(), 'sb-order-check-fail-'));
+    setOrderPlan({ title: 'Checked step', summary: 'Must pass.' });
+    const edge = setOrderDependency({
+      waitsOn: { kind: 'pr', ref: '81', label: 'API' },
+      gate: 'in-main',
+      subject: { kind: 'workspace', ref: wt, label: 'App' },
+      hold: 'start',
+      check: 'echo boom >&2; exit 7',
+    }).edge;
+    satisfyOrderDependency(edge.id, true);
+    expect(() => executeOrderPlan()).toThrow(/Check failed for App: exit 7: boom/);
+    expect(getOrderPlan()?.status).toBe('draft');
+  });
+
+  it('activates when a met gate passes its command check', async () => {
+    const { setOrderPlan, setOrderDependency, satisfyOrderDependency, executeOrderPlan } =
+      await store();
+    const wt = mkdtempSync(join(tmpdir(), 'sb-order-check-ok-'));
+    setOrderPlan({ title: 'Checked step', summary: 'Must pass.' });
+    const edge = setOrderDependency({
+      waitsOn: { kind: 'pr', ref: '82', label: 'API' },
+      gate: 'in-main',
+      subject: { kind: 'workspace', ref: wt, label: 'App' },
+      hold: 'merge',
+      check: 'exit 0',
+    }).edge;
+    satisfyOrderDependency(edge.id, true);
+    const ran = executeOrderPlan();
+    expect(ran.plan.status).toBe('active');
+    expect(ran.start.map((step) => step.label)).toContain('App');
+    expect(ran.mergeHeld).toHaveLength(0);
+  });
 });
 
 describe('showPlanDocuments', () => {
