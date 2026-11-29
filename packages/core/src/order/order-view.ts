@@ -5,3 +5,4 @@
 export * from './order-model.js';
 export * from './order-present.js';
 export * from './order-board.js';
+export * from './order-check.js';
