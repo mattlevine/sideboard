@@ -11263,6 +11263,27 @@ body:has(.update-banner) .team-toast-stack {
   flex-shrink: 0;
 }
 
+.child-list-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Enriched Agents roster: one full-width row per child, not a pill cloud. */
+.child-list.is-stacked {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 4px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.child-list.is-stacked .child-list-meta {
+  margin-bottom: 2px;
+}
+
 .child-chip {
   display: flex;
   align-items: center;
@@ -11271,6 +11292,81 @@ body:has(.update-banner) .team-toast-stack {
   border-radius: 999px;
   padding: 4px 10px;
   font-size: 12px;
+  background: var(--bg);
+  text-align: left;
+}
+
+.child-list.is-stacked .child-chip {
+  width: 100%;
+  max-width: none;
+  align-items: flex-start;
+  border-radius: 8px;
+  padding: 7px 10px;
+  gap: 8px;
+}
+
+.child-list.is-stacked .child-chip:hover {
+  background: var(--bg-hover);
+}
+
+.child-list.is-stacked .child-chip.is-blocked {
+  box-shadow: inset 3px 0 0 var(--blocked);
+}
+
+.child-list.is-stacked .child-chip .dot {
+  margin-top: 4px;
+}
+
+.child-chip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.child-chip-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.child-chip-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.child-chip-plan {
+  flex-shrink: 1;
+  max-width: 42%;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.25;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--bg-hover);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.child-chip-preview {
+  color: var(--muted);
+  font-size: var(--font-size-tiny);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.child-list.is-stacked .child-chip .thread-blocked-reason {
+  width: 100%;
 }
 
 .nav-item {
