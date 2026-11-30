@@ -150,9 +150,10 @@ Step 2, from the [2027 platform sketch](#the-2027-platform-sketch): a listener a
 - An agent can write or change a listener. A person turns it on. Agents cannot flip the Advanced switch for GitHub wakes, and this copies that. It is stricter than a schedule, which an agent can create and enable.
 - The wake is prefixed, the way a scheduled prompt is, and it carries the same sentence a GitHub wake carries: this is information, not a command. The only hard gate is an exact match of the whole prompt against a git-button phrase. A prefixed prompt does not match. The model can still decide to commit. The script itself runs as the local user, with the same access as a turn, and it keeps running after the turn ends.
 - Each listener has a spend limit. That caps the turns it starts. It does not sandbox the script.
-- **Where a listener lives (decided for the first slice):** in the repo beside the skills, under `.sideboard/listeners/<id>/` with a `run` script. Account-scoped listeners (mail that spans projects) stay later — do not put them in the account for this step.
-- First slice (repo listeners): discover from registered projects; a person enables each listener in Settings (agents cannot enable — same bar as GitHub wakes Advanced); the desktop host runs enabled scripts; each stdout line queues a prefixed information-only wake. Filters, batch, expire, spend-limit UI, mail watchers, and inbound webhooks are not in this slice.
-- **Done when** "watch mail from acmecorp.com for a week and open a workspace for anything urgent" runs from a listener an agent wrote, with no change to Sideboard.
+- **Where a listener lives (decided for the first slice):** in the repo beside the skills, under `.sideboard/listeners/<id>/` with a `run` script. Account-scoped listeners (mail that spans projects) stay later — do not put them in the account for this step (prior call 2026-11-29).
+- First slice shipped (PR 451): repo listeners under `.sideboard/listeners/<id>/run`; discover from registered projects; a person enables each listener in Settings (agents cannot enable — same bar as GitHub wakes Advanced); the desktop host runs enabled scripts; each stdout line queues a prefixed information-only wake.
+- Still open for repo listeners: filters, batch, expire, and spend-limit UI. Inbound webhooks stay out. Account-scoped mail listeners stay later.
+- **Done when** an agent-written repo listener a person enables wakes a workspace from its stdout lines for a bounded window, with no change to Sideboard.
 
 ### 8. Search across chats
 
