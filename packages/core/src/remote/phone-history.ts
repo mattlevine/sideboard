@@ -2,7 +2,7 @@ import type { Thread } from '../types/thread.js';
 import { workspaceNameLabel } from '../git/worktree-labels.js';
 import { isGlobalThread } from '../store/global-workspace.js';
 import {
-  SEARCH_CHATS_MAX_LIMIT,
+  SEARCH_CHATS_HARD_MAX,
   searchChats,
 } from '../store/search-chats.js';
 import { listThreads } from '../store/thread-store.js';
@@ -87,7 +87,7 @@ export function listPhoneHistory(opts?: { query?: string; after?: string }): Pho
 
   if (query) {
     const byId = new Map(archived.map((thread) => [thread.id, thread]));
-    const view = searchChats(archived, { query, limit: SEARCH_CHATS_MAX_LIMIT });
+    const view = searchChats(archived, { query, limit: SEARCH_CHATS_HARD_MAX });
     const all: PhoneHistoryChat[] = [];
     for (const hit of view.hits) {
       const thread = byId.get(hit.id);

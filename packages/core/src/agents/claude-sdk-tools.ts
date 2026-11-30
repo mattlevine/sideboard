@@ -31,7 +31,7 @@ function textResult(text: string): { content: Array<{ type: 'text'; text: string
 export function createClaudePilotSdkServer(
   createSdkMcpServer: CreateSdkMcpServerFn,
   tool: ToolFn,
-  opts: { cwd: string; rpc: AgentRpcConnect },
+  opts: { cwd: string; rpc: AgentRpcConnect; threadId?: string | null },
 ): { server: unknown; exec: PilotRpcExecutors } {
   const exec = createPilotRpcExecutors(opts);
   const server = createSdkMcpServer({

@@ -3,7 +3,10 @@ import { listThreads } from './thread-store.js';
 
 /** Same page size idea as list_archive, smaller because each hit carries a snippet. */
 export const SEARCH_CHATS_DEFAULT_LIMIT = 20;
+/** Default / MCP tool page size. */
 export const SEARCH_CHATS_MAX_LIMIT = 50;
+/** Absolute ceiling (phone History paginates over the full hit set). */
+export const SEARCH_CHATS_HARD_MAX = 5_000;
 
 export type ChatSearchHit = {
   id: string;
@@ -28,7 +31,7 @@ const SNIPPET_MAX = 240;
 
 function clampLimit(limit?: number): number {
   if (limit == null || !Number.isFinite(limit)) return SEARCH_CHATS_DEFAULT_LIMIT;
-  return Math.min(SEARCH_CHATS_MAX_LIMIT, Math.max(1, Math.floor(limit)));
+  return Math.min(SEARCH_CHATS_HARD_MAX, Math.max(1, Math.floor(limit)));
 }
 
 function normalized(value: string): string {
@@ -52,7 +55,7 @@ function passages(message: ThreadMessage): string[] {
     pushText(out, part.result);
     pushText(out, part.detail);
     pushText(out, part.description);
-    pushText(out, part.name);
+    // Omit tool names — Read/Write/Grep/Shell would match almost every chat.
   }
   return out;
 }

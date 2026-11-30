@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AgentDecision, Thread, Workspace } from '@sideboard-ai/core';
 import {
   formatPlanQuestionAnswers,
@@ -207,6 +207,17 @@ export function NeedsYouList({
   );
 }
 
+function needsYouAnswerKey(answer: NeedsYouChat<Thread>['answer']): string {
+  if (!answer) return 'none';
+  if (answer.kind === 'decision') return `decision:${answer.decision.kind}:${answer.decision.id}`;
+  if (answer.kind === 'permission') return `permission:${answer.permission.id}`;
+  if (answer.kind === 'ask') {
+    return `ask:${answer.questions.map((q) => q.question).join('\u0001')}`;
+  }
+  if (answer.kind === 'plan') return 'plan';
+  return answer.kind;
+}
+
 function NeedsYouRow({
   row,
   workspaces,
@@ -225,6 +236,12 @@ function NeedsYouRow({
   const worktreeName = place.worktree;
   const chatName = place.chat;
   const answer = row.answer;
+  const answerKey = needsYouAnswerKey(answer);
+  useEffect(() => {
+    setSent(false);
+    setBusy(false);
+    setError('');
+  }, [answerKey]);
   const subject = needsYouSubject(row);
   const showSubject = Boolean(subject) && subject !== chatName && subject !== worktreeName;
   const open = () => onOpenThread(row.thread.id);

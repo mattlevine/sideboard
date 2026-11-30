@@ -278,11 +278,14 @@ export function askBlockAfterLiveParts(
     return existing;
   }
   if (last && existing?.source === 'ask_user') return null;
-  if (existing?.source === 'decision') {
-    const presented = latestPresentedDecision(parts);
-    if (presented.status === 'plain') return null;
-    if (presented.status === 'marked') return preferDecisionStamp(existing, presented.block);
+  const presented = latestPresentedDecision(parts);
+  if (presented.status === 'marked') {
+    return preferDecisionStamp(
+      existing?.source === 'decision' ? existing : null,
+      presented.block,
+    );
   }
+  if (existing?.source === 'decision' && presented.status === 'plain') return null;
   return existing ?? null;
 }
 

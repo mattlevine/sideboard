@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { AgentDecision } from '@sideboard-ai/core';
 
 function decisionFields(decision: AgentDecision): NonNullable<AgentDecision['fields']> {
@@ -29,11 +29,32 @@ export function NeedsYouDecision({
   onSubmit: (fields?: Array<{ label: string; value: string }>) => void;
 }) {
   const fields = decision.kind === 'schema' ? decisionFields(decision) : [];
+  const fieldsKey = useMemo(() => {
+    const rows = decision.kind === 'schema' ? decisionFields(decision) : [];
+    return rows
+      .map((field) =>
+        [
+          field.name,
+          field.label,
+          field.type ?? '',
+          field.required ? '1' : '0',
+          field.value ?? '',
+          (field.options ?? []).join('\u0002'),
+        ].join('\u0001'),
+      )
+      .join('\u0003');
+  }, [decision]);
   const [values, setValues] = useState<Record<string, string>>(() => {
     const next: Record<string, string> = {};
     for (const field of fields) next[field.name] = field.value ?? '';
     return next;
   });
+  useEffect(() => {
+    const rows = decision.kind === 'schema' ? decisionFields(decision) : [];
+    const next: Record<string, string> = {};
+    for (const field of rows) next[field.name] = field.value ?? '';
+    setValues(next);
+  }, [decision, fieldsKey]);
   const summary = decisionSummary(reason, decision);
   const omitted = (decision.omitted ?? []).map((label) => label.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const omittedShown = omitted.slice(0, 12);

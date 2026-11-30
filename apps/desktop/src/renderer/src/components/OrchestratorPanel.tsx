@@ -271,16 +271,22 @@ export function OrchestratorPanel({
 
   useEffect(() => {
     let cancelled = false;
-    void window.sideboard
-      .listOrder()
-      .then((raw) => {
-        if (!cancelled) setOrderBoard(coerceOrderBoard(raw));
-      })
-      .catch(() => {
-        if (!cancelled) setOrderBoard(null);
-      });
+    const load = () => {
+      void window.sideboard
+        .listOrder()
+        .then((raw) => {
+          if (!cancelled) setOrderBoard(coerceOrderBoard(raw));
+        })
+        .catch(() => {
+          if (!cancelled) setOrderBoard(null);
+        });
+    };
+    load();
+    // Gate marks / dependency edits update order without changing child fingerprints.
+    const offOrder = window.sideboard.onOrderChanged(load);
     return () => {
       cancelled = true;
+      offOrder();
     };
   }, [thread.id, rosterEpoch]);
 

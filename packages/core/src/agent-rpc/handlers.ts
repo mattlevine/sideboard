@@ -138,7 +138,9 @@ export async function handlePresentArtifact(
     mode,
   });
   if (rec.needs_decision === true) {
-    stampPresentedDecision(_ctx.threadId ?? undefined, 'artifact', {
+    const threadId =
+      str(rec.threadId).trim() || _ctx.threadId?.trim() || undefined;
+    stampPresentedDecision(threadId, 'artifact', {
       needs_decision: true,
       title,
       type,

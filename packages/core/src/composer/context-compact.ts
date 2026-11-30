@@ -392,7 +392,13 @@ export function compactArchiveProse(message: ThreadMessage): ThreadMessage | nul
     text = lastAssistantMessageText(message.parts).trim();
   }
   if (!text || isInternalAgentStatusText(text)) return null;
-  return { role: message.role, text, ts: message.ts };
+  return {
+    role: message.role,
+    text,
+    ts: message.ts,
+    // Keep billed usage so orchestration spend limits survive compaction.
+    ...(message.usage ? { usage: message.usage } : {}),
+  };
 }
 
 /** Prose rows to append when `older` is replaced by a summary. */

@@ -325,11 +325,29 @@ export async function executeOrderPlan(ownerThreadId?: string): Promise<{
   const rows = resolveOrchestrationGates(file.plans, file.edges, threads, file.marks);
   const planRows = rows.filter((row) => ids.has(row.id));
   await assertOrderStepChecks(planRows, threads);
-  const plan: OrderPlan = { ...current, status: 'active', updatedAt: new Date().toISOString() };
-  const index = file.plans.findIndex((row) => row.id === current.id);
-  file.plans[index] = plan;
-  writeFile(file);
-  const slice = executionSlice(planRows);
+  // Re-read after await so concurrent set_dependency / satisfy_dependency are kept.
+  const fresh = readFile();
+  const currentFresh = planByOwner(fresh, ownerThreadId);
+  if (!currentFresh || currentFresh.id !== current.id) {
+    throw new Error('set_plan first. This chat has no plan yet.');
+  }
+  const plan: OrderPlan = {
+    ...currentFresh,
+    status: 'active',
+    updatedAt: new Date().toISOString(),
+  };
+  const index = fresh.plans.findIndex((row) => row.id === currentFresh.id);
+  fresh.plans[index] = plan;
+  writeFile(fresh);
+  const freshEdges = fresh.edges.filter((edge) => edge.planId === plan.id);
+  const freshIds = new Set(freshEdges.map((edge) => edge.id));
+  const freshRows = resolveOrchestrationGates(
+    fresh.plans,
+    fresh.edges,
+    threads,
+    fresh.marks,
+  ).filter((row) => freshIds.has(row.id));
+  const slice = executionSlice(freshRows);
   return { plan, start: slice.start, waiting: slice.waiting, mergeHeld: slice.mergeHeld };
 }
 

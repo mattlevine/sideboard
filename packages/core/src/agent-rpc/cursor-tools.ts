@@ -21,6 +21,8 @@ export type SideboardCursorRpcToolsOptions = {
   /** Worktree the agent runs in; job methods resolve `.context/jobs` here, not in the desktop cwd. */
   cwd: string;
   rpc: AgentRpcConnect;
+  /** Calling chat id for needs_decision stamps on present_artifact. */
+  threadId?: string | null;
   /**
    * Called for every `runtime.progress` notification while a job or turn wait
    * is held. The Cursor runner uses it to keep its stream-idle guard from

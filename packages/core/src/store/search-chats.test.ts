@@ -154,6 +154,37 @@ describe('searchChats', () => {
     expect(view.hits[2]?.snippet).toContain('workaround');
   });
 
+  it('does not match generic tool names alone', () => {
+    const shellOnly = chat(
+      {
+        title: 'Ran a command',
+        sourceType: 'branch',
+        sourceRef: 'main',
+        branchName: 'matt/shell-name',
+        worktreePath: '/wt/shell-name',
+        repoPath: '/repos/sideboard',
+        agent: 'claude',
+        status: 'archived',
+        archivedAt: '2026-10-03T00:00:00.000Z',
+        messages: [
+          message('done', {
+            parts: [
+              {
+                type: 'tool',
+                id: 'tool-1',
+                name: 'Shell',
+                status: 'done',
+                result: 'exit 0',
+              },
+            ],
+          }),
+        ],
+      },
+      '2026-10-03T00:00:00.000Z',
+    );
+    expect(searchChats([shellOnly], { query: 'Shell' }).hits).toEqual([]);
+  });
+
   it('keeps the snippet short and pages extra hits', () => {
     const archived = chat({
       title: 'Long',

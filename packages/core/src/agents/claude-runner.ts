@@ -58,7 +58,11 @@ async function main(): Promise<void> {
   const { server, exec } = createClaudePilotSdkServer(
     sdk.createSdkMcpServer as Parameters<typeof createClaudePilotSdkServer>[0],
     sdk.tool as Parameters<typeof createClaudePilotSdkServer>[1],
-    { cwd: req.cwd, rpc: req.agentRpc },
+    {
+      cwd: req.cwd,
+      rpc: req.agentRpc,
+      threadId: process.env.SIDEBOARD_THREAD_ID?.trim() || undefined,
+    },
   );
   const mcpServers: Record<string, unknown> = {
     [AGENT_RPC_CLAUDE_SDK_SERVER]: server,

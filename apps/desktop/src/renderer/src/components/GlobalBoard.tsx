@@ -131,8 +131,8 @@ export function GlobalBoard({
 
   useEffect(() => {
     pullReviews(false);
-    // The shared inbox cache is also 60s, so a plain read on this tick is still fresh and skips GitHub.
-    const timer = window.setInterval(() => pullReviews(true), 60_000);
+    // Shared inbox is already 60s; plain reads reuse it and skip a forced gh list.
+    const timer = window.setInterval(() => pullReviews(false), 60_000);
     return () => {
       window.clearInterval(timer);
       reviewRequest.current += 1;

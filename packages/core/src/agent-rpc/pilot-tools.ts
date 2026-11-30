@@ -134,6 +134,8 @@ export function jsonToolError(err: unknown): string {
 export type PilotRpcExecutorsOptions = {
   cwd: string;
   rpc: AgentRpcConnect;
+  /** Calling chat id so needs_decision artifacts stamp Needs you. */
+  threadId?: string | null;
   onProgress?: (params: unknown, toolCallId?: string) => void;
 };
 
@@ -186,8 +188,13 @@ export function createPilotRpcExecutors(
   const callJob = (method: string, args: Record<string, unknown>): Promise<string> =>
     call(method, { ...args, cwd: opts.cwd });
 
+  const threadId = opts.threadId?.trim() || undefined;
   return {
-    present_artifact: (args) => call('ui.presentArtifact', args),
+    present_artifact: (args) =>
+      call('ui.presentArtifact', {
+        ...args,
+        ...(threadId && !args.threadId ? { threadId } : {}),
+      }),
     wait_for_job: async (args, context) => {
       const prev = waitToolCallId;
       waitToolCallId =
