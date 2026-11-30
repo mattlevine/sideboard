@@ -63,6 +63,10 @@ describe('registerConnectedIssueVendorTools', () => {
     expect(names).toContain('linear_search_issues');
     expect(names).toContain('linear_get_issue');
     expect(names).toContain('linear_download_attachment');
+    expect(names).toContain('linear_list_initiatives');
+    expect(names).toContain('linear_create_initiative');
+    expect(names).toContain('linear_create_project');
+    expect(names).toContain('linear_create_milestone');
     expect(names).not.toContain('abletime_orientation');
   });
 

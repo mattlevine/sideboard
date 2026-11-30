@@ -133,6 +133,10 @@ describe('sideboardMcpProfile', () => {
     ]);
     expect(WORKTREE_LINEAR_MCP_TOOLS).toContain('linear_comment');
     expect(WORKTREE_LINEAR_MCP_TOOLS).toContain('linear_download_attachment');
+    expect(WORKTREE_LINEAR_MCP_TOOLS).toContain('linear_list_initiatives');
+    expect(WORKTREE_LINEAR_MCP_TOOLS).toContain('linear_create_initiative');
+    expect(WORKTREE_LINEAR_MCP_TOOLS).toContain('linear_create_project');
+    expect(WORKTREE_LINEAR_MCP_TOOLS).toContain('linear_create_milestone');
     expect(WORKTREE_ABLETIME_MCP_TOOLS).toContain('abletime_comment');
     expect(WORKTREE_ABLETIME_MCP_TOOLS).toContain('abletime_download_attachment');
     expect(WORKTREE_ABLETIME_MCP_TOOLS).toContain('abletime_update_task');

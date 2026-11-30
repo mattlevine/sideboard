@@ -124,10 +124,14 @@ export const WORKTREE_GITHUB_MCP_TOOLS = [
 export const WORKTREE_LINEAR_MCP_TOOLS = [
   'linear_list_teams',
   'linear_list_projects',
+  'linear_list_initiatives',
   'linear_search_issues',
   'linear_get_issue',
   'linear_download_attachment',
   'linear_create_issue',
+  'linear_create_initiative',
+  'linear_create_project',
+  'linear_create_milestone',
   'linear_update_issue',
   'linear_comment',
 ] as const;
