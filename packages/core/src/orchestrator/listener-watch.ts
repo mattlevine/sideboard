@@ -84,7 +84,11 @@ export function reconcileListenerWatch(deps: ListenerWatchDeps = realDeps()): vo
   }
   for (const [key, listener] of wanted) {
     const existing = running.get(key);
-    if (existing && !existing.child.killed && existing.child.exitCode == null) continue;
+    if (existing && !existing.child.killed && existing.child.exitCode == null) {
+      // Agents may rewrite expire (or other discovery fields) while the script runs.
+      existing.listener = listener;
+      continue;
+    }
     if (existing) {
       stopOne(existing);
       running.delete(key);
@@ -125,8 +129,9 @@ function startOne(listener: DiscoveredListener, deps: ListenerWatchDeps): void {
     const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
     rl.on('line', (line) => {
       // Await prior wake so startup bursts open one orchestration, then queue.
+      // Use row.listener so reconcile can refresh expiresAt without restart.
       row.deliverChain = row.deliverChain
-        .then(() => deliverListenerEvent(listener, line, deps))
+        .then(() => deliverListenerEvent(row.listener, line, deps))
         .catch(() => {
           // Next line retries. A failed wake does not stop the script.
         });

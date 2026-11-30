@@ -31,7 +31,7 @@ export function RepoListenersSetting(props: {
   setError: (message: string | null) => void;
 }) {
   const [rows, setRows] = useState<ListenerRow[]>([]);
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     void window.sideboard
@@ -42,6 +42,12 @@ export function RepoListenersSetting(props: {
       });
     // Mount-only load; toggles refresh via setRepoListenerEnabled.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Settings open
+  }, []);
+
+  // Tick so "until …" flips to "Expired" while Settings stays open.
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => clearInterval(id);
   }, []);
 
   async function toggle(row: ListenerRow) {

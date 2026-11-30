@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DiscoveredListener } from '../listeners/discover.js';
 import {
@@ -42,6 +42,34 @@ function fakeChild(stdoutLines: string[] = []) {
     return true;
   };
   return child;
+}
+
+/** Child whose stdout lines are pushed later (mid-run expire refresh). */
+function fakeChildDeferred() {
+  const stdout = new PassThrough();
+  const child = new EventEmitter() as EventEmitter & {
+    stdout: PassThrough;
+    stderr: Readable;
+    killed: boolean;
+    exitCode: number | null;
+    kill: (signal?: string) => boolean;
+  };
+  child.stdout = stdout;
+  child.stderr = Readable.from([]);
+  child.killed = false;
+  child.exitCode = null;
+  child.kill = () => {
+    child.killed = true;
+    child.exitCode = 0;
+    child.emit('exit', 0);
+    return true;
+  };
+  return {
+    child,
+    writeLine: (line: string) => {
+      stdout.write(`${line}\n`);
+    },
+  };
 }
 
 describe('listener-watch', () => {
@@ -223,6 +251,51 @@ describe('listener-watch', () => {
     await deliverListenerEvent(listener('mail', future), 'ok', deps);
     expect(sends).toHaveLength(1);
     expect(sends[0]).toContain('ok');
+  });
+
+  it('never spawns when expire is already in the past', () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const spawned: string[] = [];
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [listener('mail', past)],
+      isEnabled: () => true,
+      spawn: (scriptPath) => {
+        spawned.push(scriptPath);
+        return fakeChild();
+      },
+      route: () => ({ targetId: 'orch' }),
+      send: async () => {},
+      startOrchestration: async () => {},
+    };
+    reconcileListenerWatch(deps);
+    expect(spawned).toEqual([]);
+  });
+
+  it('refreshes expire on reconcile so an extended window still wakes', async () => {
+    const soon = new Date(Date.now() + 120).toISOString();
+    const later = new Date(Date.now() + 60_000).toISOString();
+    let expiresAt: string | null = soon;
+    const sends: string[] = [];
+    const deferred = fakeChildDeferred();
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [listener('mail', expiresAt)],
+      isEnabled: () => true,
+      spawn: () => deferred.child,
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+    };
+
+    reconcileListenerWatch(deps);
+    await new Promise((r) => setTimeout(r, 180));
+    expiresAt = later;
+    reconcileListenerWatch(deps);
+    deferred.writeLine('after-extend');
+    await new Promise((r) => setTimeout(r, 40));
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toContain('after-extend');
   });
 
 });
