@@ -235,9 +235,13 @@ function ViewerWeb({ html }: { html: string }) {
 function ViewerBody({
   viewer,
   onOpenPath,
+  chatId,
+  onLocalImage,
 }: {
   viewer: PhoneViewerModel;
   onOpenPath: (link: FilePathLink) => void;
+  chatId?: string;
+  onLocalImage?: (src: string) => void;
 }) {
   if (viewer.status === 'loading') {
     return (
@@ -260,7 +264,12 @@ function ViewerBody({
   if (viewer.status === 'artifact' && viewer.kind === 'markdown') {
     return (
       <ScrollView contentContainerStyle={styles.pad}>
-        <MarkdownText text={viewer.content} onFileLink={onOpenPath} />
+        <MarkdownText
+          text={viewer.content}
+          chatId={chatId}
+          onFileLink={onOpenPath}
+          onLocalImage={onLocalImage}
+        />
       </ScrollView>
     );
   }
@@ -297,6 +306,8 @@ export function PhoneViewer({
   onClose,
   onOpenPath,
   onAddCodeRef,
+  chatId,
+  onLocalImage,
   inline = false,
 }: {
   viewer: PhoneViewerModel | null;
@@ -304,6 +315,9 @@ export function PhoneViewer({
   onOpenPath: (link: FilePathLink) => void;
   /** Select text and add a code reference to the chat composer. */
   onAddCodeRef?: (ref: PhoneCodeSelection) => void;
+  /** Worktree chat so markdown artifact images can load from the Mac. */
+  chatId?: string;
+  onLocalImage?: (src: string) => void;
   /** Under the open-files row. Chat stays on the row above. */
   inline?: boolean;
 }) {
@@ -344,7 +358,12 @@ export function PhoneViewer({
           onAdd={onAddCodeRef ? (range) => onAddCodeRef({ path: viewer.path, ...range }) : undefined}
         />
       ) : viewer ? (
-        <ViewerBody viewer={viewer} onOpenPath={onOpenPath} />
+        <ViewerBody
+          viewer={viewer}
+          onOpenPath={onOpenPath}
+          chatId={chatId}
+          onLocalImage={onLocalImage}
+        />
       ) : null}
     </View>
   );

@@ -208,6 +208,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                       text={m.text}
                       knownFilePaths={filePaths}
                       worktreePath={worktreePath}
+                      threadId={threadId}
                       onFileReferenceClick={openChatFile}
                       onThreadLinkClick={h.onOpenThreadLink}
                       onArtifactLinkClick={openArtifactLink}

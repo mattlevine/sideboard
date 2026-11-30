@@ -104,6 +104,7 @@ export function ChatCard({
               text={preview}
               className="md md-compact"
               expandImages={false}
+              threadId={t.id}
               onThreadLinkClick={onOpenThread}
             />
           ) : (

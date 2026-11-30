@@ -386,7 +386,11 @@ export function ArtifactPane({
         ) : effectiveMode === 'preview' && artifact.kind === 'markdown' ? (
           bodyReady ? (
             <div className="artifact-pane-md" data-artifact-text="">
-              <MarkdownMessage text={artifact.content} className="md" />
+              <MarkdownMessage
+                text={artifact.content}
+                className="md"
+                threadId={worktreeThreadId}
+              />
             </div>
           ) : (
             <PanePreloader label="Loading preview" />

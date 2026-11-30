@@ -12,6 +12,16 @@ describe('phoneWorktreeRelative', () => {
     expect(phoneWorktreeRelative(root, './shot.png')).toBe('shot.png');
   });
 
+  it('strips sideboard://file deep links used as markdown image srcs', () => {
+    expect(
+      phoneWorktreeRelative(root, 'sideboard://file/.context/cli/computer-use-1.png'),
+    ).toBe('.context/cli/computer-use-1.png');
+    expect(
+      phoneWorktreeRelative(root, 'sideboard://file/apps/a%20b.png#L1'),
+    ).toBe('apps/a b.png');
+    expect(phoneWorktreeRelative(root, 'sideboard://file/../secret.png')).toBeNull();
+  });
+
   it('accepts an absolute path inside the worktree and rejects the rest', () => {
     expect(phoneWorktreeRelative(root, '/tmp/sideboard-wt/shot.png')).toBe('shot.png');
     expect(phoneWorktreeRelative(root, 'file:///tmp/sideboard-wt/a%20b.png')).toBe('a b.png');
@@ -32,6 +42,9 @@ describe('phoneImageDataUrl', () => {
     writeFileSync(join(dir, 'shots', 'a.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     const url = phoneImageDataUrl(dir, 'shots/a.png');
     expect(url?.startsWith('data:image/png;base64,')).toBe(true);
+    expect(
+      phoneImageDataUrl(dir, 'sideboard://file/shots/a.png')?.startsWith('data:image/png;base64,'),
+    ).toBe(true);
     expect(phoneImageDataUrl(dir, '/etc/passwd.png')).toBeNull();
     expect(phoneImageDataUrl(dir, 'notes.txt')).toBeNull();
   });
