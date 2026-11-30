@@ -226,15 +226,15 @@ describe('createLinear project planning tools', () => {
       throw new Error(`unexpected query: ${query.slice(0, 80)}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const linear = await import('./linear.js');
+    const planning = await import('./linear-projects.js');
     await expect(
-      linear.createLinearInitiative({ name: 'Q1 Goals', status: 'active', owner: 'me' }),
+      planning.createLinearInitiative({ name: 'Q1 Goals', status: 'active', owner: 'me' }),
     ).resolves.toMatchObject({ id: 'ini-1', name: 'Q1 Goals', status: 'Active' });
     await expect(
-      linear.createLinearProject({ name: 'Ship', team: 'ENG', initiative: 'Q1 Goals' }),
+      planning.createLinearProject({ name: 'Ship', team: 'ENG', initiative: 'Q1 Goals' }),
     ).resolves.toMatchObject({ id: 'proj-1', name: 'Ship', initiativeId: 'ini-1' });
     await expect(
-      linear.createLinearProjectMilestone({
+      planning.createLinearProjectMilestone({
         project: 'Ship',
         name: 'Beta',
         targetDate: '2026-06-01',

@@ -3,19 +3,21 @@ import { z } from 'zod';
 import { parseIssueSince } from '../integrations/issue-since.js';
 import {
   commentLinearIssue,
-  createLinearInitiative,
   createLinearIssue,
-  createLinearProject,
-  createLinearProjectMilestone,
   downloadLinearAttachment,
   getLinearIssue,
   listLinearCommentsSince,
-  listLinearInitiatives,
   listLinearIssuesFiltered,
   listLinearProjects,
   listLinearTeams,
   updateLinearIssue,
 } from '../integrations/linear.js';
+import {
+  createLinearInitiative,
+  createLinearProject,
+  createLinearProjectMilestone,
+  listLinearInitiatives,
+} from '../integrations/linear-projects.js';
 import {
   clampMcpIssueLimit,
   formatListedIssuesForMcp,

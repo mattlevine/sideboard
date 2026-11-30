@@ -99,6 +99,7 @@ export * from './integrations/github.js';
 export * from './integrations/cursor-git.js';
 export * from './integrations/entire-git.js';
 export * from './integrations/linear.js';
+export * from './integrations/linear-projects.js';
 export * from './integrations/linear-oauth.js';
 export * from './integrations/github-issues.js';
 export * from './integrations/abletime.js';
