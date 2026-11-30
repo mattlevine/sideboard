@@ -45,6 +45,8 @@ describe('injected-mcp', () => {
       'mcp__sideboard__get_run_log',
       'mcp__sideboard__get_orchestrator',
       'mcp__sideboard__notify_orchestrator',
+      'mcp__sideboard__list_peers',
+      'mcp__sideboard__send_to_peer',
       'mcp__sideboard__set_workspace_tags',
       'mcp__sideboard__set_wake_on_github_edges',
       'mcp__sideboard__get_viewer_context',

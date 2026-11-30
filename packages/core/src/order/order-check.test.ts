@@ -139,6 +139,47 @@ describe('summarizeCiGreen', () => {
   });
 });
 
+describe('assertOrderStepChecks start-hold without checkout', () => {
+  it('skips command checks when hold=start and the subject tree is missing', async () => {
+    await assertOrderStepChecks(
+      [
+        row({
+          id: 'e1',
+          hold: 'start',
+          subject: { kind: 'workspace', ref: '/missing/wt', label: 'App' },
+          subjectLabel: 'App',
+          checkKind: 'command',
+          check: 'pnpm test',
+        }),
+      ],
+      [],
+      {
+        runCommand: () => {
+          throw new Error('should not run');
+        },
+      },
+    );
+  });
+
+  it('still fails merge-hold command checks without a worktree', async () => {
+    await expect(
+      assertOrderStepChecks(
+        [
+          row({
+            id: 'e1',
+            hold: 'merge',
+            subject: { kind: 'workspace', ref: '/missing/wt', label: 'App' },
+            subjectLabel: 'App',
+            checkKind: 'command',
+            check: 'pnpm test',
+          }),
+        ],
+        [],
+      ),
+    ).rejects.toThrow(/no subject worktree to run/);
+  });
+});
+
 describe('assertOrderStepChecks ci-green', () => {
   it('resolves the subject PR number from a pr target or linked checkout', () => {
     expect(subjectPrSelector({ kind: 'pr', ref: '42' }, [])).toBe('42');
@@ -294,6 +335,19 @@ describe('review-tab check', () => {
     expect(parseReviewTabOutcome('still writing')).toBeNull();
   });
 
+  it('uses the first Recommendation line, not a later Approve mention', () => {
+    expect(
+      parseReviewTabOutcome(
+        '## Recommendation\n**Request changes** — crash.\n\nCould become Approve with nits later.',
+      ),
+    ).toBe('request-changes');
+    expect(
+      parseReviewTabOutcome(
+        '## Recommendation\n**Approve with nits** — ok.\nAlso listed: Request changes, Approve.',
+      ),
+    ).toBe('approve-with-nits');
+  });
+
   it('summarizes approving vs named vs missing Review signals', () => {
     expect(summarizeReviewTab(null)).toEqual({
       ok: false,
@@ -404,6 +458,16 @@ describe('review-tab check', () => {
     expect(subjectWritingHarness({ kind: 'workspace', ref: 'impl' }, [writer, review])).toBe(
       'cursor',
     );
+    const newerFork = thread({
+      id: 'fork',
+      worktreePath: wt,
+      title: 'App fork',
+      agent: 'claude',
+    });
+    // Newest-first list: prefer the subject id / oldest writer, not the fork.
+    expect(
+      subjectWritingHarness({ kind: 'workspace', ref: 'impl' }, [newerFork, writer, review]),
+    ).toBe('cursor');
     expect(orderHarnessKey({ agent: 'acp', acpHarness: 'gemini' })).toBe('acp:gemini');
     expect(
       summarizeReviewTab(

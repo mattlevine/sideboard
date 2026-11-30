@@ -49,6 +49,7 @@ export {
   armListenerWatch,
   listRepoListenersForSettings,
   resetListenerWatchForTests,
+  stopListenerWatch,
 } from './orchestrator/listener-watch.js';
 export {
   discoverRepoListeners,

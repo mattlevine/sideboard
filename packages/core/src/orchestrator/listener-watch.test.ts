@@ -1,10 +1,11 @@
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { DiscoveredListener } from '../listeners/discover.js';
 import {
   deliverListenerEvent,
   reconcileListenerWatch,
+  resetListenerWatchForTests,
   type ListenerWatchDeps,
 } from './listener-watch.js';
 
@@ -40,6 +41,10 @@ function fakeChild(stdoutLines: string[] = []) {
 }
 
 describe('listener-watch', () => {
+  afterEach(() => {
+    resetListenerWatchForTests();
+  });
+
   it('does not deliver when the enable gate is off', async () => {
     const sends: string[] = [];
     const deps: ListenerWatchDeps = {
@@ -119,5 +124,37 @@ describe('listener-watch', () => {
     await deliverListenerEvent(listener(), 'evt', deps);
     expect(created).toHaveLength(1);
     expect(created[0]).toContain('[Listener: mail]');
+  });
+
+  it('serializes stdout wakes so a burst opens one orchestration at a time', async () => {
+    const started: string[] = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let startCount = 0;
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [listener()],
+      isEnabled: () => true,
+      spawn: () => fakeChild(['one', 'two']),
+      route: () => ({ targetId: null }),
+      send: async () => {
+        throw new Error('should not send');
+      },
+      startOrchestration: async (prompt) => {
+        startCount += 1;
+        started.push(prompt);
+        if (startCount === 1) await firstGate;
+      },
+    };
+    reconcileListenerWatch(deps);
+    // Let readline emit both lines; first startOrchestration is gated.
+    await new Promise((r) => setTimeout(r, 30));
+    expect(startCount).toBe(1);
+    releaseFirst();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(started).toHaveLength(2);
+    expect(started[0]).toContain('one');
+    expect(started[1]).toContain('two');
   });
 });
