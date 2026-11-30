@@ -1,7 +1,21 @@
 /**
  * Pure helpers for plan presentation (safe for renderer bundling).
  * File I/O lives in plan-file.ts.
+ *
+ * Agents roster helpers (owner plan step / activity preview) live in
+ * agents-roster.ts and are re-exported for the desktop via this alias.
  */
+export {
+  AGENTS_ROSTER_PREVIEW_MAX,
+  agentsRosterActivityPreview,
+  agentsRosterNeedsYouLine,
+  agentsRosterPlanStep,
+  ownerPlanBoard,
+  sortAgentsRosterChildren,
+  type AgentsRosterPlanStep,
+  type AgentsRosterThreadLike,
+} from './agents-roster.js';
+
 
 import { ATTACHMENTS_DIR } from '../paths/workspace-scratch.js';
 
