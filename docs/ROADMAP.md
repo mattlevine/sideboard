@@ -48,7 +48,7 @@ The post describes a hosted platform with many tenants. Sideboard is a local app
 
 | Part | What the post says | What Sideboard has | Where it goes |
 |------|--------------------|--------------------|---------------|
-| Session and conversation | The person talks to a conversation, like a Slack channel or an email thread. The agent posts to it with a tool call. The session and its tool calls are for debugging. | Phone stays person+agent text (no Conversation view). Desktop orch is Orca-shaped: main session + Agents roster (status, last-reply preview, needs-you, plan-step on chips); Needs you for attention. No Multica Conversation column, no shared feed, no `post_to_person`. Step 3 Done-when still unmet. | Item 11 |
+| Session and conversation | The person talks to a conversation, like a Slack channel or an email thread. The agent posts to it with a tool call. The session and its tool calls are for debugging. | Phone stays person+agent text (no Conversation view). Desktop orch is Orca-shaped: main session + **compact** Agents roster strip (expand for plan badge + muted preview); Needs you for attention; chat stays primary. No Multica Conversation column, no shared feed, no `post_to_person`. Step 3 Done-when still unmet. | Item 11 |
 | Inbox | People work a queue of approvals and questions and stop reading conversations. The queue also holds small apps for reviewing work in progress. | The phone and desktop Home each list the pending question, plan, or permission and answer it without opening the chat. The row names the worktree and the chat. A list that covers every host waits on item 5. | Item 10 |
 | Listeners and monitors | An agent defines its own stream of outside events and a filter over it, as code or as an agent, without waiting for the platform to support that source. | Clock automations, a chat's own follow-up for CI or a time, an opt-in poll for failing checks and review requests, and Slack Listen. Every source is built in. | Item 7, step 2 |
 | Agents as actors | Each harness gets its own runtime, so different agent loops share one backend and an agent can write its own extensions. An agent's definition is separate from its instances and sessions. Narrow agents are preferred to one agent that holds every tool. | A turn spawns a harness process and that process exits. The next turn resumes it by session id. Four adapters share the host. An agent can write a skill into the repo. | Later: agent definitions. A long-lived runtime is not planned |
@@ -183,7 +183,7 @@ What exists:
 - Slack and Brightsy receive the finished reply, not the transcript.
 - Needs you bubbles attention on Home / phone without opening a conversation feed.
 - The desktop chat collapses thinking and tool calls into "Worked for …" blocks and leaves the agent's text visible.
-- Desktop orch Agents roster (main session): each child chip shows status, a short last-reply / activity preview from slim thread data, **Needs you** when waiting, and the owner-plan step label when the child is on that plan. Back to main agent stays on child sessions. No Conversation column / shared feed / `post_to_person`.
+- Desktop orch Agents roster (main session, [PR 454](https://github.com/mattlevine/sideboard/pull/454)): **compact by default** — summary strip (`Agents · N · … · needs you`) + horizontal single-line chips (status; **Needs you** badge when blocked). Plan badge + muted last-reply preview appear on **expand** (height-capped). Back to main agent on child sessions. Chat/transcript stays the primary surface. No Conversation column / shared feed / `post_to_person`.
 
 What is missing:
 
@@ -193,7 +193,7 @@ Steps:
 
 1. **Keep collapsed sections inline.** A finished turn folds thinking and tool calls into "Worked for …" headers where the work happened. Those headers stay in the desktop chat. PR 433 closed without merge. It would have taken those headers out of the column. A prior call on 2026-11-28 keeps them where the work happened. This does not separate a conversation from a session.
 2. **A tool the agent calls to post to the person.** Removed. Ordinary assistant text is the phone / Slack / `get_turn_result` reply. A comment-on-work surface (e.g. PR workspace comments) would need its own design if that product shape appears later.
-3. **One conversation per piece of work.** Not a Multica Conversation tab. Desktop direction is Orca-shaped: main agent session + Agents roster (open a child session; Back to main agent). Roster chips carry status + preview + needs-you + plan-step so a person can follow without opening every child. Phone unchanged. Needs you for attention. No Home talk-to-everything. Done-when below is still unmet until five-child plan follow is verified end-to-end.
+3. **One conversation per piece of work.** Not a Multica Conversation tab. Desktop direction is Orca-shaped: main agent session + **compact** Agents roster (summary strip + one-line chips; expand for plan badge + muted preview; open a child only to debug; Back to main agent). Phone unchanged. Needs you for attention. Chat stays primary. No Home talk-to-everything. Done-when below is still unmet until five-child plan follow is verified end-to-end.
 
 Step 1 left the collapsed headers in the chat. Step 2 is out. Step 3 is Orca nesting + roster enrichment, not a shared conversation feed. Deferred item 5 is untouched.
 
@@ -227,7 +227,7 @@ Step 1 left the collapsed headers in the chat. Step 2 is out. Step 3 is Orca nes
 
 2026-11-29:
 
-- **Conversation is the person-facing surface.** Open decision 6 = yes for the *idea* (person text ≠ tool transcript). Phone already does that without a Conversation view. Desktop orch UI is Orca-shaped (main session + Agents roster; Needs you). No Multica Conversation column; `post_to_person` removed. Item 11 step 3 Done-when still unmet. Deferred item 5 is untouched.
+- **Conversation is the person-facing surface.** Open decision 6 = yes for the *idea* (person text ≠ tool transcript). Phone already does that without a Conversation view. Desktop orch UI is Orca-shaped (main session + compact Agents roster strip; Needs you; chat primary). No Multica Conversation column; `post_to_person` removed. Item 11 step 3 Done-when still unmet. Deferred item 5 is untouched.
 
 ## Open decisions
 
