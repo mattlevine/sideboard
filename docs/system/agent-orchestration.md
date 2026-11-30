@@ -110,7 +110,9 @@ Helpers: `packages/core/src/slack/deferred-reply.ts`, `packages/core/src/orchest
 
 Agent-written event sources live in the **repo beside skills**: `.sideboard/listeners/<id>/run`. An optional sibling `expire` file holds an ISO until; discovery surfaces it and the host stops the script (and refuses wakes) past that instant. An optional sibling `filter` script receives each event line on stdin (exit 0 keeps, non-zero drops; missing filter keeps all); the host applies it between the line and the wake, and Settings shows Filter when present. The desktop host (Sideboard.app / `sideboard serve`) discovers them from registered projects, runs only listeners a **person** enabled in Settings (no MCP enable — same bar as GitHub wakes Advanced), and treats each kept stdout line as one event. The wake is prefixed (`[Listener: <id>]`) and carries the same information-only sentence as a GitHub wake (`followUp: 'queue'`). Not a git-button command. Account-scoped listeners, batch, and spend-limit UI are later. LLM-prompt filters stay later.
 
-Helpers: `packages/core/src/listeners/`, `packages/core/src/orchestrator/listener-watch.ts`.
+**Agent contract (create / edit):** worktree agents get `/repo-listeners` as a bundled product skill (same availability as `/long-running`). Fresh sessions also get a one-line pointer in the worktree playbook. Agents write `run` / `expire` / `filter` under `.sideboard/listeners/<id>/` in a registered project; they ask the person to enable the Settings switch; they do not claim the listener is live until that switch is on and Sideboard is running. Host invokes scripts via `/bin/sh` (no `+x`). Rewritten `expire` / `filter` apply on the next reconcile without restarting `run`.
+
+Helpers: `packages/core/src/listeners/`, `packages/core/src/orchestrator/listener-watch.ts`, `packages/core/src/skills/bundled/repo-listeners.ts`.
 
 ## Where to change what
 

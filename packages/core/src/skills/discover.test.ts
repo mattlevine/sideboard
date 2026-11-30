@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { BUNDLED_LONG_RUNNING_PATH } from './bundled/long-running.js';
+import { BUNDLED_REPO_LISTENERS_PATH } from './bundled/repo-listeners.js';
 import { discoverSkills, readSkillBody } from './discover.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -27,6 +28,18 @@ describe('discoverSkills', () => {
     expect(longRunning?.path).toBe(BUNDLED_LONG_RUNNING_PATH);
     expect(readSkillBody(longRunning!.path)).toMatch(/Detach/);
     expect(readSkillBody(longRunning!.path)).toMatch(/present_artifact/);
+  });
+
+  it('exposes /repo-listeners as a bundled product skill in an empty worktree', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sb-skills-listeners-'));
+    const skills = discoverSkills(root);
+    const listeners = skills.find((s) => s.command === 'repo-listeners');
+    expect(listeners).toBeDefined();
+    expect(listeners?.source).toBe('bundled');
+    expect(listeners?.path).toBe(BUNDLED_REPO_LISTENERS_PATH);
+    expect(readSkillBody(listeners!.path)).toMatch(/\.sideboard\/listeners/);
+    expect(readSkillBody(listeners!.path)).toMatch(/filter/);
+    expect(readSkillBody(listeners!.path)).toMatch(/expire/);
   });
 
   it('lets a workspace long-running skill win over the bundled copy', () => {
