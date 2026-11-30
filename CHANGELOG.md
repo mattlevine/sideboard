@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.359] - 2026-11-30
+
 ### Added
 
 - Linear MCP tools can create initiatives, projects, and milestones (`linear_create_initiative`, `linear_create_project`, `linear_create_milestone`) and list initiatives (`linear_list_initiatives`). GitHub Project creation stays on `gh project create`; AbleTime projects remain create-in-UI only (API is read-only).
