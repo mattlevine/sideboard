@@ -36,8 +36,7 @@ interface Props {
 }
 
 /**
- * On an agent chat: the orchestration chat that lists this agent, with a
- * jump back. Hidden when this chat was not opened by an orchestrator.
+ * On a child agent: jump back to the main orchestration session (Orca-style).
  */
 export function ConnectedOrchestratorBar({
   thread,
@@ -94,15 +93,15 @@ export function ConnectedOrchestratorBar({
   const archivedParent = parent.status === 'archived';
   return (
     <div className="child-list">
-      <span className="thread-meta">Orchestrator</span>
+      <span className="thread-meta">Main agent</span>
       <button
         type="button"
         className="child-chip"
-        title={archivedParent ? `${title} (archived)` : `Open ${title}`}
+        title={archivedParent ? `${title} (archived)` : `Back to ${title}`}
         onClick={() => onOpen(parent.id)}
       >
         <span className={`dot ${parent.status}`} />
-        {title}
+        Back to {title}
         {archivedParent ? <span className="thread-meta">archived</span> : null}
       </button>
     </div>
@@ -153,15 +152,15 @@ export function OrchestratorPanel({
       idle ? `${idle} idle` : null,
       error ? `${error} error` : null,
     ].filter(Boolean);
-    return parts.length ? parts.join(' · ') : `${childThreads.length} agent${childThreads.length === 1 ? '' : 's'}`;
+    return parts.length
+      ? parts.join(' · ')
+      : `${childThreads.length} agent${childThreads.length === 1 ? '' : 's'}`;
   }, [childThreads]);
 
   const parentQueueCount = thread.queue.length;
   const childList = (
     <div className="child-list">
-      <span className="thread-meta">
-        {global ? 'Worktree agents' : 'Child threads'}
-      </span>
+      <span className="thread-meta">Agents</span>
       {childThreads.length === 0 ? (
         <span className="thread-meta">
           {global ? '(spawn via Sideboard MCP)' : '(none yet)'}
@@ -178,7 +177,13 @@ export function OrchestratorPanel({
         </span>
       ) : null}
       {childThreads.map((c) => (
-        <button key={c.id} className="child-chip" onClick={() => onSelectChild(c.id)}>
+        <button
+          key={c.id}
+          type="button"
+          className="child-chip"
+          title={`Open ${c.title} session`}
+          onClick={() => onSelectChild(c.id)}
+        >
           <span className={`dot ${c.status}`} />
           {c.title}
           {c.queue.length > 0 ? (
@@ -194,7 +199,7 @@ export function OrchestratorPanel({
   return (
     <div className="panel orchestrator-panel">
       <div className="orchestrator-panel-main">
-        {/* Same ThreadPanel as worktree chats — includes the Queued dock (edit / send now / remove). */}
+        {/* Orca-style: main agent session stays primary; Agents roster opens a child session. */}
         <ThreadPanel
           key={thread.id}
           thread={thread}

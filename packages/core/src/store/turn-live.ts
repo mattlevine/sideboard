@@ -8,7 +8,6 @@ import {
 import type { AgentEvent, MessagePart } from '../types/thread.js';
 import { applyAgentEvent, isPollWrapperToolName, liveActivitySummary, toolDescription } from '../agents/message-parts.js';
 import { threadLivePath } from './paths.js';
-import { clearPersonPost } from './person-post.js';
 import { syncAskUserBlockFromLive } from '../orchestrator/agent-block.js';
 
 export interface TurnLiveProgress {
@@ -160,7 +159,6 @@ export function clearTurnLive(threadId: string): void {
   const buf = buffers.get(threadId);
   if (buf?.timer) clearTimeout(buf.timer);
   buffers.delete(threadId);
-  clearPersonPost(threadId);
   const path = threadLivePath(threadId);
   if (!existsSync(path)) return;
   try {
