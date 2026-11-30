@@ -12,6 +12,7 @@ import {
 function listener(
   id = 'mail',
   expiresAt: string | null = null,
+  filterPath: string | null = null,
 ): DiscoveredListener {
   return {
     id,
@@ -19,6 +20,7 @@ function listener(
     workspaceName: 'Acme',
     scriptPath: `/repo/.sideboard/listeners/${id}/run`,
     expiresAt,
+    filterPath,
   };
 }
 
@@ -297,5 +299,68 @@ describe('listener-watch', () => {
     expect(sends).toHaveLength(1);
     expect(sends[0]).toContain('after-extend');
   });
+
+
+  it('drops a line when the filter rejects (non-zero)', async () => {
+    const sends: string[] = [];
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [listener('mail', null, '/repo/.sideboard/listeners/mail/filter')],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+      filterKeeps: async () => false,
+    };
+    await deliverListenerEvent(
+      listener('mail', null, '/repo/.sideboard/listeners/mail/filter'),
+      'noise',
+      deps,
+    );
+    expect(sends).toEqual([]);
+  });
+
+  it('wakes when the filter accepts (exit 0)', async () => {
+    const sends: string[] = [];
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [listener('mail', null, '/repo/.sideboard/listeners/mail/filter')],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+      filterKeeps: async () => true,
+    };
+    await deliverListenerEvent(
+      listener('mail', null, '/repo/.sideboard/listeners/mail/filter'),
+      'signal',
+      deps,
+    );
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toContain('signal');
+  });
+
+  it('keeps all lines when no filter is present (missing-filter keep-all)', async () => {
+    const sends: string[] = [];
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [listener()],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+      // No filterKeeps override: default applyListenerFilter with filterPath null.
+    };
+    await deliverListenerEvent(listener(), 'plain', deps);
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toContain('plain');
+  });
+
 
 });

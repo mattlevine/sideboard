@@ -11,6 +11,9 @@ export const LISTENER_RUN = 'run';
 /** Agent-writable ISO until; host stops past this instant. */
 export const LISTENER_EXPIRE = 'expire';
 
+/** Agent-writable gate script; stdin = event line, exit 0 keeps. */
+export const LISTENER_FILTER = 'filter';
+
 export interface DiscoveredListener {
   /** Folder name under `.sideboard/listeners/`. */
   id: string;
@@ -25,6 +28,11 @@ export interface DiscoveredListener {
    * Null when no valid `expire` file is present (unbounded).
    */
   expiresAt: string | null;
+  /**
+   * Absolute path to sibling `filter` when present, else null.
+   * Missing filter keeps every line (current behavior).
+   */
+  filterPath: string | null;
 }
 
 export type WorkspaceRow = { path: string; name: string };
@@ -33,6 +41,7 @@ export type WorkspaceRow = { path: string; name: string };
  * Scan registered repos for `.sideboard/listeners/<id>/run`.
  * Missing folders and non-files are skipped; id is the directory name.
  * Optional sibling `expire` (ISO until) is parsed into expiresAt.
+ * Optional sibling `filter` path is surfaced as filterPath.
  */
 export function discoverRepoListeners(
   workspaces: WorkspaceRow[],
@@ -89,12 +98,16 @@ export function discoverRepoListeners(
           expiresAt = null;
         }
       }
+      const filterCandidate = join(root, trimmed, LISTENER_FILTER);
+      const filterPath =
+        exists(filterCandidate) && isFile(filterCandidate) ? filterCandidate : null;
       out.push({
         id: trimmed,
         repoPath,
         workspaceName: (ws.name || basename(repoPath)).trim() || basename(repoPath),
         scriptPath,
         expiresAt,
+        filterPath,
       });
     }
   }

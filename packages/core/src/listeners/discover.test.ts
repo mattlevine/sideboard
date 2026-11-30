@@ -7,6 +7,7 @@ import {
   listenerKey,
   LISTENERS_DIR,
   LISTENER_EXPIRE,
+  LISTENER_FILTER,
   LISTENER_RUN,
 } from './discover.js';
 
@@ -40,6 +41,7 @@ describe('discoverRepoListeners', () => {
         workspaceName: 'Acme',
         scriptPath: script,
         expiresAt: null,
+        filterPath: null,
       },
     ]);
     expect(listenerKey(repo, 'mail-watch')).toBe(`${repo}#mail-watch`);
@@ -55,6 +57,20 @@ describe('discoverRepoListeners', () => {
     const found = discoverRepoListeners([{ path: repo, name: 'R' }]);
     expect(found).toHaveLength(1);
     expect(found[0]?.expiresAt).toBe('2026-12-01T00:00:00.000Z');
+    expect(found[0]?.filterPath).toBeNull();
+  });
+
+  it('reads a sibling filter file into filterPath', () => {
+    const repo = fixture('filter');
+    const dir = join(repo, LISTENERS_DIR, 'gated');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, LISTENER_RUN), 'echo\n');
+    const filter = join(dir, LISTENER_FILTER);
+    writeFileSync(filter, '#!/bin/sh\nexit 0\n');
+
+    const found = discoverRepoListeners([{ path: repo, name: 'R' }]);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.filterPath).toBe(filter);
   });
 
   it('treats invalid expire bodies as unbounded', () => {
@@ -83,7 +99,8 @@ describe('discoverRepoListeners', () => {
       exists: (path) =>
         path === '/repo/.sideboard/listeners' ||
         path === '/repo/.sideboard/listeners/ci/run' ||
-        path === '/repo/.sideboard/listeners/ci/expire',
+        path === '/repo/.sideboard/listeners/ci/expire' ||
+        path === '/repo/.sideboard/listeners/ci/filter',
       listDirs: () => ['ci'],
       isFile: () => true,
       readText: (path) =>
@@ -93,5 +110,6 @@ describe('discoverRepoListeners', () => {
     expect(found[0]?.id).toBe('ci');
     expect(found[0]?.scriptPath).toBe('/repo/.sideboard/listeners/ci/run');
     expect(found[0]?.expiresAt).toBe('2027-01-01T00:00:00.000Z');
+    expect(found[0]?.filterPath).toBe('/repo/.sideboard/listeners/ci/filter');
   });
 });
