@@ -111,7 +111,6 @@ import {
   warmGithubAgentAuth,
   getAgentSetupInfo,
   getOrchestrator,
-  stopListenerWatch,
   installAgent,
   listBranches,
   listBrightsyChatTargets,
@@ -2025,12 +2024,6 @@ app.on('will-quit', () => {
   try {
     // Detached run/setup scripts outlive Electron unless we kill them here.
     orch.stopAllRunScripts();
-  } catch {
-    // ignore
-  }
-  try {
-    // Repo listeners are detached process groups; stop them with run scripts.
-    stopListenerWatch();
   } catch {
     // ignore
   }

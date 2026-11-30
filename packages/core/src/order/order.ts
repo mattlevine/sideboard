@@ -316,14 +316,13 @@ export async function executeOrderPlan(ownerThreadId?: string): Promise<{
   const current = planByOwner(file, ownerThreadId);
   if (!current) throw new Error('set_plan first. This chat has no plan yet.');
   const edges = file.edges.filter((edge) => edge.planId === current.id);
-  if (edges.length === 0) {
-    throw new Error('The planner is empty. set_plan and set_dependency first.');
-  }
+  if (edges.length === 0) throw new Error('The planner is empty. set_plan and set_dependency first.');
   assertOrderSpendWithinLimit(current, orchestrationChatUsage(current.ownerThreadId));
   const threads = threadSnapshots();
   const ids = new Set(edges.map((edge) => edge.id));
-  const rows = resolveOrchestrationGates(file.plans, file.edges, threads, file.marks);
-  const planRows = rows.filter((row) => ids.has(row.id));
+  const planRows = resolveOrchestrationGates(file.plans, file.edges, threads, file.marks).filter(
+    (row) => ids.has(row.id),
+  );
   await assertOrderStepChecks(planRows, threads);
   // Re-read after await so concurrent set_dependency / satisfy_dependency are kept.
   const fresh = readFile();
@@ -331,23 +330,15 @@ export async function executeOrderPlan(ownerThreadId?: string): Promise<{
   if (!currentFresh || currentFresh.id !== current.id) {
     throw new Error('set_plan first. This chat has no plan yet.');
   }
-  const plan: OrderPlan = {
-    ...currentFresh,
-    status: 'active',
-    updatedAt: new Date().toISOString(),
-  };
-  const index = fresh.plans.findIndex((row) => row.id === currentFresh.id);
-  fresh.plans[index] = plan;
+  const plan: OrderPlan = { ...currentFresh, status: 'active', updatedAt: new Date().toISOString() };
+  fresh.plans[fresh.plans.findIndex((row) => row.id === currentFresh.id)] = plan;
   writeFile(fresh);
-  const freshEdges = fresh.edges.filter((edge) => edge.planId === plan.id);
-  const freshIds = new Set(freshEdges.map((edge) => edge.id));
-  const freshRows = resolveOrchestrationGates(
-    fresh.plans,
-    fresh.edges,
-    threads,
-    fresh.marks,
-  ).filter((row) => freshIds.has(row.id));
-  const slice = executionSlice(freshRows);
+  const freshIds = new Set(fresh.edges.filter((e) => e.planId === plan.id).map((e) => e.id));
+  const slice = executionSlice(
+    resolveOrchestrationGates(fresh.plans, fresh.edges, threads, fresh.marks).filter((row) =>
+      freshIds.has(row.id),
+    ),
+  );
   return { plan, start: slice.start, waiting: slice.waiting, mergeHeld: slice.mergeHeld };
 }
 
