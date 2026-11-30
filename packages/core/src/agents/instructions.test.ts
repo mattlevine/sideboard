@@ -29,7 +29,6 @@ describe('formatArtifactDirective', () => {
     expect(text).toMatch(/present_schema/);
     expect(text).toMatch(/present_files/);
     expect(text).toMatch(/ask_user/);
-    expect(text).toMatch(/post_to_person/);
     expect(text).toMatch(/notify_orchestrator/);
     expect(text).toMatch(/blocked on choosing|concrete options/i);
     expect(text).toMatch(/hello|greetings/i);
@@ -52,7 +51,6 @@ describe('formatUiReminder', () => {
     expect(text).toMatch(/present_schema/);
     expect(text).toMatch(/present_files/);
     expect(text).toMatch(/ask_user/);
-    expect(text).toMatch(/post_to_person/);
     expect(text).toMatch(/notify_orchestrator/);
     expect(text).toMatch(/hello|check-in|what next/i);
     expect(text).toMatch(/reply in chat/i);

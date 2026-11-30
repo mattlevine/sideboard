@@ -2,7 +2,7 @@
 
 How Sideboard coordinates worktree agents, and what we are **not** building yet.
 
-The topology stays a **star**: one Global orchestrator talks down to worktree children via `create_workspace` → `send_to_chat` → `wait_for_turn`. Worktree MCP stays small (`present_*` / `ask_user` / `post_to_person` / jobs / run scripts / `notify_orchestrator` / `list_peers` / `send_to_peer` / issue tools) so the cached tool prefix does not grow. Children do not call `send_to_chat` (peer notes use `send_to_peer` only). `post_to_person` marks the person-facing reply for a turn; phone / `get_turn_result` / Slack / Brightsy prefer it when used, while the desktop session still shows the full turn with inline Worked-for.
+The topology stays a **star**: one Global orchestrator talks down to worktree children via `create_workspace` → `send_to_chat` → `wait_for_turn`. Worktree MCP stays small (`present_*` / `ask_user` / jobs / run scripts / `notify_orchestrator` / `list_peers` / `send_to_peer` / issue tools) so the cached tool prefix does not grow. Children do not call `send_to_chat` (peer notes use `send_to_peer` only). Desktop orch UI is Orca-shaped: main agent session primary, Agents roster to open a child session, Back to main agent on a child; Needs you handles attention. Phone stays person+agent text with no Conversation view.
 
 ## Task state (shipped)
 

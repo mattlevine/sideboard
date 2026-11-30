@@ -36,7 +36,6 @@ describe('injected-mcp', () => {
       'mcp__sideboard__present_schema',
       'mcp__sideboard__present_files',
       'mcp__sideboard__ask_user',
-      'mcp__sideboard__post_to_person',
       'mcp__sideboard__present_plan',
       'mcp__sideboard__wait_for_job',
       'mcp__sideboard__stop_job',
