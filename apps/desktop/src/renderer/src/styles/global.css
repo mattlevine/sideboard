@@ -44,6 +44,23 @@
   box-sizing: border-box;
 }
 
+/*
+ * macOS 27.2+: WindowServer ignores performWindowDragWithEvent: for custom
+ * titlebars (Electron CSS drag regions). manual-window-drag.ts moves the
+ * window over IPC; CSS regions must not steal pointer events.
+ */
+body.manual-window-drag,
+body.manual-window-drag * {
+  -webkit-app-region: no-drag !important;
+  app-region: no-drag !important;
+}
+
+body.is-window-dragging,
+body.is-window-dragging * {
+  cursor: default !important;
+  user-select: none !important;
+}
+
 html,
 body,
 #root {
@@ -258,10 +275,12 @@ body.resizing-panels webview {
   padding: 0 10px;
   flex-shrink: 0;
   -webkit-app-region: drag;
+  app-region: drag;
 }
 
 .sidebar-chrome .sidebar-toggle {
   -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
 .board-chrome {
@@ -1780,6 +1799,15 @@ body.resizing-panels webview {
   font-weight: 550;
   letter-spacing: -0.02em;
   color: var(--text);
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.sidebar-header .sidebar-nav,
+.sidebar-header .caffeinate-badge {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
 .brand-mark {

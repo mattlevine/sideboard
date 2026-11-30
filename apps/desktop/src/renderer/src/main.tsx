@@ -7,6 +7,7 @@ import cssWorker from 'monaco-editor/language/css/css.worker.js?worker';
 import htmlWorker from 'monaco-editor/language/html/html.worker.js?worker';
 import tsWorker from 'monaco-editor/language/typescript/ts.worker.js?worker';
 import { App } from './App';
+import { installManualWindowDrag } from './lib/manual-window-drag';
 import './styles/global.css';
 
 self.MonacoEnvironment = {
@@ -20,6 +21,8 @@ self.MonacoEnvironment = {
     return new editorWorker();
   },
 };
+
+void installManualWindowDrag();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root');

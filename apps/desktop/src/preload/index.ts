@@ -134,6 +134,11 @@ const api: IpcApi = {
   listRepoListeners: () => ipcRenderer.invoke('listRepoListeners'),
   setRepoListenerEnabled: (repoPath, id, enabled) =>
     ipcRenderer.invoke('setRepoListenerEnabled', repoPath, id, enabled),
+  needsManualWindowDrag: () => ipcRenderer.invoke('needsManualWindowDrag'),
+  windowDragStart: (point) => ipcRenderer.invoke('windowDragStart', point),
+  windowDragMove: (point) => ipcRenderer.invoke('windowDragMove', point),
+  windowDragEnd: () => ipcRenderer.invoke('windowDragEnd'),
+  windowDragToggleMaximize: () => ipcRenderer.invoke('windowDragToggleMaximize'),
   setAttachments: (threadRef, attachments) =>
     ipcRenderer.invoke('setAttachments', threadRef, attachments),
   attachComposerFiles: (threadRef, opts) =>

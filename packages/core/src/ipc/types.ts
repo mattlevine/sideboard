@@ -27,6 +27,7 @@ import type {
   WorktreeDirtyStat,
 } from '../types/thread.js';
 import type { McpUiIpc } from './mcp-ui-api.js';
+import type { WindowDragIpc } from './window-drag-api.js';
 import type { ThinkingEffort } from '../types/thinking-effort.js';
 import type {
   AdvancedAppSettings,
@@ -85,7 +86,7 @@ import type { WorktreeOpener, WorktreeOpenerId } from './worktree-opener.js';
 export type { WorktreeOpener, WorktreeOpenerId };
 export interface IpcApi
   extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc, HistorySearchIpc,
-    ListenersIpc {
+    ListenersIpc, WindowDragIpc {
   detectAgents(): Promise<AgentStatus[]>;
   /** Install recipe + docs for Settings → Agents. */
   getAgentSetupInfo(agent: AgentKind): Promise<AgentSetupInfo>;
