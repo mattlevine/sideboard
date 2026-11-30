@@ -135,6 +135,10 @@ export {
   BUNDLED_LONG_RUNNING_PATH,
   LONG_RUNNING_SKILL_COMMAND,
 } from './skills/bundled/long-running.js';
+export {
+  BUNDLED_REPO_LISTENERS_PATH,
+  REPO_LISTENERS_SKILL_COMMAND,
+} from './skills/bundled/repo-listeners.js';
 export * from './composer/expand.js';
 export * from './composer/agent-has-replied.js';
 export * from './composer/diff-comment.js';

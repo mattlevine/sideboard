@@ -8,6 +8,7 @@ import {
 } from '../listeners/discover.js';
 import { isRepoListenerEnabled, loadListenerEnableMap } from '../listeners/enable.js';
 import { isListenerExpired } from '../listeners/expire.js';
+import { applyListenerFilter } from '../listeners/filter.js';
 import { formatListenerWakePrompt } from '../listeners/format-wake.js';
 import { routeListenerWake } from '../listeners/route.js';
 import { isThisProcessDesktopHost } from '../store/desktop-host.js';
@@ -21,6 +22,8 @@ export interface ListenerWatchDeps {
   route(repoPath: string): { targetId: string | null };
   send(threadId: string, prompt: string): Promise<void>;
   startOrchestration(prompt: string): Promise<void>;
+  /** Return true to wake; false to drop. Default: run sibling filter or keep-all. */
+  filterKeeps?(listener: DiscoveredListener, eventLine: string): Promise<boolean>;
 }
 
 type Running = {
@@ -105,6 +108,10 @@ export async function deliverListenerEvent(
 ): Promise<void> {
   if (!deps.isEnabled(listener.repoPath, listener.id)) return;
   if (isListenerExpired(listener)) return;
+  const keeps = deps.filterKeeps
+    ? await deps.filterKeeps(listener, eventLine)
+    : await applyListenerFilter(listener, eventLine);
+  if (!keeps) return;
   const prompt = formatListenerWakePrompt({
     id: listener.id,
     workspaceName: listener.workspaceName,

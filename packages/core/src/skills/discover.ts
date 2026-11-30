@@ -8,6 +8,13 @@ import {
   LONG_RUNNING_SKILL_DESCRIPTION,
   LONG_RUNNING_SKILL_NAME,
 } from './bundled/long-running.js';
+import {
+  BUNDLED_REPO_LISTENERS_PATH,
+  REPO_LISTENERS_SKILL_BODY,
+  REPO_LISTENERS_SKILL_COMMAND,
+  REPO_LISTENERS_SKILL_DESCRIPTION,
+  REPO_LISTENERS_SKILL_NAME,
+} from './bundled/repo-listeners.js';
 
 export interface SkillInfo {
   id: string;
@@ -30,11 +37,20 @@ function bundledSkills(): SkillInfo[] {
       path: BUNDLED_LONG_RUNNING_PATH,
       source: 'bundled',
     },
+    {
+      id: BUNDLED_REPO_LISTENERS_PATH,
+      name: REPO_LISTENERS_SKILL_NAME,
+      command: REPO_LISTENERS_SKILL_COMMAND,
+      description: REPO_LISTENERS_SKILL_DESCRIPTION.slice(0, 240),
+      path: BUNDLED_REPO_LISTENERS_PATH,
+      source: 'bundled',
+    },
   ];
 }
 
 function bundledSkillBody(id: string): string | null {
   if (id === LONG_RUNNING_SKILL_COMMAND) return LONG_RUNNING_SKILL_BODY;
+  if (id === REPO_LISTENERS_SKILL_COMMAND) return REPO_LISTENERS_SKILL_BODY;
   return null;
 }
 
@@ -164,8 +180,9 @@ function scanClaudePluginSkills(pluginsRoot: string, out: SkillInfo[]): void {
  * product skills (`bundled`). Workspace skills win when command names collide.
  * New repo skills should be written to `.claude/skills` so Claude Code and
  * `attach` load them without Sideboard. `.sideboard/skills` is still scanned
- * (legacy) but native agents do not see it. `/long-running` is always present
- * (bundled) unless a workspace/user/cli skill overrides it.
+ * (legacy) but native agents do not see it. `/long-running` and
+ * `/repo-listeners` are always present (bundled) unless a workspace/user/cli
+ * skill overrides them.
  */
 export function discoverSkills(worktreePath: string): SkillInfo[] {
   const home = homedir();

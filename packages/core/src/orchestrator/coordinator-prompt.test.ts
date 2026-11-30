@@ -313,6 +313,7 @@ describe('coordinator-prompt', () => {
       expect(agents).toMatch(/failed = error\/broken/);
       expect(agents).toContain('.claude/skills/');
       expect(agents).toContain('/long-running');
+      expect(agents).toContain('/repo-listeners');
       expect(agents).toContain('graph-engineering');
       expect(agents).toContain('/graph-engineering');
       expect(agents).toContain('/skill-improver');

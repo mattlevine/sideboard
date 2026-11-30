@@ -7,6 +7,7 @@ type ListenerRow = {
   scriptPath: string;
   enabled: boolean;
   expiresAt: string | null;
+  filterPath: string | null;
 };
 
 function expireLabel(expiresAt: string | null, nowMs: number): string | null {
@@ -23,7 +24,7 @@ function expireLabel(expiresAt: string | null, nowMs: number): string | null {
 
 /**
  * Person enables each discovered `.sideboard/listeners/<id>/run`. Agents write
- * the script and optional `expire`; they cannot flip these switches.
+ * the script and optional `expire` / `filter`; they cannot flip these switches.
  */
 export function RepoListenersSetting(props: {
   busy: boolean;
@@ -74,14 +75,16 @@ export function RepoListenersSetting(props: {
         Scripts under <code>.sideboard/listeners/&lt;id&gt;/run</code> in a registered
         project. Each stdout line queues an information-only wake on the orchestrator.
         An optional <code>expire</code> file (ISO until) bounds the window — past that
-        instant the host stops the script. Only you can turn a listener on — agents
-        write the script, they do not enable it. Sideboard must be running.
+        instant the host stops the script. An optional <code>filter</code> script receives
+        each line on stdin; exit 0 keeps, non-zero drops. Only you can turn a listener on —
+        agents write the script, they do not enable it. Sideboard must be running.
       </p>
       {rows.length === 0 ? (
         <p className="settings-hint">No listeners discovered in registered projects.</p>
       ) : (
         rows.map((row) => {
           const bound = expireLabel(row.expiresAt ?? null, nowMs);
+          const hasFilter = Boolean(row.filterPath);
           return (
             <div className="settings-toggle-row" key={`${row.repoPath}#${row.id}`}>
               <div>
@@ -94,6 +97,12 @@ export function RepoListenersSetting(props: {
                     <>
                       {' · '}
                       <span>{bound}</span>
+                    </>
+                  ) : null}
+                  {hasFilter ? (
+                    <>
+                      {' · '}
+                      <span>Filter</span>
                     </>
                   ) : null}
                 </p>
