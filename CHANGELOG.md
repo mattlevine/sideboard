@@ -7,10 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.358] - 2026-11-30
+
 ### Added
 
 - Repo listeners can take an optional `filter` script (event line on stdin; exit 0 keeps, non-zero drops). Missing filter keeps all; Settings shows Filter when present.
 - `/repo-listeners` is a bundled product skill so every worktree agent can create or edit `run` / `expire` / `filter`.
+
+### Fixed
+
+- Chat and artifact markdown render `sideboard://file/…` image embeds as worktree screenshots on desktop and phone (those URLs are open-file deep links, not fetchable media srcs).
 
 ## [0.1.357] - 2026-11-30
 
