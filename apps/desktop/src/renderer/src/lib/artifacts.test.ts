@@ -768,3 +768,4 @@ describe('extractArtifacts / latestArtifact', () => {
     expect(latestArtifact(text, parts)?.title).toBe('From tool');
   });
 });
+

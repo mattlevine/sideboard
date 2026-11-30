@@ -17,6 +17,7 @@ import type { AgentEvent, AgentKind, MessagePart, Thread, TokenUsage } from '../
 import { adjustBrightsyTurnExit, parseBrightsyCliLine } from './brightsy.js';
 import { getAdapter } from './index.js';
 import { assertOrchestratorCapableAgent } from './orchestrator-capable.js';
+import { expandToolInputFileRefs } from '../util/file-ref-node.js';
 import {
   applyAgentEvent,
   finalizeParts,
@@ -264,6 +265,14 @@ export async function spawnAgentTurn(
             const folded = foldDuplicateStdout(textSoFar(parts, parsed.parentId), parsed.data);
             if (folded == null) continue;
             if (folded !== parsed.data) parsed = { ...parsed, data: folded };
+          }
+          // Resolve whole-string `$file:/abs` tool args before store + paint so
+          // present_artifact panes get the document (CallDynamicTool may not).
+          if (parsed.type === 'tool_use' && parsed.input != null) {
+            parsed = {
+              ...parsed,
+              input: expandToolInputFileRefs(parsed.input) as typeof parsed.input,
+            };
           }
           parts = applyAgentEvent(parts, parsed);
           if (parsed.type === 'stdout') {

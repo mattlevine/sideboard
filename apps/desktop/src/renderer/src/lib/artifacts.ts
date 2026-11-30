@@ -1,4 +1,5 @@
 import type { MessagePart } from '@sideboard-ai/core';
+import { resolveWholeFileRef } from '@sideboard/file-ref';
 import { resolveCodeLanguage } from './language';
 import {
   asRecord,
@@ -351,7 +352,52 @@ function matchesPresentTool(shortName: string, suffix: string): boolean {
 export type ArtifactExtractOptions = {
   /** Orchestration chats show the plan in the sidebar, so skip that diagram. */
   omitPlanWaterfall?: boolean;
+  /**
+   * Resolve whole-string `$file:/abs` content refs. Defaults to Node `fs` when
+   * available (unit tests / main). Renderer relies on message-parts expansion;
+   * unresolved refs fail closed with an error body.
+   */
+  readFile?: (absPath: string) => string;
 };
+
+/** Prefer injected reader; otherwise Node `fs` without a static import. */
+function artifactFileReader(
+  options?: ArtifactExtractOptions,
+): (absPath: string) => string {
+  if (options?.readFile) return options.readFile;
+  return (absPath: string) => {
+    // Avoid a static `node:fs` import so the renderer bundle stays browser-safe.
+    // Vitest (ESM) has no `require` — use process.getBuiltinModule when present.
+    const proc = globalThis as {
+      process?: {
+        versions?: { node?: string };
+        getBuiltinModule?: (name: string) => {
+          readFileSync: (path: string, encoding: string) => string;
+        };
+      };
+    };
+    const getBuiltin = proc.process?.getBuiltinModule;
+    if (typeof getBuiltin === 'function') {
+      return getBuiltin('fs').readFileSync(absPath, 'utf8');
+    }
+    try {
+      const req = Function(
+        'return typeof require !== "undefined" ? require : null',
+      )() as NodeRequire | null;
+      if (req) return req('node:fs').readFileSync(absPath, 'utf8') as string;
+    } catch {
+      // fall through
+    }
+    throw new Error('No filesystem access to resolve $file: ref');
+  };
+}
+
+function resolveArtifactContent(
+  content: string,
+  options?: ArtifactExtractOptions,
+): string {
+  return resolveWholeFileRef(content, artifactFileReader(options));
+}
 
 /** `show_plan` can return both the diagram and the checkout plan. */
 function artifactRecords(
@@ -416,8 +462,9 @@ export function extractToolArtifacts(
         contentFromUnknown(input?.content) ??
         contentFromUnknown(record) ??
         contentFromUnknown(input);
-      const kind = kindFromArtifactType(type, rawContent ?? '');
-      const content = rawContent ?? '';
+      const resolved = rawContent != null ? resolveArtifactContent(rawContent, options) : '';
+      const kind = kindFromArtifactType(type, resolved);
+      const content = resolved;
       if (kind !== 'log' && (!content || content.trim().length < MIN_FENCE_CHARS)) continue;
 
       const artifactId =

@@ -12,6 +12,7 @@ import {
 import { macosComputerUseRunner, performComputerUse } from '../computer-use/computer-use.js';
 import { computerUseEnabled } from '../store/app-settings.js';
 import { stampPresentedDecision } from '../orchestrator/agent-block.js';
+import { resolveFileRefContent } from '../util/file-ref-node.js';
 import { handlePermissionAsk } from './permission-handler.js';
 import {
   AGENT_RPC_JOB_HOLD_MAX_MS,
@@ -141,7 +142,7 @@ export async function handlePresentArtifact(
       needs_decision: true,
       title,
       type,
-      content: str(rec.content),
+      content: resolveFileRefContent(str(rec.content)),
       artifact_id: result.artifact_id,
     });
     result.message =
