@@ -107,10 +107,8 @@ export function ConnectedOrchestratorBar({
   const title = parent.title?.trim() || 'Orchestration';
   const archivedParent = parent.status === 'archived';
   return (
-    <div className="child-list is-stacked">
-      <div className="child-list-meta">
-        <span className="thread-meta">Main agent</span>
-      </div>
+    <div className="child-list is-compact">
+      <span className="thread-meta">Main agent</span>
       <button
         type="button"
         className="child-chip"
@@ -118,12 +116,8 @@ export function ConnectedOrchestratorBar({
         onClick={() => onOpen(parent.id)}
       >
         <span className={`dot ${parent.status}`} />
-        <span className="child-chip-body">
-          <span className="child-chip-top">
-            <span className="child-chip-title">Back to {title}</span>
-            {archivedParent ? <span className="thread-meta">archived</span> : null}
-          </span>
-        </span>
+        <span className="child-chip-title">Back to {title}</span>
+        {archivedParent ? <span className="thread-meta">archived</span> : null}
       </button>
     </div>
   );
@@ -134,10 +128,7 @@ function countStatus(threads: Thread[], status: Thread['status']): number {
 }
 
 /** Small plan badge: prefer a distinct label; if it matches the title, show state. */
-function planBadgeLabel(
-  step: AgentsRosterPlanStep | null,
-  title: string,
-): string | null {
+function planBadgeLabel(step: AgentsRosterPlanStep | null, title: string): string | null {
   if (!step) return null;
   const label = step.label.trim();
   if (!label) return null;
@@ -148,13 +139,36 @@ function planBadgeLabel(
   return label;
 }
 
+function chipTooltip(
+  child: Thread,
+  planStep: AgentsRosterPlanStep | null,
+  needsYou: string | null,
+  preview: string,
+): string {
+  const planTitle = planStep
+    ? planStep.state
+      ? `${planStep.label} · ${planStep.state}`
+      : planStep.label
+    : null;
+  return [
+    `Open ${child.title}`,
+    planTitle,
+    needsYou ?? (preview || null),
+    child.queue.length > 0 ? `${child.queue.length} queued` : null,
+  ]
+    .filter(Boolean)
+    .join(' — ');
+}
+
 function ChildAgentChip({
   child,
   planStep,
+  detail,
   onSelect,
 }: {
   child: Thread;
   planStep: AgentsRosterPlanStep | null;
+  detail: boolean;
   onSelect: (id: string) => void;
 }) {
   const live = useLiveThread(child.id);
@@ -168,45 +182,50 @@ function ChildAgentChip({
       ? `${planStep.label} · ${planStep.state}`
       : planStep.label
     : null;
-  const titleBits = [
-    child.title,
-    planTitle,
-    needsYou ?? (preview || null),
-    child.queue.length > 0 ? `${child.queue.length} queued` : null,
-  ].filter(Boolean);
 
   return (
     <button
       type="button"
-      className={`child-chip${block ? ' is-blocked' : ''}`}
-      title={`Open ${titleBits.join(' — ')}`}
+      className={`child-chip${block ? ' is-blocked' : ''}${detail ? ' is-detail' : ''}`}
+      title={chipTooltip(child, planStep, needsYou, preview)}
       onClick={() => onSelect(child.id)}
     >
       <span className={`dot ${block ? 'blocked' : child.status}`} title={block?.reason ?? child.status} />
-      <span className="child-chip-body">
-        <span className="child-chip-top">
-          <span className="child-chip-title">{child.title}</span>
-          {child.queue.length > 0 ? (
-            <span className="thread-meta" title={`${child.queue.length} queued`}>
-              q{child.queue.length}
+      {detail ? (
+        <span className="child-chip-body">
+          <span className="child-chip-top">
+            <span className="child-chip-title">{child.title}</span>
+            {child.queue.length > 0 ? (
+              <span className="thread-meta" title={`${child.queue.length} queued`}>
+                q{child.queue.length}
+              </span>
+            ) : null}
+            {badge ? (
+              <span className="child-chip-plan" title={planTitle ?? badge}>
+                {badge}
+              </span>
+            ) : null}
+          </span>
+          {needsYou ? (
+            <span className="thread-blocked-reason" title={block?.reason ?? needsYou}>
+              {needsYou}
             </span>
-          ) : null}
-          {badge ? (
-            <span className="child-chip-plan" title={planTitle ?? badge}>
-              {badge}
+          ) : preview ? (
+            <span className="child-chip-preview" title={preview}>
+              {preview}
             </span>
           ) : null}
         </span>
-        {needsYou ? (
-          <span className="thread-blocked-reason" title={block?.reason ?? needsYou}>
-            {needsYou}
-          </span>
-        ) : preview ? (
-          <span className="child-chip-preview" title={preview}>
-            {preview}
-          </span>
-        ) : null}
-      </span>
+      ) : (
+        <>
+          <span className="child-chip-title">{child.title}</span>
+          {block ? (
+            <span className="child-chip-needs" title={block.reason}>
+              Needs you
+            </span>
+          ) : null}
+        </>
+      )}
     </button>
   );
 }
@@ -240,6 +259,7 @@ export function OrchestratorPanel({
 }: Props) {
   const global = isGlobalThread(thread);
   const [orderBoard, setOrderBoard] = useState<OrderBoard | null>(null);
+  const [expanded, setExpanded] = useState(false);
 
   const rosterEpoch = useMemo(
     () =>
@@ -264,6 +284,10 @@ export function OrchestratorPanel({
     };
   }, [thread.id, rosterEpoch]);
 
+  useEffect(() => {
+    setExpanded(false);
+  }, [thread.id]);
+
   const ownerChains: WaterfallChain[] | null = useMemo(() => {
     const owned = ownerPlanBoard(orderBoard, thread.id);
     return owned?.chains ?? null;
@@ -282,11 +306,16 @@ export function OrchestratorPanel({
     return map;
   }, [rosterChildren, ownerChains]);
 
-  const stacked = useMemo(
+  const needsYouCount = useMemo(
+    () => rosterChildren.filter((c) => visibleAgentBlock(c)).length,
+    [rosterChildren],
+  );
+
+  const hasDetails = useMemo(
     () =>
       rosterChildren.some((c) => {
         const step = planSteps.get(c.id) ?? null;
-        if (planBadgeLabel(step, c.title) || step?.label?.trim()) return true;
+        if (step?.label?.trim()) return true;
         if (visibleAgentBlock(c)) return true;
         return Boolean(agentsRosterActivityPreview(c));
       }),
@@ -299,30 +328,54 @@ export function OrchestratorPanel({
     const queued = countStatus(rosterChildren, 'queued');
     const idle = countStatus(rosterChildren, 'idle');
     const error = countStatus(rosterChildren, 'error');
-    const needsYou = rosterChildren.filter((c) => visibleAgentBlock(c)).length;
     const parts = [
+      `${rosterChildren.length}`,
       running ? `${running} running` : null,
       queued ? `${queued} queued` : null,
-      idle ? `${idle} idle` : null,
+      idle && !running && !queued ? `${idle} idle` : null,
       error ? `${error} error` : null,
-      needsYou ? `${needsYou} need${needsYou === 1 ? 's' : ''} you` : null,
+      needsYouCount
+        ? `${needsYouCount} need${needsYouCount === 1 ? 's' : ''} you`
+        : null,
     ].filter(Boolean);
-    return parts.length
-      ? parts.join(' · ')
-      : `${rosterChildren.length} agent${rosterChildren.length === 1 ? '' : 's'}`;
-  }, [rosterChildren]);
+    return parts.join(' · ');
+  }, [rosterChildren, needsYouCount]);
 
   const parentQueueCount = thread.queue.length;
   const childList = (
-    <div className={`child-list${stacked ? ' is-stacked' : ''}`}>
+    <div className={`child-list${expanded ? ' is-expanded' : ' is-compact'}`}>
       <div className="child-list-meta">
-        <span className="thread-meta">Agents</span>
-        {rosterChildren.length === 0 ? (
-          <span className="thread-meta">
-            {global ? '(spawn via Sideboard MCP)' : '(none yet)'}
-          </span>
+        {rosterChildren.length > 0 && hasDetails ? (
+          <button
+            type="button"
+            className="child-list-toggle"
+            aria-expanded={expanded}
+            title={expanded ? 'Hide agent details' : 'Show plan step and last reply'}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            <span className="child-list-caret" aria-hidden>
+              {expanded ? '▾' : '▸'}
+            </span>
+            <span className="thread-meta">
+              Agents{childSummary ? ` · ${childSummary}` : ''}
+            </span>
+            {needsYouCount > 0 ? (
+              <span className="child-chip-needs" title="An agent is waiting on you">
+                Needs you
+              </span>
+            ) : null}
+          </button>
         ) : (
-          childSummary && <span className="thread-meta">{childSummary}</span>
+          <>
+            <span className="thread-meta">Agents</span>
+            {rosterChildren.length === 0 ? (
+              <span className="thread-meta">
+                {global ? '(spawn via Sideboard MCP)' : '(none yet)'}
+              </span>
+            ) : (
+              childSummary && <span className="thread-meta">{childSummary}</span>
+            )}
+          </>
         )}
         {parentQueueCount > 0 ? (
           <span
@@ -333,14 +386,32 @@ export function OrchestratorPanel({
           </span>
         ) : null}
       </div>
-      {rosterChildren.map((c) => (
-        <ChildAgentChip
-          key={c.id}
-          child={c}
-          planStep={planSteps.get(c.id) ?? null}
-          onSelect={onSelectChild}
-        />
-      ))}
+      {rosterChildren.length > 0 && !expanded ? (
+        <div className="child-list-strip">
+          {rosterChildren.map((c) => (
+            <ChildAgentChip
+              key={c.id}
+              child={c}
+              planStep={planSteps.get(c.id) ?? null}
+              detail={false}
+              onSelect={onSelectChild}
+            />
+          ))}
+        </div>
+      ) : null}
+      {rosterChildren.length > 0 && expanded ? (
+        <div className="child-list-details">
+          {rosterChildren.map((c) => (
+            <ChildAgentChip
+              key={c.id}
+              child={c}
+              planStep={planSteps.get(c.id) ?? null}
+              detail
+              onSelect={onSelectChild}
+            />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 
