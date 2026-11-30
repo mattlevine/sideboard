@@ -942,7 +942,7 @@ export function listLinearProjects(opts?: { apiKey?: string | null }): Promise<L
   return queryLinearProjects(undefined, opts);
 }
 
-async function resolveLinearProjectId(
+export async function resolveLinearProjectId(
   project: string | null,
   opts?: { apiKey?: string | null },
 ): Promise<string | null> {

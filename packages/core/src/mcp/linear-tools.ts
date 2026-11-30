@@ -13,6 +13,12 @@ import {
   updateLinearIssue,
 } from '../integrations/linear.js';
 import {
+  createLinearInitiative,
+  createLinearProject,
+  createLinearProjectMilestone,
+  listLinearInitiatives,
+} from '../integrations/linear-projects.js';
+import {
   clampMcpIssueLimit,
   formatListedIssuesForMcp,
   mcpIssueUpdatedSinceSchema,
@@ -43,10 +49,14 @@ const prioritySchema = z
 export const LINEAR_MCP_TOOL_NAMES = [
   'linear_list_teams',
   'linear_list_projects',
+  'linear_list_initiatives',
   'linear_search_issues',
   'linear_get_issue',
   'linear_download_attachment',
   'linear_create_issue',
+  'linear_create_project',
+  'linear_create_initiative',
+  'linear_create_milestone',
   'linear_update_issue',
   'linear_comment',
 ] as const;
@@ -71,11 +81,24 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_list_projects',
-    'List Linear projects (id, name, slugId). Pass a name or id as project on linear_update_issue. linear_get_issue and search rows also include the project a ticket is on.',
+    'List Linear projects (id, name, slugId). Pass a name or id as project on linear_update_issue / linear_create_milestone. linear_get_issue and search rows also include the project a ticket is on.',
     {},
     async () => {
       try {
         return text({ projects: await listLinearProjects() });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    'linear_list_initiatives',
+    'List Linear initiatives (id, name, status). Pass a name or id as initiative on linear_create_project to link the new project.',
+    {},
+    async () => {
+      try {
+        return text({ initiatives: await listLinearInitiatives() });
       } catch (err) {
         return fail(err);
       }
@@ -193,6 +216,68 @@ export function registerLinearTools(server: McpServer): void {
     async (args) => {
       try {
         return text(await createLinearIssue(args));
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    'linear_create_initiative',
+    'Create a Linear initiative (workspace goal that groups projects). Optional status: Proposed, Planned, Active, Completed, Canceled. owner is "me" or a user id. Dates are YYYY-MM-DD.',
+    {
+      name: z.string(),
+      description: z.string().optional(),
+      content: z.string().optional().describe('Long-form markdown body.'),
+      status: z.string().optional(),
+      owner: z.string().nullable().optional(),
+      targetDate: z.string().optional().describe('YYYY-MM-DD'),
+      color: z.string().optional(),
+    },
+    async (args) => {
+      try {
+        return text(await createLinearInitiative(args));
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    'linear_create_project',
+    'Create a Linear project. Call linear_list_teams first. Pass team and/or teams (id/key/name). Optional initiative (id or name from linear_list_initiatives) links after create. Dates are YYYY-MM-DD. lead is "me" or a user id.',
+    {
+      name: z.string(),
+      team: z.string().optional().describe('Team id, key, or name.'),
+      teams: z.array(z.string()).optional().describe('Additional teams (id/key/name).'),
+      description: z.string().optional(),
+      content: z.string().optional().describe('Long-form markdown body.'),
+      lead: z.string().nullable().optional(),
+      startDate: z.string().optional().describe('YYYY-MM-DD'),
+      targetDate: z.string().optional().describe('YYYY-MM-DD'),
+      initiative: z.string().optional().describe('Initiative id or name to link.'),
+    },
+    async (args) => {
+      try {
+        return text(await createLinearProject(args));
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.tool(
+    'linear_create_milestone',
+    'Create a milestone on a Linear project. project is name, id, or slug from linear_list_projects. Dates are YYYY-MM-DD.',
+    {
+      project: z.string(),
+      name: z.string(),
+      description: z.string().optional(),
+      targetDate: z.string().optional().describe('YYYY-MM-DD'),
+    },
+    async (args) => {
+      try {
+        return text(await createLinearProjectMilestone(args));
       } catch (err) {
         return fail(err);
       }
