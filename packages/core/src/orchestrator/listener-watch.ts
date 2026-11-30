@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { stripNestedElectronEnv } from '../hook/nested-electron-env.js';
 import {
   discoverRepoListeners,
   listenerKey,
@@ -25,6 +26,8 @@ type Running = {
   key: string;
   child: ChildProcess;
   listener: DiscoveredListener;
+  /** Serialize stdout wakes so a burst cannot open many parallel orchestrations. */
+  deliverChain: Promise<void>;
 };
 
 const running = new Map<string, Running>();
@@ -112,14 +115,17 @@ function startOne(listener: DiscoveredListener, deps: ListenerWatchDeps): void {
   } catch {
     return;
   }
-  const row: Running = { key, child, listener };
+  const row: Running = { key, child, listener, deliverChain: Promise.resolve() };
   running.set(key, row);
   if (child.stdout) {
     const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
     rl.on('line', (line) => {
-      void deliverListenerEvent(listener, line, deps).catch(() => {
-        // Next line retries. A failed queue does not stop the script.
-      });
+      // Await prior wake so startup bursts open one orchestration, then queue.
+      row.deliverChain = row.deliverChain
+        .then(() => deliverListenerEvent(listener, line, deps))
+        .catch(() => {
+          // Next line retries. A failed wake does not stop the script.
+        });
     });
     child.on('exit', () => {
       rl.close();
@@ -133,12 +139,26 @@ function startOne(listener: DiscoveredListener, deps: ListenerWatchDeps): void {
   child.stderr?.resume();
 }
 
-function stopOne(row: Running): void {
+function killListenerTree(child: ChildProcess, signal: NodeJS.Signals): void {
+  const pid = child.pid;
+  if (pid != null && pid > 0 && process.platform !== 'win32') {
+    try {
+      // Negative PID: process group from `detached: true` (sh + script children).
+      process.kill(-pid, signal);
+      return;
+    } catch {
+      // fall through to the wrap pid
+    }
+  }
   try {
-    row.child.kill('SIGTERM');
+    child.kill(signal);
   } catch {
     // already gone
   }
+}
+
+function stopOne(row: Running): void {
+  killListenerTree(row.child, 'SIGTERM');
 }
 
 function realDeps(): ListenerWatchDeps {
@@ -150,10 +170,12 @@ function realDeps(): ListenerWatchDeps {
     isEnabled: (repoPath, id) => isRepoListenerEnabled(repoPath, id),
     spawn: (scriptPath, cwd) =>
       // Always via sh so agent-written scripts need not be +x.
+      // Strip host Electron/Chromium keys and detach so stop can SIGTERM the group.
       spawn('/bin/sh', [scriptPath], {
         cwd,
-        env: process.env,
+        env: stripNestedElectronEnv(process.env),
         stdio: ['ignore', 'pipe', 'pipe'],
+        ...(process.platform === 'win32' ? {} : { detached: true }),
       }),
     route: (repoPath) => routeListenerWake(repoPath),
     send: async (threadId, prompt) => {

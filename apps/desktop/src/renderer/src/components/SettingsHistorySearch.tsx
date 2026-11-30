@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Thread } from '@sideboard-ai/core';
 import { threadDisplayLabel, workspaceNameLabel } from '@sideboard/worktree-labels';
 
@@ -20,6 +20,8 @@ type Props = {
   onError?: (message: string) => void;
 };
 
+const SEARCH_DEBOUNCE_MS = 250;
+
 /**
  * Settings → History search field + archived list. Empty query keeps the slim
  * metadata list; non-empty runs host-side full-text (snippet only).
@@ -32,9 +34,12 @@ export function SettingsHistorySearch({
   onError,
 }: Props) {
   const [historyQuery, setHistoryQuery] = useState('');
-  const [historySearchHits, setHistorySearchHits] = useState<HistorySearchHit[] | null>(null);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [historySearchHits, setHistorySearchHits] = useState<{
+    query: string;
+    hits: HistorySearchHit[];
+  } | null>(null);
   const [historySearchBusy, setHistorySearchBusy] = useState(false);
-  const deferredHistoryQuery = useDeferredValue(historyQuery);
   const archivedById = useMemo(() => new Map(archived.map((t) => [t.id, t])), [archived]);
   const sortedArchived = useMemo(
     () => [...archived].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -42,7 +47,14 @@ export function SettingsHistorySearch({
   );
 
   useEffect(() => {
-    const q = deferredHistoryQuery.trim();
+    const handle = window.setTimeout(() => {
+      setDebouncedQuery(historyQuery.trim());
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(handle);
+  }, [historyQuery]);
+
+  useEffect(() => {
+    const q = debouncedQuery;
     if (!q) {
       setHistorySearchHits(null);
       setHistorySearchBusy(false);
@@ -54,25 +66,34 @@ export function SettingsHistorySearch({
       .searchHistoryChats(q)
       .then((view) => {
         if (cancelled) return;
-        setHistorySearchHits(view.hits);
+        setHistorySearchHits({ query: q, hits: view.hits });
         setHistorySearchBusy(false);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setHistorySearchHits([]);
+        setHistorySearchHits({ query: q, hits: [] });
         setHistorySearchBusy(false);
         onError?.(err instanceof Error ? err.message : String(err));
       });
     return () => {
       cancelled = true;
     };
-  }, [deferredHistoryQuery, onError]);
+  }, [debouncedQuery, onError]);
+
+  const activeQuery = historyQuery.trim();
+  const hitsForQuery =
+    historySearchHits &&
+    historySearchHits.query === debouncedQuery &&
+    debouncedQuery === activeQuery
+      ? historySearchHits.hits
+      : null;
 
   const historyRows: HistoryRow[] = useMemo(() => {
-    if (!deferredHistoryQuery.trim()) {
+    if (!activeQuery) {
       return sortedArchived.map((thread) => ({ thread, snippet: null }));
     }
-    const hits = historySearchHits ?? [];
+    // While the query is in flight or stale, show nothing rather than prior hits.
+    const hits = hitsForQuery ?? [];
     const rows: HistoryRow[] = [];
     for (const hit of hits) {
       const thread = archivedById.get(hit.id);
@@ -80,7 +101,9 @@ export function SettingsHistorySearch({
       rows.push({ thread, snippet: hit.snippet });
     }
     return rows;
-  }, [archivedById, deferredHistoryQuery, historySearchHits, sortedArchived]);
+  }, [activeQuery, archivedById, hitsForQuery, sortedArchived]);
+
+  const searching = Boolean(activeQuery) && (historySearchBusy || hitsForQuery == null);
 
   return (
     <div className="settings-section settings-section-card">
@@ -102,7 +125,7 @@ export function SettingsHistorySearch({
           <div className="settings-empty">
             {archived.length === 0
               ? 'No archived chats yet.'
-              : historySearchBusy
+              : searching
                 ? 'Searching archived chats…'
                 : 'No archived chats match that search.'}
           </div>

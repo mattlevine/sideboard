@@ -112,6 +112,39 @@ describe('orchestrationChatUsage', () => {
     });
     expect(orchestrationChatUsage('missing')).toBeNull();
   });
+
+  it('includes compacted message usage', () => {
+    const thread = createEmptyThread({
+      title: 'Fleet',
+      sourceType: 'orchestration',
+      sourceRef: 'orch',
+      branchName: 'orch/fleet',
+      worktreePath: join(dataDir, 'global'),
+      repoPath: GLOBAL_WORKSPACE_ID,
+      agent: 'claude',
+      messages: [
+        {
+          role: 'agent',
+          text: 'recent',
+          ts: new Date().toISOString(),
+          usage: { inputTokens: 2, outputTokens: 1, costUsd: 0.01 },
+        },
+      ],
+    });
+    thread.compactedMessages = [
+      {
+        role: 'agent',
+        text: 'older',
+        ts: new Date().toISOString(),
+        usage: { inputTokens: 20, outputTokens: 4, costUsd: 0.05 },
+      },
+    ];
+    writeThread(thread);
+    const usage = orchestrationChatUsage(thread.id);
+    expect(usage?.inputTokens).toBe(22);
+    expect(usage?.outputTokens).toBe(5);
+    expect(usage?.costUsd).toBeCloseTo(0.06, 10);
+  });
 });
 
 describe('execute_plan spend limit', () => {

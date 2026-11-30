@@ -3,6 +3,7 @@ import {
   releaseDesktopHost,
   startAgentRpcServer,
   stopAgentRpcServer,
+  stopListenerWatch,
 } from '@sideboard-ai/core';
 
 /**
@@ -22,9 +23,15 @@ export function startDesktopHost(): void {
 
 /**
  * Safe to call from `will-quit` without awaiting: the RPC server removes
- * `agent-runtime.json` synchronously before closing sockets.
+ * `agent-runtime.json` synchronously before closing sockets. Also stops
+ * detached repo listeners so they do not outlive the app.
  */
 export function stopDesktopHost(): void {
+  try {
+    stopListenerWatch();
+  } catch {
+    // ignore
+  }
   try {
     releaseDesktopHost();
   } catch {

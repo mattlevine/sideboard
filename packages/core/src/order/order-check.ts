@@ -208,8 +208,17 @@ export function subjectWritingHarness(
   const writers = subjectCheckoutThreads(subject, threads).filter(
     (thread) => !isReviewTabThread(thread),
   );
+  if (writers.length === 0) return null;
+  // Prefer the workspace chat id when the subject is that checkout.
+  const byId =
+    subject.kind === 'workspace'
+      ? writers.find((thread) => thread.id === subject.ref.trim())
+      : undefined;
+  // listThreads is newest-first; take the oldest matching writer, not a later fork.
+  const matched = writers.filter((thread) => orderTargetMatches(subject, thread));
   const hit =
-    writers.find((thread) => orderTargetMatches(subject, thread)) ?? writers[0];
+    byId ??
+    (matched.length > 0 ? matched[matched.length - 1] : writers[writers.length - 1]);
   return hit ? orderHarnessKey(hit) : null;
 }
 
@@ -219,16 +228,32 @@ export function parseReviewTabOutcome(text: string): ReviewTabOutcome | null {
   if (!trimmed) return null;
   const section =
     trimmed.match(/##\s*Recommendation\b([\s\S]{0,1200})/i)?.[1]?.trim() || trimmed;
+  // Verdict is the first content line (bold markdown stripped), not a later mention.
+  const firstLine = section
+    .split('\n')
+    .map((line) => line.replace(/[*_`]/g, '').trim())
+    .find(Boolean);
+  const haystack = firstLine || section;
   const patterns: Array<[RegExp, ReviewTabOutcome]> = [
     [/\bApprove with nits\b/i, 'approve-with-nits'],
     [/\bNeeds more information\b/i, 'needs-more-information'],
     [/\bRequest changes\b/i, 'request-changes'],
     [/\bApprove\b/i, 'approve'],
   ];
+  let best: { index: number; len: number; outcome: ReviewTabOutcome } | null = null;
   for (const [re, outcome] of patterns) {
-    if (re.test(section)) return outcome;
+    const match = re.exec(haystack);
+    if (!match || match.index == null) continue;
+    const len = match[0]?.length ?? 0;
+    if (
+      !best ||
+      match.index < best.index ||
+      (match.index === best.index && len > best.len)
+    ) {
+      best = { index: match.index, len, outcome };
+    }
   }
-  return null;
+  return best?.outcome ?? null;
 }
 
 export function normalizeReviewTabOutcome(
@@ -439,6 +464,8 @@ export async function assertOrderStepChecks(
       if (!command) continue;
       const cwd = subjectWorktreePath(row.subject, threads);
       if (!cwd) {
+        // hold=start often runs before execute_plan opens the subject checkout.
+        if (row.hold === 'start') continue;
         throw new Error(
           `Check failed for ${row.subjectLabel}: no subject worktree to run \`${command}\``,
         );
@@ -475,6 +502,8 @@ export async function assertOrderStepChecks(
     }
     const cwd = subjectPrCheckCwd(row.subject, threads);
     if (!cwd) {
+      // Same as command: start-hold can clear before a checkout exists.
+      if (row.hold === 'start') continue;
       throw new Error(
         `Check failed for ${row.subjectLabel}: no subject repo to read PR ${selector} checks`,
       );

@@ -153,6 +153,7 @@ async function main(): Promise<number> {
     ? sideboardCursorRpcTools({
         cwd: req.cwd,
         rpc: req.agentRpc,
+        threadId: req.threadId,
         includeWaitForTurn: Boolean(req.rpcWaitForTurn),
         onProgress: (params, toolCallId) => {
           onRpcProgress();

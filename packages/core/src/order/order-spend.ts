@@ -66,7 +66,10 @@ export function orchestrationChatUsage(ownerThreadId: string | undefined): Token
   try {
     const thread = readThread(id);
     if (!thread) return null;
-    return sumUsageList(thread.messages.map((m) => m.usage));
+    return sumUsageList([
+      ...(thread.compactedMessages ?? []).map((m) => m.usage),
+      ...thread.messages.map((m) => m.usage),
+    ]);
   } catch {
     return null;
   }
