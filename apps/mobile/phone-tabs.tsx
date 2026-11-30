@@ -202,6 +202,8 @@ export function PhoneWorkspace({
   onCloseDoc,
   onOpenPath,
   onAddCodeRef,
+  chatId,
+  onLocalImage,
   onHeaderAction,
   onHeaderArchive,
   fileQuery,
@@ -226,6 +228,8 @@ export function PhoneWorkspace({
   onFileQuery: (value: string) => void;
   onOpenPath: (link: FilePathLink) => void;
   onAddCodeRef?: (ref: PhoneCodeSelection) => void;
+  chatId?: string;
+  onLocalImage?: (src: string) => void;
   onHeaderAction: () => void;
   onHeaderArchive: () => void;
   notice?: ReactNode;
@@ -256,6 +260,8 @@ export function PhoneWorkspace({
             }}
             onOpenPath={onOpenPath}
             onAddCodeRef={onAddCodeRef}
+            chatId={chatId}
+            onLocalImage={onLocalImage}
           />
         ) : (
           <PhonePaneBody

@@ -1,19 +1,53 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  loadWorktreeImageDataUrl,
+  sideboardFileImagePath,
+} from '../lib/sideboard-file-image';
 
 interface MarkdownImageProps {
   src: string;
   alt?: string;
   title?: string;
   className?: string;
+  /** Worktree thread so sideboard://file image links can load as data URLs. */
+  threadId?: string;
+  /** Linked badge images (PR descriptions) stay plain imgs without expand chrome. */
+  expand?: boolean;
 }
 
 /**
- * Markdown image with Mermaid-style expand / fullscreen overlay.
+ * Markdown image with optional Mermaid-style expand / fullscreen overlay.
+ * Resolves `sideboard://file/…` image links via the worktree (those URLs are
+ * open-file deep links, not fetchable media srcs).
  */
-export function MarkdownImage({ src, alt = '', title, className }: MarkdownImageProps) {
+export function MarkdownImage({
+  src,
+  alt = '',
+  title,
+  className,
+  threadId,
+  expand = true,
+}: MarkdownImageProps) {
+  const filePath = sideboardFileImagePath(src);
+  const [resolvedSrc, setResolvedSrc] = useState(() => (filePath && threadId ? '' : src));
   const [expanded, setExpanded] = useState(false);
   const label = alt.trim() || 'Image';
+
+  useEffect(() => {
+    if (!filePath || !threadId) {
+      setResolvedSrc(src);
+      return;
+    }
+    let cancelled = false;
+    setResolvedSrc('');
+    void loadWorktreeImageDataUrl(threadId, filePath).then((url) => {
+      if (!cancelled) setResolvedSrc(url ?? '');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [src, threadId, filePath]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -24,13 +58,17 @@ export function MarkdownImage({ src, alt = '', title, className }: MarkdownImage
     return () => window.removeEventListener('keydown', onKey);
   }, [expanded]);
 
-  if (!src) {
+  if (!resolvedSrc) {
     return null;
   }
 
   const image = (
-    <img src={src} alt={alt} title={title} className={className} loading="lazy" />
+    <img src={resolvedSrc} alt={alt} title={title} className={className} loading="lazy" />
   );
+
+  if (!expand) {
+    return image;
+  }
 
   const overlay =
     expanded &&

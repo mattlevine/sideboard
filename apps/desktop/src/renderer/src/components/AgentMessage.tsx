@@ -540,6 +540,7 @@ export function AgentMessage({
                 text={phase.text}
                 knownFilePaths={knownFilePaths}
                 worktreePath={worktreePath}
+                threadId={threadId}
                 onFileReferenceClick={threadId ? openFileReference : undefined}
                 onThreadLinkClick={onOpenThread}
                 onArtifactLinkClick={onArtifactLinkClick}
@@ -602,6 +603,7 @@ export function AgentMessage({
             text={answer}
             knownFilePaths={knownFilePaths}
             worktreePath={worktreePath}
+            threadId={threadId}
             onFileReferenceClick={threadId ? openFileReference : undefined}
             onThreadLinkClick={onOpenThread}
             onArtifactLinkClick={onArtifactLinkClick}

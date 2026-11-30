@@ -113,7 +113,7 @@ function ChatImage({
     return <Text style={imageWait}>{alt.trim() || 'Image'}</Text>;
   }
   if (!uri) {
-    const link = parseFilePathLink(src) ?? { path: src };
+    const link = parseSideboardFileLink(src) ?? parseFilePathLink(src) ?? { path: src };
     const name = link.path.split('/').pop() || link.path;
     return (
       <Text style={fileChip} onPress={() => onFile?.(link)}>

@@ -1531,6 +1531,8 @@ export default function App() {
           }}
           onOpenPath={openDesktopFile}
           onAddCodeRef={addCodeRef}
+          chatId={activeChatId ?? undefined}
+          onLocalImage={requestDesktopImage}
           onCloseDoc={(id) => {
             const next = openDocs.close(id);
             if (!next && panes.pane === 'doc') panes.setPane('chat');

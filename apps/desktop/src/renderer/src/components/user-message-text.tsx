@@ -45,6 +45,7 @@ export function UserMessageText({
         text={userTextToMarkdown(text)}
         knownFilePaths={knownFilePaths}
         worktreePath={worktreePath}
+        threadId={threadId}
         onFileReferenceClick={onFileReferenceClick}
         onThreadLinkClick={onThreadLinkClick}
         onArtifactLinkClick={onArtifactLinkClick}

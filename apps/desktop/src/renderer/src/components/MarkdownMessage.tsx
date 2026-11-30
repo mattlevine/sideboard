@@ -31,6 +31,8 @@ interface Props {
   className?: string;
   knownFilePaths?: string[];
   worktreePath?: string;
+  /** Worktree thread so sideboard://file image embeds can load as data URLs. */
+  threadId?: string;
   onFileReferenceClick?: (link: FilePathLink) => void;
   /** Open a Sideboard thread from a sideboard://chat/<id> markdown link. */
   onThreadLinkClick?: (threadRef: string) => void;
@@ -94,6 +96,7 @@ function MarkdownMessageInner({
   className,
   knownFilePaths,
   worktreePath,
+  threadId,
   onFileReferenceClick,
   onThreadLinkClick,
   onArtifactLinkClick,
@@ -119,23 +122,14 @@ function MarkdownMessageInner({
       img({ src, alt, title, className: imgClassName }) {
         const srcStr = typeof src === 'string' ? src : '';
         if (!srcStr) return null;
-        if (!expandImages) {
-          return (
-            <img
-              src={srcStr}
-              alt={typeof alt === 'string' ? alt : ''}
-              title={typeof title === 'string' ? title : undefined}
-              className={typeof imgClassName === 'string' ? imgClassName : undefined}
-              loading="lazy"
-            />
-          );
-        }
         return (
           <MarkdownImage
             src={srcStr}
             alt={typeof alt === 'string' ? alt : ''}
             title={typeof title === 'string' ? title : undefined}
             className={typeof imgClassName === 'string' ? imgClassName : undefined}
+            threadId={threadId}
+            expand={expandImages}
           />
         );
       },
@@ -306,7 +300,7 @@ function MarkdownMessageInner({
         );
       },
     };
-  }, [expandImages, isStreaming]);
+  }, [expandImages, isStreaming, threadId]);
 
   return (
     <div className={className ?? 'md'}>

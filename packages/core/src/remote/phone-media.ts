@@ -37,7 +37,16 @@ export type PhoneOpenFileRequest = {
 export function phoneWorktreeRelative(worktreePath: string, raw: string): string | null {
   let text = raw.trim();
   if (!text) return null;
-  if (/^file:\/\//i.test(text)) {
+  // Agents embed screenshots as ![](sideboard://file/.context/cli/….png).
+  // That scheme is an open-file deep link — strip it before path checks.
+  const sideboardFile = /^sideboard:\/\/file\/([^?#]*)/i.exec(text);
+  if (sideboardFile) {
+    try {
+      text = decodeURIComponent(sideboardFile[1] ?? '');
+    } catch {
+      text = sideboardFile[1] ?? '';
+    }
+  } else if (/^file:\/\//i.test(text)) {
     try {
       text = decodeURIComponent(new URL(text).pathname);
     } catch {
