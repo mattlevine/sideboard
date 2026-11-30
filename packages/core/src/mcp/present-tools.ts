@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { presentArtifactResult } from '../agent-rpc/handlers.js';
+import { resolveFileRefContent } from '../util/file-ref-node.js';
 import { stampPresentedDecision } from '../orchestrator/agent-block.js';
 import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
 import { mcpJson } from './issue-list.js';
@@ -47,13 +48,15 @@ export function registerPresentArtifactTool(server: McpServer, catalog: Set<stri
       async ({ title, type, content, artifact_id, status, phase, mode, needs_decision }) => {
         // Desktop opens the pane from tool_use input. Do not echo `content` —
         // it would double the document in the model's context.
+        // Resolve whole-string `$file:/abs` refs so Needs you / phone get the document.
+        const resolvedContent = resolveFileRefContent(content);
         const result = presentArtifactResult({ title, type, artifact_id, status, phase, mode });
         if (needs_decision) {
           stampPresentedDecision(process.env[SIDEBOARD_THREAD_ID_ENV]?.trim(), 'artifact', {
             needs_decision: true,
             title,
             type,
-            content,
+            content: resolvedContent,
             artifact_id: result.artifact_id,
           });
           result.message =

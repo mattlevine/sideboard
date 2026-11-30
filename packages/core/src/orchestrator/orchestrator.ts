@@ -108,6 +108,7 @@ import type {
 } from '../types/thread.js';
 import { isAdoptableRunScriptRequest } from '../types/thread.js';
 import { clipAgentEventForPaint, isInternalAgentStatusText } from '../agents/message-parts.js';
+import { expandToolInputFileRefs } from '../util/file-ref-node.js';
 import { sumUsageList } from '../agents/usage.js';
 import type { ThinkingEffort } from '../types/thinking-effort.js';
 import {
@@ -1736,7 +1737,14 @@ export class Orchestrator {
           isolateCodexPlugins: fresh.isolateCodexPlugins === true,
         },
         (event) => {
-          const paint = clipAgentEventForPaint(event);
+          const clipped = clipAgentEventForPaint(event);
+          const paint =
+            clipped.type === 'tool_use' && clipped.input != null
+              ? {
+                  ...clipped,
+                  input: expandToolInputFileRefs(clipped.input) as typeof clipped.input,
+                }
+              : clipped;
           this.emit({ type: 'turn_output', threadId, event: paint });
           noteTurnLiveEvent(threadId, paint);
           if (event.type === 'session_id') {
@@ -1933,7 +1941,14 @@ export class Orchestrator {
               isolateCodexPluginRetry || retryThread.isolateCodexPlugins === true,
           },
           (event) => {
-            const paint = clipAgentEventForPaint(event);
+            const clipped = clipAgentEventForPaint(event);
+          const paint =
+            clipped.type === 'tool_use' && clipped.input != null
+              ? {
+                  ...clipped,
+                  input: expandToolInputFileRefs(clipped.input) as typeof clipped.input,
+                }
+              : clipped;
             this.emit({ type: 'turn_output', threadId, event: paint });
             if (event.type === 'session_id') {
               updateThread(threadId, { sessionId: event.data });

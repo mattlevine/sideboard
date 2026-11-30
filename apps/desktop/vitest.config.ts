@@ -34,6 +34,7 @@ export default defineConfig({
       '@sideboard/implied-first-prompt': core('threads/implied-first-prompt.ts'),
       '@sideboard/history-retention': core('store/history-retention.ts'),
       '@sideboard/phone-artifact': core('remote/phone-artifact.ts'),
+      '@sideboard/file-ref': core('util/file-ref.ts'),
     },
   },
 });
