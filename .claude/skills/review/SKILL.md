@@ -22,6 +22,8 @@ In 1–3 sentences, say **why** — grounded in correctness, risk, test coverage
 
 People running this review are asking “can we ship this?” Treat that as the question you answer first.
 
+A red `scripts/check-max-lines.mjs` ratchet (`core-and-cli` Ratchets) is a merge blocker — split/shrink the over-cap file (do not raise an allowlist just to land the PR).
+
 ## Visual design
 
 When the diff changes a screen a person sees (desktop, phone, or site), judge how it looks as well as whether it works. Hierarchy, alignment, spacing, type size, contrast, and fit with the surrounding surface. A control that works but is cramped, misaligned, low-contrast, or a different density than its neighbors is a finding. Blocking when that makes the screen harder to use. A nit when the mismatch is small and the rest of that screen already looks that way.
