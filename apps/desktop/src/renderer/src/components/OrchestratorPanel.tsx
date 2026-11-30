@@ -1,5 +1,20 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Thread } from '@sideboard-ai/core';
+import {
+  agentsRosterActivityPreview,
+  agentsRosterNeedsYouLine,
+  agentsRosterPlanStep,
+  ownerPlanBoard,
+  sortAgentsRosterChildren,
+  type AgentsRosterPlanStep,
+} from '@sideboard/plan-file';
+import {
+  coerceOrderBoard,
+  type OrderBoard,
+  type WaterfallChain,
+} from '@sideboard/order-view';
+import { visibleAgentBlock } from '../lib/home-board';
+import { useLiveThread } from '../lib/live-paint-context';
 import { connectedOrchestrator } from '../lib/connected-orchestrator';
 import { isGlobalThread, isOrchestratorThread } from '../lib/global-workspace';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
@@ -92,7 +107,7 @@ export function ConnectedOrchestratorBar({
   const title = parent.title?.trim() || 'Orchestration';
   const archivedParent = parent.status === 'archived';
   return (
-    <div className="child-list">
+    <div className="child-list is-compact">
       <span className="thread-meta">Main agent</span>
       <button
         type="button"
@@ -101,7 +116,7 @@ export function ConnectedOrchestratorBar({
         onClick={() => onOpen(parent.id)}
       >
         <span className={`dot ${parent.status}`} />
-        Back to {title}
+        <span className="child-chip-title">Back to {title}</span>
         {archivedParent ? <span className="thread-meta">archived</span> : null}
       </button>
     </div>
@@ -110,6 +125,109 @@ export function ConnectedOrchestratorBar({
 
 function countStatus(threads: Thread[], status: Thread['status']): number {
   return threads.filter((t) => t.status === status).length;
+}
+
+/** Small plan badge: prefer a distinct label; if it matches the title, show state. */
+function planBadgeLabel(step: AgentsRosterPlanStep | null, title: string): string | null {
+  if (!step) return null;
+  const label = step.label.trim();
+  if (!label) return null;
+  if (label === title.trim()) {
+    const state = step.state.trim();
+    return state || null;
+  }
+  return label;
+}
+
+function chipTooltip(
+  child: Thread,
+  planStep: AgentsRosterPlanStep | null,
+  needsYou: string | null,
+  preview: string,
+): string {
+  const planTitle = planStep
+    ? planStep.state
+      ? `${planStep.label} · ${planStep.state}`
+      : planStep.label
+    : null;
+  return [
+    `Open ${child.title}`,
+    planTitle,
+    needsYou ?? (preview || null),
+    child.queue.length > 0 ? `${child.queue.length} queued` : null,
+  ]
+    .filter(Boolean)
+    .join(' — ');
+}
+
+function ChildAgentChip({
+  child,
+  planStep,
+  detail,
+  onSelect,
+}: {
+  child: Thread;
+  planStep: AgentsRosterPlanStep | null;
+  detail: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const live = useLiveThread(child.id);
+  const streaming = child.status === 'running' || child.status === 'queued';
+  const block = visibleAgentBlock(child);
+  const needsYou = agentsRosterNeedsYouLine(block?.reason);
+  const preview = agentsRosterActivityPreview(child, streaming ? live.parts : undefined);
+  const badge = planBadgeLabel(planStep, child.title);
+  const planTitle = planStep
+    ? planStep.state
+      ? `${planStep.label} · ${planStep.state}`
+      : planStep.label
+    : null;
+
+  return (
+    <button
+      type="button"
+      className={`child-chip${block ? ' is-blocked' : ''}${detail ? ' is-detail' : ''}`}
+      title={chipTooltip(child, planStep, needsYou, preview)}
+      onClick={() => onSelect(child.id)}
+    >
+      <span className={`dot ${block ? 'blocked' : child.status}`} title={block?.reason ?? child.status} />
+      {detail ? (
+        <span className="child-chip-body">
+          <span className="child-chip-top">
+            <span className="child-chip-title">{child.title}</span>
+            {child.queue.length > 0 ? (
+              <span className="thread-meta" title={`${child.queue.length} queued`}>
+                q{child.queue.length}
+              </span>
+            ) : null}
+            {badge ? (
+              <span className="child-chip-plan" title={planTitle ?? badge}>
+                {badge}
+              </span>
+            ) : null}
+          </span>
+          {needsYou ? (
+            <span className="thread-blocked-reason" title={block?.reason ?? needsYou}>
+              {needsYou}
+            </span>
+          ) : preview ? (
+            <span className="child-chip-preview" title={preview}>
+              {preview}
+            </span>
+          ) : null}
+        </span>
+      ) : (
+        <>
+          <span className="child-chip-title">{child.title}</span>
+          {block ? (
+            <span className="child-chip-needs" title={block.reason}>
+              Needs you
+            </span>
+          ) : null}
+        </>
+      )}
+    </button>
+  );
 }
 
 export function OrchestratorPanel({
@@ -140,59 +258,160 @@ export function OrchestratorPanel({
   onScheduleThis,
 }: Props) {
   const global = isGlobalThread(thread);
+  const [orderBoard, setOrderBoard] = useState<OrderBoard | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  const rosterEpoch = useMemo(
+    () =>
+      childThreads
+        .map((c) => `${c.id}:${c.status}:${c.updatedAt}:${c.agentBlock?.at ?? ''}`)
+        .join('|'),
+    [childThreads],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void window.sideboard
+      .listOrder()
+      .then((raw) => {
+        if (!cancelled) setOrderBoard(coerceOrderBoard(raw));
+      })
+      .catch(() => {
+        if (!cancelled) setOrderBoard(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [thread.id, rosterEpoch]);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [thread.id]);
+
+  const ownerChains: WaterfallChain[] | null = useMemo(() => {
+    const owned = ownerPlanBoard(orderBoard, thread.id);
+    return owned?.chains ?? null;
+  }, [orderBoard, thread.id]);
+
+  const rosterChildren = useMemo(
+    () => sortAgentsRosterChildren(childThreads, ownerChains),
+    [childThreads, ownerChains],
+  );
+
+  const planSteps = useMemo(() => {
+    const map = new Map<string, AgentsRosterPlanStep | null>();
+    for (const c of rosterChildren) {
+      map.set(c.id, agentsRosterPlanStep(ownerChains, c));
+    }
+    return map;
+  }, [rosterChildren, ownerChains]);
+
+  const needsYouCount = useMemo(
+    () => rosterChildren.filter((c) => visibleAgentBlock(c)).length,
+    [rosterChildren],
+  );
+
+  const hasDetails = useMemo(
+    () =>
+      rosterChildren.some((c) => {
+        const step = planSteps.get(c.id) ?? null;
+        if (step?.label?.trim()) return true;
+        if (visibleAgentBlock(c)) return true;
+        return Boolean(agentsRosterActivityPreview(c));
+      }),
+    [rosterChildren, planSteps],
+  );
+
   const childSummary = useMemo(() => {
-    if (childThreads.length === 0) return null;
-    const running = countStatus(childThreads, 'running');
-    const queued = countStatus(childThreads, 'queued');
-    const idle = countStatus(childThreads, 'idle');
-    const error = countStatus(childThreads, 'error');
+    if (rosterChildren.length === 0) return null;
+    const running = countStatus(rosterChildren, 'running');
+    const queued = countStatus(rosterChildren, 'queued');
+    const idle = countStatus(rosterChildren, 'idle');
+    const error = countStatus(rosterChildren, 'error');
     const parts = [
+      `${rosterChildren.length}`,
       running ? `${running} running` : null,
       queued ? `${queued} queued` : null,
-      idle ? `${idle} idle` : null,
+      idle && !running && !queued ? `${idle} idle` : null,
       error ? `${error} error` : null,
+      needsYouCount
+        ? `${needsYouCount} need${needsYouCount === 1 ? 's' : ''} you`
+        : null,
     ].filter(Boolean);
-    return parts.length
-      ? parts.join(' · ')
-      : `${childThreads.length} agent${childThreads.length === 1 ? '' : 's'}`;
-  }, [childThreads]);
+    return parts.join(' · ');
+  }, [rosterChildren, needsYouCount]);
 
   const parentQueueCount = thread.queue.length;
   const childList = (
-    <div className="child-list">
-      <span className="thread-meta">Agents</span>
-      {childThreads.length === 0 ? (
-        <span className="thread-meta">
-          {global ? '(spawn via Sideboard MCP)' : '(none yet)'}
-        </span>
-      ) : (
-        childSummary && <span className="thread-meta">{childSummary}</span>
-      )}
-      {parentQueueCount > 0 ? (
-        <span
-          className="thread-meta"
-          title="Follow-ups waiting above the composer — edit, send now, or remove"
-        >
-          {parentQueueCount} queued
-        </span>
-      ) : null}
-      {childThreads.map((c) => (
-        <button
-          key={c.id}
-          type="button"
-          className="child-chip"
-          title={`Open ${c.title} session`}
-          onClick={() => onSelectChild(c.id)}
-        >
-          <span className={`dot ${c.status}`} />
-          {c.title}
-          {c.queue.length > 0 ? (
-            <span className="thread-meta" title={`${c.queue.length} queued`}>
-              · q{c.queue.length}
+    <div className={`child-list${expanded ? ' is-expanded' : ' is-compact'}`}>
+      <div className="child-list-meta">
+        {rosterChildren.length > 0 && hasDetails ? (
+          <button
+            type="button"
+            className="child-list-toggle"
+            aria-expanded={expanded}
+            title={expanded ? 'Hide agent details' : 'Show plan step and last reply'}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            <span className="child-list-caret" aria-hidden>
+              {expanded ? '▾' : '▸'}
             </span>
-          ) : null}
-        </button>
-      ))}
+            <span className="thread-meta">
+              Agents{childSummary ? ` · ${childSummary}` : ''}
+            </span>
+            {needsYouCount > 0 ? (
+              <span className="child-chip-needs" title="An agent is waiting on you">
+                Needs you
+              </span>
+            ) : null}
+          </button>
+        ) : (
+          <>
+            <span className="thread-meta">Agents</span>
+            {rosterChildren.length === 0 ? (
+              <span className="thread-meta">
+                {global ? '(spawn via Sideboard MCP)' : '(none yet)'}
+              </span>
+            ) : (
+              childSummary && <span className="thread-meta">{childSummary}</span>
+            )}
+          </>
+        )}
+        {parentQueueCount > 0 ? (
+          <span
+            className="thread-meta"
+            title="Follow-ups waiting above the composer — edit, send now, or remove"
+          >
+            {parentQueueCount} queued
+          </span>
+        ) : null}
+      </div>
+      {rosterChildren.length > 0 && !expanded ? (
+        <div className="child-list-strip">
+          {rosterChildren.map((c) => (
+            <ChildAgentChip
+              key={c.id}
+              child={c}
+              planStep={planSteps.get(c.id) ?? null}
+              detail={false}
+              onSelect={onSelectChild}
+            />
+          ))}
+        </div>
+      ) : null}
+      {rosterChildren.length > 0 && expanded ? (
+        <div className="child-list-details">
+          {rosterChildren.map((c) => (
+            <ChildAgentChip
+              key={c.id}
+              child={c}
+              planStep={planSteps.get(c.id) ?? null}
+              detail
+              onSelect={onSelectChild}
+            />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 

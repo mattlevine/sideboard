@@ -10,9 +10,10 @@ import type { Thread, ThreadMessage, TokenUsage } from '../types/thread.js';
 const LIST_PREVIEW_MAX = 480;
 
 /**
- * Board, sidebar, and History only need a preview + billed totals + the last
- * agent timestamp. Shipping every tool dump over IPC parses and reconciles
- * those transcripts on the UI thread — archive/refresh storms then stall typing.
+ * Board, sidebar, History, and the orchestration Agents roster only need a
+ * preview + billed totals + the last agent timestamp (plus `agentBlock` for
+ * needs-you). Shipping every tool dump over IPC parses and reconciles those
+ * transcripts on the UI thread — archive/refresh storms then stall typing.
  *
  * Full messages stay on `readThread` / `getThread`.
  */
