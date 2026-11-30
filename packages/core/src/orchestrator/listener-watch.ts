@@ -7,6 +7,7 @@ import {
   type DiscoveredListener,
 } from '../listeners/discover.js';
 import { isRepoListenerEnabled, loadListenerEnableMap } from '../listeners/enable.js';
+import { isListenerExpired } from '../listeners/expire.js';
 import { formatListenerWakePrompt } from '../listeners/format-wake.js';
 import { routeListenerWake } from '../listeners/route.js';
 import { isThisProcessDesktopHost } from '../store/desktop-host.js';
@@ -70,8 +71,10 @@ export function armListenerWatch(): void {
 
 export function reconcileListenerWatch(deps: ListenerWatchDeps = realDeps()): void {
   const wanted = new Map<string, DiscoveredListener>();
+  const nowMs = Date.now();
   for (const listener of deps.listListeners()) {
     if (!deps.isEnabled(listener.repoPath, listener.id)) continue;
+    if (isListenerExpired(listener, nowMs)) continue;
     wanted.set(listenerKey(listener.repoPath, listener.id), listener);
   }
   for (const [key, row] of [...running.entries()]) {
@@ -81,7 +84,11 @@ export function reconcileListenerWatch(deps: ListenerWatchDeps = realDeps()): vo
   }
   for (const [key, listener] of wanted) {
     const existing = running.get(key);
-    if (existing && !existing.child.killed && existing.child.exitCode == null) continue;
+    if (existing && !existing.child.killed && existing.child.exitCode == null) {
+      // Agents may rewrite expire (or other discovery fields) while the script runs.
+      existing.listener = listener;
+      continue;
+    }
     if (existing) {
       stopOne(existing);
       running.delete(key);
@@ -97,6 +104,7 @@ export async function deliverListenerEvent(
   deps: ListenerWatchDeps,
 ): Promise<void> {
   if (!deps.isEnabled(listener.repoPath, listener.id)) return;
+  if (isListenerExpired(listener)) return;
   const prompt = formatListenerWakePrompt({
     id: listener.id,
     workspaceName: listener.workspaceName,
@@ -121,8 +129,9 @@ function startOne(listener: DiscoveredListener, deps: ListenerWatchDeps): void {
     const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
     rl.on('line', (line) => {
       // Await prior wake so startup bursts open one orchestration, then queue.
+      // Use row.listener so reconcile can refresh expiresAt without restart.
       row.deliverChain = row.deliverChain
-        .then(() => deliverListenerEvent(listener, line, deps))
+        .then(() => deliverListenerEvent(row.listener, line, deps))
         .catch(() => {
           // Next line retries. A failed wake does not stop the script.
         });

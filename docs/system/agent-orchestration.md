@@ -106,9 +106,9 @@ A short farewell that promises a later update is not the finished Slack answer. 
 
 Helpers: `packages/core/src/slack/deferred-reply.ts`, `packages/core/src/orchestrator/child-report.ts`, `packages/core/src/orchestrator/deferred-report.ts`.
 
-## Repo listeners (item 7 step 2, first slice)
+## Repo listeners (item 7 step 2)
 
-Agent-written event sources live in the **repo beside skills**: `.sideboard/listeners/<id>/run`. The desktop host (Sideboard.app / `sideboard serve`) discovers them from registered projects, runs only listeners a **person** enabled in Settings (no MCP enable — same bar as GitHub wakes Advanced), and treats each stdout line as one event. The wake is prefixed (`[Listener: <id>]`) and carries the same information-only sentence as a GitHub wake (`followUp: 'queue'`). Not a git-button command. Account-scoped listeners, filters, batch, expire, and spend-limit UI are later.
+Agent-written event sources live in the **repo beside skills**: `.sideboard/listeners/<id>/run`. An optional sibling `expire` file holds an ISO until; discovery surfaces it and the host stops the script (and refuses wakes) past that instant. The desktop host (Sideboard.app / `sideboard serve`) discovers them from registered projects, runs only listeners a **person** enabled in Settings (no MCP enable — same bar as GitHub wakes Advanced), and treats each stdout line as one event. The wake is prefixed (`[Listener: <id>]`) and carries the same information-only sentence as a GitHub wake (`followUp: 'queue'`). Not a git-button command. Account-scoped listeners, filters, batch, and spend-limit UI are later.
 
 Helpers: `packages/core/src/listeners/`, `packages/core/src/orchestrator/listener-watch.ts`.
 

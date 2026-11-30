@@ -152,8 +152,9 @@ Step 2, from the [2027 platform sketch](#the-2027-platform-sketch): a listener a
 - Each listener has a spend limit. That caps the turns it starts. It does not sandbox the script.
 - **Where a listener lives (decided for the first slice):** in the repo beside the skills, under `.sideboard/listeners/<id>/` with a `run` script. Account-scoped listeners (mail that spans projects) stay later — do not put them in the account for this step (prior call 2026-11-29).
 - First slice shipped (PR 451): repo listeners under `.sideboard/listeners/<id>/run`; discover from registered projects; a person enables each listener in Settings (agents cannot enable — same bar as GitHub wakes Advanced); the desktop host runs enabled scripts; each stdout line queues a prefixed information-only wake.
-- Still open for repo listeners: filters, batch, expire, and spend-limit UI. Inbound webhooks stay out. Account-scoped mail listeners stay later.
-- **Done when** an agent-written repo listener a person enables wakes a workspace from its stdout lines for a bounded window, with no change to Sideboard.
+- Expire shipped: agent-writable `.sideboard/listeners/<id>/expire` (ISO until); discovery reads it; the host stops the script and refuses wakes past that instant; Settings → Repo listeners shows until / Expired. Person enable stays the only on-switch.
+- Still open for repo listeners: filters, batch, and spend-limit UI. Inbound webhooks stay out. Account-scoped mail listeners stay later.
+- **Done when** an agent-written repo listener a person enables wakes a workspace from its stdout lines for a bounded window, with no change to Sideboard. (Expire is in product; leave unmet until a live agent-written listener + enable + expire window is verified.)
 
 ### 8. Search across chats
 

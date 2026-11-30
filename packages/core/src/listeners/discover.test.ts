@@ -2,7 +2,13 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { discoverRepoListeners, listenerKey, LISTENERS_DIR, LISTENER_RUN } from './discover.js';
+import {
+  discoverRepoListeners,
+  listenerKey,
+  LISTENERS_DIR,
+  LISTENER_EXPIRE,
+  LISTENER_RUN,
+} from './discover.js';
 
 describe('discoverRepoListeners', () => {
   const roots: string[] = [];
@@ -33,9 +39,32 @@ describe('discoverRepoListeners', () => {
         repoPath: repo,
         workspaceName: 'Acme',
         scriptPath: script,
+        expiresAt: null,
       },
     ]);
     expect(listenerKey(repo, 'mail-watch')).toBe(`${repo}#mail-watch`);
+  });
+
+  it('reads a sibling expire file into expiresAt', () => {
+    const repo = fixture('expire');
+    const dir = join(repo, LISTENERS_DIR, 'bounded');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, LISTENER_RUN), 'echo\n');
+    writeFileSync(join(dir, LISTENER_EXPIRE), '2026-12-01T00:00:00.000Z\n');
+
+    const found = discoverRepoListeners([{ path: repo, name: 'R' }]);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.expiresAt).toBe('2026-12-01T00:00:00.000Z');
+  });
+
+  it('treats invalid expire bodies as unbounded', () => {
+    const repo = fixture('bad-expire');
+    const dir = join(repo, LISTENERS_DIR, 'x');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, LISTENER_RUN), 'echo\n');
+    writeFileSync(join(dir, LISTENER_EXPIRE), 'not-a-date\n');
+
+    expect(discoverRepoListeners([{ path: repo, name: 'R' }])[0]?.expiresAt).toBeNull();
   });
 
   it('skips missing run files and hidden folders', () => {
@@ -53,12 +82,16 @@ describe('discoverRepoListeners', () => {
     const found = discoverRepoListeners([{ path: '/repo', name: 'R' }], {
       exists: (path) =>
         path === '/repo/.sideboard/listeners' ||
-        path === '/repo/.sideboard/listeners/ci/run',
+        path === '/repo/.sideboard/listeners/ci/run' ||
+        path === '/repo/.sideboard/listeners/ci/expire',
       listDirs: () => ['ci'],
       isFile: () => true,
+      readText: (path) =>
+        path.endsWith('/expire') ? '2027-01-01T00:00:00.000Z' : '',
     });
     expect(found).toHaveLength(1);
     expect(found[0]?.id).toBe('ci');
     expect(found[0]?.scriptPath).toBe('/repo/.sideboard/listeners/ci/run');
+    expect(found[0]?.expiresAt).toBe('2027-01-01T00:00:00.000Z');
   });
 });
