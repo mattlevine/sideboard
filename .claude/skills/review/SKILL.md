@@ -200,4 +200,4 @@ The hosted relay runs Slack Socket Mode when `SIDEBOARD_SLACK_APP_TOKEN` is an `
 
 Plan execution (`executionSlice` / `execute_plan` / `list_order`): an unmet `hold=start` puts that step only in `waiting` (never also `start` or `mergeHeld`); an unmet `hold=merge` is `start` plus `mergeHeld`, and the edge ledger must not label that step `waiting` in a way the coordinator treats as do-not-start.
 
-A public category sentence has to match `docs/brand/content-brand-guide.md` claim 11, or that claim moves in the same change, and a `site/docs/_src` edit has to hand-update the matching `site/docs/**/index.html` — do not run `scripts/render-site-docs.py`, which strips the live chrome (GTM, sideboard.build canonical, nav).
+A public category sentence has to match `docs/brand/content-brand-guide.md` claim 10 (ADE / agent development environment; not "agent IDE" as the primary name), or that claim moves in the same change, and a `site/docs/_src` edit has to hand-update the matching `site/docs/**/index.html` — do not run `scripts/render-site-docs.py`, which strips the live chrome (GTM, sideboard.build canonical, nav).
