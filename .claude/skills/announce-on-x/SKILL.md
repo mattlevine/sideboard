@@ -30,11 +30,23 @@ One or two short sentences about what this pull request changed. A standing desc
 
 No need to include a link. Leave out the pull request URL and sideboard.build. The account profile already points at the site, and the same link on every post would attach the same preview card. The poster sends the text as written. Keep it at or under 280 characters.
 
-Sideboard is an agent IDE whose wedge is the orchestration tier. When a post names what Sideboard is, say that, so the note can be found as an agent IDE. The shape is the checkout, the board, and the orchestrator on this Mac. Do not write that Sideboard is not an IDE. Do not write that it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview, and `attach` returns to the harness session. Name the topic that was being worked on. A tag is only when the note is about that category. Leave the tag off a note that does not name it.
+Sideboard is an agent IDE whose wedge is the orchestration tier. When a post names what Sideboard is, say that, so the note can be found as an agent IDE. The shape is the checkout, the board, and the orchestrator on this Mac. Do not write that Sideboard is not an IDE. Do not write that it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview, and `attach` returns to the harness session. Name the topic that was being worked on.
+
+Tags are for findability, not decoration. End almost every post with `#AgentIDE` so the ship note can be discovered in that category. Add a second tag only when the note names that topic (`#MCP`, `#git`, `#LocalFirst`). Never more than two. Do not @-mention people unless this pull request answers them by name. Tags count toward the 280-character limit.
 
 ## Image
 
 Attach an image only when the change is easier to see than to read. Prefer a real screenshot of this product (a file in the PR, or a capture of the running app). Do not invent a fake screen of Sideboard.
+
+The frame must be the product window only — not the desktop, and not other apps behind or beside it. Other IDE windows, browsers, Slack, mail, and personal files in the shot look bad and do not ship.
+
+Capture with the skill helper (window-only `screencapture`; falls back to an Electron window when the packaged Sideboard process is not the one on screen):
+
+```sh
+.claude/skills/announce-on-x/capture-app.sh --out .context/cli/announce.png --hide-others
+```
+
+`--hide-others` hides every other visible app for the shot and restores them after. Prefer that when anything else is on screen. Do not use a full-display `computer_use` screenshot for the post unless you have already hidden other apps and cropped to the product window. Retake if another app, a desktop icon pile, or wallpaper dominates the frame.
 
 If you cannot capture it and a still would carry the same sentence, generate one image: dark ground, that one sentence, sentence case, no extra claim. Save it under `.context/cli/` and pass `--image`. If the upload fails, post the text without the image.
 
