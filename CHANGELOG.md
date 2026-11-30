@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- AbleTime agent guidance follows the Claude plugin’s ticket habits without mounting that plugin MCP: call `abletime_orientation` first, read before write, use existing projects/people/labels, and keep Sideboard `abletime_*` as the only agent ticket path (hosted AbleTime MCP stays under the hood).
+
 ## [0.1.359] - 2026-11-30
 
 ### Added

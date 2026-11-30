@@ -281,6 +281,9 @@ describe('formatIssueToolsDirective', () => {
     expect(text).toMatch(/abletime_download_attachment/);
     expect(text).toMatch(/github_comment/);
     expect(text).toMatch(/abletime_update_task/);
+    expect(text).toMatch(/abletime_orientation/);
+    expect(text).toMatch(/do not invent them/);
+    expect(text).toMatch(/mcp\/plugins/);
     expect(text).toMatch(/vendor issue MCP/);
     expect(text).toMatch(/mcp_github_github/);
     expect(text).toMatch(/when the Sideboard connection is working/);

@@ -334,7 +334,7 @@ export function formatIssueToolsDirective(opts: {
   }
   if (opts.abletime) {
     lines.push(
-      '- AbleTime: `abletime_list_tasks` / `abletime_search_tasks` (`updatedSince` for inbox updates + comments; rows include the project), `abletime_get_task` (comments, project, attachments; pass `include=full` if crush.truncated), `abletime_download_attachment` (saves to `.context/attachments/`), `abletime_comment`, `abletime_update_task` (state, labels, project, parent, relations), `abletime_create_task` (pass `parent` for spin-offs; `abletime_list_projects` if needed). AbleTime’s API lists projects but cannot create them — create projects in the AbleTime UI.',
+      '- AbleTime: call `abletime_orientation` first when resolving the viewer or projects. Read with `abletime_get_task` before changing a task. Use people, projects, categories, and labels that already exist — do not invent them. Tools: `abletime_list_tasks` / `abletime_search_tasks` (`updatedSince` for inbox updates + comments; rows include the project), `abletime_get_task` (comments, project, attachments; pass `include=full` if crush.truncated), `abletime_download_attachment` (saves to `.context/attachments/`), `abletime_comment`, `abletime_update_task` (state, labels, project, parent, relations), `abletime_create_task` (pass `parent` for spin-offs; `abletime_list_projects` if needed). AbleTime’s API lists projects but cannot create them — create projects in the AbleTime UI. Sideboard already talks to AbleTime’s hosted MCP under the hood; do not install or sign in to AbleTime’s Claude plugin MCP (`…/mcp/plugins`) as a second ticket path.',
     );
   }
   lines.push(

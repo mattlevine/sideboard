@@ -87,7 +87,7 @@ export const ABLETIME_MCP_TOOL_NAMES = [
 export function registerAbleTimeTools(server: McpServer): void {
   server.tool(
     'abletime_orientation',
-    'Call first when using AbleTime. Returns viewer, active tasks, and projects.',
+    'Call first when using AbleTime — resolve the viewer and existing projects before create/update. Returns viewer, active tasks, and projects. Do not invent projects or people.',
     {},
     async () => {
       try {
@@ -146,7 +146,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_get_task',
-    'Get one AbleTime task by id or reference (e.g. CRM-232): description, state, project, comments, attachments. Re-fetch to read new comments. Default crushes redundant comments and huge pasted bodies (SmartCrusher-style; small unique tickets pass through). Pass include=full for the uncompressed vendor payload. To save a file, call abletime_download_attachment with the attachment id or url (writes `.context/attachments/`; do not dump bytes into the tool result).',
+    'Get one AbleTime task by id or reference (e.g. CRM-232): description, state, project, comments, attachments. Read before update_task or comment when a description exists — do not change from the title alone. Re-fetch to read new comments. Default crushes redundant comments and huge pasted bodies (SmartCrusher-style; small unique tickets pass through). Pass include=full for the uncompressed vendor payload. To save a file, call abletime_download_attachment with the attachment id or url (writes `.context/attachments/`; do not dump bytes into the tool result).',
     { id: z.string(), include: mcpIssueIncludeSchema },
     async ({ id, include }) => {
       try {
@@ -197,7 +197,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_update_task',
-    'Update an AbleTime task (id or CRM-232). Pass title, description, state, labels, project, parent, and/or relations. labels replaces tags. project is name or id (tasks stay in a project). parent is CRM-232 or "none". relations sets the wait-on dependency (blockedBy/blocks); removeRelations clears it. When reviewing a PR or ticket, wait until they type a next step before changing the task — do not ask_user after the review. The author is notified.',
+    'Update an AbleTime task (id or CRM-232). Call abletime_get_task first when a description exists. Pass title, description, state, labels, project, parent, and/or relations. labels replaces tags — use tags that already exist on the project. project is name or id (tasks stay in a project; do not invent one). parent is CRM-232 or "none". relations sets the wait-on dependency (blockedBy/blocks); removeRelations clears it. When reviewing a PR or ticket, wait until they type a next step before changing the task — do not ask_user after the review. The author is notified.',
     {
       id: z.string(),
       title: z.string().optional(),
@@ -242,7 +242,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_create_task',
-    'Create an AbleTime task in a project. Call abletime_list_projects if you do not have a project id. Pass parent (CRM-232) for a spin-off. New tasks start in todo (or backlog).',
+    'Create an AbleTime task in a project that already exists. Call abletime_orientation or abletime_list_projects first; do not invent a project or category. Pass parent (CRM-232) for a spin-off. New tasks start in todo (or backlog).',
     {
       title: z.string(),
       description: z.string().optional(),
