@@ -2,7 +2,7 @@
 
 Written 2026-11-14 from a review of the peer products and of what this repo ships. Items 2, 5, and 6 are decided, and so is dropping a user-deployed relay (see [Decided](#decided)). The rest is a proposal. Peer-by-peer notes are in [COMPARE.md](COMPARE.md), corrected on 2026-11-22 (item 3).
 
-On 2026-11-22 a sketch of an agent platform for 2027 was read against this roadmap (see [The 2027 platform sketch](#the-2027-platform-sketch)). It added step 2 to item 7, items 10 and 11, one entry under Later, and open decisions 4 to 6. None of that is decided.
+On 2026-11-22 a sketch of an agent platform for 2027 was read against this roadmap (see [The 2027 platform sketch](#the-2027-platform-sketch)). It added step 2 to item 7, items 10 and 11, one entry under Later, and open decisions 4 to 6. Open decision 6 is decided (2026-11-29); 4 and 5 stay open.
 
 Two limits on the evidence:
 
@@ -48,7 +48,7 @@ The post describes a hosted platform with many tenants. Sideboard is a local app
 
 | Part | What the post says | What Sideboard has | Where it goes |
 |------|--------------------|--------------------|---------------|
-| Session and conversation | The person talks to a conversation, like a Slack channel or an email thread. The agent posts to it with a tool call. The session and its tool calls are for debugging. | The phone chat shows what the person and the agent wrote and one activity line, not the tool calls. Slack and Brightsy get the finished reply, not the transcript. `ask_user`, `present_artifact`, and `slack_post` are tool calls aimed at a person. The desktop chat is the session, with thinking and tool calls collapsed. | Item 11 |
+| Session and conversation | The person talks to a conversation, like a Slack channel or an email thread. The agent posts to it with a tool call. The session and its tool calls are for debugging. | Conversation is the person-facing surface (decision 6). `post_to_person` marks the reply for phone / `get_turn_result` / Slack / Brightsy; the desktop session still shows the full turn with inline Worked-for. Step 3 (one conversation across orchestrator + children) is not shipped. | Item 11 |
 | Inbox | People work a queue of approvals and questions and stop reading conversations. The queue also holds small apps for reviewing work in progress. | The phone and desktop Home each list the pending question, plan, or permission and answer it without opening the chat. The row names the worktree and the chat. A list that covers every host waits on item 5. | Item 10 |
 | Listeners and monitors | An agent defines its own stream of outside events and a filter over it, as code or as an agent, without waiting for the platform to support that source. | Clock automations, a chat's own follow-up for CI or a time, an opt-in poll for failing checks and review requests, and Slack Listen. Every source is built in. | Item 7, step 2 |
 | Agents as actors | Each harness gets its own runtime, so different agent loops share one backend and an agent can write its own extensions. An agent's definition is separate from its instances and sessions. Narrow agents are preferred to one agent that holds every tool. | A turn spawns a harness process and that process exits. The next turn resumes it by session id. Four adapters share the host. An agent can write a skill into the repo. | Later: agent definitions. A long-lived runtime is not planned |
@@ -181,22 +181,21 @@ What exists:
 
 - The phone chat leaves out tool calls. It shows what the person and the agent wrote, and one activity line.
 - Slack and Brightsy receive the finished reply, not the transcript.
-- `ask_user`, `present_artifact`, `present_schema`, and `slack_post` are tool calls whose output is for a person.
+- `post_to_person` marks the person-facing reply for a turn; `ask_user`, `present_artifact`, `present_schema`, and `slack_post` are other tools aimed at a person.
 - The desktop chat collapses thinking and tool calls into "Worked for …" blocks and leaves the agent's text visible.
 
 What is missing:
 
 - The desktop chat is still the session, in order. The collapsed blocks sit in the same column as the answer.
-- What reaches the person is whatever text the agent wrote. An agent has no tool that says "this part is for the person".
 - A conversation belongs to one chat. An orchestrator and its children are separate transcripts, read one at a time.
 
 Steps:
 
 1. **Keep collapsed sections inline.** A finished turn folds thinking and tool calls into "Worked for …" headers where the work happened. Those headers stay in the desktop chat. PR 433 closed without merge. It would have taken those headers out of the column. A prior call on 2026-11-28 keeps them where the work happened. This does not separate a conversation from a session.
-2. **A tool the agent calls to post to the person.** When a turn uses it, that post is the reply. `get_turn_result`, the Slack and Brightsy reply, and the phone transcript all take the last agent message today, so each of them has to prefer the post. A harness that never calls it behaves as it does today. The tool joins every harness's cached prefix, which [agent-orchestration.md](system/agent-orchestration.md) keeps small, and the worktree playbook has to mention it.
-3. **One conversation per piece of work.** An orchestrator and its children all post into it.
+2. **A tool the agent calls to post to the person.** Done (this slice). When a turn uses `post_to_person`, that post is the reply for `get_turn_result`, Slack, Brightsy, and the phone transcript. A harness that never calls it behaves as it did. The tool is on every harness's cached prefix; the worktree playbook mentions it. Desktop still shows the full turn with inline Worked-for.
+3. **One conversation per piece of work.** An orchestrator and its children all post into it. Not shipped yet.
 
-Steps 2 and 3 are the change the post describes, and they wait on open decision 6. Step 1 leaves the collapsed headers in the chat. The conversation and the session stay one transcript until those steps.
+Step 1 left the collapsed headers in the chat. Step 2 ships under decision 6 (conversation is the person-facing surface; session stays for debug). Step 3 is still open. Deferred item 5 is untouched.
 
 **Done when** a person follows a plan with five child workspaces from one conversation, and opens a session only to debug.
 
@@ -226,6 +225,10 @@ Steps 2 and 3 are the change the post describes, and they wait on open decision 
 - **Agent Client Protocol.** Sideboard adds the adapter. Item 6. An ACP harness ships without `attach`. A harness that cannot `loadSession` gets a transcript replay, not a process that stays up between turns.
 - **Push notifications on the phone.** Item 2. No message text in a push. Push goes through Sideboard's relay only.
 
+2026-11-29:
+
+- **Conversation is the person-facing surface.** Open decision 6 = yes. The phone model is person + agent text (not the tool transcript). Session stays for debug; finished-turn "Worked for …" headers stay inline in the desktop session. Item 11 step 2 (`post_to_person`) ships under this; step 3 (one conversation across orchestrator + children) does not yet. Deferred item 5 is untouched.
+
 ## Open decisions
 
 1. **How to learn what is used.** Opt-in anonymous counts, or interviews. Without one, the next roadmap has the same blind spot.
@@ -233,4 +236,3 @@ Steps 2 and 3 are the change the post describes, and they wait on open decision 
 3. **Which of items 5 and 6 goes first.** Settled by shipping: item 6 is Done (ACP adapter on origin/main). Item 5 stays deferred — desktop-as-client (step 1) is still missing. They did not depend on each other.
 4. **Whether a sandbox can be a host.** The desktop cannot open another host today, and `sideboard serve` has no Linux vault. Both are item 5. A sandbox someone else starts is usable only after those two. Checkpoint and clone, and agents that start machines themselves, need Sideboard to provision a machine, which item 5 rules out.
 5. **Whether permissions ever leave the machine.** Today one person owns the machine and agents run as that user. The sketch's shared filesystem with access control matters only when a team shares a fleet. The shared team board under Later is the first place that comes up.
-6. **Whether the conversation becomes the desktop's main surface.** Item 11 steps 2 and 3 change what a reply is. The sketch's claim is that apps which do not make that change will not last. Finished-turn "Worked for …" headers stay inline in the chat.

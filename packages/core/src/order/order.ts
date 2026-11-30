@@ -9,16 +9,9 @@ import {
   markWorkingChains,
   cycleDependencyMessage,
   dependencyIdentity,
-  assertOrderSpendWithinLimit,
-  assertOrderStepChecks,
   dependencyWouldCycle,
   executionSlice,
-  normalizeOrderCheck,
   normalizeOrderTarget,
-  orchestrationChatUsage,
-  orderSpendFields,
-  parseOrderSpendLimit,
-  resolveSpendLimitField,
   orderEdgeTouches,
   orderSnapshotFromThread,
   parseOrderGate,
@@ -36,6 +29,14 @@ import {
   type OrderPlanBoard,
   type WaterfallChain,
 } from './order-view.js';
+import { assertOrderStepChecks, normalizeOrderCheck } from './order-check.js';
+import {
+  assertOrderSpendWithinLimit,
+  orchestrationChatUsage,
+  orderSpendFields,
+  parseOrderSpendLimit,
+  resolveSpendLimitField,
+} from './order-spend.js';
 
 export type {
   OrderEdge,

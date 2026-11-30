@@ -15,6 +15,7 @@ import { normalizeThinkingEffort, type ThinkingEffort } from '../types/thinking-
 import { sanitizeMcpServerName } from '../agents/claude-mcp.js';
 import { cursorSdkStoreDir } from '../agents/cursor-store.js';
 import { threadFilePath, threadLockPath, threadsDir } from './paths.js';
+import { messageForAppend } from './person-post.js';
 import { deleteSchedulesForThread } from './schedules.js';
 import { normalizeChatFollowUps } from '../threads/chat-follow-ups.js';
 
@@ -476,7 +477,7 @@ export function appendMessage(
 ): Thread {
   const current = readThread(id);
   if (!current) throw new Error(`Thread not found: ${id}`);
-  return updateThread(id, { messages: [...current.messages, message] });
+  return updateThread(id, { messages: [...current.messages, messageForAppend(id, message)] });
 }
 
 export function setStatus(id: string, status: ThreadStatus, lastError?: string | null): Thread {

@@ -29,11 +29,12 @@ describe('formatArtifactDirective', () => {
     expect(text).toMatch(/present_schema/);
     expect(text).toMatch(/present_files/);
     expect(text).toMatch(/ask_user/);
+    expect(text).toMatch(/post_to_person/);
     expect(text).toMatch(/notify_orchestrator/);
     expect(text).toMatch(/blocked on choosing|concrete options/i);
     expect(text).toMatch(/hello|greetings/i);
     expect(text).toMatch(/tagged `html`/);
-    expect(text.length).toBeLessThan(1_800);
+    expect(text.length).toBeLessThan(2_100);
     expect(text).toMatch(/type=log/);
     expect(text).toMatch(/new lines only|append/i);
     expect(text).toMatch(/never say artifacts, the CMS UI, or the Files column are unavailable/i);
@@ -51,6 +52,7 @@ describe('formatUiReminder', () => {
     expect(text).toMatch(/present_schema/);
     expect(text).toMatch(/present_files/);
     expect(text).toMatch(/ask_user/);
+    expect(text).toMatch(/post_to_person/);
     expect(text).toMatch(/notify_orchestrator/);
     expect(text).toMatch(/hello|check-in|what next/i);
     expect(text).toMatch(/reply in chat/i);
