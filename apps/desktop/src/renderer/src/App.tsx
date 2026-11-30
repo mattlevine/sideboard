@@ -874,7 +874,6 @@ export function App() {
   usePhoneOpenFile(selectedId, selected?.worktreePath, (id) => onSelect(id, false), openFile, revealDirectoryInFiles);
   usePhoneSelectArtifact((id) => onSelect(id, false));
 
-  /** Slim child threads for the Orca Agents roster (status / preview / needs-you / plan step). */
   const children = useMemo(
     () => (selected ? threads.filter((t) => t.parentThreadId === selected.id) : []),
     [threads, selected],
