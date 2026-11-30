@@ -42,6 +42,7 @@ import {
 import { registerGitHostIpc } from './git-host-ipc';
 import { registerHistorySearchIpc } from './history-search-ipc';
 import { registerListenersIpc } from './listeners-ipc';
+import { registerWindowDragIpc } from './window-drag';
 import { armDesktopHostWatchers } from './host-watchers';
 import { formatUpdaterCheckError } from './updater-error';
 import {
@@ -1118,6 +1119,7 @@ function registerIpc(): void {
   );
   ipcMain.handle('getGitHubStatus', () => getGitHubStatus());
   registerGitHostIpc();
+  registerWindowDragIpc();
   registerSlackDesktop(syncCaffeinate);
   let linearOauthAbort: AbortController | null = null;
   ipcMain.handle('startLinearOAuth', async () => {
