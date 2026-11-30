@@ -1,11 +1,15 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { parseListenerExpire } from './expire.js';
 
 /** Repo-owned listener scripts live beside skills under `.sideboard/listeners/`. */
 export const LISTENERS_DIR = '.sideboard/listeners';
 
 /** Entry script name inside each listener folder. */
 export const LISTENER_RUN = 'run';
+
+/** Agent-writable ISO until; host stops past this instant. */
+export const LISTENER_EXPIRE = 'expire';
 
 export interface DiscoveredListener {
   /** Folder name under `.sideboard/listeners/`. */
@@ -16,6 +20,11 @@ export interface DiscoveredListener {
   workspaceName: string;
   /** Absolute path to the `run` script. */
   scriptPath: string;
+  /**
+   * ISO-8601 instant after which the host stops the script and refuses wakes.
+   * Null when no valid `expire` file is present (unbounded).
+   */
+  expiresAt: string | null;
 }
 
 export type WorkspaceRow = { path: string; name: string };
@@ -23,6 +32,7 @@ export type WorkspaceRow = { path: string; name: string };
 /**
  * Scan registered repos for `.sideboard/listeners/<id>/run`.
  * Missing folders and non-files are skipped; id is the directory name.
+ * Optional sibling `expire` (ISO until) is parsed into expiresAt.
  */
 export function discoverRepoListeners(
   workspaces: WorkspaceRow[],
@@ -30,6 +40,7 @@ export function discoverRepoListeners(
     exists?: (path: string) => boolean;
     listDirs?: (path: string) => string[];
     isFile?: (path: string) => boolean;
+    readText?: (path: string) => string;
   },
 ): DiscoveredListener[] {
   const exists = opts?.exists ?? existsSync;
@@ -53,6 +64,9 @@ export function discoverRepoListeners(
         return [];
       }
     });
+  const readText =
+    opts?.readText ??
+    ((path: string) => readFileSync(path, 'utf8'));
   const out: DiscoveredListener[] = [];
   const seen = new Set<string>();
   for (const ws of workspaces) {
@@ -66,11 +80,21 @@ export function discoverRepoListeners(
       if (!trimmed || trimmed.startsWith('.')) continue;
       const scriptPath = join(root, trimmed, LISTENER_RUN);
       if (!exists(scriptPath) || !isFile(scriptPath)) continue;
+      const expirePath = join(root, trimmed, LISTENER_EXPIRE);
+      let expiresAt: string | null = null;
+      if (exists(expirePath) && isFile(expirePath)) {
+        try {
+          expiresAt = parseListenerExpire(readText(expirePath));
+        } catch {
+          expiresAt = null;
+        }
+      }
       out.push({
         id: trimmed,
         repoPath,
         workspaceName: (ws.name || basename(repoPath)).trim() || basename(repoPath),
         scriptPath,
+        expiresAt,
       });
     }
   }

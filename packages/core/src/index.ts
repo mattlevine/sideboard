@@ -55,9 +55,11 @@ export {
   discoverRepoListeners,
   listenerKey,
   LISTENERS_DIR,
+  LISTENER_EXPIRE,
   LISTENER_RUN,
 } from './listeners/discover.js';
 export type { DiscoveredListener } from './listeners/discover.js';
+export { isListenerExpired, parseListenerExpire } from './listeners/expire.js';
 export {
   isRepoListenerEnabled,
   setRepoListenerEnabled,

@@ -9,12 +9,16 @@ import {
   type ListenerWatchDeps,
 } from './listener-watch.js';
 
-function listener(id = 'mail'): DiscoveredListener {
+function listener(
+  id = 'mail',
+  expiresAt: string | null = null,
+): DiscoveredListener {
   return {
     id,
     repoPath: '/repo',
     workspaceName: 'Acme',
     scriptPath: `/repo/.sideboard/listeners/${id}/run`,
+    expiresAt,
   };
 }
 
@@ -157,4 +161,68 @@ describe('listener-watch', () => {
     expect(started[0]).toContain('one');
     expect(started[1]).toContain('two');
   });
+
+  it('stops a running listener once expire is in the past', () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const future = new Date(Date.now() + 60_000).toISOString();
+    const spawned: string[] = [];
+    const children = new Map<string, ReturnType<typeof fakeChild>>();
+    let expiresAt: string | null = future;
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [listener('mail', expiresAt)],
+      isEnabled: () => true,
+      spawn: (scriptPath) => {
+        spawned.push(scriptPath);
+        const child = fakeChild();
+        children.set(scriptPath, child);
+        return child;
+      },
+      route: () => ({ targetId: 'orch' }),
+      send: async () => {},
+      startOrchestration: async () => {},
+    };
+
+    reconcileListenerWatch(deps);
+    expect(spawned).toHaveLength(1);
+
+    expiresAt = past;
+    reconcileListenerWatch(deps);
+    expect(children.get('/repo/.sideboard/listeners/mail/run')?.killed).toBe(true);
+  });
+
+  it('does not wake after expire even when still enabled', async () => {
+    const past = new Date(Date.now() - 1_000).toISOString();
+    const sends: string[] = [];
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [listener('mail', past)],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+    };
+    await deliverListenerEvent(listener('mail', past), 'late line', deps);
+    expect(sends).toEqual([]);
+  });
+
+  it('still wakes when expire is in the future', async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const sends: string[] = [];
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [listener('mail', future)],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+    };
+    await deliverListenerEvent(listener('mail', future), 'ok', deps);
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toContain('ok');
+  });
+
 });

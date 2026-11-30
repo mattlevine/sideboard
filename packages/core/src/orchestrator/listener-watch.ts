@@ -7,6 +7,7 @@ import {
   type DiscoveredListener,
 } from '../listeners/discover.js';
 import { isRepoListenerEnabled, loadListenerEnableMap } from '../listeners/enable.js';
+import { isListenerExpired } from '../listeners/expire.js';
 import { formatListenerWakePrompt } from '../listeners/format-wake.js';
 import { routeListenerWake } from '../listeners/route.js';
 import { isThisProcessDesktopHost } from '../store/desktop-host.js';
@@ -70,8 +71,10 @@ export function armListenerWatch(): void {
 
 export function reconcileListenerWatch(deps: ListenerWatchDeps = realDeps()): void {
   const wanted = new Map<string, DiscoveredListener>();
+  const nowMs = Date.now();
   for (const listener of deps.listListeners()) {
     if (!deps.isEnabled(listener.repoPath, listener.id)) continue;
+    if (isListenerExpired(listener, nowMs)) continue;
     wanted.set(listenerKey(listener.repoPath, listener.id), listener);
   }
   for (const [key, row] of [...running.entries()]) {
@@ -97,6 +100,7 @@ export async function deliverListenerEvent(
   deps: ListenerWatchDeps,
 ): Promise<void> {
   if (!deps.isEnabled(listener.repoPath, listener.id)) return;
+  if (isListenerExpired(listener)) return;
   const prompt = formatListenerWakePrompt({
     id: listener.id,
     workspaceName: listener.workspaceName,
