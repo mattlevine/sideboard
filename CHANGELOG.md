@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.355] - 2026-11-29
+
+### Added
+
+- Home Needs you shows pull requests waiting on your review, and you can answer questions, plans, permissions, and artifact or schema decisions without opening the chat.
+- Phone Needs you can answer artifact and schema decisions, and lists review-requested PRs the same way.
+- Settings → History and phone History search archived chat titles and transcripts.
+- `search_chats` finds phrases in stored transcripts for the orchestrator.
+- Repo listeners under `.sideboard/listeners/` can be enabled in Settings; stdout wakes the orchestrator on this Mac.
+- Plan steps can require a shell check, green CI, a Review-tab outcome, a different harness than the writer, or a spend / token limit before `execute_plan` continues.
+- Worktree chats can call `list_peers` and `send_to_peer`.
+- The Agents roster shows a short preview, Needs you state, and which plan step each chat is on.
+
+### Fixed
+
+- `present_artifact` resolves `$file:` document bodies and stamps Needs you decisions from Agent RPC with the calling chat id.
+- Listener children strip nested Electron env, stop with the host, and serialize startup wakes so a burst does not open many orchestrations.
+- History search no longer shows stale hits while you type, and phone History can page past the first fifty matches.
+- Needs you form fields and Sent state reset when a later block arrives on the same chat.
+
 ## [0.1.354] - 2026-11-27
 
 ### Added
