@@ -32,7 +32,7 @@ No need to include a link. Leave out the pull request URL and sideboard.build. T
 
 Sideboard is an agent IDE whose wedge is the orchestration tier. When a post names what Sideboard is, say that, so the note can be found as an agent IDE. The shape is the checkout, the board, and the orchestrator on this Mac. Do not write that Sideboard is not an IDE. Do not write that it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview, and `attach` returns to the harness session. Name the topic that was being worked on.
 
-Tags are for findability, not decoration. End almost every post with `#AgentIDE` so the ship note can be discovered in that category. Add a second tag only when the note names that topic (`#MCP`, `#git`, `#LocalFirst`). Never more than two. Do not @-mention people unless this pull request answers them by name. Tags count toward the 280-character limit.
+Tags are for findability, not decoration. End almost every post with `#ADE #CodingAgents`. When you use `#ADE`, say ADE or agent(ic) development environment in the sentence so the tag is not stranded next to unrelated #ADE noise (cosplay, tickers). Never more than those two. Do not use `#MCP`, `#AgentIDE`, or a third tag as standing practice. Do not @-mention people unless this pull request answers them by name. Tags count toward the 280-character limit.
 
 ## Image
 
