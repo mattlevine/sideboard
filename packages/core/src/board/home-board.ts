@@ -10,7 +10,12 @@ import {
 import { latestPendingPlanQuestions, type PlanQuestion } from '../plan/ask-user.js';
 import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import { phoneArtifactAckText, phoneSchemaSubmitText } from '../remote/phone-outbound.js';
-import { threadCardBlockFields, visibleAgentBlock, worktreeBoardStatus } from './agent-block-view.js';
+import {
+  personNeedsYouBlock,
+  threadCardBlockFields,
+  visibleAgentBlock,
+  worktreeBoardStatus,
+} from './agent-block-view.js';
 import { issueBlockedByIds } from './issue-blocked-view.js';
 import { isApprovedOpenPr, isMergedPrState, isOpenPrState } from './pr-state.js';
 import {
@@ -277,6 +282,9 @@ export {
 export { issueBlockedByIds, issueBlockedLabel } from './issue-blocked-view.js';
 
 export {
+  isPersonNeedsYouSource,
+  personNeedsYouBlock,
+  personWorktreeAgentBlock,
   sidebarParentSelectId,
   sidebarQuestionThreadId,
   sidebarRowAgentBlock,
@@ -353,16 +361,17 @@ type NeedsYouThread = Pick<
 
 /**
  * Every currently blocked Home chat, across projects. One row per chat —
- * sibling tabs on the same checkout each stay on the list. Uses the same
- * visibility rules as the board card (`visibleAgentBlock`): in-flight asks
- * stay hidden until they are on screen, and dismissed, answered, error, and
- * archived chats stay off. Newest block first.
+ * sibling tabs on the same checkout each stay on the list. Person attention
+ * only (`personNeedsYouBlock`): ask / plan / permission / decision. A
+ * `reported` notify_orchestrator block wakes the parent coordinator and stays
+ * off this list. In-flight asks stay hidden until they are on screen;
+ * dismissed, answered, error, and archived chats stay off. Newest block first.
  */
 export function listNeedsYouChats<T extends NeedsYouThread>(threads: T[]): NeedsYouChat<T>[] {
   const rows: NeedsYouChat<T>[] = [];
   for (const thread of threads) {
     if (!isHomeBoardThread(thread)) continue;
-    const block = visibleAgentBlock(thread);
+    const block = personNeedsYouBlock(thread);
     if (!block) continue;
     rows.push({
       thread,

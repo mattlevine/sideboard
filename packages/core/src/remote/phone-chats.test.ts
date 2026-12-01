@@ -637,7 +637,9 @@ describe('phone orchestration chats', () => {
         at: '2026-10-17T00:00:06.000Z',
       },
     });
-    expect(row()).toMatchObject({ needsYou: true, blockedReason: 'CI is red' });
+    // reported = notify_orchestrator → coordinator, not human Needs you
+    expect(row()?.needsYou).toBeUndefined();
+    expect(row()?.blockedReason).toBeUndefined();
     expect(row()?.ask).toBeUndefined();
     expect(row()?.permission).toBeUndefined();
     expect(row()?.plan).toBeUndefined();

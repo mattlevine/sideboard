@@ -174,7 +174,7 @@ function ChildAgentChip({
   const live = useLiveThread(child.id);
   const streaming = child.status === 'running' || child.status === 'queued';
   const block = visibleAgentBlock(child);
-  const needsYou = agentsRosterNeedsYouLine(block?.reason);
+  const needsYou = agentsRosterNeedsYouLine(block?.reason, undefined, block?.source);
   const preview = agentsRosterActivityPreview(child, streaming ? live.parts : undefined);
   const badge = planBadgeLabel(planStep, child.title);
   const planTitle = planStep
@@ -221,7 +221,7 @@ function ChildAgentChip({
           <span className="child-chip-title">{child.title}</span>
           {block ? (
             <span className="child-chip-needs" title={block.reason}>
-              Needs you
+              {block.source === 'reported' ? 'Blocked' : 'Needs you'}
             </span>
           ) : null}
         </>

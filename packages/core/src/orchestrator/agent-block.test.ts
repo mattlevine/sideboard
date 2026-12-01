@@ -712,6 +712,15 @@ describe('sidebarRowAgentBlock', () => {
       questionSignature: askSignature,
     },
   };
+  const reported = {
+    id: 'reported',
+    status: 'idle' as const,
+    agentBlock: {
+      source: 'reported' as const,
+      reason: 'Need a Linear token',
+      at: 'u',
+    },
+  };
   const other = { id: 'other', status: 'idle' as const, agentBlock: null };
 
   it('rolls up a closed worktree and matches the open chat', () => {
@@ -724,6 +733,15 @@ describe('sidebarRowAgentBlock', () => {
     expect(
       sidebarRowAgentBlock([other, asked], { active: true, selectedId: 'asked' })?.reason,
     ).toBe('Asked the user: Which API?');
+  });
+
+  it('skips reported notify_orchestrator blocks (coordinator, not user)', () => {
+    expect(
+      sidebarRowAgentBlock([other, reported], { active: false, selectedId: null }),
+    ).toBeNull();
+    expect(
+      sidebarRowAgentBlock([other, reported], { active: true, selectedId: 'reported' }),
+    ).toBeNull();
   });
 });
 

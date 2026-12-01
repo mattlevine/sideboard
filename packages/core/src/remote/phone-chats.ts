@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { classifyWorktreeListBadges, groupHomeBoardWorktrees, issueBlockedByIds, visibleAgentBlock } from '../board/home-board.js';
+import {
+  classifyWorktreeListBadges,
+  groupHomeBoardWorktrees,
+  issueBlockedByIds,
+  personNeedsYouBlock,
+} from '../board/home-board.js';
 import { workspaceRowLabel, workspaceTagsFromGroup, worktreeAnchorLabel } from '../git/worktree-labels.js';
 import type {
   AgentKind,
@@ -95,7 +100,7 @@ export interface PhoneChatSummary {
   prUrl?: string;
   prNumber?: string;
   prStatus?: string;
-  /** Set when this agent is waiting on a person (permission, ask, plan, decision, or a reported block). */
+  /** Set when this agent is waiting on a person (permission, ask, plan, decision). Not a reported notify_orchestrator wake. */
   needsYou?: boolean;
   blockedReason?: string;
   /** ask_user choices. Present only when the row can answer without opening the chat. */
@@ -573,7 +578,7 @@ function listAsk(questions: Array<{ question: string; header?: string; options: 
 
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
 function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision'> {
-  const block = visibleAgentBlock(thread);
+  const block = personNeedsYouBlock(thread);
   if (!block) return {};
   const base = { needsYou: true as const, blockedReason: block.reason };
   if (block.source === 'decision' && block.decision) {

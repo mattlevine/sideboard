@@ -1,5 +1,5 @@
 import { askBlockStillWaiting } from '../plan/ask-user.js';
-import type { AgentBlock } from '../types/agent-block.js';
+import type { AgentBlock, AgentBlockSource } from '../types/agent-block.js';
 import type { Thread } from '../types/thread.js';
 
 type AgentBlockThread = Pick<
@@ -16,6 +16,15 @@ export function worktreeBoardStatus(group: Array<Pick<Thread, 'status'>>): Threa
     if (group.some((t) => t.status === status)) return status;
   }
   return group[0]?.status ?? 'idle';
+}
+
+/**
+ * True when a person must act in that chat (Needs you / left sidebar).
+ * `reported` is a notify_orchestrator wake for the parent coordinator —
+ * not a request to the user — so it stays off those surfaces.
+ */
+export function isPersonNeedsYouSource(source: AgentBlockSource | null | undefined): boolean {
+  return Boolean(source) && source !== 'reported';
 }
 
 /**
@@ -39,6 +48,7 @@ export function isDismissedAskUserBlock(
  * An ask_user stamp lands when the tool is called — before the picker is on
  * screen — so hide it while the turn is in flight unless `onScreen` (the
  * ask is in the live stream). Drop it once the user answers or skips.
+ * Includes `reported` (notify_orchestrator) for orchestrator APIs and roster.
  */
 export function visibleAgentBlock(thread: AgentBlockThread): AgentBlock | null {
   if (
@@ -60,8 +70,19 @@ export function visibleAgentBlock(thread: AgentBlockThread): AgentBlock | null {
 }
 
 /**
+ * Person-facing attention only. Drops `reported` so a child→orchestrator
+ * notify does not look like a request to the user in Needs you / sidebar.
+ */
+export function personNeedsYouBlock(thread: AgentBlockThread): AgentBlock | null {
+  const block = visibleAgentBlock(thread);
+  if (!block || !isPersonNeedsYouSource(block.source)) return null;
+  return block;
+}
+
+/**
  * Worktree rollup. A blocked agent outranks a working sibling — same priority
  * Herdr uses so the row that needs a decision is the one you see.
+ * Includes reported blocks (orchestrator / board card).
  */
 export function worktreeAgentBlock(
   group: AgentBlockThread[],
@@ -75,10 +96,24 @@ export function worktreeAgentBlock(
   return best;
 }
 
+/** Worktree rollup for human Needs you / left sidebar (no reported). */
+export function personWorktreeAgentBlock(
+  group: AgentBlockThread[],
+): AgentBlock | null {
+  let best: AgentBlock | null = null;
+  for (const thread of group) {
+    const block = personNeedsYouBlock(thread);
+    if (!block) continue;
+    if (!best || block.at > best.at) best = block;
+  }
+  return best;
+}
+
 /**
  * Reason on the worktree parent row. While one of its chats is open, the
  * row matches that chat — a sibling's question must not sit in the sidebar
  * after you have switched agents. Closed rows still roll up the group.
+ * Skips reported (orchestrator notify), which is not a user ask.
  */
 export function sidebarRowAgentBlock(
   group: Array<AgentBlockThread & Pick<Thread, 'id'>>,
@@ -86,9 +121,9 @@ export function sidebarRowAgentBlock(
 ): AgentBlock | null {
   if (opts.active) {
     const open = group.find((thread) => thread.id === opts.selectedId);
-    if (open) return visibleAgentBlock(open);
+    if (open) return personNeedsYouBlock(open);
   }
-  return worktreeAgentBlock(group);
+  return personWorktreeAgentBlock(group);
 }
 
 /**
@@ -108,9 +143,9 @@ export function sidebarQuestionThreadId(
   group: Array<AgentBlockThread & Pick<Thread, 'id'>>,
   primaryId: string,
 ): string {
-  const block = worktreeAgentBlock(group);
+  const block = personWorktreeAgentBlock(group);
   if (!block) return primaryId;
-  const owner = group.find((thread) => visibleAgentBlock(thread) === block);
+  const owner = group.find((thread) => personNeedsYouBlock(thread) === block);
   return owner?.id ?? primaryId;
 }
 
