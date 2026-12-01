@@ -11,6 +11,12 @@ import { isListenerExpired } from '../listeners/expire.js';
 import { applyListenerFilter } from '../listeners/filter.js';
 import { formatListenerWakePrompt } from '../listeners/format-wake.js';
 import { routeListenerWake } from '../listeners/route.js';
+import {
+  getListenerSpentUsd,
+  isListenerSpendExhausted,
+  noteListenerWake,
+  settleListenerSpent,
+} from '../listeners/spend.js';
 import { isThisProcessDesktopHost } from '../store/desktop-host.js';
 import { resolveOrchestratorDefaults } from '../store/app-settings.js';
 import { listWorkspaces } from '../store/workspaces.js';
@@ -21,9 +27,14 @@ export interface ListenerWatchDeps {
   spawn(scriptPath: string, cwd: string): ChildProcess;
   route(repoPath: string): { targetId: string | null };
   send(threadId: string, prompt: string): Promise<void>;
-  startOrchestration(prompt: string): Promise<void>;
+  /** Return the new orchestration thread id when known (for spend attribution). */
+  startOrchestration(prompt: string): Promise<string | void | null | undefined>;
   /** Return true to wake; false to drop. Default: run sibling filter or keep-all. */
   filterKeeps?(listener: DiscoveredListener, eventLine: string): Promise<boolean>;
+  /** Recorded USD for wakes this listener started. Default: host ledger. */
+  recordedSpentUsd?(listener: DiscoveredListener): number;
+  /** Remember a delivered wake so its turn costUsd can be attributed. */
+  noteWake?(listener: DiscoveredListener, threadId: string | null, wakeText: string): void;
 }
 
 type Running = {
@@ -112,14 +123,22 @@ export async function deliverListenerEvent(
     ? await deps.filterKeeps(listener, eventLine)
     : await applyListenerFilter(listener, eventLine);
   if (!keeps) return;
+  const spent = deps.recordedSpentUsd?.(listener) ?? 0;
+  if (isListenerSpendExhausted(listener, spent)) return;
   const prompt = formatListenerWakePrompt({
     id: listener.id,
     workspaceName: listener.workspaceName,
     eventLine,
   });
   const { targetId } = deps.route(listener.repoPath);
-  if (targetId) await deps.send(targetId, prompt);
-  else await deps.startOrchestration(prompt);
+  let threadId: string | null = targetId;
+  if (targetId) {
+    await deps.send(targetId, prompt);
+  } else {
+    const started = await deps.startOrchestration(prompt);
+    threadId = typeof started === 'string' && started.trim() ? started.trim() : null;
+  }
+  deps.noteWake?.(listener, threadId, prompt);
 }
 
 function startOne(listener: DiscoveredListener, deps: ListenerWatchDeps): void {
@@ -201,7 +220,7 @@ function realDeps(): ListenerWatchDeps {
     startOrchestration: async (prompt) => {
       const { startOrchestration } = await import('./orchestrator.js');
       const defaults = resolveOrchestratorDefaults();
-      await startOrchestration({
+      const thread = await startOrchestration({
         goal: prompt,
         agent: defaults.agent,
         model: defaults.model,
@@ -209,19 +228,30 @@ function realDeps(): ListenerWatchDeps {
         fast: defaults.fast,
         autonomy: defaults.autonomy,
       });
+      return thread.id;
     },
+    recordedSpentUsd: (listener) => getListenerSpentUsd(listener.repoPath, listener.id),
+    noteWake: (listener, threadId, wakeText) =>
+      noteListenerWake({
+        repoPath: listener.repoPath,
+        id: listener.id,
+        threadId,
+        wakeText,
+      }),
   };
 }
 
-/** Settings list: discovered listeners plus current enable flag. */
+/** Settings list: discovered listeners plus enable flag and spend Cap/Spent. */
 export function listRepoListenersForSettings(): Array<
-  DiscoveredListener & { enabled: boolean }
+  DiscoveredListener & { enabled: boolean; spentUsd: number }
 > {
+  settleListenerSpent();
   const map = loadListenerEnableMap();
   return discoverRepoListeners(
     listWorkspaces().map((ws) => ({ path: ws.path, name: ws.name })),
   ).map((row) => ({
     ...row,
     enabled: map[listenerKey(row.repoPath, row.id)] === true,
+    spentUsd: getListenerSpentUsd(row.repoPath, row.id),
   }));
 }

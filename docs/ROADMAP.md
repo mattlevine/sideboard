@@ -154,8 +154,9 @@ Step 2, from the [2027 platform sketch](#the-2027-platform-sketch): a listener a
 - First slice shipped (PR 451): repo listeners under `.sideboard/listeners/<id>/run`; discover from registered projects; a person enables each listener in Settings (agents cannot enable — same bar as GitHub wakes Advanced); the desktop host runs enabled scripts; each stdout line queues a prefixed information-only wake.
 - Expire shipped: agent-writable `.sideboard/listeners/<id>/expire` (ISO until); discovery reads it; the host stops the script and refuses wakes past that instant; Settings → Repo listeners shows until / Expired. Person enable stays the only on-switch.
 - Filters shipped: agent-writable `.sideboard/listeners/<id>/filter`; each event line is offered on stdin; exit 0 keeps, non-zero drops; missing filter keeps all; the host applies the gate before the wake; Settings → Repo listeners shows Filter when present. Bundled `/repo-listeners` teaches agents how to create and edit `run` / `expire` / `filter`. LLM-prompt filters stay later.
-- Still open for repo listeners: batch and spend-limit UI. Inbound webhooks stay out. Account-scoped mail listeners stay later.
-- **Done when** an agent-written repo listener a person enables wakes a workspace from its stdout lines for a bounded window, with no change to Sideboard. (Expire and filters are in product; leave unmet until a live agent-written listener + enable + expire window is verified.)
+- Spend-limit shipped: agent-writable `.sideboard/listeners/<id>/spend` (positive `spendLimitUsd`, plan shape); missing file = unlimited; the host tracks recorded `costUsd` of wakes that listener started and refuses further wakes at/over the cap (does not stop or sandbox `run`); Settings → Repo listeners shows Cap / Spent (or Spent out) when present. `/repo-listeners` documents `spend`.
+- Still open for repo listeners: batch. Inbound webhooks stay out. Account-scoped mail listeners stay later.
+- **Done when** an agent-written repo listener a person enables wakes a workspace from its stdout lines for a bounded window, with no change to Sideboard. (Expire, filters, and spend are in product; leave unmet until a live agent-written listener + enable + expire window is verified.)
 
 ### 8. Search across chats
 

@@ -1,0 +1,228 @@
+/**
+ * Agent-writable USD cap beside `.sideboard/listeners/<id>/run`.
+ * File name matches LISTENER_SPEND in discover.ts.
+ *
+ * Cap reuses the plan spendLimitUsd shape (positive finite USD only).
+ * Missing/invalid file = no cap. Host tracks recorded costUsd of wakes this
+ * listener started and refuses further wakes at/over the cap. Does not stop
+ * or sandbox the run script.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseOrderSpendLimit } from '../order/order-spend.js';
+import { appDataDir } from '../store/paths.js';
+import { writePrivateFile } from '../store/private-file.js';
+import { readThread } from '../store/thread-store.js';
+
+/** Same as discover.listenerKey — kept local to avoid a discover↔spend cycle. */
+function listenerKey(repoPath: string, id: string): string {
+  return `${repoPath.replace(/\/+$/, '')}#${id.trim()}`;
+}
+
+export type ListenerSpendTarget = {
+  repoPath: string;
+  id: string;
+  spendLimitUsd: number | null;
+};
+
+type PendingWake = {
+  key: string;
+  threadId: string;
+  wakeText: string;
+};
+
+type SpentStore = {
+  spent: Record<string, number>;
+  pending: PendingWake[];
+};
+
+export function listenerSpentPath(): string {
+  return join(appDataDir(), 'listener-spent.json');
+}
+
+function emptyStore(): SpentStore {
+  return { spent: {}, pending: [] };
+}
+
+function loadSpentStore(): SpentStore {
+  try {
+    const path = listenerSpentPath();
+    if (!existsSync(path)) return emptyStore();
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<SpentStore>;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return emptyStore();
+    const spent: Record<string, number> = {};
+    if (raw.spent && typeof raw.spent === 'object' && !Array.isArray(raw.spent)) {
+      for (const [key, value] of Object.entries(raw.spent)) {
+        if (
+          typeof key === 'string' &&
+          key.includes('#') &&
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          value >= 0
+        ) {
+          spent[key] = value;
+        }
+      }
+    }
+    const pending: PendingWake[] = [];
+    if (Array.isArray(raw.pending)) {
+      for (const row of raw.pending) {
+        if (!row || typeof row !== 'object') continue;
+        const key = typeof row.key === 'string' ? row.key.trim() : '';
+        const threadId = typeof row.threadId === 'string' ? row.threadId.trim() : '';
+        const wakeText = typeof row.wakeText === 'string' ? row.wakeText : '';
+        if (!key.includes('#') || !threadId || !wakeText) continue;
+        pending.push({ key, threadId, wakeText });
+      }
+    }
+    return { spent, pending };
+  } catch {
+    return emptyStore();
+  }
+}
+
+function saveSpentStore(store: SpentStore): void {
+  writePrivateFile(listenerSpentPath(), `${JSON.stringify(store, null, 2)}\n`);
+}
+
+/**
+ * Parse spend file body into a positive spendLimitUsd.
+ * Accepts JSON `{"spendLimitUsd": N}` (plan shape) or a bare positive number
+ * on the first non-empty line. Invalid/empty → null (unlimited).
+ */
+export function parseListenerSpend(raw: string | null | undefined): number | null {
+  if (raw == null) return null;
+  const first = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!first) return null;
+
+  if (first.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(first) as { spendLimitUsd?: unknown };
+      const limit = parseOrderSpendLimit(parsed).spendLimitUsd;
+      return limit != null && limit > 0 ? limit : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const asNumber = Number(first);
+  if (Number.isFinite(asNumber) && asNumber > 0) return asNumber;
+  return null;
+}
+
+export function formatListenerSpendUsd(n: number): string {
+  return `$${n.toFixed(2)}`;
+}
+
+/** True when a positive cap is set and recorded spend is already at/over it. */
+export function isListenerSpendExhausted(
+  listener: { spendLimitUsd: number | null },
+  spentUsd: number,
+): boolean {
+  const cap = listener.spendLimitUsd;
+  if (cap == null || !(cap > 0)) return false;
+  const spent = Number.isFinite(spentUsd) && spentUsd > 0 ? spentUsd : 0;
+  return spent >= cap;
+}
+
+/**
+ * Attribute costUsd from a finished wake turn onto the listener ledger.
+ * Returns the cost to add (0 when the turn finished without a billable cost),
+ * or null when the wake is still in flight / not yet visible.
+ */
+export function costUsdFromWakeThread(
+  wakeText: string,
+  thread: {
+    status: string;
+    messages: Array<{ role: string; text: string; usage?: { costUsd?: number } }>;
+  } | null,
+): number | null {
+  if (!thread) return null;
+  const msgs = thread.messages ?? [];
+  const wakeIdx = msgs.findIndex((m) => m.role === 'user' && m.text === wakeText);
+  if (wakeIdx < 0) {
+    // Prompt not persisted yet — keep waiting while the chat is live.
+    if (thread.status === 'running' || thread.status === 'queued') return null;
+    return 0;
+  }
+  const agent = msgs.slice(wakeIdx + 1).find((m) => m.role === 'agent');
+  if (!agent) {
+    if (thread.status === 'running' || thread.status === 'queued') return null;
+    return 0;
+  }
+  const cost = agent.usage?.costUsd;
+  return typeof cost === 'number' && Number.isFinite(cost) && cost > 0 ? cost : 0;
+}
+
+/** Fold finished pending wakes into spentUsd; leave in-flight rows. */
+export function settleListenerSpent(opts?: {
+  readThreadById?: (threadId: string) => {
+    status: string;
+    messages: Array<{ role: string; text: string; usage?: { costUsd?: number } }>;
+  } | null;
+}): void {
+  const store = loadSpentStore();
+  if (store.pending.length === 0) return;
+  const read = opts?.readThreadById ?? ((id: string) => readThread(id));
+  const nextPending: PendingWake[] = [];
+  let changed = false;
+  for (const row of store.pending) {
+    let thread: ReturnType<typeof read> = null;
+    try {
+      thread = read(row.threadId);
+    } catch {
+      thread = null;
+    }
+    const cost = costUsdFromWakeThread(row.wakeText, thread);
+    if (cost == null) {
+      nextPending.push(row);
+      continue;
+    }
+    store.spent[row.key] = (store.spent[row.key] ?? 0) + cost;
+    changed = true;
+  }
+  if (!changed && nextPending.length === store.pending.length) return;
+  store.pending = nextPending;
+  saveSpentStore(store);
+}
+
+/** Recorded USD for wakes this listener started (after settling finished turns). */
+export function getListenerSpentUsd(repoPath: string, id: string): number {
+  settleListenerSpent();
+  const key = listenerKey(repoPath, id);
+  const value = loadSpentStore().spent[key] ?? 0;
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** Remember a delivered wake so its turn costUsd can be attributed later. */
+export function noteListenerWake(input: {
+  repoPath: string;
+  id: string;
+  threadId: string | null | undefined;
+  wakeText: string;
+}): void {
+  const threadId = input.threadId?.trim();
+  const wakeText = input.wakeText;
+  if (!threadId || !wakeText) return;
+  const key = listenerKey(input.repoPath, input.id);
+  if (!key.includes('#')) return;
+  const store = loadSpentStore();
+  store.pending.push({ key, threadId, wakeText });
+  saveSpentStore(store);
+}
+
+/** Test / Settings helper: set recorded spent without a wake (or bump after settle). */
+export function setListenerSpentUsdForTests(repoPath: string, id: string, spentUsd: number): void {
+  const key = listenerKey(repoPath, id);
+  const store = loadSpentStore();
+  if (!Number.isFinite(spentUsd) || spentUsd <= 0) delete store.spent[key];
+  else store.spent[key] = spentUsd;
+  saveSpentStore(store);
+}
+
+export function resetListenerSpentForTests(): void {
+  saveSpentStore(emptyStore());
+}

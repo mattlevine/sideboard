@@ -13,6 +13,7 @@ function listener(
   id = 'mail',
   expiresAt: string | null = null,
   filterPath: string | null = null,
+  spendLimitUsd: number | null = null,
 ): DiscoveredListener {
   return {
     id,
@@ -21,6 +22,7 @@ function listener(
     scriptPath: `/repo/.sideboard/listeners/${id}/run`,
     expiresAt,
     filterPath,
+    spendLimitUsd,
   };
 }
 
@@ -362,5 +364,108 @@ describe('listener-watch', () => {
     expect(sends[0]).toContain('plain');
   });
 
+
+
+  it('refuses further wakes once recorded spend is at the cap', async () => {
+    const sends: string[] = [];
+    const capped = listener('mail', null, null, 1);
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [capped],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+      recordedSpentUsd: () => 1,
+    };
+    await deliverListenerEvent(capped, 'more', deps);
+    expect(sends).toEqual([]);
+  });
+
+  it('keeps waking when spend file is missing (unlimited)', async () => {
+    const sends: string[] = [];
+    const unlimited = listener('mail', null, null, null);
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [unlimited],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+      recordedSpentUsd: () => 99,
+    };
+    await deliverListenerEvent(unlimited, 'still-ok', deps);
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toContain('still-ok');
+  });
+
+  it('wakes under the cap and notes the wake for spend attribution', async () => {
+    const sends: string[] = [];
+    const notes: Array<{ threadId: string | null; text: string }> = [];
+    const capped = listener('mail', null, null, 5);
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [capped],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+      recordedSpentUsd: () => 0.25,
+      noteWake: (_listener, threadId, wakeText) => {
+        notes.push({ threadId, text: wakeText });
+      },
+    };
+    await deliverListenerEvent(capped, 'under', deps);
+    expect(sends).toHaveLength(1);
+    expect(notes).toEqual([{ threadId: 'orch', text: sends[0]! }]);
+  });
+
+  it('applies expire and filter before the spend gate', async () => {
+    const sends: string[] = [];
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const spentChecks: number[] = [];
+    const expired = listener('mail', past, null, 10);
+    await deliverListenerEvent(expired, 'late', {
+      listListeners: () => [expired],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+      recordedSpentUsd: () => {
+        spentChecks.push(1);
+        return 0;
+      },
+    });
+    expect(sends).toEqual([]);
+    expect(spentChecks).toEqual([]);
+
+    const filtered = listener('mail', null, '/repo/.sideboard/listeners/mail/filter', 10);
+    await deliverListenerEvent(filtered, 'noise', {
+      listListeners: () => [filtered],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+      filterKeeps: async () => false,
+      recordedSpentUsd: () => {
+        spentChecks.push(1);
+        return 0;
+      },
+    });
+    expect(sends).toEqual([]);
+    expect(spentChecks).toEqual([]);
+  });
 
 });

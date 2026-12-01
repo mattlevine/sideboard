@@ -8,6 +8,8 @@ type ListenerRow = {
   enabled: boolean;
   expiresAt: string | null;
   filterPath: string | null;
+  spendLimitUsd: number | null;
+  spentUsd: number;
 };
 
 function expireLabel(expiresAt: string | null, nowMs: number): string | null {
@@ -22,9 +24,16 @@ function expireLabel(expiresAt: string | null, nowMs: number): string | null {
   }
 }
 
+function spendLabel(spendLimitUsd: number | null | undefined, spentUsd: number | undefined): string | null {
+  if (spendLimitUsd == null || !(spendLimitUsd > 0)) return null;
+  const spent = typeof spentUsd === 'number' && Number.isFinite(spentUsd) && spentUsd > 0 ? spentUsd : 0;
+  if (spent >= spendLimitUsd) return 'Spent out';
+  return `Cap $${spendLimitUsd.toFixed(2)} · Spent $${spent.toFixed(2)}`;
+}
+
 /**
  * Person enables each discovered `.sideboard/listeners/<id>/run`. Agents write
- * the script and optional `expire` / `filter`; they cannot flip these switches.
+ * the script and optional `expire` / `filter` / `spend`; they cannot flip these switches.
  */
 export function RepoListenersSetting(props: {
   busy: boolean;
@@ -76,8 +85,10 @@ export function RepoListenersSetting(props: {
         project. Each stdout line queues an information-only wake on the orchestrator.
         An optional <code>expire</code> file (ISO until) bounds the window — past that
         instant the host stops the script. An optional <code>filter</code> script receives
-        each line on stdin; exit 0 keeps, non-zero drops. Only you can turn a listener on —
-        agents write the script, they do not enable it. Sideboard must be running.
+        each line on stdin; exit 0 keeps, non-zero drops. An optional <code>spend</code> file
+        sets a USD cap on wakes the listener starts (missing file = unlimited). Only you can
+        turn a listener on — agents write the script, they do not enable it. Sideboard must
+        be running.
       </p>
       {rows.length === 0 ? (
         <p className="settings-hint">No listeners discovered in registered projects.</p>
@@ -85,6 +96,7 @@ export function RepoListenersSetting(props: {
         rows.map((row) => {
           const bound = expireLabel(row.expiresAt ?? null, nowMs);
           const hasFilter = Boolean(row.filterPath);
+          const spend = spendLabel(row.spendLimitUsd ?? null, row.spentUsd);
           return (
             <div className="settings-toggle-row" key={`${row.repoPath}#${row.id}`}>
               <div>
@@ -103,6 +115,12 @@ export function RepoListenersSetting(props: {
                     <>
                       {' · '}
                       <span>Filter</span>
+                    </>
+                  ) : null}
+                  {spend ? (
+                    <>
+                      {' · '}
+                      <span>{spend}</span>
                     </>
                   ) : null}
                 </p>
