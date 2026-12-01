@@ -50,20 +50,35 @@ export function cursorPlanFallbackModel(
   );
 }
 
+/** The catalog row for a chat's model — id or alias, any case (same as core's `findCursorCatalogModel`). */
+function cursorCatalogHit(
+  model: string | null | undefined,
+  models: AgentModelInfo[],
+): AgentModelInfo | undefined {
+  const id = (isCursorAutoModel(model) ? 'default' : model!).trim().toLowerCase();
+  return (
+    models.find((m) => m.id.toLowerCase() === id) ??
+    models.find((m) => m.aliases?.some((a) => a.trim().toLowerCase() === id))
+  );
+}
+
 /** True when the list loaded and the chat's model is not in it (lower plan). */
 export function cursorModelOffPlan(
   model: string | null | undefined,
   models: AgentModelInfo[] | null,
 ): boolean {
   if (!models || models.length === 0) return false;
-  const id = isCursorAutoModel(model) ? 'default' : model!.trim();
-  return !models.some((m) => m.id === id);
+  return !cursorCatalogHit(model, models);
 }
 
 export function cursorModelLabel(
   model: string | null | undefined,
   models: AgentModelInfo[] | null,
 ): string {
+  if (models && models.length > 0 && !isCursorAutoModel(model)) {
+    const hit = cursorCatalogHit(model, models);
+    if (hit) return hit.displayName || hit.id;
+  }
   if (cursorModelOffPlan(model, models)) {
     const fallback = cursorPlanFallbackModel(models);
     if (fallback) return fallback.displayName || fallback.id;

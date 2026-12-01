@@ -71,10 +71,11 @@ function displayName(id: string, catalog: readonly CursorCatalogModel[]): string
  */
 export function cursorFallbackModelId(
   catalog: readonly CursorCatalogModel[],
-  opts?: { exclude?: string | null },
+  opts?: { exclude?: string | readonly string[] | null },
 ): string | null {
-  const exclude = opts?.exclude?.trim().toLowerCase() ?? '';
-  const usable = catalog.filter((m) => m.id && m.id.trim().toLowerCase() !== exclude);
+  const raw = opts?.exclude;
+  const exclude = (typeof raw === 'string' ? [raw] : (raw ?? [])).map((id) => id.trim().toLowerCase());
+  const usable = catalog.filter((m) => m.id && !exclude.includes(m.id.trim().toLowerCase()));
   if (usable.length === 0) return null;
   const auto = usable.find((m) => sameId(m.id, AUTO_ID));
   if (auto) return auto.id;
@@ -156,6 +157,8 @@ function fitParams(
 export function fitCursorModelToCatalog(
   requested: CursorModelSelection,
   catalog: readonly CursorCatalogModel[] | null | undefined,
+  /** Rebuild the request for another model id (keeps Sideboard's per-model pins). */
+  rebuild?: (id: string) => CursorModelSelection,
 ): CursorModelFit {
   if (!catalog || catalog.length === 0) return { selection: requested, notice: null };
   const hit = findCursorCatalogModel(requested.id, catalog);
@@ -173,9 +176,10 @@ export function fitCursorModelToCatalog(
   const fallback = cursorFallbackModelId(catalog);
   if (!fallback) return { selection: requested, notice: null };
   const model = findCursorCatalogModel(fallback, catalog)!;
-  // The user's effort / Fast belong to the model they picked. Keep only what
-  // the fallback model lists so a fixed-settings tier is not handed a param.
-  const { params } = fitParams(requested.params, model);
+  // Rebuild for the fallback id so its own pins (`fast=false`, Grok 4.7's
+  // `context=256k`) are present, then keep only what that model lists so a
+  // fixed-settings tier is not handed a param.
+  const { params } = fitParams((rebuild?.(model.id) ?? requested).params, model);
   return {
     selection: params ? { id: model.id, params } : { id: model.id },
     notice: cursorModelSwapNotice(requested.id, model.id, catalog),
@@ -198,7 +202,8 @@ export function cursorModelSwapNotice(
  * local catalog check; the rest are plan / tier refusals from the backend.
  */
 export function isCursorModelUnavailableError(detail: string | null | undefined): boolean {
-  const text = (detail ?? '').toLowerCase();
+  // "Model Context Protocol server … not found" is an MCP failure, not a model refusal.
+  const text = (detail ?? '').toLowerCase().replace(/model context protocol/g, 'mcp');
   if (!text) return false;
   if (/usage limit|rate limit|too many requests|quota|unauthori[sz]ed|invalid (user )?api key/.test(text)) {
     return false;
@@ -212,7 +217,8 @@ export function isCursorModelUnavailableError(detail: string | null | undefined)
     /not (available|included|supported) (on|in|with|for) (your|the current|this|the) (plan|subscription|tier|account)/.test(
       text,
     ) ||
-    /(upgrade|requires?) .{0,40}(plan|subscription|premium|super|ultra)\b/.test(text) ||
+    // "Upgrade your plan" alone is often a quota wall; require it to name a model.
+    (/\bmodels?\b/.test(text) && /(upgrade|requires?) .{0,40}(plan|subscription|premium|super|ultra)\b/.test(text)) ||
     /(invalid|unknown|unsupported) (model )?param/.test(text) ||
     /max mode .{0,60}(not available|only|requires)/.test(text)
   );
@@ -229,4 +235,57 @@ export function cursorModelsFromUnavailableError(
     .map((id) => id.trim())
     .filter(Boolean)
     .map((id) => ({ id }));
+}
+
+export interface CursorModelStep {
+  selection: CursorModelSelection;
+  notice: string;
+}
+
+function selectionKey(s: CursorModelSelection): string {
+  return JSON.stringify([s.id.toLowerCase(), s.params ?? []]);
+}
+
+/**
+ * The next selection to try after the backend refused `current`, skipping any
+ * already tried. Same model first — Sideboard's pins only (`fast=false`,
+ * `context`; drops the user's effort), then the model's bare defaults (only
+ * reached when the plan refused the pins too, so it is a fixed-settings tier
+ * with no Fast to bill) — then the plan's fallback model, rebuilt with its own
+ * pins and fitted to the catalog.
+ */
+export function nextCursorModelStep(
+  current: CursorModelSelection,
+  known: readonly CursorCatalogModel[],
+  build: (id: string, opts: { effort: boolean }) => CursorModelSelection,
+  tried: readonly CursorModelSelection[],
+): CursorModelStep | null {
+  const triedKeys = new Set(tried.map(selectionKey));
+  const fresh = (s: CursorModelSelection) => !triedKeys.has(selectionKey(s));
+  const listed = findCursorCatalogModel(current.id, known);
+  if (listed) {
+    const { params } = fitParams(build(listed.id, { effort: false }).params, listed);
+    const pins: CursorModelSelection = params ? { id: listed.id, params } : { id: listed.id };
+    if (fresh(pins)) {
+      return {
+        selection: pins,
+        notice: `Grok Build refused the settings for ${displayName(listed.id, known)} on this plan — retrying without the effort setting.`,
+      };
+    }
+    const bare = { id: listed.id };
+    if (fresh(bare)) {
+      return {
+        selection: bare,
+        notice: `Grok Build refused the settings for ${displayName(listed.id, known)} on this plan — retrying with the model's defaults.`,
+      };
+    }
+  }
+  const nextId = cursorFallbackModelId(known, { exclude: [current.id, ...tried.map((t) => t.id)] });
+  if (!nextId) return null;
+  const model = findCursorCatalogModel(nextId, known)!;
+  const { params } = fitParams(build(model.id, { effort: true }).params, model);
+  return {
+    selection: params ? { id: model.id, params } : { id: model.id },
+    notice: cursorModelSwapNotice(current.id, model.id, known),
+  };
 }

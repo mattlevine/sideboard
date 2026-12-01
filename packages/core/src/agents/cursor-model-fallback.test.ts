@@ -4,6 +4,7 @@ import {
   cursorModelsFromUnavailableError,
   fitCursorModelToCatalog,
   isCursorModelUnavailableError,
+  nextCursorModelStep,
   type CursorCatalogModel,
 } from './cursor-model-fallback.js';
 import { buildCursorModelSelection } from './cursor-model-selection.js';
@@ -134,6 +135,19 @@ describe('fitCursorModelToCatalog', () => {
     expect(auto.selection).toEqual({ id: 'grok-4.7', params: [{ id: 'fast', value: 'false' }] });
   });
 
+  it('rebuilds the fallback with its own pins (context, fast) instead of the requested model\'s', () => {
+    const rebuild = (id: string) => buildCursorModelSelection(id, { effort: 'high', fast: false });
+    const fit = fitCursorModelToCatalog(rebuild('default'), PREMIUM.slice(1), rebuild);
+    expect(fit.selection).toEqual({
+      id: 'grok-4.7',
+      params: [
+        { id: 'context', value: '256k' },
+        { id: 'reasoning_effort', value: 'high' },
+        { id: 'fast', value: 'false' },
+      ],
+    });
+  });
+
   it('keeps params when the catalog does not describe them', () => {
     const req = buildCursorModelSelection('default', { fast: false });
     expect(fitCursorModelToCatalog(req, PREMIUM).selection).toEqual(req);
@@ -147,6 +161,57 @@ describe('cursorFallbackModelId', () => {
     expect(cursorFallbackModelId(PLUS, { exclude: 'grok-4.7' })).toBe('composer-2.5');
     expect(cursorFallbackModelId([{ id: 'gemini-3.1-pro' }])).toBe('gemini-3.1-pro');
     expect(cursorFallbackModelId([{ id: 'x' }], { exclude: 'x' })).toBeNull();
+  });
+});
+
+describe('nextCursorModelStep', () => {
+  const build = (id: string, o: { effort: boolean }) =>
+    buildCursorModelSelection(id, { effort: o.effort ? 'high' : null, fast: false });
+  const ids = [{ id: 'grok-4.7' }, { id: 'composer-2.5' }];
+
+  it('keeps Sideboard pins first, then the bare model, then another model', () => {
+    const start = build('grok-4.7', { effort: true });
+    const tried = [start];
+    const one = nextCursorModelStep(start, ids, build, tried)!;
+    expect(one.selection).toEqual({
+      id: 'grok-4.7',
+      params: [
+        { id: 'context', value: '256k' },
+        { id: 'fast', value: 'false' },
+      ],
+    });
+    tried.push(one.selection);
+    const two = nextCursorModelStep(one.selection, ids, build, tried)!;
+    expect(two.selection).toEqual({ id: 'grok-4.7' });
+    tried.push(two.selection);
+    const three = nextCursorModelStep(two.selection, ids, build, tried)!;
+    expect(three.selection).toEqual({
+      id: 'composer-2.5',
+      params: [
+        { id: 'effort', value: 'high' },
+        { id: 'fast', value: 'false' },
+      ],
+    });
+    expect(three.notice).toMatch(/grok-4\.7 is not on this account's plan — this turn uses composer-2\.5/);
+  });
+
+  it('moves straight to another model when the refused one is not listed', () => {
+    const start = build('default', { effort: false });
+    const step = nextCursorModelStep(start, ids, build, [start])!;
+    expect(step.selection).toEqual({
+      id: 'grok-4.7',
+      params: [
+        { id: 'context', value: '256k' },
+        { id: 'reasoning_effort', value: 'high' },
+        { id: 'fast', value: 'false' },
+      ],
+    });
+  });
+
+  it('stops when every listed model was tried', () => {
+    const only = [{ id: 'grok-4.7' }];
+    const tried = [build('grok-4.7', { effort: false }), { id: 'grok-4.7' }];
+    expect(nextCursorModelStep(tried[1]!, only, build, tried)).toBeNull();
   });
 });
 
@@ -169,6 +234,8 @@ describe('isCursorModelUnavailableError', () => {
     expect(isCursorModelUnavailableError("You've hit your usage limit. Upgrade your plan")).toBe(false);
     expect(isCursorModelUnavailableError('Unauthorized: invalid API key')).toBe(false);
     expect(isCursorModelUnavailableError('The model returned an invalid tool call')).toBe(false);
+    expect(isCursorModelUnavailableError("Model Context Protocol server 'linear' not found")).toBe(false);
+    expect(isCursorModelUnavailableError("You've reached this month's spend. Upgrade your plan")).toBe(false);
     expect(isCursorModelUnavailableError('')).toBe(false);
   });
 });

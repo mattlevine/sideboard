@@ -20,6 +20,13 @@ describe('Grok Build model labels on a lower plan', () => {
     expect(cursorModelLabel('claude-opus-5-5', PAID)).toBe('Opus 5.5');
   });
 
+  it('matches a pinned alias or a different-case id like core does', () => {
+    const withAlias = [...PAID.slice(0, 3), { id: 'claude-opus-5-5', displayName: 'Opus 5.5', aliases: ['opus'] }];
+    expect(cursorModelOffPlan('OPUS', withAlias)).toBe(false);
+    expect(cursorModelLabel('opus', withAlias)).toBe('Opus 5.5');
+    expect(cursorModelLabel('Grok-4.7', PLUS)).toBe('Grok 4.7');
+  });
+
   it('does not guess before the list loads', () => {
     expect(cursorModelOffPlan('claude-opus-5-5', null)).toBe(false);
     expect(cursorPlanFallbackModel([])).toBeNull();
