@@ -39,3 +39,24 @@ xcrun simctl openurl booted "exp://127.0.0.1:<port>"
 
 - Phone shots: `site/phone/*.png`, 1206×2622, from the simulator. Not an HTML mock.
 - Marketing kanban: `site/board.png`. Crop the window only. Do not resize the pixels.
+- Marketing desktop: `site/desktop.png`, the same window size as the board.
+
+## Reshooting the marketing set
+
+1. Stop the Dev app, then seed its store with the site story (nine workspaces
+   across every column, an orchestration question): `python3
+   .claude/skills/phone-screenshots/marketing-seed.py "$PWD"`. The script moves
+   the current chats to `.context/.sideboard/marketing-seed/backup-<stamp>/`.
+   Put them back when you are done. Every seeded chat is idle or blocked, so no
+   agent starts.
+2. The window opens at 1280×840 and the agent cannot resize it. For the shots,
+   set `width: 1360, height: 860` in `createWindow` (`apps/desktop/src/main/index.ts`),
+   start Dev, and revert before commit.
+3. Capture the window itself, without the desktop around it:
+   `screencapture -o -x -l <id> out.png`, where `<id>` is the first column of
+   `osascript -l JavaScript .claude/skills/phone-screenshots/window-id.js Electron`
+   (columns: id, width, height, x, y, pid). Clicks use x and y plus the point in the window.
+4. Phone: rerun the seed with `MKT_PHONE=1`, so the list shot has one Needs you
+   card. Use `xcrun simctl status_bar booted override --time 9:41 …`, take full-size shots with
+   `xcrun simctl io booted screenshot` (not a resized copy), then clear the override and show the Expo button again.
+5. Bump the `?v=` on each image in `site/index.html`, and fix `width`/`height` and the alt text to match.
