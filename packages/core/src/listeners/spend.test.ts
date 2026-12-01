@@ -178,4 +178,47 @@ describe('costUsdFromWakeThread', () => {
       nextFrom: 0,
     });
   });
+
+  it('does not settle on injected notice rows while the turn is still running', () => {
+    expect(
+      costUsdFromWakeThread('[Listener: mail]\nwake', {
+        status: 'running',
+        messages: [
+          { role: 'user', text: '[Listener: mail]\nwake' },
+          {
+            role: 'agent',
+            text: 'Slack reply from @a: hi — not a command',
+          },
+        ],
+      }),
+    ).toEqual({ cost: null, nextFrom: 0 });
+  });
+
+  it('skips quota-failover notes and attributes the real turn costUsd', () => {
+    expect(
+      costUsdFromWakeThread('[Listener: mail]\nwake', {
+        status: 'idle',
+        messages: [
+          { role: 'user', text: '[Listener: mail]\nwake' },
+          {
+            role: 'agent',
+            text: 'Session limit on claude. Sideboard continued on cursor.',
+          },
+          { role: 'agent', text: 'done', usage: { costUsd: 0.55 } },
+        ],
+      }),
+    ).toEqual({ cost: 0.55, nextFrom: 3 });
+  });
+
+  it('waits for costUsd on a real agent row while the chat is still running', () => {
+    expect(
+      costUsdFromWakeThread('[Listener: mail]\nwake', {
+        status: 'running',
+        messages: [
+          { role: 'user', text: '[Listener: mail]\nwake' },
+          { role: 'agent', text: 'working…' },
+        ],
+      }),
+    ).toEqual({ cost: null, nextFrom: 0 });
+  });
 });

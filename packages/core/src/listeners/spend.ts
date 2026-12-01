@@ -15,6 +15,7 @@ import { parseOrderSpendLimit } from '../order/order-spend.js';
 import { appDataDir } from '../store/paths.js';
 import { writePrivateFile } from '../store/private-file.js';
 import { readThread } from '../store/thread-store.js';
+import { isNonTurnAgentText } from '../threads/injected-notices.js';
 
 /** Same as discover.listenerKey — kept local to avoid a discover↔spend cycle. */
 function listenerKey(repoPath: string, id: string): string {
@@ -45,7 +46,12 @@ type SpentStore = {
 
 type WakeThreadView = {
   status: string;
-  messages: Array<{ role: string; text: string; usage?: { costUsd?: number } }>;
+  messages: Array<{
+    role: string;
+    text: string;
+    origin?: string;
+    usage?: { costUsd?: number };
+  }>;
 };
 
 export function listenerSpentPath(): string {
@@ -183,7 +189,16 @@ export function costUsdFromWakeThread(
     }
     return { cost: 0, nextFrom: start };
   }
-  const agentIdx = msgs.findIndex((m, i) => i > wakeIdx && m.role === 'agent');
+  // Skip injected Slack notices / quota notes / continue keep-alives — they are
+  // not the billed wake turn. Settling on them drops the pending reservation.
+  let agentIdx = -1;
+  for (let i = wakeIdx + 1; i < msgs.length; i++) {
+    const m = msgs[i]!;
+    if (m.role !== 'agent') continue;
+    if (isNonTurnAgentText(m.text, m.origin)) continue;
+    agentIdx = i;
+    break;
+  }
   if (agentIdx < 0) {
     if (thread.status === 'running' || thread.status === 'queued') {
       return { cost: null, nextFrom: start };
@@ -191,9 +206,14 @@ export function costUsdFromWakeThread(
     return { cost: 0, nextFrom: wakeIdx + 1 };
   }
   const cost = msgs[agentIdx]?.usage?.costUsd;
-  const add =
-    typeof cost === 'number' && Number.isFinite(cost) && cost > 0 ? cost : 0;
-  return { cost: add, nextFrom: agentIdx + 1 };
+  if (typeof cost === 'number' && Number.isFinite(cost) && cost > 0) {
+    return { cost, nextFrom: agentIdx + 1 };
+  }
+  // Real agent row is present but costUsd has not landed yet — wait while live.
+  if (thread.status === 'running' || thread.status === 'queued') {
+    return { cost: null, nextFrom: start };
+  }
+  return { cost: 0, nextFrom: agentIdx + 1 };
 }
 
 /** Fold finished pending wakes into spentUsd; leave in-flight rows. */
