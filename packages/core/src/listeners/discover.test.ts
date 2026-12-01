@@ -9,6 +9,7 @@ import {
   LISTENER_EXPIRE,
   LISTENER_FILTER,
   LISTENER_RUN,
+  LISTENER_SPEND,
 } from './discover.js';
 
 describe('discoverRepoListeners', () => {
@@ -42,6 +43,7 @@ describe('discoverRepoListeners', () => {
         scriptPath: script,
         expiresAt: null,
         filterPath: null,
+        spendLimitUsd: null,
       },
     ]);
     expect(listenerKey(repo, 'mail-watch')).toBe(`${repo}#mail-watch`);
@@ -73,6 +75,19 @@ describe('discoverRepoListeners', () => {
     expect(found[0]?.filterPath).toBe(filter);
   });
 
+
+  it('reads a sibling spend file into spendLimitUsd', () => {
+    const repo = fixture('spend');
+    const dir = join(repo, LISTENERS_DIR, 'capped');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, LISTENER_RUN), 'echo\n');
+    writeFileSync(join(dir, LISTENER_SPEND), '{"spendLimitUsd": 2.5}\n');
+
+    const found = discoverRepoListeners([{ path: repo, name: 'R' }]);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.spendLimitUsd).toBe(2.5);
+  });
+
   it('treats invalid expire bodies as unbounded', () => {
     const repo = fixture('bad-expire');
     const dir = join(repo, LISTENERS_DIR, 'x');
@@ -100,16 +115,21 @@ describe('discoverRepoListeners', () => {
         path === '/repo/.sideboard/listeners' ||
         path === '/repo/.sideboard/listeners/ci/run' ||
         path === '/repo/.sideboard/listeners/ci/expire' ||
-        path === '/repo/.sideboard/listeners/ci/filter',
+        path === '/repo/.sideboard/listeners/ci/filter' ||
+        path === '/repo/.sideboard/listeners/ci/spend',
       listDirs: () => ['ci'],
       isFile: () => true,
-      readText: (path) =>
-        path.endsWith('/expire') ? '2027-01-01T00:00:00.000Z' : '',
+      readText: (path) => {
+        if (path.endsWith('/expire')) return '2027-01-01T00:00:00.000Z';
+        if (path.endsWith('/spend')) return '{"spendLimitUsd": 1}';
+        return '';
+      },
     });
     expect(found).toHaveLength(1);
     expect(found[0]?.id).toBe('ci');
     expect(found[0]?.scriptPath).toBe('/repo/.sideboard/listeners/ci/run');
     expect(found[0]?.expiresAt).toBe('2027-01-01T00:00:00.000Z');
     expect(found[0]?.filterPath).toBe('/repo/.sideboard/listeners/ci/filter');
+    expect(found[0]?.spendLimitUsd).toBe(1);
   });
 });

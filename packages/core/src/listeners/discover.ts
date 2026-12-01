@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseListenerExpire } from './expire.js';
+import { parseListenerSpend } from './spend.js';
 
 /** Repo-owned listener scripts live beside skills under `.sideboard/listeners/`. */
 export const LISTENERS_DIR = '.sideboard/listeners';
@@ -13,6 +14,9 @@ export const LISTENER_EXPIRE = 'expire';
 
 /** Agent-writable gate script; stdin = event line, exit 0 keeps. */
 export const LISTENER_FILTER = 'filter';
+
+/** Agent-writable USD cap (spendLimitUsd); host refuses wakes at/over spent. */
+export const LISTENER_SPEND = 'spend';
 
 export interface DiscoveredListener {
   /** Folder name under `.sideboard/listeners/`. */
@@ -33,6 +37,11 @@ export interface DiscoveredListener {
    * Missing filter keeps every line (current behavior).
    */
   filterPath: string | null;
+  /**
+   * Positive USD cap on wakes this listener starts.
+   * Null when no valid `spend` file is present (unlimited).
+   */
+  spendLimitUsd: number | null;
 }
 
 export type WorkspaceRow = { path: string; name: string };
@@ -42,6 +51,7 @@ export type WorkspaceRow = { path: string; name: string };
  * Missing folders and non-files are skipped; id is the directory name.
  * Optional sibling `expire` (ISO until) is parsed into expiresAt.
  * Optional sibling `filter` path is surfaced as filterPath.
+ * Optional sibling `spend` (spendLimitUsd) is parsed into spendLimitUsd.
  */
 export function discoverRepoListeners(
   workspaces: WorkspaceRow[],
@@ -101,6 +111,15 @@ export function discoverRepoListeners(
       const filterCandidate = join(root, trimmed, LISTENER_FILTER);
       const filterPath =
         exists(filterCandidate) && isFile(filterCandidate) ? filterCandidate : null;
+      const spendPath = join(root, trimmed, LISTENER_SPEND);
+      let spendLimitUsd: number | null = null;
+      if (exists(spendPath) && isFile(spendPath)) {
+        try {
+          spendLimitUsd = parseListenerSpend(readText(spendPath));
+        } catch {
+          spendLimitUsd = null;
+        }
+      }
       out.push({
         id: trimmed,
         repoPath,
@@ -108,6 +127,7 @@ export function discoverRepoListeners(
         scriptPath,
         expiresAt,
         filterPath,
+        spendLimitUsd,
       });
     }
   }
