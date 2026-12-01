@@ -89,3 +89,13 @@ export function AgentKindIcon({
     </View>
   );
 }
+
+/** Composer mic: stroke capsule, cradle, and stem. Same stroke weight as the desktop icons. */
+export function MicIcon({ color = palette.text, size = 16 }: { color?: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+      <Path d="M8 2.2a2 2 0 0 1 2 2v3.6a2 2 0 0 1-4 0V4.2a2 2 0 0 1 2-2Z" stroke={color} strokeWidth={1.4} />
+      <Path d="M4.2 7.6a3.8 3.8 0 0 0 7.6 0M8 11.4v2.4" stroke={color} strokeWidth={1.4} strokeLinecap="round" />
+    </Svg>
+  );
+}

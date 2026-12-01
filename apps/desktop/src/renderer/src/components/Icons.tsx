@@ -1,0 +1,95 @@
+/**
+ * Small stroke icons for chrome buttons. One size (16 viewBox, 1.4 stroke,
+ * round caps) so sidebar and toolbar icons read as one set. Prefer these to
+ * CSS-drawn glyphs for new chrome.
+ */
+import type { ReactNode } from 'react';
+
+function StrokeIcon({ size = 14, children }: { size?: number; children: ReactNode }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
+
+/** Three narrowing lines: filter / search within a list. */
+export function FilterIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M2.5 4h11M4.5 8h7M6.5 12h3" />
+    </StrokeIcon>
+  );
+}
+
+/** Two sliders: view options (show / sort). */
+export function ViewOptionsIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M2.5 5h6.4M12.1 5h1.4M2.5 11h1.4M7.1 11h6.4" />
+      <circle cx="10.5" cy="5" r="1.6" />
+      <circle cx="5.5" cy="11" r="1.6" />
+    </StrokeIcon>
+  );
+}
+
+export function PlusIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M8 3v10M3 8h10" />
+    </StrokeIcon>
+  );
+}
+
+/** Square with a pen: start something new (Create). */
+export function ComposeIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M7.5 2.75H4A1.25 1.25 0 0 0 2.75 4v8A1.25 1.25 0 0 0 4 13.25h8A1.25 1.25 0 0 0 13.25 12V8.5" />
+      <path d="M11.6 2.4a1.27 1.27 0 0 1 1.8 1.8L8.2 9.4 6 10l.6-2.2z" />
+    </StrokeIcon>
+  );
+}
+
+export function RefreshIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M13 8a5 5 0 1 1-1.46-3.54" />
+      <path d="M13 2.75V5.5h-2.75" />
+    </StrokeIcon>
+  );
+}
+
+/** One node feeding three: orchestration (a coordinator and its agents). */
+export function OrchestrationIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <circle cx="8" cy="3.75" r="1.75" />
+      <circle cx="3.25" cy="12.25" r="1.5" />
+      <circle cx="8" cy="12.25" r="1.5" />
+      <circle cx="12.75" cy="12.25" r="1.5" />
+      <path d="M8 5.5v5.25M7 5.2 3.9 10.8M9 5.2l3.1 5.6" />
+    </StrokeIcon>
+  );
+}
+
+/** Tray with an incoming slot: things waiting on you. */
+export function NeedsYouIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M2.5 9.5 4.2 3.5h7.6l1.7 6v3h-11z" />
+      <path d="M2.5 9.5h3.2l.8 1.5h3l.8-1.5h3.2" />
+    </StrokeIcon>
+  );
+}

@@ -18,8 +18,10 @@ import {
   type WorktreeSortMode,
 } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
-import { WorktreeOwnershipFilter } from './WorktreeOwnershipFilter';
-import { WorktreeSortSelect } from './WorktreeSortSelect';
+import { ComposeIcon, FilterIcon, NeedsYouIcon, OrchestrationIcon, PlusIcon } from './Icons';
+import type { AppView } from '../lib/app-view';
+import { useNeedsYouCount } from '../lib/needs-you-reviews';
+import { SidebarViewMenu } from './SidebarViewMenu';
 import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
 import { isGroupUnread } from '../lib/unread-worktrees';
 import { pickWorktreeChat } from '../lib/worktree-tabs';
@@ -27,19 +29,20 @@ import { useCaffeinateHold } from '../lib/caffeinate-tab';
 import { BrandMark } from './BrandMark';
 import { CaffeinateBadge } from './CaffeinateBadge';
 import type { NewChatTabOptions } from './ChatTabs';
-import { ProjectsBrowserModal, ProjectsExpandIcon } from './ProjectsBrowserModal';
+import { ProjectsBrowserModal } from './ProjectsBrowserModal';
 import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
 
 interface Props {
   threads: Thread[];
   selectedId: string | null;
-  view: 'board' | 'thread' | 'automations' | 'orchestration';
+  view: AppView;
   multiSelected: Set<string>;
   repoPath: string;
   /** Registered workspaces (show even with zero threads). */
   workspaces?: Array<{ path: string; name: string }>;
   onShowBoard: () => void;
+  onShowNeedsYou: () => void;
   onShowAutomations: () => void;
   onSelect: (id: string, multi: boolean) => void;
   onNew: (repoPath?: string, mode?: 'quick' | 'orchestration') => void;
@@ -90,6 +93,7 @@ export function Sidebar({
   repoPath,
   workspaces = [],
   onShowBoard,
+  onShowNeedsYou,
   onShowAutomations,
   onSelect,
   onNew,
@@ -113,6 +117,7 @@ export function Sidebar({
   onSetWorkspaceTags,
 }: Props) {
   const caffeinateHold = useCaffeinateHold();
+  const needsYouCount = useNeedsYouCount(threads);
   const [filterOpen, setFilterOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [filter, setFilter] = useState('');
@@ -250,6 +255,15 @@ export function Sidebar({
           <BrandMark size="sm" />
           <span className="brand-name">Sideboard</span>
           {caffeinateHold?.appCaffeinated ? <CaffeinateBadge /> : null}
+          <button
+            type="button"
+            className="icon-btn brand-create-btn"
+            title="Create a workspace"
+            aria-label="Create a workspace"
+            onClick={() => onNew(repoPath || undefined)}
+          >
+            <ComposeIcon size={15} />
+          </button>
         </div>
         <nav className="sidebar-nav">
           <button
@@ -275,15 +289,26 @@ export function Sidebar({
           </button>
           <button
             type="button"
+            className={`sidebar-nav-btn${view === 'needs-you' ? ' active' : ''}`}
+            onClick={onShowNeedsYou}
+          >
+            <span className="nav-glyph" aria-hidden>
+              <NeedsYouIcon />
+            </span>
+            Needs you
+            {needsYouCount > 0 ? (
+              <span className="needs-you-count sidebar-nav-count" aria-label={`${needsYouCount} waiting`}>
+                {needsYouCount}
+              </span>
+            ) : null}
+          </button>
+          <button
+            type="button"
             className={`sidebar-nav-btn${view === 'automations' ? ' active' : ''}`}
             onClick={onShowAutomations}
           >
             <span className="nav-glyph clock" aria-hidden />
             Automations
-          </button>
-          <button type="button" className="sidebar-nav-btn" onClick={() => onNew(repoPath || undefined)}>
-            <span className="nav-glyph plus" aria-hidden />
-            Create
           </button>
         </nav>
       </div>
@@ -301,24 +326,25 @@ export function Sidebar({
                   <button
                     type="button"
                     className="workspace-name-btn"
-                    title="Add agent"
+                    title="Start an orchestration"
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
-                    <span className="workspace-glyph" aria-hidden />
+                    <span className="orchestration-glyph" aria-hidden>
+                      <OrchestrationIcon size={14} />
+                    </span>
                     <span className="workspace-name">Orchestration</span>
                   </button>
                   <button
                     type="button"
                     className="icon-btn"
-                    title="Add agent"
+                    title="Start an orchestration"
+                    aria-label="Start an orchestration"
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
-                    +
+                    <PlusIcon size={13} />
                   </button>
                 </div>
-                <div className="thread-meta" style={{ padding: '4px 8px' }}>
-                  No agents — use +
-                </div>
+                <div className="sidebar-empty-note">No orchestrations yet</div>
               </>
             ) : (
               <div className="worktree-block">
@@ -347,48 +373,40 @@ export function Sidebar({
         )}
 
         <div className="projects-header">
-          <span className="section-label projects-label">Projects</span>
+          <button
+            type="button"
+            className="section-label projects-label"
+            title="View all projects"
+            aria-haspopup="dialog"
+            onClick={() => setProjectsOpen(true)}
+          >
+            Projects
+          </button>
           <div className="projects-actions">
             <button
               type="button"
               className={`icon-btn${filterOpen || tagFilters.length > 0 ? ' active' : ''}`}
               title="Filter projects and tags"
+              aria-label="Filter projects and tags"
               onClick={() => setFilterOpen((v) => !v)}
             >
-              <span className="filter-glyph" aria-hidden />
+              <FilterIcon />
             </button>
-            {onOwnershipChange ? (
-              <WorktreeOwnershipFilter
-                variant="icon"
-                value={ownership}
-                onChange={onOwnershipChange}
-                githubLogin={githubLogin}
-              />
-            ) : null}
-            {onWorktreeSortChange ? (
-              <WorktreeSortSelect
-                variant="icon"
-                value={worktreeSort}
-                onChange={onWorktreeSortChange}
-              />
-            ) : null}
+            <SidebarViewMenu
+              ownership={ownership}
+              onOwnershipChange={onOwnershipChange}
+              sort={worktreeSort}
+              onSortChange={onWorktreeSortChange}
+              githubLogin={githubLogin}
+            />
             <button
               type="button"
               className="icon-btn"
               title="Add project"
+              aria-label="Add project"
               onClick={onPickRepo}
             >
-              <span className="folder-plus-glyph" aria-hidden />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              title="View projects"
-              aria-label="View projects"
-              aria-haspopup="dialog"
-              onClick={() => setProjectsOpen(true)}
-            >
-              <ProjectsExpandIcon />
+              <PlusIcon />
             </button>
           </div>
         </div>
@@ -506,16 +524,13 @@ export function Sidebar({
                 type="button"
                 className="icon-btn"
                 title={`New workspace in ${repoName(path)}`}
+                aria-label={`New workspace in ${repoName(path)}`}
                 onClick={() => onNew(path)}
               >
-                +
+                <PlusIcon size={13} />
               </button>
             </div>
-            {repoThreads.length === 0 && (
-              <div className="thread-meta" style={{ padding: '4px 8px' }}>
-                No workspaces
-              </div>
-            )}
+            {repoThreads.length === 0 && <div className="sidebar-empty-note">No workspaces yet</div>}
             {groups.map((group) => {
               const primary =
                 pickWorktreeChat(group, selectedId) ?? group[0]!;

@@ -30,6 +30,29 @@ In a Sideboard worktree, setup and agent env already point `pnpm install` at `.c
 
 A change to a screen a person sees is judged for visual design as well as behavior: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface. Computer use (Settings → Advanced, off by default) is how an agent looks at and drives the running app. Clicks and scrolls use screen points. The screenshot result includes scale, and scroll is a wheel event at that point. A browser tab is not the Electron window.
 
+Desktop chrome rules (`apps/desktop/src/renderer/src/styles/global.css`):
+
+- Type, corner radius, and weight come from the `:root` tokens: `--text-2xs`…`--text-xl` (10 / 11 / 12 / 13 / 15 / 18px), `--radius-xs`…`--radius-pill`, and weights 400 / 500 / 600. Do not add a new px size or radius. Chat text keeps `--font-size-chat`.
+- One filled blue `button.primary` per view, for the main action. Routine edits ("Change", "Refresh") are plain buttons; toolbar extras use `.toolbar-ghost-btn`. The composer's Send, Create, and Approve stay the white composer style.
+- Chrome icons are the stroke SVGs in `components/Icons.tsx`, not CSS-drawn glyphs.
+- A label says a thing once. Do not repeat a count, title, or status that the tab, column, or card header already shows. The sidebar's pull request badges are a state ladder (new, draft, waiting for review, someone else's pull request, approved, merged), not repeats of the Board columns: they say whose move it is, so every step keeps its badge on desktop and phone.
+- The sidebar's git hover card opens at once on hover. People hover workspace rows to recall git state, so a delay there is a cost, not polish.
+- Needs you is a sidebar nav item under Board with a count, so what waits on you shows from every view. It opens its own view (`AppView` `needs-you`). The Board header has no view tabs, and the Needs you view keeps only Refresh. The review count comes from one shared poll (`lib/needs-you-reviews.ts`).
+- Settings descriptions are one plain line about what the person gets. Implementation detail (config keys, MCP, Conductor names) goes in the docs.
+
+Phone rules (`apps/mobile`):
+
+- The phone has no side column. A document the desktop opens there — `present_artifact`, the presented plan, each `show_plan` document — is an `sb-artifact` chip in the transcript (`packages/core/src/remote/phone-artifact.ts`). A new desktop pane that holds content needs a chip here too.
+- Anything a person can approve on the phone, they can read on the phone first: a plan card has Read plan beside Approve, and the open chat pins Approve under the plan.
+- A failed chat shows why (`lastError`) in the open chat and on its row.
+- A Needs you item is answered in one place: the Needs you section. Its row under Projects is a plain row.
+- List rows carry no per-row buttons. Archive is a long press (and a VoiceOver action) on the row, or ⋯ in the open chat. Repeating add buttons are a compact +.
+- A status line shows only when it says something: Running or Error. Idle is the default; Needs you is the section and the yellow edge.
+- Previews are prose (`phonePreviewText`), not markdown source. Composer placeholders fit one line. The composer model chip shows the agent icon and the model only, so Plan stays in view.
+- Pure display rules live in `apps/mobile/phone-display.ts` or `labels.ts` so core tests can import them without react-native.
+
+To review a busy screen with real-looking content, seed the per-worktree dev store (`.sideboard/dev-app-data/threads/*.json`, `order.json`) with idle or failed chats only. A `running` or `queued` chat makes the dev app start an agent.
+
 ## Docs
 
 - User-facing behavior (CLI, MCP, Slack URLs, install, process skills): update `README.md`, the matching file under `docs/`, and `site/` (marketing + `/docs/`) when the public story changes.

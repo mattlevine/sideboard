@@ -7,6 +7,7 @@ import { isGroupUnread } from '../lib/unread-worktrees';
 import { pickWorktreeChat } from '../lib/worktree-tabs';
 import type { NewChatTabOptions } from './ChatTabs';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
+import type { AppView } from '../lib/app-view';
 
 export type ProjectsBrowserRepo = {
   path: string;
@@ -32,22 +33,6 @@ function projectForSelection(
     if (hit) return hit.path;
   }
   return repos[0]?.path ?? '';
-}
-
-/** Outward arrows: open the narrow sidebar list in a larger window. */
-export function ProjectsExpandIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M9.2 2.5H13.5V6.8M6.8 13.5H2.5V9.2M13.2 2.8 9.4 6.6M2.8 13.2l3.8-3.8"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }
 
 /**
@@ -77,7 +62,7 @@ export function ProjectsBrowserModal({
 }: {
   repos: ProjectsBrowserRepo[];
   selectedId: string | null;
-  view: 'board' | 'thread' | 'automations' | 'orchestration';
+  view: AppView;
   multiSelected: Set<string>;
   archivingIds: Set<string>;
   githubLogin?: string | null;

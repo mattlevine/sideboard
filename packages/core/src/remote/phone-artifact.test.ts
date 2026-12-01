@@ -81,6 +81,57 @@ describe('phoneArtifactText', () => {
   });
 });
 
+describe('plans and show_plan on the phone', () => {
+  const plan: MessagePart = {
+    type: 'tool',
+    id: 'p1',
+    name: 'mcp__sideboard__present_plan',
+    status: 'done',
+    input: { title: 'Answer from the phone', content: '# Answer from the phone\n\n1. Send the pick as a user turn.' },
+  };
+  const shown: MessagePart = {
+    type: 'tool',
+    id: 's1',
+    name: 'mcp__sideboard__show_plan',
+    status: 'done',
+    input: {},
+    result: JSON.stringify({
+      ok: true,
+      artifacts: [{ title: 'Polish pass', type: 'html', content: html }],
+    }),
+  };
+
+  it('adds a chip for the presented plan and for each show_plan document', () => {
+    const out = phoneArtifactText('The plan is open in the side column.', [plan, shown]);
+    expect(out).toContain('```sb-artifact\nAnswer from the phone\n');
+    expect(out).toContain('```sb-artifact\nPolish pass\n');
+  });
+
+  it('opens the same documents the chips name', () => {
+    const docs = phoneArtifactDocuments([{ text: '', parts: [plan, shown] }]);
+    expect(docs.map((doc) => [doc.title, doc.kind])).toEqual([
+      ['Answer from the phone', 'markdown'],
+      ['Polish pass', 'html'],
+    ]);
+    const reply = phoneArtifactReply(docs, { title: 'Polish pass', hint: artifactHint(html) });
+    expect(reply?.content).toBe(html);
+  });
+
+  it('skips a failed show_plan', () => {
+    const failed: MessagePart = { ...shown, status: 'error', result: 'Plan not found' } as MessagePart;
+    expect(phoneArtifactText('Done.', [failed])).toBe('Done.');
+  });
+});
+
+describe('component fences', () => {
+  it('leaves a TSX snippet as code and opens a default-exported module', () => {
+    const snippet = '```tsx\n<button className="brand-create-btn" onClick={onCreate}>New</button>\n```';
+    expect(phoneArtifactText(snippet)).toBe(snippet);
+    const module = '```tsx\nexport default function Card() {\n  return <div className="card">Hello there</div>;\n}\n```';
+    expect(phoneArtifactText(module)).toContain('```sb-artifact\nCard\n');
+  });
+});
+
 describe('parseOpenArtifact', () => {
   it('requires a title and keeps an optional hint', () => {
     expect(parseOpenArtifact({ title: 'Dashboard', hint: '<!DOCTYPE html>' }, 'chat-1')).toEqual({

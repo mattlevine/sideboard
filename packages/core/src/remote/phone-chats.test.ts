@@ -21,6 +21,7 @@ import {
   listPhoneSidebar,
   openPhoneChat,
   phonePlanApproveText,
+  phonePreviewText,
   takePhoneControl,
 } from './phone-chats.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
@@ -236,6 +237,23 @@ describe('phone orchestration chats', () => {
     expect(history.total).toBe(1);
     expect(history.next).toBeUndefined();
     expect(history.chats[0]).toMatchObject({ where: 'Orchestration', agent: 'claude', title: created.chat.title });
+  });
+
+  it('sends why a failed chat stopped, and only while it is failed', () => {
+    const thread = createEmptyThread({
+      title: 'relay',
+      sourceType: 'branch',
+      sourceRef: 'relay',
+      branchName: 'thread/relay',
+      worktreePath: '/tmp/sideboard-relay',
+      repoPath: '/tmp/sideboard',
+      agent: 'claude',
+    });
+    writeThread(thread);
+    updateThread(thread.id, { status: 'error', lastError: 'Worktree missing on disk' });
+    expect(openPhoneChat(thread.id)?.chat.lastError).toBe('Worktree missing on disk');
+    updateThread(thread.id, { status: 'idle' });
+    expect(openPhoneChat(thread.id)?.chat.lastError).toBeUndefined();
   });
 
   it('lists project worktrees beside orchestration', () => {
@@ -708,5 +726,16 @@ describe('phone orchestration chats', () => {
       text: 'Submitted the schema form "Publish post".',
       fields: [{ name: 'title', label: 'Title', type: 'string', required: true, value: 'Hello' }],
     });
+  });
+});
+
+describe('phonePreviewText', () => {
+  it('reads as prose, without markdown marks', () => {
+    expect(phonePreviewText('Two need you: the **empty-state** question and `SidebarViewMenu`.')).toBe(
+      'Two need you: the empty-state question and SidebarViewMenu.',
+    );
+    expect(phonePreviewText('- [PR #12](https://x/12) is ready\n## Next')).toBe('PR #12 is ready Next');
+    expect(phonePreviewText('Done.\n\n```sb-artifact\nSidebar mock\nabc\n```')).toBe('Done. Sidebar mock');
+    expect(phonePreviewText('snake_case_name stays')).toBe('snake_case_name stays');
   });
 });

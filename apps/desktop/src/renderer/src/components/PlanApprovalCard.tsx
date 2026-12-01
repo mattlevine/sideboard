@@ -7,6 +7,15 @@ interface Props {
   onOpenFile?: (path: string) => void;
 }
 
+/** Drop a leading heading that only repeats the card title. */
+export function withoutRepeatedTitle(content: string, title: string): string {
+  const match = /^\s*#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*(?:\r?\n|$)/.exec(content);
+  if (!match) return content;
+  const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (norm(match[1]!) !== norm(title)) return content;
+  return content.slice(match[0].length).replace(/^\s*\n/, '');
+}
+
 /**
  * In-chat plan document (presentation only).
  * Approve / Hand off / Copy live in the composer so users can add notes.
@@ -36,7 +45,7 @@ export function PlanApprovalCard({
         )}
       </div>
       <div className="plan-approval-body">
-        <MarkdownMessage text={content} />
+        <MarkdownMessage text={withoutRepeatedTitle(content, title)} />
       </div>
     </div>
   );

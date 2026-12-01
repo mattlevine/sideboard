@@ -18,6 +18,7 @@ import { ActivityMark } from './ActivityMark';
 import { ToolDiffPopover } from './ToolDiffPopover';
 import { ToolRowFooter } from './McpAppFrame';
 import { isHiddenChatTool, isVisibleMcpAppPart, persistentTracePartIndexes, phaseDurationMs, splitTurnPhases } from '../lib/turn-phases';
+import { toolChipLabel, toolChips } from '../lib/tool-label';
 
 type ToolPart = Extract<MessagePart, { type: 'tool' }>;
 
@@ -151,34 +152,6 @@ function traceHeader(
   const spanMs = phaseDurationMs(parts) ?? fallbackMs;
   if (hasWork) return { text: workLabel(spanMs) };
   return { text: thoughtLabel(spanMs) };
-}
-
-function toolChips(parts: MessagePart[], streaming = false): ToolPart[] {
-  const tools = parts.filter((p): p is ToolPart => p.type === 'tool');
-  if (streaming) {
-    const running = tools.filter((t) => t.status === 'running');
-    if (running.length) {
-      const seen = new Set<string>();
-      return running.filter((t) => {
-        if (seen.has(t.id)) return false;
-        seen.add(t.id);
-        return true;
-      }).slice(-4);
-    }
-  }
-  const edits = tools.filter(
-    (t) =>
-      Boolean(t.filePath) ||
-      /edit|write|apply|multi.?edit/i.test(t.name),
-  );
-  const list = edits.length > 0 ? edits : tools.slice(-4);
-  const seen = new Set<string>();
-  return list.filter((t) => {
-    const key = t.filePath ?? `${t.name}:${t.detail ?? ''}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }
 
 function nestedInsight(kids: MessagePart[], live: boolean): string | null {
@@ -744,7 +717,7 @@ export function AgentMessage({
                     <span className="tool-chip-name">{a.title}</span>
                   </button>
                 ))}
-              {chips.map((t) => (
+              {chips.map(({ part: t, count }) => (
                 <button
                   key={t.id}
                   type="button"
@@ -759,8 +732,9 @@ export function AgentMessage({
                     </span>
                   )}
                   <span className="tool-chip-name">
-                    {t.filePath ? basename(t.filePath) : t.name}
+                    {t.filePath ? basename(t.filePath) : toolChipLabel(t.name)}
                   </span>
+                  {count > 1 ? <span className="tool-chip-count">×{count}</span> : null}
                   {hasCodeDiff(t) &&
                     (t.additions != null || t.deletions != null) && (
                     <span className="tool-chip-diff">

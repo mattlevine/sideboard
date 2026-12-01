@@ -16,7 +16,7 @@ import {
 import { personNeedsYouBlock, visibleAgentBlock } from '../lib/home-board';
 import { useLiveThread } from '../lib/live-paint-context';
 import { connectedOrchestrator } from '../lib/connected-orchestrator';
-import { isGlobalThread, isOrchestratorThread } from '../lib/global-workspace';
+import { isOrchestratorThread } from '../lib/global-workspace';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
 import { ThreadPanel } from './ThreadPanel';
 
@@ -257,7 +257,6 @@ export function OrchestratorPanel({
   onClosePrPage,
   onScheduleThis,
 }: Props) {
-  const global = isGlobalThread(thread);
   const [orderBoard, setOrderBoard] = useState<OrderBoard | null>(null);
   const [expanded, setExpanded] = useState(false);
 
@@ -339,23 +338,15 @@ export function OrchestratorPanel({
     if (rosterChildren.length === 0) return null;
     const running = countStatus(rosterChildren, 'running');
     const queued = countStatus(rosterChildren, 'queued');
-    const idle = countStatus(rosterChildren, 'idle');
     const error = countStatus(rosterChildren, 'error');
+    // Needs you / Blocked show as the highlighted chip beside this text, not here too.
     const parts = [
-      `${rosterChildren.length}`,
       running ? `${running} running` : null,
       queued ? `${queued} queued` : null,
-      idle && !running && !queued ? `${idle} idle` : null,
-      error ? `${error} error` : null,
-      needsYouCount
-        ? `${needsYouCount} need${needsYouCount === 1 ? 's' : ''} you`
-        : null,
-      blockedCount
-        ? `${blockedCount} blocked`
-        : null,
+      error ? `${error} failed` : null,
     ].filter(Boolean);
     return parts.join(' · ');
-  }, [rosterChildren, needsYouCount, blockedCount]);
+  }, [rosterChildren]);
 
   const parentQueueCount = thread.queue.length;
   const childList = (
@@ -373,15 +364,16 @@ export function OrchestratorPanel({
               {expanded ? '▾' : '▸'}
             </span>
             <span className="thread-meta">
-              Agents{childSummary ? ` · ${childSummary}` : ''}
+              {rosterChildren.length} agent{rosterChildren.length === 1 ? '' : 's'}
+              {childSummary ? ` · ${childSummary}` : ''}
             </span>
             {needsYouCount > 0 ? (
-              <span className="child-chip-needs" title="An agent is waiting on you">
-                Needs you
+              <span className="child-chip-needs" title="Agents waiting on you">
+                {needsYouCount} need{needsYouCount === 1 ? 's' : ''} you
               </span>
             ) : blockedCount > 0 ? (
-              <span className="child-chip-needs" title="An agent notified the orchestrator">
-                Blocked
+              <span className="child-chip-needs" title="Agents that notified the orchestrator">
+                {blockedCount} blocked
               </span>
             ) : null}
           </button>
@@ -390,7 +382,7 @@ export function OrchestratorPanel({
             <span className="thread-meta">Agents</span>
             {rosterChildren.length === 0 ? (
               <span className="thread-meta">
-                {global ? '(spawn via Sideboard MCP)' : '(none yet)'}
+                none yet
               </span>
             ) : (
               childSummary && <span className="thread-meta">{childSummary}</span>

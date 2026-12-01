@@ -1,7 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View, type TextStyle, type ViewStyle } from 'react-native';
+import {
+  ActionSheetIOS,
+  Alert,
+  Animated,
+  Easing,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
 import { AgentKindIcon, agentKindLabel } from './agent-icons';
 import { agentStatus } from './labels';
+import { rowReason } from './phone-display';
 import {
   PhoneListNeedsYou,
   type PhoneListAsk,
@@ -29,6 +42,8 @@ export type PhoneChat = {
   permission?: PhonePermission | null;
   plan?: PhoneListPlan;
   decision?: PhoneListDecision;
+  /** Why the last turn stopped, while the chat is in error. */
+  lastError?: string;
 };
 
 export type PhonePrBadgeId = 'new' | 'draft' | 'pending' | 'review' | 'approved' | 'merged';
@@ -184,6 +199,23 @@ export function StreamStatus({ verb }: { verb: string }) {
   );
 }
 
+/** Archive lives behind a long press, so each row does not carry its own button. */
+export function confirmArchive(title: string, onArchive: () => void) {
+  if (Platform.OS === 'ios') {
+    ActionSheetIOS.showActionSheetWithOptions(
+      { title, options: ['Archive', 'Cancel'], destructiveButtonIndex: 0, cancelButtonIndex: 1 },
+      (index) => {
+        if (index === 0) onArchive();
+      },
+    );
+    return;
+  }
+  Alert.alert(title, undefined, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Archive', style: 'destructive', onPress: onArchive },
+  ]);
+}
+
 function canAnswerInline(chat: PhoneChat): boolean {
   if (chat.permission?.id) return true;
   if (chat.plan?.text) return true;
@@ -223,59 +255,59 @@ export function ChatRow({
     const timer = setTimeout(() => setHeld(null), 700);
     return () => clearTimeout(timer);
   }, [held]);
+  const working = chat.status === 'running' || chat.status === 'queued';
+  const failed = chat.status === 'error' || chat.status === 'broken';
+  const reason = needsYou ? rowReason(chat.blockedReason, chat.title) : '';
   const main = (
-    <Pressable style={styles.rowMain} onPress={onOpen}>
+    <Pressable
+      style={styles.rowMain}
+      onPress={onOpen}
+      onLongPress={() => confirmArchive(chat.title, onArchive)}
+      delayLongPress={400}
+      accessibilityRole="button"
+      accessibilityHint="Opens the chat. Long press to archive."
+      accessibilityActions={[{ name: 'archive', label: 'Archive' }]}
+      onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName === 'archive') onArchive();
+      }}
+    >
       <View style={styles.titleRow}>
         <AgentKindIcon agent={chat.agent || ''} acpHarness={chat.acpHarness} />
         <Text style={[styles.rowTitle, styles.titleFlex]} numberOfLines={1}>{chat.title}</Text>
       </View>
-      <Text style={[styles.preview, needsYou ? styles.previewNeed : null]} numberOfLines={2}>
-        {needsYou ? chat.blockedReason : chat.preview || 'No messages yet'}
-      </Text>
-      <View style={styles.statusRow}>
-        <View
-          style={[
-            styles.dot,
-            needsYou
-              ? styles.dotWarn
-              : chat.status === 'running' || chat.status === 'queued'
-                ? styles.dotRun
-                : chat.status === 'error' || chat.status === 'broken'
-                  ? styles.dotErr
-                  : styles.dotOff,
-          ]}
-        />
-        <Text style={styles.status}>{needsYou ? 'Needs you' : agentStatus(chat.status)}</Text>
-      </View>
-    </Pressable>
-  );
-  const archive = (
-    <Pressable
-      style={styles.ghost}
-      onPress={onArchive}
-      accessibilityRole="button"
-      accessibilityLabel={`Archive ${chat.title}. It stays in History.`}
-    >
-      <Text style={styles.ghostText}>Archive</Text>
+      {needsYou && reason ? (
+        <Text style={[styles.preview, styles.previewNeed]} numberOfLines={2}>
+          {reason}
+        </Text>
+      ) : !needsYou ? (
+        <Text style={styles.preview} numberOfLines={2}>
+          {chat.preview || 'No messages yet'}
+        </Text>
+      ) : null}
+      {working || failed ? (
+        <View style={styles.statusRow}>
+          <View style={[styles.dot, working ? styles.dotRun : styles.dotErr]} />
+          <Text style={[styles.status, styles.titleFlex]} numberOfLines={1}>
+            {failed && chat.lastError ? `${agentStatus(chat.status)} · ${chat.lastError}` : agentStatus(chat.status)}
+          </Text>
+        </View>
+      ) : null}
     </Pressable>
   );
   if (!inline || !onAnswer || !onDecide) {
     return (
       <View style={styles.row}>
         {main}
-        {archive}
       </View>
     );
   }
   return (
     <View style={[styles.row, rowStyle.stack]}>
-      <View style={rowStyle.top}>
-        {main}
-        {archive}
-      </View>
+      {main}
       <PhoneListNeedsYou
         chat={view}
         busy={held != null}
+        onOpen={onOpen}
         onAnswer={(chatId, text, opts) => {
           if (answering.current) return;
           answering.current = true;
@@ -301,7 +333,6 @@ const rowStyle = StyleSheet.create({
     borderLeftWidth: 3,
     borderLeftColor: palette.warn,
   },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 });
 
 export function HistoryRow({
@@ -426,23 +457,38 @@ export function AddButton({
   label,
   hint,
   busy,
+  compact,
   onPress,
 }: {
   label: string;
   hint: string;
   busy: boolean;
+  /** Plus only. Rows that repeat down the list use this so the labels do not stack up. */
+  compact?: boolean;
   onPress: () => void;
 }) {
   return (
     <Pressable
-      style={styles.addAgent}
+      style={compact ? addStyle.compact : styles.addAgent}
       onPress={onPress}
       disabled={busy}
+      hitSlop={compact ? 8 : undefined}
       accessibilityRole="button"
       accessibilityLabel={hint}
     >
-      <Text style={styles.addAgentPlus}>{busy ? '…' : '+'}</Text>
-      <Text style={styles.addAgentText}>{busy ? 'Creating' : label}</Text>
+      <Text style={[styles.addAgentPlus, compact ? addStyle.plus : null]}>{busy ? '…' : '+'}</Text>
+      {compact ? null : <Text style={styles.addAgentText}>{busy ? 'Creating' : label}</Text>}
     </Pressable>
   );
 }
+
+const addStyle = StyleSheet.create({
+  compact: {
+    width: 32,
+    height: 32,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  plus: { color: palette.muted, fontSize: 20, fontWeight: '400', marginTop: -2 },
+});

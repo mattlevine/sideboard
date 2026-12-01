@@ -70,6 +70,7 @@ import {
 } from './lib/unread-worktrees';
 import { readWorktreeSort, writeWorktreeSort } from './lib/worktree-sort';
 import { readWorktreeOwnership, writeWorktreeOwnership } from './lib/worktree-ownership';
+import type { AppView } from './lib/app-view';
 import {
   orderWorktreeChatsForKey,
   writeLastWorktreeChatId,
@@ -144,7 +145,7 @@ export function App() {
   /** Full transcripts for the open chat (list IPC is preview-only). */
   const fullByIdRef = useRef(new Map<string, Thread>());
   const [selectedRev, setSelectedRev] = useState(0);
-  const [view, setView] = useState<'board' | 'thread' | 'automations' | 'orchestration'>('board');
+  const [view, setView] = useState<AppView>('board');
   const [worktreeSort, setWorktreeSort] = useState<WorktreeSortMode>(readWorktreeSort);
   const [worktreeOwnership, setWorktreeOwnership] =
     useState<BoardOwnershipFilter>(readWorktreeOwnership);
@@ -1216,6 +1217,7 @@ export function App() {
             repoPath={repoPath}
             workspaces={workspaces}
             onShowBoard={showBoard}
+            onShowNeedsYou={() => { setView('needs-you'); setSelectedId(null); }}
             onShowAutomations={() => { setView('automations'); setSelectedId(null); }}
             onSelect={onSelect}
             onNew={(path, mode) => openCreate(path, mode ?? 'quick')}
@@ -1238,9 +1240,7 @@ export function App() {
             githubLogin={githubLogin}
             projectReviewLabels={projectReviewLabels}
             onOpenPr={openPrForThread}
-            onMarkUnread={(thread) => {
-              if (markChatUnread(thread)) setUnreadEpoch((n) => n + 1);
-            }}
+            onMarkUnread={(thread) => { if (markChatUnread(thread)) setUnreadEpoch((n) => n + 1); }}
             onRenameChat={(id, title) => void window.sideboard.renameThread(id, title).then(() => refresh())}
             onSetWorkspaceTags={(id, tags) => {
               void window.sideboard.setWorkspaceTags(id, tags).then(() => refresh()).catch((err: unknown) => {
@@ -1270,8 +1270,9 @@ export function App() {
         </div>
       )}
 
-      {view === 'board' && (
+      {(view === 'board' || view === 'needs-you') && (
         <GlobalBoard
+          needsYouOpen={view === 'needs-you'}
           threads={threads}
           workspaces={workspaces}
           runtime={runtime}
@@ -1295,11 +1296,7 @@ export function App() {
           onNewOrchestration={() => openCreate(undefined, 'orchestration')}
           onArchive={(ids, meta) => archiveThreadsAndRefresh(ids, meta)}
           archivingIds={archivingIds}
-          leftSidebarToggle={
-            !leftSidebarOpen ? (
-              <SidebarToggle side="left" open={false} onClick={toggleLeftSidebar} />
-            ) : undefined
-          }
+          leftSidebarToggle={!leftSidebarOpen ? <SidebarToggle side="left" open={false} onClick={toggleLeftSidebar} /> : undefined}
         />
       )}
       {view === 'automations' && <AutomationsView leftSidebarOpen={leftSidebarOpen} onToggleLeftSidebar={toggleLeftSidebar} scheduleRequest={scheduleThis.scheduleRequest} onScheduleRequestConsumed={scheduleThis.clearScheduleRequest} onOpenThread={scheduleThis.openAutomationChat} />}

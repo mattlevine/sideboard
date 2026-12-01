@@ -191,7 +191,7 @@ export function PhoneWorkspace({
   chatId,
   onLocalImage,
   onHeaderAction,
-  onHeaderArchive,
+  workspace = true,
   fileQuery,
   changeScope,
   commitSha,
@@ -217,17 +217,21 @@ export function PhoneWorkspace({
   chatId?: string;
   onLocalImage?: (src: string) => void;
   onHeaderAction: () => void;
-  onHeaderArchive: () => void;
+  /** False for an orchestration chat: no worktree, so no files, changes, checks, or review. */
+  workspace?: boolean;
+  /** Pinned under a document or pane. The chat pane renders it above its own composer. */
   notice?: ReactNode;
   children: ReactNode;
 }) {
   const open = docs.find((doc) => doc.id === activeDocId)?.viewer ?? null;
   return (
     <View style={styles.workspace}>
-      {header ? (
-        <PhoneRightTop header={header} onAction={onHeaderAction} onArchive={onHeaderArchive} />
+      {header && workspace ? (
+        <PhoneRightTop header={header} onAction={onHeaderAction} />
       ) : null}
-      <PhoneTabBar tab={pane} onSelect={onSelect} onReview={onReview} />
+      {workspace || docs.length > 0 ? (
+        <PhoneTabBar tab={pane} onSelect={onSelect} onReview={onReview} workspace={workspace} />
+      ) : null}
       <PhoneOpenFiles
         docs={docs}
         activeId={pane === 'doc' ? activeDocId : null}
@@ -267,7 +271,7 @@ export function PhoneWorkspace({
           />
         )}
       </View>
-      {notice}
+      {pane === 'chat' ? null : notice}
     </View>
   );
 }
@@ -310,22 +314,28 @@ export function PhoneTabBar({
   tab,
   onSelect,
   onReview,
+  workspace = true,
 }: {
   tab: PhoneTab;
   onSelect: (tab: PhoneTab) => void;
   onReview: () => void;
+  workspace?: boolean;
 }) {
   return (
     <View style={styles.bar}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
         <Tab label="Chat" active={tab === 'chat'} onPress={() => onSelect('chat')} />
-        {TABS.map((item) => (
-          <Tab key={item.id} label={item.label} active={tab === item.id} onPress={() => onSelect(item.id)} />
-        ))}
+        {workspace
+          ? TABS.map((item) => (
+              <Tab key={item.id} label={item.label} active={tab === item.id} onPress={() => onSelect(item.id)} />
+            ))
+          : null}
       </ScrollView>
-      <Pressable onPress={onReview} hitSlop={8} style={styles.review}>
-        <Text style={styles.reviewText}>Review</Text>
-      </Pressable>
+      {workspace ? (
+        <Pressable onPress={onReview} hitSlop={8} style={styles.review}>
+          <Text style={styles.reviewText}>Review</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

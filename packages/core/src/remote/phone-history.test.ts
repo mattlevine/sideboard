@@ -124,4 +124,24 @@ describe('listPhoneHistory', () => {
     expect(found.chats[0]?.preview.length).toBeLessThan(300);
     expect(found.chats[0]).not.toHaveProperty('messages');
   });
+
+  it('archived previews read as prose, like the live list', () => {
+    const thread = createEmptyThread({
+      title: 'Markdown reply',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'matt/markdown-reply',
+      worktreePath: '/tmp/markdown-reply',
+      repoPath: '__global__',
+      agent: 'claude',
+      messages: [
+        { role: 'agent', text: 'Merged **[PR #12](https://x/12)** with `pnpm test` green.', ts: '2026-11-03T00:00:00.000Z' },
+      ],
+    });
+    writeThread(thread);
+    updateThread(thread.id, { status: 'archived', archivedAt: '2026-11-03T00:00:00.000Z' });
+    expect(listPhoneHistory().chats.find((chat) => chat.id === thread.id)?.preview).toBe(
+      'Merged PR #12 with pnpm test green.',
+    );
+  });
 });

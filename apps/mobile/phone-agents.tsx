@@ -135,10 +135,9 @@ export function PhoneAgentsScreen({
         ? 'Nothing matched'
         : 'Nothing needs you'
       : null;
-  const noReviews =
-    !queryOn && reviewsReady && !reviewsError && reviews.length === 0 && shownChats.length > 0
-      ? 'No pull requests waiting on your review'
-      : null;
+  // A chat already answered up in Needs you is listed again below as a plain row.
+  const inNeedsYou = new Set(needsYou.map((chat) => chat.id));
+  const answerHere = (chat: PhoneChat) => (inNeedsYou.has(chat.id) ? {} : { onAnswer, onDecide });
   return (
     <SafeAreaView style={styles.screen}>
       <StatusBar style="light" />
@@ -176,27 +175,26 @@ export function PhoneAgentsScreen({
         {reviewsError ? <Text style={[styles.meta, styles.error]}>{reviewsError}</Text> : null}
         {waiting ? <Text style={styles.meta}>Checking GitHub…</Text> : null}
         {quiet ? <Text style={styles.meta}>{quiet}</Text> : null}
-        {noReviews ? <Text style={styles.meta}>{noReviews}</Text> : null}
         {showOrchestration ? (
           <>
             <View style={[styles.sectionRow, styles.projectsHead]}>
               <Text style={styles.sectionLabel}>Orchestration</Text>
               <AddButton
-                label="New agent"
-                hint="Add orchestration agent"
+                compact
+                label="New orchestration"
+                hint="New orchestration"
                 busy={pendingAdd === 'orchestration'}
                 onPress={() => onOpenCreate({ kind: 'orchestration' })}
               />
             </View>
-            {orchestration.length === 0 ? <Text style={styles.meta}>No agents yet</Text> : null}
+            {orchestration.length === 0 ? <Text style={styles.meta}>No orchestrations yet</Text> : null}
             {orchestration.map((chat) => (
               <ChatRow
                 key={chat.id}
                 chat={chat}
                 onOpen={() => onOpenChat(chat.id)}
                 onArchive={() => onArchiveChat(chat.id)}
-                onAnswer={onAnswer}
-                onDecide={onDecide}
+                {...answerHere(chat)}
               />
             ))}
           </>
@@ -281,6 +279,7 @@ export function PhoneAgentsScreen({
                 </Text>
               </View>
               <AddButton
+                compact
                 label="New workspace"
                 hint={`New workspace in ${project.name}`}
                 busy={pendingAdd === `project:${project.path}`}
@@ -328,6 +327,7 @@ export function PhoneAgentsScreen({
                     </View>
                     {anchor ? (
                       <AddButton
+                        compact
                         label="Add agent"
                         hint={`Add agent to ${worktree.label}`}
                         busy={pendingAdd === `worktree:${anchor.id}`}
@@ -341,8 +341,7 @@ export function PhoneAgentsScreen({
                       chat={chat}
                       onOpen={() => onOpenChat(chat.id)}
                       onArchive={() => onArchiveChat(chat.id)}
-                      onAnswer={onAnswer}
-                      onDecide={onDecide}
+                      {...answerHere(chat)}
                     />
                   ))}
                 </View>
@@ -350,13 +349,11 @@ export function PhoneAgentsScreen({
             })}
           </View>
         ))}
-      </ScrollView>
-      {error ? <Text style={[styles.error, styles.errorPad]}>{error}</Text> : null}
-      <View style={styles.footer}>
         <Pressable style={styles.historyButton} onPress={onHistory} accessibilityRole="button">
           <Text style={styles.link}>Archived chats</Text>
         </Pressable>
-      </View>
+      </ScrollView>
+      {error ? <Text style={[styles.error, styles.errorPad]}>{error}</Text> : null}
       {create ? <CreateChatSheet {...create} /> : null}
     </SafeAreaView>
   );

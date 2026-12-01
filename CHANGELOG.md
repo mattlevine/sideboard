@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.363] - 2026-12-01
+
+### Changed
+
+- Desktop design cleanup. Needs you is a sidebar item with a count. The Board header is one status line, a Refresh icon, New orchestration, and one primary Add to Board (no view tabs or stats bar). The sidebar has a compose icon and one View menu (Show + Sort). MCP tool chips read as words, and repeated calls merge into one ×N chip. A pending question is one line pointing at the composer. A failed chat shows a labeled Stopped note. One open document in the side column drops the tab strip. Settings descriptions are one plain line each.
+- Phone design cleanup. Plans and `show_plan` documents open from a chip, with Read plan beside Approve. Rows drop the Archive button: use a long press, the VoiceOver action, or ⋯ in the open chat. Previews read as plain text. Orchestration chats hide workspace tabs, and a fresh workspace hides the git bar.
+- The marketing site's desktop, Board and phone screenshots show the new UI.
+
+### Fixed
+
+- A failed chat on the phone shows why it stopped, on its row and in the chat.
+
 ## [0.1.362] - 2026-12-01
 
 ### Added
