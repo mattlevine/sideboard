@@ -10,7 +10,7 @@ import {
 import { latestPendingPlanQuestions, type PlanQuestion } from '../plan/ask-user.js';
 import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import { phoneArtifactAckText, phoneSchemaSubmitText } from '../remote/phone-outbound.js';
-import { personNeedsYouBlock, threadCardBlockFields, visibleAgentBlock, worktreeBoardStatus } from './agent-block-view.js';
+import { personNeedsYouBlock, threadCardBlockFields, worktreeBoardStatus } from './agent-block-view.js';
 import { issueBlockedByIds } from './issue-blocked-view.js';
 import { isApprovedOpenPr, isMergedPrState, isOpenPrState } from './pr-state.js';
 import {
