@@ -10,12 +10,7 @@ import {
 import { latestPendingPlanQuestions, type PlanQuestion } from '../plan/ask-user.js';
 import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import { phoneArtifactAckText, phoneSchemaSubmitText } from '../remote/phone-outbound.js';
-import {
-  personNeedsYouBlock,
-  threadCardBlockFields,
-  visibleAgentBlock,
-  worktreeBoardStatus,
-} from './agent-block-view.js';
+import { personNeedsYouBlock, threadCardBlockFields, visibleAgentBlock, worktreeBoardStatus } from './agent-block-view.js';
 import { issueBlockedByIds } from './issue-blocked-view.js';
 import { isApprovedOpenPr, isMergedPrState, isOpenPrState } from './pr-state.js';
 import {
@@ -360,12 +355,8 @@ type NeedsYouThread = Pick<
 };
 
 /**
- * Every currently blocked Home chat, across projects. One row per chat —
- * sibling tabs on the same checkout each stay on the list. Person attention
- * only (`personNeedsYouBlock`): ask / plan / permission / decision. A
- * `reported` notify_orchestrator block wakes the parent coordinator and stays
- * off this list. In-flight asks stay hidden until they are on screen;
- * dismissed, answered, error, and archived chats stay off. Newest block first.
+ * Person-attention Home chats (ask / plan / permission / decision), newest first.
+ * Excludes `reported` notify_orchestrator wakes; hides in-flight / dismissed / archived.
  */
 export function listNeedsYouChats<T extends NeedsYouThread>(threads: T[]): NeedsYouChat<T>[] {
   const rows: NeedsYouChat<T>[] = [];
