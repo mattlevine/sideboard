@@ -4,8 +4,10 @@
  *
  * Cap reuses the plan spendLimitUsd shape (positive finite USD only).
  * Missing/invalid file = no cap. Host tracks recorded costUsd of wakes this
- * listener started and refuses further wakes at/over the cap. Does not stop
- * or sandbox the run script.
+ * listener started and refuses further wakes at/over the cap. While a capped
+ * listener has an unsettled pending wake, further wakes are also refused so a
+ * queue burst cannot overrun before costUsd lands. Does not stop or sandbox
+ * the run script.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,11 +31,21 @@ type PendingWake = {
   key: string;
   threadId: string;
   wakeText: string;
+  /** ISO time the wake was noted; used to tombstone missing threads. */
+  notedAt: string;
 };
+
+/** Drop pending rows whose thread stays missing past this age. */
+const MISSING_THREAD_TTL_MS = 24 * 60 * 60 * 1000;
 
 type SpentStore = {
   spent: Record<string, number>;
   pending: PendingWake[];
+};
+
+type WakeThreadView = {
+  status: string;
+  messages: Array<{ role: string; text: string; usage?: { costUsd?: number } }>;
 };
 
 export function listenerSpentPath(): string {
@@ -72,7 +84,11 @@ function loadSpentStore(): SpentStore {
         const threadId = typeof row.threadId === 'string' ? row.threadId.trim() : '';
         const wakeText = typeof row.wakeText === 'string' ? row.wakeText : '';
         if (!key.includes('#') || !threadId || !wakeText) continue;
-        pending.push({ key, threadId, wakeText });
+        const notedRaw = typeof row.notedAt === 'string' ? row.notedAt : '';
+        const notedAt = Number.isFinite(Date.parse(notedRaw))
+          ? notedRaw
+          : new Date(0).toISOString();
+        pending.push({ key, threadId, wakeText, notedAt });
       }
     }
     return { spent, pending };
@@ -87,12 +103,26 @@ function saveSpentStore(store: SpentStore): void {
 
 /**
  * Parse spend file body into a positive spendLimitUsd.
- * Accepts JSON `{"spendLimitUsd": N}` (plan shape) or a bare positive number
- * on the first non-empty line. Invalid/empty → null (unlimited).
+ * Accepts JSON `{"spendLimitUsd": N}` (full body or first line) or a bare
+ * positive number on the first non-empty line. Invalid/empty → null (unlimited).
  */
 export function parseListenerSpend(raw: string | null | undefined): number | null {
   if (raw == null) return null;
-  const first = raw
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Prefer full-body JSON so pretty-printed agent writes still apply the cap.
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { spendLimitUsd?: unknown };
+      const limit = parseOrderSpendLimit(parsed).spendLimitUsd;
+      if (limit != null && limit > 0) return limit;
+    } catch {
+      // Fall through to first-line / bare number.
+    }
+  }
+
+  const first = trimmed
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => line.length > 0);
@@ -130,53 +160,75 @@ export function isListenerSpendExhausted(
 
 /**
  * Attribute costUsd from a finished wake turn onto the listener ledger.
- * Returns the cost to add (0 when the turn finished without a billable cost),
- * or null when the wake is still in flight / not yet visible.
+ * `searchFrom` skips earlier messages so duplicate wake texts bind in order.
+ * Returns the cost to add (0 when finished without a billable cost), or null
+ * when the wake is still in flight / not yet visible. Missing thread is handled
+ * by settleListenerSpent (TTL), not here.
  */
 export function costUsdFromWakeThread(
   wakeText: string,
-  thread: {
-    status: string;
-    messages: Array<{ role: string; text: string; usage?: { costUsd?: number } }>;
-  } | null,
-): number | null {
-  if (!thread) return null;
+  thread: WakeThreadView | null,
+  searchFrom = 0,
+): { cost: number | null; nextFrom: number } {
+  if (!thread) return { cost: null, nextFrom: searchFrom };
   const msgs = thread.messages ?? [];
-  const wakeIdx = msgs.findIndex((m) => m.role === 'user' && m.text === wakeText);
+  const start = Number.isFinite(searchFrom) && searchFrom > 0 ? Math.floor(searchFrom) : 0;
+  const wakeIdx = msgs.findIndex(
+    (m, i) => i >= start && m.role === 'user' && m.text === wakeText,
+  );
   if (wakeIdx < 0) {
     // Prompt not persisted yet — keep waiting while the chat is live.
-    if (thread.status === 'running' || thread.status === 'queued') return null;
-    return 0;
+    if (thread.status === 'running' || thread.status === 'queued') {
+      return { cost: null, nextFrom: start };
+    }
+    return { cost: 0, nextFrom: start };
   }
-  const agent = msgs.slice(wakeIdx + 1).find((m) => m.role === 'agent');
-  if (!agent) {
-    if (thread.status === 'running' || thread.status === 'queued') return null;
-    return 0;
+  const agentIdx = msgs.findIndex((m, i) => i > wakeIdx && m.role === 'agent');
+  if (agentIdx < 0) {
+    if (thread.status === 'running' || thread.status === 'queued') {
+      return { cost: null, nextFrom: start };
+    }
+    return { cost: 0, nextFrom: wakeIdx + 1 };
   }
-  const cost = agent.usage?.costUsd;
-  return typeof cost === 'number' && Number.isFinite(cost) && cost > 0 ? cost : 0;
+  const cost = msgs[agentIdx]?.usage?.costUsd;
+  const add =
+    typeof cost === 'number' && Number.isFinite(cost) && cost > 0 ? cost : 0;
+  return { cost: add, nextFrom: agentIdx + 1 };
 }
 
 /** Fold finished pending wakes into spentUsd; leave in-flight rows. */
 export function settleListenerSpent(opts?: {
-  readThreadById?: (threadId: string) => {
-    status: string;
-    messages: Array<{ role: string; text: string; usage?: { costUsd?: number } }>;
-  } | null;
+  readThreadById?: (threadId: string) => WakeThreadView | null;
+  nowMs?: number;
 }): void {
   const store = loadSpentStore();
   if (store.pending.length === 0) return;
   const read = opts?.readThreadById ?? ((id: string) => readThread(id));
+  const nowMs = opts?.nowMs ?? Date.now();
   const nextPending: PendingWake[] = [];
+  const searchFromByThread = new Map<string, number>();
   let changed = false;
   for (const row of store.pending) {
-    let thread: ReturnType<typeof read> = null;
+    let thread: WakeThreadView | null = null;
     try {
       thread = read(row.threadId);
     } catch {
       thread = null;
     }
-    const cost = costUsdFromWakeThread(row.wakeText, thread);
+    if (!thread) {
+      const notedMs = Date.parse(row.notedAt);
+      const ageMs = Number.isFinite(notedMs) ? nowMs - notedMs : MISSING_THREAD_TTL_MS;
+      if (ageMs >= MISSING_THREAD_TTL_MS) {
+        // Deleted / never-written thread: drop without attributing cost.
+        changed = true;
+        continue;
+      }
+      nextPending.push(row);
+      continue;
+    }
+    const from = searchFromByThread.get(row.threadId) ?? 0;
+    const { cost, nextFrom } = costUsdFromWakeThread(row.wakeText, thread, from);
+    searchFromByThread.set(row.threadId, nextFrom);
     if (cost == null) {
       nextPending.push(row);
       continue;
@@ -189,12 +241,35 @@ export function settleListenerSpent(opts?: {
   saveSpentStore(store);
 }
 
-/** Recorded USD for wakes this listener started (after settling finished turns). */
+/** Settled USD for wakes this listener started (Settings Cap/Spent). */
 export function getListenerSpentUsd(repoPath: string, id: string): number {
   settleListenerSpent();
   const key = listenerKey(repoPath, id);
   const value = loadSpentStore().spent[key] ?? 0;
   return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/**
+ * USD figure for the deliver gate. When a positive cap is set and this listener
+ * still has an unsettled pending wake, returns the cap so further wakes are
+ * refused until that turn settles (prevents queue overshoot).
+ */
+export function getListenerSpendForGate(
+  repoPath: string,
+  id: string,
+  spendLimitUsd: number | null | undefined,
+): number {
+  settleListenerSpent();
+  const key = listenerKey(repoPath, id);
+  const store = loadSpentStore();
+  const spent = store.spent[key] ?? 0;
+  const settled = Number.isFinite(spent) && spent > 0 ? spent : 0;
+  const cap =
+    typeof spendLimitUsd === 'number' && Number.isFinite(spendLimitUsd) && spendLimitUsd > 0
+      ? spendLimitUsd
+      : null;
+  if (cap != null && store.pending.some((row) => row.key === key)) return cap;
+  return settled;
 }
 
 /** Remember a delivered wake so its turn costUsd can be attributed later. */
@@ -210,7 +285,12 @@ export function noteListenerWake(input: {
   const key = listenerKey(input.repoPath, input.id);
   if (!key.includes('#')) return;
   const store = loadSpentStore();
-  store.pending.push({ key, threadId, wakeText });
+  store.pending.push({
+    key,
+    threadId,
+    wakeText,
+    notedAt: new Date().toISOString(),
+  });
   saveSpentStore(store);
 }
 

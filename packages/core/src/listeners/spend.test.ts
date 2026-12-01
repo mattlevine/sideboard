@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   costUsdFromWakeThread,
+  getListenerSpendForGate,
   getListenerSpentUsd,
   isListenerSpendExhausted,
   noteListenerWake,
@@ -16,6 +17,10 @@ import {
 describe('parseListenerSpend', () => {
   it('parses plan-shaped JSON spendLimitUsd', () => {
     expect(parseListenerSpend('{"spendLimitUsd": 1.5}\n')).toBe(1.5);
+  });
+
+  it('parses pretty-printed JSON spendLimitUsd', () => {
+    expect(parseListenerSpend('{\n  "spendLimitUsd": 2.5\n}\n')).toBe(2.5);
   });
 
   it('parses a bare positive number on the first line', () => {
@@ -81,6 +86,64 @@ describe('listener spent ledger', () => {
     expect(getListenerSpentUsd('/repo', 'mail')).toBeCloseTo(0.4, 10);
   });
 
+  it('attributes duplicate wake texts in order without double-counting', () => {
+    const wake = '[Listener: mail]\nsame';
+    noteListenerWake({ repoPath: '/repo', id: 'mail', threadId: 'orch-1', wakeText: wake });
+    noteListenerWake({ repoPath: '/repo', id: 'mail', threadId: 'orch-1', wakeText: wake });
+    settleListenerSpent({
+      readThreadById: () => ({
+        status: 'idle',
+        messages: [
+          { role: 'user', text: wake },
+          { role: 'agent', text: 'a', usage: { costUsd: 0.1 } },
+          { role: 'user', text: wake },
+          { role: 'agent', text: 'b', usage: { costUsd: 0.2 } },
+        ],
+      }),
+    });
+    expect(getListenerSpentUsd('/repo', 'mail')).toBeCloseTo(0.3, 10);
+  });
+
+  it('keeps recent missing-thread pending (create race) and tombstones when stale', () => {
+    noteListenerWake({
+      repoPath: '/repo',
+      id: 'mail',
+      threadId: 'gone',
+      wakeText: '[Listener: mail]\nwake',
+    });
+    // Fresh note + missing thread: stay pending so the gate still blocks.
+    settleListenerSpent({ readThreadById: () => null });
+    expect(getListenerSpendForGate('/repo', 'mail', 1)).toBe(1);
+
+    // Stale note: drop without attributing.
+    settleListenerSpent({
+      readThreadById: () => null,
+      nowMs: Date.now() + 25 * 60 * 60 * 1000,
+    });
+    expect(getListenerSpendForGate('/repo', 'mail', 1)).toBe(0);
+    expect(getListenerSpentUsd('/repo', 'mail')).toBe(0);
+  });
+
+  it('treats unsettled pending as exhausting the gate while a cap is set', () => {
+    noteListenerWake({
+      repoPath: '/repo',
+      id: 'mail',
+      threadId: 'orch-1',
+      wakeText: '[Listener: mail]\nwake',
+    });
+    // Thread file not written yet — pending must remain and exhaust the gate.
+    expect(getListenerSpentUsd('/repo', 'mail')).toBe(0);
+    expect(getListenerSpendForGate('/repo', 'mail', 5)).toBe(5);
+    expect(
+      isListenerSpendExhausted(
+        { spendLimitUsd: 5 },
+        getListenerSpendForGate('/repo', 'mail', 5),
+      ),
+    ).toBe(true);
+    // Unlimited listeners are not blocked by pending.
+    expect(getListenerSpendForGate('/repo', 'mail', null)).toBe(0);
+  });
+
   it('setListenerSpentUsdForTests writes the ledger used by getters', () => {
     setListenerSpentUsdForTests('/repo', 'mail', 2);
     expect(getListenerSpentUsd('/repo', 'mail')).toBe(2);
@@ -94,7 +157,7 @@ describe('costUsdFromWakeThread', () => {
         status: 'running',
         messages: [{ role: 'user', text: '[Listener: mail]\nwake' }],
       }),
-    ).toBeNull();
+    ).toEqual({ cost: null, nextFrom: 0 });
   });
 
   it('returns zero when the turn finished without costUsd', () => {
@@ -106,6 +169,13 @@ describe('costUsdFromWakeThread', () => {
           { role: 'agent', text: 'ok' },
         ],
       }),
-    ).toBe(0);
+    ).toEqual({ cost: 0, nextFrom: 2 });
+  });
+
+  it('defers missing threads to settle TTL', () => {
+    expect(costUsdFromWakeThread('[Listener: mail]\nwake', null)).toEqual({
+      cost: null,
+      nextFrom: 0,
+    });
   });
 });

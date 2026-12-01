@@ -12,6 +12,7 @@ import { applyListenerFilter } from '../listeners/filter.js';
 import { formatListenerWakePrompt } from '../listeners/format-wake.js';
 import { routeListenerWake } from '../listeners/route.js';
 import {
+  getListenerSpendForGate,
   getListenerSpentUsd,
   isListenerSpendExhausted,
   noteListenerWake,
@@ -31,7 +32,7 @@ export interface ListenerWatchDeps {
   startOrchestration(prompt: string): Promise<string | void | null | undefined>;
   /** Return true to wake; false to drop. Default: run sibling filter or keep-all. */
   filterKeeps?(listener: DiscoveredListener, eventLine: string): Promise<boolean>;
-  /** Recorded USD for wakes this listener started. Default: host ledger. */
+  /** USD for the spend gate (settled, or cap while a capped wake is pending). Default: host ledger. */
   recordedSpentUsd?(listener: DiscoveredListener): number;
   /** Remember a delivered wake so its turn costUsd can be attributed. */
   noteWake?(listener: DiscoveredListener, threadId: string | null, wakeText: string): void;
@@ -230,7 +231,8 @@ function realDeps(): ListenerWatchDeps {
       });
       return thread.id;
     },
-    recordedSpentUsd: (listener) => getListenerSpentUsd(listener.repoPath, listener.id),
+    recordedSpentUsd: (listener) =>
+      getListenerSpendForGate(listener.repoPath, listener.id, listener.spendLimitUsd),
     noteWake: (listener, threadId, wakeText) =>
       noteListenerWake({
         repoPath: listener.repoPath,

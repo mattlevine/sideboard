@@ -64,9 +64,9 @@ esac
 ## \`spend\` (optional)
 
 - Caps the **turns** this listener starts. It does **not** sandbox or stop the \`run\` script.
-- File body (first non-empty line): plan-shaped JSON \`{"spendLimitUsd": 5}\` or a bare positive number (\`5\`).
+- File body: plan-shaped JSON \`{"spendLimitUsd": 5}\` (one line or pretty-printed) or a bare positive number (\`5\`) on the first non-empty line.
 - Only finite **positive** USD counts. Missing or invalid file = **no cap** (current unlimited behavior).
-- Host tracks recorded \`costUsd\` of wakes this listener started. Once spent is at/over the cap, further wakes are refused. Expire and filter still gate first; person enable stays the only on-switch.
+- Host tracks recorded \`costUsd\` of wakes this listener started. Once spent is at/over the cap, further wakes are refused. While a capped wake is still in flight / queued, further wakes are also refused so a burst cannot overrun before cost lands. Expire and filter still gate first; person enable stays the only on-switch.
 - Settings → Repo listeners shows **Cap / Spent** (or **Spent out**) when a valid spend file is present.
 
 Example:

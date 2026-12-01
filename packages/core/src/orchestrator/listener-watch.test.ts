@@ -468,4 +468,25 @@ describe('listener-watch', () => {
     expect(spentChecks).toEqual([]);
   });
 
+
+  it('refuses further wakes while spend gate reports pending exhaustion', async () => {
+    const sends: string[] = [];
+    const capped = listener('mail', null, null, 5);
+    const deps: ListenerWatchDeps = {
+      listListeners: () => [capped],
+      isEnabled: () => true,
+      spawn: () => fakeChild(),
+      route: () => ({ targetId: 'orch' }),
+      send: async (_id, prompt) => {
+        sends.push(prompt);
+      },
+      startOrchestration: async () => {},
+      // Gate helper returns the cap while a wake is unsettled.
+      recordedSpentUsd: () => 5,
+    };
+    await deliverListenerEvent(capped, 'burst', deps);
+    expect(sends).toEqual([]);
+  });
+
+
 });
