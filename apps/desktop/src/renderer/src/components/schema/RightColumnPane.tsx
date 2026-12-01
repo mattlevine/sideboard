@@ -126,6 +126,12 @@ export function RightColumnPane({
 
   if (!active) return null;
 
+  /**
+   * One document open: its own header already names it, so skip the tab strip
+   * (it only repeated the title) and let the pane show its own close button.
+   */
+  const soloDoc = tabs.length === 1 && !isSchemaPane(active) && !isFilesPane(active);
+
   const maximizeButton = (
     <button
       type="button"
@@ -202,6 +208,7 @@ export function RightColumnPane({
       <ArtifactPane
         artifact={content}
         embedded
+        showClose={soloDoc}
         worktreeThreadId={worktreeThreadId}
         onClose={() => onCloseTab(content.id)}
         headerAction={maximizeButton}
@@ -235,6 +242,7 @@ export function RightColumnPane({
             onChangeEnd={onWidthChangeEnd ?? onWidthChange}
           />
         ) : null}
+        {soloDoc ? null : (
         <div className="right-column-toolbar">
           <div className="right-column-tabs" role="tablist" aria-label="Right column">
             {tabs.map((tab) => (
@@ -265,7 +273,8 @@ export function RightColumnPane({
             ))}
           </div>
         </div>
-        <div className="right-column-body" role="tabpanel">
+        )}
+        <div className="right-column-body" role={soloDoc ? undefined : 'tabpanel'}>
           {renderBody(active)}
         </div>
       </div>

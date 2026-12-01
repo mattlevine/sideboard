@@ -7,17 +7,9 @@ import {
 } from '../store/search-chats.js';
 import { listThreads } from '../store/thread-store.js';
 import type { PhoneHistoryChat, PhoneHistoryPage } from './phone-chats.js';
-import { clip, listPhoneMessages } from './phone-transcript.js';
+import { previewOf } from './phone-preview.js';
 
-const PREVIEW_LIMIT = 90;
 const HISTORY_PAGE_SIZE = 40;
-
-function previewOf(thread: Thread): string {
-  const messages = listPhoneMessages(thread);
-  const last = messages[messages.length - 1];
-  if (!last) return '';
-  return clip(last.text.replace(/\s+/g, ' ').trim(), PREVIEW_LIMIT);
-}
 
 function repoName(repoPath: string): string {
   const parts = repoPath.replace(/\/$/, '').split('/');

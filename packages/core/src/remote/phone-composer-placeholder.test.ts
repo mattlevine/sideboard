@@ -16,10 +16,10 @@ describe('composerPlaceholder', () => {
 
   it('keeps the idle hints', () => {
     expect(composerPlaceholder({ orchestration: true, status: 'idle' })).toBe(
-      'Describe a goal — spawn and steer worktree agents via MCP',
+      'Describe a goal to plan and run',
     );
     expect(composerPlaceholder({ orchestration: false })).toBe(
-      'Ask to make changes, @mention files, run /commands',
+      'Ask for a change or run /commands',
     );
   });
 });

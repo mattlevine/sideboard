@@ -810,7 +810,9 @@ export function SettingsModal({
                       }}
                     >
                       <span>{a.label}</span>
-                      <span className={`settings-dot${ready ? ' ok' : ''}`} />
+                      {ready ? (
+                        <span className="settings-dot ok" title="Installed and signed in" />
+                      ) : null}
                     </button>
                   );
                 })}
@@ -984,26 +986,19 @@ export function SettingsModal({
             {nav === 'agents' && !activeAgent && (
               <div className="settings-body">
                 <p className="settings-lead">
-                  Default agent for new chats and a separate default for the orchestrator, then
-                  account context for finding work. Credentials set here also appear under
-                  Environment and are injected into agent runs.
+                  Which agent starts each chat, and how agents find your work.
                 </p>
                 <div className="settings-section settings-section-card">
                   <div className="settings-toggle-row">
                     <div>
-                      <div className="settings-section-title">Default agent, model, effort &amp; autonomy</div>
-                      <p className="settings-hint">
-                        Used for new workspace chats, chat tabs, and MCP-spawned worktrees (when
-                        agent/model are omitted). Full autonomy is the default. Cursor Fast is
-                        optional (~2× usage for Grok) and off by default.
-                      </p>
+                      <div className="settings-section-title">Default agent</div>
+                      <p className="settings-hint">For new workspaces and chat tabs.</p>
                       <p className="settings-status-text" style={{ marginTop: 8 }}>
                         {defaultAgentModelLabel(defaultAgent, defaultModel, defaultEffort, defaultFast, defaultAutonomy, settings.defaults?.acpHarness)}
                       </p>
                     </div>
                     <button
                       type="button"
-                      className="primary"
                       disabled={busy}
                       onClick={() => setDefaultsPickerOpen(true)}
                     >
@@ -1014,10 +1009,9 @@ export function SettingsModal({
                 <div className="settings-section settings-section-card">
                   <div className="settings-toggle-row">
                     <div>
-                      <div className="settings-section-title">Default orchestrator agent, model, effort &amp; autonomy</div>
+                      <div className="settings-section-title">Orchestrator agent</div>
                       <p className="settings-hint">
-                        Used for Global chats, Slack and cloud coordinators, and new orchestration
-                        tabs. Unset inherits the defaults above, including autonomy.
+                        For orchestrations and Slack coordinators. Unset uses the default agent.
                       </p>
                       <p className="settings-status-text" style={{ marginTop: 8 }}>
                         {hasOrchDefaults
@@ -1039,7 +1033,6 @@ export function SettingsModal({
                       ) : null}
                       <button
                         type="button"
-                        className="primary"
                         disabled={busy}
                         onClick={() => setOrchDefaultsPickerOpen(true)}
                       >
@@ -1051,9 +1044,8 @@ export function SettingsModal({
                 <div className="settings-section settings-section-card">
                   <div className="settings-section-title">Account context</div>
                   <p className="settings-hint">
-                    How agents find your tickets and review PRs — roles, assignee rules, labels,
-                    boards. A project can add more under Settings → Projects. Agents may propose
-                    updates here; they ask you to confirm first.
+                    How agents find your tickets and PRs to review: roles, assignee rules,
+                    labels, boards. Agents ask before they change it.
                   </p>
                   <textarea
                     className="settings-history-search"
@@ -1078,11 +1070,7 @@ export function SettingsModal({
                 </div>
                 <div className="settings-section settings-section-card">
                   <div className="settings-section-title">Follow-up behavior</div>
-                  <p className="settings-hint">
-                    When you send while an agent is already working. Steer (default) skips the
-                    queue and adds the message to the chat immediately. Queue waits until the
-                    current turn finishes.
-                  </p>
+                  <p className="settings-hint">What happens when you send while an agent is working.</p>
                   <div className="settings-key-row" style={{ marginTop: '0.5rem', gap: '0.75rem' }}>
                     <label className="settings-hint" htmlFor="follow-up-behavior">
                       Default
@@ -1135,7 +1123,10 @@ export function SettingsModal({
                           <div className="settings-agent-name">{a.label}</div>
                           <div className="settings-agent-meta">{meta}</div>
                         </div>
-                        <span className={`settings-dot${ready ? ' ok' : ''}`} />
+                        <span
+                          className={`settings-dot${ready ? ' ok' : ''}`}
+                          title={ready ? 'Installed and signed in' : meta}
+                        />
                       </button>
                     );
                   })}
@@ -1528,22 +1519,17 @@ export function SettingsModal({
             {nav === 'advanced' && (
               <div className="settings-body">
                 <p className="settings-lead">
-                  Power-user preferences inspired by Conductor. Repo scripts and files-to-copy still
-                  live in <code>.sideboard/settings.toml</code> (or{' '}
-                  <code>.conductor/settings.toml</code>).
+                  Power-user preferences. Repo scripts live in{' '}
+                  <code>.sideboard/settings.toml</code>.
                 </p>
 
                 <div className="settings-section">
                   <div className="settings-toggle-row">
                     <div>
-                      <div className="settings-section-title">
-                        Inject Brightsy MCP on Claude, Codex, and OpenCode
-                      </div>
+                      <div className="settings-section-title">Brightsy tools in every chat</div>
                       <p className="settings-hint">
-                        Off by default. Optional Brightsy tools on worktree chats when you are
-                        logged in. When off, they only get those tools if you say “use Brightsy…” or
-                        the thread already used them. Orchestration chats still get them when
-                        logged in.
+                        When off, workspace chats get Brightsy only after you ask for it.
+                        Orchestrations always have it.
                       </p>
                     </div>
                     <button
@@ -1566,14 +1552,10 @@ export function SettingsModal({
                 <div className="settings-section">
                   <div className="settings-toggle-row">
                     <div>
-                      <div className="settings-section-title">
-                        Auto-rename placeholder branch on send
-                      </div>
+                      <div className="settings-section-title">Rename new branches</div>
                       <p className="settings-hint">
-                        On the first agent turn, ask the agent to rename the temporary
-                        soccer-team branch to <code>prefix/ticket-description</code> when
-                        Settings → Git has a prefix; otherwise a short kebab-case task
-                        name.
+                        On the first turn the agent names the branch after the task, using your
+                        Git prefix.
                       </p>
                     </div>
                     <button
@@ -1596,8 +1578,7 @@ export function SettingsModal({
                     <div>
                       <div className="settings-section-title">Auto-run after setup</div>
                       <p className="settings-hint">
-                        After a new workspace finishes its setup script, start the default run/dev
-                        script (Conductor <code>scripts.auto_run_after_setup</code>).
+                        Start the default run script when a new workspace finishes setup.
                       </p>
                     </div>
                     <button
@@ -1617,13 +1598,9 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                <div className="settings-section settings-section-card">
+                <div className="settings-section">
                   <div className="settings-section-title">Agent done sound</div>
-                  <p className="settings-hint">
-                    Play a short sound when an agent turn finishes. Score cheer is the
-                    recommended built-in; other Mixkit clips and a custom import (mp3,
-                    wav, m4a, …) are available too.
-                  </p>
+                  <p className="settings-hint">Play a sound when an agent finishes a turn.</p>
                   <div className="settings-key-row" style={{ marginTop: '0.5rem', gap: '0.75rem' }}>
                     <label className="settings-hint" htmlFor="agent-done-sound">
                       Sound
@@ -1714,10 +1691,7 @@ export function SettingsModal({
                       <div className="settings-section-title">
                         Caffeinate while agents are running
                       </div>
-                      <p className="settings-hint">
-                        Keep the Mac awake with <code>caffeinate</code> while any agent turn is
-                        running (macOS only).
-                      </p>
+                      <p className="settings-hint">Keep the Mac awake while any agent is working.</p>
                     </div>
                     <button
                       type="button"
@@ -1743,9 +1717,8 @@ export function SettingsModal({
                         Caffeinate while the phone remote is armed
                       </div>
                       <p className="settings-hint">
-                        A connected phone already keeps this Mac awake, including with the lid
-                        closed on power (battery may still sleep). This also stays awake while the
-                        remote is running and no phone has joined (macOS only).
+                        Also stay awake while the remote waits for a phone to join. A connected
+                        phone always keeps the Mac awake.
                       </p>
                     </div>
                     <button
@@ -1772,9 +1745,8 @@ export function SettingsModal({
                         Caffeinate while automations are enabled
                       </div>
                       <p className="settings-hint">
-                        Keep the Mac awake so due jobs can fire (macOS only). Creating
-                        or enabling a future automation turns this on. You can turn it
-                        off anytime. Lid-close may still sleep on battery.
+                        Keep the Mac awake so automations fire on time. Turns on when you create
+                        one.
                       </p>
                     </div>
                     <button
@@ -1801,11 +1773,9 @@ export function SettingsModal({
                         Wake orchestrator on CI / review-requested
                       </div>
                       <p className="settings-hint">
-                        Master switch. Each workspace then opts in from Checks, or an agent
-                        calls set_wake_on_github_edges. A failing check or a new review request
-                        queues a note. It does not merge or start a fix. The Mac must be awake
-                        and Sideboard must be running. The first check after you turn this on
-                        only records the current state.
+                        A failing check or new review request on an opted-in workspace sends its
+                        orchestrator a note. Workspaces opt in from Checks. Nothing merges on its
+                        own.
                       </p>
                     </div>
                     <button
@@ -1829,10 +1799,7 @@ export function SettingsModal({
                   <div className="settings-toggle-row">
                     <div>
                       <div className="settings-section-title">Delete branch on purge</div>
-                      <p className="settings-hint">
-                        When purging a thread, also delete its git branch (Conductor{' '}
-                        <code>git.delete_branch_on_archive</code>).
-                      </p>
+                      <p className="settings-hint">Purging a workspace also deletes its branch.</p>
                     </div>
                     <button
                       type="button"
@@ -1856,9 +1823,8 @@ export function SettingsModal({
                     <div>
                       <div className="settings-section-title">Cowboy mode</div>
                       <p className="settings-hint">
-                        New chats can opt into the project folder on the default branch (no
-                        isolated worktree) and push there. Off by default. Archive does not
-                        delete the folder. After enabling, pick Cowboy from New chat → ⋯.
+                        Lets a new chat work in the project folder on the default branch, with no
+                        worktree. Pick it from Create → ⋯.
                       </p>
                     </div>
                     <button
@@ -1878,12 +1844,9 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                <div className="settings-section settings-section-card">
+                <div className="settings-section">
                   <div className="settings-section-title">Chat text size</div>
-                  <p className="settings-hint">
-                    Size of chat messages and the composer relative to the left nav. 1.2× is the
-                    default; 1.4× is closer to the previous larger chat text.
-                  </p>
+                  <p className="settings-hint">Chat and composer text, relative to the sidebar.</p>
                   <div className="settings-key-row" style={{ marginTop: '0.5rem', gap: '0.75rem' }}>
                     <label className="settings-hint" htmlFor="chat-text-scale">
                       Size
@@ -1913,9 +1876,7 @@ export function SettingsModal({
                     <div>
                       <div className="settings-section-title">Show cost (when available)</div>
                       <p className="settings-hint">
-                        Show provider-reported USD on message chips, the thread Σ total, and
-                        worktree hover spend when the agent CLI reports it. Off by default.
-                        Tokens still show either way; Codex never reports USD.
+                        Show dollar cost next to token counts when the agent reports it.
                       </p>
                     </div>
                     <button
@@ -1939,10 +1900,7 @@ export function SettingsModal({
                   <div className="settings-toggle-row">
                     <div>
                       <div className="settings-section-title">Auto-archive on merge</div>
-                      <p className="settings-hint">
-                        Optional Conductor-style behavior: when a linked PR merges, archive the
-                        worktree. Off by default — merged PRs still tint the right-sidebar header.
-                      </p>
+                      <p className="settings-hint">Archive a workspace when its pull request merges.</p>
                     </div>
                     <button
                       type="button"

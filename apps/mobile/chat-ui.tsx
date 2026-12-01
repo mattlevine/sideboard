@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { createAllowEmpty } from './account-defaults';
 import type { PickedFile } from './media';
-import { AgentKindIcon, agentKindLabel } from './agent-icons';
+import { AgentKindIcon, agentKindLabel, MicIcon } from './agent-icons';
 import { EmptyChat } from './empty-chat';
 
 const palette = {
@@ -120,7 +120,6 @@ export function ComposerDock(props: {
     <View style={styles.shell}>
       <View style={styles.box}>
         <Chips files={props.files} links={props.links} onRemoveFile={props.onRemoveFile} onRemoveLink={props.onRemoveLink} />
-        {props.options.planMode ? <Text style={styles.banner}>Plan mode stays on until you turn it off.</Text> : null}
         <TextInput
           style={styles.input}
           placeholder={props.placeholder}
@@ -132,7 +131,9 @@ export function ComposerDock(props: {
         <View style={styles.actions}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chips}>
             <Pressable
-              style={[styles.chip, { flexShrink: 1, maxWidth: 120 }]}
+              style={[styles.chip, { flexShrink: 1, maxWidth: 130 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`${agentLabel(props.options.agent, props.options.acpHarness)} · ${modelLabel(props.options, props.models)}`}
               onPress={() => {
                 setMenu(false);
                 props.onNeedModels(props.options.agent);
@@ -140,7 +141,7 @@ export function ComposerDock(props: {
               }}
             >
               <AgentKindIcon agent={props.options.agent} acpHarness={props.options.acpHarness} />
-              <Text style={styles.chipText} numberOfLines={1}>{agentLabel(props.options.agent, props.options.acpHarness)} · {modelLabel(props.options, props.models)}</Text>
+              <Text style={[styles.chipText, { flexShrink: 1 }]} numberOfLines={1}>{modelLabel(props.options, props.models)}</Text>
             </Pressable>
             <Pressable
               style={styles.chip}
@@ -167,8 +168,8 @@ export function ComposerDock(props: {
               </Pressable>
             ) : null}
           </ScrollView>
-          <Pressable style={[styles.round, props.listening && styles.roundOn]} onPress={props.onMic}>
-            <Text style={styles.roundText}>{props.listening ? '●' : '🎤'}</Text>
+          <Pressable style={[styles.round, props.listening && styles.roundOn]} onPress={props.onMic} accessibilityRole="button" accessibilityLabel={props.listening ? 'Stop dictation' : 'Dictate'}>
+            {props.listening ? <Text style={styles.roundText}>●</Text> : <MicIcon />}
           </Pressable>
           <Pressable style={styles.round} onPress={() => setMenu((open) => !open)}>
             <Text style={styles.roundText}>+</Text>

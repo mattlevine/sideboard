@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { OrchestratorRuntime, Thread, Workspace } from '@sideboard-ai/core';
 import {
   normalizeWorktreePath, workspaceTagsFromGroup,
@@ -22,7 +22,6 @@ import {
   type BoardColumnId,
   type BoardOwnershipFilter,
   type NeedsYouReviewPr,
-  type NeedsYouReviewSnapshot,
   type WorktreeSortMode,
 } from '../lib/home-board';
 import { WorktreeSortSelect } from './WorktreeSortSelect';
@@ -33,12 +32,13 @@ import {
 } from '../lib/unread-worktrees';
 import { orderWorktreeChatsForKey, pickWorktreeChat } from '../lib/worktree-tabs';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
-import { FleetActivityBar } from './FleetActivityBar';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
 import { ChatCard } from './BoardChatCard';
 import { NeedsYouList } from './NeedsYouList';
 import { WorkspaceTags } from './WorkspaceTags';
+import { RefreshIcon } from './Icons';
+import { pullNeedsYouReviews, useNeedsYouReviews } from '../lib/needs-you-reviews';
 
 interface Props {
   threads: Thread[];
@@ -60,6 +60,8 @@ interface Props {
   githubLogin?: string | null;
   projectReviewLabels?: Record<string, string>;
   leftSidebarToggle?: ReactNode;
+  /** Show the Needs you list (sidebar → Needs you) instead of the Board columns. */
+  needsYouOpen?: boolean;
 }
 
 function relativeTime(iso: string, now = Date.now()): string {
@@ -97,47 +99,10 @@ export function GlobalBoard({
   githubLogin = null,
   projectReviewLabels = {},
   leftSidebarToggle,
+  needsYouOpen = false,
 }: Props) {
   const [shownByCol, setShownByCol] = useState<Partial<Record<BoardColumnId, number>>>({});
-  const [needsYouOpen, setNeedsYouOpen] = useState(false);
-  const [reviews, setReviews] = useState<NeedsYouReviewSnapshot>({ prs: [], ready: false });
-
-  const reviewRequest = useRef(0);
-  const pullReviews = useCallback((refresh: boolean) => {
-    const request = reviewRequest.current + 1;
-    reviewRequest.current = request;
-    void window.sideboard
-      .needsYouReviewPrs(refresh ? { refresh: true } : undefined)
-      .then((snap) => {
-        if (reviewRequest.current !== request) return;
-        setReviews({
-          prs: snap.prs ?? [],
-          ready: snap.ready === true,
-          ...(snap.error ? { error: snap.error } : {}),
-        });
-      })
-      .catch((err: unknown) => {
-        if (reviewRequest.current !== request) return;
-        const message = err instanceof Error
-          ? err.message
-          : "Couldn't load pull requests waiting on your review.";
-        setReviews((prev) => ({
-          prs: prev.prs,
-          ready: true,
-          error: message,
-        }));
-      });
-  }, []);
-
-  useEffect(() => {
-    pullReviews(false);
-    // Shared inbox is already 60s; plain reads reuse it and skip a forced gh list.
-    const timer = window.setInterval(() => pullReviews(false), 60_000);
-    return () => {
-      window.clearInterval(timer);
-      reviewRequest.current += 1;
-    };
-  }, [pullReviews]);
+  const reviews = useNeedsYouReviews();
 
   const allWorktrees = useMemo(
     () =>
@@ -222,71 +187,75 @@ export function GlobalBoard({
         </div>
       )}
       <div className="panel-header">
-        <div className="worktree-ownership-tabs board-view-tabs" role="tablist" aria-label="Home">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={!needsYouOpen}
-            className={needsYouOpen ? undefined : 'active'}
-            onClick={() => setNeedsYouOpen(false)}
-          >
-            Board
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={needsYouOpen}
-            className={needsYouOpen ? 'active' : undefined}
-            onClick={() => setNeedsYouOpen(true)}
-          >
-            Needs you
-            {needsYouCount > 0 ? (
-              <span className="needs-you-tab-count">{needsYouCount}</span>
-            ) : null}
-          </button>
-        </div>
-        <span className="thread-meta">
+        <h2>{needsYouOpen ? 'Needs you' : 'Board'}</h2>
+        <span
+          className="thread-meta"
+          title={
+            !needsYouOpen && runtime
+              ? `Up to ${runtime.maxConcurrent} agents run at once (Settings → Agents)`
+              : undefined
+          }
+        >
           {needsYouOpen
             ? needsYouCount === 0
               ? reviews.ready
                 ? 'Nothing waiting'
                 : 'Checking reviews…'
-              : `${needsYouCount} waiting`
+              : null
             : runtime
-              ? `${runtime.running}/${runtime.maxConcurrent} running · ${worktreeCount} workspace${worktreeCount === 1 ? '' : 's'}`
+              ? [
+                  `${runtime.running} of ${runtime.maxConcurrent} running`,
+                  runtime.queued ? `${runtime.queued} queued` : null,
+                  `${worktreeCount} workspace${worktreeCount === 1 ? '' : 's'}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
               : '…'}
+          {!needsYouOpen && runtime?.error ? (
+            <span className="board-meta-error"> · {runtime.error} failed</span>
+          ) : null}
         </span>
         <div className="actions">
           {!needsYouOpen && onWorktreeSortChange ? (
             <WorktreeSortSelect
               value={worktreeSort}
               onChange={onWorktreeSortChange}
-              className="worktree-sort board-sort"
             />
           ) : null}
           <button
             type="button"
+            className="icon-btn"
+            title="Refresh workspaces and reviews"
+            aria-label="Refresh workspaces and reviews"
             onClick={() => {
               onRefresh();
-              pullReviews(true);
+              pullNeedsYouReviews(true);
             }}
           >
-            Refresh
+            <RefreshIcon />
           </button>
-          <button
-            type="button"
-            onClick={onNewOrchestration}
-            title="Start a new orchestration agent"
-          >
-            New orchestration
-          </button>
-          <button
-            type="button"
-            onClick={onAddToBoard}
-            title="Create a workspace from a ticket, PR, or branch"
-          >
-            Add to Board
-          </button>
+          {needsYouOpen ? null : (
+            <>
+              <button
+                type="button"
+                className="toolbar-ghost-btn"
+                onClick={onNewOrchestration}
+                title="Start an orchestration agent that runs several workspaces"
+              >
+                New orchestration
+              </button>
+              {hasBoardContent ? (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={onAddToBoard}
+                  title="Create a workspace from a ticket, PR, or branch"
+                >
+                  Add to Board
+                </button>
+              ) : null}
+            </>
+          )}
         </div>
       </div>
 
@@ -303,7 +272,6 @@ export function GlobalBoard({
         />
       ) : hasBoardContent ? (
         <>
-          <FleetActivityBar runtime={runtime} compact />
           <div className="board-body board-kanban-wrap">
             <div className="board-kanban">
               {BOARD_COLUMN_DEFS.map((col) => {
@@ -313,7 +281,7 @@ export function GlobalBoard({
                 return (
                   <section
                     key={col.id}
-                    className={`board-column${col.id === 'done' ? ' is-done' : ''}`}
+                    className={`board-column${col.id === 'done' ? ' is-done' : ''}${total === 0 ? ' is-empty' : ''}`}
                   >
                     <header className="board-column-header">
                       <h3>{col.title}</h3>
@@ -349,11 +317,6 @@ export function GlobalBoard({
                         >
                           Show {Math.min(BOARD_PAGE_SIZE, page.hidden)} more ({page.hidden} hidden)
                         </button>
-                      )}
-                      {total === 0 && (
-                        <div className="board-column-empty">
-                          None
-                        </div>
                       )}
                     </div>
                   </section>
@@ -518,6 +481,8 @@ function WorktreeCard({
             archiving={archiving}
             onOpenThread={onOpenThread}
             onRefresh={onRefresh}
+            solo={group.length === 1}
+            workspaceTitle={label}
           />
         ))}
       </div>

@@ -1,5 +1,6 @@
 import type { AgentDecision } from '../types/agent-block.js';
 import type { MessagePart } from '../types/thread.js';
+import { isPresentPlanToolName } from '../plan/plan-present.js';
 import { phoneArtifactAckText, phoneSchemaSubmitText } from './phone-outbound.js';
 
 /** Phone tap: ask the Mac for this document and show it on the phone. */
@@ -77,7 +78,9 @@ function kindFor(language: string, content: string): 'html' | 'svg' | 'markdown'
   if (content.trim().length < min) return null;
   if (lang === 'svg') return 'svg';
   if (lang === 'markdown' || lang === 'md' || lang === 'mdx') return 'markdown';
-  if (lang === 'jsx' || lang === 'tsx' || lang === 'react') return 'react';
+  // A component snippet is code to read. Only a module with a default export renders.
+  if (lang === 'jsx' || lang === 'tsx') return /export\s+default\b/.test(content) ? 'react' : null;
+  if (lang === 'react') return 'react';
   return 'html';
 }
 
@@ -121,6 +124,60 @@ function isArtifactTool(name: string): boolean {
   return /^(present_artifact|create_artifact|update_artifact)$/i.test(short);
 }
 
+function isPlanTool(name: string): boolean {
+  return isPresentPlanToolName(name) || /^exitplanmode$/i.test(name.split('__').pop() ?? name);
+}
+
+function isShowPlanTool(name: string): boolean {
+  return /^show_plan$/i.test(name.split('__').pop() ?? name);
+}
+
+function docKind(type: string, content: string): PhoneArtifactKind {
+  const t = type.toLowerCase();
+  if (t === 'html' || t === 'svg' || t === 'markdown' || t === 'react') return t;
+  if (t === 'md') return 'markdown';
+  return kindFor('', content) ?? 'text';
+}
+
+/**
+ * Documents a tool call left in the chat: present_artifact bodies, the
+ * presented plan, and the documents show_plan opened in the desktop side
+ * column. The phone has no side column, so each one becomes a chip.
+ */
+function toolDocuments(part: MessagePart): PhoneArtifactDocument[] {
+  if (part.type !== 'tool' || part.parentId) return [];
+  const input = asRecord(part.input);
+  if (isArtifactTool(part.name)) {
+    const content = toolContent(input);
+    const typed = kindFor(str(input?.type), content) ?? kindFor('', content);
+    const title = oneLine(str(input?.title), 80) || (typed ? titleFor(typed, content) : 'Artifact');
+    if (!str(input?.title) && content.trim().length < MIN_FENCE_CHARS) return [];
+    return [{ title, content, kind: typed ?? 'text' }];
+  }
+  if (isPlanTool(part.name)) {
+    const content = str(input?.content) || str(input?.plan) || str(input?.markdown);
+    if (!content.trim()) return [];
+    return [{ title: oneLine(str(input?.title), 80) || 'Plan', content: content.trim(), kind: 'markdown' }];
+  }
+  if (isShowPlanTool(part.name) && part.status !== 'error') {
+    const result = asRecord(part.result);
+    if (!result || result.ok === false) return [];
+    const listed = Array.isArray(result.artifacts) ? result.artifacts.map(asRecord) : [result];
+    const docs: PhoneArtifactDocument[] = [];
+    for (const doc of listed) {
+      const content = str(doc?.content);
+      if (!content.trim()) continue;
+      docs.push({
+        title: oneLine(str(doc?.title), 80) || 'Plan',
+        content,
+        kind: docKind(str(doc?.type), content),
+      });
+    }
+    return docs;
+  }
+  return [];
+}
+
 /**
  * Replace document fences with a short chip, and append chips for present_artifact
  * tools whose body is not already in the text. Code fences stay in the chat.
@@ -136,16 +193,12 @@ export function phoneArtifactText(text: string, parts?: MessagePart[], limit = N
   });
   const extras: string[] = [];
   for (const part of parts ?? []) {
-    if (part.type !== 'tool' || part.parentId || !isArtifactTool(part.name)) continue;
-    const input = asRecord(part.input);
-    const content = toolContent(input);
-    const hint = artifactHint(content);
-    if (hint && hints.has(hint)) continue;
-    const kind = kindFor('', content);
-    const title = oneLine(str(input?.title), 80) || (kind ? titleFor(kind, content) : 'Artifact');
-    if (!str(input?.title) && content.trim().length < MIN_FENCE_CHARS) continue;
-    if (hint) hints.add(hint);
-    extras.push(marker(title, hint));
+    for (const doc of toolDocuments(part)) {
+      const hint = artifactHint(doc.content);
+      if (hint && hints.has(hint)) continue;
+      if (hint) hints.add(hint);
+      extras.push(marker(doc.title, hint));
+    }
   }
   const tail = extras.join('\n\n');
   const room = tail ? Math.max(0, limit - tail.length - 2) : limit;
@@ -221,16 +274,12 @@ export function phoneArtifactDocuments(
       docs.push({ title: titleFor(kind, content), content, kind });
     }
     for (const part of source.parts ?? []) {
-      if (part.type !== 'tool' || part.parentId || !isArtifactTool(part.name)) continue;
-      const input = asRecord(part.input);
-      const content = toolContent(input);
-      const hint = artifactHint(content);
-      if (hint && hints.has(hint)) continue;
-      const typed = kindFor(str(input?.type), content) ?? kindFor('', content);
-      const title = oneLine(str(input?.title), 80) || (typed ? titleFor(typed, content) : 'Artifact');
-      if (!str(input?.title) && content.trim().length < MIN_FENCE_CHARS) continue;
-      if (hint) hints.add(hint);
-      docs.push({ title, content, kind: typed ?? 'text' });
+      for (const doc of toolDocuments(part)) {
+        const hint = artifactHint(doc.content);
+        if (hint && hints.has(hint)) continue;
+        if (hint) hints.add(hint);
+        docs.push(doc);
+      }
     }
   }
   return docs;

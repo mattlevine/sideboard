@@ -1,4 +1,5 @@
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { headerHasWork } from './phone-display';
 import { palette } from './styles';
 
 /** Desktop right-sidebar header: branch, git counts, PR, and the primary action. */
@@ -17,17 +18,16 @@ export type PhoneRightHeader = {
   actionLabel?: string;
 };
 
-/** Pull request, Commit, and Archive — the desktop right-sidebar top row. */
+/** Pull request and the primary git action — the desktop right-sidebar top row. Archive is in the chat's ⋯ menu. */
 export function PhoneRightTop({
   header,
   onAction,
-  onArchive,
 }: {
   header: PhoneRightHeader;
   onAction: () => void;
-  onArchive: () => void;
 }) {
   const showPr = Boolean(header.prNumber || header.prStatus || header.prUrl);
+  if (!headerHasWork(header)) return null;
   return (
     <View style={styles.top}>
       <View style={styles.topRow}>
@@ -40,9 +40,6 @@ export function PhoneRightTop({
             <Text style={styles.actionText}>{header.actionLabel}</Text>
           </Pressable>
         ) : null}
-        <Pressable onPress={onArchive} style={styles.archive} accessibilityRole="button" accessibilityLabel="Archive">
-          <Text style={styles.archiveText}>Archive</Text>
-        </Pressable>
       </View>
     </View>
   );
@@ -140,13 +137,4 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   actionText: { color: palette.text, fontSize: 12, fontWeight: '600' },
-  archive: {
-    flexShrink: 0,
-    borderWidth: 1,
-    borderColor: palette.border,
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  archiveText: { color: palette.text, fontSize: 12, fontWeight: '600' },
 });

@@ -51,7 +51,6 @@ const NO_DRAG =
     '.floating-menu',
     '.actions',
     '.board-view-toggle',
-    '.worktree-ownership-tabs',
     '.caffeinate-badge',
   ].join(',');
 

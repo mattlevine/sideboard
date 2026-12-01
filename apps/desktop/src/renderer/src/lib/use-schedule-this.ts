@@ -1,8 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { Thread } from '@sideboard-ai/core';
+import type { AppView } from './app-view';
 import type { ScheduleThisPrefill } from './schedule-this';
-
-type AppView = 'board' | 'thread' | 'automations' | 'orchestration';
 
 export function useScheduleThis(opts: {
   setView: (view: AppView) => void;

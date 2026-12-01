@@ -26,5 +26,8 @@ apps/desktop/dist/
 .context/.sideboard/
 # Agent CLI scratch dumps (tracked notes under .context/cli/ stay tracked)
 .context/cli/cursor-tool-*.txt
+.context/cli/computer-use-*.png
 # Conductor-style machine-local overrides (apply to all worktrees of this repo)
 .conductor/settings.local.toml
+# Expo dev server state (device list, settings)
+.expo/

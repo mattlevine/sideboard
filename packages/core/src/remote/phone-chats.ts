@@ -43,12 +43,12 @@ import { phonePrPill } from './phone-header.js';
 import { phoneReviewPrFields, type PhoneReviewPr } from './phone-review-prs.js';
 import { phoneViewerLogin } from './phone-viewer-login.js';
 import { permissionViewFromBlock, type PhonePermissionView } from './phone-permission.js';
+import { lastErrorField, phonePreviewText, previewOf } from './phone-preview.js';
 import { clip, listPhoneMessages, parsePhoneMcpUi, phoneVisibleText, type PhoneMcpAppsField, type PhoneMcpUiReply, type PhoneMcpUiRequest } from './phone-transcript.js';
 
 /** Phone control rides in prompt text. The leading NUL keeps a person from typing it. */
 export const PHONE_CONTROL_PREFIX = '\u0000sb.phone\n';
 
-const PREVIEW_LIMIT = 90;
 
 /** Same Approve message as the desktop composer with an empty notes field. */
 export function phonePlanApproveText(): string {
@@ -109,6 +109,8 @@ export interface PhoneChatSummary {
    * needs_decision. The row clears it without opening the chat.
    */
   decision?: PhoneListDecision;
+  /** Why the last turn stopped. Set only while the chat is in error. */
+  lastError?: string;
 }
 
 export interface PhoneChatMessage extends PhoneMcpAppsField {
@@ -118,7 +120,7 @@ export interface PhoneChatMessage extends PhoneMcpAppsField {
   streaming?: boolean;
 }
 
-export { clip, phoneVisibleText };
+export { clip, phoneVisibleText, phonePreviewText };
 
 export type PhonePlace =
   | { kind: 'orchestration' }
@@ -615,12 +617,8 @@ function summarize(thread: Thread): PhoneChatSummary {
     ...(pr?.number ? { prNumber: pr.number } : {}),
     ...(pr?.status ? { prStatus: pr.status } : {}),
     ...needsYouFields(thread),
+    ...lastErrorField(thread),
   };
-}
-
-function previewOf(thread: Thread): string {
-  const last = listPhoneMessages(thread).at(-1);
-  return last ? clip(last.text.replace(/\s+/g, ' ').trim(), PREVIEW_LIMIT) : '';
 }
 
 function repoName(repoPath: string): string {

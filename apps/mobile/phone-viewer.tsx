@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import WebView from 'react-native-webview';
+import { withPhoneViewport } from './phone-display';
 import { highlightCode } from './code-highlight';
 import { languageFromPath } from './code-language';
 import type { FilePathLink } from './file-link';
@@ -121,7 +122,7 @@ export function viewerFromPhoneReply(
 }
 
 function viewerHtml(kind: 'html' | 'svg', content: string): string {
-  if (kind === 'html' || /<html[\s>]/i.test(content)) return content;
+  if (kind === 'html' || /<html[\s>]/i.test(content)) return withPhoneViewport(content);
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;background:${palette.elevated}}svg{max-width:100%;height:auto}</style></head><body>${content}</body></html>`;
 }
 
@@ -331,14 +332,17 @@ export function PhoneViewer({
       : null;
   const body = (
     <View style={styles.screen}>
-      <View style={styles.chrome}>
-        <Pressable onPress={onClose} hitSlop={8}>
-          <Text style={styles.link}>Close</Text>
-        </Pressable>
-        <Text style={styles.title} numberOfLines={1}>
-          {viewer?.title ?? ''}
-        </Text>
-      </View>
+      {inline ? null : (
+        // Inline, the open-files row above already shows the title and its ×.
+        <View style={styles.chrome}>
+          <Pressable onPress={onClose} hitSlop={8}>
+            <Text style={styles.link}>Close</Text>
+          </Pressable>
+          <Text style={styles.title} numberOfLines={1}>
+            {viewer?.title ?? ''}
+          </Text>
+        </View>
+      )}
       {viewer?.status === 'artifact' && viewer.kind === 'react' ? <Text style={styles.caption}>React source</Text> : null}
       {truncated ? <Text style={styles.caption}>{truncated}</Text> : null}
       {fileSource && onAddCodeRef ? (

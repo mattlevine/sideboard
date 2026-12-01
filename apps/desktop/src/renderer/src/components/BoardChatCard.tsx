@@ -40,14 +40,25 @@ function previewForThread(
   return { text: '', markdown: false };
 }
 
+function sameTitle(a: string, b: string | undefined): boolean {
+  const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  return b != null && norm(a) === norm(b);
+}
+
 export function ChatCard({
   thread: t,
   archiving,
   onOpenThread,
   onRefresh,
+  solo = false,
+  workspaceTitle,
 }: {
   thread: Thread;
   archiving: boolean;
+  /** Only chat in its workspace: the workspace card already shows its block. */
+  solo?: boolean;
+  /** The workspace card's label. A solo chat skips its own title only when it says the same thing. */
+  workspaceTitle?: string;
   onOpenThread: (id: string) => void;
   onRefresh: () => void;
 }) {
@@ -63,6 +74,8 @@ export function ChatCard({
     : '';
   const canStop = t.status === 'running' || t.status === 'queued';
   const block = visibleAgentBlock(t);
+  const title = threadDisplayTitle(t);
+  const repeatsTitle = solo && sameTitle(title, workspaceTitle);
   return (
     <div
       className={`board-card board-card-chat${block ? ' is-blocked' : ''}`}
@@ -83,7 +96,7 @@ export function ChatCard({
       <div className="board-card-top">
         <span className={`dot ${block ? 'blocked' : t.status}`} title={block?.reason ?? t.status} />
         <div className="board-open">
-          <div className="thread-title">{threadDisplayTitle(t)}</div>
+          {repeatsTitle ? null : <div className="thread-title">{title}</div>}
           <div className="thread-meta">
             {[
               t.agent,
@@ -94,7 +107,9 @@ export function ChatCard({
               .filter(Boolean)
               .join(' · ')}
           </div>
-          {block ? <div className="thread-blocked-reason" title={block.reason}>{block.reason}</div> : null}
+          {block && !solo ? (
+            <div className="thread-blocked-reason" title={block.reason}>{block.reason}</div>
+          ) : null}
         </div>
       </div>
       {preview ? (

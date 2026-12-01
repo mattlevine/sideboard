@@ -47,10 +47,7 @@ export function PhoneDesktopsScreen<T extends ListedDesktop>({
       <View style={styles.header}>
         <Brand />
         <Text style={styles.title}>Choose a desktop</Text>
-        <Text style={styles.hint}>
-          Pair each Mac from Settings → Remote. The name you save there is the name in this list.
-          {pushSupported ? '' : ' Push messages are not supported on a custom relay.'}
-        </Text>
+        <Text style={styles.hint}>Pair a Mac from Settings → Remote on that Mac.</Text>
       </View>
       <ScrollView style={styles.transcript} contentContainerStyle={styles.listPad}>
         {desktops.map((desktop) => (
@@ -67,16 +64,19 @@ export function PhoneDesktopsScreen<T extends ListedDesktop>({
                 <Text style={styles.status}>{desktopStatus(desktop)}</Text>
               </View>
             </Pressable>
-            <Pressable
-              style={styles.ghost}
-              accessibilityRole="button"
-              accessibilityLabel={
-                desktop.notify === false ? `Alerts off for ${desktop.deviceLabel}` : `Alerts on for ${desktop.deviceLabel}`
-              }
-              onPress={() => onToggleNotify(desktop.deviceId)}
-            >
-              <Text style={styles.ghostText}>{desktop.notify === false ? 'Alerts off' : 'Alerts'}</Text>
-            </Pressable>
+            {pushSupported ? (
+              // A custom relay cannot send push messages, so there is nothing to turn on.
+              <Pressable
+                style={styles.ghost}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  desktop.notify === false ? `Alerts off for ${desktop.deviceLabel}` : `Alerts on for ${desktop.deviceLabel}`
+                }
+                onPress={() => onToggleNotify(desktop.deviceId)}
+              >
+                <Text style={styles.ghostText}>{desktop.notify === false ? 'Alerts off' : 'Alerts on'}</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               style={styles.ghost}
               accessibilityRole="button"
@@ -90,9 +90,16 @@ export function PhoneDesktopsScreen<T extends ListedDesktop>({
       </ScrollView>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <View style={styles.footer}>
-        <Pressable style={styles.primary} onPress={onPair}>
-          <Text style={styles.primaryText}>Pair another Mac</Text>
-        </Pressable>
+        {desktops.length > 0 ? (
+          // Opening a Mac above is the main action. Pairing one more is the quiet one.
+          <Pressable style={styles.historyButton} onPress={onPair} accessibilityRole="button">
+            <Text style={styles.link}>Pair another Mac</Text>
+          </Pressable>
+        ) : (
+          <Pressable style={styles.primary} onPress={onPair}>
+            <Text style={styles.primaryText}>Pair a Mac</Text>
+          </Pressable>
+        )}
       </View>
     </SafeAreaView>
   );

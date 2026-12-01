@@ -2497,8 +2497,9 @@ export function ThreadPanel({
             </div>
           )}
           {thread.lastError && !isRedundantLastError(thread) && (
-            <div className="msg error" style={{ color: 'var(--err)' }}>
-              {thread.lastError}
+            <div className="msg error chat-error" role="alert">
+              <span className="chat-error-label">Stopped</span>
+              <span className="chat-error-text">{thread.lastError}</span>
             </div>
           )}
         </div>
@@ -2773,7 +2774,7 @@ export function ThreadPanel({
                     : thread.planMode
                       ? 'Plan mode — agent will analyze and plan without editing files'
                       : thread.sourceType === 'orchestration' || isGlobalThread(thread)
-                        ? 'Describe a goal — spawn and steer worktree agents via MCP'
+                        ? 'Describe a goal. The orchestrator plans it and runs the workspaces.'
                         : 'Ask to make changes, @mention files, run /commands'
               }
               onFocus={() => setComposerFocused(true)}

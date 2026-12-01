@@ -2,11 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   extractPendingPlanQuestions,
   formatPlanQuestionAnswers,
-  formatPlanQuestionsForChat,
   type PlanQuestionAnswer,
   type PendingPlanQuestions,
 } from '@sideboard/plan-ask-user';
-import { MarkdownMessage } from './MarkdownMessage';
 
 interface Props {
   pending: PendingPlanQuestions;
@@ -181,8 +179,12 @@ export function PlanQuestionsPanel({
     <div className="plan-questions" role="form" aria-label="User input">
       <div className="plan-questions-header">
         <div className="plan-questions-title-row">
-          <span className="plan-questions-title">User input</span>
-          <span className="plan-questions-awaiting">Awaiting response</span>
+          <span className="plan-questions-title">{question.header?.trim() || 'Question'}</span>
+          {questions.length > 1 ? (
+            <span className="plan-questions-awaiting">
+              {qi + 1} of {questions.length}
+            </span>
+          ) : null}
         </div>
         <button
           type="button"
@@ -306,10 +308,21 @@ export function PlanQuestionsPanel({
   );
 }
 
+/**
+ * One line in the transcript. The full question and its options live in the
+ * composer panel, so the chat does not show them twice.
+ */
 function QuestionBrief({ pending }: { pending: PendingPlanQuestions }) {
+  const first = pending.questions[0]?.question?.trim() ?? '';
+  const more = pending.questions.length - 1;
   return (
     <div className="plan-questions-chat-brief" data-chat-text="">
-      <MarkdownMessage text={formatPlanQuestionsForChat(pending.questions)} />
+      <span className="plan-questions-chat-brief-label">Asked you</span>
+      <span className="plan-questions-chat-brief-text">
+        {first}
+        {more > 0 ? ` (+${more} more)` : ''}
+      </span>
+      <span className="plan-questions-chat-brief-hint">Answer below</span>
     </div>
   );
 }

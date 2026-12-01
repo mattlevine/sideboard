@@ -31,6 +31,8 @@ interface Props {
   onClose: () => void;
   /** Fill parent tab body (no outer width/resize/close). */
   embedded?: boolean;
+  /** Show the header close button even when embedded (no tab strip above). */
+  showClose?: boolean;
   /** Extra header control (e.g. maximize), shown before Code/Preview. */
   headerAction?: ReactNode;
   /** Worktree thread, so a running job log can follow its files after the agent stops. */
@@ -71,6 +73,7 @@ export function ArtifactPane({
   onWidthChange,
   onClose,
   embedded = false,
+  showClose = false,
   headerAction,
   worktreeThreadId,
   artifact: source,
@@ -360,7 +363,7 @@ export function ArtifactPane({
             {copied ? '✓' : '⧉'}
           </button>
           {headerAction}
-          {!embedded ? (
+          {!embedded || showClose ? (
             <button
               type="button"
               className="artifact-pane-close"

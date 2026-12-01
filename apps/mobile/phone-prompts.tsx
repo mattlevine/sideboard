@@ -141,6 +141,62 @@ export function PhonePermissionBar({
   );
 }
 
+/**
+ * Plan waiting in the open chat. The plan itself is the chip in the
+ * transcript above; this keeps Approve in reach while you read it.
+ */
+export function PhonePlanBar({ onApprove }: { onApprove: (() => void) | null }) {
+  if (!onApprove) return null;
+  return (
+    <View style={[bar.wrap, planBar.row]}>
+      <Text style={[styles.optionLabel, planBar.label]}>Plan ready</Text>
+      <Pressable
+        style={[list.decision, list.allow, planBar.button]}
+        accessibilityRole="button"
+        accessibilityLabel="Approve plan"
+        onPress={onApprove}
+      >
+        <Text style={[styles.optionLabel, list.allowLabel]}>Approve</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Pinned under every tab of the open chat: a permission prompt, then plan approval. */
+export function PhoneChatNotices({
+  permission,
+  onDecide,
+  onApprove,
+}: {
+  permission: PhonePermission | null;
+  onDecide: (id: string, decision: PhonePermissionDecision) => void;
+  onApprove: (() => void) | null;
+}) {
+  return (
+    <>
+      <PhonePermissionBar prompt={permission} onDecide={onDecide} />
+      <PhonePlanBar onApprove={onApprove} />
+    </>
+  );
+}
+
+/** Why the last turn stopped, at the end of a failed chat. Same note as the desktop. */
+export function PhoneChatError({ chat }: { chat: { status: string; lastError?: string } | null }) {
+  if (!chat?.lastError || (chat.status !== 'error' && chat.status !== 'broken')) return null;
+  return (
+    <View style={styles.chatError} accessibilityRole="alert">
+      <Text style={styles.chatErrorLabel}>Stopped</Text>
+      <Text style={styles.chatErrorText}>{chat.lastError}</Text>
+    </View>
+  );
+}
+
+const planBar = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  label: { flex: 1 },
+  button: { flex: 0, minHeight: 40, paddingHorizontal: 20 },
+});
+
 function shownText(reason: string | undefined, value: string | undefined): string {
   const text = value?.trim() ?? '';
   if (!text) return '';
@@ -161,9 +217,12 @@ export function PhoneListNeedsYou({
   busy = false,
   onAnswer,
   onDecide,
+  onOpen,
 }: {
   chat: PhoneListAnswer;
   busy?: boolean;
+  /** Opens the chat. A plan is read there before it is approved. */
+  onOpen?: () => void;
   onAnswer: (chatId: string, text: string, opts?: { planMode: false }) => void;
   onDecide: (chatId: string, id: string, decision: PhonePermissionDecision) => void;
 }) {
@@ -228,15 +287,28 @@ export function PhoneListNeedsYou({
     );
   } else if (chat.plan?.text) {
     body = (
-      <Pressable
-        style={list.allow}
-        disabled={busy}
-        accessibilityRole="button"
-        accessibilityLabel="Approve plan"
-        onPress={() => onAnswer(chat.id, chat.plan!.text, { planMode: false })}
-      >
-        <Text style={[styles.optionLabel, list.allowLabel]}>Approve</Text>
-      </Pressable>
+      <View style={list.decisions}>
+        {onOpen ? (
+          <Pressable
+            style={list.decision}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="Read the plan"
+            onPress={onOpen}
+          >
+            <Text style={styles.optionLabel}>Read plan</Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          style={[list.decision, list.allow]}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel="Approve plan"
+          onPress={() => onAnswer(chat.id, chat.plan!.text, { planMode: false })}
+        >
+          <Text style={[styles.optionLabel, list.allowLabel]}>Approve</Text>
+        </Pressable>
+      </View>
     );
   } else if (chat.ask?.questions.some((question) => question.options.length > 0)) {
     body = (

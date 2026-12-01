@@ -123,25 +123,6 @@ const DEFAULT_OPTIONS: ComposerDraftOptions = {
   autonomy: 'full',
 };
 
-const AVATAR_COLORS = [
-  '#c45c26',
-  '#2d6a4f',
-  '#1d3557',
-  '#6a4c93',
-  '#bc4749',
-  '#0077b6',
-  '#b08968',
-  '#3a5a40',
-];
-
-function repoAvatarStyle(name: string): { background: string } {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
-  }
-  return { background: AVATAR_COLORS[hash % AVATAR_COLORS.length] };
-}
-
 function selectionLabel(sel: CreateFromSelection | null): string {
   if (!sel) return 'Create from…';
   if (sel.kind === 'pr') return `PR #${sel.ref}${sel.title ? ` — ${sel.title}` : ''}`;
@@ -670,13 +651,7 @@ export function CreateModal({
                 setRepoMenuOpen((v) => !v);
               }}
             >
-              <span
-                className="create-repo-avatar"
-                style={repoAvatarStyle(repoName)}
-                aria-hidden
-              >
-                {(repoName[0] || '?').toUpperCase()}
-              </span>
+              <span className="workspace-glyph" aria-hidden />
               <span className="create-repo-name">{repoName}</span>
               <span className="create-from-chevron">▾</span>
             </button>

@@ -35,7 +35,7 @@ import { PhoneCodeRefChips } from './phone-file-select';
 import { imageCacheKey, publishImage } from './media-cache';
 import { EmptyChat } from './empty-chat';
 import { MarkdownText, streamVerb, type ArtifactLink } from './markdown';
-import { PhoneAsks, PhonePermissionBar, type PhonePermission, type PhoneReviewPr } from './phone-prompts';
+import { PhoneAsks, PhoneChatError, PhoneChatNotices, type PhonePermission, type PhoneReviewPr } from './phone-prompts';
 import { usePhoneOpenDocs, artifactDocId, fileDocId } from './phone-open-docs';
 import { viewerFromPhoneReply } from './phone-viewer';
 import { keepPaneOnOpenedChat, PhoneWorkspace, usePhonePanes, type PhoneRightHeader } from './phone-tabs';
@@ -53,6 +53,7 @@ import {
   HistoryRow,
   type PhoneChat,
   type PhoneHistoryChat,
+  confirmArchive,
   phonePrBadge,
   StreamStatus,
 } from './phone-chrome';
@@ -1484,6 +1485,7 @@ export default function App() {
     );
   }
 
+  const chatNotice = <PhoneChatNotices permission={permissionByChat[activeChatId ?? ''] ?? null} onDecide={(id, decision) => { if (activeChatId) link.send(phoneCommand({ op: 'permission', chatId: activeChatId, id, decision })); }} onApprove={activeChatId && activeChat?.plan?.text && !transcript.working ? () => answerFromList(activeChatId, activeChat.plan!.text, { planMode: false }) : null} />;
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -1510,6 +1512,7 @@ export default function App() {
             >
               <SearchGlyph active={findOpen} />
             </Pressable>
+            <Pressable onPress={() => confirmArchive(activeChat?.title || 'This chat', archiveOpenChat)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Chat actions" accessibilityHint="Archive this chat"><Text style={styles.moreGlyph}>⋯</Text></Pressable>
             {transcript.working ? (
               <Pressable onPress={() => sendText('stop')} hitSlop={8}>
                 <Text style={styles.link}>Stop</Text>
@@ -1540,8 +1543,8 @@ export default function App() {
           fileQuery={panes.fileQuery} changeScope={panes.changeScope} commitSha={panes.commitSha}
           onFileQuery={panes.setFileSearch}
           onHeaderAction={runHeaderAction}
-          onHeaderArchive={archiveOpenChat}
-          notice={<PhonePermissionBar prompt={permissionByChat[activeChatId ?? ''] ?? null} onDecide={(id, decision) => { if (activeChatId) link.send(phoneCommand({ op: 'permission', chatId: activeChatId, id, decision })); }} />}
+          workspace={activeIsProject}
+          notice={chatNotice}
         >
         {findOpen ? (
           <ChatFindBar
@@ -1599,10 +1602,7 @@ export default function App() {
                   <>
                     <MessageTextTool text={bubble.text} selectionRef={selectionRef} />
                     <Pressable
-                      onPress={() => {
-                        setTextToolId(null);
-                        selectionRef.current = '';
-                      }}
+                      onPress={() => { setTextToolId(null); selectionRef.current = ''; }}
                       accessibilityRole="button"
                       accessibilityLabel="Done selecting"
                     >
@@ -1641,8 +1641,10 @@ export default function App() {
               )}
             />
           ) : null}
+          <PhoneChatError chat={activeChat} />
           <PhoneAsks questions={transcript.questions} chatId={activeChatId ?? ''} onChatLink={openChat} onPick={sendText} />
         </ScrollView>
+        {chatNotice}
         {error ? <Text style={[styles.error, styles.errorPad]}>{error}</Text> : null}
         <PhoneCodeRefChips refs={codeRefs} onRemove={(id) => setCodeRefs((prev) => prev.filter((row) => row.id !== id))} />
         <ComposerDock

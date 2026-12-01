@@ -28,8 +28,9 @@ export function composerPlaceholder(input: {
       ? 'Queued when you send…'
       : 'Steer — send now to add to the chat…';
   }
-  if (input.orchestration) return 'Describe a goal — spawn and steer worktree agents via MCP';
-  return 'Ask to make changes, @mention files, run /commands';
+  // One line on a phone. The desktop placeholder wraps here.
+  if (input.orchestration) return 'Describe a goal to plan and run';
+  return 'Ask for a change or run /commands';
 }
 
 export function onMac(screen: string): boolean {
