@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.361] - 2026-11-30
+
+### Fixed
+
+- `notify_orchestrator` wakes the parent orchestrator as Blocked and no longer joins human Needs you (Home, phone, or the worktree left-sidebar ask mark). Ask / plan / permission / decision still do.
+
 ## [0.1.360] - 2026-11-30
 
 ### Changed
