@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.362] - 2026-12-01
+
+### Added
+
+- Repo listeners can cap their wakes with a USD spend limit: an agent-writable `.sideboard/listeners/<id>/spend` file (`{"spendLimitUsd": N}` or a bare number). Wakes stop at the cap, and while a capped wake is still unsettled further wakes wait, so a burst cannot overrun it. Settings → Repo listeners shows **Cap · Spent** / **Spent out**.
+
+### Changed
+
+- Cursor is now labeled **Grok Build** (renamed 2026-11-30) on desktop and phone. `@cursor/sdk`, `CURSOR_API_KEY`, and the `cursor` agent kind keep their names.
+
+### Fixed
+
+- Grok Build turns fit the account's plan. On The X Subscription Free / Plus (no Auto, no third-party models, fixed settings) a chat pinned to Auto, a third-party model, or an unsupported effort / Fast setting now runs a model the plan includes and says so in the chat, instead of failing every turn with `Cannot use this model`. The plan's model list is cached for 10 minutes, and a refused model steps down while keeping Sideboard's `fast=false` / context settings. The desktop picker hides Auto when the plan has none, and the composer label names the model the turn will run.
+
 ## [0.1.361] - 2026-11-30
 
 ### Fixed

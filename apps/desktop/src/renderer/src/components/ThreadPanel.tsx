@@ -615,7 +615,7 @@ export function ThreadPanel({
       return teamLabel ? `Brightsy · ${teamLabel} · ${name}` : `Brightsy · ${name}`;
     }
     if (thread.agent === 'cursor') {
-      return `Cursor · ${cursorModelLabel(thread.model, cursorModels)}`;
+      return `Grok Build · ${cursorModelLabel(thread.model, cursorModels)}`;
     }
     if (thread.agent === 'codex') {
       return `Codex · ${agentModelLabel(thread.model, codexModels, { fallback: 'Codex' })}`;

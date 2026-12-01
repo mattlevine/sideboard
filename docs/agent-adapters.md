@@ -32,7 +32,7 @@ Reference implementations:
 - Claude Code — `packages/core/src/agents/claude.ts`
 - Codex — `packages/core/src/agents/codex.ts`
 - OpenCode — `packages/core/src/agents/opencode.ts`
-- Cursor (SDK) — `packages/core/src/agents/cursor.ts` (user-installed `@cursor/sdk`, not packed in Sideboard)
+- Cursor / Grok Build (SDK) — `packages/core/src/agents/cursor.ts` (user-installed `@cursor/sdk`, not packed in Sideboard). Cursor was renamed Grok Build on 2026-11-30; the SDK package, `CURSOR_API_KEY`, and the `cursor` kind keep the old name.
 - Brightsy (chat-only, optional) — `packages/core/src/agents/brightsy.ts`
 
 ## Support matrix
@@ -44,7 +44,7 @@ A new CLI is supported when this row is filled. Sideboard does not guess the bla
 | Claude Code | `resolveSessionId` | Sideboard injects its MCP into the turn | Account default unless the chat pins one | Turn `costUsd` from `modelUsage`. A session total is stored as `sessionCostUsd` and converted to a turn delta |
 | Codex | `resolveSessionId` | Sideboard injects its MCP into the turn | Account default unless the chat pins one | Tokens on `turn.completed`. That stream has no dollars |
 | OpenCode | `resolveSessionId` | Sideboard injects its MCP into the turn | Account default unless the chat pins one | `cost` on steps |
-| Cursor | SDK create / resume / send in `cursor-runner.ts` | Sideboard injects its MCP into the SDK turn | Account default unless the chat pins one | Stream is tokens. After the turn, `agent.getUsage()` fills `costUsd` when the account’s billing API answers |
+| Cursor (Grok Build) | SDK create / resume / send in `cursor-runner.ts` | Sideboard injects its MCP into the SDK turn | Account default unless the chat pins one. Fitted to the account's `Cursor.models.list()` each turn: a model or param the plan lacks moves to one it has (`cursor-model-fallback.ts`) | Stream is tokens. After the turn, `agent.getUsage()` fills `costUsd` when the account’s billing API answers |
 | Brightsy | Chat session when the adapter has one | No local MCP. Chat-only | Account default | Usage cost when the API reports it |
 | ACP (Gemini CLI, Copilot CLI) | `session/load` only when `initialize` reports `loadSession`. Otherwise the runner starts a new session and replays the prior transcript (newest 16,000 characters). The process does not stay alive between turns | Sideboard MCP is passed on `session/new` and `session/load` | Harness default. `session/new` has no model field, so a pinned model is not sent | Token counts only when the prompt result includes `usage`. No dollars. No `attach` |
 

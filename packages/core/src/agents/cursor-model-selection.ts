@@ -8,10 +8,15 @@
  * param. Local `Agent.create({ local })` rejects the listed default (500k);
  * pin 256k. Sending `effort` is an invalid registry param even at 256k.
  */
+export interface CursorModelSelection {
+  id: string;
+  params?: Array<{ id: string; value: string }>;
+}
+
 export function buildCursorModelSelection(
   model: string | null | undefined,
   opts: { effort?: string | null; fast?: boolean },
-): { id: string; params?: Array<{ id: string; value: string }> } {
+): CursorModelSelection {
   // Cursor.models.list uses id "default" for Auto.
   const raw = (model && model.trim()) || '';
   const id =

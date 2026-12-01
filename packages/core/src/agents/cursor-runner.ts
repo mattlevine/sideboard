@@ -64,7 +64,7 @@ import {
   type CursorAgentUsageSnapshot,
   type CursorTurnRequest,
 } from './cursor-events.js';
-import { buildCursorModelSelection } from './cursor-model-selection.js';
+import { openCursorModelSwitcher } from './cursor-model-switch.js';
 import { createAgentStreamCoalescer } from './cursor-stream-coalesce.js';
 
 // Electron-as-Node already started this process. Drop inherited ELECTRON_*/
@@ -134,13 +134,10 @@ async function main(): Promise<number> {
   ensureCursorRipgrepPath();
 
   const apiKey = (req.apiKey || process.env.CURSOR_API_KEY || '').trim() || undefined;
-  const model = buildCursorModelSelection(req.model, {
-    effort: req.effort,
-    fast: Boolean(req.fast),
-  });
+  const note = (line: string) => emit({ type: 'stderr', data: line });
+  const models = await openCursorModelSwitcher({ request: req, sdk, apiKey, note });
   const mode = req.planMode ? ('plan' as const) : ('agent' as const);
   const storeRoot = cursorSdkStoreDir(req.threadId);
-  const note = (line: string) => emit({ type: 'stderr', data: line });
   await openCursorCatalogTurn(storeRoot, note);
   const store = localAgentStore(JsonlLocalAgentStore, req.threadId);
   const isolateSources: NonNullable<LocalAgentOptions['settingSources']> = [];
@@ -194,15 +191,15 @@ async function main(): Promise<number> {
     req.mcpServers && Object.keys(req.mcpServers).length > 0
       ? req.mcpServers
       : undefined;
-  const createOpts = {
+  const createOpts = () => ({
     apiKey,
-    model,
+    model: models.model,
     mode,
     local,
     name: 'Sideboard' as const,
     disallowedTools: cursorDisallowedTools(req.planMode),
     ...(mcpServers ? { mcpServers } : {}),
-  };
+  });
 
   const retryTransport = <T>(fn: () => Promise<T>): Promise<T> =>
     retryOnceOnRetryableCursorError(fn, (err) => {
@@ -210,12 +207,14 @@ async function main(): Promise<number> {
     });
 
   async function createAgent() {
-    return retryTransport(() => Agent.create(createOpts));
+    return models.withFallback(() => retryTransport(() => Agent.create(createOpts())));
   }
 
   function resumeAgent(agentId: string) {
-    const { name: _name, ...opts } = createOpts;
-    return retryTransport(() => Agent.resume(agentId, opts));
+    const { name: _name, ...opts } = createOpts();
+    return models.withFallback(() =>
+      retryTransport(() => Agent.resume(agentId, { ...opts, model: models.model })),
+    );
   }
 
   function promptForNewSession(): string {
@@ -269,17 +268,17 @@ async function main(): Promise<number> {
     prompt: string,
     extra?: { onDelta?: (args: { update: unknown }) => void },
   ) {
-    const sendOpts = {
-      ...cursorSendOptions(mcpServers, mode),
-      ...extra,
-    };
-    try {
-      return await retryTransport(() => agent.send(prompt, sendOpts));
-    } catch (err) {
-      if (!isAgentBusyError(err)) throw err;
-      await retryAfterBusy(agent);
-      return retryTransport(() => agent.send(prompt, sendOpts));
-    }
+    const send = () =>
+      agent.send(prompt, { ...cursorSendOptions(mcpServers, mode), model: models.model, ...extra });
+    return models.withFallback(async () => {
+      try {
+        return await retryTransport(send);
+      } catch (err) {
+        if (!isAgentBusyError(err)) throw err;
+        await retryAfterBusy(agent);
+        return retryTransport(send);
+      }
+    });
   }
 
   type LiveRun = {
@@ -393,6 +392,7 @@ async function main(): Promise<number> {
         if (isAgentBusyError(detail)) {
           throw Object.assign(new Error(detail || 'agent still running'), { name: 'AgentBusyError' });
         }
+        if (await models.switchOnRefusal(detail)) return runTurn(agent, prompt, recoveryLeft);
         if (recoveryLeft > 0 && shouldReturnRunErrorToAgent(detail)) {
           const brief = detail.replace(/\s+/g, ' ').trim().slice(0, 240);
           emit({

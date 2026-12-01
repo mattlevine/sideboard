@@ -10,7 +10,7 @@ const LABEL: Record<string, string> = {
   claude: 'Claude',
   codex: 'Codex',
   opencode: 'OpenCode',
-  cursor: 'Cursor',
+  cursor: 'Grok Build',
   brightsy: 'Brightsy',
   acp: 'Gemini CLI',
 };

@@ -447,8 +447,8 @@ export function humanizeAgentFailDetail(detail: string): string {
   ) {
     return `${raw} — check agent login / API key in Settings.`;
   }
-  if (/model .{0,80}(not found|unavailable|unknown|invalid)/.test(lower)) {
-    return `${raw} — pick another model in the agent options.`;
+  if (/model .{0,80}(not found|unavailable|unknown|invalid)|cannot use this model|not (available|included) (on|in) (your|this) (plan|subscription)/.test(lower)) {
+    return `${raw} — pick another model in the agent options (Grok Build lists only what your plan includes).`;
   }
   if (/context.*(too long|exceed)|prompt is too long|conversation too long/.test(lower)) {
     return `${raw} — start a new chat or compact context, then retry.`;

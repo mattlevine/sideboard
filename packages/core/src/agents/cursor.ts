@@ -84,6 +84,9 @@ export async function listCursorModels(): Promise<AgentModelInfo[]> {
         id: m.id,
         displayName: m.displayName || m.id,
         description: m.description,
+        ...(Array.isArray((m as { aliases?: unknown }).aliases)
+          ? { aliases: (m as { aliases: string[] }).aliases }
+          : {}),
       }))
       .filter((m) => Boolean(m.id));
     if (models.length === 0) return FALLBACK_CURSOR_MODELS;
