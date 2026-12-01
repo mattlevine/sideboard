@@ -1328,6 +1328,14 @@ describe('listNeedsYouChats', () => {
         },
       }),
       thread({
+        id: 'notified',
+        agentBlock: {
+          source: 'reported',
+          reason: 'Need a Linear token',
+          at: '2026-11-05T00:00:00.000Z',
+        },
+      }),
+      thread({
         id: 'archived',
         status: 'archived',
         agentBlock: {

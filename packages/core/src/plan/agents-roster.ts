@@ -117,15 +117,21 @@ export function agentsRosterActivityPreview(
   return '';
 }
 
-/** Needs-you kicker when a visible agent block is waiting on the person. */
+/**
+ * Roster kicker for a visible agent block. Person asks stay "Needs you";
+ * a reported notify_orchestrator wake is "Blocked" (coordinator attention,
+ * not a request to the user in that chat).
+ */
 export function agentsRosterNeedsYouLine(
   reason: string | null | undefined,
   max = AGENTS_ROSTER_PREVIEW_MAX,
+  source?: string | null,
 ): string | null {
   const why = reason?.trim();
   if (!why) return null;
   const short = compactPreview(why, Math.max(24, max - 12));
-  return short === why ? `Needs you · ${why}` : `Needs you · ${short}`;
+  const label = source === 'reported' ? 'Blocked' : 'Needs you';
+  return short === why ? `${label} · ${why}` : `${label} · ${short}`;
 }
 
 /** Sort children by plan depth (then title) when steps are known. */

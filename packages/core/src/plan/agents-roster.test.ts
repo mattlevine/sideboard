@@ -167,8 +167,11 @@ describe('agentsRosterActivityPreview', () => {
 });
 
 describe('agentsRosterNeedsYouLine', () => {
-  it('prefixes Needs you', () => {
+  it('prefixes Needs you for person attention and Blocked for reported', () => {
     expect(agentsRosterNeedsYouLine('Which API?')).toBe('Needs you · Which API?');
+    expect(agentsRosterNeedsYouLine('Need a token', undefined, 'reported')).toBe(
+      'Blocked · Need a token',
+    );
     expect(agentsRosterNeedsYouLine('  ')).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import type { Thread } from '@sideboard-ai/core';
-import { visibleAgentBlock } from '@sideboard/home-board';
+import { personNeedsYouBlock } from '@sideboard/home-board';
 import { nestedChatDisplayTitle } from '../lib/nested-chat-title';
 import { isChatUnread } from '../lib/unread-worktrees';
 import {
@@ -140,7 +140,7 @@ export function WorktreeNestedChats({
         const chatUnread = isChatUnread(chat, { active: chatActive });
         const renaming = editingId === chat.id;
         const chatTitle = nestedChatDisplayTitle(chat, parentTitle);
-        const block = visibleAgentBlock(chat);
+        const block = personNeedsYouBlock(chat);
         const dragging = draggingId === chat.id;
         const dropClass =
           dropHint?.id === chat.id

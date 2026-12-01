@@ -1,12 +1,13 @@
 /**
- * Why an agent is waiting on a person. Process liveness stays on
- * `ThreadStatus`; this is the attention flag (Herdr `blocked`).
+ * Why an agent needs attention. Process liveness stays on `ThreadStatus`;
+ * this is the attention flag (Herdr `blocked`).
  * Cleared when the next user message starts a turn. An ask_user highlight
  * stays until the user answers or skips. A decision highlight stays until
  * the person acknowledges the artifact or submits the schema form. A later
  * tool in the same turn does not remove an ask or a decision — the tool
  * returns immediately, and the model often keeps going before the person
- * can answer.
+ * can answer. `reported` is a notify_orchestrator wake for the parent
+ * coordinator (blockedReason / roster) — not human Needs you.
  */
 export type AgentBlockSource = 'ask_user' | 'plan' | 'reported' | 'permission' | 'decision';
 

@@ -13,7 +13,7 @@ import {
   type OrderBoard,
   type WaterfallChain,
 } from '@sideboard/order-view';
-import { visibleAgentBlock } from '../lib/home-board';
+import { personNeedsYouBlock, visibleAgentBlock } from '../lib/home-board';
 import { useLiveThread } from '../lib/live-paint-context';
 import { connectedOrchestrator } from '../lib/connected-orchestrator';
 import { isGlobalThread, isOrchestratorThread } from '../lib/global-workspace';
@@ -174,7 +174,7 @@ function ChildAgentChip({
   const live = useLiveThread(child.id);
   const streaming = child.status === 'running' || child.status === 'queued';
   const block = visibleAgentBlock(child);
-  const needsYou = agentsRosterNeedsYouLine(block?.reason);
+  const needsYou = agentsRosterNeedsYouLine(block?.reason, undefined, block?.source);
   const preview = agentsRosterActivityPreview(child, streaming ? live.parts : undefined);
   const badge = planBadgeLabel(planStep, child.title);
   const planTitle = planStep
@@ -221,7 +221,7 @@ function ChildAgentChip({
           <span className="child-chip-title">{child.title}</span>
           {block ? (
             <span className="child-chip-needs" title={block.reason}>
-              Needs you
+              {block.source === 'reported' ? 'Blocked' : 'Needs you'}
             </span>
           ) : null}
         </>
@@ -312,8 +312,14 @@ export function OrchestratorPanel({
     return map;
   }, [rosterChildren, ownerChains]);
 
+  // Person asks only — reported notify_orchestrator wakes stay off "Needs you".
   const needsYouCount = useMemo(
-    () => rosterChildren.filter((c) => visibleAgentBlock(c)).length,
+    () => rosterChildren.filter((c) => personNeedsYouBlock(c)).length,
+    [rosterChildren],
+  );
+  const blockedCount = useMemo(
+    () =>
+      rosterChildren.filter((c) => visibleAgentBlock(c)?.source === 'reported').length,
     [rosterChildren],
   );
 
@@ -322,6 +328,7 @@ export function OrchestratorPanel({
       rosterChildren.some((c) => {
         const step = planSteps.get(c.id) ?? null;
         if (step?.label?.trim()) return true;
+        // Include reported so coordinator wakes still expand the roster.
         if (visibleAgentBlock(c)) return true;
         return Boolean(agentsRosterActivityPreview(c));
       }),
@@ -343,9 +350,12 @@ export function OrchestratorPanel({
       needsYouCount
         ? `${needsYouCount} need${needsYouCount === 1 ? 's' : ''} you`
         : null,
+      blockedCount
+        ? `${blockedCount} blocked`
+        : null,
     ].filter(Boolean);
     return parts.join(' · ');
-  }, [rosterChildren, needsYouCount]);
+  }, [rosterChildren, needsYouCount, blockedCount]);
 
   const parentQueueCount = thread.queue.length;
   const childList = (
@@ -368,6 +378,10 @@ export function OrchestratorPanel({
             {needsYouCount > 0 ? (
               <span className="child-chip-needs" title="An agent is waiting on you">
                 Needs you
+              </span>
+            ) : blockedCount > 0 ? (
+              <span className="child-chip-needs" title="An agent notified the orchestrator">
+                Blocked
               </span>
             ) : null}
           </button>

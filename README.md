@@ -402,7 +402,7 @@ sideboard serve          # automations + phone relay; exits if the app is alread
 sideboard serve --lan    # also print ws://<lan-ip>:<port>/remote for the phone's Relay field
 ```
 
-A chat waiting on a permission, an ask, or a reported block shows **Needs you** and the reason on the phone list. The workspace mark turns amber when nothing in that workspace is still running.
+A chat waiting on a permission, an ask, a plan, or a decision shows **Needs you** and the reason on the phone list. A `notify_orchestrator` (reported) wake is for the parent coordinator — it does not join **Needs you**. The workspace mark turns amber when nothing in that workspace is still running.
 
 ### Pair
 
