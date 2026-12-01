@@ -34,11 +34,41 @@ export function agentModelLabel(
   return hit?.displayName || model || opts?.fallback || 'Model';
 }
 
+/**
+ * The model a Grok Build (Cursor) turn runs when the chat's pick is not in the
+ * account's catalog — mirrors `cursorFallbackModelId` in core: Auto, else the
+ * first Grok / Composer model, else the first listed. Null while loading.
+ */
+export function cursorPlanFallbackModel(
+  models: AgentModelInfo[] | null,
+): AgentModelInfo | null {
+  if (!models || models.length === 0) return null;
+  return (
+    models.find((m) => m.id === 'default') ??
+    models.find((m) => /^(composer|grok)/i.test(m.id)) ??
+    models[0]!
+  );
+}
+
+/** True when the list loaded and the chat's model is not in it (lower plan). */
+export function cursorModelOffPlan(
+  model: string | null | undefined,
+  models: AgentModelInfo[] | null,
+): boolean {
+  if (!models || models.length === 0) return false;
+  const id = isCursorAutoModel(model) ? 'default' : model!.trim();
+  return !models.some((m) => m.id === id);
+}
+
 export function cursorModelLabel(
   model: string | null | undefined,
   models: AgentModelInfo[] | null,
 ): string {
-  return agentModelLabel(model, models, { autoId: 'default', fallback: 'Cursor' });
+  if (cursorModelOffPlan(model, models)) {
+    const fallback = cursorPlanFallbackModel(models);
+    if (fallback) return fallback.displayName || fallback.id;
+  }
+  return agentModelLabel(model, models, { autoId: 'default', fallback: 'Grok Build' });
 }
 
 function listModelsFn(

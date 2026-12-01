@@ -447,6 +447,9 @@ export function humanizeAgentFailDetail(detail: string): string {
   ) {
     return `${raw} — check agent login / API key in Settings.`;
   }
+  if (/cannot use this model|not (available|included) (on|in) (your|this) (plan|subscription)/.test(lower)) {
+    return `${raw} — that model is not on this account's plan. Pick one from the agent options (the list shows only what the plan includes).`;
+  }
   if (/model .{0,80}(not found|unavailable|unknown|invalid)/.test(lower)) {
     return `${raw} — pick another model in the agent options.`;
   }

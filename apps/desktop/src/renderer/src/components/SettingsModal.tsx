@@ -216,7 +216,7 @@ const DEFAULT_AGENT_LABELS: Record<AgentKind, string> = {
   claude: 'Claude',
   codex: 'Codex',
   opencode: 'OpenCode',
-  cursor: 'Cursor',
+  cursor: 'Grok Build',
   brightsy: 'Brightsy',
   acp: 'ACP',
 };
@@ -302,10 +302,10 @@ const AGENT_PANELS: Array<{
   },
   {
     id: 'cursor',
-    label: 'Cursor',
+    label: 'Grok Build',
     envKey: 'CURSOR_API_KEY',
     blurb:
-      'Install @cursor/sdk with npm (Settings → Install). Add a CURSOR_API_KEY from the Cursor dashboard. Updating the SDK does not require a new Sideboard build.',
+      'Grok Build is the new name for Cursor. Install @cursor/sdk with npm (Settings → Install) and add a CURSOR_API_KEY — the SDK and key keep the Cursor name. Sideboard runs the models your plan includes: when a chat’s model, Auto, or a setting is not on your plan, the turn moves to one that is and says so. Updating the SDK does not require a new Sideboard build.',
     docsUrl: 'https://www.npmjs.com/package/@cursor/sdk',
     hideLogin: true,
   },

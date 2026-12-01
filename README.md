@@ -131,7 +131,9 @@ opencode auth login
 
 Docs: [opencode.ai/docs](https://opencode.ai/docs)
 
-#### Cursor
+#### Cursor (Grok Build)
+
+Cursor is now **Grok Build** (renamed 2026-11-30). The SDK is still `@cursor/sdk` and the key is still `CURSOR_API_KEY`, so nothing below changes. Sideboard shows the agent as Grok Build. Each turn runs a model the key's plan includes. If a chat is pinned to a model, Auto, or an effort / Fast setting that the plan does not offer, the turn uses one it does (Auto, else Grok / Composer) and says so in the chat. This is what happens after a move to The X Subscription Free or Plus, which have no Auto and no third-party models.
 
 Local Cursor agents via the official SDK (same approach Conductor uses — not a CLI spawn). Sideboard does **not** ship `@cursor/sdk`; install or update it from **Settings → Agents → Cursor → Install** (or `npm i -g @cursor/sdk`).
 

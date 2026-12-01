@@ -64,7 +64,7 @@ const AGENTS: Array<{ key: string; id: AgentId; label: string; acpHarness?: 'gem
   { key: 'claude', id: 'claude', label: 'Claude' },
   { key: 'codex', id: 'codex', label: 'Codex' },
   { key: 'opencode', id: 'opencode', label: 'OpenCode' },
-  { key: 'cursor', id: 'cursor', label: 'Cursor' },
+  { key: 'cursor', id: 'cursor', label: 'Grok Build' },
   { key: 'brightsy', id: 'brightsy', label: 'Brightsy' },
   { key: 'gemini', id: 'acp', label: 'Gemini CLI', acpHarness: 'gemini' },
   { key: 'copilot', id: 'acp', label: 'Copilot CLI', acpHarness: 'copilot' },

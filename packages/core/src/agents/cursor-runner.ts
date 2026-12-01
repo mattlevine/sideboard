@@ -64,7 +64,15 @@ import {
   type CursorAgentUsageSnapshot,
   type CursorTurnRequest,
 } from './cursor-events.js';
-import { buildCursorModelSelection } from './cursor-model-selection.js';
+import { buildCursorModelSelection, type CursorModelSelection } from './cursor-model-selection.js';
+import {
+  cursorFallbackModelId,
+  cursorModelSwapNotice,
+  cursorModelsFromUnavailableError,
+  fitCursorModelToCatalog,
+  isCursorModelUnavailableError,
+  type CursorCatalogModel,
+} from './cursor-model-fallback.js';
 import { createAgentStreamCoalescer } from './cursor-stream-coalesce.js';
 
 // Electron-as-Node already started this process. Drop inherited ELECTRON_*/
@@ -134,13 +142,20 @@ async function main(): Promise<number> {
   ensureCursorRipgrepPath();
 
   const apiKey = (req.apiKey || process.env.CURSOR_API_KEY || '').trim() || undefined;
-  const model = buildCursorModelSelection(req.model, {
-    effort: req.effort,
-    fast: Boolean(req.fast),
-  });
+  // Grok Build (formerly Cursor) tiers differ in models and params. Fit the
+  // chat's pick to this account's catalog so a lower plan runs instead of
+  // failing every turn on Auto / a third-party model / a param it lacks.
+  let catalog = await loadCursorCatalog(sdk, apiKey);
+  const fitted = fitCursorModelToCatalog(
+    buildCursorModelSelection(req.model, { effort: req.effort, fast: Boolean(req.fast) }),
+    catalog,
+  );
+  let model: CursorModelSelection = fitted.selection;
+  let modelFallbackUsed = false;
   const mode = req.planMode ? ('plan' as const) : ('agent' as const);
   const storeRoot = cursorSdkStoreDir(req.threadId);
   const note = (line: string) => emit({ type: 'stderr', data: line });
+  if (fitted.notice) note(fitted.notice);
   await openCursorCatalogTurn(storeRoot, note);
   const store = localAgentStore(JsonlLocalAgentStore, req.threadId);
   const isolateSources: NonNullable<LocalAgentOptions['settingSources']> = [];
@@ -194,7 +209,7 @@ async function main(): Promise<number> {
     req.mcpServers && Object.keys(req.mcpServers).length > 0
       ? req.mcpServers
       : undefined;
-  const createOpts = {
+  const createOpts = () => ({
     apiKey,
     model,
     mode,
@@ -202,7 +217,45 @@ async function main(): Promise<number> {
     name: 'Sideboard' as const,
     disallowedTools: cursorDisallowedTools(req.planMode),
     ...(mcpServers ? { mcpServers } : {}),
-  };
+  });
+
+  /**
+   * The model (or a param) was refused for this plan. Switch once to a model
+   * the account lists, and say so in the transcript. False when this is not a
+   * model refusal, the switch was already used, or nothing else is available.
+   */
+  async function switchToFallbackModel(err: unknown): Promise<boolean> {
+    if (modelFallbackUsed) return false;
+    const detail = formatUnknownDetail(err);
+    if (!isCursorModelUnavailableError(detail)) return false;
+    modelFallbackUsed = true;
+    if (!catalog || catalog.length === 0) {
+      catalog = await loadCursorCatalog(sdk!, apiKey);
+    }
+    const known = catalog && catalog.length > 0 ? catalog : cursorModelsFromUnavailableError(detail);
+    // Same model but a refused param: retry it bare before giving it up.
+    const nextId =
+      model.params && model.params.length > 0 && known.some((m) => m.id === model.id)
+        ? model.id
+        : cursorFallbackModelId(known, { exclude: model.id });
+    if (!nextId) return false;
+    note(
+      nextId === model.id
+        ? `Grok Build refused the settings for ${model.id} on this plan — retrying with the model's defaults.`
+        : cursorModelSwapNotice(model.id, nextId, known),
+    );
+    model = { id: nextId };
+    return true;
+  }
+
+  async function withModelFallback<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!(await switchToFallbackModel(err))) throw err;
+      return fn();
+    }
+  }
 
   const retryTransport = <T>(fn: () => Promise<T>): Promise<T> =>
     retryOnceOnRetryableCursorError(fn, (err) => {
@@ -210,12 +263,14 @@ async function main(): Promise<number> {
     });
 
   async function createAgent() {
-    return retryTransport(() => Agent.create(createOpts));
+    return withModelFallback(() => retryTransport(() => Agent.create(createOpts())));
   }
 
   function resumeAgent(agentId: string) {
-    const { name: _name, ...opts } = createOpts;
-    return retryTransport(() => Agent.resume(agentId, opts));
+    return withModelFallback(() => {
+      const { name: _name, ...opts } = createOpts();
+      return retryTransport(() => Agent.resume(agentId, opts));
+    });
   }
 
   function promptForNewSession(): string {
@@ -269,17 +324,21 @@ async function main(): Promise<number> {
     prompt: string,
     extra?: { onDelta?: (args: { update: unknown }) => void },
   ) {
-    const sendOpts = {
+    // Pass the model on every send so a resumed agent picks up a fallback.
+    const sendOpts = () => ({
       ...cursorSendOptions(mcpServers, mode),
+      model,
       ...extra,
-    };
-    try {
-      return await retryTransport(() => agent.send(prompt, sendOpts));
-    } catch (err) {
-      if (!isAgentBusyError(err)) throw err;
-      await retryAfterBusy(agent);
-      return retryTransport(() => agent.send(prompt, sendOpts));
-    }
+    });
+    return withModelFallback(async () => {
+      try {
+        return await retryTransport(() => agent.send(prompt, sendOpts()));
+      } catch (err) {
+        if (!isAgentBusyError(err)) throw err;
+        await retryAfterBusy(agent);
+        return retryTransport(() => agent.send(prompt, sendOpts()));
+      }
+    });
   }
 
   type LiveRun = {
@@ -393,6 +452,9 @@ async function main(): Promise<number> {
         if (isAgentBusyError(detail)) {
           throw Object.assign(new Error(detail || 'agent still running'), { name: 'AgentBusyError' });
         }
+        if (await switchToFallbackModel(detail)) {
+          return runTurn(agent, prompt, recoveryLeft);
+        }
         if (recoveryLeft > 0 && shouldReturnRunErrorToAgent(detail)) {
           const brief = detail.replace(/\s+/g, ' ').trim().slice(0, 240);
           emit({
@@ -490,6 +552,30 @@ async function main(): Promise<number> {
     await closeCursorCatalogTurn();
   }
 }
+
+/** This account's model catalog, or null when it cannot be read in time. */
+async function loadCursorCatalog(
+  sdk: CursorSdk,
+  apiKey: string | undefined,
+): Promise<CursorCatalogModel[] | null> {
+  if (!apiKey) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const listed = await Promise.race([
+      sdk.Cursor.models.list({ apiKey }) as Promise<CursorCatalogModel[]>,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), CURSOR_CATALOG_TIMEOUT_MS);
+      }),
+    ]);
+    return Array.isArray(listed) && listed.length > 0 ? listed : null;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+const CURSOR_CATALOG_TIMEOUT_MS = 8_000;
 
 main().then(
   (code) => exitWhenFlushed(code),

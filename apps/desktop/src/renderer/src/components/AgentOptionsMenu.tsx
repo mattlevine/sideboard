@@ -19,7 +19,7 @@ const AGENTS: Array<{ id: AgentKind; label: string }> = [
   { id: 'claude', label: 'Claude' },
   { id: 'codex', label: 'Codex' },
   { id: 'opencode', label: 'OpenCode' },
-  { id: 'cursor', label: 'Cursor' },
+  { id: 'cursor', label: 'Grok Build' },
   { id: 'brightsy', label: 'Brightsy' },
 ];
 

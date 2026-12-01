@@ -212,9 +212,12 @@ export function AgentOptionsPicker({
     }
     if (agent === 'cursor') {
       const list = cursorModels ?? [];
+      // A live catalog without `default` is a plan with no Auto (Grok Build
+      // Free / Plus). Offering it anyway sends every turn to a refused model.
+      const offerAuto = list.length === 0 || list.some((m) => m.id === 'default');
       const hasDefault = list.some((m) => m.id === 'default');
       return [
-        ...(hasDefault ? [] : [{ id: 'default', label: 'Auto' }]),
+        ...(offerAuto && !hasDefault ? [{ id: 'default', label: 'Auto' }] : []),
         ...list.map((m) => ({
           id: m.id,
           label: m.id === 'default' ? m.displayName || 'Auto' : m.displayName,

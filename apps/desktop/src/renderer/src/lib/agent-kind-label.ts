@@ -4,7 +4,8 @@ export const AGENT_KIND_LABELS: Record<AgentKind, string> = {
   claude: 'Claude',
   codex: 'Codex',
   opencode: 'OpenCode',
-  cursor: 'Cursor',
+  // Cursor became Grok Build on 2026-11-30; the kind id stays `cursor`.
+  cursor: 'Grok Build',
   brightsy: 'Brightsy',
   acp: 'ACP',
 };

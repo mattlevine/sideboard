@@ -105,7 +105,7 @@ export function ComposerOptionsToolbar({
       return teamLabel ? `Brightsy · ${teamLabel} · ${name}` : `Brightsy · ${name}`;
     }
     if (options.agent === 'cursor') {
-      return `Cursor · ${cursorModelLabel(options.model, cursorModels)}`;
+      return `Grok Build · ${cursorModelLabel(options.model, cursorModels)}`;
     }
     if (options.agent === 'codex') {
       return `Codex · ${agentModelLabel(options.model, codexModels, { fallback: 'Codex' })}`;

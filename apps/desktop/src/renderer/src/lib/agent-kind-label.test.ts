@@ -6,7 +6,7 @@ describe('agentKindLabel', () => {
     expect(agentKindLabel('claude')).toBe('Claude');
     expect(agentKindLabel('codex')).toBe('Codex');
     expect(agentKindLabel('opencode')).toBe('OpenCode');
-    expect(agentKindLabel('cursor')).toBe('Cursor');
+    expect(agentKindLabel('cursor')).toBe('Grok Build');
     expect(agentKindLabel('brightsy')).toBe('Brightsy');
     expect(agentKindLabel('acp')).toBe('ACP');
     expect(agentKindLabel('acp', 'gemini')).toBe('Gemini CLI');

@@ -21,7 +21,7 @@ export const AGENT_OPTION_ROWS: AgentOptionRow[] = [
   { key: 'claude', id: 'claude', label: 'Claude' },
   { key: 'codex', id: 'codex', label: 'Codex' },
   { key: 'opencode', id: 'opencode', label: 'OpenCode' },
-  { key: 'cursor', id: 'cursor', label: 'Cursor' },
+  { key: 'cursor', id: 'cursor', label: 'Grok Build' },
   { key: 'brightsy', id: 'brightsy', label: 'Brightsy' },
   { key: 'gemini', id: 'acp', acpHarness: 'gemini', label: 'Gemini CLI' },
   { key: 'copilot', id: 'acp', acpHarness: 'copilot', label: 'Copilot CLI' },
