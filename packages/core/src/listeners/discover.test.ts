@@ -6,6 +6,7 @@ import {
   discoverRepoListeners,
   listenerKey,
   LISTENERS_DIR,
+  LISTENER_BATCH,
   LISTENER_EXPIRE,
   LISTENER_FILTER,
   LISTENER_RUN,
@@ -44,6 +45,7 @@ describe('discoverRepoListeners', () => {
         expiresAt: null,
         filterPath: null,
         spendLimitUsd: null,
+        batchWindowMs: null,
       },
     ]);
     expect(listenerKey(repo, 'mail-watch')).toBe(`${repo}#mail-watch`);
@@ -86,6 +88,27 @@ describe('discoverRepoListeners', () => {
     const found = discoverRepoListeners([{ path: repo, name: 'R' }]);
     expect(found).toHaveLength(1);
     expect(found[0]?.spendLimitUsd).toBe(2.5);
+  });
+
+  it('reads a sibling batch file into batchWindowMs', () => {
+    const repo = fixture('batch');
+    const dir = join(repo, LISTENERS_DIR, 'hourly');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, LISTENER_RUN), 'echo\n');
+    writeFileSync(join(dir, LISTENER_BATCH), '1h\n');
+
+    const found = discoverRepoListeners([{ path: repo, name: 'R' }]);
+    expect(found[0]?.batchWindowMs).toBe(3_600_000);
+  });
+
+  it('treats an invalid batch body as per-line', () => {
+    const repo = fixture('bad-batch');
+    const dir = join(repo, LISTENERS_DIR, 'x');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, LISTENER_RUN), 'echo\n');
+    writeFileSync(join(dir, LISTENER_BATCH), 'hourly\n');
+
+    expect(discoverRepoListeners([{ path: repo, name: 'R' }])[0]?.batchWindowMs).toBeNull();
   });
 
   it('treats invalid expire bodies as unbounded', () => {

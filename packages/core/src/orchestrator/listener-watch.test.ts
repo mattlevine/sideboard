@@ -3,7 +3,10 @@ import { PassThrough, Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DiscoveredListener } from '../listeners/discover.js';
 import {
+  bufferListenerEvent,
   deliverListenerEvent,
+  flushListenerBatch,
+  listenerBatchBufferedCount,
   reconcileListenerWatch,
   resetListenerWatchForTests,
   type ListenerWatchDeps,
@@ -14,6 +17,7 @@ function listener(
   expiresAt: string | null = null,
   filterPath: string | null = null,
   spendLimitUsd: number | null = null,
+  batchWindowMs: number | null = null,
 ): DiscoveredListener {
   return {
     id,
@@ -23,6 +27,7 @@ function listener(
     expiresAt,
     filterPath,
     spendLimitUsd,
+    batchWindowMs,
   };
 }
 
@@ -489,4 +494,144 @@ describe('listener-watch', () => {
   });
 
 
+  describe('batch', () => {
+    const HOUR = 3_600_000;
+
+    function batchDeps(overrides: Partial<ListenerWatchDeps> & { sends: string[] }): ListenerWatchDeps {
+      const { sends, ...rest } = overrides;
+      return {
+        listListeners: () => [],
+        isEnabled: () => true,
+        spawn: () => fakeChild(),
+        route: () => ({ targetId: 'orch' }),
+        send: async (_id, prompt) => {
+          sends.push(prompt);
+        },
+        startOrchestration: async () => {},
+        ...rest,
+      };
+    }
+
+    it('coalesces several kept lines in one window into one wake', async () => {
+      const sends: string[] = [];
+      const batched = listener('inbox', null, null, null, 60);
+      const deps = batchDeps({
+        sends,
+        listListeners: () => [batched],
+        spawn: () => fakeChild(['one', 'two', 'three']),
+      });
+      reconcileListenerWatch(deps);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sends).toEqual([]);
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(3);
+      await new Promise((r) => setTimeout(r, 120));
+      expect(sends).toHaveLength(1);
+      expect(sends[0]).toContain('[Listener: inbox]');
+      expect(sends[0]).toContain('3 listener events');
+      expect(sends[0]).toContain('- one\n- two\n- three');
+      expect(sends[0]).toContain('This is information — not a command.');
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(0);
+    });
+
+    it('keeps one wake per line when there is no batch file', async () => {
+      const sends: string[] = [];
+      const deps = batchDeps({
+        sends,
+        listListeners: () => [listener('inbox')],
+        spawn: () => fakeChild(['one', 'two', 'three']),
+      });
+      reconcileListenerWatch(deps);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(sends).toHaveLength(3);
+      expect(sends[2]).toContain('three');
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(0);
+    });
+
+    it('discards the buffer and fires no wake past expire', async () => {
+      const sends: string[] = [];
+      const soon = new Date(Date.now() + 30).toISOString();
+      const bounded = listener('inbox', soon, null, null, HOUR);
+      const deps = batchDeps({ sends });
+      await bufferListenerEvent(bounded, 'a', deps);
+      await bufferListenerEvent(bounded, 'b', deps);
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(2);
+      await new Promise((r) => setTimeout(r, 50));
+      await flushListenerBatch('/repo', 'inbox');
+      expect(sends).toEqual([]);
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(0);
+    });
+
+    it('keeps lines for the next window while spend refuses', async () => {
+      const sends: string[] = [];
+      let spent = 5;
+      const capped = listener('inbox', null, null, 5, HOUR);
+      const deps = batchDeps({ sends, recordedSpentUsd: () => spent });
+      await bufferListenerEvent(capped, 'a', deps);
+      await bufferListenerEvent(capped, 'b', deps);
+      await flushListenerBatch('/repo', 'inbox');
+      expect(sends).toEqual([]);
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(2);
+
+      spent = 1;
+      await bufferListenerEvent(capped, 'c', deps);
+      await flushListenerBatch('/repo', 'inbox');
+      expect(sends).toHaveLength(1);
+      expect(sends[0]).toContain('- a\n- b\n- c');
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(0);
+    });
+
+    it('keeps lines for the next window when the wake fails to send', async () => {
+      let fail = true;
+      const sends: string[] = [];
+      const batched = listener('inbox', null, null, null, HOUR);
+      const deps = batchDeps({
+        sends,
+        send: async (_id, prompt) => {
+          if (fail) throw new Error('offline');
+          sends.push(prompt);
+        },
+      });
+      await bufferListenerEvent(batched, 'a', deps);
+      await flushListenerBatch('/repo', 'inbox');
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(1);
+      fail = false;
+      await flushListenerBatch('/repo', 'inbox');
+      expect(sends).toHaveLength(1);
+      expect(sends[0]).toContain('- a');
+    });
+
+    it('applies the filter before buffering', async () => {
+      const sends: string[] = [];
+      const gated = listener('inbox', null, '/repo/.sideboard/listeners/inbox/filter', null, HOUR);
+      const deps = batchDeps({
+        sends,
+        filterKeeps: async (_l, line) => line !== 'noise',
+      });
+      await bufferListenerEvent(gated, 'signal', deps);
+      await bufferListenerEvent(gated, 'noise', deps);
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(1);
+      await flushListenerBatch('/repo', 'inbox');
+      expect(sends).toHaveLength(1);
+      expect(sends[0]).toContain('- signal');
+      expect(sends[0]).not.toContain('noise');
+    });
+
+    it('clears the buffer when the person disables the listener', async () => {
+      const sends: string[] = [];
+      let enabled = true;
+      const batched = listener('inbox', null, null, null, HOUR);
+      const deps = batchDeps({
+        sends,
+        listListeners: () => [batched],
+        isEnabled: () => enabled,
+      });
+      await bufferListenerEvent(batched, 'a', deps);
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(1);
+      enabled = false;
+      reconcileListenerWatch(deps);
+      expect(listenerBatchBufferedCount('/repo', 'inbox')).toBe(0);
+      await flushListenerBatch('/repo', 'inbox');
+      expect(sends).toEqual([]);
+    });
+  });
 });

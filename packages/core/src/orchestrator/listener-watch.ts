@@ -1,15 +1,27 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { stripNestedElectronEnv } from '../hook/nested-electron-env.js';
+import type { RepoListenerSettingsRow } from '../ipc/listeners-api.js';
 import {
   discoverRepoListeners,
   listenerKey,
   type DiscoveredListener,
 } from '../listeners/discover.js';
+import {
+  emptyListenerBatchBuffer,
+  formatListenerBatchWindow,
+  listenerBatchCount,
+  MIN_LISTENER_BATCH_MS,
+  pushListenerBatchLines,
+  type ListenerBatchBuffer,
+} from '../listeners/batch.js';
 import { isRepoListenerEnabled, loadListenerEnableMap } from '../listeners/enable.js';
 import { isListenerExpired } from '../listeners/expire.js';
 import { applyListenerFilter } from '../listeners/filter.js';
-import { formatListenerWakePrompt } from '../listeners/format-wake.js';
+import {
+  formatListenerBatchWakePrompt,
+  formatListenerWakePrompt,
+} from '../listeners/format-wake.js';
 import { routeListenerWake } from '../listeners/route.js';
 import {
   getListenerSpendForGate,
@@ -46,7 +58,23 @@ type Running = {
   deliverChain: Promise<void>;
 };
 
+/**
+ * Kept lines for a batched listener, keyed like `running`. Lives outside the
+ * child row so a script that exits and is restarted keeps its window.
+ */
+type BatchState = {
+  listener: DiscoveredListener;
+  deps: ListenerWatchDeps;
+  buffer: ListenerBatchBuffer;
+  /** Window the buffered lines were collected under (label survives a removed file). */
+  windowMs: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  /** Serialize flushes so a slow wake and the next timer cannot overlap. */
+  chain: Promise<void>;
+};
+
 const running = new Map<string, Running>();
+const batches = new Map<string, BatchState>();
 let armTimer: ReturnType<typeof setInterval> | null = null;
 
 const RECONCILE_MS = 5_000;
@@ -56,6 +84,7 @@ export function stopListenerWatch(): void {
   armTimer = null;
   for (const row of [...running.values()]) stopOne(row);
   running.clear();
+  for (const key of [...batches.keys()]) clearBatch(key);
 }
 
 /** Test hook. */
@@ -97,6 +126,12 @@ export function reconcileListenerWatch(deps: ListenerWatchDeps = realDeps()): vo
     stopOne(row);
     running.delete(key);
   }
+  // Disabled, expired, or removed: discard buffered lines without a wake.
+  for (const [key, state] of [...batches.entries()]) {
+    const next = wanted.get(key);
+    if (next) state.listener = next;
+    else clearBatch(key);
+  }
   for (const [key, listener] of wanted) {
     const existing = running.get(key);
     if (existing && !existing.child.killed && existing.child.exitCode == null) {
@@ -112,18 +147,41 @@ export function reconcileListenerWatch(deps: ListenerWatchDeps = realDeps()): vo
   }
 }
 
+/** Enable, then expire, then filter — the per-line gates before any wake or buffer. */
+async function listenerLineKept(
+  listener: DiscoveredListener,
+  eventLine: string,
+  deps: ListenerWatchDeps,
+): Promise<boolean> {
+  if (!deps.isEnabled(listener.repoPath, listener.id)) return false;
+  if (isListenerExpired(listener)) return false;
+  return deps.filterKeeps
+    ? await deps.filterKeeps(listener, eventLine)
+    : await applyListenerFilter(listener, eventLine);
+}
+
+function hasBatchWindow(listener: DiscoveredListener): boolean {
+  const ms = listener.batchWindowMs;
+  return typeof ms === 'number' && Number.isFinite(ms) && ms > 0;
+}
+
+/** One stdout line: buffer it for a batched listener, else wake now. */
+export async function acceptListenerLine(
+  listener: DiscoveredListener,
+  eventLine: string,
+  deps: ListenerWatchDeps,
+): Promise<void> {
+  if (hasBatchWindow(listener)) return bufferListenerEvent(listener, eventLine, deps);
+  return deliverListenerEvent(listener, eventLine, deps);
+}
+
 /** Deliver one stdout line as a prefixed information-only wake. */
 export async function deliverListenerEvent(
   listener: DiscoveredListener,
   eventLine: string,
   deps: ListenerWatchDeps,
 ): Promise<void> {
-  if (!deps.isEnabled(listener.repoPath, listener.id)) return;
-  if (isListenerExpired(listener)) return;
-  const keeps = deps.filterKeeps
-    ? await deps.filterKeeps(listener, eventLine)
-    : await applyListenerFilter(listener, eventLine);
-  if (!keeps) return;
+  if (!(await listenerLineKept(listener, eventLine, deps))) return;
   const spent = deps.recordedSpentUsd?.(listener) ?? 0;
   if (isListenerSpendExhausted(listener, spent)) return;
   const prompt = formatListenerWakePrompt({
@@ -131,6 +189,110 @@ export async function deliverListenerEvent(
     workspaceName: listener.workspaceName,
     eventLine,
   });
+  await sendListenerWake(listener, prompt, deps);
+}
+
+/**
+ * Keep a line for the listener's batch window (after enable / expire / filter).
+ * The first buffered line opens the window; its end flushes one wake.
+ */
+export async function bufferListenerEvent(
+  listener: DiscoveredListener,
+  eventLine: string,
+  deps: ListenerWatchDeps,
+): Promise<void> {
+  if (!(await listenerLineKept(listener, eventLine, deps))) return;
+  const key = listenerKey(listener.repoPath, listener.id);
+  let state = batches.get(key);
+  if (!state) {
+    state = {
+      listener,
+      deps,
+      buffer: emptyListenerBatchBuffer(),
+      windowMs: listener.batchWindowMs ?? MIN_LISTENER_BATCH_MS,
+      timer: null,
+      chain: Promise.resolve(),
+    };
+    batches.set(key, state);
+  }
+  state.listener = listener;
+  state.deps = deps;
+  if (hasBatchWindow(listener)) state.windowMs = listener.batchWindowMs!;
+  pushListenerBatchLines(state.buffer, [eventLine]);
+  armBatchTimer(key, state);
+}
+
+/**
+ * Window end: deliver one wake carrying the buffered lines. Past expire or
+ * disabled → discard. Spend refusal or a failed send → keep for the next window.
+ */
+export async function flushListenerBatch(repoPath: string, id: string): Promise<void> {
+  const key = listenerKey(repoPath, id);
+  const state = batches.get(key);
+  if (!state) return;
+  const { listener, deps } = state;
+  if (!deps.isEnabled(listener.repoPath, listener.id) || isListenerExpired(listener)) {
+    clearBatch(key);
+    return;
+  }
+  if (listenerBatchCount(state.buffer) === 0) return;
+  const spent = deps.recordedSpentUsd?.(listener) ?? 0;
+  if (isListenerSpendExhausted(listener, spent)) {
+    armBatchTimer(key, state);
+    return;
+  }
+  const taken = state.buffer;
+  state.buffer = emptyListenerBatchBuffer();
+  const prompt = formatListenerBatchWakePrompt({
+    id: listener.id,
+    workspaceName: listener.workspaceName,
+    window: formatListenerBatchWindow(state.windowMs),
+    lines: taken.lines,
+    omitted: taken.omitted,
+  });
+  try {
+    await sendListenerWake(listener, prompt, deps);
+  } catch {
+    if (batches.get(key) !== state) return;
+    // Older lines first, then whatever arrived while the send was in flight.
+    pushListenerBatchLines(taken, state.buffer.lines, state.buffer.omitted);
+    state.buffer = taken;
+  }
+  if (batches.get(key) === state) armBatchTimer(key, state);
+}
+
+/** Buffered line count for Settings (0 when none or not batched). */
+export function listenerBatchBufferedCount(repoPath: string, id: string): number {
+  return listenerBatchCount(batches.get(listenerKey(repoPath, id))?.buffer);
+}
+
+function armBatchTimer(key: string, state: BatchState): void {
+  if (state.timer || listenerBatchCount(state.buffer) === 0) return;
+  state.timer = setTimeout(() => {
+    state.timer = null;
+    if (batches.get(key) !== state) return;
+    state.chain = state.chain
+      .then(() => flushListenerBatch(state.listener.repoPath, state.listener.id))
+      .catch(() => {
+        // Next window retries.
+      });
+  }, state.windowMs);
+  state.timer.unref?.();
+}
+
+function clearBatch(key: string): void {
+  const state = batches.get(key);
+  if (!state) return;
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = null;
+  batches.delete(key);
+}
+
+async function sendListenerWake(
+  listener: DiscoveredListener,
+  prompt: string,
+  deps: ListenerWatchDeps,
+): Promise<void> {
   const { targetId } = deps.route(listener.repoPath);
   let threadId: string | null = targetId;
   if (targetId) {
@@ -158,7 +320,7 @@ function startOne(listener: DiscoveredListener, deps: ListenerWatchDeps): void {
       // Await prior wake so startup bursts open one orchestration, then queue.
       // Use row.listener so reconcile can refresh expiresAt without restart.
       row.deliverChain = row.deliverChain
-        .then(() => deliverListenerEvent(row.listener, line, deps))
+        .then(() => acceptListenerLine(row.listener, line, deps))
         .catch(() => {
           // Next line retries. A failed wake does not stop the script.
         });
@@ -243,10 +405,8 @@ function realDeps(): ListenerWatchDeps {
   };
 }
 
-/** Settings list: discovered listeners plus enable flag and spend Cap/Spent. */
-export function listRepoListenersForSettings(): Array<
-  DiscoveredListener & { enabled: boolean; spentUsd: number }
-> {
+/** Settings list: discovered listeners plus enable flag, spend Cap/Spent, and batch buffer. */
+export function listRepoListenersForSettings(): RepoListenerSettingsRow[] {
   settleListenerSpent();
   const map = loadListenerEnableMap();
   return discoverRepoListeners(
@@ -255,5 +415,6 @@ export function listRepoListenersForSettings(): Array<
     ...row,
     enabled: map[listenerKey(row.repoPath, row.id)] === true,
     spentUsd: getListenerSpentUsd(row.repoPath, row.id),
+    bufferedCount: listenerBatchBufferedCount(row.repoPath, row.id),
   }));
 }

@@ -1,16 +1,6 @@
 import { useEffect, useState } from 'react';
 
-type ListenerRow = {
-  id: string;
-  repoPath: string;
-  workspaceName: string;
-  scriptPath: string;
-  enabled: boolean;
-  expiresAt: string | null;
-  filterPath: string | null;
-  spendLimitUsd: number | null;
-  spentUsd: number;
-};
+type ListenerRow = Awaited<ReturnType<typeof window.sideboard.listRepoListeners>>[number];
 
 function expireLabel(expiresAt: string | null, nowMs: number): string | null {
   if (!expiresAt) return null;
@@ -31,9 +21,24 @@ function spendLabel(spendLimitUsd: number | null | undefined, spentUsd: number |
   return `Cap $${spendLimitUsd.toFixed(2)} · Spent $${spent.toFixed(2)}`;
 }
 
+/** `3600000` → `Batch 1h`; buffered count only while lines are waiting. */
+function batchLabel(batchWindowMs: number | null | undefined, bufferedCount: number | undefined): string | null {
+  if (batchWindowMs == null || !(batchWindowMs > 0)) return null;
+  const units: Array<[string, number]> = [
+    ['d', 86_400_000],
+    ['h', 3_600_000],
+    ['m', 60_000],
+    ['s', 1_000],
+  ];
+  const unit = units.find(([, size]) => batchWindowMs >= size && batchWindowMs % size === 0);
+  const window = unit ? `${batchWindowMs / unit[1]}${unit[0]}` : `${Math.round(batchWindowMs / 1_000)}s`;
+  const buffered = typeof bufferedCount === 'number' && bufferedCount > 0 ? bufferedCount : 0;
+  return buffered > 0 ? `Batch ${window} · ${buffered} buffered` : `Batch ${window}`;
+}
+
 /**
  * Person enables each discovered `.sideboard/listeners/<id>/run`. Agents write
- * the script and optional `expire` / `filter` / `spend`; they cannot flip these switches.
+ * the script and optional `expire` / `filter` / `spend` / `batch`; they cannot flip these switches.
  */
 export function RepoListenersSetting(props: {
   busy: boolean;
@@ -54,9 +59,17 @@ export function RepoListenersSetting(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Settings open
   }, []);
 
-  // Tick so "until …" flips to "Expired" while Settings stays open.
+  // Tick so "until …" flips to "Expired" and the buffered count stays current.
   useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 15_000);
+    const id = setInterval(() => {
+      setNowMs(Date.now());
+      void window.sideboard
+        .listRepoListeners()
+        .then(setRows)
+        .catch(() => {
+          // Keep the last rows; the mount load already surfaced errors.
+        });
+    }, 15_000);
     return () => clearInterval(id);
   }, []);
 
@@ -86,7 +99,9 @@ export function RepoListenersSetting(props: {
         An optional <code>expire</code> file (ISO until) bounds the window — past that
         instant the host stops the script. An optional <code>filter</code> script receives
         each line on stdin; exit 0 keeps, non-zero drops. An optional <code>spend</code> file
-        sets a USD cap on wakes the listener starts (missing file = unlimited). Only you can
+        sets a USD cap on wakes the listener starts (missing file = unlimited). An optional{' '}
+        <code>batch</code> file (<code>15m</code>, <code>1h</code>) gathers kept lines into one
+        wake per window. Only you can
         turn a listener on — agents write the script, they do not enable it. Sideboard must
         be running.
       </p>
@@ -97,14 +112,16 @@ export function RepoListenersSetting(props: {
           const bound = expireLabel(row.expiresAt ?? null, nowMs);
           const hasFilter = Boolean(row.filterPath);
           const spend = spendLabel(row.spendLimitUsd ?? null, row.spentUsd);
+          const batch = batchLabel(row.batchWindowMs ?? null, row.bufferedCount);
           return (
             <div className="settings-toggle-row" key={`${row.repoPath}#${row.id}`}>
-              <div>
+              {/* minWidth 0 lets a long script path wrap instead of pushing the switch off the row. */}
+              <div style={{ minWidth: 0 }}>
                 <div className="settings-section-title">
                   {row.workspaceName} / {row.id}
                 </div>
                 <p className="settings-hint">
-                  <code>{row.scriptPath}</code>
+                  <code style={{ overflowWrap: 'anywhere' }}>{row.scriptPath}</code>
                   {bound ? (
                     <>
                       {' · '}
@@ -121,6 +138,12 @@ export function RepoListenersSetting(props: {
                     <>
                       {' · '}
                       <span>{spend}</span>
+                    </>
+                  ) : null}
+                  {batch ? (
+                    <>
+                      {' · '}
+                      <span>{batch}</span>
                     </>
                   ) : null}
                 </p>
