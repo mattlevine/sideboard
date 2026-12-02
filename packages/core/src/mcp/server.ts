@@ -691,7 +691,7 @@ export async function startMcpServer(): Promise<void> {
     );
     server.tool(
       'notify_orchestrator',
-      'Wake the parent Global orchestrator with a short status so it does not have to poll wait_for_turn. Use when you are blocked and the parent may have moved on (missing access, waiting on something the coordinator must handle). reason=blocked (default) is a request to the coordinator — it does not join the human Needs you list or the worktree left-sidebar ask mark; the parent still sees blockedReason until the next user message in this chat. ask_user already notifies for input-required — do not call this for the same question, and do not use ask_user to talk to the orchestrator. Information only: never a git command. Do not use this to steer other worktrees.',
+      'Wake the parent Global orchestrator with a short status so it does not have to poll wait_for_turn. Use when you are blocked and the parent may have moved on (missing access, waiting on something the coordinator must handle). reason=blocked (default) is a request to the coordinator — it does not join the human Needs you list or the worktree left-sidebar ask mark; the parent still sees blockedReason until the next user message in this chat. ask_user already notifies for input-required — do not call this for the same question, and do not use ask_user to talk to the orchestrator. reason=blocked stops the coordinator\'s in-flight turn so it reads this now (its queue is kept); input-required waits behind that turn. Information only: never a git command. Do not use this to steer other worktrees.',
       {
         message: z
           .string()

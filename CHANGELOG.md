@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.364] - 2026-12-01
+
+### Fixed
+
+- `send_to_peer` and `notify_orchestrator` (`reason=blocked`) steer instead of queueing. A queued note waited for the target's turn to end, so a peer or coordinator in a long wait (a PR merge, a CI watch) never read it and later notes piled up. The target's queue is kept, notes sent before it replies join into one, and the note tells it to continue the work it was doing. `ask_user`'s input-required wake still queues.
+
 ## [0.1.363] - 2026-12-01
 
 ### Changed

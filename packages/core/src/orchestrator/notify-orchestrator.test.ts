@@ -55,9 +55,9 @@ describe('notify_orchestrator', () => {
     return { parent, child };
   }
 
-  it('notifies an orchestration parent and queues (never steers)', async () => {
+  it('steers the orchestration parent on blocked so a long coordinator turn reads it', async () => {
     const { parent, child } = orchParent();
-    const sends: Array<{ id: string; prompt: string; opts: { followUp: 'queue' } }> =
+    const sends: Array<{ id: string; prompt: string; opts: { followUp: 'queue' | 'steer' } }> =
       [];
     const result = await notifyOrchestrator({
       child,
@@ -70,7 +70,8 @@ describe('notify_orchestrator', () => {
     expect(result).toEqual({ ok: true, parentThreadId: parent.id });
     expect(sends).toHaveLength(1);
     expect(sends[0]!.id).toBe(parent.id);
-    expect(sends[0]!.opts).toEqual({ followUp: 'queue' });
+    expect(sends[0]!.opts).toEqual({ followUp: 'steer' });
+    expect(sends[0]!.prompt).toContain('continue that work');
     expect(sends[0]!.prompt).toContain('sideboard://chat/');
     expect(sends[0]!.prompt).toContain('is blocked');
     expect(sends[0]!.prompt).toContain('Waiting on VPN.');
@@ -81,8 +82,10 @@ describe('notify_orchestrator', () => {
   it('dedupes input-required so ask_user plus an explicit call do not double-wake', async () => {
     const { child } = orchParent();
     const sends: string[] = [];
-    const send = async (_id: string, prompt: string, _opts: { followUp: 'queue' }) => {
+    const modes: string[] = [];
+    const send = async (_id: string, prompt: string, opts: { followUp: 'queue' | 'steer' }) => {
       sends.push(prompt);
+      modes.push(opts.followUp);
     };
     const first = await notifyOrchestrator({
       child,
@@ -99,6 +102,9 @@ describe('notify_orchestrator', () => {
     expect(first.ok).toBe(true);
     expect(second).toMatchObject({ ok: true, deduped: true });
     expect(sends).toHaveLength(1);
+    // input-required never stops the coordinator — it can only wait for the user.
+    expect(modes).toEqual(['queue']);
+    expect(sends[0]).not.toContain('continue that work');
   });
 
   it('walks a forked agent to the orchestration chat', async () => {
