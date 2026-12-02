@@ -48,6 +48,14 @@
           "cameraPermission": "Sideboard uses the camera to scan a pairing code and to attach a photo to a message.",
           "recordAudioAndroid": false
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "enableSceneSupport": true
+          }
+        }
       ]
     ],
     "extra": {
