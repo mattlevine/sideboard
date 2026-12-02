@@ -93,6 +93,8 @@ Human at a real terminal: `pnpm release patch mac` is still fine for the Electro
 
 The iOS app is `apps/mobile` (Expo). A desktop `v*` tag does not build it. After the release commit is the tree you want in the binary, start one production build and let EAS submit it to App Store Connect. `eas.json` `production` auto-increments the iOS build number (`appVersionSource: remote`) and submits with App Store Connect app `6820766038`. Do not start a second build for the same cut. `eas whoami` must already be `matthewklevine`.
 
+Every `eas.json` profile pins `ios.image` to an Xcode 27 image. App Store Connect requires the iOS 27 SDK starting April 2027 (ITMS-90725). The Expo SDK 57 default (`auto` / `sdk-57`) is Xcode 26.6. Building with Xcode 27 on SDK 57 needs `expo-build-properties` `ios.enableSceneSupport: true` (in `app.json`). Without it, the app does not launch on iOS 27. When you move to an Expo SDK whose `sdk-*` image already ships Xcode 27, drop the pin and that plugin option together.
+
 The Apple Push Notifications key already exists on the Expo project (production builds since 2026-11-26 ship `expo-notifications`), so use the detached command at the end of this section. Only if that key is revoked or missing, run the build interactively: do not pass `--non-interactive` and do not detach it, because EAS has to ask and the Apple login needs a person at the terminal. From `apps/mobile`, run:
 
 ```bash
