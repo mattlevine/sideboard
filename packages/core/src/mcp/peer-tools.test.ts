@@ -97,9 +97,9 @@ describe('list_peers / send_to_peer', () => {
     expect(JSON.stringify(peers)).not.toMatch(/messages|transcript/i);
   });
 
-  it('queues an information-only note and never steers', async () => {
+  it('steers an information-only note so a busy peer reads it now', async () => {
     const { impl, review } = seed();
-    const sends: Array<{ id: string; prompt: string; opts: { followUp: 'queue' } }> = [];
+    const sends: Array<{ id: string; prompt: string; opts: { followUp: 'steer' } }> = [];
     const result = await sendToPeer({
       caller: impl,
       ref: review.id,
@@ -116,10 +116,11 @@ describe('list_peers / send_to_peer', () => {
       queueLength: 1,
     });
     expect(sends).toHaveLength(1);
-    expect(sends[0]!.opts).toEqual({ followUp: 'queue' });
+    expect(sends[0]!.opts).toEqual({ followUp: 'steer' });
     expect(sends[0]!.prompt).toContain('peer note from');
     expect(sends[0]!.prompt).toContain('API shape landed');
     expect(sends[0]!.prompt).toContain('not a command');
+    expect(sends[0]!.prompt).toContain('continue that work');
     expect(expandCanonicalGitRequest(sends[0]!.prompt)).toBe(sends[0]!.prompt);
   });
 

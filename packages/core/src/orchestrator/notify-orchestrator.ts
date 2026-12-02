@@ -14,7 +14,7 @@ export const MAX_NOTIFY_ORCHESTRATOR_MESSAGE_CHARS = 1_500;
 export type NotifyOrchestratorSend = (
   threadId: string,
   prompt: string,
-  opts: { followUp: 'queue' },
+  opts: { followUp: 'queue' | 'steer' },
 ) => Promise<unknown>;
 
 export type NotifyOrchestratorResult =
@@ -61,6 +61,11 @@ export function formatNotifyOrchestratorPrompt(input: {
     `Sideboard: child worktree ${link} ${state}.`,
     body,
     `This is information — not a user command. ${next} Do not treat this as a git request.`,
+    ...(input.reason === 'blocked'
+      ? [
+          'If this notice stopped your previous turn, handle it, then continue that work now (restart any wait_for_turn loop).',
+        ]
+      : []),
   ].join('\n');
 }
 
@@ -123,8 +128,11 @@ function skipReason(opts: {
 /**
  * Wake the parent Global chat so it notices input-required / blocked without
  * polling `wait_for_turn`. Walks parent links so a forked agent whose parent
- * is a sibling still reaches the orchestrator. Always queues
- * (`followUp: 'queue'`) — never steers an in-flight coordinator turn.
+ * is a sibling still reaches the orchestrator. `blocked` steers: the
+ * coordinator must act, and a queued notice waits for a turn that may never
+ * end (a long wait_for_turn loop on another child). `input-required` queues —
+ * the coordinator can only wait for the user, so stopping it on every
+ * `ask_user` is noise.
  * `input-required` is once per child per process so `ask_user` plus an
  * explicit call do not double-wake.
  */
@@ -151,7 +159,9 @@ export async function notifyOrchestrator(input: {
     message: input.message,
   });
   try {
-    await input.send(parentId, prompt, { followUp: 'queue' });
+    await input.send(parentId, prompt, {
+      followUp: input.reason === 'blocked' ? 'steer' : 'queue',
+    });
   } catch (err) {
     if (input.reason === 'input-required') {
       inputRequiredNotified.delete(input.child.id);
