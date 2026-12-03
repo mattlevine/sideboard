@@ -35,6 +35,7 @@ export default defineConfig({
       '@sideboard/history-retention': core('store/history-retention.ts'),
       '@sideboard/phone-artifact': core('remote/phone-artifact.ts'),
       '@sideboard/file-ref': core('util/file-ref.ts'),
+      '@sideboard/listener-batch-window': core('listeners/batch-window.ts'),
     },
   },
 });

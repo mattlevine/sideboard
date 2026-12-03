@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   emptyListenerBatchBuffer,
+  formatListenerBatchLabel,
   formatListenerBatchWindow,
   listenerBatchCount,
   MAX_BATCH_LINES_PER_WAKE,
@@ -34,6 +35,15 @@ describe('formatListenerBatchWindow', () => {
     expect(formatListenerBatchWindow(5_400_000)).toBe('90m');
     expect(formatListenerBatchWindow(86_400_000)).toBe('1d');
     expect(formatListenerBatchWindow(45_000)).toBe('45s');
+  });
+});
+
+describe('formatListenerBatchLabel', () => {
+  it('shows the window and the buffered count only while lines wait', () => {
+    expect(formatListenerBatchLabel(3_600_000, 0)).toBe('Batch 1h');
+    expect(formatListenerBatchLabel(3_600_000, 3)).toBe('Batch 1h · 3 buffered');
+    expect(formatListenerBatchLabel(null, 3)).toBeNull();
+    expect(formatListenerBatchLabel(undefined, undefined)).toBeNull();
   });
 });
 

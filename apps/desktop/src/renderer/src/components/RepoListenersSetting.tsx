@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { formatListenerBatchLabel } from '@sideboard/listener-batch-window';
 
 type ListenerRow = Awaited<ReturnType<typeof window.sideboard.listRepoListeners>>[number];
 
@@ -21,21 +22,6 @@ function spendLabel(spendLimitUsd: number | null | undefined, spentUsd: number |
   return `Cap $${spendLimitUsd.toFixed(2)} · Spent $${spent.toFixed(2)}`;
 }
 
-/** `3600000` → `Batch 1h`; buffered count only while lines are waiting. */
-function batchLabel(batchWindowMs: number | null | undefined, bufferedCount: number | undefined): string | null {
-  if (batchWindowMs == null || !(batchWindowMs > 0)) return null;
-  const units: Array<[string, number]> = [
-    ['d', 86_400_000],
-    ['h', 3_600_000],
-    ['m', 60_000],
-    ['s', 1_000],
-  ];
-  const unit = units.find(([, size]) => batchWindowMs >= size && batchWindowMs % size === 0);
-  const window = unit ? `${batchWindowMs / unit[1]}${unit[0]}` : `${Math.round(batchWindowMs / 1_000)}s`;
-  const buffered = typeof bufferedCount === 'number' && bufferedCount > 0 ? bufferedCount : 0;
-  return buffered > 0 ? `Batch ${window} · ${buffered} buffered` : `Batch ${window}`;
-}
-
 /**
  * Person enables each discovered `.sideboard/listeners/<id>/run`. Agents write
  * the script and optional `expire` / `filter` / `spend` / `batch`; they cannot flip these switches.
@@ -48,13 +34,22 @@ export function RepoListenersSetting(props: {
   const [rows, setRows] = useState<ListenerRow[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  useEffect(() => {
+  // Every list or toggle takes a ticket; only the newest response lands, so a
+  // tick reload that finishes after a toggle cannot flip the switch back.
+  const requestSeq = useRef(0);
+
+  function reload(onError?: (err: unknown) => void) {
+    const ticket = ++requestSeq.current;
     void window.sideboard
       .listRepoListeners()
-      .then(setRows)
-      .catch((err: unknown) => {
-        props.setError(err instanceof Error ? err.message : String(err));
-      });
+      .then((next) => {
+        if (ticket === requestSeq.current) setRows(next);
+      })
+      .catch((err: unknown) => onError?.(err));
+  }
+
+  useEffect(() => {
+    reload((err) => props.setError(err instanceof Error ? err.message : String(err)));
     // Mount-only load; toggles refresh via setRepoListenerEnabled.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Settings open
   }, []);
@@ -63,17 +58,15 @@ export function RepoListenersSetting(props: {
   useEffect(() => {
     const id = setInterval(() => {
       setNowMs(Date.now());
-      void window.sideboard
-        .listRepoListeners()
-        .then(setRows)
-        .catch(() => {
-          // Keep the last rows; the mount load already surfaced errors.
-        });
+      // Keep the last rows on error; the mount load already surfaced it.
+      reload();
     }, 15_000);
     return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only reads refs/setters
   }, []);
 
   async function toggle(row: ListenerRow) {
+    const ticket = ++requestSeq.current;
     props.setBusy(true);
     props.setError(null);
     try {
@@ -82,7 +75,7 @@ export function RepoListenersSetting(props: {
         row.id,
         !row.enabled,
       );
-      setRows(next);
+      if (ticket === requestSeq.current) setRows(next);
     } catch (err) {
       props.setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -112,7 +105,7 @@ export function RepoListenersSetting(props: {
           const bound = expireLabel(row.expiresAt ?? null, nowMs);
           const hasFilter = Boolean(row.filterPath);
           const spend = spendLabel(row.spendLimitUsd ?? null, row.spentUsd);
-          const batch = batchLabel(row.batchWindowMs ?? null, row.bufferedCount);
+          const batch = formatListenerBatchLabel(row.batchWindowMs, row.bufferedCount);
           return (
             <div className="settings-toggle-row" key={`${row.repoPath}#${row.id}`}>
               {/* minWidth 0 lets a long script path wrap instead of pushing the switch off the row. */}

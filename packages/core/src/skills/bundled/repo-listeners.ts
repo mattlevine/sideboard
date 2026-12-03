@@ -81,10 +81,10 @@ Example:
 - File body: one window on the first non-empty line, same shape as a schedule \`every\`: \`30s\`, \`15m\`, \`1h\`, \`1d\` (at least \`1s\`). Missing or invalid file = one wake per kept line (current behavior).
 - Expire and filter still gate each line first. Kept lines are buffered; the first one opens the window. At the window end the host sends **one** information-only wake listing them (\`[Listener: <id>]\`, "N listener events … (batch 1h)").
 - One wake shows at most 25 lines (the newest). It says how many earlier lines were left out.
-- Spend gates each batched wake. While spend refuses (or the send fails), lines stay buffered for the next window instead of being dropped.
-- Past \`expire\`, or when the person turns the listener off, the buffer is discarded with no wake.
+- Spend gates each batched wake. While spend refuses (or the send itself fails), lines stay buffered for the next window instead of being dropped.
+- At \`expire\` the partial window flushes **once** (still spend-gated), then the host stops. Turning the listener off discards the buffer with no wake.
 - Use it for "all my accounts, once an hour": a source that prints often, a person who wants one summary per window.
-- Settings → Repo listeners shows **Batch 1h** (and **N buffered** while lines are waiting).
+- Settings → Repo listeners shows **Batch 1h** (and **N buffered** while lines are waiting — the count comes from Sideboard.app, which runs the listeners).
 
 ## After you write
 

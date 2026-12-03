@@ -19,7 +19,7 @@ export interface ListenerWakeTarget {
  * Else the designated Global chat. Else open one new orchestration.
  */
 export function routeListenerWake(repoPath: string): ListenerWakeTarget {
-  const live = listThreads(false).filter((thread) => {
+  const live = listThreads({ includeArchived: false }).filter((thread) => {
     if (thread.status === 'archived') return false;
     const path = thread.repoPath?.trim() || thread.worktreePath?.trim() || '';
     return path && sameWorkspacePath(path, repoPath);

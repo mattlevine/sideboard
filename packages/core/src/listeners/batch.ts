@@ -8,6 +8,8 @@
  */
 import { parseDurationMs } from '../store/schedule-when.js';
 
+export { formatListenerBatchLabel, formatListenerBatchWindow } from './batch-window.js';
+
 /** Shortest window the host honors from a file (avoid a busy timer). */
 export const MIN_LISTENER_BATCH_MS = 1_000;
 
@@ -25,20 +27,6 @@ export function parseListenerBatch(raw: string | null | undefined): number | nul
   const ms = parseDurationMs(first);
   if (ms == null || !Number.isFinite(ms) || ms < MIN_LISTENER_BATCH_MS) return null;
   return ms;
-}
-
-/** `3600000` → `1h`; picks the largest whole unit. */
-export function formatListenerBatchWindow(ms: number): string {
-  const units: Array<[string, number]> = [
-    ['d', 86_400_000],
-    ['h', 3_600_000],
-    ['m', 60_000],
-    ['s', 1_000],
-  ];
-  for (const [unit, size] of units) {
-    if (ms >= size && ms % size === 0) return `${ms / size}${unit}`;
-  }
-  return `${Math.max(1, Math.round(ms / 1_000))}s`;
 }
 
 /**

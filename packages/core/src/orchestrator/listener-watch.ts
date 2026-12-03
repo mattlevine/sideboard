@@ -71,6 +71,8 @@ type BatchState = {
   timer: ReturnType<typeof setTimeout> | null;
   /** Serialize flushes so a slow wake and the next timer cannot overlap. */
   chain: Promise<void>;
+  /** Expire reached: one last (spend-gated) flush is queued, then the state is cleared. */
+  finalizing: boolean;
 };
 
 const running = new Map<string, Running>();
@@ -115,22 +117,35 @@ export function armListenerWatch(): void {
 
 export function reconcileListenerWatch(deps: ListenerWatchDeps = realDeps()): void {
   const wanted = new Map<string, DiscoveredListener>();
+  /** Enabled but past expire: the partial batch window still flushes once. */
+  const expired = new Map<string, DiscoveredListener>();
   const nowMs = Date.now();
   for (const listener of deps.listListeners()) {
     if (!deps.isEnabled(listener.repoPath, listener.id)) continue;
-    if (isListenerExpired(listener, nowMs)) continue;
-    wanted.set(listenerKey(listener.repoPath, listener.id), listener);
+    const key = listenerKey(listener.repoPath, listener.id);
+    if (isListenerExpired(listener, nowMs)) {
+      expired.set(key, listener);
+      continue;
+    }
+    wanted.set(key, listener);
   }
   for (const [key, row] of [...running.entries()]) {
     if (wanted.has(key)) continue;
     stopOne(row);
     running.delete(key);
   }
-  // Disabled, expired, or removed: discard buffered lines without a wake.
+  // Expired: flush the partial window once. Disabled or removed: discard, no wake.
   for (const [key, state] of [...batches.entries()]) {
     const next = wanted.get(key);
-    if (next) state.listener = next;
-    else clearBatch(key);
+    const ended = expired.get(key);
+    if (next) {
+      state.listener = next;
+    } else if (ended) {
+      state.listener = ended;
+      queueBatchFlush(key, state);
+    } else {
+      clearBatch(key);
+    }
   }
   for (const [key, listener] of wanted) {
     const existing = running.get(key);
@@ -189,7 +204,8 @@ export async function deliverListenerEvent(
     workspaceName: listener.workspaceName,
     eventLine,
   });
-  await sendListenerWake(listener, prompt, deps);
+  const threadId = await sendListenerWake(listener, prompt, deps);
+  noteListenerWakeSafely(listener, threadId, prompt, deps);
 }
 
 /**
@@ -212,6 +228,7 @@ export async function bufferListenerEvent(
       windowMs: listener.batchWindowMs ?? MIN_LISTENER_BATCH_MS,
       timer: null,
       chain: Promise.resolve(),
+      finalizing: false,
     };
     batches.set(key, state);
   }
@@ -223,22 +240,33 @@ export async function bufferListenerEvent(
 }
 
 /**
- * Window end: deliver one wake carrying the buffered lines. Past expire or
- * disabled → discard. Spend refusal or a failed send → keep for the next window.
+ * Window end: deliver one wake carrying the buffered lines. Disabled → discard.
+ * Spend refusal or a failed send → keep for the next window. At expire the
+ * partial window flushes once (still spend-gated), then the buffer is cleared.
  */
 export async function flushListenerBatch(repoPath: string, id: string): Promise<void> {
   const key = listenerKey(repoPath, id);
   const state = batches.get(key);
   if (!state) return;
   const { listener, deps } = state;
-  if (!deps.isEnabled(listener.repoPath, listener.id) || isListenerExpired(listener)) {
+  if (!deps.isEnabled(listener.repoPath, listener.id)) {
     clearBatch(key);
     return;
   }
-  if (listenerBatchCount(state.buffer) === 0) return;
+  // Past expire there is no next window: this is the last flush either way.
+  const final = isListenerExpired(listener);
+  const settle = () => {
+    if (batches.get(key) !== state) return;
+    if (final) clearBatch(key);
+    else armBatchTimer(key, state);
+  };
+  if (listenerBatchCount(state.buffer) === 0) {
+    settle();
+    return;
+  }
   const spent = deps.recordedSpentUsd?.(listener) ?? 0;
   if (isListenerSpendExhausted(listener, spent)) {
-    armBatchTimer(key, state);
+    settle();
     return;
   }
   const taken = state.buffer;
@@ -250,15 +278,21 @@ export async function flushListenerBatch(repoPath: string, id: string): Promise<
     lines: taken.lines,
     omitted: taken.omitted,
   });
+  let threadId: string | null;
   try {
-    await sendListenerWake(listener, prompt, deps);
+    threadId = await sendListenerWake(listener, prompt, deps);
   } catch {
-    if (batches.get(key) !== state) return;
-    // Older lines first, then whatever arrived while the send was in flight.
-    pushListenerBatchLines(taken, state.buffer.lines, state.buffer.omitted);
-    state.buffer = taken;
+    // Only a failed send re-queues: older lines first, then lines that arrived meanwhile.
+    if (batches.get(key) === state && !final) {
+      pushListenerBatchLines(taken, state.buffer.lines, state.buffer.omitted);
+      state.buffer = taken;
+    }
+    settle();
+    return;
   }
-  if (batches.get(key) === state) armBatchTimer(key, state);
+  // The wake landed. A bookkeeping failure must not deliver the same lines twice.
+  noteListenerWakeSafely(listener, threadId, prompt, deps);
+  settle();
 }
 
 /** Buffered line count for Settings (0 when none or not batched). */
@@ -267,17 +301,41 @@ export function listenerBatchBufferedCount(repoPath: string, id: string): number
 }
 
 function armBatchTimer(key: string, state: BatchState): void {
-  if (state.timer || listenerBatchCount(state.buffer) === 0) return;
+  if (state.timer || state.finalizing || listenerBatchCount(state.buffer) === 0) return;
+  // Close the window early at expire so the partial batch flushes on time.
+  let delay = state.windowMs;
+  const expireMs = state.listener.expiresAt ? Date.parse(state.listener.expiresAt) : NaN;
+  if (Number.isFinite(expireMs)) delay = Math.min(delay, Math.max(0, expireMs - Date.now()));
   state.timer = setTimeout(() => {
     state.timer = null;
     if (batches.get(key) !== state) return;
+    if (isListenerExpired(state.listener)) {
+      queueBatchFlush(key, state);
+      return;
+    }
     state.chain = state.chain
       .then(() => flushListenerBatch(state.listener.repoPath, state.listener.id))
       .catch(() => {
         // Next window retries.
       });
-  }, state.windowMs);
+  }, delay);
   state.timer.unref?.();
+}
+
+/** Queue the one final flush at expire (timer or reconcile, whichever sees it first). */
+function queueBatchFlush(key: string, state: BatchState): void {
+  if (state.finalizing) return;
+  state.finalizing = true;
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = null;
+  state.chain = state.chain
+    .then(() => flushListenerBatch(state.listener.repoPath, state.listener.id))
+    .catch(() => {
+      // No next window past expire.
+    })
+    .finally(() => {
+      if (batches.get(key) === state) clearBatch(key);
+    });
 }
 
 function clearBatch(key: string): void {
@@ -288,20 +346,34 @@ function clearBatch(key: string): void {
   batches.delete(key);
 }
 
+/** Route and send one wake. Throws only when the send itself fails. Returns the thread id when known. */
 async function sendListenerWake(
   listener: DiscoveredListener,
   prompt: string,
   deps: ListenerWatchDeps,
-): Promise<void> {
+): Promise<string | null> {
   const { targetId } = deps.route(listener.repoPath);
-  let threadId: string | null = targetId;
   if (targetId) {
     await deps.send(targetId, prompt);
-  } else {
-    const started = await deps.startOrchestration(prompt);
-    threadId = typeof started === 'string' && started.trim() ? started.trim() : null;
+    return targetId;
   }
-  deps.noteWake?.(listener, threadId, prompt);
+  const started = await deps.startOrchestration(prompt);
+  return typeof started === 'string' && started.trim() ? started.trim() : null;
+}
+
+/** Spend attribution after a delivered wake. Logged, never re-thrown: the wake already landed. */
+function noteListenerWakeSafely(
+  listener: DiscoveredListener,
+  threadId: string | null,
+  prompt: string,
+  deps: ListenerWatchDeps,
+): void {
+  try {
+    deps.noteWake?.(listener, threadId, prompt);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    console.error(`[sideboard] listener ${listener.id}: could not record wake for spend: ${detail}`);
+  }
 }
 
 function startOne(listener: DiscoveredListener, deps: ListenerWatchDeps): void {
