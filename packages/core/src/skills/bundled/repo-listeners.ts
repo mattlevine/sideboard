@@ -5,7 +5,7 @@ export const REPO_LISTENERS_SKILL_NAME = 'repo-listeners';
 export const BUNDLED_REPO_LISTENERS_PATH = 'bundled:repo-listeners';
 
 export const REPO_LISTENERS_SKILL_DESCRIPTION =
-  'Create or edit agent-written repo listeners under `.sideboard/listeners/<id>/` (run, optional expire, optional filter, optional spend). Use when the user wants a host-run event source that wakes the orchestrator from stdout lines.';
+  'Create or edit agent-written repo listeners under `.sideboard/listeners/<id>/` (run, optional expire, optional filter, optional spend, optional batch). Use when the user wants a host-run event source that wakes the orchestrator from stdout lines.';
 
 export const REPO_LISTENERS_SKILL_BODY = `# Repo listeners
 
@@ -17,6 +17,7 @@ Agent-written event sources live in the **registered project** beside skills:
   expire       # optional — single ISO-8601 instant; host stops past it
   filter       # optional — gate script; stdin = event line
   spend        # optional — positive USD cap (spendLimitUsd); host stops wakes at/over spent
+  batch        # optional — window (15m, 1h); kept lines coalesce into one wake per window
 \`\`\`
 
 \`<id>\` is the folder name (no leading dot). The project must be a registered Sideboard project. Sideboard.app (or \`sideboard serve\`) must be running for the host to discover and run listeners.
@@ -25,14 +26,14 @@ Agent-written event sources live in the **registered project** beside skills:
 
 1. Write or rewrite files under \`.sideboard/listeners/<id>/\` in the project cwd (or the registered repo path the user named).
 2. Tell the person to enable the row in **Settings → Advanced → Repo listeners**. Agents **cannot** enable listeners (same bar as GitHub wakes Advanced). There is no MCP enable tool.
-3. After enable, the host reconciles about every 5s. Rewriting \`expire\`, \`filter\`, or \`spend\` on a running listener is picked up without a restart; rewriting \`run\` needs the process to exit or the person to toggle off/on.
+3. After enable, the host reconciles about every 5s. Rewriting \`expire\`, \`filter\`, \`spend\`, or \`batch\` on a running listener is picked up without a restart; rewriting \`run\` needs the process to exit or the person to toggle off/on.
 
 Do not put account-scoped mail listeners here yet — repo folder only for this slice.
 
 ## \`run\`
 
 - Shell script. Host invokes \`/bin/sh <path-to-run>\` with cwd = repo root (no \`+x\` required).
-- Each **stdout line** queues one information-only wake on the workspace orchestrator (\`[Listener: <id>]\`, \`followUp: 'queue'\`). Not a git-button command.
+- Each **stdout line** queues one information-only wake (or joins the batch window when \`batch\` is set) on the workspace orchestrator (\`[Listener: <id>]\`, \`followUp: 'queue'\`). Not a git-button command.
 - Keep the process alive for ongoing sources (\`while true; do …; done\`), or exit when the one-shot source is done.
 - Prefer one meaningful line per event. Noise without a \`filter\` burns turns (and spend).
 
@@ -75,8 +76,18 @@ Example:
 {"spendLimitUsd": 2.5}
 \`\`\`
 
+## \`batch\` (optional)
+
+- File body: one window on the first non-empty line, same shape as a schedule \`every\`: \`30s\`, \`15m\`, \`1h\`, \`1d\` (at least \`1s\`). Missing or invalid file = one wake per kept line (current behavior).
+- Expire and filter still gate each line first. Kept lines are buffered; the first one opens the window. At the window end the host sends **one** information-only wake listing them (\`[Listener: <id>]\`, "N listener events … (batch 1h)").
+- One wake shows at most 25 lines (the newest). It says how many earlier lines were left out.
+- Spend gates each batched wake. While spend refuses (or the send itself fails), lines stay buffered for the next window instead of being dropped.
+- At \`expire\` the partial window flushes **once** (still spend-gated), then the host stops. Turning the listener off discards the buffer with no wake.
+- Use it for "all my accounts, once an hour": a source that prints often, a person who wants one summary per window.
+- Settings → Repo listeners shows **Batch 1h** (and **N buffered** while lines are waiting — the count comes from Sideboard.app, which runs the listeners).
+
 ## After you write
 
-- Confirm Settings shows the row (\`run\`, and \`Filter\` / until / Expired / Cap·Spent when those files exist).
+- Confirm Settings shows the row (\`run\`, and \`Filter\` / until / Expired / Cap·Spent / Batch when those files exist).
 - Ask the person to flip the switch if they want wakes. Do not claim the listener is live until they enable it and Sideboard is running.
 `;

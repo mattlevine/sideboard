@@ -1,16 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { formatListenerBatchLabel } from '@sideboard/listener-batch-window';
 
-type ListenerRow = {
-  id: string;
-  repoPath: string;
-  workspaceName: string;
-  scriptPath: string;
-  enabled: boolean;
-  expiresAt: string | null;
-  filterPath: string | null;
-  spendLimitUsd: number | null;
-  spentUsd: number;
-};
+type ListenerRow = Awaited<ReturnType<typeof window.sideboard.listRepoListeners>>[number];
 
 function expireLabel(expiresAt: string | null, nowMs: number): string | null {
   if (!expiresAt) return null;
@@ -33,7 +24,7 @@ function spendLabel(spendLimitUsd: number | null | undefined, spentUsd: number |
 
 /**
  * Person enables each discovered `.sideboard/listeners/<id>/run`. Agents write
- * the script and optional `expire` / `filter` / `spend`; they cannot flip these switches.
+ * the script and optional `expire` / `filter` / `spend` / `batch`; they cannot flip these switches.
  */
 export function RepoListenersSetting(props: {
   busy: boolean;
@@ -43,24 +34,39 @@ export function RepoListenersSetting(props: {
   const [rows, setRows] = useState<ListenerRow[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  useEffect(() => {
+  // Every list or toggle takes a ticket; only the newest response lands, so a
+  // tick reload that finishes after a toggle cannot flip the switch back.
+  const requestSeq = useRef(0);
+
+  function reload(onError?: (err: unknown) => void) {
+    const ticket = ++requestSeq.current;
     void window.sideboard
       .listRepoListeners()
-      .then(setRows)
-      .catch((err: unknown) => {
-        props.setError(err instanceof Error ? err.message : String(err));
-      });
+      .then((next) => {
+        if (ticket === requestSeq.current) setRows(next);
+      })
+      .catch((err: unknown) => onError?.(err));
+  }
+
+  useEffect(() => {
+    reload((err) => props.setError(err instanceof Error ? err.message : String(err)));
     // Mount-only load; toggles refresh via setRepoListenerEnabled.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Settings open
   }, []);
 
-  // Tick so "until …" flips to "Expired" while Settings stays open.
+  // Tick so "until …" flips to "Expired" and the buffered count stays current.
   useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 15_000);
+    const id = setInterval(() => {
+      setNowMs(Date.now());
+      // Keep the last rows on error; the mount load already surfaced it.
+      reload();
+    }, 15_000);
     return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only reads refs/setters
   }, []);
 
   async function toggle(row: ListenerRow) {
+    const ticket = ++requestSeq.current;
     props.setBusy(true);
     props.setError(null);
     try {
@@ -69,7 +75,7 @@ export function RepoListenersSetting(props: {
         row.id,
         !row.enabled,
       );
-      setRows(next);
+      if (ticket === requestSeq.current) setRows(next);
     } catch (err) {
       props.setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -86,7 +92,9 @@ export function RepoListenersSetting(props: {
         An optional <code>expire</code> file (ISO until) bounds the window — past that
         instant the host stops the script. An optional <code>filter</code> script receives
         each line on stdin; exit 0 keeps, non-zero drops. An optional <code>spend</code> file
-        sets a USD cap on wakes the listener starts (missing file = unlimited). Only you can
+        sets a USD cap on wakes the listener starts (missing file = unlimited). An optional{' '}
+        <code>batch</code> file (<code>15m</code>, <code>1h</code>) gathers kept lines into one
+        wake per window. Only you can
         turn a listener on — agents write the script, they do not enable it. Sideboard must
         be running.
       </p>
@@ -97,14 +105,16 @@ export function RepoListenersSetting(props: {
           const bound = expireLabel(row.expiresAt ?? null, nowMs);
           const hasFilter = Boolean(row.filterPath);
           const spend = spendLabel(row.spendLimitUsd ?? null, row.spentUsd);
+          const batch = formatListenerBatchLabel(row.batchWindowMs, row.bufferedCount);
           return (
             <div className="settings-toggle-row" key={`${row.repoPath}#${row.id}`}>
-              <div>
+              {/* minWidth 0 lets a long script path wrap instead of pushing the switch off the row. */}
+              <div style={{ minWidth: 0 }}>
                 <div className="settings-section-title">
                   {row.workspaceName} / {row.id}
                 </div>
                 <p className="settings-hint">
-                  <code>{row.scriptPath}</code>
+                  <code style={{ overflowWrap: 'anywhere' }}>{row.scriptPath}</code>
                   {bound ? (
                     <>
                       {' · '}
@@ -121,6 +131,12 @@ export function RepoListenersSetting(props: {
                     <>
                       {' · '}
                       <span>{spend}</span>
+                    </>
+                  ) : null}
+                  {batch ? (
+                    <>
+                      {' · '}
+                      <span>{batch}</span>
                     </>
                   ) : null}
                 </p>
