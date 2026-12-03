@@ -4,24 +4,25 @@ description: >-
   Daily self-improvement loop for Sideboard. docs/ROADMAP.md is the default
   order. Change a line when it is not the best path, given how the code and
   the UI are implemented today. UI conventions and coding conventions can
-  change the same way. The competition scan informs that judgment. A survey
-  of the supported agents and connector CLIs informs it the same way. X
-  posts and Articles about agent harnesses, orchestrators, and ADEs inform
-  the same judgment. Incorporate a dated advance only when that is the best next step. Each
-  run starts from the last queue outcome and names one undone slice of the
-  unfinished Now item, then Next, when that slice is still the best next
-  step. Otherwise the one recommendation is a change to the roadmap line, or
-  to a UI or coding convention that is in the way. A dated peer fact can
-  point the same way. A missing peer fact is not a quiet day while an open
-  slice remains the best path. A skipped or deferred slice stays out until a
-  new fact makes that outcome the wrong product. The loop then takes the next
-  open slice when it is still the best path. A product row names the slice
-  and the repo paths it edits. Do not queue a product row with no slice. A
-  convention row (`kind: convention`) names the current behavior, the better
-  behavior, and the paths. Do not queue a convention row with empty files. When there is one recommendation, queue it and ask
-  before any worktree. Use when the self-improvement automation fires, or
-  when someone asks for the daily loop. The report stays in the chat. Do
-  not open a pull request from this chat.
+  change the same way. The competition scan, a survey of the supported
+  agents and connector CLIs, and X posts and Articles on agent harnesses,
+  orchestrators, and ADEs inform that judgment. Incorporate a dated advance
+  only when that is the best next step. Each run starts from the last queue
+  outcome and names one undone slice of the unfinished Now item, then Next,
+  when that slice is still the best next step. Otherwise the one
+  recommendation is a change to the roadmap line, or to a UI or coding
+  convention that is in the way. A dated peer fact can point the same way. A
+  missing peer fact is not a quiet day while an open slice remains the best
+  path. A skipped or deferred slice stays out until a new fact makes that
+  outcome the wrong product. The loop then takes the next open slice when it
+  is still the best path. A product row names the slice and the repo paths
+  it edits. Do not queue a product row with no slice. A convention row
+  (`kind: convention`) names the current behavior, the better behavior, and
+  the paths. Do not queue a convention row with empty files. When there is
+  one recommendation, queue it and ask before any worktree. Use when the
+  self-improvement automation fires, or when someone asks for the daily
+  loop. The report stays in the chat. Do not open a pull request from this
+  chat.
 ---
 
 # Self-improvement
@@ -74,7 +75,13 @@ A dated advance can support the roadmap slice, point the slice at a different No
 
 Read X posts and X Articles published since the last log entry about agent harnesses, agent orchestrators, and ADEs. Read practitioners, founders, and the teams behind Claude Code, Codex, Cursor, OpenCode, Gemini CLI, Copilot CLI, and the peers under **Who**.
 
-Read through the X API v2 first. Use the account keys `X_API_KEY`, `X_API_KEY_SECRET`, `X_ACCESS_TOKEN`, and `X_ACCESS_TOKEN_SECRET`, which are already in the environment for announce-on-x. Auth is OAuth 1.0a user context, signed with HMAC-SHA1. Call `GET https://api.x.com/2/tweets/search/recent` with `start_time` set to the last log entry, `sort_order=relevancy`, `-is:retweet -is:reply lang:en` in the query, `tweet.fields=created_at,public_metrics,author_id,article,note_tweet`, and `expansions=author_id`. Rank by likes and reposts. To read an X Article in full, call `GET https://api.x.com/2/tweets?ids=<id>&tweet.fields=article` and read `article.plain_text`.
+Read through the X API v2 first. Use the account keys `X_API_KEY`, `X_API_KEY_SECRET`, `X_ACCESS_TOKEN`, and `X_ACCESS_TOKEN_SECRET`, which are already in the environment for announce-on-x. Auth is OAuth 1.0a user context, signed with HMAC-SHA1. Call `GET https://api.x.com/2/tweets/search/recent` with `query`, `start_time`, `sort_order=relevancy`, `tweet.fields=created_at,public_metrics,author_id,article,note_tweet`, and `expansions=author_id`. Rank by likes and reposts.
+
+The base query is `("agent harness" OR "agent orchestrator" OR "agent orchestration" OR "agentic development environment" OR "coding agents" OR "parallel agents") -is:retweet -is:reply lang:en`. A run may add a peer or harness name. The whole query must stay within 512 characters.
+
+Recent search covers only the last 7 days. An earlier `start_time` returns 400. Set `start_time` to the later of the last log entry and 7 days ago plus a minute. When the window was clamped, say so in the report.
+
+To read an X Article in full, call `GET https://api.x.com/2/tweets?ids=<id>&tweet.fields=article` and read `article.plain_text`. That lookup worked from orchestration on 2026-12-03.
 
 Sign each request in a script that reads the keys from the environment. Do not print the keys, pass them on a command line, or write them to a file or the repo. Use GET only. Never call a write endpoint from this loop.
 
@@ -113,7 +120,7 @@ Write the report in the chat, in this order:
 - **Last outcome.** Every open queue row, then the newest closed row: status, summary, and whether this run may recommend it again. `pending` and `approved` stay the open loop. `shipped` is done. `skipped` and `deferred` stay out unless a new fact makes that outcome wrong. No rows yet means the loop is starting.
 - **Changed.** Product, what shipped, date, and URL. Leave out anything you cannot date or source. These inform which roadmap item the loop picks. The recommendation is the change to Sideboard.
 - **Agents and CLIs.** Each dated advance from the survey: harness or CLI, what shipped, date, URL, and whether `origin/main` already covers it. Leave out anything you cannot date or source. These inform the same judgment as **Changed**. A missing row is not a quiet day.
-- **Read on X.** Each kept post: author handle, date, URL, one-line insight, and the roadmap line or convention it bears on. Name the path used: the X API, WebSearch, or Chrome. Say when X could not be read. A missing row is not a quiet day.
+- **Read on X.** Each kept post: author handle, date, URL, one-line insight, and the roadmap line or convention it bears on. Name the path used: the X API, WebSearch, or Chrome. Say when the API window was clamped to 7 days. Say when X could not be read. A missing row is not a quiet day.
 - **New name.** A product missing from the compare notes. One sentence on its shape, and whether the notes should name it.
 - **Recommendation.** Zero or one. The default is one undone slice of the first unfinished Now item that is still the best next step, then Next, given how the code and the UI are implemented today. Name the item, the slice (for example, Now item 1 as "EAS TestFlight build + install links on `site/index.html` and Settings → Remote," not the whole item), and the repo paths. When that slice is not the best path to make Sideboard as successful as it can be, the recommendation is a change to the roadmap line: the old line, the new line, and why. When a UI convention or a coding convention is in the way, the recommendation is `kind: convention`: name the convention, the current behavior, the better behavior, and the paths. A dated peer fact, or a dated release of a supported agent or CLI, can name a different Now or Next item, make incorporating that advance the one slice, or replace the slice with marketing copy (`README.md`, `site/index.html`, `docs/COMPARE.md`, `site/docs/_src/compare.md`, `site/docs/compare/index.html`), a change to a Later, Open, Decided, or Not building line that is the wrong path, or a change to a prior call. For marketing, name the file, quote the sentence, and write the replacement. For a prior call, name the old call and why it should move. For a roadmap line, quote the old line and write the new one. A stale true sentence qualifies. A quiet day is when no open slice is the best path and no roadmap, marketing, prior-call, or convention change is the better next step. Write that. Do not write that the day is quiet because no peer, agent, or CLI shipped. Do not describe a product recommendation that has no slice. Do not describe a skipped or deferred slice as today's recommendation.
 - **Compare notes.** Use this only when the recommendation is a product change and a compare sentence is also false or stale. Quote it and write the replacement. Name `docs/COMPARE.md`, `site/docs/_src/compare.md`, and `site/docs/compare/index.html`. When the one recommendation is itself that wording change, it belongs under Recommendation.
