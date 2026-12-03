@@ -137,6 +137,10 @@ export default defineConfig({
           __dirname,
           '../../packages/core/src/util/file-ref.ts',
         ),
+        '@sideboard/listener-batch-window': resolve(
+          __dirname,
+          '../../packages/core/src/listeners/batch-window.ts',
+        ),
 
       },
     },

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { parseListenerBatch } from './batch.js';
 import { parseListenerExpire } from './expire.js';
 import { parseListenerSpend } from './spend.js';
 
@@ -17,6 +18,9 @@ export const LISTENER_FILTER = 'filter';
 
 /** Agent-writable USD cap (spendLimitUsd); host refuses wakes at/over spent. */
 export const LISTENER_SPEND = 'spend';
+
+/** Agent-writable window (`15m`, `1h`); host coalesces kept lines into one wake. */
+export const LISTENER_BATCH = 'batch';
 
 export interface DiscoveredListener {
   /** Folder name under `.sideboard/listeners/`. */
@@ -42,6 +46,11 @@ export interface DiscoveredListener {
    * Null when no valid `spend` file is present (unlimited).
    */
   spendLimitUsd: number | null;
+  /**
+   * Window in ms for coalescing kept lines into one wake.
+   * Null when no valid `batch` file is present (one wake per kept line).
+   */
+  batchWindowMs: number | null;
 }
 
 export type WorkspaceRow = { path: string; name: string };
@@ -52,6 +61,7 @@ export type WorkspaceRow = { path: string; name: string };
  * Optional sibling `expire` (ISO until) is parsed into expiresAt.
  * Optional sibling `filter` path is surfaced as filterPath.
  * Optional sibling `spend` (spendLimitUsd) is parsed into spendLimitUsd.
+ * Optional sibling `batch` (`15m`, `1h`) is parsed into batchWindowMs.
  */
 export function discoverRepoListeners(
   workspaces: WorkspaceRow[],
@@ -120,6 +130,15 @@ export function discoverRepoListeners(
           spendLimitUsd = null;
         }
       }
+      const batchPath = join(root, trimmed, LISTENER_BATCH);
+      let batchWindowMs: number | null = null;
+      if (exists(batchPath) && isFile(batchPath)) {
+        try {
+          batchWindowMs = parseListenerBatch(readText(batchPath));
+        } catch {
+          batchWindowMs = null;
+        }
+      }
       out.push({
         id: trimmed,
         repoPath,
@@ -128,6 +147,7 @@ export function discoverRepoListeners(
         expiresAt,
         filterPath,
         spendLimitUsd,
+        batchWindowMs,
       });
     }
   }
