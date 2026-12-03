@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.365] - 2026-12-03
+
+### Added
+
+- Repo listeners can batch. An agent-writable `.sideboard/listeners/<id>/batch` file holds a window (`30s`, `15m`, `1h`, `1d`; minimum 1s). Kept lines buffer from the first line in a window and arrive as one information-only wake at the window end (newest 25 lines, with a count of earlier ones left out). Spend gates each batched wake. At expire the partial window flushes once (still spend-gated). Turning the listener off discards the buffer. Lines re-queue for the next window only when the send itself fails. Without a `batch` file, each kept line still wakes once. Settings → Repo listeners shows `Batch 1h` and `· N buffered` while lines wait.
+
+### Changed
+
+- The daily self-improvement loop also reads X posts and X Articles about agent harnesses, orchestrators, and ADEs (read-only, X API v2 first) as input to its roadmap judgment.
+- Roadmap: new Now item 12, "Show the work" — computer-use screenshots from a worktree turn should reach the surfaces where a person reviews the change.
+
+### Fixed
+
+- Settings → Repo listeners: a long script path no longer pushes the switch off the row.
+
 ## [0.1.364] - 2026-12-01
 
 ### Fixed
