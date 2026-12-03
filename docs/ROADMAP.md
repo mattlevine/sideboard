@@ -107,7 +107,7 @@ Done. Settings → Remote lists this account’s Macs and can remove one. Forget
 
 ### 12. Show the work
 
-A worktree turn can drive the app it started with computer use (Settings → Advanced, off by default), and the self-improvement Test section asks the child to exercise the slice before the draft PR. Each screenshot is a PNG under that checkout's `.context/cli/`, and git ignores it. Nothing shows those screenshots to the person who reviews the change: not the desktop chat, the Review tab, Needs you, the phone, or GitHub. They appear only when the agent links one in markdown by hand. Warp's founder [wrote on 2026-12-02](https://x.com/zachlloydtweets/status/2128190678521860411) that every user-facing change at Warp now ships with an agent-generated video, and called a lack of trust in agentic work arguably the biggest blocker to more automation in 2027.
+A worktree turn can drive the app it started with computer use (Settings → Advanced, off by default), and the self-improvement Test section asks the child to exercise the slice before the draft PR. Each screenshot is a PNG under that checkout's `.context/cli/`, and git ignores it. Nothing shows those screenshots to the person who reviews the change: not the desktop chat, the Review tab, Needs you, the phone, or GitHub. They appear only when the agent links one in markdown by hand. Warp's founder [wrote on 2026-12-02](https://x.com/zachlloydtweets/status/2128190678521860411) that every user-facing change at Warp now ships with an agent-generated video, and called a lack of trust in agentic work arguably the biggest blocker to more automation right now.
 
 Steps:
 
