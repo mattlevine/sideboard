@@ -28,6 +28,8 @@ apps/desktop/dist/
 .context/cli/cursor-tool-*.txt
 .context/cli/computer-use-*.png
 .context/cli/expo-versions.json
+# Local history digest: private chat excerpts (self-improvement loop)
+.context/cli/history-signals*
 # Conductor-style machine-local overrides (apply to all worktrees of this repo)
 .conductor/settings.local.toml
 # Expo dev server state (device list, settings)

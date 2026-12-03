@@ -228,6 +228,20 @@ export {
 export type { HistoryRetentionPlan } from './store/history-retention.js';
 export { cleanupArchivedHistory, shouldRunHistoryCleanup } from './store/history-cleanup.js';
 export type { HistoryCleanupResult } from './store/history-cleanup.js';
+export {
+  HISTORY_SIGNALS_LIMIT_DEFAULT,
+  digestHistorySignals,
+  formatHistorySignals,
+  parseHistorySince,
+  readHistorySignals,
+} from './store/history-signals.js';
+export type {
+  HistorySignal,
+  HistorySignalKind,
+  HistorySignalOwner,
+  HistorySignalSample,
+  HistorySignalsDigest,
+} from './store/history-signals.js';
 export { startMcpServer } from './mcp/server.js';
 export {
   AGENT_RPC_PROTOCOL_VERSION,
