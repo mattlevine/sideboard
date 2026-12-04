@@ -323,22 +323,24 @@ export function Sidebar({
         </nav>
       </div>
 
+      {/* Fixed Chief of Staff row, Orchestrators scroll area (capped), fixed Projects header, Projects scroll area. */}
       <div className="thread-list">
-        <div className="sidebar-pinned">
         {(!q ||
           globalThreads.length > 0 ||
           'orchestration'.includes(q) ||
           'orchestrators'.includes(q) ||
           TOP_CHAT_LABEL.toLowerCase().includes(q) ||
           'global'.includes(q)) && (
+          <>
+          <RootOrchestratorRow
+            thread={rootThread}
+            node={rootNode}
+            selectedId={selectedId}
+            active={view === 'thread' && rootChainIds.has(selectedId ?? '')}
+            onSelect={onSelect}
+          />
+          <div className="sidebar-pinned">
           <div className="workspace-group sidebar-orchestration">
-            <RootOrchestratorRow
-              thread={rootThread}
-              node={rootNode}
-              selectedId={selectedId}
-              active={view === 'thread' && rootChainIds.has(selectedId ?? '')}
-              onSelect={onSelect}
-            />
             {globalThreads.length === 0 || !orchPrimary ? (
               <>
                 <div className="workspace-header">
@@ -394,11 +396,11 @@ export function Sidebar({
               </div>
             )}
           </div>
+          </div>
+          </>
         )}
-        </div>
 
-        {/* Sticky in .thread-list (the one scroller): stays pinned once Orchestration scrolls off. */}
-        <div className="sidebar-projects-sticky">
+        <div className="sidebar-projects-fixed">
         <div className="projects-header">
           <button
             type="button"
