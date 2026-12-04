@@ -74,7 +74,9 @@ Worktree MCP `notify_orchestrator` wakes the parent Global chat so the coordinat
 | Child calls `notify_orchestrator` | `blocked` (default) or `input-required` |
 | Child stop/error/broken | existing halt notice — not this tool |
 
-No parent (user-driven worktree) → the tool errors; `ask_user` still shows the picker. `input-required` is once per child per MCP process so `ask_user` plus an explicit call do not double-wake. Caller chat comes from `SIDEBOARD_THREAD_ID` (injected on worktree MCP) so sibling tabs on the same cwd do not steal the notify.
+**Who wakes:** both the tool and halt notices go to the *nearest orchestration ancestor*, not only a direct parent (`resolveOrchestratorAncestor` in `orchestrator-ancestor.ts`). `fork_workspace` and PR stack layers parent a chat to the worktree chat they came from, so the walk climbs `parentThreadId` through worktree chats (archived ones included — the link is still lineage) until an orchestration chat; cycle guard plus a 16-hop cap. An archived orchestrator does not wake. If that orchestrator hit its quota and has a live continuation (`quotaContinuedFromId`), the newest live continuation (followed to its tip) wakes instead — children still point at the old chat. A grandchild's notice reads `child worktree [X] (via [parent])`.
+
+No orchestration ancestor (user-driven worktree) → the tool errors; `ask_user` still shows the picker. `input-required` is once per child per MCP process so `ask_user` plus an explicit call do not double-wake. Caller chat comes from `SIDEBOARD_THREAD_ID` (injected on worktree MCP) so sibling tabs on the same cwd do not steal the notify.
 
 Helpers: `packages/core/src/orchestrator/notify-orchestrator.ts`.
 
