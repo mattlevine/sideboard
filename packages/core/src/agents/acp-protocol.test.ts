@@ -10,7 +10,6 @@ import {
   acpHarnessStatus,
   agentSupportsAttach,
   isAcpHarnessId,
-  resolveAcpHarnessBin,
 } from './acp-harness.js';
 import {
   acpPriorTranscript,
@@ -259,14 +258,6 @@ describe('ACP harness detect', () => {
     expect(status.authenticated).toBe(false);
     expect(status.reason).toContain('`agy`');
     expect(status.reason).toContain('antigravity.google/cli/install.sh');
-  });
-
-  it('finds agy in ~/.local/bin when it is not on PATH', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'acp-agy-'));
-    expect(await resolveAcpHarnessBin('antigravity', home)).toBeNull();
-    mkdirSync(join(home, '.local', 'bin'), { recursive: true });
-    writeFileSync(join(home, '.local', 'bin', 'agy'), '#!/bin/sh\n');
-    expect(await resolveAcpHarnessBin('antigravity', home)).toBe(join(home, '.local', 'bin', 'agy'));
   });
 
   it('counts an agy that has run, ADC, or a Gemini key with modelProvider gemini', () => {

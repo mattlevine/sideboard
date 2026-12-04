@@ -38,6 +38,7 @@ import type {
   BrightsyHarnessSettings,
   ClaudeHarnessSettings,
   CliAgentKind,
+  DefaultsSettingsPatch,
   GithubGitAuthMode,
   IssueSource,
 } from '../store/app-settings.js';
@@ -200,19 +201,7 @@ export interface IpcApi
     sentryAuthToken?: string | null;
     sentryHost?: string | null;
   }): Promise<PublicAppSettings>;
-  updateDefaultsSettings(patch: {
-    agent?: AgentKind | null; acpHarness?: AcpHarnessId | null;
-    model?: string | null;
-    effort?: ThinkingEffort | 'normal' | null;
-    fast?: boolean | null; autonomy?: Autonomy | null;
-    notes?: string | null;
-    orchestrator?: {
-      agent?: AgentKind | null;
-      model?: string | null;
-      effort?: ThinkingEffort | 'normal' | null;
-      fast?: boolean | null; autonomy?: Autonomy | null;
-    } | null;
-  }): Promise<PublicAppSettings>;
+  updateDefaultsSettings(patch: DefaultsSettingsPatch): Promise<PublicAppSettings>;
   updateProjectProfileSettings(
     repoPath: string,
     patch: { notes?: string | null; reviewLabel?: string | null },

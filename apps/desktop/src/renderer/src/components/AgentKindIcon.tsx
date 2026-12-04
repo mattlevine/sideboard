@@ -22,10 +22,10 @@ function KindGlyph({ agent, acpHarness }: { agent: string; acpHarness?: string |
         return (
           <Mark>
             <path
-              d="M8 15.5v-3.5a4 4 0 0 1 8 0v3.5"
+              d="M9.2 15.1V12a2.8 2.8 0 0 1 5.6 0v3.1"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2"
+              strokeWidth="1.8"
               strokeLinecap="round"
             />
           </Mark>

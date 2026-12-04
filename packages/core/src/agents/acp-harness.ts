@@ -20,8 +20,6 @@ export type AcpHarnessSpec = {
   /** npm package for in-app `npm i -g`. Absent when the vendor ships a curl installer. */
   npmPackage?: string;
   installCommand: string;
-  /** Dirs under $HOME to look in when `bin` is not on PATH (curl installers). */
-  homeBinDirs?: string[];
   loginCommand: string;
   docsUrl: string;
   /** Shown when the binary is installed but no local credential was found. */
@@ -59,7 +57,6 @@ export const ACP_HARNESSES: Record<AcpHarnessId, AcpHarnessSpec> = {
     bin: 'agy',
     args: ['acp'],
     installCommand: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
-    homeBinDirs: ['.local/bin'],
     loginCommand: 'agy acp --login',
     docsUrl: 'https://antigravity.google/docs/cli/acp/',
     authHint:
@@ -203,22 +200,15 @@ export function acpHarnessStatus(input: {
 }
 
 /**
- * `which <bin>`, else the vendor installer's home bin dir (`~/.local/bin/agy`)
- * — that dir may not have existed when the app put it on PATH at launch.
+ * Absolute path from `which <bin>`. `run` calls `ensureAgentPath` first, so a
+ * curl installer's `~/.local/bin` (Antigravity's `agy`) is on PATH even when
+ * it was created after launch.
  */
-export async function resolveAcpHarnessBin(
-  id: AcpHarnessId,
-  home: string = homedir(),
-): Promise<string | null> {
+export async function resolveAcpHarnessBin(id: AcpHarnessId): Promise<string | null> {
   const spec = ACP_HARNESSES[id];
   const which = await run('which', [spec.bin], { reject: false, timeoutMs: 3_000 });
   const found = which.exitCode === 0 ? which.stdout.trim().split('\n')[0]?.trim() ?? '' : '';
-  if (found) return found;
-  for (const rel of spec.homeBinDirs ?? []) {
-    const candidate = join(home, rel, spec.bin);
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
+  return found || null;
 }
 
 export async function resolveAcpHarnessCommand(
