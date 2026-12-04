@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_KIND_LABELS, agentKindLabel } from './agent-kind-label';
+import { ACP_HARNESS_LABELS, AGENT_KIND_LABELS, agentKindLabel, isAcpHarness } from './agent-kind-label';
 
 describe('agentKindLabel', () => {
   it('uses the short product name, not the raw kind id', () => {
@@ -11,6 +11,15 @@ describe('agentKindLabel', () => {
     expect(agentKindLabel('acp')).toBe('ACP');
     expect(agentKindLabel('acp', 'gemini')).toBe('Gemini CLI');
     expect(agentKindLabel('acp', 'copilot')).toBe('Copilot CLI');
+    expect(agentKindLabel('acp', 'antigravity')).toBe('Antigravity CLI');
+    expect(agentKindLabel('acp', 'agy')).toBe('ACP');
+  });
+
+  it('knows every ACP harness', () => {
+    expect(Object.keys(ACP_HARNESS_LABELS)).toEqual(['gemini', 'copilot', 'antigravity']);
+    expect(isAcpHarness('antigravity')).toBe(true);
+    expect(isAcpHarness('toString')).toBe(false);
+    expect(isAcpHarness(null)).toBe(false);
   });
 
   it('covers every known agent kind', () => {

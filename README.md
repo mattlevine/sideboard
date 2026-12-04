@@ -146,17 +146,21 @@ sideboard detect                     # cursor should show authenticated
 
 Shell env wins if both are set. Docs: [cursor.com/docs/sdk/typescript](https://cursor.com/docs/sdk/typescript)
 
-#### Gemini CLI and Copilot CLI
+#### Gemini CLI, Copilot CLI, and Antigravity CLI
 
-Both speak the Agent Client Protocol. Sideboard uses one adapter (`agent: acp`) and a harness setting (`gemini` or `copilot`). Install from **Settings → Agents**, or:
+All three speak the Agent Client Protocol. Sideboard uses one adapter (`agent: acp`) and a harness setting (`gemini`, `copilot`, or `antigravity`). Install from **Settings → Agents**, or:
 
 ```bash
 npm i -g @google/gemini-cli
 gemini          # sign in, or export GEMINI_API_KEY
 npm i -g @github/copilot
 copilot         # sign in, or use gh auth
+curl -fsSL https://antigravity.google/cli/install.sh | bash   # installs ~/.local/bin/agy
+agy acp --login # sign in with Google (or run `agy` once)
 sideboard detect
 ```
+
+Antigravity CLI runs as `agy acp`. It keeps its Google sign-in in the macOS Keychain, so `sideboard detect` counts it as signed in once `~/.gemini/antigravity-cli/` exists. If that guess is wrong, the turn fails with the ACP `Authentication required` error. `GEMINI_API_KEY` works only with `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`. [Docs](https://antigravity.google/docs/cli/acp/)
 
 There is no interactive `sideboard attach` for these harnesses. Continue the chat in Sideboard. A harness that can load a session does; otherwise Sideboard replays the transcript into a new session.
 
@@ -327,7 +331,7 @@ Desktop Settings opens on **Agents**. Connections are owned by Sideboard, not pe
 
 | Panel | What |
 |-------|------|
-| **Agents** | Default agent, model, and effort; default orchestrator agent, model, and effort; **Account context** (roles, tickets, review queues as freeform text); then harness setup (Claude, Codex, OpenCode, Cursor, Brightsy, Gemini CLI, Copilot CLI) |
+| **Agents** | Default agent, model, and effort; default orchestrator agent, model, and effort; **Account context** (roles, tickets, review queues as freeform text); then harness setup (Claude, Codex, OpenCode, Cursor, Brightsy, Gemini CLI, Copilot CLI, Antigravity CLI) |
 | **Projects** | Per-repo context that adds to account context. Agents can update either after you confirm. |
 | **Git** | How this Mac and worktree agents authenticate git (`gh`, SSH, or a PAT) |
 | **Issues** | Preferred tracker plus Linear and AbleTime |

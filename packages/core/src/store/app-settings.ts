@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isOrchestratorCapableAgent } from '../agents/orchestrator-capable.js';
-import type { AgentKind, Autonomy } from '../types/thread.js';
+import { isAcpHarnessId, type AgentKind, type Autonomy, type AcpHarnessId } from '../types/thread.js';
 import { getDefaultAgent, normalizeAutonomy } from './thread-option-defaults.js';
 import { normalizeThinkingEffort, type ThinkingEffort } from '../types/thinking-effort.js';
 import { stripNestedElectronEnv } from '../hook/nested-electron-env.js';
@@ -108,7 +108,7 @@ export interface DefaultsAppSettings {
    */
   autonomy?: Autonomy;
   /** ACP CLI for new chats when `agent` is `acp`. Gemini CLI when omitted. */
-  acpHarness?: 'gemini' | 'copilot';
+  acpHarness?: AcpHarnessId;
   /**
    * Account context (Settings → Agents): roles, tickets, review queues.
    * Project context (Settings → Projects) adds for that repo.
@@ -938,7 +938,7 @@ function normalizeDefaults(raw: unknown): DefaultsAppSettings {
   ) {
     out.agent = source.agent as AgentKind;
   }
-  if (source.acpHarness === 'gemini' || source.acpHarness === 'copilot') out.acpHarness = source.acpHarness;
+  if (isAcpHarnessId(source.acpHarness)) out.acpHarness = source.acpHarness;
   if (typeof source.model === 'string') {
     const model = source.model.trim();
     if (model) out.model = model;
@@ -1707,7 +1707,7 @@ export function updateIntegrationsSettings(
 
 export type DefaultsSettingsPatch = {
   agent?: AgentKind | null;
-  acpHarness?: 'gemini' | 'copilot' | null;
+  acpHarness?: AcpHarnessId | null;
   model?: string | null;
   /** Effort level, or Conductor's `normal` (stored as medium). */
   effort?: ThinkingEffort | 'normal' | null;
@@ -1783,7 +1783,7 @@ export function updateDefaultsSettings(patch: DefaultsSettingsPatch): AppSetting
       defaults.agent = patch.agent;
     }
   }
-  if (patch.acpHarness === 'gemini' || patch.acpHarness === 'copilot') defaults.acpHarness = patch.acpHarness;
+  if (isAcpHarnessId(patch.acpHarness)) defaults.acpHarness = patch.acpHarness;
   else if ('acpHarness' in patch) delete defaults.acpHarness;
   if ('model' in patch) {
     if (patch.model == null || patch.model.trim() === '') {

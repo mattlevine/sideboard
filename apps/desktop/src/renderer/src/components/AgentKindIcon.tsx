@@ -17,6 +17,20 @@ function Mark({ children }: { children: ReactNode }) {
 function KindGlyph({ agent, acpHarness }: { agent: string; acpHarness?: string | null }) {
   switch (agent) {
     case 'acp':
+      if (acpHarness === 'antigravity') {
+        // Arch mark as a stroke, sized to the G / C glyphs' cap height and baseline.
+        return (
+          <Mark>
+            <path
+              d="M9.2 15.1V12a2.8 2.8 0 0 1 5.6 0v3.1"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+          </Mark>
+        );
+      }
       return (
         <Mark>
           <text

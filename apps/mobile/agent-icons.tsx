@@ -15,9 +15,17 @@ const LABEL: Record<string, string> = {
   acp: 'Gemini CLI',
 };
 
+/** ACP CLI the desktop launches when `agent` is `acp` (core `AcpHarnessId`). */
+export type AcpHarness = 'gemini' | 'copilot' | 'antigravity';
+
+const ACP_LABEL: Record<AcpHarness, string> = {
+  gemini: 'Gemini CLI',
+  copilot: 'Copilot CLI',
+  antigravity: 'Antigravity CLI',
+};
+
 export function agentKindLabel(agent: string, acpHarness?: string | null): string {
-  if (agent === 'acp' && acpHarness === 'copilot') return 'Copilot CLI';
-  if (agent === 'acp') return 'Gemini CLI';
+  if (agent === 'acp') return (acpHarness && ACP_LABEL[acpHarness as AcpHarness]) || 'Gemini CLI';
   return LABEL[agent] ?? agent;
 }
 
@@ -32,6 +40,19 @@ function Mark({ children }: { children: ReactNode }) {
 function KindGlyph({ agent, acpHarness }: { agent: string; acpHarness?: string | null }) {
   switch (agent) {
     case 'acp':
+      if (acpHarness === 'antigravity') {
+        return (
+          <Mark>
+            <Path
+              d="M9.2 15.1V12a2.8 2.8 0 0 1 5.6 0v3.1"
+              fill="none"
+              stroke={palette.text}
+              strokeWidth={1.8}
+              strokeLinecap="round"
+            />
+          </Mark>
+        );
+      }
       return (
         <View style={{ width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ fontSize: 11, fontWeight: '700', color: palette.text }}>

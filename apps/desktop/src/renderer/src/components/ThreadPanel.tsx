@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import type {
+  AcpHarnessId,
   AgentKind,
   DiffScope,
   MessagePart,
@@ -1556,7 +1557,7 @@ export function ThreadPanel({
 
   async function newTab(opts?: {
     agent?: AgentKind;
-    acpHarness?: 'gemini' | 'copilot' | null;
+    acpHarness?: AcpHarnessId | null;
     model?: string | null;
     autonomy?: Thread['autonomy'];
     effort?: ThinkingEffort;

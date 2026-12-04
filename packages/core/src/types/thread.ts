@@ -1,9 +1,10 @@
 import type { ChatFollowUp } from '../threads/chat-follow-ups.js';
 import type { ThinkingEffort } from './thinking-effort.js';
+import type { AcpHarnessId } from './acp-harness-id.js';
+
+export { ACP_HARNESS_ID_VALUES, isAcpHarnessId, type AcpHarnessId } from './acp-harness-id.js';
 
 export type AgentKind = 'claude' | 'codex' | 'opencode' | 'brightsy' | 'cursor' | 'acp';
-/** CLI the ACP adapter launches. One kind (`acp`); Gemini CLI or Copilot CLI. */
-export type AcpHarnessId = 'gemini' | 'copilot';
 
 export type SourceType = 'branch' | 'pr' | 'ticket' | 'orchestration' | 'adopt';
 
@@ -105,7 +106,7 @@ export interface Thread {
   worktreePath: string;
   repoPath: string;
   agent: AgentKind;
-  /** Gemini CLI or Copilot CLI when `agent` is `acp`. */
+  /** Which ACP harness (Gemini, Copilot, or Antigravity CLI) when `agent` is `acp`. */
   acpHarness?: AcpHarnessId | null;
   /** Agent model alias (e.g. sonnet, opus). null = Auto / CLI default. */
   model: string | null;
@@ -726,7 +727,7 @@ export interface CreateThreadInput {
   sourceType: Exclude<SourceType, 'orchestration'>;
   sourceRef: string;
   agent: AgentKind;
-  /** Gemini CLI or Copilot CLI when `agent` is `acp`. */
+  /** Which ACP harness (Gemini, Copilot, or Antigravity CLI) when `agent` is `acp`. */
   acpHarness?: AcpHarnessId | null;
   repoPath: string;
   autonomy?: Autonomy;

@@ -23,12 +23,13 @@ import {
   writeThread,
 } from '../store/thread-store.js';
 import type { AgentBlockSource } from '../types/agent-block.js';
-import type {
-  CreateChatTabInput,
-  ForkChatTabInput,
-  Thread,
-  ThreadAttachment,
-  ThreadMessage,
+import {
+  isAcpHarnessId,
+  type CreateChatTabInput,
+  type ForkChatTabInput,
+  type Thread,
+  type ThreadAttachment,
+  type ThreadMessage,
 } from '../types/thread.js';
 import { mergeWorktreeActiveRuns } from './worktree-runtime.js';
 
@@ -203,10 +204,10 @@ export function createChatTab(input: CreateChatTabInput): Thread {
   const nextAgent = input.agent ?? from.agent;
   const nextHarness =
     nextAgent === 'acp'
-      ? input.acpHarness === 'gemini' || input.acpHarness === 'copilot'
+      ? isAcpHarnessId(input.acpHarness)
         ? input.acpHarness
         : from.agent === 'acp' &&
-            (from.acpHarness === 'gemini' || from.acpHarness === 'copilot')
+            (isAcpHarnessId(from.acpHarness))
           ? from.acpHarness
           : defaultAcpHarness()
       : undefined;
