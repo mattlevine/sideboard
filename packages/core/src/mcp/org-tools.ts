@@ -10,7 +10,7 @@ import {
   MAX_ORCHESTRATORS_PER_ROOT,
   type OrgTreeNode,
 } from '../orchestrator/org-tree.js';
-import { applyTopChatLabel, topChatLabel } from '../orchestrator/top-chat-label.js';
+import { TOP_CHAT_LABEL } from '../orchestrator/top-chat-label.js';
 import type { Thread } from '../types/thread.js';
 import { mcpJson } from './issue-list.js';
 
@@ -26,7 +26,7 @@ export type OrgToolDeps = {
   getThread(id: string): Thread | null | undefined;
   getThreads(includeArchived: boolean): Thread[];
   createChat(opts: { title?: string; sourceRef: string; parentThreadId: string }): Thread;
-  ensureChiefOfStaff(): Thread;
+  ensureChiefOrchestrator(): Thread;
   send?(id: string, prompt: string): Promise<unknown>;
   /** `SIDEBOARD_ORCHESTRATOR_THREAD_ID` of the calling chat. Wins over an argument id. */
   envParentId?: string;
@@ -35,7 +35,7 @@ export type OrgToolDeps = {
 /**
  * Create an orchestrator (orchestration chat) that reports to the calling chat.
  * Parent binding matches create_workspace: the env id wins over a
- * hallucinated argument; with neither, the Chief of Staff.
+ * hallucinated argument; with neither, the Chief Orchestrator.
  */
 export async function createOrchestratorChat(
   deps: OrgToolDeps,
@@ -54,12 +54,12 @@ export async function createOrchestratorChat(
   if (!parent && argParentId) parent = deps.getThread(argParentId) ?? null;
   if (!parent) {
     if (argParentId) parentCorrectedFrom = argParentId;
-    parent = deps.ensureChiefOfStaff();
+    parent = deps.ensureChiefOrchestrator();
   }
   if (!isOrgOrchestratorThread(parent) || parent.status === 'archived') {
     return {
       ok: false,
-      text: applyTopChatLabel(`create_orchestrator: ${parent.id} is not a live orchestrator or the Chief of Staff. Only orchestrators can create orchestrators. Workspaces cannot.`),
+      text: `create_orchestrator: ${parent.id} is not a live orchestrator or the ${TOP_CHAT_LABEL}. Only orchestrators can create orchestrators. Workspaces cannot.`,
     };
   }
   const roots = buildOrgTree(deps.getThreads(true));
@@ -166,7 +166,7 @@ export function orgTreeJson(
 export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
   server.tool(
     'create_orchestrator',
-    applyTopChatLabel(`Create an orchestrator: an orchestration chat that reports to you and owns one goal or role (for example "Reviews": pick up eng-review PRs). It gets its own workspaces, plan, and wake-ups. Delegate to an orchestrator when the work is a standing role or several workspaces under one goal; open a workspace yourself (create_workspace) for a single ticket, PR, or branch. Check list_org first and reuse an orchestrator that already owns the goal. Omit parentChatId — Sideboard binds the orchestrator to this chat. Caps: depth ${MAX_ORCHESTRATOR_DEPTH} below the Chief of Staff, ${MAX_ORCHESTRATORS_PER_ROOT} live orchestrators in the org. Pass prompt to start it now; otherwise send_to_chat its brief. Returns id and link.`),
+    `Create an orchestrator: an orchestration chat that reports to you and owns one goal or role (for example "Reviews": pick up eng-review PRs). It gets its own workspaces, plan, and wake-ups. Delegate to an orchestrator when the work is a standing role or several workspaces under one goal; open a workspace yourself (create_workspace) for a single ticket, PR, or branch. Check list_org first and reuse an orchestrator that already owns the goal. Omit parentChatId — Sideboard binds the orchestrator to this chat. Caps: depth ${MAX_ORCHESTRATOR_DEPTH} below the ${TOP_CHAT_LABEL}, ${MAX_ORCHESTRATORS_PER_ROOT} live orchestrators in the org. Pass prompt to start it now; otherwise send_to_chat its brief. Returns id and link.`,
     {
       goal: z.string().describe('The orchestrator\'s standing goal or role, one or two sentences. Repeated to it every turn.'),
       title: z.string().optional().describe('Short name (e.g. "Reviews"). The UI shows "<title> orchestrator". Omit for a nickname.'),
@@ -193,7 +193,7 @@ export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
 
   server.tool(
     'list_org',
-    applyTopChatLabel('The org chart in one call: Chief of Staff → orchestrators → workspaces. Each orchestrator has its goal, status, urgency (blocked > running > idle; a failed chat counts as blocked), blockedReason, and a rollup (workspace/orchestrator counts and the most urgent status under it). Quota continuations are collapsed into one orchestrator (continuedChain lists the ids; id is the live tip). Parentless orchestrators report to the Chief of Staff. Use this for "what\'s going on?" before list_board / list_chats. rootId limits to that orchestrator\'s subtree; includeWorkspaces=false returns orchestrators only.'),
+    `The org chart in one call: ${TOP_CHAT_LABEL} → Orchestrators → workspaces. Each orchestrator has its goal, status, urgency (blocked > running > idle; a failed chat counts as blocked), blockedReason, and a rollup (workspace/orchestrator counts and the most urgent status under it). Quota continuations are collapsed into one orchestrator (continuedChain lists the ids; id is the live tip). Parentless orchestrators report to the ${TOP_CHAT_LABEL}. Use this for "what's going on?" before list_board / list_chats. rootId limits to that orchestrator's subtree; includeWorkspaces=false returns orchestrators only.`,
     {
       rootId: z.string().optional().describe('Orchestrator chat id; omit for the whole org.'),
       includeWorkspaces: z.boolean().optional().describe('Default true.'),
@@ -211,11 +211,10 @@ export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
         }
         scope = [hit];
       }
-      const chief = roots.find((n) => n.chiefOfStaff) ?? null;
+      const chief = roots.find((n) => n.chiefOrchestrator) ?? null;
       return mcpJson({
-        chiefOfStaffId: chief?.id ?? null,
-        topChatName: topChatLabel(),
-        ...(chief ? {} : { note: applyTopChatLabel('No Chief of Staff yet; these orchestrators report to it once it exists.') }),
+        chiefOrchestratorId: chief?.id ?? null,
+        ...(chief ? {} : { note: `No ${TOP_CHAT_LABEL} yet; these orchestrators report to it once it exists.` }),
         org: orgTreeJson(scope, { includeWorkspaces }),
       });
     },

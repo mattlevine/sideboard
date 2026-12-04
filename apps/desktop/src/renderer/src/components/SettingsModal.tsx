@@ -37,13 +37,6 @@ import { emptyPublicIntegrations } from '../lib/optional-services';
 import { agentKindLabel, isAcpHarness } from '../lib/agent-kind-label';
 import { orchestratorDefaultsFromSettings } from '../lib/thread-defaults';
 import { ComputerUseSetting } from './ComputerUseSetting';
-import {
-  DEFAULT_TOP_CHAT_LABEL,
-  TOP_CHAT_LABEL_IDS,
-  TOP_CHAT_LABELS,
-  isTopChatLabelId,
-  setTopChatLabel,
-} from '@sideboard/org-tree';
 import { TicketAssignSetting } from './TicketAssignSetting';
 import { RepoListenersSetting } from './RepoListenersSetting';
 import { ConnectorsSettings } from './ConnectorsSettings';
@@ -1879,29 +1872,6 @@ export function SettingsModal({
                     </select>
                   </div>
                 </div>
-                {import.meta.env.DEV ? (
-                  <div className="settings-section">
-                    <div className="settings-section-title">Top chat name (dev only)</div>
-                    <p className="settings-hint">Name of the chat at the top of the org chart. Try each; reload to refresh every view.</p>
-                    <div className="settings-key-row" style={{ marginTop: '0.5rem', gap: '0.75rem' }}>
-                      <label className="settings-hint" htmlFor="top-chat-label">Name</label>
-                      <select
-                        id="top-chat-label"
-                        value={advanced.topChatLabel ?? DEFAULT_TOP_CHAT_LABEL}
-                        disabled={busy}
-                        onChange={(e) => {
-                          if (!isTopChatLabelId(e.target.value)) return;
-                          setTopChatLabel(e.target.value);
-                          void saveAdvancedPatch({ topChatLabel: e.target.value });
-                        }}
-                      >
-                        {TOP_CHAT_LABEL_IDS.map((id) => (
-                          <option key={id} value={id}>{TOP_CHAT_LABELS[id]}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                ) : null}
                 <ComputerUseSetting on={Boolean(advanced.computerUse)} disabled={busy} onToggle={() => void saveAdvancedPatch({ computerUse: !advanced.computerUse })} />
 
                 <div className="settings-section">

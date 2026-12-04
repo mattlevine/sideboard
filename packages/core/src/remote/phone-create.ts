@@ -4,7 +4,7 @@ import { persistPendingFileAttachments } from '../composer/stage-files.js';
 import { startOrchestration } from '../orchestrator/orchestrator.js';
 import { resolveNewThreadOptions, resolveOrchestratorDefaults } from '../store/app-settings.js';
 import { createGlobalChat, isGlobalThread } from '../store/global-workspace.js';
-import { defaultOrchestratorParentId } from '../store/chief-of-staff.js';
+import { defaultOrchestratorParentId } from '../store/chief-orchestrator.js';
 import { readThread, updateThread } from '../store/thread-store.js';
 import { createChatTab } from '../threads/chat-tabs.js';
 import { createThread } from '../threads/create.js';

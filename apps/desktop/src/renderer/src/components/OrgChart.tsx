@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { orgDisplayName } from '@sideboard/org-tree';
 import { orgRollupBadge, type OrgTreeNode, type OrgUrgency } from '../lib/org-chart';
-import { useTopChatLabel } from '../lib/top-chat-label';
 
 function UrgencyDot({ urgency, title }: { urgency: OrgUrgency; title?: string }) {
   return <span className={`dot ${urgency === 'blocked' ? 'blocked' : urgency}`} title={title ?? urgency} />;
@@ -121,7 +120,6 @@ export function OrgChart({
   onSelect: (id: string) => void;
 }) {
   const [open, setOpen] = useState(true);
-  useTopChatLabel(); // orgDisplayName reads it; re-render on change
   useEffect(() => setOpen(true), [node?.chainIds[0]]);
   if (!node) return null;
   const reports = node.orchestrators.length;
@@ -151,7 +149,7 @@ export function OrgChart({
               {open ? '▾' : '▸'}
             </span>
             <span className="thread-meta">
-              {node.chiefOfStaff ? 'Org chart' : 'Orchestrators'} · {reports} report{reports === 1 ? '' : 's'}
+              {node.chiefOrchestrator ? 'Org chart' : 'Orchestrators'} · {reports} report{reports === 1 ? '' : 's'}
             </span>
             {node.rollup.blocked > 0 ? (
               <span className="child-chip-needs" title="Orchestrators or workspaces below that are blocked or failed">

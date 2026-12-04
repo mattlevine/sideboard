@@ -14,7 +14,6 @@ import {
 } from './account-profile.js';
 import { normalizeRemoteRelayUrl, remoteRelayUrl } from '../remote/protocol.js';
 import { mergeSlackClientIds } from '../slack/client-ids.js';
-import { isTopChatLabelId, type TopChatLabelId } from '../orchestrator/top-chat-label.js';
 import { appDataDir } from './paths.js';
 import { chmodOwnerOnly, writePrivateFile } from './private-file.js';
 import { markTicketAssignNeedsBaseline } from './ticket-assign-snapshot.js';
@@ -450,7 +449,6 @@ export interface AdvancedAppSettings {
   autoArchiveOnMerge?: boolean;
   /** Max concurrent agent turns across the orchestrator (default 5). */
   maxConcurrent?: number;
-  /** Top org-chart chat name (dev-only picker; top-chat-label.ts). */ topChatLabel?: TopChatLabelId;
   /**
    * Max child workspaces one orchestration chat can create via
    * `create_workspace` (default {@link MAX_ORCH_THREADS_DEFAULT}).
@@ -1075,8 +1073,9 @@ function normalizeAdvanced(raw: unknown): AdvancedAppSettings {
   if (typeof source.confirmClaudeUsageOverLimit === 'boolean') {
     out.confirmClaudeUsageOverLimit = source.confirmClaudeUsageOverLimit;
   }
-  if (typeof source.autoArchiveOnMerge === 'boolean') out.autoArchiveOnMerge = source.autoArchiveOnMerge;
-  if (isTopChatLabelId(source.topChatLabel)) out.topChatLabel = source.topChatLabel;
+  if (typeof source.autoArchiveOnMerge === 'boolean') {
+    out.autoArchiveOnMerge = source.autoArchiveOnMerge;
+  }
   if (typeof source.maxConcurrent === 'number' && Number.isFinite(source.maxConcurrent)) {
     out.maxConcurrent = Math.max(1, Math.min(32, Math.floor(source.maxConcurrent)));
   }
@@ -2316,8 +2315,9 @@ export function updateAdvancedSettings(
     if (patch.confirmClaudeUsageOverLimit) advanced.usageOnLimit = 'confirm';
     else if (advanced.usageOnLimit === 'confirm') advanced.usageOnLimit = 'keep_going';
   }
-  if (typeof patch.autoArchiveOnMerge === 'boolean') advanced.autoArchiveOnMerge = patch.autoArchiveOnMerge;
-  if (isTopChatLabelId(patch.topChatLabel)) advanced.topChatLabel = patch.topChatLabel;
+  if (typeof patch.autoArchiveOnMerge === 'boolean') {
+    advanced.autoArchiveOnMerge = patch.autoArchiveOnMerge;
+  }
   if (typeof patch.maxConcurrent === 'number' && Number.isFinite(patch.maxConcurrent)) {
     advanced.maxConcurrent = Math.max(1, Math.min(32, Math.floor(patch.maxConcurrent)));
   }

@@ -21,7 +21,7 @@ import { WorktreeEditCard } from './WorktreeEditCard';
 import { WorktreeNestedChats } from './WorktreeNestedChats';
 import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
 import { WorkspaceTagEditor, WorkspaceTags } from './WorkspaceTags';
-import { applyTopChatLabel } from '../lib/top-chat-label';
+import { TOP_CHAT_LABEL } from '@sideboard/org-tree';
 
 function TagIcon() {
   return (
@@ -352,7 +352,7 @@ export function WorktreeSidebarRow({
                   type="button"
                   className="icon-btn worktree-add-agent-btn"
                   aria-label="New orchestrator"
-                  title={applyTopChatLabel('New orchestrator (reports to the Chief of Staff)')}
+                  title={`New orchestrator (reports to the ${TOP_CHAT_LABEL})`}
                   onClick={() => onNewOrchestration?.()}
                 >
                   +

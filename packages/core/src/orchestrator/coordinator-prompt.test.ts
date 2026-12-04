@@ -3,7 +3,6 @@ import { CLOUD_ORCHESTRATOR_GOAL } from '../brightsy/cloud-connect-constants.js'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTopChatLabel } from './top-chat-label.js';
 import {
   COORDINATOR_TOOL_PLAYBOOK,
   coordinatorSystemPrompt,
@@ -194,36 +193,25 @@ describe('coordinator-prompt', () => {
     expect(text.length).toBeLessThan(900);
   });
 
-  it('turn reminder carries the Chief of Staff brief every turn', () => {
-    const text = coordinatorTurnReminder({ parentId: 'cos-1', chiefOfStaff: true });
-    expect(text).toContain('You are the Chief of Staff');
+  it('turn reminder carries the Chief Orchestrator brief every turn', () => {
+    const text = coordinatorTurnReminder({ parentId: 'chief-1', chiefOrchestrator: true });
+    expect(text).toContain('You are the Chief Orchestrator');
     expect(text).toContain('list_org');
     expect(text).toContain('create_orchestrator');
     expect(text).toContain('Do not do coding work yourself');
     expect(text.length).toBeLessThan(1400);
   });
 
-  it('turn reminder introduces the top chat by its current label', () => {
-    setTopChatLabel('sideboard');
-    try {
-      const text = coordinatorTurnReminder({ parentId: 'cos-1', chiefOfStaff: true });
-      expect(text).toContain('You are Sideboard: the orchestrator at the top');
-      expect(text).not.toContain('Chief of Staff');
-    } finally {
-      setTopChatLabel('chief-of-staff');
-    }
-  });
-
   it('turn reminder names the orchestrator this chat reports to', () => {
     const text = coordinatorTurnReminder({ parentId: 'm-1', reportsTo: 'Reviews orchestrator' });
     expect(text).toContain('You are an orchestrator reporting to Reviews orchestrator.');
-    expect(text).not.toContain('Chief of Staff:');
+    expect(text).not.toContain('Chief Orchestrator:');
   });
 
   it('fleet playbook documents orchestrators', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('create_orchestrator');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('list_org');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Chief of Staff');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Chief Orchestrator');
   });
 
   it('fleet playbook tells coordinators how to read child spend', () => {

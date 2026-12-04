@@ -3,7 +3,7 @@ import {
   isWorktreeIdentityTitle,
   worktreeIdentityTitles,
 } from '@sideboard/worktree-labels';
-import { topChatLabel } from '@sideboard/org-tree';
+import { TOP_CHAT_LABEL } from '@sideboard/org-tree';
 
 /** Nested row label: keep the worktree/PR name on the parent, not the chat. */
 export function nestedChatDisplayTitle(
@@ -13,11 +13,11 @@ export function nestedChatDisplayTitle(
     worktreePath?: string;
     branchName?: string;
     prTitle?: string | null;
-    chiefOfStaff?: boolean;
+    chiefOrchestrator?: boolean;
   },
   parentTitle: string,
 ): string {
-  if (chat.chiefOfStaff) return topChatLabel();
+  if (chat.chiefOrchestrator) return TOP_CHAT_LABEL;
   const titled = chat.title?.trim() || '';
   const identities = worktreeIdentityTitles(chat, parentTitle);
   if (titled && !isWorktreeIdentityTitle(titled, identities)) {

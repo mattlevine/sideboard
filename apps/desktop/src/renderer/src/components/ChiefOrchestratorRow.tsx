@@ -3,7 +3,7 @@ import { sidebarRowAgentBlock } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
 import { orgRollupBadge, type OrgTreeNode } from '../lib/org-chart';
 import { isGroupUnread } from '../lib/unread-worktrees';
-import { useTopChatLabel } from '../lib/top-chat-label';
+import { TOP_CHAT_LABEL as label } from '@sideboard/org-tree';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 
 /** Count + most urgent status for an orchestrator (sidebar rows). */
@@ -19,10 +19,10 @@ export function OrgRollupBadge({ node }: { node: OrgTreeNode | null | undefined 
 
 /**
  * Pinned at the top of the sidebar's Orchestrators section. Opens the singleton
- * top chat (Chief of Staff by default; name from useTopChatLabel), creating it on first click. No archive control here —
+ * Chief Orchestrator (TOP_CHAT_LABEL), creating it on first click. No archive control here —
  * archive from the chat (asks first).
  */
-export function ChiefOfStaffRow({
+export function ChiefOrchestratorRow({
   thread,
   node,
   selectedId,
@@ -36,7 +36,6 @@ export function ChiefOfStaffRow({
   onSelect: (id: string, multi: boolean) => void;
 }) {
   const [opening, setOpening] = useState(false);
-  const label = useTopChatLabel();
   const unread = thread ? isGroupUnread([thread], { activeChatId: active ? selectedId : null }) : false;
   const block = thread ? sidebarRowAgentBlock([thread], { active, selectedId }) : null;
   const reports = node?.orchestrators.length ?? 0;
@@ -54,17 +53,17 @@ export function ChiefOfStaffRow({
     if (opening) return;
     setOpening(true);
     void window.sideboard
-      .ensureChiefOfStaff()
+      .ensureChiefOrchestrator()
       .then((created) => onSelect(created.id, false))
       .catch((err: unknown) => window.alert(err instanceof Error ? err.message : String(err)))
       .finally(() => setOpening(false));
   }
 
   return (
-    <div className="worktree-block chief-of-staff-block">
+    <div className="worktree-block chief-orchestrator-block">
       <div className="worktree-card">
         <div
-          className={`thread-item worktree-parent chief-of-staff-row${active ? ' active' : ''}${
+          className={`thread-item worktree-parent chief-orchestrator-row${active ? ' active' : ''}${
             unread ? ' unread' : ''
           }${block ? ' is-blocked' : ''}`}
           role="button"

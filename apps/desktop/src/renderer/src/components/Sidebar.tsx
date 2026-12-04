@@ -32,9 +32,9 @@ import type { NewChatTabOptions } from './ChatTabs';
 import { ProjectsBrowserModal } from './ProjectsBrowserModal';
 import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
-import { ChiefOfStaffRow, OrgRollupBadge } from './ChiefOfStaffRow';
+import { ChiefOrchestratorRow, OrgRollupBadge } from './ChiefOrchestratorRow';
 import { buildOrgTree, findOrgNode } from '../lib/org-chart';
-import { applyTopChatLabel, useTopChatLabel } from '../lib/top-chat-label';
+import { TOP_CHAT_LABEL } from '@sideboard/org-tree';
 
 interface Props {
   threads: Thread[];
@@ -147,25 +147,23 @@ export function Sidebar({
   const deferredFilter = useDeferredValue(filter);
   const q = deferredFilter.trim().toLowerCase();
 
-  const topLabel = useTopChatLabel();
-  const topRef = applyTopChatLabel('the Chief of Staff');
   // Org chart: top chat pinned on top; its quota chain stays off the Orchestrators card.
   const orgRoots = useMemo(() => buildOrgTree(threads), [threads]);
-  const cosNode = orgRoots.find((n) => n.chiefOfStaff) ?? null;
-  const cosThread = cosNode ? (threads.find((t) => t.id === cosNode.id) ?? null) : null;
-  const cosChainIds = useMemo(() => new Set(cosNode?.chainIds ?? []), [cosNode]);
+  const chiefNode = orgRoots.find((n) => n.chiefOrchestrator) ?? null;
+  const chiefThread = chiefNode ? (threads.find((t) => t.id === chiefNode.id) ?? null) : null;
+  const chiefChainIds = useMemo(() => new Set(chiefNode?.chainIds ?? []), [chiefNode]);
 
   const globalThreads = useMemo(() => {
     return threads
       .filter((t) => {
         if (t.repoPath !== GLOBAL_WORKSPACE_ID) return false;
-        if (cosChainIds.has(t.id)) return false;
+        if (chiefChainIds.has(t.id)) return false;
         if (!q) return true;
         const hay = `${t.title} ${t.agent} global orchestration orchestrator`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  }, [threads, q, cosChainIds]);
+  }, [threads, q, chiefChainIds]);
 
   const byRepo = useMemo(() => {
     const byCheckout = new Map<string, Thread[]>();
@@ -331,14 +329,14 @@ export function Sidebar({
           globalThreads.length > 0 ||
           'orchestration'.includes(q) ||
           'orchestrators'.includes(q) ||
-          topLabel.toLowerCase().includes(q) ||
+          TOP_CHAT_LABEL.toLowerCase().includes(q) ||
           'global'.includes(q)) && (
           <div className="workspace-group sidebar-orchestration">
-            <ChiefOfStaffRow
-              thread={cosThread}
-              node={cosNode}
+            <ChiefOrchestratorRow
+              thread={chiefThread}
+              node={chiefNode}
               selectedId={selectedId}
-              active={view === 'thread' && cosChainIds.has(selectedId ?? '')}
+              active={view === 'thread' && chiefChainIds.has(selectedId ?? '')}
               onSelect={onSelect}
             />
             {globalThreads.length === 0 || !orchPrimary ? (
@@ -347,7 +345,7 @@ export function Sidebar({
                   <button
                     type="button"
                     className="workspace-name-btn"
-                    title={`New orchestrator (reports to ${topRef})`}
+                    title={`New orchestrator (reports to the ${TOP_CHAT_LABEL})`}
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
                     <span className="orchestration-glyph" aria-hidden>
@@ -358,7 +356,7 @@ export function Sidebar({
                   <button
                     type="button"
                     className="icon-btn"
-                    title={`New orchestrator (reports to ${topRef})`}
+                    title={`New orchestrator (reports to the ${TOP_CHAT_LABEL})`}
                     aria-label="New orchestrator"
                     onClick={() => onNew(undefined, 'orchestration')}
                   >

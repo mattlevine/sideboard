@@ -11388,7 +11388,7 @@ body:has(.update-banner) .team-toast-stack {
   width: 100%;
 }
 
-/* Org chart (OrchestratorPanel): Chief of Staff → orchestrators → workspaces. */
+/* Org chart (OrchestratorPanel): Chief Orchestrator → Orchestrators → workspaces. */
 .org-chart {
   display: flex;
   flex-direction: column;

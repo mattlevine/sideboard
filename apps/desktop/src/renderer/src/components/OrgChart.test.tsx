@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { Thread } from '@sideboard-ai/core';
 import { buildOrgTree, findOrgNode } from '../lib/org-chart';
 import { OrgChart } from './OrgChart';
-import { setTopChatLabel } from '@sideboard/org-tree';
 
 let n = 0;
 function row(id: string, over: Partial<Thread> = {}): Thread {
@@ -27,10 +26,10 @@ function row(id: string, over: Partial<Thread> = {}): Thread {
 }
 
 const threads = [
-  row('cos', { chiefOfStaff: true, title: 'Chief of Staff' }),
-  row('reviews', { parentThreadId: 'cos', title: 'Reviews' }),
+  row('chief', { chiefOrchestrator: true, title: 'Chief Orchestrator' }),
+  row('reviews', { parentThreadId: 'chief', title: 'Reviews' }),
   row('nits', { parentThreadId: 'reviews', title: 'Nits' }),
-  row('release', { parentThreadId: 'cos', title: 'Release' }),
+  row('release', { parentThreadId: 'chief', title: 'Release' }),
   row('release2', { parentThreadId: 'release', quotaContinuedFromId: 'release', title: 'Release' }),
   row('w', { sourceType: 'pr', repoPath: '/r', worktreePath: '/wt/w', parentThreadId: 'nits', status: 'error', lastError: 'boom' }),
 ];
@@ -43,8 +42,8 @@ function render(id: string): string {
 }
 
 describe('OrgChart', () => {
-  it('Chief of Staff shows direct reports; deeper levels start collapsed', () => {
-    const html = render('cos');
+  it('Chief Orchestrator shows direct reports; deeper levels start collapsed', () => {
+    const html = render('chief');
     expect(html).toContain('Org chart · 2 reports');
     expect(html).toContain('Reviews orchestrator');
     expect(html).toContain('Release orchestrator');
@@ -61,15 +60,7 @@ describe('OrgChart', () => {
 
   it('a continuation tip reports to the chain parent, not its earlier self', () => {
     const html = render('release2');
-    expect(html).toContain('Reports to Chief of Staff');
+    expect(html).toContain('Reports to Chief Orchestrator');
   });
 
-  it('names the top chat with the current label', () => {
-    setTopChatLabel('chief-orchestrator');
-    try {
-      expect(render('release2')).toContain('Reports to Chief Orchestrator');
-    } finally {
-      setTopChatLabel('chief-of-staff');
-    }
-  });
 });

@@ -2,15 +2,15 @@ import type { Thread } from '@sideboard-ai/core';
 import {
   buildOrgTree,
   findOrgNode,
-  isChiefOfStaffThread,
+  isChiefOrchestratorThread,
   isOrgOrchestratorThread,
   type OrgTreeNode,
   type OrgUrgency,
+  TOP_CHAT_LABEL,
 } from '@sideboard/org-tree';
-import { applyTopChatLabel } from './top-chat-label';
 
 export type { OrgTreeNode, OrgUrgency };
-export { buildOrgTree, findOrgNode, isChiefOfStaffThread };
+export { buildOrgTree, findOrgNode, isChiefOrchestratorThread };
 
 /**
  * Workspace chats on an orchestrator's Agents roster: children of any chat in its
@@ -29,18 +29,16 @@ export function orgRosterChildren(threads: readonly Thread[], selected: Thread):
   );
 }
 
-/** UI archive of the Chief of Staff needs an explicit yes. */
-export function confirmChiefOfStaffArchive(
+/** UI archive of the Chief Orchestrator needs an explicit yes. */
+export function confirmChiefOrchestratorArchive(
   ids: readonly string[],
   threads: readonly Thread[],
   confirm: (message: string) => boolean = (m) => window.confirm(m),
 ): boolean {
-  const hit = threads.some((t) => ids.includes(t.id) && isChiefOfStaffThread(t));
+  const hit = threads.some((t) => ids.includes(t.id) && isChiefOrchestratorThread(t));
   if (!hit) return true;
   return confirm(
-    applyTopChatLabel(
-      'Archive the Chief of Staff? Orchestrators keep working and a new Chief of Staff is created the next time you open it.',
-    ),
+    `Archive the ${TOP_CHAT_LABEL}? Orchestrators keep working and a new ${TOP_CHAT_LABEL} is created the next time you open it.`,
   );
 }
 

@@ -45,7 +45,7 @@ import { ThreadPanel } from './components/ThreadPanel';
 import { CreateModal } from './components/CreateModal';
 import { CreateProcessingOverlay } from './components/CreateProcessingOverlay';
 import { ConnectedOrchestratorBar, OrchestratorPanel } from './components/OrchestratorPanel';
-import { confirmChiefOfStaffArchive, orgRosterChildren } from './lib/org-chart';
+import { confirmChiefOrchestratorArchive, orgRosterChildren } from './lib/org-chart';
 import { GlobalBoard } from './components/GlobalBoard';
 import { AutomationsView } from './components/AutomationsView';
 import { RightSidebar } from './components/RightSidebar';
@@ -1014,7 +1014,7 @@ export function App() {
     meta?: { title?: string; removesWorktree?: boolean },
   ) {
     const uniqueIds = [...new Set(ids.filter(Boolean))];
-    if (uniqueIds.length === 0 || !confirmChiefOfStaffArchive(uniqueIds, threads)) return;
+    if (uniqueIds.length === 0 || !confirmChiefOrchestratorArchive(uniqueIds, threads)) return;
 
     const first =
       threads.find((t) => t.id === uniqueIds[0]) ??

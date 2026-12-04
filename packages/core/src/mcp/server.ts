@@ -14,8 +14,7 @@ import {
 } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
 import { createGlobalChat, GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
-import { ensureChiefOfStaff } from '../store/chief-of-staff.js';
-import { refreshTopChatLabel } from '../orchestrator/coordinator-prompt.js';
+import { ensureChiefOrchestrator } from '../store/chief-orchestrator.js';
 import { registerOrgTools } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import { sideboardMcpProfile, SIDEBOARD_THREAD_ID_ENV, shouldRegisterMcpWaitForTurn, worktreeMcpToolNames } from './profile.js';
@@ -157,7 +156,6 @@ export async function startMcpServer(): Promise<void> {
   }
 
   const server = createClippedMcpServer();
-  refreshTopChatLabel(); // tool docs name the top org-chart chat
   // Worktree profile: present_* / ask_user / wait_for_job / stop_job /
   // list_run_scripts / run_dev_script / stop_dev_script / get_run_log /
   // notify_orchestrator / viewer context + Account issue tools
@@ -922,7 +920,7 @@ export async function startMcpServer(): Promise<void> {
     getThread: (id) => orch.getThread(id),
     getThreads: (includeArchived) => orch.getThreads(includeArchived),
     createChat: (opts) => createGlobalChat(opts),
-    ensureChiefOfStaff,
+    ensureChiefOrchestrator,
     send: (id, prompt) => orch.send(id, prompt, { followUp: 'join' }),
     envParentId: process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID,
   });
