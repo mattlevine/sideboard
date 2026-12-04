@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { Thread } from '@sideboard-ai/core';
 import { buildOrgTree, findOrgNode } from '../lib/org-chart';
 import { OrgChart } from './OrgChart';
+import { setTopChatLabel } from '@sideboard/org-tree';
 
 let n = 0;
 function row(id: string, over: Partial<Thread> = {}): Thread {
@@ -45,21 +46,30 @@ describe('OrgChart', () => {
   it('Chief of Staff shows direct reports; deeper levels start collapsed', () => {
     const html = render('cos');
     expect(html).toContain('Org chart · 2 reports');
-    expect(html).toContain('Reviews manager');
-    expect(html).toContain('Release manager');
-    expect(html).not.toContain('Nits manager');
+    expect(html).toContain('Reviews orchestrator');
+    expect(html).toContain('Release orchestrator');
+    expect(html).not.toContain('Nits orchestrator');
     expect(html).toContain('1 blocked');
     // Quota chain collapses: Release shows once.
-    expect(html.match(/>Release manager</g)?.length).toBe(1);
+    expect(html.match(/>Release orchestrator</g)?.length).toBe(1);
   });
 
-  it('a manager shows who it reports to', () => {
+  it('an orchestrator shows who it reports to', () => {
     const html = render('nits');
-    expect(html).toContain('Reports to Reviews manager');
+    expect(html).toContain('Reports to Reviews orchestrator');
   });
 
   it('a continuation tip reports to the chain parent, not its earlier self', () => {
     const html = render('release2');
     expect(html).toContain('Reports to Chief of Staff');
+  });
+
+  it('names the top chat with the current label', () => {
+    setTopChatLabel('chief-orchestrator');
+    try {
+      expect(render('release2')).toContain('Reports to Chief Orchestrator');
+    } finally {
+      setTopChatLabel('chief-of-staff');
+    }
   });
 });

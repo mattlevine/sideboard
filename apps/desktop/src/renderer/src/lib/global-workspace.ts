@@ -1,4 +1,5 @@
 import type { Thread } from '@sideboard-ai/core';
+import { topChatLabel } from '@sideboard/org-tree';
 
 /** Keep in sync with `@sideboard-ai/core` GLOBAL_WORKSPACE_ID / CLOUD_ORCHESTRATOR_GOAL. */
 export const GLOBAL_WORKSPACE_ID = '__global__';
@@ -34,6 +35,7 @@ export function isOrchestratorThread(
 }
 
 /** Short label for crowded UI (tabs, board rows). */
-export function threadDisplayTitle(thread: Pick<Thread, 'title' | 'sourceType' | 'sourceRef'>): string {
+export function threadDisplayTitle(thread: Pick<Thread, 'title' | 'sourceType' | 'sourceRef' | 'chiefOfStaff'>): string {
+  if (thread.chiefOfStaff) return topChatLabel();
   return thread.title?.trim() || 'Untitled';
 }

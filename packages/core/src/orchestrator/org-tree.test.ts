@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildOrgTree,
-  createManagerBlockedReason,
+  createOrchestratorBlockedReason,
   findOrgNode,
   flattenOrgTree,
-  managerDisplayName,
-  managerReportsToName,
-  MAX_MANAGER_DEPTH,
-  MAX_MANAGERS_PER_ROOT,
-  orgManagerCount,
+  orgDisplayName,
+  orgReportsToName,
+  MAX_ORCHESTRATOR_DEPTH,
+  MAX_ORCHESTRATORS_PER_ROOT,
+  orgOrchestratorCount,
   wouldCreateParentCycle,
   type OrgThread,
 } from './org-tree.js';
@@ -43,7 +43,7 @@ function ws(id: string, parent: string, over: Partial<OrgThread> = {}): OrgThrea
 }
 
 describe('buildOrgTree', () => {
-  it('puts the Chief of Staff on top with parentless managers as implicit reports', () => {
+  it('puts the Chief of Staff on top with parentless orchestrators as implicit reports', () => {
     const roots = buildOrgTree([
       t('cos', { chiefOfStaff: true }),
       t('legacy'),
@@ -54,18 +54,18 @@ describe('buildOrgTree', () => {
     const cos = roots[0]!;
     expect(cos.chiefOfStaff).toBe(true);
     expect(cos.depth).toBe(0);
-    expect(cos.managers.map((m) => m.id)).toEqual(['legacy', 'reviews']);
-    expect(cos.managers[0]!.implicitParent).toBe(true);
-    expect(cos.managers[1]!.implicitParent).toBe(false);
+    expect(cos.orchestrators.map((m) => m.id)).toEqual(['legacy', 'reviews']);
+    expect(cos.orchestrators[0]!.implicitParent).toBe(true);
+    expect(cos.orchestrators[1]!.implicitParent).toBe(false);
     expect(findOrgNode(roots, 'sub')?.depth).toBe(2);
     expect(findOrgNode(roots, 'sub')?.parentId).toBe('reviews');
-    expect(cos.rollup.managers).toBe(3);
+    expect(cos.rollup.orchestrators).toBe(3);
   });
 
-  it('without a Chief of Staff returns parentless managers at depth 1', () => {
+  it('without a Chief of Staff returns parentless orchestrators at depth 1', () => {
     const roots = buildOrgTree([t('a'), t('b', { parentThreadId: 'a' })]);
     expect(roots.map((r) => [r.id, r.depth])).toEqual([['a', 1]]);
-    expect(roots[0]!.managers[0]!.depth).toBe(2);
+    expect(roots[0]!.orchestrators[0]!.depth).toBe(2);
   });
 
   it('collapses a quota chain to its live tip and never nests a continuation', () => {
@@ -79,11 +79,11 @@ describe('buildOrgTree', () => {
       t('m1c', { parentThreadId: 'm1b', quotaContinuedFromId: 'm1b' }),
     ]);
     const cos = roots[0]!;
-    expect(cos.managers).toHaveLength(1);
-    const m1 = cos.managers[0]!;
+    expect(cos.orchestrators).toHaveLength(1);
+    const m1 = cos.orchestrators[0]!;
     expect(m1.id).toBe('m1c');
     expect(m1.chainIds).toEqual(['m1', 'm1b', 'm1c']);
-    expect(m1.managers).toHaveLength(0);
+    expect(m1.orchestrators).toHaveLength(0);
     expect(m1.workspaces.map((w) => w.id).sort()).toEqual(['w1', 'w2']);
     expect(flattenOrgTree(roots)).toHaveLength(2);
     expect(findOrgNode(roots, 'm1')?.id).toBe('m1c');
@@ -109,16 +109,16 @@ describe('buildOrgTree', () => {
     ]);
     expect(roots).toHaveLength(1);
     expect(roots[0]!.id).toBe('cos2');
-    expect(roots[0]!.managers.map((m) => m.id)).toEqual(['m']);
+    expect(roots[0]!.orchestrators.map((m) => m.id)).toEqual(['m']);
   });
 
-  it('drops archived managers and their dead links', () => {
+  it('drops archived orchestrators and their dead links', () => {
     const roots = buildOrgTree([
       t('cos', { chiefOfStaff: true }),
       t('gone', { parentThreadId: 'cos', status: 'archived' }),
       t('orphan', { parentThreadId: 'gone' }),
     ]);
-    expect(roots[0]!.managers.map((m) => [m.id, m.implicitParent])).toEqual([['orphan', true]]);
+    expect(roots[0]!.orchestrators.map((m) => [m.id, m.implicitParent])).toEqual([['orphan', true]]);
   });
 
   it('breaks a parent cycle instead of looping', () => {
@@ -173,21 +173,21 @@ describe('caps', () => {
   it('refuses past the depth cap', () => {
     const threads = [t('cos', { chiefOfStaff: true })];
     let parent = 'cos';
-    for (let i = 1; i <= MAX_MANAGER_DEPTH; i++) {
+    for (let i = 1; i <= MAX_ORCHESTRATOR_DEPTH; i++) {
       threads.push(t(`d${i}`, { parentThreadId: parent }));
       parent = `d${i}`;
     }
     const roots = buildOrgTree(threads);
-    expect(createManagerBlockedReason(roots, `d${MAX_MANAGER_DEPTH - 1}`)).toBeNull();
-    expect(createManagerBlockedReason(roots, `d${MAX_MANAGER_DEPTH}`)).toMatch(/depth cap/);
+    expect(createOrchestratorBlockedReason(roots, `d${MAX_ORCHESTRATOR_DEPTH - 1}`)).toBeNull();
+    expect(createOrchestratorBlockedReason(roots, `d${MAX_ORCHESTRATOR_DEPTH}`)).toMatch(/depth cap/);
   });
 
-  it('refuses past the per-org manager cap', () => {
+  it('refuses past the per-org orchestrator cap', () => {
     const threads = [t('cos', { chiefOfStaff: true })];
-    for (let i = 0; i < MAX_MANAGERS_PER_ROOT; i++) threads.push(t(`m${i}`, { parentThreadId: 'cos' }));
+    for (let i = 0; i < MAX_ORCHESTRATORS_PER_ROOT; i++) threads.push(t(`m${i}`, { parentThreadId: 'cos' }));
     const roots = buildOrgTree(threads);
-    expect(orgManagerCount(roots)).toBe(MAX_MANAGERS_PER_ROOT);
-    expect(createManagerBlockedReason(roots, 'cos')).toMatch(/Manager cap/);
+    expect(orgOrchestratorCount(roots)).toBe(MAX_ORCHESTRATORS_PER_ROOT);
+    expect(createOrchestratorBlockedReason(roots, 'cos')).toMatch(/Orchestrator cap/);
   });
 
   it('counts a quota chain once', () => {
@@ -196,14 +196,14 @@ describe('caps', () => {
       t('m', { parentThreadId: 'cos' }),
       t('m2', { parentThreadId: 'm', quotaContinuedFromId: 'm' }),
     ]);
-    expect(orgManagerCount(roots)).toBe(1);
+    expect(orgOrchestratorCount(roots)).toBe(1);
     // A continuation tip is depth 1 like its chain, not depth 2.
     expect(findOrgNode(roots, 'm2')?.depth).toBe(1);
   });
 
-  it('refuses a parent that is not a live manager', () => {
+  it('refuses a parent that is not a live orchestrator', () => {
     const roots = buildOrgTree([t('cos', { chiefOfStaff: true }), ws('w', 'cos')]);
-    expect(createManagerBlockedReason(roots, 'w')).toMatch(/not a live manager/);
+    expect(createOrchestratorBlockedReason(roots, 'w')).toMatch(/not a live orchestrator/);
   });
 });
 
@@ -219,13 +219,13 @@ describe('helpers', () => {
     expect(wouldCreateParentCycle('x', null, find)).toBe(false);
   });
 
-  it('names managers with their title', () => {
-    expect(managerDisplayName({ title: 'Reviews' })).toBe('Reviews manager');
-    expect(managerDisplayName({ title: 'Release manager' })).toBe('Release manager');
-    expect(managerDisplayName({ title: 'x', chiefOfStaff: true })).toBe('Chief of Staff');
+  it('names orchestrators with their title', () => {
+    expect(orgDisplayName({ title: 'Reviews' })).toBe('Reviews orchestrator');
+    expect(orgDisplayName({ title: 'Release orchestrator' })).toBe('Release orchestrator');
+    expect(orgDisplayName({ title: 'x', chiefOfStaff: true })).toBe('Chief of Staff');
   });
 
-  it('managerReportsToName skips the quota link', () => {
+  it('orgReportsToName skips the quota link', () => {
     const rows = new Map(
       [
         t('cos', { chiefOfStaff: true, title: 'Chief of Staff' }),
@@ -236,9 +236,9 @@ describe('helpers', () => {
       ].map((r) => [r.id, r]),
     );
     const find = (id: string) => rows.get(id);
-    expect(managerReportsToName(rows.get('m2')!, find)).toBe('Chief of Staff');
-    expect(managerReportsToName(rows.get('sub')!, find)).toBe('Reviews manager');
-    expect(managerReportsToName(rows.get('lone')!, find)).toBeNull();
-    expect(managerReportsToName(rows.get('cos')!, find)).toBeNull();
+    expect(orgReportsToName(rows.get('m2')!, find)).toBe('Chief of Staff');
+    expect(orgReportsToName(rows.get('sub')!, find)).toBe('Reviews orchestrator');
+    expect(orgReportsToName(rows.get('lone')!, find)).toBeNull();
+    expect(orgReportsToName(rows.get('cos')!, find)).toBeNull();
   });
 });

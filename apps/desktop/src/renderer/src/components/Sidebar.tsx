@@ -34,6 +34,7 @@ import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
 import { ChiefOfStaffRow, OrgRollupBadge } from './ChiefOfStaffRow';
 import { buildOrgTree, findOrgNode } from '../lib/org-chart';
+import { applyTopChatLabel, useTopChatLabel } from '../lib/top-chat-label';
 
 interface Props {
   threads: Thread[];
@@ -146,7 +147,9 @@ export function Sidebar({
   const deferredFilter = useDeferredValue(filter);
   const q = deferredFilter.trim().toLowerCase();
 
-  // Org chart: Chief of Staff pinned on top; its quota chain stays off the Managers card.
+  const topLabel = useTopChatLabel();
+  const topRef = applyTopChatLabel('the Chief of Staff');
+  // Org chart: top chat pinned on top; its quota chain stays off the Orchestrators card.
   const orgRoots = useMemo(() => buildOrgTree(threads), [threads]);
   const cosNode = orgRoots.find((n) => n.chiefOfStaff) ?? null;
   const cosThread = cosNode ? (threads.find((t) => t.id === cosNode.id) ?? null) : null;
@@ -158,7 +161,7 @@ export function Sidebar({
         if (t.repoPath !== GLOBAL_WORKSPACE_ID) return false;
         if (cosChainIds.has(t.id)) return false;
         if (!q) return true;
-        const hay = `${t.title} ${t.agent} global orchestration manager`.toLowerCase();
+        const hay = `${t.title} ${t.agent} global orchestration orchestrator`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
@@ -327,8 +330,8 @@ export function Sidebar({
         {(!q ||
           globalThreads.length > 0 ||
           'orchestration'.includes(q) ||
-          'managers'.includes(q) ||
-          'chief of staff'.includes(q) ||
+          'orchestrators'.includes(q) ||
+          topLabel.toLowerCase().includes(q) ||
           'global'.includes(q)) && (
           <div className="workspace-group sidebar-orchestration">
             <ChiefOfStaffRow
@@ -344,35 +347,35 @@ export function Sidebar({
                   <button
                     type="button"
                     className="workspace-name-btn"
-                    title="New manager (reports to the Chief of Staff)"
+                    title={`New orchestrator (reports to ${topRef})`}
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
                     <span className="orchestration-glyph" aria-hidden>
                       <OrchestrationIcon size={14} />
                     </span>
-                    <span className="workspace-name">Managers</span>
+                    <span className="workspace-name">Orchestrators</span>
                   </button>
                   <button
                     type="button"
                     className="icon-btn"
-                    title="New manager (reports to the Chief of Staff)"
-                    aria-label="New manager"
+                    title={`New orchestrator (reports to ${topRef})`}
+                    aria-label="New orchestrator"
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
                     <PlusIcon size={13} />
                   </button>
                 </div>
-                <div className="sidebar-empty-note">No managers yet</div>
+                <div className="sidebar-empty-note">No orchestrators yet</div>
               </>
             ) : (
               <div className="worktree-block">
                 <WorktreeSidebarRow
                   primary={orchPrimary}
                   group={globalThreads}
-                  worktreeLabel="Managers"
+                  worktreeLabel="Orchestrators"
                   groupKey={GLOBAL_WORKSPACE_ID}
                   nestedChatBadge={(chat) => {
-                    // Badge the quota-chain tip only; earlier members are the same manager.
+                    // Badge the quota-chain tip only; earlier members are the same orchestrator.
                     const node = findOrgNode(orgRoots, chat.id);
                     return node?.id === chat.id ? <OrgRollupBadge node={node} /> : null;
                   }}

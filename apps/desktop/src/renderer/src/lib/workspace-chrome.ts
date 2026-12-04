@@ -40,6 +40,7 @@ export function workspaceChromeLabels(thread: {
   sourceType?: string;
   branchName?: string;
   prTitle?: string | null;
+  chiefOfStaff?: boolean;
 }): WorkspaceChromeLabels {
   if (isOrchestrationChrome(thread)) {
     return {

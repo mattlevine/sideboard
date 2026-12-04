@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../types/thread.js';
-import { MAX_MANAGER_DEPTH } from '../orchestrator/org-tree.js';
-import { createManagerChat, orgTreeJson, type ManagerToolDeps } from './manager-tools.js';
+import { MAX_ORCHESTRATOR_DEPTH } from '../orchestrator/org-tree.js';
+import { createOrchestratorChat, orgTreeJson, type OrgToolDeps } from './org-tools.js';
 import { buildOrgTree } from '../orchestrator/org-tree.js';
 
 let n = 0;
@@ -26,7 +26,7 @@ function row(id: string, over: Partial<Thread> = {}): Thread {
   } as Thread;
 }
 
-function deps(rows: Thread[], over: Partial<ManagerToolDeps> = {}) {
+function deps(rows: Thread[], over: Partial<OrgToolDeps> = {}) {
   const store = [...rows];
   const createChat = vi.fn((opts: { title?: string; sourceRef: string; parentThreadId: string }) => {
     const created = row(`new-${store.length}`, {
@@ -45,7 +45,7 @@ function deps(rows: Thread[], over: Partial<ManagerToolDeps> = {}) {
     return cos;
   });
   const send = vi.fn(async () => undefined);
-  const d: ManagerToolDeps = {
+  const d: OrgToolDeps = {
     getThread: (id) => store.find((t) => t.id === id) ?? null,
     getThreads: () => store,
     createChat,
@@ -56,21 +56,21 @@ function deps(rows: Thread[], over: Partial<ManagerToolDeps> = {}) {
   return { d, createChat, ensureChiefOfStaff, send, store };
 }
 
-describe('createManagerChat', () => {
+describe('createOrchestratorChat', () => {
   it('binds the parent from env over a hallucinated argument', async () => {
     const { d, createChat } = deps([row('cos', { chiefOfStaff: true }), row('reviews', { parentThreadId: 'cos' })], {
       envParentId: 'reviews',
     });
-    const res = await createManagerChat(d, { goal: 'Nits', title: 'Nits', parentChatId: 'made-up' });
+    const res = await createOrchestratorChat(d, { goal: 'Nits', title: 'Nits', parentChatId: 'made-up' });
     expect(res.ok).toBe(true);
     expect(createChat).toHaveBeenCalledWith({ title: 'Nits', sourceRef: 'Nits', parentThreadId: 'reviews' });
     const body = JSON.parse(res.text);
-    expect(body).toMatchObject({ parentChatId: 'reviews', depth: 2, name: 'Nits manager', parentCorrectedFrom: 'made-up' });
+    expect(body).toMatchObject({ parentChatId: 'reviews', depth: 2, name: 'Nits orchestrator', parentCorrectedFrom: 'made-up' });
   });
 
   it('defaults to the Chief of Staff (created lazily) without env or argument', async () => {
     const { d, ensureChiefOfStaff, createChat } = deps([]);
-    const res = await createManagerChat(d, { goal: 'Reviews' });
+    const res = await createOrchestratorChat(d, { goal: 'Reviews' });
     expect(res.ok).toBe(true);
     expect(ensureChiefOfStaff).toHaveBeenCalled();
     expect(createChat.mock.calls[0]![0].parentThreadId).toBe('cos-lazy');
@@ -79,7 +79,7 @@ describe('createManagerChat', () => {
 
   it('uses a valid argument parent when env is unset', async () => {
     const { d, createChat } = deps([row('cos', { chiefOfStaff: true }), row('a', { parentThreadId: 'cos' })]);
-    await createManagerChat(d, { goal: 'x', parentChatId: 'a' });
+    await createOrchestratorChat(d, { goal: 'x', parentChatId: 'a' });
     expect(createChat.mock.calls[0]![0].parentThreadId).toBe('a');
   });
 
@@ -88,7 +88,7 @@ describe('createManagerChat', () => {
       [row('cos', { chiefOfStaff: true }), row('w', { sourceType: 'branch', repoPath: '/repo', parentThreadId: 'cos' })],
       { envParentId: 'w' },
     );
-    const res = await createManagerChat(d, { goal: 'x' });
+    const res = await createOrchestratorChat(d, { goal: 'x' });
     expect(res.ok).toBe(false);
     expect(createChat).not.toHaveBeenCalled();
   });
@@ -96,12 +96,12 @@ describe('createManagerChat', () => {
   it('enforces the depth cap', async () => {
     const rows = [row('cos', { chiefOfStaff: true })];
     let parent = 'cos';
-    for (let i = 1; i <= MAX_MANAGER_DEPTH; i++) {
+    for (let i = 1; i <= MAX_ORCHESTRATOR_DEPTH; i++) {
       rows.push(row(`d${i}`, { parentThreadId: parent }));
       parent = `d${i}`;
     }
     const { d, createChat } = deps(rows, { envParentId: parent });
-    const res = await createManagerChat(d, { goal: 'too deep' });
+    const res = await createOrchestratorChat(d, { goal: 'too deep' });
     expect(res.ok).toBe(false);
     expect(res.text).toMatch(/depth cap/);
     expect(createChat).not.toHaveBeenCalled();
@@ -109,14 +109,14 @@ describe('createManagerChat', () => {
 
   it('sends the first prompt when given', async () => {
     const { d, send } = deps([row('cos', { chiefOfStaff: true })], { envParentId: 'cos' });
-    const res = await createManagerChat(d, { goal: 'Reviews', prompt: 'Pick up eng-review PRs.' });
+    const res = await createOrchestratorChat(d, { goal: 'Reviews', prompt: 'Pick up eng-review PRs.' });
     expect(send).toHaveBeenCalledWith(expect.stringMatching(/^new-/), 'Pick up eng-review PRs.');
     expect(JSON.parse(res.text).started).toBe(true);
   });
 
   it('requires a goal', async () => {
     const { d } = deps([]);
-    expect((await createManagerChat(d, { goal: '  ' })).ok).toBe(false);
+    expect((await createOrchestratorChat(d, { goal: '  ' })).ok).toBe(false);
   });
 });
 
@@ -130,9 +130,9 @@ describe('orgTreeJson', () => {
     ]);
     const [cos] = orgTreeJson(roots);
     expect(cos!.name).toBe('Chief of Staff');
-    const m = cos!.managers[0]!;
-    expect(m).toMatchObject({ id: 'm2', name: 'Reviews manager', continuedChain: ['m', 'm2'], reportsTo: 'cos' });
+    const m = cos!.orchestrators[0]!;
+    expect(m).toMatchObject({ id: 'm2', name: 'Reviews orchestrator', continuedChain: ['m', 'm2'], reportsTo: 'cos' });
     expect(m.workspaces?.[0]).toMatchObject({ id: 'w', urgency: 'running', link: 'sideboard://chat/w' });
-    expect(orgTreeJson(roots, { includeWorkspaces: false })[0]!.managers[0]!.workspaces).toBeUndefined();
+    expect(orgTreeJson(roots, { includeWorkspaces: false })[0]!.orchestrators[0]!.workspaces).toBeUndefined();
   });
 });

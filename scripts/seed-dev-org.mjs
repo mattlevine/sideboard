@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Seed a DEV Sideboard data dir with an example org chart:
- * Chief of Staff → managers → workspaces → agents, covering every UI state
+ * Chief of Staff → orchestrators → workspaces → agents, covering every UI state
  * (running, blocked, idle, error, archived, quota chain, legacy parentless,
  * fork grandchild, 2-layer PR stack, depth 3).
  *
@@ -14,7 +14,7 @@
  * and the other platform defaults) and any dir not named like a dev dir.
  *
  * Seeded "running" chats get a detached `sleep` keeper as agentPid so
- * reconcile does not reclaim them as dead (that wakes the parent manager
+ * reconcile does not reclaim them as dead (that wakes the parent orchestrator
  * and runs a real agent turn). Stopping or messaging a seeded chat in the
  * app DOES run real agent turns. --reset deletes records before it kills
  * keepers for the same reason. Quit the dev app before seeding or resetting.
@@ -90,7 +90,7 @@ function reset() {
     return;
   }
   // Records first: a keeper that dies while its chat still says running is
-  // reclaimed as a dead turn and wakes the parent manager.
+  // reclaimed as a dead turn and wakes the parent orchestrator.
   for (const id of m.threadIds) {
     try {
       deleteThreadRecord(id);
@@ -171,7 +171,7 @@ function save(thread, patch = {}) {
   return next;
 }
 
-function manager(title, goal, parentThreadId, patch = {}) {
+function orchestrator(title, goal, parentThreadId, patch = {}) {
   const t = createGlobalChat({ title, sourceRef: goal, agent: patch.agent ?? 'claude', parentThreadId });
   return save(t, patch);
 }
@@ -213,8 +213,8 @@ if (!cos.messages.length && !cos.sessionId) {
   console.log(`Chief of Staff ${cos.id} already has history; leaving its messages alone.`);
 }
 
-// --------------------------------------------------------------- managers
-const phone = manager('Phone sync', 'Make phone ↔ Mac sync survive flaky networks: retry queue, conflict banner, no lost edits.', cos.id, {
+// --------------------------------------------------------------- orchestrators
+const phone = orchestrator('Phone sync', 'Make phone ↔ Mac sync survive flaky networks: retry queue, conflict banner, no lost edits.', cos.id, {
   status: 'running',
   ...keeper(),
   messages: [
@@ -223,7 +223,7 @@ const phone = manager('Phone sync', 'Make phone ↔ Mac sync survive flaky netwo
     msg('user', 'Conflict banner looks stuck, can you try the other approach in a fork?', 8),
   ],
 });
-const review = manager('Review queue', 'Pick up eng-review PRs in order and leave reviews in chat for the user to approve.', cos.id, {
+const review = orchestrator('Review queue', 'Pick up eng-review PRs in order and leave reviews in chat for the user to approve.', cos.id, {
   agentBlock: {
     reason: 'Two PRs touch billing — review #212 or #215 first?',
     source: 'ask_user',
@@ -235,27 +235,27 @@ const review = manager('Review queue', 'Pick up eng-review PRs in order and leav
     msg('agent', 'Two PRs touch billing — review #212 or #215 first?', 4),
   ],
 });
-const billing = manager('Billing v2', 'Ship usage-based billing: schema, API, and a safe backfill of old invoices.', cos.id, {
+const billing = orchestrator('Billing v2', 'Ship usage-based billing: schema, API, and a safe backfill of old invoices.', cos.id, {
   messages: [
     msg('user', 'Plan and run Billing v2.', 180),
-    msg('agent', 'Schema and API are a 2-layer PR stack. Migrations are big enough for their own manager, which opened a Backfill manager for the invoice backfill.', 170),
+    msg('agent', 'Schema and API are a 2-layer PR stack. Migrations are big enough for their own orchestrator, which opened a Backfill orchestrator for the invoice backfill.', 170),
   ],
 });
-const migrations = manager('Billing migrations', 'Own every billing data migration; nothing runs in prod without a dry run.', billing.id, {
-  messages: [msg('user', 'Own the billing migrations.', 160), msg('agent', 'Created a Backfill manager for the invoice backfill and kept the schema migration here.', 158)],
+const migrations = orchestrator('Billing migrations', 'Own every billing data migration; nothing runs in prod without a dry run.', billing.id, {
+  messages: [msg('user', 'Own the billing migrations.', 160), msg('agent', 'Created a Backfill orchestrator for the invoice backfill and kept the schema migration here.', 158)],
 });
-const backfill = manager('Backfill', 'Backfill historical invoices into the v2 tables, in batches, with a dry run first.', migrations.id, {
+const backfill = orchestrator('Backfill', 'Backfill historical invoices into the v2 tables, in batches, with a dry run first.', migrations.id, {
   messages: [msg('user', 'Run the invoice backfill dry run.', 30), msg('agent', 'Dry run is running in the backfill workspace.', 29)],
 });
-const release = manager('Release', 'Cut v0.2: changelog, notarized Mac build, npm publish.', cos.id, {
+const release = orchestrator('Release', 'Cut v0.2: changelog, notarized Mac build, npm publish.', cos.id, {
   messages: [msg('user', 'Cut v0.2.', 300), msg('agent', 'Started notarization. Claude hit its session limit; continuing on Codex.', 240)],
 });
-const releaseTip = manager('Release', release.sourceRef, release.id, {
+const releaseTip = orchestrator('Release', release.sourceRef, release.id, {
   agent: 'codex',
   quotaContinuedFromId: release.id,
   messages: [msg('user', 'claude hit a session/usage limit. Continue this chat on codex using the attached handoff.', 239), msg('agent', 'Picked up from the handoff. Notarization passed; changelog workspace is open.', 200)],
 });
-const legacy = manager('Docs cleanup', 'Tidy the docs folder (an older orchestration chat with no parent).', null, {
+const legacy = orchestrator('Docs cleanup', 'Tidy the docs folder (an older orchestration chat with no parent).', null, {
   messages: [msg('user', 'Clean up the docs folder.', 2000), msg('agent', 'Done for now; one workspace left open.', 1990)],
 });
 
@@ -298,10 +298,10 @@ if (manifest.cosSeeded) {
       msg('user', "What's going on?", 6),
       agentReply([
         'Here is the org right now:',
-        `- ${link(phone)} manager is **running**: retry queue in progress; conflict banner is being retried in a fork.`,
-        `- ${link(review)} manager is **blocked** on you: review #212 or #215 first? (#215 also failed: gh needs auth.)`,
-        `- ${link(billing)} manager is idle: schema → API stack is open; ${link(backfill)} manager is running the invoice dry run.`,
-        `- ${link(releaseTip)} manager continued on Codex after a session limit; changelog is open.`,
+        `- ${link(phone)} orchestrator is **running**: retry queue in progress; conflict banner is being retried in a fork.`,
+        `- ${link(review)} orchestrator is **blocked** on you: review #212 or #215 first? (#215 also failed: gh needs auth.)`,
+        `- ${link(billing)} orchestrator is idle: schema → API stack is open; ${link(backfill)} orchestrator is running the invoice dry run.`,
+        `- ${link(releaseTip)} orchestrator continued on Codex after a session limit; changelog is open.`,
         `- ${link(legacy)} is an older chat with no parent; it reports to me in the org chart.`,
       ].join('\n'), 5, [tool('mcp__sideboard__list_org', {}, '{"chiefOfStaffId":"…","org":[…]}')]),
       msg('user', 'Answer the review question: #212 first.', 2),

@@ -11388,7 +11388,7 @@ body:has(.update-banner) .team-toast-stack {
   width: 100%;
 }
 
-/* Org chart (OrchestratorPanel): Chief of Staff → managers → workspaces. */
+/* Org chart (OrchestratorPanel): Chief of Staff → orchestrators → workspaces. */
 .org-chart {
   display: flex;
   flex-direction: column;
@@ -11502,7 +11502,7 @@ body:has(.update-banner) .team-toast-stack {
   padding-left: 32px;
 }
 
-/* Count + most urgent status under a manager (sidebar rows + org chart). */
+/* Count + most urgent status under an orchestrator (sidebar rows + org chart). */
 .org-rollup {
   flex-shrink: 0;
   font-size: var(--text-2xs);

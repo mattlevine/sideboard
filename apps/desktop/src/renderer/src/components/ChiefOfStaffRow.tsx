@@ -3,9 +3,10 @@ import { sidebarRowAgentBlock } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
 import { orgRollupBadge, type OrgTreeNode } from '../lib/org-chart';
 import { isGroupUnread } from '../lib/unread-worktrees';
+import { useTopChatLabel } from '../lib/top-chat-label';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 
-/** Count + most urgent status for a manager (sidebar rows). */
+/** Count + most urgent status for an orchestrator (sidebar rows). */
 export function OrgRollupBadge({ node }: { node: OrgTreeNode | null | undefined }) {
   const badge = orgRollupBadge(node);
   if (!badge) return null;
@@ -17,8 +18,8 @@ export function OrgRollupBadge({ node }: { node: OrgTreeNode | null | undefined 
 }
 
 /**
- * Pinned at the top of the sidebar's Managers section. Opens the singleton
- * Chief of Staff, creating it on first click. No archive control here —
+ * Pinned at the top of the sidebar's Orchestrators section. Opens the singleton
+ * top chat (Chief of Staff by default; name from useTopChatLabel), creating it on first click. No archive control here —
  * archive from the chat (asks first).
  */
 export function ChiefOfStaffRow({
@@ -35,14 +36,15 @@ export function ChiefOfStaffRow({
   onSelect: (id: string, multi: boolean) => void;
 }) {
   const [opening, setOpening] = useState(false);
+  const label = useTopChatLabel();
   const unread = thread ? isGroupUnread([thread], { activeChatId: active ? selectedId : null }) : false;
   const block = thread ? sidebarRowAgentBlock([thread], { active, selectedId }) : null;
-  const reports = node?.managers.length ?? 0;
+  const reports = node?.orchestrators.length ?? 0;
   const meta = !thread
-    ? 'Open to start · delegates to managers'
+    ? 'Open to start · delegates to orchestrators'
     : reports > 0
       ? `${reports} report${reports === 1 ? '' : 's'}`
-      : 'Delegates to managers';
+      : 'Delegates to orchestrators';
 
   function open(multi: boolean) {
     if (thread) {
@@ -68,7 +70,7 @@ export function ChiefOfStaffRow({
           role="button"
           tabIndex={0}
           aria-busy={opening}
-          title="Chief of Staff — knows the whole fleet and delegates to managers"
+          title={`${label} — knows the whole fleet and delegates to orchestrators`}
           onClick={(e) => open(e.metaKey || e.ctrlKey || e.shiftKey)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
@@ -84,8 +86,8 @@ export function ChiefOfStaffRow({
               blockedReason={block?.reason}
             />
             <div className="thread-item-body">
-              <div className="thread-title" title="Chief of Staff">
-                <span className="thread-title-text">Chief of Staff</span>
+              <div className="thread-title" title={label}>
+                <span className="thread-title-text">{label}</span>
                 <OrgRollupBadge node={node} />
               </div>
               {block ? (

@@ -25,7 +25,7 @@ const wt = (id: string, parent: string, over: Partial<Thread> = {}) =>
   row(id, { sourceType: 'branch', repoPath: '/r', worktreePath: `/wt/${id}`, parentThreadId: parent, ...over });
 
 describe('org-chart', () => {
-  it('roster includes workspaces from the whole quota chain, not sub-managers', () => {
+  it('roster includes workspaces from the whole quota chain, not sub-orchestrators', () => {
     const threads = [
       row('m'),
       wt('w1', 'm'),

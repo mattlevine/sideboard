@@ -1,33 +1,36 @@
 /**
- * Org chart: Chief of Staff → managers → workspaces → agents.
+ * Org chart: Chief of Staff → orchestrators → workspaces → agents.
  *
  * Browser-safe (type imports + pure helpers only) so the desktop renderer can
  * alias it as `@sideboard/org-tree` and the MCP `list_org` tool can share it.
  *
  * Rules:
- * - A manager is an orchestration chat (`sourceType: 'orchestration'` or a
+ * - An orchestrator is an orchestration chat (`sourceType: 'orchestration'` or a
  *   Global chat). The Chief of Staff is the one flagged `chiefOfStaff`.
- * - A quota continuation (`quotaContinuedFromId`) is the same manager on a
+ * - A quota continuation (`quotaContinuedFromId`) is the same orchestrator on a
  *   new agent. The chain collapses into one node; the newest live member is
- *   the tip. A continuation never renders as a sub-manager.
- * - A manager with no live manager parent reports to the Chief of Staff
+ *   the tip. A continuation never renders as a sub-orchestrator.
+ * - An orchestrator with no live orchestrator parent reports to the Chief of Staff
  *   (`implicitParent`). Existing parentless chats are not migrated in data.
- * - Workspaces are worktree chats grouped by checkout under the manager that
+ * - Workspaces are worktree chats grouped by checkout under the orchestrator that
  *   created them (walking fork parents, like `connectedOrchestrator`).
  */
 import { visibleAgentBlock } from '../board/agent-block-view.js';
 import { normalizeWorktreePath } from '../git/worktree-labels.js';
 import type { Thread, ThreadStatus } from '../types/thread.js';
 
+import { applyTopChatLabel, topChatLabel } from './top-chat-label.js';
+
 export { wouldCreateParentCycle } from '../threads/parent-cycle.js';
+export * from './top-chat-label.js';
 
 /** Keep in sync with store/global-workspace GLOBAL_WORKSPACE_ID (that file imports Node). */
 const GLOBAL_WORKSPACE_ID = '__global__';
 
-/** Deepest manager level below the Chief of Staff (CoS = 0, its reports = 1). */
-export const MAX_MANAGER_DEPTH = 3;
-/** Most live managers in one org (everything under the Chief of Staff). */
-export const MAX_MANAGERS_PER_ROOT = 16;
+/** Deepest orchestrator level below the Chief of Staff (CoS = 0, its reports = 1). */
+export const MAX_ORCHESTRATOR_DEPTH = 3;
+/** Most live orchestrators in one org (everything under the Chief of Staff). */
+export const MAX_ORCHESTRATORS_PER_ROOT = 16;
 
 /** Most-urgent first. `blocked` includes a failed (error/broken) chat. */
 export type OrgUrgency = 'blocked' | 'running' | 'idle';
@@ -68,14 +71,14 @@ export interface OrgWorkspace {
 }
 
 export interface OrgRollup {
-  /** Workspaces in this subtree (own + every sub-manager's). */
+  /** Workspaces in this subtree (own + every sub-orchestrator's). */
   workspaces: number;
-  /** Managers below this node. */
-  managers: number;
+  /** Orchestrators below this node. */
+  orchestrators: number;
   blocked: number;
   running: number;
   idle: number;
-  /** Most urgent across this node's workspaces and sub-managers (not the node itself). */
+  /** Most urgent across this node's workspaces and sub-orchestrators (not the node itself). */
   urgency: OrgUrgency;
 }
 
@@ -89,7 +92,7 @@ export interface OrgTreeNode {
   chiefOfStaff: boolean;
   /** Tip id of the parent node; null at the top. */
   parentId: string | null;
-  /** True when this chat has no live manager parent and reports to the Chief of Staff in views only. */
+  /** True when this chat has no live orchestrator parent and reports to the Chief of Staff in views only. */
   implicitParent: boolean;
   /** Chief of Staff = 0; its reports = 1. */
   depth: number;
@@ -97,12 +100,12 @@ export interface OrgTreeNode {
   urgency: OrgUrgency;
   blockedReason: string | null;
   agent: Thread['agent'];
-  managers: OrgTreeNode[];
+  orchestrators: OrgTreeNode[];
   workspaces: OrgWorkspace[];
   rollup: OrgRollup;
 }
 
-export function isOrgManagerThread(
+export function isOrgOrchestratorThread(
   thread: Pick<Thread, 'sourceType' | 'repoPath'> | null | undefined,
 ): boolean {
   return Boolean(
@@ -113,16 +116,16 @@ export function isOrgManagerThread(
 export function isChiefOfStaffThread(
   thread: (Pick<Thread, 'sourceType' | 'repoPath'> & { chiefOfStaff?: boolean }) | null | undefined,
 ): boolean {
-  return Boolean(thread?.chiefOfStaff) && isOrgManagerThread(thread);
+  return Boolean(thread?.chiefOfStaff) && isOrgOrchestratorThread(thread);
 }
 
-/** User-facing name: "Chief of Staff", or "<title> manager". */
-export function managerDisplayName(
+/** User-facing name: the top chat's label (top-chat-label.ts), or "<title> orchestrator". */
+export function orgDisplayName(
   thread: Pick<Thread, 'title'> & { chiefOfStaff?: boolean },
 ): string {
-  if (thread.chiefOfStaff) return 'Chief of Staff';
+  if (thread.chiefOfStaff) return topChatLabel();
   const title = thread.title?.trim() || 'Untitled';
-  return /\bmanager$/i.test(title) ? title : `${title} manager`;
+  return /\borchestrator$/i.test(title) ? title : `${title} orchestrator`;
 }
 
 export function threadUrgency(thread: OrgThread): { urgency: OrgUrgency; reason: string | null } {
@@ -157,7 +160,7 @@ function chainHeadId(thread: OrgThread, byId: Map<string, OrgThread>): string {
     const fromId = current.quotaContinuedFromId?.trim();
     if (!fromId || seen.has(fromId)) break;
     const from = byId.get(fromId);
-    if (!from || !isOrgManagerThread(from)) break;
+    if (!from || !isOrgOrchestratorThread(from)) break;
     seen.add(fromId);
     current = from;
   }
@@ -173,8 +176,8 @@ type Chain = {
 /**
  * Build the org chart. Pass every thread you have (archived too, so a
  * continuation whose original was archived still finds its real parent).
- * Returns top-level nodes: the Chief of Staff (with every parentless manager
- * under it) when it exists, otherwise the parentless managers.
+ * Returns top-level nodes: the Chief of Staff (with every parentless orchestrator
+ * under it) when it exists, otherwise the parentless orchestrators.
  */
 export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
   const byId = new Map<string, OrgThread>();
@@ -184,7 +187,7 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
   const chainsByHead = new Map<string, OrgThread[]>();
   const headOf = new Map<string, string>();
   for (const t of threads) {
-    if (!isOrgManagerThread(t)) continue;
+    if (!isOrgOrchestratorThread(t)) continue;
     const head = chainHeadId(t, byId);
     headOf.set(t.id, head);
     const list = chainsByHead.get(head) ?? [];
@@ -208,7 +211,7 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
     }
   }
 
-  // 3. Manager parent links (chain → chain). Cycle or dead parent → implicit report.
+  // 3. Orchestrator parent links (chain → chain). Cycle or dead parent → implicit report.
   const parentChain = new Map<string, string | null>();
   for (const chain of chains.values()) {
     if (chain.headId === cosHead) {
@@ -236,11 +239,11 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
     }
   }
 
-  // 4. Workspaces → owning manager chain.
+  // 4. Workspaces → owning orchestrator chain.
   const workspaceChats = new Map<string, OrgThread[]>(); // headId → chats
   for (const t of threads) {
-    if (!live(t) || isOrgManagerThread(t)) continue;
-    const owner = owningManagerHead(t, byId, headOf);
+    if (!live(t) || isOrgOrchestratorThread(t)) continue;
+    const owner = owningOrchestratorHead(t, byId, headOf);
     if (!owner || !chains.has(owner)) continue;
     const list = workspaceChats.get(owner) ?? [];
     list.push(t);
@@ -267,14 +270,14 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
       .filter((id) => !nextPath.has(id))
       .sort((a, b) => byCreated(chains.get(a)!.members[0]!, chains.get(b)!.members[0]!))
       .map((id) => build(id, depth + 1, tip.id, nextPath));
-    const rollup: OrgRollup = { workspaces: 0, managers: 0, blocked: 0, running: 0, idle: 0, urgency: 'idle' };
+    const rollup: OrgRollup = { workspaces: 0, orchestrators: 0, blocked: 0, running: 0, idle: 0, urgency: 'idle' };
     for (const ws of workspaces) {
       rollup.workspaces += 1;
       rollup[ws.urgency] += 1;
       rollup.urgency = moreUrgent(rollup.urgency, ws.urgency);
     }
     for (const kid of kids) {
-      rollup.managers += 1 + kid.rollup.managers;
+      rollup.orchestrators += 1 + kid.rollup.orchestrators;
       rollup.workspaces += kid.rollup.workspaces;
       rollup.blocked += kid.rollup.blocked + (kid.urgency === 'blocked' ? 1 : 0);
       rollup.running += kid.rollup.running + (kid.urgency === 'running' ? 1 : 0);
@@ -295,7 +298,7 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
       urgency: own.urgency,
       blockedReason: own.reason,
       agent: tip.agent,
-      managers: kids,
+      orchestrators: kids,
       workspaces,
       rollup,
     };
@@ -307,8 +310,8 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
     .map((id) => build(id, 1, null, new Set()));
 }
 
-/** Walk fork parents through worktree chats to the manager that owns this workspace. */
-function owningManagerHead(
+/** Walk fork parents through worktree chats to the orchestrator that owns this workspace. */
+function owningOrchestratorHead(
   thread: OrgThread,
   byId: Map<string, OrgThread>,
   headOf: Map<string, string>,
@@ -321,7 +324,7 @@ function owningManagerHead(
     seen.add(parentId);
     const parent = byId.get(parentId);
     if (!parent) return null;
-    if (isOrgManagerThread(parent)) return headOf.get(parent.id) ?? null;
+    if (isOrgOrchestratorThread(parent)) return headOf.get(parent.id) ?? null;
     current = parent;
   }
   return null;
@@ -368,62 +371,62 @@ function groupWorkspaces(chats: OrgThread[]): OrgWorkspace[] {
 export function findOrgNode(roots: readonly OrgTreeNode[], id: string): OrgTreeNode | null {
   for (const node of roots) {
     if (node.chainIds.includes(id)) return node;
-    const hit = findOrgNode(node.managers, id);
+    const hit = findOrgNode(node.orchestrators, id);
     if (hit) return hit;
   }
   return null;
 }
 
-/** Every manager node in the forest (Chief of Staff included). */
+/** Every orchestrator node in the forest (Chief of Staff included). */
 export function flattenOrgTree(roots: readonly OrgTreeNode[]): OrgTreeNode[] {
   const out: OrgTreeNode[] = [];
   const walk = (nodes: readonly OrgTreeNode[]) => {
     for (const n of nodes) {
       out.push(n);
-      walk(n.managers);
+      walk(n.orchestrators);
     }
   };
   walk(roots);
   return out;
 }
 
-/** Depth the org chart gives this chat (CoS = 0, parentless managers = 1). Null when not a live manager. */
+/** Depth the org chart gives this chat (CoS = 0, parentless orchestrators = 1). Null when not a live orchestrator. */
 export function orgDepthOf(roots: readonly OrgTreeNode[], id: string): number | null {
   return findOrgNode(roots, id)?.depth ?? null;
 }
 
-/** Live managers in the org (Chief of Staff excluded, quota chains counted once). */
-export function orgManagerCount(roots: readonly OrgTreeNode[]): number {
+/** Live orchestrators in the org (Chief of Staff excluded, quota chains counted once). */
+export function orgOrchestratorCount(roots: readonly OrgTreeNode[]): number {
   return flattenOrgTree(roots).filter((n) => !n.chiefOfStaff).length;
 }
 
 /**
- * Whether a new manager may report to `parentId`. Null when allowed;
+ * Whether a new orchestrator may report to `parentId`. Null when allowed;
  * otherwise the reason to show the coordinator.
  */
-export function createManagerBlockedReason(
+export function createOrchestratorBlockedReason(
   roots: readonly OrgTreeNode[],
   parentId: string,
 ): string | null {
   const parent = findOrgNode(roots, parentId);
-  if (!parent) return `Parent ${parentId} is not a live manager or the Chief of Staff.`;
+  if (!parent) return applyTopChatLabel(`Parent ${parentId} is not a live orchestrator or the Chief of Staff.`);
   const depth = parent.depth + 1;
-  if (depth > MAX_MANAGER_DEPTH) {
-    return `Manager depth cap (${MAX_MANAGER_DEPTH}) reached: ${managerDisplayName(parent)} is already at depth ${parent.depth}. Open a workspace with create_workspace instead, or delegate to an existing manager.`;
+  if (depth > MAX_ORCHESTRATOR_DEPTH) {
+    return `Orchestrator depth cap (${MAX_ORCHESTRATOR_DEPTH}) reached: ${orgDisplayName(parent)} is already at depth ${parent.depth}. Open a workspace with create_workspace instead, or delegate to an existing orchestrator.`;
   }
-  const count = orgManagerCount(roots);
-  if (count >= MAX_MANAGERS_PER_ROOT) {
-    return `Manager cap (${MAX_MANAGERS_PER_ROOT}) reached for this org (${count} live managers). Reuse an existing manager (list_org) or archive one that is done.`;
+  const count = orgOrchestratorCount(roots);
+  if (count >= MAX_ORCHESTRATORS_PER_ROOT) {
+    return `Orchestrator cap (${MAX_ORCHESTRATORS_PER_ROOT}) reached for this org (${count} live orchestrators). Reuse an existing orchestrator (list_org) or archive one that is done.`;
   }
   return null;
 }
 
 /**
- * Display name of the manager this chat reports to, for the turn reminder.
+ * Display name of the orchestrator this chat reports to, for the turn reminder.
  * Skips quota continuations (their parent link is the earlier self). Null for
- * the Chief of Staff and for parentless managers (they report to it in views).
+ * the Chief of Staff and for parentless orchestrators (they report to it in views).
  */
-export function managerReportsToName(
+export function orgReportsToName(
   thread: OrgThread,
   find: (id: string) => OrgThread | null | undefined,
 ): string | null {
@@ -434,13 +437,13 @@ export function managerReportsToName(
     const fromId = head.quotaContinuedFromId?.trim();
     if (!fromId || seen.has(fromId)) break;
     const from = find(fromId);
-    if (!from || !isOrgManagerThread(from)) break;
+    if (!from || !isOrgOrchestratorThread(from)) break;
     seen.add(fromId);
     head = from;
   }
   const parentId = head.parentThreadId?.trim();
   if (!parentId || seen.has(parentId)) return null;
   const parent = find(parentId);
-  if (!parent || parent.status === 'archived' || !isOrgManagerThread(parent)) return null;
-  return managerDisplayName(parent);
+  if (!parent || parent.status === 'archived' || !isOrgOrchestratorThread(parent)) return null;
+  return orgDisplayName(parent);
 }

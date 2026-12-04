@@ -441,7 +441,7 @@ export interface IpcApi
     binary: boolean;
     encoding: 'utf8' | 'base64';
   }>;
-  /** Full file bytes (base64) for CMS / file-manager upload from worktree paths. */
+  /** Full file bytes (base64) for CMS / file-orchestrator upload from worktree paths. */
   readFileForUpload(
     threadRef: string,
     relativePath: string,

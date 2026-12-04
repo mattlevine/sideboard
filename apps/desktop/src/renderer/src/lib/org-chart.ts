@@ -3,28 +3,29 @@ import {
   buildOrgTree,
   findOrgNode,
   isChiefOfStaffThread,
-  isOrgManagerThread,
+  isOrgOrchestratorThread,
   type OrgTreeNode,
   type OrgUrgency,
 } from '@sideboard/org-tree';
+import { applyTopChatLabel } from './top-chat-label';
 
 export type { OrgTreeNode, OrgUrgency };
 export { buildOrgTree, findOrgNode, isChiefOfStaffThread };
 
 /**
- * Workspace chats on a manager's Agents roster: children of any chat in its
+ * Workspace chats on an orchestrator's Agents roster: children of any chat in its
  * quota chain (a continuation keeps the workspaces its earlier self opened).
- * Sub-managers are not agents; the org chart shows them.
+ * Sub-orchestrators are not agents; the org chart shows them.
  */
 export function orgRosterChildren(threads: readonly Thread[], selected: Thread): Thread[] {
-  const node = isOrgManagerThread(selected) ? findOrgNode(buildOrgTree(threads), selected.id) : null;
+  const node = isOrgOrchestratorThread(selected) ? findOrgNode(buildOrgTree(threads), selected.id) : null;
   const parents = new Set(node?.chainIds ?? [selected.id]);
   return threads.filter(
     (t) =>
       t.status !== 'archived' &&
       t.parentThreadId != null &&
       parents.has(t.parentThreadId) &&
-      !isOrgManagerThread(t),
+      !isOrgOrchestratorThread(t),
   );
 }
 
@@ -37,7 +38,9 @@ export function confirmChiefOfStaffArchive(
   const hit = threads.some((t) => ids.includes(t.id) && isChiefOfStaffThread(t));
   if (!hit) return true;
   return confirm(
-    'Archive the Chief of Staff? Managers keep working and a new Chief of Staff is created the next time you open it.',
+    applyTopChatLabel(
+      'Archive the Chief of Staff? Orchestrators keep working and a new Chief of Staff is created the next time you open it.',
+    ),
   );
 }
 
@@ -47,17 +50,17 @@ export const ORG_URGENCY_LABEL: Record<OrgUrgency, string> = {
   idle: 'idle',
 };
 
-/** "3 · blocked" style badge text for a manager row; null when it has nothing under it. */
+/** "3 · blocked" style badge text for an orchestrator row; null when it has nothing under it. */
 export function orgRollupBadge(node: OrgTreeNode | null | undefined): { text: string; urgency: OrgUrgency; title: string } | null {
   if (!node) return null;
-  const { workspaces, managers, urgency } = node.rollup;
-  if (workspaces === 0 && managers === 0) return null;
+  const { workspaces, orchestrators, urgency } = node.rollup;
+  if (workspaces === 0 && orchestrators === 0) return null;
   const parts = [
     workspaces ? `${workspaces} workspace${workspaces === 1 ? '' : 's'}` : null,
-    managers ? `${managers} manager${managers === 1 ? '' : 's'}` : null,
+    orchestrators ? `${orchestrators} orchestrator${orchestrators === 1 ? '' : 's'}` : null,
   ].filter(Boolean);
   return {
-    text: `${workspaces + managers}`,
+    text: `${workspaces + orchestrators}`,
     urgency,
     title: `${parts.join(', ')} · most urgent: ${ORG_URGENCY_LABEL[urgency]}`,
   };

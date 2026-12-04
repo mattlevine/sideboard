@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { mcpArchiveBlockedReason } from '../mcp/archive-guard.js';
 import { createQuotaFailoverChat } from '../orchestrator/quota-failover.js';
 import {
-  CHIEF_OF_STAFF_TITLE,
-  defaultManagerParentId,
+  defaultOrchestratorParentId,
   ensureChiefOfStaff,
   findChiefOfStaff,
 } from './chief-of-staff.js';
+import { setTopChatLabel } from '../orchestrator/top-chat-label.js';
+import { loadAppSettings, saveAppSettings } from './app-settings.js';
 import { createGlobalChat, healOrchestrationSoccerTitles } from './global-workspace.js';
 import { listThreads, readThread, updateThread } from './thread-store.js';
 
@@ -22,6 +23,7 @@ describe('chief-of-staff', () => {
   });
 
   afterEach(() => {
+    setTopChatLabel('chief-of-staff');
     vi.unstubAllEnvs();
     rmSync(dataDir, { recursive: true, force: true });
   });
@@ -30,7 +32,7 @@ describe('chief-of-staff', () => {
     expect(findChiefOfStaff()).toBeNull();
     const first = ensureChiefOfStaff();
     expect(first.chiefOfStaff).toBe(true);
-    expect(first.title).toBe(CHIEF_OF_STAFF_TITLE);
+    expect(first.title).toBe('Chief of Staff');
     expect(first.sourceType).toBe('orchestration');
     expect(first.parentThreadId).toBeNull();
     const again = ensureChiefOfStaff();
@@ -39,18 +41,27 @@ describe('chief-of-staff', () => {
     expect(readThread(first.id)?.chiefOfStaff).toBe(true);
   });
 
+  it('takes its stored title and goal from the top-chat label setting', () => {
+    const settings = loadAppSettings();
+    saveAppSettings({ ...settings, advanced: { ...settings.advanced, topChatLabel: 'chief-orchestrator' } });
+    const cos = ensureChiefOfStaff();
+    expect(cos.title).toBe('Chief Orchestrator');
+    expect(cos.sourceRef).toMatch(/^Chief Orchestrator: /);
+    expect(mcpArchiveBlockedReason(cos)).toContain('archive the Chief Orchestrator');
+  });
+
   it('keeps its title through the soccer-nickname heal', () => {
     const cos = ensureChiefOfStaff();
     healOrchestrationSoccerTitles();
-    expect(readThread(cos.id)?.title).toBe(CHIEF_OF_STAFF_TITLE);
+    expect(readThread(cos.id)?.title).toBe('Chief of Staff');
   });
 
-  it('is the default parent for a new manager', () => {
-    const parentId = defaultManagerParentId();
-    const manager = createGlobalChat({ agent: 'claude', sourceRef: 'Reviews', parentThreadId: parentId });
-    expect(manager.parentThreadId).toBe(parentId);
+  it('is the default parent for a new orchestrator', () => {
+    const parentId = defaultOrchestratorParentId();
+    const orchestrator = createGlobalChat({ agent: 'claude', sourceRef: 'Reviews', parentThreadId: parentId });
+    expect(orchestrator.parentThreadId).toBe(parentId);
     expect(findChiefOfStaff()?.id).toBe(parentId);
-    expect(manager.chiefOfStaff).toBeUndefined();
+    expect(orchestrator.chiefOfStaff).toBeUndefined();
   });
 
   it('recreates after the old one is archived', () => {
@@ -63,8 +74,8 @@ describe('chief-of-staff', () => {
   it('MCP archive refuses it', () => {
     const cos = ensureChiefOfStaff();
     expect(mcpArchiveBlockedReason(cos)).toMatch(/Chief of Staff/);
-    const manager = createGlobalChat({ agent: 'claude', sourceRef: 'Reviews', parentThreadId: cos.id });
-    expect(mcpArchiveBlockedReason(manager)).toBeNull();
+    const orchestrator = createGlobalChat({ agent: 'claude', sourceRef: 'Reviews', parentThreadId: cos.id });
+    expect(mcpArchiveBlockedReason(orchestrator)).toBeNull();
   });
 
   it('follows a quota continuation to the new tip', () => {

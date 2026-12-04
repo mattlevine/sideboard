@@ -21,6 +21,7 @@ import { WorktreeEditCard } from './WorktreeEditCard';
 import { WorktreeNestedChats } from './WorktreeNestedChats';
 import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
 import { WorkspaceTagEditor, WorkspaceTags } from './WorkspaceTags';
+import { applyTopChatLabel } from '../lib/top-chat-label';
 
 function TagIcon() {
   return (
@@ -96,7 +97,7 @@ export function WorktreeSidebarRow({
   multiSelected: Set<string>;
   /** Override tab-order / last-chat key (orchestration uses the global workspace id). */
   groupKey?: string;
-  /** Extra badge on each nested chat row (managers: count + most urgent status). */
+  /** Extra badge on each nested chat row (orchestrators: count + most urgent status). */
   nestedChatBadge?: (chat: Thread) => ReactNode;
 }) {
   const [gitCardOpen, setGitCardOpenState] = useState(false);
@@ -350,8 +351,8 @@ export function WorktreeSidebarRow({
                 <button
                   type="button"
                   className="icon-btn worktree-add-agent-btn"
-                  aria-label="New manager"
-                  title="New manager (reports to the Chief of Staff)"
+                  aria-label="New orchestrator"
+                  title={applyTopChatLabel('New orchestrator (reports to the Chief of Staff)')}
                   onClick={() => onNewOrchestration?.()}
                 >
                   +

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { managerDisplayName } from '@sideboard/org-tree';
+import { orgDisplayName } from '@sideboard/org-tree';
 import { orgRollupBadge, type OrgTreeNode, type OrgUrgency } from '../lib/org-chart';
+import { useTopChatLabel } from '../lib/top-chat-label';
 
 function UrgencyDot({ urgency, title }: { urgency: OrgUrgency; title?: string }) {
   return <span className={`dot ${urgency === 'blocked' ? 'blocked' : urgency}`} title={title ?? urgency} />;
@@ -17,7 +18,7 @@ function RollupBadge({ node }: { node: OrgTreeNode }) {
   );
 }
 
-function ManagerRow({
+function OrchestratorRow({
   node,
   defaultOpen,
   onSelect,
@@ -27,8 +28,8 @@ function ManagerRow({
   onSelect: (id: string) => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const name = managerDisplayName(node);
-  const hasKids = node.managers.length > 0 || node.workspaces.length > 0;
+  const name = orgDisplayName(node);
+  const hasKids = node.orchestrators.length > 0 || node.workspaces.length > 0;
   const goal = node.goal && node.goal !== node.title ? node.goal : '';
   return (
     <li className="org-node">
@@ -98,15 +99,15 @@ function OrgBranch({
             </li>
           ))
         : null}
-      {node.managers.map((m) => (
-        <ManagerRow key={m.chainIds[0]} node={m} defaultOpen={openFirstLevel} onSelect={onSelect} />
+      {node.orchestrators.map((m) => (
+        <OrchestratorRow key={m.chainIds[0]} node={m} defaultOpen={openFirstLevel} onSelect={onSelect} />
       ))}
     </ul>
   );
 }
 
 /**
- * Org chart for the open manager: who it reports to, and every manager below
+ * Org chart for the open orchestrator: who it reports to, and every orchestrator below
  * it (recursive). Direct reports show; deeper levels start collapsed. Its own
  * workspaces stay on the Agents roster above.
  */
@@ -120,9 +121,10 @@ export function OrgChart({
   onSelect: (id: string) => void;
 }) {
   const [open, setOpen] = useState(true);
+  useTopChatLabel(); // orgDisplayName reads it; re-render on change
   useEffect(() => setOpen(true), [node?.chainIds[0]]);
   if (!node) return null;
-  const reports = node.managers.length;
+  const reports = node.orchestrators.length;
   if (!reportsTo && reports === 0) return null;
   return (
     <div className="child-list is-expanded org-chart">
@@ -131,11 +133,11 @@ export function OrgChart({
           <button
             type="button"
             className="child-chip org-reports-to"
-            title={`Back to ${managerDisplayName(reportsTo)}`}
+            title={`Back to ${orgDisplayName(reportsTo)}`}
             onClick={() => onSelect(reportsTo.id)}
           >
             <UrgencyDot urgency={reportsTo.urgency} />
-            <span className="child-chip-title">Reports to {managerDisplayName(reportsTo)}</span>
+            <span className="child-chip-title">Reports to {orgDisplayName(reportsTo)}</span>
           </button>
         ) : null}
         {reports > 0 ? (
@@ -149,10 +151,10 @@ export function OrgChart({
               {open ? '▾' : '▸'}
             </span>
             <span className="thread-meta">
-              {node.chiefOfStaff ? 'Org chart' : 'Managers'} · {reports} report{reports === 1 ? '' : 's'}
+              {node.chiefOfStaff ? 'Org chart' : 'Orchestrators'} · {reports} report{reports === 1 ? '' : 's'}
             </span>
             {node.rollup.blocked > 0 ? (
-              <span className="child-chip-needs" title="Managers or workspaces below that are blocked or failed">
+              <span className="child-chip-needs" title="Orchestrators or workspaces below that are blocked or failed">
                 {node.rollup.blocked} blocked
               </span>
             ) : null}

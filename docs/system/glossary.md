@@ -8,8 +8,8 @@ Product words follow [Conductor](https://www.conductor.build/docs/concepts/works
 | **Workspace** | Isolated copy of a project for one task, issue, or PR | Home card, **New workspace**, `create_workspace`, `fork_workspace` | The registered repo |
 | **Chat** | One conversation (transcript + session) | Nested tabs, `send_to_chat`, `list_chats`, `get_chat` | The checkout or the harness |
 | **Agent** | CLI harness that runs a chat | Settings → Agents, **Add agent**, Claude / Codex / Cursor / OpenCode | The checkout or the conversation |
-| **Manager** | An orchestration chat that owns one goal or role. Always named: "Reviews manager", "<title> manager" | Sidebar **Managers**, **New manager**, `create_manager`, `list_org` | A workspace, or a bare "Manager" label |
-| **Chief of Staff** | The one manager at the top of the org chart. Knows the fleet and delegates; does no coding | Pinned sidebar row, `list_org` | Any other manager |
+| **Orchestrator** | An orchestration chat that owns one goal or role. Always named: "Reviews orchestrator", "<title> orchestrator" | Sidebar **Orchestrators**, **New orchestrator**, `create_orchestrator`, `list_org` | A workspace, or a bare "Orchestrator" label |
+| **Chief of Staff** | The one orchestrator at the top of the org chart. Knows the fleet and delegates; does no coding. Name not final: route every mention through `orchestrator/top-chat-label.ts` (dev picker: Chief of Staff, Chief Orchestrator, Sideboard) | Pinned sidebar row, `list_org` | Any other orchestrator |
 
 ## How they nest
 
@@ -22,7 +22,7 @@ Project (registered repo)
 
 One project has many workspaces. One workspace has many chats (sibling tabs share files, Run, and git identity). One chat has exactly one agent session. **Orchestration** is a chat with no project workspace (synthetic home).
 
-Managers form an org chart above workspaces: **Chief of Staff → managers → workspaces → agents**. A manager is an orchestration chat (code, persisted data, env vars, and the MCP profile keep `orchestration`; `sourceType: 'orchestration'`). Only managers create managers or workspaces; worktree agents cannot.
+Orchestrators form an org chart above workspaces: **Chief of Staff → orchestrators → workspaces → agents**. An orchestrator is an orchestration chat (code, persisted data, env vars, and the MCP profile keep `orchestration`; `sourceType: 'orchestration'`). Only orchestrators create orchestrators or workspaces; worktree agents cannot.
 
 ## What each is for
 
@@ -54,8 +54,8 @@ Slack is collaboration, not the remote. **Settings → Collaboration** connects 
 | List registered repos | `list_projects` |
 | Register / unregister a repo | `add_project` / `remove_project` |
 | Create isolated checkout + first chat | `create_workspace` |
-| Create a manager that reports to this one | `create_manager` (orchestration only) |
-| Org chart: Chief of Staff → managers → workspaces | `list_org` (orchestration only) |
+| Create an orchestrator that reports to this one | `create_orchestrator` (orchestration only) |
+| Org chart: Chief of Staff → orchestrators → workspaces | `list_org` (orchestration only) |
 | Home Kanban (one card per workspace) | `list_board` |
 | List / read chats | `list_chats` / `get_chat` |
 | Steer a chat | `send_to_chat` |

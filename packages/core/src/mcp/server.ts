@@ -15,7 +15,8 @@ import {
 import { listIssues } from '../integrations/issues.js';
 import { createGlobalChat, GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import { ensureChiefOfStaff } from '../store/chief-of-staff.js';
-import { registerManagerTools } from './manager-tools.js';
+import { refreshTopChatLabel } from '../orchestrator/coordinator-prompt.js';
+import { registerOrgTools } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import { sideboardMcpProfile, SIDEBOARD_THREAD_ID_ENV, shouldRegisterMcpWaitForTurn, worktreeMcpToolNames } from './profile.js';
 import {
@@ -156,6 +157,7 @@ export async function startMcpServer(): Promise<void> {
   }
 
   const server = createClippedMcpServer();
+  refreshTopChatLabel(); // tool docs name the top org-chart chat
   // Worktree profile: present_* / ask_user / wait_for_job / stop_job /
   // list_run_scripts / run_dev_script / stop_dev_script / get_run_log /
   // notify_orchestrator / viewer context + Account issue tools
@@ -453,7 +455,7 @@ export async function startMcpServer(): Promise<void> {
   registerPresentSchemaTool(server);
   server.tool(
     'present_files',
-    'Open Sideboard’s Files column (CMS-style file manager: browse, upload, pick). Use datasource=brightsy when the user is logged into Brightsy account storage; datasource=memory for a session-local demo store. Prefer this over claiming a file manager UI is unavailable. Pair with present_schema when editing records that need media.',
+    'Open Sideboard’s Files column (CMS-style file orchestrator: browse, upload, pick). Use datasource=brightsy when the user is logged into Brightsy account storage; datasource=memory for a session-local demo store. Prefer this over claiming a file orchestrator UI is unavailable. Pair with present_schema when editing records that need media.',
     {
       title: z.string().optional().describe('Pane title (default: Files)'),
       datasource: z
@@ -915,8 +917,8 @@ export async function startMcpServer(): Promise<void> {
     },
   );
 
-  // Managers (orchestration chats) creating managers. Worktree agents never get these.
-  registerManagerTools(server, {
+  // Orchestrators (orchestration chats) creating orchestrators. Worktree agents never get these.
+  registerOrgTools(server, {
     getThread: (id) => orch.getThread(id),
     getThreads: (includeArchived) => orch.getThreads(includeArchived),
     createChat: (opts) => createGlobalChat(opts),
