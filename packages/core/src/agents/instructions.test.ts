@@ -1,7 +1,13 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const computerUse = vi.hoisted(() => ({ on: false }));
+vi.mock('../store/app-settings.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../store/app-settings.js')>()),
+  computerUseEnabled: () => computerUse.on,
+}));
 import { looksLikeDeferredDonePromise } from '../mcp/wait-for-job.js';
 import {
   formatArtifactDirective,
@@ -18,6 +24,7 @@ import {
   formatWorktreeDirective,
   formatConnectedOrchestratorReminder,
   formatWorktreeReminder,
+  IMAGE_ASK_RULE,
   issueTicketFromThread,
   mentionsPrGoal,
 } from './instructions.js';
@@ -402,6 +409,21 @@ describe('formatWorktreeReminder', () => {
 });
 
 describe('formatWorktreeDirective', () => {
+  it('carries the image ask rule whether or not computer use is on', () => {
+    const thread = { worktreePath: '/tmp/sb/ws/app/lyon', repoPath: '/tmp/sb/app', branchName: 'thread/lyon' };
+    for (const on of [false, true]) {
+      computerUse.on = on;
+      const text = formatWorktreeDirective(thread);
+      expect(text).toMatch(on ? /Computer use is on/ : /Computer use is off/);
+      expect(text).toContain(IMAGE_ASK_RULE);
+    }
+    computerUse.on = false;
+    expect(IMAGE_ASK_RULE).toMatch(/ask_user/);
+    expect(IMAGE_ASK_RULE).toMatch(/never the full display/);
+    expect(IMAGE_ASK_RULE).toMatch(/"Add this image" \/ "Don't add"/);
+    expect(IMAGE_ASK_RULE).toMatch(/no answer means no image/i);
+  });
+
   it('requires agents to stay in the worktree and avoid the main repo', () => {
     const text = formatWorktreeDirective({
       worktreePath: '/tmp/sideboard/workspaces/app/paris',
@@ -493,8 +515,9 @@ describe('formatWorktreeDirective', () => {
     expect(text).toMatch(/\.claude\/skills\/<kebab-name>\/SKILL\.md/);
     expect(text).toMatch(/Not under `\.sideboard\/skills\/`/);
     expect(text).toMatch(/Skip a guide for a one-off/);
-    // Budget guard: the fresh-session worktree playbook stays under ~1.1k tokens.
-    expect(text.length).toBeLessThan(4_600);
+    // Budget guard: the fresh-session worktree playbook stays under ~1.2k tokens
+    // (raised from 4.6k for the always-on image ask rule).
+    expect(text.length).toBeLessThan(4_900);
   });
 
   it('injects gh-mode instructions instead of the SSH fallback', () => {
@@ -530,7 +553,7 @@ describe('formatWorktreeDirective', () => {
     expect(text).toMatch(/no issue tracker/);
     expect(text).not.toMatch(/gh pr create/);
     expect(text).not.toMatch(/Git authentication \(Settings → Git mode/);
-    expect(text.length).toBeLessThan(4_600);
+    expect(text.length).toBeLessThan(4_900);
   });
 
   it('tells an Entire checkout to open a trail instead of a GitHub PR', () => {

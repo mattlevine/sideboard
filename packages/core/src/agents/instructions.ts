@@ -104,6 +104,13 @@ export function formatDevAccessHint(
 }
 
 /**
+ * Always on, every repo and harness, whether or not Computer use is on: an image can
+ * come from `screencapture`, Playwright, a browser tool, or a simulator. Static text.
+ */
+export const IMAGE_ASK_RULE =
+  'Images (screenshot, recording, GIF, crop), however captured: before you commit one or add it to a PR body or comment, call `ask_user` with a link to the exact image, cropped to the app window (never the full display), and "Add this image" / "Don\'t add". No answer means no image.';
+
+/**
  * Mandatory Sideboard isolation + landing guidance — agents must edit the thread
  * worktree and open PRs whose titles/bodies describe the *purpose of the changes*.
  */
@@ -195,6 +202,7 @@ export function formatWorktreeDirective(
   lines.push('');
   lines.push(formatDevAccessHint(opts?.activeRuns));
   lines.push(formatComputerUseHint(computerUseEnabled()));
+  lines.push(IMAGE_ASK_RULE);
   lines.push('');
   lines.push(
     'Automations (sidebar, after Board): `create_schedule` / `list_schedules` (`at` / `every` / `cron` / `time`+`days`). `archiveChat=false` keeps the new chat. `chatId=self` is removed when this chat is archived. Fires only while Sideboard.app is running. Future jobs turn on Caffeinate. `create_follow_up` (ci|at) waits behind this turn.',

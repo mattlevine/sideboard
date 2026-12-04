@@ -204,7 +204,7 @@ async function posted(runner: ComputerUseRunner, event: ComputerUseInput): Promi
 }
 
 function screenshotMessage(width: number, height: number, scale: number): string {
-  return `Screenshot saved (main display). Read that PNG. x and y are screen points from the top-left of this image, not PNG pixels. Divide a pixel by scale ${scale}. Point size is ${width}×${height}. Judge behavior and visual design: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface. This PNG is the full display and can show private windows, so never commit it, attach it to a pull request, upload it, or post it. To add any image to a pull request (body, comment, or a committed file), crop it to the app window, then call ask_user first, every time, with a link to the exact cropped image path and the options "Add this image" and "Don't add"; add it only after "Add this image", and no answer means no image.`;
+  return `Screenshot saved (main display). Read that PNG. x and y are screen points from the top-left of this image, not PNG pixels. Divide a pixel by scale ${scale}. Point size is ${width}×${height}. Judge behavior and visual design: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface. This PNG is the full display and can show private windows, so never commit it, attach it to a pull request, upload it, or post it. To add an image to a pull request, follow the image rule in the worktree instructions: crop it to the app window, then call ask_user first, every time.`;
 }
 
 export async function performComputerUse(opts: {
