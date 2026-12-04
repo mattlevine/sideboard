@@ -26,7 +26,7 @@ export type OrgToolDeps = {
   getThread(id: string): Thread | null | undefined;
   getThreads(includeArchived: boolean): Thread[];
   createChat(opts: { title?: string; sourceRef: string; parentThreadId: string }): Thread;
-  ensureChiefOrchestrator(): Thread;
+  ensureRootOrchestrator(): Thread;
   send?(id: string, prompt: string): Promise<unknown>;
   /** `SIDEBOARD_ORCHESTRATOR_THREAD_ID` of the calling chat. Wins over an argument id. */
   envParentId?: string;
@@ -35,7 +35,7 @@ export type OrgToolDeps = {
 /**
  * Create an orchestrator (orchestration chat) that reports to the calling chat.
  * Parent binding matches create_workspace: the env id wins over a
- * hallucinated argument; with neither, the Chief Orchestrator.
+ * hallucinated argument; with neither, the Chief of Staff.
  */
 export async function createOrchestratorChat(
   deps: OrgToolDeps,
@@ -54,7 +54,7 @@ export async function createOrchestratorChat(
   if (!parent && argParentId) parent = deps.getThread(argParentId) ?? null;
   if (!parent) {
     if (argParentId) parentCorrectedFrom = argParentId;
-    parent = deps.ensureChiefOrchestrator();
+    parent = deps.ensureRootOrchestrator();
   }
   if (!isOrgOrchestratorThread(parent) || parent.status === 'archived') {
     return {
@@ -211,10 +211,10 @@ export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
         }
         scope = [hit];
       }
-      const chief = roots.find((n) => n.chiefOrchestrator) ?? null;
+      const top = roots.find((n) => n.rootOrchestrator) ?? null;
       return mcpJson({
-        chiefOrchestratorId: chief?.id ?? null,
-        ...(chief ? {} : { note: `No ${TOP_CHAT_LABEL} yet; these orchestrators report to it once it exists.` }),
+        rootOrchestratorId: top?.id ?? null,
+        ...(top ? {} : { note: `No ${TOP_CHAT_LABEL} yet; these orchestrators report to it once it exists.` }),
         org: orgTreeJson(scope, { includeWorkspaces }),
       });
     },

@@ -13,11 +13,11 @@ export function nestedChatDisplayTitle(
     worktreePath?: string;
     branchName?: string;
     prTitle?: string | null;
-    chiefOrchestrator?: boolean;
+    rootOrchestrator?: boolean;
   },
   parentTitle: string,
 ): string {
-  if (chat.chiefOrchestrator) return TOP_CHAT_LABEL;
+  if (chat.rootOrchestrator) return TOP_CHAT_LABEL;
   const titled = chat.title?.trim() || '';
   const identities = worktreeIdentityTitles(chat, parentTitle);
   if (titled && !isWorktreeIdentityTitle(titled, identities)) {

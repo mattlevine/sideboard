@@ -19,10 +19,10 @@ export function OrgRollupBadge({ node }: { node: OrgTreeNode | null | undefined 
 
 /**
  * Pinned at the top of the sidebar's Orchestrators section. Opens the singleton
- * Chief Orchestrator (TOP_CHAT_LABEL), creating it on first click. No archive control here —
+ * Chief of Staff (TOP_CHAT_LABEL), creating it on first click. No archive control here —
  * archive from the chat (asks first).
  */
-export function ChiefOrchestratorRow({
+export function RootOrchestratorRow({
   thread,
   node,
   selectedId,
@@ -53,17 +53,17 @@ export function ChiefOrchestratorRow({
     if (opening) return;
     setOpening(true);
     void window.sideboard
-      .ensureChiefOrchestrator()
+      .ensureRootOrchestrator()
       .then((created) => onSelect(created.id, false))
       .catch((err: unknown) => window.alert(err instanceof Error ? err.message : String(err)))
       .finally(() => setOpening(false));
   }
 
   return (
-    <div className="worktree-block chief-orchestrator-block">
+    <div className="worktree-block root-orchestrator-block">
       <div className="worktree-card">
         <div
-          className={`thread-item worktree-parent chief-orchestrator-row${active ? ' active' : ''}${
+          className={`thread-item worktree-parent root-orchestrator-row${active ? ' active' : ''}${
             unread ? ' unread' : ''
           }${block ? ' is-blocked' : ''}`}
           role="button"

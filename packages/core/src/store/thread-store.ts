@@ -280,7 +280,7 @@ export function createEmptyThread(
     agentPid: null,
     agentPidStartedAt: null,
     ...(partial.accountId !== undefined ? { accountId: partial.accountId } : {}),
-    ...(partial.chiefOrchestrator ? { chiefOrchestrator: true } : {}),
+    ...(partial.rootOrchestrator ? { rootOrchestrator: true } : {}),
   };
 }
 

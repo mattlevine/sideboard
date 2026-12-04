@@ -26,10 +26,10 @@ function row(id: string, over: Partial<Thread> = {}): Thread {
 }
 
 const threads = [
-  row('chief', { chiefOrchestrator: true, title: 'Chief Orchestrator' }),
-  row('reviews', { parentThreadId: 'chief', title: 'Reviews' }),
+  row('top', { rootOrchestrator: true, title: 'Chief of Staff' }),
+  row('reviews', { parentThreadId: 'top', title: 'Reviews' }),
   row('nits', { parentThreadId: 'reviews', title: 'Nits' }),
-  row('release', { parentThreadId: 'chief', title: 'Release' }),
+  row('release', { parentThreadId: 'top', title: 'Release' }),
   row('release2', { parentThreadId: 'release', quotaContinuedFromId: 'release', title: 'Release' }),
   row('w', { sourceType: 'pr', repoPath: '/r', worktreePath: '/wt/w', parentThreadId: 'nits', status: 'error', lastError: 'boom' }),
 ];
@@ -42,8 +42,8 @@ function render(id: string): string {
 }
 
 describe('OrgChart', () => {
-  it('Chief Orchestrator shows direct reports; deeper levels start collapsed', () => {
-    const html = render('chief');
+  it('Chief of Staff shows direct reports; deeper levels start collapsed', () => {
+    const html = render('top');
     expect(html).toContain('Org chart · 2 reports');
     expect(html).toContain('Reviews orchestrator');
     expect(html).toContain('Release orchestrator');
@@ -60,7 +60,7 @@ describe('OrgChart', () => {
 
   it('a continuation tip reports to the chain parent, not its earlier self', () => {
     const html = render('release2');
-    expect(html).toContain('Reports to Chief Orchestrator');
+    expect(html).toContain('Reports to Chief of Staff');
   });
 
 });

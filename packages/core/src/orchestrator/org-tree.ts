@@ -1,16 +1,16 @@
 /**
- * Org chart: Chief Orchestrator → Orchestrators → workspaces → agents.
+ * Org chart: Chief of Staff → Orchestrators → workspaces → agents.
  *
  * Browser-safe (type imports + pure helpers only) so the desktop renderer can
  * alias it as `@sideboard/org-tree` and the MCP `list_org` tool can share it.
  *
  * Rules:
  * - An orchestrator is an orchestration chat (`sourceType: 'orchestration'` or a
- *   Global chat). The Chief Orchestrator is the one flagged `chiefOrchestrator`.
+ *   Global chat). The Chief of Staff is the one flagged `rootOrchestrator`.
  * - A quota continuation (`quotaContinuedFromId`) is the same orchestrator on a
  *   new agent. The chain collapses into one node; the newest live member is
  *   the tip. A continuation never renders as a sub-orchestrator.
- * - An orchestrator with no live orchestrator parent reports to the Chief Orchestrator
+ * - An orchestrator with no live orchestrator parent reports to the Chief of Staff
  *   (`implicitParent`). Existing parentless chats are not migrated in data.
  * - Workspaces are worktree chats grouped by checkout under the orchestrator that
  *   created them (walking fork parents, like `connectedOrchestrator`).
@@ -27,9 +27,9 @@ export * from './top-chat-label.js';
 /** Keep in sync with store/global-workspace GLOBAL_WORKSPACE_ID (that file imports Node). */
 const GLOBAL_WORKSPACE_ID = '__global__';
 
-/** Deepest orchestrator level below the Chief Orchestrator (top = 0, its reports = 1). */
+/** Deepest orchestrator level below the Chief of Staff (top = 0, its reports = 1). */
 export const MAX_ORCHESTRATOR_DEPTH = 3;
-/** Most live orchestrators in one org (everything under the Chief Orchestrator). */
+/** Most live orchestrators in one org (everything under the Chief of Staff). */
 export const MAX_ORCHESTRATORS_PER_ROOT = 16;
 
 /** Most-urgent first. `blocked` includes a failed (error/broken) chat. */
@@ -53,7 +53,7 @@ export type OrgThread = Pick<
   | 'dismissedQuestionSignature'
   | 'lastError'
 > & {
-  chiefOrchestrator?: boolean;
+  rootOrchestrator?: boolean;
   quotaContinuedFromId?: string | null;
   messages?: Array<{ role: string; ts?: string; origin?: string }>;
 };
@@ -89,12 +89,12 @@ export interface OrgTreeNode {
   chainIds: string[];
   title: string;
   goal: string;
-  chiefOrchestrator: boolean;
+  rootOrchestrator: boolean;
   /** Tip id of the parent node; null at the top. */
   parentId: string | null;
-  /** True when this chat has no live orchestrator parent and reports to the Chief Orchestrator in views only. */
+  /** True when this chat has no live orchestrator parent and reports to the Chief of Staff in views only. */
   implicitParent: boolean;
-  /** Chief Orchestrator = 0; its reports = 1. */
+  /** Chief of Staff = 0; its reports = 1. */
   depth: number;
   status: ThreadStatus;
   urgency: OrgUrgency;
@@ -113,17 +113,17 @@ export function isOrgOrchestratorThread(
   );
 }
 
-export function isChiefOrchestratorThread(
-  thread: (Pick<Thread, 'sourceType' | 'repoPath'> & { chiefOrchestrator?: boolean }) | null | undefined,
+export function isRootOrchestratorThread(
+  thread: (Pick<Thread, 'sourceType' | 'repoPath'> & { rootOrchestrator?: boolean }) | null | undefined,
 ): boolean {
-  return Boolean(thread?.chiefOrchestrator) && isOrgOrchestratorThread(thread);
+  return Boolean(thread?.rootOrchestrator) && isOrgOrchestratorThread(thread);
 }
 
 /** User-facing name: TOP_CHAT_LABEL for the top chat, or "<title> orchestrator". */
 export function orgDisplayName(
-  thread: Pick<Thread, 'title'> & { chiefOrchestrator?: boolean },
+  thread: Pick<Thread, 'title'> & { rootOrchestrator?: boolean },
 ): string {
-  if (thread.chiefOrchestrator) return TOP_CHAT_LABEL;
+  if (thread.rootOrchestrator) return TOP_CHAT_LABEL;
   const title = thread.title?.trim() || 'Untitled';
   return /\borchestrator$/i.test(title) ? title : `${title} orchestrator`;
 }
@@ -176,7 +176,7 @@ type Chain = {
 /**
  * Build the org chart. Pass every thread you have (archived too, so a
  * continuation whose original was archived still finds its real parent).
- * Returns top-level nodes: the Chief Orchestrator (with every parentless orchestrator
+ * Returns top-level nodes: the Chief of Staff (with every parentless orchestrator
  * under it) when it exists, otherwise the parentless orchestrators.
  */
 export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
@@ -202,11 +202,11 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
     chains.set(headId, { headId, members, tip: liveMembers[liveMembers.length - 1]! });
   }
 
-  // 2. Chief Orchestrator chain: any live member flagged; oldest wins.
-  let cosHead: string | null = null;
+  // 2. Chief of Staff chain: any live member flagged; oldest wins.
+  let rootHead: string | null = null;
   for (const chain of [...chains.values()].sort((a, b) => byCreated(a.members[0]!, b.members[0]!))) {
-    if (chain.members.some((m) => live(m) && m.chiefOrchestrator)) {
-      cosHead = chain.headId;
+    if (chain.members.some((m) => live(m) && m.rootOrchestrator)) {
+      rootHead = chain.headId;
       break;
     }
   }
@@ -214,7 +214,7 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
   // 3. Orchestrator parent links (chain → chain). Cycle or dead parent → implicit report.
   const parentChain = new Map<string, string | null>();
   for (const chain of chains.values()) {
-    if (chain.headId === cosHead) {
+    if (chain.headId === rootHead) {
       parentChain.set(chain.headId, null);
       continue;
     }
@@ -253,7 +253,7 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
   const childrenOf = new Map<string | null, string[]>();
   for (const [headId, parent] of parentChain) {
     let key = parent;
-    if (key === null && cosHead && headId !== cosHead) key = cosHead;
+    if (key === null && rootHead && headId !== rootHead) key = rootHead;
     const list = childrenOf.get(key) ?? [];
     list.push(headId);
     childrenOf.set(key, list);
@@ -284,15 +284,15 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
       rollup.idle += kid.rollup.idle + (kid.urgency === 'idle' ? 1 : 0);
       rollup.urgency = moreUrgent(rollup.urgency, moreUrgent(kid.urgency, kid.rollup.urgency));
     }
-    const isChief = headId === cosHead;
+    const isRoot = headId === rootHead;
     return {
       id: tip.id,
       chainIds: chain.members.map((m) => m.id),
       title: tip.title?.trim() || 'Untitled',
       goal: (head.sourceRef || tip.sourceRef || '').trim(),
-      chiefOrchestrator: isChief,
+      rootOrchestrator: isRoot,
       parentId: parentTipId,
-      implicitParent: !isChief && parentChain.get(headId) === null,
+      implicitParent: !isRoot && parentChain.get(headId) === null,
       depth,
       status: tip.status,
       urgency: own.urgency,
@@ -304,7 +304,7 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
     };
   };
 
-  if (cosHead) return [build(cosHead, 0, null, new Set())];
+  if (rootHead) return [build(rootHead, 0, null, new Set())];
   return (childrenOf.get(null) ?? [])
     .sort((a, b) => byCreated(chains.get(a)!.members[0]!, chains.get(b)!.members[0]!))
     .map((id) => build(id, 1, null, new Set()));
@@ -377,7 +377,7 @@ export function findOrgNode(roots: readonly OrgTreeNode[], id: string): OrgTreeN
   return null;
 }
 
-/** Every orchestrator node in the forest (Chief Orchestrator included). */
+/** Every orchestrator node in the forest (Chief of Staff included). */
 export function flattenOrgTree(roots: readonly OrgTreeNode[]): OrgTreeNode[] {
   const out: OrgTreeNode[] = [];
   const walk = (nodes: readonly OrgTreeNode[]) => {
@@ -395,9 +395,9 @@ export function orgDepthOf(roots: readonly OrgTreeNode[], id: string): number | 
   return findOrgNode(roots, id)?.depth ?? null;
 }
 
-/** Live orchestrators in the org (Chief Orchestrator excluded, quota chains counted once). */
+/** Live orchestrators in the org (Chief of Staff excluded, quota chains counted once). */
 export function orgOrchestratorCount(roots: readonly OrgTreeNode[]): number {
-  return flattenOrgTree(roots).filter((n) => !n.chiefOrchestrator).length;
+  return flattenOrgTree(roots).filter((n) => !n.rootOrchestrator).length;
 }
 
 /**
@@ -424,13 +424,13 @@ export function createOrchestratorBlockedReason(
 /**
  * Display name of the orchestrator this chat reports to, for the turn reminder.
  * Skips quota continuations (their parent link is the earlier self). Null for
- * the Chief Orchestrator and for parentless orchestrators (they report to it in views).
+ * the Chief of Staff and for parentless orchestrators (they report to it in views).
  */
 export function orgReportsToName(
   thread: OrgThread,
   find: (id: string) => OrgThread | null | undefined,
 ): string | null {
-  if (thread.chiefOrchestrator) return null;
+  if (thread.rootOrchestrator) return null;
   let head: OrgThread = thread;
   const seen = new Set<string>([head.id]);
   for (let hop = 0; hop < 64; hop++) {

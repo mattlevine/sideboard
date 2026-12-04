@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '@sideboard-ai/core';
-import { buildOrgTree, confirmChiefOrchestratorArchive, findOrgNode, orgRollupBadge, orgRosterChildren } from './org-chart';
+import { buildOrgTree, confirmRootOrchestratorArchive, findOrgNode, orgRollupBadge, orgRosterChildren } from './org-chart';
 
 let n = 0;
 function row(id: string, over: Partial<Thread> = {}): Thread {
@@ -37,14 +37,14 @@ describe('org-chart', () => {
     expect(orgRosterChildren(threads, tip).map((t) => t.id).sort()).toEqual(['w1', 'w2']);
   });
 
-  it('confirms before archiving the Chief Orchestrator only', () => {
-    const threads = [row('chief', { chiefOrchestrator: true }), row('m')];
+  it('confirms before archiving the Chief of Staff only', () => {
+    const threads = [row('top', { rootOrchestrator: true }), row('m')];
     const asked: string[] = [];
     const no = (m: string) => (asked.push(m), false);
-    expect(confirmChiefOrchestratorArchive(['m'], threads, no)).toBe(true);
+    expect(confirmRootOrchestratorArchive(['m'], threads, no)).toBe(true);
     expect(asked).toHaveLength(0);
-    expect(confirmChiefOrchestratorArchive(['chief'], threads, no)).toBe(false);
-    expect(asked[0]).toMatch(/Chief Orchestrator/);
+    expect(confirmRootOrchestratorArchive(['top'], threads, no)).toBe(false);
+    expect(asked[0]).toMatch(/Chief of Staff/);
   });
 
   it('rollup badge counts and picks the most urgent', () => {

@@ -208,8 +208,8 @@ function projectProfilePlaybookBlock(): string {
   return formatProjectProfilePlaybookLines(projects);
 }
 
-/** Standing brief for the Chief Orchestrator, repeated every turn. */
-export const CHIEF_ORCHESTRATOR_ROLE_LINE =
+/** Standing brief for the Chief of Staff, repeated every turn. */
+export const ROOT_ORCHESTRATOR_ROLE_LINE =
   `- You are the ${TOP_CHAT_LABEL}: the orchestrator at the top of the org chart. You know the whole fleet — call list_org for "what's going on?" and answer from it. Delegate: send_to_chat the orchestrator that owns the goal, or create_orchestrator when none does (a quick one-off ticket can go straight to create_workspace). Do not do coding work yourself and do not ask workspaces to report to you when an orchestrator owns them.`;
 
 /**
@@ -221,16 +221,16 @@ export const CHIEF_ORCHESTRATOR_ROLE_LINE =
 export function coordinatorTurnReminder(opts: {
   parentId: string;
   goal?: string;
-  /** This chat is the Chief Orchestrator (top of the org chart). */
-  chiefOrchestrator?: boolean;
+  /** This chat is the Chief of Staff (top of the org chart). */
+  rootOrchestrator?: boolean;
   /** Display name of the orchestrator this chat reports to, when it has one. */
   reportsTo?: string | null;
 }): string {
   const goal = opts.goal?.trim();
   // Budget: this block rides on every turn. Plain orchestrators get delegation
-  // rules from AGENTS.md; only the Chief Orchestrator carries a standing brief.
-  const role = opts.chiefOrchestrator
-    ? CHIEF_ORCHESTRATOR_ROLE_LINE
+  // rules from AGENTS.md; only the Chief of Staff carries a standing brief.
+  const role = opts.rootOrchestrator
+    ? ROOT_ORCHESTRATOR_ROLE_LINE
     : opts.reportsTo
       ? `- You are an orchestrator reporting to ${opts.reportsTo}.`
       : null;
@@ -256,7 +256,7 @@ export function coordinatorTurnReminderFor(
   return coordinatorTurnReminder({
     parentId: thread.id,
     goal: thread.sourceRef || thread.title,
-    chiefOrchestrator: Boolean(thread.chiefOrchestrator),
+    rootOrchestrator: Boolean(thread.rootOrchestrator),
     reportsTo: orgReportsToName(thread, find),
   });
 }

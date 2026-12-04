@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Seed a DEV Sideboard data dir with an example org chart:
- * Chief Orchestrator → Orchestrators → workspaces → agents, covering every UI state
+ * Chief of Staff → Orchestrators → workspaces → agents, covering every UI state
  * (running, blocked, idle, error, archived, quota chain, legacy parentless,
  * fork grandchild, 2-layer PR stack, depth 3).
  *
@@ -69,7 +69,7 @@ console.log(`Data dir: ${dataDir}`);
 const distEntry = join(repoRoot, 'packages', 'core', 'dist', 'index.js');
 if (!existsSync(distEntry)) throw new Error('Build core first: pnpm --filter @sideboard-ai/core build');
 const core = await import(pathToFileURL(distEntry).href);
-const { createEmptyThread, writeThread, readThread, updateThread, deleteThreadRecord, ensureChiefOrchestrator, createGlobalChat } = core;
+const { createEmptyThread, writeThread, readThread, updateThread, deleteThreadRecord, ensureRootOrchestrator, createGlobalChat } = core;
 
 function readManifest() {
   return existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null;
@@ -99,7 +99,7 @@ function reset() {
     }
     rmSync(join(dataDir, 'threads', `${id}.live.json`), { force: true });
   }
-  if (m.chiefSeeded && readThread(m.chiefSeeded)) updateThread(m.chiefSeeded, { messages: [] });
+  if (m.rootSeeded && readThread(m.rootSeeded)) updateThread(m.rootSeeded, { messages: [] });
   for (const pid of m.keeperPids) killPid(pid);
   rmSync(join(dataDir, 'demo-repos'), { recursive: true, force: true });
   rmSync(join(dataDir, 'demo-worktrees'), { recursive: true, force: true });
@@ -114,7 +114,7 @@ if (flag('--reset')) {
 if (readManifest()) reset();
 
 // ---------------------------------------------------------------- helpers
-const manifest = { threadIds: [], keeperPids: [], chiefSeeded: null };
+const manifest = { threadIds: [], keeperPids: [], rootSeeded: null };
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: 'pipe' }).toString().trim();
 const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
 const msg = (role, text, minAgo, extra = {}) => ({ role, text, ts: ago(minAgo), ...extra });
@@ -205,16 +205,16 @@ const billingRepo = makeRepo('billing-service', {
   'db/schema.sql': 'create table invoices (id serial primary key);\n',
 });
 
-// ------------------------------------------------------- Chief Orchestrator
-const chief = ensureChiefOrchestrator();
-if (!chief.messages.length && !chief.sessionId) {
-  manifest.chiefSeeded = chief.id;
+// ------------------------------------------------------- Chief of Staff
+const top = ensureRootOrchestrator();
+if (!top.messages.length && !top.sessionId) {
+  manifest.rootSeeded = top.id;
 } else {
-  console.log(`Chief Orchestrator ${chief.id} already has history; leaving its messages alone.`);
+  console.log(`Chief of Staff ${top.id} already has history; leaving its messages alone.`);
 }
 
 // --------------------------------------------------------------- orchestrators
-const phone = orchestrator('Phone sync', 'Make phone ↔ Mac sync survive flaky networks: retry queue, conflict banner, no lost edits.', chief.id, {
+const phone = orchestrator('Phone sync', 'Make phone ↔ Mac sync survive flaky networks: retry queue, conflict banner, no lost edits.', top.id, {
   status: 'running',
   ...keeper(),
   messages: [
@@ -223,7 +223,7 @@ const phone = orchestrator('Phone sync', 'Make phone ↔ Mac sync survive flaky 
     msg('user', 'Conflict banner looks stuck, can you try the other approach in a fork?', 8),
   ],
 });
-const review = orchestrator('Review queue', 'Pick up eng-review PRs in order and leave reviews in chat for the user to approve.', chief.id, {
+const review = orchestrator('Review queue', 'Pick up eng-review PRs in order and leave reviews in chat for the user to approve.', top.id, {
   agentBlock: {
     reason: 'Two PRs touch billing — review #212 or #215 first?',
     source: 'ask_user',
@@ -235,7 +235,7 @@ const review = orchestrator('Review queue', 'Pick up eng-review PRs in order and
     msg('agent', 'Two PRs touch billing — review #212 or #215 first?', 4),
   ],
 });
-const billing = orchestrator('Billing v2', 'Ship usage-based billing: schema, API, and a safe backfill of old invoices.', chief.id, {
+const billing = orchestrator('Billing v2', 'Ship usage-based billing: schema, API, and a safe backfill of old invoices.', top.id, {
   messages: [
     msg('user', 'Plan and run Billing v2.', 180),
     msg('agent', 'Schema and API are a 2-layer PR stack. Migrations are big enough for their own orchestrator, which opened a Backfill orchestrator for the invoice backfill.', 170),
@@ -247,7 +247,7 @@ const migrations = orchestrator('Billing migrations', 'Own every billing data mi
 const backfill = orchestrator('Backfill', 'Backfill historical invoices into the v2 tables, in batches, with a dry run first.', migrations.id, {
   messages: [msg('user', 'Run the invoice backfill dry run.', 30), msg('agent', 'Dry run is running in the backfill workspace.', 29)],
 });
-const release = orchestrator('Release', 'Cut v0.2: changelog, notarized Mac build, npm publish.', chief.id, {
+const release = orchestrator('Release', 'Cut v0.2: changelog, notarized Mac build, npm publish.', top.id, {
   messages: [msg('user', 'Cut v0.2.', 300), msg('agent', 'Started notarization. Claude hit its session limit; continuing on Codex.', 240)],
 });
 const releaseTip = orchestrator('Release', release.sourceRef, release.id, {
@@ -290,10 +290,10 @@ ws({ repo: phoneRepo, slug: 'release-changelog', title: 'release: changelog', pa
 ws({ repo: phoneRepo, slug: 'docs-cleanup', title: 'docs: remove stale guides', parent: legacy.id,
   messages: [msg('user', 'Delete guides that point at removed commands.', 1985)] });
 
-// ------------------------------------------------ Chief Orchestrator transcript
-if (manifest.chiefSeeded) {
+// ------------------------------------------------ Chief of Staff transcript
+if (manifest.rootSeeded) {
   const link = (t) => `[${t.title}](sideboard://chat/${t.id})`;
-  updateThread(chief.id, {
+  updateThread(top.id, {
     messages: [
       msg('user', "What's going on?", 6),
       agentReply([
@@ -303,7 +303,7 @@ if (manifest.chiefSeeded) {
         `- ${link(billing)} orchestrator is idle: schema → API stack is open; ${link(backfill)} orchestrator is running the invoice dry run.`,
         `- ${link(releaseTip)} orchestrator continued on Codex after a session limit; changelog is open.`,
         `- ${link(legacy)} is an older chat with no parent; it reports to me in the org chart.`,
-      ].join('\n'), 5, [tool('mcp__sideboard__list_org', {}, '{"chiefOrchestratorId":"…","org":[…]}')]),
+      ].join('\n'), 5, [tool('mcp__sideboard__list_org', {}, '{"rootOrchestratorId":"…","org":[…]}')]),
       msg('user', 'Answer the review question: #212 first.', 2),
       msg('agent', `That question is for you in ${link(review)} — open it and pick #212 there so it carries on.`, 1),
     ],

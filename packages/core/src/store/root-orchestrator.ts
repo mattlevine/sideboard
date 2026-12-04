@@ -1,4 +1,4 @@
-import { isChiefOrchestratorThread } from '../orchestrator/org-tree.js';
+import { isRootOrchestratorThread } from '../orchestrator/org-tree.js';
 import { TOP_CHAT_LABEL } from '../orchestrator/top-chat-label.js';
 import type { Thread } from '../types/thread.js';
 import { resolveOrchestratorDefaults } from './app-settings.js';
@@ -9,45 +9,45 @@ import { listThreads, updateThread } from './thread-store.js';
  * Goal on `sourceRef` (the coordinator turn reminder repeats it every turn,
  * so it survives compaction and new sessions).
  */
-export const CHIEF_ORCHESTRATOR_GOAL = `${TOP_CHAT_LABEL}: know the whole fleet, answer "what's going on?", and delegate work to the right orchestrator (or create one). Do not do coding work yourself.`;
+export const ROOT_ORCHESTRATOR_GOAL = `${TOP_CHAT_LABEL}: know the whole fleet, answer "what's going on?", and delegate work to the right orchestrator (or create one). Do not do coding work yourself.`;
 
-function liveChiefs(): Thread[] {
+function liveRoots(): Thread[] {
   return listThreads({ includeArchived: false })
-    .filter((t) => t.status !== 'archived' && isChiefOrchestratorThread(t))
+    .filter((t) => t.status !== 'archived' && isRootOrchestratorThread(t))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
-/** The live Chief Orchestrator, if any. Never creates. */
-export function findChiefOrchestrator(): Thread | null {
-  const chiefs = liveChiefs();
+/** The live Chief of Staff, if any. Never creates. */
+export function findRootOrchestrator(): Thread | null {
+  const roots = liveRoots();
   // A quota continuation moves the flag to the new tip; prefer a chat that
   // is not the source of another flagged continuation.
-  const continuedFrom = new Set(chiefs.map((t) => t.quotaContinuedFromId).filter(Boolean));
-  return chiefs.find((t) => !continuedFrom.has(t.id)) ?? chiefs[0] ?? null;
+  const continuedFrom = new Set(roots.map((t) => t.quotaContinuedFromId).filter(Boolean));
+  return roots.find((t) => !continuedFrom.has(t.id)) ?? roots[0] ?? null;
 }
 
 /**
- * Find or lazily create the singleton Chief Orchestrator. Sync find + create is
+ * Find or lazily create the singleton Chief of Staff. Sync find + create is
  * atomic on one event loop; the desktop and an MCP child can still race, so
  * re-check after create and drop the flag from the newer duplicate.
  */
-export function ensureChiefOrchestrator(): Thread {
-  const existing = findChiefOrchestrator();
+export function ensureRootOrchestrator(): Thread {
+  const existing = findRootOrchestrator();
   if (existing) return existing;
   const defaults = resolveOrchestratorDefaults();
   const created = createGlobalChat({
     title: TOP_CHAT_LABEL,
-    sourceRef: CHIEF_ORCHESTRATOR_GOAL,
+    sourceRef: ROOT_ORCHESTRATOR_GOAL,
     agent: defaults.agent,
     model: defaults.model,
     effort: defaults.effort,
     fast: defaults.fast,
     parentThreadId: null,
-    chiefOrchestrator: true,
+    rootOrchestrator: true,
   });
-  const winner = liveChiefs()[0] ?? created;
+  const winner = liveRoots()[0] ?? created;
   if (winner.id !== created.id) {
-    updateThread(created.id, { chiefOrchestrator: false, status: 'archived' });
+    updateThread(created.id, { rootOrchestrator: false, status: 'archived' });
     return winner;
   }
   return created;
@@ -55,8 +55,8 @@ export function ensureChiefOrchestrator(): Thread {
 
 /**
  * Parent for a new orchestrator created from the UI, the phone, or MCP without an
- * explicit parent: the Chief Orchestrator (created on first need).
+ * explicit parent: the Chief of Staff (created on first need).
  */
 export function defaultOrchestratorParentId(): string {
-  return ensureChiefOrchestrator().id;
+  return ensureRootOrchestrator().id;
 }

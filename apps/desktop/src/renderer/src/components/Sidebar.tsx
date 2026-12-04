@@ -32,7 +32,7 @@ import type { NewChatTabOptions } from './ChatTabs';
 import { ProjectsBrowserModal } from './ProjectsBrowserModal';
 import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
-import { ChiefOrchestratorRow, OrgRollupBadge } from './ChiefOrchestratorRow';
+import { RootOrchestratorRow, OrgRollupBadge } from './RootOrchestratorRow';
 import { buildOrgTree, findOrgNode } from '../lib/org-chart';
 import { TOP_CHAT_LABEL } from '@sideboard/org-tree';
 
@@ -149,21 +149,21 @@ export function Sidebar({
 
   // Org chart: top chat pinned on top; its quota chain stays off the Orchestrators card.
   const orgRoots = useMemo(() => buildOrgTree(threads), [threads]);
-  const chiefNode = orgRoots.find((n) => n.chiefOrchestrator) ?? null;
-  const chiefThread = chiefNode ? (threads.find((t) => t.id === chiefNode.id) ?? null) : null;
-  const chiefChainIds = useMemo(() => new Set(chiefNode?.chainIds ?? []), [chiefNode]);
+  const rootNode = orgRoots.find((n) => n.rootOrchestrator) ?? null;
+  const rootThread = rootNode ? (threads.find((t) => t.id === rootNode.id) ?? null) : null;
+  const rootChainIds = useMemo(() => new Set(rootNode?.chainIds ?? []), [rootNode]);
 
   const globalThreads = useMemo(() => {
     return threads
       .filter((t) => {
         if (t.repoPath !== GLOBAL_WORKSPACE_ID) return false;
-        if (chiefChainIds.has(t.id)) return false;
+        if (rootChainIds.has(t.id)) return false;
         if (!q) return true;
         const hay = `${t.title} ${t.agent} global orchestration orchestrator`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  }, [threads, q, chiefChainIds]);
+  }, [threads, q, rootChainIds]);
 
   const byRepo = useMemo(() => {
     const byCheckout = new Map<string, Thread[]>();
@@ -332,11 +332,11 @@ export function Sidebar({
           TOP_CHAT_LABEL.toLowerCase().includes(q) ||
           'global'.includes(q)) && (
           <div className="workspace-group sidebar-orchestration">
-            <ChiefOrchestratorRow
-              thread={chiefThread}
-              node={chiefNode}
+            <RootOrchestratorRow
+              thread={rootThread}
+              node={rootNode}
               selectedId={selectedId}
-              active={view === 'thread' && chiefChainIds.has(selectedId ?? '')}
+              active={view === 'thread' && rootChainIds.has(selectedId ?? '')}
               onSelect={onSelect}
             />
             {globalThreads.length === 0 || !orchPrimary ? (

@@ -35,7 +35,7 @@ export function isOrchestratorThread(
 }
 
 /** Short label for crowded UI (tabs, board rows). */
-export function threadDisplayTitle(thread: Pick<Thread, 'title' | 'sourceType' | 'sourceRef' | 'chiefOrchestrator'>): string {
-  if (thread.chiefOrchestrator) return TOP_CHAT_LABEL;
+export function threadDisplayTitle(thread: Pick<Thread, 'title' | 'sourceType' | 'sourceRef' | 'rootOrchestrator'>): string {
+  if (thread.rootOrchestrator) return TOP_CHAT_LABEL;
   return thread.title?.trim() || 'Untitled';
 }

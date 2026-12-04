@@ -149,7 +149,7 @@ export function OrgChart({
               {open ? '▾' : '▸'}
             </span>
             <span className="thread-meta">
-              {node.chiefOrchestrator ? 'Org chart' : 'Orchestrators'} · {reports} report{reports === 1 ? '' : 's'}
+              {node.rootOrchestrator ? 'Org chart' : 'Orchestrators'} · {reports} report{reports === 1 ? '' : 's'}
             </span>
             {node.rollup.blocked > 0 ? (
               <span className="child-chip-needs" title="Orchestrators or workspaces below that are blocked or failed">

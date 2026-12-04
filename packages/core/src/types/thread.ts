@@ -235,8 +235,8 @@ export interface Thread {
   quotaContinuedFromId?: string | null;
   /** Continuations created from this chat, oldest first — wakes follow these, not a store scan. */
   quotaContinuationIds?: string[];
-  /** Top of the org chart: Chief Orchestrator → Orchestrators → workspaces (`store/chief-orchestrator.ts`). */
-  chiefOrchestrator?: boolean;
+  /** Top of the org chart: Chief of Staff → Orchestrators → workspaces (`store/root-orchestrator.ts`). */
+  rootOrchestrator?: boolean;
   mcpAppModelContext?: string | null;
 }
 

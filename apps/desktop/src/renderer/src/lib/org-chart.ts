@@ -2,7 +2,7 @@ import type { Thread } from '@sideboard-ai/core';
 import {
   buildOrgTree,
   findOrgNode,
-  isChiefOrchestratorThread,
+  isRootOrchestratorThread,
   isOrgOrchestratorThread,
   type OrgTreeNode,
   type OrgUrgency,
@@ -10,7 +10,7 @@ import {
 } from '@sideboard/org-tree';
 
 export type { OrgTreeNode, OrgUrgency };
-export { buildOrgTree, findOrgNode, isChiefOrchestratorThread };
+export { buildOrgTree, findOrgNode, isRootOrchestratorThread };
 
 /**
  * Workspace chats on an orchestrator's Agents roster: children of any chat in its
@@ -29,13 +29,13 @@ export function orgRosterChildren(threads: readonly Thread[], selected: Thread):
   );
 }
 
-/** UI archive of the Chief Orchestrator needs an explicit yes. */
-export function confirmChiefOrchestratorArchive(
+/** UI archive of the Chief of Staff needs an explicit yes. */
+export function confirmRootOrchestratorArchive(
   ids: readonly string[],
   threads: readonly Thread[],
   confirm: (message: string) => boolean = (m) => window.confirm(m),
 ): boolean {
-  const hit = threads.some((t) => ids.includes(t.id) && isChiefOrchestratorThread(t));
+  const hit = threads.some((t) => ids.includes(t.id) && isRootOrchestratorThread(t));
   if (!hit) return true;
   return confirm(
     `Archive the ${TOP_CHAT_LABEL}? Orchestrators keep working and a new ${TOP_CHAT_LABEL} is created the next time you open it.`,

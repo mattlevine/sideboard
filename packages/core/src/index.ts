@@ -78,7 +78,7 @@ export {
 } from './store/desktop-host.js';
 export * from './store/workspaces.js';
 export * from './store/global-workspace.js';
-export * from './store/chief-orchestrator.js';
+export * from './store/root-orchestrator.js';
 export * from './orchestrator/org-tree.js';
 export * from './git/run.js';
 export * from './git/gh-errors.js';
