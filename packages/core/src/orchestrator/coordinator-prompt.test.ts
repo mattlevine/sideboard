@@ -193,6 +193,27 @@ describe('coordinator-prompt', () => {
     expect(text.length).toBeLessThan(900);
   });
 
+  it('turn reminder carries the Chief of Staff brief every turn', () => {
+    const text = coordinatorTurnReminder({ parentId: 'cos-1', chiefOfStaff: true });
+    expect(text).toContain('You are the Chief of Staff');
+    expect(text).toContain('list_org');
+    expect(text).toContain('create_manager');
+    expect(text).toContain('Do not do coding work yourself');
+    expect(text.length).toBeLessThan(1400);
+  });
+
+  it('turn reminder names the manager this chat reports to', () => {
+    const text = coordinatorTurnReminder({ parentId: 'm-1', reportsTo: 'Reviews manager' });
+    expect(text).toContain('You are a manager reporting to Reviews manager.');
+    expect(text).not.toContain('Chief of Staff:');
+  });
+
+  it('fleet playbook documents managers', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('create_manager');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('list_org');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Chief of Staff');
+  });
+
   it('fleet playbook tells coordinators how to read child spend', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('costUsd');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('not the Claude session total');

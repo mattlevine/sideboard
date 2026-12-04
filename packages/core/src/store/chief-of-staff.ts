@@ -1,0 +1,64 @@
+import { isChiefOfStaffThread } from '../orchestrator/org-tree.js';
+import type { Thread } from '../types/thread.js';
+import { resolveOrchestratorDefaults } from './app-settings.js';
+import { createGlobalChat } from './global-workspace.js';
+import { listThreads, updateThread } from './thread-store.js';
+
+export const CHIEF_OF_STAFF_TITLE = 'Chief of Staff';
+
+/**
+ * Goal on `sourceRef` (the coordinator turn reminder repeats it every turn,
+ * so it survives compaction and new sessions).
+ */
+export const CHIEF_OF_STAFF_GOAL =
+  'Chief of Staff: know the whole fleet, answer "what\'s going on?", and delegate work to the right manager (or create one). Do not do coding work yourself.';
+
+function liveChiefs(): Thread[] {
+  return listThreads({ includeArchived: false })
+    .filter((t) => t.status !== 'archived' && isChiefOfStaffThread(t))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+}
+
+/** The live Chief of Staff, if any. Never creates. */
+export function findChiefOfStaff(): Thread | null {
+  const chiefs = liveChiefs();
+  // A quota continuation moves the flag to the new tip; prefer a chat that
+  // is not the source of another flagged continuation.
+  const continuedFrom = new Set(chiefs.map((t) => t.quotaContinuedFromId).filter(Boolean));
+  return chiefs.find((t) => !continuedFrom.has(t.id)) ?? chiefs[0] ?? null;
+}
+
+/**
+ * Find or lazily create the singleton Chief of Staff. Sync find + create is
+ * atomic on one event loop; the desktop and an MCP child can still race, so
+ * re-check after create and drop the flag from the newer duplicate.
+ */
+export function ensureChiefOfStaff(): Thread {
+  const existing = findChiefOfStaff();
+  if (existing) return existing;
+  const defaults = resolveOrchestratorDefaults();
+  const created = createGlobalChat({
+    title: CHIEF_OF_STAFF_TITLE,
+    sourceRef: CHIEF_OF_STAFF_GOAL,
+    agent: defaults.agent,
+    model: defaults.model,
+    effort: defaults.effort,
+    fast: defaults.fast,
+    parentThreadId: null,
+    chiefOfStaff: true,
+  });
+  const winner = liveChiefs()[0] ?? created;
+  if (winner.id !== created.id) {
+    updateThread(created.id, { chiefOfStaff: false, status: 'archived' });
+    return winner;
+  }
+  return created;
+}
+
+/**
+ * Parent for a new manager created from the UI, the phone, or MCP without an
+ * explicit parent: the Chief of Staff (created on first need).
+ */
+export function defaultManagerParentId(): string {
+  return ensureChiefOfStaff().id;
+}

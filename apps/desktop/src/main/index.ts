@@ -164,7 +164,7 @@ import {
   bootstrapSystemCa,
   startOrchestration,
   createGlobalChat,
-  ensureCloudCoordinator,
+  ensureCloudCoordinator, ensureChiefOfStaff, defaultManagerParentId,
   hasConductorHook,
   getRepoSetupInfo,
   threadsDir,
@@ -1494,7 +1494,7 @@ function registerIpc(): void {
         planMode?: boolean;
         attachments?: ThreadAttachment[];
       },
-    ) => startOrchestration(opts),
+    ) => startOrchestration({ ...opts, parentThreadId: defaultManagerParentId() }),
   );
   ipcMain.handle('listSchedules', () => listSchedules());
   ipcMain.handle('listOrder', () => listOrderBoard());
@@ -1546,11 +1546,10 @@ function registerIpc(): void {
         planMode?: boolean;
         attachments?: ThreadAttachment[];
       },
-    ) => createGlobalChat(opts),
+    ) => createGlobalChat({ ...opts, parentThreadId: defaultManagerParentId() }),
   );
-  ipcMain.handle('ensureCloudCoordinator', (_e, agent: AgentKind) =>
-    ensureCloudCoordinator(agent),
-  );
+  ipcMain.handle('ensureChiefOfStaff', () => ensureChiefOfStaff());
+  ipcMain.handle('ensureCloudCoordinator', (_e, agent: AgentKind) => ensureCloudCoordinator(agent));
   ipcMain.handle('stopThread', (_e, ref: string) =>
     orch.stop(ref, { clearQueue: false }),
   );

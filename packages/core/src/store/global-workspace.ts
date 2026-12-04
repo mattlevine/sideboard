@@ -112,6 +112,8 @@ export interface CreateGlobalChatOpts {
   planMode?: boolean;
   attachments?: ThreadAttachment[];
   parentThreadId?: string | null;
+  /** Flag the singleton Chief of Staff (only `ensureChiefOfStaff` sets this). */
+  chiefOfStaff?: boolean;
 }
 
 /** Soccer-team slugs already used by active threads (orchestration + worktrees). */
@@ -170,6 +172,7 @@ export function createGlobalChat(opts: CreateGlobalChatOpts): Thread {
       opts.attachments ?? [],
     ),
     parentThreadId: opts.parentThreadId ?? null,
+    ...(opts.chiefOfStaff ? { chiefOfStaff: true } : {}),
     status: 'idle',
   });
   writeThread(thread);
