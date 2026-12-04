@@ -1957,20 +1957,25 @@ body.resizing-panels webview {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: clip;
+  /* One scroller: Orchestration scrolls off, then the Projects header sticks. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px;
 }
 
 .sidebar-pinned {
-  flex: 0 1 auto;
-  max-height: 42%;
-  min-height: 0;
   min-width: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+}
+
+/* Projects header + filter: a direct child of .thread-list so sticky spans the whole list. */
+.sidebar-projects-sticky {
+  position: sticky;
+  /* Sticky insets by .thread-list's 8px padding; pull up so rows don't peek above it. */
+  top: -8px;
+  margin-top: -8px;
+  padding-top: 8px;
+  z-index: 3;
   background: var(--bg-elevated);
 }
 
@@ -1981,14 +1986,6 @@ body.resizing-panels webview {
 
 .sidebar-projects {
   min-width: 0;
-}
-
-.thread-list .sidebar-projects {
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .worktree-sort-menu button {
@@ -2443,7 +2440,7 @@ body.resizing-panels webview {
 
 .thread-item.selected {
   /* Use the reserved 1px border — outline paints outside the box and is
-     clipped by .sidebar-projects overflow-x: hidden. */
+     clipped by .thread-list overflow-x: hidden. */
   border-color: var(--accent-dim);
 }
 

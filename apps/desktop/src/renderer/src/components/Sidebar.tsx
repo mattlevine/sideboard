@@ -395,7 +395,10 @@ export function Sidebar({
             )}
           </div>
         )}
+        </div>
 
+        {/* Sticky in .thread-list (the one scroller): stays pinned once Orchestration scrolls off. */}
+        <div className="sidebar-projects-sticky">
         <div className="projects-header">
           <button
             type="button"
@@ -476,7 +479,6 @@ export function Sidebar({
             ) : null}
           </div>
         )}
-        </div>
 
         {tagFilters.length > 0 && !filterOpen ? (
           <div className="sidebar-tag-filter">
@@ -506,6 +508,7 @@ export function Sidebar({
             ) : null}
           </div>
         ) : null}
+        </div>
 
         <div className="sidebar-projects">
         {visibleRepos.length === 0 && (
