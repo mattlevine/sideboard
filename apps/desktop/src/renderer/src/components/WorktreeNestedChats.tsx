@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { Thread } from '@sideboard-ai/core';
 import { personNeedsYouBlock } from '@sideboard/home-board';
 import { nestedChatDisplayTitle } from '../lib/nested-chat-title';
@@ -25,6 +25,7 @@ export function WorktreeNestedChats({
   onMarkUnread,
   onRenameChat,
   onCloseChat,
+  renderBadge,
 }: {
   chats: Thread[];
   worktreeKey: string;
@@ -36,6 +37,7 @@ export function WorktreeNestedChats({
   onMarkUnread?: (thread: Thread) => void;
   onRenameChat?: (id: string, title: string) => void;
   onCloseChat?: (thread: Thread) => void;
+  renderBadge?: (chat: Thread) => ReactNode;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -212,6 +214,7 @@ export function WorktreeNestedChats({
                 {chatTitle}
               </span>
             )}
+            {!renaming && renderBadge ? renderBadge(chat) : null}
             {onCloseChat ? (
               <button
                 type="button"

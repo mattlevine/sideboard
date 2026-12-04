@@ -45,6 +45,7 @@ import { ThreadPanel } from './components/ThreadPanel';
 import { CreateModal } from './components/CreateModal';
 import { CreateProcessingOverlay } from './components/CreateProcessingOverlay';
 import { ConnectedOrchestratorBar, OrchestratorPanel } from './components/OrchestratorPanel';
+import { confirmChiefOfStaffArchive, orgRosterChildren } from './lib/org-chart';
 import { GlobalBoard } from './components/GlobalBoard';
 import { AutomationsView } from './components/AutomationsView';
 import { RightSidebar } from './components/RightSidebar';
@@ -875,9 +876,10 @@ export function App() {
   usePhoneOpenFile(selectedId, selected?.worktreePath, (id) => onSelect(id, false), openFile, revealDirectoryInFiles);
   usePhoneSelectArtifact((id) => onSelect(id, false));
 
+  const orgThreads = useMemo(() => [...threads, ...archived], [threads, archived]);
   const children = useMemo(
-    () => (selected ? threads.filter((t) => t.parentThreadId === selected.id) : []),
-    [threads, selected],
+    () => (selected ? orgRosterChildren(orgThreads, selected) : []),
+    [orgThreads, selected],
   );
 
   const worktreeChats = useMemo(() => {
@@ -1012,7 +1014,7 @@ export function App() {
     meta?: { title?: string; removesWorktree?: boolean },
   ) {
     const uniqueIds = [...new Set(ids.filter(Boolean))];
-    if (uniqueIds.length === 0) return;
+    if (uniqueIds.length === 0 || !confirmChiefOfStaffArchive(uniqueIds, threads)) return;
 
     const first =
       threads.find((t) => t.id === uniqueIds[0]) ??
@@ -1362,6 +1364,7 @@ export function App() {
               key={selected.id}
               thread={selected}
               childThreads={children}
+              orgThreads={orgThreads}
               worktreeChats={worktreeChats}
               onRefresh={() => void refresh()}
               onSelectChild={(id) => {

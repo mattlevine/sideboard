@@ -116,6 +116,10 @@ export default defineConfig({
           __dirname,
           '../../packages/core/src/board/home-board.ts',
         ),
+        '@sideboard/org-tree': resolve(
+          __dirname,
+          '../../packages/core/src/orchestrator/org-tree.ts',
+        ),
         '@sideboard/order-view': resolve(
           __dirname,
           '../../packages/core/src/order/order-view.ts',

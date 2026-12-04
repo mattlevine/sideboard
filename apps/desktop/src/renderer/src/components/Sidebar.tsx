@@ -32,6 +32,8 @@ import type { NewChatTabOptions } from './ChatTabs';
 import { ProjectsBrowserModal } from './ProjectsBrowserModal';
 import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
+import { ChiefOfStaffRow, OrgRollupBadge } from './ChiefOfStaffRow';
+import { buildOrgTree, findOrgNode } from '../lib/org-chart';
 
 interface Props {
   threads: Thread[];
@@ -144,16 +146,23 @@ export function Sidebar({
   const deferredFilter = useDeferredValue(filter);
   const q = deferredFilter.trim().toLowerCase();
 
+  // Org chart: Chief of Staff pinned on top; its quota chain stays off the Managers card.
+  const orgRoots = useMemo(() => buildOrgTree(threads), [threads]);
+  const cosNode = orgRoots.find((n) => n.chiefOfStaff) ?? null;
+  const cosThread = cosNode ? (threads.find((t) => t.id === cosNode.id) ?? null) : null;
+  const cosChainIds = useMemo(() => new Set(cosNode?.chainIds ?? []), [cosNode]);
+
   const globalThreads = useMemo(() => {
     return threads
       .filter((t) => {
         if (t.repoPath !== GLOBAL_WORKSPACE_ID) return false;
+        if (cosChainIds.has(t.id)) return false;
         if (!q) return true;
-        const hay = `${t.title} ${t.agent} global orchestration`.toLowerCase();
+        const hay = `${t.title} ${t.agent} global orchestration manager`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  }, [threads, q]);
+  }, [threads, q, cosChainIds]);
 
   const byRepo = useMemo(() => {
     const byCheckout = new Map<string, Thread[]>();
@@ -318,41 +327,55 @@ export function Sidebar({
         {(!q ||
           globalThreads.length > 0 ||
           'orchestration'.includes(q) ||
+          'managers'.includes(q) ||
+          'chief of staff'.includes(q) ||
           'global'.includes(q)) && (
           <div className="workspace-group sidebar-orchestration">
+            <ChiefOfStaffRow
+              thread={cosThread}
+              node={cosNode}
+              selectedId={selectedId}
+              active={view === 'thread' && cosChainIds.has(selectedId ?? '')}
+              onSelect={onSelect}
+            />
             {globalThreads.length === 0 || !orchPrimary ? (
               <>
                 <div className="workspace-header">
                   <button
                     type="button"
                     className="workspace-name-btn"
-                    title="Start an orchestration"
+                    title="New manager (reports to the Chief of Staff)"
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
                     <span className="orchestration-glyph" aria-hidden>
                       <OrchestrationIcon size={14} />
                     </span>
-                    <span className="workspace-name">Orchestration</span>
+                    <span className="workspace-name">Managers</span>
                   </button>
                   <button
                     type="button"
                     className="icon-btn"
-                    title="Start an orchestration"
-                    aria-label="Start an orchestration"
+                    title="New manager (reports to the Chief of Staff)"
+                    aria-label="New manager"
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
                     <PlusIcon size={13} />
                   </button>
                 </div>
-                <div className="sidebar-empty-note">No orchestrations yet</div>
+                <div className="sidebar-empty-note">No managers yet</div>
               </>
             ) : (
               <div className="worktree-block">
                 <WorktreeSidebarRow
                   primary={orchPrimary}
                   group={globalThreads}
-                  worktreeLabel="Orchestration"
+                  worktreeLabel="Managers"
                   groupKey={GLOBAL_WORKSPACE_ID}
+                  nestedChatBadge={(chat) => {
+                    // Badge the quota-chain tip only; earlier members are the same manager.
+                    const node = findOrgNode(orgRoots, chat.id);
+                    return node?.id === chat.id ? <OrgRollupBadge node={node} /> : null;
+                  }}
                   githubLogin={githubLogin}
                   active={orchActive}
                   selected={orchSelected}

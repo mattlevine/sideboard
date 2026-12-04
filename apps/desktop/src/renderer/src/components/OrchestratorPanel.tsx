@@ -22,10 +22,14 @@ import { useLiveThread } from '../lib/live-paint-context';
 import { isOrchestratorThread } from '../lib/global-workspace';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
 import { ThreadPanel } from './ThreadPanel';
+import { OrgChart } from './OrgChart';
+import { buildOrgTree, findOrgNode } from '../lib/org-chart';
 
 interface Props {
   thread: Thread;
   childThreads: Thread[];
+  /** Live + archived threads for the org chart (archived only link quota chains). */
+  orgThreads?: Thread[];
   worktreeChats: Thread[];
   onRefresh: () => void;
   onSelectChild: (id: string) => void;
@@ -248,6 +252,7 @@ function ChildAgentChip({
 export function OrchestratorPanel({
   thread,
   childThreads,
+  orgThreads,
   worktreeChats,
   onRefresh,
   onSelectChild,
@@ -363,6 +368,13 @@ export function OrchestratorPanel({
     return parts.join(' · ');
   }, [rosterChildren]);
 
+  const org = useMemo(() => {
+    const roots = buildOrgTree(orgThreads ?? []);
+    const node = findOrgNode(roots, thread.id);
+    const reportsTo = node?.parentId ? findOrgNode(roots, node.parentId) : null;
+    return { node, reportsTo };
+  }, [orgThreads, thread.id]);
+
   const parentQueueCount = thread.queue.length;
   const childList = (
     <div className={`child-list${expanded ? ' is-expanded' : ' is-compact'}`}>
@@ -471,7 +483,12 @@ export function OrchestratorPanel({
           onSelectPrPage={onSelectPrPage}
           onClosePrPage={onClosePrPage}
           onScheduleThis={onScheduleThis}
-          belowTabs={childList}
+          belowTabs={
+            <>
+              <OrgChart node={org.node} reportsTo={org.reportsTo} onSelect={onSelectChild} />
+              {childList}
+            </>
+          }
         />
       </div>
     </div>
