@@ -2,6 +2,7 @@ import type { Thread } from '@sideboard-ai/core';
 import {
   buildOrgTree,
   findOrgNode,
+  flattenOrgTree,
   isRootOrchestratorThread,
   isOrgOrchestratorThread,
   type OrgTreeNode,
@@ -27,6 +28,18 @@ export function orgRosterChildren(threads: readonly Thread[], selected: Thread):
       parents.has(t.parentThreadId) &&
       !isOrgOrchestratorThread(t),
   );
+}
+
+/**
+ * Earlier quota-chain members → their chain tip. The sidebar shows one row per
+ * orchestrator (the tip), the same way the org panel collapses the chain.
+ */
+export function orgChainTipOf(roots: readonly OrgTreeNode[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const node of flattenOrgTree(roots)) {
+    for (const id of node.chainIds) if (id !== node.id) out.set(id, node.id);
+  }
+  return out;
 }
 
 /** UI archive of the Chief of Staff needs an explicit yes. */

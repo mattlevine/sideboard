@@ -1,3 +1,4 @@
+import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { readThread } from '../store/thread-store.js';
 import type { Thread, ThreadStatus } from '../types/thread.js';
 import { resolveOrchestratorAncestor } from './orchestrator-ancestor.js';
@@ -14,13 +15,17 @@ export function chatLink(thread: Pick<Thread, 'id' | 'title'>): string {
   return `[${title}](sideboard://chat/${thread.id})`;
 }
 
-/** `child worktree [X](…)`, plus `(via [P](…))` when X reached the coordinator through a worktree parent. */
+/**
+ * `child worktree [X](…)` (or `child orchestrator` when X is an orchestration
+ * chat), plus `(via [P](…))` when X reached the coordinator through a worktree parent.
+ */
 export function childWorktreeLabel(
-  child: Pick<Thread, 'id' | 'title'>,
+  child: Pick<Thread, 'id' | 'title' | 'sourceType' | 'repoPath'>,
   via?: Pick<Thread, 'id' | 'title'> | null,
 ): string {
   const viaText = via ? ` (via ${chatLink(via)})` : '';
-  return `child worktree ${chatLink(child)}${viaText}`;
+  const kind = isOrchestratorThread(child) ? 'orchestrator' : 'worktree';
+  return `child ${kind} ${chatLink(child)}${viaText}`;
 }
 
 export function childHaltNotice(
@@ -48,8 +53,12 @@ export function shouldNotifyParentOfChildHalt(opts: {
   child: Thread;
   status: ThreadStatus;
   find?: (id: string) => Thread | null | undefined;
+  /** The agent process died on its own (reclaim), not a Stop button / stop command. */
+  crashed?: boolean;
 }): boolean {
   if (!isIncompleteChildStatus(opts.status)) return false;
+  // A stopped orchestrator was stopped by a person; only a crash wakes its parent.
+  if (opts.status === 'stopped' && !opts.crashed && isOrchestratorThread(opts.child)) return false;
   return resolveOrchestratorAncestor(opts.child, opts.find ?? readThread).ok;
 }
 
@@ -73,8 +82,9 @@ export function notifyParentOfChildHalt(
   child: Thread,
   status: ThreadStatus,
   send: (threadId: string, prompt: string) => Promise<unknown>,
+  opts: { crashed?: boolean } = {},
 ): boolean {
-  if (!isIncompleteChildStatus(status)) return false;
+  if (!shouldNotifyParentOfChildHalt({ child, status, crashed: opts.crashed })) return false;
   const ancestor = resolveOrchestratorAncestor(child, readThread);
   if (!ancestor.ok) return false;
   const key = noticeKey(child.id, status);

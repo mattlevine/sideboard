@@ -453,7 +453,7 @@ export async function startMcpServer(): Promise<void> {
   registerPresentSchemaTool(server);
   server.tool(
     'present_files',
-    'Open Sideboard’s Files column (CMS-style file orchestrator: browse, upload, pick). Use datasource=brightsy when the user is logged into Brightsy account storage; datasource=memory for a session-local demo store. Prefer this over claiming a file orchestrator UI is unavailable. Pair with present_schema when editing records that need media.',
+    'Open Sideboard’s Files column (CMS-style file manager: browse, upload, pick). Use datasource=brightsy when the user is logged into Brightsy account storage; datasource=memory for a session-local demo store. Prefer this over claiming a file manager UI is unavailable. Pair with present_schema when editing records that need media.',
     {
       title: z.string().optional().describe('Pane title (default: Files)'),
       datasource: z

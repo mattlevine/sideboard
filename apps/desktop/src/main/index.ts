@@ -1550,8 +1550,9 @@ function registerIpc(): void {
   );
   ipcMain.handle('ensureRootOrchestrator', () => ensureRootOrchestrator());
   ipcMain.handle('ensureCloudCoordinator', (_e, agent: AgentKind) => ensureCloudCoordinator(agent));
+  // A person pressed Stop: never wake the parent orchestrator / Chief of Staff.
   ipcMain.handle('stopThread', (_e, ref: string) =>
-    orch.stop(ref, { clearQueue: false }),
+    orch.stop(ref, { clearQueue: false, notifyParent: false }),
   );
   ipcMain.handle(
     'getDiff',

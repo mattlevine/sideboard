@@ -145,7 +145,7 @@ Helpers: `packages/core/src/listeners/`, `packages/core/src/orchestrator/listene
 | Coordinator playbook | `packages/core/src/orchestrator/coordinator-prompt.ts` |
 | Orchestration thread cap | `packages/core/src/mcp/create-orch-child.ts` |
 | Chief of Staff singleton | `packages/core/src/store/root-orchestrator.ts` |
-| Org chart, orchestrator caps | `packages/core/src/orchestrator/org-tree.ts`, `packages/core/src/mcp/orchestrator-tools.ts` |
+| Org chart, orchestrator caps | `packages/core/src/orchestrator/org-tree.ts`, `packages/core/src/mcp/org-tools.ts` |
 | Parent cycle guard | `packages/core/src/threads/parent-cycle.ts` |
 | Plan diagram | `packages/core/src/order/`, `packages/core/src/plan/` |
 | Deferred Slack report | `packages/core/src/slack/deferred-reply.ts`, `packages/core/src/orchestrator/child-report.ts` |

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '@sideboard-ai/core';
-import { buildOrgTree, confirmRootOrchestratorArchive, findOrgNode, orgRollupBadge, orgRosterChildren } from './org-chart';
+import {
+  buildOrgTree,
+  confirmRootOrchestratorArchive,
+  findOrgNode,
+  orgChainTipOf,
+  orgRollupBadge,
+  orgRosterChildren,
+} from './org-chart';
 
 let n = 0;
 function row(id: string, over: Partial<Thread> = {}): Thread {
@@ -35,6 +42,17 @@ describe('org-chart', () => {
     ];
     const tip = threads.find((t) => t.id === 'm2')!;
     expect(orgRosterChildren(threads, tip).map((t) => t.id).sort()).toEqual(['w1', 'w2']);
+  });
+
+  it('maps earlier quota-chain members to the tip so the sidebar shows one row', () => {
+    const roots = buildOrgTree([
+      row('top', { rootOrchestrator: true }),
+      row('rel', { title: 'Release', parentThreadId: 'top', agent: 'claude' }),
+      row('rel2', { title: 'Release', parentThreadId: 'top', quotaContinuedFromId: 'rel', agent: 'codex' }),
+      row('solo', { parentThreadId: 'top' }),
+    ]);
+    const tipOf = orgChainTipOf(roots);
+    expect([...tipOf]).toEqual([['rel', 'rel2']]);
   });
 
   it('confirms before archiving the Chief of Staff only', () => {

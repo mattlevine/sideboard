@@ -760,7 +760,7 @@ export class Orchestrator {
       this.emit(turnFinishedEvent(thread.id, 1, this.stoppedTurns.has(thread.id), readThread(thread.id)?.lastError));
       const latest = readThread(thread.id);
       if (latest) {
-        notifyParentOfChildHalt(latest, 'stopped', (id, prompt) => this.send(id, prompt));
+        notifyParentOfChildHalt(latest, 'stopped', (id, prompt) => this.send(id, prompt), { crashed: true });
       }
     }
   }
@@ -2191,7 +2191,8 @@ export class Orchestrator {
     if (stopped.status === 'stopped') {
       this.emit({ type: 'status_changed', threadId: thread.id, status: 'stopped' });
       // Idle stop is not a mid-turn death. A new message is not a halt either.
-      // MCP force_stop / stop_chat pass notifyParent: false — the caller already knows.
+      // Human Stop (desktop, phone, Slack, cloud) and MCP force_stop / stop_chat pass
+      // notifyParent: false — the person or caller already knows.
       if (inFlight && opts?.notifyParent !== false && !continueQueue) {
         notifyParentOfChildHalt(stopped, 'stopped', (id, prompt) => this.send(id, prompt));
       }

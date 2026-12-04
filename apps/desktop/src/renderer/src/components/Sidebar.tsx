@@ -33,7 +33,7 @@ import { ProjectsBrowserModal } from './ProjectsBrowserModal';
 import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
 import { RootOrchestratorRow, OrgRollupBadge } from './RootOrchestratorRow';
-import { buildOrgTree, findOrgNode } from '../lib/org-chart';
+import { buildOrgTree, findOrgNode, orgChainTipOf } from '../lib/org-chart';
 import { TOP_CHAT_LABEL } from '@sideboard/org-tree';
 
 interface Props {
@@ -152,18 +152,21 @@ export function Sidebar({
   const rootNode = orgRoots.find((n) => n.rootOrchestrator) ?? null;
   const rootThread = rootNode ? (threads.find((t) => t.id === rootNode.id) ?? null) : null;
   const rootChainIds = useMemo(() => new Set(rootNode?.chainIds ?? []), [rootNode]);
+  // Quota chains collapse to one row (the tip); a selected earlier member highlights its tip.
+  const chainTipOf = useMemo(() => orgChainTipOf(orgRoots), [orgRoots]);
+  const orchSelectedId = (selectedId && chainTipOf.get(selectedId)) || selectedId;
 
   const globalThreads = useMemo(() => {
     return threads
       .filter((t) => {
         if (t.repoPath !== GLOBAL_WORKSPACE_ID) return false;
-        if (rootChainIds.has(t.id)) return false;
+        if (rootChainIds.has(t.id) || chainTipOf.has(t.id)) return false;
         if (!q) return true;
         const hay = `${t.title} ${t.agent} global orchestration orchestrator`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  }, [threads, q, rootChainIds]);
+  }, [threads, q, rootChainIds, chainTipOf]);
 
   const byRepo = useMemo(() => {
     const byCheckout = new Map<string, Thread[]>();
@@ -242,17 +245,13 @@ export function Sidebar({
     return extra.length > 0 ? [...extra, ...tags] : tags;
   }, [threads, tagFilters]);
 
-  const orchPrimary = pickWorktreeChat(
-    globalThreads,
-    selectedId,
-    GLOBAL_WORKSPACE_ID,
-  );
+  const orchPrimary = pickWorktreeChat(globalThreads, orchSelectedId, GLOBAL_WORKSPACE_ID);
   const orchActive =
-    view === 'thread' && globalThreads.some((t) => t.id === selectedId);
+    view === 'thread' && globalThreads.some((t) => t.id === orchSelectedId);
   const orchSelected = globalThreads.some((t) => multiSelected.has(t.id));
   const orchArchiving = globalThreads.some((t) => archivingIds.has(t.id));
   const orchUnread = isGroupUnread(globalThreads, {
-    activeChatId: orchActive ? selectedId : null,
+    activeChatId: orchActive ? orchSelectedId : null,
   });
 
   return (
@@ -374,15 +373,11 @@ export function Sidebar({
                   group={globalThreads}
                   worktreeLabel="Orchestrators"
                   groupKey={GLOBAL_WORKSPACE_ID}
-                  nestedChatBadge={(chat) => {
-                    // Badge the quota-chain tip only; earlier members are the same orchestrator.
-                    const node = findOrgNode(orgRoots, chat.id);
-                    return node?.id === chat.id ? <OrgRollupBadge node={node} /> : null;
-                  }}
+                  nestedChatBadge={(chat) => <OrgRollupBadge node={findOrgNode(orgRoots, chat.id)} />}
                   githubLogin={githubLogin}
                   active={orchActive}
                   selected={orchSelected}
-                  selectedId={selectedId}
+                  selectedId={orchSelectedId}
                   multiSelected={multiSelected}
                   archiving={orchArchiving}
                   unread={orchUnread}
