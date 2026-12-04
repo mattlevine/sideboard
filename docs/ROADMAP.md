@@ -113,7 +113,7 @@ Steps:
 
 1. **Keep the evidence.** A computer-use screenshot taken in a turn is attached to that turn and shown inline in the desktop chat and in the Review tab, from this Mac. Nothing is uploaded.
 2. **Show it where a person decides.** The Needs you row for a review, and the phone chat for that turn, show the latest screenshot. The phone fetches it end-to-end encrypted over the relay, like other worktree files, so the relay never sees the image.
-3. **Put it on the pull request** only when the person opts in, because that publishes the image to the git host. An image that leaves this Mac is cropped to the app window under test, never the full display. The opt-in is a separate ask for each image that shows the exact cropped image, not a setting that is on for every pull request. No answer means no image.
+3. **Put it on the pull request** only when the person opts in, because that publishes the image to the git host. An image that leaves this Mac is cropped to the app window under test, never the full display. The opt-in is a separate ask for each image that shows the exact image, following the repo's `pr-images` skill (`.claude/skills/pr-images/SKILL.md`) when it has one.
 
 Rules: land stays human-only. Evidence informs a decision; it does not grade risk or merge.
 

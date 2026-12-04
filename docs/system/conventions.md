@@ -25,7 +25,7 @@ In a Sideboard worktree, setup and agent env already point `pnpm install` at `.c
 - Colocate tests as `*.test.ts` next to the source.
 - Do not put Slack client secrets or `xapp-` tokens in git or the DMG. Relay secrets live on Fly (`SIDEBOARD_SLACK_CLIENT_SECRET`, `SIDEBOARD_SLACK_APP_TOKEN`).
 - Do not commit `Untitled/`, `.env`, vault files, or `apps/desktop/release/`.
-- A computer-use screenshot is the full display and can show private windows. Never commit it, attach it to a pull request, upload it, or post it. Before adding any image to a pull request (body, comment, or a committed file), crop it to the app window under test and call `ask_user` every time, linking the exact image with the options "Add this image" and "Don't add". Add it only after "Add this image". No answer means no image. Sideboard's worktree instructions carry this rule for every repo and harness, whether or not Computer use is on. Git ignores every image under `.context/cli/`.
+- Images on pull requests follow [`.claude/skills/pr-images/SKILL.md`](../../.claude/skills/pr-images/SKILL.md): crop to the app window (never the full display) and ask with the exact image first, once per image. Another repo opts in by copying that skill. Git ignores every image under `.context/cli/`.
 
 ## UI
 
