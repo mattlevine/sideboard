@@ -26,7 +26,12 @@ apps/desktop/dist/
 .context/.sideboard/
 # Agent CLI scratch dumps (tracked notes under .context/cli/ stay tracked)
 .context/cli/cursor-tool-*.txt
-.context/cli/computer-use-*.png
+# Images under .context/cli/ (computer-use screenshots, crops) can show private windows; never commit them
+.context/cli/**/*.png
+.context/cli/**/*.jpg
+.context/cli/**/*.jpeg
+.context/cli/**/*.gif
+.context/cli/**/*.webp
 .context/cli/expo-versions.json
 # Conductor-style machine-local overrides (apply to all worktrees of this repo)
 .conductor/settings.local.toml

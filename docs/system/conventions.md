@@ -25,6 +25,7 @@ In a Sideboard worktree, setup and agent env already point `pnpm install` at `.c
 - Colocate tests as `*.test.ts` next to the source.
 - Do not put Slack client secrets or `xapp-` tokens in git or the DMG. Relay secrets live on Fly (`SIDEBOARD_SLACK_CLIENT_SECRET`, `SIDEBOARD_SLACK_APP_TOKEN`).
 - Do not commit `Untitled/`, `.env`, vault files, or `apps/desktop/release/`.
+- A computer-use screenshot is the full display and can show private windows. Never commit it, attach it to a pull request, upload it, or post it. Crop it to the app window under test first, and only when a person asked. Git ignores every image under `.context/cli/`.
 
 ## UI
 
