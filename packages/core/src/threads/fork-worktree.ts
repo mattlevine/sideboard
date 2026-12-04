@@ -1,6 +1,6 @@
 import { findThreadByRef } from '../store/thread-store.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
-import type { ForkThreadWorktreeInput, Thread } from '../types/thread.js';
+import { isAcpHarnessId, type ForkThreadWorktreeInput, type Thread } from '../types/thread.js';
 import {
   buildForkTranscriptAttachment,
   forkMessageSlice,
@@ -51,7 +51,7 @@ export async function forkThreadWorktree(
       agent: nextAgent,
       acpHarness:
         nextAgent === 'acp'
-          ? input.acpHarness === 'gemini' || input.acpHarness === 'copilot'
+          ? isAcpHarnessId(input.acpHarness)
             ? input.acpHarness
             : from.acpHarness
           : undefined,

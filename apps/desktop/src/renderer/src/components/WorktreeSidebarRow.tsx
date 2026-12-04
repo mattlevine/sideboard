@@ -5,7 +5,7 @@ import {
   worktreeBoardStatus,
 } from '@sideboard/home-board';
 import { worktreeAnchorLabel, workspaceTagsFromGroup } from '@sideboard/worktree-labels';
-import type { AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
+import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
 import { loadThreadDefaults } from '../lib/thread-defaults';
 import { unreadWorktreeKey } from '../lib/unread-worktrees';
 import {
@@ -103,7 +103,7 @@ export function WorktreeSidebarRow({
   const tagBtnRef = useRef<HTMLButtonElement>(null);
   const [addDefaults, setAddDefaults] = useState<{
     agent: AgentKind;
-    acpHarness?: 'gemini' | 'copilot' | null;
+    acpHarness?: AcpHarnessId | null;
     model: string | null;
     autonomy: Autonomy;
     effort: ThinkingEffort;

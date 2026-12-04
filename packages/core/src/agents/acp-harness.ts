@@ -6,9 +6,10 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../git/run.js';
 import { loadAppSettings } from '../store/app-settings.js';
-import type { AcpHarnessId, AgentKind, AgentStatus } from '../types/thread.js';
+import { isAcpHarnessId, type AcpHarnessId, type AgentKind, type AgentStatus } from '../types/thread.js';
 
 export type { AcpHarnessId } from '../types/thread.js';
+export { isAcpHarnessId } from '../types/thread.js';
 
 export type AcpHarnessSpec = {
   id: AcpHarnessId;
@@ -16,8 +17,11 @@ export type AcpHarnessSpec = {
   bin: string;
   /** Args that start the CLI as an ACP agent on stdio. */
   args: string[];
-  npmPackage: string;
+  /** npm package for in-app `npm i -g`. Absent when the vendor ships a curl installer. */
+  npmPackage?: string;
   installCommand: string;
+  /** Dirs under $HOME to look in when `bin` is not on PATH (curl installers). */
+  homeBinDirs?: string[];
   loginCommand: string;
   docsUrl: string;
   /** Shown when the binary is installed but no local credential was found. */
@@ -49,13 +53,21 @@ export const ACP_HARNESSES: Record<AcpHarnessId, AcpHarnessSpec> = {
     authHint:
       'Copilot CLI is on PATH but no GitHub login was found. Run `gh auth login` or `copilot`, or set GH_TOKEN.',
   },
+  antigravity: {
+    id: 'antigravity',
+    label: 'Antigravity CLI',
+    bin: 'agy',
+    args: ['acp'],
+    installCommand: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    homeBinDirs: ['.local/bin'],
+    loginCommand: 'agy acp --login',
+    docsUrl: 'https://antigravity.google/docs/cli/acp/',
+    authHint:
+      'Antigravity CLI is installed but no Google sign-in or API key was found. Run `agy` once (or `agy acp --login`), or set GEMINI_API_KEY.',
+  },
 };
 
 export const ACP_HARNESS_IDS = Object.keys(ACP_HARNESSES) as AcpHarnessId[];
-
-export function isAcpHarnessId(value: unknown): value is AcpHarnessId {
-  return value === 'gemini' || value === 'copilot';
-}
 
 export function acpHarnessLabel(id: string | null | undefined): string {
   if (isAcpHarnessId(id)) return ACP_HARNESSES[id].label;
@@ -92,6 +104,29 @@ function fileMentionsCredential(path: string): boolean {
 }
 
 /**
+ * Antigravity keeps its Google sign-in in the OS keyring, which cannot be read
+ * without a prompt. `~/.gemini/antigravity-cli/` appears once `agy` has run
+ * (settings, ACP logs), so its presence counts as signed in, as does ADC.
+ * `GEMINI_API_KEY` counts only with `"modelProvider": "gemini"` in that
+ * settings file — the CLI ignores the key otherwise. A wrong guess here is
+ * not fatal: the turn surfaces ACP `Authentication required`.
+ */
+function antigravityLooksAuthenticated(env: NodeJS.ProcessEnv, home: string): boolean {
+  if (env.AGY_ADC_AUTH?.trim().toLowerCase() === 'true') return true;
+  const dir = join(home, '.gemini', 'antigravity-cli');
+  const settings = join(dir, 'settings.json');
+  if (envSet(env, 'GEMINI_API_KEY')) {
+    try {
+      const text = readFileSync(settings, 'utf8').slice(0, AUTH_READ_MAX);
+      if (/"modelProvider"\s*:\s*"gemini"/.test(text)) return true;
+    } catch {
+      // No settings file: the key alone is ignored by the CLI.
+    }
+  }
+  return existsSync(dir);
+}
+
+/**
  * Local auth hint. Does not spawn the harness (a login prompt would hang
  * detect). Copilot also counts a logged-in `gh` when the caller has already
  * checked `gh auth status` — macOS keeps that token in the keychain, so
@@ -110,6 +145,7 @@ export function acpHarnessLooksAuthenticated(
       fileMentionsCredential(join(home, '.gemini', 'google_accounts.json'))
     );
   }
+  if (id === 'antigravity') return antigravityLooksAuthenticated(env, home);
   if (envSet(env, 'COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN')) return true;
   if (
     fileMentionsCredential(join(home, '.copilot', 'config.json')) ||
@@ -145,7 +181,7 @@ export function acpHarnessStatus(input: {
       authenticated: false,
       linearMcp: false,
       warnings: [],
-      reason: `${spec.label} is not on PATH (\`${spec.bin}\`). ${spec.installCommand}`,
+      reason: `${spec.label} is not installed (\`${spec.bin}\` not found). ${spec.installCommand}`,
     };
   }
   const authenticated = acpHarnessLooksAuthenticated(
@@ -166,12 +202,30 @@ export function acpHarnessStatus(input: {
   };
 }
 
+/**
+ * `which <bin>`, else the vendor installer's home bin dir (`~/.local/bin/agy`)
+ * — that dir may not have existed when the app put it on PATH at launch.
+ */
+export async function resolveAcpHarnessBin(
+  id: AcpHarnessId,
+  home: string = homedir(),
+): Promise<string | null> {
+  const spec = ACP_HARNESSES[id];
+  const which = await run('which', [spec.bin], { reject: false, timeoutMs: 3_000 });
+  const found = which.exitCode === 0 ? which.stdout.trim().split('\n')[0]?.trim() ?? '' : '';
+  if (found) return found;
+  for (const rel of spec.homeBinDirs ?? []) {
+    const candidate = join(home, rel, spec.bin);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 export async function resolveAcpHarnessCommand(
   id: AcpHarnessId,
 ): Promise<{ file: string; args: string[] }> {
   const spec = ACP_HARNESSES[id];
-  const which = await run('which', [spec.bin], { reject: false, timeoutMs: 3_000 });
-  const file = which.exitCode === 0 ? which.stdout.trim().split('\n')[0]?.trim() ?? '' : '';
+  const file = await resolveAcpHarnessBin(id);
   if (!file) {
     throw new Error(`${spec.label} is not on PATH. ${spec.installCommand}`);
   }
@@ -179,9 +233,7 @@ export async function resolveAcpHarnessCommand(
 }
 
 export async function detectAcpHarness(id: AcpHarnessId): Promise<AgentStatus> {
-  const spec = ACP_HARNESSES[id];
-  const which = await run('which', [spec.bin], { reject: false, timeoutMs: 3_000 });
-  const file = which.exitCode === 0 ? which.stdout.trim().split('\n')[0]?.trim() ?? '' : '';
+  const file = await resolveAcpHarnessBin(id);
   const ghLoggedIn =
     id === 'copilot' && file && !acpHarnessLooksAuthenticated(id)
       ? await copilotGhLoggedIn()

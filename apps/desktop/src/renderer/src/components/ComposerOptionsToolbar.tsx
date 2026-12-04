@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
+  AcpHarnessId,
   AgentKind,
   Autonomy,
   ThinkingEffort,
@@ -21,7 +22,7 @@ export { ComposerAttachmentChips } from './ComposerAttachmentChips';
 
 export interface ComposerDraftOptions {
   agent: AgentKind;
-  acpHarness?: 'gemini' | 'copilot' | null;
+  acpHarness?: AcpHarnessId | null;
   model: string | null;
   effort: ThinkingEffort;
   /** Cursor Fast speed tier (~2× for Grok). Ignored for other agents. */

@@ -33,11 +33,12 @@ import {
   writeThread,
 } from '../store/thread-store.js';
 import { ensureWorkspace, isRemovedWorkspace } from '../store/workspaces.js';
-import type {
-  AgentKind,
-  CreateThreadInput,
-  Thread,
-  ThreadAttachment,
+import {
+  isAcpHarnessId,
+  type AgentKind,
+  type CreateThreadInput,
+  type Thread,
+  type ThreadAttachment,
 } from '../types/thread.js';
 
 function persistCreateAttachments(
@@ -122,7 +123,7 @@ export async function createThread(
   });
   const acpHarness =
     resolved.agent === 'acp'
-      ? input.acpHarness === 'gemini' || input.acpHarness === 'copilot'
+      ? isAcpHarnessId(input.acpHarness)
         ? input.acpHarness
         : defaultAcpHarness()
       : undefined;

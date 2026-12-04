@@ -33,7 +33,7 @@ export type AgentId = 'claude' | 'codex' | 'opencode' | 'cursor' | 'brightsy' | 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ComposerOptions = {
   agent: AgentId;
-  acpHarness?: 'gemini' | 'copilot' | null;
+  acpHarness?: 'gemini' | 'copilot' | 'antigravity' | null;
   model: string | null;
   effort: Effort;
   fast: boolean;
@@ -60,7 +60,7 @@ export type PhoneSources = {
   warnings?: string[];
 };
 
-const AGENTS: Array<{ key: string; id: AgentId; label: string; acpHarness?: 'gemini' | 'copilot' }> = [
+const AGENTS: Array<{ key: string; id: AgentId; label: string; acpHarness?: 'gemini' | 'copilot' | 'antigravity' }> = [
   { key: 'claude', id: 'claude', label: 'Claude' },
   { key: 'codex', id: 'codex', label: 'Codex' },
   { key: 'opencode', id: 'opencode', label: 'OpenCode' },
@@ -68,6 +68,7 @@ const AGENTS: Array<{ key: string; id: AgentId; label: string; acpHarness?: 'gem
   { key: 'brightsy', id: 'brightsy', label: 'Brightsy' },
   { key: 'gemini', id: 'acp', label: 'Gemini CLI', acpHarness: 'gemini' },
   { key: 'copilot', id: 'acp', label: 'Copilot CLI', acpHarness: 'copilot' },
+  { key: 'antigravity', id: 'acp', label: 'Antigravity CLI', acpHarness: 'antigravity' },
 ];
 
 const EFFORTS: Array<{ id: Effort; label: string }> = [
@@ -78,7 +79,7 @@ const EFFORTS: Array<{ id: Effort; label: string }> = [
   { id: 'max', label: 'Max' },
 ];
 
-function agentLabel(agent: AgentId, acpHarness?: 'gemini' | 'copilot' | null): string {
+function agentLabel(agent: AgentId, acpHarness?: 'gemini' | 'copilot' | 'antigravity' | null): string {
   return agentKindLabel(agent, acpHarness);
 }
 

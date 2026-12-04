@@ -25,6 +25,7 @@ import type {
   Thread,
   ThreadOptionsPatch,
   WorktreeDirtyStat,
+  AcpHarnessId,
 } from '../types/thread.js';
 import type { McpUiIpc } from './mcp-ui-api.js';
 import type { WindowDragIpc } from './window-drag-api.js';
@@ -91,9 +92,9 @@ export interface IpcApi
   /** Install recipe + docs for Settings → Agents. */
   getAgentSetupInfo(agent: AgentKind): Promise<AgentSetupInfo>;
   /** Install a CLI agent (npm in-process or Terminal for curl installers). */
-  installAgent(agent: AgentKind | 'gemini' | 'copilot'): Promise<AgentSetupActionResult>;
+  installAgent(agent: AgentKind | AcpHarnessId): Promise<AgentSetupActionResult>;
   /** Open the agent’s login/auth command in the system terminal. */
-  loginAgent(agent: AgentKind | 'gemini' | 'copilot'): Promise<AgentSetupActionResult>;
+  loginAgent(agent: AgentKind | AcpHarnessId): Promise<AgentSetupActionResult>;
   getAppSettings(): Promise<PublicAppSettings>;
   saveAppSettings(settings: AppSettings): Promise<PublicAppSettings>;
   updateAppEnvironment(patch: Record<string, string | null | undefined>): Promise<PublicAppSettings>;
@@ -200,7 +201,7 @@ export interface IpcApi
     sentryHost?: string | null;
   }): Promise<PublicAppSettings>;
   updateDefaultsSettings(patch: {
-    agent?: AgentKind | null; acpHarness?: 'gemini' | 'copilot' | null;
+    agent?: AgentKind | null; acpHarness?: AcpHarnessId | null;
     model?: string | null;
     effort?: ThinkingEffort | 'normal' | null;
     fast?: boolean | null; autonomy?: Autonomy | null;

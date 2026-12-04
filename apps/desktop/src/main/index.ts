@@ -209,6 +209,7 @@ import {
   readAgentDoneCustomSound,
   AGENT_DONE_CUSTOM_SOUND_EXTENSIONS,
   type AdvancedAppSettings,
+  type AcpHarnessId,
   type AgentKind,
   type AdoptInput,
   type AppSettings,
@@ -922,12 +923,12 @@ function registerIpc(): void {
     return detectAgents();
   });
   ipcMain.handle('getAgentSetupInfo', (_e, agent: AgentKind) => getAgentSetupInfo(agent));
-  ipcMain.handle('installAgent', async (_e, agent: AgentKind | 'gemini' | 'copilot') => {
+  ipcMain.handle('installAgent', async (_e, agent: AgentKind | AcpHarnessId) => {
     ensureAgentPath();
     applyAppEnvironment(process.env);
     return installAgent(agent);
   });
-  ipcMain.handle('loginAgent', async (_e, agent: AgentKind | 'gemini' | 'copilot') => {
+  ipcMain.handle('loginAgent', async (_e, agent: AgentKind | AcpHarnessId) => {
     ensureAgentPath();
     applyAppEnvironment(process.env);
     return loginAgent(agent);

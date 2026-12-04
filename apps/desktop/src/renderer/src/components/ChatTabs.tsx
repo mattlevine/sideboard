@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import type { AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
+import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
 import { ORCHESTRATOR_AGENT_KINDS } from '@sideboard/orchestrator-capable';
 import { isOrchestratorThread } from '../lib/global-workspace';
 import { isImagePath } from '../lib/language';
@@ -14,7 +14,7 @@ import { loadOrchestratorDefaults, loadThreadDefaults } from '../lib/thread-defa
 
 export type NewChatTabOptions = {
   agent?: AgentKind;
-  acpHarness?: 'gemini' | 'copilot' | null;
+  acpHarness?: AcpHarnessId | null;
   model?: string | null;
   autonomy?: Autonomy;
   effort?: ThinkingEffort;
@@ -123,7 +123,7 @@ export function ChatTabs({
   const [newOpen, setNewOpen] = useState(false);
   const [newTabDefaults, setNewTabDefaults] = useState<{
     agent: AgentKind;
-    acpHarness?: 'gemini' | 'copilot' | null;
+    acpHarness?: AcpHarnessId | null;
     model: string | null;
     autonomy: Autonomy;
     effort: ThinkingEffort;

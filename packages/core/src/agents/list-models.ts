@@ -93,7 +93,7 @@ export async function listModelsForAgent(
         agent: kind,
         auto: true,
         models: [],
-        note: 'Gemini CLI and Copilot CLI choose the model. Leave model unset.',
+        note: 'The ACP harness (Gemini CLI, Copilot CLI, or Antigravity CLI) chooses the model. Leave model unset.',
       });
       continue;
     }

@@ -32,7 +32,7 @@ export type PhoneChat = {
   preview: string;
   updatedAt: string;
   agent?: string;
-  acpHarness?: 'gemini' | 'copilot';
+  acpHarness?: 'gemini' | 'copilot' | 'antigravity';
   prUrl?: string;
   prNumber?: string;
   prStatus?: string;
@@ -72,7 +72,7 @@ export type PhoneHistoryChat = {
   updatedAt: string;
   where: string;
   agent: string;
-  acpHarness?: 'gemini' | 'copilot';
+  acpHarness?: 'gemini' | 'copilot' | 'antigravity';
   workspace?: string;
 };
 
