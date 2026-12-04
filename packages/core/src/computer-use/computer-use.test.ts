@@ -114,7 +114,9 @@ describe('performComputerUse', () => {
       expect(result.message).toMatch(/screen points/);
       expect(result.message).toMatch(/full display and can show private windows/);
       expect(result.message).toMatch(/never commit it, attach it to a pull request, upload it, or post it/);
-      expect(result.message).toMatch(/crop it to the app window first, and only when a person asked/);
+      expect(result.message).toMatch(/crop it to the app window, then call ask_user first, every time/);
+      expect(result.message).toMatch(/"Add this image" and "Don't add"/);
+      expect(result.message).toMatch(/no answer means no image/);
     }
     expect(fake.shots).toEqual([join(cwd, '.context', 'cli', 'computer-use-42.png')]);
   });
