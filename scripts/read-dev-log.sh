@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Helper script to read dev terminal logs from ~/.sideboard/threads/
-# Usage: ./read-dev-log.sh [worktree-path] [script-name] [tail-chars]
+# Usage: scripts/read-dev-log.sh [worktree-path] [script-name] [tail-chars]
 
 set -e
 
