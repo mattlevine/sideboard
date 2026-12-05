@@ -3,6 +3,7 @@ import { GLOBAL_WORKSPACE_ID } from '../store/orchestrator-thread.js';
 import type { AncestorNode } from './orchestrator-ancestor.js';
 import {
   connectedOrchestrator,
+  liveContinuationTip,
   MAX_ORCHESTRATOR_ANCESTOR_HOPS,
   resolveOrchestratorAncestor,
 } from './orchestrator-ancestor.js';
@@ -136,5 +137,15 @@ describe('connectedOrchestrator', () => {
   it('reaches a 10-deep chain', () => {
     const { find: deepFind, leaf } = chain(10);
     expect(connectedOrchestrator(leaf, deepFind)?.id).toBe('o');
+  });
+});
+
+describe('liveContinuationTip', () => {
+  it('picks the last link when continuations share a millisecond', () => {
+    // node() gives every chat the same createdAt, as a fast failover chain can.
+    const a = orch({ id: 'a', quotaContinuationIds: ['b'] });
+    const b = orch({ id: 'b', quotaContinuationIds: ['c'] });
+    const c = orch({ id: 'c' });
+    expect(liveContinuationTip(a, finder([a, b, c]))?.id).toBe('c');
   });
 });

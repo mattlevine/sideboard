@@ -138,7 +138,8 @@ export function liveContinuationTip<T extends AncestorNode>(
   let tip: T | null = null;
   for (const t of quotaContinuations(orch, find)) {
     if (t.status === 'archived') continue;
-    if (!tip || (t.createdAt ?? '') > (tip.createdAt ?? '')) tip = t;
+    // Walk order is link depth, so a same-millisecond tie goes to the later link.
+    if (!tip || (t.createdAt ?? '') >= (tip.createdAt ?? '')) tip = t;
   }
   return tip;
 }
