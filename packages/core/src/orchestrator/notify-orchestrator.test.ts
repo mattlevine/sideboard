@@ -3,11 +3,20 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expandCanonicalGitRequest } from '../git/agent-git-actions.js';
-import { createEmptyThread, updateThread, writeThread } from '../store/thread-store.js';
+import { connectedOrchestratorTurnReminder } from '../agents/instructions.js';
+import {
+  createEmptyThread,
+  readThread,
+  updateThread,
+  writeThread,
+} from '../store/thread-store.js';
+import { MAX_ORCHESTRATOR_ANCESTOR_HOPS } from './orchestrator-ancestor.js';
+import { createQuotaFailoverChat } from './quota-failover.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import {
   formatAskUserNotifyMessage,
   formatNotifyOrchestratorPrompt,
+  getOrchestratorPayload,
   notifyOrchestrator,
   resetNotifyOrchestratorForTests,
   resolveNotifyCallerThread,
@@ -196,23 +205,73 @@ describe('notify_orchestrator', () => {
     expect(result.ok).toBe(false);
   });
 
-  it('wakes the live quota continuation of the orchestration ancestor', async () => {
-    const { parent, child } = orchParent();
-    const next = createEmptyThread({
-      title: 'San Carlos (cont)',
-      sourceType: 'orchestration',
-      sourceRef: 'Coordinate',
-      branchName: 'global',
-      worktreePath: join(dataDir, 'global'),
-      repoPath: GLOBAL_WORKSPACE_ID,
-      agent: 'codex',
-      parentThreadId: parent.id,
+  describe('after a quota failover of the orchestrator', () => {
+    beforeEach(() => {
+      vi.stubEnv('SIDEBOARD_SECRET_VAULT', 'plain');
     });
-    writeThread({ ...next, quotaContinuedFromId: parent.id });
-    const direct = await notify(child);
-    expect(direct.result).toEqual({ ok: true, parentThreadId: next.id });
-    const grand = await notify(fork('layer', child.id));
-    expect(grand.sends.map((s) => s.id)).toEqual([next.id]);
+
+    function failover() {
+      const { parent, child } = orchParent();
+      const next = createQuotaFailoverChat(readThread(parent.id)!, 'codex', 'usage limit');
+      return { parent, child, next };
+    }
+
+    it('wakes the live continuation, from a child and from a grandchild', async () => {
+      const { child, next } = failover();
+      const direct = await notify(child);
+      expect(direct.result).toEqual({ ok: true, parentThreadId: next.id });
+      const grand = await notify(fork('layer', child.id));
+      expect(grand.sends.map((s) => s.id)).toEqual([next.id]);
+    });
+
+    it('get_orchestrator and the turn reminder name the continuation', () => {
+      const { parent, child, next } = failover();
+      expect(readThread(parent.id)!.quotaContinuationIds).toEqual([next.id]);
+      const payload = getOrchestratorPayload(child, readThread);
+      expect(payload).toMatchObject({ connected: true, orchestrator: { id: next.id } });
+      const reminder = connectedOrchestratorTurnReminder(readThread(child.id)!, readThread);
+      expect(reminder).toContain(`sideboard://chat/${next.id}`);
+      expect(reminder).toContain('notify_orchestrator wakes that chat');
+    });
+  });
+
+  it('a 10-deep fork chain is connected and notifies', async () => {
+    const { parent, child } = orchParent();
+    let leaf = child;
+    for (let i = 0; i < 9; i++) leaf = fork(`layer-${i}`, leaf.id);
+    expect(getOrchestratorPayload(leaf, readThread)).toMatchObject({
+      connected: true,
+      orchestrator: { id: parent.id },
+    });
+    expect(connectedOrchestratorTurnReminder(leaf, readThread)).toContain(
+      `sideboard://chat/${parent.id}`,
+    );
+    const { result } = await notify(leaf);
+    expect(result).toEqual({ ok: true, parentThreadId: parent.id });
+  });
+
+  it('names an archived orchestrator but does not wake it', async () => {
+    const { parent, child } = orchParent();
+    updateThread(parent.id, { status: 'archived' });
+    expect(getOrchestratorPayload(child, readThread)).toMatchObject({
+      connected: true,
+      orchestrator: { id: parent.id, status: 'archived' },
+    });
+    expect(connectedOrchestratorTurnReminder(readThread(child.id)!, readThread)).toMatch(
+      /will not wake it/,
+    );
+  });
+
+  it('reports a chain past the hop cap as too deep', async () => {
+    const { child } = orchParent();
+    let leaf = child;
+    for (let i = 0; i < MAX_ORCHESTRATOR_ANCESTOR_HOPS; i++) leaf = fork(`deep-${i}`, leaf.id);
+    const { result, sends } = await notify(leaf);
+    expect(sends).toEqual([]);
+    expect(result).toEqual({
+      ok: false,
+      error: `No orchestration chat found within ${MAX_ORCHESTRATOR_ANCESTOR_HOPS} parent links of this chat.`,
+    });
   });
 
   it('skips a chat with no orchestration ancestor', async () => {

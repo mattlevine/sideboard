@@ -15,7 +15,7 @@ import { appDataDir } from '../store/paths.js';
 import { writePrivateFile } from '../store/private-file.js';
 import { listThreads, readThread, updateThread } from '../store/thread-store.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
-import { connectedOrchestrator } from '../threads/connected-orchestrator.js';
+import { connectedOrchestrator } from './orchestrator-ancestor.js';
 import type { Thread } from '../types/thread.js';
 import {
   GITHUB_EDGE_POLL_MS,

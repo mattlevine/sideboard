@@ -1,8 +1,16 @@
-import { isOrchestratorThread } from '../store/global-workspace.js';
-import { listThreads } from '../store/thread-store.js';
+import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import type { Thread } from '../types/thread.js';
 
-/** Hop cap for parent and quota-continuation walks (cycle guard backs it up). */
+/**
+ * Which orchestration chat a worktree chat reports to. Pure (no Node or store
+ * imports): core passes `readThread`, the desktop renderer aliases this file as
+ * `@sideboard/orchestrator-ancestor` and passes its in-memory thread map. Every
+ * wake (`notify_orchestrator`, child-halt notices), `get_orchestrator`, the
+ * worktree turn reminder, and the desktop "Back to main agent" bar use it, so
+ * they all name the same chat.
+ */
+
+/** Hop cap for parent and quota-continuation walks (the cycle guard backs it up). */
 export const MAX_ORCHESTRATOR_ANCESTOR_HOPS = 16;
 
 export type AncestorNode = Pick<
@@ -13,7 +21,7 @@ export type AncestorNode = Pick<
   | 'sourceType'
   | 'repoPath'
   | 'status'
-  | 'quotaContinuedFromId'
+  | 'quotaContinuationIds'
   | 'createdAt'
 >;
 
@@ -23,6 +31,7 @@ export type OrchestratorAncestorSkip =
   | 'no-orchestrator'
   | 'archived'
   | 'cycle'
+  | 'too-deep'
   | 'self';
 
 export type OrchestratorAncestor<T> =
@@ -33,25 +42,21 @@ export type OrchestratorAncestor<T> =
       /** The child's direct parent when it is not the orchestration chat (fork / stack layer). */
       via: T | null;
     }
-  | { ok: false; reason: OrchestratorAncestorSkip };
-
-export interface ResolveOrchestratorAncestorOpts<T> {
-  /** Threads whose `quotaContinuedFromId` is `id`. Defaults to a scan of the thread store. */
-  continuationsOf?: (id: string) => T[];
-}
+  | { ok: false; reason: 'archived'; orchestrator: T; via: T | null }
+  | { ok: false; reason: Exclude<OrchestratorAncestorSkip, 'archived'> };
 
 /**
  * Nearest orchestration chat above `child`. `fork_workspace` and PR stack
  * layers parent a chat to the worktree chat it came from, so the
  * orchestrator can be a grandparent or further up. Archived worktree chats
  * on the way still describe lineage, so the walk passes through them. An
- * archived orchestrator does not wake — unless a live quota continuation of
- * it exists, which is where the user is working now.
+ * archived orchestrator does not wake (`reason: 'archived'` still names it) —
+ * unless a live quota continuation of it exists, which is where the user is
+ * working now.
  */
 export function resolveOrchestratorAncestor<T extends AncestorNode>(
   child: Pick<T, 'id' | 'parentThreadId'>,
   find: (id: string) => T | null | undefined,
-  opts?: ResolveOrchestratorAncestorOpts<T>,
 ): OrchestratorAncestor<T> {
   let nextId = child.parentThreadId?.trim();
   if (!nextId) return { ok: false, reason: 'no-parent' };
@@ -63,56 +68,58 @@ export function resolveOrchestratorAncestor<T extends AncestorNode>(
     const node = find(nextId);
     if (!node) return { ok: false, reason: hop === 0 ? 'not-found' : 'no-orchestrator' };
     if (isOrchestratorThread(node)) {
-      const continuationsOf = opts?.continuationsOf ?? storeContinuationsOf<T>();
-      const target = liveContinuationTip(node, continuationsOf) ?? node;
-      if (target.status === 'archived') return { ok: false, reason: 'archived' };
+      const target = liveContinuationTip(node, find) ?? node;
       if (target.id === child.id) return { ok: false, reason: 'self' };
+      if (target.status === 'archived') {
+        return { ok: false, reason: 'archived', orchestrator: target, via };
+      }
       return { ok: true, orchestrator: target, via };
     }
     via ??= node;
     nextId = node.parentThreadId?.trim();
   }
-  return { ok: false, reason: nextId ? 'cycle' : 'no-orchestrator' };
+  return { ok: false, reason: nextId ? 'too-deep' : 'no-orchestrator' };
+}
+
+/**
+ * The orchestration chat to show as "connected" — the wake target, or the
+ * archived orchestrator that would have been one. Null for orchestration
+ * chats themselves and for chats with no orchestration ancestor.
+ */
+export function connectedOrchestrator<T extends AncestorNode>(
+  thread: T,
+  find: (id: string) => T | null | undefined,
+): T | null {
+  if (isOrchestratorThread(thread)) return null;
+  const r = resolveOrchestratorAncestor(thread, find);
+  return r.ok || r.reason === 'archived' ? r.orchestrator : null;
 }
 
 /**
  * Newest live quota continuation of `orch`, followed to the end of the chain.
  * Children keep pointing at the chat that hit its quota; the continuation is
- * the one the user is using. Null when there is none.
+ * the one the user is using. Reads only the forward links
+ * (`quotaContinuationIds`) — no thread-store scan. Null when there is none.
  */
 function liveContinuationTip<T extends AncestorNode>(
   orch: T,
-  continuationsOf: (id: string) => T[],
+  find: (id: string) => T | null | undefined,
 ): T | null {
   const seen = new Set<string>([orch.id]);
   let tip: T | null = null;
   let current = orch;
   for (let hop = 0; hop < MAX_ORCHESTRATOR_ANCESTOR_HOPS; hop++) {
-    const next = continuationsOf(current.id)
-      .filter((t) => t.status !== 'archived' && !seen.has(t.id) && isOrchestratorThread(t))
-      .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))[0];
+    let next: T | null = null;
+    for (const id of current.quotaContinuationIds ?? []) {
+      if (seen.has(id)) continue;
+      const t = find(id);
+      if (!t || t.status === 'archived' || !isOrchestratorThread(t)) continue;
+      if (!next || (t.createdAt ?? '') > (next.createdAt ?? '')) next = t;
+    }
     if (!next) break;
     seen.add(next.id);
     tip = next;
     current = next;
   }
   return tip;
-}
-
-/** One store scan per resolve, only when an orchestration ancestor is found. */
-function storeContinuationsOf<T extends AncestorNode>(): (id: string) => T[] {
-  let byFrom: Map<string, T[]> | null = null;
-  return (id) => {
-    if (!byFrom) {
-      byFrom = new Map();
-      for (const t of listThreads()) {
-        const from = t.quotaContinuedFromId?.trim();
-        if (!from) continue;
-        const list = byFrom.get(from) ?? [];
-        list.push(t as unknown as T);
-        byFrom.set(from, list);
-      }
-    }
-    return byFrom.get(id) ?? [];
-  };
 }

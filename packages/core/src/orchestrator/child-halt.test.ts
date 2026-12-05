@@ -218,6 +218,8 @@ describe('child halt notice', () => {
         parentThreadId: next.id,
         quotaContinuedFromId: next.id,
       });
+      updateThread(fleet.id, { quotaContinuationIds: [next.id] });
+      updateThread(next.id, { quotaContinuationIds: [tip.id] });
       const { sends } = halt(wt('fork', wt('parent', fleet.id).id));
       expect(sends.map((s) => s.id)).toEqual([tip.id]);
       // The continuation's own halt must not wake itself.
@@ -226,11 +228,12 @@ describe('child halt notice', () => {
 
     it('ignores an archived continuation', () => {
       const fleet = orch('Fleet');
-      updateThread(orch('Fleet (cont)').id, {
+      const cont = updateThread(orch('Fleet (cont)').id, {
         parentThreadId: fleet.id,
         quotaContinuedFromId: fleet.id,
         status: 'archived',
       });
+      updateThread(fleet.id, { quotaContinuationIds: [cont.id] });
       const { sends } = halt(wt('direct', fleet.id));
       expect(sends.map((s) => s.id)).toEqual([fleet.id]);
     });

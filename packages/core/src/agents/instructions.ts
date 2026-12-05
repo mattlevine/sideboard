@@ -11,7 +11,7 @@ import {
 } from '../git/worktree-labels.js';
 import { formatDetachedJobInvoke } from '../skills/detached-job-path.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
-import { connectedOrchestrator } from '../threads/connected-orchestrator.js';
+import { connectedOrchestrator } from '../orchestrator/orchestrator-ancestor.js';
 import { computerUseEnabled, type GithubGitAuthMode, type IssueSource } from '../store/app-settings.js';
 import { formatComputerUseHint } from '../computer-use/computer-use.js';
 import type { DevPreview } from '../hook/dev-preview.js';
@@ -220,9 +220,11 @@ export function formatConnectedOrchestratorReminder(
 ): string | null {
   if (!parent) return null;
   const title = parent.title?.trim() || 'Orchestration';
-  const archived =
-    parent.status === 'archived' ? ' This orchestrator is archived.' : '';
-  return `Connected orchestrator: "${title}" (${parent.agent}, ${parent.status}). Open [${title}](sideboard://chat/${parent.id}). notify_orchestrator wakes that chat. You are not the orchestrator.${archived}`;
+  const wakes =
+    parent.status === 'archived'
+      ? 'This orchestrator is archived; notify_orchestrator will not wake it.'
+      : 'notify_orchestrator wakes that chat.';
+  return `Connected orchestrator: "${title}" (${parent.agent}, ${parent.status}). Open [${title}](sideboard://chat/${parent.id}). ${wakes} You are not the orchestrator.`;
 }
 
 /** Worktree turn reminder. Null for Brightsy and for orchestration chats. */

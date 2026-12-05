@@ -13,9 +13,12 @@ import {
   type OrderBoard,
   type WaterfallChain,
 } from '@sideboard/order-view';
+import {
+  connectedOrchestrator,
+  MAX_ORCHESTRATOR_ANCESTOR_HOPS,
+} from '@sideboard/orchestrator-ancestor';
 import { personNeedsYouBlock, visibleAgentBlock } from '../lib/home-board';
 import { useLiveThread } from '../lib/live-paint-context';
-import { connectedOrchestrator } from '../lib/connected-orchestrator';
 import { isOrchestratorThread } from '../lib/global-workspace';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
 import { ThreadPanel } from './ThreadPanel';
@@ -80,22 +83,34 @@ export function ConnectedOrchestratorBar({
     const byId = new Map<string, Thread>();
     for (const row of threads) byId.set(row.id, row);
     for (const row of archived) if (!byId.has(row.id)) byId.set(row.id, row);
+    // Pull missing ancestors (and that orchestrator's quota continuations)
+    // into the map, then resolve once with the same walk core uses for wakes.
+    const load = async (id: string): Promise<Thread | null> => {
+      const hit = byId.get(id);
+      if (hit) return hit;
+      const row = await window.sideboard.getThreadSlim(id).catch(() => null);
+      if (row) byId.set(row.id, row);
+      return row;
+    };
     void (async () => {
       let currentId: string | null = thread.parentThreadId;
       const seen = new Set<string>([thread.id]);
-      for (let hop = 0; hop < 6 && currentId && !seen.has(currentId); hop++) {
+      for (
+        let hop = 0;
+        hop < MAX_ORCHESTRATOR_ANCESTOR_HOPS && currentId && !seen.has(currentId);
+        hop++
+      ) {
         seen.add(currentId);
-        const row =
-          byId.get(currentId) ??
-          (await window.sideboard.getThreadSlim(currentId).catch(() => null));
+        const row = await load(currentId);
         if (!row || cancelled) return;
-        byId.set(row.id, row);
         if (isOrchestratorThread(row)) {
-          if (!cancelled) setFetched(row);
-          return;
+          for (const id of row.quotaContinuationIds ?? []) await load(id);
+          break;
         }
         currentId = row.parentThreadId;
       }
+      if (cancelled) return;
+      setFetched(connectedOrchestrator(thread, (id) => byId.get(id) ?? null));
     })();
     return () => {
       cancelled = true;

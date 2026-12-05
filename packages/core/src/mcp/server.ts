@@ -25,12 +25,15 @@ import {
 import { resolveRunScriptThreadRef } from './run-script-ref.js';
 import { registerComputerUseTool } from './computer-use-tool.js';
 import { workspaceAgentChatSummaries } from '../threads/chat-tabs.js';
-import { connectedOrchestrator } from '../threads/connected-orchestrator.js';
 import { applyWorkspaceTags, workspaceTagTargetRef } from '../threads/workspace-tags.js';
 import { applyWakeOnGithubEdges, wakeOnGithubEdgesTargetRef } from '../threads/wake-on-github-edges.js';
 import { createOrchChildThread } from './create-orch-child.js';
 import { agentBlockFields, chatBlockedSuffix, stampAskUserBlock, stampNotifyBlock, stampPlanBlock } from '../orchestrator/agent-block.js';
-import { notifyOrchestrator, resolveNotifyCallerThread } from '../orchestrator/notify-orchestrator.js';
+import {
+  getOrchestratorPayload,
+  notifyOrchestrator,
+  resolveNotifyCallerThread,
+} from '../orchestrator/notify-orchestrator.js';
 import {
   activeRunPreview,
   runScriptPreview,
@@ -671,18 +674,7 @@ export async function startMcpServer(): Promise<void> {
       async () => {
         try {
           const child = resolveNotifyCallerThread();
-          const parent = connectedOrchestrator(child, (id) => orch.getThread(id));
-          if (!parent) return mcpJson({ connected: false, orchestrator: null });
-          return mcpJson({
-            connected: true,
-            orchestrator: {
-              id: parent.id,
-              title: parent.title,
-              status: parent.status,
-              agent: parent.agent,
-              link: `sideboard://chat/${parent.id}`,
-            },
-          });
+          return mcpJson(getOrchestratorPayload(child, (id) => orch.getThread(id)));
         } catch (err) {
           const text = err instanceof Error ? err.message : String(err);
           return { content: [{ type: 'text', text }], isError: true };

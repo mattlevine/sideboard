@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
+import { GLOBAL_WORKSPACE_ID } from '../store/orchestrator-thread.js';
 import type { AncestorNode } from './orchestrator-ancestor.js';
 import {
+  connectedOrchestrator,
   MAX_ORCHESTRATOR_ANCESTOR_HOPS,
   resolveOrchestratorAncestor,
 } from './orchestrator-ancestor.js';
@@ -13,7 +14,6 @@ function node(partial: Partial<AncestorNode> & Pick<AncestorNode, 'id'>): Ancest
     sourceType: 'branch',
     repoPath: '/repos/sideboard',
     status: 'idle',
-    quotaContinuedFromId: null,
     createdAt: '2026-12-01T00:00:00.000Z',
     ...partial,
   };
@@ -23,66 +23,108 @@ function orch(partial: Partial<AncestorNode> & Pick<AncestorNode, 'id'>): Ancest
   return node({ sourceType: 'orchestration', repoPath: GLOBAL_WORKSPACE_ID, ...partial });
 }
 
-function store(nodes: AncestorNode[]) {
+function finder(nodes: AncestorNode[]) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  return {
-    find: (id: string) => byId.get(id) ?? null,
-    continuationsOf: (id: string) => nodes.filter((n) => n.quotaContinuedFromId === id),
-  };
+  return (id: string) => byId.get(id) ?? null;
+}
+
+/** Leaf whose orchestrator is `depth` parent links up. */
+function chain(depth: number): { find: ReturnType<typeof finder>; leaf: AncestorNode } {
+  const nodes = [orch({ id: 'o' })];
+  for (let i = 0; i < depth; i++) {
+    nodes.push(node({ id: `n${i}`, parentThreadId: i === 0 ? 'o' : `n${i - 1}` }));
+  }
+  return { find: finder(nodes), leaf: nodes[nodes.length - 1]! };
 }
 
 describe('resolveOrchestratorAncestor', () => {
   it('returns a direct orchestration parent with no via', () => {
-    const s = store([orch({ id: 'o' })]);
-    const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'o' }), s.find, s);
+    const find = finder([orch({ id: 'o' })]);
+    const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'o' }), find);
     expect(r).toMatchObject({ ok: true, orchestrator: { id: 'o' }, via: null });
   });
 
   it('reports the direct parent as via for a grandchild', () => {
-    const s = store([orch({ id: 'o' }), node({ id: 'p', parentThreadId: 'o' })]);
-    const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'p' }), s.find, s);
+    const find = finder([orch({ id: 'o' }), node({ id: 'p', parentThreadId: 'o' })]);
+    const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'p' }), find);
     expect(r).toMatchObject({ ok: true, orchestrator: { id: 'o' }, via: { id: 'p' } });
   });
 
-  it('prefers the newest live continuation', () => {
-    const s = store([
-      orch({ id: 'o' }),
-      orch({ id: 'old', parentThreadId: 'o', quotaContinuedFromId: 'o', createdAt: '2026-12-02T00:00:00.000Z' }),
-      orch({ id: 'new', parentThreadId: 'o', quotaContinuedFromId: 'o', createdAt: '2026-12-03T00:00:00.000Z' }),
+  it('prefers the newest live continuation from the forward links', () => {
+    const find = finder([
+      orch({ id: 'o', quotaContinuationIds: ['old', 'new', 'gone'] }),
+      orch({ id: 'old', parentThreadId: 'o', createdAt: '2026-12-02T00:00:00.000Z' }),
+      orch({ id: 'new', parentThreadId: 'o', createdAt: '2026-12-03T00:00:00.000Z' }),
     ]);
-    const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'o' }), s.find, s);
+    const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'o' }), find);
     expect(r).toMatchObject({ ok: true, orchestrator: { id: 'new' } });
   });
 
   it('wakes a live continuation even when the original orchestrator is archived', () => {
-    const s = store([
-      orch({ id: 'o', status: 'archived' }),
-      orch({ id: 'next', parentThreadId: 'o', quotaContinuedFromId: 'o' }),
+    const find = finder([
+      orch({ id: 'o', status: 'archived', quotaContinuationIds: ['next'] }),
+      orch({ id: 'next', parentThreadId: 'o' }),
     ]);
-    const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'o' }), s.find, s);
+    const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'o' }), find);
     expect(r).toMatchObject({ ok: true, orchestrator: { id: 'next' } });
   });
 
-  it('skips the child itself, missing parents, and over-deep chains', () => {
-    const s = store([orch({ id: 'o' })]);
-    expect(resolveOrchestratorAncestor(node({ id: 'o', parentThreadId: 'o' }), s.find, s)).toEqual({
-      ok: false,
-      reason: 'cycle',
-    });
-    expect(resolveOrchestratorAncestor(node({ id: 'c' }), s.find, s)).toEqual({
+  it('names an archived orchestrator without waking it', () => {
+    const find = finder([orch({ id: 'o', status: 'archived' })]);
+    const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'o' }), find);
+    expect(r).toMatchObject({ ok: false, reason: 'archived', orchestrator: { id: 'o' } });
+  });
+
+  it('skips missing parents, loops, and the continuation itself', () => {
+    const find = finder([
+      orch({ id: 'o', quotaContinuationIds: ['next'] }),
+      orch({ id: 'next', parentThreadId: 'o' }),
+    ]);
+    expect(resolveOrchestratorAncestor(node({ id: 'c' }), find)).toEqual({
       ok: false,
       reason: 'no-parent',
     });
-    expect(resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'gone' }), s.find, s)).toEqual({
+    expect(resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'gone' }), find)).toEqual({
       ok: false,
       reason: 'not-found',
     });
-    const chain = [orch({ id: 'o' })];
-    for (let i = 0; i <= MAX_ORCHESTRATOR_ANCESTOR_HOPS; i++) {
-      chain.push(node({ id: `n${i}`, parentThreadId: i === 0 ? 'o' : `n${i - 1}` }));
-    }
-    const deep = store(chain);
-    const leaf = node({ id: 'leaf', parentThreadId: `n${MAX_ORCHESTRATOR_ANCESTOR_HOPS}` });
-    expect(resolveOrchestratorAncestor(leaf, deep.find, deep).ok).toBe(false);
+    expect(resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'c' }), find)).toEqual({
+      ok: false,
+      reason: 'cycle',
+    });
+    expect(resolveOrchestratorAncestor(find('next')!, find)).toEqual({ ok: false, reason: 'self' });
+  });
+
+  it('reaches an orchestrator exactly at the hop cap and reports deeper chains as too deep', () => {
+    const atCap = chain(MAX_ORCHESTRATOR_ANCESTOR_HOPS);
+    expect(resolveOrchestratorAncestor(atCap.leaf, atCap.find).ok).toBe(true);
+    const deep = chain(MAX_ORCHESTRATOR_ANCESTOR_HOPS + 1);
+    expect(resolveOrchestratorAncestor(deep.leaf, deep.find)).toEqual({
+      ok: false,
+      reason: 'too-deep',
+    });
+  });
+});
+
+describe('connectedOrchestrator', () => {
+  const fleet = orch({ id: 'orch', title: 'Fleet' });
+  const agent = node({ id: 'agent', parentThreadId: 'orch', title: 'Implement' });
+  const sibling = node({ id: 'sibling', parentThreadId: 'agent', title: 'Review' });
+  const lone = node({ id: 'lone', title: 'Local' });
+  const find = finder([fleet, agent, sibling, lone]);
+
+  it('walks a forked agent back to the orchestrator', () => {
+    expect(connectedOrchestrator(agent, find)?.id).toBe('orch');
+    expect(connectedOrchestrator(sibling, find)?.title).toBe('Fleet');
+  });
+
+  it('is empty for a lone chat and for the orchestrator itself', () => {
+    expect(connectedOrchestrator(lone, find)).toBeNull();
+    expect(connectedOrchestrator(fleet, find)).toBeNull();
+  });
+
+  it('reaches a 10-deep chain', () => {
+    const { find: deepFind, leaf } = chain(10);
+    expect(connectedOrchestrator(leaf, deepFind)?.id).toBe('o');
   });
 });

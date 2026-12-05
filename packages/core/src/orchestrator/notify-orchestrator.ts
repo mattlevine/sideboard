@@ -4,6 +4,8 @@ import { SIDEBOARD_THREAD_ID_ENV } from '../mcp/profile.js';
 import type { Thread } from '../types/thread.js';
 import { childWorktreeLabel } from './child-halt.js';
 import {
+  connectedOrchestrator,
+  MAX_ORCHESTRATOR_ANCESTOR_HOPS,
   resolveOrchestratorAncestor,
   type OrchestratorAncestorSkip,
 } from './orchestrator-ancestor.js';
@@ -103,6 +105,32 @@ export function resolveNotifyCallerThread(opts?: {
   return running;
 }
 
+/**
+ * `get_orchestrator` result. Same resolve as the wake, so the chat named here
+ * is the one `notify_orchestrator` wakes (a live quota continuation wins). An
+ * archived orchestrator is still named, with its status.
+ */
+export function getOrchestratorPayload(
+  child: Thread,
+  find: (id: string) => Thread | null | undefined,
+): {
+  connected: boolean;
+  orchestrator: Pick<Thread, 'id' | 'title' | 'status' | 'agent'> & { link: string } | null;
+} {
+  const parent = connectedOrchestrator(child, find);
+  if (!parent) return { connected: false, orchestrator: null };
+  return {
+    connected: true,
+    orchestrator: {
+      id: parent.id,
+      title: parent.title,
+      status: parent.status,
+      agent: parent.agent,
+      link: `sideboard://chat/${parent.id}`,
+    },
+  };
+}
+
 const SKIP_REASONS: Record<OrchestratorAncestorSkip, string> = {
   'no-parent':
     'This chat has no orchestrator parent. notify_orchestrator is for worktree children of a Global chat.',
@@ -110,6 +138,8 @@ const SKIP_REASONS: Record<OrchestratorAncestorSkip, string> = {
   'no-orchestrator': 'No orchestration chat found among this chat\'s ancestors.',
   archived: 'The orchestration ancestor of this chat is archived.',
   cycle: 'No orchestration chat found among this chat\'s ancestors (parent links loop).',
+  'too-deep':
+    `No orchestration chat found within ${MAX_ORCHESTRATOR_ANCESTOR_HOPS} parent links of this chat.`,
   self: 'This chat is its own orchestration ancestor.',
 };
 
