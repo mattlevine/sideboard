@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Tool-call details opened from a chat or workspace hover card now appear above that card, not behind it. Moving the pointer onto them, or clicking inside them, no longer closes the hover card underneath.
+
 ## [0.1.367] - 2026-12-04
 
 ### Changed

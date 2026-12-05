@@ -14,6 +14,7 @@ import { useShowCost } from '../lib/show-cost';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { ChatHoverTranscript } from './ChatPreview';
 import { orderWorktreeChats, orderWorktreeChatsForKey } from '../lib/worktree-tabs';
+import { useNestedHoverLeave } from '../lib/use-hover-intent';
 
 /** Same as the chat hover delay: the transcript loads once the pointer settles on the row. */
 const WORKTREE_CARD_TRANSCRIPT_DELAY_MS = 300;
@@ -154,6 +155,8 @@ export function WorktreeEditCard({
   chatOrderKey?: string;
 }) {
   const showCost = useShowCost();
+  // Tool details from the transcript open in their own card: reaching it does not leave this one.
+  const nested = useNestedHoverLeave(() => onKeepOpen(false), () => anchorRef.current);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [prBusy, setPrBusy] = useState(false);
   const [prMeta, setPrMeta] = useState<SidebarPrMeta | null>(null);
@@ -281,8 +284,11 @@ export function WorktreeEditCard({
       style={{ top: pos.top, left: pos.left }}
       role="dialog"
       aria-label={`Open ${label}`}
-      onMouseEnter={() => onKeepOpen(true)}
-      onMouseLeave={() => onKeepOpen(false)}
+      onMouseEnter={() => {
+        nested.cancel();
+        onKeepOpen(true);
+      }}
+      onMouseLeave={nested.onMouseLeave}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="worktree-hover-card-top">
