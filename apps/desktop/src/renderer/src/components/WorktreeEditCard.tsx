@@ -7,6 +7,7 @@ import { useChatPreview } from '../lib/chat-preview-context';
 import { ChatHoverTranscript } from './ChatPreview';
 import { orderWorktreeChats, orderWorktreeChatsForKey } from '../lib/worktree-tabs';
 import { useNestedHoverLeave } from '../lib/use-hover-intent';
+import { relativeAge } from '../lib/chat-preview-model';
 import { WorktreeCardPrButton, WorktreeCardTop } from './WorktreeCardParts';
 
 /** Same as the chat hover delay: the transcript loads once the pointer settles on the row. */
@@ -141,14 +142,23 @@ export function WorktreeEditCard({
           />
         }
       />
-      <button
-        type="button"
-        className="worktree-hover-card-title"
-        title={label}
-        onClick={onOpen}
-      >
-        {label}
-      </button>
+      <div className="worktree-hover-card-head">
+        <button
+          type="button"
+          className="worktree-hover-card-title"
+          title={label}
+          onClick={onOpen}
+        >
+          {label}
+        </button>
+        <time
+          className="worktree-hover-card-head-age"
+          dateTime={thread.updatedAt}
+          title={`Last activity ${new Date(thread.updatedAt).toLocaleString()}`}
+        >
+          {relativeAge(thread.updatedAt, Date.now())}
+        </time>
+      </div>
       {blockedBy.length > 0 ? (
         <p className="worktree-hover-card-blocked">
           Blocked by {blockedBy.join(', ')}

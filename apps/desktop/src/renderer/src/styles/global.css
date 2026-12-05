@@ -5366,6 +5366,29 @@ button.worktree-hover-card-title:hover {
   color: var(--accent);
 }
 
+/* Title + last-activity age on one line, like the chat hover card's head. The
+   title still wraps; the age sits on its first line. */
+.worktree-hover-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.worktree-hover-card-head .worktree-hover-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.worktree-hover-card-head-age {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .worktree-hover-card-blocked {
   margin: 6px 0 0;
   font-size: var(--text-sm);
