@@ -329,7 +329,7 @@ function ChatPreviewHost({
     <HoverCard
       anchor={payload.anchor}
       prefer={payload.prefer}
-      width={560}
+      width={480}
       className="chat-preview-card"
       label={`Preview of ${thread.title || 'chat'}`}
       onEnter={intent.enterCard}
