@@ -7,7 +7,7 @@ import { useChatPreview } from '../lib/chat-preview-context';
 import { ChatHoverTranscript } from './ChatPreview';
 import { orderWorktreeChats, orderWorktreeChatsForKey } from '../lib/worktree-tabs';
 import { useNestedHoverLeave } from '../lib/use-hover-intent';
-import { WorktreeCardFooter, WorktreeCardPrButton, WorktreeCardTop } from './WorktreeCardParts';
+import { WorktreeCardPrButton, WorktreeCardTop } from './WorktreeCardParts';
 
 /** Same as the chat hover delay: the transcript loads once the pointer settles on the row. */
 const WORKTREE_CARD_TRANSCRIPT_DELAY_MS = 300;
@@ -172,14 +172,6 @@ export function WorktreeEditCard({
       ) : preview ? (
         <p className="worktree-hover-card-preview">{preview}</p>
       ) : null}
-      <WorktreeCardFooter
-        thread={thread}
-        group={group}
-        open={open}
-        hidePr
-        onOpenPr={openPr}
-        onPrRequested={() => onKeepOpen(false)}
-      />
     </div>,
     document.body,
   );

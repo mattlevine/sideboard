@@ -11,11 +11,11 @@ import { useShowCost } from '../lib/show-cost';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
 
 /**
- * The workspace parts of a sidebar hover card: the slug + git line on top, and
- * the spend + age footer. The PR button (`WorktreeCardPrButton`) sits at the
- * right of the git line (`pr` slot; the footer passes `hidePr`). The workspace
+ * The workspace parts of a sidebar hover card: the slug + git line on top, with
+ * the PR button (`WorktreeCardPrButton`) at its right (`pr` slot). The workspace
  * hover card (`WorktreeEditCard`) and the chat hover card for a sidebar chat row
- * (`ChatPreview`) both use them, so they read the same.
+ * (`ChatPreview`) both use the top line, so they read the same. Only the chat
+ * card has the spend + age footer (`WorktreeCardFooter` with `hidePr`).
  */
 
 function relativeTime(iso: string): string {

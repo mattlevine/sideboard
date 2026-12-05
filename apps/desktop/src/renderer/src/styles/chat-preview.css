@@ -112,10 +112,9 @@
   cursor: pointer;
 }
 
-/* Between other card rows (the workspace hover card), not at the card's bottom edge. */
+/* The workspace hover card: below the title, running to the card's bottom edge (no footer). */
 .chat-scroll.chat-preview-transcript.is-inset {
-  margin: 8px -12px;
-  border-bottom: 1px solid var(--border-subtle);
+  margin: 8px -12px -10px;
 }
 
 .chat-preview-transcript > .chat {

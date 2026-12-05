@@ -5271,6 +5271,8 @@ mark.chat-search-hit.chat-search-current {
 /* One agent chat in the workspace: the card shows that chat (ChatHoverTranscript). */
 .worktree-hover-card.has-chat {
   width: 420px;
+  /* The transcript runs to the bottom edge; clip it to the rounded corners. */
+  overflow: hidden;
 }
 
 .worktree-hover-card-top {
