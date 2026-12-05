@@ -47,6 +47,26 @@ describe('chat history', () => {
     expect(moveChatHistory(visits('a'), -1)).toBeNull();
   });
 
+  it('Back from Board / Needs you opens the chat you just left first', () => {
+    const h = visits('a', 'b'); // on b, then Board
+    expect(canMoveChatHistory(h, -1, undefined, false)).toBe(true);
+    const back = moveChatHistory(h, -1, undefined, false)!;
+    expect(back.id).toBe('b');
+    expect(back.history.index).toBe(1);
+    // Back again, now in b: a.
+    expect(moveChatHistory(back.history, -1)!.id).toBe('a');
+    // Left chat archived since: fall through to the one before it.
+    expect(moveChatHistory(h, -1, (id) => id !== 'b', false)!.id).toBe('a');
+    // Only one chat visited: Back from Board still returns to it.
+    expect(moveChatHistory(visits('a'), -1, undefined, false)!.id).toBe('a');
+  });
+
+  it('Forward from Board still steps forward from the chat you left', () => {
+    const h = moveChatHistory(visits('a', 'b', 'c'), -1)!.history; // on b
+    expect(moveChatHistory(h, 1, undefined, false)!.id).toBe('c');
+    expect(canMoveChatHistory(visits('a', 'b'), 1, undefined, false)).toBe(false);
+  });
+
   it('maps ⌘[ / ⌘] and ignores other chords', () => {
     const base = { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false };
     expect(chatHistoryKey({ ...base, key: '[' })).toBe(-1);

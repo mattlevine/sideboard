@@ -11,7 +11,10 @@ export type ToolInspectorPayload = { tool: ToolPart; anchor: HTMLElement; owner:
  * moving down a list of tool rows — even across messages — switches the
  * popover at once instead of closing one and opening the next.
  */
-export const toolInspectorHover = createHoverIntent<ToolInspectorPayload>();
+export const toolInspectorHover = createHoverIntent<ToolInspectorPayload>({
+  // A row that unmounted (streaming turn saved, chat switched) is not a live pin.
+  isLive: (p) => p.anchor.isConnected,
+});
 
 let wheelBound = false;
 function bindWheelOnce(): void {

@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore, type FocusEvent, type MouseEvent } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type FocusEvent, type MouseEvent } from 'react';
 import type { HoverIntent, HoverIntentState, Rect } from './hover-intent';
 
 /** Every hover card root carries this attribute (wheel / blur checks). */
@@ -6,6 +6,24 @@ export const HOVER_CARD_ATTR = 'data-hover-card';
 
 export function useHoverIntentState<P>(intent: HoverIntent<P>): HoverIntentState<P> {
   return useSyncExternalStore(intent.subscribe, intent.getState, intent.getState);
+}
+
+/**
+ * Subscribe to one slice of a shared controller. Every transcript message
+ * listens to the tool controller; with a slice (its own payload or null) only
+ * the message whose card opens or closes re-renders. `select` must return a
+ * value already in the state (no fresh objects) so the snapshot is stable.
+ */
+export function useHoverIntentSlice<P, T>(intent: HoverIntent<P>, select: (s: HoverIntentState<P>) => T): T {
+  const snap = () => select(intent.getState());
+  return useSyncExternalStore(intent.subscribe, snap, snap);
+}
+
+/** On unmount, close or cancel this owner's card in a shared controller. */
+export function useReleaseHoverOnUnmount<P>(intent: HoverIntent<P>, match: (p: P) => boolean): void {
+  const matchRef = useRef(match);
+  matchRef.current = match;
+  useEffect(() => () => intent.release((p) => matchRef.current(p)), [intent]);
 }
 
 function insideHoverCard(node: EventTarget | null): boolean {

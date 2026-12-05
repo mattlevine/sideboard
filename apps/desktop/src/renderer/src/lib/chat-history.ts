@@ -19,21 +19,33 @@ export function visitChat(h: ChatHistory, id: string): ChatHistory {
   return { entries: entries.slice(overflow), index: entries.length - 1 - overflow };
 }
 
-function step(h: ChatHistory, dir: -1 | 1, exists: (id: string) => boolean): number | null {
-  for (let i = h.index + dir; i >= 0 && i < h.entries.length; i += dir) {
+function step(
+  h: ChatHistory,
+  dir: -1 | 1,
+  exists: (id: string) => boolean,
+  inChat: boolean,
+): number | null {
+  // On Board / Needs you you are not on entries[index]; Back returns to it first.
+  const from = !inChat && dir === -1 ? h.index + 1 : h.index;
+  const here = inChat ? h.entries[h.index] : undefined;
+  for (let i = from + dir; i >= 0 && i < h.entries.length; i += dir) {
     const id = h.entries[i];
-    if (id && id !== h.entries[h.index] && exists(id)) return i;
+    if (id && id !== here && exists(id)) return i;
   }
   return null;
 }
 
-/** Move back or forward, skipping chats that were archived since. */
+/**
+ * Move back or forward, skipping chats that were archived since. `inChat`
+ * false (Board, Needs you): Back opens the chat you just left, not the one before it.
+ */
 export function moveChatHistory(
   h: ChatHistory,
   dir: -1 | 1,
   exists: (id: string) => boolean = () => true,
+  inChat = true,
 ): { history: ChatHistory; id: string } | null {
-  const i = step(h, dir, exists);
+  const i = step(h, dir, exists, inChat);
   if (i == null) return null;
   return { history: { ...h, index: i }, id: h.entries[i]! };
 }
@@ -42,8 +54,9 @@ export function canMoveChatHistory(
   h: ChatHistory,
   dir: -1 | 1,
   exists: (id: string) => boolean = () => true,
+  inChat = true,
 ): boolean {
-  return step(h, dir, exists) != null;
+  return step(h, dir, exists, inChat) != null;
 }
 
 /** ⌘[ / ⌘] (Ctrl on other platforms). Not while typing with Shift/Alt chords. */

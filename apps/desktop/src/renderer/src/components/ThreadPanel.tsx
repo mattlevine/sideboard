@@ -1804,6 +1804,7 @@ export function ThreadPanel({
       }
       if (!chatSearchOpen) return;
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return; // Peek (a layer above) took this Esc.
         e.preventDefault();
         setChatSearchOpen(false);
         return;

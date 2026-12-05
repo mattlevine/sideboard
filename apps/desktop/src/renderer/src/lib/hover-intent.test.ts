@@ -103,6 +103,62 @@ describe('createHoverIntent', () => {
   });
 });
 
+describe('createHoverIntent — a trigger owner that unmounts', () => {
+  type P = { owner: string };
+
+  it('release() frees a pin whose owner unmounted, so other triggers hover again', () => {
+    const hover = createHoverIntent<P>();
+    hover.togglePin('m1:t1', { owner: 'm1' });
+    hover.release((p) => p.owner === 'm1');
+    expect(hover.getState().key).toBeNull();
+    hover.enterTrigger('m2:t1', { owner: 'm2' });
+    // Normal delay, not an instant switch from a leftover card.
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS - 1);
+    expect(hover.getState().key).toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(hover.getState()).toMatchObject({ key: 'm2:t1', pinned: false });
+  });
+
+  it("release() leaves another owner's card alone and drops the owner's pending open", () => {
+    const hover = createHoverIntent<P>();
+    hover.togglePin('m2:t1', { owner: 'm2' });
+    hover.release((p) => p.owner === 'm1');
+    expect(hover.getState().key).toBe('m2:t1');
+    hover.close();
+    hover.enterTrigger('m1:t1', { owner: 'm1' });
+    hover.release((p) => p.owner === 'm1');
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS * 2);
+    expect(hover.getState().key).toBeNull();
+  });
+
+  it('isLive: a stale pin (anchor left the DOM) does not block the next hover or click', () => {
+    const live = new Set(['m2']);
+    const hover = createHoverIntent<P>({ isLive: (p) => live.has(p.owner) });
+    hover.togglePin('m1:t1', { owner: 'm1' }); // m1 is already gone
+    hover.enterTrigger('m2:t1', { owner: 'm2' });
+    expect(hover.getState().key).toBeNull(); // waits the delay like a fresh hover
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS);
+    expect(hover.getState()).toMatchObject({ key: 'm2:t1', pinned: false });
+    hover.close();
+    hover.togglePin('m1:t1', { owner: 'm1' });
+    hover.togglePin('m2:t2', { owner: 'm2' });
+    expect(hover.getState()).toMatchObject({ key: 'm2:t2', pinned: true });
+  });
+
+  it('isLive: a hover-only card left by an unmounted row does not skip the next delay', () => {
+    const live = new Set(['m2']);
+    const hover = createHoverIntent<P>({ isLive: (p) => live.has(p.owner) });
+    live.add('m1');
+    hover.enterTrigger('m1:t1', { owner: 'm1' });
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS);
+    live.delete('m1'); // row unmounted under the pointer: no mouseleave
+    hover.enterTrigger('m2:t1', { owner: 'm2' });
+    expect(hover.getState().key).toBeNull();
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS);
+    expect(hover.getState().key).toBe('m2:t1');
+  });
+});
+
 describe('placeHoverCard', () => {
   const viewport = { width: 1200, height: 800 };
   const size = { width: 360, height: 300 };

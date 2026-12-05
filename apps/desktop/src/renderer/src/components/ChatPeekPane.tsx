@@ -1,7 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Thread } from '@sideboard-ai/core';
 import { chatPreviewModel } from '../lib/chat-preview-model';
-import { ChatPeekContext } from '../lib/chat-preview-context';
+import { ChatPeekContext, NoChatPreview } from '../lib/chat-preview-context';
 import { useLiveThread } from '../lib/live-paint-context';
 import { ActivityMark } from './ActivityMark';
 import { AgentMessage } from './AgentMessage';
@@ -123,8 +123,12 @@ export function ChatPeekPane({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const active = document.activeElement;
-      // Esc in the composer blurs it; only close when focus is ours or idle.
+      // One Esc closes one thing. Focus in an editor outside Peek (the
+      // composer, an open chat search) owns this Esc; otherwise Peek is the
+      // top layer, and preventDefault tells ThreadPanel's window-level find
+      // handler (it runs after this document listener) to leave search open.
       if (isEditable(active) && !rootRef.current?.contains(active)) return;
+      e.preventDefault();
       onClose();
     };
     document.addEventListener('keydown', onKey);
@@ -174,7 +178,9 @@ export function ChatPeekPane({
         }}
       >
         {full ? (
-          <PeekTranscript thread={full} liveParts={live.parts} />
+          <NoChatPreview>
+            <PeekTranscript thread={full} liveParts={live.parts} />
+          </NoChatPreview>
         ) : (
           <p className="chat-preview-empty chat-peek-note">Loading…</p>
         )}

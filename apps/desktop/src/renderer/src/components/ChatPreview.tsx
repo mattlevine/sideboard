@@ -179,7 +179,10 @@ export function ChatPreviewProvider({
   onOpen: (id: string) => void;
   children: ReactNode;
 }) {
-  const intent = useMemo(() => createHoverIntent<Payload>(), []);
+  const intent = useMemo(
+    () => createHoverIntent<Payload>({ isLive: (p) => p.anchor.isConnected }),
+    [],
+  );
   const threadsRef = useRef<Thread[]>([]);
   threadsRef.current = useMemo(() => [...threads, ...archived], [threads, archived]);
   const onOpenRef = useRef(onOpen);

@@ -14,7 +14,7 @@ import { type FilePathLink } from '../lib/file-path-link';
 import { openWorktreePathLink } from '../lib/reveal-worktree-path';
 import { recallOpenPhases, rememberOpenPhases, turnPhaseKey } from '../lib/turn-phase-memory';
 import { toolInspectorHover, toolInspectorTriggerProps } from '../lib/tool-inspector-hover';
-import { useHoverIntentState } from '../lib/use-hover-intent';
+import { useHoverIntentSlice, useReleaseHoverOnUnmount } from '../lib/use-hover-intent';
 import { FloatingMenu } from './FloatingMenu';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ActivityMark } from './ActivityMark';
@@ -314,8 +314,12 @@ export function AgentMessage({
   const [menuOpen, setMenuOpen] = useState(false);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const inspectorOwner = useId();
-  const inspector = useHoverIntentState(toolInspectorHover).payload;
-  const mine = inspector?.owner === inspectorOwner ? inspector : null;
+  // Only this message's slice: hovering another message's tools does not re-render this one.
+  const mine = useHoverIntentSlice(toolInspectorHover, (s) =>
+    s.payload?.owner === inspectorOwner ? s.payload : null,
+  );
+  // The live turn is replaced by the saved one (new id) and chats remount: a pin must not outlive its rows.
+  useReleaseHoverOnUnmount(toolInspectorHover, (p) => p.owner === inspectorOwner);
   const diffAnchorRef = useRef<HTMLElement | null>(null);
   diffAnchorRef.current = mine?.anchor ?? null;
   const userToggledPhases = useRef(new Set<number>());

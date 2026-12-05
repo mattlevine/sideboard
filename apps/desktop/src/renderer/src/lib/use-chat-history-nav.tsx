@@ -44,7 +44,7 @@ export function useChatHistoryNav(input: {
   }, [inChat, selectedId]);
 
   const go = useCallback((dir: -1 | 1) => {
-    const moved = moveChatHistory(historyRef.current, dir, latest.current.exists);
+    const moved = moveChatHistory(historyRef.current, dir, latest.current.exists, latest.current.inChat);
     if (!moved) return;
     moving.current = moved.id;
     historyRef.current = moved.history;
@@ -63,8 +63,8 @@ export function useChatHistoryNav(input: {
     return () => window.removeEventListener('keydown', onKey);
   }, [go]);
 
-  const canBack = canMoveChatHistory(history, -1, input.exists);
-  const canForward = canMoveChatHistory(history, 1, input.exists);
+  const canBack = canMoveChatHistory(history, -1, input.exists, inChat);
+  const canForward = canMoveChatHistory(history, 1, input.exists, inChat);
   const buttons = (
     <div className="chat-history-nav">
       <button type="button" className="sidebar-toggle" disabled={!canBack} title="Back (⌘[)" aria-label="Back to the previous chat" onClick={() => go(-1)}>

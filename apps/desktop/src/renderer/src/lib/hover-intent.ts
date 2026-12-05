@@ -35,6 +35,11 @@ export interface HoverIntent<P> {
   close(): void;
   /** Drop a pending open (wheel scroll moved rows under a still pointer). */
   cancelPending(): void;
+  /**
+   * The trigger's owner went away (a message unmounted mid-hover, pinned or
+   * not). Close the card and drop a pending open when its payload matches.
+   */
+  release(match: (payload: P) => boolean): void;
 }
 
 const CLOSED = { key: null, payload: null, pinned: false } as const;
@@ -48,6 +53,13 @@ export function createHoverIntent<P>(opts?: {
   openDelayMs?: number;
   closeDelayMs?: number;
   timers?: HoverIntentTimers;
+  /**
+   * False once a payload's trigger is gone (its anchor left the DOM). A stale
+   * card is treated as closed on the next hover or click, so a pin whose row
+   * unmounted cannot block every other trigger, and a leftover card cannot
+   * make the next hover skip the delay.
+   */
+  isLive?: (payload: P) => boolean;
 }): HoverIntent<P> {
   const openDelay = opts?.openDelayMs ?? HOVER_OPEN_DELAY_MS;
   const closeDelay = opts?.closeDelayMs ?? HOVER_CLOSE_GRACE_MS;
@@ -55,6 +67,7 @@ export function createHoverIntent<P>(opts?: {
   let state: HoverIntentState<P> = CLOSED;
   let openTimer: unknown = null;
   let pendingKey: string | null = null;
+  let pendingPayload: P | null = null;
   let closeTimer: unknown = null;
   const listeners = new Set<() => void>();
 
@@ -74,6 +87,7 @@ export function createHoverIntent<P>(opts?: {
     if (openTimer != null) timers.clear(openTimer);
     openTimer = null;
     pendingKey = null;
+    pendingPayload = null;
   }
 
   function clearClose() {
@@ -89,6 +103,13 @@ export function createHoverIntent<P>(opts?: {
     }, closeDelay);
   }
 
+  function dropStale() {
+    if (state.payload != null && opts?.isLive && !opts.isLive(state.payload)) {
+      clearClose();
+      emit(CLOSED);
+    }
+  }
+
   return {
     getState: () => state,
     subscribe(listener) {
@@ -96,6 +117,7 @@ export function createHoverIntent<P>(opts?: {
       return () => listeners.delete(listener);
     },
     enterTrigger(key, payload) {
+      dropStale();
       if (state.pinned) {
         if (state.key === key) clearClose();
         return;
@@ -110,9 +132,11 @@ export function createHoverIntent<P>(opts?: {
       if (pendingKey === key) return;
       clearOpen();
       pendingKey = key;
+      pendingPayload = payload;
       openTimer = timers.set(() => {
         openTimer = null;
         pendingKey = null;
+        pendingPayload = null;
         emit({ key, payload, pinned: false });
       }, openDelay);
     },
@@ -127,6 +151,7 @@ export function createHoverIntent<P>(opts?: {
       if (state.key != null && !state.pinned) scheduleClose();
     },
     togglePin(key, payload) {
+      dropStale();
       clearOpen();
       clearClose();
       if (state.pinned && state.key === key) {
@@ -142,6 +167,13 @@ export function createHoverIntent<P>(opts?: {
     },
     cancelPending() {
       clearOpen();
+    },
+    release(match) {
+      if (pendingPayload != null && match(pendingPayload)) clearOpen();
+      if (state.payload != null && match(state.payload)) {
+        clearClose();
+        emit(CLOSED);
+      }
     },
   };
 }
