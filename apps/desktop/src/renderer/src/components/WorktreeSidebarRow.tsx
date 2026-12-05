@@ -369,6 +369,7 @@ export function WorktreeSidebarRow({
               thread={primary}
               group={group}
               label={parentTitle}
+              chatOrderKey={expandKey}
               dirty={dirty}
               loaded={loaded}
               additions={stat?.additions ?? 0}

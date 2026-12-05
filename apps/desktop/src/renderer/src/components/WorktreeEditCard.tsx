@@ -13,6 +13,7 @@ import { billedUsageLabel, costCoverage, sumUsage, usageTooltip } from '../lib/t
 import { useShowCost } from '../lib/show-cost';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { ChatHoverTranscript } from './ChatPreview';
+import { orderWorktreeChats, orderWorktreeChatsForKey } from '../lib/worktree-tabs';
 
 function relativeTime(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime();
@@ -132,6 +133,7 @@ export function WorktreeEditCard({
   onOpen,
   onKeepOpen,
   onOpenPr,
+  chatOrderKey,
 }: {
   open: boolean;
   anchorRef: RefObject<HTMLElement | null>;
@@ -145,6 +147,8 @@ export function WorktreeEditCard({
   onOpen: () => void;
   onKeepOpen: (v: boolean) => void;
   onOpenPr?: () => void;
+  /** Same key as the nested chat list, so the card shows the chat listed first. */
+  chatOrderKey?: string;
 }) {
   const showCost = useShowCost();
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -159,8 +163,13 @@ export function WorktreeEditCard({
   const preview = previewSnippet(thread);
   const blockedBy = issueBlockedByIds(group);
   const spend = groupSpendLabel(group, showCost);
-  // The workspace's main chat itself, as the chat hover card shows it (nested chats get that card on their own rows).
-  const hasChat = thread.status !== 'archived';
+  // The first agent chat in the nested list's order, shown as the chat hover card shows it
+  // (each nested chat row gets that card for its own chat).
+  const liveChats = group.filter((t) => t.status !== 'archived');
+  const chatThread = open
+    ? (chatOrderKey ? orderWorktreeChatsForKey(liveChats, chatOrderKey) : orderWorktreeChats(liveChats, undefined))[0] ?? null
+    : null;
+  const hasChat = chatThread != null;
   const chatPreview = useChatPreview();
   const ok =
     thread.status === 'idle' ||
@@ -322,9 +331,9 @@ export function WorktreeEditCard({
           Blocked by {blockedBy.join(', ')}
         </p>
       ) : null}
-      {hasChat ? (
+      {chatThread ? (
         <ChatHoverTranscript
-          thread={thread}
+          thread={chatThread}
           className="is-inset"
           onOpenThread={(ref) => {
             if (ref === thread.id) {
