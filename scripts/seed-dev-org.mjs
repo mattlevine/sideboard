@@ -257,8 +257,11 @@ const releaseTip = orchestrator('Release', release.sourceRef, release.id, {
 });
 // Forward link, as quota failover writes it (wakes and the org chart follow these).
 save(readThread(release.id), { quotaContinuationIds: [releaseTip.id] });
+// Errored orchestrator: shows in Needs you (labelled Orchestrator) and as a red dot on the org chart.
 const legacy = orchestrator('Docs cleanup', 'Tidy the docs folder (an older orchestration chat with no parent).', null, {
-  messages: [msg('user', 'Clean up the docs folder.', 2000), msg('agent', 'Done for now; one workspace left open.', 1990)],
+  status: 'error',
+  lastError: 'claude exited with code 1: the docs workspace was removed while a turn was running',
+  messages: [msg('user', 'Clean up the docs folder.', 2000), msg('agent', 'Done for now; one workspace left open.', 1990), msg('user', 'Finish the last pass on the docs index.', 12)],
 });
 
 // ------------------------------------------------------------- workspaces
