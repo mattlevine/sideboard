@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.369] - 2026-12-05
+
+### Changed
+
+- The workspace hover card and the hover card for a chat in a workspace now share one header. The first row has the status icon, title, and last activity. The second row has the agent, the workspace name, its git status (+/− or clean), the PR number, and the same path-to-merge badge as the sidebar row (`new`, `draft`, `pending`, …). The badge opens the PR, or creates a draft PR when there is none.
+- Both hover cards are the same fixed height. The transcript fills the rest of the card, opens at the latest message, and stays there while it finishes rendering. A short chat sits at the bottom edge.
+- Hover-card transcripts line up with the card's header, use a smaller message bubble, and show text one step smaller than the chat view (it still follows the chat text size setting).
+- The workspace hover card no longer has a footer. The chat hover card's footer shows only the workspace's spend; the last activity moved to its header.
+
+### Fixed
+
+- The `sideboard` CLI bundled in Sideboard.app runs again (`sideboard history signals` failed with `Cannot find package 'chalk'`). The release check now runs it from a copy of the packed app.
+
 ## [0.1.368] - 2026-12-04
 
 ### Changed
