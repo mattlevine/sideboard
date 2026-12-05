@@ -28,12 +28,14 @@ export function RootOrchestratorRow({
   selectedId,
   active,
   onSelect,
+  onShowOrgChart,
 }: {
   thread: Thread | null;
   node: OrgTreeNode | null;
   selectedId: string | null;
   active: boolean;
   onSelect: (id: string, multi: boolean) => void;
+  onShowOrgChart: () => void;
 }) {
   const [opening, setOpening] = useState(false);
   const unread = thread ? isGroupUnread([thread], { activeChatId: active ? selectedId : null }) : false;
@@ -96,6 +98,20 @@ export function RootOrchestratorRow({
               ) : null}
               <div className="worktree-agents-row">
                 <div className="thread-meta">{opening ? 'Starting…' : meta}</div>
+                {reports > 0 ? (
+                  <button
+                    type="button"
+                    className="root-org-chart-link"
+                    title="Open the org chart"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onShowOrgChart();
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    Org chart
+                  </button>
+                ) : null}
               </div>
             </div>
           </div>

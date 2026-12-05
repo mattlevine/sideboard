@@ -18,7 +18,7 @@ import {
   type WorktreeSortMode,
 } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
-import { ComposeIcon, FilterIcon, NeedsYouIcon, OrchestrationIcon, PlusIcon } from './Icons';
+import { ComposeIcon, FilterIcon, NeedsYouIcon, OrchestrationIcon, OrgChartIcon, PlusIcon } from './Icons';
 import type { AppView } from '../lib/app-view';
 import { useNeedsYouCount } from '../lib/needs-you-reviews';
 import { SidebarViewMenu } from './SidebarViewMenu';
@@ -46,6 +46,7 @@ interface Props {
   workspaces?: Array<{ path: string; name: string }>;
   onShowBoard: () => void;
   onShowNeedsYou: () => void;
+  onShowOrgChart: () => void;
   onShowAutomations: () => void;
   onSelect: (id: string, multi: boolean) => void;
   onNew: (repoPath?: string, mode?: 'quick' | 'orchestration') => void;
@@ -97,6 +98,7 @@ export function Sidebar({
   workspaces = [],
   onShowBoard,
   onShowNeedsYou,
+  onShowOrgChart,
   onShowAutomations,
   onSelect,
   onNew,
@@ -298,6 +300,16 @@ export function Sidebar({
           </button>
           <button
             type="button"
+            className={`sidebar-nav-btn${view === 'org-chart' ? ' active' : ''}`}
+            onClick={onShowOrgChart}
+          >
+            <span className="nav-glyph" aria-hidden>
+              <OrgChartIcon />
+            </span>
+            Org chart
+          </button>
+          <button
+            type="button"
             className={`sidebar-nav-btn${view === 'needs-you' ? ' active' : ''}`}
             onClick={onShowNeedsYou}
           >
@@ -337,6 +349,7 @@ export function Sidebar({
             selectedId={selectedId}
             active={view === 'thread' && rootChainIds.has(selectedId ?? '')}
             onSelect={onSelect}
+            onShowOrgChart={onShowOrgChart}
           />
           <div className="sidebar-pinned">
           <div className="workspace-group sidebar-orchestration">

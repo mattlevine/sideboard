@@ -114,10 +114,12 @@ export function OrgChart({
   node,
   reportsTo,
   onSelect,
+  onOpenOrgChart,
 }: {
   node: OrgTreeNode | null;
   reportsTo: OrgTreeNode | null;
   onSelect: (id: string) => void;
+  onOpenOrgChart?: () => void;
 }) {
   const [open, setOpen] = useState(true);
   useEffect(() => setOpen(true), [node?.chainIds[0]]);
@@ -156,6 +158,11 @@ export function OrgChart({
                 {node.rollup.blocked} blocked
               </span>
             ) : null}
+          </button>
+        ) : null}
+        {node.rootOrchestrator && reports > 0 && onOpenOrgChart ? (
+          <button type="button" className="root-org-chart-link" title="Open the full-page org chart" onClick={onOpenOrgChart}>
+            Full chart
           </button>
         ) : null}
       </div>

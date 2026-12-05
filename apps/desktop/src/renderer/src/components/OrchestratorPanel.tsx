@@ -33,6 +33,8 @@ interface Props {
   worktreeChats: Thread[];
   onRefresh: () => void;
   onSelectChild: (id: string) => void;
+  /** Full-page Org chart (Chief of Staff panel links to it). */
+  onShowOrgChart?: () => void;
   onSelectChat: (id: string, created?: Thread) => void;
   /** Leave the chat pane when the last orchestration/global tab is archived. */
   onLeaveThread?: () => void;
@@ -260,6 +262,7 @@ export function OrchestratorPanel({
   worktreeChats,
   onRefresh,
   onSelectChild,
+  onShowOrgChart,
   onSelectChat,
   onLeaveThread,
   composerPrefill,
@@ -480,7 +483,7 @@ export function OrchestratorPanel({
           onScheduleThis={onScheduleThis}
           belowTabs={
             <>
-              <OrgChart node={org.node} reportsTo={org.reportsTo} onSelect={onSelectChild} />
+              <OrgChart node={org.node} reportsTo={org.reportsTo} onSelect={onSelectChild} onOpenOrgChart={onShowOrgChart} />
               {childList}
             </>
           }
