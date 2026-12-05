@@ -375,7 +375,10 @@ export function Sidebar({
             )}
           </div>
         )}
+        </div>
 
+        {/* Fixed between the two scroll areas: the Projects label, filter and tag chips. */}
+        <div className="sidebar-projects-fixed">
         <div className="projects-header">
           <button
             type="button"
@@ -456,7 +459,6 @@ export function Sidebar({
             ) : null}
           </div>
         )}
-        </div>
 
         {tagFilters.length > 0 && !filterOpen ? (
           <div className="sidebar-tag-filter">
@@ -486,6 +488,7 @@ export function Sidebar({
             ) : null}
           </div>
         ) : null}
+        </div>
 
         <div className="sidebar-projects">
         {visibleRepos.length === 0 && (

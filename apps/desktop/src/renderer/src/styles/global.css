@@ -1968,13 +1968,40 @@ body.resizing-panels webview {
   max-height: 42%;
   min-height: 0;
   min-width: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  /* Does not scroll itself: only the nested orchestrators do (below). */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--bg-elevated);
 }
 
 .sidebar-orchestration {
+  flex: 0 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The Orchestration row stays put; only the orchestrators nested under it scroll. */
+.sidebar-orchestration > .worktree-block,
+.sidebar-orchestration .worktree-card {
+  min-height: 0;
+}
+
+.sidebar-orchestration .worktree-card > .thread-item.worktree-parent {
+  flex-shrink: 0;
+}
+
+.sidebar-orchestration .worktree-card > .worktree-chats {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Projects label, filter and tag chips: never scroll away. */
+.sidebar-projects-fixed {
   flex-shrink: 0;
   min-width: 0;
 }
