@@ -231,11 +231,10 @@ export interface Thread {
    * quota reset (ISO timestamp).
    */
   quotaResumeAt?: string | null;
-  /**
-   * Chat this one was auto-continued from after a session quota limit
-   * (prevents infinite agent-switch cascades).
-   */
+  /** Chat this one was auto-continued from after a quota limit (stops agent-switch cascades). */
   quotaContinuedFromId?: string | null;
+  /** Continuations created from this chat, oldest first — wakes follow these, not a store scan. */
+  quotaContinuationIds?: string[];
   mcpAppModelContext?: string | null;
 }
 

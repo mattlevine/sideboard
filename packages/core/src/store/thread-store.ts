@@ -122,6 +122,9 @@ export function normalizeThread(raw: Thread): Thread {
     runScriptRequest: normalizeRunScriptRequest(raw.runScriptRequest),
     quotaResumeAt: raw.quotaResumeAt ?? null,
     quotaContinuedFromId: raw.quotaContinuedFromId ?? null,
+    quotaContinuationIds: Array.isArray(raw.quotaContinuationIds)
+      ? raw.quotaContinuationIds.filter((id): id is string => typeof id === 'string' && Boolean(id))
+      : undefined,
     accountId:
       raw.accountId === null
         ? null
