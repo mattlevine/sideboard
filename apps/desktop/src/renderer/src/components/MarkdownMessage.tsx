@@ -16,6 +16,7 @@ import {
 } from '../lib/thread-link';
 import { normalizeMarkdownTables } from '../lib/normalize-markdown-tables';
 import { slackMrkdwnToMarkdown } from '../lib/slack-mrkdwn-to-markdown';
+import { useChatPreview, type ChatPreviewApi } from '../lib/chat-preview-context';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock';
 import { MarkdownImage } from './MarkdownImage';
 
@@ -56,6 +57,7 @@ type MarkdownHandlers = {
   onThreadLinkClick?: (threadRef: string) => void;
   onArtifactLinkClick?: (ref: string) => void;
   onUrlClick?: (url: string) => void;
+  preview: ChatPreviewApi;
 };
 
 function decodeHref(url: string): string {
@@ -112,6 +114,7 @@ function MarkdownMessageInner({
     onThreadLinkClick,
     onArtifactLinkClick,
     onUrlClick,
+    preview: useChatPreview(),
   };
 
   // Component identity is the React type. A new `pre`/`img` function each
@@ -141,9 +144,9 @@ function MarkdownMessageInner({
           return (
             <a
               {...props}
+              {...handlers.preview.trigger(threadRef)}
               href={url}
               className="md-thread-link"
-              title="Open thread in Sideboard"
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();

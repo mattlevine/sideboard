@@ -48,6 +48,7 @@ import { ConnectedOrchestratorBar, OrchestratorPanel } from './components/Orches
 import { GlobalBoard } from './components/GlobalBoard';
 import { AutomationsView } from './components/AutomationsView';
 import { RightSidebar } from './components/RightSidebar';
+import { ChatPreviewProvider } from './components/ChatPreview';
 import { SidebarToggle } from './components/SidebarToggle';
 import { SettingsModal, type SettingsNavId } from './components/SettingsModal';
 import { PanelResizeHandle } from './components/PanelResizeHandle';
@@ -55,6 +56,7 @@ import { TeamToastStack, type TeamToastItem } from './components/TeamToast';
 import { GLOBAL_WORKSPACE_ID, isGlobalThread } from './lib/global-workspace';
 import { useScheduleThis } from './lib/use-schedule-this';
 import { normalizePreviewUrl } from './lib/preview-url';
+import { readSidebarPref, readSidebarWidth, writeSidebarWidth } from './lib/left-sidebar-prefs';
 import {
   readRightSidebarOpen,
   readRightSidebarWidth,
@@ -88,36 +90,6 @@ const LEFT_SIDEBAR_MAX = 480;
 const RIGHT_SIDEBAR_MIN = 240;
 const RIGHT_SIDEBAR_MAX = 560;
 function sameWorktreePath(a: string, b: string): boolean { return a.replace(/\/$/, '') === b.replace(/\/$/, ''); }
-
-function readSidebarPref(key: string, fallback: boolean): boolean {
-  try {
-    const v = localStorage.getItem(key);
-    if (v === null) return fallback;
-    return v === '1';
-  } catch {
-    return fallback;
-  }
-}
-
-function readSidebarWidth(key: string, fallback: number, min: number, max: number): number {
-  try {
-    const v = localStorage.getItem(key);
-    if (v === null) return fallback;
-    const n = Number(v);
-    if (!Number.isFinite(n)) return fallback;
-    return Math.min(max, Math.max(min, Math.round(n)));
-  } catch {
-    return fallback;
-  }
-}
-
-function writeSidebarWidth(key: string, width: number) {
-  try {
-    localStorage.setItem(key, String(width));
-  } catch {
-    // ignore
-  }
-}
 
 interface CreateState {
   repoPath: string | null;
@@ -1206,6 +1178,7 @@ export function App() {
     <ShowCostProvider showCost={showCost}>
     <FollowUpBehaviorProvider followUpBehavior={followUpBehavior}>
     <LivePaintProvider store={livePaintStore}>
+    <ChatPreviewProvider threads={threads} archived={archived} onOpen={openThreadByRef}>
     <div className={appClass} style={appStyle}>
       {leftSidebarOpen && (
         <div className="sidebar-slot">
@@ -1703,6 +1676,7 @@ export function App() {
         onDismiss={dismissTeamToast}
       />
     </div>
+    </ChatPreviewProvider>
     </LivePaintProvider>
     </FollowUpBehaviorProvider>
     </ShowCostProvider>
