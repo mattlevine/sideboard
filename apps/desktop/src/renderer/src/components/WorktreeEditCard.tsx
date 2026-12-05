@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { issueBlockedByIds, latestVisibleMessageText } from '@sideboard/home-board';
+import { issueBlockedByIds, latestVisibleMessageText, worktreeBoardStatus } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
 import { hidesLastErrorPreview } from '../lib/pane-progress';
 import { useChatPreview } from '../lib/chat-preview-context';
@@ -8,6 +8,7 @@ import { ChatHoverTranscript } from './ChatPreview';
 import { orderWorktreeChats, orderWorktreeChatsForKey } from '../lib/worktree-tabs';
 import { useNestedHoverLeave } from '../lib/use-hover-intent';
 import { relativeAge } from '../lib/chat-preview-model';
+import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { WorktreeCardPrButton, WorktreeCardTop } from './WorktreeCardParts';
 
 /** Same as the chat hover delay: the transcript loads once the pointer settles on the row. */
@@ -45,6 +46,7 @@ export function WorktreeEditCard({
   onKeepOpen,
   onOpenPr,
   chatOrderKey,
+  blockedReason = null,
 }: {
   open: boolean;
   anchorRef: RefObject<HTMLElement | null>;
@@ -60,6 +62,8 @@ export function WorktreeEditCard({
   onOpenPr?: () => void;
   /** Same key as the nested chat list, so the card shows the chat listed first. */
   chatOrderKey?: string;
+  /** The sidebar row's agent block, so the title's status icon matches the row's. */
+  blockedReason?: string | null;
 }) {
   // Tool details from the transcript open in their own card: reaching it does not leave this one.
   const nested = useNestedHoverLeave(() => onKeepOpen(false), () => anchorRef.current);
@@ -132,6 +136,7 @@ export function WorktreeEditCard({
         loaded={loaded}
         additions={additions}
         deletions={deletions}
+        showStatus={false}
         pr={
           <WorktreeCardPrButton
             thread={thread}
@@ -143,6 +148,7 @@ export function WorktreeEditCard({
         }
       />
       <div className="worktree-hover-card-head">
+        <ThreadStatusIcon status={worktreeBoardStatus(group)} blockedReason={blockedReason} />
         <button
           type="button"
           className="worktree-hover-card-title"

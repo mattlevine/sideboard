@@ -5366,13 +5366,17 @@ button.worktree-hover-card-title:hover {
   color: var(--accent);
 }
 
-/* Title + last-activity age on one line, like the chat hover card's head. The
-   title still wraps; the age sits on its first line. */
+/* Status icon + title + last-activity age on one line, like the chat hover card's
+   head. The title still wraps (14px × 1.4 ≈ 20px lines); icon and age sit on its first line. */
 .worktree-hover-card-head {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
+}
+
+.worktree-hover-card-head > .thread-status-icon {
+  margin-top: 3px;
 }
 
 .worktree-hover-card-head .worktree-hover-card-title {
@@ -5383,6 +5387,7 @@ button.worktree-hover-card-title:hover {
 
 .worktree-hover-card-head-age {
   flex: 0 0 auto;
+  line-height: 20px;
   font-size: var(--text-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;

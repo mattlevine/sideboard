@@ -378,6 +378,7 @@ export function WorktreeSidebarRow({
               group={group}
               label={parentTitle}
               chatOrderKey={expandKey}
+              blockedReason={block?.reason}
               dirty={dirty}
               loaded={loaded}
               additions={stat?.additions ?? 0}
