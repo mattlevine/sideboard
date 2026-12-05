@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useMemo, useState } from 'react';
 import type { Thread } from '@sideboard-ai/core';
 import {
   buildOrgChartLayout,
@@ -6,6 +6,7 @@ import {
   type OrgChartCard,
   type OrgChartWorkspace,
 } from '../lib/org-chart-layout';
+import { OrgChartCanvas } from './OrgChartCanvas';
 import { SidebarToggle } from './SidebarToggle';
 
 const STATUS_TITLE: Record<OrgCardStatus, string> = {
@@ -148,8 +149,8 @@ function OrgLevel({
 /**
  * Full-page org chart: top-down, Chief of Staff → orchestrators → their
  * workspaces (agents as chips). Plain DOM + CSS connectors — the `show_plan`
- * Mermaid renderer has no clickable cards or collapse. Scrolls both ways; drag
- * the background to pan.
+ * Mermaid renderer has no clickable cards or collapse. Opens shrunk to fit;
+ * zoom and pan live in OrgChartCanvas.
  */
 export function OrgChartView({
   threads,
@@ -166,8 +167,6 @@ export function OrgChartView({
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [expandAll, setExpandAll] = useState(false);
   const layout = useMemo(() => buildOrgChartLayout(threads, toggled, expandAll), [threads, toggled, expandAll]);
-  const scroller = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
 
   const toggle = (key: string) => {
     setToggled((prev) => {
@@ -176,22 +175,6 @@ export function OrgChartView({
       else next.add(key);
       return next;
     });
-  };
-
-  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const el = scroller.current;
-    if (!el || e.button !== 0 || (e.target as HTMLElement).closest('button, a')) return;
-    drag.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
-    el.setPointerCapture(e.pointerId);
-  };
-  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const el = scroller.current;
-    if (!el || !drag.current) return;
-    el.scrollLeft = drag.current.left - (e.clientX - drag.current.x);
-    el.scrollTop = drag.current.top - (e.clientY - drag.current.y);
-  };
-  const endDrag = () => {
-    drag.current = null;
   };
 
   const summary = [
@@ -225,22 +208,15 @@ export function OrgChartView({
           {expandAll ? 'Collapse' : 'Expand all'}
         </button>
       </div>
-      <div
-        ref={scroller}
-        className="org-chart-scroll"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-      >
-        {layout.roots.length === 0 ? (
-          <div className="org-chart-empty thread-meta">No orchestrators yet. Open the Chief of Staff to start one.</div>
-        ) : (
+      {layout.roots.length === 0 ? (
+        <div className="org-chart-empty thread-meta">No orchestrators yet. Open the Chief of Staff to start one.</div>
+      ) : (
+        <OrgChartCanvas>
           <div className="orgc-tree">
             <OrgLevel cards={layout.roots} onOpen={onOpenThread} onToggle={toggle} />
           </div>
-        )}
-      </div>
+        </OrgChartCanvas>
+      )}
     </section>
   );
 }
