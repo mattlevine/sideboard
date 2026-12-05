@@ -102,8 +102,8 @@
 /* The chat itself (same .chat-scroll > .chat as the chat view). A fixed height keeps the card from jumping when it loads; it opens at the bottom. */
 .chat-scroll.chat-preview-transcript {
   flex: 0 0 auto;
-  height: 320px;
-  max-height: 50vh;
+  height: 280px;
+  max-height: 45vh;
   margin: 0 -12px -10px;
   border-top: 1px solid var(--border-subtle);
 }

@@ -5270,7 +5270,7 @@ mark.chat-search-hit.chat-search-current {
 
 /* One agent chat in the workspace: the card shows that chat (ChatHoverTranscript). */
 .worktree-hover-card.has-chat {
-  width: 480px;
+  width: 420px;
 }
 
 .worktree-hover-card-top {

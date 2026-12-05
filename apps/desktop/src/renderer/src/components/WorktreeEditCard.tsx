@@ -83,8 +83,8 @@ export function WorktreeEditCard({
       const el = anchorRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const width = hasChat ? 480 : 320;
-      const height = hasChat ? 500 : 200;
+      const width = hasChat ? 420 : 320;
+      const height = hasChat ? 460 : 200;
       let left = rect.right + 10;
       if (left + width > window.innerWidth - 12) {
         left = Math.max(12, rect.left - width - 10);
