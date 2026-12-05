@@ -1180,7 +1180,7 @@ export function App() {
     <ShowCostProvider showCost={showCost}>
     <FollowUpBehaviorProvider followUpBehavior={followUpBehavior}>
     <LivePaintProvider store={livePaintStore}>
-    <ChatPreviewProvider threads={threads} archived={archived} onOpen={openThreadByRef}>
+    <ChatPreviewProvider threads={threads} archived={archived} onOpen={openThreadByRef} onOpenPr={openPrForThread}>
     <div className={appClass} style={appStyle}>
       {leftSidebarOpen && (
         <div className="sidebar-slot">

@@ -160,7 +160,7 @@ export function WorktreeNestedChats({
             }${chatUnread ? ' unread' : ''}${block ? ' is-blocked' : ''}${
               canReorder && !renaming ? ' is-reorderable' : ''
             }${dragging ? ' is-dragging' : ''}${dropClass}`}
-            {...(renaming || dragging ? {} : preview.trigger(chat.id, { prefer: 'right' }))}
+            {...(renaming || dragging ? {} : preview.trigger(chat.id, { prefer: 'right', worktree: true }))}
             draggable={canReorder && !renaming}
             onDragStart={(e) => onChatDragStart(e, chat.id)}
             onDragOver={(e) => onChatDragOver(e, chat.id)}

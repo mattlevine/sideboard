@@ -102,8 +102,8 @@
 /* The chat itself (same .chat-scroll > .chat as the chat view). A fixed height keeps the card from jumping when it loads; it opens at the bottom. */
 .chat-scroll.chat-preview-transcript {
   flex: 0 0 auto;
-  height: 380px;
-  max-height: 55vh;
+  height: 280px;
+  max-height: 45vh;
   margin: 0 -12px -10px;
   border-top: 1px solid var(--border-subtle);
 }
@@ -143,4 +143,19 @@
   opacity: 0.35;
   background: transparent;
   cursor: default;
+}
+
+/* Sidebar chat card: the workspace card's git line and PR footer (WorktreeCardParts). The column's gap spaces them. */
+.chat-preview > .worktree-hover-card-top {
+  margin-bottom: 0;
+}
+
+.chat-preview > .worktree-hover-card-footer {
+  margin-top: 4px;
+}
+
+/* The transcript runs to the card's bottom edge unless the PR footer follows it. */
+.chat-preview > .chat-preview-transcript:has(+ .worktree-hover-card-footer) {
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--border-subtle);
 }

@@ -10,6 +10,14 @@ import {
 import { createPortal } from 'react-dom';
 import { HOVER_CARD_ATTR } from '../lib/use-hover-intent';
 
+/** Menus sit at 10000. */
+const MENU_Z = 10000;
+/**
+ * A hover-opened menu (tool details) can open from a transcript inside a chat or
+ * workspace hover card (10050–10060), so it paints above those.
+ */
+const HOVER_MENU_Z = 10070;
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -47,10 +55,11 @@ export function FloatingMenu({
 }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const hasFooter = Boolean(footer);
+  const zIndex = onMouseEnter ? HOVER_MENU_Z : MENU_Z;
   const [style, setStyle] = useState<CSSProperties>({
     position: 'fixed',
     visibility: 'hidden',
-    zIndex: 10000,
+    zIndex,
   });
 
   useLayoutEffect(() => {
@@ -115,7 +124,7 @@ export function FloatingMenu({
         minWidth,
         height,
         maxHeight: maxH,
-        zIndex: 10000,
+        zIndex,
         visibility: 'visible',
         overflow: hasFooter ? 'hidden' : 'auto',
         display: hasFooter ? 'flex' : undefined,
@@ -132,7 +141,7 @@ export function FloatingMenu({
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [open, anchorRef, align, placement, minWidth, maxMenuHeight, hasFooter]);
+  }, [open, anchorRef, align, placement, minWidth, maxMenuHeight, hasFooter, zIndex]);
 
   useEffect(() => {
     if (!open) return;

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.368] - 2026-12-04
+
+### Changed
+
+- Hovering a chat nested under a workspace in the left sidebar shows the workspace details from the workspace hover card. The top line has the workspace name and its git status (+/− or clean), shown at once from the sidebar row's last count. The bottom has the PR button (or Create PR, which then closes the card), the workspace's spend, and that chat's last activity.
+- Chat hover cards are smaller: 420px wide instead of 560px, with a 280px transcript instead of 380px. This includes the workspace hover card when it shows a chat.
+
+### Fixed
+
+- Tool-call details opened from a chat or workspace hover card now appear above that card, not behind it. Moving the pointer onto them, or clicking inside them, no longer closes the hover card underneath.
+
 ## [0.1.367] - 2026-12-04
 
 ### Changed

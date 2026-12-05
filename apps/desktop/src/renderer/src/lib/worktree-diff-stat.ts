@@ -13,6 +13,9 @@ const CREATE_DEFER_MS = 1_500;
 
 const CLEAN: WorktreeDirtyStat = { additions: 0, deletions: 0, dirty: false };
 
+/** Last stat seen per worktree path (any reader). */
+const lastStatByPath = new Map<string, WorktreeDirtyStat>();
+
 /**
  * Global chats store `__global__` on `repoPath` and a synthetic cwd on
  * `worktreePath`. The sidebar glyph skips those so it does not poll
@@ -36,6 +39,10 @@ export function shouldSkipWorktreeDirtyStat(
  * creates does not stampede the repo lock; when the row mounts while the
  * agent is already queued/running it paints once immediately (last count
  * on remount) and the periodic reload waits for the turn to end.
+ *
+ * The last stat per worktree path is kept for the session, so a second reader
+ * of the same workspace (the chat hover card under a sidebar row) paints the
+ * row's count at once instead of "…" through the deferred first fetch.
  */
 export function useWorktreeDirtyStat(
   threadId: string,
@@ -44,8 +51,14 @@ export function useWorktreeDirtyStat(
   repoPath?: string | null,
 ): { stat: WorktreeDirtyStat | null; loaded: boolean } {
   const skip = shouldSkipWorktreeDirtyStat(worktreePath, repoPath);
-  const [stat, setStat] = useState<WorktreeDirtyStat | null>(skip ? CLEAN : null);
-  const [loaded, setLoaded] = useState(skip);
+  const [stat, setStatState] = useState<WorktreeDirtyStat | null>(
+    skip ? CLEAN : (lastStatByPath.get(worktreePath) ?? null),
+  );
+  const [loaded, setLoaded] = useState(skip || lastStatByPath.has(worktreePath));
+  const setStat = (next: WorktreeDirtyStat) => {
+    if (worktreePath) lastStatByPath.set(worktreePath, next);
+    setStatState(next);
+  };
   const fetchGen = useRef(0);
   const prevStatus = useRef<string | null>(null);
   const statusRef = useRef(status);
@@ -54,10 +67,14 @@ export function useWorktreeDirtyStat(
   useEffect(() => {
     prevStatus.current = null;
     if (shouldSkipWorktreeDirtyStat(worktreePath, repoPath)) {
-      setStat(CLEAN);
+      setStatState(CLEAN);
       setLoaded(true);
       return;
     }
+    // A new path: never keep the previous workspace's count on screen.
+    const cached = lastStatByPath.get(worktreePath) ?? null;
+    setStatState(cached);
+    setLoaded(cached != null);
     let cancelled = false;
     const load = async (opts?: { skipWhenBusy?: boolean }) => {
       if (opts?.skipWhenBusy && BUSY_STATUS.has(statusRef.current)) return;

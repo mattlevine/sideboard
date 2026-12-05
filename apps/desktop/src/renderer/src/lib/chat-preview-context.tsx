@@ -18,7 +18,8 @@ export interface ChatPreviewApi {
    */
   trigger(
     ref: string,
-    opts?: { prefer?: 'below' | 'right' },
+    /** `worktree`: a sidebar row — the card adds the workspace's git line, PR button and spend. */
+    opts?: { prefer?: 'below' | 'right'; worktree?: boolean },
   ): Partial<HoverTriggerProps> & { onClickCapture?: (e: MouseEvent<HTMLElement>) => void };
   /** Open a chat by id or ref (a chat link inside a hover card). */
   open?(ref: string): void;

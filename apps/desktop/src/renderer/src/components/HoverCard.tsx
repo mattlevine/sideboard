@@ -1,11 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { placeHoverCard } from '../lib/hover-intent';
-import { HOVER_CARD_ATTR, focusedComposerRect, rectOf } from '../lib/use-hover-intent';
+import {
+  HOVER_CARD_ATTR,
+  focusedComposerRect,
+  insideHoverCard,
+  rectOf,
+  useNestedHoverLeave,
+} from '../lib/use-hover-intent';
 
 /**
  * Portal card anchored to a trigger element. Placement keeps it on screen and
  * off the focused composer. Esc and an outside press dismiss it.
+ *
+ * A card can open another hover card from inside it (tool details from the
+ * transcript in a chat card). That card is portaled, so reaching it fires
+ * mouseleave here: the leave waits until the pointer is over neither card, and
+ * a press inside it is not an outside press.
  */
 export function HoverCard({
   anchor,
@@ -32,6 +43,7 @@ export function HoverCard({
   const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden', width });
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
+  const nested = useNestedHoverLeave(onLeave, () => anchor);
 
   useLayoutEffect(() => {
     const place = () => {
@@ -73,7 +85,7 @@ export function HoverCard({
     };
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
-      if (ref.current?.contains(t) || anchor.contains(t)) return;
+      if (ref.current?.contains(t) || anchor.contains(t) || insideHoverCard(t)) return;
       dismissRef.current();
     };
     document.addEventListener('keydown', onKey, true);
@@ -92,8 +104,11 @@ export function HoverCard({
       role="dialog"
       aria-label={label}
       style={style}
-      onMouseEnter={onEnter}
-      onMouseLeave={onLeave}
+      onMouseEnter={() => {
+        nested.cancel();
+        onEnter();
+      }}
+      onMouseLeave={nested.onMouseLeave}
       onFocus={onEnter}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onLeave();
