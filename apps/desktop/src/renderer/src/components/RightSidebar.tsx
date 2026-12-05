@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   DiffFile,
   DiffResult,
@@ -84,6 +84,11 @@ interface Props {
   onOpenPr?: () => void;
   /** Settings → Advanced master switch. Updates while Checks stays open. */
   wakeOnGithubEdgesAllowed?: boolean;
+  /**
+   * The hide-sidebar toggle, at the far right of this header: the same spot the show
+   * toggle had in the chat header, so a second click closes instead of hitting Archive.
+   */
+  sidebarToggle?: ReactNode;
 }
 
 type UpperTab = 'changes' | 'files' | 'checks';
@@ -235,6 +240,7 @@ export function RightSidebar({
   onAddReference,
   onOpenPr,
   wakeOnGithubEdgesAllowed = false,
+  sidebarToggle,
 }: Props) {
   const [upper, setUpper] = useState<UpperTab>('files');
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -1420,6 +1426,7 @@ export function RightSidebar({
               </span>
               <span className="btn-text">Archive</span>
             </button>
+            {sidebarToggle}
           </div>
         </div>
         <StackMap

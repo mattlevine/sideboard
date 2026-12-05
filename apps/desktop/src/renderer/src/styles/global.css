@@ -7975,6 +7975,15 @@ button.chat-earlier-toggle:hover {
   min-height: 28px;
 }
 
+/* Hide toggle at the far right: where the show toggle sat in the chat header. */
+.right-top .right-actions > .sidebar-toggle {
+  width: 28px;
+  padding: 0;
+  margin-left: 2px;
+  background: transparent;
+  color: var(--muted);
+}
+
 /* Uniform control height — PR link is a button, not a tall pill. */
 .right-top .pr-pill,
 .right-top .branch-pill,

@@ -1305,12 +1305,9 @@ export function App() {
             const leftToggle = !leftSidebarOpen ? (
               <SidebarToggle side="left" open={false} onClick={toggleLeftSidebar} />
             ) : undefined;
-            const rightToggle = showRightSidebar ? (
-              <SidebarToggle
-                side="right"
-                open={rightSidebarVisible}
-                onClick={toggleRightSidebar}
-              />
+            // Open: the toggle moves into the workspace sidebar's header (same screen spot).
+            const rightToggle = showRightSidebar && !rightSidebarVisible ? (
+              <SidebarToggle side="right" open={false} onClick={toggleRightSidebar} />
             ) : undefined;
             const threadPanelProps = {
               worktreeChats,
@@ -1422,6 +1419,7 @@ export function App() {
               />
               <RightSidebar
                 key={selected.worktreePath.replace(/\/$/, '') || selected.id}
+                sidebarToggle={<SidebarToggle side="right" open onClick={toggleRightSidebar} />}
                 thread={selected}
                 onRefresh={() => void refresh()}
                 onArchiveThread={(id, meta) =>
