@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import type { Thread } from '@sideboard-ai/core';
 import { personNeedsYouBlock } from '@sideboard/home-board';
+import { useChatPreview } from '../lib/chat-preview-context';
 import { nestedChatDisplayTitle } from '../lib/nested-chat-title';
 import { isChatUnread } from '../lib/unread-worktrees';
 import {
@@ -37,6 +38,7 @@ export function WorktreeNestedChats({
   onRenameChat?: (id: string, title: string) => void;
   onCloseChat?: (thread: Thread) => void;
 }) {
+  const preview = useChatPreview();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [order, setOrder] = useState<string[] | undefined>(
@@ -158,6 +160,7 @@ export function WorktreeNestedChats({
             }${chatUnread ? ' unread' : ''}${block ? ' is-blocked' : ''}${
               canReorder && !renaming ? ' is-reorderable' : ''
             }${dragging ? ' is-dragging' : ''}${dropClass}`}
+            {...(renaming || dragging ? {} : preview.trigger(chat.id, { prefer: 'right' }))}
             draggable={canReorder && !renaming}
             onDragStart={(e) => onChatDragStart(e, chat.id)}
             onDragOver={(e) => onChatDragOver(e, chat.id)}
@@ -208,7 +211,7 @@ export function WorktreeNestedChats({
                 }}
               />
             ) : (
-              <span className="thread-title-text" title={chatTitle}>
+              <span className="thread-title-text">
                 {chatTitle}
               </span>
             )}

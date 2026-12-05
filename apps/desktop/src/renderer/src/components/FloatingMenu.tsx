@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { HOVER_CARD_ATTR } from '../lib/use-hover-intent';
 
 interface Props {
   open: boolean;
@@ -25,6 +26,9 @@ interface Props {
   minWidth?: number;
   /** Cap menu height (e.g. tool inspector should not eat the whole viewport). */
   maxMenuHeight?: number;
+  /** Hover-opened menus (tool details) stay open while the pointer is inside. */
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
 }
 
 export function FloatingMenu({
@@ -38,6 +42,8 @@ export function FloatingMenu({
   placement = 'auto',
   minWidth = 200,
   maxMenuHeight,
+  onMouseEnter,
+  onMouseLeave,
 }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const hasFooter = Boolean(footer);
@@ -154,6 +160,9 @@ export function FloatingMenu({
       ref={menuRef}
       className={`tool-menu floating-menu ${className}`.trim()}
       style={{ ...style, WebkitAppRegion: 'no-drag' }}
+      {...(onMouseEnter ? { [HOVER_CARD_ATTR]: '' } : {})}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
       onMouseDown={(e) => e.stopPropagation()}
     >
       {hasFooter ? <div className="floating-menu-scroll">{children}</div> : children}

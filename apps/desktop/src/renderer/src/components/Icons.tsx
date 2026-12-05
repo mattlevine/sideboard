@@ -93,3 +93,21 @@ export function NeedsYouIcon({ size }: { size?: number }) {
     </StrokeIcon>
   );
 }
+
+/** Arrow left: back to the previous chat. */
+export function BackIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M13 8H3.5M7.5 4 3.5 8l4 4" />
+    </StrokeIcon>
+  );
+}
+
+/** Arrow right: forward to the next chat. */
+export function ForwardIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M3 8h9.5M8.5 4l4 4-4 4" />
+    </StrokeIcon>
+  );
+}
