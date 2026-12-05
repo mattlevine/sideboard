@@ -170,7 +170,6 @@ export function OrgChartView({
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
 
   const toggle = (key: string) => {
-    setExpandAll(false);
     setToggled((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);

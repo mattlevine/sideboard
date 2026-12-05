@@ -121,6 +121,9 @@ describe('buildOrgChartLayout', () => {
 
     const all = buildOrgChartLayout(seeded(), new Set(), true).roots[0]!.orchestrators[2]!.orchestrators[0]!;
     expect(all).toMatchObject({ orchestratorsOpen: true, workspacesOpen: true, moreWorkspaces: 0 });
+    // Under Expand all, a card's own toggle still collapses it.
+    const fewer = buildOrgChartLayout(seeded(), new Set(['migr:orgs', 'migr:ws']), true).roots[0]!.orchestrators[2]!;
+    expect(fewer.orchestrators[0]).toMatchObject({ orchestratorsOpen: false, workspacesOpen: false, hiddenOrchestrators: 1 });
   });
 
   it('collapses the top level when its toggle is flipped', () => {

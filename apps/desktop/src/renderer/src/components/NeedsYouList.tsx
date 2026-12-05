@@ -295,10 +295,10 @@ function NeedsYouRow({
       : '';
 
   return (
-    <article className={`board-card needs-you-card is-blocked${row.orchestrator ? ' is-orchestrator' : ''}`}>
+    <article className={`board-card needs-you-card is-blocked${row.orchestrator ? ' is-orchestrator' : ''}${row.source === 'error' ? ' is-error' : ''}`}>
       <div className="needs-you-kicker">
         {row.orchestrator ? <span className="needs-you-orchestrator">Orchestrator</span> : null}
-        <span className="needs-you-kind">{needsYouKindLabel(row.source)}</span>
+        <span className={`needs-you-kind${row.source === 'error' ? ' is-error' : ''}`}>{needsYouKindLabel(row.source)}</span>
         <span className="needs-you-sep" aria-hidden>·</span>
         <span>{relativeTime(row.at)}</span>
         <button type="button" className="needs-you-open" onClick={open}>

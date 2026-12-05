@@ -93,10 +93,11 @@ export function orgCardStatus(thread: ChatFields): { status: OrgCardStatus; reas
 const agentOf = (t: ChatFields | undefined) => (t ? agentKindLabel(t.agent, t.acpHarness) : '');
 
 /**
- * `toggled` holds keys the person flipped from their default: an orchestrator's
- * reports (`<key>:orgs`) start open above ORG_CHART_COLLAPSED_DEPTH, and its
- * workspaces (`<key>:ws`) start capped at ORG_CHART_WORKSPACE_PREVIEW (none at
- * the collapsed depth). `expandAll` opens everything.
+ * By default an orchestrator's reports (`<key>:orgs`) start open above
+ * ORG_CHART_COLLAPSED_DEPTH, and its workspaces (`<key>:ws`) start capped at
+ * ORG_CHART_WORKSPACE_PREVIEW (none at the collapsed depth). `expandAll` makes
+ * everything open instead. `toggled` holds keys the person flipped from that
+ * baseline.
  */
 export function buildOrgChartLayout(
   threads: readonly Thread[],
@@ -105,7 +106,7 @@ export function buildOrgChartLayout(
 ): OrgChartLayout {
   const byId = new Map(threads.map((t) => [t.id, t]));
   const roots = buildOrgTree(threads);
-  const open = (key: string, byDefault: boolean) => expandAll || (toggled.has(key) ? !byDefault : byDefault);
+  const open = (key: string, byDefault: boolean) => (expandAll || byDefault) !== toggled.has(key);
 
   const card = (node: OrgTreeNode): OrgChartCard => {
     const key = node.chainIds[0] ?? node.id;

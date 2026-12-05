@@ -12193,6 +12193,10 @@ body:has(.update-banner) .team-toast-stack {
   box-shadow: inset 3px 0 0 var(--blocked);
 }
 
+.needs-you-card.is-error {
+  box-shadow: inset 3px 0 0 var(--err);
+}
+
 .needs-you-count {
   display: inline-block;
   margin-left: 6px;
@@ -12457,6 +12461,10 @@ body:has(.update-banner) .team-toast-stack {
 
 .needs-you-kind.is-review {
   color: var(--warn);
+}
+
+.needs-you-kind.is-error {
+  color: var(--err);
 }
 
 .needs-you-kicker .board-badge {
@@ -14267,6 +14275,8 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .orgc-card {
+  min-width: 0;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
@@ -14308,6 +14318,7 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .orgc-card-top {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -14325,6 +14336,7 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .orgc-goal {
+  max-width: 100%;
   font-size: var(--text-xs);
   color: var(--text-secondary);
   overflow: hidden;
@@ -14333,6 +14345,9 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .orgc-agent {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--text-xs);
   color: var(--muted);
   white-space: nowrap;
@@ -14353,12 +14368,13 @@ body:has(.update-banner) .team-toast-stack {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  padding: 0 10px 8px 24px;
+  margin: 0 10px 8px 24px;
   font-size: var(--text-xs);
   line-height: 1.35;
   color: var(--blocked);
 }
 
+.orgc-card.is-error .orgc-reason,
 .orgc-ws.is-error .orgc-reason {
   color: var(--err);
 }
@@ -14402,7 +14418,7 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .orgc-ws .orgc-reason {
-  padding: 0 8px 6px 22px;
+  margin: 0 8px 6px 22px;
 }
 
 .orgc-chips {
