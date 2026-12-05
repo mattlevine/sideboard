@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, type MouseEvent, type ReactNode } from 'react';
 import type { HoverTriggerProps } from './use-hover-intent';
 
 /**
@@ -12,7 +12,14 @@ import type { HoverTriggerProps } from './use-hover-intent';
  * The provider and card live in `components/ChatPreview.tsx`.
  */
 export interface ChatPreviewApi {
-  trigger(ref: string, opts?: { prefer?: 'below' | 'right' }): Partial<HoverTriggerProps>;
+  /**
+   * Hover props for a chat reference. A click on it (capture phase, so the row's own
+   * onClick still runs) closes the card, so the chat it opens is not covered.
+   */
+  trigger(
+    ref: string,
+    opts?: { prefer?: 'below' | 'right' },
+  ): Partial<HoverTriggerProps> & { onClickCapture?: (e: MouseEvent<HTMLElement>) => void };
   /** Open a chat by id or ref (a chat link inside a hover card). */
   open?(ref: string): void;
 }

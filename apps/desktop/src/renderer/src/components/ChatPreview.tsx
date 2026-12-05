@@ -352,6 +352,9 @@ export function ChatPreviewProvider({
           onFocus: (e) => {
             if (resolveChatRef(threadsRef.current, ref)) props.onFocus(e);
           },
+          // Clicking the reference opens its chat: close the card (and any pending open) so it does
+          // not cover the chat. The pointer is still on the row, so no new mouseenter reopens it.
+          onClickCapture: () => intent.close(),
         };
       },
     }),
