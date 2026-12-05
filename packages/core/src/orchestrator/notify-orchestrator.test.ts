@@ -3,11 +3,20 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expandCanonicalGitRequest } from '../git/agent-git-actions.js';
-import { createEmptyThread, writeThread } from '../store/thread-store.js';
+import { connectedOrchestratorTurnReminder } from '../agents/instructions.js';
+import {
+  createEmptyThread,
+  readThread,
+  updateThread,
+  writeThread,
+} from '../store/thread-store.js';
+import { MAX_ORCHESTRATOR_ANCESTOR_HOPS } from './orchestrator-ancestor.js';
+import { createQuotaFailoverChat } from './quota-failover.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import {
   formatAskUserNotifyMessage,
   formatNotifyOrchestratorPrompt,
+  getOrchestratorPayload,
   notifyOrchestrator,
   resetNotifyOrchestratorForTests,
   resolveNotifyCallerThread,
@@ -133,7 +142,139 @@ describe('notify_orchestrator', () => {
     expect(sends).toEqual([parent.id]);
   });
 
-  it('skips worktree parents and missing parentThreadId', async () => {
+  function fork(title: string, parentThreadId: string) {
+    const t = createEmptyThread({
+      title,
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: `thread/${title}`,
+      worktreePath: join(dataDir, title),
+      repoPath: join(dataDir, 'repo'),
+      agent: 'claude',
+      parentThreadId,
+    });
+    writeThread(t);
+    return t;
+  }
+
+  async function notify(child: ReturnType<typeof fork>) {
+    const sends: Array<{ id: string; prompt: string }> = [];
+    const result = await notifyOrchestrator({
+      child,
+      reason: 'blocked',
+      message: 'Need a decision.',
+      send: async (id, prompt) => {
+        sends.push({ id, prompt });
+      },
+    });
+    return { result, sends };
+  }
+
+  it('names the worktree parent a grandchild came through', async () => {
+    const { parent, child } = orchParent();
+    const layer = fork('layer', child.id);
+    const { sends } = await notify(layer);
+    expect(sends[0]!.id).toBe(parent.id);
+    expect(sends[0]!.prompt).toContain(
+      `child worktree [layer](sideboard://chat/${layer.id}) (via [Fix panel](sideboard://chat/${child.id})) is blocked`,
+    );
+  });
+
+  it('walks through an archived worktree parent', async () => {
+    const { parent, child } = orchParent();
+    updateThread(child.id, { status: 'archived' });
+    const { result } = await notify(fork('layer', child.id));
+    expect(result).toEqual({ ok: true, parentThreadId: parent.id });
+  });
+
+  it('does not wake an archived orchestration ancestor', async () => {
+    const { parent, child } = orchParent();
+    updateThread(parent.id, { status: 'archived' });
+    const { result, sends } = await notify(fork('layer', child.id));
+    expect(sends).toEqual([]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/orchestration ancestor .* is archived/);
+  });
+
+  it('does not hang or wake on a parent-link cycle', async () => {
+    const a = fork('a', 'b-id');
+    const b = fork('b', a.id);
+    updateThread(a.id, { parentThreadId: b.id });
+    const { result, sends } = await notify(fork('c', a.id));
+    expect(sends).toEqual([]);
+    expect(result.ok).toBe(false);
+  });
+
+  describe('after a quota failover of the orchestrator', () => {
+    beforeEach(() => {
+      vi.stubEnv('SIDEBOARD_SECRET_VAULT', 'plain');
+    });
+
+    function failover() {
+      const { parent, child } = orchParent();
+      const next = createQuotaFailoverChat(readThread(parent.id)!, 'codex', 'usage limit');
+      return { parent, child, next };
+    }
+
+    it('wakes the live continuation, from a child and from a grandchild', async () => {
+      const { child, next } = failover();
+      const direct = await notify(child);
+      expect(direct.result).toEqual({ ok: true, parentThreadId: next.id });
+      const grand = await notify(fork('layer', child.id));
+      expect(grand.sends.map((s) => s.id)).toEqual([next.id]);
+    });
+
+    it('get_orchestrator and the turn reminder name the continuation', () => {
+      const { parent, child, next } = failover();
+      expect(readThread(parent.id)!.quotaContinuationIds).toEqual([next.id]);
+      const payload = getOrchestratorPayload(child, readThread);
+      expect(payload).toMatchObject({ connected: true, orchestrator: { id: next.id } });
+      const reminder = connectedOrchestratorTurnReminder(readThread(child.id)!, readThread);
+      expect(reminder).toContain(`sideboard://chat/${next.id}`);
+      expect(reminder).toContain('notify_orchestrator wakes that chat');
+    });
+  });
+
+  it('a 10-deep fork chain is connected and notifies', async () => {
+    const { parent, child } = orchParent();
+    let leaf = child;
+    for (let i = 0; i < 9; i++) leaf = fork(`layer-${i}`, leaf.id);
+    expect(getOrchestratorPayload(leaf, readThread)).toMatchObject({
+      connected: true,
+      orchestrator: { id: parent.id },
+    });
+    expect(connectedOrchestratorTurnReminder(leaf, readThread)).toContain(
+      `sideboard://chat/${parent.id}`,
+    );
+    const { result } = await notify(leaf);
+    expect(result).toEqual({ ok: true, parentThreadId: parent.id });
+  });
+
+  it('names an archived orchestrator but does not wake it', async () => {
+    const { parent, child } = orchParent();
+    updateThread(parent.id, { status: 'archived' });
+    expect(getOrchestratorPayload(child, readThread)).toMatchObject({
+      connected: true,
+      orchestrator: { id: parent.id, status: 'archived' },
+    });
+    expect(connectedOrchestratorTurnReminder(readThread(child.id)!, readThread)).toMatch(
+      /will not wake it/,
+    );
+  });
+
+  it('reports a chain past the hop cap as too deep', async () => {
+    const { child } = orchParent();
+    let leaf = child;
+    for (let i = 0; i < MAX_ORCHESTRATOR_ANCESTOR_HOPS; i++) leaf = fork(`deep-${i}`, leaf.id);
+    const { result, sends } = await notify(leaf);
+    expect(sends).toEqual([]);
+    expect(result).toEqual({
+      ok: false,
+      error: `No orchestration chat found within ${MAX_ORCHESTRATOR_ANCESTOR_HOPS} parent links of this chat.`,
+    });
+  });
+
+  it('skips a chat with no orchestration ancestor', async () => {
     const worktreeParent = createEmptyThread({
       title: 'Not orch',
       sourceType: 'branch',
@@ -154,7 +295,7 @@ describe('notify_orchestrator', () => {
       agent: 'claude',
       parentThreadId: worktreeParent.id,
     });
-    expect(shouldNotifyOrchestrator({ child, parent: worktreeParent })).toBe(false);
+    expect(shouldNotifyOrchestrator({ child })).toBe(false);
     const result = await notifyOrchestrator({
       child,
       reason: 'blocked',
@@ -164,7 +305,8 @@ describe('notify_orchestrator', () => {
       },
     });
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/not a Global orchestration chat/);
+    if (!result.ok) expect(result.error).toMatch(/No orchestration chat found among this chat's ancestors/);
+    expect(shouldNotifyOrchestrator({ child: { ...child, parentThreadId: null } })).toBe(false);
   });
 
   it('resolves the caller from SIDEBOARD_THREAD_ID', () => {

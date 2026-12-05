@@ -291,6 +291,8 @@ export interface IpcApi
    * list on a live-only refresh — never for the open chat.
    */
   getThreadSlim(idOrRef: string): Promise<Thread | null>;
+  /** Hover card fields only (latest reply, last activity) — never a transcript. */
+  getChatPreview(idOrRef: string): Promise<import('../threads/chat-preview.js').ChatPreviewFields | null>;
   getRuntime(): Promise<OrchestratorRuntime>;
   setMaxConcurrent(n: number): Promise<void>;
   createThread(input: CreateThreadInput): Promise<Thread>;

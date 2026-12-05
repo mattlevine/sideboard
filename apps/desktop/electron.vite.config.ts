@@ -141,6 +141,10 @@ export default defineConfig({
           __dirname,
           '../../packages/core/src/listeners/batch-window.ts',
         ),
+        '@sideboard/orchestrator-ancestor': resolve(
+          __dirname,
+          '../../packages/core/src/orchestrator/orchestrator-ancestor.ts',
+        ),
 
       },
     },

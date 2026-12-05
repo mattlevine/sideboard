@@ -1,0 +1,106 @@
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { placeHoverCard } from '../lib/hover-intent';
+import { HOVER_CARD_ATTR, focusedComposerRect, rectOf } from '../lib/use-hover-intent';
+
+/**
+ * Portal card anchored to a trigger element. Placement keeps it on screen and
+ * off the focused composer. Esc and an outside press dismiss it.
+ */
+export function HoverCard({
+  anchor,
+  prefer,
+  width,
+  className = '',
+  label,
+  onEnter,
+  onLeave,
+  onDismiss,
+  children,
+}: {
+  anchor: HTMLElement;
+  prefer: 'below' | 'right';
+  width: number;
+  className?: string;
+  label: string;
+  onEnter: () => void;
+  onLeave: () => void;
+  onDismiss: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden', width });
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
+
+  useLayoutEffect(() => {
+    const place = () => {
+      const card = ref.current;
+      if (!card) return;
+      if (!anchor.isConnected) {
+        dismissRef.current();
+        return;
+      }
+      const out = placeHoverCard({
+        anchor: rectOf(anchor),
+        size: { width, height: card.scrollHeight },
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        prefer,
+        avoid: focusedComposerRect(),
+      });
+      setStyle({ top: out.top, left: out.left, width, maxHeight: out.maxHeight, visibility: 'visible' });
+    };
+    place();
+    const raf = requestAnimationFrame(place);
+    // The reply lands after the hover fetch; re-place when the card grows.
+    const grow = new ResizeObserver(place);
+    if (ref.current?.firstElementChild) grow.observe(ref.current.firstElementChild);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      grow.disconnect();
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [anchor, prefer, width]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      dismissRef.current();
+    };
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (ref.current?.contains(t) || anchor.contains(t)) return;
+      dismissRef.current();
+    };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('mousedown', onDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('mousedown', onDown, true);
+    };
+  }, [anchor]);
+
+  return createPortal(
+    <div
+      ref={ref}
+      {...{ [HOVER_CARD_ATTR]: '' }}
+      className={`hover-card ${className}`.trim()}
+      role="dialog"
+      aria-label={label}
+      style={style}
+      onMouseEnter={onEnter}
+      onMouseLeave={onLeave}
+      onFocus={onEnter}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onLeave();
+      }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}

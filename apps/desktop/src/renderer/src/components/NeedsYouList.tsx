@@ -9,6 +9,7 @@ import { NeedsYouAsk } from './NeedsYouAsk';
 import { NeedsYouDecision } from './NeedsYouDecision';
 import { NeedsYouReviewRow } from './NeedsYouReviewRow';
 import { ToolPermissionBar } from './ToolPermissionBar';
+import { useChatPreview } from '../lib/chat-preview-context';
 
 function relativeTime(iso: string, now = Date.now()): string {
   const ms = now - new Date(iso).getTime();
@@ -234,6 +235,7 @@ function NeedsYouRow({
   const subject = needsYouSubject(row);
   const showSubject = Boolean(subject) && subject !== chatName && subject !== worktreeName;
   const open = () => onOpenThread(row.thread.id);
+  const previewProps = useChatPreview().trigger(row.thread.id);
   const showReason = reasonWorthShowing(showSubject ? subject : chatName, row.reason)
     && row.reason.trim() !== worktreeName
     && !(answer?.kind === 'decision' && decisionReasonEchoesTitle(row.reason, answer.decision));
@@ -295,7 +297,7 @@ function NeedsYouRow({
         <span className="needs-you-kind">{needsYouKindLabel(row.source)}</span>
         <span className="needs-you-sep" aria-hidden>·</span>
         <span>{relativeTime(row.at)}</span>
-        <button type="button" className="needs-you-open" onClick={open}>
+        <button type="button" className="needs-you-open" {...previewProps} onClick={open}>
           Open
         </button>
       </div>
@@ -306,7 +308,7 @@ function NeedsYouRow({
             <span className="needs-you-sep" aria-hidden>·</span>
           </>
         ) : null}
-        <span className="needs-you-worktree">{worktreeName}</span>
+        <span className="needs-you-worktree" {...previewProps}>{worktreeName}</span>
         {chatName !== worktreeName ? (
           <>
             <span className="needs-you-sep" aria-hidden>·</span>
@@ -315,7 +317,7 @@ function NeedsYouRow({
         ) : null}
       </div>
       {showSubject ? (
-        <button type="button" className="board-open needs-you-title" onClick={open}>
+        <button type="button" className="board-open needs-you-title" {...previewProps} onClick={open}>
           {subject}
         </button>
       ) : null}

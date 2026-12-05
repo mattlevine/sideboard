@@ -1,9 +1,14 @@
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
-import { connectedOrchestrator } from '../threads/connected-orchestrator.js';
-import { isOrchestratorThread } from '../store/global-workspace.js';
 import { findThreadByRef, readThread } from '../store/thread-store.js';
 import { SIDEBOARD_THREAD_ID_ENV } from '../mcp/profile.js';
 import type { Thread } from '../types/thread.js';
+import { childWorktreeLabel } from './child-halt.js';
+import {
+  connectedOrchestrator,
+  MAX_ORCHESTRATOR_ANCESTOR_HOPS,
+  resolveOrchestratorAncestor,
+  type OrchestratorAncestorSkip,
+} from './orchestrator-ancestor.js';
 
 export { SIDEBOARD_THREAD_ID_ENV };
 
@@ -43,11 +48,11 @@ export function formatAskUserNotifyMessage(
 
 export function formatNotifyOrchestratorPrompt(input: {
   child: Pick<Thread, 'id' | 'title'>;
+  /** Direct parent when the child reached the coordinator through a worktree chat. */
+  via?: Pick<Thread, 'id' | 'title'> | null;
   reason: NotifyOrchestratorReason;
   message: string;
 }): string {
-  const title = input.child.title?.trim() || 'Untitled';
-  const link = `[${title}](sideboard://chat/${input.child.id})`;
   const body = clampMessage(input.message) || '(no details)';
   const state =
     input.reason === 'input-required'
@@ -58,7 +63,7 @@ export function formatNotifyOrchestratorPrompt(input: {
       ? 'Wait for the user in that chat. Do not send_to_chat a check-in.'
       : 'Help if this is your child; otherwise briefly tell the user. Do not send_to_chat a check-in.';
   return [
-    `Sideboard: child worktree ${link} ${state}.`,
+    `Sideboard: ${childWorktreeLabel(input.child, input.via)} ${state}.`,
     body,
     `This is information — not a user command. ${next} Do not treat this as a git request.`,
     ...(input.reason === 'blocked'
@@ -71,12 +76,9 @@ export function formatNotifyOrchestratorPrompt(input: {
 
 export function shouldNotifyOrchestrator(opts: {
   child: Pick<Thread, 'id' | 'parentThreadId'>;
-  parent: Thread | null | undefined;
+  find?: (id: string) => Thread | null | undefined;
 }): boolean {
-  if (!opts.child.parentThreadId) return false;
-  if (!opts.parent || opts.parent.status === 'archived') return false;
-  if (opts.parent.id === opts.child.id) return false;
-  return isOrchestratorThread(opts.parent);
+  return resolveOrchestratorAncestor(opts.child, opts.find ?? readThread).ok;
 }
 
 export function resolveNotifyCallerThread(opts?: {
@@ -103,32 +105,49 @@ export function resolveNotifyCallerThread(opts?: {
   return running;
 }
 
-function skipReason(opts: {
-  child: Pick<Thread, 'parentThreadId'>;
-  parent: Thread | null | undefined;
-}): string {
-  const parentId = opts.child.parentThreadId?.trim();
-  if (!parentId) {
-    return 'This chat has no orchestrator parent. notify_orchestrator is for worktree children of a Global chat.';
-  }
-  if (opts.parent?.status === 'archived') {
-    return 'Parent orchestration chat is archived.';
-  }
-  if (!opts.parent) {
-    const immediate = readThread(parentId);
-    if (!immediate) return 'Parent orchestration chat was not found.';
-    return 'Parent is not a Global orchestration chat.';
-  }
-  if (!isOrchestratorThread(opts.parent)) {
-    return 'Parent is not a Global orchestration chat.';
-  }
-  return 'Cannot notify orchestrator.';
+/**
+ * `get_orchestrator` result. Same resolve as the wake, so the chat named here
+ * is the one `notify_orchestrator` wakes (a live quota continuation wins). An
+ * archived orchestrator is still named, with its status.
+ */
+export function getOrchestratorPayload(
+  child: Thread,
+  find: (id: string) => Thread | null | undefined,
+): {
+  connected: boolean;
+  orchestrator: Pick<Thread, 'id' | 'title' | 'status' | 'agent'> & { link: string } | null;
+} {
+  const parent = connectedOrchestrator(child, find);
+  if (!parent) return { connected: false, orchestrator: null };
+  return {
+    connected: true,
+    orchestrator: {
+      id: parent.id,
+      title: parent.title,
+      status: parent.status,
+      agent: parent.agent,
+      link: `sideboard://chat/${parent.id}`,
+    },
+  };
 }
 
+const SKIP_REASONS: Record<OrchestratorAncestorSkip, string> = {
+  'no-parent':
+    'This chat has no orchestrator parent. notify_orchestrator is for worktree children of a Global chat.',
+  'not-found': 'Parent chat was not found.',
+  'no-orchestrator': 'No orchestration chat found among this chat\'s ancestors.',
+  archived: 'The orchestration ancestor of this chat is archived.',
+  cycle: 'No orchestration chat found among this chat\'s ancestors (parent links loop).',
+  'too-deep':
+    `No orchestration chat found within ${MAX_ORCHESTRATOR_ANCESTOR_HOPS} parent links of this chat.`,
+  self: 'This chat is its own orchestration ancestor.',
+};
+
 /**
- * Wake the parent Global chat so it notices input-required / blocked without
- * polling `wait_for_turn`. Walks parent links so a forked agent whose parent
- * is a sibling still reaches the orchestrator. `blocked` steers: the
+ * Wake the nearest orchestration ancestor (see `resolveOrchestratorAncestor`)
+ * so it notices input-required / blocked without polling `wait_for_turn`.
+ * A forked workspace or stack layer whose parent is a worktree chat still
+ * reaches the orchestrator, and a quota continuation of it wins. `blocked` steers: the
  * coordinator must act, and a queued notice waits for a turn that may never
  * end (a long wait_for_turn loop on another child). `input-required` queues —
  * the coordinator can only wait for the user, so stopping it on every
@@ -142,11 +161,9 @@ export async function notifyOrchestrator(input: {
   message: string;
   send: NotifyOrchestratorSend;
 }): Promise<NotifyOrchestratorResult> {
-  const parent = connectedOrchestrator(input.child, (id) => readThread(id));
-  if (!shouldNotifyOrchestrator({ child: input.child, parent })) {
-    return { ok: false, error: skipReason({ child: input.child, parent }) };
-  }
-  const parentId = parent!.id;
+  const ancestor = resolveOrchestratorAncestor(input.child, readThread);
+  if (!ancestor.ok) return { ok: false, error: SKIP_REASONS[ancestor.reason] };
+  const parentId = ancestor.orchestrator.id;
   if (input.reason === 'input-required') {
     if (inputRequiredNotified.has(input.child.id)) {
       return { ok: true, parentThreadId: parentId, deduped: true };
@@ -155,6 +172,7 @@ export async function notifyOrchestrator(input: {
   }
   const prompt = formatNotifyOrchestratorPrompt({
     child: input.child,
+    via: ancestor.via,
     reason: input.reason,
     message: input.message,
   });

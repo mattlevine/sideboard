@@ -36,6 +36,7 @@ export default defineConfig({
       '@sideboard/phone-artifact': core('remote/phone-artifact.ts'),
       '@sideboard/file-ref': core('util/file-ref.ts'),
       '@sideboard/listener-batch-window': core('listeners/batch-window.ts'),
+      '@sideboard/orchestrator-ancestor': core('orchestrator/orchestrator-ancestor.ts'),
     },
   },
 });

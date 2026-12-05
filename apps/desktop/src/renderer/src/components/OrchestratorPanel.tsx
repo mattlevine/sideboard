@@ -13,9 +13,13 @@ import {
   type OrderBoard,
   type WaterfallChain,
 } from '@sideboard/order-view';
+import {
+  connectedOrchestrator,
+  MAX_ORCHESTRATOR_ANCESTOR_HOPS,
+} from '@sideboard/orchestrator-ancestor';
 import { personNeedsYouBlock, visibleAgentBlock } from '../lib/home-board';
 import { useLiveThread } from '../lib/live-paint-context';
-import { connectedOrchestrator } from '../lib/connected-orchestrator';
+import { useChatPreview } from '../lib/chat-preview-context';
 import { isOrchestratorThread } from '../lib/global-workspace';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
 import { ThreadPanel } from './ThreadPanel';
@@ -72,6 +76,7 @@ export function ConnectedOrchestratorBar({
   }, [thread, threads, archived]);
 
   const [fetched, setFetched] = useState<Thread | null>(null);
+  const preview = useChatPreview();
 
   useEffect(() => {
     setFetched(null);
@@ -80,22 +85,34 @@ export function ConnectedOrchestratorBar({
     const byId = new Map<string, Thread>();
     for (const row of threads) byId.set(row.id, row);
     for (const row of archived) if (!byId.has(row.id)) byId.set(row.id, row);
+    // Pull missing ancestors (and that orchestrator's quota continuations)
+    // into the map, then resolve once with the same walk core uses for wakes.
+    const load = async (id: string): Promise<Thread | null> => {
+      const hit = byId.get(id);
+      if (hit) return hit;
+      const row = await window.sideboard.getThreadSlim(id).catch(() => null);
+      if (row) byId.set(row.id, row);
+      return row;
+    };
     void (async () => {
       let currentId: string | null = thread.parentThreadId;
       const seen = new Set<string>([thread.id]);
-      for (let hop = 0; hop < 6 && currentId && !seen.has(currentId); hop++) {
+      for (
+        let hop = 0;
+        hop < MAX_ORCHESTRATOR_ANCESTOR_HOPS && currentId && !seen.has(currentId);
+        hop++
+      ) {
         seen.add(currentId);
-        const row =
-          byId.get(currentId) ??
-          (await window.sideboard.getThreadSlim(currentId).catch(() => null));
+        const row = await load(currentId);
         if (!row || cancelled) return;
-        byId.set(row.id, row);
         if (isOrchestratorThread(row)) {
-          if (!cancelled) setFetched(row);
-          return;
+          for (const id of row.quotaContinuationIds ?? []) await load(id);
+          break;
         }
         currentId = row.parentThreadId;
       }
+      if (cancelled) return;
+      setFetched(connectedOrchestrator(thread, (id) => byId.get(id) ?? null));
     })();
     return () => {
       cancelled = true;
@@ -112,7 +129,8 @@ export function ConnectedOrchestratorBar({
       <button
         type="button"
         className="child-chip"
-        title={archivedParent ? `${title} (archived)` : `Back to ${title}`}
+        aria-label={archivedParent ? `${title} (archived)` : `Back to ${title}`}
+        {...preview.trigger(parent.id)}
         onClick={() => onOpen(parent.id)}
       >
         <span className={`dot ${parent.status}`} />
@@ -172,6 +190,7 @@ function ChildAgentChip({
   onSelect: (id: string) => void;
 }) {
   const live = useLiveThread(child.id);
+  const previewProps = useChatPreview().trigger(child.id);
   const streaming = child.status === 'running' || child.status === 'queued';
   const block = visibleAgentBlock(child);
   const needsYou = agentsRosterNeedsYouLine(block?.reason, undefined, block?.source);
@@ -187,10 +206,11 @@ function ChildAgentChip({
     <button
       type="button"
       className={`child-chip${block ? ' is-blocked' : ''}${detail ? ' is-detail' : ''}`}
-      title={chipTooltip(child, planStep, needsYou, preview)}
+      aria-label={chipTooltip(child, planStep, needsYou, preview)}
+      {...previewProps}
       onClick={() => onSelect(child.id)}
     >
-      <span className={`dot ${block ? 'blocked' : child.status}`} title={block?.reason ?? child.status} />
+      <span className={`dot ${block ? 'blocked' : child.status}`} aria-hidden />
       {detail ? (
         <span className="child-chip-body">
           <span className="child-chip-top">
@@ -211,7 +231,7 @@ function ChildAgentChip({
               {needsYou}
             </span>
           ) : preview ? (
-            <span className="child-chip-preview" title={preview}>
+            <span className="child-chip-preview">
               {preview}
             </span>
           ) : null}

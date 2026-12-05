@@ -21,30 +21,19 @@ import {
   updateThread,
 } from './thread-store.js';
 
-/** Sentinel repoPath for the home-less global orchestration workspace. */
-export const GLOBAL_WORKSPACE_ID = '__global__';
+import {
+  GLOBAL_WORKSPACE_ID,
+  isGlobalThread,
+  isOrchestratorThread,
+} from './orchestrator-thread.js';
 
-export function isGlobalThread(
-  thread: Pick<Thread, 'repoPath'> | null | undefined,
-): boolean {
-  return Boolean(thread && thread.repoPath === GLOBAL_WORKSPACE_ID);
-}
+export { GLOBAL_WORKSPACE_ID, isGlobalThread, isOrchestratorThread };
 
 export function isGlobalRepoPath(repoPath: string | null | undefined): boolean {
   return repoPath === GLOBAL_WORKSPACE_ID;
 }
 
 export { globalAgentCwd };
-
-/** True for Global chats and legacy pinned-repo orchestration threads. */
-export function isOrchestratorThread(
-  thread: Pick<Thread, 'sourceType' | 'repoPath'> | null | undefined,
-): boolean {
-  return Boolean(
-    thread &&
-      (thread.sourceType === 'orchestration' || isGlobalThread(thread)),
-  );
-}
 
 /**
  * True when a Global/orchestrator Claude session acted like a worktree coder
