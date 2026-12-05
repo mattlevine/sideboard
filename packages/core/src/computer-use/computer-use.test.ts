@@ -112,6 +112,9 @@ describe('performComputerUse', () => {
       expect(result.scale).toBe(2);
       expect(result.message).toMatch(/scale 2/);
       expect(result.message).toMatch(/screen points/);
+      expect(result.message).toMatch(/full display and can show private windows/);
+      expect(result.message).toMatch(/never commit it, attach it to a pull request, upload it, or post it as is/);
+      expect(result.message).not.toMatch(/worktree instructions/);
     }
     expect(fake.shots).toEqual([join(cwd, '.context', 'cli', 'computer-use-42.png')]);
   });

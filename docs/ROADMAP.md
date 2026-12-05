@@ -107,13 +107,13 @@ Done. Settings → Remote lists this account’s Macs and can remove one. Forget
 
 ### 12. Show the work
 
-A worktree turn can drive the app it started with computer use (Settings → Advanced, off by default), and the self-improvement Test section asks the child to exercise the slice before the draft PR. Each screenshot is a PNG under that checkout's `.context/cli/`, and git ignores it. Nothing shows those screenshots to the person who reviews the change: not the desktop chat, the Review tab, Needs you, the phone, or GitHub. They appear only when the agent links one in markdown by hand. Warp's founder [wrote on 2026-12-02](https://x.com/zachlloydtweets/status/2128190678521860411) that every user-facing change at Warp now ships with an agent-generated video, and called a lack of trust in agentic work arguably the biggest blocker to more automation right now.
+A worktree turn can drive the app it started with computer use (Settings → Advanced, off by default), and the self-improvement Test section asks the child to exercise the slice before the draft PR. Each screenshot is a PNG of the full display under that checkout's `.context/cli/`, and git ignores it. On 2026-12-04, the screenshots taken for PR 486 showed private windows behind the Dev app, so a full-display image must never leave this Mac. Nothing shows those screenshots to the person who reviews the change: not the desktop chat, the Review tab, Needs you, the phone, or GitHub. They appear only when the agent links one in markdown by hand. Warp's founder [wrote on 2026-12-02](https://x.com/zachlloydtweets/status/2128190678521860411) that every user-facing change at Warp now ships with an agent-generated video, and called a lack of trust in agentic work arguably the biggest blocker to more automation right now.
 
 Steps:
 
 1. **Keep the evidence.** A computer-use screenshot taken in a turn is attached to that turn and shown inline in the desktop chat and in the Review tab, from this Mac. Nothing is uploaded.
 2. **Show it where a person decides.** The Needs you row for a review, and the phone chat for that turn, show the latest screenshot. The phone fetches it end-to-end encrypted over the relay, like other worktree files, so the relay never sees the image.
-3. **Put it on the pull request** only when the person opts in, because that publishes the image to the git host.
+3. **Put it on the pull request** only when the person opts in, because that publishes the image to the git host. An image that leaves this Mac is cropped to the app window under test, never the full display. The opt-in is a separate ask for each image that shows the exact image, following the repo's `pr-images` skill (`.claude/skills/pr-images/SKILL.md`) when it has one.
 
 Rules: land stays human-only. Evidence informs a decision; it does not grade risk or merge.
 
