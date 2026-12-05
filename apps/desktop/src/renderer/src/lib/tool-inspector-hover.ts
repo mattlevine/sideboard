@@ -30,13 +30,12 @@ function bindWheelOnce(): void {
   );
 }
 
-/** Hover / focus shows the details; click pins them open for copying. */
+/**
+ * Hover / keyboard focus shows the details, like the chat preview; a click does
+ * not pin. The card stays open while the pointer is on it, for selecting and copying.
+ */
 export function toolInspectorTriggerProps(owner: string, tool: ToolPart) {
   bindWheelOnce();
   const key = `${owner}:${tool.id}`;
-  return {
-    ...hoverTriggerProps(toolInspectorHover, key, (anchor) => ({ tool, anchor, owner })),
-    onClick: (e: { currentTarget: HTMLElement }) =>
-      toolInspectorHover.togglePin(key, { tool, anchor: e.currentTarget, owner }),
-  };
+  return hoverTriggerProps(toolInspectorHover, key, (anchor) => ({ tool, anchor, owner }));
 }
