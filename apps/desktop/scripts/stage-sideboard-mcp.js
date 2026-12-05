@@ -194,6 +194,8 @@ function tail(text, max = 4000) {
  * @param {string} mcpRoot a `sideboard-mcp` directory (build/ or Resources/)
  */
 function assertIsolatedCliRuns(nodeBin, mcpRoot) {
+  // Spawned with cwd: tmp — a relative node path would resolve against the temp dir.
+  const node = path.resolve(nodeBin);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sideboard-cli-stage-'));
   try {
     const isolated = path.join(tmp, 'sideboard-mcp');
@@ -210,7 +212,7 @@ function assertIsolatedCliRuns(nodeBin, mcpRoot) {
       { label: 'history signals --since 1d', args: ['history', 'signals', '--since', '1d'], expect: /Local history/ },
     ];
     for (const run of runs) {
-      const result = spawnSync(nodeBin, [cli, ...run.args], {
+      const result = spawnSync(node, [cli, ...run.args], {
         cwd: tmp,
         encoding: 'utf8',
         timeout: 30000,
@@ -224,7 +226,7 @@ function assertIsolatedCliRuns(nodeBin, mcpRoot) {
         LOAD_FAILURE_RE.test(stderr)
       ) {
         throw new Error(
-          `Isolated CLI \`${run.label}\` failed (exit ${result.status}${result.signal ? `, ${result.signal}` : ''}):\n${tail(`${stderr}${stdout}`)}`,
+          `Isolated CLI \`${run.label}\` failed (exit ${result.status}${result.signal ? `, ${result.signal}` : ''}${result.error ? `, ${result.error.message}` : ''}):\n${tail(`${stderr}${stdout}`)}`,
         );
       }
     }
