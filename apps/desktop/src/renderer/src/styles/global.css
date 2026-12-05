@@ -5331,6 +5331,14 @@ mark.chat-search-hit.chat-search-current {
   white-space: nowrap;
 }
 
+.worktree-hover-card-pr-num {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .worktree-hover-card-git.is-loading {
   opacity: 0.45;
 }

@@ -107,6 +107,7 @@ export function WorktreeCardTop({
   showStatus = true,
   pr,
   agent,
+  prUrl,
 }: {
   thread: Thread;
   dirty: boolean;
@@ -122,7 +123,10 @@ export function WorktreeCardTop({
    * meta row. The line then sits under the title row.
    */
   agent?: Pick<Thread, 'agent' | 'acpHarness'>;
+  /** The workspace's PR; its number follows the git count (`clean #498`). */
+  prUrl?: string | null;
 }) {
+  const prNum = prNumberFromUrl(prUrl);
   const ok = thread.status === 'idle' || thread.status === 'stopped' || thread.status === 'archived';
   const gitLabel = !loaded ? '…' : dirty ? `+${additions} −${deletions}` : 'clean';
   const gitTitle = dirty
@@ -153,6 +157,11 @@ export function WorktreeCardTop({
           gitLabel
         )}
       </span>
+      {prNum ? (
+        <span className="worktree-hover-card-pr-num" title={`Pull request #${prNum}`}>
+          #{prNum}
+        </span>
+      ) : null}
       {pr}
       {showStatus ? (
         <span
@@ -176,10 +185,12 @@ export function WorktreeCardTopLive({
   thread,
   pr,
   agent,
+  prUrl,
 }: {
   thread: Thread;
   pr?: ReactNode;
   agent?: Pick<Thread, 'agent' | 'acpHarness'>;
+  prUrl?: string | null;
 }) {
   const { stat, loaded } = useWorktreeDirtyStat(thread.id, thread.worktreePath, thread.status, thread.repoPath);
   return (
@@ -192,6 +203,7 @@ export function WorktreeCardTopLive({
       showStatus={false}
       pr={pr}
       agent={agent}
+      prUrl={prUrl}
     />
   );
 }

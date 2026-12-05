@@ -168,6 +168,7 @@ export function WorktreeEditCard({
         deletions={deletions}
         showStatus={false}
         agent={chatThread ?? thread}
+        prUrl={(group.find((t) => t.prUrl) ?? thread).prUrl}
         pr={
           <WorktreeCardPrButton
             thread={thread}
