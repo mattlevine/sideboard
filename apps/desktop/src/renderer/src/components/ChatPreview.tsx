@@ -55,13 +55,12 @@ function useChatPreviewFields(thread: Thread): ChatPreviewFields | null {
   return fields;
 }
 
+/** Hover card. Clicking the hovered element already opens the chat, so the card only offers Peek. */
 export function ChatPreviewCardBody({
   thread,
-  onOpen,
   onPeek,
 }: {
   thread: Thread;
-  onOpen: () => void;
   onPeek?: () => void;
 }) {
   const live = useLiveThread(thread.id);
@@ -108,16 +107,13 @@ export function ChatPreviewCardBody({
       ) : (
         <p className="chat-preview-empty">{model.replyLoading ? 'Loading…' : 'No reply yet.'}</p>
       )}
-      <div className="chat-preview-actions">
-        <button type="button" className="chat-preview-btn" onClick={onOpen}>
-          Open
-        </button>
-        {onPeek ? (
+      {onPeek ? (
+        <div className="chat-preview-actions">
           <button type="button" className="chat-preview-btn" onClick={onPeek} title="Read it here without leaving this chat">
             Peek
           </button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -125,12 +121,10 @@ export function ChatPreviewCardBody({
 function ChatPreviewHost({
   intent,
   threadsRef,
-  onOpen,
   onPeek,
 }: {
   intent: HoverIntent<Payload>;
   threadsRef: { current: Thread[] };
-  onOpen: (id: string) => void;
   onPeek?: (id: string) => void;
 }) {
   const state = useHoverIntentState(intent);
@@ -151,10 +145,6 @@ function ChatPreviewHost({
     >
       <ChatPreviewCardBody
         thread={thread}
-        onOpen={() => {
-          intent.close();
-          onOpen(thread.id);
-        }}
         onPeek={
           onPeek
             ? () => {
@@ -252,7 +242,7 @@ export function ChatPreviewProvider({
           />
         ) : null}
       </ChatPeekContext.Provider>
-      <ChatPreviewHost intent={intent} threadsRef={threadsRef} onOpen={open} onPeek={peek} />
+      <ChatPreviewHost intent={intent} threadsRef={threadsRef} onPeek={peek} />
     </ChatPreviewContext.Provider>
   );
 }
