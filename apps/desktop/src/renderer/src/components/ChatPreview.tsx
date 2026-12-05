@@ -10,13 +10,12 @@ import {
   useHoverIntentState,
   useWheelCancelsHover,
 } from '../lib/use-hover-intent';
-import { ActivityMark } from './ActivityMark';
 import { AgentKindIcon } from './AgentKindIcon';
-import { AgentMessage } from './AgentMessage';
+import { ChatTranscript, type ChatTranscriptHandlers } from './ChatTranscript';
+import { shouldShowStreamingTurn } from '../lib/visible-follow-up-queue';
 import { HoverCard } from './HoverCard';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
-import { UserMessageText } from './user-message-text';
 import '../styles/chat-preview.css';
 
 type Prefer = 'below' | 'right';
@@ -43,10 +42,9 @@ function useChatPreviewFields(thread: Thread): ChatPreviewFields | null {
   return fields;
 }
 
-/** Messages drawn in the card. It opens at the bottom, so older ones would only cost render time. */
-const TRANSCRIPT_TAIL = 30;
 /** Still "at the bottom": new output keeps the card pinned there. */
 const PIN_PX = 80;
+const NONE: never[] = [];
 
 /** The full chat, read once when the card opens and again when the chat moves. */
 function useFullThread(thread: Thread): Thread | null {
@@ -66,71 +64,77 @@ function useFullThread(thread: Thread): Thread | null {
   return full && full.id === thread.id ? full : null;
 }
 
-function CardTranscript({
-  thread,
-  liveParts,
-  onOpenThread,
-}: {
-  thread: Thread;
-  liveParts: Thread['messages'][number]['parts'];
-  onOpenThread: (ref: string) => void;
-}) {
-  const streaming = (thread.status === 'running' || thread.status === 'queued') && (liveParts?.length ?? 0) > 0;
-  const start = Math.max(0, thread.messages.length - TRANSCRIPT_TAIL);
+/**
+ * The chat's own transcript (`ChatTranscript`, as in the chat view), read-only:
+ * no composer, plan card, fork or attach. Links open the chat.
+ */
+function CardTranscript({ thread, status, onOpenThread }: { thread: Thread; status: Thread['status']; onOpenThread: (ref: string) => void }) {
+  const live = useLiveThread(thread.id);
+  const liveParts = live.parts;
+  const showStreaming = shouldShowStreamingTurn({
+    status,
+    liveOutput: live.output,
+    livePartCount: liveParts.length,
+    turnStartedAt: live.startedAt,
+  });
+  const lastAgentMessageIndex = useMemo(() => {
+    for (let i = thread.messages.length - 1; i >= 0; i--) if (thread.messages[i]!.role === 'agent') return i;
+    return -1;
+  }, [thread.messages]);
+  const fallbackDurations = useMemo(() => {
+    let lastUserTs: string | undefined;
+    return thread.messages.map((m) => {
+      if (m.role === 'user') lastUserTs = m.ts;
+      return m.role === 'agent' && lastUserTs ? Math.max(0, new Date(m.ts).getTime() - new Date(lastUserTs).getTime()) : undefined;
+    });
+  }, [thread.messages]);
+  const openRef = useRef(onOpenThread);
+  openRef.current = onOpenThread;
+  const handlersRef = useRef<ChatTranscriptHandlers>({
+    onOpenThreadLink: (ref) => openRef.current(ref),
+    // Anything that would act in the chat opens it instead.
+    openRightPane: () => openRef.current(thread.id),
+    onSelectFile: () => openRef.current(thread.id),
+    onRevealDirectory: () => openRef.current(thread.id),
+    attachToChat: () => undefined,
+    forkToTab: () => undefined,
+    requestForkWorkspace: () => undefined,
+  });
   return (
-    <>
-      {thread.messages.slice(start).map((m, k) => {
-        const i = start + k;
-        return m.role === 'agent' ? (
-          <div key={`${m.ts}-${i}`} className="msg agent">
-            <AgentMessage
-              text={m.text}
-              parts={m.parts}
-              ts={m.ts}
-              durationMs={m.durationMs}
-              usage={m.usage}
-              agent={thread.agent}
-              model={thread.model}
-              threadId={thread.id}
-              worktreePath={thread.worktreePath}
-              artifactIdPrefix={`hover-${i}`}
-              onOpenThread={onOpenThread}
-            />
-          </div>
-        ) : m.role === 'user' && m.text ? (
-          <div key={`${m.ts}-${i}`} className="msg user">
-            <div className="msg-user-body">
-              <UserMessageText
-                text={m.text}
-                threadId={thread.id}
-                worktreePath={thread.worktreePath}
-                onThreadLinkClick={onOpenThread}
-              />
-            </div>
-          </div>
-        ) : null;
-      })}
-      {streaming ? (
-        <div className="msg agent">
-          <AgentMessage
-            text=""
-            parts={liveParts}
-            agent={thread.agent}
-            model={thread.model}
-            threadId={thread.id}
-            worktreePath={thread.worktreePath}
-            artifactIdPrefix="hover-live"
-            streaming
-          />
-        </div>
-      ) : null}
-    </>
+    <ChatTranscript
+      messages={thread.messages}
+      compactedMessages={thread.compactedMessages ?? NONE}
+      peerNotes={thread.peerNotes}
+      forceRevealEarlier={false}
+      fallbackDurations={fallbackDurations}
+      showPlanCard={false}
+      showStreaming={showStreaming}
+      lastAgentMessageIndex={lastAgentMessageIndex}
+      showPlanQuestions={false}
+      pendingPlanQuestions={null}
+      pendingTranscripts={NONE}
+      pendingAttachments={NONE}
+      liveOutput={live.output}
+      liveParts={liveParts}
+      liveUsage={live.usage ?? null}
+      turnStartedAt={live.startedAt}
+      forwardOccupancy={undefined}
+      threadId={thread.id}
+      worktreePath={thread.worktreePath}
+      agent={thread.agent}
+      model={thread.model}
+      status={status}
+      filePaths={NONE}
+      canForkWorkspace={false}
+      liveHasPresentPlan={false}
+      handlersRef={handlersRef}
+    />
   );
 }
 
 /**
- * Hover card: the chat's status, title and details, then its transcript
- * (read-only, last messages) scrolled to the bottom and following new output
+ * Hover card: the chat's status, title and details, then the chat itself
+ * (its transcript, read-only, no composer) scrolled to the bottom and following new output
  * while it stays there. A click anywhere in the card opens the chat, except
  * on a link or control (they keep their own action) or after selecting text.
  */
@@ -178,32 +182,28 @@ export function ChatPreviewCardBody({ thread, onOpenThread }: { thread: Thread; 
         ))}
       </div>
       {model.blockedReason ? <p className="chat-preview-blocked">{model.blockedReason}</p> : null}
-      {model.progress ? (
-        <div className="chat-preview-progress">
-          <ActivityMark tone={model.status === 'queued' ? 'queued' : 'active'} size="sm" />
-          <span>{model.progress}</span>
+      <div className="chat-scroll chat-preview-transcript">
+        <div
+          ref={scrollRef}
+          className="chat"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < PIN_PX;
+          }}
+        >
+          <NoChatPreview>
+            {full ? (
+              <CardTranscript thread={full} status={thread.status} onOpenThread={onOpenThread} />
+            ) : model.reply ? (
+              // The latest reply from the list row until the transcript lands.
+              <div className="msg agent">
+                <MarkdownMessage text={model.reply} threadId={thread.id} worktreePath={thread.worktreePath} />
+              </div>
+            ) : (
+              <p className="chat-preview-empty">{model.replyLoading ? 'Loading…' : 'No messages yet.'}</p>
+            )}
+          </NoChatPreview>
         </div>
-      ) : null}
-      <div
-        ref={scrollRef}
-        className="chat chat-preview-transcript"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < PIN_PX;
-        }}
-      >
-        <NoChatPreview>
-          {full ? (
-            <CardTranscript thread={full} liveParts={live.parts} onOpenThread={onOpenThread} />
-          ) : model.reply ? (
-            // The latest reply from the list row until the transcript lands.
-            <div className="msg agent">
-              <MarkdownMessage text={model.reply} threadId={thread.id} worktreePath={thread.worktreePath} />
-            </div>
-          ) : (
-            <p className="chat-preview-empty">{model.replyLoading ? 'Loading…' : 'No messages yet.'}</p>
-          )}
-        </NoChatPreview>
       </div>
     </div>
   );
@@ -227,7 +227,7 @@ function ChatPreviewHost({
     <HoverCard
       anchor={payload.anchor}
       prefer={payload.prefer}
-      width={460}
+      width={560}
       className="chat-preview-card"
       label={`Preview of ${thread.title || 'chat'}`}
       onEnter={intent.enterCard}

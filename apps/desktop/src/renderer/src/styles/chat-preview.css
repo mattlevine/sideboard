@@ -99,19 +99,17 @@
   cursor: pointer;
 }
 
-/* The transcript, read-only. A fixed height keeps the card from jumping when it loads; it opens at the bottom. */
-.chat.chat-preview-transcript {
+/* The chat itself (same .chat-scroll > .chat as the chat view). A fixed height keeps the card from jumping when it loads; it opens at the bottom. */
+.chat-scroll.chat-preview-transcript {
   flex: 0 0 auto;
-  height: 340px;
-  max-height: 50vh;
+  height: 380px;
+  max-height: 55vh;
   margin: 0 -12px -10px;
-  padding: 10px 12px 12px;
   border-top: 1px solid var(--border-subtle);
-  overscroll-behavior: contain;
 }
 
-.chat-preview-transcript .msg {
-  max-width: 100%;
+.chat-preview-transcript > .chat {
+  overscroll-behavior: contain;
 }
 
 .chat-preview-empty {
