@@ -1,4 +1,4 @@
-/* Hover cards (chat-reference preview) and Peek. Dark-only, :root tokens. */
+/* Hover cards (chat-reference preview). Dark-only, :root tokens. */
 
 .hover-card {
   position: fixed;
@@ -47,28 +47,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.chat-preview-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: var(--text-xs);
-  color: var(--muted);
-}
-
-.chat-preview-meta-item {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-preview-meta > * + .chat-preview-meta-item::before {
-  content: '·';
-  margin-right: 6px;
-  color: var(--muted-dim);
-}
-
 .chat-preview-blocked {
   margin: 0;
   padding: 6px 8px;
@@ -94,20 +72,54 @@
   white-space: nowrap;
 }
 
-/* About 12 lines, then it scrolls inside the card. */
-.chat-preview-reply {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: calc(12 * 1.5 * var(--text-md));
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding-top: 6px;
+.chat-preview-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.chat-preview-meta-item {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-preview-meta > * + .chat-preview-meta-item::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--muted-dim);
+}
+
+/* A click anywhere in the card opens the chat. */
+.chat-preview.is-clickable {
+  cursor: pointer;
+}
+
+/* The chat itself (same .chat-scroll > .chat as the chat view). A fixed height keeps the card from jumping when it loads; it opens at the bottom. */
+.chat-scroll.chat-preview-transcript {
+  flex: 0 0 auto;
+  height: 380px;
+  max-height: 55vh;
+  margin: 0 -12px -10px;
   border-top: 1px solid var(--border-subtle);
 }
 
-.chat-preview-reply .md {
-  font-size: var(--text-md);
-  line-height: 1.5;
+.chat-preview-transcript.is-clickable {
+  cursor: pointer;
+}
+
+/* Between other card rows (the workspace hover card), not at the card's bottom edge. */
+.chat-scroll.chat-preview-transcript.is-inset {
+  margin: 8px -12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.chat-preview-transcript > .chat {
+  overscroll-behavior: contain;
 }
 
 .chat-preview-empty {
@@ -116,122 +128,6 @@
   border-top: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
   color: var(--muted);
-}
-
-.chat-preview-actions {
-  display: flex;
-  gap: 6px;
-  padding-top: 4px;
-}
-
-.chat-preview-btn {
-  padding: 4px 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--bg-input);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.chat-preview-btn:hover {
-  background: var(--bg-hover);
-}
-
-.chat-preview-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-/* Peek: in the side column slot beside the chat, or over the right edge when no chat is open. */
-.chat-peek {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  background: var(--bg-elevated);
-  color: var(--text);
-}
-
-.chat-peek.is-slot {
-  flex-shrink: 0;
-  height: 100%;
-  max-width: 85%;
-  border-left: 1px solid var(--border);
-}
-
-.chat-peek.is-overlay {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 10040;
-  width: min(560px, 48vw);
-  border-left: 1px solid var(--border);
-  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.45);
-  -webkit-app-region: no-drag;
-}
-
-.chat-peek-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: var(--thread-chrome-row);
-  padding: 6px 10px 6px 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.chat-peek-titles {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.chat-peek-title,
-.chat-peek-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-peek-title {
-  font-size: var(--text-md);
-  font-weight: 600;
-}
-
-.chat-peek-meta {
-  font-size: var(--text-xs);
-  color: var(--muted);
-}
-
-.chat-peek-badge {
-  flex: 0 0 auto;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  font-size: var(--text-2xs);
-  color: var(--muted);
-}
-
-.chat-peek-close {
-  flex: 0 0 auto;
-  font-size: var(--text-lg);
-  line-height: 1;
-}
-
-.chat-peek-note {
-  margin: 8px 12px 0;
-}
-
-.chat-peek-scroll {
-  overscroll-behavior: contain;
-}
-
-.chat-peek-scroll .msg {
-  max-width: 100%;
 }
 
 /* Back / Forward between chats, beside the sidebar toggle. */

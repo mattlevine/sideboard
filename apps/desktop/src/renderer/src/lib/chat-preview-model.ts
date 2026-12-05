@@ -3,7 +3,7 @@ import { latestVisibleMessageText, visibleAgentBlock } from '@sideboard/home-boa
 import { liveActivitySummary } from '@sideboard/message-parts';
 import { agentKindLabel } from './agent-kind-label';
 
-/** What the chat-reference hover card and Peek header show. */
+/** What the chat-reference hover card shows. */
 export interface ChatPreviewModel {
   id: string;
   title: string;

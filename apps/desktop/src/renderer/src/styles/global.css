@@ -1968,13 +1968,40 @@ body.resizing-panels webview {
   max-height: 42%;
   min-height: 0;
   min-width: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  /* Does not scroll itself: only the nested orchestrators do (below). */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--bg-elevated);
 }
 
 .sidebar-orchestration {
+  flex: 0 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The Orchestration row stays put; only the orchestrators nested under it scroll. */
+.sidebar-orchestration > .worktree-block,
+.sidebar-orchestration .worktree-card {
+  min-height: 0;
+}
+
+.sidebar-orchestration .worktree-card > .thread-item.worktree-parent {
+  flex-shrink: 0;
+}
+
+.sidebar-orchestration .worktree-card > .worktree-chats {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Projects label, filter and tag chips: never scroll away. */
+.sidebar-projects-fixed {
   flex-shrink: 0;
   min-width: 0;
 }
@@ -5239,6 +5266,11 @@ mark.chat-search-hit.chat-search-current {
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
   color: var(--text);
   -webkit-app-region: no-drag;
+}
+
+/* One agent chat in the workspace: the card shows that chat (ChatHoverTranscript). */
+.worktree-hover-card.has-chat {
+  width: 560px;
 }
 
 .worktree-hover-card-top {
@@ -13978,4 +14010,51 @@ body:has(.update-banner) .team-toast-stack {
   flex-shrink: 0;
   font-size: var(--text-sm);
   color: var(--danger, #c45c5c);
+}
+
+/* Peer note (note_orchestrator) in the recipient's transcript: a system line, not a message. */
+.peer-note-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.peer-note-kicker {
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: var(--text-2xs);
+}
+
+.peer-note-from {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.peer-note-from:hover {
+  text-decoration: underline;
+}
+
+.peer-note-text {
+  flex-basis: 100%;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.peer-note-meta {
+  font-size: var(--text-2xs);
 }

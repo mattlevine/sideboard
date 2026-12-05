@@ -1,34 +1,22 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { ChatPreviewFields, Thread } from '@sideboard-ai/core';
 import { createChatPreviewCache } from '../lib/chat-preview-cache';
 import { chatPreviewModel, resolveChatRef } from '../lib/chat-preview-model';
 import { createHoverIntent, type HoverIntent } from '../lib/hover-intent';
 import { useLiveThread } from '../lib/live-paint-context';
-import {
-  ChatPeekContext,
-  ChatPreviewContext,
-  NoChatPreview,
-  type ChatPeekState,
-  type ChatPreviewApi,
-} from '../lib/chat-preview-context';
-import { ChatPeekPane } from './ChatPeekPane';
+import { ChatPreviewContext, NoChatPreview, type ChatPreviewApi } from '../lib/chat-preview-context';
 import {
   hoverTriggerProps,
   useHoverIntentState,
   useWheelCancelsHover,
 } from '../lib/use-hover-intent';
-import { ActivityMark } from './ActivityMark';
 import { AgentKindIcon } from './AgentKindIcon';
+import { ChatTranscript, type ChatTranscriptHandlers } from './ChatTranscript';
+import { shouldShowStreamingTurn } from '../lib/visible-follow-up-queue';
 import { HoverCard } from './HoverCard';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
+import { isGlobalThread } from '../lib/global-workspace';
 import '../styles/chat-preview.css';
 
 type Prefer = 'below' | 'right';
@@ -55,21 +43,213 @@ function useChatPreviewFields(thread: Thread): ChatPreviewFields | null {
   return fields;
 }
 
-export function ChatPreviewCardBody({
+/** Still "at the bottom": new output keeps the card pinned there. */
+const PIN_PX = 80;
+const NONE: never[] = [];
+
+/**
+ * The full chat, read when the card opens and again when its status changes
+ * (a turn started or ended). Output inside a turn comes from the live-paint
+ * stream, so saves during a turn do not re-read the transcript. `delayMs`
+ * holds the read for a card that opens at once (the workspace hover card), so
+ * moving the mouse past rows reads nothing.
+ */
+function useFullThread(thread: Thread, delayMs = 0): Thread | null {
+  const [full, setFull] = useState<Thread | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      void window.sideboard
+        .getThread(thread.id)
+        .then((t) => {
+          if (alive && t) setFull(t);
+        })
+        .catch(() => undefined);
+    };
+    const timer = delayMs > 0 ? window.setTimeout(load, delayMs) : null;
+    if (timer == null) load();
+    return () => {
+      alive = false;
+      if (timer != null) window.clearTimeout(timer);
+    };
+  }, [thread.id, thread.status, delayMs]);
+  return full && full.id === thread.id ? full : null;
+}
+
+/**
+ * The chat's own transcript (`ChatTranscript`, as in the chat view), read-only:
+ * no composer, plan card, fork or attach. Links open the chat.
+ */
+function CardTranscript({ thread, status, onOpenThread }: { thread: Thread; status: Thread['status']; onOpenThread: (ref: string) => void }) {
+  const live = useLiveThread(thread.id);
+  const liveParts = live.parts;
+  const showStreaming = shouldShowStreamingTurn({
+    status,
+    liveOutput: live.output,
+    livePartCount: liveParts.length,
+    turnStartedAt: live.startedAt,
+  });
+  const lastAgentMessageIndex = useMemo(() => {
+    for (let i = thread.messages.length - 1; i >= 0; i--) if (thread.messages[i]!.role === 'agent') return i;
+    return -1;
+  }, [thread.messages]);
+  const fallbackDurations = useMemo(() => {
+    let lastUserTs: string | undefined;
+    return thread.messages.map((m) => {
+      if (m.role === 'user') lastUserTs = m.ts;
+      return m.role === 'agent' && lastUserTs ? Math.max(0, new Date(m.ts).getTime() - new Date(lastUserTs).getTime()) : undefined;
+    });
+  }, [thread.messages]);
+  const openRef = useRef(onOpenThread);
+  openRef.current = onOpenThread;
+  const handlersRef = useRef<ChatTranscriptHandlers>({
+    onOpenThreadLink: (ref) => openRef.current(ref),
+    // Anything that would act in the chat opens it instead.
+    openRightPane: () => openRef.current(thread.id),
+    onSelectFile: () => openRef.current(thread.id),
+    onRevealDirectory: () => openRef.current(thread.id),
+    attachToChat: () => undefined,
+    forkToTab: () => undefined,
+    requestForkWorkspace: () => undefined,
+  });
+  return (
+    <ChatTranscript
+      messages={thread.messages}
+      compactedMessages={thread.compactedMessages ?? NONE}
+      peerNotes={thread.peerNotes}
+      forceRevealEarlier={false}
+      fallbackDurations={fallbackDurations}
+      showPlanCard={false}
+      showStreaming={showStreaming}
+      lastAgentMessageIndex={lastAgentMessageIndex}
+      showPlanQuestions={false}
+      pendingPlanQuestions={null}
+      pendingTranscripts={NONE}
+      pendingAttachments={NONE}
+      liveOutput={live.output}
+      liveParts={liveParts}
+      liveUsage={live.usage ?? null}
+      turnStartedAt={live.startedAt}
+      forwardOccupancy={undefined}
+      threadId={thread.id}
+      worktreePath={thread.worktreePath}
+      agent={thread.agent}
+      model={thread.model}
+      status={status}
+      filePaths={NONE}
+      canForkWorkspace={false}
+      liveHasPresentPlan={false}
+      handlersRef={handlersRef}
+    />
+  );
+}
+
+/** The chat view's empty state (same mark and heading), for a hover card: no composer, so it says to click. */
+function ChatHoverEmpty({ thread }: { thread: Thread }) {
+  const heading =
+    thread.sourceType === 'orchestration' || isGlobalThread(thread)
+      ? 'What should we orchestrate?'
+      : thread.cowboy
+        ? 'What are you changing on main?'
+        : 'What are you working on?';
+  return (
+    <div className="chat-empty">
+      <div className="chat-empty-mark" aria-hidden>
+        <span className="chat-empty-cube" />
+      </div>
+      <h3>{heading}</h3>
+      <p>Click to open the chat and send the first message.</p>
+    </div>
+  );
+}
+
+/** Links and controls inside a hover card keep their own action; so does a text selection. */
+function clickOpensChat(e: ReactMouseEvent): boolean {
+  if ((e.target as Element).closest('a, button, input, textarea, select, summary, [role="button"]')) return false;
+  return !window.getSelection()?.toString();
+}
+
+/**
+ * The chat itself for a hover card: the chat view's transcript, read-only, no
+ * composer, scrolled to the bottom and following new output while it stays
+ * there. A click on it (not on a link or control) opens the chat. Used by the
+ * chat hover card and by the workspace hover card when it has one chat.
+ */
+export function ChatHoverTranscript({
   thread,
-  onOpen,
-  onPeek,
+  onOpenThread,
+  className,
+  loadDelayMs = 0,
 }: {
   thread: Thread;
-  onOpen: () => void;
-  onPeek?: () => void;
+  onOpenThread: (ref: string) => void;
+  className?: string;
+  /** Wait this long before reading the transcript (a card that opens with no hover delay). */
+  loadDelayMs?: number;
 }) {
+  const live = useLiveThread(thread.id);
+  const fields = useChatPreviewFields(thread);
+  const full = useFullThread(thread, loadDelayMs);
+  const reply = chatPreviewModel(thread, { fields, liveParts: live.parts });
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
+  }, [full, live.parts, reply.reply]);
+  return (
+    <div
+      className={`chat-scroll chat-preview-transcript is-clickable${className ? ` ${className}` : ''}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (clickOpensChat(e)) onOpenThread(thread.id);
+      }}
+    >
+      <div
+        ref={scrollRef}
+        className="chat"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < PIN_PX;
+        }}
+      >
+        <NoChatPreview>
+          {full && full.messages.length === 0 && live.parts.length === 0 && !live.output ? (
+            <ChatHoverEmpty thread={thread} />
+          ) : full ? (
+            <CardTranscript thread={full} status={thread.status} onOpenThread={onOpenThread} />
+          ) : reply.reply ? (
+            // The latest reply from the list row until the transcript lands.
+            <div className="msg agent">
+              <MarkdownMessage text={reply.reply} threadId={thread.id} worktreePath={thread.worktreePath} />
+            </div>
+          ) : (
+            reply.replyLoading ? <p className="chat-preview-empty">Loading…</p> : <ChatHoverEmpty thread={thread} />
+          )}
+        </NoChatPreview>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Hover card: the chat's status, title and details, then the chat itself
+ * (its transcript, read-only, no composer) scrolled to the bottom and following new output
+ * while it stays there. A click anywhere in the card opens the chat, except
+ * on a link or control (they keep their own action) or after selecting text.
+ */
+export function ChatPreviewCardBody({ thread, onOpenThread }: { thread: Thread; onOpenThread: (ref: string) => void }) {
   const live = useLiveThread(thread.id);
   const fields = useChatPreviewFields(thread);
   const model = chatPreviewModel(thread, { fields, liveParts: live.parts });
   const meta = [model.branch, model.pr ? `#${model.pr.number} ${model.pr.label}` : null].filter(Boolean);
   return (
-    <div className="chat-preview">
+    <div
+      className="chat-preview is-clickable"
+      onClick={(e) => {
+        if (clickOpensChat(e)) onOpenThread(thread.id);
+      }}
+    >
       <div className="chat-preview-head">
         <ThreadStatusIcon status={model.status} blockedReason={model.blockedReason} />
         <span className="chat-preview-title" title={model.title}>
@@ -93,31 +273,7 @@ export function ChatPreviewCardBody({
         ))}
       </div>
       {model.blockedReason ? <p className="chat-preview-blocked">{model.blockedReason}</p> : null}
-      {model.progress ? (
-        <div className="chat-preview-progress">
-          <ActivityMark tone={model.status === 'queued' ? 'queued' : 'active'} size="sm" />
-          <span>{model.progress}</span>
-        </div>
-      ) : null}
-      {model.reply ? (
-        <div className="chat-preview-reply">
-          <NoChatPreview>
-            <MarkdownMessage text={model.reply} threadId={thread.id} worktreePath={thread.worktreePath} />
-          </NoChatPreview>
-        </div>
-      ) : (
-        <p className="chat-preview-empty">{model.replyLoading ? 'Loading…' : 'No reply yet.'}</p>
-      )}
-      <div className="chat-preview-actions">
-        <button type="button" className="chat-preview-btn" onClick={onOpen}>
-          Open
-        </button>
-        {onPeek ? (
-          <button type="button" className="chat-preview-btn" onClick={onPeek} title="Read it here without leaving this chat">
-            Peek
-          </button>
-        ) : null}
-      </div>
+      <ChatHoverTranscript thread={thread} onOpenThread={onOpenThread} />
     </div>
   );
 }
@@ -126,12 +282,10 @@ function ChatPreviewHost({
   intent,
   threadsRef,
   onOpen,
-  onPeek,
 }: {
   intent: HoverIntent<Payload>;
   threadsRef: { current: Thread[] };
-  onOpen: (id: string) => void;
-  onPeek?: (id: string) => void;
+  onOpen: (ref: string) => void;
 }) {
   const state = useHoverIntentState(intent);
   useWheelCancelsHover(intent);
@@ -142,7 +296,7 @@ function ChatPreviewHost({
     <HoverCard
       anchor={payload.anchor}
       prefer={payload.prefer}
-      width={380}
+      width={560}
       className="chat-preview-card"
       label={`Preview of ${thread.title || 'chat'}`}
       onEnter={intent.enterCard}
@@ -151,18 +305,10 @@ function ChatPreviewHost({
     >
       <ChatPreviewCardBody
         thread={thread}
-        onOpen={() => {
+        onOpenThread={(ref) => {
           intent.close();
-          onOpen(thread.id);
+          onOpen(ref);
         }}
-        onPeek={
-          onPeek
-            ? () => {
-                intent.close();
-                onPeek(thread.id);
-              }
-            : undefined
-        }
       />
     </HoverCard>
   );
@@ -176,7 +322,8 @@ export function ChatPreviewProvider({
 }: {
   threads: Thread[];
   archived: Thread[];
-  onOpen: (id: string) => void;
+  /** A chat link clicked inside the card. */
+  onOpen: (ref: string) => void;
   children: ReactNode;
 }) {
   const intent = useMemo(
@@ -187,25 +334,9 @@ export function ChatPreviewProvider({
   threadsRef.current = useMemo(() => [...threads, ...archived], [threads, archived]);
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
-  const [peekId, setPeekId] = useState<string | null>(null);
-  const [slots, setSlots] = useState(0);
-  const registerSlot = useCallback(() => {
-    setSlots((n) => n + 1);
-    return () => setSlots((n) => n - 1);
-  }, []);
-  const closePeek = useCallback(() => setPeekId(null), []);
-  const peek = useCallback((ref: string) => {
-    const id = resolveChatRef(threadsRef.current, ref)?.id;
-    if (id) setPeekId(id);
-  }, []);
-  const open = useCallback((ref: string) => {
-    const id = resolveChatRef(threadsRef.current, ref)?.id ?? ref;
-    setPeekId(null);
-    onOpenRef.current(id);
-  }, []);
   const api = useMemo<ChatPreviewApi>(
     () => ({
-      peek,
+      open: (ref) => onOpenRef.current(ref),
       trigger(ref, opts) {
         const prefer = opts?.prefer ?? 'below';
         // Resolve on hover, not at render: memoized markdown links outlive list refreshes.
@@ -224,35 +355,12 @@ export function ChatPreviewProvider({
         };
       },
     }),
-    [intent, peek],
+    [intent],
   );
-  const all = threadsRef.current;
-  const peekState = useMemo<ChatPeekState>(
-    () => ({
-      peekId,
-      peek,
-      close: closePeek,
-      open,
-      threadFor: (id) => all.find((t) => t.id === id) ?? null,
-      registerSlot,
-    }),
-    [peekId, peek, closePeek, open, all, registerSlot],
-  );
-  const overlayThread = peekId && slots === 0 ? peekState.threadFor(peekId) : null;
   return (
     <ChatPreviewContext.Provider value={api}>
-      <ChatPeekContext.Provider value={peekState}>
-        {children}
-        {overlayThread ? (
-          <ChatPeekPane
-            thread={overlayThread}
-            variant="overlay"
-            onOpen={() => open(overlayThread.id)}
-            onClose={closePeek}
-          />
-        ) : null}
-      </ChatPeekContext.Provider>
-      <ChatPreviewHost intent={intent} threadsRef={threadsRef} onOpen={open} onPeek={peek} />
+      {children}
+      <ChatPreviewHost intent={intent} threadsRef={threadsRef} onOpen={onOpen} />
     </ChatPreviewContext.Provider>
   );
 }

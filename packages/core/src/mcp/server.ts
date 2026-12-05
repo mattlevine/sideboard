@@ -14,6 +14,7 @@ import {
 } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
+import { registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import { sideboardMcpProfile, SIDEBOARD_THREAD_ID_ENV, shouldRegisterMcpWaitForTurn, worktreeMcpToolNames } from './profile.js';
 import {
@@ -913,6 +914,12 @@ export async function startMcpServer(): Promise<void> {
     },
   );
 
+  // Fleet read and peer notes between orchestrators. Worktree agents never get these.
+  registerOrgTools(server, {
+    getThreads: (includeArchived) => orch.getThreads(includeArchived),
+    callerId: process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID,
+  });
+
   server.tool(
     'start_board_card',
     'Same as create_workspace for a ticket, PR, or named branch (attaches issue text when Sideboard can resolve it). Does not create a second checkout when one already matches — returns that workspace (alreadyStarted) and its chats. A workspace can have many agents. fork_chat to add one; send_to_chat only the chat that should do this job.',
@@ -1057,11 +1064,14 @@ export async function startMcpServer(): Promise<void> {
       const thread = await orch.send(ref, prompt, {
         followUp: force_stop ? 'steer' : 'join',
       });
+      // Another orchestrator's workspace (or a peer orchestrator): say whose, so the caller can note the owner instead.
+      const ownedBy = sendToChatOwnedBy(orch.getThreads(true), process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID, thread.id);
       return mcpJson({
         id: thread.id,
         status: thread.status,
         queueLength: thread.queue.length,
         forceStopped: Boolean(force_stop),
+        ...(ownedBy ? { ownedBy, ownedByNote: `This chat belongs to ${ownedBy.title}. Next time leave its owner a note (note_orchestrator) unless the user asked you to act on it.` } : {}),
       });
     },
   );

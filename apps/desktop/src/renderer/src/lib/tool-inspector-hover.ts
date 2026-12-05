@@ -7,7 +7,7 @@ type ToolPart = Extract<MessagePart, { type: 'tool' }>;
 export type ToolInspectorPayload = { tool: ToolPart; anchor: HTMLElement; owner: string };
 
 /**
- * One tool-details popover for the whole app (every transcript, Peek), so
+ * One tool-details popover for the whole app (every transcript), so
  * moving down a list of tool rows — even across messages — switches the
  * popover at once instead of closing one and opening the next.
  */

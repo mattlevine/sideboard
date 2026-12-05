@@ -11,6 +11,12 @@ import {
 import { classifyMergeIssue, prPillModifier, prPillStatusLabel } from '../lib/pr-format';
 import { billedUsageLabel, costCoverage, sumUsage, usageTooltip } from '../lib/tokens';
 import { useShowCost } from '../lib/show-cost';
+import { useChatPreview } from '../lib/chat-preview-context';
+import { ChatHoverTranscript } from './ChatPreview';
+import { orderWorktreeChats, orderWorktreeChatsForKey } from '../lib/worktree-tabs';
+
+/** Same as the chat hover delay: the transcript loads once the pointer settles on the row. */
+const WORKTREE_CARD_TRANSCRIPT_DELAY_MS = 300;
 
 function relativeTime(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime();
@@ -130,7 +136,7 @@ export function WorktreeEditCard({
   onOpen,
   onKeepOpen,
   onOpenPr,
-  onPeek,
+  chatOrderKey,
 }: {
   open: boolean;
   anchorRef: RefObject<HTMLElement | null>;
@@ -144,8 +150,8 @@ export function WorktreeEditCard({
   onOpen: () => void;
   onKeepOpen: (v: boolean) => void;
   onOpenPr?: () => void;
-  /** Read the chat beside the current one without leaving it. */
-  onPeek?: () => void;
+  /** Same key as the nested chat list, so the card shows the chat listed first. */
+  chatOrderKey?: string;
 }) {
   const showCost = useShowCost();
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -160,6 +166,14 @@ export function WorktreeEditCard({
   const preview = previewSnippet(thread);
   const blockedBy = issueBlockedByIds(group);
   const spend = groupSpendLabel(group, showCost);
+  // The first agent chat in the nested list's order, shown as the chat hover card shows it
+  // (each nested chat row gets that card for its own chat).
+  const liveChats = group.filter((t) => t.status !== 'archived');
+  const chatThread = open
+    ? (chatOrderKey ? orderWorktreeChatsForKey(liveChats, chatOrderKey) : orderWorktreeChats(liveChats, undefined))[0] ?? null
+    : null;
+  const hasChat = chatThread != null;
+  const chatPreview = useChatPreview();
   const ok =
     thread.status === 'idle' ||
     thread.status === 'stopped' ||
@@ -174,14 +188,15 @@ export function WorktreeEditCard({
       const el = anchorRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const width = 320;
+      const width = hasChat ? 560 : 320;
+      const height = hasChat ? 560 : 200;
       let left = rect.right + 10;
       if (left + width > window.innerWidth - 12) {
         left = Math.max(12, rect.left - width - 10);
       }
       let top = rect.top - 8;
-      if (top + 200 > window.innerHeight - 12) {
-        top = Math.max(12, window.innerHeight - 212);
+      if (top + height > window.innerHeight - 12) {
+        top = Math.max(12, window.innerHeight - height - 12);
       }
       setPos({ top, left });
     };
@@ -192,7 +207,7 @@ export function WorktreeEditCard({
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [open, anchorRef, thread.id]);
+  }, [open, anchorRef, thread.id, hasChat]);
 
   useEffect(() => {
     setPrMeta((prev) => followThreadPrMeta(prev, thread));
@@ -262,7 +277,7 @@ export function WorktreeEditCard({
 
   return createPortal(
     <div
-      className="worktree-hover-card"
+      className={`worktree-hover-card${hasChat ? ' has-chat' : ''}`}
       style={{ top: pos.top, left: pos.left }}
       role="dialog"
       aria-label={`Open ${label}`}
@@ -319,7 +334,22 @@ export function WorktreeEditCard({
           Blocked by {blockedBy.join(', ')}
         </p>
       ) : null}
-      {preview ? (
+      {chatThread ? (
+        <ChatHoverTranscript
+          thread={chatThread}
+          className="is-inset"
+          // This card opens at once; passing over rows must not read every transcript.
+          loadDelayMs={WORKTREE_CARD_TRANSCRIPT_DELAY_MS}
+          onOpenThread={(ref) => {
+            if (ref === thread.id) {
+              onOpen();
+              return;
+            }
+            onKeepOpen(false);
+            chatPreview.open?.(ref);
+          }}
+        />
+      ) : preview ? (
         <p className="worktree-hover-card-preview">{preview}</p>
       ) : null}
       <div className="worktree-hover-card-footer">
@@ -355,11 +385,6 @@ export function WorktreeEditCard({
             {prBusy ? 'Creating…' : 'Create PR'}
           </button>
         )}
-        {onPeek ? (
-          <button type="button" className="chat-preview-btn" title="Read it here without leaving this chat" onClick={onPeek}>
-            Peek
-          </button>
-        ) : null}
         <div className="worktree-hover-card-meta">
           {spend ? (
             <span className="worktree-hover-card-usage" title={spend.tooltip}>

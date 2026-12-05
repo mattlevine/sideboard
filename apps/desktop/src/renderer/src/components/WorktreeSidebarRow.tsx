@@ -369,6 +369,7 @@ export function WorktreeSidebarRow({
               thread={primary}
               group={group}
               label={parentTitle}
+              chatOrderKey={expandKey}
               dirty={dirty}
               loaded={loaded}
               additions={stat?.additions ?? 0}
@@ -382,14 +383,6 @@ export function WorktreeSidebarRow({
                 onOpenPr?.(primary.id);
               }}
               onKeepOpen={setGitCardOpen}
-              onPeek={
-                preview.peek
-                  ? () => {
-                      setGitCardOpen(false);
-                      preview.peek?.(primary.id);
-                    }
-                  : undefined
-              }
             />
           ) : null}
         </div>

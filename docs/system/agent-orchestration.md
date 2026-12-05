@@ -88,6 +88,16 @@ Worktree MCP `list_peers` / `send_to_peer` (≤3 terse tools). `list_peers` retu
 
 Helpers: `packages/core/src/mcp/peer-tools.ts`.
 
+## Orchestrator-to-orchestrator notes (shipped)
+
+Orchestrators are peers (no orchestrator is above another). Orchestration-profile MCP tools, next to `send_to_chat`:
+
+- `list_org` — every orchestrator with its goal, status, `blockedReason`, pending notes and the workspaces it owns (`you` marks the caller; quota continuations collapse to the live tip). Built by `buildFleet` in `packages/core/src/orchestrator/fleet.ts`; ownership is `resolveOrchestratorAncestor`, the same walk wakes use.
+- `note_orchestrator { to, message }` — an information-only note. It is stored on the recipient (`Thread.peerNotes`, not `messages`, so it never counts as a reply) and delivered once in that orchestrator's next turn reminder (`peekPeerNotesForTurn` → `coordinatorTurnReminderFor`), tagged with the sender and a `sideboard://chat` link. Notes are marked delivered (`markPeerNotesDelivered`) only after the agent process has started, so a turn that never spawned leaves them pending. Both writers (`sendPeerNote` in the MCP process, the delivery mark in the desktop) hold `withThreadLock`. A quota failover moves the orchestrator's notes to the continuation (`createQuotaFailoverChat`), so the transcript the user is in shows them. It never starts or steers a turn. Capped at 2000 characters; an identical pending note from the same sender is deduped; notes to yourself (or your own quota chain), archived chats and non-orchestrators are refused. A note to an archived orchestrator with a live quota continuation goes to the continuation. The recipient's transcript shows it as a small system line (`PeerNoteLine`; the sender link uses the chat hover preview).
+- `send_to_chat` adds `ownedBy` `{ id, title }` when the target belongs to another orchestrator — guidance only, no block.
+
+The prompts say to wake another orchestrator with `send_to_chat` only when the user asks; otherwise leave a note. `send_to_peer` (worktree siblings, steers) is unchanged. Helpers: `packages/core/src/orchestrator/peer-notes.ts`, `packages/core/src/mcp/org-tools.ts`.
+
 ## Follow-ups (not in this change)
 
 1. **A2A Agent Card** for the fleet (localhost or the relay) only if an external orchestrator needs to delegate onto this Mac.
