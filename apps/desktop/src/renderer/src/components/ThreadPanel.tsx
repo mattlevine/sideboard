@@ -2456,6 +2456,7 @@ export function ThreadPanel({
           <ChatTranscript
             messages={thread.messages}
             compactedMessages={thread.compactedMessages ?? EMPTY_THREAD_MESSAGES}
+            peerNotes={thread.peerNotes}
             forceRevealEarlier={
               chatSearchOpen &&
               shouldRevealCompactedArchive(

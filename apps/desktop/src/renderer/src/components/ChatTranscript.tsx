@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { Fragment, memo, useEffect, useState } from 'react';
 import type {
   DiffScope,
   MessagePart,
@@ -19,6 +19,9 @@ import { ComposerAttachmentChips } from './ComposerOptionsToolbar';
 import { MarkdownMessage } from './MarkdownMessage';
 import { type FilePathLink } from '../lib/file-path-link';
 import { openWorktreePathLink } from '../lib/reveal-worktree-path';
+import { placePeerNotes } from '../lib/peer-note-lines';
+import { useChatPreview } from '../lib/chat-preview-context';
+import { PeerNoteLine } from './PeerNoteLine';
 
 function looksLikeAutoContinuePrompt(text: string): boolean {
   const t = text.trim();
@@ -81,6 +84,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   liveHasPresentPlan,
   omitPlanWaterfall = false,
   handlersRef,
+  peerNotes,
 }: {
   messages: Thread['messages'];
   compactedMessages: Thread['messages'];
@@ -113,8 +117,12 @@ export const ChatTranscript = memo(function ChatTranscript({
   liveHasPresentPlan: boolean;
   omitPlanWaterfall?: boolean;
   handlersRef: { current: ChatTranscriptHandlers };
+  /** Notes from peer orchestrators, shown as system lines by time. */
+  peerNotes?: Thread['peerNotes'];
 }) {
   const h = handlersRef.current;
+  const preview = useChatPreview();
+  const notesAt = placePeerNotes(messages, peerNotes);
   const [earlierPinned, setEarlierPinned] = useState(false);
   function openArtifactLink(ref: string) {
     const panes: RightPaneContent[] = [];
@@ -220,7 +228,10 @@ export const ChatTranscript = memo(function ChatTranscript({
         </div>
       )}
       {messages.map((m, i) => {
-        if (m.origin === 'continue') return null;
+        const notesAbove = notesAt.before.get(i)?.map((n) => (
+          <PeerNoteLine key={`note-${n.id}`} note={n} preview={preview} onOpenThread={h.onOpenThreadLink} />
+        ));
+        if (m.origin === 'continue') return notesAbove ? <Fragment key={`continue-${i}`}>{notesAbove}</Fragment> : null;
         const fallbackDuration = fallbackDurations[i];
         const hidePlanProse =
           showPlanCard &&
@@ -231,8 +242,9 @@ export const ChatTranscript = memo(function ChatTranscript({
             presentedPlanSource === 'text' ||
             presentedPlanSource === 'exit_plan');
         return (
+          <Fragment key={`${m.ts}-${i}`}>
+            {notesAbove}
           <div
-            key={`${m.ts}-${i}`}
             className={`msg ${m.role === 'summary' ? 'agent' : m.role}`}
             data-chat-search-key={`msg-${i}`}
           >
@@ -324,8 +336,12 @@ export const ChatTranscript = memo(function ChatTranscript({
               </div>
             )}
           </div>
+          </Fragment>
         );
       })}
+      {notesAt.trailing.map((n) => (
+        <PeerNoteLine key={`note-${n.id}`} note={n} preview={preview} onOpenThread={h.onOpenThreadLink} />
+      ))}
       {pendingTranscripts.map((text, i) =>
         looksLikeAutoContinuePrompt(text) ? null : (
           <div className="msg user pending" data-chat-search-key={`pending-${i}`} key={`pending-${i}`}>
