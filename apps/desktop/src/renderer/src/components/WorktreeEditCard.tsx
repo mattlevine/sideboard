@@ -159,10 +159,8 @@ export function WorktreeEditCard({
   const preview = previewSnippet(thread);
   const blockedBy = issueBlockedByIds(group);
   const spend = groupSpendLabel(group, showCost);
-  // One agent chat in the workspace: show that chat itself, as the chat hover card does.
-  const liveChats = group.filter((t) => t.status !== 'archived');
-  const soloChat = liveChats.length === 1 ? liveChats[0]! : null;
-  const hasChat = soloChat != null;
+  // The workspace's main chat itself, as the chat hover card shows it (nested chats get that card on their own rows).
+  const hasChat = thread.status !== 'archived';
   const chatPreview = useChatPreview();
   const ok =
     thread.status === 'idle' ||
@@ -267,7 +265,7 @@ export function WorktreeEditCard({
 
   return createPortal(
     <div
-      className={`worktree-hover-card${soloChat ? ' has-chat' : ''}`}
+      className={`worktree-hover-card${hasChat ? ' has-chat' : ''}`}
       style={{ top: pos.top, left: pos.left }}
       role="dialog"
       aria-label={`Open ${label}`}
@@ -324,9 +322,9 @@ export function WorktreeEditCard({
           Blocked by {blockedBy.join(', ')}
         </p>
       ) : null}
-      {soloChat ? (
+      {hasChat ? (
         <ChatHoverTranscript
-          thread={soloChat}
+          thread={thread}
           className="is-inset"
           onOpenThread={(ref) => {
             if (ref === thread.id) {
