@@ -1,4 +1,5 @@
 import { createContext, useContext, type MouseEvent, type ReactNode } from 'react';
+import type { WorktreeListBadge } from '@sideboard/home-board';
 import type { HoverTriggerProps } from './use-hover-intent';
 
 /**
@@ -18,8 +19,11 @@ export interface ChatPreviewApi {
    */
   trigger(
     ref: string,
-    /** `worktree`: a sidebar row — the card adds the workspace's git line, PR button and spend. */
-    opts?: { prefer?: 'below' | 'right'; worktree?: boolean },
+    /**
+     * `worktree`: a sidebar row — the card adds the workspace's git line, PR control and spend.
+     * `prBadge`: that row's path-to-merge badge, so the card shows the same one (as the workspace card does).
+     */
+    opts?: { prefer?: 'below' | 'right'; worktree?: boolean; prBadge?: WorktreeListBadge | null },
   ): Partial<HoverTriggerProps> & { onClickCapture?: (e: MouseEvent<HTMLElement>) => void };
   /** Open a chat by id or ref (a chat link inside a hover card). */
   open?(ref: string): void;

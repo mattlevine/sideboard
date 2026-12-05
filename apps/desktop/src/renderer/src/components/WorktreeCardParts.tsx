@@ -1,5 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Thread } from '@sideboard-ai/core';
+import type { WorktreeListBadge } from '@sideboard/home-board';
+import { agentKindLabel } from '../lib/agent-kind-label';
+import { AgentKindIcon } from './AgentKindIcon';
 import {
   followThreadPrMeta,
   sidebarPrHasKnownStatus,
@@ -15,18 +18,8 @@ import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
  * the PR button (`WorktreeCardPrButton`) at its right (`pr` slot). The workspace
  * hover card (`WorktreeEditCard`) and the chat hover card for a sidebar chat row
  * (`ChatPreview`) both use the top line, so they read the same. Only the chat
- * card has the spend + age footer (`WorktreeCardFooter` with `hidePr`).
+ * card has the spend footer (`WorktreeCardFooter`); both show the age in the head.
  */
-
-function relativeTime(iso: string): string {
-  const ms = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(ms / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 48) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
 
 function prNumberFromUrl(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -113,6 +106,7 @@ export function WorktreeCardTop({
   deletions,
   showStatus = true,
   pr,
+  agent,
 }: {
   thread: Thread;
   dirty: boolean;
@@ -123,6 +117,11 @@ export function WorktreeCardTop({
   showStatus?: boolean;
   /** PR button shown at the right of the git line (`WorktreeCardPrButton`). */
   pr?: ReactNode;
+  /**
+   * Lead the line with this chat's agent (icon + label, then `·`), like the chat hover card's
+   * meta row. The line then sits under the title row.
+   */
+  agent?: Pick<Thread, 'agent' | 'acpHarness'>;
 }) {
   const ok = thread.status === 'idle' || thread.status === 'stopped' || thread.status === 'archived';
   const gitLabel = !loaded ? '…' : dirty ? `+${additions} −${deletions}` : 'clean';
@@ -132,7 +131,13 @@ export function WorktreeCardTop({
       ? 'Working tree clean'
       : 'Loading git status…';
   return (
-    <div className="worktree-hover-card-top">
+    <div className={`worktree-hover-card-top${agent ? ' has-agent' : ''}`}>
+      {agent ? (
+        <>
+          <AgentKindIcon agent={agent.agent} acpHarness={agent.acpHarness} />
+          <span className="worktree-hover-card-agent">{agentKindLabel(agent.agent, agent.acpHarness)}</span>
+        </>
+      ) : null}
       <span className="worktree-hover-card-slug">{worktreeSlug(thread)}</span>
       <span
         className={`worktree-hover-card-git${dirty ? ' is-dirty' : ''}${loaded ? '' : ' is-loading'}`}
@@ -167,7 +172,15 @@ export function WorktreeCardTop({
  * to borrow it from; the row's last count paints at once). No status mark: the
  * chat card's header already shows the chat's status.
  */
-export function WorktreeCardTopLive({ thread, pr }: { thread: Thread; pr?: ReactNode }) {
+export function WorktreeCardTopLive({
+  thread,
+  pr,
+  agent,
+}: {
+  thread: Thread;
+  pr?: ReactNode;
+  agent?: Pick<Thread, 'agent' | 'acpHarness'>;
+}) {
   const { stat, loaded } = useWorktreeDirtyStat(thread.id, thread.worktreePath, thread.status, thread.repoPath);
   return (
     <WorktreeCardTop
@@ -178,6 +191,7 @@ export function WorktreeCardTopLive({ thread, pr }: { thread: Thread; pr?: React
       deletions={stat?.deletions ?? 0}
       showStatus={false}
       pr={pr}
+      agent={agent}
     />
   );
 }
@@ -189,6 +203,7 @@ export function WorktreeCardPrButton({
   onOpenPr,
   onPrRequested,
   compact = false,
+  badge = null,
 }: {
   /** The chat whose PR the button opens (and whose branch Create PR pushes). */
   thread: Thread;
@@ -198,6 +213,11 @@ export function WorktreeCardPrButton({
   onPrRequested: () => void;
   /** Smaller pill for the card's top row. */
   compact?: boolean;
+  /**
+   * The sidebar row's badge (`new`, `draft`, …). When set, the button is that same badge:
+   * it opens the PR, or creates a draft PR when there is none.
+   */
+  badge?: WorktreeListBadge | null;
 }) {
   const [prBusy, setPrBusy] = useState(false);
   const [prMeta, setPrMeta] = useState<SidebarPrMeta | null>(null);
@@ -255,6 +275,23 @@ export function WorktreeCardPrButton({
   const prStatusMod = sidebarPrHasKnownStatus(prMeta) ? prPillModifier(pillOpts) : '';
   const base = `worktree-hover-card-btn${compact ? ' is-compact' : ''}`;
 
+  if (badge) {
+    const action = prNum ? `Open #${prNum}` : prBusy ? 'Creating a draft PR…' : 'Create a draft PR';
+    return (
+      <button
+        type="button"
+        className={`board-badge ${badge.mod}${badge.conflict ? ' has-conflict' : ''} worktree-hover-card-badge`}
+        title={`${badge.title} · ${action}`}
+        aria-label={`${badge.label}: ${action}`}
+        disabled={prBusy}
+        onClick={prNum ? onOpenPr : () => void createPr()}
+      >
+        {badge.label}
+        {badge.conflict ? <span className="board-badge-conflict" aria-hidden /> : null}
+      </button>
+    );
+  }
+
   return prNum ? (
     <button
       type="button"
@@ -267,51 +304,24 @@ export function WorktreeCardPrButton({
       {prStatusLabel ? <span className="worktree-hover-card-btn-status">{prStatusLabel}</span> : null}
     </button>
   ) : (
-    <button type="button" className={base} disabled={prBusy} onClick={() => void createPr()}>
+    <button type="button" className={`${base} is-create`} disabled={prBusy} onClick={() => void createPr()}>
       <span aria-hidden>⎇</span>
       {prBusy ? 'Creating…' : 'Create PR'}
     </button>
   );
 }
 
-/** PR button (or Create PR), the workspace's spend, and the last activity. Reads PR meta while `open`. */
-export function WorktreeCardFooter({
-  thread,
-  group,
-  open,
-  onOpenPr,
-  onPrRequested,
-  activityAt,
-  hidePr = false,
-}: {
-  /** The chat whose PR the button opens (and whose branch Create PR pushes). */
-  thread: Thread;
-  group: Thread[];
-  /** Reads PR meta while open. Unused with `hidePr`. */
-  open?: boolean;
-  onOpenPr: () => void;
-  /** Last activity shown at the right; defaults to `thread.updatedAt`. */
-  activityAt?: string;
-  /** Create PR sent its prompt to the chat. */
-  onPrRequested: () => void;
-  /** The PR button is in the top row instead (`WorktreeCardTop` `pr`). */
-  hidePr?: boolean;
-}) {
+/** The workspace's spend at the card's bottom (chat hover card). Nothing when spend is hidden or zero. */
+export function WorktreeCardFooter({ group }: { group: Thread[] }) {
   const showCost = useShowCost();
   const spend = groupSpendLabel(group, showCost);
-
+  if (!spend) return null;
   return (
     <div className="worktree-hover-card-footer">
-      {hidePr ? null : (
-        <WorktreeCardPrButton thread={thread} open={open ?? false} onOpenPr={onOpenPr} onPrRequested={onPrRequested} />
-      )}
       <div className="worktree-hover-card-meta">
-        {spend ? (
-          <span className="worktree-hover-card-usage" title={spend.tooltip}>
-            {spend.label}
-          </span>
-        ) : null}
-        <span className="worktree-hover-card-age">{relativeTime(activityAt ?? thread.updatedAt)}</span>
+        <span className="worktree-hover-card-usage" title={spend.tooltip}>
+          {spend.label}
+        </span>
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import type { WorktreeListBadge } from '@sideboard/home-board';
 import type { ChatPreviewFields, Thread } from '@sideboard-ai/core';
 import { createChatPreviewCache } from '../lib/chat-preview-cache';
 import { chatPreviewModel, resolveChatRef } from '../lib/chat-preview-model';
@@ -21,7 +22,14 @@ import { WorktreeCardFooter, WorktreeCardPrButton, WorktreeCardTopLive } from '.
 import '../styles/chat-preview.css';
 
 type Prefer = 'below' | 'right';
-type Payload = { id: string; anchor: HTMLElement; prefer: Prefer; worktree: boolean };
+type Payload = {
+  id: string;
+  anchor: HTMLElement;
+  prefer: Prefer;
+  worktree: boolean;
+  /** The sidebar row's path-to-merge badge (workspace chats). */
+  prBadge: WorktreeListBadge | null;
+};
 
 const previewCache = createChatPreviewCache((id) => window.sideboard.getChatPreview(id));
 
@@ -198,6 +206,30 @@ export function ChatHoverTranscript({
     const el = scrollRef.current;
     if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
   }, [full, live.parts, reply.reply]);
+  // Content keeps growing after that effect (markdown / code rendering, the card's fixed height
+  // settling), so stay at the bottom on any size change while pinned.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const pin = () => {
+      if (pinnedRef.current) el.scrollTop = el.scrollHeight;
+    };
+    const ro = new ResizeObserver(pin);
+    const observeChildren = () => {
+      for (const child of Array.from(el.children)) ro.observe(child);
+    };
+    ro.observe(el);
+    observeChildren();
+    const mo = new MutationObserver(() => {
+      observeChildren();
+      pin();
+    });
+    mo.observe(el, { childList: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, []);
   return (
     <div
       className={`chat-scroll chat-preview-transcript is-clickable${className ? ` ${className}` : ''}`}
@@ -250,7 +282,13 @@ export function ChatPreviewCardBody({
    * A sidebar chat row: the workspace's slug and git line on top, its PR button
    * and spend below, as on the workspace hover card. Branch and PR leave the meta line.
    */
-  worktree?: { group: Thread[]; onOpenPr: (prThreadId: string) => void; onPrRequested: () => void };
+  worktree?: {
+    group: Thread[];
+    onOpenPr: (prThreadId: string) => void;
+    onPrRequested: () => void;
+    /** Same badge as the sidebar row and the workspace card (`new`, `draft`, …). */
+    prBadge?: WorktreeListBadge | null;
+  };
 }) {
   const live = useLiveThread(thread.id);
   const fields = useChatPreviewFields(thread);
@@ -267,22 +305,6 @@ export function ChatPreviewCardBody({
         if (clickOpensChat(e)) onOpenThread(thread.id);
       }}
     >
-      {/* Keyed by workspace: switching to a sibling row in another workspace never shows the last one's git or PR. */}
-      {worktree ? (
-        <WorktreeCardTopLive
-          key={thread.worktreePath}
-          thread={thread}
-          pr={
-            <WorktreeCardPrButton
-              thread={prThread}
-              open
-              compact
-              onOpenPr={() => worktree.onOpenPr(prThread.id)}
-              onPrRequested={worktree.onPrRequested}
-            />
-          }
-        />
-      ) : null}
       <div className="chat-preview-head">
         <ThreadStatusIcon status={model.status} blockedReason={model.blockedReason} />
         <span className="chat-preview-title" title={model.title}>
@@ -296,27 +318,38 @@ export function ChatPreviewCardBody({
           {model.lastActivityLabel}
         </time>
       </div>
-      <div className="chat-preview-meta">
-        <AgentKindIcon agent={thread.agent} acpHarness={thread.acpHarness} />
-        <span>{model.agentLabel}</span>
-        {meta.map((m) => (
-          <span key={m} className="chat-preview-meta-item" title={m ?? undefined}>
-            {m}
-          </span>
-        ))}
-      </div>
+      {/* Keyed by workspace: switching to a sibling row in another workspace never shows the last one's git or PR. */}
+      {worktree ? (
+        <WorktreeCardTopLive
+          key={thread.worktreePath}
+          thread={thread}
+          agent={thread}
+          pr={
+            <WorktreeCardPrButton
+              thread={prThread}
+              open
+              compact
+              badge={worktree.prBadge ?? null}
+              onOpenPr={() => worktree.onOpenPr(prThread.id)}
+              onPrRequested={worktree.onPrRequested}
+            />
+          }
+        />
+      ) : (
+        <div className="chat-preview-meta">
+          <AgentKindIcon agent={thread.agent} acpHarness={thread.acpHarness} />
+          <span>{model.agentLabel}</span>
+          {meta.map((m) => (
+            <span key={m} className="chat-preview-meta-item" title={m ?? undefined}>
+              {m}
+            </span>
+          ))}
+        </div>
+      )}
       {model.blockedReason ? <p className="chat-preview-blocked">{model.blockedReason}</p> : null}
       <ChatHoverTranscript thread={thread} onOpenThread={onOpenThread} />
       {worktree ? (
-        <WorktreeCardFooter
-          key={thread.worktreePath}
-          thread={prThread}
-          group={worktree.group}
-          hidePr
-          activityAt={thread.updatedAt}
-          onOpenPr={() => worktree.onOpenPr(prThread.id)}
-          onPrRequested={worktree.onPrRequested}
-        />
+        <WorktreeCardFooter key={thread.worktreePath} group={worktree.group} />
       ) : null}
     </div>
   );
@@ -369,6 +402,7 @@ function ChatPreviewHost({
                   else onOpen(id);
                 },
                 onPrRequested: intent.close,
+                prBadge: payload.prBadge,
               }
             : undefined
         }
@@ -406,10 +440,11 @@ export function ChatPreviewProvider({
       trigger(ref, opts) {
         const prefer = opts?.prefer ?? 'below';
         const worktree = Boolean(opts?.worktree);
+        const prBadge = opts?.prBadge ?? null;
         // Resolve on hover, not at render: memoized markdown links outlive list refreshes.
         const props = hoverTriggerProps(intent, `chat:${ref}`, (anchor) => {
           const id = resolveChatRef(threadsRef.current, ref)?.id ?? '';
-          return { id, anchor, prefer, worktree };
+          return { id, anchor, prefer, worktree, prBadge };
         });
         return {
           ...props,
