@@ -144,3 +144,92 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* Peek: in the side column slot beside the chat, or over the right edge when no chat is open. */
+.chat-peek {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
+.chat-peek.is-slot {
+  flex-shrink: 0;
+  height: 100%;
+  max-width: 85%;
+  border-left: 1px solid var(--border);
+}
+
+.chat-peek.is-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10040;
+  width: min(560px, 48vw);
+  border-left: 1px solid var(--border);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.45);
+  -webkit-app-region: no-drag;
+}
+
+.chat-peek-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--thread-chrome-row);
+  padding: 6px 10px 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.chat-peek-titles {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chat-peek-title,
+.chat-peek-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-peek-title {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.chat-peek-meta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.chat-peek-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.chat-peek-close {
+  flex: 0 0 auto;
+  font-size: var(--text-lg);
+  line-height: 1;
+}
+
+.chat-peek-note {
+  margin: 8px 12px 0;
+}
+
+.chat-peek-scroll {
+  overscroll-behavior: contain;
+}
+
+.chat-peek-scroll .msg {
+  max-width: 100%;
+}

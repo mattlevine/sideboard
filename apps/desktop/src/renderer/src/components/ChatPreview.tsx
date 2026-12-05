@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -11,10 +12,13 @@ import { chatPreviewModel, resolveChatRef } from '../lib/chat-preview-model';
 import { createHoverIntent, type HoverIntent } from '../lib/hover-intent';
 import { useLiveThread } from '../lib/live-paint-context';
 import {
+  ChatPeekContext,
   ChatPreviewContext,
   NoChatPreview,
+  type ChatPeekState,
   type ChatPreviewApi,
 } from '../lib/chat-preview-context';
+import { ChatPeekPane } from './ChatPeekPane';
 import {
   hoverTriggerProps,
   useHoverIntentState,
@@ -168,20 +172,37 @@ export function ChatPreviewProvider({
   threads,
   archived,
   onOpen,
-  onPeek,
   children,
 }: {
   threads: Thread[];
   archived: Thread[];
   onOpen: (id: string) => void;
-  onPeek?: (id: string) => void;
   children: ReactNode;
 }) {
   const intent = useMemo(() => createHoverIntent<Payload>(), []);
   const threadsRef = useRef<Thread[]>([]);
   threadsRef.current = useMemo(() => [...threads, ...archived], [threads, archived]);
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const [peekId, setPeekId] = useState<string | null>(null);
+  const [slots, setSlots] = useState(0);
+  const registerSlot = useCallback(() => {
+    setSlots((n) => n + 1);
+    return () => setSlots((n) => n - 1);
+  }, []);
+  const closePeek = useCallback(() => setPeekId(null), []);
+  const peek = useCallback((ref: string) => {
+    const id = resolveChatRef(threadsRef.current, ref)?.id;
+    if (id) setPeekId(id);
+  }, []);
+  const open = useCallback((ref: string) => {
+    const id = resolveChatRef(threadsRef.current, ref)?.id ?? ref;
+    setPeekId(null);
+    onOpenRef.current(id);
+  }, []);
   const api = useMemo<ChatPreviewApi>(
     () => ({
+      peek,
       trigger(ref, opts) {
         const prefer = opts?.prefer ?? 'below';
         // Resolve on hover, not at render: memoized markdown links outlive list refreshes.
@@ -200,12 +221,35 @@ export function ChatPreviewProvider({
         };
       },
     }),
-    [intent],
+    [intent, peek],
   );
+  const all = threadsRef.current;
+  const peekState = useMemo<ChatPeekState>(
+    () => ({
+      peekId,
+      peek,
+      close: closePeek,
+      open,
+      threadFor: (id) => all.find((t) => t.id === id) ?? null,
+      registerSlot,
+    }),
+    [peekId, peek, closePeek, open, all, registerSlot],
+  );
+  const overlayThread = peekId && slots === 0 ? peekState.threadFor(peekId) : null;
   return (
     <ChatPreviewContext.Provider value={api}>
-      {children}
-      <ChatPreviewHost intent={intent} threadsRef={threadsRef} onOpen={onOpen} onPeek={onPeek} />
+      <ChatPeekContext.Provider value={peekState}>
+        {children}
+        {overlayThread ? (
+          <ChatPeekPane
+            thread={overlayThread}
+            variant="overlay"
+            onOpen={() => open(overlayThread.id)}
+            onClose={closePeek}
+          />
+        ) : null}
+      </ChatPeekContext.Provider>
+      <ChatPreviewHost intent={intent} threadsRef={threadsRef} onOpen={open} onPeek={peek} />
     </ChatPreviewContext.Provider>
   );
 }
