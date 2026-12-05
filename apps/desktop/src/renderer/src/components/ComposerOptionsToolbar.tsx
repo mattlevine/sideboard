@@ -17,6 +17,7 @@ import {
 } from './CursorModelMenu';
 import { LinkIssuePicker, LinkWorkspacePicker } from './ComposerLinkPickers';
 import { FloatingMenu } from './FloatingMenu';
+import { ModelChipIcon } from './Icons';
 import { ThinkingEffortChip } from './ThinkingEffortChip';
 export { ComposerAttachmentChips } from './ComposerAttachmentChips';
 
@@ -201,7 +202,7 @@ export function ComposerOptionsToolbar({
             }}
           >
             <span className="chip-model-icon" aria-hidden>
-              ✦
+              <ModelChipIcon />
             </span>
             <span className="chip-label">{modelLabel}</span>
           </button>

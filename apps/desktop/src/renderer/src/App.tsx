@@ -814,13 +814,29 @@ export function App() {
     );
   }, [rightSidebarWorktreeKey]);
 
+  // At most three columns: while an artifact column is open beside the chat, the
+  // workspace sidebar steps aside. The toggle brings it back for this artifact only;
+  // the saved per-worktree preference is untouched.
+  const [artifactColumnOpen, setArtifactColumnOpen] = useState(false);
+  const [rightPeek, setRightPeek] = useState(false);
+  useEffect(() => {
+    if (!artifactColumnOpen) setRightPeek(false);
+  }, [artifactColumnOpen]);
+  useEffect(() => {
+    setRightPeek(false);
+  }, [selectedId]);
+
   const toggleRightSidebar = useCallback(() => {
+    if (artifactColumnOpen) {
+      setRightPeek((v) => !v);
+      return;
+    }
     setRightSidebarOpen((v) => {
       const next = !v;
       writeRightSidebarOpen(rightSidebarWorktreeKey, next);
       return next;
     });
-  }, [rightSidebarWorktreeKey]);
+  }, [artifactColumnOpen, rightSidebarWorktreeKey]);
 
   const persistRightSidebarWidth = useCallback(
     (width: number) => {
@@ -840,6 +856,7 @@ export function App() {
     (path: string) => {
       setRightSidebarOpen(true);
       writeRightSidebarOpen(rightSidebarWorktreeKey, true);
+      setRightPeek(true);
       setRevealDirectory({ path, nonce: Date.now() });
     },
     [rightSidebarWorktreeKey],
@@ -1160,7 +1177,8 @@ export function App() {
 
   /** Orchestration chats have no worktree — Changes/Files/Terminal sidebar is N/A. */
   const showRightSidebar = Boolean(selected && !isGlobalThread(selected));
-  const rightSidebarVisible = showRightSidebar && rightSidebarOpen;
+  const rightSidebarVisible =
+    showRightSidebar && (artifactColumnOpen ? rightPeek : rightSidebarOpen);
 
   const appClass = [
     'app',
@@ -1263,6 +1281,7 @@ export function App() {
           worktreeSort={worktreeSort}
           onWorktreeSortChange={onWorktreeSortChange}
           ownership={worktreeOwnership}
+          onOwnershipChange={onWorktreeOwnershipChange}
           githubLogin={githubLogin}
           projectReviewLabels={projectReviewLabels}
           onRefresh={() => void refresh()}
@@ -1368,6 +1387,7 @@ export function App() {
           ) : (
             <ThreadPanel
               key={selected.id}
+              onRightColumnChange={setArtifactColumnOpen}
               thread={selected}
               openFilePath={openFilePath}
               openFileReveal={openFileReveal}

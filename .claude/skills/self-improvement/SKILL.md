@@ -57,7 +57,7 @@ The local automation fires this in a new Global chat, or a person asks for the d
 
 ## Who
 
-Start from the peers named in the compare notes: Conductor, Orca (an ADE with an embedded editor, the orchestration CLI, and Orca Bots), Superset / Paradev, the Codex app remote, Claude Code Remote Control, Multica, and local worktree-board clones.
+Start from the peers named in the compare notes: Conductor, Orca (an ADE with an embedded editor, the orchestration CLI, and Orca Bots), Paradev (formerly Superset), the Codex app remote, Claude Code Remote Control, Multica, and local worktree-board clones.
 
 Also look for a product that appeared since the last log entry and does the same job: a fleet of Claude Code, Codex, Cursor, or OpenCode, on git worktrees, with a board, a phone, or a way for another agent to drive the fleet.
 

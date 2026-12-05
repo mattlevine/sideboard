@@ -52,6 +52,39 @@ export function PlusIcon({ size }: { size?: number }) {
   );
 }
 
+/** Model / agent chip in the composer. SVG, not a text glyph: ✦ and ▦ fell back to a
+ *  filled square that read as a second Stop button. */
+export function ModelChipIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2.5c.5 4.6 2.9 7 9.5 9.5-6.6 2.5-9 4.9-9.5 9.5-.5-4.6-2.9-7-9.5-9.5 6.6-2.5 9-4.9 9.5-9.5z" />
+    </svg>
+  );
+}
+
+/** File tree folder; `open` tips the front panel. */
+export function FolderIcon({ size, open = false }: { size?: number; open?: boolean }) {
+  return (
+    <StrokeIcon size={size}>
+      {open ? (
+        <path d="M2 12.5V4a1 1 0 0 1 1-1h3l1.5 1.5H12a1 1 0 0 1 1 1V7M2 12.5l1.8-4.6A1 1 0 0 1 4.7 7.2h9a.6.6 0 0 1 .56.82L12.6 12a.8.8 0 0 1-.74.5H2z" />
+      ) : (
+        <path d="M2 4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
+      )}
+    </StrokeIcon>
+  );
+}
+
+/** File tree file: a page with a folded corner. */
+export function FileIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M4 2h5l3 3v8.5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5z" />
+      <path d="M9 2v3h3" />
+    </StrokeIcon>
+  );
+}
+
 /** Square with a pen: start something new (Create). */
 export function ComposeIcon({ size }: { size?: number }) {
   return (

@@ -26,7 +26,7 @@ import {
   partsToAssistantText,
   stripBrightsyNdjsonNoise,
 } from './message-parts.js';
-import { foldDuplicateStdout, textSoFar } from './stdout-replay.js';
+import { foldDuplicateStdout, textBlocks, textSoFar } from './stdout-replay.js';
 import { sanitizeAgentHostEnv } from '../hook/agent-host-env.js';
 import { SIDEBOARD_THREAD_ID_ENV } from '../mcp/profile.js';
 import { applyWorktreePkgCacheEnv } from '../hook/worktree-pkg-cache.js';
@@ -262,7 +262,11 @@ export async function spawnAgentTurn(
             // Claude streams tokens, then replays the same paragraphs as an
             // assistant snapshot and again as the result string. Keep a longer
             // snapshot's new tail; drop a chunk that is already on screen.
-            const folded = foldDuplicateStdout(textSoFar(parts, parsed.parentId), parsed.data);
+            const folded = foldDuplicateStdout(
+              textSoFar(parts, parsed.parentId),
+              parsed.data,
+              textBlocks(parts, parsed.parentId),
+            );
             if (folded == null) continue;
             if (folded !== parsed.data) parsed = { ...parsed, data: folded };
           }

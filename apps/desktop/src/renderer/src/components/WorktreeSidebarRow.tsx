@@ -9,7 +9,7 @@ import { worktreeAnchorLabel, workspaceTagsFromGroup } from '@sideboard/worktree
 import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { loadThreadDefaults } from '../lib/thread-defaults';
-import { unreadWorktreeKey } from '../lib/unread-worktrees';
+import { isChatUnread, unreadWorktreeKey } from '../lib/unread-worktrees';
 import {
   resolveSidebarChatExpanded,
   SIDEBAR_NEST_MIN_CHATS,
@@ -256,7 +256,15 @@ export function WorktreeSidebarRow({
             return;
           }
           if (active && !additive) {
-            if (onActiveClick) onActiveClick();
+            if (onActiveClick) {
+              onActiveClick();
+              return;
+            }
+            // Conductor-style: clicking the open workspace jumps to its oldest unread chat.
+            const nextUnread = [...group]
+              .filter((t) => t.id !== selectedId && isChatUnread(t, { active: false }))
+              .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
+            if (nextUnread) onSelect(nextUnread.id, false);
             else if (collapsedWhileSelected) setCollapsedWhileSelected(false);
             return;
           }

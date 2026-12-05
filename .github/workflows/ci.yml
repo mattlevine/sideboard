@@ -26,6 +26,7 @@ jobs:
         run: |
           node scripts/check-max-lines.mjs
           node scripts/check-renderer-core-barrel.mjs
+          node scripts/check-css-tokens.mjs
       - name: Build core + CLI
         run: |
           pnpm --filter @sideboard-ai/core build

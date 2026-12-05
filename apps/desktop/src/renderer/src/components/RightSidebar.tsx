@@ -1404,14 +1404,19 @@ export function RightSidebar({
               )}
             </div>
             ) : null}
+            {/* Archive is the next step only once the PR is merged or closed; until then it is an icon. */}
             <button
               type="button"
-              className="primary btn-archive"
+              className={`primary btn-archive${prMerged || prClosed ? ' is-next' : ''}`}
               title="Archive thread"
+              aria-label="Archive"
               onClick={archiveThisChat}
             >
               <span className="btn-icon" aria-hidden>
-                ▤
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="4" width="18" height="4" rx="1" />
+                  <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4" />
+                </svg>
               </span>
               <span className="btn-text">Archive</span>
             </button>
@@ -1455,6 +1460,7 @@ export function RightSidebar({
               <span className="tab-short">{checksTabShort}</span>
             </button>
           </div>
+          {changeCount ? (
           <div className="right-tabs-review">
             <button
               ref={reviewBtnRef}
@@ -1513,6 +1519,7 @@ export function RightSidebar({
               </button>
             </FloatingMenu>
           </div>
+          ) : null}
         </div>
 
         <div className="right-upper-body">
@@ -1629,16 +1636,8 @@ export function RightSidebar({
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                   placeholder="Filter files…"
+                  title={thread.worktreePath}
                 />
-                <span className="thread-meta">
-                  {allFiles ? `${allFiles.length}` : '…'}
-                </span>
-              </div>
-              <div
-                className={`worktree-path-bar${revealDirectory?.path === '.' ? ' active' : ''}`}
-                title={thread.worktreePath}
-              >
-                Worktree · {thread.worktreePath}
               </div>
               {filesError && <div className="empty">{filesError}</div>}
               {!filesError && !allFiles && <div className="empty">Loading files…</div>}
@@ -1814,6 +1813,8 @@ export function RightSidebar({
                     />
                     {lower === 'setup' &&
                       (setupHasOutput || setupRunning ? (
+                        // While setup runs, the tab's live dot says so; a disabled "Running…" bar adds nothing.
+                        setupRunning ? null : (
                         <div className="panel-footer-actions">
                           <SetupPanelActions
                             info={setupInfo}
@@ -1824,6 +1825,7 @@ export function RightSidebar({
                             onCreateSettings={() => void useAgentSetup()}
                           />
                         </div>
+                        )
                       ) : (
                         <div className="panel-empty">
                           <div className="panel-empty-title">No setup script output</div>
