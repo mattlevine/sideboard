@@ -13,6 +13,11 @@
  *
  * Flattening by package name is not enough either: execa@9 needs ESM
  * get-stream@9 (`getStreamAsArray`) while extract-zip needs CJS get-stream@5.
+ *
+ * `cli-dist` (the bundled `sideboard` CLI) imports chalk, commander, ora, and
+ * `@sideboard-ai/core`. Stage the CLI's own production deps too, and point
+ * `node_modules/@sideboard-ai/core` at the staged `core-dist` with a one-line
+ * re-export — never a second copy of core.
  */
 const { spawnSync } = require('child_process');
 const fs = require('fs');
@@ -31,6 +36,8 @@ const repoRoot = path.resolve(desktopRoot, '../..');
 const dest = path.join(desktopRoot, 'build', 'sideboard-mcp');
 const destNm = path.join(dest, 'node_modules');
 const corePkgJson = path.join(repoRoot, 'packages/core/package.json');
+const cliPkgJson = path.join(repoRoot, 'packages/cli/package.json');
+const CORE_PKG_NAME = '@sideboard-ai/core';
 
 function findNpmCliJs() {
   try {
@@ -145,6 +152,87 @@ function assertIsolatedMcpLoads(nodeBin) {
   }
 }
 
+/**
+ * `@sideboard-ai/core` for `cli-dist`: a tiny package whose entry re-exports
+ * the staged `core-dist/index.js`. Core has one export (`.`), so one file.
+ */
+function stageCoreShim() {
+  const shimDir = path.join(destNm, ...CORE_PKG_NAME.split('/'));
+  fs.rmSync(shimDir, { recursive: true, force: true });
+  fs.mkdirSync(shimDir, { recursive: true });
+  const corePkg = JSON.parse(fs.readFileSync(corePkgJson, 'utf8'));
+  fs.writeFileSync(
+    path.join(shimDir, 'package.json'),
+    `${JSON.stringify(
+      {
+        name: CORE_PKG_NAME,
+        version: corePkg.version,
+        private: true,
+        type: 'module',
+        exports: { '.': './index.js' },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const target = path.relative(shimDir, path.join(dest, 'core-dist', 'index.js')).split(path.sep).join('/');
+  fs.writeFileSync(path.join(shimDir, 'index.js'), `export * from '${target}';\n`);
+}
+
+function tail(text, max = 4000) {
+  return text.length > max ? `…${text.slice(-max)}` : text;
+}
+
+/**
+ * Run the staged (or packaged) `cli-dist/index.js` the way the self-improvement
+ * loop does: bundled node, no NODE_PATH, an empty app-data dir, from a copy
+ * outside the repo so module resolution cannot walk up into workspace
+ * node_modules. Throws unless `--version` and `history signals --since 1d`
+ * both exit 0.
+ *
+ * @param {string} nodeBin bundled node binary
+ * @param {string} mcpRoot a `sideboard-mcp` directory (build/ or Resources/)
+ */
+function assertIsolatedCliRuns(nodeBin, mcpRoot) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sideboard-cli-stage-'));
+  try {
+    const isolated = path.join(tmp, 'sideboard-mcp');
+    fs.cpSync(mcpRoot, isolated, { recursive: true, verbatimSymlinks: true });
+    const cli = path.join(isolated, 'cli-dist', 'index.js');
+    if (!fs.existsSync(cli)) {
+      throw new Error(`Isolated CLI entry missing (${cli})`);
+    }
+    const appData = path.join(tmp, 'app-data');
+    fs.mkdirSync(appData, { recursive: true });
+    const env = { ...process.env, NODE_PATH: '', SIDEBOARD_APP_DATA: appData };
+    const runs = [
+      { label: '--version', args: ['--version'], expect: /^\d+\.\d+\.\d+/ },
+      { label: 'history signals --since 1d', args: ['history', 'signals', '--since', '1d'], expect: /Local history/ },
+    ];
+    for (const run of runs) {
+      const result = spawnSync(nodeBin, [cli, ...run.args], {
+        cwd: tmp,
+        encoding: 'utf8',
+        timeout: 30000,
+        env,
+      });
+      const stdout = result.stdout || '';
+      const stderr = result.stderr || '';
+      if (
+        result.status !== 0 ||
+        !run.expect.test(stdout.trim()) ||
+        LOAD_FAILURE_RE.test(stderr)
+      ) {
+        throw new Error(
+          `Isolated CLI \`${run.label}\` failed (exit ${result.status}${result.signal ? `, ${result.signal}` : ''}):\n${tail(`${stderr}${stdout}`)}`,
+        );
+      }
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   await stageBundledNode();
   const nodeBin = bundledNodeDestBin();
@@ -175,9 +263,17 @@ async function main() {
     fromFile: corePkgJson,
     names: Object.keys(corePkg.dependencies || {}),
   });
+  const cliPkg = JSON.parse(fs.readFileSync(cliPkgJson, 'utf8'));
+  const cliPackageCount = copyProductionDeps({
+    destNm,
+    fromFile: cliPkgJson,
+    names: Object.keys(cliPkg.dependencies || {}).filter((name) => name !== CORE_PKG_NAME),
+  });
+  stageCoreShim();
 
   rebuildBetterSqlite3ForBundledNode(nodeBin);
   assertIsolatedMcpLoads(nodeBin);
+  assertIsolatedCliRuns(nodeBin, dest);
 
   const mcp = path.join(dest, 'core-dist', 'mcp', 'run-stdio.js');
   const cli = path.join(dest, 'cli-dist', 'index.js');
@@ -186,11 +282,15 @@ async function main() {
   }
 
   console.log(
-    `Staged Sideboard MCP at ${path.relative(repoRoot, dest)} (${packageCount} packages)`,
+    `Staged Sideboard MCP at ${path.relative(repoRoot, dest)} (${packageCount + cliPackageCount} packages)`,
   );
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+module.exports = { assertIsolatedCliRuns };
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}
