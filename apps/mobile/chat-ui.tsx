@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { createAllowEmpty } from './account-defaults';
 import type { PickedFile } from './media';
-import { AgentKindIcon, agentKindLabel, MicIcon } from './agent-icons';
+import { AgentKindIcon, agentKindLabel, MicIcon, type AcpHarness } from './agent-icons';
 import { EmptyChat } from './empty-chat';
 
 const palette = {
@@ -33,7 +33,7 @@ export type AgentId = 'claude' | 'codex' | 'opencode' | 'cursor' | 'brightsy' | 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ComposerOptions = {
   agent: AgentId;
-  acpHarness?: 'gemini' | 'copilot' | null;
+  acpHarness?: AcpHarness | null;
   model: string | null;
   effort: Effort;
   fast: boolean;
@@ -60,7 +60,7 @@ export type PhoneSources = {
   warnings?: string[];
 };
 
-const AGENTS: Array<{ key: string; id: AgentId; label: string; acpHarness?: 'gemini' | 'copilot' }> = [
+const AGENTS: Array<{ key: string; id: AgentId; label: string; acpHarness?: AcpHarness }> = [
   { key: 'claude', id: 'claude', label: 'Claude' },
   { key: 'codex', id: 'codex', label: 'Codex' },
   { key: 'opencode', id: 'opencode', label: 'OpenCode' },
@@ -68,6 +68,7 @@ const AGENTS: Array<{ key: string; id: AgentId; label: string; acpHarness?: 'gem
   { key: 'brightsy', id: 'brightsy', label: 'Brightsy' },
   { key: 'gemini', id: 'acp', label: 'Gemini CLI', acpHarness: 'gemini' },
   { key: 'copilot', id: 'acp', label: 'Copilot CLI', acpHarness: 'copilot' },
+  { key: 'antigravity', id: 'acp', label: 'Antigravity CLI', acpHarness: 'antigravity' },
 ];
 
 const EFFORTS: Array<{ id: Effort; label: string }> = [
@@ -77,10 +78,6 @@ const EFFORTS: Array<{ id: Effort; label: string }> = [
   { id: 'xhigh', label: 'Extra' },
   { id: 'max', label: 'Max' },
 ];
-
-function agentLabel(agent: AgentId, acpHarness?: 'gemini' | 'copilot' | null): string {
-  return agentKindLabel(agent, acpHarness);
-}
 
 function effortLabel(effort: Effort): string {
   return EFFORTS.find((row) => row.id === effort)?.label ?? effort;
@@ -133,7 +130,7 @@ export function ComposerDock(props: {
             <Pressable
               style={[styles.chip, { flexShrink: 1, maxWidth: 130 }]}
               accessibilityRole="button"
-              accessibilityLabel={`${agentLabel(props.options.agent, props.options.acpHarness)} · ${modelLabel(props.options, props.models)}`}
+              accessibilityLabel={`${agentKindLabel(props.options.agent, props.options.acpHarness)} · ${modelLabel(props.options, props.models)}`}
               onPress={() => {
                 setMenu(false);
                 props.onNeedModels(props.options.agent);

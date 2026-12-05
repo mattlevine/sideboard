@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { resolveNotifyCallerThread } from '../orchestrator/notify-orchestrator.js';
-import { connectedOrchestrator } from '../threads/connected-orchestrator.js';
+import { connectedOrchestrator } from '../orchestrator/orchestrator-ancestor.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { findThreadByRef, listThreads, readThread } from '../store/thread-store.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';

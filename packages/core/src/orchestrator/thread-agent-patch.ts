@@ -1,7 +1,7 @@
 import { defaultAcpHarness } from '../agents/acp-harness.js';
 import { assertOrchestratorCapableAgent } from '../agents/orchestrator-capable.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
-import type { Thread, ThreadOptionsPatch } from '../types/thread.js';
+import { isAcpHarnessId, type Thread, type ThreadOptionsPatch } from '../types/thread.js';
 
 /** Apply an agent or ACP-harness change. Mid-chat provider switches throw. */
 export function applyThreadAgentPatch(
@@ -12,9 +12,9 @@ export function applyThreadAgentPatch(
   const agent = patch.agent ?? thread.agent;
   const harness =
     agent === 'acp'
-      ? patch.acpHarness === 'gemini' || patch.acpHarness === 'copilot'
+      ? isAcpHarnessId(patch.acpHarness)
         ? patch.acpHarness
-        : thread.acpHarness === 'gemini' || thread.acpHarness === 'copilot'
+        : isAcpHarnessId(thread.acpHarness)
           ? thread.acpHarness
           : defaultAcpHarness()
       : null;
@@ -22,8 +22,13 @@ export function applyThreadAgentPatch(
     agent !== thread.agent || (agent === 'acp' && harness !== (thread.acpHarness ?? null));
   if (providerChanged) {
     if (thread.messages.length > 0) {
-      const from = thread.agent === 'acp' ? (thread.acpHarness === 'copilot' ? 'copilot' : 'gemini') : thread.agent;
-      const to = agent === 'acp' ? (harness === 'copilot' ? 'copilot' : 'gemini') : agent;
+      const from =
+        thread.agent === 'acp'
+          ? isAcpHarnessId(thread.acpHarness)
+            ? thread.acpHarness
+            : 'gemini'
+          : thread.agent;
+      const to = agent === 'acp' ? (harness ?? 'gemini') : agent;
       throw new Error(
         `Cannot switch agent provider mid-chat (${from} → ${to}). Start a new chat tab instead.`,
       );

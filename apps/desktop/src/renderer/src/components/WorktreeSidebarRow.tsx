@@ -5,7 +5,8 @@ import {
   worktreeBoardStatus,
 } from '@sideboard/home-board';
 import { worktreeAnchorLabel, workspaceTagsFromGroup } from '@sideboard/worktree-labels';
-import type { AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
+import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
+import { useChatPreview } from '../lib/chat-preview-context';
 import { loadThreadDefaults } from '../lib/thread-defaults';
 import { unreadWorktreeKey } from '../lib/unread-worktrees';
 import {
@@ -103,7 +104,7 @@ export function WorktreeSidebarRow({
   const tagBtnRef = useRef<HTMLButtonElement>(null);
   const [addDefaults, setAddDefaults] = useState<{
     agent: AgentKind;
-    acpHarness?: 'gemini' | 'copilot' | null;
+    acpHarness?: AcpHarnessId | null;
     model: string | null;
     autonomy: Autonomy;
     effort: ThinkingEffort;
@@ -154,6 +155,8 @@ export function WorktreeSidebarRow({
   }, [active]);
 
   const orch = primary.sourceType === 'orchestration';
+  const preview = useChatPreview();
+  const chatPreviewProps = orch ? preview.trigger(primary.id, { prefer: 'right' }) : {};
   const dirty = !orch && loaded && Boolean(stat?.dirty);
   const block = sidebarRowAgentBlock(group, { active, selectedId });
   const expandKey = groupKey?.trim() || unreadWorktreeKey(primary);
@@ -225,11 +228,14 @@ export function WorktreeSidebarRow({
           block ? ' is-blocked' : ''
         }${gitCardOpen ? ' has-hover-card' : ''}`}
         aria-busy={archiving}
-        onMouseEnter={() => {
-          if (!orch && !addOpen && !tagEditorOpen) setGitCardOpen(true);
+        {...chatPreviewProps}
+        onMouseEnter={(e) => {
+          if (orch) chatPreviewProps.onMouseEnter?.(e);
+          else if (!addOpen && !tagEditorOpen) setGitCardOpen(true);
         }}
         onMouseLeave={() => {
-          if (!orch) setGitCardOpen(false);
+          if (orch) chatPreviewProps.onMouseLeave?.();
+          else setGitCardOpen(false);
         }}
         onClick={(e) => {
           if (archiving) return;
@@ -376,6 +382,14 @@ export function WorktreeSidebarRow({
                 onOpenPr?.(primary.id);
               }}
               onKeepOpen={setGitCardOpen}
+              onPeek={
+                preview.peek
+                  ? () => {
+                      setGitCardOpen(false);
+                      preview.peek?.(primary.id);
+                    }
+                  : undefined
+              }
             />
           ) : null}
         </div>

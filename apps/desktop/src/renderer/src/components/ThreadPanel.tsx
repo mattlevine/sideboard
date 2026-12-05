@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import type {
+  AcpHarnessId,
   AgentKind,
   DiffScope,
   MessagePart,
@@ -27,6 +28,7 @@ import {
   RightColumnPane,
   type RightColumnFilePicker,
 } from './schema/RightColumnPane';
+import { useChatPeekSlot } from './ChatPeekPane';
 import type { FilePickerRequest } from './schema/FileManagerColumn';
 import {
   applyShownPanes,
@@ -445,6 +447,7 @@ export function ThreadPanel({
   const [artifactWidth, setArtifactWidth] = useState(() =>
     readRightColumnWidth(thread.worktreePath, RIGHT_COLUMN_WIDTH_DEFAULT),
   );
+  const peekSlot = useChatPeekSlot(thread.id, artifactWidth);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const prevRightTabCount = useRef(0);
   const [filePicker, setFilePicker] = useState<RightColumnFilePicker | null>(null);
@@ -1556,7 +1559,7 @@ export function ThreadPanel({
 
   async function newTab(opts?: {
     agent?: AgentKind;
-    acpHarness?: 'gemini' | 'copilot' | null;
+    acpHarness?: AcpHarnessId | null;
     model?: string | null;
     autonomy?: Thread['autonomy'];
     effort?: ThinkingEffort;
@@ -1801,6 +1804,7 @@ export function ThreadPanel({
       }
       if (!chatSearchOpen) return;
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return; // Peek (a layer above) took this Esc.
         e.preventDefault();
         setChatSearchOpen(false);
         return;
@@ -3042,7 +3046,7 @@ export function ThreadPanel({
       </div>
         </div>
 
-        {rightSession && rightSession.tabs.length > 0 && chatViewOpen ? (
+        {peekSlot ?? (rightSession && rightSession.tabs.length > 0 && chatViewOpen ? (
           <RightColumnPane
             tabs={rightSession.tabs}
             activeId={rightSession.activeId}
@@ -3057,7 +3061,7 @@ export function ThreadPanel({
             onFilePickerChange={setFilePicker}
             onRequestFilesTab={requestFilesTab}
           />
-        ) : null}
+        ) : null)}
       </div>
 
       <LinkIssuePicker

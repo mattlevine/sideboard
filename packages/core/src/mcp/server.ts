@@ -25,12 +25,15 @@ import {
 import { resolveRunScriptThreadRef } from './run-script-ref.js';
 import { registerComputerUseTool } from './computer-use-tool.js';
 import { workspaceAgentChatSummaries } from '../threads/chat-tabs.js';
-import { connectedOrchestrator } from '../threads/connected-orchestrator.js';
 import { applyWorkspaceTags, workspaceTagTargetRef } from '../threads/workspace-tags.js';
 import { applyWakeOnGithubEdges, wakeOnGithubEdgesTargetRef } from '../threads/wake-on-github-edges.js';
 import { createOrchChildThread } from './create-orch-child.js';
 import { agentBlockFields, chatBlockedSuffix, stampAskUserBlock, stampNotifyBlock, stampPlanBlock } from '../orchestrator/agent-block.js';
-import { notifyOrchestrator, resolveNotifyCallerThread } from '../orchestrator/notify-orchestrator.js';
+import {
+  getOrchestratorPayload,
+  notifyOrchestrator,
+  resolveNotifyCallerThread,
+} from '../orchestrator/notify-orchestrator.js';
 import {
   activeRunPreview,
   runScriptPreview,
@@ -98,7 +101,7 @@ import {
   type BoardOwnershipFilter,
 } from '../board/home-board.js';
 import { getGitHubStatus } from '../integrations/github.js';
-import type { ThreadAttachment } from '../types/thread.js';
+import { ACP_HARNESS_ID_VALUES, type ThreadAttachment } from '../types/thread.js';
 
 function previewHint(preview: DevPreview): string {
   return preview === 'window'
@@ -671,18 +674,7 @@ export async function startMcpServer(): Promise<void> {
       async () => {
         try {
           const child = resolveNotifyCallerThread();
-          const parent = connectedOrchestrator(child, (id) => orch.getThread(id));
-          if (!parent) return mcpJson({ connected: false, orchestrator: null });
-          return mcpJson({
-            connected: true,
-            orchestrator: {
-              id: parent.id,
-              title: parent.title,
-              status: parent.status,
-              agent: parent.agent,
-              link: `sideboard://chat/${parent.id}`,
-            },
-          });
+          return mcpJson(getOrchestratorPayload(child, (id) => orch.getThread(id)));
         } catch (err) {
           const text = err instanceof Error ? err.message : String(err);
           return { content: [{ type: 'text', text }], isError: true };
@@ -874,12 +866,12 @@ export async function startMcpServer(): Promise<void> {
         .enum(['claude', 'codex', 'opencode', 'brightsy', 'cursor', 'acp'])
         .optional()
         .describe(
-          `Usually omit. Sideboard uses Account default agent (${accountDefaults.agent}). Passing your own agent or cursor is ignored. Pass agent=acp and acpHarness=gemini or copilot for Gemini CLI or Copilot CLI.`,
+          `Usually omit. Sideboard uses Account default agent (${accountDefaults.agent}). Passing your own agent or cursor is ignored. Pass agent=acp and acpHarness=gemini, copilot, or antigravity for Gemini CLI, Copilot CLI, or Antigravity CLI.`,
         ),
       acpHarness: z
-        .enum(['gemini', 'copilot'])
+        .enum(ACP_HARNESS_ID_VALUES)
         .optional()
-        .describe('When agent is acp: gemini (Gemini CLI) or copilot (GitHub Copilot CLI).'),
+        .describe('When agent is acp: gemini (Gemini CLI), copilot (GitHub Copilot CLI), or antigravity (Antigravity CLI, `agy acp`).'),
       model: z
         .string()
         .nullable()
@@ -1281,9 +1273,9 @@ export async function startMcpServer(): Promise<void> {
         .describe('Inclusive message index to include in the transcript (default: all)'),
       agent: agentEnum.optional().describe('Agent for the forked chat (default: same as source)'),
       acpHarness: z
-        .enum(['gemini', 'copilot'])
+        .enum(ACP_HARNESS_ID_VALUES)
         .optional()
-        .describe('When agent is acp: gemini or copilot.'),
+        .describe('When agent is acp: gemini, copilot, or antigravity.'),
       model: z
         .string()
         .nullable()
@@ -1330,11 +1322,11 @@ export async function startMcpServer(): Promise<void> {
         .number()
         .optional()
         .describe('Inclusive message index to include in the transcript (default: all)'),
-      agent: agentEnum.optional().describe('Agent for the forked chat (default: same as source). agent=acp with acpHarness=gemini or copilot opens Gemini CLI or Copilot CLI. An orchestration fork cannot use acp.'),
+      agent: agentEnum.optional().describe('Agent for the forked chat (default: same as source). agent=acp with acpHarness=gemini, copilot, or antigravity opens Gemini CLI, Copilot CLI, or Antigravity CLI. An orchestration fork cannot use acp.'),
       acpHarness: z
-        .enum(['gemini', 'copilot'])
+        .enum(ACP_HARNESS_ID_VALUES)
         .optional()
-        .describe('When agent is acp: gemini or copilot.'),
+        .describe('When agent is acp: gemini, copilot, or antigravity.'),
       model: z
         .string()
         .nullable()

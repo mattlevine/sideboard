@@ -3,7 +3,7 @@ import { workspaceAgentChatSummaries } from '../threads/chat-tabs.js';
 import { normalizeWorktreePath, normalizeWorkspaceTags } from '../git/worktree-labels.js';
 import { maxOrchThreads } from '../store/app-settings.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
-import type { AgentKind, Thread, ThreadAttachment } from '../types/thread.js';
+import type { AcpHarnessId, AgentKind, Thread, ThreadAttachment } from '../types/thread.js';
 import {
   orchCreateThreadAgentNote,
   resolveOrchCreateThreadOptions,
@@ -60,7 +60,7 @@ export type CreateOrchThreadArgs = {
   repoPath: string;
   title?: string;
   agent?: AgentKind;
-  acpHarness?: 'gemini' | 'copilot';
+  acpHarness?: AcpHarnessId;
   model?: string | null;
   cowboy?: boolean;
   parentChatId?: string;

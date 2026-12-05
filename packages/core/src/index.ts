@@ -155,6 +155,7 @@ export * from './threads/implied-first-prompt.js';
 export * from './threads/cowboy.js';
 export * from './threads/chat-tabs.js';
 export * from './threads/chat-link.js';
+export * from './threads/chat-preview.js';
 export * from './threads/fork-worktree.js';
 export * from './threads/workspace-tags.js';
 export * from './threads/stack-layers.js';

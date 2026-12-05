@@ -1,4 +1,13 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import {
+  recallChatScroll,
+  rememberChatScroll,
+  restoreScrollTarget,
+  type ChatScrollSnapshot,
+} from '../lib/chat-scroll-memory';
+
+/** Stop waiting for a tall-enough transcript after this long; clamp instead. */
+const RESTORE_GIVE_UP_MS = 3000;
 
 /** Still "at the bottom" — new messages keep the transcript pinned. */
 const CHAT_PIN_THRESHOLD_PX = 80;
@@ -70,19 +79,49 @@ export function useChatStickToBottom(input: {
   const stickToBottomRef = useRef(true);
   const scrollJumpRef = useRef(false);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
+  /** Saved position still to apply after remount (back to this chat, file tab closed). */
+  const restoreRef = useRef<ChatScrollSnapshot | null>(null);
   const { threadId, chatViewOpen, messages, queue, liveOutput, liveParts, pendingUser } = input;
 
+  /** Apply a pending restore. True while a restore owns the scroll position. */
+  function tryRestore(el: HTMLElement, giveUp = false): boolean {
+    const snap = restoreRef.current;
+    if (!snap) return false;
+    const target = restoreScrollTarget(snap, el);
+    if (target === 'wait' && !giveUp) return true;
+    restoreRef.current = null;
+    if (target === 'bottom') {
+      stickToBottomRef.current = true;
+      el.scrollTop = el.scrollHeight;
+    } else {
+      el.scrollTop = target === 'wait' ? snap.scrollTop : target;
+    }
+    return true;
+  }
+
   useEffect(() => {
-    stickToBottomRef.current = true;
+    // Back in a chat you had scrolled up in: return to that exact spot.
+    const snap = recallChatScroll(threadId);
+    const restoring = Boolean(snap && !snap.pinned);
+    stickToBottomRef.current = !restoring;
+    restoreRef.current = restoring ? snap! : null;
     scrollJumpRef.current = false;
-    setAwayFromBottom(false);
+    setAwayFromBottom(restoring);
+    if (!restoring) return;
+    const t = window.setTimeout(() => {
+      const el = chatRef.current;
+      if (el) tryRestore(el, true);
+    }, RESTORE_GIVE_UP_MS);
+    return () => window.clearTimeout(t);
   }, [threadId]);
 
   useEffect(() => {
     const el = chatRef.current;
     if (!el || !chatViewOpen) return;
     const sync = () => {
+      if (restoreRef.current) return;
       const pinned = chatIsPinnedToBottom(el);
+      rememberChatScroll(threadId, { pinned, scrollTop: el.scrollTop });
       if (scrollJumpRef.current) {
         if (pinned) scrollJumpRef.current = false;
         else {
@@ -95,6 +134,8 @@ export function useChatStickToBottom(input: {
       setAwayFromBottom((away) => (away === !pinned ? away : !pinned));
     };
     const cancelJump = () => {
+      // The person scrolled before the saved spot rendered: theirs wins.
+      restoreRef.current = null;
       if (!scrollJumpRef.current) return;
       scrollJumpRef.current = false;
       // Assigning scrollTop stops an in-flight smooth scroll at the current position.
@@ -109,11 +150,15 @@ export function useChatStickToBottom(input: {
       cancelJump();
     };
     // Remounting the transcript (file tab closed) resets scroll to the top.
-    // If the user had unpinned, show the jump control without waiting for a scroll.
-    if (!stickToBottomRef.current) sync();
+    // Put it back where it was; the jump control shows without waiting for a scroll.
+    if (!stickToBottomRef.current && !restoreRef.current) {
+      restoreRef.current = recallChatScroll(threadId) ?? null;
+    }
+    if (!tryRestore(el) && !stickToBottomRef.current) sync();
     // Composer / queue height changes the viewport without a scroll event.
     // Stay pinned when we were following; otherwise refresh the jump button.
     const onResize = () => {
+      if (tryRestore(el)) return;
       if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
       sync();
     };
@@ -135,9 +180,10 @@ export function useChatStickToBottom(input: {
   // Scroll only this chat's overflow container — never scrollIntoView (that
   // yanks shared ancestors when another thread's live chunks re-render App).
   useEffect(() => {
-    if (!stickToBottomRef.current) return;
     const el = chatRef.current;
     if (!el) return;
+    if (tryRestore(el)) return;
+    if (!stickToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
   }, [messages, queue, liveOutput, liveParts, pendingUser, chatViewOpen]);
 

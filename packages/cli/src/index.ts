@@ -4,6 +4,7 @@ import chalk from 'chalk';
 import { Command } from 'commander';
 import {
   detectAgents,
+  isAcpHarnessId,
   followUpBehavior,
   getOrchestrator,
   listBranches,
@@ -33,6 +34,7 @@ import {
   parseWeeklyDays,
   resolveScheduleThreadId,
   updateSchedule,
+  type AcpHarnessId,
   type AgentKind,
 } from '@sideboard-ai/core';
 import { registerHistoryCommand } from './history-command.js';
@@ -80,7 +82,7 @@ async function confirm(question: string): Promise<boolean> {
 }
 
 function parseAgent(raw: string): AgentKind {
-  if (raw === 'gemini' || raw === 'copilot' || raw === 'acp') return 'acp';
+  if (raw === 'acp' || isAcpHarnessId(raw)) return 'acp';
   if (
     raw === 'claude' ||
     raw === 'codex' ||
@@ -93,9 +95,8 @@ function parseAgent(raw: string): AgentKind {
   throw new Error(`Unknown agent: ${raw}`);
 }
 
-function parseAcpHarness(raw: string): 'gemini' | 'copilot' | undefined {
-  if (raw === 'gemini' || raw === 'copilot') return raw;
-  return undefined;
+function parseAcpHarness(raw: string): AcpHarnessId | undefined {
+  return isAcpHarnessId(raw) ? raw : undefined;
 }
 
 function parseFrom(raw: string): { sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string } {
@@ -147,7 +148,7 @@ async function main(): Promise<void> {
       'Create a thread from branch, PR, or ticket (empty ticket prompt starts “Resolve this issue.”)',
     )
     .requiredOption('--from <spec>', 'branch:<name>|pr:<n>|ticket:<key>')
-    .requiredOption('--agent <agent>', 'claude|codex|opencode|brightsy|cursor|gemini|copilot')
+    .requiredOption('--agent <agent>', 'claude|codex|opencode|brightsy|cursor|gemini|copilot|antigravity')
     .option('--repo <path>', 'repo path', process.cwd())
     .option('--title <title>', 'thread title')
     .option('--cowboy', 'work on the project checkout (default branch); requires Settings → Advanced → Cowboy mode')
@@ -182,7 +183,7 @@ async function main(): Promise<void> {
     .command('adopt')
     .description('Adopt an existing worktree or import from Conductor')
     .argument('[path]', 'worktree path')
-    .option('--agent <agent>', 'claude|codex|opencode|brightsy|cursor|gemini|copilot', 'claude')
+    .option('--agent <agent>', 'claude|codex|opencode|brightsy|cursor|gemini|copilot|antigravity', 'claude')
     .option('--from-conductor', 'import from Conductor DB')
     .option('--all', 'import all Conductor workspaces')
     .option('--id <id>', 'Conductor workspace id')

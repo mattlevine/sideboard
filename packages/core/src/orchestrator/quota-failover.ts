@@ -15,7 +15,7 @@ import {
   type ManagedAccountKind,
 } from '../store/managed-accounts.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
-import { listThreads, updateThread } from '../store/thread-store.js';
+import { listThreads, readThread, updateThread } from '../store/thread-store.js';
 import { createChatTab } from '../threads/chat-tabs.js';
 import type { AgentKind, Thread, ThreadAttachment } from '../types/thread.js';
 
@@ -259,5 +259,8 @@ export function createQuotaFailoverChat(
     patch.parentThreadId = from.id;
     patch.sourceType = 'orchestration';
   }
-  return updateThread(tab.id, patch);
+  const next = updateThread(tab.id, patch);
+  const prior = readThread(from.id)?.quotaContinuationIds ?? [];
+  updateThread(from.id, { quotaContinuationIds: [...prior, next.id] });
+  return next;
 }

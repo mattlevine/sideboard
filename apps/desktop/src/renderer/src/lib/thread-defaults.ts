@@ -1,4 +1,5 @@
 import type {
+  AcpHarnessId,
   AgentKind,
   Autonomy,
   PublicAppSettings,
@@ -6,10 +7,11 @@ import type {
 } from '@sideboard-ai/core';
 import { ORCHESTRATOR_AGENT_KINDS } from '@sideboard/orchestrator-capable';
 import { parseThinkingEffort } from '../components/ThinkingEffortChip';
+import { isAcpHarness } from './agent-kind-label';
 
 export type ThreadDefaults = {
   agent: AgentKind;
-  acpHarness?: 'gemini' | 'copilot';
+  acpHarness?: AcpHarnessId;
   model: string | null;
   effort: ThinkingEffort;
   /** Cursor Fast speed tier (account / orchestrator defaults). */
@@ -39,7 +41,7 @@ export function threadDefaultsFromSettings(
   const harness = settings.defaults?.acpHarness;
   return {
     agent: settings.defaults?.agent ?? 'claude',
-    ...(harness === 'gemini' || harness === 'copilot' ? { acpHarness: harness } : {}),
+    ...(isAcpHarness(harness) ? { acpHarness: harness } : {}),
     model: settings.defaults?.model?.trim() || null,
     effort: parseThinkingEffort(settings.defaults?.effort),
     fast: settings.defaults?.fast === true,

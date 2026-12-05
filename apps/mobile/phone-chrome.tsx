@@ -12,7 +12,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { AgentKindIcon, agentKindLabel } from './agent-icons';
+import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
 import { agentStatus } from './labels';
 import { rowReason } from './phone-display';
 import {
@@ -32,7 +32,7 @@ export type PhoneChat = {
   preview: string;
   updatedAt: string;
   agent?: string;
-  acpHarness?: 'gemini' | 'copilot';
+  acpHarness?: AcpHarness;
   prUrl?: string;
   prNumber?: string;
   prStatus?: string;
@@ -72,7 +72,7 @@ export type PhoneHistoryChat = {
   updatedAt: string;
   where: string;
   agent: string;
-  acpHarness?: 'gemini' | 'copilot';
+  acpHarness?: AcpHarness;
   workspace?: string;
 };
 

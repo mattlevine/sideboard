@@ -6,7 +6,7 @@ import {
   listGlobalThreads,
 } from '../store/global-workspace.js';
 import { listThreads, readThread } from '../store/thread-store.js';
-import { connectedOrchestrator } from '../threads/connected-orchestrator.js';
+import { connectedOrchestrator } from '../orchestrator/orchestrator-ancestor.js';
 import { sameWorkspacePath } from '../store/workspaces.js';
 
 export interface ListenerWakeTarget {

@@ -3,9 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  ACP_HARNESSES,
+  ACP_HARNESS_IDS,
+  acpHarnessLabel,
   acpHarnessLooksAuthenticated,
   acpHarnessStatus,
   agentSupportsAttach,
+  isAcpHarnessId,
 } from './acp-harness.js';
 import {
   acpPriorTranscript,
@@ -231,6 +235,45 @@ describe('ACP harness detect', () => {
     expect(acpHarnessLooksAuthenticated('copilot', {}, keychainHome, { ghLoggedIn: true })).toBe(
       true,
     );
+  });
+
+  it('registers Antigravity CLI as `agy acp`, installed by the vendor script', () => {
+    expect(ACP_HARNESS_IDS).toEqual(['gemini', 'copilot', 'antigravity']);
+    expect(isAcpHarnessId('antigravity')).toBe(true);
+    expect(isAcpHarnessId('agy')).toBe(false);
+    expect(acpHarnessLabel('antigravity')).toBe('Antigravity CLI');
+    const spec = ACP_HARNESSES.antigravity;
+    expect(spec.bin).toBe('agy');
+    expect(spec.args).toEqual(['acp']);
+    expect(spec.npmPackage).toBeUndefined();
+    expect(spec.installCommand).toBe('curl -fsSL https://antigravity.google/cli/install.sh | bash');
+    expect(spec.docsUrl).toBe('https://antigravity.google/docs/cli/acp/');
+  });
+
+  it('reports a missing agy with the install script', () => {
+    const status = acpHarnessStatus({ id: 'antigravity', binPath: null, env: {}, home: '/nowhere' });
+    expect(status.acpHarness).toBe('antigravity');
+    expect(status.label).toBe('Antigravity CLI');
+    expect(status.installed).toBe(false);
+    expect(status.authenticated).toBe(false);
+    expect(status.reason).toContain('`agy`');
+    expect(status.reason).toContain('antigravity.google/cli/install.sh');
+  });
+
+  it('counts an agy that has run, ADC, or a Gemini key with modelProvider gemini', () => {
+    const fresh = mkdtempSync(join(tmpdir(), 'acp-agy-auth-'));
+    expect(acpHarnessLooksAuthenticated('antigravity', {}, fresh)).toBe(false);
+    // The CLI ignores GEMINI_API_KEY unless settings pick the Gemini provider.
+    expect(acpHarnessLooksAuthenticated('antigravity', { GEMINI_API_KEY: 'k' }, fresh)).toBe(false);
+    expect(acpHarnessLooksAuthenticated('antigravity', { AGY_ADC_AUTH: 'true' }, fresh)).toBe(true);
+    const ran = mkdtempSync(join(tmpdir(), 'acp-agy-ran-'));
+    mkdirSync(join(ran, '.gemini', 'antigravity-cli'), { recursive: true });
+    expect(acpHarnessLooksAuthenticated('antigravity', {}, ran)).toBe(true);
+    writeFileSync(
+      join(ran, '.gemini', 'antigravity-cli', 'settings.json'),
+      '{ "modelProvider": "gemini" }',
+    );
+    expect(acpHarnessLooksAuthenticated('antigravity', { GEMINI_API_KEY: 'k' }, ran)).toBe(true);
   });
 
   it('hides attach', () => {

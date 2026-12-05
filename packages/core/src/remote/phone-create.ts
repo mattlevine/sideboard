@@ -7,7 +7,7 @@ import { createGlobalChat, isGlobalThread } from '../store/global-workspace.js';
 import { readThread, updateThread } from '../store/thread-store.js';
 import { createChatTab } from '../threads/chat-tabs.js';
 import { createThread } from '../threads/create.js';
-import type { AgentKind, Autonomy } from '../types/thread.js';
+import { isAcpHarnessId, type AgentKind, type Autonomy, type AcpHarnessId } from '../types/thread.js';
 import type { ThinkingEffort } from '../types/thinking-effort.js';
 import {
   assertKnownProject,
@@ -22,10 +22,10 @@ import {
 
 function phoneAcpHarness(
   agent: AgentKind,
-  raw: 'gemini' | 'copilot' | null | undefined,
-): 'gemini' | 'copilot' | null {
+  raw: AcpHarnessId | null | undefined,
+): AcpHarnessId | null {
   if (agent !== 'acp') return null;
-  if (raw === 'gemini' || raw === 'copilot') return raw;
+  if (isAcpHarnessId(raw)) return raw;
   return defaultAcpHarness();
 }
 

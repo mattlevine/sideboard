@@ -15,12 +15,13 @@ import {
   createEmptyThread,
   writeThread,
 } from '../store/thread-store.js';
-import type {
-  AdoptInput,
-  AgentKind,
-  ConductorWorkspace,
-  Thread,
-  ThreadMessage,
+import {
+  isAcpHarnessId,
+  type AdoptInput,
+  type AgentKind,
+  type ConductorWorkspace,
+  type Thread,
+  type ThreadMessage,
 } from '../types/thread.js';
 
 const CONDUCTOR_APP_SUPPORT = join(
@@ -132,7 +133,7 @@ export async function adoptThread(input: AdoptInput): Promise<Thread> {
     ...(input.agent === 'acp'
       ? {
           acpHarness:
-            input.acpHarness === 'gemini' || input.acpHarness === 'copilot'
+            isAcpHarnessId(input.acpHarness)
               ? input.acpHarness
               : undefined,
         }

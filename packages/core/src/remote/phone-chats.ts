@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { classifyWorktreeListBadges, groupHomeBoardWorktrees, issueBlockedByIds, personNeedsYouBlock } from '../board/home-board.js';
 import { workspaceRowLabel, workspaceTagsFromGroup, worktreeAnchorLabel } from '../git/worktree-labels.js';
-import type {
-  AgentKind,
-  Autonomy,
-  Thread,
-  ThreadAttachment,
-  ThreadStatus,
+import {
+  isAcpHarnessId,
+  type AgentKind,
+  type Autonomy,
+  type Thread,
+  type ThreadAttachment,
+  type ThreadStatus,
+  type AcpHarnessId,
 } from '../types/thread.js';
 import { isThinkingEffort, type ThinkingEffort } from '../types/thinking-effort.js';
 import { latestPendingPlanQuestions } from '../plan/ask-user.js';
@@ -89,8 +91,8 @@ export interface PhoneChatSummary {
   preview: string;
   updatedAt: string;
   agent: AgentKind;
-  /** Gemini CLI or Copilot CLI when `agent` is `acp`. */
-  acpHarness?: 'gemini' | 'copilot';
+  /** Which ACP harness when `agent` is `acp`. */
+  acpHarness?: AcpHarnessId;
   /** Set when this chat has a pull request. The phone paints the desktop PR pill from these. */
   prUrl?: string;
   prNumber?: string;
@@ -139,7 +141,7 @@ export interface PhoneOpened {
 export interface PhoneComposerOptions {
   agent: AgentKind;
   /** Set when `agent` is `acp`. */
-  acpHarness?: 'gemini' | 'copilot' | null;
+  acpHarness?: AcpHarnessId | null;
   model: string | null;
   effort: ThinkingEffort;
   fast: boolean;
@@ -193,7 +195,7 @@ export interface PhoneHistoryChat {
   updatedAt: string;
   where: string;
   agent: string;
-  acpHarness?: 'gemini' | 'copilot';
+  acpHarness?: AcpHarnessId;
   workspace?: string;
 }
 
@@ -208,7 +210,7 @@ export interface PhoneHistoryPage {
 /** Fields shared by a prompt and by creating a chat that starts with a message. */
 export interface PhoneDraft {
   agent?: AgentKind;
-  acpHarness?: 'gemini' | 'copilot' | null;
+  acpHarness?: AcpHarnessId | null;
   model?: string | null;
   effort?: ThinkingEffort;
   fast?: boolean;
@@ -442,7 +444,7 @@ function parsePhoneDraft(value: object): PhoneDraft | 'invalid' {
   if ('acpHarness' in value) {
     const harness = (value as { acpHarness?: unknown }).acpHarness;
     if (harness === null || harness === '') draft.acpHarness = null;
-    else if (harness === 'gemini' || harness === 'copilot') draft.acpHarness = harness;
+    else if (isAcpHarnessId(harness)) draft.acpHarness = harness;
     else return 'invalid';
   }
   if ('model' in value) {
@@ -611,7 +613,7 @@ function summarize(thread: Thread): PhoneChatSummary {
     updatedAt: thread.updatedAt,
     agent: thread.agent,
     ...(thread.agent === 'acp'
-      ? { acpHarness: thread.acpHarness === 'copilot' ? 'copilot' as const : 'gemini' as const }
+      ? { acpHarness: isAcpHarnessId(thread.acpHarness) ? thread.acpHarness : ('gemini' as const) }
       : {}),
     ...(pr?.url ? { prUrl: pr.url } : {}),
     ...(pr?.number ? { prNumber: pr.number } : {}),
@@ -720,7 +722,7 @@ export function phoneComposerOptions(thread: Thread): PhoneComposerOptions {
   return {
     agent: thread.agent,
     ...(thread.agent === 'acp'
-      ? { acpHarness: thread.acpHarness === 'copilot' ? 'copilot' as const : 'gemini' as const }
+      ? { acpHarness: isAcpHarnessId(thread.acpHarness) ? thread.acpHarness : ('gemini' as const) }
       : {}),
     model: thread.model ?? null,
     effort: thread.effort,

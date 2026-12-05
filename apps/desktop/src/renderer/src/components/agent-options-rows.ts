@@ -1,8 +1,9 @@
 import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort } from '@sideboard-ai/core';
+import { isAcpHarness } from '../lib/agent-kind-label';
 
 export interface AgentOptionsValue {
   agent: AgentKind;
-  /** Gemini CLI or Copilot CLI when agent is acp. Null for every other agent. */
+  /** Which ACP harness (Gemini, Copilot, or Antigravity CLI) when agent is acp. Null for every other agent. */
   acpHarness?: AcpHarnessId | null;
   model: string | null;
   autonomy: Autonomy;
@@ -25,6 +26,7 @@ export const AGENT_OPTION_ROWS: AgentOptionRow[] = [
   { key: 'brightsy', id: 'brightsy', label: 'Brightsy' },
   { key: 'gemini', id: 'acp', acpHarness: 'gemini', label: 'Gemini CLI' },
   { key: 'copilot', id: 'acp', acpHarness: 'copilot', label: 'Copilot CLI' },
+  { key: 'antigravity', id: 'acp', acpHarness: 'antigravity', label: 'Antigravity CLI' },
 ];
 
 export function pickerAcpHarness(
@@ -32,7 +34,7 @@ export function pickerAcpHarness(
   harness: AcpHarnessId | null | undefined,
 ): AcpHarnessId | null {
   if (agent !== 'acp') return null;
-  return harness === 'copilot' ? 'copilot' : 'gemini';
+  return isAcpHarness(harness) ? harness : 'gemini';
 }
 
 export function agentRowSelected(

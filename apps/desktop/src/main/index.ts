@@ -41,6 +41,7 @@ import {
 } from './speech-dictate';
 import { registerGitHostIpc } from './git-host-ipc';
 import { registerHistorySearchIpc } from './history-search-ipc';
+import { registerChatPreviewIpc } from './chat-preview-ipc';
 import { registerListenersIpc } from './listeners-ipc';
 import { armDesktopHostWatchers } from './host-watchers';
 import { formatUpdaterCheckError } from './updater-error';
@@ -922,12 +923,12 @@ function registerIpc(): void {
     return detectAgents();
   });
   ipcMain.handle('getAgentSetupInfo', (_e, agent: AgentKind) => getAgentSetupInfo(agent));
-  ipcMain.handle('installAgent', async (_e, agent: AgentKind | 'gemini' | 'copilot') => {
+  ipcMain.handle('installAgent', async (_e, agent: Parameters<typeof installAgent>[0]) => {
     ensureAgentPath();
     applyAppEnvironment(process.env);
     return installAgent(agent);
   });
-  ipcMain.handle('loginAgent', async (_e, agent: AgentKind | 'gemini' | 'copilot') => {
+  ipcMain.handle('loginAgent', async (_e, agent: Parameters<typeof loginAgent>[0]) => {
     ensureAgentPath();
     applyAppEnvironment(process.env);
     return loginAgent(agent);
@@ -1402,10 +1403,6 @@ function registerIpc(): void {
     orch.getThreads(Boolean(includeArchived)).map(slimThreadForUiList),
   );
   ipcMain.handle('getThread', (_e, id: string) => orch.getThread(id));
-  ipcMain.handle('getThreadSlim', (_e, id: string) => {
-    const thread = orch.getThread(id);
-    return thread ? slimThreadForUiList(thread) : null;
-  });
   ipcMain.handle('getRuntime', () => orch.getRuntime());
   ipcMain.handle('setMaxConcurrent', (_e, n: number) => {
     orch.setMaxConcurrent(n);
@@ -1686,6 +1683,7 @@ function registerIpc(): void {
     orch.cleanupHistory(opts),
   );
   registerHistorySearchIpc(orch);
+  registerChatPreviewIpc(orch);
   registerListenersIpc();
   ipcMain.handle(
     'bestOfN',
