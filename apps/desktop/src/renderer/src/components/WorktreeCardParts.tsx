@@ -110,12 +110,15 @@ export function WorktreeCardTop({
   loaded,
   additions,
   deletions,
+  showStatus = true,
 }: {
   thread: Thread;
   dirty: boolean;
   loaded: boolean;
   additions: number;
   deletions: number;
+  /** The ✓/● mark. Off when the card's own header already shows the chat's status. */
+  showStatus?: boolean;
 }) {
   const ok = thread.status === 'idle' || thread.status === 'stopped' || thread.status === 'archived';
   const gitLabel = !loaded ? '…' : dirty ? `+${additions} −${deletions}` : 'clean';
@@ -141,18 +144,24 @@ export function WorktreeCardTop({
           gitLabel
         )}
       </span>
-      <span
-        className={`worktree-hover-card-status${ok ? ' ok' : ''}${dirty ? ' dirty' : ''}`}
-        title={thread.status}
-        aria-label={thread.status}
-      >
-        {ok && !dirty ? '✓' : '●'}
-      </span>
+      {showStatus ? (
+        <span
+          className={`worktree-hover-card-status${ok ? ' ok' : ''}${dirty ? ' dirty' : ''}`}
+          title={thread.status}
+          aria-label={thread.status}
+        >
+          {ok && !dirty ? '✓' : '●'}
+        </span>
+      ) : null}
     </div>
   );
 }
 
-/** `WorktreeCardTop` that reads its own git status (a chat card has no sidebar row to borrow it from). */
+/**
+ * `WorktreeCardTop` that reads its own git status (a chat card has no sidebar row
+ * to borrow it from; the row's last count paints at once). No status mark: the
+ * chat card's header already shows the chat's status.
+ */
 export function WorktreeCardTopLive({ thread }: { thread: Thread }) {
   const { stat, loaded } = useWorktreeDirtyStat(thread.id, thread.worktreePath, thread.status, thread.repoPath);
   return (
@@ -162,6 +171,7 @@ export function WorktreeCardTopLive({ thread }: { thread: Thread }) {
       loaded={loaded}
       additions={stat?.additions ?? 0}
       deletions={stat?.deletions ?? 0}
+      showStatus={false}
     />
   );
 }
@@ -173,11 +183,15 @@ export function WorktreeCardFooter({
   open,
   onOpenPr,
   onPrRequested,
+  activityAt,
 }: {
+  /** The chat whose PR the button opens (and whose branch Create PR pushes). */
   thread: Thread;
   group: Thread[];
   open: boolean;
   onOpenPr: () => void;
+  /** Last activity shown at the right; defaults to `thread.updatedAt`. */
+  activityAt?: string;
   /** Create PR sent its prompt to the chat. */
   onPrRequested: () => void;
 }) {
@@ -263,7 +277,7 @@ export function WorktreeCardFooter({
             {spend.label}
           </span>
         ) : null}
-        <span className="worktree-hover-card-age">{relativeTime(thread.updatedAt)}</span>
+        <span className="worktree-hover-card-age">{relativeTime(activityAt ?? thread.updatedAt)}</span>
       </div>
     </div>
   );

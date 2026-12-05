@@ -250,7 +250,7 @@ export function ChatPreviewCardBody({
    * A sidebar chat row: the workspace's slug and git line on top, its PR button
    * and spend below, as on the workspace hover card. Branch and PR leave the meta line.
    */
-  worktree?: { group: Thread[]; onOpenPr: (prThreadId: string) => void };
+  worktree?: { group: Thread[]; onOpenPr: (prThreadId: string) => void; onPrRequested: () => void };
 }) {
   const live = useLiveThread(thread.id);
   const fields = useChatPreviewFields(thread);
@@ -267,7 +267,8 @@ export function ChatPreviewCardBody({
         if (clickOpensChat(e)) onOpenThread(thread.id);
       }}
     >
-      {worktree ? <WorktreeCardTopLive thread={thread} /> : null}
+      {/* Keyed by workspace: switching to a sibling row in another workspace never shows the last one's git or PR. */}
+      {worktree ? <WorktreeCardTopLive key={thread.worktreePath} thread={thread} /> : null}
       <div className="chat-preview-head">
         <ThreadStatusIcon status={model.status} blockedReason={model.blockedReason} />
         <span className="chat-preview-title" title={model.title}>
@@ -294,11 +295,13 @@ export function ChatPreviewCardBody({
       <ChatHoverTranscript thread={thread} onOpenThread={onOpenThread} />
       {worktree ? (
         <WorktreeCardFooter
+          key={thread.worktreePath}
           thread={prThread}
           group={worktree.group}
           open
+          activityAt={thread.updatedAt}
           onOpenPr={() => worktree.onOpenPr(prThread.id)}
-          onPrRequested={() => {}}
+          onPrRequested={worktree.onPrRequested}
         />
       ) : null}
     </div>
@@ -351,6 +354,7 @@ function ChatPreviewHost({
                   if (onOpenPr) onOpenPr(id);
                   else onOpen(id);
                 },
+                onPrRequested: intent.close,
               }
             : undefined
         }

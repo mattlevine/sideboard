@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore, type FocusEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type FocusEvent, type MouseEvent } from 'react';
 import type { HoverIntent, HoverIntentState, Rect } from './hover-intent';
+import { createNestedHoverLeave } from './nested-hover-leave';
 
 /** Every hover card root carries this attribute (wheel / blur checks). */
 export const HOVER_CARD_ATTR = 'data-hover-card';
@@ -35,43 +36,40 @@ export function insideHoverCard(node: EventTarget | null): boolean {
  * details from the transcript in a chat or workspace card). That card is
  * portaled, so reaching it leaves this one: wait to call `onLeave` until the
  * pointer is over no hover card, back here (no leave), or on `anchor` (its
- * trigger's own hover handles it).
+ * trigger's own hover handles it). Logic: `lib/nested-hover-leave.ts`.
  */
 export function useNestedHoverLeave(onLeave: () => void, anchor: () => Element | null) {
   const leaveRef = useRef(onLeave);
   leaveRef.current = onLeave;
   const anchorRef = useRef(anchor);
   anchorRef.current = anchor;
-  const stopRef = useRef<(() => void) | null>(null);
-  const cancel = useCallback(() => {
-    stopRef.current?.();
-    stopRef.current = null;
-  }, []);
-  useEffect(() => cancel, [cancel]);
+  const cardRef = useRef<Element | null>(null);
+  const controller = useMemo(
+    () =>
+      createNestedHoverLeave<EventTarget>({
+        onLeave: () => leaveRef.current(),
+        isHome: (t) =>
+          t instanceof Node && Boolean(cardRef.current?.contains(t) || anchorRef.current()?.contains(t)),
+        isHoverCard: insideHoverCard,
+        watch: (onMove) => {
+          const listener = (ev: globalThis.MouseEvent) => {
+            if (ev.target) onMove(ev.target);
+          };
+          document.addEventListener('mousemove', listener, true);
+          return () => document.removeEventListener('mousemove', listener, true);
+        },
+      }),
+    [],
+  );
+  useEffect(() => controller.cancel, [controller]);
   const onMouseLeave = useCallback(
     (e: MouseEvent<HTMLElement>) => {
-      cancel();
-      if (!insideHoverCard(e.relatedTarget)) {
-        leaveRef.current();
-        return;
-      }
-      const card = e.currentTarget;
-      const onMove = (ev: globalThis.MouseEvent) => {
-        const t = ev.target as Node;
-        if (card.contains(t) || anchorRef.current()?.contains(t)) {
-          cancel();
-          return;
-        }
-        if (insideHoverCard(t)) return;
-        cancel();
-        leaveRef.current();
-      };
-      document.addEventListener('mousemove', onMove, true);
-      stopRef.current = () => document.removeEventListener('mousemove', onMove, true);
+      cardRef.current = e.currentTarget;
+      controller.leave(e.relatedTarget);
     },
-    [cancel],
+    [controller],
   );
-  return { onMouseLeave, cancel };
+  return { onMouseLeave, cancel: controller.cancel };
 }
 
 /**
