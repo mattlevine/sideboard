@@ -96,30 +96,50 @@ export function connectedOrchestrator<T extends AncestorNode>(
 }
 
 /**
- * Newest live quota continuation of `orch`, followed to the end of the chain.
- * Children keep pointing at the chat that hit its quota; the continuation is
- * the one the user is using. Reads only the forward links
- * (`quotaContinuationIds`) — no thread-store scan. Null when there is none.
+ * Every quota continuation of `orch` (not `orch` itself), following the
+ * forward links (`quotaContinuationIds`) to the end of the chain. Archived
+ * continuations stay in the list — they still describe lineage. Cycle-safe and
+ * hop-capped; no thread-store scan.
  */
-function liveContinuationTip<T extends AncestorNode>(
+export function quotaContinuations<T extends Pick<AncestorNode, 'id' | 'sourceType' | 'repoPath' | 'quotaContinuationIds'>>(
+  orch: T,
+  find: (id: string) => T | null | undefined,
+): T[] {
+  const seen = new Set<string>([orch.id]);
+  const out: T[] = [];
+  let frontier: T[] = [orch];
+  for (let hop = 0; hop < MAX_ORCHESTRATOR_ANCESTOR_HOPS && frontier.length > 0; hop++) {
+    const next: T[] = [];
+    for (const node of frontier) {
+      for (const id of node.quotaContinuationIds ?? []) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const t = find(id);
+        if (!t || !isOrchestratorThread(t)) continue;
+        next.push(t);
+        out.push(t);
+      }
+    }
+    frontier = next;
+  }
+  return out;
+}
+
+/**
+ * The one definition of a quota chain's tip: the newest live continuation of
+ * `orch` (through archived ones), or null when there is none. Children keep
+ * pointing at the chat that hit its quota; the continuation is the one the
+ * user is using. Wakes, list_org and peer notes use it.
+ */
+export function liveContinuationTip<T extends AncestorNode>(
   orch: T,
   find: (id: string) => T | null | undefined,
 ): T | null {
-  const seen = new Set<string>([orch.id]);
   let tip: T | null = null;
-  let current = orch;
-  for (let hop = 0; hop < MAX_ORCHESTRATOR_ANCESTOR_HOPS; hop++) {
-    let next: T | null = null;
-    for (const id of current.quotaContinuationIds ?? []) {
-      if (seen.has(id)) continue;
-      const t = find(id);
-      if (!t || t.status === 'archived' || !isOrchestratorThread(t)) continue;
-      if (!next || (t.createdAt ?? '') > (next.createdAt ?? '')) next = t;
-    }
-    if (!next) break;
-    seen.add(next.id);
-    tip = next;
-    current = next;
+  for (const t of quotaContinuations(orch, find)) {
+    if (t.status === 'archived') continue;
+    // Walk order is link depth, so a same-millisecond tie goes to the later link.
+    if (!tip || (t.createdAt ?? '') >= (tip.createdAt ?? '')) tip = t;
   }
   return tip;
 }

@@ -14,6 +14,7 @@ import {
 } from '../store/app-settings.js';
 import { globalAgentCwd, sideboardReposDir } from '../store/paths.js';
 import { listWorkspaces, type Workspace } from '../store/workspaces.js';
+import type { Thread } from '../types/thread.js';
 
 export type WorkspaceInventoryEntry = Workspace & {
   /** Set when origin is GitHub, or when origin is missing and `gh` resolved one. */
@@ -94,6 +95,11 @@ export const COORDINATOR_TOOL_PLAYBOOK = [
   '- list_schedules / create_schedule / update_schedule / delete_schedule / run_schedule — automations that send a prompt to a chat (chatId or self) or start a new Global chat (omit chatId). A job bound to a chat is removed when that chat is archived. Omit chatId only for a Global automation that should outlive the chat. One-shot `at`, interval `every` (15m/1h/6h/1d), clock time `time` + `days` (07:30 and weekdays, or mon,wed), or 5-field `cron`. Recurring jobs without chatId open a new chat each run and archive it when that run finishes unless archiveChat is false (leave the chat open to keep talking). History keeps the last 5 archived chats for that automation. list_schedules includes runs, the last 10 fires (at, threadId, error). To schedule a prompt from this chat, call create_schedule (omit chatId for a new Global chat, or chatId=self). Worktree agents have the same tools (`chatId=self` continues that coding chat and is removed when that chat is archived). Jobs fire only while Sideboard.app is running; sleep skips until wake. Creating or enabling a future job turns on Settings → Advanced → Caffeinate while automations are enabled (or call set_caffeinate). The desktop lists them in the sidebar after Board. create_follow_up / list_follow_ups / delete_follow_up are on the same chat: kind=ci when that PR’s checks finish, kind=at at a time. A running turn is not interrupted. A CI follow-up that is still pending at its deadline ends silently. Cap 10.',
   'Projects:',
   '- add_project / remove_project — register or unregister a git repo',
+  'Orchestrators (the fleet — peers, none above another):',
+  '- You are one orchestrator: an orchestration chat with its own goal. Other orchestrators own other goals. Nobody reports to you and you report to no one.',
+  '- list_org — every orchestrator side by side with its goal, status, blockedReason, and the workspaces it owns ("you" marks this chat; quota continuations collapsed). Call it fresh for every "what\'s going on?" or before touching work that might be someone else\'s; state from earlier turns is stale.',
+  '- Ownership: a workspace belongs to the orchestrator list_org lists it under (the one that opened it, or its source for a fork). Do not steer another orchestrator\'s workspaces; leave that orchestrator a note instead. send_to_chat returns ownedBy when the target is not yours.',
+  '- note_orchestrator — a short note to another orchestrator (to, message). Information only: it never starts or steers a turn; they see it at their next turn and the user sees it in their chat. Use it to coordinate across goals. Wake another orchestrator with send_to_chat only when the user asks.',
   'Workspaces and chats:',
   '- create_workspace — create a workspace (isolated checkout + first chat) from branch | pr | ticket (appears on Home). A ticket, PR, or named branch has one checkout: a second call returns that workspace (alreadyStarted=true) and chats for every agent already on it. That is not one agent. To put another agent on that checkout, fork_chat. send_to_chat only the chat that should do this job. Creating from the default branch still opens a new isolated workspace. Pass repoPath + parentChatId; omit agent and model so Sideboard applies Settings → Default agent, model & effort (never pass your own agent or agent=cursor). Pass the same tags (short labels, e.g. "phone-sync") on every workspace you open for one task so they group in the sidebar; reusing a checkout adds those tags. If the repo has a setup script, Sideboard runs it in the background (does not block send_to_chat). Nested Codex (you are Codex and the child would be Codex) can deadlock on ~/.codex locks — omit agent; Sideboard switches the child to Cursor when a CURSOR_API_KEY is set, otherwise keeps the Account default',
   '- One orchestration chat can create at most the Settings → Advanced “Max orchestration threads” cap of child workspaces (default 5). fork_chat on an existing checkout does not use a slot.',
@@ -210,19 +216,32 @@ function projectProfilePlaybookBlock(): string {
 export function coordinatorTurnReminder(opts: {
   parentId: string;
   goal?: string;
+  /** Pending peer notes block (`takePeerNotesForTurn`), delivered with this turn. */
+  peerNotes?: string | null;
 }): string {
   const goal = opts.goal?.trim();
   return [
     'Sideboard Orchestration (mandatory):',
     '- You oversee worktree agents from a synthetic empty cwd (not a git repo). Follow AGENTS.md (CLAUDE.md imports it).',
+    // Budget: this block rides on every turn; the full fleet rules live in AGENTS.md.
+    '- Peers: list_org (fresh) shows the fleet. Not your workspace → note_orchestrator its owner. Wake no one unless asked.',
     `- YOUR orchestration chat id is ${opts.parentId} — pass parentChatId="${opts.parentId}" on create_workspace, or omit it.`,
     goal ? `- Goal / title: ${goal}` : null,
     accountDefaultsPlaybookLine(),
     accountContextReminderLine() || null,
     '- Status: list_board (Stages: New → Draft → Review → Approved → Merged) or list_order or list_chats. Link chats as `[Title](sideboard://chat/<id>)`. Merge only if the user asked. wait_for_turn taskState: submitted/working → keep waiting; input-required → user must answer; failed/canceled → resume or tell the user. blockedReason is why that agent is waiting — read it; do not send_to_chat a check-in. If children are idle, read get_turn_result and reply now.',
+    opts.peerNotes?.trim() || null,
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/** Turn reminder for one orchestration chat: its id, goal, and any peer notes delivered with this turn. */
+export function coordinatorTurnReminderFor(
+  thread: Pick<Thread, 'id' | 'title' | 'sourceRef'>,
+  peerNotes?: string | null,
+): string {
+  return coordinatorTurnReminder({ parentId: thread.id, goal: thread.sourceRef || thread.title, peerNotes });
 }
 
 /**
@@ -270,11 +289,12 @@ export function ensureGlobalCoordinatorCwd(opts?: {
   const body = [
     '# Sideboard Orchestration',
     '',
-    'You are the Sideboard **Orchestration** agent — you oversee worktree agents in the Sideboard app.',
+    'You are a Sideboard **orchestrator** (an orchestration chat) — you oversee worktree agents in the Sideboard app.',
+    'Orchestrators are peers: each owns its own goal and workspaces, and none reports to another. `list_org` returns the whole fleet. Other orchestrators may leave you notes (`note_orchestrator`); they arrive in your turn reminder.',
     'You are **not** connected to a single project workspace. This directory is a synthetic empty cwd (not a git worktree).',
     'It being empty / not a git repo is **normal**. Do not initialize git here or ask the user to point you at a repo for *your* checkout.',
     'Repos from `list_projects`, the Home board from `list_board`, and chats from `list_chats` are the fleet you orchestrate.',
-    'For status questions ("what\'s going on?"), use `list_board` / `list_chats` / `list_projects` — never diagnose this synthetic home as a broken worktree.',
+    'For status questions ("what\'s going on?"), call `list_org` each time (never answer from earlier turns), then `list_board` / `list_chats` / `list_projects` for detail — never diagnose this synthetic home as a broken worktree.',
     'Bash is fine for inspecting **child worktree** / registered-repo paths, and for greenfield repo setup under the Sideboard repos directory — not for treating this home as the project.',
     ...parentBlock,
     '',
@@ -292,6 +312,7 @@ export function ensureGlobalCoordinatorCwd(opts?: {
       : 'Pass `parentChatId` for children (this chat\'s id from the turn reminder).',
     'Omit `agent` / `model` on `create_workspace`. Sideboard applies Settings → Default agent, model & effort. Do not pass your own agent or `agent=cursor` — those are ignored.',
     'Never pass `agent=codex` when you yourself are Codex — nested Codex can deadlock on shared ~/.codex locks. Omit agent; Sideboard applies Account defaults, and switches that nested-Codex case to Cursor only when a CURSOR_API_KEY is configured.',
+    'Typical flow (another goal is involved): list_org → the workspace or goal belongs to another orchestrator → note_orchestrator its owner (what you need, links) and carry on with your own work. Your own goal → create_workspace / send_to_chat your workspaces. send_to_chat another orchestrator only when the user asks.',
     'Typical flow (Home board): list_board → create_workspace (sourceType=ticket|pr|branch) → send_to_chat → wait_for_turn (loop while stillRunning) → ask_git create-draft → wait_for_turn. Merge only if the user explicitly asked (`ask_git` merge).',
     'Typical flow (branch / explicit source): list_projects → list_branches|list_prs|list_issues → create_workspace → send_to_chat → wait_for_turn (loop while stillRunning) → ask_git create-draft.',
     'Typical flow (find work): list_projects → pick repo(s) matching account / project context → Sideboard list_issues / linear_* (tickets) or list_prs(queue=review) (reviews) → show the options. Never wait on Claude Linear MCP. Only create_workspace + send_to_chat when they asked to start (e.g. “find me work and start it”) — then wait_for_turn (loop while stillRunning) → ask_git create-draft.',

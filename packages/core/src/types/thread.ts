@@ -226,15 +226,14 @@ export interface Thread {
   /** Live agent pid, and its `ps` lstart so Stop skips a recycled pid. */
   agentPid?: number | null;
   agentPidStartedAt?: string | null;
-  /**
-   * When set, host auto-retries this chat after a provider session/usage
-   * quota reset (ISO timestamp).
-   */
+  /** When set, host auto-retries this chat after a provider session/usage quota reset (ISO timestamp). */
   quotaResumeAt?: string | null;
   /** Chat this one was auto-continued from after a quota limit (stops agent-switch cascades). */
   quotaContinuedFromId?: string | null;
   /** Continuations created from this chat, oldest first — wakes follow these, not a store scan. */
   quotaContinuationIds?: string[];
+  /** Orchestrators: notes from note_orchestrator ride its next turn reminder, never start one (orchestrator/peer-notes.ts). */
+  peerNotes?: import('./peer-note.js').PeerNote[];
   mcpAppModelContext?: string | null;
 }
 

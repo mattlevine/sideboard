@@ -53,6 +53,8 @@ Slack is collaboration, not the remote. **Settings → Collaboration** connects 
 | Home Kanban (one card per workspace) | `list_board` |
 | List / read chats | `list_chats` / `get_chat` |
 | Steer a chat | `send_to_chat` |
+| Every orchestrator and the workspaces it owns | `list_org` (orchestration only) |
+| Tell another orchestrator something without starting its turn | `note_orchestrator` (orchestration only) |
 | Wait for a turn | `wait_for_turn` / `get_turn_result` |
 | Stop a chat | `stop_chat` |
 | Browse Settings → History | `list_archive` |
