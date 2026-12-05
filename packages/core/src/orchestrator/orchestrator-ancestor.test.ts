@@ -69,6 +69,16 @@ describe('resolveOrchestratorAncestor', () => {
     expect(r).toMatchObject({ ok: true, orchestrator: { id: 'next' } });
   });
 
+  it('follows the chain through an archived middle continuation to the live tip', () => {
+    const find = finder([
+      orch({ id: 'o', status: 'archived', quotaContinuationIds: ['mid'] }),
+      orch({ id: 'mid', parentThreadId: 'o', status: 'archived', quotaContinuationIds: ['tip'] }),
+      orch({ id: 'tip', parentThreadId: 'mid', createdAt: '2026-12-03T00:00:00.000Z' }),
+    ]);
+    const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'o' }), find);
+    expect(r).toMatchObject({ ok: true, orchestrator: { id: 'tip' } });
+  });
+
   it('names an archived orchestrator without waking it', () => {
     const find = finder([orch({ id: 'o', status: 'archived' })]);
     const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'o' }), find);

@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
+import { createEmptyThread, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import type { Thread } from '../types/thread.js';
 import { Orchestrator } from './orchestrator.js';
 import { childHaltNotice, notifyParentOfChildHalt, resetChildHaltNotifications } from './child-halt.js';
 import { notifyOrchestrator, resetNotifyOrchestratorForTests } from './notify-orchestrator.js';
-import { shouldWakeParent } from './wake-parent.js';
+import { createQuotaFailoverChat } from './quota-failover.js';
+import { resolveWakeTarget, shouldWakeParent } from './wake-parent.js';
 
 /**
  * Who wakes whom. The Chief of Staff is a front desk: orchestrators under it
@@ -126,11 +127,26 @@ describe('shouldWakeParent', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    it('also holds for an earlier member of the Chief of Staff quota chain', () => {
+    it('holds for every chat in the Chief of Staff quota chain (forward links)', () => {
       const root = orchestration('Chief of Staff', { rootOrchestrator: true });
-      orchestration('Chief of Staff', { rootOrchestrator: true, quotaContinuedFromId: root.id });
-      const release = orchestration('Release', { parentThreadId: root.id });
-      expect(shouldWakeParent(release, readThread(root.id))).toBe(false);
+      const second = createQuotaFailoverChat(readThread(root.id)!, 'codex', 'usage limit');
+      const third = createQuotaFailoverChat(readThread(second.id)!, 'claude', 'usage limit');
+      expect(readThread(root.id)?.quotaContinuationIds).toEqual([second.id]);
+      for (const parent of [root, second, third]) {
+        const release = orchestration('Release', { parentThreadId: parent.id });
+        const target = resolveWakeTarget(release, readThread);
+        expect(target).toMatchObject({ ok: false, reason: 'front-desk' });
+        expect(!target.ok && target.reason === 'front-desk' && target.orchestrator.id).toBe(third.id);
+        expect(notifyParentOfChildHalt(release, 'error', recorder().send)).toBe(false);
+      }
+      // Archived original: the chain still resolves to the live tip, still front desk.
+      updateThread(root.id, { status: 'archived' });
+      const late = orchestration('Late', { parentThreadId: root.id });
+      expect(shouldWakeParent(late, readThread)).toBe(false);
+      // A workspace parented to the archived original wakes the live tip.
+      const ws = workspace(root.id);
+      const target = resolveWakeTarget(ws, readThread);
+      expect(target.ok && target.orchestrator.id).toBe(third.id);
     });
   });
 

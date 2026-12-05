@@ -47,8 +47,9 @@ describe('org-chart', () => {
   it('maps earlier quota-chain members to the tip so the sidebar shows one row', () => {
     const roots = buildOrgTree([
       row('top', { rootOrchestrator: true }),
-      row('rel', { title: 'Release', parentThreadId: 'top', agent: 'claude' }),
-      row('rel2', { title: 'Release', parentThreadId: 'top', quotaContinuedFromId: 'rel', agent: 'codex' }),
+      // As quota failover writes it: forward link on the original, parent = earlier self.
+      row('rel', { title: 'Release', parentThreadId: 'top', agent: 'claude', quotaContinuationIds: ['rel2'] }),
+      row('rel2', { title: 'Release', parentThreadId: 'rel', quotaContinuedFromId: 'rel', agent: 'codex' }),
       row('solo', { parentThreadId: 'top' }),
     ]);
     const tipOf = orgChainTipOf(roots);

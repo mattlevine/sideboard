@@ -89,6 +89,32 @@ describe('buildOrgTree', () => {
     expect(findOrgNode(roots, 'm1')?.id).toBe('m1c');
   });
 
+  it('collapses a chain from forward links alone, through an archived middle member', () => {
+    const roots = buildOrgTree([
+      t('top', { rootOrchestrator: true }),
+      t('m', { parentThreadId: 'top', status: 'archived', quotaContinuationIds: ['m2'] }),
+      t('m2', { parentThreadId: 'm', status: 'archived', quotaContinuationIds: ['m3'] }),
+      t('m3', { parentThreadId: 'm2' }),
+      ws('w', 'm'),
+    ]);
+    const top = roots[0]!;
+    expect(top.orchestrators.map((n) => n.id)).toEqual(['m3']);
+    expect(top.orchestrators[0]!.chainIds).toEqual(['m', 'm2', 'm3']);
+    expect(top.orchestrators[0]!.orchestrators).toEqual([]);
+    expect(top.orchestrators[0]!.workspaces.map((w) => w.id)).toEqual(['w']);
+  });
+
+  it('orgReportsToName skips a forward-linked quota link', () => {
+    const rows = new Map(
+      [
+        t('top', { rootOrchestrator: true, title: 'Chief of Staff' }),
+        t('m', { parentThreadId: 'top', title: 'Reviews', quotaContinuationIds: ['m2'] }),
+        t('m2', { parentThreadId: 'm', title: 'Reviews' }),
+      ].map((r) => [r.id, r]),
+    );
+    expect(orgReportsToName(rows.get('m2')!, (id) => rows.get(id))).toBe('Chief of Staff');
+  });
+
   it('keeps the parent of a chain whose original was archived', () => {
     const roots = buildOrgTree([
       t('top', { rootOrchestrator: true }),

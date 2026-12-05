@@ -3,7 +3,8 @@ import { TOP_CHAT_LABEL } from '../orchestrator/top-chat-label.js';
 import type { Thread } from '../types/thread.js';
 import { resolveOrchestratorDefaults } from './app-settings.js';
 import { createGlobalChat } from './global-workspace.js';
-import { listThreads, updateThread } from './thread-store.js';
+import { liveContinuationTip } from '../orchestrator/orchestrator-ancestor.js';
+import { listThreads, readThread, updateThread } from './thread-store.js';
 
 /**
  * Goal on `sourceRef` (list_org / the org chart show it). The turn reminder
@@ -17,13 +18,15 @@ function liveRoots(): Thread[] {
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
-/** The live Chief of Staff, if any. Never creates. */
+/**
+ * The live Chief of Staff, if any. Never creates. Quota failover copies the
+ * flag to each continuation, so follow the oldest live one to its chain tip —
+ * the same `liveContinuationTip` wakes and the org chart use.
+ */
 export function findRootOrchestrator(): Thread | null {
-  const roots = liveRoots();
-  // A quota continuation moves the flag to the new tip; prefer a chat that
-  // is not the source of another flagged continuation.
-  const continuedFrom = new Set(roots.map((t) => t.quotaContinuedFromId).filter(Boolean));
-  return roots.find((t) => !continuedFrom.has(t.id)) ?? roots[0] ?? null;
+  const first = liveRoots()[0];
+  if (!first) return null;
+  return liveContinuationTip(first, readThread) ?? first;
 }
 
 /**

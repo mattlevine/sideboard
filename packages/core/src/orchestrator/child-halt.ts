@@ -20,11 +20,11 @@ export function chatLink(thread: Pick<Thread, 'id' | 'title'>): string {
  * chat), plus `(via [P](…))` when X reached the coordinator through a worktree parent.
  */
 export function childWorktreeLabel(
-  child: Pick<Thread, 'id' | 'title' | 'sourceType' | 'repoPath'>,
+  child: Pick<Thread, 'id' | 'title'> & Partial<Pick<Thread, 'sourceType' | 'repoPath'>>,
   via?: Pick<Thread, 'id' | 'title'> | null,
 ): string {
   const viaText = via ? ` (via ${chatLink(via)})` : '';
-  const kind = isOrchestratorThread(child) ? 'orchestrator' : 'worktree';
+  const kind = isOrchestratorThread(child as Pick<Thread, 'sourceType' | 'repoPath'>) ? 'orchestrator' : 'worktree';
   return `child ${kind} ${chatLink(child)}${viaText}`;
 }
 

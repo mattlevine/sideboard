@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createEmptyThread, updateThread, writeThread } from '../store/thread-store.js';
+import { createEmptyThread, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import {
@@ -203,7 +203,9 @@ describe('child halt notice', () => {
     it('stops on a parent-link cycle without waking anyone', () => {
       const a = wt('a', null);
       const b = wt('b', a.id);
-      const looped = updateThread(a.id, { parentThreadId: b.id });
+      // updateThread refuses a cycle now; write one directly (data from before the guard).
+      const looped = { ...readThread(a.id)!, parentThreadId: b.id };
+      writeThread(looped);
       expect(halt(looped).fired).toBe(false);
       expect(halt(wt('c', b.id)).fired).toBe(false);
     });

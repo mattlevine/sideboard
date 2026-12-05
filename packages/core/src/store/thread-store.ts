@@ -263,10 +263,7 @@ export function createEmptyThread(
     queueAttachments: partial.queueAttachments ?? [],
     createdAt: ts,
     updatedAt: ts,
-    archivedAt:
-      typeof partial.archivedAt === 'string' && partial.archivedAt.trim()
-        ? partial.archivedAt.trim()
-        : undefined,
+    archivedAt: (typeof partial.archivedAt === 'string' && partial.archivedAt.trim()) || undefined,
     title: partial.title,
     ...(partial.tags !== undefined ? { tags: normalizeWorkspaceTags(partial.tags) } : {}),
     sourceType: partial.sourceType,

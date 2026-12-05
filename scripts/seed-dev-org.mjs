@@ -255,6 +255,8 @@ const releaseTip = orchestrator('Release', release.sourceRef, release.id, {
   quotaContinuedFromId: release.id,
   messages: [msg('user', 'claude hit a session/usage limit. Continue this chat on codex using the attached handoff.', 239), msg('agent', 'Picked up from the handoff. Notarization passed; changelog workspace is open.', 200)],
 });
+// Forward link, as quota failover writes it (wakes and the org chart follow these).
+save(readThread(release.id), { quotaContinuationIds: [releaseTip.id] });
 const legacy = orchestrator('Docs cleanup', 'Tidy the docs folder (an older orchestration chat with no parent).', null, {
   messages: [msg('user', 'Clean up the docs folder.', 2000), msg('agent', 'Done for now; one workspace left open.', 1990)],
 });

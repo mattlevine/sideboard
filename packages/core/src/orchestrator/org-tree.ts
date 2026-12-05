@@ -7,25 +7,30 @@
  * Rules:
  * - An orchestrator is an orchestration chat (`sourceType: 'orchestration'` or a
  *   Global chat). The Chief of Staff is the one flagged `rootOrchestrator`.
- * - A quota continuation (`quotaContinuedFromId`) is the same orchestrator on a
- *   new agent. The chain collapses into one node; the newest live member is
- *   the tip. A continuation never renders as a sub-orchestrator.
+ * - A quota continuation is the same orchestrator on a new agent. Chains follow
+ *   the forward links (`quotaContinuationIds`, plus links derived from
+ *   `quotaContinuedFromId` for chats continued before those existed) and
+ *   collapse into one node whose tip is `liveContinuationTip` — the same tip
+ *   wakes use. A continuation never renders as a sub-orchestrator.
  * - An orchestrator with no live orchestrator parent reports to the Chief of Staff
  *   (`implicitParent`). Existing parentless chats are not migrated in data.
  * - Workspaces are worktree chats grouped by checkout under the orchestrator that
- *   created them (walking fork parents, like `connectedOrchestrator`).
+ *   created them (`resolveOrchestratorAncestor`, the same walk wakes use).
  */
 import { visibleAgentBlock } from '../board/agent-block-view.js';
 import { normalizeWorktreePath } from '../git/worktree-labels.js';
+import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import type { Thread, ThreadStatus } from '../types/thread.js';
-
+import {
+  liveContinuationTip,
+  MAX_ORCHESTRATOR_ANCESTOR_HOPS,
+  quotaContinuations,
+  resolveOrchestratorAncestor,
+} from './orchestrator-ancestor.js';
 import { TOP_CHAT_LABEL } from './top-chat-label.js';
 
 export { wouldCreateParentCycle } from '../threads/parent-cycle.js';
 export * from './top-chat-label.js';
-
-/** Keep in sync with store/global-workspace GLOBAL_WORKSPACE_ID (that file imports Node). */
-const GLOBAL_WORKSPACE_ID = '__global__';
 
 /** Deepest orchestrator level below the Chief of Staff (top = 0, its reports = 1). */
 export const MAX_ORCHESTRATOR_DEPTH = 3;
@@ -55,6 +60,7 @@ export type OrgThread = Pick<
 > & {
   rootOrchestrator?: boolean;
   quotaContinuedFromId?: string | null;
+  quotaContinuationIds?: string[];
   messages?: Array<{ role: string; ts?: string; origin?: string }>;
 };
 
@@ -105,13 +111,8 @@ export interface OrgTreeNode {
   rollup: OrgRollup;
 }
 
-export function isOrgOrchestratorThread(
-  thread: Pick<Thread, 'sourceType' | 'repoPath'> | null | undefined,
-): boolean {
-  return Boolean(
-    thread && (thread.sourceType === 'orchestration' || thread.repoPath === GLOBAL_WORKSPACE_ID),
-  );
-}
+/** Same predicate as `store/orchestrator-thread.ts` (kept under the org-chart name). */
+export const isOrgOrchestratorThread = isOrchestratorThread;
 
 export function isRootOrchestratorThread(
   thread: (Pick<Thread, 'sourceType' | 'repoPath'> & { rootOrchestrator?: boolean }) | null | undefined,
@@ -152,19 +153,25 @@ function byCreated(a: OrgThread, b: OrgThread): number {
   return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
 }
 
-/** Oldest member of a quota-continuation chain (cycle-safe). */
-function chainHeadId(thread: OrgThread, byId: Map<string, OrgThread>): string {
-  let current = thread;
-  const seen = new Set<string>([current.id]);
-  for (let hop = 0; hop < 64; hop++) {
-    const fromId = current.quotaContinuedFromId?.trim();
-    if (!fromId || seen.has(fromId)) break;
-    const from = byId.get(fromId);
-    if (!from || !isOrgOrchestratorThread(from)) break;
-    seen.add(fromId);
-    current = from;
+/**
+ * Threads by id with complete forward links: stored `quotaContinuationIds`
+ * plus any chat whose `quotaContinuedFromId` points here (continued before
+ * forward links existed).
+ */
+function withForwardLinks(threads: readonly OrgThread[]): Map<string, OrgThread> {
+  const derived = new Map<string, string[]>();
+  for (const t of threads) {
+    const fromId = t.quotaContinuedFromId?.trim();
+    if (!fromId || fromId === t.id) continue;
+    derived.set(fromId, [...(derived.get(fromId) ?? []), t.id]);
   }
-  return current.id;
+  const byId = new Map<string, OrgThread>();
+  for (const t of threads) {
+    const extra = derived.get(t.id);
+    const links = extra ? [...new Set([...(t.quotaContinuationIds ?? []), ...extra])] : t.quotaContinuationIds;
+    byId.set(t.id, links === t.quotaContinuationIds ? t : { ...t, quotaContinuationIds: links });
+  }
+  return byId;
 }
 
 type Chain = {
@@ -180,26 +187,25 @@ type Chain = {
  * under it) when it exists, otherwise the parentless orchestrators.
  */
 export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
-  const byId = new Map<string, OrgThread>();
-  for (const t of threads) byId.set(t.id, t);
+  const byId = withForwardLinks(threads);
+  const find = (id: string) => byId.get(id);
 
-  // 1. Collapse quota chains.
-  const chainsByHead = new Map<string, OrgThread[]>();
+  // 1. Collapse quota chains along the forward links. A head is an orchestrator
+  //    no other orchestrator continues into (a looped chain falls back to its oldest).
+  const orchestrators = [...byId.values()].filter(isOrgOrchestratorThread).sort(byCreated);
+  const continued = new Set(orchestrators.flatMap((t) => t.quotaContinuationIds ?? []));
+  const heads = [
+    ...orchestrators.filter((t) => !continued.has(t.id)),
+    ...orchestrators.filter((t) => continued.has(t.id)),
+  ];
   const headOf = new Map<string, string>();
-  for (const t of threads) {
-    if (!isOrgOrchestratorThread(t)) continue;
-    const head = chainHeadId(t, byId);
-    headOf.set(t.id, head);
-    const list = chainsByHead.get(head) ?? [];
-    list.push(t);
-    chainsByHead.set(head, list);
-  }
   const chains = new Map<string, Chain>();
-  for (const [headId, members] of chainsByHead) {
-    members.sort(byCreated);
-    const liveMembers = members.filter(live);
-    if (liveMembers.length === 0) continue;
-    chains.set(headId, { headId, members, tip: liveMembers[liveMembers.length - 1]! });
+  for (const head of heads) {
+    if (headOf.has(head.id)) continue;
+    const members = [head, ...quotaContinuations(head, find).filter((m) => !headOf.has(m.id))].sort(byCreated);
+    for (const m of members) headOf.set(m.id, head.id);
+    const tip = liveContinuationTip(head, find) ?? (live(head) ? head : null);
+    if (tip) chains.set(head.id, { headId: head.id, members, tip });
   }
 
   // 2. Chief of Staff chain: any live member flagged; oldest wins.
@@ -241,9 +247,9 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
 
   // 4. Workspaces → owning orchestrator chain.
   const workspaceChats = new Map<string, OrgThread[]>(); // headId → chats
-  for (const t of threads) {
+  for (const t of byId.values()) {
     if (!live(t) || isOrgOrchestratorThread(t)) continue;
-    const owner = owningOrchestratorHead(t, byId, headOf);
+    const owner = owningOrchestratorHead(t, find, headOf);
     if (!owner || !chains.has(owner)) continue;
     const list = workspaceChats.get(owner) ?? [];
     list.push(t);
@@ -310,24 +316,14 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
     .map((id) => build(id, 1, null, new Set()));
 }
 
-/** Walk fork parents through worktree chats to the orchestrator that owns this workspace. */
+/** The orchestrator chain that owns this workspace — the same resolve wakes use. */
 function owningOrchestratorHead(
   thread: OrgThread,
-  byId: Map<string, OrgThread>,
+  find: (id: string) => OrgThread | undefined,
   headOf: Map<string, string>,
 ): string | null {
-  const seen = new Set<string>([thread.id]);
-  let current: OrgThread | undefined = thread;
-  for (let hop = 0; hop < 6 && current; hop++) {
-    const parentId = current.parentThreadId?.trim();
-    if (!parentId || seen.has(parentId)) return null;
-    seen.add(parentId);
-    const parent = byId.get(parentId);
-    if (!parent) return null;
-    if (isOrgOrchestratorThread(parent)) return headOf.get(parent.id) ?? null;
-    current = parent;
-  }
-  return null;
+  const r = resolveOrchestratorAncestor(thread, find);
+  return r.ok || r.reason === 'archived' ? (headOf.get(r.orchestrator.id) ?? null) : null;
 }
 
 function groupWorkspaces(chats: OrgThread[]): OrgWorkspace[] {
@@ -431,19 +427,19 @@ export function orgReportsToName(
   find: (id: string) => OrgThread | null | undefined,
 ): string | null {
   if (thread.rootOrchestrator) return null;
-  let head: OrgThread = thread;
-  const seen = new Set<string>([head.id]);
-  for (let hop = 0; hop < 64; hop++) {
-    const fromId = head.quotaContinuedFromId?.trim();
-    if (!fromId || seen.has(fromId)) break;
-    const from = find(fromId);
-    if (!from || !isOrgOrchestratorThread(from)) break;
-    seen.add(fromId);
-    head = from;
+  let current: OrgThread = thread;
+  const seen = new Set<string>([current.id]);
+  for (let hop = 0; hop < MAX_ORCHESTRATOR_ANCESTOR_HOPS; hop++) {
+    const parentId = current.parentThreadId?.trim();
+    if (!parentId || seen.has(parentId)) return null;
+    seen.add(parentId);
+    const parent = find(parentId);
+    if (!parent || !isOrgOrchestratorThread(parent)) return null;
+    // A quota continuation's parent link is its earlier self; keep climbing.
+    const earlierSelf =
+      parent.quotaContinuationIds?.includes(current.id) || current.quotaContinuedFromId === parent.id;
+    if (!earlierSelf) return parent.status === 'archived' ? null : orgDisplayName(parent);
+    current = parent;
   }
-  const parentId = head.parentThreadId?.trim();
-  if (!parentId || seen.has(parentId)) return null;
-  const parent = find(parentId);
-  if (!parent || parent.status === 'archived' || !isOrgOrchestratorThread(parent)) return null;
-  return orgDisplayName(parent);
+  return null;
 }
