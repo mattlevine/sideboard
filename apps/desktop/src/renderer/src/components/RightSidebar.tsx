@@ -74,6 +74,8 @@ interface Props {
   ) => void;
   /** Chat path click: switch to Files and highlight this folder. */
   revealDirectory?: { path: string; nonce: number } | null;
+  /** A header chip asked for a tab (Changes, Checks, Setup, Run). New `nonce` = new request. */
+  focusRequest?: RightSidebarFocus | null;
   /** Select another chat tab in this worktree (e.g. after creating one for setup). */
   onSelectChat?: (id: string, created?: Thread) => void;
   /** Notify parent so file tabs can show the same git markers. */
@@ -93,6 +95,12 @@ interface Props {
 
 type UpperTab = 'changes' | 'files' | 'checks';
 type LowerTab = 'setup' | 'run' | 'terminal';
+
+export interface RightSidebarFocus {
+  upper?: UpperTab;
+  lower?: LowerTab;
+  nonce: number;
+}
 
 interface RunScriptInfo {
   name: string;
@@ -235,6 +243,7 @@ export function RightSidebar({
   changesPath = null,
   onOpenFile,
   revealDirectory = null,
+  focusRequest = null,
   onSelectChat,
   onFileChanges,
   onAddReference,
@@ -242,7 +251,7 @@ export function RightSidebar({
   wakeOnGithubEdgesAllowed = false,
   sidebarToggle,
 }: Props) {
-  const [upper, setUpper] = useState<UpperTab>('files');
+  const [upper, setUpper] = useState<UpperTab>(() => focusRequest?.upper ?? 'files');
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewMenuOpen, setReviewMenuOpen] = useState(false);
   const reviewBtnRef = useRef<HTMLButtonElement>(null);
@@ -253,6 +262,7 @@ export function RightSidebar({
   } | null>(null);
   const [lower, setLower] = useState<LowerTab>(
     () =>
+      focusRequest?.lower ??
       readRightSidebarLower(thread.worktreePath) ??
       (!thread.cowboy && thread.messages.length === 0 ? 'setup' : 'run'),
   );
@@ -355,6 +365,26 @@ export function RightSidebar({
     setUpper('files');
     setFilter('');
   }, [revealDirectory]);
+
+  // Setup / Run / Terminal is a thin tab strip until something is live there or
+  // the person opens a tab, so an idle workspace gives the column to Files / Changes.
+  const runsLive = Boolean(thread.devPort) || (thread.activeRuns?.length ?? 0) > 0;
+  const [lowerCollapsed, setLowerCollapsed] = useState(
+    () => !runsLive && lower !== 'terminal' && !focusRequest?.lower,
+  );
+  useEffect(() => {
+    if (runsLive || setupRunning) setLowerCollapsed(false);
+  }, [runsLive, setupRunning]);
+  const selectLower = useCallback((tab: LowerTab) => {
+    setLower(tab);
+    setLowerCollapsed(false);
+  }, []);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    if (focusRequest.upper) setUpper(focusRequest.upper);
+    if (focusRequest.lower) selectLower(focusRequest.lower);
+  }, [focusRequest, selectLower]);
 
   useEffect(() => {
     writeRightSidebarLower(worktreeKey, lower);
@@ -1735,29 +1765,29 @@ export function RightSidebar({
         </div>
       </div>
 
-      <div className="right-lower">
+      <div className={`right-lower${lowerCollapsed ? ' is-collapsed' : ''}`}>
         <div className="right-tabs lower-tabs">
           <div className="lower-tabs-scroll">
             <button
               type="button"
-              className={`${lower === 'setup' ? 'active' : ''}${setupRunning ? ' is-live' : ''}`}
-              onClick={() => setLower('setup')}
+              className={`${lower === 'setup' && !lowerCollapsed ? 'active' : ''}${setupRunning ? ' is-live' : ''}`}
+              onClick={() => selectLower('setup')}
             >
               Setup
             </button>
             <button
               type="button"
-              className={`${lower === 'run' ? 'active' : ''}${
+              className={`${lower === 'run' && !lowerCollapsed ? 'active' : ''}${
                 (thread.activeRuns?.length ?? 0) > 0 ? ' is-live' : ''
               }`}
-              onClick={() => setLower('run')}
+              onClick={() => selectLower('run')}
             >
               Run
             </button>
             <button
               type="button"
-              className={lower === 'terminal' ? 'active' : ''}
-              onClick={() => setLower('terminal')}
+              className={lower === 'terminal' && !lowerCollapsed ? 'active' : ''}
+              onClick={() => selectLower('terminal')}
             >
               Terminal
             </button>
@@ -1788,6 +1818,19 @@ export function RightSidebar({
               void openRunConfig();
             }}
           />
+          {!lowerCollapsed && !runsLive && !setupRunning ? (
+            <button
+              type="button"
+              className="icon-btn right-lower-collapse"
+              title="Collapse to tabs"
+              aria-label="Collapse Setup, Run, and Terminal"
+              onClick={() => setLowerCollapsed(true)}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+                <path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          ) : null}
         </div>
 
         <div className="right-lower-body">

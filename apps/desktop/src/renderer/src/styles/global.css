@@ -1174,6 +1174,12 @@ body.resizing-panels webview {
   max-width: 85%;
 }
 
+.right-column-host.is-split {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+}
+
 .right-column-host.is-maximized {
   position: fixed;
   inset: 0;
@@ -9329,6 +9335,107 @@ button.linkish:hover {
   display: flex;
   flex-direction: column;
   overflow: visible;
+}
+
+/* Idle Setup / Run / Terminal is just its tab strip; the column goes to Files / Changes. */
+.right-lower.is-collapsed {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.right-lower.is-collapsed > .right-lower-body {
+  display: none;
+}
+
+.right-lower.is-collapsed > .lower-tabs {
+  border-bottom: none;
+}
+
+.right-lower-collapse {
+  align-self: center;
+  width: 24px;
+  height: 24px;
+  color: var(--muted);
+}
+
+/* Chat header: the closed workspace sidebar's state as chips (RightSidebarSummary). */
+.right-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.right-summary-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.right-summary-chip:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.right-summary-chip.is-err {
+  color: var(--err);
+}
+
+.right-summary-add {
+  color: var(--ok);
+}
+
+.right-summary-del {
+  color: var(--err);
+}
+
+.right-summary-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--muted);
+}
+
+.right-summary-dot.is-ok {
+  background: var(--ok);
+}
+
+.right-summary-dot.is-err {
+  background: var(--err);
+}
+
+.right-summary-dot.is-live {
+  background: var(--accent);
+  animation: artifact-log-pulse 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .right-summary-dot.is-live {
+    animation: none;
+  }
+}
+
+/* The PR pill keeps its state colors; only the hover-card sizing changes. */
+.right-summary .worktree-hover-card-btn.is-compact {
+  max-width: none;
+  margin-left: 4px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .right-tabs {

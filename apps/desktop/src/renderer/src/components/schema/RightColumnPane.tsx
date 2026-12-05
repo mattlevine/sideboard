@@ -68,6 +68,8 @@ export interface RightColumnFilePicker {
 interface Props {
   tabs: RightPaneContent[];
   activeId: string | null;
+  /** The workspace sidebar is open beside it: share the space 50/50 with the chat, no drag handle. */
+  split?: boolean;
   width?: number;
   onWidthChange?: (width: number) => void;
   /** Fired when the user finishes resizing (mouseup / keyboard). */
@@ -106,6 +108,7 @@ export function RightColumnPane({
   filePicker = null,
   onFilePickerChange,
   onRequestFilesTab,
+  split = false,
 }: Props) {
   const [maximized, setMaximized] = useState(false);
   const active = tabs.find((t) => t.id === activeId) ?? tabs[0] ?? null;
@@ -218,8 +221,8 @@ export function RightColumnPane({
 
   return (
     <div
-      className={`right-column-host${maximized ? ' is-maximized' : ''}`}
-      style={maximized ? undefined : { width: clamped }}
+      className={`right-column-host${maximized ? ' is-maximized' : ''}${split && !maximized ? ' is-split' : ''}`}
+      style={maximized || split ? undefined : { width: clamped }}
       onMouseDown={(e) => {
         if (maximized && e.target === e.currentTarget) {
           setMaximized(false);
@@ -232,7 +235,7 @@ export function RightColumnPane({
         aria-modal={maximized ? true : undefined}
         aria-label={maximized ? active.title : undefined}
       >
-        {!maximized && onWidthChange ? (
+        {!maximized && !split && onWidthChange ? (
           <PanelResizeHandle
             edge="left"
             value={clamped}

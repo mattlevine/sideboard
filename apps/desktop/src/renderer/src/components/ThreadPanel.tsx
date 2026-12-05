@@ -275,6 +275,8 @@ interface Props {
   fileChanges?: Record<string, { status: string; additions?: number; deletions?: number }>;
   leftSidebarToggle?: ReactNode;
   rightSidebarToggle?: ReactNode;
+  /** The workspace sidebar is showing beside an open artifact: chat and artifact split 50/50. */
+  artifactSplit?: boolean;
   /** Rendered under the tab strip (orchestrator child-thread chips). */
   belowTabs?: ReactNode;
   /** Open Automations with this prompt filled in. Shown after a turn settles. */
@@ -361,6 +363,7 @@ export function ThreadPanel({
   fileChanges = {},
   leftSidebarToggle,
   rightSidebarToggle,
+  artifactSplit = false,
   belowTabs,
   onScheduleThis,
 }: Props) {
@@ -1941,6 +1944,17 @@ export function ThreadPanel({
     );
   }
 
+  // The workspace sidebar was beside the artifact (50/50) and just closed: stay 50/50
+  // in the wider space instead of snapping to the saved width. Not saved; dragging still resizes.
+  const prevArtifactSplit = useRef(artifactSplit);
+  useLayoutEffect(() => {
+    const was = prevArtifactSplit.current;
+    prevArtifactSplit.current = artifactSplit;
+    if (was && !artifactSplit) {
+      setArtifactWidth(firstOpenRightColumnWidth(workspaceRef.current?.clientWidth ?? 0));
+    }
+  }, [artifactSplit]);
+
   // Restore per-chat pane before paint so sidebar-collapse sees the new chat's
   // pane (not the previous chat's) when switching threads.
   useLayoutEffect(() => {
@@ -3066,6 +3080,7 @@ export function ThreadPanel({
             filePicker={filePicker}
             onFilePickerChange={setFilePicker}
             onRequestFilesTab={requestFilesTab}
+            split={artifactSplit}
           />
         ) : null}
       </div>
