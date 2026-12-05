@@ -12226,6 +12226,18 @@ body:has(.update-banner) .team-toast-stack {
   color: var(--muted);
 }
 
+/* Orchestrator rows (Needs you only — never on the board columns). */
+.needs-you-orchestrator {
+  flex-shrink: 0;
+  font-size: var(--text-2xs);
+  line-height: 1.25;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--bg);
+}
+
 .needs-you-kind {
   color: var(--blocked);
   letter-spacing: 0.04em;

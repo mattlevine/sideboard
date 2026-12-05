@@ -38,6 +38,8 @@ function needsYouKindLabel(source: NeedsYouChat<Thread>['source']): string {
       return 'Question';
     case 'decision':
       return 'Decision';
+    case 'error':
+      return 'Error';
   }
 }
 
@@ -45,7 +47,10 @@ function needsYouKindLabel(source: NeedsYouChat<Thread>['source']): string {
 function needsYouPlace(
   thread: Thread,
   workspaces: Workspace[],
+  orchestrator = false,
 ): { worktree: string; chat: string; project: string } {
+  // An orchestrator has no checkout: "Orchestrators · <title>", like its breadcrumb.
+  if (orchestrator) return { worktree: 'Orchestrators', chat: threadDisplayTitle(thread), project: '' };
   const anchor = worktreeAnchorLabel([thread]);
   const chat = threadDisplayTitle(thread);
   const project = workspaceName(thread.repoPath, workspaces);
@@ -221,7 +226,7 @@ function NeedsYouRow({
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
-  const place = needsYouPlace(row.thread, workspaces);
+  const place = needsYouPlace(row.thread, workspaces, row.orchestrator);
   const worktreeName = place.worktree;
   const chatName = place.chat;
   const answer = row.answer;
@@ -290,8 +295,9 @@ function NeedsYouRow({
       : '';
 
   return (
-    <article className="board-card needs-you-card is-blocked">
+    <article className={`board-card needs-you-card is-blocked${row.orchestrator ? ' is-orchestrator' : ''}`}>
       <div className="needs-you-kicker">
+        {row.orchestrator ? <span className="needs-you-orchestrator">Orchestrator</span> : null}
         <span className="needs-you-kind">{needsYouKindLabel(row.source)}</span>
         <span className="needs-you-sep" aria-hidden>·</span>
         <span>{relativeTime(row.at)}</span>

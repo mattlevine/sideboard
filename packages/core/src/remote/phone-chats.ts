@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { classifyWorktreeListBadges, groupHomeBoardWorktrees, issueBlockedByIds, personNeedsYouBlock } from '../board/home-board.js';
+import { orchestratorErrorNeedsYou } from '../board/needs-you-orchestrator.js';
 import { workspaceRowLabel, workspaceTagsFromGroup, worktreeAnchorLabel } from '../git/worktree-labels.js';
 import {
   isAcpHarnessId,
@@ -97,8 +98,10 @@ export interface PhoneChatSummary {
   prUrl?: string;
   prNumber?: string;
   prStatus?: string;
-  /** Person wait (permission, ask, plan, decision) — not a reported notify_orchestrator wake. */
+  /** Person wait (permission, ask, plan, decision), or an orchestrator that errored. Not a reported wake. */
   needsYou?: boolean;
+  /** An orchestration chat, so a Needs you row can say so. */
+  orchestrator?: boolean;
   blockedReason?: string;
   /** ask_user choices. Present only when the row can answer without opening the chat. */
   ask?: PhoneListAsk;
@@ -106,10 +109,7 @@ export interface PhoneChatSummary {
   permission?: PhonePermissionView;
   /** Plan approval. Approve sends `text` and turns plan mode off. */
   plan?: PhoneListPlan;
-  /**
-   * Artifact acknowledge or schema form. Present only when the agent marked
-   * needs_decision. The row clears it without opening the chat.
-   */
+  /** Artifact acknowledge or schema form (needs_decision). The row clears it without opening the chat. */
   decision?: PhoneListDecision;
   /** Why the last turn stopped. Set only while the chat is in error. */
   lastError?: string;
@@ -284,10 +284,7 @@ export interface PhoneSidebar {
   projects: PhoneProject[];
   /** Account settings for a new orchestration chat and a new worktree agent. */
   defaults?: PhoneAccountDefaults;
-  /**
-   * Open PRs waiting on this person's review (`list_prs` queue=mine).
-   * Present after the first poll, including when the list is empty.
-   */
+  /** Open PRs waiting on this person's review (`list_prs` queue=mine). Present after the first poll, even when empty. */
   reviews?: PhoneReviewPr[];
   reviewsError?: string;
   reviewsReady?: boolean;
@@ -578,7 +575,8 @@ function listAsk(questions: Array<{ question: string; header?: string; options: 
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
 function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision'> {
   const block = personNeedsYouBlock(thread);
-  if (!block) return {};
+  const failed = !block && isGlobalThread(thread) ? orchestratorErrorNeedsYou(thread) : null;
+  if (!block) return failed ? { needsYou: true, blockedReason: failed.reason } : {};
   const base = { needsYou: true as const, blockedReason: block.reason };
   if (block.source === 'decision' && block.decision) {
     return { ...base, decision: phoneListDecision(block.decision) };
@@ -619,6 +617,7 @@ function summarize(thread: Thread): PhoneChatSummary {
     ...(pr?.number ? { prNumber: pr.number } : {}),
     ...(pr?.status ? { prStatus: pr.status } : {}),
     ...needsYouFields(thread),
+    ...(isGlobalThread(thread) ? { orchestrator: true } : {}),
     ...lastErrorField(thread),
   };
 }
