@@ -5420,6 +5420,29 @@ button.worktree-hover-card-title:hover {
   color: #9cdcfe;
 }
 
+/* Hover cards: the PR pill sits at the right of the git line. It shrinks before
+   the slug does; a long status (`Behind <base>`) ellipsizes (full text in title). */
+.worktree-hover-card-btn.is-compact {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  margin-left: auto;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.worktree-hover-card-btn.is-compact .worktree-hover-card-btn-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.worktree-hover-card-btn.is-compact + .worktree-hover-card-status {
+  margin-left: 0;
+}
+
 /* PR lifecycle colors on the same Create-PR-shaped button. */
 .worktree-hover-card-btn.open,
 .worktree-hover-card-btn.behind {

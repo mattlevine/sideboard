@@ -17,7 +17,7 @@ import { HoverCard } from './HoverCard';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { isGlobalThread } from '../lib/global-workspace';
-import { WorktreeCardFooter, WorktreeCardTopLive } from './WorktreeCardParts';
+import { WorktreeCardFooter, WorktreeCardPrButton, WorktreeCardTopLive } from './WorktreeCardParts';
 import '../styles/chat-preview.css';
 
 type Prefer = 'below' | 'right';
@@ -268,7 +268,21 @@ export function ChatPreviewCardBody({
       }}
     >
       {/* Keyed by workspace: switching to a sibling row in another workspace never shows the last one's git or PR. */}
-      {worktree ? <WorktreeCardTopLive key={thread.worktreePath} thread={thread} /> : null}
+      {worktree ? (
+        <WorktreeCardTopLive
+          key={thread.worktreePath}
+          thread={thread}
+          pr={
+            <WorktreeCardPrButton
+              thread={prThread}
+              open
+              compact
+              onOpenPr={() => worktree.onOpenPr(prThread.id)}
+              onPrRequested={worktree.onPrRequested}
+            />
+          }
+        />
+      ) : null}
       <div className="chat-preview-head">
         <ThreadStatusIcon status={model.status} blockedReason={model.blockedReason} />
         <span className="chat-preview-title" title={model.title}>
@@ -298,7 +312,7 @@ export function ChatPreviewCardBody({
           key={thread.worktreePath}
           thread={prThread}
           group={worktree.group}
-          open
+          hidePr
           activityAt={thread.updatedAt}
           onOpenPr={() => worktree.onOpenPr(prThread.id)}
           onPrRequested={worktree.onPrRequested}
