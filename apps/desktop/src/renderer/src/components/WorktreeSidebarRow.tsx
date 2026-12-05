@@ -144,6 +144,12 @@ export function WorktreeSidebarRow({
     }, 120);
   }
 
+  /** A click opened the workspace's chat (or PR): hide the card now so it does not cover it. */
+  function closeGitCardNow() {
+    clearTimer(gitCloseTimer);
+    setGitCardOpenState(false);
+  }
+
   useEffect(() => {
     return () => {
       clearTimer(gitCloseTimer);
@@ -239,6 +245,8 @@ export function WorktreeSidebarRow({
         }}
         onClick={(e) => {
           if (archiving) return;
+          // Opening the workspace's chat: hide the git hover card at once so it does not cover it.
+          if (!orch) closeGitCardNow();
           const additive = e.metaKey || e.ctrlKey || e.shiftKey;
           if (onParentClick && !additive) {
             onParentClick();
@@ -375,11 +383,11 @@ export function WorktreeSidebarRow({
               additions={stat?.additions ?? 0}
               deletions={stat?.deletions ?? 0}
               onOpen={() => {
-                setGitCardOpen(false);
+                closeGitCardNow();
                 onSelect(primary.id, false);
               }}
               onOpenPr={() => {
-                setGitCardOpen(false);
+                closeGitCardNow();
                 onOpenPr?.(primary.id);
               }}
               onKeepOpen={setGitCardOpen}

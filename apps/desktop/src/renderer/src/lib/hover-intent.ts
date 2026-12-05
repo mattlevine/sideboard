@@ -18,8 +18,6 @@ export interface HoverIntentTimers {
 export interface HoverIntentState<P> {
   key: string | null;
   payload: P | null;
-  /** Opened by click: stays until clicked again, Esc, ×, or an outside click. */
-  pinned: boolean;
 }
 
 export interface HoverIntent<P> {
@@ -30,19 +28,17 @@ export interface HoverIntent<P> {
   leaveTrigger(key: string): void;
   enterCard(): void;
   leaveCard(): void;
-  /** Click: pin this key open, or unpin-and-close when it is already pinned. */
-  togglePin(key: string, payload: P): void;
+  /** Esc, ×, an outside click, or a click that opened what the card shows. */
   close(): void;
   /** Drop a pending open (wheel scroll moved rows under a still pointer). */
   cancelPending(): void;
   /**
-   * The trigger's owner went away (a message unmounted mid-hover, pinned or
-   * not). Close the card and drop a pending open when its payload matches.
+   * The trigger's owner went away (a message unmounted mid-hover). Close the card and drop a pending open when its payload matches.
    */
   release(match: (payload: P) => boolean): void;
 }
 
-const CLOSED = { key: null, payload: null, pinned: false } as const;
+const CLOSED = { key: null, payload: null } as const;
 
 const realTimers: HoverIntentTimers = {
   set: (fn, ms) => setTimeout(fn, ms),
@@ -55,8 +51,7 @@ export function createHoverIntent<P>(opts?: {
   timers?: HoverIntentTimers;
   /**
    * False once a payload's trigger is gone (its anchor left the DOM). A stale
-   * card is treated as closed on the next hover or click, so a pin whose row
-   * unmounted cannot block every other trigger, and a leftover card cannot
+   * card is treated as closed on the next hover, so a leftover card cannot
    * make the next hover skip the delay.
    */
   isLive?: (payload: P) => boolean;
@@ -72,13 +67,7 @@ export function createHoverIntent<P>(opts?: {
   const listeners = new Set<() => void>();
 
   function emit(next: HoverIntentState<P>) {
-    if (
-      next.key === state.key &&
-      next.payload === state.payload &&
-      next.pinned === state.pinned
-    ) {
-      return;
-    }
+    if (next.key === state.key && next.payload === state.payload) return;
     state = next;
     for (const l of listeners) l();
   }
@@ -118,15 +107,11 @@ export function createHoverIntent<P>(opts?: {
     },
     enterTrigger(key, payload) {
       dropStale();
-      if (state.pinned) {
-        if (state.key === key) clearClose();
-        return;
-      }
       clearClose();
       if (state.key != null) {
         // A card is showing (or in its close grace): switch without the delay.
         clearOpen();
-        emit({ key, payload, pinned: false });
+        emit({ key, payload });
         return;
       }
       if (pendingKey === key) return;
@@ -137,28 +122,18 @@ export function createHoverIntent<P>(opts?: {
         openTimer = null;
         pendingKey = null;
         pendingPayload = null;
-        emit({ key, payload, pinned: false });
+        emit({ key, payload });
       }, openDelay);
     },
     leaveTrigger(key) {
       if (pendingKey === key) clearOpen();
-      if (state.key === key && !state.pinned) scheduleClose();
+      if (state.key === key) scheduleClose();
     },
     enterCard() {
       clearClose();
     },
     leaveCard() {
-      if (state.key != null && !state.pinned) scheduleClose();
-    },
-    togglePin(key, payload) {
-      dropStale();
-      clearOpen();
-      clearClose();
-      if (state.pinned && state.key === key) {
-        emit(CLOSED);
-        return;
-      }
-      emit({ key, payload, pinned: true });
+      if (state.key != null) scheduleClose();
     },
     close() {
       clearOpen();

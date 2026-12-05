@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Clicking a chat link or row closes its hover card, so the chat it opens is not covered. A click before the card appears cancels it. The workspace hover card also closes immediately when you click its row, or open a chat or PR from it.
+- Tool-call details open on hover or keyboard focus only, like the chat preview. A click no longer pins them. They stay open while the pointer is on them, so their text can still be selected and copied.
+
 ## [0.1.366] - 2026-12-04
 
 ### Added
