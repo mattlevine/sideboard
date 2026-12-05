@@ -16,6 +16,7 @@ import { shouldShowStreamingTurn } from '../lib/visible-follow-up-queue';
 import { HoverCard } from './HoverCard';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
+import { isGlobalThread } from '../lib/global-workspace';
 import '../styles/chat-preview.css';
 
 type Prefer = 'below' | 'right';
@@ -132,6 +133,25 @@ function CardTranscript({ thread, status, onOpenThread }: { thread: Thread; stat
   );
 }
 
+/** The chat view's empty state (same mark and heading), for a hover card: no composer, so it says to click. */
+function ChatHoverEmpty({ thread }: { thread: Thread }) {
+  const heading =
+    thread.sourceType === 'orchestration' || isGlobalThread(thread)
+      ? 'What should we orchestrate?'
+      : thread.cowboy
+        ? 'What are you changing on main?'
+        : 'What are you working on?';
+  return (
+    <div className="chat-empty">
+      <div className="chat-empty-mark" aria-hidden>
+        <span className="chat-empty-cube" />
+      </div>
+      <h3>{heading}</h3>
+      <p>Click to open the chat and send the first message.</p>
+    </div>
+  );
+}
+
 /** Links and controls inside a hover card keep their own action; so does a text selection. */
 function clickOpensChat(e: ReactMouseEvent): boolean {
   if ((e.target as Element).closest('a, button, input, textarea, select, summary, [role="button"]')) return false;
@@ -180,7 +200,9 @@ export function ChatHoverTranscript({
         }}
       >
         <NoChatPreview>
-          {full ? (
+          {full && full.messages.length === 0 && live.parts.length === 0 && !live.output ? (
+            <ChatHoverEmpty thread={thread} />
+          ) : full ? (
             <CardTranscript thread={full} status={thread.status} onOpenThread={onOpenThread} />
           ) : reply.reply ? (
             // The latest reply from the list row until the transcript lands.
@@ -188,7 +210,7 @@ export function ChatHoverTranscript({
               <MarkdownMessage text={reply.reply} threadId={thread.id} worktreePath={thread.worktreePath} />
             </div>
           ) : (
-            <p className="chat-preview-empty">{reply.replyLoading ? 'Loading…' : 'No messages yet.'}</p>
+            reply.replyLoading ? <p className="chat-preview-empty">Loading…</p> : <ChatHoverEmpty thread={thread} />
           )}
         </NoChatPreview>
       </div>
