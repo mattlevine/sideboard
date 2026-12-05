@@ -382,14 +382,6 @@ export function WorktreeSidebarRow({
                 onOpenPr?.(primary.id);
               }}
               onKeepOpen={setGitCardOpen}
-              onPeek={
-                preview.peek
-                  ? () => {
-                      setGitCardOpen(false);
-                      preview.peek?.(primary.id);
-                    }
-                  : undefined
-              }
             />
           ) : null}
         </div>

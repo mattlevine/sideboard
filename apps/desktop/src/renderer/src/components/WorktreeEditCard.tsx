@@ -130,7 +130,6 @@ export function WorktreeEditCard({
   onOpen,
   onKeepOpen,
   onOpenPr,
-  onPeek,
 }: {
   open: boolean;
   anchorRef: RefObject<HTMLElement | null>;
@@ -144,8 +143,6 @@ export function WorktreeEditCard({
   onOpen: () => void;
   onKeepOpen: (v: boolean) => void;
   onOpenPr?: () => void;
-  /** Read the chat beside the current one without leaving it. */
-  onPeek?: () => void;
 }) {
   const showCost = useShowCost();
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -355,11 +352,6 @@ export function WorktreeEditCard({
             {prBusy ? 'Creating…' : 'Create PR'}
           </button>
         )}
-        {onPeek ? (
-          <button type="button" className="chat-preview-btn" title="Read it here without leaving this chat" onClick={onPeek}>
-            Peek
-          </button>
-        ) : null}
         <div className="worktree-hover-card-meta">
           {spend ? (
             <span className="worktree-hover-card-usage" title={spend.tooltip}>
