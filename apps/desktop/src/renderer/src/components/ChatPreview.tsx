@@ -324,6 +324,7 @@ export function ChatPreviewCardBody({
           key={thread.worktreePath}
           thread={thread}
           agent={thread}
+          prUrl={prThread.prUrl}
           pr={
             <WorktreeCardPrButton
               thread={prThread}
