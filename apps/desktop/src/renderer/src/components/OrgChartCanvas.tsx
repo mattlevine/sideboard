@@ -9,8 +9,10 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { createDeferredClick } from '../lib/deferred-click';
 import {
   clampOrgPan,
+  doubleClickZoom,
   fitOrgView,
   ORG_DRAG_THRESHOLD,
   ORG_ZOOM_MAX,
@@ -18,7 +20,6 @@ import {
   ORG_ZOOM_STEP,
   wheelZoomFactor,
   zoomOrgViewAt,
-  zoomOrgViewToBox,
   type OrgView,
   type Size,
 } from '../lib/org-chart-zoom';
@@ -31,11 +32,19 @@ const CONTROLS = '.orgc-zoom-controls';
  * at Fit and re-fits on resize or expand/collapse until the person zooms or
  * pans; Fit goes back. State lives while the page is open.
  *
- * Pinch / ctrl+wheel / ⌘ +−0 (focused) zoom around the cursor; wheel and drag
- * pan; a drag past ORG_DRAG_THRESHOLD is not a click. Double-click empty space
- * in a subtree zooms to it.
+ * Pinch / ctrl+wheel / ⌘ +−0 (focused) zoom around the cursor; double-click
+ * anywhere zooms one step in (Option: out). Wheel and drag pan; a drag past
+ * ORG_DRAG_THRESHOLD is not a click. A card's open waits out the double-click
+ * window, so the first click of a double-click never opens it — cards call the
+ * `open` passed to `children`.
  */
-export function OrgChartCanvas({ children }: { children: ReactNode }) {
+export function OrgChartCanvas({
+  onOpen,
+  children,
+}: {
+  onOpen: (id: string) => void;
+  children: (open: (id: string) => void) => ReactNode;
+}) {
   const viewport = useRef<HTMLDivElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrgView>({ x: 0, y: 0, scale: 1 });
@@ -43,6 +52,16 @@ export function OrgChartCanvas({ children }: { children: ReactNode }) {
   const fit = useRef(true);
   const drag = useRef<{ id: number; x: number; y: number; view: OrgView; moved: boolean } | null>(null);
   const swallowClick = useRef(false);
+  const deferred = useRef(createDeferredClick());
+  /** Click count of the click being handled (set in capture, before the card's onClick). */
+  const clickDetail = useRef(0);
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const open = useCallback((id: string) => {
+    deferred.current.click(() => onOpenRef.current(id), clickDetail.current);
+  }, []);
+  // Leaving the page drops a pending open.
+  useEffect(() => () => deferred.current.cancel(), []);
 
   const sizes = useCallback((): { content: Size; port: Size } | null => {
     const v = viewport.current;
@@ -145,30 +164,26 @@ export function OrgChartCanvas({ children }: { children: ReactNode }) {
     if (d.moved) swallowClick.current = true;
     drag.current = null;
   };
-  // A drag that ends over a card must not open it.
+  // A drag that ends over a card must not open it; the second click of a
+  // double-click does nothing but the zoom (cards and toggles alike).
   const onClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (!swallowClick.current) return;
+    clickDetail.current = e.detail;
+    const inControls = (e.target as HTMLElement).closest(CONTROLS);
+    if (!swallowClick.current && (e.detail < 2 || inControls)) return;
+    if (swallowClick.current || e.detail >= 2) deferred.current.cancel();
     swallowClick.current = false;
     e.preventDefault();
     e.stopPropagation();
   };
 
   const onDoubleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement;
-    if (target.closest(`button, a, ${CONTROLS}`)) return;
-    const node = target.closest('.orgc-node');
     const v = viewport.current;
-    if (!node || !v) return;
-    const nodeRect = node.getBoundingClientRect();
-    const portRect = v.getBoundingClientRect();
-    // Screen rect → layer (content) px.
-    const box = {
-      x: (nodeRect.left - portRect.left - view.x) / view.scale,
-      y: (nodeRect.top - portRect.top - view.y) / view.scale,
-      width: nodeRect.width / view.scale,
-      height: nodeRect.height / view.scale,
-    };
-    apply(zoomOrgViewToBox(box, { width: v.clientWidth, height: v.clientHeight }), { manual: true, animate: true });
+    if (!v || (e.target as HTMLElement).closest(CONTROLS)) return;
+    e.preventDefault();
+    deferred.current.cancel();
+    const rect = v.getBoundingClientRect();
+    const at = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    apply((prev) => doubleClickZoom(prev, at, e.altKey), { manual: true, animate: true });
   };
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -187,7 +202,7 @@ export function OrgChartCanvas({ children }: { children: ReactNode }) {
       ref={viewport}
       className="org-chart-viewport"
       tabIndex={0}
-      aria-label="Org chart. Drag or scroll to pan; pinch, Control-scroll or Command plus and minus to zoom; Command 0 to fit."
+      aria-label="Org chart. Drag or scroll to pan; double-click, pinch, Control-scroll or Command plus and minus to zoom (Option-double-click zooms out); Command 0 to fit."
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
@@ -201,7 +216,7 @@ export function OrgChartCanvas({ children }: { children: ReactNode }) {
         className={`org-chart-layer${animate ? ' is-animating' : ''}`}
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
       >
-        {children}
+        {children(open)}
       </div>
       <div className="orgc-zoom-controls" role="group" aria-label="Zoom">
         <button

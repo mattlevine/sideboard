@@ -79,22 +79,12 @@ export function clampOrgPan(view: OrgView, content: Size, viewport: Size, keep =
   };
 }
 
-/**
- * Zoom so the box (content px, e.g. a card's subtree) fills the viewport, up to
- * 100% (never past ORG_ZOOM_MAX), aligned to the top so the card is on screen.
- */
-export function zoomOrgViewToBox(
-  box: { x: number; y: number; width: number; height: number },
-  viewport: Size,
-  padding = ORG_FIT_PADDING,
-): OrgView {
-  const scale = clampZoom(
-    Math.min(1, (viewport.width - padding * 2) / Math.max(1, box.width), (viewport.height - padding * 2) / Math.max(1, box.height)),
-  );
-  const x = viewport.width / 2 - (box.x + box.width / 2) * scale;
-  const fitsV = box.height * scale <= viewport.height - padding * 2;
-  const y = fitsV ? viewport.height / 2 - (box.y + box.height / 2) * scale : padding - box.y * scale;
-  return { scale, x, y };
+/** Double-click zoom step (Option/Alt zooms out by the same step). */
+export const ORG_DBLCLICK_STEP = 1.5;
+
+/** Double-click: one step in (or out) around the cursor. */
+export function doubleClickZoom(view: OrgView, at: { x: number; y: number }, out: boolean): OrgView {
+  return zoomOrgViewAt(view, view.scale * (out ? 1 / ORG_DBLCLICK_STEP : ORG_DBLCLICK_STEP), at);
 }
 
 /** Wheel delta → zoom factor (pinch on a trackpad arrives as ctrl+wheel). */

@@ -211,10 +211,12 @@ export function OrgChartView({
       {layout.roots.length === 0 ? (
         <div className="org-chart-empty thread-meta">No orchestrators yet. Open the Chief of Staff to start one.</div>
       ) : (
-        <OrgChartCanvas>
-          <div className="orgc-tree">
-            <OrgLevel cards={layout.roots} onOpen={onOpenThread} onToggle={toggle} />
-          </div>
+        <OrgChartCanvas onOpen={onOpenThread}>
+          {(open) => (
+            <div className="orgc-tree">
+              <OrgLevel cards={layout.roots} onOpen={open} onToggle={toggle} />
+            </div>
+          )}
         </OrgChartCanvas>
       )}
     </section>

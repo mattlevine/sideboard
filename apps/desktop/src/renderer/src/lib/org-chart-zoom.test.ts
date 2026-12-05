@@ -8,7 +8,8 @@ import {
   ORG_ZOOM_MIN,
   wheelZoomFactor,
   zoomOrgViewAt,
-  zoomOrgViewToBox,
+  doubleClickZoom,
+  ORG_DBLCLICK_STEP,
 } from './org-chart-zoom';
 
 const port = { width: 1000, height: 600 };
@@ -80,7 +81,7 @@ describe('zoom', () => {
   });
 });
 
-describe('pan and subtree zoom', () => {
+describe('pan and double-click zoom', () => {
   it('keeps part of the chart on screen while panning', () => {
     const content = { width: 2000, height: 1000 };
     const gone = clampOrgPan({ x: 5000, y: -5000, scale: 1 }, content, port, 80);
@@ -90,13 +91,20 @@ describe('pan and subtree zoom', () => {
     expect(clampOrgPan(fine, content, port, 80)).toEqual(fine);
   });
 
-  it('zooms to a subtree box, capped at 100%', () => {
-    const small = zoomOrgViewToBox({ x: 1000, y: 200, width: 240, height: 300 }, port, 20);
-    expect(small.scale).toBe(1);
-    // Box centre lands at viewport centre.
-    expect(small.x + (1000 + 120) * small.scale).toBeCloseTo(500);
-    const tall = zoomOrgViewToBox({ x: 0, y: 100, width: 960, height: 5000 }, port, 20);
-    expect(tall.scale).toBe(ORG_ZOOM_MIN);
-    expect(tall.y).toBeCloseTo(20 - 100 * tall.scale);
+  it('double-click zooms one step in around the cursor; Option zooms out by the same step', () => {
+    const start = { x: 40, y: 30, scale: 0.8 };
+    const at = { x: 500, y: 250 };
+    const contentAt = { x: (at.x - start.x) / start.scale, y: (at.y - start.y) / start.scale };
+    const zin = doubleClickZoom(start, at, false);
+    expect(zin.scale).toBeCloseTo(0.8 * ORG_DBLCLICK_STEP);
+    expect(zin.x + contentAt.x * zin.scale).toBeCloseTo(at.x);
+    expect(zin.y + contentAt.y * zin.scale).toBeCloseTo(at.y);
+    const back = doubleClickZoom(zin, at, true);
+    expect(back.scale).toBeCloseTo(start.scale);
+    expect(back.x).toBeCloseTo(start.x);
+    expect(back.y).toBeCloseTo(start.y);
+    // Clamped at the ends.
+    expect(doubleClickZoom({ x: 0, y: 0, scale: ORG_ZOOM_MAX }, at, false).scale).toBe(ORG_ZOOM_MAX);
+    expect(doubleClickZoom({ x: 0, y: 0, scale: ORG_ZOOM_MIN }, at, true).scale).toBe(ORG_ZOOM_MIN);
   });
 });
