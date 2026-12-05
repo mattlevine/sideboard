@@ -6,10 +6,10 @@ import { createGlobalChat } from './global-workspace.js';
 import { listThreads, updateThread } from './thread-store.js';
 
 /**
- * Goal on `sourceRef` (the coordinator turn reminder repeats it every turn,
- * so it survives compaction and new sessions).
+ * Goal on `sourceRef` (list_org / the org chart show it). The turn reminder
+ * carries ROOT_ORCHESTRATOR_ROLE_LINE instead, so older stored wording is harmless.
  */
-export const ROOT_ORCHESTRATOR_GOAL = `${TOP_CHAT_LABEL}: know the whole fleet, answer "what's going on?", and delegate work to the right orchestrator (or create one). Do not do coding work yourself.`;
+export const ROOT_ORCHESTRATOR_GOAL = `${TOP_CHAT_LABEL}: front desk for the fleet. Answer "what's going on?" from a fresh list_org, and route work to the orchestrator that owns it or a workspace. Do not do coding work yourself.`;
 
 function liveRoots(): Thread[] {
   return listThreads({ includeArchived: false })

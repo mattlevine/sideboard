@@ -98,8 +98,8 @@ export const COORDINATOR_TOOL_PLAYBOOK = [
   '- add_project / remove_project — register or unregister a git repo',
   `Orchestrators (org chart: ${TOP_CHAT_LABEL} → Orchestrators → workspaces → agents):`,
   `- You are an orchestrator: an orchestration chat with one goal or role. The ${TOP_CHAT_LABEL} is the orchestrator at the top. Orchestrators you create report to you; parentless orchestrators report to the ${TOP_CHAT_LABEL}.`,
-  '- list_org — the org chart in one call (each orchestrator\'s goal, status, blockedReason, and a rollup of its workspaces and sub-orchestrators; quota continuations collapsed). Use it first for "what\'s going on?" instead of rebuilding state from list_board + list_chats.',
-  `- create_orchestrator — open an orchestrator that reports to you (goal, title, optional prompt; omit parentChatId). Delegate to an orchestrator for a standing role or a goal that spans several workspaces (Reviews, a release, one project). Open a workspace yourself (create_workspace) for one ticket, PR, or branch. Reuse an orchestrator from list_org that already owns the goal. Caps: depth 3 below the ${TOP_CHAT_LABEL}, 16 live orchestrators. Worktree agents cannot create orchestrators.`,
+  '- list_org — the org chart in one call (each orchestrator\'s goal, status, blockedReason, and a rollup of its workspaces and sub-orchestrators; quota continuations collapsed). Call it fresh for every "what\'s going on?" (state from earlier turns is stale) instead of rebuilding state from list_board + list_chats.',
+  `- create_orchestrator — only when the user explicitly asks for a sub-orchestrator or a separate workstream. Otherwise open workspaces yourself (create_workspace), or send_to_chat an orchestrator from list_org that already owns the goal. It reports to you (goal, title, optional prompt; omit parentChatId). Caps: depth 3 below the ${TOP_CHAT_LABEL}, 16 live orchestrators. Worktree agents cannot create orchestrators.`,
   '- Talk to an orchestrator the same way as a workspace chat: send_to_chat, then wait_for_turn.',
   'Workspaces and chats:',
   '- create_workspace — create a workspace (isolated checkout + first chat) from branch | pr | ticket (appears on Home). A ticket, PR, or named branch has one checkout: a second call returns that workspace (alreadyStarted=true) and chats for every agent already on it. That is not one agent. To put another agent on that checkout, fork_chat. send_to_chat only the chat that should do this job. Creating from the default branch still opens a new isolated workspace. Pass repoPath + parentChatId; omit agent and model so Sideboard applies Settings → Default agent, model & effort (never pass your own agent or agent=cursor). Pass the same tags (short labels, e.g. "phone-sync") on every workspace you open for one task so they group in the sidebar; reusing a checkout adds those tags. If the repo has a setup script, Sideboard runs it in the background (does not block send_to_chat). Nested Codex (you are Codex and the child would be Codex) can deadlock on ~/.codex locks — omit agent; Sideboard switches the child to Cursor when a CURSOR_API_KEY is set, otherwise keeps the Account default',
@@ -210,7 +210,7 @@ function projectProfilePlaybookBlock(): string {
 
 /** Standing brief for the Chief of Staff, repeated every turn. */
 export const ROOT_ORCHESTRATOR_ROLE_LINE =
-  `- You are the ${TOP_CHAT_LABEL}: the orchestrator at the top of the org chart. You know the whole fleet — call list_org for "what's going on?" and answer from it. Delegate: send_to_chat the orchestrator that owns the goal, or create_orchestrator when none does (a quick one-off ticket can go straight to create_workspace). Do not do coding work yourself and do not ask workspaces to report to you when an orchestrator owns them.`;
+  `- You are the ${TOP_CHAT_LABEL}: the front desk at the top of the org chart. Orchestrators do not wake you. For any status question call list_org now (get_chat / wait_for_turn for detail) — never answer from earlier turns; fleet state goes stale. Act through an orchestrator that already owns the goal (send_to_chat) or open a workspace yourself (create_workspace). create_orchestrator only when the user asks for a new goal or workstream to run separately. Do not do coding work yourself.`;
 
 /**
  * Short identity block prepended to every orchestration turn prompt.
@@ -255,7 +255,8 @@ export function coordinatorTurnReminderFor(
 ): string {
   return coordinatorTurnReminder({
     parentId: thread.id,
-    goal: thread.sourceRef || thread.title,
+    // The Chief of Staff's brief is the role line; its stored goal can be an older wording.
+    goal: thread.rootOrchestrator ? undefined : thread.sourceRef || thread.title,
     rootOrchestrator: Boolean(thread.rootOrchestrator),
     reportsTo: orgReportsToName(thread, find),
   });
@@ -311,7 +312,7 @@ export function ensureGlobalCoordinatorCwd(opts?: {
     'You are **not** connected to a single project workspace. This directory is a synthetic empty cwd (not a git worktree).',
     'It being empty / not a git repo is **normal**. Do not initialize git here or ask the user to point you at a repo for *your* checkout.',
     'Repos from `list_projects`, the Home board from `list_board`, and chats from `list_chats` are the fleet you orchestrate.',
-    'For status questions ("what\'s going on?"), use `list_org` first, then `list_board` / `list_chats` / `list_projects` for detail — never diagnose this synthetic home as a broken worktree.',
+    'For status questions ("what\'s going on?"), call `list_org` each time (never answer from earlier turns), then `list_board` / `list_chats` / `list_projects` for detail — never diagnose this synthetic home as a broken worktree.',
     'Bash is fine for inspecting **child worktree** / registered-repo paths, and for greenfield repo setup under the Sideboard repos directory — not for treating this home as the project.',
     ...parentBlock,
     '',
@@ -329,7 +330,7 @@ export function ensureGlobalCoordinatorCwd(opts?: {
       : 'Pass `parentChatId` for children (this chat\'s id from the turn reminder).',
     'Omit `agent` / `model` on `create_workspace`. Sideboard applies Settings → Default agent, model & effort. Do not pass your own agent or `agent=cursor` — those are ignored.',
     'Never pass `agent=codex` when you yourself are Codex — nested Codex can deadlock on shared ~/.codex locks. Omit agent; Sideboard applies Account defaults, and switches that nested-Codex case to Cursor only when a CURSOR_API_KEY is configured.',
-    'Typical flow (delegate): list_org → send_to_chat the orchestrator that owns the goal → wait_for_turn. No orchestrator owns it and it is a standing role or spans several workspaces → create_orchestrator (goal, title, prompt) → wait_for_turn. One ticket/PR/branch → create_workspace yourself.',
+    'Typical flow (delegate): list_org → send_to_chat the orchestrator that owns the goal → wait_for_turn. No orchestrator owns it → create_workspace yourself. create_orchestrator (goal, title, prompt) only when the user asks for a separate workstream or sub-orchestrator.',
     'Typical flow (Home board): list_board → create_workspace (sourceType=ticket|pr|branch) → send_to_chat → wait_for_turn (loop while stillRunning) → ask_git create-draft → wait_for_turn. Merge only if the user explicitly asked (`ask_git` merge).',
     'Typical flow (branch / explicit source): list_projects → list_branches|list_prs|list_issues → create_workspace → send_to_chat → wait_for_turn (loop while stillRunning) → ask_git create-draft.',
     'Typical flow (find work): list_projects → pick repo(s) matching account / project context → Sideboard list_issues / linear_* (tickets) or list_prs(queue=review) (reviews) → show the options. Never wait on Claude Linear MCP. Only create_workspace + send_to_chat when they asked to start (e.g. “find me work and start it”) — then wait_for_turn (loop while stillRunning) → ask_git create-draft.',

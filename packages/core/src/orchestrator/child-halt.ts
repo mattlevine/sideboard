@@ -1,7 +1,7 @@
 import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { readThread } from '../store/thread-store.js';
 import type { Thread, ThreadStatus } from '../types/thread.js';
-import { resolveOrchestratorAncestor } from './orchestrator-ancestor.js';
+import { resolveWakeTarget, shouldWakeParent } from './wake-parent.js';
 
 const HALT_STATUSES = new Set<ThreadStatus>(['stopped', 'error', 'broken']);
 
@@ -59,7 +59,7 @@ export function shouldNotifyParentOfChildHalt(opts: {
   if (!isIncompleteChildStatus(opts.status)) return false;
   // A stopped orchestrator was stopped by a person; only a crash wakes its parent.
   if (opts.status === 'stopped' && !opts.crashed && isOrchestratorThread(opts.child)) return false;
-  return resolveOrchestratorAncestor(opts.child, opts.find ?? readThread).ok;
+  return shouldWakeParent(opts.child, opts.find ?? readThread);
 }
 
 const notified = new Set<string>();
@@ -85,7 +85,7 @@ export function notifyParentOfChildHalt(
   opts: { crashed?: boolean } = {},
 ): boolean {
   if (!shouldNotifyParentOfChildHalt({ child, status, crashed: opts.crashed })) return false;
-  const ancestor = resolveOrchestratorAncestor(child, readThread);
+  const ancestor = resolveWakeTarget(child, readThread);
   if (!ancestor.ok) return false;
   const key = noticeKey(child.id, status);
   if (notified.has(key)) return false;

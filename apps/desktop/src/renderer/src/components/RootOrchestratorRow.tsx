@@ -40,10 +40,10 @@ export function RootOrchestratorRow({
   const block = thread ? sidebarRowAgentBlock([thread], { active, selectedId }) : null;
   const reports = node?.orchestrators.length ?? 0;
   const meta = !thread
-    ? 'Open to start · delegates to orchestrators'
+    ? 'Open to start · front desk for the fleet'
     : reports > 0
       ? `${reports} report${reports === 1 ? '' : 's'}`
-      : 'Delegates to orchestrators';
+      : 'Front desk for the fleet';
 
   function open(multi: boolean) {
     if (thread) {
@@ -69,7 +69,7 @@ export function RootOrchestratorRow({
           role="button"
           tabIndex={0}
           aria-busy={opening}
-          title={`${label} — knows the whole fleet and delegates to orchestrators`}
+          title={`${label} — front desk: ask it what's going on, or hand it work`}
           onClick={(e) => open(e.metaKey || e.ctrlKey || e.shiftKey)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {

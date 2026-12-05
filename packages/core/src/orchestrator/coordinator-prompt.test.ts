@@ -199,7 +199,14 @@ describe('coordinator-prompt', () => {
     expect(text).toContain('list_org');
     expect(text).toContain('create_orchestrator');
     expect(text).toContain('Do not do coding work yourself');
+    expect(text).toContain('front desk');
+    expect(text).toContain('never answer from earlier turns');
+    expect(text).toMatch(/create_orchestrator only when the user asks/);
     expect(text.length).toBeLessThan(1400);
+  });
+
+  it('playbook keeps create_orchestrator for an explicit ask', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/create_orchestrator — only when the user explicitly asks/);
   });
 
   it('turn reminder names the orchestrator this chat reports to', () => {

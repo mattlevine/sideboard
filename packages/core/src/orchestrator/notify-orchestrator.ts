@@ -2,13 +2,13 @@ import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { findThreadByRef, readThread } from '../store/thread-store.js';
 import { SIDEBOARD_THREAD_ID_ENV } from '../mcp/profile.js';
 import type { Thread } from '../types/thread.js';
+import { TOP_CHAT_LABEL } from './top-chat-label.js';
 import { childWorktreeLabel } from './child-halt.js';
 import {
   connectedOrchestrator,
   MAX_ORCHESTRATOR_ANCESTOR_HOPS,
-  resolveOrchestratorAncestor,
-  type OrchestratorAncestorSkip,
 } from './orchestrator-ancestor.js';
+import { resolveWakeTarget, shouldWakeParent, type WakeTarget } from './wake-parent.js';
 
 export { SIDEBOARD_THREAD_ID_ENV };
 
@@ -47,7 +47,7 @@ export function formatAskUserNotifyMessage(
 }
 
 export function formatNotifyOrchestratorPrompt(input: {
-  child: Pick<Thread, 'id' | 'title'>;
+  child: Pick<Thread, 'id' | 'title' | 'sourceType' | 'repoPath'>;
   /** Direct parent when the child reached the coordinator through a worktree chat. */
   via?: Pick<Thread, 'id' | 'title'> | null;
   reason: NotifyOrchestratorReason;
@@ -75,10 +75,10 @@ export function formatNotifyOrchestratorPrompt(input: {
 }
 
 export function shouldNotifyOrchestrator(opts: {
-  child: Pick<Thread, 'id' | 'parentThreadId'>;
+  child: Pick<Thread, 'id' | 'parentThreadId' | 'sourceType' | 'repoPath'>;
   find?: (id: string) => Thread | null | undefined;
 }): boolean {
-  return resolveOrchestratorAncestor(opts.child, opts.find ?? readThread).ok;
+  return shouldWakeParent(opts.child, opts.find ?? readThread);
 }
 
 export function resolveNotifyCallerThread(opts?: {
@@ -131,7 +131,7 @@ export function getOrchestratorPayload(
   };
 }
 
-const SKIP_REASONS: Record<OrchestratorAncestorSkip, string> = {
+const SKIP_REASONS: Record<Extract<WakeTarget<Thread>, { ok: false }>['reason'], string> = {
   'no-parent':
     'This chat has no orchestrator parent. notify_orchestrator is for worktree children of a Global chat.',
   'not-found': 'Parent chat was not found.',
@@ -141,6 +141,7 @@ const SKIP_REASONS: Record<OrchestratorAncestorSkip, string> = {
   'too-deep':
     `No orchestration chat found within ${MAX_ORCHESTRATOR_ANCESTOR_HOPS} parent links of this chat.`,
   self: 'This chat is its own orchestration ancestor.',
+  'front-desk': `Orchestrators do not wake the ${TOP_CHAT_LABEL}; the user sees this chat on the sidebar.`,
 };
 
 /**
@@ -161,7 +162,7 @@ export async function notifyOrchestrator(input: {
   message: string;
   send: NotifyOrchestratorSend;
 }): Promise<NotifyOrchestratorResult> {
-  const ancestor = resolveOrchestratorAncestor(input.child, readThread);
+  const ancestor = resolveWakeTarget(input.child, readThread);
   if (!ancestor.ok) return { ok: false, error: SKIP_REASONS[ancestor.reason] };
   const parentId = ancestor.orchestrator.id;
   if (input.reason === 'input-required') {
