@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.368] - 2026-12-04
+
 ### Changed
 
 - Hovering a chat nested under a workspace in the left sidebar shows the workspace details from the workspace hover card. The top line has the workspace name and its git status (+/− or clean), shown at once from the sidebar row's last count. The bottom has the PR button (or Create PR, which then closes the card), the workspace's spend, and that chat's last activity.
