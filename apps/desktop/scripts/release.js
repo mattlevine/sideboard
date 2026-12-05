@@ -305,6 +305,12 @@ if (doDesktop) {
     }
   console.log('✅ Verified extraResources sideboard-mcp');
 
+  // The self-improvement loop runs this exact path. Existence is not enough:
+  // a missing chalk/commander/ora or core shim only fails at import time.
+  const { assertIsolatedCliRuns } = require('./stage-sideboard-mcp.js');
+  assertIsolatedCliRuns(bundledNode, path.join(appResources, 'sideboard-mcp'));
+  console.log('✅ Verified packaged sideboard CLI runs (--version, history signals)');
+
   const speechDictate = path.join(
     appResources,
     'speech-dictate.app/Contents/MacOS/speech-dictate',
