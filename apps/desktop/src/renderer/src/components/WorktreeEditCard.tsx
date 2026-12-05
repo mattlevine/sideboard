@@ -7,7 +7,7 @@ import { useChatPreview } from '../lib/chat-preview-context';
 import { ChatHoverTranscript } from './ChatPreview';
 import { orderWorktreeChats, orderWorktreeChatsForKey } from '../lib/worktree-tabs';
 import { useNestedHoverLeave } from '../lib/use-hover-intent';
-import { WorktreeCardFooter, WorktreeCardTop } from './WorktreeCardParts';
+import { WorktreeCardFooter, WorktreeCardPrButton, WorktreeCardTop } from './WorktreeCardParts';
 
 /** Same as the chat hover delay: the transcript loads once the pointer settles on the row. */
 const WORKTREE_CARD_TRANSCRIPT_DELAY_MS = 300;
@@ -106,6 +106,12 @@ export function WorktreeEditCard({
 
   if (!open || !pos) return null;
 
+  const openPr = () => {
+    onKeepOpen(false);
+    if (onOpenPr) onOpenPr();
+    else onOpen();
+  };
+
   return createPortal(
     <div
       className={`worktree-hover-card${hasChat ? ' has-chat' : ''}`}
@@ -119,7 +125,22 @@ export function WorktreeEditCard({
       onMouseLeave={nested.onMouseLeave}
       onClick={(e) => e.stopPropagation()}
     >
-      <WorktreeCardTop thread={thread} dirty={dirty} loaded={loaded} additions={additions} deletions={deletions} />
+      <WorktreeCardTop
+        thread={thread}
+        dirty={dirty}
+        loaded={loaded}
+        additions={additions}
+        deletions={deletions}
+        pr={
+          <WorktreeCardPrButton
+            thread={thread}
+            open={open}
+            compact
+            onOpenPr={openPr}
+            onPrRequested={() => onKeepOpen(false)}
+          />
+        }
+      />
       <button
         type="button"
         className="worktree-hover-card-title"
@@ -155,11 +176,8 @@ export function WorktreeEditCard({
         thread={thread}
         group={group}
         open={open}
-        onOpenPr={() => {
-          onKeepOpen(false);
-          if (onOpenPr) onOpenPr();
-          else onOpen();
-        }}
+        hidePr
+        onOpenPr={openPr}
         onPrRequested={() => onKeepOpen(false)}
       />
     </div>,
