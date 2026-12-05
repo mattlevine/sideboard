@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentKind, MessagePart, TokenUsage } from '@sideboard-ai/core';
 import { isShellToolName, isSubagentToolName, messagePartParentId, toolActivityLine, visibleAssistantText, visibleToolRowDetail } from '@sideboard/message-parts';
 import {
@@ -13,6 +13,8 @@ import { ContextMeter } from './ContextMeter';
 import { type FilePathLink } from '../lib/file-path-link';
 import { openWorktreePathLink } from '../lib/reveal-worktree-path';
 import { recallOpenPhases, rememberOpenPhases, turnPhaseKey } from '../lib/turn-phase-memory';
+import { toolInspectorHover, toolInspectorTriggerProps } from '../lib/tool-inspector-hover';
+import { useHoverIntentState } from '../lib/use-hover-intent';
 import { FloatingMenu } from './FloatingMenu';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ActivityMark } from './ActivityMark';
@@ -310,9 +312,12 @@ export function AgentMessage({
     () => (streaming ? new Set([0]) : recallOpenPhases(phaseKey)),
   );
   const [menuOpen, setMenuOpen] = useState(false);
-  const [diffTool, setDiffTool] = useState<ToolPart | null>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const inspectorOwner = useId();
+  const inspector = useHoverIntentState(toolInspectorHover).payload;
+  const mine = inspector?.owner === inspectorOwner ? inspector : null;
   const diffAnchorRef = useRef<HTMLElement | null>(null);
+  diffAnchorRef.current = mine?.anchor ?? null;
   const userToggledPhases = useRef(new Set<number>());
   const windowTokens = resolveContextWindow(agent ?? 'claude', model);
   // Cursor's lastRequestTokens and Codex's billed input are summed across
@@ -344,6 +349,9 @@ export function AgentMessage({
   }
 
   const safeParts = parts ?? [];
+  const diffTool = mine
+    ? (safeParts.find((p): p is ToolPart => p.type === 'tool' && p.id === mine.tool.id) ?? mine.tool)
+    : null;
   const longRunningShells = useLongRunningShellIds(safeParts);
   const grouped = useMemo(() => groupTranscript(safeParts), [safeParts]);
   const phases = useMemo(() => splitTurnPhases(grouped.top), [grouped]);
@@ -404,15 +412,6 @@ export function AgentMessage({
     }
   }
 
-  function openInspector(tool: ToolPart, anchor: HTMLElement) {
-    diffAnchorRef.current = anchor;
-    setDiffTool((prev) => (prev?.id === tool.id ? null : tool));
-  }
-
-  function closeInspector() {
-    setDiffTool(null);
-  }
-
   function renderThinking(part: Extract<MessagePart, { type: 'thinking' }>, key: string) {
     const isLive = Boolean(streaming && part === lastThinking);
     return (
@@ -441,7 +440,7 @@ export function AgentMessage({
           type="button"
           hidden={hideChrome}
           className={`turn-tool${isRunning ? ' running' : ''}${diffTool?.id === part.id ? ' active' : ''}${hideChrome ? ' chrome-off' : ''}`}
-          onClick={(e) => openInspector(part, e.currentTarget)}
+          {...toolInspectorTriggerProps(inspectorOwner, part)}
         >
           {isRunning ? (
             <ActivityMark tone="active" size="sm" />
@@ -726,7 +725,7 @@ export function AgentMessage({
                   key={t.id}
                   type="button"
                   className={`tool-chip${t.status === 'error' ? ' error' : ''}${t.status === 'running' ? ' running' : ''}${diffTool?.id === t.id ? ' active' : ''}`}
-                  onClick={(e) => openInspector(t, e.currentTarget)}
+                  {...toolInspectorTriggerProps(inspectorOwner, t)}
                 >
                   {t.status === 'running' ? (
                     <ActivityMark tone="active" size="sm" className="tool-chip-activity" />
@@ -770,8 +769,11 @@ export function AgentMessage({
 
       {diffTool && (
         <FloatingMenu
+          key={diffTool.id}
           open
-          onClose={closeInspector}
+          onClose={toolInspectorHover.close}
+          onMouseEnter={toolInspectorHover.enterCard}
+          onMouseLeave={toolInspectorHover.leaveCard}
           anchorRef={diffAnchorRef}
           align="right"
           placement="up"
@@ -782,7 +784,7 @@ export function AgentMessage({
           <ToolDiffPopover
             tool={diffTool}
             threadId={threadId}
-            onClose={closeInspector}
+            onClose={toolInspectorHover.close}
           />
         </FloatingMenu>
       )}
