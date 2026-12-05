@@ -11328,6 +11328,21 @@ body:has(.update-banner) .team-toast-stack {
   padding: 6px 10px;
 }
 
+.child-chip.is-nested.is-detail {
+  margin-left: calc(var(--roster-depth, 1) * 16px);
+  width: calc(100% - var(--roster-depth, 1) * 16px);
+}
+
+.child-chip-fork {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1;
+}
+
+.child-chip.is-detail .child-chip-fork {
+  margin-top: 3px;
+}
+
 .child-chip.is-detail .dot {
   margin-top: 4px;
 }

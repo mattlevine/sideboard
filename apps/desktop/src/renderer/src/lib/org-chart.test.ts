@@ -6,6 +6,7 @@ import {
   findOrgNode,
   orgChainTipOf,
   orgRollupBadge,
+  nestOrgRoster,
   orgRosterChildren,
 } from './org-chart';
 
@@ -42,6 +43,28 @@ describe('org-chart', () => {
     ];
     const tip = threads.find((t) => t.id === 'm2')!;
     expect(orgRosterChildren(threads, tip).map((t) => t.id).sort()).toEqual(['w1', 'w2']);
+  });
+
+  it('roster lists forks and stack layers it owns, nested under the workspace they came from', () => {
+    const threads = [
+      row('sync', { title: 'Phone sync' }),
+      wt('ws', 'sync'),
+      // fork_workspace and stack layers parent to the worktree chat, not the orchestrator.
+      wt('fork', 'ws', { title: 'sync: conflict banner (fork, CRDT merge)' }),
+      wt('layer1', 'ws'),
+      wt('layer2', 'layer1'),
+      wt('other', 'sync'),
+      row('sub', { parentThreadId: 'sync' }),
+      wt('sub-ws', 'sub'),
+      wt('gone', 'ws', { status: 'archived' }),
+    ];
+    const roster = orgRosterChildren(threads, threads[0]!);
+    expect(roster.map((t) => t.id).sort()).toEqual(['fork', 'layer1', 'layer2', 'other', 'ws']);
+    const rows = nestOrgRoster(roster).map((r) => `${'-'.repeat(r.depth)}${r.thread.id}`);
+    expect(rows).toEqual(['ws', '-fork', '-layer1', '--layer2', 'other']);
+    // Order among siblings follows the caller's (plan) order.
+    const byPlan = ['other', 'layer1', 'fork', 'ws', 'layer2'].map((id) => roster.find((t) => t.id === id)!);
+    expect(nestOrgRoster(byPlan).map((r) => r.thread.id)).toEqual(['other', 'ws', 'layer1', 'layer2', 'fork']);
   });
 
   it('maps earlier quota-chain members to the tip so the sidebar shows one row', () => {

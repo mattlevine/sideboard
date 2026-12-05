@@ -14,20 +14,52 @@ export type { OrgTreeNode, OrgUrgency };
 export { buildOrgTree, findOrgNode, isRootOrchestratorThread };
 
 /**
- * Workspace chats on an orchestrator's Agents roster: children of any chat in its
- * quota chain (a continuation keeps the workspaces its earlier self opened).
- * Sub-orchestrators are not agents; the org chart shows them.
+ * Chats on an orchestrator's Agents roster: every live workspace chat it owns,
+ * by the same resolver wakes use — so a fork or PR stack layer (parented to the
+ * worktree chat it came from) is listed too, as is a chat parented to an earlier
+ * member of its quota chain. Sub-orchestrators are not agents; the org chart shows them.
  */
 export function orgRosterChildren(threads: readonly Thread[], selected: Thread): Thread[] {
   const node = isOrgOrchestratorThread(selected) ? findOrgNode(buildOrgTree(threads), selected.id) : null;
-  const parents = new Set(node?.chainIds ?? [selected.id]);
-  return threads.filter(
-    (t) =>
-      t.status !== 'archived' &&
-      t.parentThreadId != null &&
-      parents.has(t.parentThreadId) &&
-      !isOrgOrchestratorThread(t),
-  );
+  if (!node) {
+    return threads.filter((t) => t.status !== 'archived' && t.parentThreadId === selected.id && !isOrgOrchestratorThread(t));
+  }
+  const owned = new Set(node.workspaces.flatMap((ws) => ws.chatIds));
+  return threads.filter((t) => owned.has(t.id));
+}
+
+export interface OrgRosterRow {
+  thread: Thread;
+  /** 0 = opened by the orchestrator; 1+ = a fork or stack layer under the row above it. */
+  depth: number;
+}
+
+/**
+ * Nest roster chats under the workspace chat they came from (fork / stack layer
+ * `parentThreadId`). Keeps `ordered`'s order among siblings; a chat whose source
+ * is not on the roster stays at the top level.
+ */
+export function nestOrgRoster(ordered: readonly Thread[]): OrgRosterRow[] {
+  const onRoster = new Set(ordered.map((t) => t.id));
+  const kids = new Map<string, Thread[]>();
+  const top: Thread[] = [];
+  for (const t of ordered) {
+    const parent = t.parentThreadId && t.parentThreadId !== t.id && onRoster.has(t.parentThreadId) ? t.parentThreadId : null;
+    if (parent) kids.set(parent, [...(kids.get(parent) ?? []), t]);
+    else top.push(t);
+  }
+  const out: OrgRosterRow[] = [];
+  const seen = new Set<string>();
+  const walk = (t: Thread, depth: number) => {
+    if (seen.has(t.id)) return;
+    seen.add(t.id);
+    out.push({ thread: t, depth });
+    for (const k of kids.get(t.id) ?? []) walk(k, depth + 1);
+  };
+  for (const t of top) walk(t, 0);
+  // A parent cycle among roster chats has no top-level entry; keep them visible.
+  for (const t of ordered) walk(t, 0);
+  return out;
 }
 
 /**

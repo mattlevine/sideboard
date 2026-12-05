@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Thread } from '@sideboard-ai/core';
 import {
   agentsRosterActivityPreview,
@@ -23,7 +23,7 @@ import { isOrchestratorThread } from '../lib/global-workspace';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
 import { ThreadPanel } from './ThreadPanel';
 import { OrgChart } from './OrgChart';
-import { buildOrgTree, findOrgNode } from '../lib/org-chart';
+import { buildOrgTree, findOrgNode, nestOrgRoster } from '../lib/org-chart';
 
 interface Props {
   thread: Thread;
@@ -183,11 +183,13 @@ function ChildAgentChip({
   child,
   planStep,
   detail,
+  depth = 0,
   onSelect,
 }: {
   child: Thread;
   planStep: AgentsRosterPlanStep | null;
   detail: boolean;
+  depth?: number;
   onSelect: (id: string) => void;
 }) {
   const live = useLiveThread(child.id);
@@ -205,10 +207,12 @@ function ChildAgentChip({
   return (
     <button
       type="button"
-      className={`child-chip${block ? ' is-blocked' : ''}${detail ? ' is-detail' : ''}`}
+      className={`child-chip${block ? ' is-blocked' : ''}${detail ? ' is-detail' : ''}${depth ? ' is-nested' : ''}`}
+      style={depth ? ({ '--roster-depth': depth } as CSSProperties) : undefined}
       title={chipTooltip(child, planStep, needsYou, preview)}
       onClick={() => onSelect(child.id)}
     >
+      {depth ? <span className="child-chip-fork" aria-hidden>↳</span> : null}
       <span className={`dot ${block ? 'blocked' : child.status}`} title={block?.reason ?? child.status} />
       {detail ? (
         <span className="child-chip-body">
@@ -323,6 +327,9 @@ export function OrchestratorPanel({
     [childThreads, ownerChains],
   );
 
+  // Forks and stack layers sit under the workspace chat they came from.
+  const rosterRows = useMemo(() => nestOrgRoster(rosterChildren), [rosterChildren]);
+
   const planSteps = useMemo(() => {
     const map = new Map<string, AgentsRosterPlanStep | null>();
     for (const c of rosterChildren) {
@@ -425,27 +432,15 @@ export function OrchestratorPanel({
           </span>
         ) : null}
       </div>
-      {rosterChildren.length > 0 && !expanded ? (
-        <div className="child-list-strip">
-          {rosterChildren.map((c) => (
+      {rosterChildren.length > 0 ? (
+        <div className={expanded ? 'child-list-details' : 'child-list-strip'}>
+          {rosterRows.map(({ thread: c, depth }) => (
             <ChildAgentChip
               key={c.id}
               child={c}
               planStep={planSteps.get(c.id) ?? null}
-              detail={false}
-              onSelect={onSelectChild}
-            />
-          ))}
-        </div>
-      ) : null}
-      {rosterChildren.length > 0 && expanded ? (
-        <div className="child-list-details">
-          {rosterChildren.map((c) => (
-            <ChildAgentChip
-              key={c.id}
-              child={c}
-              planStep={planSteps.get(c.id) ?? null}
-              detail
+              detail={expanded}
+              depth={depth}
               onSelect={onSelectChild}
             />
           ))}
