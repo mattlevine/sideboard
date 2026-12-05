@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.367] - 2026-12-04
+
 ### Changed
 
 - Clicking a chat link or row closes its hover card, so the chat it opens is not covered. A click before the card appears cancels it. The workspace hover card also closes immediately when you click its row, or open a chat or PR from it.
