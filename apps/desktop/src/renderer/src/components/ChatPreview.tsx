@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { ChatPreviewFields, Thread } from '@sideboard-ai/core';
 import { createChatPreviewCache } from '../lib/chat-preview-cache';
 import { chatPreviewModel, resolveChatRef } from '../lib/chat-preview-model';
@@ -132,6 +132,70 @@ function CardTranscript({ thread, status, onOpenThread }: { thread: Thread; stat
   );
 }
 
+/** Links and controls inside a hover card keep their own action; so does a text selection. */
+function clickOpensChat(e: ReactMouseEvent): boolean {
+  if ((e.target as Element).closest('a, button, input, textarea, select, summary, [role="button"]')) return false;
+  return !window.getSelection()?.toString();
+}
+
+/**
+ * The chat itself for a hover card: the chat view's transcript, read-only, no
+ * composer, scrolled to the bottom and following new output while it stays
+ * there. A click on it (not on a link or control) opens the chat. Used by the
+ * chat hover card and by the workspace hover card when it has one chat.
+ */
+export function ChatHoverTranscript({
+  thread,
+  onOpenThread,
+  className,
+}: {
+  thread: Thread;
+  onOpenThread: (ref: string) => void;
+  className?: string;
+}) {
+  const live = useLiveThread(thread.id);
+  const fields = useChatPreviewFields(thread);
+  const full = useFullThread(thread);
+  const reply = chatPreviewModel(thread, { fields, liveParts: live.parts });
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
+  }, [full, live.parts, reply.reply]);
+  return (
+    <div
+      className={`chat-scroll chat-preview-transcript is-clickable${className ? ` ${className}` : ''}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (clickOpensChat(e)) onOpenThread(thread.id);
+      }}
+    >
+      <div
+        ref={scrollRef}
+        className="chat"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < PIN_PX;
+        }}
+      >
+        <NoChatPreview>
+          {full ? (
+            <CardTranscript thread={full} status={thread.status} onOpenThread={onOpenThread} />
+          ) : reply.reply ? (
+            // The latest reply from the list row until the transcript lands.
+            <div className="msg agent">
+              <MarkdownMessage text={reply.reply} threadId={thread.id} worktreePath={thread.worktreePath} />
+            </div>
+          ) : (
+            <p className="chat-preview-empty">{reply.replyLoading ? 'Loading…' : 'No messages yet.'}</p>
+          )}
+        </NoChatPreview>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Hover card: the chat's status, title and details, then the chat itself
  * (its transcript, read-only, no composer) scrolled to the bottom and following new output
@@ -141,22 +205,13 @@ function CardTranscript({ thread, status, onOpenThread }: { thread: Thread; stat
 export function ChatPreviewCardBody({ thread, onOpenThread }: { thread: Thread; onOpenThread: (ref: string) => void }) {
   const live = useLiveThread(thread.id);
   const fields = useChatPreviewFields(thread);
-  const full = useFullThread(thread);
   const model = chatPreviewModel(thread, { fields, liveParts: live.parts });
   const meta = [model.branch, model.pr ? `#${model.pr.number} ${model.pr.label}` : null].filter(Boolean);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const pinnedRef = useRef(true);
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
-  }, [full, live.parts, model.reply]);
   return (
     <div
       className="chat-preview is-clickable"
       onClick={(e) => {
-        if ((e.target as Element).closest('a, button, input, textarea, select, summary, [role="button"]')) return;
-        if (window.getSelection()?.toString()) return;
-        onOpenThread(thread.id);
+        if (clickOpensChat(e)) onOpenThread(thread.id);
       }}
     >
       <div className="chat-preview-head">
@@ -182,29 +237,7 @@ export function ChatPreviewCardBody({ thread, onOpenThread }: { thread: Thread; 
         ))}
       </div>
       {model.blockedReason ? <p className="chat-preview-blocked">{model.blockedReason}</p> : null}
-      <div className="chat-scroll chat-preview-transcript">
-        <div
-          ref={scrollRef}
-          className="chat"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < PIN_PX;
-          }}
-        >
-          <NoChatPreview>
-            {full ? (
-              <CardTranscript thread={full} status={thread.status} onOpenThread={onOpenThread} />
-            ) : model.reply ? (
-              // The latest reply from the list row until the transcript lands.
-              <div className="msg agent">
-                <MarkdownMessage text={model.reply} threadId={thread.id} worktreePath={thread.worktreePath} />
-              </div>
-            ) : (
-              <p className="chat-preview-empty">{model.replyLoading ? 'Loading…' : 'No messages yet.'}</p>
-            )}
-          </NoChatPreview>
-        </div>
-      </div>
+      <ChatHoverTranscript thread={thread} onOpenThread={onOpenThread} />
     </div>
   );
 }
@@ -263,8 +296,11 @@ export function ChatPreviewProvider({
   );
   const threadsRef = useRef<Thread[]>([]);
   threadsRef.current = useMemo(() => [...threads, ...archived], [threads, archived]);
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
   const api = useMemo<ChatPreviewApi>(
     () => ({
+      open: (ref) => onOpenRef.current(ref),
       trigger(ref, opts) {
         const prefer = opts?.prefer ?? 'below';
         // Resolve on hover, not at render: memoized markdown links outlive list refreshes.

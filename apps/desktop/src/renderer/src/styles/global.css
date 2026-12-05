@@ -5268,6 +5268,11 @@ mark.chat-search-hit.chat-search-current {
   -webkit-app-region: no-drag;
 }
 
+/* One agent chat in the workspace: the card shows that chat (ChatHoverTranscript). */
+.worktree-hover-card.has-chat {
+  width: 560px;
+}
+
 .worktree-hover-card-top {
   display: flex;
   align-items: center;

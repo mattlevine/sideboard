@@ -108,6 +108,16 @@
   border-top: 1px solid var(--border-subtle);
 }
 
+.chat-preview-transcript.is-clickable {
+  cursor: pointer;
+}
+
+/* Between other card rows (the workspace hover card), not at the card's bottom edge. */
+.chat-scroll.chat-preview-transcript.is-inset {
+  margin: 8px -12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
 .chat-preview-transcript > .chat {
   overscroll-behavior: contain;
 }

@@ -11,6 +11,8 @@ import {
 import { classifyMergeIssue, prPillModifier, prPillStatusLabel } from '../lib/pr-format';
 import { billedUsageLabel, costCoverage, sumUsage, usageTooltip } from '../lib/tokens';
 import { useShowCost } from '../lib/show-cost';
+import { useChatPreview } from '../lib/chat-preview-context';
+import { ChatHoverTranscript } from './ChatPreview';
 
 function relativeTime(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime();
@@ -157,6 +159,11 @@ export function WorktreeEditCard({
   const preview = previewSnippet(thread);
   const blockedBy = issueBlockedByIds(group);
   const spend = groupSpendLabel(group, showCost);
+  // One agent chat in the workspace: show that chat itself, as the chat hover card does.
+  const liveChats = group.filter((t) => t.status !== 'archived');
+  const soloChat = liveChats.length === 1 ? liveChats[0]! : null;
+  const hasChat = soloChat != null;
+  const chatPreview = useChatPreview();
   const ok =
     thread.status === 'idle' ||
     thread.status === 'stopped' ||
@@ -171,14 +178,15 @@ export function WorktreeEditCard({
       const el = anchorRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const width = 320;
+      const width = hasChat ? 560 : 320;
+      const height = hasChat ? 560 : 200;
       let left = rect.right + 10;
       if (left + width > window.innerWidth - 12) {
         left = Math.max(12, rect.left - width - 10);
       }
       let top = rect.top - 8;
-      if (top + 200 > window.innerHeight - 12) {
-        top = Math.max(12, window.innerHeight - 212);
+      if (top + height > window.innerHeight - 12) {
+        top = Math.max(12, window.innerHeight - height - 12);
       }
       setPos({ top, left });
     };
@@ -189,7 +197,7 @@ export function WorktreeEditCard({
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [open, anchorRef, thread.id]);
+  }, [open, anchorRef, thread.id, hasChat]);
 
   useEffect(() => {
     setPrMeta((prev) => followThreadPrMeta(prev, thread));
@@ -259,7 +267,7 @@ export function WorktreeEditCard({
 
   return createPortal(
     <div
-      className="worktree-hover-card"
+      className={`worktree-hover-card${soloChat ? ' has-chat' : ''}`}
       style={{ top: pos.top, left: pos.left }}
       role="dialog"
       aria-label={`Open ${label}`}
@@ -316,7 +324,20 @@ export function WorktreeEditCard({
           Blocked by {blockedBy.join(', ')}
         </p>
       ) : null}
-      {preview ? (
+      {soloChat ? (
+        <ChatHoverTranscript
+          thread={soloChat}
+          className="is-inset"
+          onOpenThread={(ref) => {
+            if (ref === thread.id) {
+              onOpen();
+              return;
+            }
+            onKeepOpen(false);
+            chatPreview.open?.(ref);
+          }}
+        />
+      ) : preview ? (
         <p className="worktree-hover-card-preview">{preview}</p>
       ) : null}
       <div className="worktree-hover-card-footer">

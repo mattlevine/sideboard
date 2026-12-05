@@ -13,6 +13,8 @@ import type { HoverTriggerProps } from './use-hover-intent';
  */
 export interface ChatPreviewApi {
   trigger(ref: string, opts?: { prefer?: 'below' | 'right' }): Partial<HoverTriggerProps>;
+  /** Open a chat by id or ref (a chat link inside a hover card). */
+  open?(ref: string): void;
 }
 
 export const NOOP_CHAT_PREVIEW: ChatPreviewApi = { trigger: () => ({}) };
