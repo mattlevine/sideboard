@@ -37,6 +37,7 @@ import {
   type AcpHarnessId,
   type AgentKind,
 } from '@sideboard-ai/core';
+import { registerHistoryCommand } from './history-command.js';
 
 const VERSION = '0.1.0';
 
@@ -1118,6 +1119,7 @@ async function main(): Promise<void> {
       console.log(JSON.stringify(result, null, 2));
     });
 
+  registerHistoryCommand(program);
   await program.parseAsync(process.argv);
 }
 
