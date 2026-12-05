@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
 import {
   normalizeWorktreePath,
   threadDisplayLabel,
@@ -56,6 +56,8 @@ interface Props {
   /** Unregister a project workspace (caller archives threads as needed). */
   onRemoveWorkspace?: (repoPath: string) => void | Promise<void>;
   onToggleSidebar: () => void;
+  /** Back / Forward between chats, beside the toggle. */
+  historyNav?: ReactNode;
   onOpenSettings?: () => void;
   worktreeSort?: WorktreeSortMode;
   onWorktreeSortChange?: (mode: WorktreeSortMode) => void;
@@ -102,6 +104,7 @@ export function Sidebar({
   archivingIds = new Set(),
   onRemoveWorkspace,
   onToggleSidebar,
+  historyNav,
   onOpenSettings,
   worktreeSort = DEFAULT_WORKTREE_SORT,
   onWorktreeSortChange,
@@ -249,6 +252,7 @@ export function Sidebar({
     <aside className="sidebar">
       <div className="sidebar-chrome">
         <SidebarToggle side="left" open onClick={onToggleSidebar} />
+        {historyNav}
       </div>
       <div className="sidebar-header">
         <div className="brand">

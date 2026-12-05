@@ -12,6 +12,7 @@ import { useShowCost } from '../lib/show-cost';
 import { ContextMeter } from './ContextMeter';
 import { type FilePathLink } from '../lib/file-path-link';
 import { openWorktreePathLink } from '../lib/reveal-worktree-path';
+import { recallOpenPhases, rememberOpenPhases, turnPhaseKey } from '../lib/turn-phase-memory';
 import { FloatingMenu } from './FloatingMenu';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ActivityMark } from './ActivityMark';
@@ -278,6 +279,7 @@ function hasCodeDiff(tool: ToolPart): boolean {
 export function AgentMessage({
   text,
   parts,
+  ts,
   durationMs,
   usage,
   occupancyTokens,
@@ -303,8 +305,9 @@ export function AgentMessage({
   toolsOnly = false,
 }: Props) {
   const showCost = useShowCost();
+  const phaseKey = turnPhaseKey(threadId, ts);
   const [openPhases, setOpenPhases] = useState<Set<number>>(
-    () => (streaming ? new Set([0]) : new Set()),
+    () => (streaming ? new Set([0]) : recallOpenPhases(phaseKey)),
   );
   const [menuOpen, setMenuOpen] = useState(false);
   const [diffTool, setDiffTool] = useState<ToolPart | null>(null);
@@ -350,7 +353,7 @@ export function AgentMessage({
   useEffect(() => {
     if (!streaming) {
       userToggledPhases.current = new Set();
-      setOpenPhases(new Set());
+      setOpenPhases(recallOpenPhases(phaseKey));
       return;
     }
     setOpenPhases((prev) => {
@@ -388,6 +391,7 @@ export function AgentMessage({
       const next = new Set(prev);
       if (next.has(index)) next.delete(index);
       else next.add(index);
+      if (!streaming) rememberOpenPhases(phaseKey, next);
       return next;
     });
   }

@@ -49,6 +49,7 @@ import { GlobalBoard } from './components/GlobalBoard';
 import { AutomationsView } from './components/AutomationsView';
 import { RightSidebar } from './components/RightSidebar';
 import { ChatPreviewProvider } from './components/ChatPreview';
+import { useChatHistoryNav } from './lib/use-chat-history-nav';
 import { SidebarToggle } from './components/SidebarToggle';
 import { SettingsModal, type SettingsNavId } from './components/SettingsModal';
 import { PanelResizeHandle } from './components/PanelResizeHandle';
@@ -1169,6 +1170,7 @@ export function App() {
     .filter(Boolean)
     .join(' ');
 
+  const chatNav = useChatHistoryNav({ selectedId, inChat: view === 'thread', exists: (id) => threads.some((t) => t.id === id), open: openThreadByRef });
   const appStyle = {
     '--left-sidebar-width': `${leftSidebarWidth}px`,
     '--right-sidebar-width': `${rightSidebarWidth}px`,
@@ -1231,6 +1233,7 @@ export function App() {
             }}
             onToggleSidebar={toggleLeftSidebar}
             onOpenSettings={() => setSettingsOpen(true)}
+            historyNav={chatNav.buttons}
           />
           <PanelResizeHandle
             edge="right"

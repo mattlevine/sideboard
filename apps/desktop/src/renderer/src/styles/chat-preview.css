@@ -233,3 +233,18 @@
 .chat-peek-scroll .msg {
   max-width: 100%;
 }
+
+/* Back / Forward between chats, beside the sidebar toggle. */
+.chat-history-nav {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 4px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.chat-history-nav .sidebar-toggle:disabled {
+  opacity: 0.35;
+  background: transparent;
+  cursor: default;
+}
