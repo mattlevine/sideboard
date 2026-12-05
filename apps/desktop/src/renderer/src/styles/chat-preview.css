@@ -144,3 +144,12 @@
   background: transparent;
   cursor: default;
 }
+
+/* Sidebar chat card: the workspace card's git line and PR footer (WorktreeCardParts). The column's gap spaces them. */
+.chat-preview > .worktree-hover-card-top {
+  margin-bottom: 0;
+}
+
+.chat-preview > .worktree-hover-card-footer {
+  margin-top: 4px;
+}

@@ -17,10 +17,11 @@ import { HoverCard } from './HoverCard';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { isGlobalThread } from '../lib/global-workspace';
+import { WorktreeCardFooter, WorktreeCardTopLive } from './WorktreeCardParts';
 import '../styles/chat-preview.css';
 
 type Prefer = 'below' | 'right';
-type Payload = { id: string; anchor: HTMLElement; prefer: Prefer };
+type Payload = { id: string; anchor: HTMLElement; prefer: Prefer; worktree: boolean };
 
 const previewCache = createChatPreviewCache((id) => window.sideboard.getChatPreview(id));
 
@@ -238,11 +239,27 @@ export function ChatHoverTranscript({
  * while it stays there. A click anywhere in the card opens the chat, except
  * on a link or control (they keep their own action) or after selecting text.
  */
-export function ChatPreviewCardBody({ thread, onOpenThread }: { thread: Thread; onOpenThread: (ref: string) => void }) {
+export function ChatPreviewCardBody({
+  thread,
+  onOpenThread,
+  worktree,
+}: {
+  thread: Thread;
+  onOpenThread: (ref: string) => void;
+  /**
+   * A sidebar chat row: the workspace's slug and git line on top, its PR button
+   * and spend below, as on the workspace hover card. Branch and PR leave the meta line.
+   */
+  worktree?: { group: Thread[]; onOpenPr: (prThreadId: string) => void };
+}) {
   const live = useLiveThread(thread.id);
   const fields = useChatPreviewFields(thread);
   const model = chatPreviewModel(thread, { fields, liveParts: live.parts });
-  const meta = [model.branch, model.pr ? `#${model.pr.number} ${model.pr.label}` : null].filter(Boolean);
+  const meta = worktree
+    ? []
+    : [model.branch, model.pr ? `#${model.pr.number} ${model.pr.label}` : null].filter(Boolean);
+  // The workspace's PR usually sits on its first chat, not on every nested one.
+  const prThread = worktree ? (worktree.group.find((t) => t.prUrl) ?? thread) : thread;
   return (
     <div
       className="chat-preview is-clickable"
@@ -250,6 +267,7 @@ export function ChatPreviewCardBody({ thread, onOpenThread }: { thread: Thread; 
         if (clickOpensChat(e)) onOpenThread(thread.id);
       }}
     >
+      {worktree ? <WorktreeCardTopLive thread={thread} /> : null}
       <div className="chat-preview-head">
         <ThreadStatusIcon status={model.status} blockedReason={model.blockedReason} />
         <span className="chat-preview-title" title={model.title}>
@@ -274,6 +292,15 @@ export function ChatPreviewCardBody({ thread, onOpenThread }: { thread: Thread; 
       </div>
       {model.blockedReason ? <p className="chat-preview-blocked">{model.blockedReason}</p> : null}
       <ChatHoverTranscript thread={thread} onOpenThread={onOpenThread} />
+      {worktree ? (
+        <WorktreeCardFooter
+          thread={prThread}
+          group={worktree.group}
+          open
+          onOpenPr={() => worktree.onOpenPr(prThread.id)}
+          onPrRequested={() => {}}
+        />
+      ) : null}
     </div>
   );
 }
@@ -282,16 +309,22 @@ function ChatPreviewHost({
   intent,
   threadsRef,
   onOpen,
+  onOpenPr,
 }: {
   intent: HoverIntent<Payload>;
   threadsRef: { current: Thread[] };
   onOpen: (ref: string) => void;
+  onOpenPr?: (threadId: string) => void;
 }) {
   const state = useHoverIntentState(intent);
   useWheelCancelsHover(intent);
   const payload = state.payload;
   const thread = payload ? threadsRef.current.find((t) => t.id === payload.id) ?? null : null;
   if (!payload || !thread) return null;
+  const inWorktree = payload.worktree && !isGlobalThread(thread) && Boolean(thread.worktreePath);
+  const group = inWorktree
+    ? threadsRef.current.filter((t) => t.worktreePath === thread.worktreePath && t.status !== 'archived')
+    : [];
   return (
     <HoverCard
       anchor={payload.anchor}
@@ -309,6 +342,18 @@ function ChatPreviewHost({
           intent.close();
           onOpen(ref);
         }}
+        worktree={
+          inWorktree
+            ? {
+                group,
+                onOpenPr: (id) => {
+                  intent.close();
+                  if (onOpenPr) onOpenPr(id);
+                  else onOpen(id);
+                },
+              }
+            : undefined
+        }
       />
     </HoverCard>
   );
@@ -318,12 +363,15 @@ export function ChatPreviewProvider({
   threads,
   archived,
   onOpen,
+  onOpenPr,
   children,
 }: {
   threads: Thread[];
   archived: Thread[];
   /** A chat link clicked inside the card. */
   onOpen: (ref: string) => void;
+  /** The PR button on a sidebar chat card (`trigger(…, { worktree: true })`). */
+  onOpenPr?: (threadId: string) => void;
   children: ReactNode;
 }) {
   const intent = useMemo(
@@ -339,10 +387,11 @@ export function ChatPreviewProvider({
       open: (ref) => onOpenRef.current(ref),
       trigger(ref, opts) {
         const prefer = opts?.prefer ?? 'below';
+        const worktree = Boolean(opts?.worktree);
         // Resolve on hover, not at render: memoized markdown links outlive list refreshes.
         const props = hoverTriggerProps(intent, `chat:${ref}`, (anchor) => {
           const id = resolveChatRef(threadsRef.current, ref)?.id ?? '';
-          return { id, anchor, prefer };
+          return { id, anchor, prefer, worktree };
         });
         return {
           ...props,
@@ -363,7 +412,7 @@ export function ChatPreviewProvider({
   return (
     <ChatPreviewContext.Provider value={api}>
       {children}
-      <ChatPreviewHost intent={intent} threadsRef={threadsRef} onOpen={onOpen} />
+      <ChatPreviewHost intent={intent} threadsRef={threadsRef} onOpen={onOpen} onOpenPr={onOpenPr} />
     </ChatPreviewContext.Provider>
   );
 }
