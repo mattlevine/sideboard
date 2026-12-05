@@ -20,7 +20,7 @@ describe('createHoverIntent', () => {
     vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS - 1);
     expect(hover.getState().key).toBeNull();
     vi.advanceTimersByTime(1);
-    expect(hover.getState()).toEqual({ key: 'a', payload: 'A', pinned: false });
+    expect(hover.getState()).toEqual({ key: 'a', payload: 'A' });
   });
 
   it('does not open when the pointer leaves before the delay', () => {
@@ -71,25 +71,12 @@ describe('createHoverIntent', () => {
     expect(seen).toEqual(['a', 'b']);
   });
 
-  it('pins on click; hovering elsewhere and leaving do not close a pinned card', () => {
-    const hover = createHoverIntent<string>();
-    hover.togglePin('a', 'A');
-    expect(hover.getState()).toEqual({ key: 'a', payload: 'A', pinned: true });
-    hover.leaveTrigger('a');
-    hover.leaveCard();
-    hover.enterTrigger('b', 'B');
-    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS * 2);
-    expect(hover.getState().key).toBe('a');
-    hover.togglePin('a', 'A');
-    expect(hover.getState().key).toBeNull();
-  });
-
-  it('clicking a hover-opened card pins it instead of closing it', () => {
+  it('close() drops a pending open (a click before the delay opens the chat, not the card)', () => {
     const hover = createHoverIntent<string>();
     hover.enterTrigger('a', 'A');
-    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS);
-    hover.togglePin('a', 'A');
-    expect(hover.getState()).toMatchObject({ key: 'a', pinned: true });
+    hover.close();
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS * 2);
+    expect(hover.getState().key).toBeNull();
   });
 
   it('close() (Esc) clears pending and open state', () => {
@@ -106,9 +93,10 @@ describe('createHoverIntent', () => {
 describe('createHoverIntent — a trigger owner that unmounts', () => {
   type P = { owner: string };
 
-  it('release() frees a pin whose owner unmounted, so other triggers hover again', () => {
+  it('release() closes a card whose owner unmounted, so the next hover waits the delay', () => {
     const hover = createHoverIntent<P>();
-    hover.togglePin('m1:t1', { owner: 'm1' });
+    hover.enterTrigger('m1:t1', { owner: 'm1' });
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS);
     hover.release((p) => p.owner === 'm1');
     expect(hover.getState().key).toBeNull();
     hover.enterTrigger('m2:t1', { owner: 'm2' });
@@ -116,12 +104,13 @@ describe('createHoverIntent — a trigger owner that unmounts', () => {
     vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS - 1);
     expect(hover.getState().key).toBeNull();
     vi.advanceTimersByTime(1);
-    expect(hover.getState()).toMatchObject({ key: 'm2:t1', pinned: false });
+    expect(hover.getState().key).toBe('m2:t1');
   });
 
   it("release() leaves another owner's card alone and drops the owner's pending open", () => {
     const hover = createHoverIntent<P>();
-    hover.togglePin('m2:t1', { owner: 'm2' });
+    hover.enterTrigger('m2:t1', { owner: 'm2' });
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS);
     hover.release((p) => p.owner === 'm1');
     expect(hover.getState().key).toBe('m2:t1');
     hover.close();
@@ -129,20 +118,6 @@ describe('createHoverIntent — a trigger owner that unmounts', () => {
     hover.release((p) => p.owner === 'm1');
     vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS * 2);
     expect(hover.getState().key).toBeNull();
-  });
-
-  it('isLive: a stale pin (anchor left the DOM) does not block the next hover or click', () => {
-    const live = new Set(['m2']);
-    const hover = createHoverIntent<P>({ isLive: (p) => live.has(p.owner) });
-    hover.togglePin('m1:t1', { owner: 'm1' }); // m1 is already gone
-    hover.enterTrigger('m2:t1', { owner: 'm2' });
-    expect(hover.getState().key).toBeNull(); // waits the delay like a fresh hover
-    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS);
-    expect(hover.getState()).toMatchObject({ key: 'm2:t1', pinned: false });
-    hover.close();
-    hover.togglePin('m1:t1', { owner: 'm1' });
-    hover.togglePin('m2:t2', { owner: 'm2' });
-    expect(hover.getState()).toMatchObject({ key: 'm2:t2', pinned: true });
   });
 
   it('isLive: a hover-only card left by an unmounted row does not skip the next delay', () => {
