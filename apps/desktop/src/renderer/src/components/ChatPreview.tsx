@@ -131,7 +131,8 @@ function CardTranscript({
 /**
  * Hover card: the chat's status, title and details, then its transcript
  * (read-only, last messages) scrolled to the bottom and following new output
- * while it stays there. Clicking the hovered element opens the chat.
+ * while it stays there. A click anywhere in the card opens the chat, except
+ * on a link or control (they keep their own action) or after selecting text.
  */
 export function ChatPreviewCardBody({ thread, onOpenThread }: { thread: Thread; onOpenThread: (ref: string) => void }) {
   const live = useLiveThread(thread.id);
@@ -146,7 +147,14 @@ export function ChatPreviewCardBody({ thread, onOpenThread }: { thread: Thread; 
     if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
   }, [full, live.parts, model.reply]);
   return (
-    <div className="chat-preview">
+    <div
+      className="chat-preview is-clickable"
+      onClick={(e) => {
+        if ((e.target as Element).closest('a, button, input, textarea, select, summary, [role="button"]')) return;
+        if (window.getSelection()?.toString()) return;
+        onOpenThread(thread.id);
+      }}
+    >
       <div className="chat-preview-head">
         <ThreadStatusIcon status={model.status} blockedReason={model.blockedReason} />
         <span className="chat-preview-title" title={model.title}>

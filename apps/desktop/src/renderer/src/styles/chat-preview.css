@@ -94,6 +94,11 @@
   color: var(--muted-dim);
 }
 
+/* A click anywhere in the card opens the chat. */
+.chat-preview.is-clickable {
+  cursor: pointer;
+}
+
 /* The transcript, read-only. A fixed height keeps the card from jumping when it loads; it opens at the bottom. */
 .chat.chat-preview-transcript {
   flex: 0 0 auto;
