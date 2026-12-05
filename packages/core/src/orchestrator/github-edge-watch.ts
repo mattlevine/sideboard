@@ -16,6 +16,7 @@ import { writePrivateFile } from '../store/private-file.js';
 import { listThreads, readThread, updateThread } from '../store/thread-store.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import type { Thread } from '../types/thread.js';
+import { isRootOrchestratorThread } from './org-tree.js';
 import { resolveWakeTarget } from './wake-parent.js';
 import {
   GITHUB_EDGE_POLL_MS,
@@ -434,6 +435,7 @@ function designatedOrchestratorId(): string | null {
       id: thread.id,
       status: thread.status,
       cloud: isCloudCoordinatorThread(thread),
+      root: isRootOrchestratorThread(thread),
     })),
   );
 }

@@ -6,6 +6,7 @@ import {
   listGlobalThreads,
 } from '../store/global-workspace.js';
 import { listThreads, readThread } from '../store/thread-store.js';
+import { isRootOrchestratorThread } from '../orchestrator/org-tree.js';
 import { resolveWakeTarget } from '../orchestrator/wake-parent.js';
 import { sameWorkspacePath } from '../store/workspaces.js';
 
@@ -33,6 +34,7 @@ export function routeListenerWake(repoPath: string): ListenerWakeTarget {
       id: thread.id,
       status: thread.status,
       cloud: isCloudCoordinatorThread(thread),
+      root: isRootOrchestratorThread(thread),
     })),
   );
   return { targetId: designated };
