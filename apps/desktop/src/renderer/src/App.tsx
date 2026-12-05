@@ -45,8 +45,10 @@ import { ThreadPanel } from './components/ThreadPanel';
 import { CreateModal } from './components/CreateModal';
 import { CreateProcessingOverlay } from './components/CreateProcessingOverlay';
 import { ConnectedOrchestratorBar, OrchestratorPanel } from './components/OrchestratorPanel';
+import { confirmRootOrchestratorArchive, orgRosterChildren } from './lib/org-chart';
 import { GlobalBoard } from './components/GlobalBoard';
 import { AutomationsView } from './components/AutomationsView';
+import { OrgChartView } from './components/OrgChartView';
 import { RightSidebar } from './components/RightSidebar';
 import { SidebarToggle } from './components/SidebarToggle';
 import { SettingsModal, type SettingsNavId } from './components/SettingsModal';
@@ -875,9 +877,10 @@ export function App() {
   usePhoneOpenFile(selectedId, selected?.worktreePath, (id) => onSelect(id, false), openFile, revealDirectoryInFiles);
   usePhoneSelectArtifact((id) => onSelect(id, false));
 
+  const orgThreads = useMemo(() => [...threads, ...archived], [threads, archived]);
   const children = useMemo(
-    () => (selected ? threads.filter((t) => t.parentThreadId === selected.id) : []),
-    [threads, selected],
+    () => (selected ? orgRosterChildren(orgThreads, selected) : []),
+    [orgThreads, selected],
   );
 
   const worktreeChats = useMemo(() => {
@@ -1012,7 +1015,7 @@ export function App() {
     meta?: { title?: string; removesWorktree?: boolean },
   ) {
     const uniqueIds = [...new Set(ids.filter(Boolean))];
-    if (uniqueIds.length === 0) return;
+    if (uniqueIds.length === 0 || !confirmRootOrchestratorArchive(uniqueIds, threads)) return;
 
     const first =
       threads.find((t) => t.id === uniqueIds[0]) ??
@@ -1197,6 +1200,17 @@ export function App() {
     .filter(Boolean)
     .join(' ');
 
+  const openThread = (id: string) => {
+    setSelectedId(id);
+    setView('thread');
+    setMultiSelected(new Set([id]));
+    void refreshThread(id);
+  };
+  const showPage = (page: AppView) => {
+    setView(page);
+    setSelectedId(null);
+  };
+
   const appStyle = {
     '--left-sidebar-width': `${leftSidebarWidth}px`,
     '--right-sidebar-width': `${rightSidebarWidth}px`,
@@ -1217,8 +1231,9 @@ export function App() {
             repoPath={repoPath}
             workspaces={workspaces}
             onShowBoard={showBoard}
-            onShowNeedsYou={() => { setView('needs-you'); setSelectedId(null); }}
-            onShowAutomations={() => { setView('automations'); setSelectedId(null); }}
+            onShowNeedsYou={() => showPage('needs-you')}
+            onShowOrgChart={() => showPage('org-chart')}
+            onShowAutomations={() => showPage('automations')}
             onSelect={onSelect}
             onNew={(path, mode) => openCreate(path, mode ?? 'quick')}
             onPickRepo={() =>
@@ -1277,12 +1292,7 @@ export function App() {
           workspaces={workspaces}
           runtime={runtime}
           selectedId={selectedId}
-          onOpenThread={(id) => {
-            setSelectedId(id);
-            setView('thread');
-            setMultiSelected(new Set([id]));
-            void refreshThread(id);
-          }}
+          onOpenThread={openThread}
           onCreatedThread={selectCreatedThread}
           worktreeSort={worktreeSort}
           onWorktreeSortChange={onWorktreeSortChange}
@@ -1299,6 +1309,7 @@ export function App() {
           leftSidebarToggle={!leftSidebarOpen ? <SidebarToggle side="left" open={false} onClick={toggleLeftSidebar} /> : undefined}
         />
       )}
+      {view === 'org-chart' && <OrgChartView threads={orgThreads} leftSidebarOpen={leftSidebarOpen} onToggleLeftSidebar={toggleLeftSidebar} onOpenThread={openThread} />}
       {view === 'automations' && <AutomationsView leftSidebarOpen={leftSidebarOpen} onToggleLeftSidebar={toggleLeftSidebar} scheduleRequest={scheduleThis.scheduleRequest} onScheduleRequestConsumed={scheduleThis.clearScheduleRequest} onOpenThread={scheduleThis.openAutomationChat} />}
       {view === 'thread' && selected && !holdCreateOverlay && (
         <div
@@ -1325,9 +1336,7 @@ export function App() {
                   selectCreatedThread(created);
                   return;
                 }
-                setSelectedId(id);
-                setMultiSelected(new Set([id]));
-                void refreshThread(id);
+                openThread(id);
               },
               onLeaveThread: showBoard,
               onArchiveThread: (id: string, meta?: { title?: string; removesWorktree?: boolean }) =>
@@ -1362,22 +1371,17 @@ export function App() {
               key={selected.id}
               thread={selected}
               childThreads={children}
+              orgThreads={orgThreads}
               worktreeChats={worktreeChats}
               onRefresh={() => void refresh()}
-              onSelectChild={(id) => {
-                setSelectedId(id);
-                setView('thread');
-                setMultiSelected(new Set([id]));
-                void refreshThread(id);
-              }}
+              onSelectChild={openThread}
+              onShowOrgChart={() => showPage('org-chart')}
               onSelectChat={(id, created) => {
                 if (created) {
                   selectCreatedThread(created);
                   return;
                 }
-                setSelectedId(id);
-                setMultiSelected(new Set([id]));
-                void refreshThread(id);
+                openThread(id);
               }}
               onLeaveThread={showBoard}
               composerPrefill={prefill}
@@ -1442,9 +1446,7 @@ export function App() {
                     selectCreatedThread(created);
                     return;
                   }
-                  setSelectedId(id);
-                  setMultiSelected(new Set([id]));
-                  void refreshThread(id);
+                  openThread(id);
                 }}
                 onAskAboutFile={(path) =>
                   setPrefill(`Look at the changes in ${path} and suggest next steps.`)
@@ -1632,10 +1634,7 @@ export function App() {
           onOpenArchived={(id) => {
             setSettingsOpen(false);
             setSettingsInitialNav('agents');
-            setSelectedId(id);
-            setView('thread');
-            setMultiSelected(new Set([id]));
-            void refreshThread(id);
+            openThread(id);
           }}
           onSettingsChange={(s) => {
             setShowCost(Boolean(s.advanced?.showCost));

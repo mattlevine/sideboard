@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   sidebarParentSelectId,
   sidebarRowAgentBlock,
@@ -21,6 +21,7 @@ import { WorktreeEditCard } from './WorktreeEditCard';
 import { WorktreeNestedChats } from './WorktreeNestedChats';
 import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
 import { WorkspaceTagEditor, WorkspaceTags } from './WorkspaceTags';
+import { TOP_CHAT_LABEL } from '@sideboard/org-tree';
 
 function TagIcon() {
   return (
@@ -63,6 +64,7 @@ export function WorktreeSidebarRow({
   onNewOrchestration,
   multiSelected,
   groupKey,
+  nestedChatBadge,
 }: {
   primary: Thread;
   group: Thread[];
@@ -95,6 +97,8 @@ export function WorktreeSidebarRow({
   multiSelected: Set<string>;
   /** Override tab-order / last-chat key (orchestration uses the global workspace id). */
   groupKey?: string;
+  /** Extra badge on each nested chat row (orchestrators: count + most urgent status). */
+  nestedChatBadge?: (chat: Thread) => ReactNode;
 }) {
   const [gitCardOpen, setGitCardOpenState] = useState(false);
   const [collapsedWhileSelected, setCollapsedWhileSelected] = useState(false);
@@ -347,8 +351,8 @@ export function WorktreeSidebarRow({
                 <button
                   type="button"
                   className="icon-btn worktree-add-agent-btn"
-                  aria-label="Add agent"
-                  title="Add agent"
+                  aria-label="New orchestrator"
+                  title={`New orchestrator (reports to the ${TOP_CHAT_LABEL})`}
                   onClick={() => onNewOrchestration?.()}
                 >
                   +
@@ -425,6 +429,7 @@ export function WorktreeSidebarRow({
           onMarkUnread={onMarkUnread}
           onRenameChat={onRenameChat}
           onCloseChat={onCloseChat}
+          renderBadge={nestedChatBadge}
         />
       ) : null}
     </div>

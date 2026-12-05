@@ -30,7 +30,7 @@ function isOrchestrationChrome(thread: {
 /**
  * Titlebar: `project > task > agent` for git worktrees.
  * Task is the PR, the first-prompt purpose while the branch is still a placeholder, or the renamed branch.
- * Orchestration has no worktree, so it is only `Orchestration > agent`.
+ * An orchestrator has no worktree, so it is only `Orchestrators > agent`.
  */
 export function workspaceChromeLabels(thread: {
   repoPath: string;
@@ -40,10 +40,11 @@ export function workspaceChromeLabels(thread: {
   sourceType?: string;
   branchName?: string;
   prTitle?: string | null;
+  rootOrchestrator?: boolean;
 }): WorkspaceChromeLabels {
   if (isOrchestrationChrome(thread)) {
     return {
-      project: 'Orchestration',
+      project: 'Orchestrators',
       task: null,
       agent: nestedChatDisplayTitle(thread, 'Orchestration'),
     };

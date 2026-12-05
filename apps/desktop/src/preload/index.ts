@@ -189,6 +189,7 @@ const api: IpcApi = {
     };
   },
   createGlobalChat: (opts) => ipcRenderer.invoke('createGlobalChat', opts),
+  ensureRootOrchestrator: () => ipcRenderer.invoke('ensureRootOrchestrator'),
   ensureCloudCoordinator: (agent) =>
     ipcRenderer.invoke('ensureCloudCoordinator', agent),
   stopThread: (threadRef) => ipcRenderer.invoke('stopThread', threadRef),

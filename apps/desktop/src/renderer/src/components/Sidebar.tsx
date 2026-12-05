@@ -18,7 +18,7 @@ import {
   type WorktreeSortMode,
 } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
-import { ComposeIcon, FilterIcon, NeedsYouIcon, OrchestrationIcon, PlusIcon } from './Icons';
+import { ComposeIcon, FilterIcon, NeedsYouIcon, OrchestrationIcon, OrgChartIcon, PlusIcon } from './Icons';
 import type { AppView } from '../lib/app-view';
 import { useNeedsYouCount } from '../lib/needs-you-reviews';
 import { SidebarViewMenu } from './SidebarViewMenu';
@@ -32,6 +32,9 @@ import type { NewChatTabOptions } from './ChatTabs';
 import { ProjectsBrowserModal } from './ProjectsBrowserModal';
 import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
+import { RootOrchestratorRow, OrgRollupBadge } from './RootOrchestratorRow';
+import { buildOrgTree, findOrgNode, orgChainTipOf } from '../lib/org-chart';
+import { TOP_CHAT_LABEL } from '@sideboard/org-tree';
 
 interface Props {
   threads: Thread[];
@@ -43,6 +46,7 @@ interface Props {
   workspaces?: Array<{ path: string; name: string }>;
   onShowBoard: () => void;
   onShowNeedsYou: () => void;
+  onShowOrgChart: () => void;
   onShowAutomations: () => void;
   onSelect: (id: string, multi: boolean) => void;
   onNew: (repoPath?: string, mode?: 'quick' | 'orchestration') => void;
@@ -94,6 +98,7 @@ export function Sidebar({
   workspaces = [],
   onShowBoard,
   onShowNeedsYou,
+  onShowOrgChart,
   onShowAutomations,
   onSelect,
   onNew,
@@ -144,16 +149,26 @@ export function Sidebar({
   const deferredFilter = useDeferredValue(filter);
   const q = deferredFilter.trim().toLowerCase();
 
+  // Org chart: top chat pinned on top; its quota chain stays off the Orchestrators card.
+  const orgRoots = useMemo(() => buildOrgTree(threads), [threads]);
+  const rootNode = orgRoots.find((n) => n.rootOrchestrator) ?? null;
+  const rootThread = rootNode ? (threads.find((t) => t.id === rootNode.id) ?? null) : null;
+  const rootChainIds = useMemo(() => new Set(rootNode?.chainIds ?? []), [rootNode]);
+  // Quota chains collapse to one row (the tip); a selected earlier member highlights its tip.
+  const chainTipOf = useMemo(() => orgChainTipOf(orgRoots), [orgRoots]);
+  const orchSelectedId = (selectedId && chainTipOf.get(selectedId)) || selectedId;
+
   const globalThreads = useMemo(() => {
     return threads
       .filter((t) => {
         if (t.repoPath !== GLOBAL_WORKSPACE_ID) return false;
+        if (rootChainIds.has(t.id) || chainTipOf.has(t.id)) return false;
         if (!q) return true;
-        const hay = `${t.title} ${t.agent} global orchestration`.toLowerCase();
+        const hay = `${t.title} ${t.agent} global orchestration orchestrator`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  }, [threads, q]);
+  }, [threads, q, rootChainIds, chainTipOf]);
 
   const byRepo = useMemo(() => {
     const byCheckout = new Map<string, Thread[]>();
@@ -232,17 +247,13 @@ export function Sidebar({
     return extra.length > 0 ? [...extra, ...tags] : tags;
   }, [threads, tagFilters]);
 
-  const orchPrimary = pickWorktreeChat(
-    globalThreads,
-    selectedId,
-    GLOBAL_WORKSPACE_ID,
-  );
+  const orchPrimary = pickWorktreeChat(globalThreads, orchSelectedId, GLOBAL_WORKSPACE_ID);
   const orchActive =
-    view === 'thread' && globalThreads.some((t) => t.id === selectedId);
+    view === 'thread' && globalThreads.some((t) => t.id === orchSelectedId);
   const orchSelected = globalThreads.some((t) => multiSelected.has(t.id));
   const orchArchiving = globalThreads.some((t) => archivingIds.has(t.id));
   const orchUnread = isGroupUnread(globalThreads, {
-    activeChatId: orchActive ? selectedId : null,
+    activeChatId: orchActive ? orchSelectedId : null,
   });
 
   return (
@@ -289,6 +300,16 @@ export function Sidebar({
           </button>
           <button
             type="button"
+            className={`sidebar-nav-btn${view === 'org-chart' ? ' active' : ''}`}
+            onClick={onShowOrgChart}
+          >
+            <span className="nav-glyph" aria-hidden>
+              <OrgChartIcon />
+            </span>
+            Org chart
+          </button>
+          <button
+            type="button"
             className={`sidebar-nav-btn${view === 'needs-you' ? ' active' : ''}`}
             onClick={onShowNeedsYou}
           >
@@ -313,12 +334,24 @@ export function Sidebar({
         </nav>
       </div>
 
+      {/* Fixed Chief of Staff row, Orchestrators scroll area (capped), fixed Projects header, Projects scroll area. */}
       <div className="thread-list">
-        <div className="sidebar-pinned">
         {(!q ||
           globalThreads.length > 0 ||
           'orchestration'.includes(q) ||
+          'orchestrators'.includes(q) ||
+          TOP_CHAT_LABEL.toLowerCase().includes(q) ||
           'global'.includes(q)) && (
+          <>
+          <RootOrchestratorRow
+            thread={rootThread}
+            node={rootNode}
+            selectedId={selectedId}
+            active={view === 'thread' && rootChainIds.has(selectedId ?? '')}
+            onSelect={onSelect}
+            onShowOrgChart={onShowOrgChart}
+          />
+          <div className="sidebar-pinned">
           <div className="workspace-group sidebar-orchestration">
             {globalThreads.length === 0 || !orchPrimary ? (
               <>
@@ -326,37 +359,38 @@ export function Sidebar({
                   <button
                     type="button"
                     className="workspace-name-btn"
-                    title="Start an orchestration"
+                    title={`New orchestrator (reports to the ${TOP_CHAT_LABEL})`}
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
                     <span className="orchestration-glyph" aria-hidden>
                       <OrchestrationIcon size={14} />
                     </span>
-                    <span className="workspace-name">Orchestration</span>
+                    <span className="workspace-name">Orchestrators</span>
                   </button>
                   <button
                     type="button"
                     className="icon-btn"
-                    title="Start an orchestration"
-                    aria-label="Start an orchestration"
+                    title={`New orchestrator (reports to the ${TOP_CHAT_LABEL})`}
+                    aria-label="New orchestrator"
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
                     <PlusIcon size={13} />
                   </button>
                 </div>
-                <div className="sidebar-empty-note">No orchestrations yet</div>
+                <div className="sidebar-empty-note">No orchestrators yet</div>
               </>
             ) : (
               <div className="worktree-block">
                 <WorktreeSidebarRow
                   primary={orchPrimary}
                   group={globalThreads}
-                  worktreeLabel="Orchestration"
+                  worktreeLabel="Orchestrators"
                   groupKey={GLOBAL_WORKSPACE_ID}
+                  nestedChatBadge={(chat) => <OrgRollupBadge node={findOrgNode(orgRoots, chat.id)} />}
                   githubLogin={githubLogin}
                   active={orchActive}
                   selected={orchSelected}
-                  selectedId={selectedId}
+                  selectedId={orchSelectedId}
                   multiSelected={multiSelected}
                   archiving={orchArchiving}
                   unread={orchUnread}
@@ -370,8 +404,11 @@ export function Sidebar({
               </div>
             )}
           </div>
+          </div>
+          </>
         )}
 
+        <div className="sidebar-projects-fixed">
         <div className="projects-header">
           <button
             type="button"
@@ -452,7 +489,6 @@ export function Sidebar({
             ) : null}
           </div>
         )}
-        </div>
 
         {tagFilters.length > 0 && !filterOpen ? (
           <div className="sidebar-tag-filter">
@@ -482,6 +518,7 @@ export function Sidebar({
             ) : null}
           </div>
         ) : null}
+        </div>
 
         <div className="sidebar-projects">
         {visibleRepos.length === 0 && (

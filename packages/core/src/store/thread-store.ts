@@ -17,6 +17,7 @@ import { cursorSdkStoreDir } from '../agents/cursor-store.js';
 import { threadFilePath, threadLockPath, threadsDir } from './paths.js';
 import { deleteSchedulesForThread } from './schedules.js';
 import { normalizeChatFollowUps } from '../threads/chat-follow-ups.js';
+import { assertNoParentCycle } from '../threads/parent-cycle.js';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -262,10 +263,7 @@ export function createEmptyThread(
     queueAttachments: partial.queueAttachments ?? [],
     createdAt: ts,
     updatedAt: ts,
-    archivedAt:
-      typeof partial.archivedAt === 'string' && partial.archivedAt.trim()
-        ? partial.archivedAt.trim()
-        : undefined,
+    archivedAt: (typeof partial.archivedAt === 'string' && partial.archivedAt.trim()) || undefined,
     title: partial.title,
     ...(partial.tags !== undefined ? { tags: normalizeWorkspaceTags(partial.tags) } : {}),
     sourceType: partial.sourceType,
@@ -279,6 +277,7 @@ export function createEmptyThread(
     agentPid: null,
     agentPidStartedAt: null,
     ...(partial.accountId !== undefined ? { accountId: partial.accountId } : {}),
+    ...(partial.rootOrchestrator ? { rootOrchestrator: true } : {}),
   };
 }
 
@@ -458,6 +457,7 @@ export function updateThread(
 ): Thread {
   const current = readThread(id);
   if (!current) throw new Error(`Thread not found: ${id}`);
+  assertNoParentCycle(current, patch.parentThreadId, readThread);
   const next: Thread = { ...current, ...patch, id: current.id, updatedAt: nowIso() };
   if (next.status === 'archived') {
     next.archivedAt =

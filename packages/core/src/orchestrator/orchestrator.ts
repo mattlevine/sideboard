@@ -300,7 +300,7 @@ import { armListenerWatch } from './listener-watch.js';
 import { armSchedules } from './schedule-runner.js'; import { armChatFollowUps } from './chat-follow-up-runner.js';
 import {
   coordinatorSystemPrompt,
-  coordinatorTurnReminder,
+  coordinatorTurnReminderFor,
   enrichWorkspacesWithGithub,
   ensureGlobalCoordinatorCwd,
   SLACK_REPLY_FORMATTING,
@@ -760,7 +760,7 @@ export class Orchestrator {
       this.emit(turnFinishedEvent(thread.id, 1, this.stoppedTurns.has(thread.id), readThread(thread.id)?.lastError));
       const latest = readThread(thread.id);
       if (latest) {
-        notifyParentOfChildHalt(latest, 'stopped', (id, prompt) => this.send(id, prompt));
+        notifyParentOfChildHalt(latest, 'stopped', (id, prompt) => this.send(id, prompt), { crashed: true });
       }
     }
   }
@@ -1470,10 +1470,7 @@ export class Orchestrator {
     );
     const orchestrationReminder = isOrchestratorThread(thread)
       ? [
-          coordinatorTurnReminder({
-            parentId: threadId,
-            goal: thread.sourceRef || thread.title,
-          }),
+          coordinatorTurnReminderFor(thread, (id) => this.getThread(id)),
           slackInbound
             ? [
                 'This turn is a Slack DM or @mention. Your reply is posted back in Slack — keep it concise. Sideboard signs it with this Mac\'s destination name; do not prefix the name yourself. Do not end the turn by saying you will get back to them. If a child is still running, loop wait_for_turn until stillRunning is false, then reply with the outcome. If the agents are already idle, read get_turn_result and reply now. Ending the turn does not send a later Slack message.',
@@ -2194,7 +2191,8 @@ export class Orchestrator {
     if (stopped.status === 'stopped') {
       this.emit({ type: 'status_changed', threadId: thread.id, status: 'stopped' });
       // Idle stop is not a mid-turn death. A new message is not a halt either.
-      // MCP force_stop / stop_chat pass notifyParent: false — the caller already knows.
+      // Human Stop (desktop, phone, Slack, cloud) and MCP force_stop / stop_chat pass
+      // notifyParent: false — the person or caller already knows.
       if (inFlight && opts?.notifyParent !== false && !continueQueue) {
         notifyParentOfChildHalt(stopped, 'stopped', (id, prompt) => this.send(id, prompt));
       }
@@ -3835,6 +3833,8 @@ export async function startOrchestration(opts: {
   ephemeralAutomationId?: string;
   /** Sidebar / History label. Defaults to the soccer nickname. */
   ephemeralTitle?: string;
+  /** Orchestrator it reports to: UI/phone pass the Chief of Staff; automations omit (a failed run must not wake it). */
+  parentThreadId?: string | null;
 }): Promise<Thread> {
   const repoPath = opts.repoPath?.trim();
   const goal = opts.goal.trim();
@@ -3852,6 +3852,7 @@ export async function startOrchestration(opts: {
       fast: opts.fast,
       planMode: opts.planMode,
       attachments: opts.attachments,
+      parentThreadId: opts.ephemeralAutomationId ? null : (opts.parentThreadId ?? null),
     });
     const ready = markEphemeralAutomation(thread.id, opts);
     if (goal) {

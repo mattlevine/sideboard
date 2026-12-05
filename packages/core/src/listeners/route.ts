@@ -6,7 +6,8 @@ import {
   listGlobalThreads,
 } from '../store/global-workspace.js';
 import { listThreads, readThread } from '../store/thread-store.js';
-import { connectedOrchestrator } from '../orchestrator/orchestrator-ancestor.js';
+import { isRootOrchestratorThread } from '../orchestrator/org-tree.js';
+import { resolveWakeTarget } from '../orchestrator/wake-parent.js';
 import { sameWorkspacePath } from '../store/workspaces.js';
 
 export interface ListenerWakeTarget {
@@ -25,14 +26,15 @@ export function routeListenerWake(repoPath: string): ListenerWakeTarget {
     return path && sameWorkspacePath(path, repoPath);
   });
   for (const thread of live) {
-    const parent = connectedOrchestrator(thread, (id) => readThread(id));
-    if (parent && parent.status !== 'archived') return { targetId: parent.id };
+    const target = resolveWakeTarget(thread, readThread);
+    if (target.ok) return { targetId: target.orchestrator.id };
   }
   const designated = pickDesignatedOrchestratorId(
     listGlobalThreads().map((thread) => ({
       id: thread.id,
       status: thread.status,
       cloud: isCloudCoordinatorThread(thread),
+      root: isRootOrchestratorThread(thread),
     })),
   );
   return { targetId: designated };

@@ -334,7 +334,7 @@ describe('handleSlackInbound interrupt', () => {
       addReaction: async () => undefined,
       onLog: (line) => logs.push(line),
     });
-    expect(stop).toHaveBeenCalledWith(coord.id, { clearQueue: true });
+    expect(stop).toHaveBeenCalledWith(coord.id, { clearQueue: true, notifyParent: false });
     expect(send).toHaveBeenCalledWith(coord.id, 'Slack DM\n\nnever mind, do this');
     expect(replies.some((r) => /busy/i.test(r))).toBe(false);
     expect(replies.some((r) => r.includes('all done'))).toBe(true);

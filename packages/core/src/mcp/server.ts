@@ -13,7 +13,9 @@ import {
   resolveRepoRoot,
 } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
-import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
+import { createGlobalChat, GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
+import { ensureRootOrchestrator } from '../store/root-orchestrator.js';
+import { registerOrgTools } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import { sideboardMcpProfile, SIDEBOARD_THREAD_ID_ENV, shouldRegisterMcpWaitForTurn, worktreeMcpToolNames } from './profile.js';
 import {
@@ -912,6 +914,16 @@ export async function startMcpServer(): Promise<void> {
       };
     },
   );
+
+  // Orchestrators (orchestration chats) creating orchestrators. Worktree agents never get these.
+  registerOrgTools(server, {
+    getThread: (id) => orch.getThread(id),
+    getThreads: (includeArchived) => orch.getThreads(includeArchived),
+    createChat: (opts) => createGlobalChat(opts),
+    ensureRootOrchestrator,
+    send: (id, prompt) => orch.send(id, prompt, { followUp: 'join' }),
+    envParentId: process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID,
+  });
 
   server.tool(
     'start_board_card',

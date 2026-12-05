@@ -1,0 +1,179 @@
+import type { Thread } from '@sideboard-ai/core';
+import { orgDisplayName } from '@sideboard/org-tree';
+import { agentKindLabel } from './agent-kind-label';
+import { visibleAgentBlock } from './home-board';
+import { buildOrgTree, orgRollupBadge, type OrgTreeNode } from './org-chart';
+
+/**
+ * Layout data for the full-page Org chart (Chief of Staff → orchestrators →
+ * workspaces, agents as chips). Built from `buildOrgTree` — the same tree
+ * `list_org` returns — so there is no second tree builder. Pure: the view only
+ * draws what this returns.
+ */
+
+/** Card dot, most urgent first. */
+export type OrgCardStatus = 'blocked' | 'error' | 'running' | 'idle';
+
+const STATUS_RANK: Record<OrgCardStatus, number> = { blocked: 3, error: 2, running: 1, idle: 0 };
+
+export interface OrgChartAgent {
+  id: string;
+  agent: string;
+  title: string;
+  status: OrgCardStatus;
+}
+
+export interface OrgChartWorkspace {
+  key: string;
+  /** Chat to open (newest on the checkout). */
+  id: string;
+  title: string;
+  agent: string;
+  status: OrgCardStatus;
+  blockedReason: string | null;
+  /** Every chat on this checkout; chips when more than one. */
+  agents: OrgChartAgent[];
+}
+
+export interface OrgChartCard {
+  /** Stable across quota failover (the chain's first chat). */
+  key: string;
+  /** Chain tip — the chat to open. */
+  id: string;
+  root: boolean;
+  title: string;
+  goal: string;
+  agent: string;
+  status: OrgCardStatus;
+  blockedReason: string | null;
+  /** Earlier chats in a collapsed quota chain (0 for a single chat). */
+  continued: number;
+  rollup: { text: string; title: string } | null;
+  depth: number;
+  workspaces: OrgChartWorkspace[];
+  /** Workspaces not shown while the list is collapsed. */
+  moreWorkspaces: number;
+  /** Workspace list toggle key, when the list is long enough to collapse. */
+  workspacesToggle: string | null;
+  workspacesOpen: boolean;
+  orchestrators: OrgChartCard[];
+  /** Orchestrators below this one (all levels), counted while collapsed. */
+  hiddenOrchestrators: number;
+  /** Sub-orchestrator toggle key, when it has any. */
+  orchestratorsToggle: string | null;
+  orchestratorsOpen: boolean;
+}
+
+export interface OrgChartLayout {
+  roots: OrgChartCard[];
+  orchestrators: number;
+  workspaces: number;
+  blocked: number;
+}
+
+/** Workspaces shown before "+N more". */
+export const ORG_CHART_WORKSPACE_PREVIEW = 3;
+/** Orchestrators at this depth or deeper start with their reports collapsed. */
+export const ORG_CHART_COLLAPSED_DEPTH = 2;
+
+type ChatFields = Pick<Thread, 'id' | 'title' | 'agent' | 'acpHarness' | 'status' | 'lastError'> &
+  Parameters<typeof visibleAgentBlock>[0];
+
+/** blocked (a person or the orchestrator is asked) > error > running > idle. */
+export function orgCardStatus(thread: ChatFields): { status: OrgCardStatus; reason: string | null } {
+  const block = visibleAgentBlock(thread);
+  if (block) return { status: 'blocked', reason: block.reason };
+  if (thread.status === 'error' || thread.status === 'broken') {
+    return { status: 'error', reason: thread.lastError?.trim() || null };
+  }
+  if (thread.status === 'running' || thread.status === 'queued') return { status: 'running', reason: null };
+  return { status: 'idle', reason: null };
+}
+
+const agentOf = (t: ChatFields | undefined) => (t ? agentKindLabel(t.agent, t.acpHarness) : '');
+
+/**
+ * By default an orchestrator's reports (`<key>:orgs`) start open above
+ * ORG_CHART_COLLAPSED_DEPTH, and its workspaces (`<key>:ws`) start capped at
+ * ORG_CHART_WORKSPACE_PREVIEW (none at the collapsed depth). `expandAll` makes
+ * everything open instead. `toggled` holds keys the person flipped from that
+ * baseline.
+ */
+export function buildOrgChartLayout(
+  threads: readonly Thread[],
+  toggled: ReadonlySet<string> = new Set(),
+  expandAll = false,
+): OrgChartLayout {
+  const byId = new Map(threads.map((t) => [t.id, t]));
+  const roots = buildOrgTree(threads);
+  const open = (key: string, byDefault: boolean) => (expandAll || byDefault) !== toggled.has(key);
+
+  const card = (node: OrgTreeNode): OrgChartCard => {
+    const key = node.chainIds[0] ?? node.id;
+    const tip = byId.get(node.id);
+    const own = tip ? orgCardStatus(tip) : { status: 'idle' as const, reason: null };
+    const deep = node.depth >= ORG_CHART_COLLAPSED_DEPTH;
+
+    const allWorkspaces = node.workspaces.map((ws): OrgChartWorkspace => {
+      const agents = ws.chatIds.flatMap((id): OrgChartAgent[] => {
+        const chat = byId.get(id);
+        return chat ? [{ id, agent: agentOf(chat), title: chat.title?.trim() || 'Untitled', status: orgCardStatus(chat).status }] : [];
+      });
+      let best: { status: OrgCardStatus; reason: string | null } = { status: 'idle', reason: null };
+      for (const id of ws.chatIds) {
+        const chat = byId.get(id);
+        const s = chat ? orgCardStatus(chat) : null;
+        if (s && STATUS_RANK[s.status] > STATUS_RANK[best.status]) best = s;
+      }
+      return {
+        key: ws.worktreePath || ws.id,
+        id: ws.id,
+        title: ws.title,
+        agent: agentOf(byId.get(ws.id)),
+        status: best.status,
+        blockedReason: best.reason,
+        agents,
+      };
+    });
+    allWorkspaces.sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status]);
+    const preview = deep ? 0 : ORG_CHART_WORKSPACE_PREVIEW;
+    const wsToggle = allWorkspaces.length > preview ? `${key}:ws` : null;
+    const wsOpen = wsToggle ? open(wsToggle, false) : true;
+    const workspaces = wsOpen ? allWorkspaces : allWorkspaces.slice(0, preview);
+
+    const orgToggle = node.orchestrators.length > 0 ? `${key}:orgs` : null;
+    const orgOpen = orgToggle ? open(orgToggle, !deep) : false;
+    const badge = orgRollupBadge(node);
+    return {
+      key,
+      id: node.id,
+      root: node.rootOrchestrator,
+      title: orgDisplayName(node),
+      goal: node.goal && node.goal !== node.title ? node.goal : '',
+      agent: agentOf(tip),
+      status: own.status,
+      blockedReason: own.reason,
+      continued: node.chainIds.length - 1,
+      rollup: badge ? { text: badge.text, title: badge.title } : null,
+      depth: node.depth,
+      workspaces,
+      moreWorkspaces: allWorkspaces.length - workspaces.length,
+      workspacesToggle: wsToggle,
+      workspacesOpen: wsOpen,
+      orchestrators: orgOpen ? node.orchestrators.map(card) : [],
+      hiddenOrchestrators: orgOpen ? 0 : node.rollup.orchestrators,
+      orchestratorsToggle: orgToggle,
+      orchestratorsOpen: orgOpen,
+    };
+  };
+
+  const totals = roots.reduce(
+    (acc, n) => ({
+      orchestrators: acc.orchestrators + 1 + n.rollup.orchestrators,
+      workspaces: acc.workspaces + n.rollup.workspaces,
+      blocked: acc.blocked + n.rollup.blocked + (n.urgency === 'blocked' ? 1 : 0),
+    }),
+    { orchestrators: 0, workspaces: 0, blocked: 0 },
+  );
+  return { roots: roots.map(card), ...totals };
+}

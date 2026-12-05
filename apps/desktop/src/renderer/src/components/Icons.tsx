@@ -85,6 +85,18 @@ export function OrchestrationIcon({ size }: { size?: number }) {
 }
 
 /** Tray with an incoming slot: things waiting on you. */
+/** Org chart: one box over two, joined. */
+export function OrgChartIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <rect x="5.5" y="2" width="5" height="3.5" rx="0.8" />
+      <rect x="1.5" y="10.5" width="5" height="3.5" rx="0.8" />
+      <rect x="9.5" y="10.5" width="5" height="3.5" rx="0.8" />
+      <path d="M8 5.5v2.5M4 10.5V8h8v2.5" />
+    </StrokeIcon>
+  );
+}
+
 export function NeedsYouIcon({ size }: { size?: number }) {
   return (
     <StrokeIcon size={size}>

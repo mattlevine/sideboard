@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import type { Thread } from '../types/thread.js';
+import { isHomeBoardThread, listNeedsYouChats } from './home-board.js';
+
+const at = '2026-12-01T00:00:00.000Z';
+
+function chat(id: string, over: Partial<Thread> = {}): Thread {
+  return {
+    id,
+    title: id,
+    sourceType: 'branch',
+    sourceRef: 'main',
+    branchName: `thread/${id}`,
+    worktreePath: `/wt/${id}`,
+    repoPath: '/repo',
+    agent: 'claude',
+    status: 'idle',
+    queue: [],
+    parentThreadId: null,
+    createdAt: at,
+    updatedAt: at,
+    messages: [],
+    attachments: [],
+    ...over,
+  } as Thread;
+}
+
+const orch = (id: string, over: Partial<Thread> = {}) =>
+  chat(id, { sourceType: 'orchestration', repoPath: '__global__', worktreePath: '/g', branchName: 'global', ...over });
+
+describe('Needs you: orchestrators', () => {
+  it('lists an orchestrator waiting on the person, labelled as an orchestrator', () => {
+    const rows = listNeedsYouChats([
+      orch('release', { agentBlock: { source: 'plan', reason: 'Plan is ready', at } }),
+      chat('ws', { agentBlock: { source: 'plan', reason: 'Plan is ready', at } }),
+    ]);
+    expect(rows.map((r) => [r.thread.id, r.orchestrator ?? false])).toEqual([
+      ['release', true],
+      ['ws', false],
+    ]);
+    expect(rows[0]).toMatchObject({ source: 'plan', answer: { kind: 'plan' } });
+  });
+
+  it('lists an orchestrator that errored, and not a workspace that errored', () => {
+    const rows = listNeedsYouChats([
+      orch('billing', { status: 'error', lastError: 'codex exited 1', updatedAt: '2026-12-02T00:00:00.000Z' }),
+      orch('backfill', { status: 'broken' }),
+      chat('ws', { status: 'error', lastError: 'tests failed' }),
+    ]);
+    expect(rows.map((r) => r.thread.id)).toEqual(['billing', 'backfill']);
+    expect(rows[0]).toMatchObject({ source: 'error', reason: 'codex exited 1', answer: null, orchestrator: true });
+    expect(rows[1]!.reason).toBe('The orchestrator stopped with an error.');
+  });
+
+  it('skips a reported block and a healthy orchestrator', () => {
+    const rows = listNeedsYouChats([
+      orch('reviews', { agentBlock: { source: 'reported', reason: 'Child blocked', at } }),
+      orch('idle'),
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  it('keeps orchestrators off the Home board columns (assembleHomeBoard filters on isHomeBoardThread)', () => {
+    const blocked = orch('release', { agentBlock: { source: 'ask_user', reason: 'Which tag?', at } });
+    expect(listNeedsYouChats([blocked])).toHaveLength(1);
+    expect(isHomeBoardThread(blocked)).toBe(false);
+    expect(isHomeBoardThread(chat('ws'))).toBe(true);
+  });
+});

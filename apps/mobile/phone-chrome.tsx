@@ -37,6 +37,7 @@ export type PhoneChat = {
   prNumber?: string;
   prStatus?: string;
   needsYou?: boolean;
+  orchestrator?: boolean;
   blockedReason?: string;
   ask?: PhoneListAsk;
   permission?: PhonePermission | null;
@@ -274,6 +275,11 @@ export function ChatRow({
       <View style={styles.titleRow}>
         <AgentKindIcon agent={chat.agent || ''} acpHarness={chat.acpHarness} />
         <Text style={[styles.rowTitle, styles.titleFlex]} numberOfLines={1}>{chat.title}</Text>
+        {needsYou && chat.orchestrator ? (
+          <View style={styles.tag}>
+            <Text style={styles.tagText}>Orchestrator</Text>
+          </View>
+        ) : null}
       </View>
       {needsYou && reason ? (
         <Text style={[styles.preview, styles.previewNeed]} numberOfLines={2}>
