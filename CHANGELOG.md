@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.366] - 2026-12-04
+
+### Added
+
+- Hovering a chat reference shows that chat. This works on `sideboard://chat/…` links, sidebar chat rows, nested agent rows, orchestration rows, Needs you rows, and the orchestrator roster chips. After 300ms a card shows the status, title, agent, branch or PR, and the read-only transcript. It is scrolled to the bottom and follows new output. Clicking the card opens the chat. The workspace hover card shows that workspace's first agent chat. Hover loads no extra transcript beyond the card.
+- Back / Forward between chats: ⌘[ / ⌘], plus arrows beside the sidebar toggle. They are skipped while the editor or terminal has focus. Each chat keeps its scroll position and expanded tool groups for the session.
+- Tool-call details open on hover or keyboard focus, with the same timing as the chat preview. A click pins them. Only one is open at a time.
+- Orchestrator-to-orchestrator notes. `note_orchestrator { to, message }` leaves an information-only note. The recipient reads it in its next turn and sees it as a small line in its transcript. It never starts or steers a turn. `list_org` lists every orchestrator with its goal, status, blocked reason, pending notes, and the workspaces it owns. `send_to_chat` returns `ownedBy` when the target belongs to another orchestrator.
+- Antigravity CLI (`agy acp`) is a third built-in ACP harness, next to Gemini CLI and Copilot CLI. It appears in the agent picker and in Settings → Agents, which has Install (the official install script in Terminal) and Log in. `--agent antigravity` works on the CLI.
+- `sideboard history signals [--since 7d] [--json]` gives a read-only digest of recurring friction in this Mac's chat archive and Dev-script run logs. It covers tool errors, crash-recovered turns, failed chats, usage limits, failed PR checks, run-script exits, and pushback after an agent turn. The daily self-improvement loop has a Local history step that reads it, and only recurring signals count.
+
+### Changed
+
+- A stopped or errored fork or PR stack layer wakes its nearest orchestration ancestor, not only a direct orchestration parent. The same walk follows quota continuations and serves `notify_orchestrator`, `get_orchestrator`, the turn reminder, peers, listener and GitHub-edge routing, and the desktop "Back to main agent" bar. A grandchild's notice names the chat in between.
+- Sidebar scroll: only the orchestrators under the Orchestration row scroll. The Projects label, filter, and tag chips stay fixed while the project list scrolls.
+- `.context/` is ignored as a whole. The `computer_use` screenshot note says the PNG is the full display, so it can show private windows and is never committed or posted as is. A repo with a `pr-images` skill (this one has one) asks before any image leaves the Mac. `read-dev-log.sh` moved to `scripts/`.
+
 ## [0.1.365] - 2026-12-03
 
 ### Added
