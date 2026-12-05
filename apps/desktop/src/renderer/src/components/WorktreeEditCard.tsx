@@ -1,16 +1,29 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { issueBlockedByIds, latestVisibleMessageText } from '@sideboard/home-board';
+import {
+  issueBlockedByIds,
+  latestVisibleMessageText,
+  worktreeBoardStatus,
+  type WorktreeListBadge,
+} from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
 import { hidesLastErrorPreview } from '../lib/pane-progress';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { ChatHoverTranscript } from './ChatPreview';
 import { orderWorktreeChats, orderWorktreeChatsForKey } from '../lib/worktree-tabs';
 import { useNestedHoverLeave } from '../lib/use-hover-intent';
-import { WorktreeCardFooter, WorktreeCardPrButton, WorktreeCardTop } from './WorktreeCardParts';
+import { relativeAge } from '../lib/chat-preview-model';
+import { ThreadStatusIcon } from './ThreadStatusIcon';
+import { WorktreeCardPrButton, WorktreeCardTop } from './WorktreeCardParts';
 
 /** Same as the chat hover delay: the transcript loads once the pointer settles on the row. */
 const WORKTREE_CARD_TRANSCRIPT_DELAY_MS = 300;
+/** A card with a chat is always this tall: `--chat-hover-card-height` (chat-preview.css), shared with the chat hover card. Placement only. */
+const WORKTREE_CHAT_CARD_HEIGHT = 380;
+
+function chatCardHeight(): number {
+  return Math.min(WORKTREE_CHAT_CARD_HEIGHT, window.innerHeight - 24);
+}
 
 function previewSnippet(thread: Thread): string {
   if (
@@ -44,6 +57,8 @@ export function WorktreeEditCard({
   onKeepOpen,
   onOpenPr,
   chatOrderKey,
+  blockedReason = null,
+  prBadge = null,
 }: {
   open: boolean;
   anchorRef: RefObject<HTMLElement | null>;
@@ -59,6 +74,10 @@ export function WorktreeEditCard({
   onOpenPr?: () => void;
   /** Same key as the nested chat list, so the card shows the chat listed first. */
   chatOrderKey?: string;
+  /** The sidebar row's agent block, so the title's status icon matches the row's. */
+  blockedReason?: string | null;
+  /** The sidebar row's path-to-merge badge (`classifyWorktreeListBadges`); the card shows the same one. */
+  prBadge?: WorktreeListBadge | null;
 }) {
   // Tool details from the transcript open in their own card: reaching it does not leave this one.
   const nested = useNestedHoverLeave(() => onKeepOpen(false), () => anchorRef.current);
@@ -72,6 +91,8 @@ export function WorktreeEditCard({
     ? (chatOrderKey ? orderWorktreeChatsForKey(liveChats, chatOrderKey) : orderWorktreeChats(liveChats, undefined))[0] ?? null
     : null;
   const hasChat = chatThread != null;
+  // The workspace's last activity: the newest of its live chats (not just the primary's).
+  const activityAt = liveChats.reduce((max, t) => (t.updatedAt > max ? t.updatedAt : max), thread.updatedAt);
   const chatPreview = useChatPreview();
 
   useEffect(() => {
@@ -84,7 +105,7 @@ export function WorktreeEditCard({
       if (!el) return;
       const rect = el.getBoundingClientRect();
       const width = hasChat ? 420 : 320;
-      const height = hasChat ? 460 : 200;
+      const height = hasChat ? chatCardHeight() : 200;
       let left = rect.right + 10;
       if (left + width > window.innerWidth - 12) {
         left = Math.max(12, rect.left - width - 10);
@@ -125,30 +146,39 @@ export function WorktreeEditCard({
       onMouseLeave={nested.onMouseLeave}
       onClick={(e) => e.stopPropagation()}
     >
+      {/* Same header as the chat hover card: status, title, age; then agent · workspace, git, PR. */}
+      <div className="chat-preview-head">
+        <ThreadStatusIcon status={worktreeBoardStatus(group)} blockedReason={blockedReason} />
+        <button type="button" className="chat-preview-title is-button" title={label} onClick={onOpen}>
+          {label}
+        </button>
+        <time
+          className="chat-preview-age"
+          dateTime={activityAt}
+          title={`Last activity ${new Date(activityAt).toLocaleString()}`}
+        >
+          {relativeAge(activityAt, Date.now())}
+        </time>
+      </div>
       <WorktreeCardTop
         thread={thread}
         dirty={dirty}
         loaded={loaded}
         additions={additions}
         deletions={deletions}
+        showStatus={false}
+        agent={chatThread ?? thread}
         pr={
           <WorktreeCardPrButton
             thread={thread}
             open={open}
             compact
+            badge={prBadge}
             onOpenPr={openPr}
             onPrRequested={() => onKeepOpen(false)}
           />
         }
       />
-      <button
-        type="button"
-        className="worktree-hover-card-title"
-        title={label}
-        onClick={onOpen}
-      >
-        {label}
-      </button>
       {blockedBy.length > 0 ? (
         <p className="worktree-hover-card-blocked">
           Blocked by {blockedBy.join(', ')}
@@ -172,14 +202,6 @@ export function WorktreeEditCard({
       ) : preview ? (
         <p className="worktree-hover-card-preview">{preview}</p>
       ) : null}
-      <WorktreeCardFooter
-        thread={thread}
-        group={group}
-        open={open}
-        hidePr
-        onOpenPr={openPr}
-        onPrRequested={() => onKeepOpen(false)}
-      />
     </div>,
     document.body,
   );

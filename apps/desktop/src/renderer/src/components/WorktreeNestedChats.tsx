@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import type { WorktreeListBadge } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
 import { personNeedsYouBlock } from '@sideboard/home-board';
 import { useChatPreview } from '../lib/chat-preview-context';
@@ -26,6 +27,7 @@ export function WorktreeNestedChats({
   onMarkUnread,
   onRenameChat,
   onCloseChat,
+  prBadge = null,
 }: {
   chats: Thread[];
   worktreeKey: string;
@@ -37,6 +39,8 @@ export function WorktreeNestedChats({
   onMarkUnread?: (thread: Thread) => void;
   onRenameChat?: (id: string, title: string) => void;
   onCloseChat?: (thread: Thread) => void;
+  /** The workspace row's path-to-merge badge; each chat's hover card shows the same one. */
+  prBadge?: WorktreeListBadge | null;
 }) {
   const preview = useChatPreview();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -160,7 +164,7 @@ export function WorktreeNestedChats({
             }${chatUnread ? ' unread' : ''}${block ? ' is-blocked' : ''}${
               canReorder && !renaming ? ' is-reorderable' : ''
             }${dragging ? ' is-dragging' : ''}${dropClass}`}
-            {...(renaming || dragging ? {} : preview.trigger(chat.id, { prefer: 'right', worktree: true }))}
+            {...(renaming || dragging ? {} : preview.trigger(chat.id, { prefer: 'right', worktree: true, prBadge }))}
             draggable={canReorder && !renaming}
             onDragStart={(e) => onChatDragStart(e, chat.id)}
             onDragOver={(e) => onChatDragOver(e, chat.id)}

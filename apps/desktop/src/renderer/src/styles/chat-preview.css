@@ -1,5 +1,11 @@
 /* Hover cards (chat-reference preview). Dark-only, :root tokens. */
 
+/* Chat hover card and workspace hover card (with a chat) are this tall. The transcript fills
+   what the header leaves. WorktreeEditCard places itself with the same number. */
+:root {
+  --chat-hover-card-height: 380px;
+}
+
 .hover-card {
   position: fixed;
   z-index: 10060;
@@ -21,6 +27,14 @@
   gap: 6px;
   min-height: 0;
   padding: 12px 12px 10px;
+}
+
+.hover-card.chat-preview-card {
+  height: var(--chat-hover-card-height);
+}
+
+.chat-preview-card > .chat-preview {
+  flex: 1 1 auto;
 }
 
 .chat-preview-head {
@@ -99,27 +113,47 @@
   cursor: pointer;
 }
 
-/* The chat itself (same .chat-scroll > .chat as the chat view). A fixed height keeps the card from jumping when it loads; it opens at the bottom. */
+/* The chat itself (same .chat-scroll > .chat as the chat view). Fills the fixed-height card and
+   opens at the bottom. Text is a step under the chat view's (follows the chat text scale) so it
+   never outranks the card's title. */
 .chat-scroll.chat-preview-transcript {
-  flex: 0 0 auto;
-  height: 280px;
-  max-height: 45vh;
+  flex: 1 1 auto;
+  min-height: 0;
   margin: 0 -12px -10px;
   border-top: 1px solid var(--border-subtle);
+  --font-size-chat: calc(var(--font-size-ui) * var(--chat-text-scale) * 0.8);
 }
 
 .chat-preview-transcript.is-clickable {
   cursor: pointer;
 }
 
-/* Between other card rows (the workspace hover card), not at the card's bottom edge. */
+/* The workspace hover card: below the head (card gap 6px + 2px), running to the card's bottom edge. */
 .chat-scroll.chat-preview-transcript.is-inset {
-  margin: 8px -12px;
-  border-bottom: 1px solid var(--border-subtle);
+  margin: 2px -12px -12px;
 }
 
 .chat-preview-transcript > .chat {
   overscroll-behavior: contain;
+  /* Same 12px edge as the card's header: bubble outline and reply text line up with it. */
+  padding: 12px;
+  gap: 8px;
+}
+
+/* Hover-card scale for the chat view's messages (the chat view itself is unchanged). */
+.chat-preview-transcript .msg.user {
+  padding: 6px 12px;
+  border-radius: 14px;
+}
+
+.chat-preview-transcript .msg.agent {
+  padding: 2px 0 0;
+}
+
+/* Fixed-height cards: a short chat sits at the bottom like a long one scrolled to its end. An
+   auto top margin, not justify-content: flex-end, so an overflowing transcript still scrolls. */
+.chat-preview-transcript > .chat > :first-child {
+  margin-top: auto;
 }
 
 .chat-preview-empty {

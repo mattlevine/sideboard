@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  classifyWorktreeListBadges,
   sidebarParentSelectId,
   sidebarRowAgentBlock,
   worktreeBoardStatus,
@@ -165,6 +166,8 @@ export function WorktreeSidebarRow({
   const chatPreviewProps = orch ? preview.trigger(primary.id, { prefer: 'right' }) : {};
   const dirty = !orch && loaded && Boolean(stat?.dirty);
   const block = sidebarRowAgentBlock(group, { active, selectedId });
+  // Same badge as this row's title pill; the workspace card and each chat's hover card show it too.
+  const prBadge = classifyWorktreeListBadges(group, githubLogin ?? '', reviewLabel ?? '')[0] ?? null;
   const expandKey = groupKey?.trim() || unreadWorktreeKey(primary);
   const nestMin = orch ? 1 : SIDEBAR_NEST_MIN_CHATS;
   const expanded = resolveSidebarChatExpanded({
@@ -378,6 +381,8 @@ export function WorktreeSidebarRow({
               group={group}
               label={parentTitle}
               chatOrderKey={expandKey}
+              blockedReason={block?.reason}
+              prBadge={prBadge}
               dirty={dirty}
               loaded={loaded}
               additions={stat?.additions ?? 0}
@@ -440,6 +445,7 @@ export function WorktreeSidebarRow({
           onMarkUnread={onMarkUnread}
           onRenameChat={onRenameChat}
           onCloseChat={onCloseChat}
+          prBadge={prBadge}
         />
       ) : null}
     </div>

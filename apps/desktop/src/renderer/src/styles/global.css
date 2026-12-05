@@ -5259,7 +5259,11 @@ mark.chat-search-hit.chat-search-current {
   z-index: 10050;
   width: 320px;
   max-width: calc(100vw - 24px);
-  padding: 12px 12px 10px;
+  /* One column, one gap (same rhythm as the chat hover card's .chat-preview). */
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
   border-radius: var(--radius-xl);
   border: 1px solid var(--border);
   background: var(--bg-elevated);
@@ -5271,13 +5275,16 @@ mark.chat-search-hit.chat-search-current {
 /* One agent chat in the workspace: the card shows that chat (ChatHoverTranscript). */
 .worktree-hover-card.has-chat {
   width: 420px;
+  /* Same height as the chat hover card (chat-preview.css). */
+  height: min(var(--chat-hover-card-height), calc(100vh - 24px));
+  /* The transcript runs to the bottom edge; clip it to the rounded corners. */
+  overflow: hidden;
 }
 
 .worktree-hover-card-top {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
 }
 
 .worktree-hover-card-slug {
@@ -5290,6 +5297,25 @@ mark.chat-search-hit.chat-search-current {
   font-size: var(--text-xs);
   color: var(--muted);
   text-transform: lowercase;
+}
+
+/* Under the title row, the line reads like the chat hover card's meta row: agent icon + label,
+   then `·` and the workspace. Icons share the status icon's column; text shares the title's. */
+.worktree-hover-card-top.has-agent {
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.worktree-hover-card-agent {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.worktree-hover-card-top.has-agent .worktree-hover-card-slug::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--muted-dim);
 }
 
 .worktree-hover-card-git {
@@ -5341,15 +5367,8 @@ mark.chat-search-hit.chat-search-current {
   border-color: color-mix(in srgb, #e6b84d 50%, var(--border));
 }
 
-.worktree-hover-card-title {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: -0.01em;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  display: block;
-  width: 100%;
+/* The workspace card's title is a button (opens the workspace) in .chat-preview-head. */
+button.chat-preview-title.is-button {
   margin: 0;
   padding: 0;
   border: none;
@@ -5360,12 +5379,12 @@ mark.chat-search-hit.chat-search-current {
   cursor: pointer;
 }
 
-button.worktree-hover-card-title:hover {
+button.chat-preview-title.is-button:hover {
   color: var(--accent);
 }
 
 .worktree-hover-card-blocked {
-  margin: 6px 0 0;
+  margin: 0;
   font-size: var(--text-sm);
   line-height: 1.4;
   font-weight: 500;
@@ -5374,7 +5393,7 @@ button.worktree-hover-card-title:hover {
 }
 
 .worktree-hover-card-preview {
-  margin: 6px 0 0;
+  margin: 0;
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--muted);
@@ -5441,6 +5460,38 @@ button.worktree-hover-card-title:hover {
 
 .worktree-hover-card-btn.is-compact + .worktree-hover-card-status {
   margin-left: 0;
+}
+
+/* The sidebar row's path-to-merge badge (`.board-badge`), same look, at the right of the git line.
+   It is the card's PR control: opens the PR, or creates a draft PR for `new`. */
+.board-badge.worktree-hover-card-badge {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.board-badge.worktree-hover-card-badge:hover:not(:disabled) {
+  border-color: currentColor;
+}
+
+.board-badge.worktree-hover-card-badge:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+/* No badge (closed PR, cowboy): the Create PR pill stays quiet. */
+.worktree-hover-card-btn.is-create {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.worktree-hover-card-btn.is-create:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
 }
 
 /* PR lifecycle colors on the same Create-PR-shaped button. */
@@ -5561,11 +5612,6 @@ button.worktree-hover-card-title:hover {
 .worktree-hover-card-pr:hover,
 .worktree-hover-card-open:hover {
   color: var(--accent);
-}
-
-.worktree-hover-card-age {
-  flex: 0 0 auto;
-  opacity: 0.85;
 }
 
 .worktree-hover-card-usage {
