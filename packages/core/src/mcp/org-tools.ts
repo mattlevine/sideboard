@@ -15,7 +15,7 @@ export type OrgToolDeps = {
   getThreads(includeArchived: boolean): Thread[];
   /** `SIDEBOARD_ORCHESTRATOR_THREAD_ID` of the calling orchestrator. */
   callerId?: string;
-  note?(input: { fromId: string | undefined; to: string; message: string }): PeerNoteResult;
+  note?(input: { fromId: string | undefined; to: string; message: string }): PeerNoteResult | Promise<PeerNoteResult>;
 };
 
 type FleetJson = {
@@ -135,7 +135,7 @@ export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
     },
     async ({ to, message }) => {
       const note = deps.note ?? sendPeerNote;
-      const result = note({ fromId: deps.callerId, to, message });
+      const result = await note({ fromId: deps.callerId, to, message });
       if (!result.ok) return { content: [{ type: 'text', text: result.error }], isError: true };
       return mcpJson({
         ok: true,

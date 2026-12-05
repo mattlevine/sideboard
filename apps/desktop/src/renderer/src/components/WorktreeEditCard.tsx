@@ -15,6 +15,9 @@ import { useChatPreview } from '../lib/chat-preview-context';
 import { ChatHoverTranscript } from './ChatPreview';
 import { orderWorktreeChats, orderWorktreeChatsForKey } from '../lib/worktree-tabs';
 
+/** Same as the chat hover delay: the transcript loads once the pointer settles on the row. */
+const WORKTREE_CARD_TRANSCRIPT_DELAY_MS = 300;
+
 function relativeTime(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime();
   const mins = Math.floor(ms / 60_000);
@@ -335,6 +338,8 @@ export function WorktreeEditCard({
         <ChatHoverTranscript
           thread={chatThread}
           className="is-inset"
+          // This card opens at once; passing over rows must not read every transcript.
+          loadDelayMs={WORKTREE_CARD_TRANSCRIPT_DELAY_MS}
           onOpenThread={(ref) => {
             if (ref === thread.id) {
               onOpen();

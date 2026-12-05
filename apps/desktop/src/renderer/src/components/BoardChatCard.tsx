@@ -8,6 +8,7 @@ import {
   visibleAgentBlock,
 } from '../lib/home-board';
 import { useLiveThread } from '../lib/live-paint-context';
+import { useChatPreview } from '../lib/chat-preview-context';
 import { MarkdownMessage } from './MarkdownMessage';
 
 function relativeTime(iso: string, now = Date.now()): string {
@@ -63,6 +64,8 @@ export function ChatCard({
   onRefresh: () => void;
 }) {
   const live = useLiveThread(t.id);
+  // The shared chat hover card (same as the sidebar's nested chat rows).
+  const chatPreview = useChatPreview();
   const streaming = t.status === 'running' || t.status === 'queued';
   const { text: previewText, markdown: previewIsMarkdown } = previewForThread(t, live.parts);
   // Streaming cards update every animation frame — skip remark-gfm so five
@@ -81,6 +84,7 @@ export function ChatCard({
       className={`board-card board-card-chat${block ? ' is-blocked' : ''}`}
       role="button"
       tabIndex={0}
+      {...(archiving ? {} : chatPreview.trigger(t.id, { prefer: 'right' }))}
       onClick={(e) => {
         e.stopPropagation();
         if (!archiving) onOpenThread(t.id);
@@ -94,7 +98,7 @@ export function ChatCard({
       }}
     >
       <div className="board-card-top">
-        <span className={`dot ${block ? 'blocked' : t.status}`} title={block?.reason ?? t.status} />
+        <span className={`dot ${block ? 'blocked' : t.status}`} />
         <div className="board-open">
           {repeatsTitle ? null : <div className="thread-title">{title}</div>}
           <div className="thread-meta">
@@ -108,7 +112,7 @@ export function ChatCard({
               .join(' · ')}
           </div>
           {block && !solo ? (
-            <div className="thread-blocked-reason" title={block.reason}>{block.reason}</div>
+            <div className="thread-blocked-reason">{block.reason}</div>
           ) : null}
         </div>
       </div>

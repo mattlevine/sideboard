@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isOrchestratorThread } from '../store/orchestrator-thread.js';
-import { findThreadByRef, readThread, updateThread } from '../store/thread-store.js';
+import { findThreadByRef, readThread, updateThread, withThreadLock } from '../store/thread-store.js';
 import type { PeerNote } from '../types/peer-note.js';
 import type { Thread } from '../types/thread.js';
 import { orchestratorDisplayName } from './fleet.js';
@@ -14,6 +14,10 @@ import { liveContinuationTip, MAX_ORCHESTRATOR_ANCESTOR_HOPS } from './orchestra
  *
  * Notes live on `Thread.peerNotes`, not in `messages`, so a note is never
  * mistaken for the agent's reply (wait_for_turn, cost, compaction, search).
+ *
+ * Writers: the MCP process (`sendPeerNote`) and the desktop turn
+ * (`markPeerNotesDelivered`) both read-modify-write `peerNotes` under
+ * `withThreadLock`, so neither drops the other's write.
  */
 
 /** Longest note body. Longer notes are refused, not cut, so nothing is lost silently. */
@@ -58,10 +62,10 @@ function chainHas(a: Thread, bId: string, find: Find): boolean {
 }
 
 /** Store a note from orchestrator `fromId` for orchestrator `to` (id or ref). Never starts a turn. */
-export function sendPeerNote(
+export async function sendPeerNote(
   input: { fromId: string | undefined; to: string; message: string },
   deps: { find?: Find; findRef?: (ref: string) => Thread | null; now?: () => string } = {},
-): PeerNoteResult {
+): Promise<PeerNoteResult> {
   const find = deps.find ?? readThread;
   const findRef = deps.findRef ?? findThreadByRef;
   const text = input.message?.trim() ?? '';
@@ -93,22 +97,24 @@ export function sendPeerNote(
     return { ok: false, error: 'That is this orchestrator. Notes go to a different orchestrator.' };
   }
 
-  const fresh = find(recipient.id) ?? recipient;
-  const notes = fresh.peerNotes ?? [];
-  const pendingBefore = notes.filter((n) => !n.deliveredAt);
-  const dup = pendingBefore.find((n) => n.fromId === from.id && n.text === text);
   const to = { id: recipient.id, title: orchestratorDisplayName(recipient) };
-  if (dup) return { ok: true, noteId: dup.id, to, deduped: true, pending: pendingBefore.length };
+  return withThreadLock(recipient.id, async () => {
+    const fresh = find(recipient.id) ?? recipient;
+    const notes = fresh.peerNotes ?? [];
+    const pendingBefore = notes.filter((n) => !n.deliveredAt);
+    const dup = pendingBefore.find((n) => n.fromId === from.id && n.text === text);
+    if (dup) return { ok: true, noteId: dup.id, to, deduped: true, pending: pendingBefore.length };
 
-  const note: PeerNote = {
-    id: randomUUID(),
-    fromId: from.id,
-    fromTitle: from.title?.trim() || 'Untitled',
-    text,
-    ts: deps.now?.() ?? new Date().toISOString(),
-  };
-  updateThread(recipient.id, { peerNotes: trimDelivered([...notes, note]) });
-  return { ok: true, noteId: note.id, to, deduped: false, pending: pendingBefore.length + 1 };
+    const note: PeerNote = {
+      id: randomUUID(),
+      fromId: from.id,
+      fromTitle: from.title?.trim() || 'Untitled',
+      text,
+      ts: deps.now?.() ?? new Date().toISOString(),
+    };
+    updateThread(recipient.id, { peerNotes: trimDelivered([...notes, note]) });
+    return { ok: true, noteId: note.id, to, deduped: false, pending: pendingBefore.length + 1 };
+  });
 }
 
 /** Keep every pending note and the newest PEER_NOTES_KEPT delivered ones. */
@@ -157,22 +163,51 @@ export function formatPeerNotesForTurn(notes: readonly PeerNote[]): string | nul
   ].join('\n');
 }
 
+/** Which notes a turn reminder carried, per chat they are stored on. */
+export type PeerNoteDelivery = Array<{ chatId: string; ids: string[] }>;
+
 /**
- * Pending notes for this turn's reminder, marked delivered. Call once while
- * building the turn prompt. Returns null when nothing is pending.
+ * Pending notes for this turn's reminder, not yet marked delivered. Mark them
+ * with `markPeerNotesDelivered` once the agent has actually started, so a turn
+ * that never spawned leaves them for the next one. Null when nothing is pending.
  */
-export function takePeerNotesForTurn(thread: Thread, opts: { find?: Find; now?: () => string } = {}): string | null {
+export function peekPeerNotesForTurn(
+  thread: Thread,
+  opts: { find?: Find } = {},
+): { block: string; delivery: PeerNoteDelivery } | null {
+  const pending = pendingPeerNotes(thread, opts.find ?? readThread);
+  const block = formatPeerNotesForTurn(pending);
+  if (!block) return null;
+  const byChat = new Map<string, string[]>();
+  for (const n of pending) byChat.set(n.onId, [...(byChat.get(n.onId) ?? []), n.id]);
+  return { block, delivery: [...byChat].map(([chatId, ids]) => ({ chatId, ids })) };
+}
+
+/** Mark the notes a started turn carried as delivered (idempotent). */
+export async function markPeerNotesDelivered(
+  delivery: PeerNoteDelivery,
+  opts: { find?: Find; now?: () => string } = {},
+): Promise<void> {
   const find = opts.find ?? readThread;
-  const pending = pendingPeerNotes(thread, find);
-  if (pending.length === 0) return null;
   const at = opts.now?.() ?? new Date().toISOString();
-  const byChat = new Map<string, Set<string>>();
-  for (const n of pending) byChat.set(n.onId, (byChat.get(n.onId) ?? new Set()).add(n.id));
-  for (const [chatId, ids] of byChat) {
-    const fresh = find(chatId);
-    if (!fresh) continue;
-    const next = (fresh.peerNotes ?? []).map((n) => (ids.has(n.id) && !n.deliveredAt ? { ...n, deliveredAt: at } : n));
-    updateThread(chatId, { peerNotes: trimDelivered(next) });
+  for (const { chatId, ids } of delivery) {
+    const wanted = new Set(ids);
+    await withThreadLock(chatId, async () => {
+      const fresh = find(chatId);
+      if (!fresh?.peerNotes?.some((n) => wanted.has(n.id) && !n.deliveredAt)) return;
+      const next = fresh.peerNotes.map((n) => (wanted.has(n.id) && !n.deliveredAt ? { ...n, deliveredAt: at } : n));
+      updateThread(chatId, { peerNotes: trimDelivered(next) });
+    });
   }
-  return formatPeerNotesForTurn(pending);
+}
+
+/** Peek and mark in one step (tests and callers with no spawn to wait for). */
+export async function takePeerNotesForTurn(
+  thread: Thread,
+  opts: { find?: Find; now?: () => string } = {},
+): Promise<string | null> {
+  const peek = peekPeerNotesForTurn(thread, opts);
+  if (!peek) return null;
+  await markPeerNotesDelivered(peek.delivery, opts);
+  return peek.block;
 }

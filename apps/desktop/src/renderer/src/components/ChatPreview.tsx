@@ -47,21 +47,32 @@ function useChatPreviewFields(thread: Thread): ChatPreviewFields | null {
 const PIN_PX = 80;
 const NONE: never[] = [];
 
-/** The full chat, read once when the card opens and again when the chat moves. */
-function useFullThread(thread: Thread): Thread | null {
+/**
+ * The full chat, read when the card opens and again when its status changes
+ * (a turn started or ended). Output inside a turn comes from the live-paint
+ * stream, so saves during a turn do not re-read the transcript. `delayMs`
+ * holds the read for a card that opens at once (the workspace hover card), so
+ * moving the mouse past rows reads nothing.
+ */
+function useFullThread(thread: Thread, delayMs = 0): Thread | null {
   const [full, setFull] = useState<Thread | null>(null);
   useEffect(() => {
     let alive = true;
-    void window.sideboard
-      .getThread(thread.id)
-      .then((t) => {
-        if (alive && t) setFull(t);
-      })
-      .catch(() => undefined);
+    const load = () => {
+      void window.sideboard
+        .getThread(thread.id)
+        .then((t) => {
+          if (alive && t) setFull(t);
+        })
+        .catch(() => undefined);
+    };
+    const timer = delayMs > 0 ? window.setTimeout(load, delayMs) : null;
+    if (timer == null) load();
     return () => {
       alive = false;
+      if (timer != null) window.clearTimeout(timer);
     };
-  }, [thread.id, thread.updatedAt]);
+  }, [thread.id, thread.status, delayMs]);
   return full && full.id === thread.id ? full : null;
 }
 
@@ -168,14 +179,17 @@ export function ChatHoverTranscript({
   thread,
   onOpenThread,
   className,
+  loadDelayMs = 0,
 }: {
   thread: Thread;
   onOpenThread: (ref: string) => void;
   className?: string;
+  /** Wait this long before reading the transcript (a card that opens with no hover delay). */
+  loadDelayMs?: number;
 }) {
   const live = useLiveThread(thread.id);
   const fields = useChatPreviewFields(thread);
-  const full = useFullThread(thread);
+  const full = useFullThread(thread, loadDelayMs);
   const reply = chatPreviewModel(thread, { fields, liveParts: live.parts });
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
