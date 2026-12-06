@@ -164,6 +164,9 @@ export function PhoneAgentsScreen({
             onDecide={onDecide}
           />
         ))}
+        {shownReviews.length > 0 ? (
+          <Text style={styles.subsectionLabel}>Can wait</Text>
+        ) : null}
         {shownReviews.map((pr) => (
           <PhoneReviewPrRow
             key={pr.url}
@@ -187,7 +190,6 @@ export function PhoneAgentsScreen({
                 onPress={() => onOpenCreate({ kind: 'orchestration' })}
               />
             </View>
-            {orchestration.length === 0 ? <Text style={styles.meta}>No orchestrations yet</Text> : null}
             {orchestration.map((chat) => (
               <ChatRow
                 key={chat.id}
@@ -286,7 +288,6 @@ export function PhoneAgentsScreen({
                 onPress={() => onOpenCreate({ kind: 'project', repoPath: project.path, name: project.name })}
               />
             </View>
-            {project.worktrees.length === 0 ? <Text style={styles.meta}>No workspaces</Text> : null}
             {project.worktrees.map((worktree) => {
               const anchor = worktree.chats[0];
               return (
@@ -317,6 +318,7 @@ export function PhoneAgentsScreen({
                             <TagChip
                               key={tag}
                               tag={tag}
+                              plain
                               selected={tagFilters.some((item) => item.toLowerCase() === tag.toLowerCase())}
                               filtering={tagFilters.length > 0}
                               onPress={() => onToggleTag(tag)}
