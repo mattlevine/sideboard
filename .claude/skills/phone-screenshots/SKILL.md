@@ -56,7 +56,8 @@ xcrun simctl openurl booted "exp://127.0.0.1:<port>"
    `screencapture -o -x -l <id> out.png`, where `<id>` is the first column of
    `osascript -l JavaScript .claude/skills/phone-screenshots/window-id.js Electron`
    (columns: id, width, height, x, y, pid). Clicks use x and y plus the point in the window.
-4. Phone: rerun the seed with `MKT_PHONE=1`, so the list shot has one Needs you
+   Bring that pid to the front first (`osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is <pid>) to true'`): `screencapture -l` shows the window even when Sideboard.app covers it, so a click can land in the person's real Sideboard.
+4. Phone: the seeded Dev app has to be signed in under Settings → Remote (GitHub, Cursor, or Entire) before **Show pairing code** works. That sign-in is the person's account. With their OK, copy only `remoteAccountToken` from the main app's vault into `.sideboard/dev-app-data/secrets.json` (both use the `ai.sideboard.app` Keychain key; never print it). The account holds 3 Macs, so a slot may need forgetting first. When the shots are done, forget the Dev Mac and put the Dev vault back. Simulator.app may be missing, so the sim is headless and cannot be tapped. Paste the pairing line with a temporary, never-committed `?pair=` hook in `App.tsx` (`Linking.getInitialURL` → `submitPairing`), and check `sideboard.relay-url` in Expo Go's `RCTAsyncLocalStorage/manifest.json`. A dead local relay there shows "Could not reach the relay." Back that file up and restore it afterward. Rerun the seed with `MKT_PHONE=1`, so the list shot has one Needs you
    card. Use `xcrun simctl status_bar booted override --time 9:41 …`, take full-size shots with
    `xcrun simctl io booted screenshot` (not a resized copy), then clear the override and show the Expo button again.
 5. Bump the `?v=` on each image in `site/index.html`, and fix `width`/`height` and the alt text to match.
