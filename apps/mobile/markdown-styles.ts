@@ -178,6 +178,17 @@ export const imageScrim = {
   padding: 16,
 };
 export const imageFull = { width: '100%' as const, height: '80%' as const };
+/** Muted line for a turn screenshot that is loading, gone, or waiting for a tap. */
+export const toolImageRow = { color: muted, fontSize: 13, lineHeight: 18 };
+export const toolImageLoad = {
+  marginBottom: 10,
+  paddingVertical: 10,
+  paddingHorizontal: 12,
+  borderRadius: 6,
+  borderWidth: 1,
+  borderColor: border,
+  backgroundColor: bg,
+};
 
 export const fenceChrome = StyleSheet.create({
   scroll: {

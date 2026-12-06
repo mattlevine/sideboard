@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { AgentKind, ThreadAttachment } from '../types/thread.js';
 import { coerceOrchestratorAgent } from '../agents/orchestrator-capable.js';
 import { buildCodeRefAttachment } from '../composer/code-ref.js';
@@ -328,13 +330,21 @@ function handlePhoneControl(
   }
   if (cmd.op === 'media') {
     const thread = readPhoneThread(cmd.chatId);
-    const dataUrl = thread ? phoneImageDataUrl(thread.worktreePath, cmd.path) : null;
-    emitControl(opts, {
-      op: 'media',
-      chatId: cmd.chatId,
-      path: cmd.path,
-      ...(dataUrl ? { dataUrl } : {}),
-    });
+    // Over the relay cap the host shrinks a copy first (async `sips`), so this can take a moment.
+    void (thread ? phoneImageDataUrl(thread.worktreePath, cmd.path) : Promise.resolve(null))
+      .catch(() => null)
+      .then((dataUrl) => {
+        const relative = thread ? phoneWorktreeRelative(thread.worktreePath, cmd.path) : null;
+        // A deleted screenshot reads differently from one that could not be shrunk.
+        const missing = !dataUrl && (!thread || !relative || !existsSync(join(thread.worktreePath, relative)));
+        emitControl(opts, {
+          op: 'media',
+          chatId: cmd.chatId,
+          path: cmd.path,
+          ...(dataUrl ? { dataUrl } : {}),
+          ...(missing ? { missing: true } : {}),
+        });
+      });
     return;
   }
   if (dispatchPhoneMcpUi(cmd, opts)) return;
@@ -373,12 +383,12 @@ function handlePhoneControl(
     }
     void getOrchestrator()
       .statPath(thread.id, relative)
-      .then((kind) => {
+      .then(async (kind) => {
         if (kind === 'missing') {
           emitControl(opts, { op: 'error', chatId: cmd.chatId, message: 'That file is not in this worktree.' });
           return;
         }
-        const preview = phoneFilePreview(thread.worktreePath, relative, kind === 'dir' ? 'dir' : 'file');
+        const preview = await phoneFilePreview(thread.worktreePath, relative, kind === 'dir' ? 'dir' : 'file');
         if (!preview) {
           emitControl(opts, {
             op: 'error',

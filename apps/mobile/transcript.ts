@@ -3,6 +3,8 @@ export type OpenedMessage = {
   text: string;
   streaming?: boolean;
   apps?: Array<{ id: string; tool: string }>;
+  /** Worktree-relative images a tool read or wrote that turn. Fetched lazily over `media`. */
+  images?: string[];
 };
 
 export type OpenedBubble = {
@@ -11,6 +13,8 @@ export type OpenedBubble = {
   text: string;
   streaming?: boolean;
   apps?: Array<{ id: string; tool: string }>;
+  /** Worktree-relative images a tool read or wrote that turn. Fetched lazily over `media`. */
+  images?: string[];
 };
 
 /** Server snapshot for a chat the phone just opened. Replaces any cached bubbles. */
@@ -26,6 +30,7 @@ export function openedTranscript(
     text: message.text,
     ...(message.streaming ? { streaming: true as const } : {}),
     ...(message.apps?.length ? { apps: message.apps } : {}),
+    ...(message.images?.length ? { images: message.images } : {}),
   }));
   return { bubbles, questions: null, working, activity: '' };
 }
@@ -59,22 +64,27 @@ export function finishAgent(
   bubbles: OpenedBubble[],
   text: string,
   apps?: OpenedBubble['apps'],
+  images?: OpenedBubble['images'],
 ): OpenedBubble[] {
   const trimmed = text.trim();
   const last = bubbles[bubbles.length - 1];
-  const extra = apps?.length ? { apps } : {};
+  const extra = {
+    ...(apps?.length ? { apps } : {}),
+    ...(images?.length ? { images } : {}),
+  };
+  const hasExtra = Boolean(apps?.length || images?.length);
   if (last?.streaming) {
-    if (!trimmed && !apps?.length) return bubbles.slice(0, -1);
+    if (!trimmed && !hasExtra) return bubbles.slice(0, -1);
     return [...bubbles.slice(0, -1), { ...last, text: trimmed, streaming: false, ...extra }];
   }
-  if (!trimmed && apps?.length) {
-    return [...bubbles, { id: `app-${bubbles.length}`, role: 'agent', text: '', apps }];
+  if (!trimmed && hasExtra) {
+    return [...bubbles, { id: `app-${bubbles.length}`, role: 'agent', text: '', ...extra }];
   }
   const next = pushBubble(bubbles, 'agent', trimmed);
-  if (!apps?.length || next === bubbles) return next;
+  if (!hasExtra || next === bubbles) return next;
   const added = next[next.length - 1];
   if (!added) return next;
-  return [...next.slice(0, -1), { ...added, apps }];
+  return [...next.slice(0, -1), { ...added, ...extra }];
 }
 
 /** True when this empty ask is finishing a live turn, not reopening a picker. */
@@ -109,6 +119,7 @@ export function applyPhoneTurn<Q>(
     op: 'assistant' | 'ask';
     text: string;
     apps?: OpenedBubble['apps'];
+    images?: OpenedBubble['images'];
     questions?: Q | null;
   },
 ): { bubbles: OpenedBubble[]; questions: Q | null; working: boolean; activity: string } {
@@ -121,9 +132,25 @@ export function applyPhoneTurn<Q>(
     };
   }
   return {
-    bubbles: finishAgent(current.bubbles, input.text, input.op === 'assistant' ? input.apps : undefined),
+    bubbles:
+      input.op === 'assistant'
+        ? finishAgent(current.bubbles, input.text, input.apps, input.images)
+        : finishAgent(current.bubbles, input.text),
     questions: input.op === 'ask' ? (input.questions ?? null) : null,
     working: false,
     activity: '',
   };
+}
+
+/**
+ * Bubbles whose turn screenshots load without a tap: the newest `count` that have any.
+ * Older ones wait for a tap so opening a long chat does not pull every image over the relay.
+ */
+export function autoLoadImageBubbles(bubbles: OpenedBubble[], count = 2): Set<string> {
+  const out = new Set<string>();
+  for (let i = bubbles.length - 1; i >= 0 && out.size < count; i--) {
+    const bubble = bubbles[i];
+    if (bubble?.images?.length) out.add(bubble.id);
+  }
+  return out;
 }

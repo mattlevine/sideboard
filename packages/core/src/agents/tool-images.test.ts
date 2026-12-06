@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { MessagePart } from '@sideboard-ai/core';
-import { inlineImagePaths, toolImagePaths } from './ToolImageThumbs';
+import type { MessagePart } from '../types/thread.js';
+import { inlineImagePaths, toolImagePaths, worktreeImagePath } from './tool-images.js';
 
 const wt = '/Users/me/ws/repo';
 const tool = (id: string, filePath: string, status: string): MessagePart =>
@@ -34,6 +34,29 @@ describe('toolImagePaths', () => {
     ];
     expect(toolImagePaths(parts, wt, '![a](sideboard://file/shots/a.png)')).toEqual([]);
     expect(toolImagePaths(parts, wt)).toEqual(['shots/a.png']);
+  });
+
+  it('returns nothing without parts', () => {
+    expect(toolImagePaths(undefined, wt)).toEqual([]);
+  });
+});
+
+describe('worktreeImagePath', () => {
+  it('accepts sideboard links, relative paths, and absolute paths inside the worktree', () => {
+    expect(worktreeImagePath('sideboard://file/a/b.png', wt)).toBe('a/b.png');
+    expect(worktreeImagePath('sideboard://file/docs/a%20b.webp#L1', wt)).toBe('docs/a b.webp');
+    expect(worktreeImagePath('shots/a%20b.png', wt)).toBe('shots/a b.png');
+    expect(worktreeImagePath('./shot.jpg?x=1', wt)).toBe('shot.jpg');
+    expect(worktreeImagePath(`${wt}/x.png`, `${wt}/`)).toBe('x.png');
+  });
+
+  it('rejects URLs, escapes, outside paths, and non-images', () => {
+    expect(worktreeImagePath('sideboard://file/../etc/passwd.png', wt)).toBeNull();
+    expect(worktreeImagePath('sideboard://file/apps/a.ts', wt)).toBeNull();
+    expect(worktreeImagePath('file:///Users/me/ws/repo/a.png', wt)).toBeNull();
+    expect(worktreeImagePath('/tmp/a.png', wt)).toBeNull();
+    expect(worktreeImagePath('~/a.png', wt)).toBeNull();
+    expect(worktreeImagePath('a/../../b.png', wt)).toBeNull();
   });
 });
 

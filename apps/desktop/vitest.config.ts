@@ -37,6 +37,7 @@ export default defineConfig({
       '@sideboard/file-ref': core('util/file-ref.ts'),
       '@sideboard/listener-batch-window': core('listeners/batch-window.ts'),
       '@sideboard/orchestrator-ancestor': core('orchestrator/orchestrator-ancestor.ts'),
+      '@sideboard/tool-images': core('agents/tool-images.ts'),
     },
   },
 });

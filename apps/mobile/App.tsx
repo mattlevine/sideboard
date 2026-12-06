@@ -34,7 +34,7 @@ import { type PhoneCodeSelection } from './phone-code-ref';
 import { PhoneCodeRefChips } from './phone-file-select';
 import { imageCacheKey, publishImage } from './media-cache';
 import { EmptyChat } from './empty-chat';
-import { MarkdownText, streamVerb, type ArtifactLink } from './markdown';
+import { MarkdownText, streamVerb, ToolImages, type ArtifactLink } from './markdown';
 import { PhoneAsks, PhoneChatError, PhoneChatNotices, type PhonePermission, type PhoneReviewPr } from './phone-prompts';
 import { usePhoneOpenDocs, artifactDocId, fileDocId } from './phone-open-docs';
 import { viewerFromPhoneReply } from './phone-viewer';
@@ -73,12 +73,12 @@ import { useTransientError } from './transient-error';
 import { composerOptionsFor, type PhoneAccountDefaults } from './account-defaults';
 import { composerPlaceholder, historyCount, onMac } from './labels';
 import { deliverPhoneMcpUi, PhoneMcpApps, type PhoneMcpUiControl } from './phone-mcp-app';
-import { applyPhoneTurn, applyStream, openedTranscript, phoneAskIsLive, phoneTurnPatch, pushBubble, settleBubbles } from './transcript';
+import { applyPhoneTurn, applyStream, autoLoadImageBubbles, openedTranscript, phoneAskIsLive, phoneTurnPatch, pushBubble, settleBubbles } from './transcript';
 import { paintedFindStrings } from './find-surface';
 
 type AskOption = { label: string; description?: string };
 type AskQuestion = { question: string; options: AskOption[] };
-type Bubble = { id: string; role: 'user' | 'agent'; text: string; streaming?: boolean; apps?: Array<{ id: string; tool: string }> };
+type Bubble = { id: string; role: 'user' | 'agent'; text: string; streaming?: boolean; apps?: Array<{ id: string; tool: string }>; images?: string[] };
 type Desktop = SavedDesktop & { online: boolean | null; expired: boolean };
 type Transcript = {
   bubbles: Bubble[];
@@ -104,18 +104,18 @@ type PhoneControl =
   | {
       op: 'opened';
       chat: PhoneChat;
-      messages: Array<{ role: 'user' | 'agent'; text: string; streaming?: boolean; apps?: Array<{ id: string; tool: string }> }>;
+      messages: Array<{ role: 'user' | 'agent'; text: string; streaming?: boolean; apps?: Array<{ id: string; tool: string }>; images?: string[] }>;
       place?: PhonePlace;
       options?: ComposerOptions;
       permission?: PhonePermission | null;
     }
-  | { op: 'assistant'; chatId: string; text: string; apps?: Array<{ id: string; tool: string }> }
+  | { op: 'assistant'; chatId: string; text: string; apps?: Array<{ id: string; tool: string }>; images?: string[] }
   | PhoneMcpUiControl
   | { op: 'stream'; chatId: string; text: string; activity?: string }
   | { op: 'ask'; chatId: string; text: string; questions: AskQuestion[] }
   | { op: 'permission'; chatId: string; prompt: PhonePermission | null }
   | { op: 'stopped'; chatId: string }
-  | { op: 'media'; chatId: string; path: string; dataUrl?: string }
+  | { op: 'media'; chatId: string; path: string; dataUrl?: string; missing?: boolean }
   | { op: 'error'; message: string; chatId?: string }
   | ({ op: 'sources'; repoPath: string; query?: string } & PhoneSources)
   | { op: 'models'; agent: AgentId; models: Array<{ id: string; label: string }> }
@@ -552,6 +552,7 @@ export default function App() {
             op: control.op,
             text: control.text,
             apps: control.op === 'assistant' ? control.apps : undefined,
+            images: control.op === 'assistant' ? control.images : undefined,
             questions: control.op === 'ask' ? control.questions : null,
           }),
         };
@@ -628,8 +629,12 @@ export default function App() {
     }
     if (control.op === 'media' && control.path) {
       const key = imageCacheKey(control.chatId ?? '', control.path);
-      publishImage(key, control.dataUrl ?? null);
-      if (pendingImageRef.current === key) pendingImageRef.current = null;
+      publishImage(key, control.dataUrl ?? null, { missing: control.missing === true });
+      if (pendingImageRef.current === key) {
+        pendingImageRef.current = null;
+        // Let the header poll resume once the last image answered.
+        if (lastPhoneOpRef.current === 'media') lastPhoneOpRef.current = null;
+      }
       return;
     }
     const decision = viewerFromPhoneReply(
@@ -1292,6 +1297,7 @@ export default function App() {
     link.send(phoneCommand({ op: 'options', chatId: id, ...next }));
   }
   const transcript = (activeChatId && transcripts[activeChatId]) || EMPTY;
+  const autoLoadImages = useMemo(() => autoLoadImageBubbles(transcript.bubbles), [transcript.bubbles]);
   const findHits = useMemo(
     () => (findOpen ? findBubbleSearchHits(findQuery, transcript.bubbles, paintedFindStrings) : []),
     [findOpen, findQuery, transcript.bubbles],
@@ -1626,6 +1632,12 @@ export default function App() {
                       onLongPress={selectBubble}
                       findQuery={findOpen ? findQuery : ''}
                       findLocal={currentLocalIndex(findHits, findSafeIndex, bubble.id)}
+                    />
+                    <ToolImages
+                      chatId={activeChatId ?? ''}
+                      paths={bubble.images}
+                      autoLoad={autoLoadImages.has(bubble.id)}
+                      onRequest={requestDesktopImage}
                     />
                     {activeChatId ? <PhoneMcpApps apps={bubble.apps ?? []} chatId={activeChatId} send={(payload) => link?.send(phoneCommand(payload))} /> : null}
                   </Pressable>

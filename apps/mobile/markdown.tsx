@@ -14,7 +14,7 @@ import {
   parseSideboardFileLink,
   type FilePathLink,
 } from './file-link';
-import { imageCacheKey, peekImage, watchImage } from './media-cache';
+import { imageCacheKey, isImageMissing, peekImage, watchImage } from './media-cache';
 import { MermaidView } from './mermaid-view';
 import {
   agentMarkdown,
@@ -26,6 +26,8 @@ import {
   imageScrim,
   imageThumb,
   imageWait,
+  toolImageLoad,
+  toolImageRow,
   userMarkdown,
 } from './markdown-styles';
 
@@ -98,7 +100,6 @@ function ChatImage({
   const remote = isRemoteImage(src);
   const key = imageCacheKey(chatId, src);
   const [local, setLocal] = useState<string | null | undefined>(() => (remote ? src : peekImage(key)));
-  const [open, setOpen] = useState(false);
   useEffect(() => {
     if (remote) return;
     return watchImage(key, setLocal);
@@ -108,7 +109,6 @@ function ChatImage({
     onRequest?.(src);
   }, [remote, key, src, onRequest]);
   const uri = remote ? src : local;
-  const imageSource = useMemo(() => (uri ? { uri } : null), [uri]);
   if (!remote && local === undefined) {
     return <Text style={imageWait}>{alt.trim() || 'Image'}</Text>;
   }
@@ -121,17 +121,99 @@ function ChatImage({
       </Text>
     );
   }
+  return <ImageThumb uri={uri} alt={alt} />;
+}
+
+/** Thumbnail that expands to full screen on tap. */
+function ImageThumb({ uri, alt }: { uri: string; alt: string }) {
+  const [open, setOpen] = useState(false);
+  const imageSource = useMemo(() => ({ uri }), [uri]);
   return (
     <>
-      <Pressable onPress={() => setOpen(true)} style={imageFrame}>
-        <Image source={imageSource ?? undefined} style={imageThumb} resizeMode="contain" accessibilityLabel={alt || 'Image'} />
+      <Pressable
+        onPress={() => setOpen(true)}
+        style={imageFrame}
+        accessibilityRole="imagebutton"
+        accessibilityLabel={alt || 'Image'}
+        accessibilityHint="Opens full size"
+      >
+        <Image source={imageSource} style={imageThumb} resizeMode="contain" accessibilityLabel={alt || 'Image'} />
       </Pressable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={imageScrim} onPress={() => setOpen(false)}>
-          <Image source={imageSource ?? undefined} style={imageFull} resizeMode="contain" />
+        <Pressable style={imageScrim} onPress={() => setOpen(false)} accessibilityLabel="Close image">
+          <Image source={imageSource} style={imageFull} resizeMode="contain" />
         </Pressable>
       </Modal>
     </>
+  );
+}
+
+function ToolImage({
+  chatId,
+  path,
+  autoLoad,
+  onRequest,
+}: {
+  chatId: string;
+  path: string;
+  autoLoad: boolean;
+  onRequest?: (src: string) => void;
+}) {
+  const key = imageCacheKey(chatId, path);
+  const [url, setUrl] = useState<string | null | undefined>(() => peekImage(key));
+  const [asked, setAsked] = useState(autoLoad);
+  useEffect(() => watchImage(key, setUrl), [key]);
+  useEffect(() => {
+    if (!asked || peekImage(key) !== undefined) return;
+    onRequest?.(path);
+  }, [asked, key, path, onRequest]);
+  const name = path.split('/').pop() || path;
+  if (url) return <ImageThumb uri={url} alt={name} />;
+  if (url === null) {
+    return (
+      <Text style={imageWait}>
+        {isImageMissing(key) ? 'Image no longer on this Mac' : `${name} could not be shown`}
+      </Text>
+    );
+  }
+  if (asked) return <Text style={imageWait}>Loading {name}…</Text>;
+  return (
+    <Pressable
+      onPress={() => setAsked(true)}
+      style={toolImageLoad}
+      accessibilityRole="button"
+      accessibilityLabel={`Show ${name}`}
+    >
+      <Text style={toolImageRow} numberOfLines={1}>
+        Show {name}
+      </Text>
+    </Pressable>
+  );
+}
+
+/**
+ * Images a tool read or wrote that turn (a screenshot), under the reply.
+ * Each is fetched end-to-end encrypted over `media`, only once `autoLoad` or a tap asks for it.
+ */
+export function ToolImages({
+  chatId,
+  paths,
+  autoLoad,
+  onRequest,
+}: {
+  chatId: string;
+  paths: string[] | undefined;
+  /** Load without a tap. App sets this for the newest turns only, not the whole transcript. */
+  autoLoad: boolean;
+  onRequest?: (src: string) => void;
+}) {
+  if (!chatId || !paths?.length) return null;
+  return (
+    <View>
+      {paths.map((path) => (
+        <ToolImage key={path} chatId={chatId} path={path} autoLoad={autoLoad} onRequest={onRequest} />
+      ))}
+    </View>
   );
 }
 

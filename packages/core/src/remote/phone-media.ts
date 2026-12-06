@@ -1,9 +1,14 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { readWorktreeFile, readWorktreeFileForUpload } from '../diff/diff.js';
 
-/** Keep a phone frame small enough to cross the relay. */
-const PHONE_IMAGE_MAX_BYTES = 1_500_000;
+/** Keep a phone frame small enough to cross the relay. Also the guard on a downsized copy. */
+export const PHONE_IMAGE_MAX_BYTES = 1_500_000;
+/** Longest edge of the JPEG the host sends when the original is over the cap. */
+const PHONE_IMAGE_MAX_EDGE = 1600;
 const PHONE_TEXT_MAX_BYTES = 180_000;
 const PHONE_DIR_MAX = 200;
 
@@ -71,18 +76,72 @@ export function phoneImageMime(relativePath: string): string | null {
   return IMAGE_MIME[ext] ?? null;
 }
 
-/** Inline a worktree image for the phone, or null when it is missing, not an image, or too large. */
-export function phoneImageDataUrl(worktreePath: string, raw: string): string | null {
+/**
+ * Write a phone-sized JPEG of `source` to `target`. Throws when it cannot.
+ * Default: macOS `sips` (longest edge PHONE_IMAGE_MAX_EDGE). Elsewhere there is no shrinker.
+ */
+export type PhoneImageShrink = (source: string, target: string) => Promise<void>;
+
+const execFileAsync = promisify(execFile);
+
+export const sipsShrink: PhoneImageShrink = async (source, target) => {
+  if (process.platform !== 'darwin') throw new Error('No image shrinker on this platform.');
+  await execFileAsync(
+    '/usr/bin/sips',
+    ['-s', 'format', 'jpeg', '-s', 'formatOptions', '70', '-Z', String(PHONE_IMAGE_MAX_EDGE), source, '--out', target],
+    { timeout: 15_000 },
+  );
+};
+
+/**
+ * A computer-use screenshot is often 2 MB, over the relay cap. Shrink a copy into a temp
+ * folder outside the worktree and inline that. The cap still guards the result.
+ */
+async function shrunkImageDataUrl(source: string, shrink: PhoneImageShrink): Promise<string | null> {
+  const dir = mkdtempSync(join(tmpdir(), 'sideboard-phone-image-'));
+  try {
+    const target = join(dir, 'phone.jpg');
+    await shrink(source, target);
+    if (statSync(target).size > PHONE_IMAGE_MAX_BYTES) return null;
+    return `data:image/jpeg;base64,${readFileSync(target).toString('base64')}`;
+  } catch {
+    return null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Inline a worktree image for the phone, or null when it is missing or not an image.
+ * Over PHONE_IMAGE_MAX_BYTES it sends a downsized JPEG instead (null if that fails or is still too large).
+ */
+export async function phoneImageDataUrl(
+  worktreePath: string,
+  raw: string,
+  opts: { shrink?: PhoneImageShrink } = {},
+): Promise<string | null> {
   const relative = phoneWorktreeRelative(worktreePath, raw);
   if (!relative) return null;
   const mime = phoneImageMime(relative);
   if (!mime) return null;
+  const source = join(worktreePath, relative);
+  let size: number;
   try {
-    const file = readWorktreeFileForUpload(worktreePath, relative, { maxBytes: PHONE_IMAGE_MAX_BYTES });
-    return `data:${mime};base64,${file.contentBase64}`;
+    const st = statSync(source);
+    if (!st.isFile()) return null;
+    size = st.size;
   } catch {
     return null;
   }
+  if (size <= PHONE_IMAGE_MAX_BYTES) {
+    try {
+      const file = readWorktreeFileForUpload(worktreePath, relative, { maxBytes: PHONE_IMAGE_MAX_BYTES });
+      return `data:${mime};base64,${file.contentBase64}`;
+    } catch {
+      return null;
+    }
+  }
+  return shrunkImageDataUrl(source, opts.shrink ?? sipsShrink);
 }
 
 /** Names in a worktree folder. Directories end with `/`. */
@@ -108,11 +167,11 @@ export function phoneDirectoryListing(
 }
 
 /** File text, an image data URL, or a directory listing for the phone viewer. */
-export function phoneFilePreview(
+export async function phoneFilePreview(
   worktreePath: string,
   relative: string,
   kind: 'file' | 'dir',
-): PhoneFilePreview | null {
+): Promise<PhoneFilePreview | null> {
   if (kind === 'dir') {
     const listing = phoneDirectoryListing(worktreePath, relative);
     if (!listing) return null;
@@ -142,7 +201,7 @@ export function phoneFilePreview(
   }
   const mime = phoneImageMime(relative);
   if (mime) {
-    const dataUrl = phoneImageDataUrl(worktreePath, relative);
+    const dataUrl = await phoneImageDataUrl(worktreePath, relative);
     if (!dataUrl) return null;
     return {
       content: dataUrl,

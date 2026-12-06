@@ -2,7 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { phoneDirectoryListing, phoneFilePreview, phoneImageDataUrl, phoneWorktreeRelative } from './phone-media.js';
+import {
+  PHONE_IMAGE_MAX_BYTES,
+  phoneDirectoryListing,
+  phoneFilePreview,
+  phoneImageDataUrl,
+  phoneWorktreeRelative,
+  type PhoneImageShrink,
+} from './phone-media.js';
 
 describe('phoneWorktreeRelative', () => {
   const root = '/tmp/sideboard-wt';
@@ -36,17 +43,73 @@ describe('phoneImageDataUrl', () => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('inlines a small png and skips a file outside the worktree', () => {
+  it('inlines a small png and skips a file outside the worktree', async () => {
     dir = mkdtempSync(join(tmpdir(), 'phone-image-'));
     mkdirSync(join(dir, 'shots'));
     writeFileSync(join(dir, 'shots', 'a.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-    const url = phoneImageDataUrl(dir, 'shots/a.png');
+    const url = await phoneImageDataUrl(dir, 'shots/a.png');
     expect(url?.startsWith('data:image/png;base64,')).toBe(true);
     expect(
-      phoneImageDataUrl(dir, 'sideboard://file/shots/a.png')?.startsWith('data:image/png;base64,'),
+      (await phoneImageDataUrl(dir, 'sideboard://file/shots/a.png'))?.startsWith('data:image/png;base64,'),
     ).toBe(true);
-    expect(phoneImageDataUrl(dir, '/etc/passwd.png')).toBeNull();
-    expect(phoneImageDataUrl(dir, 'notes.txt')).toBeNull();
+    expect(await phoneImageDataUrl(dir, '/etc/passwd.png')).toBeNull();
+    expect(await phoneImageDataUrl(dir, 'notes.txt')).toBeNull();
+    expect(await phoneImageDataUrl(dir, 'shots/gone.png')).toBeNull();
+  });
+
+  it('sends a downsized jpeg when the original is over the relay cap', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'phone-image-'));
+    writeFileSync(join(dir, 'big.png'), Buffer.alloc(PHONE_IMAGE_MAX_BYTES + 1, 1));
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+    const seen: string[] = [];
+    const shrink: PhoneImageShrink = async (source, target) => {
+      seen.push(source, target);
+      writeFileSync(target, jpeg);
+    };
+    expect(await phoneImageDataUrl(dir, 'big.png', { shrink })).toBe(
+      `data:image/jpeg;base64,${jpeg.toString('base64')}`,
+    );
+    expect(seen[0]).toBe(join(dir, 'big.png'));
+    // The copy is written outside the worktree.
+    expect(seen[1]?.startsWith(dir)).toBe(false);
+  });
+
+  it('keeps the cap as the final guard and returns null when shrinking fails', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'phone-image-'));
+    writeFileSync(join(dir, 'big.png'), Buffer.alloc(PHONE_IMAGE_MAX_BYTES + 1, 1));
+    const tooBig: PhoneImageShrink = async (_source, target) => {
+      writeFileSync(target, Buffer.alloc(PHONE_IMAGE_MAX_BYTES + 1, 2));
+    };
+    const fails: PhoneImageShrink = async () => {
+      throw new Error('sips failed');
+    };
+    expect(await phoneImageDataUrl(dir, 'big.png', { shrink: tooBig })).toBeNull();
+    expect(await phoneImageDataUrl(dir, 'big.png', { shrink: fails })).toBeNull();
+  });
+
+  it.skipIf(process.platform !== 'darwin')('shrinks a real over-cap image with sips', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'phone-image-'));
+    // 24-bit uncompressed BMP, 1000x600 ≈ 1.8 MB: over the cap, like a computer-use screenshot.
+    const width = 1000;
+    const height = 600;
+    const row = width * 3;
+    const pixels = row * height;
+    const bmp = Buffer.alloc(54 + pixels);
+    bmp.write('BM', 0, 'ascii');
+    bmp.writeUInt32LE(bmp.length, 2);
+    bmp.writeUInt32LE(54, 10);
+    bmp.writeUInt32LE(40, 14);
+    bmp.writeInt32LE(width, 18);
+    bmp.writeInt32LE(height, 22);
+    bmp.writeUInt16LE(1, 26);
+    bmp.writeUInt16LE(24, 28);
+    bmp.writeUInt32LE(pixels, 34);
+    for (let i = 54; i < bmp.length; i++) bmp[i] = (i * 7) & 0xff;
+    writeFileSync(join(dir, 'shot.bmp'), bmp);
+    expect(bmp.length).toBeGreaterThan(PHONE_IMAGE_MAX_BYTES);
+    const url = await phoneImageDataUrl(dir, 'shot.bmp');
+    expect(url?.startsWith('data:image/jpeg;base64,')).toBe(true);
+    expect(Buffer.from(url!.split(',')[1] ?? '', 'base64').length).toBeLessThanOrEqual(PHONE_IMAGE_MAX_BYTES);
   });
 });
 
@@ -56,16 +119,16 @@ describe('phoneFilePreview', () => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('lists a folder and reads text and svg without leaving the worktree', () => {
+  it('lists a folder and reads text and svg without leaving the worktree', async () => {
     dir = mkdtempSync(join(tmpdir(), 'phone-file-'));
     mkdirSync(join(dir, 'src'));
     writeFileSync(join(dir, 'src', 'a.ts'), 'export const n = 1;\n');
     writeFileSync(join(dir, 'src', 'b.ts'), 'export const m = 2;\n');
     writeFileSync(join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     expect(phoneDirectoryListing(dir, 'src')?.content).toBe('a.ts\nb.ts');
-    expect(phoneFilePreview(dir, 'src', 'dir')?.directory).toBe(true);
-    expect(phoneFilePreview(dir, 'src/a.ts', 'file')?.content).toContain('export const n = 1');
-    const svg = phoneFilePreview(dir, 'icon.svg', 'file');
+    expect((await phoneFilePreview(dir, 'src', 'dir'))?.directory).toBe(true);
+    expect((await phoneFilePreview(dir, 'src/a.ts', 'file'))?.content).toContain('export const n = 1');
+    const svg = await phoneFilePreview(dir, 'icon.svg', 'file');
     expect(svg?.encoding).toBe('utf8');
     expect(svg?.mime).toBe('image/svg+xml');
     expect(svg?.content.startsWith('<svg')).toBe(true);
