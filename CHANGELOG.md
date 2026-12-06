@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.373] - 2026-12-06
+
+### Added
+
+- The phone chat shows the images a tool read or wrote in a turn (a computer-use screenshot, a generated PNG) as thumbnails under that reply. Tap one to see it full size. The two newest turns load their last image on their own; the rest load when you tap **Show**. Each image comes from this Mac end-to-end encrypted over the relay. A file that was deleted shows "Image no longer on this Mac". A chat whose last reply is only an image previews as the image's file name in the phone list.
+
+### Changed
+
+- An image over the phone's 1.5 MB limit (most full-display screenshots) is resized on this Mac to a JPEG before it is sent, instead of failing to load on the phone.
+- The desktop chat and the phone use one rule, in core, for which turn images to show.
+
 ## [0.1.372] - 2026-12-05
 
 ### Changed
