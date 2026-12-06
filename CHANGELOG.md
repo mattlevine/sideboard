@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.372] - 2026-12-05
+
+### Changed
+
+- Once you bring the workspace sidebar back beside an artifact, schema, or files column (the right toggle or a header chip), it stays beside later artifacts and across chats. Closing it there goes back to stepping aside. When setup fails, checks turn red, you click a folder link, or the phone opens a file, the sidebar shows for that view only and the setting does not change.
+
 ## [0.1.371] - 2026-12-05
 
 ### Changed
