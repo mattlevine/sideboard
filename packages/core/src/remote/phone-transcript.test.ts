@@ -43,6 +43,56 @@ describe('listPhoneMessages', () => {
     expect(live[1]?.streaming).toBe(true);
   });
 
+  it('carries the worktree images a finished tool read, minus ones the reply draws inline', () => {
+    const wt = join(dataDir, 'wt');
+    const thread = createEmptyThread({
+      title: 'Phone',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'thread/phone',
+      worktreePath: wt,
+      repoPath: join(dataDir, 'repo'),
+      agent: 'claude',
+    });
+    const tool = (id: string, filePath: string, status: 'done' | 'error' = 'done') => ({
+      type: 'tool' as const,
+      id,
+      name: 'Read',
+      filePath,
+      status,
+    });
+    const saved = {
+      ...thread,
+      status: 'idle' as const,
+      messages: [
+        { role: 'user' as const, text: 'Phone\n\ncheck the UI', ts: thread.createdAt },
+        {
+          role: 'agent' as const,
+          text: 'Looks right. ![b](sideboard://file/.context/cli/b.png)',
+          ts: thread.createdAt,
+          parts: [
+            tool('1', `${wt}/.context/cli/a.png`),
+            tool('2', `${wt}/.context/cli/b.png`),
+            tool('3', `${wt}/src/App.tsx`),
+            tool('4', `${wt}/.context/cli/c.png`, 'error'),
+            tool('5', '/tmp/outside.png'),
+          ],
+        },
+        {
+          role: 'agent' as const,
+          text: '',
+          ts: thread.createdAt,
+          parts: [tool('6', `${wt}/shots/only.png`)],
+        },
+      ],
+    };
+    const rows = listPhoneMessages(saved);
+    expect(rows[0]?.images).toBeUndefined();
+    expect(rows[1]?.images).toEqual(['.context/cli/a.png']);
+    // A reply with only a screenshot still shows on the phone.
+    expect(rows[2]).toEqual({ role: 'agent', text: '', images: ['shots/only.png'] });
+  });
+
   it('omits host crash-continue prompts the desktop transcript hides', () => {
     const thread = createEmptyThread({
       title: 'Phone',

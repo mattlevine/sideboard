@@ -121,6 +121,7 @@ export {
 export * from './agents/index.js';
 export * from './agents/spawn.js';
 export * from './agents/message-parts.js';
+export * from './agents/tool-images.js';
 export * from './agents/usage.js';
 export * from './agents/claude-mcp.js';
 export * from './agents/instructions.js';

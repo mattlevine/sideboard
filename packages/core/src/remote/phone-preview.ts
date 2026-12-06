@@ -26,8 +26,13 @@ export function phonePreviewText(text: string): string {
 }
 
 
-/** Last visible message, as one plain line for the list. */
+/**
+ * Last visible message, as one plain line for the list. A reply that is only a
+ * screenshot previews as its file name, the way a markdown image previews as its alt text.
+ */
 export function previewOf(thread: Thread): string {
   const last = listPhoneMessages(thread).at(-1);
-  return last ? clip(phonePreviewText(last.text), PREVIEW_LIMIT) : '';
+  if (!last) return '';
+  const text = phonePreviewText(last.text) || (last.images ?? []).map((path) => path.split('/').pop() ?? path).join(', ');
+  return clip(text, PREVIEW_LIMIT);
 }

@@ -12,34 +12,8 @@ export function sideboardFileImagePath(src: string): string | null {
   return link.path;
 }
 
-/**
- * Worktree-relative path for an image an agent names in its reply or touches with a tool:
- * a `sideboard://file/…` link, a relative path (`shots/a.png`, `./a.png`), or an absolute
- * path inside `worktreePath`. URLs (`https:`, `data:`, …), `~`, `..`, absolute paths outside
- * the worktree, and non-images return null — the main process reads worktree files only.
- */
-export function worktreeImagePath(
-  src: string,
-  worktreePath?: string | null,
-): string | null {
-  const linked = sideboardFileImagePath(src);
-  if (linked) return linked;
-  let path = src.trim().replace(/[?#].*$/, '');
-  if (!path || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith('~')) return null;
-  try {
-    path = decodeURI(path);
-  } catch {
-    return null;
-  }
-  if (path.startsWith('/')) {
-    const root = worktreePath?.trim().replace(/\/+$/, '');
-    if (!root || !path.startsWith(`${root}/`)) return null;
-    path = path.slice(root.length + 1);
-  }
-  path = path.replace(/^(\.\/)+/, '');
-  if (!path || path.split('/').includes('..') || !isImagePath(path)) return null;
-  return path;
-}
+/** Worktree-relative image path (shared with the phone transcript in core). */
+export { worktreeImagePath } from '@sideboard/tool-images';
 
 /**
  * Load a worktree image as a data URL for markdown `<img>` tags.

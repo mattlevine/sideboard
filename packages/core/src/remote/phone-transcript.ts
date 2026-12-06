@@ -1,3 +1,4 @@
+import { toolImagePaths } from '../agents/tool-images.js';
 import { isJobContinuePrompt } from '../mcp/wait-for-job.js';
 import type { Thread } from '../types/thread.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
@@ -17,6 +18,11 @@ export interface PhoneTranscriptMessage {
   streaming?: boolean;
   /** Finished Claude MCP tools the phone can render. */
   apps?: PhoneMcpAppRef[];
+  /**
+   * Worktree-relative images a finished tool read or wrote that turn (a screenshot),
+   * minus any the reply draws inline. The phone fetches each over the E2E `media` op.
+   */
+  images?: string[];
 }
 
 const PHONE_USER_PREFIX = 'Phone\n\n';
@@ -75,8 +81,15 @@ export function listPhoneMessages(thread: Thread): PhoneTranscriptMessage[] {
     const text =
       message.role === 'agent' ? phoneArtifactText(visible, message.parts, MESSAGE_LIMIT) : clip(visible, MESSAGE_LIMIT);
     const apps = message.role === 'agent' ? phoneMcpApps(thread.agent, message.parts) : [];
-    if (!text && apps.length === 0) continue;
-    out.push({ role: message.role, text, ...(apps.length ? { apps } : {}) });
+    const images =
+      message.role === 'agent' ? toolImagePaths(message.parts, thread.worktreePath, message.text) : [];
+    if (!text && apps.length === 0 && images.length === 0) continue;
+    out.push({
+      role: message.role,
+      text,
+      ...(apps.length ? { apps } : {}),
+      ...(images.length ? { images } : {}),
+    });
   }
   const live = withLiveTail(thread, out);
   for (const prompt of thread.queue) {

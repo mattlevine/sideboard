@@ -1,39 +1,8 @@
 import { useMemo } from 'react';
 import type { MessagePart } from '@sideboard-ai/core';
-import { worktreeImagePath } from '../lib/sideboard-file-image';
+// One rule in core, shared with the phone transcript.
+import { toolImagePaths } from '@sideboard/tool-images';
 import { MarkdownImage } from './MarkdownImage';
-
-const MARKDOWN_IMAGE = /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?/g;
-
-/** Worktree-relative paths of the images a reply already draws inline (`![…](path)`). */
-export function inlineImagePaths(markdown: string, worktreePath?: string): Set<string> {
-  const out = new Set<string>();
-  for (const m of markdown.matchAll(MARKDOWN_IMAGE)) {
-    const rel = worktreeImagePath(m[1] ?? '', worktreePath);
-    if (rel) out.add(rel);
-  }
-  return out;
-}
-
-/**
- * Worktree-relative image paths a finished tool read or wrote, in order, once each.
- * Skips an image the reply already draws inline (text parts or `markdown`), so it is not shown twice.
- */
-export function toolImagePaths(
-  parts: MessagePart[],
-  worktreePath?: string,
-  markdown = '',
-): string[] {
-  const prose = [markdown, ...parts.map((p) => (p.type === 'text' ? p.text : ''))].join('\n');
-  const inline = inlineImagePaths(prose, worktreePath);
-  const seen = new Set<string>();
-  for (const p of parts) {
-    if (p.type !== 'tool' || !p.filePath || p.status === 'error' || p.status === 'running') continue;
-    const rel = worktreeImagePath(p.filePath, worktreePath);
-    if (rel && !inline.has(rel)) seen.add(rel);
-  }
-  return [...seen];
-}
 
 /**
  * Images a tool read or wrote this turn (a screenshot, a generated PNG), as thumbnails under

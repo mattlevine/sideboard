@@ -309,12 +309,13 @@ export type PhoneControlReply =
   | { op: 'models'; agent: AgentKind; models: PhoneModelRow[] }
   | { op: 'dictated'; id: string; text: string }
   | ({ op: 'options'; chatId: string } & PhoneComposerOptions)
-  | { op: 'assistant'; chatId: string; text: string; apps?: Array<{ id: string; tool: string }> } | PhoneMcpUiReply
+  | { op: 'assistant'; chatId: string; text: string; apps?: Array<{ id: string; tool: string }>; images?: string[] }
+  | PhoneMcpUiReply
   | { op: 'stream'; chatId: string; text: string; activity: string }
   | { op: 'ask'; chatId: string; text: string; questions: RemoteAskQuestion[] }
   | { op: 'permission'; chatId: string; prompt: PhonePermissionView | null }
   | { op: 'stopped'; chatId: string }
-  | { op: 'media'; chatId: string; path: string; dataUrl?: string }
+  | { op: 'media'; chatId: string; path: string; dataUrl?: string; missing?: boolean }
   | PhoneShownReply
   | PhonePaneReply
   | ({ op: 'header'; chatId: string } & PhoneHeader)

@@ -10,7 +10,7 @@ import { visibleAssistantText } from '../agents/message-parts.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
 import {
   phoneFilePreview,
-  phoneImageDataUrl,
+  phoneMediaReply,
   phoneWorktreeRelative,
   type PhoneOpenFileRequest,
 } from './phone-media.js';
@@ -328,13 +328,7 @@ function handlePhoneControl(
   }
   if (cmd.op === 'media') {
     const thread = readPhoneThread(cmd.chatId);
-    const dataUrl = thread ? phoneImageDataUrl(thread.worktreePath, cmd.path) : null;
-    emitControl(opts, {
-      op: 'media',
-      chatId: cmd.chatId,
-      path: cmd.path,
-      ...(dataUrl ? { dataUrl } : {}),
-    });
+    void phoneMediaReply(thread?.worktreePath ?? null, cmd.chatId, cmd.path).then((reply) => emitControl(opts, reply));
     return;
   }
   if (dispatchPhoneMcpUi(cmd, opts)) return;
@@ -373,12 +367,12 @@ function handlePhoneControl(
     }
     void getOrchestrator()
       .statPath(thread.id, relative)
-      .then((kind) => {
+      .then(async (kind) => {
         if (kind === 'missing') {
           emitControl(opts, { op: 'error', chatId: cmd.chatId, message: 'That file is not in this worktree.' });
           return;
         }
-        const preview = phoneFilePreview(thread.worktreePath, relative, kind === 'dir' ? 'dir' : 'file');
+        const preview = await phoneFilePreview(thread.worktreePath, relative, kind === 'dir' ? 'dir' : 'file');
         if (!preview) {
           emitControl(opts, {
             op: 'error',
