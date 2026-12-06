@@ -9,16 +9,14 @@ import {
   type SidebarPrMeta,
 } from '../lib/follow-thread-pr';
 import { classifyMergeIssue, prPillModifier, prPillStatusLabel } from '../lib/pr-format';
-import { billedUsageLabel, costCoverage, sumUsage, usageTooltip } from '../lib/tokens';
-import { useShowCost } from '../lib/show-cost';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
 
 /**
  * The workspace parts of a sidebar hover card: the slug + git line on top, with
  * the PR button (`WorktreeCardPrButton`) at its right (`pr` slot). The workspace
  * hover card (`WorktreeEditCard`) and the chat hover card for a sidebar chat row
- * (`ChatPreview`) both use the top line, so they read the same. Only the chat
- * card has the spend footer (`WorktreeCardFooter`); both show the age in the head.
+ * (`ChatPreview`) both use the top line, so they read the same. Neither card has
+ * a footer; both show the age in the head.
  */
 
 function prNumberFromUrl(url: string | null | undefined): string | null {
@@ -80,22 +78,6 @@ function hoverPillOpts(prMeta: SidebarPrMeta | null) {
 export function worktreeSlug(thread: Thread): string {
   const base = thread.worktreePath.replace(/\/$/, '').split('/').pop();
   return base || thread.branchName.replace(/^thread\//, '') || 'workspace';
-}
-
-function groupSpendLabel(
-  threads: Thread[],
-  showCost: boolean,
-): { label: string; tooltip: string } | null {
-  const messages = threads.flatMap((t) => t.messages);
-  const usage = sumUsage(messages.map((m) => m.usage));
-  if (!usage) return null;
-  const silentTurns = costCoverage(messages).silentTurns;
-  const chatNote =
-    threads.length > 1 ? ` across ${threads.length} open chats` : '';
-  return {
-    label: billedUsageLabel(usage, showCost, silentTurns > 0),
-    tooltip: `Open chats${chatNote} — ${usageTooltip(usage, { showCost, silentTurns })}`,
-  };
 }
 
 export function WorktreeCardTop({
@@ -320,21 +302,5 @@ export function WorktreeCardPrButton({
       <span aria-hidden>⎇</span>
       {prBusy ? 'Creating…' : 'Create PR'}
     </button>
-  );
-}
-
-/** The workspace's spend at the card's bottom (chat hover card). Nothing when spend is hidden or zero. */
-export function WorktreeCardFooter({ group }: { group: Thread[] }) {
-  const showCost = useShowCost();
-  const spend = groupSpendLabel(group, showCost);
-  if (!spend) return null;
-  return (
-    <div className="worktree-hover-card-footer">
-      <div className="worktree-hover-card-meta">
-        <span className="worktree-hover-card-usage" title={spend.tooltip}>
-          {spend.label}
-        </span>
-      </div>
-    </div>
   );
 }

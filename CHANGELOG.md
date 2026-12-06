@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.371] - 2026-12-05
+
+### Changed
+
+- The hover card for a chat in a workspace no longer has a footer. The workspace's spend is gone from it; the transcript runs to the card's bottom edge.
+
 ## [0.1.370] - 2026-12-05
 
 ### Added
