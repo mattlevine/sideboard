@@ -1,10 +1,8 @@
 import { useMemo } from 'react';
 import type { MessagePart } from '@sideboard-ai/core';
+// One rule in core, shared with the phone transcript.
 import { toolImagePaths } from '@sideboard/tool-images';
 import { MarkdownImage } from './MarkdownImage';
-
-/** The rule lives in core so the phone transcript shows the same images. */
-export { inlineImagePaths, toolImagePaths } from '@sideboard/tool-images';
 
 /**
  * Images a tool read or wrote this turn (a screenshot, a generated PNG), as thumbnails under

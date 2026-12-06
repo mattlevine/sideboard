@@ -5,6 +5,7 @@ import {
   finishAgent,
   phoneAskIsLive,
   phoneTurnPatch,
+  toolImageAutoLoads,
 } from '../../../../apps/mobile/transcript.ts';
 
 const app = { id: 'toolu_1', tool: 'mcp__dice__roll' };
@@ -78,5 +79,13 @@ describe('autoLoadImageBubbles', () => {
     const bubbles = [bubble('a', ['1.png']), bubble('b', ['2.png']), bubble('c'), bubble('d', ['3.png'])];
     expect([...autoLoadImageBubbles(bubbles)]).toEqual(['d', 'b']);
     expect(autoLoadImageBubbles([]).size).toBe(0);
+  });
+});
+
+describe('toolImageAutoLoads', () => {
+  it('loads only the last image of a turn on its own', () => {
+    const paths = ['1.png', '2.png', '3.png'];
+    expect(paths.filter((path) => toolImageAutoLoads(paths, path))).toEqual(['3.png']);
+    expect(toolImageAutoLoads([], '1.png')).toBe(false);
   });
 });

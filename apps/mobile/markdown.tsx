@@ -15,6 +15,7 @@ import {
   type FilePathLink,
 } from './file-link';
 import { imageCacheKey, isImageMissing, peekImage, watchImage } from './media-cache';
+import { toolImageAutoLoads } from './transcript';
 import { MermaidView } from './mermaid-view';
 import {
   agentMarkdown,
@@ -193,7 +194,7 @@ function ToolImage({
 
 /**
  * Images a tool read or wrote that turn (a screenshot), under the reply.
- * Each is fetched end-to-end encrypted over `media`, only once `autoLoad` or a tap asks for it.
+ * Each is fetched end-to-end encrypted over `media`, only once `autoLoad` (last image) or a tap asks for it.
  */
 export function ToolImages({
   chatId,
@@ -203,7 +204,10 @@ export function ToolImages({
 }: {
   chatId: string;
   paths: string[] | undefined;
-  /** Load without a tap. App sets this for the newest turns only, not the whole transcript. */
+  /**
+   * Load without a tap. App sets this for the newest turns only, not the whole transcript,
+   * and only the turn's last image loads; the rest wait behind "Show {name}".
+   */
   autoLoad: boolean;
   onRequest?: (src: string) => void;
 }) {
@@ -211,7 +215,13 @@ export function ToolImages({
   return (
     <View>
       {paths.map((path) => (
-        <ToolImage key={path} chatId={chatId} path={path} autoLoad={autoLoad} onRequest={onRequest} />
+        <ToolImage
+          key={path}
+          chatId={chatId}
+          path={path}
+          autoLoad={autoLoad && toolImageAutoLoads(paths, path)}
+          onRequest={onRequest}
+        />
       ))}
     </View>
   );

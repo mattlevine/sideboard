@@ -154,3 +154,8 @@ export function autoLoadImageBubbles(bubbles: OpenedBubble[], count = 2): Set<st
   }
   return out;
 }
+
+/** In an auto-load turn only the last image loads on its own, so ten screenshots are not ten fetches. */
+export function toolImageAutoLoads(paths: string[], path: string): boolean {
+  return paths.length > 0 && paths[paths.length - 1] === path;
+}
