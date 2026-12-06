@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.370] - 2026-12-05
+
+### Added
+
+- Images an agent saves in the worktree now show in chat. A markdown image that names a worktree file (a relative path, an absolute path inside the worktree, or a `sideboard://file/` link) renders inline. Images a tool read or wrote that turn show as thumbnails under the tool chips, unless the reply already draws them. Images load as they scroll into view, so a long chat of screenshots opens quickly.
+- The Board's Merged column has **Archive all**, behind a confirm dialog.
+- The sidebar and Board Display menu can group workspaces by tag (**Group: Project / Tag**). A workspace sits under its first tag, with Untagged last.
+
+### Changed
+
+- Desktop design review. The sidebar shows its filter, Display, and add icons only on hover. Idle draws no status mark, an unread reply is an accent dot, the selected row uses a neutral fill, and tags are muted `#tag` text. Awake is a cup icon in the footer.
+- Needs you is a two-pane inbox: "Needs you now", then pull requests waiting on your review under "Can wait". j / k or the arrows move, and Enter opens.
+- The Board columns are headers on the canvas, and a chat inside a workspace card is a row.
+- The right sidebar starts open and remembers when you close it, per workspace. While it is closed, the chat header shows its state as chips (setup, a running script's port, `+N −M`, failing checks, the PR). Archive is an icon until the PR is merged or closed.
+- The phone list matches the desktop. Idle draws nothing, every row that waits on you has the yellow edge (its reason is plain text), workspace tags are muted `#tag` text, and pull requests waiting on your review sit under "Can wait".
+
+### Fixed
+
+- A short sentence the Claude stream repeats after a tool call no longer shows twice.
+
 ## [0.1.369] - 2026-12-05
 
 ### Changed
