@@ -2058,9 +2058,13 @@ body.resizing-panels webview {
   font-size: var(--text-md);
 }
 
-.sidebar-nav-btn:hover,
-.sidebar-nav-btn.active {
+.sidebar-nav-btn:hover {
   background: var(--bg-hover);
+}
+
+/* Same "you are here" fill as a selected sidebar row. */
+.sidebar-nav-btn.active {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 
 .nav-glyph {
@@ -2481,9 +2485,10 @@ body.resizing-panels webview {
 }
 
 .thread-blocked-reason {
-  color: var(--blocked);
+  /* The stripe and the pause mark already say "waits on you" in yellow; the reason is just text. */
+  color: var(--text-secondary);
   font-size: var(--font-size-tiny);
-  font-weight: 500;
+  font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4999,23 +5004,8 @@ mark.chat-search-hit.chat-search-current {
   min-width: 0;
 }
 
-.worktree-card.is-expanded {
-  background: color-mix(in srgb, var(--text) 5%, var(--bg-hover));
-  border-radius: var(--radius-md);
-  padding: 4px 2px 6px;
-}
-
-.worktree-card.is-expanded .thread-item.worktree-parent,
-.worktree-card.is-expanded .thread-item.worktree-parent:hover,
-.worktree-card.is-expanded .thread-item.worktree-parent.active {
-  background: transparent;
-  border-color: transparent;
-}
-
-.worktree-card.is-expanded .thread-item.worktree-parent .thread-title {
-  color: var(--text);
-  font-weight: 600;
-}
+/* An open workspace is not a box: its chats hang off a tree guide (.worktree-chats). The only
+   fills in the sidebar are hover and "you are here", so structure never outshines selection. */
 
 .thread-item.worktree-parent {
   flex-direction: column;
@@ -5103,13 +5093,6 @@ mark.chat-search-hit.chat-search-current {
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 
-.thread-item.worktree-parent.is-open {
-  background: transparent;
-}
-
-.thread-item.worktree-parent.is-open:hover {
-  background: transparent;
-}
 
 .worktree-chats {
   --nested-row-h: 26px;
@@ -5117,9 +5100,10 @@ mark.chat-search-hit.chat-search-current {
   display: flex;
   flex-direction: column;
   gap: var(--nested-row-gap);
-  /* Indent so nested status lines up under the parent title. */
-  margin: 2px 2px 6px 22px;
-  padding: 0;
+  /* A 1px guide under the parent's status mark; nested status lines up under the parent title. */
+  margin: 2px 2px 6px 15px;
+  padding: 0 0 0 6px;
+  border-left: 1px solid var(--border-subtle);
 }
 
 .thread-item.nested {

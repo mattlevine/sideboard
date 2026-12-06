@@ -9,9 +9,9 @@ function norm(path: string | null | undefined): string {
 }
 
 /**
- * The workspace sidebar is summoned, not always there. It starts closed; the chat
- * header shows its state as chips (`RightSidebarSummary`), and a chip opens it on
- * that tab. It also opens by itself — for this view only, not saved — when setup
+ * The workspace sidebar starts open; closing it is remembered per workspace. While it is
+ * closed, the chat header shows its state as chips (`RightSidebarSummary`), and a chip
+ * opens it on that tab. It also opens by itself — for this view only, not saved — when setup
  * fails or the pull request's checks turn red. It never closes by itself.
  */
 export function useRightSidebarRail({

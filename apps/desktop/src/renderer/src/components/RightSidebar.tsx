@@ -41,7 +41,6 @@ import { EmbeddedTerminal } from './EmbeddedTerminal';
 import { FloatingMenu } from './FloatingMenu';
 import { RunScriptActions } from './RunScriptActions';
 import {
-  readRightSidebarLower,
   readTerminalSplit,
   writeRightSidebarLower,
   writeTerminalSplit,
@@ -260,11 +259,12 @@ export function RightSidebar({
     x: number;
     y: number;
   } | null>(null);
+  // Opening the sidebar shows a terminal, unless a chip asked for a tab or a script is
+  // running (Run). Setup that is still running switches to Setup once its log loads.
   const [lower, setLower] = useState<LowerTab>(
     () =>
       focusRequest?.lower ??
-      readRightSidebarLower(thread.worktreePath) ??
-      (!thread.cowboy && thread.messages.length === 0 ? 'setup' : 'run'),
+      (thread.devPort || (thread.activeRuns?.length ?? 0) > 0 ? 'run' : 'terminal'),
   );
   const [terminalOpened, setTerminalOpened] = useState(() => lower === 'terminal');
   const [terminalSplit, setTerminalSplit] = useState(() =>
@@ -366,12 +366,9 @@ export function RightSidebar({
     setFilter('');
   }, [revealDirectory]);
 
-  // Setup / Run / Terminal is a thin tab strip until something is live there or
-  // the person opens a tab, so an idle workspace gives the column to Files / Changes.
   const runsLive = Boolean(thread.devPort) || (thread.activeRuns?.length ?? 0) > 0;
-  const [lowerCollapsed, setLowerCollapsed] = useState(
-    () => !runsLive && lower !== 'terminal' && !focusRequest?.lower,
-  );
+  // Open on every opening; the chevron folds it to a tab strip for this opening only.
+  const [lowerCollapsed, setLowerCollapsed] = useState(false);
   useEffect(() => {
     if (runsLive || setupRunning) setLowerCollapsed(false);
   }, [runsLive, setupRunning]);

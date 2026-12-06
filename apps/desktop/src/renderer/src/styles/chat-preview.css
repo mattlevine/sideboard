@@ -113,8 +113,8 @@
   cursor: pointer;
 }
 
-/* The chat itself (same .chat-scroll > .chat as the chat view). Fills the fixed-height card and
-   opens at the bottom. Text is a step under the chat view's (follows the chat text scale) so it
+/* The chat itself (same .chat-scroll > .chat as the chat view). Fills the fixed-height card; a long
+   chat opens scrolled to its end, a short one reads from the top with the spare room below it. Text is a step under the chat view's (follows the chat text scale) so it
    never outranks the card's title. */
 .chat-scroll.chat-preview-transcript {
   flex: 1 1 auto;
@@ -148,12 +148,6 @@
 
 .chat-preview-transcript .msg.agent {
   padding: 2px 0 0;
-}
-
-/* Fixed-height cards: a short chat sits at the bottom like a long one scrolled to its end. An
-   auto top margin, not justify-content: flex-end, so an overflowing transcript still scrolls. */
-.chat-preview-transcript > .chat > :first-child {
-  margin-top: auto;
 }
 
 .chat-preview-empty {

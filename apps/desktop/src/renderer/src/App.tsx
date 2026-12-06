@@ -336,7 +336,7 @@ export function App() {
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(() =>
     readSidebarPref('sideboard.leftSidebar', true),
   );
-  const [rightSidebarOpen, setRightSidebarOpen] = useState(() => readRightSidebarOpen(null, false));
+  const [rightSidebarOpen, setRightSidebarOpen] = useState(() => readRightSidebarOpen(null));
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(() =>
     readSidebarWidth(
       'sideboard.leftSidebarWidth',
@@ -803,7 +803,7 @@ export function App() {
   // Restore per-worktree open/closed + width when switching worktrees.
   useEffect(() => {
     if (!rightSidebarWorktreeKey) return;
-    setRightSidebarOpen(readRightSidebarOpen(rightSidebarWorktreeKey, false));
+    setRightSidebarOpen(readRightSidebarOpen(rightSidebarWorktreeKey));
     setRightSidebarWidth(
       readRightSidebarWidth(rightSidebarWorktreeKey, RIGHT_SIDEBAR_DEFAULT),
     );
