@@ -132,6 +132,7 @@ function MarkdownMessageInner({
             title={typeof title === 'string' ? title : undefined}
             className={typeof imgClassName === 'string' ? imgClassName : undefined}
             threadId={threadId}
+            worktreePath={worktreePath}
             expand={expandImages}
           />
         );
@@ -303,7 +304,7 @@ function MarkdownMessageInner({
         );
       },
     };
-  }, [expandImages, isStreaming, threadId]);
+  }, [expandImages, isStreaming, threadId, worktreePath]);
 
   return (
     <div className={className ?? 'md'}>

@@ -17,6 +17,7 @@ import { toolInspectorHover, toolInspectorTriggerProps } from '../lib/tool-inspe
 import { useHoverIntentSlice, useReleaseHoverOnUnmount } from '../lib/use-hover-intent';
 import { FloatingMenu } from './FloatingMenu';
 import { MarkdownMessage } from './MarkdownMessage';
+import { ToolImageThumbs } from './ToolImageThumbs';
 import { ActivityMark } from './ActivityMark';
 import { ToolDiffPopover } from './ToolDiffPopover';
 import { ToolRowFooter } from './McpAppFrame';
@@ -757,6 +758,9 @@ export function AgentMessage({
               ))}
             </div>
           )}
+          {threadId ? (
+            <ToolImageThumbs parts={safeParts} threadId={threadId} worktreePath={worktreePath} markdown={text} />
+          ) : null}
         </div>
       )}
 

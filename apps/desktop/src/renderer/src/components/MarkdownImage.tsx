@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   loadWorktreeImageDataUrl,
-  sideboardFileImagePath,
+  worktreeImagePath,
 } from '../lib/sideboard-file-image';
 
 interface MarkdownImageProps {
@@ -10,16 +10,20 @@ interface MarkdownImageProps {
   alt?: string;
   title?: string;
   className?: string;
-  /** Worktree thread so sideboard://file image links can load as data URLs. */
+  /** Worktree thread so worktree image paths can load as data URLs. */
   threadId?: string;
+  /** Lets an absolute path inside the worktree load like a relative one. */
+  worktreePath?: string;
   /** Linked badge images (PR descriptions) stay plain imgs without expand chrome. */
   expand?: boolean;
 }
 
 /**
  * Markdown image with optional Mermaid-style expand / fullscreen overlay.
- * Resolves `sideboard://file/…` image links via the worktree (those URLs are
- * open-file deep links, not fetchable media srcs).
+ * Resolves worktree images (`sideboard://file/…` links, relative paths, absolute paths
+ * inside the worktree) via readFile: none of those is a fetchable src in the renderer.
+ * That read waits until the image is near the viewport, so a long transcript of
+ * screenshots does not read every file on open.
  */
 export function MarkdownImage({
   src,
@@ -27,18 +31,40 @@ export function MarkdownImage({
   title,
   className,
   threadId,
+  worktreePath,
   expand = true,
 }: MarkdownImageProps) {
-  const filePath = sideboardFileImagePath(src);
-  const [resolvedSrc, setResolvedSrc] = useState(() => (filePath && threadId ? '' : src));
+  const filePath = worktreeImagePath(src, worktreePath);
+  const worktreeFile = Boolean(filePath && threadId);
+  const [resolvedSrc, setResolvedSrc] = useState(() => (worktreeFile ? '' : src));
   const [expanded, setExpanded] = useState(false);
+  const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined');
+  const pendingRef = useRef<HTMLSpanElement>(null);
   const label = alt.trim() || 'Image';
+
+  useEffect(() => {
+    if (!worktreeFile || nearViewport) return;
+    const el = pendingRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNearViewport(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: '400px 0px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [worktreeFile, nearViewport]);
 
   useEffect(() => {
     if (!filePath || !threadId) {
       setResolvedSrc(src);
       return;
     }
+    if (!nearViewport) return;
     let cancelled = false;
     setResolvedSrc('');
     void loadWorktreeImageDataUrl(threadId, filePath).then((url) => {
@@ -47,7 +73,7 @@ export function MarkdownImage({
     return () => {
       cancelled = true;
     };
-  }, [src, threadId, filePath]);
+  }, [src, threadId, filePath, nearViewport]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -59,7 +85,8 @@ export function MarkdownImage({
   }, [expanded]);
 
   if (!resolvedSrc) {
-    return null;
+    // Observed until near the viewport; a missing file stays this invisible marker.
+    return worktreeFile ? <span ref={pendingRef} className="md-image-pending" aria-hidden /> : null;
   }
 
   const image = (
