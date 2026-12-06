@@ -339,18 +339,23 @@ export function ArtifactPane({
       ) : null}
       <div className="artifact-pane-header">
         <div className="artifact-pane-title-block">
-          <span className="artifact-pane-kind">{kindBadge(artifact.kind)}</span>
-          {artifact.kind === 'log' && artifact.status ? (
-            <span className={`artifact-pane-log-pill ${artifact.status}`}>
-              {logStatusLabel(artifact.status)}
-            </span>
-          ) : null}
+          {artifact.kind === 'log' ? (
+            // A log's kind is obvious from its body; its status is the one thing worth a mark.
+            <span
+              className={`artifact-pane-status ${artifact.status ?? 'idle'}`}
+              role="img"
+              title={logStatusLabel(artifact.status) || 'log'}
+              aria-label={logStatusLabel(artifact.status) || 'log'}
+            />
+          ) : (
+            <span className="artifact-pane-kind">{kindBadge(artifact.kind)}</span>
+          )}
           <h3 className="artifact-pane-title" title={artifact.title}>
             {artifact.title}
           </h3>
         </div>
         <div className="artifact-pane-actions">
-          {canPreview && (
+          {canPreview && artifact.kind !== 'log' && (
             <DocumentPreviewModeToggle mode={effectiveMode} onChange={setMode} />
           )}
           <button

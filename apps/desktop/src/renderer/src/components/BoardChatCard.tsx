@@ -104,7 +104,8 @@ export function ChatCard({
           <div className="thread-meta">
             {[
               t.agent,
-              block ? 'blocked' : t.status,
+              // Idle is the default; only a state worth noticing earns a word.
+              block ? 'blocked' : t.status === 'idle' || t.status === 'stopped' ? null : t.status,
               t.queue.length ? `q${t.queue.length}` : null,
               relativeTime(t.updatedAt),
             ]

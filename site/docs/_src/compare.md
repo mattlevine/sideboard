@@ -2,7 +2,7 @@
 
 Short positioning for contributors and evaluators. Not a feature-complete matrix. Sources were read on 2026-11-22 unless a page itself carries an earlier date this quarter. Undated product docs are cited as read that day.
 
-Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Superset, Cursor's Agents window, Claude Code, Emdash). [Multica](https://github.com/multica-ai/multica) is the other shape: an issue tracker where agents are assignees, and a daemon on a computer you connect runs the CLI. Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the **orchestration tier**: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop — with compute staying on this Mac (corporate VPN, private git, internal APIs). The README section Who it's for is the ICP cut.
+Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor's Agents window, Claude Code, Emdash). [Multica](https://github.com/multica-ai/multica) is the other shape: an issue tracker where agents are assignees, and a daemon on a computer you connect runs the CLI. Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the **orchestration tier**: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop — with compute staying on this Mac (corporate VPN, private git, internal APIs). The README section Who it's for is the ICP cut.
 
 Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit, and `attach` returns to the harness session.
 
@@ -48,17 +48,17 @@ Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is 
 
 Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when you want an ADE whose wedge is the orchestration tier, without design mode, an embedded browser, or moving compute off this machine.
 
-## vs Superset
+## vs Paradev (formerly Superset)
 
-[Superset](https://github.com/superset-sh/superset) is the same shape as Sideboard: a task gets its own git worktree, and many CLI harnesses run there. The docs now call the product Paradev, formerly Superset. The hosted MCP is still `https://api.superset.sh/mcp` ([Paradev MCP server](https://docs.paradev.com/mcp-server)).
+[Paradev](https://paradev.com) is the product formerly called Superset ([superset-sh/superset](https://github.com/superset-sh/superset)). It is the same shape as Sideboard: a task gets its own git worktree, and many CLI harnesses run there. The hosted MCP is still `https://api.superset.sh/mcp` ([Paradev MCP server](https://docs.paradev.com/mcp-server)).
 
 That MCP is not a local stdio server. OAuth 2.1 scopes the token to the active organization. A headless client uses an API key created in the app (`Settings → API Keys`), and that key also grants the organization. Sideboard's MCP is stdio on this Mac and needs no org sign-in.
 
-| | Superset | Sideboard |
+| | Paradev | Sideboard |
 |-|----------|-----------|
 | Shape | Task, git worktree, many CLIs | Workspace, git worktree, many chats |
 | MCP | Hosted at `api.superset.sh`. Org OAuth, or an org API key | Local stdio. No account |
-| Where agents run | A registered host, or a Superset-managed cloud workspace | Always this Mac |
+| Where agents run | A registered host, or a Paradev-managed cloud workspace | Always this Mac |
 
 ## vs the Codex app and Claude Code Remote Control
 
@@ -115,7 +115,7 @@ Read 2026-11-22 unless noted.
 - Conductor Cloud shutdown withdrawn, November 13, 2026: [changelog 0.94.2](https://www.conductor.build/changelog/0.94.2-conductor-is-back).
 - Conductor iOS remote control of local workspaces, October 23, 2026: [changelog 0.92.0](https://www.conductor.build/changelog/0.92.0-remote-control), [Remote control](https://www.conductor.build/docs/reference/remote-control).
 - Orca orchestration CLI: [Orchestration](https://orca.dev/docs/cli/orchestration).
-- Superset / Paradev hosted MCP: [MCP server](https://docs.paradev.com/mcp-server).
+- Paradev (formerly Superset) hosted MCP: [MCP server](https://docs.paradev.com/mcp-server).
 - Codex on a connected computer: [Remote connections](https://learn.chatgpt.com/docs/remote-connections).
 - Claude Code Remote Control: [Remote Control](https://code.claude.com/docs/en/remote-control).
 - Multica: public repo and docs listed in [vs Multica](#vs-multica).

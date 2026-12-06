@@ -147,6 +147,9 @@ export function ChatTabs({
     agent: agentName,
   });
   const crumbTitle = crumbs.map((c) => c.label).join(' > ');
+  // The sidebar already groups by project: the glyph carries it as a tooltip, the text starts at the workspace.
+  const projectCrumb = crumbs.find((c) => c.kind === 'project')?.label ?? '';
+  const shownCrumbs = crumbs.length > 1 ? crumbs.filter((c) => c.kind !== 'project') : crumbs;
   const showAuxTabs =
     prPageOpen || changesOpen || openFiles.length > 0 || openUrls.length > 0;
 
@@ -199,8 +202,8 @@ export function ChatTabs({
           </button>
         )}
         <div className="workspace-chrome-crumb" title={crumbTitle || undefined}>
-          <span className="workspace-glyph" aria-hidden />
-          {crumbs.map((crumb, i) => (
+          <span className="workspace-glyph" title={projectCrumb || undefined} aria-hidden />
+          {shownCrumbs.map((crumb, i) => (
             <span key={`${crumb.kind}:${crumb.label}`} className="workspace-chrome-crumb-item">
               {i > 0 ? <span className="open-sep">{'>'}</span> : null}
               {crumb.kind === 'agent' ? (

@@ -97,7 +97,6 @@ export function RunScriptActions({
           >
             <RunScriptIcon name="stop" />
             <span>Stop</span>
-            <kbd>⌘R</kbd>
           </button>
         ) : (
           <button
@@ -118,7 +117,6 @@ export function RunScriptActions({
             <span>
               {defaultRunScript ? scriptDisplayName(defaultRunScript.name) : 'Dev'}
             </span>
-            <kbd>⌘R</kbd>
           </button>
         )}
         <button

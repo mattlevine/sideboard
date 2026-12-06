@@ -13,12 +13,12 @@ Two limits on the evidence:
 
 ## What the review found
 
-One checkout per task with several agents in parallel is now a default feature. Conductor, Orca, Superset, Emdash, Cursor's Agents Window, the Codex app, and Claude Code all do it. Multica is a different shape: the board is issues, agents are durable assignees, and a daemon on a connected computer runs the CLI. The control plane is their cloud or a server you host.
+One checkout per task with several agents in parallel is now a default feature. Conductor, Orca, Paradev (formerly Superset), Emdash, Cursor's Agents Window, the Codex app, and Claude Code all do it. Multica is a different shape: the board is issues, agents are durable assignees, and a daemon on a connected computer runs the CLI. The control plane is their cloud or a server you host.
 
 Three things that review had not yet written into [COMPARE.md](COMPARE.md), now recorded there:
 
 1. **The labs ship their own phone remote to your machine.** Codex in the ChatGPT mobile app drives Codex on a connected Mac or SSH host. Claude Code Remote Control does the same for a local Claude session, and Projects can run a thread on your computer. Each covers one harness.
-2. **Peers got agent-driven orchestration.** Orca has a first-party orchestration CLI (runs, tasks, supervised workers, decision gates). Superset has a CLI, a TypeScript SDK, and a hosted MCP. Conductor's MCP and API still reach cloud workspaces only.
+2. **Peers got agent-driven orchestration.** Orca has a first-party orchestration CLI (runs, tasks, supervised workers, decision gates). Paradev (formerly Superset) has a CLI, a TypeScript SDK, and a hosted MCP. Conductor's MCP and API still reach cloud workspaces only.
 3. **Conductor is inside Meta.** Meta bought it on November 4. A shutdown of Conductor Cloud was announced, then withdrawn on November 13. Conductor says a new interface arrives early next year.
 
 What is still Sideboard's:
@@ -36,7 +36,7 @@ What is still Sideboard's:
 | A phone app people can install | Orca (App Store, Android APK), Conductor (iOS), ChatGPT and Claude apps | TestFlight link ships on the site and in Settings → Remote. No App Store or Play listing yet. Source docs remain for contributors. |
 | Push on a relay you host | Orca, Codex, Claude, Multica channels | The Sideboard relay pushes when a chat needs you, a turn finishes, or a chat fails. A custom relay does not. Alerts name the Mac and carry no message text. |
 | Agents keep working with the laptop closed | Orca and Emdash (SSH, your VPS), Codex (Remote SSH), Conductor / Cursor / Claude (their cloud) | Always this Mac. A connected phone keeps it awake with the lid closed on power. |
-| Many harnesses | Orca 27, Emdash 34, Superset "any CLI", Multica 31 | Four hand-written coding harnesses plus Brightsy, plus one ACP adapter (Gemini CLI and Copilot CLI via `acp-harness.ts`, AgentKind `acp`). Item 6 **Done when** met. |
+| Many harnesses | Orca 27, Emdash 34, Paradev "any CLI", Multica 31 | Four hand-written coding harnesses plus Brightsy, plus one ACP adapter (Gemini CLI and Copilot CLI via `acp-harness.ts`, AgentKind `acp`). Item 6 **Done when** met. |
 | Work that starts from an event | Conductor Cloud routines (webhook trigger, per a third-party migration guide), Multica (CI finish, inbox) | Ticket-assigned (and related) event triggers ship on this Mac (PR 424 / event-ticket-assign). GitHub wakes remain information-only. Clock automations remain. A chat can register its own follow-up for CI or a time. Agent-written listeners are still item 7 step 2. Codex automations are clock-only too. |
 | Search across past chats | Orca (transcript search), Conductor (`run_sql`) | Find remains one open chat. MCP `search_chats` and History UIs (Settings → History, phone History) full-text-search stored transcripts (**Done when** met). |
 | Company controls | Conductor Enterprise (provisioning, security controls) | No audit log and no managed policy. Agents run as the local user. |
@@ -97,7 +97,7 @@ Done 2026-11-22 in [COMPARE.md](COMPARE.md), the homepage, and [/docs/compare/](
 
 - Conductor is joining Meta (announcement and TechCrunch, November 4, 2026). The iOS app drives local workspaces: experimental, same Conductor account (changelog 0.92.0, October 23, 2026, and the remote-control doc). A Cloud shutdown was announced with the acquisition and withdrawn November 13 (changelog 0.94.2). The site no longer describes the iOS app as only part of the paid cloud.
 - Orca has an orchestration CLI. Both are ADEs (agent development environments). The difference is the shared checkout, the cross-harness board, and `attach` back to the harness session.
-- Superset is the same worktree shape. Its MCP is hosted at `api.superset.sh` and the token is scoped to an organization. The docs now call the product Paradev, formerly Superset.
+- Paradev (formerly Superset) is the same worktree shape. Its MCP is still hosted at `api.superset.sh` and the token is scoped to an organization.
 - The Codex app and Claude Code Remote Control each drive one harness on a machine you own.
 - Multica is unchanged from the 2026-11-22 read of the public repo and docs (`README`, `VISION`, concepts, agents, squads, inbox, runs, autopilots, issue wakeups, workflows, analytics, providers, daemon, security model).
 
@@ -235,7 +235,7 @@ Step 1 left the collapsed headers in the chat. Step 2 is out. Step 3 is Orca nes
 - **Rented cloud sandboxes.** Item 5 is the answer to a closed laptop. The 2027 sketch argues the other way. See open decision 4.
 - **A Sideboard agent or model.** Agents stay plugs.
 - **A Windows or Linux desktop app** before the Linux host in item 5 exists.
-- **A hosted control plane that requires an account.** The local stdio MCP is the difference from Superset and Conductor. The phone relay is the one hosted piece, and it only forwards ciphertext.
+- **A hosted control plane that requires an account.** The local stdio MCP is the difference from Paradev and Conductor. The phone relay is the one hosted piece, and it only forwards ciphertext.
 - **YAML pipelines.** Recurring method stays a committed skill.
 
 ## Decided

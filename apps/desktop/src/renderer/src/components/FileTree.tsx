@@ -14,6 +14,7 @@ import {
   type PathRefTarget,
 } from './AddReferenceAction';
 import { GitChangeBadge, type GitFileChange } from './GitChangeBadge';
+import { FileIcon, FolderIcon } from './Icons';
 
 export interface TreeNode {
   name: string;
@@ -106,16 +107,6 @@ export function buildFileTree(paths: string[], extraDirs: string[] = []): TreeNo
   };
   sortNodes(root.children ?? []);
   return root.children ?? [];
-}
-
-function fileGlyph(name: string): string {
-  if (name.endsWith('.ts') || name.endsWith('.tsx')) return 'TS';
-  if (name.endsWith('.js') || name.endsWith('.jsx') || name.endsWith('.mjs')) return 'JS';
-  if (name.endsWith('.sh')) return 'SH';
-  if (name.endsWith('.md')) return 'MD';
-  if (name.endsWith('.json')) return '{}';
-  if (name.endsWith('.toml') || name.endsWith('.yaml') || name.endsWith('.yml')) return 'CFG';
-  return '•';
 }
 
 export function filesUnderPrefix(paths: string[], prefix: string): string[] {
@@ -250,7 +241,9 @@ export function FileTree({
             draggable={Boolean(threadId)}
             onDragStart={onDragStart}
           >
-            <span className="tree-glyph file">{fileGlyph(node.name)}</span>
+            <span className="tree-glyph file">
+              <FileIcon size={13} />
+            </span>
             <span className="tree-name">{node.name}</span>
             {change && <GitChangeBadge change={change} />}
           </button>
@@ -279,7 +272,9 @@ export function FileTree({
             onClick={() => toggle(node.path)}
           >
             <span className="tree-chevron">{open ? '▾' : '▸'}</span>
-            <span className="tree-glyph dir" />
+            <span className="tree-glyph dir">
+              <FolderIcon size={13} open={open} />
+            </span>
             <span className="tree-name">{node.name}</span>
           </button>
           {refBtn}

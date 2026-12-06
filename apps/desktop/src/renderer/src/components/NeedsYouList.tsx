@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { AgentDecision, Thread, Workspace } from '@sideboard-ai/core';
 import { workspaceNameLabel, worktreeAnchorLabel } from '@sideboard/worktree-labels';
 import { threadDisplayTitle } from '../lib/global-workspace';
@@ -112,6 +112,40 @@ export function NeedsYouList({
 }) {
   const [busyUrl, setBusyUrl] = useState<string | null>(null);
   const [openError, setOpenError] = useState<{ url: string; message: string } | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  /** Chats blocked on you first ("Needs you now"), then reviews ("Can wait") — Linear's Priority split. */
+  const keys = useMemo(
+    () => [...rows.map((row) => row.thread.id), ...reviews.map((pr) => pr.url)],
+    [rows, reviews],
+  );
+  useEffect(() => {
+    if (selectedKey && keys.includes(selectedKey)) return;
+    setSelectedKey(keys[0] ?? null);
+  }, [keys, selectedKey]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      const at = selectedKey ? keys.indexOf(selectedKey) : -1;
+      if (event.key === 'j' || event.key === 'ArrowDown') {
+        if (keys.length === 0) return;
+        event.preventDefault();
+        setSelectedKey(keys[Math.min(keys.length - 1, at + 1)] ?? null);
+      } else if (event.key === 'k' || event.key === 'ArrowUp') {
+        if (keys.length === 0) return;
+        event.preventDefault();
+        setSelectedKey(keys[Math.max(0, at - 1)] ?? null);
+      } else if (event.key === 'Enter' && selectedKey && target?.tagName !== 'BUTTON') {
+        event.preventDefault();
+        const pr = reviews.find((r) => r.url === selectedKey);
+        if (pr) void openReview(pr);
+        else onOpenThread(selectedKey);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
   const settledEmpty =
     reviewsReady && !reviewsError && rows.length === 0 && reviews.length === 0;
 
@@ -155,11 +189,11 @@ export function NeedsYouList({
     return (
       <div className="board-body is-empty">
         <div className="chat-empty">
+          <div className="chat-empty-mark" aria-hidden>
+            <span className="chat-empty-cube" />
+          </div>
           <h3>Nothing needs you</h3>
-          <p>
-            Questions, plans, permissions, decisions, and pull requests waiting on your review show up here.
-            Answer a chat without opening it, or open a review to its workspace.
-          </p>
+          <p>Questions, permissions, and pull requests waiting on you land here.</p>
         </div>
       </div>
     );
@@ -167,33 +201,112 @@ export function NeedsYouList({
   const checking = !reviewsReady && reviews.length === 0 && !reviewsError;
   const noReviews =
     reviewsReady && !reviewsError && reviews.length === 0 && rows.length > 0;
+  const selectedRow = rows.find((row) => row.thread.id === selectedKey) ?? null;
+  const selectedPr = selectedRow ? null : (reviews.find((pr) => pr.url === selectedKey) ?? null);
+
   return (
     <div className="board-body needs-you">
-      <div className="needs-you-list">
-        {rows.map((row) => (
-          <NeedsYouRow
-            key={row.thread.id}
-            row={row}
-            workspaces={workspaces}
-            onOpenThread={onOpenThread}
-            onRefresh={onRefresh}
-          />
-        ))}
-        {reviews.map((pr) => (
-          <NeedsYouReviewRow
-            key={pr.url}
-            pr={pr}
-            busy={busyUrl === pr.url}
-            disabled={busyUrl != null && busyUrl !== pr.url}
-            error={openError?.url === pr.url ? openError.message : ''}
-            onOpen={() => void openReview(pr)}
-          />
-        ))}
-        {reviewsError ? <p className="needs-you-error">{reviewsError}</p> : null}
-        {checking ? <p className="needs-you-status">Checking GitHub…</p> : null}
-        {noReviews ? <p className="needs-you-status">No pull requests waiting on your review</p> : null}
+      <div className="needs-you-inbox">
+        <nav className="needs-you-index" aria-label="Waiting on you">
+          {rows.length > 0 ? (
+            <>
+              <div className="needs-you-group">Needs you now</div>
+              {rows.map((row) => {
+                const place = needsYouPlace(row.thread, workspaces);
+                return (
+                  <NeedsYouIndexItem
+                    key={row.thread.id}
+                    kind={needsYouKindLabel(row.source)}
+                    title={place.worktree}
+                    subtitle={needsYouSubject(row) || place.chat}
+                    time={relativeTime(row.at)}
+                    selected={row.thread.id === selectedKey}
+                    onSelect={() => setSelectedKey(row.thread.id)}
+                    onOpen={() => onOpenThread(row.thread.id)}
+                  />
+                );
+              })}
+            </>
+          ) : null}
+          {reviews.length > 0 || checking || noReviews || reviewsError ? (
+            <div className="needs-you-group">Can wait</div>
+          ) : null}
+          {reviews.map((pr) => (
+            <NeedsYouIndexItem
+              key={pr.url}
+              kind="Review"
+              review
+              title={`${pr.repoName} #${pr.number}`}
+              subtitle={pr.title}
+              selected={pr.url === selectedKey}
+              onSelect={() => setSelectedKey(pr.url)}
+              onOpen={() => void openReview(pr)}
+            />
+          ))}
+          {reviewsError ? <p className="needs-you-error">{reviewsError}</p> : null}
+          {checking ? <p className="needs-you-status">Checking GitHub…</p> : null}
+          {noReviews ? <p className="needs-you-status">No pull requests waiting on your review</p> : null}
+        </nav>
+        <div className="needs-you-detail-pane">
+          {selectedRow ? (
+            <NeedsYouRow
+              key={selectedRow.thread.id}
+              row={selectedRow}
+              workspaces={workspaces}
+              onOpenThread={onOpenThread}
+              onRefresh={onRefresh}
+            />
+          ) : selectedPr ? (
+            <NeedsYouReviewRow
+              key={selectedPr.url}
+              pr={selectedPr}
+              busy={busyUrl === selectedPr.url}
+              disabled={busyUrl != null && busyUrl !== selectedPr.url}
+              error={openError?.url === selectedPr.url ? openError.message : ''}
+              onOpen={() => void openReview(selectedPr)}
+            />
+          ) : null}
+        </div>
       </div>
     </div>
+  );
+}
+
+/** One line in the Needs you index: kind, where, what, when. Enter or double-click opens the chat. */
+function NeedsYouIndexItem({
+  kind,
+  review = false,
+  title,
+  subtitle,
+  time,
+  selected,
+  onSelect,
+  onOpen,
+}: {
+  kind: string;
+  review?: boolean;
+  title: string;
+  subtitle: string;
+  time?: string;
+  selected: boolean;
+  onSelect: () => void;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`needs-you-item${selected ? ' is-selected' : ''}`}
+      aria-current={selected ? 'true' : undefined}
+      onClick={onSelect}
+      onDoubleClick={onOpen}
+    >
+      <span className="needs-you-item-head">
+        <span className={`needs-you-kind${review ? ' is-review' : ''}`}>{kind}</span>
+        <span className="needs-you-item-title">{title}</span>
+        {time ? <span className="needs-you-item-time">{time}</span> : null}
+      </span>
+      {subtitle && subtitle !== title ? <span className="needs-you-item-sub">{subtitle}</span> : null}
+    </button>
   );
 }
 

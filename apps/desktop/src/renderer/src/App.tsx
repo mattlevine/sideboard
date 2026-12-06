@@ -48,6 +48,8 @@ import { ConnectedOrchestratorBar, OrchestratorPanel } from './components/Orches
 import { GlobalBoard } from './components/GlobalBoard';
 import { AutomationsView } from './components/AutomationsView';
 import { RightSidebar } from './components/RightSidebar';
+import { RightSidebarSummary } from './components/RightSidebarSummary';
+import { useRightSidebarRail } from './lib/use-right-sidebar-rail';
 import { ChatPreviewProvider } from './components/ChatPreview';
 import { useChatHistoryNav } from './lib/use-chat-history-nav';
 import { SidebarToggle } from './components/SidebarToggle';
@@ -58,12 +60,7 @@ import { GLOBAL_WORKSPACE_ID, isGlobalThread } from './lib/global-workspace';
 import { useScheduleThis } from './lib/use-schedule-this';
 import { normalizePreviewUrl } from './lib/preview-url';
 import { readSidebarPref, readSidebarWidth, writeSidebarWidth } from './lib/left-sidebar-prefs';
-import {
-  readRightSidebarOpen,
-  readRightSidebarWidth,
-  writeRightSidebarOpen,
-  writeRightSidebarWidth,
-} from './lib/right-sidebar-prefs';
+import { readRightSidebarOpen, readRightSidebarWidth, writeRightSidebarWidth } from './lib/right-sidebar-prefs';
 import {
   baselineUnreadWorktrees,
   countUnreadChats,
@@ -339,9 +336,7 @@ export function App() {
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(() =>
     readSidebarPref('sideboard.leftSidebar', true),
   );
-  const [rightSidebarOpen, setRightSidebarOpen] = useState(() =>
-    readRightSidebarOpen(null, true),
-  );
+  const [rightSidebarOpen, setRightSidebarOpen] = useState(() => readRightSidebarOpen(null));
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(() =>
     readSidebarWidth(
       'sideboard.leftSidebarWidth',
@@ -808,19 +803,28 @@ export function App() {
   // Restore per-worktree open/closed + width when switching worktrees.
   useEffect(() => {
     if (!rightSidebarWorktreeKey) return;
-    setRightSidebarOpen(readRightSidebarOpen(rightSidebarWorktreeKey, true));
+    setRightSidebarOpen(readRightSidebarOpen(rightSidebarWorktreeKey));
     setRightSidebarWidth(
       readRightSidebarWidth(rightSidebarWorktreeKey, RIGHT_SIDEBAR_DEFAULT),
     );
   }, [rightSidebarWorktreeKey]);
 
-  const toggleRightSidebar = useCallback(() => {
-    setRightSidebarOpen((v) => {
-      const next = !v;
-      writeRightSidebarOpen(rightSidebarWorktreeKey, next);
-      return next;
-    });
-  }, [rightSidebarWorktreeKey]);
+  // At most three columns: while an artifact column is open beside the chat, the
+  // workspace sidebar steps aside. The toggle brings it back for this artifact only;
+  // the saved per-worktree preference is untouched.
+  const [artifactColumnOpen, setArtifactColumnOpen] = useState(false);
+  const [rightPeek, setRightPeek] = useState(false);
+  useEffect(() => {
+    if (!artifactColumnOpen) setRightPeek(false);
+  }, [artifactColumnOpen]);
+  useEffect(() => {
+    setRightPeek(false);
+  }, [selectedId]);
+
+  /** Orchestration chats have no worktree — Changes/Files/Terminal sidebar is N/A. */
+  const showRightSidebar = Boolean(selected && !isGlobalThread(selected));
+  const rightSidebarVisible = showRightSidebar && (artifactColumnOpen ? rightPeek : rightSidebarOpen);
+  const rail = useRightSidebarRail({ selected, threadsRef, worktreeKey: rightSidebarWorktreeKey, visible: rightSidebarVisible, artifactColumnOpen, setRightPeek, setRightSidebarOpen });
 
   const persistRightSidebarWidth = useCallback(
     (width: number) => {
@@ -838,11 +842,10 @@ export function App() {
 
   const revealDirectoryInFiles = useCallback(
     (path: string) => {
-      setRightSidebarOpen(true);
-      writeRightSidebarOpen(rightSidebarWorktreeKey, true);
+      rail.reveal(true);
       setRevealDirectory({ path, nonce: Date.now() });
     },
-    [rightSidebarWorktreeKey],
+    [rail.reveal],
   );
 
   usePhoneOpenFile(selectedId, selected?.worktreePath, (id) => onSelect(id, false), openFile, revealDirectoryInFiles);
@@ -1158,10 +1161,6 @@ export function App() {
     setCreateState({ repoPath: repo, mode, ...extras });
   }
 
-  /** Orchestration chats have no worktree — Changes/Files/Terminal sidebar is N/A. */
-  const showRightSidebar = Boolean(selected && !isGlobalThread(selected));
-  const rightSidebarVisible = showRightSidebar && rightSidebarOpen;
-
   const appClass = [
     'app',
     view === 'thread' && selected && showRightSidebar ? 'with-right' : '',
@@ -1263,6 +1262,7 @@ export function App() {
           worktreeSort={worktreeSort}
           onWorktreeSortChange={onWorktreeSortChange}
           ownership={worktreeOwnership}
+          onOwnershipChange={onWorktreeOwnershipChange}
           githubLogin={githubLogin}
           projectReviewLabels={projectReviewLabels}
           onRefresh={() => void refresh()}
@@ -1286,12 +1286,12 @@ export function App() {
             const leftToggle = !leftSidebarOpen ? (
               <SidebarToggle side="left" open={false} onClick={toggleLeftSidebar} />
             ) : undefined;
-            const rightToggle = showRightSidebar ? (
-              <SidebarToggle
-                side="right"
-                open={rightSidebarVisible}
-                onClick={toggleRightSidebar}
-              />
+            // Open: the toggle moves into the workspace sidebar's header (same screen spot).
+            const rightToggle = showRightSidebar && !rightSidebarVisible ? (
+              <>
+                <RightSidebarSummary thread={selected} setupState={rail.setupState} onOpen={rail.openTo} onOpenPr={openPrPage} />
+                <SidebarToggle side="right" open={false} onClick={rail.toggle} />
+              </>
             ) : undefined;
             const threadPanelProps = {
               worktreeChats,
@@ -1368,6 +1368,7 @@ export function App() {
           ) : (
             <ThreadPanel
               key={selected.id}
+              onRightColumnChange={setArtifactColumnOpen} artifactSplit={rightSidebarVisible}
               thread={selected}
               openFilePath={openFilePath}
               openFileReveal={openFileReveal}
@@ -1402,6 +1403,7 @@ export function App() {
               />
               <RightSidebar
                 key={selected.worktreePath.replace(/\/$/, '') || selected.id}
+                sidebarToggle={<SidebarToggle side="right" open onClick={rail.toggle} />}
                 thread={selected}
                 onRefresh={() => void refresh()}
                 onArchiveThread={(id, meta) =>
@@ -1411,7 +1413,7 @@ export function App() {
                 openFilePath={openFilePath}
                 changesPath={changesPath}
                 onOpenFile={openFile}
-                revealDirectory={revealDirectory}
+                revealDirectory={revealDirectory} focusRequest={rail.focus}
                 onFileChanges={onFileChanges}
                 onSelectChat={(id, created) => {
                   if (created) {

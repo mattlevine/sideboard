@@ -47,7 +47,7 @@ function labelFor(
   }
 }
 
-function KindGlyph({ kind }: { kind: ThreadStatusKind }) {
+function KindGlyph({ kind, unread }: { kind: ThreadStatusKind; unread: boolean }) {
   switch (kind) {
     case 'running':
       return (
@@ -97,9 +97,14 @@ function KindGlyph({ kind }: { kind: ThreadStatusKind }) {
         </Glyph>
       );
     default:
+      // Idle draws nothing (CSS hides it) unless a reply is unread: then a solid dot.
       return (
         <Glyph>
-          <circle cx="12" cy="12" r="9" {...stroke} />
+          {unread ? (
+            <circle cx="12" cy="12" r="5" fill="currentColor" />
+          ) : (
+            <circle cx="12" cy="12" r="9" {...stroke} />
+          )}
         </Glyph>
       );
   }
@@ -126,7 +131,11 @@ export function ThreadStatusIcon({
   const reason = blockedReason?.trim() || '';
   const kind = threadStatusKind(status, dirty && dirtyLoaded, Boolean(reason));
   const label =
-    kind === 'blocked' && reason ? reason : labelFor(kind, { additions, deletions, dirtyLoaded });
+    kind === 'blocked' && reason
+      ? reason
+      : kind === 'idle' && unread
+        ? 'Unread reply'
+        : labelFor(kind, { additions, deletions, dirtyLoaded });
   return (
     <span
       className={`thread-status-icon is-${kind}${unread ? ' is-unread' : ''}`}
@@ -134,7 +143,7 @@ export function ThreadStatusIcon({
       aria-label={label}
       role="img"
     >
-      <KindGlyph kind={kind} />
+      <KindGlyph kind={kind} unread={unread} />
     </span>
   );
 }

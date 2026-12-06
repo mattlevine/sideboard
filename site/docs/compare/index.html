@@ -9,10 +9,10 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compare — Sideboard</title>
-<meta name="description" content="Sideboard vs Conductor, Orca, Superset, Multica, the Codex app, and Claude Code Remote Control.">
+<meta name="description" content="Sideboard vs Conductor, Orca, Paradev, Multica, the Codex app, and Claude Code Remote Control.">
 <link rel="canonical" href="https://www.sideboard.build/docs/compare/">
 <meta property="og:title" content="Compare — Sideboard">
-<meta property="og:description" content="Sideboard vs Conductor, Orca, Superset, Multica, the Codex app, and Claude Code Remote Control.">
+<meta property="og:description" content="Sideboard vs Conductor, Orca, Paradev, Multica, the Codex app, and Claude Code Remote Control.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Sideboard">
 <meta property="og:locale" content="en_US">
@@ -23,7 +23,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta property="og:image:height" content="1676">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Compare — Sideboard">
-<meta name="twitter:description" content="Sideboard vs Conductor, Orca, Superset, Multica, the Codex app, and Claude Code Remote Control.">
+<meta name="twitter:description" content="Sideboard vs Conductor, Orca, Paradev, Multica, the Codex app, and Claude Code Remote Control.">
 <meta name="twitter:image" content="https://www.sideboard.build/board.png">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="/favicon.png">
@@ -50,7 +50,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <h1>Compare</h1>
 <article>
 <p>Short positioning for contributors and evaluators. Not a feature-complete matrix. Sources were read on 2026-11-22 unless a page itself carries an earlier date this quarter. Undated product docs are cited as read that day.</p>
-<p>Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Superset, Cursor&#x27;s Agents window, Claude Code, Emdash). <a href="https://github.com/multica-ai/multica">Multica</a> is the other shape: an issue tracker where agents are assignees, and a daemon on a computer you connect runs the CLI. Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the <strong>orchestration tier</strong>: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop — with compute staying on this Mac (corporate VPN, private git, internal APIs). The README section Who it&#x27;s for is the ICP cut.</p>
+<p>Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor&#x27;s Agents window, Claude Code, Emdash). <a href="https://github.com/multica-ai/multica">Multica</a> is the other shape: an issue tracker where agents are assignees, and a daemon on a computer you connect runs the CLI. Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the <strong>orchestration tier</strong>: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop — with compute staying on this Mac (corporate VPN, private git, internal APIs). The README section Who it&#x27;s for is the ICP cut.</p>
 <p>Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit, and <code>attach</code> returns to the harness session.</p>
 <p>Sideboard started as a local port when Conductor moved the rest of that loop into a paid cloud. The kanban, the orchestrator, and remotes (phone, CLI, MCP) are what stayed on this machine. The phone app is the remote. Slack is not. One phone covers Claude Code, Codex, OpenCode, and Cursor. The Codex app and Claude Code Remote Control each cover one harness.</p>
 <h2 id="vs-conductor-melty">vs Conductor (Melty)</h2>
@@ -139,12 +139,12 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 </tr>
 </tbody></table>
 <p>Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when you want an ADE whose wedge is the orchestration tier, without design mode, an embedded browser, or moving compute off this machine.</p>
-<h2 id="vs-superset">vs Superset</h2>
-<p><a href="https://github.com/superset-sh/superset">Superset</a> is the same shape as Sideboard: a task gets its own git worktree, and many CLI harnesses run there. The docs now call the product Paradev, formerly Superset. The hosted MCP is still <code>https://api.superset.sh/mcp</code> (<a href="https://docs.paradev.com/mcp-server">Paradev MCP server</a>).</p>
+<h2 id="vs-superset">vs Paradev (formerly Superset)</h2>
+<p><a href="https://paradev.com">Paradev</a> is the product formerly called Superset (<a href="https://github.com/superset-sh/superset">superset-sh/superset</a>). It is the same shape as Sideboard: a task gets its own git worktree, and many CLI harnesses run there. The hosted MCP is still <code>https://api.superset.sh/mcp</code> (<a href="https://docs.paradev.com/mcp-server">Paradev MCP server</a>).</p>
 <p>That MCP is not a local stdio server. OAuth 2.1 scopes the token to the active organization. A headless client uses an API key created in the app (<code>Settings → API Keys</code>), and that key also grants the organization. Sideboard&#x27;s MCP is stdio on this Mac and needs no org sign-in.</p>
 <table><thead><tr>
 <th>&nbsp;</th>
-<th>Superset</th>
+<th>Paradev</th>
 <th>Sideboard</th>
 </tr></thead><tbody>
 <tr>
@@ -159,7 +159,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 </tr>
 <tr>
 <td>Where agents run</td>
-<td>A registered host, or a Superset-managed cloud workspace</td>
+<td>A registered host, or a Paradev-managed cloud workspace</td>
 <td>Always this Mac</td>
 </tr>
 </tbody></table>
@@ -233,7 +233,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <li>Conductor Cloud shutdown withdrawn, November 13, 2026: <a href="https://www.conductor.build/changelog/0.94.2-conductor-is-back">changelog 0.94.2</a>.</li>
 <li>Conductor iOS remote control of local workspaces, October 23, 2026: <a href="https://www.conductor.build/changelog/0.92.0-remote-control">changelog 0.92.0</a>, <a href="https://www.conductor.build/docs/reference/remote-control">Remote control</a>.</li>
 <li>Orca orchestration CLI: <a href="https://orca.dev/docs/cli/orchestration">Orchestration</a>.</li>
-<li>Superset / Paradev hosted MCP: <a href="https://docs.paradev.com/mcp-server">MCP server</a>.</li>
+<li>Paradev (formerly Superset) hosted MCP: <a href="https://docs.paradev.com/mcp-server">MCP server</a>.</li>
 <li>Codex on a connected computer: <a href="https://learn.chatgpt.com/docs/remote-connections">Remote connections</a>.</li>
 <li>Claude Code Remote Control: <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>.</li>
 <li>Multica: public repo and docs listed in <a href="#vs-multica">vs Multica</a>.</li>

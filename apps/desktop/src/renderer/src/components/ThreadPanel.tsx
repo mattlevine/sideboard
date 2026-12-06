@@ -183,6 +183,7 @@ import {
 } from '../lib/schedule-this';
 import { useSpeechDictation } from '../lib/use-speech-dictation';
 import { ChatJumpBottomButton, useChatStickToBottom } from './ChatJumpBottom';
+import { ModelChipIcon } from './Icons';
 
 /** Hide lastError when the last agent bubble already shows the same limit/auth failure. */
 function isRedundantLastError(thread: Thread): boolean {
@@ -216,6 +217,8 @@ interface Props {
   onSelectChat: (id: string, created?: Thread) => void;
   /** When the active chat is archived and no sibling tabs remain (e.g. last orchestration). */
   onLeaveThread?: () => void;
+  /** The artifact / schema / files column beside the chat opened or closed. */
+  onRightColumnChange?: (open: boolean) => void;
   /**
    * Archive a chat tab. Parent shows non-blocking pane progress when the
    * worktree is torn down (last tab).
@@ -272,6 +275,8 @@ interface Props {
   fileChanges?: Record<string, { status: string; additions?: number; deletions?: number }>;
   leftSidebarToggle?: ReactNode;
   rightSidebarToggle?: ReactNode;
+  /** The workspace sidebar is showing beside an open artifact: chat and artifact split 50/50. */
+  artifactSplit?: boolean;
   /** Rendered under the tab strip (orchestrator child-thread chips). */
   belowTabs?: ReactNode;
   /** Open Automations with this prompt filled in. Shown after a turn settles. */
@@ -325,6 +330,7 @@ export function ThreadPanel({
   onRefresh,
   onSelectChat,
   onLeaveThread,
+  onRightColumnChange,
   composerPrefill,
   onComposerPrefillConsumed,
   findChatCmd,
@@ -357,6 +363,7 @@ export function ThreadPanel({
   fileChanges = {},
   leftSidebarToggle,
   rightSidebarToggle,
+  artifactSplit = false,
   belowTabs,
   onScheduleThis,
 }: Props) {
@@ -459,6 +466,11 @@ export function ThreadPanel({
     rightSession?.tabs[0] ??
     null;
   const chatViewOpen = !openFilePath && !openUrl && !changesOpen && !prPageOpen;
+  const rightColumnOpen = Boolean(rightSession && rightSession.tabs.length > 0 && chatViewOpen);
+  useEffect(() => {
+    onRightColumnChange?.(rightColumnOpen);
+  }, [rightColumnOpen, onRightColumnChange]);
+  useEffect(() => () => onRightColumnChange?.(false), [onRightColumnChange]);
   const { chatRef, stickToBottomRef, awayFromBottom, scrollChatToLatest, scrollChatBy } =
     useChatStickToBottom({
       threadId: thread.id,
@@ -1932,6 +1944,17 @@ export function ThreadPanel({
     );
   }
 
+  // The workspace sidebar was beside the artifact (50/50) and just closed: stay 50/50
+  // in the wider space instead of snapping to the saved width. Not saved; dragging still resizes.
+  const prevArtifactSplit = useRef(artifactSplit);
+  useLayoutEffect(() => {
+    const was = prevArtifactSplit.current;
+    prevArtifactSplit.current = artifactSplit;
+    if (was && !artifactSplit) {
+      setArtifactWidth(firstOpenRightColumnWidth(workspaceRef.current?.clientWidth ?? 0));
+    }
+  }, [artifactSplit]);
+
   // Restore per-chat pane before paint so sidebar-collapse sees the new chat's
   // pane (not the previous chat's) when switching threads.
   useLayoutEffect(() => {
@@ -2167,9 +2190,7 @@ export function ThreadPanel({
         onBack={onLeaveThread}
         leftSidebarToggle={leftSidebarToggle}
         rightSidebarToggle={rightSidebarToggle}
-        statusBadge={
-          thread.status === 'running' || thread.status === 'queued' ? thread.status : null
-        }
+        statusBadge={thread.status === 'queued' ? thread.status : null}
         planUsage={
           <>
             <AccountSwitcher
@@ -2891,7 +2912,7 @@ export function ThreadPanel({
                   }}
                 >
                   <span className="chip-model-icon" aria-hidden>
-                    ▦
+                    <ModelChipIcon />
                   </span>
                   <span className="chip-label">{modelLabel}</span>
                 </button>
@@ -3045,7 +3066,7 @@ export function ThreadPanel({
       </div>
         </div>
 
-        {rightSession && rightSession.tabs.length > 0 && chatViewOpen ? (
+        {rightSession && rightColumnOpen ? (
           <RightColumnPane
             tabs={rightSession.tabs}
             activeId={rightSession.activeId}
@@ -3059,6 +3080,7 @@ export function ThreadPanel({
             filePicker={filePicker}
             onFilePickerChange={setFilePicker}
             onRequestFilesTab={requestFilesTab}
+            split={artifactSplit}
           />
         ) : null}
       </div>

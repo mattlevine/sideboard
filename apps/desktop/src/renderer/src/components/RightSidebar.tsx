@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   DiffFile,
   DiffResult,
@@ -41,7 +41,6 @@ import { EmbeddedTerminal } from './EmbeddedTerminal';
 import { FloatingMenu } from './FloatingMenu';
 import { RunScriptActions } from './RunScriptActions';
 import {
-  readRightSidebarLower,
   readTerminalSplit,
   writeRightSidebarLower,
   writeTerminalSplit,
@@ -74,6 +73,8 @@ interface Props {
   ) => void;
   /** Chat path click: switch to Files and highlight this folder. */
   revealDirectory?: { path: string; nonce: number } | null;
+  /** A header chip asked for a tab (Changes, Checks, Setup, Run). New `nonce` = new request. */
+  focusRequest?: RightSidebarFocus | null;
   /** Select another chat tab in this worktree (e.g. after creating one for setup). */
   onSelectChat?: (id: string, created?: Thread) => void;
   /** Notify parent so file tabs can show the same git markers. */
@@ -84,10 +85,21 @@ interface Props {
   onOpenPr?: () => void;
   /** Settings → Advanced master switch. Updates while Checks stays open. */
   wakeOnGithubEdgesAllowed?: boolean;
+  /**
+   * The hide-sidebar toggle, at the far right of this header: the same spot the show
+   * toggle had in the chat header, so a second click closes instead of hitting Archive.
+   */
+  sidebarToggle?: ReactNode;
 }
 
 type UpperTab = 'changes' | 'files' | 'checks';
 type LowerTab = 'setup' | 'run' | 'terminal';
+
+export interface RightSidebarFocus {
+  upper?: UpperTab;
+  lower?: LowerTab;
+  nonce: number;
+}
 
 interface RunScriptInfo {
   name: string;
@@ -230,13 +242,15 @@ export function RightSidebar({
   changesPath = null,
   onOpenFile,
   revealDirectory = null,
+  focusRequest = null,
   onSelectChat,
   onFileChanges,
   onAddReference,
   onOpenPr,
   wakeOnGithubEdgesAllowed = false,
+  sidebarToggle,
 }: Props) {
-  const [upper, setUpper] = useState<UpperTab>('files');
+  const [upper, setUpper] = useState<UpperTab>(() => focusRequest?.upper ?? 'files');
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewMenuOpen, setReviewMenuOpen] = useState(false);
   const reviewBtnRef = useRef<HTMLButtonElement>(null);
@@ -245,10 +259,12 @@ export function RightSidebar({
     x: number;
     y: number;
   } | null>(null);
+  // Opening the sidebar shows a terminal, unless a chip asked for a tab or a script is
+  // running (Run). Setup that is still running switches to Setup once its log loads.
   const [lower, setLower] = useState<LowerTab>(
     () =>
-      readRightSidebarLower(thread.worktreePath) ??
-      (!thread.cowboy && thread.messages.length === 0 ? 'setup' : 'run'),
+      focusRequest?.lower ??
+      (thread.devPort || (thread.activeRuns?.length ?? 0) > 0 ? 'run' : 'terminal'),
   );
   const [terminalOpened, setTerminalOpened] = useState(() => lower === 'terminal');
   const [terminalSplit, setTerminalSplit] = useState(() =>
@@ -349,6 +365,23 @@ export function RightSidebar({
     setUpper('files');
     setFilter('');
   }, [revealDirectory]);
+
+  const runsLive = Boolean(thread.devPort) || (thread.activeRuns?.length ?? 0) > 0;
+  // Open on every opening; the chevron folds it to a tab strip for this opening only.
+  const [lowerCollapsed, setLowerCollapsed] = useState(false);
+  useEffect(() => {
+    if (runsLive || setupRunning) setLowerCollapsed(false);
+  }, [runsLive, setupRunning]);
+  const selectLower = useCallback((tab: LowerTab) => {
+    setLower(tab);
+    setLowerCollapsed(false);
+  }, []);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    if (focusRequest.upper) setUpper(focusRequest.upper);
+    if (focusRequest.lower) selectLower(focusRequest.lower);
+  }, [focusRequest, selectLower]);
 
   useEffect(() => {
     writeRightSidebarLower(worktreeKey, lower);
@@ -1404,17 +1437,23 @@ export function RightSidebar({
               )}
             </div>
             ) : null}
+            {/* Archive is the next step only once the PR is merged or closed; until then it is an icon. */}
             <button
               type="button"
-              className="primary btn-archive"
+              className={`primary btn-archive${prMerged || prClosed ? ' is-next' : ''}`}
               title="Archive thread"
+              aria-label="Archive"
               onClick={archiveThisChat}
             >
               <span className="btn-icon" aria-hidden>
-                ▤
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="4" width="18" height="4" rx="1" />
+                  <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4" />
+                </svg>
               </span>
               <span className="btn-text">Archive</span>
             </button>
+            {sidebarToggle}
           </div>
         </div>
         <StackMap
@@ -1455,6 +1494,7 @@ export function RightSidebar({
               <span className="tab-short">{checksTabShort}</span>
             </button>
           </div>
+          {changeCount ? (
           <div className="right-tabs-review">
             <button
               ref={reviewBtnRef}
@@ -1513,6 +1553,7 @@ export function RightSidebar({
               </button>
             </FloatingMenu>
           </div>
+          ) : null}
         </div>
 
         <div className="right-upper-body">
@@ -1629,16 +1670,8 @@ export function RightSidebar({
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                   placeholder="Filter files…"
+                  title={thread.worktreePath}
                 />
-                <span className="thread-meta">
-                  {allFiles ? `${allFiles.length}` : '…'}
-                </span>
-              </div>
-              <div
-                className={`worktree-path-bar${revealDirectory?.path === '.' ? ' active' : ''}`}
-                title={thread.worktreePath}
-              >
-                Worktree · {thread.worktreePath}
               </div>
               {filesError && <div className="empty">{filesError}</div>}
               {!filesError && !allFiles && <div className="empty">Loading files…</div>}
@@ -1729,29 +1762,29 @@ export function RightSidebar({
         </div>
       </div>
 
-      <div className="right-lower">
+      <div className={`right-lower${lowerCollapsed ? ' is-collapsed' : ''}`}>
         <div className="right-tabs lower-tabs">
           <div className="lower-tabs-scroll">
             <button
               type="button"
-              className={`${lower === 'setup' ? 'active' : ''}${setupRunning ? ' is-live' : ''}`}
-              onClick={() => setLower('setup')}
+              className={`${lower === 'setup' && !lowerCollapsed ? 'active' : ''}${setupRunning ? ' is-live' : ''}`}
+              onClick={() => selectLower('setup')}
             >
               Setup
             </button>
             <button
               type="button"
-              className={`${lower === 'run' ? 'active' : ''}${
+              className={`${lower === 'run' && !lowerCollapsed ? 'active' : ''}${
                 (thread.activeRuns?.length ?? 0) > 0 ? ' is-live' : ''
               }`}
-              onClick={() => setLower('run')}
+              onClick={() => selectLower('run')}
             >
               Run
             </button>
             <button
               type="button"
-              className={lower === 'terminal' ? 'active' : ''}
-              onClick={() => setLower('terminal')}
+              className={lower === 'terminal' && !lowerCollapsed ? 'active' : ''}
+              onClick={() => selectLower('terminal')}
             >
               Terminal
             </button>
@@ -1782,6 +1815,19 @@ export function RightSidebar({
               void openRunConfig();
             }}
           />
+          {!lowerCollapsed && !runsLive && !setupRunning ? (
+            <button
+              type="button"
+              className="icon-btn right-lower-collapse"
+              title="Collapse to tabs"
+              aria-label="Collapse Setup, Run, and Terminal"
+              onClick={() => setLowerCollapsed(true)}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+                <path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          ) : null}
         </div>
 
         <div className="right-lower-body">
@@ -1814,6 +1860,8 @@ export function RightSidebar({
                     />
                     {lower === 'setup' &&
                       (setupHasOutput || setupRunning ? (
+                        // While setup runs, the tab's live dot says so; a disabled "Running…" bar adds nothing.
+                        setupRunning ? null : (
                         <div className="panel-footer-actions">
                           <SetupPanelActions
                             info={setupInfo}
@@ -1824,6 +1872,7 @@ export function RightSidebar({
                             onCreateSettings={() => void useAgentSetup()}
                           />
                         </div>
+                        )
                       ) : (
                         <div className="panel-empty">
                           <div className="panel-empty-title">No setup script output</div>
