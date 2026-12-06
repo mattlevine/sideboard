@@ -4351,6 +4351,33 @@ mark.chat-search-hit.chat-search-current {
   justify-content: flex-start;
 }
 
+/* Images a tool read or wrote this turn: a row of thumbnails under the chips; expand opens full size. */
+.tool-image-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* MarkdownImage placeholder an IntersectionObserver watches until the worktree read starts. */
+.md-image-pending {
+  display: inline-block;
+  width: 1px;
+  height: 1px;
+}
+
+.tool-image-thumbs .md-image {
+  margin: 0;
+}
+
+.tool-image-thumbs .md-image img {
+  max-width: 240px;
+  max-height: 160px;
+  width: auto;
+  border: 1px solid var(--border-subtle);
+  object-fit: contain;
+}
+
 /* Last agent error: a tinted note in normal text, not a block of red. */
 .chat-error {
   display: flex;
