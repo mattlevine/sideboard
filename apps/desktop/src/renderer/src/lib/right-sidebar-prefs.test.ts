@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  closeBesideArtifactClearsPref,
+  isRightSidebarShown,
+  readRightSidebarBesideArtifact,
   readRightSidebarLower,
   readRightSidebarOpen,
   readRightSidebarWidth,
   readTerminalSplit,
   RIGHT_SIDEBAR_WIDTH_FALLBACK,
   shouldResetParkedSidebarPanes,
+  writeRightSidebarBesideArtifact,
   writeRightSidebarLower,
   writeRightSidebarOpen,
   writeRightSidebarWidth,
@@ -99,5 +103,31 @@ describe('right-sidebar-prefs', () => {
   it('does not reset parked panes when switching chats on the same worktree', () => {
     expect(shouldResetParkedSidebarPanes('/wt/monaco', '/wt/monaco/')).toBe(false);
     expect(shouldResetParkedSidebarPanes('/wt/monaco', '/wt/cruzeiro')).toBe(true);
+  });
+
+  it('remembers keeping the sidebar beside an artifact, default off', () => {
+    expect(readRightSidebarBesideArtifact()).toBe(false);
+    writeRightSidebarBesideArtifact(true);
+    expect(readRightSidebarBesideArtifact()).toBe(true);
+    writeRightSidebarBesideArtifact(false);
+    expect(readRightSidebarBesideArtifact()).toBe(false);
+  });
+
+  it('shows beside an artifact only when it peeked or the person keeps it there', () => {
+    const base = { available: true, artifactColumnOpen: true, open: true, peek: false, besideArtifact: false };
+    expect(isRightSidebarShown(base)).toBe(false);
+    expect(isRightSidebarShown({ ...base, besideArtifact: true })).toBe(true);
+    expect(isRightSidebarShown({ ...base, besideArtifact: true, open: false })).toBe(false);
+    expect(isRightSidebarShown({ ...base, open: false, peek: true })).toBe(true);
+    expect(isRightSidebarShown({ ...base, artifactColumnOpen: false })).toBe(true);
+    expect(isRightSidebarShown({ ...base, artifactColumnOpen: false, open: false, peek: true })).toBe(false);
+    expect(isRightSidebarShown({ ...base, available: false, besideArtifact: true })).toBe(false);
+  });
+
+  it('closing beside an artifact clears the setting only when it was showing the sidebar', () => {
+    expect(closeBesideArtifactClearsPref({ open: true, besideArtifact: true })).toBe(true);
+    // Opened by itself (peek) while this workspace is closed: keep the setting.
+    expect(closeBesideArtifactClearsPref({ open: false, besideArtifact: true })).toBe(false);
+    expect(closeBesideArtifactClearsPref({ open: true, besideArtifact: false })).toBe(false);
   });
 });

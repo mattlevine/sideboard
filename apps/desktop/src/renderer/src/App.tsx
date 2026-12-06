@@ -60,7 +60,7 @@ import { GLOBAL_WORKSPACE_ID, isGlobalThread } from './lib/global-workspace';
 import { useScheduleThis } from './lib/use-schedule-this';
 import { normalizePreviewUrl } from './lib/preview-url';
 import { readSidebarPref, readSidebarWidth, writeSidebarWidth } from './lib/left-sidebar-prefs';
-import { readRightSidebarOpen, readRightSidebarWidth, writeRightSidebarWidth } from './lib/right-sidebar-prefs';
+import { isRightSidebarShown, readRightSidebarBesideArtifact, readRightSidebarOpen, readRightSidebarWidth, writeRightSidebarWidth } from './lib/right-sidebar-prefs';
 import {
   baselineUnreadWorktrees,
   countUnreadChats,
@@ -809,11 +809,13 @@ export function App() {
     );
   }, [rightSidebarWorktreeKey]);
 
-  // At most three columns: while an artifact column is open beside the chat, the
-  // workspace sidebar steps aside. The toggle brings it back for this artifact only;
-  // the saved per-worktree preference is untouched.
+  // At most three columns by default: while an artifact column is open beside the chat,
+  // the workspace sidebar steps aside. Bringing it back there is remembered app-wide
+  // (`besideArtifact`), so later artifacts and chat switches keep it; closing it there
+  // forgets it. `rightPeek` is this view only (setup failed, checks red, a folder link, the phone).
   const [artifactColumnOpen, setArtifactColumnOpen] = useState(false);
   const [rightPeek, setRightPeek] = useState(false);
+  const [besideArtifact, setBesideArtifact] = useState(readRightSidebarBesideArtifact);
   useEffect(() => {
     if (!artifactColumnOpen) setRightPeek(false);
   }, [artifactColumnOpen]);
@@ -823,8 +825,14 @@ export function App() {
 
   /** Orchestration chats have no worktree — Changes/Files/Terminal sidebar is N/A. */
   const showRightSidebar = Boolean(selected && !isGlobalThread(selected));
-  const rightSidebarVisible = showRightSidebar && (artifactColumnOpen ? rightPeek : rightSidebarOpen);
-  const rail = useRightSidebarRail({ selected, threadsRef, worktreeKey: rightSidebarWorktreeKey, visible: rightSidebarVisible, artifactColumnOpen, setRightPeek, setRightSidebarOpen });
+  const rightSidebarVisible = isRightSidebarShown({
+    available: showRightSidebar,
+    artifactColumnOpen,
+    open: rightSidebarOpen,
+    peek: rightPeek,
+    besideArtifact,
+  });
+  const rail = useRightSidebarRail({ selected, threadsRef, worktreeKey: rightSidebarWorktreeKey, visible: rightSidebarVisible, artifactColumnOpen, setRightPeek, rightSidebarOpen, besideArtifact, setRightSidebarOpen, setBesideArtifact });
 
   const persistRightSidebarWidth = useCallback(
     (width: number) => {
@@ -842,7 +850,7 @@ export function App() {
 
   const revealDirectoryInFiles = useCallback(
     (path: string) => {
-      rail.reveal(true);
+      rail.reveal('link');
       setRevealDirectory({ path, nonce: Date.now() });
     },
     [rail.reveal],
