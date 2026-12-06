@@ -66,7 +66,9 @@ Phone rules (`apps/mobile`):
 - A failed chat shows why (`lastError`) in the open chat and on its row.
 - A Needs you item is answered in one place: the Needs you section. Its row under Projects is a plain row.
 - List rows carry no per-row buttons. Archive is a long press (and a VoiceOver action) on the row, or ⋯ in the open chat. Repeating add buttons are a compact +.
-- A status line shows only when it says something: Running or Error. Idle is the default; Needs you is the section and the yellow edge.
+- A status line shows only when it says something: Running or Error. Idle is the default and draws nothing, including no ring in the workspace status slot. Needs you is the section and the yellow edge on every row that waits on you; the reason under the title is secondary text, not yellow (same as the desktop sidebar).
+- The Needs you section lists what waits on you now, then pull requests waiting on your review under Can wait (the desktop Needs you inbox split).
+- Workspace tags on a row are muted `#tag` text (accent when that tag is a filter), still tappable. Pills are for the tag picker and the Tagged filter row. No "No … yet" note under an empty Orchestration section or project; "No projects yet" and "Nothing matched" stay.
 - Previews are prose (`phonePreviewText`), not markdown source. Composer placeholders fit one line. The composer model chip shows the agent icon and the model only, so Plan stays in view.
 - Pure display rules live in `apps/mobile/phone-display.ts` or `labels.ts` so core tests can import them without react-native.
 

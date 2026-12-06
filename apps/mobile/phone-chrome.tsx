@@ -296,13 +296,13 @@ export function ChatRow({
   );
   if (!inline || !onAnswer || !onDecide) {
     return (
-      <View style={styles.row}>
+      <View style={[styles.row, needsYou && rowStyle.blocked]}>
         {main}
       </View>
     );
   }
   return (
-    <View style={[styles.row, rowStyle.stack]}>
+    <View style={[styles.row, rowStyle.stack, rowStyle.blocked]}>
       {main}
       <PhoneListNeedsYou
         chat={view}
@@ -330,6 +330,9 @@ const rowStyle = StyleSheet.create({
     flexDirection: 'column',
     alignItems: 'stretch',
     gap: 10,
+  },
+  // Same as the desktop: the yellow stripe says "waits on you" once; the reason is plain text.
+  blocked: {
     borderLeftWidth: 3,
     borderLeftColor: palette.warn,
   },
@@ -379,40 +382,6 @@ export function HistoryRow({
         <Text style={styles.ghostText}>{pending ? '…' : 'Restore'}</Text>
       </Pressable>
     </View>
-  );
-}
-
-export function TagChip({
-  tag,
-  selected,
-  filtering,
-  remove,
-  onPress,
-}: {
-  tag: string;
-  selected: boolean;
-  filtering: boolean;
-  remove?: boolean;
-  onPress: () => void;
-}) {
-  const label = remove
-    ? `Clear tag ${tag}`
-    : selected
-      ? `Stop filtering by ${tag}`
-      : filtering
-        ? `Also require ${tag}`
-        : `Show workspaces tagged ${tag}`;
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected }}
-      style={[styles.tag, (selected || remove) && styles.tagSelected]}
-    >
-      <Text style={[styles.tagText, (selected || remove) && styles.tagTextSelected]}>{tag}</Text>
-      {remove ? <Text style={styles.tagRemove}>×</Text> : null}
-    </Pressable>
   );
 }
 

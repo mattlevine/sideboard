@@ -183,7 +183,7 @@ export const styles = StyleSheet.create({
   dotRun: { backgroundColor: palette.accent },
   dotErr: { backgroundColor: palette.err },
   preview: { color: palette.muted, fontSize: 13, lineHeight: 18, marginTop: 4 },
-  previewNeed: { color: palette.warn },
+  previewNeed: { color: palette.secondary },
   projectName: { flex: 1, color: palette.text, fontSize: 16, fontWeight: '600' },
   worktreeName: { flexShrink: 1, color: palette.secondary, fontSize: 13 },
   prBadge: {
@@ -249,7 +249,7 @@ export const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 4,
+    gap: 8,
     marginTop: 4,
     marginLeft: 22,
   },
@@ -270,6 +270,9 @@ export const styles = StyleSheet.create({
   tagText: { color: palette.muted, fontSize: 11, fontWeight: '600', lineHeight: 16 },
   tagTextSelected: { color: palette.text },
   tagRemove: { color: palette.text, fontSize: 12, lineHeight: 16 },
+  tagPlain: { color: palette.muted, fontSize: 12, fontWeight: '500', lineHeight: 16 },
+  tagPlainSelected: { color: palette.accent },
+  tagHash: { opacity: 0.7 },
   filterBtn: {
     width: 32,
     height: 32,
@@ -304,6 +307,8 @@ export const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   projectsHead: { marginTop: 16 },
+  // Desktop Needs you splits the same way: what waits on you now, then pull requests that can wait.
+  subsectionLabel: { color: palette.muted, fontSize: 12, fontWeight: '500', marginTop: 4, marginBottom: 8 },
   historyWorkspace: {
     flexShrink: 1,
     maxWidth: 140,

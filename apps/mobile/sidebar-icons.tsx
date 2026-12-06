@@ -61,13 +61,20 @@ export function ProjectGlyph() {
 
 export function WorktreeStatusIcon({ kind }: { kind: WorktreeIconKind }) {
   return (
-    <View accessibilityRole="image" accessibilityLabel={LABEL[kind]} style={styles.slot}>
+    <View
+      accessibilityRole="image"
+      accessibilityLabel={LABEL[kind]}
+      // Idle draws nothing, so VoiceOver says nothing either.
+      accessibilityElementsHidden={kind === 'idle'}
+      importantForAccessibility={kind === 'idle' ? 'no-hide-descendants' : 'auto'}
+      style={styles.slot}
+    >
       {kind === 'running' ? <RunningMark /> : null}
       {kind === 'blocked' ? <View style={[styles.ring, styles.ringBlocked]} /> : null}
       {kind === 'queued' ? <QueuedMark /> : null}
       {kind === 'error' ? <ErrorMark /> : null}
       {kind === 'archived' ? <ArchivedMark /> : null}
-      {kind === 'idle' ? <View style={[styles.ring, styles.ringIdle]} /> : null}
+      {/* Idle is the default, so it draws nothing; the empty slot keeps names aligned. */}
     </View>
   );
 }
@@ -165,7 +172,6 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     borderWidth: 1.5,
   },
-  ringIdle: { borderColor: palette.muted },
   ringBlocked: { borderColor: palette.warn, backgroundColor: palette.warn },
   ringRun: { borderColor: palette.warn, borderTopColor: 'transparent' },
   ringQueue: { borderColor: palette.warn },
