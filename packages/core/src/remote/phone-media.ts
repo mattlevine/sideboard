@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -142,6 +142,23 @@ export async function phoneImageDataUrl(
     }
   }
   return shrunkImageDataUrl(source, opts.shrink ?? sipsShrink);
+}
+
+/**
+ * Answer to the phone's `media` op. Over the relay cap the host shrinks a copy first
+ * (async `sips`), so this can take a moment. `missing` marks a deleted file, which the
+ * phone words differently from one that could not be shown.
+ */
+export async function phoneMediaReply(
+  worktreePath: string | null,
+  chatId: string,
+  path: string,
+): Promise<{ op: 'media'; chatId: string; path: string; dataUrl?: string; missing?: true }> {
+  const dataUrl = worktreePath ? await phoneImageDataUrl(worktreePath, path).catch(() => null) : null;
+  if (dataUrl) return { op: 'media', chatId, path, dataUrl };
+  const relative = worktreePath ? phoneWorktreeRelative(worktreePath, path) : null;
+  const missing = !worktreePath || !relative || !existsSync(join(worktreePath, relative));
+  return { op: 'media', chatId, path, ...(missing ? { missing: true as const } : {}) };
 }
 
 /** Names in a worktree folder. Directories end with `/`. */

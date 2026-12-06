@@ -1,5 +1,3 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import type { AgentKind, ThreadAttachment } from '../types/thread.js';
 import { coerceOrchestratorAgent } from '../agents/orchestrator-capable.js';
 import { buildCodeRefAttachment } from '../composer/code-ref.js';
@@ -12,7 +10,7 @@ import { visibleAssistantText } from '../agents/message-parts.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
 import {
   phoneFilePreview,
-  phoneImageDataUrl,
+  phoneMediaReply,
   phoneWorktreeRelative,
   type PhoneOpenFileRequest,
 } from './phone-media.js';
@@ -330,21 +328,7 @@ function handlePhoneControl(
   }
   if (cmd.op === 'media') {
     const thread = readPhoneThread(cmd.chatId);
-    // Over the relay cap the host shrinks a copy first (async `sips`), so this can take a moment.
-    void (thread ? phoneImageDataUrl(thread.worktreePath, cmd.path) : Promise.resolve(null))
-      .catch(() => null)
-      .then((dataUrl) => {
-        const relative = thread ? phoneWorktreeRelative(thread.worktreePath, cmd.path) : null;
-        // A deleted screenshot reads differently from one that could not be shrunk.
-        const missing = !dataUrl && (!thread || !relative || !existsSync(join(thread.worktreePath, relative)));
-        emitControl(opts, {
-          op: 'media',
-          chatId: cmd.chatId,
-          path: cmd.path,
-          ...(dataUrl ? { dataUrl } : {}),
-          ...(missing ? { missing: true } : {}),
-        });
-      });
+    void phoneMediaReply(thread?.worktreePath ?? null, cmd.chatId, cmd.path).then((reply) => emitControl(opts, reply));
     return;
   }
   if (dispatchPhoneMcpUi(cmd, opts)) return;

@@ -7,6 +7,7 @@ import {
   phoneDirectoryListing,
   phoneFilePreview,
   phoneImageDataUrl,
+  phoneMediaReply,
   phoneWorktreeRelative,
   type PhoneImageShrink,
 } from './phone-media.js';
@@ -110,6 +111,26 @@ describe('phoneImageDataUrl', () => {
     const url = await phoneImageDataUrl(dir, 'shot.bmp');
     expect(url?.startsWith('data:image/jpeg;base64,')).toBe(true);
     expect(Buffer.from(url!.split(',')[1] ?? '', 'base64').length).toBeLessThanOrEqual(PHONE_IMAGE_MAX_BYTES);
+  });
+});
+
+describe('phoneMediaReply', () => {
+  let dir = '';
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('sends the image, or marks a file that is gone', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'phone-media-reply-'));
+    writeFileSync(join(dir, 'a.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const sent = await phoneMediaReply(dir, 'c1', 'a.png');
+    expect(sent.dataUrl?.startsWith('data:image/png;base64,')).toBe(true);
+    expect(sent.missing).toBeUndefined();
+    expect(await phoneMediaReply(dir, 'c1', 'gone.png')).toEqual({ op: 'media', chatId: 'c1', path: 'gone.png', missing: true });
+    expect(await phoneMediaReply(null, 'c1', 'a.png')).toEqual({ op: 'media', chatId: 'c1', path: 'a.png', missing: true });
+    // Present but not an image: not "gone".
+    writeFileSync(join(dir, 'notes.txt'), 'hi');
+    expect(await phoneMediaReply(dir, 'c1', 'notes.txt')).toEqual({ op: 'media', chatId: 'c1', path: 'notes.txt' });
   });
 });
 

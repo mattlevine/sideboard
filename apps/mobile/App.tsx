@@ -551,8 +551,7 @@ export default function App() {
           [chatId]: applyPhoneTurn(current, {
             op: control.op,
             text: control.text,
-            apps: control.op === 'assistant' ? control.apps : undefined,
-            images: control.op === 'assistant' ? control.images : undefined,
+            ...(control.op === 'assistant' ? { apps: control.apps, images: control.images } : {}),
             questions: control.op === 'ask' ? control.questions : null,
           }),
         };
@@ -630,11 +629,7 @@ export default function App() {
     if (control.op === 'media' && control.path) {
       const key = imageCacheKey(control.chatId ?? '', control.path);
       publishImage(key, control.dataUrl ?? null, { missing: control.missing === true });
-      if (pendingImageRef.current === key) {
-        pendingImageRef.current = null;
-        // Let the header poll resume once the last image answered.
-        if (lastPhoneOpRef.current === 'media') lastPhoneOpRef.current = null;
-      }
+      if (pendingImageRef.current === key) { pendingImageRef.current = null; if (lastPhoneOpRef.current === 'media') lastPhoneOpRef.current = null; } // header poll resumes
       return;
     }
     const decision = viewerFromPhoneReply(
@@ -1633,12 +1628,7 @@ export default function App() {
                       findQuery={findOpen ? findQuery : ''}
                       findLocal={currentLocalIndex(findHits, findSafeIndex, bubble.id)}
                     />
-                    <ToolImages
-                      chatId={activeChatId ?? ''}
-                      paths={bubble.images}
-                      autoLoad={autoLoadImages.has(bubble.id)}
-                      onRequest={requestDesktopImage}
-                    />
+                    <ToolImages chatId={activeChatId ?? ''} paths={bubble.images} autoLoad={autoLoadImages.has(bubble.id)} onRequest={requestDesktopImage} />
                     {activeChatId ? <PhoneMcpApps apps={bubble.apps ?? []} chatId={activeChatId} send={(payload) => link?.send(phoneCommand(payload))} /> : null}
                   </Pressable>
                 )}
