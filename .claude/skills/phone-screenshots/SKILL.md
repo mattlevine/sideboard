@@ -56,7 +56,8 @@ xcrun simctl openurl booted "exp://127.0.0.1:<port>"
    `screencapture -o -x -l <id> out.png`, where `<id>` is the first column of
    `osascript -l JavaScript .claude/skills/phone-screenshots/window-id.js Electron`
    (columns: id, width, height, x, y, pid). Clicks use x and y plus the point in the window.
-4. Phone: rerun the seed with `MKT_PHONE=1`, so the list shot has one Needs you
+   Bring that pid to the front first (`osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is <pid>) to true'`): `screencapture -l` shows the window even when Sideboard.app covers it, so a click can land in the person's real Sideboard.
+4. Phone: the seeded Dev app has to be signed in under Settings → Remote (GitHub, Cursor, or Entire) before **Show pairing code** works. That is the person's browser sign-in, so ask them to do it first. Rerun the seed with `MKT_PHONE=1`, so the list shot has one Needs you
    card. Use `xcrun simctl status_bar booted override --time 9:41 …`, take full-size shots with
    `xcrun simctl io booted screenshot` (not a resized copy), then clear the override and show the Expo button again.
 5. Bump the `?v=` on each image in `site/index.html`, and fix `width`/`height` and the alt text to match.
