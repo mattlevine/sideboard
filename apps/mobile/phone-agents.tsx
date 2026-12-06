@@ -13,8 +13,8 @@ import {
   type PhoneChat,
   type PhonePrBadge,
   PrBadge,
-  TagChip,
 } from './phone-chrome';
+import { TagChip } from './phone-tag-chip';
 import { PhoneReviewPrRow, type PhoneReviewPr } from './phone-prompts';
 import { palette, styles } from './styles';
 

@@ -61,7 +61,14 @@ export function ProjectGlyph() {
 
 export function WorktreeStatusIcon({ kind }: { kind: WorktreeIconKind }) {
   return (
-    <View accessibilityRole="image" accessibilityLabel={LABEL[kind]} style={styles.slot}>
+    <View
+      accessibilityRole="image"
+      accessibilityLabel={LABEL[kind]}
+      // Idle draws nothing, so VoiceOver says nothing either.
+      accessibilityElementsHidden={kind === 'idle'}
+      importantForAccessibility={kind === 'idle' ? 'no-hide-descendants' : 'auto'}
+      style={styles.slot}
+    >
       {kind === 'running' ? <RunningMark /> : null}
       {kind === 'blocked' ? <View style={[styles.ring, styles.ringBlocked]} /> : null}
       {kind === 'queued' ? <QueuedMark /> : null}
