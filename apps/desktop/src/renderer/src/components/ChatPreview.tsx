@@ -18,7 +18,7 @@ import { HoverCard } from './HoverCard';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { isGlobalThread } from '../lib/global-workspace';
-import { WorktreeCardFooter, WorktreeCardPrButton, WorktreeCardTopLive } from './WorktreeCardParts';
+import { WorktreeCardPrButton, WorktreeCardTopLive } from './WorktreeCardParts';
 import '../styles/chat-preview.css';
 
 type Prefer = 'below' | 'right';
@@ -349,9 +349,6 @@ export function ChatPreviewCardBody({
       )}
       {model.blockedReason ? <p className="chat-preview-blocked">{model.blockedReason}</p> : null}
       <ChatHoverTranscript thread={thread} onOpenThread={onOpenThread} />
-      {worktree ? (
-        <WorktreeCardFooter key={thread.worktreePath} group={worktree.group} />
-      ) : null}
     </div>
   );
 }

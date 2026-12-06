@@ -5448,13 +5448,6 @@ button.chat-preview-title.is-button:hover {
   overflow: hidden;
 }
 
-.worktree-hover-card-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-}
-
 .worktree-hover-card-btn {
   display: inline-flex;
   align-items: center;
@@ -5625,16 +5618,6 @@ button.chat-preview-title.is-button:hover {
   color: #ffa198;
 }
 
-.worktree-hover-card-meta {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-
 .worktree-hover-card-pr,
 .worktree-hover-card-branch,
 .worktree-hover-card-open {
@@ -5657,12 +5640,6 @@ button.chat-preview-title.is-button:hover {
 .worktree-hover-card-pr:hover,
 .worktree-hover-card-open:hover {
   color: var(--accent);
-}
-
-.worktree-hover-card-usage {
-  flex: 0 0 auto;
-  font-variant-numeric: tabular-nums;
-  cursor: default;
 }
 
 .composer-attachments {

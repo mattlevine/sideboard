@@ -315,15 +315,6 @@ export function contextOccupancyLabel(usage: TokenUsage, windowTokens: number): 
   return `${formatTokenCount(contextTokens(usage))} / ${formatTokenCount(windowTokens)}`;
 }
 
-/** Billed total string shared by the worktree hover card. */
-export function billedUsageLabel(
-  usage: TokenUsage,
-  showCost: boolean,
-  lowerBound = false,
-): string {
-  return `${formatTokenCount(totalTokens(usage))} tok${formatCostSuffix(usage.costUsd, showCost, lowerBound)}`;
-}
-
 /** Tabs-bar label: going-forward occupancy / fixed window. Never billed Σ. */
 export function tabsContextLabel(
   occupancy: number,
