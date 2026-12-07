@@ -91,24 +91,28 @@ export function toolImagePaths(
 
 /**
  * The last worktree image a tool read or wrote in the chat's latest turn — everything the agent
- * did since the person last spoke (a host keep-alive is not the person). Images the replies
- * already draw inline are skipped. Null when that turn touched none: an older turn's image is
- * not "the latest screenshot". Walks back only to that user message, so a long chat stays cheap.
+ * did since the person last spoke (a host keep-alive is not the person). Unlike the chat
+ * thumbnails, an image the reply draws inline still counts: Needs you never renders the reply.
+ * A path touched again counts at its last touch. Null when that turn touched none: an older
+ * turn's image is not "the latest screenshot". Walks back only to that user message, so a long
+ * chat stays cheap.
  */
 export function latestTurnImagePath(
   messages: ThreadMessage[] | undefined,
   worktreePath?: string | null,
 ): string | null {
   if (!messages?.length) return null;
-  const parts: MessagePart[] = [];
-  const prose: string[] = [];
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (!m) continue;
     if (m.role === 'user' && m.origin !== 'continue') break;
-    if (m.role !== 'agent') continue;
-    if (m.parts?.length) parts.unshift(...m.parts);
-    if (m.text) prose.unshift(m.text);
+    if (m.role !== 'agent' || !m.parts?.length) continue;
+    for (let j = m.parts.length - 1; j >= 0; j--) {
+      const p = m.parts[j];
+      if (p?.type !== 'tool' || !p.filePath || p.status === 'error' || p.status === 'running') continue;
+      const rel = worktreeImagePath(p.filePath, worktreePath);
+      if (rel) return rel;
+    }
   }
-  return toolImagePaths(parts, worktreePath, prose.join('\n')).at(-1) ?? null;
+  return null;
 }

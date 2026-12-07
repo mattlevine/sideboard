@@ -98,13 +98,33 @@ describe('latestTurnImagePath', () => {
     expect(latestTurnImagePath(messages, wt)).toBeNull();
   });
 
-  it('skips an image a reply in that turn already draws inline', () => {
+  it('keeps an image the reply draws inline (Needs you never renders the reply)', () => {
     const messages = [
       user('go'),
       agent([tool('1', `${wt}/shots/a.png`, 'done')]),
       agent([tool('2', `${wt}/shots/b.png`, 'done')], 'Here: ![b](shots/b.png)'),
     ];
-    expect(latestTurnImagePath(messages, wt)).toBe('shots/a.png');
+    expect(latestTurnImagePath(messages, wt)).toBe('shots/b.png');
+  });
+
+  it('counts a re-touched path at its last touch', () => {
+    const messages = [
+      user('go'),
+      agent([
+        tool('1', `${wt}/shot.png`, 'done'),
+        tool('2', `${wt}/other.png`, 'done'),
+        tool('3', `${wt}/shot.png`, 'done'),
+      ]),
+    ];
+    expect(latestTurnImagePath(messages, wt)).toBe('shot.png');
+  });
+
+  it('ignores a running or failed tool', () => {
+    const messages = [
+      user('go'),
+      agent([tool('1', `${wt}/a.png`, 'done'), tool('2', `${wt}/b.png`, 'running'), tool('3', `${wt}/c.png`, 'error')]),
+    ];
+    expect(latestTurnImagePath(messages, wt)).toBe('a.png');
   });
 
   it('returns null without messages', () => {

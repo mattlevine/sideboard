@@ -88,6 +88,18 @@ describe('phone board sync', () => {
     ).not.toBe(phoneBoardKey(board({ orchestration: [asking] })));
   });
 
+  it('changes when a Needs you row gets a new latest screenshot', () => {
+    const asking = { needsYou: true, blockedReason: 'Asked the user: Which layout?' } as const;
+    const first = chat({ ...asking, turnImage: '.context/cli/a.png' });
+    const next = chat({ ...asking, turnImage: '.context/cli/b.png' });
+    expect(phoneBoardKey(board({ orchestration: [next] }))).not.toBe(
+      phoneBoardKey(board({ orchestration: [first] })),
+    );
+    expect(phoneBoardKey(board({ orchestration: [first] }))).not.toBe(
+      phoneBoardKey(board({ orchestration: [chat(asking)] })),
+    );
+  });
+
   it('changes when the choices change but the reason text does not', () => {
     const reason = 'Asked the user: Which API?';
     const rest = chat({
