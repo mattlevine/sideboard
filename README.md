@@ -6,7 +6,7 @@ When Conductor started moving agent orchestration into a paid cloud, I built a l
 
 It is open source (Apache-2.0), runs on Apple Silicon, and uses the agent subscriptions you already pay for.
 
-### What you get
+## What you get
 
 1. **One board for you** — every agent's status and live output, from New to Merged
 2. **An orchestrator agent** — an agent that can list, message, and wait on your other agents over MCP, read their diffs, and open documents, tables, and files beside the chat

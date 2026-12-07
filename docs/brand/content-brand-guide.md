@@ -33,10 +33,10 @@
 
 | Step | What it says | Lands on |
 |---|---|---|
-| 1 Backstory | The Cloud Move: the board that began to order the fleet moved into a paid cloud. Sideboard began as the open, local answer. | Why local (opening). Home gets one footer line. |
+| 1 Backstory | The Cloud Move: the board that began to order the fleet started moving into a paid cloud. Sideboard began as the open, local answer. | Home hero lede, one line (claim 11). README top. Why local (opening). |
 | 2 Heroes | You run several agents on your own Mac and are accountable for where your code goes. | Home hero. "You" voice on every page. |
 | 3 Stakes | You want calm. You fear a stuck agent going unnoticed, and not being able to tell your security lead what leaves the machine. | Home. Boundary. |
-| 4 Disruption | Agents multiplied faster than any way to see them, then the board moved to a paid cloud. | Home (one beat). Why local. |
+| 4 Disruption | Agents multiplied faster than any way to see them, then the board started moving to a paid cloud. | Home (one beat). Why local. |
 | 5 Antagonist | The Rented Control Plane. Its forms are terminal sprawl and the upload wall. | Why local (named). Boundary (upload wall). Home (terminal sprawl, one beat). |
 | 6 Mentor | Sideboard sets the order, keeps what is sensitive home, and names its enemy calmly. | Home. How it works. |
 | 7 Journey | From hopping between terminals to a Board running New, Draft, Review, Approved, Merged. | How it works. Get started. |
@@ -56,7 +56,7 @@
 | Defiant (Outlaw/Revolutionary) | Refuses to rent out the control room, calmly | One named enemy, The Rented Control Plane | Ranting |
 
 **Mechanics**
-- Address the reader as "you". Refer to Sideboard in the third person. Use "we" only for origin and stance lines.
+- Address the reader as "you". Refer to Sideboard in the third person. Use "we" only for origin and stance lines on the site. The README origin line is the founder speaking and uses "I".
 - Headings are in sentence case. Board states (New, Draft, Review, Approved, Merged) are capitalised as on the board.
 - Use short to medium sentences with one idea each.
 - Use numerals. Show a figure only once a real number exists.
@@ -110,6 +110,7 @@
 9. What only Sideboard does: a local global board, plus an orchestrator other agents can drive over MCP.
 10. Sideboard is an ADE (agent development environment) built around orchestration: one board for every agent, an agent that manages the others over MCP, a phone app, and a CLI, with a file editor, a terminal, and a URL preview on the desktop. Compute stays on this Mac. This is a positioning fact, not required wording. Say it in plain words (section 4), and name the category below the first screen.
 11. Origin: when Conductor started moving agent orchestration into a paid cloud, we built a local one. Use "started moving", not "moved": the Conductor Mac app still runs on local worktrees, and a Cloud shutdown was announced and withdrawn in November 2026. This is the strongest hook. Put it on the first screen of Home and at the top of the README.
+12. Sideboard uses the agent subscriptions you already pay for (bring your own subscription). Never the lead (see No-go below).
 
 **Needs proof that does not exist yet. Leave out until it does.**
 - Who uses Sideboard, usage numbers, customer outcomes or testimonials.
@@ -129,11 +130,11 @@
 ## 6. Page-by-page beat sheet
 Each page carries one ABT beat, one Moral line and one next action. None repeats another page's Backstory, and the call to action always follows the resolution.
 
-**Home** (Ruler/Manager). Steps 2 to 7 and 9.
+**Home** (Ruler/Manager). Steps 1 (one line) to 7 and 9.
 1. Open on the Board: every agent, its task, its state.
-2. Put the local-only fact directly beneath it as the Guardian proof.
+2. Follow the headline with the origin line (claim 11) in the lede, then the local-only fact as the Guardian proof.
 3. Write one factual "But" on terminals, with its cause.
-4. Add one echo line of The Cloud Move in the footer band.
+4. The "Why it exists" section may expand the origin. Leave the full Cloud Move and The Rented Control Plane to Why local.
 5. Close on what the reader controls, then the Get started call to action.
 
 **How it works** (Ruler/Manager). Step 6.
@@ -176,7 +177,7 @@ Illustrations, not approved copy. Never reuse their wording as a claim you have 
 1. **Inputs you need.** The current sideboard.build page list and copy, the real setup steps and commands, and the licence text. If any is missing, write around it and list it under Missing. Never invent commands, URLs, numbers or contact routes.
 2. **Order of work.** Home. Then How it works and Get started. Then Boundary, Why local and the Fit test. Then a consistency pass across all pages.
 3. **Page rules.**
-   - The first screen of every page shows the reader's situation or the Board's state before any Sideboard claim.
+   - The headline on the first screen of every page shows the reader's situation or the Board's state before any Sideboard claim. On Home, the origin line (claim 11) follows it in the lede.
    - The first screen of every page, and the top of the README, must read cleanly to someone who has never heard "ADE" or "harness". Apply the Plain words first table in section 4.
    - Each page has one ABT beat, one Moral line and one call to action, placed after the resolution.
    - The Rented Control Plane appears at most once per page.
