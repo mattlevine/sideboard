@@ -2,11 +2,11 @@
 
 Short positioning for contributors and evaluators. Not a feature-complete matrix. Sources were read on 2026-11-22 unless a page itself carries an earlier date this quarter. Undated product docs are cited as read that day.
 
-Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor's Agents window, Claude Code, Emdash). [Multica](https://github.com/multica-ai/multica) is the other shape: an issue tracker where agents are assignees, and a daemon on a computer you connect runs the CLI. Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the **orchestration tier**: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop — with compute staying on this Mac (corporate VPN, private git, internal APIs). The README section Who it's for is the ICP cut.
+Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor's Agents window, Claude Code, Emdash). Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the **orchestration tier**: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop — with compute staying on this Mac (corporate VPN, private git, internal APIs). The README section Who it's for is the ICP cut.
 
 Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit, and `attach` returns to the harness session.
 
-Sideboard began as a local port when Conductor started moving the rest of that loop into a paid cloud. The kanban, the orchestrator, and remotes (phone, CLI, MCP) are what stayed on this machine. The phone app is the remote. Slack is not. One phone covers Claude Code, Codex, OpenCode, and Cursor. The Codex app and Claude Code Remote Control each cover one harness.
+Sideboard began as a local port when Conductor started moving the rest of that loop into a paid cloud. The kanban, the orchestrator, and remotes (phone, CLI, MCP) are what stayed on this machine. The phone app is the remote. Slack is not. One phone covers Claude Code, Codex, OpenCode, and Grok Build. The Codex app and Claude Code Remote Control each cover one harness.
 
 ## vs Conductor (Melty)
 
@@ -41,7 +41,7 @@ Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is 
 |-|------|-----------|
 | Category | ADE with a terminal, embedded browser, and design mode | ADE with an orchestration wedge |
 | Checkout | A worker can take the current worktree or a new child | Several chats share one checkout |
-| Board | Inside the Orca app | One board across Claude Code, Codex, OpenCode, and Cursor |
+| Board | Inside the Orca app | One board across Claude Code, Codex, OpenCode, and Grok Build |
 | Other systems | `orca` CLI against a running Orca app; mobile companion | `sideboard` CLI, stdio MCP, phone paired to this Mac |
 | Desktop OS | macOS, Windows, Linux | macOS (Apple Silicon) |
 | Compute | Local by default; SSH / your VPS | Always this Mac |
@@ -69,26 +69,6 @@ The [Codex remote connection](https://learn.chatgpt.com/docs/remote-connections)
 [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) connects the Claude app (iOS and Android) or claude.ai/code to one Claude Code session. The session keeps running on the machine, so the filesystem and MCP servers stay there. The computer has to stay on, and the `claude` process has to keep running. It is Claude Code only.
 
 Sideboard's phone is one client for every harness on this Mac, and the board shows all of them.
-
-## vs Multica
-
-[Multica](https://github.com/multica-ai/multica) is a source-available workspace where people and agents share one issue tracker. An agent is a durable identity: name, instructions, skills, and which computer runs it. A run is one execution of that identity. The board is issues, not checkouts. A daemon on your machine (or a box you control) claims the run and drives a CLI you already installed — the docs list 31. A run checks out a worktree (or edits a local directory in place). The control plane is [multica.ai](https://multica.ai) or a Go API and Postgres you host. Web, desktop (macOS, Windows, Linux), and an iOS app you build from source. The license is Apache 2.0 plus extra terms for hosted services, commercial embedding, and branding.
-
-Read 2026-11-22 from the public repo and docs: `README`, `VISION`, concepts, agents, squads, inbox, runs, autopilots, issue wakeups, workflows, analytics, providers, daemon, security model.
-
-Sideboard does not put a server between you and the checkout. The workspace is the git worktree, several chats share it, and the orchestrator is an agent on this Mac.
-
-| | Multica | Sideboard |
-|-|---------|-----------|
-| The record | Issue: goal, comments, status, every run | Workspace: one checkout, many chats |
-| Who an agent is | Named teammate. The config survives the run | Which CLI is plugged into this chat |
-| Where it runs | Daemon on a computer you connect. The server stores issues, comments, and transcripts | Always this Mac. No account |
-| Other systems | `multica` CLI and HTTP API. Agents use the same path | `sideboard` CLI, stdio MCP, phone paired to this Mac |
-| When you are needed | Inbox: mentions and failures. Status-change notifications are off by default. Routine comments on someone else’s issue stay on the issue | Board and the open chat. The phone alerts when a chat needs you, a turn finishes, or a chat fails (Sideboard relay). A custom relay does not push. Alerts name the Mac and carry no message text |
-| Handoff | A workflow step assigns the next agent on the same issue. Agents move work to in review; done follows a merged PR or a person | PR columns on the board. Merge stays human |
-| Skills | Workspace copies attached to specific agents, plus whatever the CLI reads from the repo | The repo’s `.claude/skills/`. The same file for Sideboard, Claude Code, and `attach` |
-
-Sideboard keeps the fleet on this machine. Another agent drives it over MCP, and no server holds the session.
 
 ## vs “open Conductor” clones
 
@@ -118,4 +98,3 @@ Read 2026-11-22 unless noted.
 - Paradev (formerly Superset) hosted MCP: [MCP server](https://docs.paradev.com/mcp-server).
 - Codex on a connected computer: [Remote connections](https://learn.chatgpt.com/docs/remote-connections).
 - Claude Code Remote Control: [Remote Control](https://code.claude.com/docs/en/remote-control).
-- Multica: public repo and docs listed in [vs Multica](#vs-multica).
