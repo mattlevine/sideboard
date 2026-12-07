@@ -9,10 +9,10 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sideboard — orchestrate a fleet of coding agents on your Mac</title>
-<meta name="description" content="An agent development environment. Run Claude Code, Codex, OpenCode, and Cursor in isolated git worktrees. Kanban, local orchestration, a phone app, CLI, and MCP — on this Mac, not a rented cloud.">
+<meta name="description" content="Run Claude Code, Codex, OpenCode, and Cursor side by side on your Mac, each task in its own git worktree. One board for every agent, an agent that manages the others, and a phone app to check in. Your code stays on your Mac. Open source.">
 <link rel="canonical" href="https://www.sideboard.build/">
 <meta property="og:title" content="Sideboard — orchestrate a fleet of coding agents on your Mac">
-<meta property="og:description" content="An agent development environment. Parallel agents on this Mac. A board, an orchestrator, and a phone app, CLI, and MCP so you can reach them. Local-first, Apache-2.0.">
+<meta property="og:description" content="Conductor started moving agent orchestration into a paid cloud, so we built a local one. Every coding agent on your Mac, on one board. Open source.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Sideboard">
 <meta property="og:locale" content="en_US">
@@ -23,7 +23,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta property="og:image:height" content="1676">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Sideboard — orchestrate a fleet of coding agents on your Mac">
-<meta name="twitter:description" content="An agent development environment. Parallel agents on this Mac. A board, an orchestrator, and a phone app, CLI, and MCP so you can reach them. Local-first, Apache-2.0.">
+<meta name="twitter:description" content="Conductor started moving agent orchestration into a paid cloud, so we built a local one. Every coding agent on your Mac, on one board. Open source.">
 <meta name="twitter:image" content="https://www.sideboard.build/board.png">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="/favicon.png">
@@ -58,7 +58,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       "url": "https://www.sideboard.build/",
       "downloadUrl": "https://download.sideboard.build/Sideboard-latest-arm64.dmg",
       "image": "https://www.sideboard.build/board.png",
-      "description": "An agent development environment. Run Claude Code, Codex, OpenCode, and Cursor in isolated git worktrees. Kanban, local orchestration, a phone app, CLI, and MCP — on this Mac, not a rented cloud.",
+      "description": "An agent development environment (ADE) for your Mac. Run Claude Code, Codex, OpenCode, and Cursor side by side, each task in its own git worktree. One board for every agent, an agent that manages the others, and a phone app to check in. Your code stays on your Mac.",
       "license": "https://www.apache.org/licenses/LICENSE-2.0",
       "offers": {
         "@type": "Offer",
@@ -159,8 +159,8 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 
 <section class="hero wrap">
   <span class="eyebrow">Local-first · Apache-2.0 · Bring your own subscriptions</span>
-  <h1>Orchestrate a fleet of coding agents on your Mac.</h1>
-  <p class="lede">An agent development environment. Isolated git worktrees for Claude Code, Codex, OpenCode, and Cursor. A kanban of the whole fleet. An orchestrator that can drive it. A phone app, CLI, and MCP so you can reach this machine — without a cloud workspace.</p>
+  <h1>Every coding agent on your Mac, on one board.</h1>
+  <p class="lede">When Conductor started moving agent orchestration into a paid cloud, we built a local one. Run Claude Code, Codex, OpenCode, and Cursor side by side, each task in its own git worktree. Watch them all on one board, let an agent manage the rest, and check in from your phone. Your code stays on your Mac.</p>
   <div class="cta-row">
     <a class="btn btn-primary btn-lg" href="https://download.sideboard.build/Sideboard-latest-arm64.dmg">
       <svg class="btn-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -316,7 +316,7 @@ sideboard land &lt;thread&gt;</pre>
     <div>
       <span class="kicker">Why it exists</span>
       <h2>Started as a local port. Kept the rest on this machine.</h2>
-      <p class="sub">When Conductor moved the interesting part of a worktree board into a paid cloud, Sideboard began as an open port of the local loop. Then came the pieces that still belong on this Mac: an orchestration tier, a kanban of the fleet, a phone app so you can reach it from somewhere else, and CLI / MCP so other systems can drive it — without moving the repo off the network you already sit on.</p>
+      <p class="sub">When Conductor started moving the interesting part of a worktree board into a paid cloud, Sideboard began as an open port of the local loop. Then came the pieces that still belong on this Mac: an orchestration tier, a kanban of the fleet, a phone app so you can reach it from somewhere else, and CLI / MCP so other systems can drive it — without moving the repo off the network you already sit on.</p>
       <p class="sub"><a href="https://www.conductor.build/">Conductor</a>, now part of Meta, is the Mac board. Its iOS app can drive local workspaces (experimental, same Conductor account). <a href="https://www.onorca.dev/">Orca</a> is an agent development environment (an ADE) with an embedded terminal, browser, and design mode, and it has an orchestration CLI. <a href="https://paradev.com">Paradev</a> (formerly Superset) is the same worktree shape, with a hosted MCP that signs in to an org. <a href="https://github.com/multica-ai/multica">Multica</a> is the shared issue tracker: named agents, a daemon on your computer, a server that holds the transcript. The Codex app and Claude Code Remote Control each drive one harness. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share a checkout, and <code>attach</code> returns to the harness session.</p>
     </div>
     <table class="compare">

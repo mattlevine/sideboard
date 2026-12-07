@@ -21,7 +21,7 @@
 
 **Positioning (quote exactly):** "For developers and engineering leads who run coding agents on their own Mac, Sideboard is the only local-first, open-source fleet orchestrator that keeps your agents, repos and secrets on your own network, unlike cloud sandboxes that ask you to rent the control room."
 
-**Category:** Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP), without design mode, an embedded browser, or moving compute off this machine. Prefer ADE or agent development environment when naming what Sideboard is; do not use "agent IDE" as the primary category name. Do not write that Sideboard is not an ADE, and do not say it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview. `attach` returns to the harness session.
+**Category:** Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP), without design mode, an embedded browser, or moving compute off this machine. Prefer ADE or agent development environment when naming what Sideboard is; do not use "agent IDE" as the primary category name. Do not write that Sideboard is not an ADE, and do not say it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview. The category is for positioning and for readers past the first screen. It is not opening copy: see Plain words first in section 4.
 
 **Line:** "Orchestrate your coding agents without leaving your machine."
 
@@ -75,7 +75,18 @@
 - **Board:** capitalised when it names the Sideboard board.
 - **The Rented Control Plane:** always capitalised. Name it once per page.
 - **ADE** (agent development environment; also agentic development environment): the category. Sideboard is one. Its wedge is the orchestration tier. Prefer ADE or agent development environment when naming what Sideboard is. Do not use "agent IDE" as the primary category name.
-- **orchestration wedge:** the shape inside that category. A file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). The checkout is the unit. Compute stays on this Mac. The desktop has a file editor, a terminal, and a URL preview. `attach` returns to the harness session.
+- **orchestration wedge:** the shape inside that category. A file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Each task gets its own git worktree, and several agents can share it. Compute stays on this Mac. The desktop has a file editor, a terminal, and a URL preview. `attach` drops you back into the same agent session in your terminal.
+
+**Plain words first.** These terms are accurate but insider. Keep them out of the first screen, page titles, social cards, and the top of the README. Use them in comparisons, the FAQ, and docs.
+
+| Insider | Plain |
+|---|---|
+| ADE, agent development environment | leave it off the first screen; name the category lower down |
+| orchestration tier, orchestration wedge | an agent that manages your other agents |
+| harness | name the tools: Claude Code, Codex, OpenCode, Cursor |
+| the checkout is the unit | each task gets its own git worktree |
+| `attach` returns to the harness session | jump back into the same Claude Code session in your terminal |
+| fleet orchestrator | one board for every agent |
 
 **Prohibited**
 - Reassurance language: "rest easy", "totally safe", "don't worry".
@@ -97,7 +108,8 @@
 7. Sideboard is open source (Apache-2.0).
 8. Apple Silicon Macs only. State this wherever platform fit matters.
 9. What only Sideboard does: a local global board, plus an orchestrator other agents can drive over MCP.
-10. Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The desktop has a file editor, a terminal, and a URL preview. `attach` returns to the harness session.
+10. Sideboard is an ADE (agent development environment) built around orchestration: one board for every agent, an agent that manages the others over MCP, a phone app, and a CLI, with a file editor, a terminal, and a URL preview on the desktop. Compute stays on this Mac. This is a positioning fact, not required wording. Say it in plain words (section 4), and name the category below the first screen.
+11. Origin: when Conductor started moving agent orchestration into a paid cloud, we built a local one. Use "started moving", not "moved": the Conductor Mac app still runs on local worktrees, and a Cloud shutdown was announced and withdrawn in November 2026. This is the strongest hook. Put it on the first screen of Home and at the top of the README.
 
 **Needs proof that does not exist yet. Leave out until it does.**
 - Who uses Sideboard, usage numbers, customer outcomes or testimonials.
@@ -165,11 +177,12 @@ Illustrations, not approved copy. Never reuse their wording as a claim you have 
 2. **Order of work.** Home. Then How it works and Get started. Then Boundary, Why local and the Fit test. Then a consistency pass across all pages.
 3. **Page rules.**
    - The first screen of every page shows the reader's situation or the Board's state before any Sideboard claim.
+   - The first screen of every page, and the top of the README, must read cleanly to someone who has never heard "ADE" or "harness". Apply the Plain words first table in section 4.
    - Each page has one ABT beat, one Moral line and one call to action, placed after the resolution.
    - The Rented Control Plane appears at most once per page.
    - Keep every limit (Apple Silicon only, the fit test) beside the claim it limits.
 4. **Claims.** Use only section 5's allowed list. Add no testimonials, "who else uses it", numbers or certifications.
-5. **Language.** Apply sections 3 and 4 on every page. Use one name (Sideboard), the category (ADE / agent development environment), the shape (local fleet orchestrator), and one enemy name everywhere.
+5. **Language.** Apply sections 3 and 4 on every page. Use one name (Sideboard), one enemy name, and plain words on the first screen. Name the category (ADE / agent development environment) below the first screen, in comparisons, and in the FAQ.
 6. **Answer-ready writing.** Give each key claim a one or two sentence answer that stands alone with its limit attached. A named fact beats an adjective.
 7. **Final check before returning.** No exclamation marks, emoji or reassurance language. No [bracketed] fill-ins. "Sideboard" spelled consistently. Master ABT clauses whole where used. Every claim traces to section 5. Every call to action follows its resolution.
 8. **Return** each page's copy, then a Missing note listing every fact you could not source.
