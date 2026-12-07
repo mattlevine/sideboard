@@ -293,6 +293,8 @@ export interface IpcApi
   getThreadSlim(idOrRef: string): Promise<Thread | null>;
   /** Hover card fields only (latest reply, last activity) — never a transcript. */
   getChatPreview(idOrRef: string): Promise<import('../threads/chat-preview.js').ChatPreviewFields | null>;
+  /** Needs you card: worktree path of the latest turn's last tool image, never bytes. `missing` when deleted. */
+  getChatTurnImage(idOrRef: string): Promise<{ path: string; missing?: boolean } | null>;
   getRuntime(): Promise<OrchestratorRuntime>;
   setMaxConcurrent(n: number): Promise<void>;
   createThread(input: CreateThreadInput): Promise<Thread>;

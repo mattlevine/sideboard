@@ -1,4 +1,4 @@
-import type { MessagePart } from '../types/thread.js';
+import type { MessagePart, ThreadMessage } from '../types/thread.js';
 
 /**
  * Which worktree images a turn touched — one rule for the desktop chat (`ToolImageThumbs`)
@@ -87,4 +87,28 @@ export function toolImagePaths(
     if (rel && !inline.has(rel)) seen.add(rel);
   }
   return [...seen];
+}
+
+/**
+ * The last worktree image a tool read or wrote in the chat's latest turn — everything the agent
+ * did since the person last spoke (a host keep-alive is not the person). Images the replies
+ * already draw inline are skipped. Null when that turn touched none: an older turn's image is
+ * not "the latest screenshot". Walks back only to that user message, so a long chat stays cheap.
+ */
+export function latestTurnImagePath(
+  messages: ThreadMessage[] | undefined,
+  worktreePath?: string | null,
+): string | null {
+  if (!messages?.length) return null;
+  const parts: MessagePart[] = [];
+  const prose: string[] = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (!m) continue;
+    if (m.role === 'user' && m.origin !== 'continue') break;
+    if (m.role !== 'agent') continue;
+    if (m.parts?.length) parts.unshift(...m.parts);
+    if (m.text) prose.unshift(m.text);
+  }
+  return toolImagePaths(parts, worktreePath, prose.join('\n')).at(-1) ?? null;
 }

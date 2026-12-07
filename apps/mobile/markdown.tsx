@@ -23,9 +23,11 @@ import {
   fenceChrome,
   fileChip,
   imageFrame,
+  imageFrameSmall,
   imageFull,
   imageScrim,
   imageThumb,
+  imageThumbSmall,
   imageWait,
   toolImageLoad,
   toolImageRow,
@@ -125,20 +127,20 @@ function ChatImage({
   return <ImageThumb uri={uri} alt={alt} />;
 }
 
-/** Thumbnail that expands to full screen on tap. */
-function ImageThumb({ uri, alt }: { uri: string; alt: string }) {
+/** Thumbnail that expands to full screen on tap. `small` is the Needs you row size. */
+function ImageThumb({ uri, alt, small = false }: { uri: string; alt: string; small?: boolean }) {
   const [open, setOpen] = useState(false);
   const imageSource = useMemo(() => ({ uri }), [uri]);
   return (
     <>
       <Pressable
         onPress={() => setOpen(true)}
-        style={imageFrame}
+        style={small ? imageFrameSmall : imageFrame}
         accessibilityRole="imagebutton"
         accessibilityLabel={alt || 'Image'}
         accessibilityHint="Opens full size"
       >
-        <Image source={imageSource} style={imageThumb} resizeMode="contain" accessibilityLabel={alt || 'Image'} />
+        <Image source={imageSource} style={small ? imageThumbSmall : imageThumb} resizeMode="contain" accessibilityLabel={alt || 'Image'} />
       </Pressable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable style={imageScrim} onPress={() => setOpen(false)} accessibilityLabel="Close image">
@@ -149,16 +151,18 @@ function ImageThumb({ uri, alt }: { uri: string; alt: string }) {
   );
 }
 
-function ToolImage({
+export function ToolImage({
   chatId,
   path,
   autoLoad,
   onRequest,
+  small = false,
 }: {
   chatId: string;
   path: string;
   autoLoad: boolean;
   onRequest?: (src: string) => void;
+  small?: boolean;
 }) {
   const key = imageCacheKey(chatId, path);
   const [url, setUrl] = useState<string | null | undefined>(() => peekImage(key));
@@ -169,7 +173,7 @@ function ToolImage({
     onRequest?.(path);
   }, [asked, key, path, onRequest]);
   const name = path.split('/').pop() || path;
-  if (url) return <ImageThumb uri={url} alt={name} />;
+  if (url) return <ImageThumb uri={url} alt={name} small={small} />;
   if (url === null) {
     return (
       <Text style={imageWait}>

@@ -119,6 +119,7 @@ const api: IpcApi = {
   getThread: (idOrRef) => ipcRenderer.invoke('getThread', idOrRef),
   getThreadSlim: (idOrRef) => ipcRenderer.invoke('getThreadSlim', idOrRef),
   getChatPreview: (idOrRef) => ipcRenderer.invoke('getChatPreview', idOrRef),
+  getChatTurnImage: (idOrRef) => ipcRenderer.invoke('getChatTurnImage', idOrRef),
   getRuntime: () => ipcRenderer.invoke('getRuntime'),
   setMaxConcurrent: (n) => ipcRenderer.invoke('setMaxConcurrent', n),
   createThread: (input) => ipcRenderer.invoke('createThread', input),
