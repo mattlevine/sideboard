@@ -2,7 +2,7 @@
 
 **Run a fleet of coding agents on your Mac, and see them all on one board.**
 
-When Conductor started moving agent orchestration into a paid cloud, I built a local one. Sideboard runs Claude Code, Codex, OpenCode, and Cursor in parallel, each task in its own git worktree. One board shows what every agent is doing. An agent can manage the others for you. A phone app lets you check in from anywhere. Your code stays on your Mac and your network.
+When Conductor started moving agent orchestration into a paid cloud, I built a local one. Sideboard runs Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor) in parallel, each task in its own git worktree. One board shows what every agent is doing. An agent can manage the others for you. A phone app lets you check in from anywhere. Your code stays on your Mac and your network.
 
 It is open source (Apache-2.0), runs on Apple Silicon, and uses the agent subscriptions you already pay for.
 
@@ -12,7 +12,7 @@ It is open source (Apache-2.0), runs on Apple Silicon, and uses the agent subscr
 2. **An orchestrator agent** — an agent that can list, message, and wait on your other agents over MCP, read their diffs, and open documents, tables, and files beside the chat
 3. **Reach it from anywhere** — pair the phone app from Settings → Remote, script it from the `sideboard` CLI, or connect any agent over MCP
 
-`attach` drops you back into the same Claude Code (or Codex, OpenCode, Cursor) session in your terminal, and `adopt` brings an existing worktree in — move in and out of Sideboard as you choose.
+`attach` drops you back into the same Claude Code (or Codex, OpenCode, Grok Build) session in your terminal, and `adopt` brings an existing worktree in — move in and out of Sideboard as you choose.
 
 Under the hood: Sideboard is an agent development environment (an ADE) built around orchestration. The desktop also has a file editor, a terminal, and a URL preview.
 
@@ -20,7 +20,7 @@ Run agents in isolated `thread/*` worktrees from the CLI, desktop, or MCP. A con
 
 ![Sideboard desktop — chat with a log preview, worktree files, and the run panel](docs/assets/sideboard-desktop-review-v7.png)
 
-**Agents and backends are plugs, not the product.** CLI, MCP, and the desktop board work with Claude Code, Codex, OpenCode, and Cursor alone. Schema UI is **JSON Schema → table/form**, not a CMS shell. The agent can invent a schema for whatever data it needs; wire inline JSON or another datasource later. CLI and MCP also run without the desktop app. The phone app is the remote ([pair it](#phone)).
+**Agents and backends are plugs, not the product.** CLI, MCP, and the desktop board work with Claude Code, Codex, OpenCode, and Grok Build alone. Schema UI is **JSON Schema → table/form**, not a CMS shell. The agent can invent a schema for whatever data it needs; wire inline JSON or another datasource later. CLI and MCP also run without the desktop app. The phone app is the remote ([pair it](#phone)).
 
 ## Who it's for
 
@@ -56,7 +56,7 @@ Mechanical control (list, send, diff, land) stays on the CLI — zero tokens. Us
 
 Also true, and useful on the way:
 
-- **Agent-agnostic** — Claude Code, Codex, OpenCode, Cursor (user-installed `@cursor/sdk`)
+- **Agent-agnostic** — Claude Code, Codex, OpenCode, Grok Build (formerly Cursor; user-installed `@cursor/sdk`)
 - **Schema-agnostic / CMS-optional** — render any JSON Schema + `schemaUi`. CMS is a use case, not the category
 - **Surface-agnostic** — CLI (`sideboard` / `side`), Electron desktop, MCP, or native interactive via `attach`
 - **Origin-agnostic** — create from branch/PR/ticket, adopt any worktree, import Conductor workspaces with chat history

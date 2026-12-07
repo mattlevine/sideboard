@@ -9,7 +9,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sideboard — every coding agent on your Mac, on one board</title>
-<meta name="description" content="Run Claude Code, Codex, OpenCode, and Cursor side by side on your Mac, each task in its own git worktree. One board for every agent, an agent that manages the others, and a phone app to check in. Your code stays on your Mac. Open source.">
+<meta name="description" content="Run Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor) side by side on your Mac, each task in its own git worktree. One board for every agent, an agent that manages the others, and a phone app to check in. Your code stays on your Mac. Open source.">
 <link rel="canonical" href="https://www.sideboard.build/">
 <meta property="og:title" content="Sideboard — every coding agent on your Mac, on one board">
 <meta property="og:description" content="Conductor started moving agent orchestration into a paid cloud, so we built a local one. Every coding agent on your Mac, on one board. Open source.">
@@ -58,7 +58,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       "url": "https://www.sideboard.build/",
       "downloadUrl": "https://download.sideboard.build/Sideboard-latest-arm64.dmg",
       "image": "https://www.sideboard.build/board.png",
-      "description": "An agent development environment (ADE) for your Mac. Run Claude Code, Codex, OpenCode, and Cursor side by side, each task in its own git worktree. One board for every agent, an agent that manages the others, and a phone app to check in. Your code stays on your Mac.",
+      "description": "An agent development environment (ADE) for your Mac. Run Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor) side by side, each task in its own git worktree. One board for every agent, an agent that manages the others, and a phone app to check in. Your code stays on your Mac.",
       "license": "https://www.apache.org/licenses/LICENSE-2.0",
       "offers": {
         "@type": "Offer",
@@ -82,7 +82,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           "name": "How is this different from Orca?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Cursor. attach returns to the harness session."
+            "text": "Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Grok Build. attach drops you back into the same agent session in your terminal."
           }
         },
         {
@@ -114,7 +114,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           "name": "Do I pay Sideboard for models?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. Bring the Claude, Codex, OpenCode, Cursor, Gemini CLI, or Copilot CLI subscriptions you already have. Sideboard is Apache-2.0. The desktop and CLI are free. You are not renting a sandbox from us."
+            "text": "No. Bring the Claude, Codex, OpenCode, Grok Build (formerly Cursor), Gemini CLI, or Copilot CLI subscriptions you already have. Sideboard is Apache-2.0. The desktop and CLI are free. You are not renting a sandbox from us."
           }
         },
         {
@@ -160,7 +160,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <section class="hero wrap">
   <span class="eyebrow">Local-first · Apache-2.0 · Bring your own subscriptions</span>
   <h1>Every coding agent on your Mac, on one board.</h1>
-  <p class="lede">When Conductor started moving agent orchestration into a paid cloud, we built a local one. Run Claude Code, Codex, OpenCode, and Cursor side by side, each task in its own git worktree. Watch them all on one board, let an agent manage the rest, and check in from your phone. Your code stays on your Mac.</p>
+  <p class="lede">When Conductor started moving agent orchestration into a paid cloud, we built a local one. Run Claude Code, Codex, OpenCode, and Grok Build side by side, each task in its own git worktree. Watch them all on one board, let an agent manage the rest, and check in from your phone. Your code stays on your Mac.</p>
   <div class="cta-row">
     <a class="btn btn-primary btn-lg" href="https://download.sideboard.build/Sideboard-latest-arm64.dmg">
       <svg class="btn-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -224,7 +224,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     <span class="agent-chip">Claude Code</span>
     <span class="agent-chip">Codex</span>
     <span class="agent-chip">OpenCode</span>
-    <span class="agent-chip">Cursor</span>
+    <span class="agent-chip">Grok Build</span>
     <span class="agent-chip">Brightsy</span>
   </div>
 </section>
@@ -418,7 +418,7 @@ sideboard land &lt;thread&gt;</pre>
     </details>
     <details>
       <summary>How is this different from Orca?</summary>
-      <p>Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Cursor. <code>attach</code> returns to the harness session.</p>
+      <p>Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Grok Build. <code>attach</code> drops you back into the same agent session in your terminal.</p>
     </details>
     <details>
       <summary>How is this different from Multica?</summary>
@@ -434,7 +434,7 @@ sideboard land &lt;thread&gt;</pre>
     </details>
     <details>
       <summary>Do I pay Sideboard for models?</summary>
-      <p>No. Bring the Claude, Codex, OpenCode, Cursor, Gemini CLI, or Copilot CLI subscriptions you already have. Sideboard is Apache-2.0. The desktop and CLI are free. You are not renting a sandbox from us.</p>
+      <p>No. Bring the Claude, Codex, OpenCode, Grok Build (formerly Cursor), Gemini CLI, or Copilot CLI subscriptions you already have. Sideboard is Apache-2.0. The desktop and CLI are free. You are not renting a sandbox from us.</p>
     </details>
     <details>
       <summary>Does it keep running if I close the laptop?</summary>

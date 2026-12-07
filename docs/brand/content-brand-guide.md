@@ -73,6 +73,7 @@
 **Required**
 - **Sideboard:** always capitalised. Never "the Sideboard app".
 - **Board:** capitalised when it names the Sideboard board.
+- **Grok Build:** the agent formerly called Cursor (renamed 2026-11-30). Use Grok Build in copy. Add "(formerly Cursor)" once per page where a reader may still know the old name, such as a meta description or an FAQ. Code identifiers (`@cursor/sdk`, `CURSOR_API_KEY`, the `cursor` agent kind) keep their names, and Cursor stays the name of the sign-in and git host (Origin).
 - **The Rented Control Plane:** always capitalised. Name it once per page.
 - **ADE** (agent development environment; also agentic development environment): the category. Sideboard is one. Its wedge is the orchestration tier. Prefer ADE or agent development environment when naming what Sideboard is. Do not use "agent IDE" as the primary category name.
 - **orchestration wedge:** the shape inside that category. A file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Each task gets its own git worktree, and several agents can share it. Compute stays on this Mac. The desktop has a file editor, a terminal, and a URL preview. `attach` drops you back into the same agent session in your terminal.
@@ -83,7 +84,7 @@
 |---|---|
 | ADE, agent development environment | leave it off the first screen; name the category lower down |
 | orchestration tier, orchestration wedge | an agent that manages your other agents |
-| harness | name the tools: Claude Code, Codex, OpenCode, Cursor |
+| harness | name the tools: Claude Code, Codex, OpenCode, Grok Build |
 | the checkout is the unit | each task gets its own git worktree |
 | `attach` returns to the harness session | jump back into the same Claude Code session in your terminal |
 | fleet orchestrator | one board for every agent |
