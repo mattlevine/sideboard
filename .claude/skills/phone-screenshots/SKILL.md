@@ -39,7 +39,7 @@ xcrun simctl openurl booted "exp://127.0.0.1:<port>"
 
 - Phone shots: `site/phone/*.png`, 1206×2622, from the simulator. Not an HTML mock.
 - Marketing kanban: `site/board.png`. Crop the window only. Do not resize the pixels.
-- Marketing desktop: `site/desktop.png`, the same window size as the board.
+- Marketing desktop: `site/desktop.png`, the same window size as the board. The root `README.md` embeds this file too, so do not keep a separate README copy.
 
 ## Reshooting the marketing set
 
