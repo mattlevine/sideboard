@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { MessagePart } from '../types/thread.js';
-import { inlineImagePaths, toolImagePaths, worktreeImagePath } from './tool-images.js';
+import type { MessagePart, ThreadMessage } from '../types/thread.js';
+import { inlineImagePaths, latestTurnImagePath, toolImagePaths, worktreeImagePath } from './tool-images.js';
 
 const wt = '/Users/me/ws/repo';
 const tool = (id: string, filePath: string, status: string): MessagePart =>
@@ -64,5 +64,71 @@ describe('inlineImagePaths', () => {
   it('collects worktree markdown images and ignores links and URLs', () => {
     const md = `![x](${wt}/a.png) [y](b.png) ![z](https://e.com/c.png) ![w]( ./d.jpg "t")`;
     expect([...inlineImagePaths(md, wt)]).toEqual(['a.png', 'd.jpg']);
+  });
+});
+
+describe('latestTurnImagePath', () => {
+  const user = (text: string, origin?: 'continue'): ThreadMessage => ({
+    role: 'user',
+    text,
+    ts: 't',
+    ...(origin ? { origin } : {}),
+  });
+  const agent = (parts: MessagePart[], text = ''): ThreadMessage => ({ role: 'agent', text, parts, ts: 't' });
+
+  it('returns the last image a tool touched since the person last spoke', () => {
+    const messages = [
+      user('first'),
+      agent([tool('1', `${wt}/old.png`, 'done')]),
+      user('second'),
+      agent([tool('2', `${wt}/.context/cli/a.png`, 'done')]),
+      user('keep going', 'continue'),
+      agent([tool('3', `${wt}/.context/cli/b.png`, 'done'), tool('4', `${wt}/src/x.ts`, 'done')]),
+    ];
+    expect(latestTurnImagePath(messages, wt)).toBe('.context/cli/b.png');
+  });
+
+  it('does not reach back to an older turn', () => {
+    const messages = [
+      user('first'),
+      agent([tool('1', `${wt}/old.png`, 'done')]),
+      user('second'),
+      agent([tool('2', `${wt}/src/x.ts`, 'done')], 'Which one?'),
+    ];
+    expect(latestTurnImagePath(messages, wt)).toBeNull();
+  });
+
+  it('keeps an image the reply draws inline (Needs you never renders the reply)', () => {
+    const messages = [
+      user('go'),
+      agent([tool('1', `${wt}/shots/a.png`, 'done')]),
+      agent([tool('2', `${wt}/shots/b.png`, 'done')], 'Here: ![b](shots/b.png)'),
+    ];
+    expect(latestTurnImagePath(messages, wt)).toBe('shots/b.png');
+  });
+
+  it('counts a re-touched path at its last touch', () => {
+    const messages = [
+      user('go'),
+      agent([
+        tool('1', `${wt}/shot.png`, 'done'),
+        tool('2', `${wt}/other.png`, 'done'),
+        tool('3', `${wt}/shot.png`, 'done'),
+      ]),
+    ];
+    expect(latestTurnImagePath(messages, wt)).toBe('shot.png');
+  });
+
+  it('ignores a running or failed tool', () => {
+    const messages = [
+      user('go'),
+      agent([tool('1', `${wt}/a.png`, 'done'), tool('2', `${wt}/b.png`, 'running'), tool('3', `${wt}/c.png`, 'error')]),
+    ];
+    expect(latestTurnImagePath(messages, wt)).toBe('a.png');
+  });
+
+  it('returns null without messages', () => {
+    expect(latestTurnImagePath(undefined, wt)).toBeNull();
+    expect(latestTurnImagePath([], wt)).toBeNull();
   });
 });

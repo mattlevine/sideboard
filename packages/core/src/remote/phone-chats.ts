@@ -11,6 +11,7 @@ import {
   type AcpHarnessId,
 } from '../types/thread.js';
 import { isThinkingEffort, type ThinkingEffort } from '../types/thinking-effort.js';
+import { latestTurnImagePath } from '../agents/tool-images.js';
 import { latestPendingPlanQuestions } from '../plan/ask-user.js';
 import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import type { RemoteAskQuestion } from './protocol.js';
@@ -51,7 +52,6 @@ import { clip, listPhoneMessages, parsePhoneMcpUi, phoneVisibleText, type PhoneM
 /** Phone control rides in prompt text. The leading NUL keeps a person from typing it. */
 export const PHONE_CONTROL_PREFIX = '\u0000sb.phone\n';
 
-
 /** Same Approve message as the desktop composer with an empty notes field. */
 export function phonePlanApproveText(): string {
   return `Implement the plan in ${PLAN_FILE_REL}.`;
@@ -63,11 +63,7 @@ export function phoneAskQuestions(
 ): RemoteAskQuestion[] {
   return questions.map((question) => ({
     question: question.question,
-    options: question.options.map((option) =>
-      option.description
-        ? { label: option.label, description: option.description }
-        : { label: option.label },
-    ),
+    options: question.options.map(({ label, description }) => (description ? { label, description } : { label })),
   }));
 }
 
@@ -111,6 +107,8 @@ export interface PhoneChatSummary {
    * needs_decision. The row clears it without opening the chat.
    */
   decision?: PhoneListDecision;
+  /** Needs you only: worktree path of the latest turn's last tool image. Fetched over E2E `media`. */
+  turnImage?: string;
   /** Why the last turn stopped. Set only while the chat is in error. */
   lastError?: string;
 }
@@ -577,10 +575,11 @@ function listAsk(questions: Array<{ question: string; header?: string; options: 
 }
 
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
-function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision'> {
+function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
   const block = personNeedsYouBlock(thread);
   if (!block) return {};
-  const base = { needsYou: true as const, blockedReason: block.reason };
+  const turnImage = latestTurnImagePath(thread.messages, thread.worktreePath);
+  const base = { needsYou: true as const, blockedReason: block.reason, ...(turnImage ? { turnImage } : {}) };
   if (block.source === 'decision' && block.decision) {
     return { ...base, decision: phoneListDecision(block.decision) };
   }

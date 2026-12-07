@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.374] - 2026-12-07
+
+### Added
+
+- Needs you shows the latest screenshot: the last image a tool read or wrote in that chat's latest turn. On desktop Home it shows on the selected card, with expand to full size. A review row shows it when this Mac already has a chat for that pull request. On the phone, a Needs you row shows one small thumbnail, fetched end-to-end encrypted over the relay; tap it for full size. A file that was deleted shows "Image no longer on this Mac".
+
 ## [0.1.373] - 2026-12-06
 
 ### Added

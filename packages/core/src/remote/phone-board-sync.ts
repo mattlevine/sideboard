@@ -69,6 +69,7 @@ function chatKey(row: PhoneChatSummary): string {
     row.preview,
     row.needsYou ? '1' : '0',
     row.blockedReason ?? '',
+    row.turnImage ?? '',
     pendingKey(row),
   ].join('\t');
 }

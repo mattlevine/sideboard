@@ -8,6 +8,7 @@ import { loadThreadDefaults } from '../lib/thread-defaults';
 import { NeedsYouAsk } from './NeedsYouAsk';
 import { NeedsYouDecision } from './NeedsYouDecision';
 import { NeedsYouReviewRow } from './NeedsYouReviewRow';
+import { ChatTurnImage } from './ToolImageThumbs';
 import { ToolPermissionBar } from './ToolPermissionBar';
 import { useChatPreview } from '../lib/chat-preview-context';
 
@@ -437,6 +438,7 @@ function NeedsYouRow({
       {showReason ? <p className="needs-you-reason">{row.reason}</p> : null}
       {permissionDetail ? <p className="needs-you-detail">{permissionDetail}</p> : null}
       {permissionPath ? <p className="needs-you-detail">{permissionPath}</p> : null}
+      <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />
       {sent ? (
         <p className="needs-you-sent">Sent</p>
       ) : answer?.kind === 'permission' ? (

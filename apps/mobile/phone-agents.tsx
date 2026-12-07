@@ -82,6 +82,7 @@ export function PhoneAgentsScreen({
   onArchiveChat,
   onAnswer,
   onDecide,
+  onImage,
   onDesktops,
   onHistory,
   create,
@@ -116,6 +117,8 @@ export function PhoneAgentsScreen({
     id: string,
     decision: 'allow' | 'deny' | 'allow_session',
   ) => void;
+  /** Fetches a Needs you row's latest screenshot over the E2E `media` op. */
+  onImage: (chatId: string, path: string) => void;
   onDesktops: () => void;
   onHistory: () => void;
   create: ComponentProps<typeof CreateChatSheet> | null;
@@ -162,6 +165,7 @@ export function PhoneAgentsScreen({
             onArchive={() => onArchiveChat(chat.id)}
             onAnswer={onAnswer}
             onDecide={onDecide}
+            onImage={onImage}
           />
         ))}
         {shownReviews.length > 0 ? (

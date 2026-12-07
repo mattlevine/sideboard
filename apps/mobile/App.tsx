@@ -942,8 +942,7 @@ export default function App() {
     );
   }
 
-  function requestDesktopImage(src: string) {
-    const id = activeChatIdRef.current;
+  function requestDesktopImage(src: string, id = activeChatIdRef.current) { // a Needs you row passes its chat
     const key = imageCacheKey(id ?? '', src);
     if (!id || requestedImagesRef.current.has(key)) return;
     requestedImagesRef.current.add(key);
@@ -1383,6 +1382,7 @@ export default function App() {
         onArchiveChat={archiveChat}
         onAnswer={answerFromList}
         onDecide={decideFromList}
+        onImage={(chatId, path) => requestDesktopImage(path, chatId)}
         onDesktops={showDesktops}
         onHistory={showHistory}
         create={
