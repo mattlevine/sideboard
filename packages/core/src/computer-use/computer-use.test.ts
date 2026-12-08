@@ -115,6 +115,7 @@ describe('performComputerUse', () => {
       expect(result.message).toMatch(/full display and can show private windows/);
       expect(result.message).toMatch(/never commit it, attach it to a pull request, upload it, or post it as is/);
       expect(result.message).not.toMatch(/worktree instructions/);
+      expect(result.message).toContain('screencapture -x -o -l <windowId>');
     }
     expect(fake.shots).toEqual([join(cwd, '.context', 'cli', 'computer-use-42.png')]);
   });
