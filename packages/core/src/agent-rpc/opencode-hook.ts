@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { COMPUTER_USE_WINDOW_PARAM } from '../computer-use/computer-use.js';
 import { appDataDir } from '../store/paths.js';
 import {
   PILOT_TOOL_DESCRIPTIONS,
@@ -133,6 +134,7 @@ export const SideboardRpc = async (ctx) => {
           modifiers: tool.schema.array(tool.schema.string()).optional().describe("command, shift, option, control"),
           dx: tool.schema.number().optional().describe("Horizontal scroll in points. Positive is right"),
           dy: tool.schema.number().optional().describe("Vertical scroll in points. Positive is down"),
+          window: opt(${JSON.stringify(COMPUTER_USE_WINDOW_PARAM)}),
         },
         async execute(args) {
           return job("computer.act", args)

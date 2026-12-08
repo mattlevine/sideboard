@@ -7,7 +7,9 @@ import {
   cgScrollWheels,
   computerUseBridgePath,
   fetchComputerUseScreenshot,
+  fetchComputerUseWindowScreenshot,
   parseComputerUseInput,
+  parseWindowTarget,
   postComputerUseBridge,
 } from './bridge.js';
 
@@ -94,6 +96,59 @@ describe('computer use bridge client', () => {
     const shot = await fetchComputerUseScreenshot(file);
     expect(shot?.scale).toBe(2);
     expect(shot?.png.equals(png)).toBe(true);
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  });
+
+  it('accepts one whole-point window target', () => {
+    expect(parseWindowTarget({ id: 42, x: -100, y: 25, width: 800, height: 600 })).toEqual({
+      id: 42,
+      x: -100,
+      y: 25,
+      width: 800,
+      height: 600,
+    });
+    expect(parseWindowTarget({ id: 0, x: 0, y: 0, width: 800, height: 600 })).toBeNull();
+    expect(parseWindowTarget({ id: 4, x: 0, y: 0, width: 0, height: 600 })).toBeNull();
+    expect(parseWindowTarget({ id: 4.5, x: 0, y: 0, width: 10, height: 10 })).toBeNull();
+    expect(parseWindowTarget(null)).toBeNull();
+  });
+
+  it('posts the window to the app and returns null on 404 so screencapture -l runs', async () => {
+    const file = tempFile();
+    const png = Buffer.alloc(32, 7);
+    const bodies: unknown[] = [];
+    const urls: string[] = [];
+    let status = 200;
+    const server = createServer((req, res) => {
+      urls.push(req.url ?? '');
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        bodies.push(JSON.parse(body));
+        if (status === 404) {
+          res.writeHead(404, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'not found' }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'image/png', 'x-sideboard-scale': '2' });
+        res.end(png);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('no port');
+    writeFileSync(file, JSON.stringify({ port: address.port, token: 'd'.repeat(32) }));
+    const target = { id: 42, x: 100, y: 60, width: 1200, height: 800 };
+    const shot = await fetchComputerUseWindowScreenshot(target, file);
+    expect(shot?.png.equals(png)).toBe(true);
+    expect(shot?.scale).toBe(2);
+    expect(urls).toEqual(['/v1/window-screenshot']);
+    expect(bodies).toEqual([target]);
+    status = 404;
+    expect(await fetchComputerUseWindowScreenshot(target, file)).toBeNull();
+    expect(await fetchComputerUseWindowScreenshot(target, tempFile())).toBeNull();
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   });
 });

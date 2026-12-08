@@ -4,6 +4,7 @@ import {
   PILOT_TOOL_DESCRIPTIONS,
   type PilotRpcExecutors,
 } from '../agent-rpc/pilot-tools.js';
+import { COMPUTER_USE_WINDOW_PARAM } from '../computer-use/computer-use.js';
 import { AGENT_RPC_CLAUDE_SDK_SERVER } from '../agent-rpc/protocol.js';
 import type { AgentRpcConnect } from '../agent-rpc/metadata.js';
 
@@ -77,6 +78,7 @@ export function createClaudePilotSdkServer(
           modifiers: z.array(z.string()).optional().describe('command, shift, option, control'),
           dx: z.number().optional().describe('Horizontal scroll in points. Positive is right'),
           dy: z.number().optional().describe('Vertical scroll in points. Positive is down'),
+          window: z.string().optional().describe(COMPUTER_USE_WINDOW_PARAM),
         },
         async (args) => textResult(await exec.computer_use(args as Record<string, unknown>)),
       ),

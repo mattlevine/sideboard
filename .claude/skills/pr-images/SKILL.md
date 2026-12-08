@@ -10,7 +10,7 @@ description: >-
 
 A screen capture can show private windows behind the app. A person approves every image before it is published.
 
-1. Crop the image to the app window under test. Never use the full display.
+1. Crop the image to the app window under test. Never use the full display. Capture it with `computer_use` action `screenshot` and `window` (an app name, a window-title substring, or `front`). That PNG is only that window. Do not crop a full-display screenshot by hand.
 2. Call `ask_user` with a link to the exact image file, and the options "Add this image" and "Don't add".
 3. Add the image only after "Add this image". "Don't add" or no answer means no image.
 4. Ask once per image. An earlier yes does not cover a new or re-cropped image.

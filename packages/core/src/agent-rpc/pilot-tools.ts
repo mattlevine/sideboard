@@ -1,4 +1,7 @@
-import { COMPUTER_USE_DESCRIPTION } from '../computer-use/computer-use.js';
+import {
+  COMPUTER_USE_DESCRIPTION,
+  COMPUTER_USE_WINDOW_PARAM,
+} from '../computer-use/computer-use.js';
 import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
 import { AgentRpcClient } from './client.js';
 import type { AgentRpcConnect } from './metadata.js';
@@ -106,6 +109,7 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
       },
       dx: { type: 'number', description: 'Horizontal scroll in points. Positive is right' },
       dy: { type: 'number', description: 'Vertical scroll in points. Positive is down' },
+      window: { type: 'string', description: COMPUTER_USE_WINDOW_PARAM },
     },
     required: ['action'],
   },

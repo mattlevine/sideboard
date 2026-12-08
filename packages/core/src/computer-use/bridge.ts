@@ -23,6 +23,15 @@ export type ComputerUseInput =
 
 const MODIFIERS = new Set(['command', 'cmd', 'shift', 'option', 'alt', 'control', 'ctrl']);
 
+/** One on-screen window: CGWindowID plus its bounds in screen points. */
+export type ComputerUseWindowTarget = {
+  id: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 export function readComputerUseBridge(
   file = computerUseBridgePath(),
 ): ComputerUseBridgeInfo | null {
@@ -76,6 +85,19 @@ export function parseComputerUseInput(value: unknown): ComputerUseInput | null {
     return { type: 'scroll', x, y, dx, dy };
   }
   return null;
+}
+
+/** Body of `POST /v1/window-screenshot`. Null when it is not one window. */
+export function parseWindowTarget(value: unknown): ComputerUseWindowTarget | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  const id = intIn(rec.id, 1, 2 ** 32 - 1);
+  const x = intIn(rec.x, -20000, 40000);
+  const y = intIn(rec.y, -20000, 40000);
+  const width = intIn(rec.width, 1, 20000);
+  const height = intIn(rec.height, 1, 20000);
+  if (id === null || x === null || y === null || width === null || height === null) return null;
+  return { id, x, y, width, height };
 }
 
 /** CGEventFlags masks for the modifiers the key action accepts. */
@@ -167,6 +189,30 @@ export async function fetchComputerUseScreenshot(
   if (!res.ok) throw new Error(await bridgeError(res));
   const png = Buffer.from(await res.arrayBuffer());
   if (png.length < 24) throw new Error('screen capture was empty');
+  const header = Number(res.headers.get('x-sideboard-scale'));
+  return { png, scale: Number.isFinite(header) && header > 0 ? header : 1 };
+}
+
+/**
+ * PNG of one window from the desktop app, or null when the bridge is not
+ * running or cannot capture that window (an older app answers 404). The
+ * caller then uses `screencapture -l`, never the full display.
+ */
+export async function fetchComputerUseWindowScreenshot(
+  target: ComputerUseWindowTarget,
+  file = computerUseBridgePath(),
+): Promise<{ png: Buffer; scale: number } | null> {
+  const info = readComputerUseBridge(file);
+  if (!info) return null;
+  const res = await bridgeFetch(info, '/v1/window-screenshot', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(target),
+  });
+  if (!res || res.status === 404) return null;
+  if (!res.ok) throw new Error(await bridgeError(res));
+  const png = Buffer.from(await res.arrayBuffer());
+  if (png.length < 24) throw new Error('window capture was empty');
   const header = Number(res.headers.get('x-sideboard-scale'));
   return { png, scale: Number.isFinite(header) && header > 0 ? header : 1 };
 }

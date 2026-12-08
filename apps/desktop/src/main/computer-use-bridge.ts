@@ -4,6 +4,7 @@ import {
   computerUseEnabled,
   readComputerUseBridge,
   type ComputerUseInput,
+  type ComputerUseWindowTarget,
 } from '@sideboard-ai/core';
 import { postComputerUseEvent } from './cg-events';
 import {
@@ -57,6 +58,37 @@ async function captureMainDisplay(): Promise<{ png: Buffer; scale: number }> {
   return { png, scale };
 }
 
+/**
+ * One window by CGWindowID from desktopCapturer (`window:<id>:0`). Null when
+ * it is not among the sources, so the client uses `screencapture -l`.
+ */
+async function captureWindow(
+  target: ComputerUseWindowTarget,
+): Promise<{ png: Buffer; scale: number } | null> {
+  if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+    throw new Error(ALLOW_SCREEN);
+  }
+  const display = screen.getDisplayMatching({
+    x: target.x,
+    y: target.y,
+    width: target.width,
+    height: target.height,
+  });
+  const scale = display.scaleFactor > 0 ? display.scaleFactor : 1;
+  const sources = await desktopCapturer.getSources({
+    types: ['window'],
+    thumbnailSize: {
+      width: Math.max(1, Math.round(target.width * scale)),
+      height: Math.max(1, Math.round(target.height * scale)),
+    },
+  });
+  const source = sources.find((item) => item.id.split(':')[1] === String(target.id));
+  if (!source || source.thumbnail.isEmpty()) return null;
+  const png = source.thumbnail.toPNG();
+  if (png.length < 24) return null;
+  return { png, scale };
+}
+
 function postEvent(event: ComputerUseInput): void {
   if (!systemPreferences.isTrustedAccessibilityClient(false)) {
     throw new Error(ALLOW_CONTROL);
@@ -97,7 +129,11 @@ export function syncComputerUseBridge(opts: { accessibility: boolean; screen: bo
   starting = anotherAppIsPosting()
     .then((busy) => {
       if (busy || gen !== generation) return null;
-      return listenComputerUseBridge({ postEvent, capturePng: captureMainDisplay });
+      return listenComputerUseBridge({
+        postEvent,
+        capturePng: captureMainDisplay,
+        captureWindowPng: captureWindow,
+      });
     })
     .then((bridge) => {
       starting = null;

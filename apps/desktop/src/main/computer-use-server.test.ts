@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { postComputerUseBridge, readComputerUseBridge } from '@sideboard-ai/core';
+import {
+  fetchComputerUseWindowScreenshot,
+  postComputerUseBridge,
+  readComputerUseBridge,
+  type ComputerUseWindowTarget,
+} from '@sideboard-ai/core';
 import { closeComputerUseBridge, listenComputerUseBridge } from './computer-use-server';
 
 const dirs: string[] = [];
@@ -24,6 +29,9 @@ describe('computer use bridge server', () => {
         },
         async capturePng() {
           return { png: Buffer.from('not-a-png-but-long-enough!!'), scale: 2 };
+        },
+        async captureWindowPng() {
+          return null;
         },
       },
       file,
@@ -59,6 +67,9 @@ describe('computer use bridge server', () => {
         async capturePng() {
           return { png: Buffer.from('not-a-png-but-long-enough!!'), scale: 1 };
         },
+        async captureWindowPng() {
+          return null;
+        },
       },
       file,
     );
@@ -66,5 +77,43 @@ describe('computer use bridge server', () => {
     writeFileSync(file, JSON.stringify(other), { mode: 0o600 });
     closeComputerUseBridge(running, file);
     expect(readComputerUseBridge(file)).toEqual(other);
+  });
+
+  it('captures one window, 404s a missing one, and rejects a bad target', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cu-server-'));
+    dirs.push(dir);
+    const file = join(dir, 'computer-use-bridge.json');
+    const asked: ComputerUseWindowTarget[] = [];
+    let fullDisplay = 0;
+    const running = await listenComputerUseBridge(
+      {
+        postEvent() {},
+        async capturePng() {
+          fullDisplay += 1;
+          return { png: Buffer.from('full-display-should-not-be-used'), scale: 2 };
+        },
+        async captureWindowPng(target) {
+          asked.push(target);
+          if (target.id !== 42) return null;
+          return { png: Buffer.from('window-only-png-bytes-here!!'), scale: 2 };
+        },
+      },
+      file,
+    );
+    const target = { id: 42, x: 100, y: 60, width: 1200, height: 800 };
+    const shot = await fetchComputerUseWindowScreenshot(target, file);
+    expect(shot?.png.toString()).toBe('window-only-png-bytes-here!!');
+    expect(shot?.scale).toBe(2);
+    expect(await fetchComputerUseWindowScreenshot({ ...target, id: 7 }, file)).toBeNull();
+    expect(asked.map((item) => item.id)).toEqual([42, 7]);
+    const info = readComputerUseBridge(file);
+    const bad = await fetch(`http://127.0.0.1:${running.port}/v1/window-screenshot`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${info?.token}` },
+      body: JSON.stringify({ id: 42, x: 0, y: 0, width: 0, height: 10 }),
+    });
+    expect(bad.status).toBe(400);
+    expect(fullDisplay).toBe(0);
+    closeComputerUseBridge(running, file);
   });
 });

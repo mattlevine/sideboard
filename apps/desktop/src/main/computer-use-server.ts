@@ -5,13 +5,19 @@ import { dirname } from 'node:path';
 import {
   computerUseBridgePath,
   parseComputerUseInput,
+  parseWindowTarget,
   readComputerUseBridge,
   type ComputerUseInput,
+  type ComputerUseWindowTarget,
 } from '@sideboard-ai/core';
 
 export type ComputerUseBridgeHandlers = {
   postEvent: (event: ComputerUseInput) => void;
   capturePng: () => Promise<{ png: Buffer; scale: number }>;
+  /** Only that window, or null when this app cannot find it (the client then uses screencapture -l). */
+  captureWindowPng: (
+    target: ComputerUseWindowTarget,
+  ) => Promise<{ png: Buffer; scale: number } | null>;
 };
 
 export type RunningComputerUseBridge = { server: Server; port: number };
@@ -99,6 +105,24 @@ async function handle(
     }
     if (req.url === '/v1/screenshot') {
       const shot = await handlers.capturePng();
+      res.writeHead(200, {
+        'content-type': 'image/png',
+        'x-sideboard-scale': String(shot.scale),
+      });
+      res.end(shot.png);
+      return;
+    }
+    if (req.url === '/v1/window-screenshot') {
+      const target = parseWindowTarget(JSON.parse(await readBody(req, 2000)) as unknown);
+      if (!target) {
+        sendJson(res, 400, { error: 'invalid window' });
+        return;
+      }
+      const shot = await handlers.captureWindowPng(target);
+      if (!shot) {
+        sendJson(res, 404, { error: 'window not found' });
+        return;
+      }
       res.writeHead(200, {
         'content-type': 'image/png',
         'x-sideboard-scale': String(shot.scale),

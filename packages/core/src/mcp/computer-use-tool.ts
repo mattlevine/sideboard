@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   COMPUTER_USE_DESCRIPTION,
+  COMPUTER_USE_WINDOW_PARAM,
   macosComputerUseRunner,
   performComputerUse,
 } from '../computer-use/computer-use.js';
@@ -28,6 +29,7 @@ export function registerComputerUseTool(server: McpServer, catalog: Set<string>)
       modifiers: z.array(z.string()).optional().describe('command, shift, option, control'),
       dx: z.number().optional().describe('Horizontal scroll in points. Positive is right'),
       dy: z.number().optional().describe('Vertical scroll in points. Positive is down'),
+      window: z.string().optional().describe(COMPUTER_USE_WINDOW_PARAM),
     },
     async (args) => {
       const result = await performComputerUse({

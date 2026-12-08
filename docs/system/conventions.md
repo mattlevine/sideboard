@@ -30,6 +30,7 @@ In a Sideboard worktree, setup and agent env already point `pnpm install` at `.c
 ## UI
 
 A change to a screen a person sees is judged for visual design as well as behavior: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface. Computer use (Settings → Advanced, off by default) is how an agent looks at and drives the running app. Clicks and scrolls use screen points. The screenshot result includes scale, and scroll is a wheel event at that point. A browser tab is not the Electron window.
+A screenshot with `window` (app name, title substring, or `front`) captures only that window and returns its origin in screen points: a click is origin plus PNG pixel divided by scale. No match is an error listing the visible windows, never a silent full-display capture. That is the only kind of image that may leave this Mac, and only after the person approves it (`.claude/skills/pr-images/SKILL.md`).
 
 Desktop chrome rules (`apps/desktop/src/renderer/src/styles/global.css`):
 
