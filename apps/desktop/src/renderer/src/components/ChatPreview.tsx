@@ -435,6 +435,7 @@ export function ChatPreviewProvider({
   const api = useMemo<ChatPreviewApi>(
     () => ({
       open: (ref) => onOpenRef.current(ref),
+      close: () => intent.close(),
       trigger(ref, opts) {
         const prefer = opts?.prefer ?? 'below';
         const worktree = Boolean(opts?.worktree);

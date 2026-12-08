@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createDeferredClick } from '../lib/deferred-click';
+import { useChatPreview } from '../lib/chat-preview-context';
 import {
   clampOrgPan,
   doubleClickZoom,
@@ -46,6 +47,10 @@ export function OrgChartCanvas({
   children: (open: (id: string) => void) => ReactNode;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
+  // A hover card is placed at its card's old spot: pan and zoom close it.
+  const preview = useChatPreview();
+  const closePreviewRef = useRef(preview.close);
+  closePreviewRef.current = preview.close;
   const layer = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrgView>({ x: 0, y: 0, scale: 1 });
   const [animate, setAnimate] = useState(false);
@@ -129,6 +134,7 @@ export function OrgChartCanvas({
     const onWheel = (e: WheelEvent) => {
       if ((e.target as HTMLElement).closest(CONTROLS)) return;
       e.preventDefault();
+      closePreviewRef.current?.();
       const rect = v.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) {
         zoomAt(wheelZoomFactor(e.deltaY, e.deltaMode), { x: e.clientX - rect.left, y: e.clientY - rect.top });
@@ -154,6 +160,7 @@ export function OrgChartCanvas({
     if (!d.moved) {
       if (Math.hypot(dx, dy) <= ORG_DRAG_THRESHOLD) return;
       d.moved = true;
+      closePreviewRef.current?.();
       viewport.current?.setPointerCapture(e.pointerId);
     }
     apply({ ...d.view, x: d.view.x + dx, y: d.view.y + dy }, { manual: true });
@@ -181,6 +188,7 @@ export function OrgChartCanvas({
     if (!v || (e.target as HTMLElement).closest(CONTROLS)) return;
     e.preventDefault();
     deferred.current.cancel();
+    closePreviewRef.current?.();
     const rect = v.getBoundingClientRect();
     const at = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     apply((prev) => doubleClickZoom(prev, at, e.altKey), { manual: true, animate: true });

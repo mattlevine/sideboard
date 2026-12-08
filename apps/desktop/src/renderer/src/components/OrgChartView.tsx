@@ -6,6 +6,7 @@ import {
   type OrgChartCard,
   type OrgChartWorkspace,
 } from '../lib/org-chart-layout';
+import { useChatPreview } from '../lib/chat-preview-context';
 import { OrgChartCanvas } from './OrgChartCanvas';
 import { SidebarToggle } from './SidebarToggle';
 
@@ -20,10 +21,18 @@ function Dot({ status, title }: { status: OrgCardStatus; title?: string | null }
   return <span className={`dot ${status}`} title={title || STATUS_TITLE[status]} />;
 }
 
+/** Workspaces and their agents show the same chat hover card as the sidebar (no native tooltip). */
 function WorkspaceCard({ ws, onOpen }: { ws: OrgChartWorkspace; onOpen: (id: string) => void }) {
+  const preview = useChatPreview();
   return (
     <li className={`orgc-ws is-${ws.status}`}>
-      <button type="button" className="orgc-ws-open" title={`Open ${ws.title}`} onClick={() => onOpen(ws.id)}>
+      <button
+        type="button"
+        className="orgc-ws-open"
+        aria-label={`Open ${ws.title}`}
+        {...preview.trigger(ws.id, { prefer: 'right', worktree: true })}
+        onClick={() => onOpen(ws.id)}
+      >
         <Dot status={ws.status} title={ws.blockedReason} />
         <span className="orgc-title">{ws.title}</span>
         {ws.agents.length <= 1 && ws.agent ? <span className="orgc-agent">{ws.agent}</span> : null}
@@ -40,7 +49,8 @@ function WorkspaceCard({ ws, onOpen }: { ws: OrgChartWorkspace; onOpen: (id: str
               key={a.id}
               type="button"
               className="orgc-chip"
-              title={`Open ${a.title} (${a.agent})`}
+              aria-label={`Open ${a.title} (${a.agent})`}
+              {...preview.trigger(a.id, { prefer: 'right', worktree: true })}
               onClick={() => onOpen(a.id)}
             >
               <Dot status={a.status} />

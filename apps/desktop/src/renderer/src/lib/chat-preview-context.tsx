@@ -27,6 +27,8 @@ export interface ChatPreviewApi {
   ): Partial<HoverTriggerProps> & { onClickCapture?: (e: MouseEvent<HTMLElement>) => void };
   /** Open a chat by id or ref (a chat link inside a hover card). */
   open?(ref: string): void;
+  /** Close the open card now (its anchor moved, e.g. the Org chart panned or zoomed). */
+  close?(): void;
 }
 
 export const NOOP_CHAT_PREVIEW: ChatPreviewApi = { trigger: () => ({}) };
