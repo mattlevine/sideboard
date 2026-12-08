@@ -86,7 +86,7 @@ describe('buildOrgChartLayout', () => {
     expect(orgCardStatus(orch('q', { status: 'queued' })).status).toBe('running');
   });
 
-  it('puts sibling chats on a checkout on one card as agent chips; a fork is its own workspace', () => {
+  it('puts sibling chats on a checkout on one card as its agents; a fork is its own workspace', () => {
     const sync = buildOrgChartLayout(seeded(), new Set(['sync:ws'])).roots[0]!;
     const s1 = sync.workspaces.find((w) => w.key === '/wt/s1')!;
     expect(s1.agents.map((a) => a.agent).sort()).toEqual(['Claude', 'Codex']);

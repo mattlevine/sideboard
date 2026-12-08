@@ -21,7 +21,10 @@ function Dot({ status, title }: { status: OrgCardStatus; title?: string | null }
   return <span className={`dot ${status}`} title={title || STATUS_TITLE[status]} />;
 }
 
-/** Workspaces and their agents show the same chat hover card as the sidebar (no native tooltip). */
+/**
+ * A workspace and, under it, every agent (chat) on its checkout — the sidebar's
+ * nested rows. Both show the same chat hover card as the sidebar (no native tooltip).
+ */
 function WorkspaceCard({ ws, onOpen }: { ws: OrgChartWorkspace; onOpen: (id: string) => void }) {
   const preview = useChatPreview();
   return (
@@ -35,29 +38,31 @@ function WorkspaceCard({ ws, onOpen }: { ws: OrgChartWorkspace; onOpen: (id: str
       >
         <Dot status={ws.status} title={ws.blockedReason} />
         <span className="orgc-title">{ws.title}</span>
-        {ws.agents.length <= 1 && ws.agent ? <span className="orgc-agent">{ws.agent}</span> : null}
+        {ws.agents.length > 1 ? <span className="orgc-agent">{ws.agents.length} agents</span> : null}
       </button>
       {ws.blockedReason ? (
         <div className="orgc-reason" title={ws.blockedReason}>
           {ws.blockedReason}
         </div>
       ) : null}
-      {ws.agents.length > 1 ? (
-        <div className="orgc-chips">
+      {ws.agents.length > 0 ? (
+        <ul className="orgc-agents" aria-label={`Agents in ${ws.title}`}>
           {ws.agents.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className="orgc-chip"
-              aria-label={`Open ${a.title} (${a.agent})`}
-              {...preview.trigger(a.id, { prefer: 'right', worktree: true })}
-              onClick={() => onOpen(a.id)}
-            >
-              <Dot status={a.status} />
-              {a.agent}
-            </button>
+            <li key={a.id}>
+              <button
+                type="button"
+                className={`orgc-agent-row is-${a.status}`}
+                aria-label={`Open ${a.title} (${a.agent})`}
+                {...preview.trigger(a.id, { prefer: 'right', worktree: true })}
+                onClick={() => onOpen(a.id)}
+              >
+                <Dot status={a.status} />
+                <span className="orgc-agent-kind">{a.agent || 'Agent'}</span>
+                {a.title !== ws.title ? <span className="orgc-agent-title">{a.title}</span> : null}
+              </button>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : null}
     </li>
   );
@@ -158,7 +163,7 @@ function OrgLevel({
 
 /**
  * Full-page org chart: top-down, orchestrators → sub-orchestrators → their
- * workspaces (agents as chips). Plain DOM + CSS connectors — the `show_plan`
+ * workspaces → each workspace's agents. Plain DOM + CSS connectors — the `show_plan`
  * Mermaid renderer has no clickable cards or collapse. Opens shrunk to fit;
  * zoom and pan live in OrgChartCanvas.
  */

@@ -6,7 +6,7 @@ import { buildOrgTree, orgRollupBadge, type OrgTreeNode } from './org-chart';
 
 /**
  * Layout data for the full-page Org chart (orchestrators → sub-orchestrators →
- * workspaces, agents as chips). Built from `buildOrgTree` — the same tree
+ * workspaces → their agents). Built from `buildOrgTree` — the same tree
  * `list_org` returns — so there is no second tree builder. Pure: the view only
  * draws what this returns.
  */
@@ -31,7 +31,7 @@ export interface OrgChartWorkspace {
   agent: string;
   status: OrgCardStatus;
   blockedReason: string | null;
-  /** Every chat on this checkout; chips when more than one. */
+  /** Every chat (agent) on this checkout, oldest first; listed under the workspace. */
   agents: OrgChartAgent[];
 }
 

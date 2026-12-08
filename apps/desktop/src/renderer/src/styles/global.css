@@ -14903,33 +14903,54 @@ body:has(.update-banner) .team-toast-stack {
   margin: 0 8px 6px 22px;
 }
 
-.orgc-chips {
+.orgc-agents {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 8px 6px 22px;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 6px 5px 14px;
+  padding: 0 0 0 8px;
+  list-style: none;
+  border-left: 1px solid var(--border-subtle);
 }
 
-.orgc-chip {
-  display: inline-flex;
+.orgc-agent-row {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  font-size: var(--text-2xs);
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 
-.orgc-chip:hover {
+.orgc-agent-row:hover {
   background: var(--bg-hover);
   color: var(--text);
 }
 
-.orgc-chip .dot {
+.orgc-agent-row .dot {
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
+}
+
+.orgc-agent-kind {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.orgc-agent-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
 }
 
 .orgc-more-row {
