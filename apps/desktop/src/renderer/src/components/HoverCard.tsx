@@ -43,7 +43,28 @@ export function HoverCard({
   const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden', width });
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
+  const enterRef = useRef(onEnter);
+  enterRef.current = onEnter;
   const nested = useNestedHoverLeave(onLeave, () => anchor);
+
+  // Native enter/leave, not React's: React walks the component tree, so an
+  // image overlay portaled from inside this card counts as "inside" and the
+  // card never hears the leave — it would stay open after the overlay closes.
+  // On the DOM the overlay is outside the card, so the nested-leave watch runs.
+  useEffect(() => {
+    const card = ref.current;
+    if (!card) return;
+    const enter = () => {
+      nested.cancel();
+      enterRef.current();
+    };
+    card.addEventListener('mouseenter', enter);
+    card.addEventListener('mouseleave', nested.onMouseLeave);
+    return () => {
+      card.removeEventListener('mouseenter', enter);
+      card.removeEventListener('mouseleave', nested.onMouseLeave);
+    };
+  }, [nested.cancel, nested.onMouseLeave]);
 
   useLayoutEffect(() => {
     const place = () => {
@@ -104,11 +125,6 @@ export function HoverCard({
       role="dialog"
       aria-label={label}
       style={style}
-      onMouseEnter={() => {
-        nested.cancel();
-        onEnter();
-      }}
-      onMouseLeave={nested.onMouseLeave}
       onFocus={onEnter}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onLeave();

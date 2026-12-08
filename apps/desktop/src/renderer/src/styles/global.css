@@ -6506,11 +6506,13 @@ button.chat-earlier-toggle:hover {
   color: var(--text);
 }
 
+/* Above hover cards (10050–10060) and the composer picker (11000): an image or
+   diagram expanded from a chat or workspace hover card opens over that card. */
 .md-mermaid-overlay,
 .md-image-overlay {
   position: fixed;
   inset: 0;
-  z-index: 200;
+  z-index: 11100;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { HOVER_CARD_ATTR } from '../lib/use-hover-intent';
+import { useOverlayEscape } from '../lib/use-overlay-escape';
 import type { ThreadAttachment } from '@sideboard-ai/core';
 import { attachmentOpenPath } from '../lib/attachment-path';
 
@@ -40,14 +42,7 @@ export function ComposerAttachmentChips({
   const imagesExpand = expandImages ?? !removable;
   const [expanded, setExpanded] = useState<{ src: string; name: string } | null>(null);
 
-  useEffect(() => {
-    if (!expanded) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setExpanded(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [expanded]);
+  useOverlayEscape(Boolean(expanded), () => setExpanded(null));
 
   if (attachments.length === 0) return null;
   const images = attachments.filter((a) => Boolean(a.previewDataUrl));
@@ -59,6 +54,7 @@ export function ComposerAttachmentChips({
     createPortal(
       <div
         className="md-image-overlay"
+        {...{ [HOVER_CARD_ATTR]: '' }}
         role="presentation"
         onClick={() => setExpanded(null)}
       >

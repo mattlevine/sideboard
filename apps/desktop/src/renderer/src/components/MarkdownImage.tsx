@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { HOVER_CARD_ATTR } from '../lib/use-hover-intent';
+import { useOverlayEscape } from '../lib/use-overlay-escape';
 import {
   loadWorktreeImageDataUrl,
   worktreeImagePath,
@@ -75,14 +77,7 @@ export function MarkdownImage({
     };
   }, [src, threadId, filePath, nearViewport]);
 
-  useEffect(() => {
-    if (!expanded) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setExpanded(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [expanded]);
+  useOverlayEscape(Boolean(expanded), () => setExpanded(false));
 
   if (!resolvedSrc) {
     // Observed until near the viewport; a missing file stays this invisible marker.
@@ -103,6 +98,7 @@ export function MarkdownImage({
     createPortal(
       <div
         className="md-image-overlay"
+        {...{ [HOVER_CARD_ATTR]: '' }}
         role="presentation"
         onClick={() => setExpanded(false)}
       >
