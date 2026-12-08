@@ -129,7 +129,7 @@ export function interruptChat(chatId: string, log: (line: string) => void): bool
     const thread = readPhoneThread(chatId);
     if (!thread) return false;
     if (thread.status !== 'running' && thread.status !== 'queued') return false;
-    getOrchestrator().stop(thread.id, { clearQueue: true });
+    getOrchestrator().stop(thread.id, { clearQueue: true, notifyParent: false });
     log(`interrupt phone → chat ${thread.id.slice(0, 8)} (${thread.status})`);
     return true;
   } catch (err) {

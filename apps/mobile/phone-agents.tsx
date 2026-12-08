@@ -6,6 +6,7 @@ import {
   type CreateMode,
 } from './chat-ui';
 import { FilterGlyph, ProjectGlyph, WorktreeStatusIcon, worktreeStatusKind } from './sidebar-icons';
+import { phoneOrgIndent } from './sidebar-filter';
 import {
   AddButton,
   BrandMark,
@@ -131,6 +132,7 @@ export function PhoneAgentsScreen({
     matchesQuery(`${pr.repoName} ${pr.title} #${pr.number}`, query),
   );
   const queryOn = query.trim().length > 0;
+  const shownOrchestration = new Set(orchestration.map((chat) => chat.id));
   const waiting = !reviewsReady && shownReviews.length === 0 && !reviewsError;
   const quiet =
     reviewsReady && !reviewsError && shownChats.length === 0 && shownReviews.length === 0
@@ -198,6 +200,8 @@ export function PhoneAgentsScreen({
               <ChatRow
                 key={chat.id}
                 chat={chat}
+                indent={phoneOrgIndent(chat, shownOrchestration)}
+                showOrg
                 onOpen={() => onOpenChat(chat.id)}
                 onArchive={() => onArchiveChat(chat.id)}
                 {...answerHere(chat)}

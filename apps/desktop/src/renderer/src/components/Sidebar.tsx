@@ -18,7 +18,7 @@ import {
   type WorktreeSortMode,
 } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
-import { ComposeIcon, FilterIcon, NeedsYouIcon, OrchestrationIcon, PlusIcon } from './Icons';
+import { ComposeIcon, FilterIcon, NeedsYouIcon, OrchestrationIcon, OrgChartIcon, PlusIcon } from './Icons';
 import type { AppView } from '../lib/app-view';
 import { useNeedsYouCount } from '../lib/needs-you-reviews';
 import { SidebarViewMenu, type SidebarGroupBy } from './SidebarViewMenu';
@@ -32,9 +32,13 @@ import type { NewChatTabOptions } from './ChatTabs';
 import { ProjectsBrowserModal } from './ProjectsBrowserModal';
 import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
+import { OrgRollupBadge } from './OrgChart';
+import { buildOrgTree, findOrgNode, nestOrgSidebarChats, orgChainTipOf } from '../lib/org-chart';
 
 interface Props {
   threads: Thread[];
+  /** Org tree + Needs you parent lookups: a quota chain's earlier links are archived. */
+  archived?: Thread[];
   selectedId: string | null;
   view: AppView;
   multiSelected: Set<string>;
@@ -43,6 +47,7 @@ interface Props {
   workspaces?: Array<{ path: string; name: string }>;
   onShowBoard: () => void;
   onShowNeedsYou: () => void;
+  onShowOrgChart: () => void;
   onShowAutomations: () => void;
   onSelect: (id: string, multi: boolean) => void;
   onNew: (repoPath?: string, mode?: 'quick' | 'orchestration') => void;
@@ -90,8 +95,11 @@ function isProjectPath(path: string): boolean {
   return true;
 }
 
+const NO_ARCHIVED: Thread[] = [];
+
 export function Sidebar({
   threads,
+  archived = NO_ARCHIVED,
   selectedId,
   view,
   multiSelected,
@@ -99,6 +107,7 @@ export function Sidebar({
   workspaces = [],
   onShowBoard,
   onShowNeedsYou,
+  onShowOrgChart,
   onShowAutomations,
   onSelect,
   onNew,
@@ -123,7 +132,7 @@ export function Sidebar({
   onSetWorkspaceTags,
 }: Props) {
   const caffeinateHold = useCaffeinateHold();
-  const needsYouCount = useNeedsYouCount(threads);
+  const needsYouCount = useNeedsYouCount(threads, archived);
   const [filterOpen, setFilterOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [filter, setFilter] = useState('');
@@ -157,16 +166,22 @@ export function Sidebar({
   const deferredFilter = useDeferredValue(filter);
   const q = deferredFilter.trim().toLowerCase();
 
+  const orgRoots = useMemo(() => buildOrgTree([...threads, ...archived]), [threads, archived]);
+  // Quota chains collapse to one row (the tip); a selected earlier member highlights its tip.
+  const chainTipOf = useMemo(() => orgChainTipOf(orgRoots), [orgRoots]);
+  const orchSelectedId = (selectedId && chainTipOf.get(selectedId)) || selectedId;
+
   const globalThreads = useMemo(() => {
     return threads
       .filter((t) => {
         if (t.repoPath !== GLOBAL_WORKSPACE_ID) return false;
+        if (chainTipOf.has(t.id)) return false;
         if (!q) return true;
-        const hay = `${t.title} ${t.agent} global orchestration`.toLowerCase();
+        const hay = `${t.title} ${t.agent} global orchestration orchestrator`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  }, [threads, q]);
+  }, [threads, q, chainTipOf]);
 
   const byRepo = useMemo(() => {
     const byCheckout = new Map<string, Thread[]>();
@@ -262,17 +277,13 @@ export function Sidebar({
     return extra.length > 0 ? [...extra, ...tags] : tags;
   }, [threads, tagFilters]);
 
-  const orchPrimary = pickWorktreeChat(
-    globalThreads,
-    selectedId,
-    GLOBAL_WORKSPACE_ID,
-  );
+  const orchPrimary = pickWorktreeChat(globalThreads, orchSelectedId, GLOBAL_WORKSPACE_ID);
   const orchActive =
-    view === 'thread' && globalThreads.some((t) => t.id === selectedId);
+    view === 'thread' && globalThreads.some((t) => t.id === orchSelectedId);
   const orchSelected = globalThreads.some((t) => multiSelected.has(t.id));
   const orchArchiving = globalThreads.some((t) => archivingIds.has(t.id));
   const orchUnread = isGroupUnread(globalThreads, {
-    activeChatId: orchActive ? selectedId : null,
+    activeChatId: orchActive ? orchSelectedId : null,
   });
 
   function renderWorktree(group: Thread[], path: string) {
@@ -402,6 +413,7 @@ export function Sidebar({
         {(!q ||
           globalThreads.length > 0 ||
           'orchestration'.includes(q) ||
+          'orchestrators'.includes(q) ||
           'global'.includes(q)) && (
           <div className="workspace-group sidebar-orchestration">
             {globalThreads.length === 0 || !orchPrimary ? (
@@ -435,11 +447,29 @@ export function Sidebar({
                   primary={orchPrimary}
                   group={globalThreads}
                   worktreeLabel="Orchestration"
+                  titleAction={
+                    <button
+                      type="button"
+                      className={`icon-btn sidebar-org-chart-btn${view === 'org-chart' ? ' active' : ''}`}
+                      title="Org chart"
+                      aria-label="Open the org chart"
+                      aria-pressed={view === 'org-chart'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onShowOrgChart();
+                      }}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <OrgChartIcon size={13} />
+                    </button>
+                  }
                   groupKey={GLOBAL_WORKSPACE_ID}
+                  nestedChatBadge={(chat) => <OrgRollupBadge node={findOrgNode(orgRoots, chat.id)} />}
+                  arrangeNestedChats={(ordered) => nestOrgSidebarChats(ordered, orgRoots)}
                   githubLogin={githubLogin}
                   active={orchActive}
                   selected={orchSelected}
-                  selectedId={selectedId}
+                  selectedId={orchSelectedId}
                   multiSelected={multiSelected}
                   archiving={orchArchiving}
                   unread={orchUnread}

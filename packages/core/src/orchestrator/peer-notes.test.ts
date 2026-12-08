@@ -91,7 +91,7 @@ describe('peer notes', () => {
     await sendPeerNote({ fromId: sync.id, to: release.id, message: 'Heads-up one' });
     await sendPeerNote({ fromId: sync.id, to: release.id, message: 'Heads-up two' });
     const block = await takePeerNotesForTurn(readThread(release.id)!, { now: () => '2026-12-04T10:00:00.000Z' });
-    const reminder = coordinatorTurnReminderFor(readThread(release.id)!, block);
+    const reminder = coordinatorTurnReminderFor(readThread(release.id)!, readThread, block);
     expect(reminder).toContain('Peer notes from other orchestrators (2)');
     expect(reminder).toContain('information only');
     expect(reminder).toContain(`[Phone sync orchestrator](sideboard://chat/${sync.id})`);
@@ -101,7 +101,7 @@ describe('peer notes', () => {
     expect(after.peerNotes!.every((n) => n.deliveredAt === '2026-12-04T10:00:00.000Z')).toBe(true);
     // The next turn carries nothing.
     expect(await takePeerNotesForTurn(after)).toBeNull();
-    expect(coordinatorTurnReminderFor(after, null)).not.toContain('Peer notes');
+    expect(coordinatorTurnReminderFor(after, readThread, null)).not.toContain('Peer notes');
   });
 
   it('keeps notes pending until the turn that carried them has started', async () => {

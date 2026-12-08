@@ -106,6 +106,40 @@ describe('resolveOrchestratorAncestor', () => {
     expect(resolveOrchestratorAncestor(find('next')!, find)).toEqual({ ok: false, reason: 'self' });
   });
 
+  it('a continued sub-orchestrator climbs past its own quota chain to the orchestrator above it', () => {
+    const find = finder([
+      orch({ id: 'boss' }),
+      orch({ id: 's', parentThreadId: 'boss', subOrchestrator: true, status: 'archived', quotaContinuationIds: ['s2'] }),
+      orch({ id: 's2', parentThreadId: 's', status: 'archived', quotaContinuationIds: ['s3'] }),
+      orch({ id: 's3', parentThreadId: 's2' }),
+    ]);
+    expect(resolveOrchestratorAncestor(find('s3')!, find)).toEqual({ ok: true, orchestrator: find('boss'), via: null });
+    expect(resolveOrchestratorAncestor(find('s')!, find)).toMatchObject({ ok: true, orchestrator: { id: 'boss' } });
+  });
+
+  it('a fork of an orchestrator (parent link, no subOrchestrator) wakes no one, even after a quota failover', () => {
+    const find = finder([
+      orch({ id: 'boss' }),
+      orch({ id: 'fork', parentThreadId: 'boss', quotaContinuationIds: ['fork2'] }),
+      orch({ id: 'fork2', parentThreadId: 'fork' }),
+      orch({ id: 'sub', parentThreadId: 'boss', subOrchestrator: true }),
+      node({ id: 'ws', parentThreadId: 'fork2' }),
+    ]);
+    expect(resolveOrchestratorAncestor(find('fork')!, find)).toEqual({ ok: false, reason: 'no-parent' });
+    expect(resolveOrchestratorAncestor(find('fork2')!, find)).toEqual({ ok: false, reason: 'self' });
+    expect(resolveOrchestratorAncestor(find('sub')!, find)).toMatchObject({ ok: true, orchestrator: { id: 'boss' } });
+    // A workspace still reports to whichever orchestrator created it.
+    expect(resolveOrchestratorAncestor(find('ws')!, find)).toMatchObject({ ok: true, orchestrator: { id: 'fork2' } });
+  });
+
+  it('a continued sub-orchestrator whose head lost its parent reports self', () => {
+    const find = finder([
+      orch({ id: 's', parentThreadId: 'gone', subOrchestrator: true, quotaContinuationIds: ['s2'] }),
+      orch({ id: 's2', parentThreadId: 's' }),
+    ]);
+    expect(resolveOrchestratorAncestor(find('s2')!, find)).toEqual({ ok: false, reason: 'self' });
+  });
+
   it('reaches an orchestrator exactly at the hop cap and reports deeper chains as too deep', () => {
     const atCap = chain(MAX_ORCHESTRATOR_ANCESTOR_HOPS);
     expect(resolveOrchestratorAncestor(atCap.leaf, atCap.find).ok).toBe(true);

@@ -1,22 +1,109 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
-  buildFleet,
-  findFleetOrchestrator,
   fleetOwnerOf,
   orchestratorDisplayName,
   type FleetOrchestrator,
 } from '../orchestrator/fleet.js';
+import {
+  buildOrgTree,
+  createOrchestratorBlockedReason,
+  findOrgNode,
+  flattenOrgTree,
+  isOrgOrchestratorThread,
+  MAX_ORCHESTRATOR_DEPTH,
+  MAX_ORCHESTRATORS_PER_ROOT,
+  type OrgTreeNode,
+} from '../orchestrator/org-tree.js';
 import { PEER_NOTE_MAX_CHARS, sendPeerNote, type PeerNoteResult } from '../orchestrator/peer-notes.js';
 import type { Thread } from '../types/thread.js';
 import { mcpJson } from './issue-list.js';
 
 export type OrgToolDeps = {
+  getThread(id: string): Thread | null | undefined;
   getThreads(includeArchived: boolean): Thread[];
-  /** `SIDEBOARD_ORCHESTRATOR_THREAD_ID` of the calling orchestrator. */
+  /** `SIDEBOARD_ORCHESTRATOR_THREAD_ID` of the calling orchestrator. Wins over an argument id. */
   callerId?: string;
   note?(input: { fromId: string | undefined; to: string; message: string }): PeerNoteResult | Promise<PeerNoteResult>;
+  createChat(opts: { title?: string; sourceRef: string; parentThreadId: string; subOrchestrator: true }): Thread;
+  send?(id: string, prompt: string): Promise<unknown>;
 };
+
+export type CreateOrchestratorArgs = {
+  goal: string;
+  title?: string;
+  prompt?: string;
+  parentChatId?: string;
+  parentThreadId?: string;
+};
+
+/**
+ * Create a sub-orchestrator (orchestration chat) that reports to the calling
+ * orchestrator. Parent binding matches create_workspace: the env id wins over
+ * a hallucinated argument. With neither, there is no orchestrator to report to.
+ */
+export async function createOrchestratorChat(
+  deps: Pick<OrgToolDeps, 'getThread' | 'getThreads' | 'callerId' | 'createChat' | 'send'>,
+  args: CreateOrchestratorArgs,
+): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
+  const goal = args.goal?.trim();
+  if (!goal) return { ok: false, text: 'create_orchestrator needs a goal.' };
+  const argParentId = args.parentChatId?.trim() || args.parentThreadId?.trim() || '';
+  const envParentId = deps.callerId?.trim() || '';
+  let parent: Thread | null = null;
+  let parentCorrectedFrom: string | undefined;
+  if (envParentId) {
+    parent = deps.getThread(envParentId) ?? null;
+    if (parent && argParentId && argParentId !== envParentId) parentCorrectedFrom = argParentId;
+  }
+  if (!parent && argParentId) parent = deps.getThread(argParentId) ?? null;
+  if (!parent) {
+    return {
+      ok: false,
+      text: 'create_orchestrator: no calling orchestrator. Only an orchestrator can create a sub-orchestrator.',
+    };
+  }
+  if (!isOrgOrchestratorThread(parent) || parent.status === 'archived') {
+    return {
+      ok: false,
+      text: `create_orchestrator: ${parent.id} is not a live orchestrator. Only orchestrators can create orchestrators. Workspaces cannot.`,
+    };
+  }
+  const roots = buildOrgTree(deps.getThreads(true));
+  const blocked = createOrchestratorBlockedReason(roots, parent.id);
+  if (blocked) return { ok: false, text: blocked };
+  const parentNode = findOrgNode(roots, parent.id);
+  const created = deps.createChat({
+    title: args.title?.trim() || undefined,
+    sourceRef: goal,
+    parentThreadId: parent.id,
+    subOrchestrator: true,
+  });
+  const prompt = args.prompt?.trim();
+  let started = false;
+  if (prompt && deps.send) {
+    await deps.send(created.id, prompt);
+    started = true;
+  }
+  return {
+    ok: true,
+    text: JSON.stringify({
+      id: created.id,
+      title: created.title,
+      name: orchestratorDisplayName(created),
+      goal,
+      link: `sideboard://chat/${created.id}`,
+      parentChatId: parent.id,
+      reportsTo: orchestratorDisplayName(parent),
+      depth: (parentNode?.depth ?? 0) + 1,
+      started,
+      ...(parentCorrectedFrom
+        ? { parentCorrectedFrom, parentNote: `Ignored parentChatId ${parentCorrectedFrom}; the orchestrator reports to ${parent.id}.` }
+        : {}),
+      ...(started ? {} : { next: 'send_to_chat this orchestrator its first brief, then wait_for_turn.' }),
+    }),
+  };
+}
 
 type FleetJson = {
   id: string;
@@ -28,10 +115,13 @@ type FleetJson = {
   blockedReason?: string;
   /** This is the calling orchestrator. */
   you?: true;
+  /** Sub-orchestrators only: the orchestrator it reports to (tip id), and its level (1 = under a top-level one). */
+  reportsTo?: string;
+  depth?: number;
   pendingNotes?: number;
   link: string;
   continuedChain?: string[];
-  rollup: FleetOrchestrator['rollup'];
+  rollup: FleetOrchestrator['rollup'] & { orchestrators?: number };
   workspaces?: Array<{
     id: string;
     title: string;
@@ -48,8 +138,11 @@ function clip(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
+/** A fleet entry, or an org-tree node (sub-orchestrators carry parentId + depth). */
+type FleetJsonInput = FleetOrchestrator | (Omit<OrgTreeNode, 'orchestrators'> & Partial<Pick<OrgTreeNode, 'orchestrators'>>);
+
 export function fleetJson(
-  fleet: readonly FleetOrchestrator[],
+  fleet: readonly FleetJsonInput[],
   opts?: { includeWorkspaces?: boolean; callerId?: string },
 ): FleetJson[] {
   const withWs = opts?.includeWorkspaces !== false;
@@ -63,10 +156,18 @@ export function fleetJson(
     urgency: n.urgency,
     ...(n.blockedReason ? { blockedReason: clip(n.blockedReason, 200) } : {}),
     ...(callerId && n.chainIds.includes(callerId) ? { you: true as const } : {}),
+    ...('parentId' in n && n.parentId ? { reportsTo: n.parentId, depth: n.depth } : {}),
     ...(n.pendingNotes ? { pendingNotes: n.pendingNotes } : {}),
     link: `sideboard://chat/${n.id}`,
     ...(n.chainIds.length > 1 ? { continuedChain: n.chainIds } : {}),
-    rollup: n.rollup,
+    rollup: {
+      workspaces: n.rollup.workspaces,
+      blocked: n.rollup.blocked,
+      running: n.rollup.running,
+      idle: n.rollup.idle,
+      urgency: n.rollup.urgency,
+      ...('orchestrators' in n.rollup && n.rollup.orchestrators ? { orchestrators: n.rollup.orchestrators } : {}),
+    },
     ...(withWs
       ? {
           workspaces: n.workspaces.map((w) => ({
@@ -86,7 +187,8 @@ export function fleetJson(
 /**
  * `ownedBy` for a send_to_chat result: the orchestrator that owns `targetId`
  * when that is not the caller (a peer's workspace, or a peer orchestrator
- * itself). Null when the caller owns it, nobody does, or the caller is unknown.
+ * itself). Null when the caller owns it (its own sub-orchestrators and their
+ * workspaces included), nobody does, or the caller is unknown.
  */
 export function sendToChatOwnedBy(
   threads: readonly Thread[],
@@ -95,32 +197,35 @@ export function sendToChatOwnedBy(
 ): { id: string; title: string } | null {
   const caller = callerId?.trim();
   if (!caller) return null;
-  const fleet = buildFleet(threads);
-  const owner = fleetOwnerOf(fleet, targetId);
-  if (!owner || owner.chainIds.includes(caller)) return null;
+  const roots = buildOrgTree(threads);
+  const owner = fleetOwnerOf(flattenOrgTree(roots), targetId) as OrgTreeNode | null;
+  if (!owner) return null;
+  for (let node: OrgTreeNode | null = owner; node; node = node.parentId ? findOrgNode(roots, node.parentId) : null) {
+    if (node.chainIds.includes(caller)) return null;
+  }
   return { id: owner.id, title: orchestratorDisplayName(owner) };
 }
 
-/** Orchestration-profile only: list_org + note_orchestrator. Worktree agents never get these. */
+/** Orchestration-profile only: list_org, note_orchestrator, create_orchestrator. Worktree agents never get these. */
 export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
   server.tool(
     'list_org',
-    `The whole fleet in one call: every orchestrator side by side (peers — none reports to another), each with its goal, status, urgency (blocked > running > idle; a failed chat counts as blocked), blockedReason, pendingNotes, and the workspaces it owns. "you": true marks this chat. Quota continuations are collapsed into one orchestrator (continuedChain lists the ids; id is the live tip). Call it fresh for every "what's going on?" — state from earlier turns is stale. A workspace belongs to the orchestrator it is listed under: do not steer another orchestrator's workspaces; note_orchestrator its owner instead. orchestratorId limits to one orchestrator; includeWorkspaces=false returns orchestrators only.`,
+    `The whole fleet in one call: every orchestrator, each with its goal, status, urgency (blocked > running > idle; a failed chat counts as blocked), blockedReason, pendingNotes, and the workspaces it owns. Top-level orchestrators are peers; a sub-orchestrator (create_orchestrator) has reportsTo (its parent's id) and depth, and is listed right after its parent. "you": true marks this chat. Quota continuations are collapsed into one orchestrator (continuedChain lists the ids; id is the live tip). Call it fresh for every "what's going on?" — state from earlier turns is stale. A workspace belongs to the orchestrator it is listed under: do not steer another orchestrator's workspaces; note_orchestrator its owner instead. orchestratorId limits to one orchestrator; includeWorkspaces=false returns orchestrators only.`,
     {
       orchestratorId: z.string().optional().describe('Orchestrator chat id; omit for the whole fleet.'),
       rootId: z.string().optional().describe('Legacy alias for orchestratorId.'),
       includeWorkspaces: z.boolean().optional().describe('Default true.'),
     },
     async ({ orchestratorId, rootId, includeWorkspaces }) => {
-      const fleet = buildFleet(deps.getThreads(true));
+      const roots = buildOrgTree(deps.getThreads(true));
       const want = orchestratorId?.trim() || rootId?.trim();
-      let scope: readonly FleetOrchestrator[] = fleet;
+      let scope: readonly OrgTreeNode[] = flattenOrgTree(roots);
       if (want) {
-        const hit = findFleetOrchestrator(fleet, want);
+        const hit = findOrgNode(roots, want);
         if (!hit) {
           return { content: [{ type: 'text', text: `Not a live orchestrator: ${want}` }], isError: true };
         }
-        scope = [hit];
+        scope = flattenOrgTree([hit]);
       }
       return mcpJson({ fleet: fleetJson(scope, { includeWorkspaces, callerId: deps.callerId }) });
     },
@@ -145,6 +250,33 @@ export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
         pending: result.pending,
         delivery: 'Shown in their next turn. This did not start a turn.',
       });
+    },
+  );
+
+  server.tool(
+    'create_orchestrator',
+    `Create a sub-orchestrator: an orchestration chat that reports to you and owns one workstream under your goal (for example "Reviews": pick up eng-review PRs). It gets its own workspaces, plan, and wake-ups, and wakes you when it errors or asks. Use only when the user explicitly asks for a sub-orchestrator or a separate workstream; otherwise open a workspace yourself (create_workspace). Omit parentChatId — Sideboard binds the orchestrator to this chat. Caps: ${MAX_ORCHESTRATOR_DEPTH + 1} levels of orchestrators, ${MAX_ORCHESTRATORS_PER_ROOT} live orchestrators in all. Pass prompt to start it now; otherwise send_to_chat its brief. Returns id and link.`,
+    {
+      goal: z.string().describe('The orchestrator\'s standing goal or role, one or two sentences. Repeated to it every turn.'),
+      title: z.string().optional().describe('Short name (e.g. "Reviews"). The UI shows "<title> orchestrator". Omit for a nickname.'),
+      prompt: z.string().optional().describe('First message to send now. Omit to create it idle.'),
+      parentChatId: z
+        .string()
+        .optional()
+        .describe('Usually omit. Sideboard binds the new orchestrator to this chat; a different id is ignored.'),
+      parentThreadId: z.string().optional().describe('Legacy alias for parentChatId.'),
+    },
+    async (args) => {
+      try {
+        const result = await createOrchestratorChat(deps, args);
+        return {
+          content: [{ type: 'text', text: result.text }],
+          ...(result.ok ? {} : { isError: true }),
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { content: [{ type: 'text', text: `create_orchestrator failed: ${message}` }], isError: true };
+      }
     },
   );
 }

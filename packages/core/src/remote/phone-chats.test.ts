@@ -549,6 +549,24 @@ describe('phone orchestration chats', () => {
     expect(listPhoneSidebar().projects.some((row) => row.path === '/tmp/sideboard')).toBe(false);
   });
 
+  it('lists an errored orchestrator in Needs you and marks orchestrator rows', () => {
+    const thread = createEmptyThread({
+      title: 'Release',
+      sourceType: 'orchestration',
+      sourceRef: 'Cut v0.2',
+      branchName: 'global',
+      worktreePath: join(dataDir, 'global'),
+      repoPath: GLOBAL_WORKSPACE_ID,
+      agent: 'claude',
+    });
+    writeThread(thread);
+    const row = () => listPhoneSidebar().orchestration.find((chat) => chat.id === thread.id);
+    expect(row()).toMatchObject({ orchestrator: true });
+    expect(row()?.needsYou).toBeUndefined();
+    updateThread(thread.id, { status: 'error', lastError: 'codex exited 1' });
+    expect(row()).toMatchObject({ needsYou: true, blockedReason: 'codex exited 1', orchestrator: true });
+  });
+
   it('carries the latest turn screenshot path on a Needs you row only', () => {
     const wt = join(dataDir, 'wt');
     const thread = createEmptyThread({

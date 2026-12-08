@@ -13,7 +13,7 @@ import {
   resolveRepoRoot,
 } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
-import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
+import { createGlobalChat, GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import { registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import { sideboardMcpProfile, SIDEBOARD_THREAD_ID_ENV, shouldRegisterMcpWaitForTurn, worktreeMcpToolNames } from './profile.js';
@@ -914,10 +914,13 @@ export async function startMcpServer(): Promise<void> {
     },
   );
 
-  // Fleet read and peer notes between orchestrators. Worktree agents never get these.
+  // Fleet read, peer notes, and sub-orchestrators. Worktree agents never get these.
   registerOrgTools(server, {
+    getThread: (id) => orch.getThread(id),
     getThreads: (includeArchived) => orch.getThreads(includeArchived),
     callerId: process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID,
+    createChat: (opts) => createGlobalChat(opts),
+    send: (id, prompt) => orch.send(id, prompt, { followUp: 'join' }),
   });
 
   server.tool(

@@ -17,6 +17,7 @@ import { cursorSdkStoreDir } from '../agents/cursor-store.js';
 import { threadFilePath, threadLockPath, threadsDir } from './paths.js';
 import { deleteSchedulesForThread } from './schedules.js';
 import { normalizeChatFollowUps } from '../threads/chat-follow-ups.js';
+import { assertNoParentCycle } from '../threads/parent-cycle.js';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -219,7 +220,7 @@ export function createEmptyThread(
         | 'pendingTurnAttachments'
         | 'queueAttachments'
         | 'archivedAt'
-        | 'accountId'
+        | 'accountId' | 'subOrchestrator'
       >
     >,
 ): Thread {
@@ -251,6 +252,7 @@ export function createEmptyThread(
     prLabels: partial.prLabels ?? [],
     prChecksFailed: partial.prChecksFailed,
     ...(partial.wakeOnGithubEdges === true ? { wakeOnGithubEdges: true } : {}),
+    ...(partial.subOrchestrator === true ? { subOrchestrator: true } : {}),
     skipAutoArchiveOnMerge: partial.skipAutoArchiveOnMerge ?? false,
     cowboy: Boolean(partial.cowboy),
     stackId: partial.stackId ?? null,
@@ -262,10 +264,7 @@ export function createEmptyThread(
     queueAttachments: partial.queueAttachments ?? [],
     createdAt: ts,
     updatedAt: ts,
-    archivedAt:
-      typeof partial.archivedAt === 'string' && partial.archivedAt.trim()
-        ? partial.archivedAt.trim()
-        : undefined,
+    archivedAt: (typeof partial.archivedAt === 'string' && partial.archivedAt.trim()) || undefined,
     title: partial.title,
     ...(partial.tags !== undefined ? { tags: normalizeWorkspaceTags(partial.tags) } : {}),
     sourceType: partial.sourceType,
@@ -458,6 +457,7 @@ export function updateThread(
 ): Thread {
   const current = readThread(id);
   if (!current) throw new Error(`Thread not found: ${id}`);
+  assertNoParentCycle(current, patch.parentThreadId, readThread);
   const next: Thread = { ...current, ...patch, id: current.id, updatedAt: nowIso() };
   if (next.status === 'archived') {
     next.archivedAt =

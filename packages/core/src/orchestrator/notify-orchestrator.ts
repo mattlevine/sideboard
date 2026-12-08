@@ -47,7 +47,7 @@ export function formatAskUserNotifyMessage(
 }
 
 export function formatNotifyOrchestratorPrompt(input: {
-  child: Pick<Thread, 'id' | 'title'>;
+  child: Pick<Thread, 'id' | 'title'> & Partial<Pick<Thread, 'sourceType' | 'repoPath'>>;
   /** Direct parent when the child reached the coordinator through a worktree chat. */
   via?: Pick<Thread, 'id' | 'title'> | null;
   reason: NotifyOrchestratorReason;

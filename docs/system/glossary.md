@@ -8,6 +8,7 @@ Product words follow [Conductor](https://www.conductor.build/docs/concepts/works
 | **Workspace** | Isolated copy of a project for one task, issue, or PR | Home card, **New workspace**, `create_workspace`, `fork_workspace` | The registered repo |
 | **Chat** | One conversation (transcript + session) | Nested tabs, `send_to_chat`, `list_chats`, `get_chat` | The checkout or the harness |
 | **Agent** | CLI harness that runs a chat | Settings → Agents, **Add agent**, Claude / Codex / Cursor / OpenCode | The checkout or the conversation |
+| **Orchestrator** | An orchestration chat that owns one goal; a **sub-orchestrator** is one another orchestrator created. Named "<title> orchestrator" in the org chart | Sidebar **Orchestration**, **Org chart**, `create_orchestrator`, `list_org` | A workspace |
 
 ## How they nest
 
@@ -50,10 +51,11 @@ Slack is collaboration, not the remote. **Settings → Collaboration** connects 
 | List registered repos | `list_projects` |
 | Register / unregister a repo | `add_project` / `remove_project` |
 | Create isolated checkout + first chat | `create_workspace` |
+| Create a sub-orchestrator that reports to this one | `create_orchestrator` (orchestration only) |
 | Home Kanban (one card per workspace) | `list_board` |
 | List / read chats | `list_chats` / `get_chat` |
 | Steer a chat | `send_to_chat` |
-| Every orchestrator and the workspaces it owns | `list_org` (orchestration only) |
+| Every orchestrator (sub-orchestrators with reportsTo) and the workspaces it owns | `list_org` (orchestration only) |
 | Tell another orchestrator something without starting its turn | `note_orchestrator` (orchestration only) |
 | Wait for a turn | `wait_for_turn` / `get_turn_result` |
 | Stop a chat | `stop_chat` |

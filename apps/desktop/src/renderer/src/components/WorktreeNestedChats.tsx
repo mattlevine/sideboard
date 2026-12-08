@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
 import type { WorktreeListBadge } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
 import { personNeedsYouBlock } from '@sideboard/home-board';
@@ -27,6 +27,8 @@ export function WorktreeNestedChats({
   onMarkUnread,
   onRenameChat,
   onCloseChat,
+  renderBadge,
+  arrange,
   prBadge = null,
 }: {
   chats: Thread[];
@@ -39,6 +41,9 @@ export function WorktreeNestedChats({
   onMarkUnread?: (thread: Thread) => void;
   onRenameChat?: (id: string, title: string) => void;
   onCloseChat?: (thread: Thread) => void;
+  renderBadge?: (chat: Thread) => ReactNode;
+  /** Re-order and indent the (tab-ordered) rows — Orchestration nests sub-orchestrators under their parent. */
+  arrange?: (ordered: Thread[]) => Array<{ thread: Thread; depth: number }>;
   /** The workspace row's path-to-merge badge; each chat's hover card shows the same one. */
   prBadge?: WorktreeListBadge | null;
 }) {
@@ -61,6 +66,7 @@ export function WorktreeNestedChats({
   }, [worktreeKey]);
 
   const ordered = orderWorktreeChats(chats, order);
+  const rows = arrange ? arrange(ordered) : ordered.map((thread) => ({ thread, depth: 0 }));
   const canReorder = ordered.length > 1;
 
   function commitRename() {
@@ -121,13 +127,10 @@ export function WorktreeNestedChats({
     const place = dropPlace(e.currentTarget, e.clientY);
     setDropHint(null);
     if (!fromId || fromId === targetId) return;
-    const next = reorderChatIds(
-      ordered.map((c) => c.id),
-      fromId,
-      targetId,
-      place,
-    );
-    if (next.join('\0') === ordered.map((c) => c.id).join('\0')) return;
+    // Reorder what the person sees (arranged rows), then save that as the tab order.
+    const shown = rows.map((r) => r.thread.id);
+    const next = reorderChatIds(shown, fromId, targetId, place);
+    if (next.join('\0') === shown.join('\0')) return;
     suppressClick.current = true;
     writeWorktreeChatOrder(worktreeKey, next);
     setOrder(next);
@@ -141,7 +144,7 @@ export function WorktreeNestedChats({
 
   return (
     <div className="worktree-chats">
-      {ordered.map((chat) => {
+      {rows.map(({ thread: chat, depth }) => {
         const chatActive = active && chat.id === selectedId;
         const chatUnread = isChatUnread(chat, { active: chatActive });
         const renaming = editingId === chat.id;
@@ -163,7 +166,8 @@ export function WorktreeNestedChats({
                 : ''
             }${chatUnread ? ' unread' : ''}${block ? ' is-blocked' : ''}${
               canReorder && !renaming ? ' is-reorderable' : ''
-            }${dragging ? ' is-dragging' : ''}${dropClass}`}
+            }${dragging ? ' is-dragging' : ''}${dropClass}${depth ? ' is-indented' : ''}`}
+            style={depth ? ({ '--nested-chat-depth': depth } as CSSProperties) : undefined}
             {...(renaming || dragging ? {} : preview.trigger(chat.id, { prefer: 'right', worktree: true, prBadge }))}
             draggable={canReorder && !renaming}
             onDragStart={(e) => onChatDragStart(e, chat.id)}
@@ -192,6 +196,7 @@ export function WorktreeNestedChats({
               onMarkUnread(chat);
             }}
           >
+            {depth ? <span className="nested-chat-reports" aria-hidden>↳</span> : null}
             <ThreadStatusIcon
               status={chat.status}
               unread={chatUnread}
@@ -219,6 +224,7 @@ export function WorktreeNestedChats({
                 {chatTitle}
               </span>
             )}
+            {!renaming && renderBadge ? renderBadge(chat) : null}
             {onCloseChat ? (
               <button
                 type="button"

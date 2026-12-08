@@ -199,7 +199,8 @@ describe('notify_orchestrator', () => {
   it('does not hang or wake on a parent-link cycle', async () => {
     const a = fork('a', 'b-id');
     const b = fork('b', a.id);
-    updateThread(a.id, { parentThreadId: b.id });
+    // updateThread refuses a cycle now; write one directly (data from before the guard).
+    writeThread({ ...readThread(a.id)!, parentThreadId: b.id });
     const { result, sends } = await notify(fork('c', a.id));
     expect(sends).toEqual([]);
     expect(result.ok).toBe(false);

@@ -214,7 +214,23 @@ describe('coordinator-prompt', () => {
     expect(playbook).toContain('never starts or steers a turn');
     expect(playbook).toContain('Wake another orchestrator with send_to_chat only when the user asks');
     expect(playbook).toContain('ownedBy');
-    expect(playbook).not.toMatch(/Chief of Staff|create_orchestrator/);
+    expect(playbook).not.toMatch(/Chief of Staff/);
+  });
+
+  it('playbook keeps create_orchestrator for an explicit ask', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/create_orchestrator — a sub-orchestrator .* only when the user explicitly asks/);
+  });
+
+  it('turn reminder names the orchestrator this chat reports to', () => {
+    const text = coordinatorTurnReminder({ parentId: 'm-1', reportsTo: 'Reviews orchestrator' });
+    expect(text).toContain('You are a sub-orchestrator reporting to Reviews orchestrator.');
+    expect(coordinatorTurnReminder({ parentId: 'top-1' })).not.toContain('reporting to');
+  });
+
+  it('fleet playbook documents orchestrators', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('create_orchestrator');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('list_org');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('sub-orchestrator');
   });
 
   it('fleet playbook tells coordinators how to read child spend', () => {

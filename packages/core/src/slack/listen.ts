@@ -130,7 +130,7 @@ export function interruptSlackCoordinatorForInbound(
     if (!coordinator) return false;
     const fresh = readThread(coordinator.id) ?? coordinator;
     if (fresh.status !== 'running' && fresh.status !== 'queued') return false;
-    getOrchestrator().stop(fresh.id, { clearQueue: true });
+    getOrchestrator().stop(fresh.id, { clearQueue: true, notifyParent: false });
     log(
       `interrupt ${msg.kind} ${msg.ts} → coordinator ${fresh.id.slice(0, 8)} (${fresh.status})`,
     );
@@ -558,7 +558,7 @@ export async function handleSlackInbound(
     const live = findSlackCoordinator(msg.teamId, userId);
     if (live) {
       try {
-        getOrchestrator().stop(live.id, { clearQueue: true });
+        getOrchestrator().stop(live.id, { clearQueue: true, notifyParent: false });
         log(`stop ${msg.kind} ${msg.ts} → coordinator ${live.id.slice(0, 8)}`);
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);

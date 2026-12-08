@@ -128,7 +128,7 @@ async function handleTask(
   if (parsed.forceStop) {
     // Idempotent stop (poll loop may already have interrupted an in-flight turn).
     try {
-      getOrchestrator().stop(fresh.id);
+      getOrchestrator().stop(fresh.id, { notifyParent: false });
       log(`force-stop ${task.id.slice(0, 8)} → coordinator ${fresh.id.slice(0, 8)}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -275,7 +275,7 @@ export async function runCloudConnect(opts: CloudConnectOptions): Promise<void> 
         // serialized handleTask queue (unblocks in-flight send/waitForTurn).
         if (message && parseForceStopMessage(message).forceStop) {
           try {
-            getOrchestrator().stop(ensureCloudCoordinator(opts.agent).id);
+            getOrchestrator().stop(ensureCloudCoordinator(opts.agent).id, { notifyParent: false });
             log(
               `force-stop interrupt ${task.id.slice(0, 8)} → coordinator`,
             );

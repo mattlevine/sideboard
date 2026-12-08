@@ -12,6 +12,7 @@ import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import { phoneArtifactAckText, phoneSchemaSubmitText } from '../remote/phone-outbound.js';
 import { personNeedsYouBlock, threadCardBlockFields, worktreeBoardStatus } from './agent-block-view.js';
 import { issueBlockedByIds } from './issue-blocked-view.js';
+import { orchestratorErrorNeedsYou } from './needs-you-orchestrator.js';
 import { isApprovedOpenPr, isMergedPrState, isOpenPrState } from './pr-state.js';
 import {
   DEFAULT_BOARD_OWNERSHIP,
@@ -317,14 +318,13 @@ export type NeedsYouAnswer =
 export type NeedsYouChat<T extends { id: string }> = {
   thread: T;
   reason: string;
-  source: AgentBlockSource;
+  /** `error`: an orchestrator that failed (workspace errors wake their orchestrator instead). */
+  source: AgentBlockSource | 'error';
   at: string;
-  /**
-   * Question, plan, permission, or decision payload. Null for a reported
-   * block, or a decision the list cannot complete — those still list, and
-   * the chat answers them.
-   */
+  /** Question / plan / permission / decision payload; null when only the chat can answer it. */
   answer: NeedsYouAnswer | null;
+  /** An orchestration chat. Listed in Needs you only — never on the Home board columns. */
+  orchestrator?: boolean;
 };
 
 /**
@@ -349,28 +349,30 @@ export type NeedsYouReviewSnapshot = {
 
 type NeedsYouThread = Pick<
   Thread,
-  'id' | 'status' | 'sourceType' | 'repoPath' | 'agentBlock' | 'dismissedQuestionSignature'
+  'id' | 'title' | 'status' | 'sourceType' | 'repoPath' | 'parentThreadId' | 'createdAt' | 'quotaContinuationIds'
+  | 'agentBlock' | 'dismissedQuestionSignature' | 'lastError' | 'updatedAt'
 > & {
   messages?: Thread['messages'];
 };
 
 /**
- * Person-attention Home chats (ask / plan / permission / decision), newest first.
- * Excludes `reported` notify_orchestrator wakes; hides in-flight / dismissed / archived.
+ * Person-attention chats (ask / plan / permission / decision), newest first —
+ * workspaces and orchestrators alike, plus top-level orchestrators that errored.
+ * Excludes `reported` wakes; hides in-flight / dismissed / archived (`archived`: parent lookups only).
  */
-export function listNeedsYouChats<T extends NeedsYouThread>(threads: T[]): NeedsYouChat<T>[] {
+export function listNeedsYouChats<T extends NeedsYouThread>(threads: T[], archived: readonly T[] = []): NeedsYouChat<T>[] {
   const rows: NeedsYouChat<T>[] = [];
+  let byId: Map<string, T> | null = null;
+  const find = (id: string) => (byId ??= new Map([...archived, ...threads].map((t) => [t.id, t]))).get(id);
   for (const thread of threads) {
-    if (!isHomeBoardThread(thread)) continue;
+    const orchestrator = !isHomeBoardThread(thread) ? { orchestrator: true } : {};
     const block = personNeedsYouBlock(thread);
-    if (!block) continue;
-    rows.push({
-      thread,
-      reason: block.reason,
-      source: block.source,
-      at: block.at,
-      answer: needsYouAnswer(thread, block),
-    });
+    const failed = !block && 'orchestrator' in orchestrator ? orchestratorErrorNeedsYou(thread, find) : null;
+    if (block) {
+      rows.push({ thread, reason: block.reason, source: block.source, at: block.at, answer: needsYouAnswer(thread, block), ...orchestrator });
+    } else if (failed) {
+      rows.push({ thread, ...failed, source: 'error', answer: null, orchestrator: true });
+    }
   }
   rows.sort((a, b) => {
     const at = b.at.localeCompare(a.at);

@@ -78,7 +78,7 @@ export function interruptRemoteCoordinator(
     if (!live) return false;
     const fresh = readThread(live.id) ?? live;
     if (fresh.status !== 'running' && fresh.status !== 'queued') return false;
-    getOrchestrator().stop(fresh.id, { clearQueue: true });
+    getOrchestrator().stop(fresh.id, { clearQueue: true, notifyParent: false });
     log(`interrupt phone → coordinator ${fresh.id.slice(0, 8)} (${fresh.status})`);
     return true;
   } catch (err) {

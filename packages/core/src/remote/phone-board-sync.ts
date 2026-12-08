@@ -71,6 +71,11 @@ function chatKey(row: PhoneChatSummary): string {
     row.blockedReason ?? '',
     row.turnImage ?? '',
     pendingKey(row),
+    // Orchestration org tree: nesting, the chain a row stands for, and the subtree badge.
+    row.reportsTo ?? '',
+    row.depth ?? '',
+    (row.earlierIds ?? []).join(','),
+    row.org ? `${row.org.workspaces}/${row.org.orchestrators}/${row.org.urgency}` : '',
   ].join('\t');
 }
 

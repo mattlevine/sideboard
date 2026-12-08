@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   classifyWorktreeListBadges,
   sidebarParentSelectId,
@@ -65,6 +65,9 @@ export function WorktreeSidebarRow({
   onNewOrchestration,
   multiSelected,
   groupKey,
+  nestedChatBadge,
+  arrangeNestedChats,
+  titleAction,
 }: {
   primary: Thread;
   group: Thread[];
@@ -97,6 +100,12 @@ export function WorktreeSidebarRow({
   multiSelected: Set<string>;
   /** Override tab-order / last-chat key (orchestration uses the global workspace id). */
   groupKey?: string;
+  /** Extra badge on each nested chat row (orchestrators: count + most urgent status). */
+  nestedChatBadge?: (chat: Thread) => ReactNode;
+  /** Re-order / indent nested chat rows (Orchestration: sub-orchestrators under their parent). */
+  arrangeNestedChats?: (ordered: Thread[]) => Array<{ thread: Thread; depth: number }>;
+  /** Always-visible control right after the row label (Orchestration: open the org chart). */
+  titleAction?: ReactNode;
 }) {
   const [gitCardOpen, setGitCardOpenState] = useState(false);
   const [collapsedWhileSelected, setCollapsedWhileSelected] = useState(false);
@@ -293,6 +302,7 @@ export function WorktreeSidebarRow({
           <div className="thread-item-body">
             <div className="thread-title" title={parentTitle}>
               <span className="thread-title-text">{parentTitle}</span>
+              {titleAction}
               {primary.cowboy ? <span className="board-badge">cowboy</span> : null}
               {orch ? null : (
                 <WorktreePrBadges
@@ -372,8 +382,8 @@ export function WorktreeSidebarRow({
                 <button
                   type="button"
                   className="icon-btn worktree-add-agent-btn"
-                  aria-label="Add agent"
-                  title="Add agent"
+                  aria-label="New orchestrator"
+                  title="New orchestrator"
                   onClick={() => onNewOrchestration?.()}
                 >
                   +
@@ -453,6 +463,8 @@ export function WorktreeSidebarRow({
           onMarkUnread={onMarkUnread}
           onRenameChat={onRenameChat}
           onCloseChat={onCloseChat}
+          renderBadge={nestedChatBadge}
+          arrange={arrangeNestedChats}
           prBadge={prBadge}
         />
       ) : null}

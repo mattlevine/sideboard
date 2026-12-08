@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.375] - 2026-12-08
+
+### Added
+
+- Sub-orchestrators. An orchestrator can start another orchestrator for a separate workstream (MCP `create_orchestrator`, up to three levels and 16 live orchestrators). A sub-orchestrator wakes the orchestrator it reports to on an error, a crash, or a question, the same way a workspace does. Its turn reminder names who it reports to.
+- An org chart. The icon after the sidebar's **Orchestration** label opens a full-page chart of every orchestrator, its sub-orchestrators, and their workspaces, with each workspace's agents listed under it. Each card shows its state (blocked, error, running, idle) and the open question or error. It opens shrunk to fit; pinch, ⌘+/⌘−, or double-click to zoom, drag or scroll to pan, and ⌘0 to fit again. Hovering a card shows the chat's hover card.
+- The sidebar nests a sub-orchestrator (↳) under the orchestrator it reports to and shows each orchestrator's count and most urgent state. The open orchestrator shows who it reports to and its own sub-orchestrators.
+- The phone's Orchestration list nests sub-orchestrators the same way, with the same count and state badge.
+
+### Changed
+
+- Needs you lists an orchestrator that is waiting on you. An orchestrator in error is listed only when there is no orchestrator above it to wake.
+- A fork of an orchestrator stays a top-level orchestrator. It does not report to the chat it was forked from.
+- A quota failover keeps the reporting line, and a phone with that chat open follows it to the new chat.
+- A person's Stop never wakes a parent orchestrator.
+
 ## [0.1.374] - 2026-12-07
 
 ### Added
