@@ -14988,6 +14988,7 @@ body:has(.update-banner) .team-toast-stack {
 
 .thread-item .thread-title .sidebar-org-chart-btn.active {
   color: var(--text);
+}
 
 /* Peer note (note_orchestrator) in the recipient's transcript: a system line, not a message. */
 .peer-note-line {
