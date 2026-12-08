@@ -1,4 +1,5 @@
 export * from './types/thread.js';
+export type { PeerNote } from './types/peer-note.js';
 export type {
   AgentBlock,
   AgentBlockSource,
@@ -78,6 +79,7 @@ export {
 } from './store/desktop-host.js';
 export * from './store/workspaces.js';
 export * from './store/global-workspace.js';
+export * from './orchestrator/fleet.js';
 export * from './orchestrator/org-tree.js';
 export * from './git/run.js';
 export * from './git/gh-errors.js';
@@ -120,6 +122,7 @@ export {
 export * from './agents/index.js';
 export * from './agents/spawn.js';
 export * from './agents/message-parts.js';
+export * from './agents/tool-images.js';
 export * from './agents/usage.js';
 export * from './agents/claude-mcp.js';
 export * from './agents/instructions.js';
@@ -156,6 +159,7 @@ export * from './threads/implied-first-prompt.js';
 export * from './threads/cowboy.js';
 export * from './threads/chat-tabs.js';
 export * from './threads/chat-link.js';
+export * from './threads/chat-preview.js';
 export * from './threads/fork-worktree.js';
 export * from './threads/workspace-tags.js';
 export * from './threads/stack-layers.js';
@@ -229,6 +233,20 @@ export {
 export type { HistoryRetentionPlan } from './store/history-retention.js';
 export { cleanupArchivedHistory, shouldRunHistoryCleanup } from './store/history-cleanup.js';
 export type { HistoryCleanupResult } from './store/history-cleanup.js';
+export {
+  HISTORY_SIGNALS_LIMIT_DEFAULT,
+  digestHistorySignals,
+  formatHistorySignals,
+  parseHistorySince,
+  readHistorySignals,
+} from './store/history-signals.js';
+export type {
+  HistorySignal,
+  HistorySignalKind,
+  HistorySignalOwner,
+  HistorySignalSample,
+  HistorySignalsDigest,
+} from './store/history-signals.js';
 export { startMcpServer } from './mcp/server.js';
 export {
   AGENT_RPC_PROTOCOL_VERSION,

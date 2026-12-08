@@ -1,6 +1,11 @@
 import type { NeedsYouReviewPr } from '../lib/home-board';
+import { ChatTurnImage } from './ToolImageThumbs';
 
-/** A pull request waiting on this person's review. Open goes to that workspace. */
+/**
+ * A pull request waiting on this person's review. Open goes to that workspace.
+ * The latest screenshot shows only when this Mac already has a chat for it (`chatId`);
+ * selecting the row never creates a workspace to find one.
+ */
 export function NeedsYouReviewRow({
   pr,
   busy,
@@ -41,6 +46,7 @@ export function NeedsYouReviewRow({
         {pr.title}
       </button>
       <p className="needs-you-detail">Review requested</p>
+      {pr.chatId ? <ChatTurnImage key={pr.chatId} chatId={pr.chatId} /> : null}
       {error ? <p className="needs-you-error">{error}</p> : null}
     </article>
   );

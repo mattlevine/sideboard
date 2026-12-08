@@ -255,12 +255,19 @@ export function createQuotaFailoverChat(
     // so it archives when the continued turn finishes and History keeps it.
     ...(ephemeralAutomationId ? { ephemeralAutomationId } : {}),
   };
+  // Peer notes (note_orchestrator) move with the orchestrator, so the chat the user
+  // is now in shows the ones already read and the agent gets the ones still waiting.
+  const notes = readThread(from.id)?.peerNotes ?? [];
   if (isOrchestratorThread(from)) {
     patch.parentThreadId = from.id;
     patch.sourceType = 'orchestration';
+    if (notes.length > 0) patch.peerNotes = notes;
   }
   const next = updateThread(tab.id, patch);
   const prior = readThread(from.id)?.quotaContinuationIds ?? [];
-  updateThread(from.id, { quotaContinuationIds: [...prior, next.id] });
+  updateThread(from.id, {
+    quotaContinuationIds: [...prior, next.id],
+    ...(patch.peerNotes ? { peerNotes: [] } : {}),
+  });
   return next;
 }

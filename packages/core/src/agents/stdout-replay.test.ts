@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { MessagePart } from '../types/thread.js';
 import { applyAgentEvent, partsToAssistantText } from './message-parts.js';
-import { foldDuplicateStdout, textSoFar } from './stdout-replay.js';
+import { foldDuplicateStdout, textBlocks, textSoFar } from './stdout-replay.js';
 
 const paragraph =
   'The release is still queued. GitHub has not assigned a runner, so notarization has not started.\n\n' +
   'Both jobs have been waiting since early afternoon. Cancelling now would only send the tag back into the same queue.';
 
 function absorb(parts: MessagePart[], data: string, parentId?: string): MessagePart[] {
-  const folded = foldDuplicateStdout(textSoFar(parts, parentId), data);
+  const folded = foldDuplicateStdout(textSoFar(parts, parentId), data, textBlocks(parts, parentId));
   if (folded == null) return parts;
   return applyAgentEvent(parts, {
     type: 'stdout',
@@ -70,6 +70,30 @@ describe('foldDuplicateStdout', () => {
     let parts = absorb([], paragraph);
     parts = absorb(parts, more);
     expect(partsToAssistantText(parts)).toBe(`${paragraph}${more}`);
+  });
+
+  it('drops a short sentence replayed by the snapshot after a tool call', () => {
+    const first = 'While that installs, reading the sidebar code.';
+    const second = 'Install finished. Starting the Dev app.';
+    let parts: MessagePart[] = [];
+    for (const chunk of ['While that installs, ', 'reading the sidebar code.']) parts = absorb(parts, chunk);
+    parts = applyAgentEvent(parts, { type: 'tool_use', id: 't1', name: 'Read', input: {} });
+    parts = absorb(parts, first);
+    parts = applyAgentEvent(parts, { type: 'tool_result', id: 't1', content: 'ok' });
+    parts = absorb(parts, second);
+    parts = absorb(parts, second);
+    const text = partsToAssistantText(parts);
+    expect(text.match(/While that installs/g)).toHaveLength(1);
+    expect(text.match(/Install finished/g)).toHaveLength(1);
+  });
+
+  it('keeps a one-word token that matches an earlier block', () => {
+    let parts = absorb([], 'Reading the files now.');
+    parts = applyAgentEvent(parts, { type: 'tool_use', id: 't1', name: 'Read', input: {} });
+    parts = absorb(parts, 'Done');
+    parts = applyAgentEvent(parts, { type: 'tool_use', id: 't2', name: 'Read', input: {} });
+    parts = absorb(parts, 'Done');
+    expect(partsToAssistantText(parts).match(/Done/g)).toHaveLength(2);
   });
 
   it('does not treat another nested stream as the parent answer', () => {

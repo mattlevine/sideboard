@@ -567,6 +567,43 @@ describe('phone orchestration chats', () => {
     expect(row()).toMatchObject({ needsYou: true, blockedReason: 'codex exited 1', orchestrator: true });
   });
 
+  it('carries the latest turn screenshot path on a Needs you row only', () => {
+    const wt = join(dataDir, 'wt');
+    const thread = createEmptyThread({
+      title: 'shot',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'thread/shot',
+      worktreePath: wt,
+      repoPath: GLOBAL_WORKSPACE_ID,
+      agent: 'claude',
+    });
+    writeThread(thread);
+    const row = () => listPhoneSidebar().orchestration.find((chat) => chat.id === thread.id);
+    updateThread(thread.id, {
+      messages: [
+        { role: 'user', text: 'go', ts: '2026-10-17T00:00:00.000Z' },
+        {
+          role: 'agent',
+          text: 'Which layout?',
+          ts: '2026-10-17T00:00:01.000Z',
+          parts: [{ type: 'tool', id: 't1', name: 'Read', filePath: `${wt}/.context/cli/a.png`, status: 'done' } as never],
+        },
+      ],
+    });
+    expect(row()?.turnImage).toBeUndefined();
+    updateThread(thread.id, {
+      agentBlock: {
+        reason: 'Asked the user: Which layout?',
+        source: 'ask_user',
+        at: '2026-10-17T00:00:02.000Z',
+        onScreen: true,
+        questions: [{ question: 'Which layout?', options: [{ label: 'A' }, { label: 'B' }] }],
+      },
+    });
+    expect(row()).toMatchObject({ needsYou: true, turnImage: '.context/cli/a.png' });
+  });
+
   it('puts ask, permission, and plan answers on the list without opening the chat', () => {
     const thread = createEmptyThread({
       title: 'needs-you',

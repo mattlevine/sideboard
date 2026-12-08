@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  classifyWorktreeListBadges,
   sidebarParentSelectId,
   sidebarRowAgentBlock,
   worktreeBoardStatus,
 } from '@sideboard/home-board';
 import { worktreeAnchorLabel, workspaceTagsFromGroup } from '@sideboard/worktree-labels';
 import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
+import { useChatPreview } from '../lib/chat-preview-context';
 import { loadThreadDefaults } from '../lib/thread-defaults';
-import { unreadWorktreeKey } from '../lib/unread-worktrees';
+import { isChatUnread, unreadWorktreeKey } from '../lib/unread-worktrees';
 import {
   resolveSidebarChatExpanded,
   SIDEBAR_NEST_MIN_CHATS,
@@ -149,6 +151,12 @@ export function WorktreeSidebarRow({
     }, 120);
   }
 
+  /** A click opened the workspace's chat (or PR): hide the card now so it does not cover it. */
+  function closeGitCardNow() {
+    clearTimer(gitCloseTimer);
+    setGitCardOpenState(false);
+  }
+
   useEffect(() => {
     return () => {
       clearTimer(gitCloseTimer);
@@ -160,8 +168,12 @@ export function WorktreeSidebarRow({
   }, [active]);
 
   const orch = primary.sourceType === 'orchestration';
+  const preview = useChatPreview();
+  const chatPreviewProps = orch ? preview.trigger(primary.id, { prefer: 'right' }) : {};
   const dirty = !orch && loaded && Boolean(stat?.dirty);
   const block = sidebarRowAgentBlock(group, { active, selectedId });
+  // Same badge as this row's title pill; the workspace card and each chat's hover card show it too.
+  const prBadge = classifyWorktreeListBadges(group, githubLogin ?? '', reviewLabel ?? '')[0] ?? null;
   const expandKey = groupKey?.trim() || unreadWorktreeKey(primary);
   const nestMin = orch ? 1 : SIDEBAR_NEST_MIN_CHATS;
   const expanded = resolveSidebarChatExpanded({
@@ -231,21 +243,34 @@ export function WorktreeSidebarRow({
           block ? ' is-blocked' : ''
         }${gitCardOpen ? ' has-hover-card' : ''}`}
         aria-busy={archiving}
-        onMouseEnter={() => {
-          if (!orch && !addOpen && !tagEditorOpen) setGitCardOpen(true);
+        {...chatPreviewProps}
+        onMouseEnter={(e) => {
+          if (orch) chatPreviewProps.onMouseEnter?.(e);
+          else if (!addOpen && !tagEditorOpen) setGitCardOpen(true);
         }}
         onMouseLeave={() => {
-          if (!orch) setGitCardOpen(false);
+          if (orch) chatPreviewProps.onMouseLeave?.();
+          else setGitCardOpen(false);
         }}
         onClick={(e) => {
           if (archiving) return;
+          // Opening the workspace's chat: hide the git hover card at once so it does not cover it.
+          if (!orch) closeGitCardNow();
           const additive = e.metaKey || e.ctrlKey || e.shiftKey;
           if (onParentClick && !additive) {
             onParentClick();
             return;
           }
           if (active && !additive) {
-            if (onActiveClick) onActiveClick();
+            if (onActiveClick) {
+              onActiveClick();
+              return;
+            }
+            // Conductor-style: clicking the open workspace jumps to its oldest unread chat.
+            const nextUnread = [...group]
+              .filter((t) => t.id !== selectedId && isChatUnread(t, { active: false }))
+              .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
+            if (nextUnread) onSelect(nextUnread.id, false);
             else if (collapsedWhileSelected) setCollapsedWhileSelected(false);
             return;
           }
@@ -370,16 +395,19 @@ export function WorktreeSidebarRow({
               thread={primary}
               group={group}
               label={parentTitle}
+              chatOrderKey={expandKey}
+              blockedReason={block?.reason}
+              prBadge={prBadge}
               dirty={dirty}
               loaded={loaded}
               additions={stat?.additions ?? 0}
               deletions={stat?.deletions ?? 0}
               onOpen={() => {
-                setGitCardOpen(false);
+                closeGitCardNow();
                 onSelect(primary.id, false);
               }}
               onOpenPr={() => {
-                setGitCardOpen(false);
+                closeGitCardNow();
                 onOpenPr?.(primary.id);
               }}
               onKeepOpen={setGitCardOpen}
@@ -433,6 +461,7 @@ export function WorktreeSidebarRow({
           onRenameChat={onRenameChat}
           onCloseChat={onCloseChat}
           renderBadge={nestedChatBadge}
+          prBadge={prBadge}
         />
       ) : null}
     </div>

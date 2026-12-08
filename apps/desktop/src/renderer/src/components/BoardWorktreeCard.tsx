@@ -1,0 +1,173 @@
+import type { Thread, Workspace } from '@sideboard-ai/core';
+import { workspaceTagsFromGroup, worktreeDisplayLabelForGroup } from '@sideboard/worktree-labels';
+import { sidebarQuestionThreadId, worktreeAgentBlock, worktreeBoardStatus } from '../lib/home-board';
+import { isWorktreeUnread, latestAgentResponseAt, unreadWorktreeKey } from '../lib/unread-worktrees';
+import { orderWorktreeChatsForKey, pickWorktreeChat } from '../lib/worktree-tabs';
+import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
+import { ChatCard } from './BoardChatCard';
+import { ThreadStatusIcon } from './ThreadStatusIcon';
+import { WorkspaceTags } from './WorkspaceTags';
+import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
+
+/** One workspace on the Board: status, title, PR state, tags, then its chats as rows. */
+
+function relativeTime(iso: string, now = Date.now()): string {
+  const ms = now - new Date(iso).getTime();
+  const mins = Math.floor(ms / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+
+function workspaceName(path: string, workspaces: Workspace[]): string {
+  return workspaces.find((w) => w.path === path)?.name
+    || path.split('/').filter(Boolean).pop()
+    || path;
+}
+
+function worktreeSourceLabel(t: Thread): string | null {
+  if (t.sourceType === 'ticket' || t.sourceType === 'pr') return `${t.sourceType}:${t.sourceRef}`;
+  if (t.sourceType === 'adopt' || t.cowboy) return t.sourceType === 'adopt' ? 'adopt' : 'cowboy';
+  return t.sourceType === 'branch' && t.branchName ? t.branchName : null;
+}
+
+export function WorktreeCard({
+  group,
+  workspaces,
+  selectedId,
+  archiving,
+  canArchive,
+  githubLogin,
+  reviewLabel,
+  onOpenThread,
+  onRefresh,
+  onArchive,
+}: {
+  group: Thread[];
+  workspaces: Workspace[];
+  selectedId: string | null;
+  archiving: boolean;
+  canArchive: boolean;
+  githubLogin: string | null;
+  reviewLabel?: string | null;
+  onOpenThread: (id: string) => void;
+  onRefresh: () => void;
+  onArchive: () => void;
+}) {
+  const oldest = group[0]!;
+  const newest = [...group].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!;
+  const primary = pickWorktreeChat(group, selectedId) ?? oldest;
+  const chats = orderWorktreeChatsForKey(group, unreadWorktreeKey(oldest));
+  const status = worktreeBoardStatus(group);
+  const block = worktreeAgentBlock(group);
+  const repo = workspaceName(oldest.repoPath, workspaces);
+  const label = worktreeDisplayLabelForGroup(group);
+  const unread = isWorktreeUnread(
+    unreadWorktreeKey(primary),
+    latestAgentResponseAt(group),
+    { active: false },
+  );
+  const { stat, loaded } = useWorktreeDirtyStat(
+    primary.id,
+    primary.worktreePath,
+    primary.status,
+    primary.repoPath,
+  );
+
+  const dirty = loaded && Boolean(stat?.dirty);
+
+  function openWorktree() {
+    if (!archiving) onOpenThread(sidebarQuestionThreadId(group, primary.id));
+  }
+
+  return (
+    <article
+      className={`board-card board-card-worktree${archiving ? ' is-archiving' : ''}${block ? ' is-blocked' : ''}`}
+      aria-busy={archiving}
+      onClick={openWorktree}
+    >
+      <div className="board-card-top">
+        {archiving ? (
+          <span className="thread-archive-spinner" aria-hidden />
+        ) : (
+          <ThreadStatusIcon
+            status={status}
+            dirty={dirty}
+            dirtyLoaded={loaded}
+            additions={stat?.additions ?? 0}
+            deletions={stat?.deletions ?? 0}
+            unread={unread} blockedReason={block?.reason}
+          />
+        )}
+        <div
+          className="board-open"
+          role="button"
+          tabIndex={archiving ? -1 : 0}
+          aria-label={`Open ${label}`}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              openWorktree();
+            }
+          }}
+        >
+          <div className="thread-title">
+            <span className="thread-title-text">{label}</span>
+            <WorktreePrBadges
+              group={group}
+              viewerLogin={githubLogin}
+              reviewLabel={reviewLabel}
+            />
+          </div>
+          <IssueBlockedLine group={group} />
+          <div className="thread-meta">
+            {archiving
+              ? 'Archiving…'
+              : [
+                  group.length > 1 ? `${group.length} chats` : '1 chat',
+                  worktreeSourceLabel(newest),
+                  repo || null,
+                  relativeTime(newest.updatedAt),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+          </div>
+          {block ? <div className="thread-blocked-reason" title={block.reason}>{block.reason}</div> : null}
+          <WorkspaceTags tags={workspaceTagsFromGroup(group)} board />
+        </div>
+      </div>
+      {canArchive && (
+        <div className="board-archive-row" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="board-archive-worktree"
+            disabled={archiving}
+            title="Archive this workspace — all chats move to Settings → History"
+            onClick={(e) => {
+              e.stopPropagation();
+              onArchive();
+            }}
+          >
+            {archiving ? 'Archiving…' : 'Archive'}
+          </button>
+        </div>
+      )}
+      <div className={`board-card-chats${group.length > 3 ? ' is-scrollable' : ''}`}>
+        {chats.map((chat) => (
+          <ChatCard
+            key={chat.id}
+            thread={chat}
+            archiving={archiving}
+            onOpenThread={onOpenThread}
+            onRefresh={onRefresh}
+            solo={group.length === 1}
+            workspaceTitle={label}
+          />
+        ))}
+      </div>
+    </article>
+  );
+}

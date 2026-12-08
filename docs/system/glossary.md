@@ -52,10 +52,11 @@ Slack is collaboration, not the remote. **Settings → Collaboration** connects 
 | Register / unregister a repo | `add_project` / `remove_project` |
 | Create isolated checkout + first chat | `create_workspace` |
 | Create a sub-orchestrator that reports to this one | `create_orchestrator` (orchestration only) |
-| Org chart: orchestrators → sub-orchestrators → workspaces | `list_org` (orchestration only) |
 | Home Kanban (one card per workspace) | `list_board` |
 | List / read chats | `list_chats` / `get_chat` |
 | Steer a chat | `send_to_chat` |
+| Every orchestrator (sub-orchestrators with reportsTo) and the workspaces it owns | `list_org` (orchestration only) |
+| Tell another orchestrator something without starting its turn | `note_orchestrator` (orchestration only) |
 | Wait for a turn | `wait_for_turn` / `get_turn_result` |
 | Stop a chat | `stop_chat` |
 | Browse Settings → History | `list_archive` |

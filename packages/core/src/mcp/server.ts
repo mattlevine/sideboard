@@ -14,7 +14,7 @@ import {
 } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
 import { createGlobalChat, GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
-import { registerOrgTools } from './org-tools.js';
+import { registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import { sideboardMcpProfile, SIDEBOARD_THREAD_ID_ENV, shouldRegisterMcpWaitForTurn, worktreeMcpToolNames } from './profile.js';
 import {
@@ -914,13 +914,13 @@ export async function startMcpServer(): Promise<void> {
     },
   );
 
-  // Orchestrators (orchestration chats) creating orchestrators. Worktree agents never get these.
+  // Fleet read, peer notes, and sub-orchestrators. Worktree agents never get these.
   registerOrgTools(server, {
     getThread: (id) => orch.getThread(id),
     getThreads: (includeArchived) => orch.getThreads(includeArchived),
+    callerId: process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID,
     createChat: (opts) => createGlobalChat(opts),
     send: (id, prompt) => orch.send(id, prompt, { followUp: 'join' }),
-    envParentId: process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID,
   });
 
   server.tool(
@@ -1067,11 +1067,14 @@ export async function startMcpServer(): Promise<void> {
       const thread = await orch.send(ref, prompt, {
         followUp: force_stop ? 'steer' : 'join',
       });
+      // Another orchestrator's workspace (or a peer orchestrator): say whose, so the caller can note the owner instead.
+      const ownedBy = sendToChatOwnedBy(orch.getThreads(true), process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID, thread.id);
       return mcpJson({
         id: thread.id,
         status: thread.status,
         queueLength: thread.queue.length,
         forceStopped: Boolean(force_stop),
+        ...(ownedBy ? { ownedBy, ownedByNote: `This chat belongs to ${ownedBy.title}. Next time leave its owner a note (note_orchestrator) unless the user asked you to act on it.` } : {}),
       });
     },
   );

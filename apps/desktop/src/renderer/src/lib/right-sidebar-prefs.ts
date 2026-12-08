@@ -247,3 +247,52 @@ export function writeTerminalSplit(
   else delete map[key];
   writeBoolMap(SPLIT_BY_WORKTREE_KEY, map);
 }
+
+const BESIDE_ARTIFACT_KEY = 'sideboard.rightSidebarBesideArtifact';
+
+/**
+ * Keep the workspace sidebar open beside an artifact / schema / files column.
+ * One app-wide layout choice (it depends on the window, not the workspace). Default off:
+ * the sidebar steps aside until the person brings it back once.
+ */
+export function readRightSidebarBesideArtifact(): boolean {
+  try {
+    return localStorage.getItem(BESIDE_ARTIFACT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeRightSidebarBesideArtifact(beside: boolean): void {
+  try {
+    localStorage.setItem(BESIDE_ARTIFACT_KEY, beside ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Whether the workspace sidebar shows. Beside an artifact column it shows only when it
+ * opened by itself for this view (`peek`), or the person keeps it there (`besideArtifact`)
+ * and this workspace's sidebar is open.
+ */
+export function isRightSidebarShown(s: {
+  available: boolean;
+  artifactColumnOpen: boolean;
+  open: boolean;
+  peek: boolean;
+  besideArtifact: boolean;
+}): boolean {
+  if (!s.available) return false;
+  if (!s.artifactColumnOpen) return s.open;
+  return s.peek || (s.besideArtifact && s.open);
+}
+
+/**
+ * Closing the sidebar beside an artifact turns `besideArtifact` off only when that setting
+ * is what was showing it. Closing a sidebar that opened by itself (setup failed, checks red)
+ * leaves the setting alone.
+ */
+export function closeBesideArtifactClearsPref(s: { open: boolean; besideArtifact: boolean }): boolean {
+  return s.besideArtifact && s.open;
+}

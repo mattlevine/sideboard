@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
 import { agentStatus } from './labels';
+import { ToolImage } from './markdown';
 import { rowReason } from './phone-display';
 import {
   PhoneListNeedsYou,
@@ -43,6 +44,8 @@ export type PhoneChat = {
   permission?: PhonePermission | null;
   plan?: PhoneListPlan;
   decision?: PhoneListDecision;
+  /** Needs you only: worktree path of the latest turn's last tool image. Fetched over `media`. */
+  turnImage?: string;
   /** Why the last turn stopped, while the chat is in error. */
   lastError?: string;
 };
@@ -230,12 +233,15 @@ export function ChatRow({
   onArchive,
   onAnswer,
   onDecide,
+  onImage,
 }: {
   chat: PhoneChat;
   onOpen: () => void;
   onArchive: () => void;
   onAnswer?: (chatId: string, text: string, opts?: { planMode: false }) => void;
   onDecide?: (chatId: string, id: string, decision: PhonePermissionDecision) => void;
+  /** Asks the Mac for a worktree image (E2E `media`). Set on Needs you rows only. */
+  onImage?: (chatId: string, path: string) => void;
 }) {
   const needsYou = Boolean(chat.needsYou && chat.blockedReason);
   const [held, setHeld] = useState<PhoneChat | null>(null);
@@ -300,16 +306,22 @@ export function ChatRow({
       ) : null}
     </Pressable>
   );
+  // The latest screenshot, where the person decides. Loads once the row shows; tap for full size.
+  const shot = needsYou && chat.turnImage && onImage ? (
+    <ToolImage chatId={chat.id} path={chat.turnImage} autoLoad small onRequest={(path) => onImage(chat.id, path)} />
+  ) : null;
   if (!inline || !onAnswer || !onDecide) {
     return (
-      <View style={styles.row}>
+      <View style={[styles.row, shot ? rowStyle.stack : null, needsYou && rowStyle.blocked]}>
         {main}
+        {shot}
       </View>
     );
   }
   return (
-    <View style={[styles.row, rowStyle.stack]}>
+    <View style={[styles.row, rowStyle.stack, rowStyle.blocked]}>
       {main}
+      {shot}
       <PhoneListNeedsYou
         chat={view}
         busy={held != null}
@@ -336,6 +348,9 @@ const rowStyle = StyleSheet.create({
     flexDirection: 'column',
     alignItems: 'stretch',
     gap: 10,
+  },
+  // Same as the desktop: the yellow stripe says "waits on you" once; the reason is plain text.
+  blocked: {
     borderLeftWidth: 3,
     borderLeftColor: palette.warn,
   },
@@ -385,40 +400,6 @@ export function HistoryRow({
         <Text style={styles.ghostText}>{pending ? '…' : 'Restore'}</Text>
       </Pressable>
     </View>
-  );
-}
-
-export function TagChip({
-  tag,
-  selected,
-  filtering,
-  remove,
-  onPress,
-}: {
-  tag: string;
-  selected: boolean;
-  filtering: boolean;
-  remove?: boolean;
-  onPress: () => void;
-}) {
-  const label = remove
-    ? `Clear tag ${tag}`
-    : selected
-      ? `Stop filtering by ${tag}`
-      : filtering
-        ? `Also require ${tag}`
-        : `Show workspaces tagged ${tag}`;
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected }}
-      style={[styles.tag, (selected || remove) && styles.tagSelected]}
-    >
-      <Text style={[styles.tagText, (selected || remove) && styles.tagTextSelected]}>{tag}</Text>
-      {remove ? <Text style={styles.tagRemove}>×</Text> : null}
-    </Pressable>
   );
 }
 

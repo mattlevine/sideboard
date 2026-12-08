@@ -7,6 +7,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.374] - 2026-12-07
+
+### Added
+
+- Needs you shows the latest screenshot: the last image a tool read or wrote in that chat's latest turn. On desktop Home it shows on the selected card, with expand to full size. A review row shows it when this Mac already has a chat for that pull request. On the phone, a Needs you row shows one small thumbnail, fetched end-to-end encrypted over the relay; tap it for full size. A file that was deleted shows "Image no longer on this Mac".
+
+## [0.1.373] - 2026-12-06
+
+### Added
+
+- The phone chat shows the images a tool read or wrote in a turn (a computer-use screenshot, a generated PNG) as thumbnails under that reply. Tap one to see it full size. The two newest turns load their last image on their own; the rest load when you tap **Show**. Each image comes from this Mac end-to-end encrypted over the relay. A file that was deleted shows "Image no longer on this Mac". A chat whose last reply is only an image previews as the image's file name in the phone list.
+
+### Changed
+
+- An image over the phone's 1.5 MB limit (most full-display screenshots) is resized on this Mac to a JPEG before it is sent, instead of failing to load on the phone.
+- The desktop chat and the phone use one rule, in core, for which turn images to show.
+
+## [0.1.372] - 2026-12-05
+
+### Changed
+
+- Once you bring the workspace sidebar back beside an artifact, schema, or files column (the right toggle or a header chip), it stays beside later artifacts and across chats. Closing it there goes back to stepping aside. When setup fails, checks turn red, you click a folder link, or the phone opens a file, the sidebar shows for that view only and the setting does not change.
+
+## [0.1.371] - 2026-12-05
+
+### Changed
+
+- The hover card for a chat in a workspace no longer has a footer. The workspace's spend is gone from it; the transcript runs to the card's bottom edge.
+
+## [0.1.370] - 2026-12-05
+
+### Added
+
+- Images an agent saves in the worktree now show in chat. A markdown image that names a worktree file (a relative path, an absolute path inside the worktree, or a `sideboard://file/` link) renders inline. Images a tool read or wrote that turn show as thumbnails under the tool chips, unless the reply already draws them. Images load as they scroll into view, so a long chat of screenshots opens quickly.
+- The Board's Merged column has **Archive all**, behind a confirm dialog.
+- The sidebar and Board Display menu can group workspaces by tag (**Group: Project / Tag**). A workspace sits under its first tag, with Untagged last.
+
+### Changed
+
+- Desktop design review. The sidebar shows its filter, Display, and add icons only on hover. Idle draws no status mark, an unread reply is an accent dot, the selected row uses a neutral fill, and tags are muted `#tag` text. Awake is a cup icon in the footer.
+- Needs you is a two-pane inbox: "Needs you now", then pull requests waiting on your review under "Can wait". j / k or the arrows move, and Enter opens.
+- The Board columns are headers on the canvas, and a chat inside a workspace card is a row.
+- The right sidebar starts open and remembers when you close it, per workspace. While it is closed, the chat header shows its state as chips (setup, a running script's port, `+N −M`, failing checks, the PR). Archive is an icon until the PR is merged or closed.
+- The phone list matches the desktop. Idle draws nothing, every row that waits on you has the yellow edge (its reason is plain text), workspace tags are muted `#tag` text, and pull requests waiting on your review sit under "Can wait".
+
+### Fixed
+
+- A short sentence the Claude stream repeats after a tool call no longer shows twice.
+
+## [0.1.369] - 2026-12-05
+
+### Changed
+
+- The workspace hover card and the hover card for a chat in a workspace now share one header. The first row has the status icon, title, and last activity. The second row has the agent, the workspace name, its git status (+/− or clean), the PR number, and the same path-to-merge badge as the sidebar row (`new`, `draft`, `pending`, …). The badge opens the PR, or creates a draft PR when there is none.
+- Both hover cards are the same fixed height. The transcript fills the rest of the card, opens at the latest message, and stays there while it finishes rendering. A short chat sits at the bottom edge.
+- Hover-card transcripts line up with the card's header, use a smaller message bubble, and show text one step smaller than the chat view (it still follows the chat text size setting).
+- The workspace hover card no longer has a footer. The chat hover card's footer shows only the workspace's spend; the last activity moved to its header.
+
+### Fixed
+
+- The `sideboard` CLI bundled in Sideboard.app runs again (`sideboard history signals` failed with `Cannot find package 'chalk'`). The release check now runs it from a copy of the packed app.
+
+## [0.1.368] - 2026-12-04
+
+### Changed
+
+- Hovering a chat nested under a workspace in the left sidebar shows the workspace details from the workspace hover card. The top line has the workspace name and its git status (+/− or clean), shown at once from the sidebar row's last count. The bottom has the PR button (or Create PR, which then closes the card), the workspace's spend, and that chat's last activity.
+- Chat hover cards are smaller: 420px wide instead of 560px, with a 280px transcript instead of 380px. This includes the workspace hover card when it shows a chat.
+
+### Fixed
+
+- Tool-call details opened from a chat or workspace hover card now appear above that card, not behind it. Moving the pointer onto them, or clicking inside them, no longer closes the hover card underneath.
+
+## [0.1.367] - 2026-12-04
+
+### Changed
+
+- Clicking a chat link or row closes its hover card, so the chat it opens is not covered. A click before the card appears cancels it. The workspace hover card also closes immediately when you click its row, or open a chat or PR from it.
+- Tool-call details open on hover or keyboard focus only, like the chat preview. A click no longer pins them. They stay open while the pointer is on them, so their text can still be selected and copied.
+
+## [0.1.366] - 2026-12-04
+
+### Added
+
+- Hovering a chat reference shows that chat. This works on `sideboard://chat/…` links, sidebar chat rows, nested agent rows, orchestration rows, Needs you rows, and the orchestrator roster chips. After 300ms a card shows the status, title, agent, branch or PR, and the read-only transcript. It is scrolled to the bottom and follows new output. Clicking the card opens the chat. The workspace hover card shows that workspace's first agent chat. Hover loads no extra transcript beyond the card.
+- Back / Forward between chats: ⌘[ / ⌘], plus arrows beside the sidebar toggle. They are skipped while the editor or terminal has focus. Each chat keeps its scroll position and expanded tool groups for the session.
+- Tool-call details open on hover or keyboard focus, with the same timing as the chat preview. A click pins them. Only one is open at a time.
+- Orchestrator-to-orchestrator notes. `note_orchestrator { to, message }` leaves an information-only note. The recipient reads it in its next turn and sees it as a small line in its transcript. It never starts or steers a turn. `list_org` lists every orchestrator with its goal, status, blocked reason, pending notes, and the workspaces it owns. `send_to_chat` returns `ownedBy` when the target belongs to another orchestrator.
+- Antigravity CLI (`agy acp`) is a third built-in ACP harness, next to Gemini CLI and Copilot CLI. It appears in the agent picker and in Settings → Agents, which has Install (the official install script in Terminal) and Log in. `--agent antigravity` works on the CLI.
+- `sideboard history signals [--since 7d] [--json]` gives a read-only digest of recurring friction in this Mac's chat archive and Dev-script run logs. It covers tool errors, crash-recovered turns, failed chats, usage limits, failed PR checks, run-script exits, and pushback after an agent turn. The daily self-improvement loop has a Local history step that reads it, and only recurring signals count.
+
+### Changed
+
+- A stopped or errored fork or PR stack layer wakes its nearest orchestration ancestor, not only a direct orchestration parent. The same walk follows quota continuations and serves `notify_orchestrator`, `get_orchestrator`, the turn reminder, peers, listener and GitHub-edge routing, and the desktop "Back to main agent" bar. A grandchild's notice names the chat in between.
+- Sidebar scroll: only the orchestrators under the Orchestration row scroll. The Projects label, filter, and tag chips stay fixed while the project list scrolls.
+- `.context/` is ignored as a whole. The `computer_use` screenshot note says the PNG is the full display, so it can show private windows and is never committed or posted as is. A repo with a `pr-images` skill (this one has one) asks before any image leaves the Mac. `read-dev-log.sh` moved to `scripts/`.
+
 ## [0.1.365] - 2026-12-03
 
 ### Added

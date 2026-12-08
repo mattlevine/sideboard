@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
 import {
   normalizeWorktreePath,
   threadDisplayLabel,
@@ -21,7 +21,7 @@ import type { Thread } from '@sideboard-ai/core';
 import { ComposeIcon, FilterIcon, NeedsYouIcon, OrchestrationIcon, OrgChartIcon, PlusIcon } from './Icons';
 import type { AppView } from '../lib/app-view';
 import { useNeedsYouCount } from '../lib/needs-you-reviews';
-import { SidebarViewMenu } from './SidebarViewMenu';
+import { SidebarViewMenu, type SidebarGroupBy } from './SidebarViewMenu';
 import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
 import { isGroupUnread } from '../lib/unread-worktrees';
 import { pickWorktreeChat } from '../lib/worktree-tabs';
@@ -59,6 +59,8 @@ interface Props {
   /** Unregister a project workspace (caller archives threads as needed). */
   onRemoveWorkspace?: (repoPath: string) => void | Promise<void>;
   onToggleSidebar: () => void;
+  /** Back / Forward between chats, beside the toggle. */
+  historyNav?: ReactNode;
   onOpenSettings?: () => void;
   worktreeSort?: WorktreeSortMode;
   onWorktreeSortChange?: (mode: WorktreeSortMode) => void;
@@ -75,6 +77,9 @@ interface Props {
   onAddAgent?: (fromThreadId: string, opts: NewChatTabOptions) => void;
   onSetWorkspaceTags?: (threadId: string, tags: string[]) => void;
 }
+
+const GROUP_BY_KEY = 'sideboard.sidebar.groupBy';
+const UNTAGGED = 'Untagged';
 
 function repoName(repoPath: string): string {
   const parts = repoPath.replace(/\/$/, '').split('/');
@@ -106,6 +111,7 @@ export function Sidebar({
   archivingIds = new Set(),
   onRemoveWorkspace,
   onToggleSidebar,
+  historyNav,
   onOpenSettings,
   worktreeSort = DEFAULT_WORKTREE_SORT,
   onWorktreeSortChange,
@@ -126,6 +132,13 @@ export function Sidebar({
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [tagFilters, setTagFilters] = useState<string[]>([]);
+  const [groupBy, setGroupByState] = useState<SidebarGroupBy>(() =>
+    window.localStorage.getItem(GROUP_BY_KEY) === 'tag' ? 'tag' : 'project',
+  );
+  function setGroupBy(next: SidebarGroupBy) {
+    setGroupByState(next);
+    window.localStorage.setItem(GROUP_BY_KEY, next);
+  }
   const [removeConfirm, setRemoveConfirm] = useState<{
     path: string;
     name: string;
@@ -234,6 +247,23 @@ export function Sidebar({
       ? groupedByRepo.filter((row) => row.groups.length > 0)
       : groupedByRepo;
 
+  /** Group → Tag: each workspace sits under its first tag, untagged last (Paradev-style tag folders). */
+  const tagSections = useMemo(() => {
+    if (groupBy !== 'tag') return [];
+    const byTag = new Map<string, Array<{ group: Thread[]; path: string }>>();
+    for (const { path, groups } of visibleRepos) {
+      for (const group of groups) {
+        const tag = workspaceTagsFromGroup(group)[0] ?? UNTAGGED;
+        const list = byTag.get(tag) ?? [];
+        list.push({ group, path });
+        byTag.set(tag, list);
+      }
+    }
+    return [...byTag.entries()].sort(([a], [b]) =>
+      a === UNTAGGED ? 1 : b === UNTAGGED ? -1 : a.localeCompare(b),
+    );
+  }, [groupBy, visibleRepos]);
+
   const tagChoices = useMemo(() => {
     const tags = workspaceTagChoices(threads);
     const extra = tagFilters.filter(
@@ -251,16 +281,70 @@ export function Sidebar({
     activeChatId: orchActive ? orchSelectedId : null,
   });
 
+  function renderWorktree(group: Thread[], path: string) {
+    const primary =
+      pickWorktreeChat(group, selectedId) ?? group[0]!;
+    const worktreeLabel = worktreeDisplayLabelForGroup(group);
+    const active =
+      view === 'thread' && group.some((t) => t.id === selectedId);
+    const selected =
+      group.some((t) => multiSelected.has(t.id));
+    const archiving = group.some((t) => archivingIds.has(t.id));
+    const unread = isGroupUnread(group, {
+      activeChatId: active ? selectedId : null,
+    });
+    return (
+      <div key={primary.worktreePath} className="worktree-block">
+        <WorktreeSidebarRow
+          primary={primary}
+          group={group}
+          worktreeLabel={worktreeLabel}
+          githubLogin={githubLogin}
+          reviewLabel={reviewLabelForRepo(projectReviewLabels, path)}
+          active={active}
+          selected={selected}
+          selectedId={selectedId}
+          multiSelected={multiSelected}
+          archiving={archiving}
+          unread={unread}
+          onSelect={onSelect}
+          onOpenPr={onOpenPr}
+          onMarkUnread={onMarkUnread}
+          onRenameChat={onRenameChat}
+          onCloseChat={onCloseChat}
+          onAddAgent={onAddAgent}
+          onSetTags={
+            onSetWorkspaceTags
+              ? (tags) => onSetWorkspaceTags(primary.id, tags)
+              : undefined
+          }
+          onFilterTag={toggleTag}
+          selectedTags={tagFilters}
+          showArchive={Boolean(onArchive)}
+          onRequestArchive={(chats) =>
+            runArchive(
+              chats.map((c) => c.id),
+              {
+                title: worktreeLabel,
+                removesWorktree: !primary.cowboy,
+              },
+            )
+          }
+        />
+      </div>
+    );
+  }
+
   return (
     <aside className="sidebar">
       <div className="sidebar-chrome">
         <SidebarToggle side="left" open onClick={onToggleSidebar} />
+        {historyNav}
       </div>
       <div className="sidebar-header">
         <div className="brand">
           <BrandMark size="sm" />
           <span className="brand-name">Sideboard</span>
-          {caffeinateHold?.appCaffeinated ? <CaffeinateBadge /> : null}
           <button
             type="button"
             className="icon-btn brand-create-btn"
@@ -319,14 +403,13 @@ export function Sidebar({
         </nav>
       </div>
 
-      {/* Orchestration scroll area (capped), fixed Projects header, Projects scroll area. */}
       <div className="thread-list">
+        <div className="sidebar-pinned">
         {(!q ||
           globalThreads.length > 0 ||
           'orchestration'.includes(q) ||
           'orchestrators'.includes(q) ||
           'global'.includes(q)) && (
-          <div className="sidebar-pinned">
           <div className="workspace-group sidebar-orchestration">
             {globalThreads.length === 0 || !orchPrimary ? (
               <>
@@ -352,7 +435,6 @@ export function Sidebar({
                     <PlusIcon size={13} />
                   </button>
                 </div>
-                <div className="sidebar-empty-note">No orchestrations yet</div>
               </>
             ) : (
               <div className="worktree-block">
@@ -395,11 +477,12 @@ export function Sidebar({
               </div>
             )}
           </div>
-          </div>
         )}
+        </div>
 
+        {/* Fixed between the two scroll areas: the Projects label, filter and tag chips. */}
         <div className="sidebar-projects-fixed">
-        <div className="projects-header">
+        <div className={`projects-header${visibleRepos.length === 0 ? ' is-empty' : ''}`}>
           <button
             type="button"
             className="section-label projects-label"
@@ -407,7 +490,7 @@ export function Sidebar({
             aria-haspopup="dialog"
             onClick={() => setProjectsOpen(true)}
           >
-            Projects
+            {groupBy === 'tag' ? 'Tags' : 'Projects'}
           </button>
           <div className="projects-actions">
             <button
@@ -424,6 +507,8 @@ export function Sidebar({
               onOwnershipChange={onOwnershipChange}
               sort={worktreeSort}
               onSortChange={onWorktreeSortChange}
+              groupBy={groupBy}
+              onGroupByChange={setGroupBy}
               githubLogin={githubLogin}
             />
             <button
@@ -514,7 +599,20 @@ export function Sidebar({
         {visibleRepos.length === 0 && (
           <div className="empty">{q || tagFilters.length > 0 ? 'Nothing matched' : 'No projects yet'}</div>
         )}
-        {visibleRepos.map(({ path, repoThreads, groups }) => (
+        {groupBy === 'tag'
+          ? tagSections.map(([tag, rows]) => (
+              <div key={tag} className="workspace-group">
+                <div className="workspace-header">
+                  <div className="workspace-label">
+                    <span className="workspace-name-btn workspace-tag-section">
+                      <span className="workspace-name">{tag === UNTAGGED ? tag : `#${tag}`}</span>
+                    </span>
+                  </div>
+                </div>
+                {rows.map(({ group, path }) => renderWorktree(group, path))}
+              </div>
+            ))
+          : visibleRepos.map(({ path, repoThreads, groups }) => (
           <div key={path} className="workspace-group">
             <div className="workspace-header">
               <div className="workspace-label">
@@ -557,60 +655,7 @@ export function Sidebar({
                 <PlusIcon size={13} />
               </button>
             </div>
-            {repoThreads.length === 0 && <div className="sidebar-empty-note">No workspaces yet</div>}
-            {groups.map((group) => {
-              const primary =
-                pickWorktreeChat(group, selectedId) ?? group[0]!;
-              const worktreeLabel = worktreeDisplayLabelForGroup(group);
-              const active =
-                view === 'thread' && group.some((t) => t.id === selectedId);
-              const selected =
-                group.some((t) => multiSelected.has(t.id));
-              const archiving = group.some((t) => archivingIds.has(t.id));
-              const unread = isGroupUnread(group, {
-                activeChatId: active ? selectedId : null,
-              });
-              return (
-                <div key={primary.worktreePath} className="worktree-block">
-                  <WorktreeSidebarRow
-                    primary={primary}
-                    group={group}
-                    worktreeLabel={worktreeLabel}
-                    githubLogin={githubLogin}
-                    reviewLabel={reviewLabelForRepo(projectReviewLabels, path)}
-                    active={active}
-                    selected={selected}
-                    selectedId={selectedId}
-                    multiSelected={multiSelected}
-                    archiving={archiving}
-                    unread={unread}
-                    onSelect={onSelect}
-                    onOpenPr={onOpenPr}
-                    onMarkUnread={onMarkUnread}
-                    onRenameChat={onRenameChat}
-                    onCloseChat={onCloseChat}
-                    onAddAgent={onAddAgent}
-                    onSetTags={
-                      onSetWorkspaceTags
-                        ? (tags) => onSetWorkspaceTags(primary.id, tags)
-                        : undefined
-                    }
-                    onFilterTag={toggleTag}
-                    selectedTags={tagFilters}
-                    showArchive={Boolean(onArchive)}
-                    onRequestArchive={(chats) =>
-                      runArchive(
-                        chats.map((c) => c.id),
-                        {
-                          title: worktreeLabel,
-                          removesWorktree: !primary.cowboy,
-                        },
-                      )
-                    }
-                  />
-                </div>
-              );
-            })}
+            {groups.map((group) => renderWorktree(group, path))}
           </div>
         ))}
         </div>
@@ -720,6 +765,7 @@ export function Sidebar({
         >
           <span className="sidebar-footer-icon gear" aria-hidden />
         </button>
+        {caffeinateHold?.appCaffeinated ? <CaffeinateBadge icon className="sidebar-footer-awake" /> : null}
       </div>
     </aside>
   );

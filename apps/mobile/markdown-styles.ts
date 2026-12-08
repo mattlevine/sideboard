@@ -170,6 +170,9 @@ export const fileChip = {
 export const imageWait = { color: muted, fontSize: 13, marginBottom: 8 };
 export const imageFrame = { marginBottom: 10, borderRadius: 6, overflow: 'hidden' as const, backgroundColor: bg };
 export const imageThumb = { width: '100%' as const, height: 220, backgroundColor: bg };
+/** One small thumbnail on a Needs you row: enough to judge, tap for full size. */
+export const imageFrameSmall = { ...imageFrame, alignSelf: 'flex-start' as const, marginBottom: 0 };
+export const imageThumbSmall = { width: 160, height: 100, backgroundColor: bg };
 export const imageScrim = {
   flex: 1,
   backgroundColor: 'rgba(0,0,0,0.88)',
@@ -178,6 +181,17 @@ export const imageScrim = {
   padding: 16,
 };
 export const imageFull = { width: '100%' as const, height: '80%' as const };
+/** Muted line for a turn screenshot that is loading, gone, or waiting for a tap. */
+export const toolImageRow = { color: muted, fontSize: 13, lineHeight: 18 };
+export const toolImageLoad = {
+  marginBottom: 10,
+  paddingVertical: 10,
+  paddingHorizontal: 12,
+  borderRadius: 6,
+  borderWidth: 1,
+  borderColor: border,
+  backgroundColor: bg,
+};
 
 export const fenceChrome = StyleSheet.create({
   scroll: {

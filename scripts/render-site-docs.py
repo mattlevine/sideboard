@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Render site/docs/_src/*.md into static HTML with marketing chrome."""
+"""Render site/docs/_src/*.md into static HTML with marketing chrome.
+
+Stale: do not run. Its output strips the live chrome (GTM, sideboard.build
+canonical, nav). Hand-edit site/docs/**/index.html to match the markdown.
+"""
 
 from __future__ import annotations
 
@@ -33,7 +37,7 @@ PAGES = {
     "compare.md": {
         "out": "compare/index.html",
         "title": "Compare — Sideboard",
-        "description": "Sideboard vs Conductor, Orca, Superset, Multica, and the single-harness phone remotes.",
+        "description": "Sideboard vs Conductor, Orca, Paradev, the Codex app, and Claude Code Remote Control.",
         "h1": "Compare",
     },
     "security.md": {

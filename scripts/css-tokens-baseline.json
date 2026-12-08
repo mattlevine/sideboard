@@ -1,0 +1,10 @@
+{
+  "apps/desktop/src/renderer/src/styles/chat-preview.css": {
+    "colors": 1,
+    "fontPx": 0
+  },
+  "apps/desktop/src/renderer/src/styles/global.css": {
+    "colors": 381,
+    "fontPx": 25
+  }
+}

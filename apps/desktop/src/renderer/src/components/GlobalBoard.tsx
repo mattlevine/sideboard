@@ -1,9 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { OrchestratorRuntime, Thread, Workspace } from '@sideboard-ai/core';
-import {
-  normalizeWorktreePath, workspaceTagsFromGroup,
-  worktreeDisplayLabelForGroup,
-} from '@sideboard/worktree-labels';
+import { normalizeWorktreePath, worktreeDisplayLabelForGroup } from '@sideboard/worktree-labels';
 import {
   BOARD_COLUMN_DEFS,
   BOARD_PAGE_SIZE,
@@ -14,9 +11,6 @@ import {
   listNeedsYouChats,
   needsYouReviewChatId,
   visiblePage,
-  sidebarQuestionThreadId,
-  worktreeAgentBlock,
-  worktreeBoardStatus,
   worktreeMatchesOwnership,
   reviewLabelForRepo,
   type BoardColumnId,
@@ -24,20 +18,11 @@ import {
   type NeedsYouReviewPr,
   type WorktreeSortMode,
 } from '../lib/home-board';
-import { WorktreeSortSelect } from './WorktreeSortSelect';
-import {
-  isWorktreeUnread,
-  latestAgentResponseAt,
-  unreadWorktreeKey,
-} from '../lib/unread-worktrees';
-import { orderWorktreeChatsForKey, pickWorktreeChat } from '../lib/worktree-tabs';
-import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
-import { ThreadStatusIcon } from './ThreadStatusIcon';
-import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
-import { ChatCard } from './BoardChatCard';
+import { SidebarViewMenu } from './SidebarViewMenu';
 import { NeedsYouList } from './NeedsYouList';
-import { WorkspaceTags } from './WorkspaceTags';
+import { WorktreeCard } from './BoardWorktreeCard';
 import { RefreshIcon } from './Icons';
+import { ConfirmDialog } from './ConfirmDialog';
 import { pullNeedsYouReviews, useNeedsYouReviews } from '../lib/needs-you-reviews';
 
 interface Props {
@@ -57,28 +42,12 @@ interface Props {
   worktreeSort?: WorktreeSortMode;
   onWorktreeSortChange?: (mode: WorktreeSortMode) => void;
   ownership?: BoardOwnershipFilter;
+  onOwnershipChange?: (filter: BoardOwnershipFilter) => void;
   githubLogin?: string | null;
   projectReviewLabels?: Record<string, string>;
   leftSidebarToggle?: ReactNode;
   /** Show the Needs you list (sidebar → Needs you) instead of the Board columns. */
   needsYouOpen?: boolean;
-}
-
-function relativeTime(iso: string, now = Date.now()): string {
-  const ms = now - new Date(iso).getTime();
-  const mins = Math.floor(ms / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 48) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
-
-
-function workspaceName(path: string, workspaces: Workspace[]): string {
-  return workspaces.find((w) => w.path === path)?.name
-    || path.split('/').filter(Boolean).pop()
-    || path;
 }
 
 export function GlobalBoard({
@@ -96,12 +65,14 @@ export function GlobalBoard({
   worktreeSort = DEFAULT_WORKTREE_SORT,
   onWorktreeSortChange,
   ownership = 'all',
+  onOwnershipChange,
   githubLogin = null,
   projectReviewLabels = {},
   leftSidebarToggle,
   needsYouOpen = false,
 }: Props) {
   const [shownByCol, setShownByCol] = useState<Partial<Record<BoardColumnId, number>>>({});
+  const [archiveMergedOpen, setArchiveMergedOpen] = useState(false);
   const reviews = useNeedsYouReviews();
 
   const allWorktrees = useMemo(
@@ -165,17 +136,35 @@ export function GlobalBoard({
     return `${visible} of ${total}`;
   }
 
-  function requestArchive(group: Thread[]) {
+  function archiveGroup(group: Thread[]): Promise<void> {
     const primary = group[0];
-    if (!primary) return;
-    void Promise.resolve(
+    if (!primary) return Promise.resolve();
+    return Promise.resolve(
       onArchive(group.map((t) => t.id), {
         title: worktreeDisplayLabelForGroup(group),
         removesWorktree: !primary.cowboy,
       }),
-    ).catch((err: unknown) => {
+    );
+  }
+
+  function requestArchive(group: Thread[]) {
+    void archiveGroup(group).catch((err: unknown) => {
       window.alert(err instanceof Error ? err.message : String(err));
     });
+  }
+
+  /** One action for the whole Merged column instead of a button on every card. */
+  async function archiveAllMerged() {
+    setArchiveMergedOpen(false);
+    for (const group of byColumn.done) {
+      if (group.some((t) => archivingIds.has(t.id))) continue;
+      try {
+        await archiveGroup(group);
+      } catch (err) {
+        window.alert(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
   }
 
   return (
@@ -216,10 +205,14 @@ export function GlobalBoard({
           ) : null}
         </span>
         <div className="actions">
-          {!needsYouOpen && onWorktreeSortChange ? (
-            <WorktreeSortSelect
-              value={worktreeSort}
-              onChange={onWorktreeSortChange}
+          {!needsYouOpen ? (
+            // Same Show + Sort control as the sidebar's Projects header (one Display control, Linear-style).
+            <SidebarViewMenu
+              ownership={ownership}
+              onOwnershipChange={onOwnershipChange}
+              sort={worktreeSort}
+              onSortChange={onWorktreeSortChange}
+              githubLogin={githubLogin}
             />
           ) : null}
           <button
@@ -286,6 +279,16 @@ export function GlobalBoard({
                     <header className="board-column-header">
                       <h3>{col.title}</h3>
                       <span className="thread-meta">{countLabel(page.visible.length, total)}</span>
+                      {col.id === 'done' && total > 0 ? (
+                        <button
+                          type="button"
+                          className="board-column-action"
+                          title="Archive every merged workspace — chats move to Settings → History"
+                          onClick={() => setArchiveMergedOpen(true)}
+                        >
+                          Archive all
+                        </button>
+                      ) : null}
                     </header>
                     <div className="board-column-cards">
                       {page.visible.map((group) => {
@@ -341,152 +344,15 @@ export function GlobalBoard({
           </div>
         </div>
       )}
+      {archiveMergedOpen ? (
+        <ConfirmDialog
+          title={`Archive ${byColumn.done.length} merged workspace${byColumn.done.length === 1 ? '' : 's'}?`}
+          message="Their worktrees are removed and the chats move to Settings → History."
+          confirmLabel="Archive all"
+          onConfirm={() => void archiveAllMerged()}
+          onCancel={() => setArchiveMergedOpen(false)}
+        />
+      ) : null}
     </section>
   );
 }
-
-
-function worktreeSourceLabel(t: Thread): string | null {
-  if (t.sourceType === 'ticket' || t.sourceType === 'pr') return `${t.sourceType}:${t.sourceRef}`;
-  if (t.sourceType === 'adopt' || t.cowboy) return t.sourceType === 'adopt' ? 'adopt' : 'cowboy';
-  return t.sourceType === 'branch' && t.branchName ? t.branchName : null;
-}
-
-function WorktreeCard({
-  group,
-  workspaces,
-  selectedId,
-  archiving,
-  canArchive,
-  githubLogin,
-  reviewLabel,
-  onOpenThread,
-  onRefresh,
-  onArchive,
-}: {
-  group: Thread[];
-  workspaces: Workspace[];
-  selectedId: string | null;
-  archiving: boolean;
-  canArchive: boolean;
-  githubLogin: string | null;
-  reviewLabel?: string | null;
-  onOpenThread: (id: string) => void;
-  onRefresh: () => void;
-  onArchive: () => void;
-}) {
-  const oldest = group[0]!;
-  const newest = [...group].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!;
-  const primary = pickWorktreeChat(group, selectedId) ?? oldest;
-  const chats = orderWorktreeChatsForKey(group, unreadWorktreeKey(oldest));
-  const status = worktreeBoardStatus(group);
-  const block = worktreeAgentBlock(group);
-  const repo = workspaceName(oldest.repoPath, workspaces);
-  const label = worktreeDisplayLabelForGroup(group);
-  const unread = isWorktreeUnread(
-    unreadWorktreeKey(primary),
-    latestAgentResponseAt(group),
-    { active: false },
-  );
-  const { stat, loaded } = useWorktreeDirtyStat(
-    primary.id,
-    primary.worktreePath,
-    primary.status,
-    primary.repoPath,
-  );
-
-  const dirty = loaded && Boolean(stat?.dirty);
-
-  function openWorktree() {
-    if (!archiving) onOpenThread(sidebarQuestionThreadId(group, primary.id));
-  }
-
-  return (
-    <article
-      className={`board-card board-card-worktree${archiving ? ' is-archiving' : ''}${block ? ' is-blocked' : ''}`}
-      aria-busy={archiving}
-      onClick={openWorktree}
-    >
-      <div className="board-card-top">
-        {archiving ? (
-          <span className="thread-archive-spinner" aria-hidden />
-        ) : (
-          <ThreadStatusIcon
-            status={status}
-            dirty={dirty}
-            dirtyLoaded={loaded}
-            additions={stat?.additions ?? 0}
-            deletions={stat?.deletions ?? 0}
-            unread={unread} blockedReason={block?.reason}
-          />
-        )}
-        <div
-          className="board-open"
-          role="button"
-          tabIndex={archiving ? -1 : 0}
-          aria-label={`Open ${label}`}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              openWorktree();
-            }
-          }}
-        >
-          <div className="thread-title">
-            <span className="thread-title-text">{label}</span>
-            <WorktreePrBadges
-              group={group}
-              viewerLogin={githubLogin}
-              reviewLabel={reviewLabel}
-            />
-          </div>
-          <IssueBlockedLine group={group} />
-          <div className="thread-meta">
-            {archiving
-              ? 'Archiving…'
-              : [
-                  group.length > 1 ? `${group.length} chats` : '1 chat',
-                  worktreeSourceLabel(newest),
-                  repo || null,
-                  relativeTime(newest.updatedAt),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-          </div>
-          {block ? <div className="thread-blocked-reason" title={block.reason}>{block.reason}</div> : null}
-          <WorkspaceTags tags={workspaceTagsFromGroup(group)} board />
-        </div>
-      </div>
-      {canArchive && (
-        <div className="board-archive-row" onClick={(e) => e.stopPropagation()}>
-          <button
-            type="button"
-            className="board-archive-worktree"
-            disabled={archiving}
-            title="Archive this workspace — all chats move to Settings → History"
-            onClick={(e) => {
-              e.stopPropagation();
-              onArchive();
-            }}
-          >
-            {archiving ? 'Archiving…' : 'Archive workspace'}
-          </button>
-        </div>
-      )}
-      <div className={`board-card-chats${group.length > 3 ? ' is-scrollable' : ''}`}>
-        {chats.map((chat) => (
-          <ChatCard
-            key={chat.id}
-            thread={chat}
-            archiving={archiving}
-            onOpenThread={onOpenThread}
-            onRefresh={onRefresh}
-            solo={group.length === 1}
-            workspaceTitle={label}
-          />
-        ))}
-      </div>
-    </article>
-  );
-}
-

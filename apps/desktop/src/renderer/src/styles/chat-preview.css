@@ -1,0 +1,179 @@
+/* Hover cards (chat-reference preview). Dark-only, :root tokens. */
+
+/* Chat hover card and workspace hover card (with a chat) are this tall. The transcript fills
+   what the header leaves. WorktreeEditCard places itself with the same number. */
+:root {
+  --chat-hover-card-height: 380px;
+}
+
+.hover-card {
+  position: fixed;
+  z-index: 10060;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 16px);
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  -webkit-app-region: no-drag;
+}
+
+.chat-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 12px 12px 10px;
+}
+
+.hover-card.chat-preview-card {
+  height: var(--chat-hover-card-height);
+}
+
+.chat-preview-card > .chat-preview {
+  flex: 1 1 auto;
+}
+
+.chat-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-preview-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.chat-preview-age {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-preview-blocked {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--blocked) 12%, transparent);
+  color: var(--blocked);
+  font-size: var(--text-sm);
+}
+
+.chat-preview-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.chat-preview-progress > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-preview-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.chat-preview-meta-item {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-preview-meta > * + .chat-preview-meta-item::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--muted-dim);
+}
+
+/* A click anywhere in the card opens the chat. */
+.chat-preview.is-clickable {
+  cursor: pointer;
+}
+
+/* The chat itself (same .chat-scroll > .chat as the chat view). Fills the fixed-height card; a long
+   chat opens scrolled to its end, a short one reads from the top with the spare room below it. Text is a step under the chat view's (follows the chat text scale) so it
+   never outranks the card's title. */
+.chat-scroll.chat-preview-transcript {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0 -12px -10px;
+  border-top: 1px solid var(--border-subtle);
+  --font-size-chat: calc(var(--font-size-ui) * var(--chat-text-scale) * 0.8);
+}
+
+.chat-preview-transcript.is-clickable {
+  cursor: pointer;
+}
+
+/* The workspace hover card: below the head (card gap 6px + 2px), running to the card's bottom edge. */
+.chat-scroll.chat-preview-transcript.is-inset {
+  margin: 2px -12px -12px;
+}
+
+.chat-preview-transcript > .chat {
+  overscroll-behavior: contain;
+  /* Same 12px edge as the card's header: bubble outline and reply text line up with it. */
+  padding: 12px;
+  gap: 8px;
+}
+
+/* Hover-card scale for the chat view's messages (the chat view itself is unchanged). */
+.chat-preview-transcript .msg.user {
+  padding: 6px 12px;
+  border-radius: 14px;
+}
+
+.chat-preview-transcript .msg.agent {
+  padding: 2px 0 0;
+}
+
+.chat-preview-empty {
+  margin: 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+/* Back / Forward between chats, beside the sidebar toggle. */
+.chat-history-nav {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 4px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.chat-history-nav .sidebar-toggle:disabled {
+  opacity: 0.35;
+  background: transparent;
+  cursor: default;
+}
+
+/* Sidebar chat card: the workspace card's git line (WorktreeCardParts). The column's gap spaces it. */
+.chat-preview > .worktree-hover-card-top {
+  margin-bottom: 0;
+}

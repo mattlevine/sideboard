@@ -7,6 +7,7 @@ import { readTurnLiveParts } from '../store/turn-live.js';
 import type { RemoteAskQuestion } from './protocol.js';
 import { encodePhoneControl, phoneAskQuestions, readPhoneThread, type PhoneControlReply } from './phone-chats.js';
 import { phoneArtifactText } from './phone-artifact.js';
+import { toolImagePaths } from '../agents/tool-images.js';
 import { phoneMcpApps } from './phone-mcp-ui.js';
 import {
   PHONE_STREAM_FLUSH_MS,
@@ -181,11 +182,13 @@ export function emitChatTurn(
   });
   const agent = [...thread.messages].reverse().find((m) => m.role === 'agent');
   const apps = phoneMcpApps(thread.agent, agent?.parts);
+  const images = toolImagePaths(agent?.parts, thread.worktreePath, agent?.text ?? '');
   emitControl(opts, {
     op: 'assistant',
     chatId,
     text: phoneArtifactText(reply.trim(), agent?.parts),
     ...(apps.length ? { apps } : {}),
+    ...(images.length ? { images } : {}),
   });
 }
 

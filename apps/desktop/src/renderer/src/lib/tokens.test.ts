@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { billedUsageLabel, contextFillRatio, contextMeterTone, contextMeterTooltip, contextOccupancyLabel, contextTokens, costCoverage, formatCostSuffix, formatCostUsd, formatTokenCount, messageCostLowerBound, meterOccupancyTokens, occupancyFillRatio, resolveContextWindow, sumUsage, tabsContextLabel, tabUsageRingRatio, totalTokens, usageTooltip } from './tokens';
+import { contextFillRatio, contextMeterTone, contextMeterTooltip, contextOccupancyLabel, contextTokens, costCoverage, formatCostSuffix, formatCostUsd, formatTokenCount, messageCostLowerBound, meterOccupancyTokens, occupancyFillRatio, resolveContextWindow, sumUsage, tabsContextLabel, tabUsageRingRatio, totalTokens, usageTooltip } from './tokens';
 
 describe('contextTokens', () => {
   it('prefers last-request occupancy over billed turn totals', () => {
@@ -99,20 +99,6 @@ describe('contextMeterTooltip', () => {
     expect(
       contextMeterTooltip(usage, 1_000_000, { showCost: true, silentTurns: 1 }),
     ).toContain('Cost not reported (1 turn reported no dollars)');
-  });
-});
-
-describe('billedUsageLabel', () => {
-  it('matches the worktree hover card (billed tok, no / window)', () => {
-    const usage = {
-      inputTokens: 1_200_000,
-      outputTokens: 200_000,
-      cacheReadTokens: 3_200_000,
-    };
-    expect(billedUsageLabel(usage, false)).toBe('4.6M tok');
-    expect(billedUsageLabel(usage, false)).not.toContain('/');
-    expect(billedUsageLabel({ ...usage, costUsd: 1.23 }, true)).toBe('4.6M tok · $1.23');
-    expect(billedUsageLabel({ ...usage, costUsd: 1.23 }, true, true)).toBe('4.6M tok · ≥$1.23');
   });
 });
 

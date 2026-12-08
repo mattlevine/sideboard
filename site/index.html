@@ -8,11 +8,11 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 })(window,document,'script','dataLayer','GTM-WHGVCBFR');</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sideboard — orchestrate a fleet of coding agents on your Mac</title>
-<meta name="description" content="An agent development environment. Run Claude Code, Codex, OpenCode, and Cursor in isolated git worktrees. Kanban, local orchestration, a phone app, CLI, and MCP — on this Mac, not a rented cloud.">
+<title>Sideboard — every coding agent on your Mac, on one board</title>
+<meta name="description" content="Run Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor) side by side on your Mac, each task in its own git worktree. One board for every agent, an agent that manages the others, and a phone app to check in. Your code stays on your Mac. Open source.">
 <link rel="canonical" href="https://www.sideboard.build/">
-<meta property="og:title" content="Sideboard — orchestrate a fleet of coding agents on your Mac">
-<meta property="og:description" content="An agent development environment. Parallel agents on this Mac. A board, an orchestrator, and a phone app, CLI, and MCP so you can reach them. Local-first, Apache-2.0.">
+<meta property="og:title" content="Sideboard — every coding agent on your Mac, on one board">
+<meta property="og:description" content="Conductor started moving agent orchestration into a paid cloud, so we built a local one. Every coding agent on your Mac, on one board. Open source.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Sideboard">
 <meta property="og:locale" content="en_US">
@@ -22,8 +22,8 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta property="og:image:width" content="2718">
 <meta property="og:image:height" content="1676">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Sideboard — orchestrate a fleet of coding agents on your Mac">
-<meta name="twitter:description" content="An agent development environment. Parallel agents on this Mac. A board, an orchestrator, and a phone app, CLI, and MCP so you can reach them. Local-first, Apache-2.0.">
+<meta name="twitter:title" content="Sideboard — every coding agent on your Mac, on one board">
+<meta name="twitter:description" content="Conductor started moving agent orchestration into a paid cloud, so we built a local one. Every coding agent on your Mac, on one board. Open source.">
 <meta name="twitter:image" content="https://www.sideboard.build/board.png">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="/favicon.png">
@@ -58,7 +58,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       "url": "https://www.sideboard.build/",
       "downloadUrl": "https://download.sideboard.build/Sideboard-latest-arm64.dmg",
       "image": "https://www.sideboard.build/board.png",
-      "description": "An agent development environment. Run Claude Code, Codex, OpenCode, and Cursor in isolated git worktrees. Kanban, local orchestration, a phone app, CLI, and MCP — on this Mac, not a rented cloud.",
+      "description": "An agent development environment (ADE) for your Mac. Run Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor) side by side, each task in its own git worktree. One board for every agent, an agent that manages the others, and a phone app to check in. Your code stays on your Mac.",
       "license": "https://www.apache.org/licenses/LICENSE-2.0",
       "offers": {
         "@type": "Offer",
@@ -82,23 +82,15 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           "name": "How is this different from Orca?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Cursor. attach returns to the harness session."
+            "text": "Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Grok Build. attach drops you back into the same agent session in your terminal."
           }
         },
         {
           "@type": "Question",
-          "name": "How is this different from Multica?",
+          "name": "How is this different from Paradev?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Multica is an issue tracker where named agents are assignees. A daemon on a computer you connect runs the CLI, and a server — theirs, or one you host — keeps the issue, the comments, and the run transcript. Sideboard does not put a server between you and the checkout. The workspace is the git worktree on this Mac, several chats share it, and another agent can drive the fleet over MCP."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How is this different from Superset?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Superset is the same shape: a task gets its own git worktree, and many CLI harnesses run there. The docs now call it Paradev. Its MCP is hosted at api.superset.sh, and the sign-in is an organization. Sideboard’s MCP is a local stdio server on this Mac."
+            "text": "Paradev (formerly Superset) is the same shape: a task gets its own git worktree, and many CLI harnesses run there. Its MCP is hosted at api.superset.sh, and the sign-in is an organization. Sideboard’s MCP is a local stdio server on this Mac."
           }
         },
         {
@@ -114,7 +106,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           "name": "Do I pay Sideboard for models?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. Bring the Claude, Codex, OpenCode, Cursor, Gemini CLI, or Copilot CLI subscriptions you already have. Sideboard is Apache-2.0. The desktop and CLI are free. You are not renting a sandbox from us."
+            "text": "No. Bring the Claude, Codex, OpenCode, Grok Build (formerly Cursor), Gemini CLI, or Copilot CLI subscriptions you already have. Sideboard is Apache-2.0. The desktop and CLI are free. You are not renting a sandbox from us."
           }
         },
         {
@@ -159,8 +151,8 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 
 <section class="hero wrap">
   <span class="eyebrow">Local-first · Apache-2.0 · Bring your own subscriptions</span>
-  <h1>Orchestrate a fleet of coding agents on your Mac.</h1>
-  <p class="lede">An agent development environment. Isolated git worktrees for Claude Code, Codex, OpenCode, and Cursor. A kanban of the whole fleet. An orchestrator that can drive it. A phone app, CLI, and MCP so you can reach this machine — without a cloud workspace.</p>
+  <h1>Every coding agent on your Mac, on one board.</h1>
+  <p class="lede">When Conductor started moving agent orchestration into a paid cloud, we built a local one. Run Claude Code, Codex, OpenCode, and Grok Build side by side, each task in its own git worktree. Watch them all on one board, let an agent manage the rest, and check in from your phone. Your code stays on your Mac.</p>
   <div class="cta-row">
     <a class="btn btn-primary btn-lg" href="https://download.sideboard.build/Sideboard-latest-arm64.dmg">
       <svg class="btn-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -177,8 +169,8 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <figure class="shot">
   <div class="shot-frame">
     <div class="shot-swap">
-      <img class="shot-a" src="desktop.png?v=4" width="2720" height="1720" alt="Sideboard desktop — a worktree chat with the agent thread, the timeline it opened in the side column, and the branch changes on the far right">
-      <img class="shot-b" src="board.png?v=5" width="2720" height="1720" alt="Sideboard board — workspaces across New, Draft, Review, Approved, and Merged, with more than one agent on a checkout">
+      <img class="shot-a" src="desktop.png?v=5" width="2720" height="1720" alt="Sideboard desktop — a worktree chat with the agent thread, the timeline it opened in the side column, and the branch changes on the far right">
+      <img class="shot-b" src="board.png?v=6" width="2720" height="1720" alt="Sideboard board — workspaces across New, Draft, Review, Approved, and Merged, with more than one agent on a checkout">
     </div>
   </div>
   <figcaption class="shot-cap shot-swap-caps">
@@ -200,7 +192,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       <figcaption><strong>Desktops</strong> Pick the Mac you paired.</figcaption>
     </figure>
     <figure>
-      <img src="phone/fleet.png?v=8" width="1206" height="2622" alt="Phone list: the orchestrator question in Needs you at the top, then the sideboard workspaces, with api-auth pending review">
+      <img src="phone/fleet.png?v=9" width="1206" height="2622" alt="Phone list: the orchestrator question in Needs you at the top, then the sideboard workspaces, with api-auth pending review">
       <figcaption><strong>Fleet</strong> Needs you sits at the top.</figcaption>
     </figure>
     <figure>
@@ -224,7 +216,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     <span class="agent-chip">Claude Code</span>
     <span class="agent-chip">Codex</span>
     <span class="agent-chip">OpenCode</span>
-    <span class="agent-chip">Cursor</span>
+    <span class="agent-chip">Grok Build</span>
     <span class="agent-chip">Brightsy</span>
   </div>
 </section>
@@ -247,7 +239,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
         <p>Status, live output, and fan-out across every thread. More than one agent can share a workspace, and every workspace sits on one board. Columns follow the work: New, Draft, Review, Approved, Merged.</p>
       </div>
       <div class="shot-frame">
-        <img src="board.png?v=5" width="2720" height="1720" alt="Sideboard global board — workspaces across New, Draft, Review, Approved, and Merged, with more than one agent on a checkout">
+        <img src="board.png?v=6" width="2720" height="1720" alt="Sideboard global board — workspaces across New, Draft, Review, Approved, and Merged, with more than one agent on a checkout">
       </div>
     </div>
   </div>
@@ -316,8 +308,8 @@ sideboard land &lt;thread&gt;</pre>
     <div>
       <span class="kicker">Why it exists</span>
       <h2>Started as a local port. Kept the rest on this machine.</h2>
-      <p class="sub">When Conductor moved the interesting part of a worktree board into a paid cloud, Sideboard began as an open port of the local loop. Then came the pieces that still belong on this Mac: an orchestration tier, a kanban of the fleet, a phone app so you can reach it from somewhere else, and CLI / MCP so other systems can drive it — without moving the repo off the network you already sit on.</p>
-      <p class="sub"><a href="https://www.conductor.build/">Conductor</a>, now part of Meta, is the Mac board. Its iOS app can drive local workspaces (experimental, same Conductor account). <a href="https://www.onorca.dev/">Orca</a> is an agent development environment (an ADE) with an embedded terminal, browser, and design mode, and it has an orchestration CLI. <a href="https://github.com/superset-sh/superset">Superset</a> is the same worktree shape, with a hosted MCP that signs in to an org. <a href="https://github.com/multica-ai/multica">Multica</a> is the shared issue tracker: named agents, a daemon on your computer, a server that holds the transcript. The Codex app and Claude Code Remote Control each drive one harness. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share a checkout, and <code>attach</code> returns to the harness session.</p>
+      <p class="sub">When Conductor started moving the interesting part of a worktree board into a paid cloud, Sideboard began as an open port of the local loop. Then came the pieces that still belong on this Mac: an orchestration tier, a kanban of the fleet, a phone app so you can reach it from somewhere else, and CLI / MCP so other systems can drive it — without moving the repo off the network you already sit on.</p>
+      <p class="sub"><a href="https://www.conductor.build/">Conductor</a>, now part of Meta, is the Mac board. Its iOS app can drive local workspaces (experimental, same Conductor account). <a href="https://www.onorca.dev/">Orca</a> is an agent development environment (an ADE) with an embedded terminal, browser, and design mode, and it has an orchestration CLI. <a href="https://paradev.com">Paradev</a> (formerly Superset) is the same worktree shape, with a hosted MCP that signs in to an org. The Codex app and Claude Code Remote Control each drive one harness. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share a checkout, and <code>attach</code> returns to the harness session.</p>
     </div>
     <table class="compare">
       <thead>
@@ -330,18 +322,13 @@ sideboard land &lt;thread&gt;</pre>
       <tbody>
         <tr>
           <td>Run N agents in isolated worktrees</td>
-          <td>Conductor, Orca, Superset</td>
+          <td>Conductor, Orca, Paradev</td>
           <td>Yes — on this Mac</td>
         </tr>
         <tr>
           <td>Orchestrate the fleet, agent-visible</td>
           <td>Orca’s CLI, or a hosted MCP</td>
           <td>MCP + global board, local</td>
-        </tr>
-        <tr>
-          <td>Assign an issue to a named agent</td>
-          <td>Multica</td>
-          <td>A checkout on this Mac; the orchestrator assigns chats</td>
         </tr>
         <tr>
           <td>Stay on the corporate VPN</td>
@@ -418,15 +405,11 @@ sideboard land &lt;thread&gt;</pre>
     </details>
     <details>
       <summary>How is this different from Orca?</summary>
-      <p>Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Cursor. <code>attach</code> returns to the harness session.</p>
+      <p>Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Grok Build. <code>attach</code> drops you back into the same agent session in your terminal.</p>
     </details>
     <details>
-      <summary>How is this different from Multica?</summary>
-      <p><a href="https://github.com/multica-ai/multica">Multica</a> is an issue tracker where named agents are assignees. A daemon on a computer you connect runs the CLI, and a server — theirs, or one you host — keeps the issue, the comments, and the run transcript. Sideboard does not put a server between you and the checkout. The workspace is the git worktree on this Mac, several chats share it, and another agent can drive the fleet over MCP.</p>
-    </details>
-    <details>
-      <summary>How is this different from Superset?</summary>
-      <p><a href="https://github.com/superset-sh/superset">Superset</a> is the same shape: a task gets its own git worktree, and many CLI harnesses run there. The docs now call it Paradev. Its MCP is hosted at <code>api.superset.sh</code>, and the sign-in is an organization. Sideboard’s MCP is a local stdio server on this Mac.</p>
+      <summary>How is this different from Paradev?</summary>
+      <p><a href="https://paradev.com">Paradev</a> (formerly Superset) is the same shape: a task gets its own git worktree, and many CLI harnesses run there. Its MCP is hosted at <code>api.superset.sh</code>, and the sign-in is an organization. Sideboard’s MCP is a local stdio server on this Mac.</p>
     </details>
     <details>
       <summary>How is this different from the Codex app and Claude Code Remote Control?</summary>
@@ -434,7 +417,7 @@ sideboard land &lt;thread&gt;</pre>
     </details>
     <details>
       <summary>Do I pay Sideboard for models?</summary>
-      <p>No. Bring the Claude, Codex, OpenCode, Cursor, Gemini CLI, or Copilot CLI subscriptions you already have. Sideboard is Apache-2.0. The desktop and CLI are free. You are not renting a sandbox from us.</p>
+      <p>No. Bring the Claude, Codex, OpenCode, Grok Build (formerly Cursor), Gemini CLI, or Copilot CLI subscriptions you already have. Sideboard is Apache-2.0. The desktop and CLI are free. You are not renting a sandbox from us.</p>
     </details>
     <details>
       <summary>Does it keep running if I close the laptop?</summary>

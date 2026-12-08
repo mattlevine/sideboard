@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { HOVER_CARD_ATTR } from '../lib/use-hover-intent';
+import { useOverlayEscape } from '../lib/use-overlay-escape';
 
 interface MermaidDiagramProps {
   chart: string;
@@ -155,14 +157,7 @@ export function MermaidDiagram({ chart, className = '' }: MermaidDiagramProps) {
     };
   }, [chart, diagramId]);
 
-  useEffect(() => {
-    if (!expanded) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setExpanded(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [expanded]);
+  useOverlayEscape(Boolean(expanded), () => setExpanded(false));
 
   if (loading) {
     return (
@@ -193,6 +188,7 @@ export function MermaidDiagram({ chart, className = '' }: MermaidDiagramProps) {
       createPortal(
         <div
           className="md-mermaid-overlay"
+          {...{ [HOVER_CARD_ATTR]: '' }}
           role="presentation"
           onClick={() => setExpanded(false)}
         >

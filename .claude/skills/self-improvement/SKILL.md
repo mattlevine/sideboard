@@ -6,7 +6,8 @@ description: >-
   the UI are implemented today. UI conventions and coding conventions can
   change the same way. The competition scan, a survey of the supported
   agents and connector CLIs, and X posts and Articles on agent harnesses,
-  orchestrators, and ADEs inform that judgment. Incorporate a dated advance
+  orchestrators, and ADEs inform that judgment. So does recurring friction in
+  this Mac's chat archive (`sideboard history signals`). Incorporate a dated advance
   only when that is the best next step. Each run starts from the last queue
   outcome and names one undone slice of the unfinished Now item, then Next,
   when that slice is still the best next step. Otherwise the one
@@ -27,7 +28,7 @@ description: >-
 
 # Self-improvement
 
-The main thing is the self-improvement loop. `docs/ROADMAP.md` is the default order. Change it when that order is not the best path to make Sideboard as successful as it can be. Judge that from how the code and the UI are implemented today, from the competition scan, from a survey of the supported agents and connector CLIs, and from X posts and X Articles about agent harnesses, orchestrators, and ADEs. Incorporate a dated advance only when that is the best next step. A UI convention or a coding convention can change when keeping it is not the best path.
+The main thing is the self-improvement loop. `docs/ROADMAP.md` is the default order. Change it when that order is not the best path to make Sideboard as successful as it can be. Judge that from how the code and the UI are implemented today, from the competition scan, from a survey of the supported agents and connector CLIs, from X posts and X Articles about agent harnesses, orchestrators, and ADEs, and from recurring friction in this Mac's own chat archive. Incorporate a dated advance only when that is the best next step. A UI convention or a coding convention can change when keeping it is not the best path.
 
 Each run starts from the last queue outcome, reads Now then Next on the default branch, and reads how the code and the UI are implemented. It recommends one undone slice of the first unfinished item that is still the best next step. When that item is not the best path, the one recommendation is a change to the roadmap line: what to rewrite, reorder, or drop, and the better next step. A dated peer fact, or a dated release of a supported agent or CLI, can point at a different item, make incorporating that advance the one slice, or make a marketing change or a prior-call change the one recommendation instead. A day with no new peer fact still recommends the next open slice when that slice is the best path. A skipped or deferred slice stays out until a new fact makes that outcome the wrong product. The loop then takes the next open slice, a roadmap change when that slice is the wrong path, or a change to a UI or coding convention when that convention is in the way.
 
@@ -50,12 +51,13 @@ The local automation fires this in a new Global chat, or a person asks for the d
    - How Sideboard is implemented today, in the code and in the UI. Code: the package table and "Data flow (short)" in `docs/system/architecture.md`, and the coding conventions in `docs/system/conventions.md`. UI: `apps/desktop/src/renderer/src/App.tsx` (the board) and `apps/mobile/App.tsx` (the phone), including the conventions those screens follow. Read the surfaces the next slice would touch. The roadmap is the plan. These files are the implementation.
    Quote that tree. Do not quote a worktree that is not that branch, including the checkout that holds this skill. Leave the main repo checkout unedited. When `site/docs/_src/compare.md` is missing on that branch, say so. Do not invent the file.
 3. `list_schedules`. Find this automation and the previous run's chat id. `get_chat` on that id is a preview. The log file is the record.
+4. Local history. Follow **Local history** below.
 
 `list_projects` names the Sideboard repo for a later `create_workspace`. Do not read the pitch from whichever worktree happens to contain this skill.
 
 ## Who
 
-Start from the peers named in the compare notes: Conductor, Orca (an ADE with an embedded editor, the orchestration CLI, and Orca Bots), Superset / Paradev, the Codex app remote, Claude Code Remote Control, Multica, and local worktree-board clones.
+Start from the peers named in the compare notes: Conductor, Orca (an ADE with an embedded editor, the orchestration CLI, and Orca Bots), Paradev (formerly Superset), the Codex app remote, Claude Code Remote Control, Multica, and local worktree-board clones.
 
 Also look for a product that appeared since the last log entry and does the same job: a fleet of Claude Code, Codex, Cursor, or OpenCode, on git worktrees, with a board, a phone, or a way for another agent to drive the fleet.
 
@@ -93,11 +95,39 @@ Keep a post only when it has an author, a date, a URL, and an insight that bears
 
 An X insight informs the same judgment as the scan. It can support a roadmap-line change, reorder Now or Next, or support a marketing change. It is a dated peer fact only when the author ships that product: a founder or team post about their own release. An opinion alone does not override an open slice that is still the best path.
 
+## Local history
+
+The chats on this Mac are the most direct evidence of what is broken or slow in Sideboard today. Read them as a digest, not as transcripts.
+
+Run the CLI bundled in Sideboard.app, so a stale npm `sideboard` does not matter, and write the output to `.context/cli/`:
+
+```bash
+mkdir -p .context/cli
+"/Applications/Sideboard.app/Contents/Resources/node/bin/node" \
+  "/Applications/Sideboard.app/Contents/Resources/sideboard-mcp/cli-dist/index.js" \
+  history signals --since <window> > .context/cli/history-signals.txt
+```
+
+`<window>` is the date of the last log entry (an ISO date), or `7d` when the log is new. Read that file. Add `--json` only when you need the full sample list. When the bundled CLI has no `history` command (an app older than this skill), say in the report that local history could not be read. That is not a quiet day.
+
+Each signal has an owner, a label, a count, the number of distinct chats, and up to three samples (chat title, repo, short excerpt):
+
+- `sideboard` — a Sideboard MCP tool error, an agent turn that ended early and was recovered, or a failed chat. Sideboard can fix these: a tool that rejects the input agents keep sending, a required argument agents keep omitting, an adapter that keeps stalling.
+- `person` — a person pushed back right after an agent turn. Read the excerpts together. When they repeat one rule, the fix is a sentence in the skill or convention that owns it.
+- `repo` — failed pull request checks or a Dev script that exited with an error.
+- `agent` — the model's own mistakes (an edit string not found). These are not Sideboard's to fix unless a Sideboard prompt, skill, or tool description causes them.
+
+A signal counts when it recurs: two or more chats in this window, or the same label in the previous report's **Local history**. One occurrence is noise. Before you call a signal open, check `origin/main` with `git show` and `git log --since`. A fix may already have landed. Name the commit when it has.
+
+The excerpts are this Mac's private chats. They stay in this chat and in `~/.sideboard/self-improvement.md`. Do not put an excerpt, a chat title, or a repo name into a web search, an X query, the queue `url`, an issue, or a pull request body. A queue row and a pull request may name the signal label and its count.
+
 ## Judge
 
 Sideboard today is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP), without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit. One orchestrator on this Mac can see every chat. The phone is the remote. Slack is collaboration. Skills live in the repo. Compute stays on this Mac. `attach` returns to the harness session. A peer that centers an embedded terminal, browser, or design mode is an ADE with a different wedge. Prefer ADE or agent development environment when naming the category; do not use "agent IDE" as the primary label. Do not write that Sideboard is not an ADE, and do not write that the file editor, the terminal, or the URL preview is absent. That description is the current shape. A recommendation may move it.
 
 Recommend at most one change to Sideboard. Start from the roadmap. Take the first unfinished Now item that still has an open slice, then Next, when that slice is the best next step given how the code and the UI are implemented today. Name the item, for example "Now item 1: Put the phone app in people's hands," and name one undone slice the child can finish in that worktree. The slice is the change, not the whole item. When that slice is not the best path to make Sideboard as successful as it can be, the one recommendation is a change to the roadmap line: what to rewrite, reorder, or drop, and the better next step. When a UI convention or a coding convention is what stands in the way, the one recommendation is `kind: convention`: the current behavior, the better behavior, and the paths. `docs/system/conventions.md` holds the coding conventions. The desktop board and the phone hold the UI conventions. A dated peer fact, or a dated release of a supported agent or CLI, can support that call. It can also point the slice at a different unfinished Now or Next item, make incorporating that advance the one slice, or make a marketing change or a prior-call change the one recommendation. A slice already `skipped` or `deferred` is not the change again until a new dated fact makes that outcome the wrong product. Recommend the next open slice when it is still the best path. Do not call the day quiet because no peer, agent, or CLI shipped today, or because an open item was already first on Now.
+
+A recurring `sideboard` or `person` signal from **Local history** is a dated fact from this Mac, as strong as a peer fact. It can make fixing it the one recommendation ahead of the open roadmap slice when it costs people time every day: a `kind: product` slice whose `files` are the tool, adapter, or host paths that cause it, or a `kind: convention` row when a person keeps restating one rule. Name the label, the count, and the chats in the report. In the queue row, `url` is `""` and `replacement` names the label and the count, not an excerpt. A signal already fixed on `origin/main` is not the recommendation. An `agent` signal alone is not the recommendation.
 
 A Decided item under Now or Next can still be that recommendation. Leave a Decided, Later, Open, or Not building line in place when it is still the best path. Change it when keeping it is not the best path, given how the code and the UI are implemented and how successful Sideboard can be. The recommendation is then a change to that roadmap line: the old line, the new line, and why. It is still one change.
 
@@ -121,11 +151,12 @@ Write the report in the chat, in this order:
 - **Changed.** Product, what shipped, date, and URL. Leave out anything you cannot date or source. These inform which roadmap item the loop picks. The recommendation is the change to Sideboard.
 - **Agents and CLIs.** Each dated advance from the survey: harness or CLI, what shipped, date, URL, and whether `origin/main` already covers it. Leave out anything you cannot date or source. These inform the same judgment as **Changed**. A missing row is not a quiet day.
 - **Read on X.** Each kept post: author handle, date, URL, one-line insight, and the roadmap line or convention it bears on. Name the path used: the X API, WebSearch, or Chrome. Say when the API window was clamped to 7 days. Say when X could not be read. A missing row is not a quiet day.
+- **Local history.** The window, then each recurring signal from the digest: owner, label, count, chats, whether it was in the previous report, and whether `origin/main` already fixes it. Leave out one-off signals and `agent` signals that no Sideboard prompt or tool causes. Say when local history could not be read. A missing row is not a quiet day.
 - **New name.** A product missing from the compare notes. One sentence on its shape, and whether the notes should name it.
 - **Recommendation.** Zero or one. The default is one undone slice of the first unfinished Now item that is still the best next step, then Next, given how the code and the UI are implemented today. Name the item, the slice (for example, Now item 1 as "EAS TestFlight build + install links on `site/index.html` and Settings → Remote," not the whole item), and the repo paths. When that slice is not the best path to make Sideboard as successful as it can be, the recommendation is a change to the roadmap line: the old line, the new line, and why. When a UI convention or a coding convention is in the way, the recommendation is `kind: convention`: name the convention, the current behavior, the better behavior, and the paths. A dated peer fact, or a dated release of a supported agent or CLI, can name a different Now or Next item, make incorporating that advance the one slice, or replace the slice with marketing copy (`README.md`, `site/index.html`, `docs/COMPARE.md`, `site/docs/_src/compare.md`, `site/docs/compare/index.html`), a change to a Later, Open, Decided, or Not building line that is the wrong path, or a change to a prior call. For marketing, name the file, quote the sentence, and write the replacement. For a prior call, name the old call and why it should move. For a roadmap line, quote the old line and write the new one. A stale true sentence qualifies. A quiet day is when no open slice is the best path and no roadmap, marketing, prior-call, or convention change is the better next step. Write that. Do not write that the day is quiet because no peer, agent, or CLI shipped. Do not describe a product recommendation that has no slice. Do not describe a skipped or deferred slice as today's recommendation.
 - **Compare notes.** Use this only when the recommendation is a product change and a compare sentence is also false or stale. Quote it and write the replacement. Name `docs/COMPARE.md`, `site/docs/_src/compare.md`, and `site/docs/compare/index.html`. When the one recommendation is itself that wording change, it belongs under Recommendation.
 
-Append the same report under today's date in `~/.sideboard/self-improvement.md`. Keep prior calls at the top. A recommendation that would change a prior call describes the old line and the proposed line in that day's report only. Do not rewrite the prior-call line until Approve. On Skip or Defer, leave that line as it was. If this run already wrote a provisional line, restore the previous wording before you stop. The rewritten line, once Approve has written it, replaces the seed in this skill on the next run. Do not edit this skill to move a call. Do not commit the log.
+Append the same report under today's date in `~/.sideboard/self-improvement.md`, including **Local history**. That section is the durable record of each signal after History retention strips the old transcripts, and the next run compares against it. Keep prior calls at the top. A recommendation that would change a prior call describes the old line and the proposed line in that day's report only. Do not rewrite the prior-call line until Approve. On Skip or Defer, leave that line as it was. If this run already wrote a provisional line, restore the previous wording before you stop. The rewritten line, once Approve has written it, replaces the seed in this skill on the next run. Do not edit this skill to move a call. Do not commit the log.
 
 Do not edit the compare notes, the README, the homepage, the roadmap, the conventions, or this skill in this turn. Implementation is a separate Approve worktree. Do not open a pull request from this chat.
 

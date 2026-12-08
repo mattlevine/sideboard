@@ -149,6 +149,10 @@ export default defineConfig({
           __dirname,
           '../../packages/core/src/orchestrator/orchestrator-ancestor.ts',
         ),
+        '@sideboard/tool-images': resolve(
+          __dirname,
+          '../../packages/core/src/agents/tool-images.ts',
+        ),
 
       },
     },

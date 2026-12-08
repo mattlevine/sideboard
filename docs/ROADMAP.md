@@ -13,12 +13,12 @@ Two limits on the evidence:
 
 ## What the review found
 
-One checkout per task with several agents in parallel is now a default feature. Conductor, Orca, Superset, Emdash, Cursor's Agents Window, the Codex app, and Claude Code all do it. Multica is a different shape: the board is issues, agents are durable assignees, and a daemon on a connected computer runs the CLI. The control plane is their cloud or a server you host.
+One checkout per task with several agents in parallel is now a default feature. Conductor, Orca, Paradev (formerly Superset), Emdash, Cursor's Agents Window, the Codex app, and Claude Code all do it. Multica is a different shape: the board is issues, agents are durable assignees, and a daemon on a connected computer runs the CLI. The control plane is their cloud or a server you host.
 
 Three things that review had not yet written into [COMPARE.md](COMPARE.md), now recorded there:
 
 1. **The labs ship their own phone remote to your machine.** Codex in the ChatGPT mobile app drives Codex on a connected Mac or SSH host. Claude Code Remote Control does the same for a local Claude session, and Projects can run a thread on your computer. Each covers one harness.
-2. **Peers got agent-driven orchestration.** Orca has a first-party orchestration CLI (runs, tasks, supervised workers, decision gates). Superset has a CLI, a TypeScript SDK, and a hosted MCP. Conductor's MCP and API still reach cloud workspaces only.
+2. **Peers got agent-driven orchestration.** Orca has a first-party orchestration CLI (runs, tasks, supervised workers, decision gates). Paradev (formerly Superset) has a CLI, a TypeScript SDK, and a hosted MCP. Conductor's MCP and API still reach cloud workspaces only.
 3. **Conductor is inside Meta.** Meta bought it on November 4. A shutdown of Conductor Cloud was announced, then withdrawn on November 13. Conductor says a new interface arrives early next year.
 
 What is still Sideboard's:
@@ -36,7 +36,7 @@ What is still Sideboard's:
 | A phone app people can install | Orca (App Store, Android APK), Conductor (iOS), ChatGPT and Claude apps | TestFlight link ships on the site and in Settings → Remote. No App Store or Play listing yet. Source docs remain for contributors. |
 | Push on a relay you host | Orca, Codex, Claude, Multica channels | The Sideboard relay pushes when a chat needs you, a turn finishes, or a chat fails. A custom relay does not. Alerts name the Mac and carry no message text. |
 | Agents keep working with the laptop closed | Orca and Emdash (SSH, your VPS), Codex (Remote SSH), Conductor / Cursor / Claude (their cloud) | Always this Mac. A connected phone keeps it awake with the lid closed on power. |
-| Many harnesses | Orca 27, Emdash 34, Superset "any CLI", Multica 31 | Four hand-written coding harnesses plus Brightsy, plus one ACP adapter (Gemini CLI and Copilot CLI via `acp-harness.ts`, AgentKind `acp`). Item 6 **Done when** met. |
+| Many harnesses | Orca 27, Emdash 34, Paradev "any CLI", Multica 31 | Four hand-written coding harnesses plus Brightsy, plus one ACP adapter (Gemini CLI and Copilot CLI via `acp-harness.ts`, AgentKind `acp`). Item 6 **Done when** met. |
 | Work that starts from an event | Conductor Cloud routines (webhook trigger, per a third-party migration guide), Multica (CI finish, inbox) | Ticket-assigned (and related) event triggers ship on this Mac (PR 424 / event-ticket-assign). GitHub wakes remain information-only. Clock automations remain. A chat can register its own follow-up for CI or a time. Agent-written listeners are still item 7 step 2. Codex automations are clock-only too. |
 | Search across past chats | Orca (transcript search), Conductor (`run_sql`) | Find remains one open chat. MCP `search_chats` and History UIs (Settings → History, phone History) full-text-search stored transcripts (**Done when** met). |
 | Company controls | Conductor Enterprise (provisioning, security controls) | No audit log and no managed policy. Agents run as the local user. |
@@ -97,7 +97,7 @@ Done 2026-11-22 in [COMPARE.md](COMPARE.md), the homepage, and [/docs/compare/](
 
 - Conductor is joining Meta (announcement and TechCrunch, November 4, 2026). The iOS app drives local workspaces: experimental, same Conductor account (changelog 0.92.0, October 23, 2026, and the remote-control doc). A Cloud shutdown was announced with the acquisition and withdrawn November 13 (changelog 0.94.2). The site no longer describes the iOS app as only part of the paid cloud.
 - Orca has an orchestration CLI. Both are ADEs (agent development environments). The difference is the shared checkout, the cross-harness board, and `attach` back to the harness session.
-- Superset is the same worktree shape. Its MCP is hosted at `api.superset.sh` and the token is scoped to an organization. The docs now call the product Paradev, formerly Superset.
+- Paradev (formerly Superset) is the same worktree shape. Its MCP is still hosted at `api.superset.sh` and the token is scoped to an organization.
 - The Codex app and Claude Code Remote Control each drive one harness on a machine you own.
 - Multica is unchanged from the 2026-11-22 read of the public repo and docs (`README`, `VISION`, concepts, agents, squads, inbox, runs, autopilots, issue wakeups, workflows, analytics, providers, daemon, security model).
 
@@ -107,13 +107,13 @@ Done. Settings → Remote lists this account’s Macs and can remove one. Forget
 
 ### 12. Show the work
 
-A worktree turn can drive the app it started with computer use (Settings → Advanced, off by default), and the self-improvement Test section asks the child to exercise the slice before the draft PR. Each screenshot is a PNG under that checkout's `.context/cli/`, and git ignores it. Nothing shows those screenshots to the person who reviews the change: not the desktop chat, the Review tab, Needs you, the phone, or GitHub. They appear only when the agent links one in markdown by hand. Warp's founder [wrote on 2026-12-02](https://x.com/zachlloydtweets/status/2128190678521860411) that every user-facing change at Warp now ships with an agent-generated video, and called a lack of trust in agentic work arguably the biggest blocker to more automation right now.
+A worktree turn can drive the app it started with computer use (Settings → Advanced, off by default), and the self-improvement Test section asks the child to exercise the slice before the draft PR. Each screenshot is a PNG of the full display under that checkout's `.context/cli/`, and git ignores it. On 2026-12-04, the screenshots taken for PR 486 showed private windows behind the Dev app, so a full-display image must never leave this Mac. Before 2026-12-05 nothing showed those screenshots to the person who reviews the change unless the agent linked one in markdown by hand. The desktop chat, the Review tab, the phone chat, and Needs you on Home and the phone now show them. GitHub still does not. Warp's founder [wrote on 2026-12-02](https://x.com/zachlloydtweets/status/2128190678521860411) that every user-facing change at Warp now ships with an agent-generated video, and called a lack of trust in agentic work arguably the biggest blocker to more automation right now.
 
 Steps:
 
-1. **Keep the evidence.** A computer-use screenshot taken in a turn is attached to that turn and shown inline in the desktop chat and in the Review tab, from this Mac. Nothing is uploaded.
-2. **Show it where a person decides.** The Needs you row for a review, and the phone chat for that turn, show the latest screenshot. The phone fetches it end-to-end encrypted over the relay, like other worktree files, so the relay never sees the image.
-3. **Put it on the pull request** only when the person opts in, because that publishes the image to the git host.
+1. **Keep the evidence.** A computer-use screenshot taken in a turn is attached to that turn and shown inline in the desktop chat and in the Review tab, from this Mac. Nothing is uploaded. *Shipped in PR 502 (2026-12-05): the desktop chat and the Review tab show the worktree images a tool read or wrote that turn as thumbnails.*
+2. **Show it where a person decides.** The Needs you row for a review, and the phone chat for that turn, show the latest screenshot. The phone fetches it end-to-end encrypted over the relay, like other worktree files, so the relay never sees the image. *Phone half shipped (2026-12-06): the phone chat shows the same turn images under the reply, from the one rule in core (`agents/tool-images.ts`), fetched over the E2E `media` op when a tap or a recent turn asks for one. Over the relay cap the Mac sends a downsized JPEG. Needs you half shipped (2026-12-07): a Needs you chat row shows the last image a tool touched in that chat's latest turn — the selected card on desktop Home, with expand to full size, and one small thumbnail on the phone row that opens full size on tap. The host sends only the path (core `latestTurnImagePath`), and the bytes load through the worktree `readFile` on desktop and the E2E `media` op on the phone. A review row shows it only when this Mac already has a chat for that pull request. A deleted file reads "Image no longer on this Mac".*
+3. **Put it on the pull request** only when the person opts in, because that publishes the image to the git host. An image that leaves this Mac is cropped to the app window under test, never the full display. The opt-in is a separate ask for each image that shows the exact image, following the repo's `pr-images` skill (`.claude/skills/pr-images/SKILL.md`) when it has one. *Window crop covered (2026-12-08), no tool change needed: an agent's shell under Sideboard inherits Screen Recording, so the CGWindowList id (`.claude/skills/phone-screenshots/window-id.js`) plus `screencapture -x -o -l <id>` writes only that window. `pr-images` step 1 names those commands, and the `computer_use` screenshot message points at `screencapture -l`. The upload stays with the agent following the skill.*
 
 Rules: land stays human-only. Evidence informs a decision; it does not grade risk or merge.
 
@@ -235,7 +235,7 @@ Step 1 left the collapsed headers in the chat. Step 2 is out. Step 3 is Orca nes
 - **Rented cloud sandboxes.** Item 5 is the answer to a closed laptop. The 2027 sketch argues the other way. See open decision 4.
 - **A Sideboard agent or model.** Agents stay plugs.
 - **A Windows or Linux desktop app** before the Linux host in item 5 exists.
-- **A hosted control plane that requires an account.** The local stdio MCP is the difference from Superset and Conductor. The phone relay is the one hosted piece, and it only forwards ciphertext.
+- **A hosted control plane that requires an account.** The local stdio MCP is the difference from Paradev and Conductor. The phone relay is the one hosted piece, and it only forwards ciphertext.
 - **YAML pipelines.** Recurring method stays a committed skill.
 
 ## Decided

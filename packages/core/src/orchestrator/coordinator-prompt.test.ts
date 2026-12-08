@@ -190,11 +190,35 @@ describe('coordinator-prompt', () => {
     expect(text).not.toContain('force_stop: true');
     expect(text).not.toContain('add_project');
     expect(text).not.toContain('set_caffeinate');
-    expect(text.length).toBeLessThan(900);
+    // One short peer line (fleet, ownership, no waking) rides on every turn; the rest is AGENTS.md.
+    expect(text.length).toBeLessThan(1050);
+  });
+
+  it('turn reminder makes every orchestrator a peer: fresh list_org, notes, ownership, no waking', () => {
+    const text = coordinatorTurnReminder({ parentId: 'm-1', goal: 'Phone sync' });
+    expect(text).toContain('Peers: list_org (fresh)');
+    expect(text).toContain('Not your workspace → note_orchestrator its owner');
+    expect(text).toContain('Wake no one unless asked');
+    expect(text).not.toMatch(/Chief of Staff|reporting to|create_orchestrator/);
+  });
+
+  it('turn reminder carries pending peer notes when given', () => {
+    const text = coordinatorTurnReminder({ parentId: 'm-1', peerNotes: 'Peer notes from other orchestrators (1) — x' });
+    expect(text.endsWith('Peer notes from other orchestrators (1) — x')).toBe(true);
+  });
+
+  it('fleet playbook documents peers, list_org, note_orchestrator and ownership', () => {
+    const playbook = COORDINATOR_TOOL_PLAYBOOK;
+    expect(playbook).toContain('list_org');
+    expect(playbook).toContain('note_orchestrator');
+    expect(playbook).toContain('never starts or steers a turn');
+    expect(playbook).toContain('Wake another orchestrator with send_to_chat only when the user asks');
+    expect(playbook).toContain('ownedBy');
+    expect(playbook).not.toMatch(/Chief of Staff/);
   });
 
   it('playbook keeps create_orchestrator for an explicit ask', () => {
-    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/create_orchestrator — only when the user explicitly asks/);
+    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/create_orchestrator — a sub-orchestrator .* only when the user explicitly asks/);
   });
 
   it('turn reminder names the orchestrator this chat reports to', () => {

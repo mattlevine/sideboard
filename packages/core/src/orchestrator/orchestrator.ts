@@ -297,6 +297,7 @@ import {
 import { releaseCaffeinateHoldForThread } from '../store/caffeinate-hold.js';
 import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
+import { markPeerNotesDelivered, peekPeerNotesForTurn } from './peer-notes.js';
 import { armSchedules } from './schedule-runner.js'; import { armChatFollowUps } from './chat-follow-up-runner.js';
 import {
   coordinatorSystemPrompt,
@@ -1468,9 +1469,12 @@ export class Orchestrator {
     const slackInbound = /^(Slack DM|Slack @mention)(?:\n|$)/.test(
       expandedPrompt.trim(),
     );
+    // Peer notes ride on this reminder; they never start a turn themselves. They are
+    // marked delivered once the agent process exists, so a failed spawn keeps them.
+    const peerNotes = isOrchestratorThread(thread) ? peekPeerNotesForTurn(thread) : null;
     const orchestrationReminder = isOrchestratorThread(thread)
       ? [
-          coordinatorTurnReminderFor(thread, (id) => this.getThread(id)),
+          coordinatorTurnReminderFor(thread, (id) => this.getThread(id), peerNotes?.block),
           slackInbound
             ? [
                 'This turn is a Slack DM or @mention. Your reply is posted back in Slack — keep it concise. Sideboard signs it with this Mac\'s destination name; do not prefix the name yourself. Do not end the turn by saying you will get back to them. If a child is still running, loop wait_for_turn until stillRunning is false, then reply with the outcome. If the agents are already idle, read get_turn_result and reply now. Ending the turn does not send a later Slack message.',
@@ -1770,6 +1774,7 @@ export class Orchestrator {
       );
       this.activeTurns.set(threadId, handle);
       this.startingTurns.delete(threadId);
+      if (peerNotes) void markPeerNotesDelivered(peerNotes.delivery).catch(() => undefined);
       if (typeof handle.pid === 'number' && handle.pid > 0) {
         updateThread(threadId, {
           agentPid: handle.pid,
@@ -1941,6 +1946,7 @@ export class Orchestrator {
           },
         );
         this.activeTurns.set(threadId, retryHandle);
+        if (peerNotes) void markPeerNotesDelivered(peerNotes.delivery).catch(() => undefined);
         if (typeof retryHandle.pid === 'number' && retryHandle.pid > 0) {
           updateThread(threadId, {
             agentPid: retryHandle.pid,
