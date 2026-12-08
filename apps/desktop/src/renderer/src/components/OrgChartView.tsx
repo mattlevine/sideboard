@@ -57,8 +57,8 @@ function WorkspaceCard({ ws, onOpen }: { ws: OrgChartWorkspace; onOpen: (id: str
                 onClick={() => onOpen(a.id)}
               >
                 <Dot status={a.status} />
-                <span className="orgc-agent-kind">{a.agent || 'Agent'}</span>
-                {a.title !== ws.title ? <span className="orgc-agent-title">{a.title}</span> : null}
+                <span className="orgc-agent-title">{a.title}</span>
+                {a.agent ? <span className="orgc-agent-kind">{a.agent}</span> : null}
               </button>
             </li>
           ))}

@@ -14939,17 +14939,17 @@ body:has(.update-banner) .team-toast-stack {
   height: 6px;
 }
 
-.orgc-agent-kind {
-  flex-shrink: 0;
-  font-weight: 500;
-}
-
 .orgc-agent-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.orgc-agent-kind {
+  flex-shrink: 0;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 
