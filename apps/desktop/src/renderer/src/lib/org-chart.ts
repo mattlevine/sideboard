@@ -34,15 +34,19 @@ export interface OrgRosterRow {
 
 /**
  * Nest roster chats under the workspace chat they came from (fork / stack layer
- * `parentThreadId`). Keeps `ordered`'s order among siblings; a chat whose source
- * is not on the roster stays at the top level.
+ * `parentThreadId`, or `parentOf`). Keeps `ordered`'s order among siblings; a chat
+ * whose source is not on the roster stays at the top level.
  */
-export function nestOrgRoster(ordered: readonly Thread[]): OrgRosterRow[] {
+export function nestOrgRoster(
+  ordered: readonly Thread[],
+  parentOf: (t: Thread) => string | null | undefined = (t) => t.parentThreadId,
+): OrgRosterRow[] {
   const onRoster = new Set(ordered.map((t) => t.id));
   const kids = new Map<string, Thread[]>();
   const top: Thread[] = [];
   for (const t of ordered) {
-    const parent = t.parentThreadId && t.parentThreadId !== t.id && onRoster.has(t.parentThreadId) ? t.parentThreadId : null;
+    const raw = parentOf(t);
+    const parent = raw && raw !== t.id && onRoster.has(raw) ? raw : null;
     if (parent) kids.set(parent, [...(kids.get(parent) ?? []), t]);
     else top.push(t);
   }
@@ -58,6 +62,19 @@ export function nestOrgRoster(ordered: readonly Thread[]): OrgRosterRow[] {
   // A parent cycle among roster chats has no top-level entry; keep them visible.
   for (const t of ordered) walk(t, 0);
   return out;
+}
+
+/**
+ * Sidebar Orchestration rows: each sub-orchestrator right under the orchestrator
+ * it reports to (by the org tree, so forks and quota links stay flat), in the
+ * person's tab order among siblings. `depth` indents the row.
+ */
+export function nestOrgSidebarChats(ordered: readonly Thread[], roots: readonly OrgTreeNode[]): OrgRosterRow[] {
+  const reportsTo = new Map<string, string>();
+  for (const node of flattenOrgTree(roots)) {
+    for (const sub of node.orchestrators) reportsTo.set(sub.id, node.id);
+  }
+  return nestOrgRoster(ordered, (t) => reportsTo.get(t.id) ?? null);
 }
 
 /**

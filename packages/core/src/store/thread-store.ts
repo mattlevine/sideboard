@@ -220,7 +220,7 @@ export function createEmptyThread(
         | 'pendingTurnAttachments'
         | 'queueAttachments'
         | 'archivedAt'
-        | 'accountId'
+        | 'accountId' | 'subOrchestrator'
       >
     >,
 ): Thread {
@@ -252,6 +252,7 @@ export function createEmptyThread(
     prLabels: partial.prLabels ?? [],
     prChecksFailed: partial.prChecksFailed,
     ...(partial.wakeOnGithubEdges === true ? { wakeOnGithubEdges: true } : {}),
+    ...(partial.subOrchestrator === true ? { subOrchestrator: true } : {}),
     skipAutoArchiveOnMerge: partial.skipAutoArchiveOnMerge ?? false,
     cowboy: Boolean(partial.cowboy),
     stackId: partial.stackId ?? null,

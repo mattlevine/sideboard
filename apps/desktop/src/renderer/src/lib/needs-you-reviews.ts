@@ -62,8 +62,10 @@ export function useNeedsYouReviews(): NeedsYouReviewSnapshot {
 }
 
 /** Chats waiting on you plus pull requests waiting on your review — the sidebar badge. */
-export function useNeedsYouCount(threads: Thread[]): number {
+const NO_ARCHIVED: Thread[] = [];
+
+export function useNeedsYouCount(threads: Thread[], archived: Thread[] = NO_ARCHIVED): number {
   const reviews = useNeedsYouReviews();
-  const chats = useMemo(() => listNeedsYouChats(threads).length, [threads]);
+  const chats = useMemo(() => listNeedsYouChats(threads, archived).length, [threads, archived]);
   return chats + reviews.prs.length;
 }

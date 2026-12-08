@@ -61,6 +61,7 @@ import { ChatFindBar, MessageTextTool } from './chat-find';
 import { currentLocalIndex, findBubbleSearchHits, nextChatSearchIndex, seedChatSearchQuery } from './chat-search';
 import {
   filterPhoneOrchestration,
+  phoneSidebarChatIds,
   filterPhoneProjects,
   phoneOrchestrationVisible,
   phoneTagChoices,
@@ -448,16 +449,12 @@ export default function App() {
       if (control.defaults?.orchestration && control.defaults.worktree) {
         accountDefaultsRef.current = control.defaults;
       }
-      const ids = new Set(nextOrchestration.map((row) => row.id));
-      for (const project of nextProjects) {
-        for (const worktree of project.worktrees ?? []) {
-          for (const chat of worktree.chats ?? []) {
-            if (chat?.id) ids.add(chat.id);
-          }
-        }
-      }
       const id = activeChatIdRef.current;
-      if (id && screenRef.current === 'chat' && !ids.has(id)) {
+      // A quota failover replaces the open orchestrator's row: follow it to the newest chat.
+      const { ids, tip } = phoneSidebarChatIds(nextOrchestration, nextProjects, id);
+      if (tip && screenRef.current === 'chat') {
+        openChat(tip);
+      } else if (id && screenRef.current === 'chat' && !ids.has(id)) {
         setActiveChatId(null);
         screenRef.current = 'agents';
         setScreen('agents');

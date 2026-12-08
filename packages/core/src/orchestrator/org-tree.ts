@@ -4,8 +4,9 @@
  * A hierarchy layer over `buildFleet` (`fleet.ts`), which already collapses
  * quota chains and assigns workspaces to their owner. This file adds the parent
  * links between orchestrators: a sub-orchestrator's `parentThreadId` (set by
- * `create_orchestrator`), read from its chain head because a continuation's
- * parent is its earlier self. A parent that is archived or loops puts the
+ * `create_orchestrator`, which also stamps `subOrchestrator`), read from its
+ * chain head because a continuation's parent is its earlier self. A fork of an
+ * orchestrator has a parent too but no marker, so it stays top level. A parent that is archived or loops puts the
  * chat at the top level. Top-level orchestrators are the fleet's peers.
  *
  * Browser-safe (type imports + pure helpers only) so the desktop renderer can
@@ -76,7 +77,10 @@ export function buildOrgTree(threads: readonly OrgThread[]): OrgTreeNode[] {
 
   const parentOf = new Map<FleetOrchestrator, FleetOrchestrator | null>();
   for (const n of fleet) {
-    const raw = byId.get(n.chainIds[0]!)?.parentThreadId?.trim();
+    // Only create_orchestrator's marker makes a parent link a reporting line; an
+    // orchestration fork also points at its source but stays top level.
+    const head = byId.get(n.chainIds[0]!);
+    const raw = head?.subOrchestrator ? head.parentThreadId?.trim() : undefined;
     const parent = raw ? nodeOf.get(raw) : undefined;
     parentOf.set(n, parent && parent !== n ? parent : null);
   }
@@ -173,7 +177,7 @@ export function createOrchestratorBlockedReason(
 /**
  * Display name of the orchestrator this chat reports to, for the turn reminder.
  * Skips quota continuations (their parent link is the earlier self). Null for
- * a top-level orchestrator.
+ * a top-level orchestrator, including a fork (parent link without `subOrchestrator`).
  */
 export function orgReportsToName(
   thread: OrgThread,
@@ -190,7 +194,11 @@ export function orgReportsToName(
     // A quota continuation's parent link is its earlier self; keep climbing.
     const earlierSelf =
       parent.quotaContinuationIds?.includes(current.id) || current.quotaContinuedFromId === parent.id;
-    if (!earlierSelf) return parent.status === 'archived' ? null : orgDisplayName(parent);
+    if (!earlierSelf) {
+      // `current` is the chain head; only a create_orchestrator chat reports to its parent.
+      if (!current.subOrchestrator) return null;
+      return parent.status === 'archived' ? null : orgDisplayName(parent);
+    }
     current = parent;
   }
   return null;

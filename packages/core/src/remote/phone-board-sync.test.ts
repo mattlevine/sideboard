@@ -41,6 +41,16 @@ describe('phone board sync', () => {
     expect(phoneBoardKey(queued)).not.toBe(phoneBoardKey(changed));
   });
 
+  it('changes when only the org fields of an orchestrator row change', () => {
+    const top = chat({ id: 'top', org: { workspaces: 1, orchestrators: 0, urgency: 'idle' } });
+    const key = (patch: Partial<PhoneChatSummary>) => phoneBoardKey(board({ orchestration: [{ ...top, ...patch }] }));
+    const base = key({});
+    expect(key({ org: { workspaces: 1, orchestrators: 0, urgency: 'blocked' } })).not.toBe(base);
+    expect(key({ org: { workspaces: 2, orchestrators: 0, urgency: 'idle' } })).not.toBe(base);
+    expect(key({ reportsTo: 'boss', depth: 1 })).not.toBe(base);
+    expect(key({ earlierIds: ['old'] })).not.toBe(base);
+  });
+
   it('changes when a workspace source ticket becomes blocked', () => {
     const tree = { label: 'matt/feature', chats: [chat()] };
     const project = { name: 'sideboard', path: '/tmp/sideboard', worktrees: [tree] };

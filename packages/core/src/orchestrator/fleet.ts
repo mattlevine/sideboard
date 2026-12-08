@@ -48,6 +48,7 @@ export type FleetThread = Pick<
 > & {
   quotaContinuedFromId?: string | null;
   quotaContinuationIds?: string[];
+  subOrchestrator?: boolean;
   peerNotes?: PeerNote[];
   messages?: Array<{ role: string; ts?: string; origin?: string }>;
 };

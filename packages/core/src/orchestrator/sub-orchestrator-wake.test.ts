@@ -39,6 +39,7 @@ describe('sub-orchestrator wakes', () => {
       repoPath: GLOBAL_WORKSPACE_ID,
       agent: 'claude',
       parentThreadId,
+      subOrchestrator: parentThreadId ? true : undefined,
     });
     writeThread(t);
     return t;
@@ -101,6 +102,19 @@ describe('sub-orchestrator wakes', () => {
     const result = await notifyOrchestrator({ child: sub, reason: 'input-required', message: 'Which tag?', send });
     expect(result.ok).toBe(true);
     expect(sends[0]!.id).toBe(release.id);
+  });
+
+  it('a sub-orchestrator continued after a quota limit still wakes its parent', async () => {
+    const release = orchestration('Release');
+    const sub = orchestration('Release notes', release.id);
+    const next = { ...orchestration('Release notes', sub.id), quotaContinuedFromId: sub.id };
+    writeThread(next);
+    writeThread({ ...sub, status: 'archived', quotaContinuationIds: [next.id] });
+    const { sends, send } = recorder();
+    expect(notifyParentOfChildHalt(next, 'error', send)).toBe(true);
+    const asked = await notifyOrchestrator({ child: next, reason: 'input-required', message: 'Which tag?', send });
+    expect(asked.ok).toBe(true);
+    expect(sends.map((s) => s.id)).toEqual([release.id, release.id]);
   });
 
   it('desktop Stop on a worktree chat does not wake its orchestrator', () => {

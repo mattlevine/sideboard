@@ -21,6 +21,8 @@ function row(id: string, over: Partial<Thread> = {}): Thread {
     agent: 'claude',
     messages: [],
     queue: [],
+    // A parented orchestration fixture is a create_orchestrator sub-orchestrator (forks opt out with subOrchestrator: false).
+    ...(over.parentThreadId && (over.sourceType ?? 'orchestration') === 'orchestration' ? { subOrchestrator: true } : {}),
     ...over,
   } as Thread;
 }

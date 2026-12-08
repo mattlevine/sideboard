@@ -31,6 +31,8 @@ export interface OrgChartWorkspace {
   agent: string;
   status: OrgCardStatus;
   blockedReason: string | null;
+  /** The agent chat `blockedReason` comes from (its question or error); the reason line's hover card. */
+  blockedId: string | null;
   /** Every chat (agent) on this checkout, oldest first; listed under the workspace. */
   agents: OrgChartAgent[];
 }
@@ -118,11 +120,11 @@ export function buildOrgChartLayout(
         const chat = byId.get(id);
         return chat ? [{ id, agent: agentOf(chat), title: chat.title?.trim() || 'Untitled', status: orgCardStatus(chat).status }] : [];
       });
-      let best: { status: OrgCardStatus; reason: string | null } = { status: 'idle', reason: null };
+      let best: { status: OrgCardStatus; reason: string | null; id: string | null } = { status: 'idle', reason: null, id: null };
       for (const id of ws.chatIds) {
         const chat = byId.get(id);
         const s = chat ? orgCardStatus(chat) : null;
-        if (s && STATUS_RANK[s.status] > STATUS_RANK[best.status]) best = s;
+        if (s && STATUS_RANK[s.status] > STATUS_RANK[best.status]) best = { ...s, id };
       }
       return {
         key: ws.worktreePath || ws.id,
@@ -131,6 +133,7 @@ export function buildOrgChartLayout(
         agent: agentOf(byId.get(ws.id)),
         status: best.status,
         blockedReason: best.reason,
+        blockedId: best.reason ? best.id : null,
         agents,
       };
     });

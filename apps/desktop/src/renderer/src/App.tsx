@@ -1207,6 +1207,7 @@ export function App() {
         <div className="sidebar-slot">
           <Sidebar
             threads={threads}
+            archived={archived}
             selectedId={selectedId}
             view={view}
             multiSelected={multiSelected}
@@ -1272,6 +1273,7 @@ export function App() {
         <GlobalBoard
           needsYouOpen={view === 'needs-you'}
           threads={threads}
+          archived={archived}
           workspaces={workspaces}
           runtime={runtime}
           selectedId={selectedId}

@@ -52,6 +52,28 @@ describe('Needs you: orchestrators', () => {
     expect(rows[1]!.reason).toBe('The orchestrator stopped with an error.');
   });
 
+  it('skips a sub-orchestrator that errored (its parent was woken) unless the parent is gone', () => {
+    const rows = listNeedsYouChats([
+      orch('release'),
+      orch('notes', { parentThreadId: 'release', subOrchestrator: true, status: 'error', lastError: 'boom' }),
+      orch('orphan', { parentThreadId: 'archived-boss', subOrchestrator: true, status: 'error', lastError: 'boom' }),
+    ]);
+    expect(rows.map((r) => r.thread.id)).toEqual(['orphan']);
+  });
+
+  it('lists an errored fork of an orchestrator (it reports to no one)', () => {
+    const rows = listNeedsYouChats([orch('release'), orch('fork', { parentThreadId: 'release', status: 'error' })]);
+    expect(rows.map((r) => r.thread.id)).toEqual(['fork']);
+  });
+
+  it('finds a continued sub-orchestrator parent among archived chats', () => {
+    const sub = orch('notes', { parentThreadId: 'release', subOrchestrator: true, status: 'archived', quotaContinuationIds: ['notes2'] });
+    const next = orch('notes2', { parentThreadId: 'notes', status: 'error', lastError: 'boom' });
+    const live = [orch('release'), next];
+    expect(listNeedsYouChats(live).map((r) => r.thread.id)).toEqual(['notes2']);
+    expect(listNeedsYouChats(live, [sub])).toEqual([]);
+  });
+
   it('skips a reported block and a healthy orchestrator', () => {
     const rows = listNeedsYouChats([
       orch('reviews', { agentBlock: { source: 'reported', reason: 'Child blocked', at } }),

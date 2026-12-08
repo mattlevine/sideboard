@@ -16,6 +16,7 @@ import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
 import { agentStatus } from './labels';
 import { ToolImage } from './markdown';
 import { rowReason } from './phone-display';
+import { OrgRollupBadge, type PhoneOrgRollup } from './phone-org-badge';
 import {
   PhoneListNeedsYou,
   type PhoneListAsk,
@@ -48,6 +49,14 @@ export type PhoneChat = {
   turnImage?: string;
   /** Why the last turn stopped, while the chat is in error. */
   lastError?: string;
+  /** Sub-orchestrator: row id of the orchestrator it reports to. */
+  reportsTo?: string;
+  /** Sub-orchestrator level; absent at the top. */
+  depth?: number;
+  /** Earlier quota-chain chats this row stands for. */
+  earlierIds?: string[];
+  /** Orchestrator subtree counts and its most urgent state. */
+  org?: PhoneOrgRollup;
 };
 
 export type PhonePrBadgeId = 'new' | 'draft' | 'pending' | 'review' | 'approved' | 'merged';
@@ -234,10 +243,16 @@ export function ChatRow({
   onAnswer,
   onDecide,
   onImage,
+  indent = 0,
+  showOrg = false,
 }: {
   chat: PhoneChat;
   onOpen: () => void;
   onArchive: () => void;
+  /** Sub-orchestrator level in the Orchestration list (↳ and a left inset). */
+  indent?: number;
+  /** Orchestration list only: the subtree count badge. */
+  showOrg?: boolean;
   onAnswer?: (chatId: string, text: string, opts?: { planMode: false }) => void;
   onDecide?: (chatId: string, id: string, decision: PhonePermissionDecision) => void;
   /** Asks the Mac for a worktree image (E2E `media`). Set on Needs you rows only. */
@@ -279,8 +294,10 @@ export function ChatRow({
       }}
     >
       <View style={styles.titleRow}>
+        {indent > 0 ? <Text style={rowStyle.nested} accessibilityLabel="Reports to the orchestrator above">↳</Text> : null}
         <AgentKindIcon agent={chat.agent || ''} acpHarness={chat.acpHarness} />
         <Text style={[styles.rowTitle, styles.titleFlex]} numberOfLines={1}>{chat.title}</Text>
+        {showOrg && chat.org ? <OrgRollupBadge org={chat.org} /> : null}
         {needsYou && chat.orchestrator ? (
           <View style={styles.tag}>
             <Text style={styles.tagText}>Orchestrator</Text>
@@ -310,16 +327,17 @@ export function ChatRow({
   const shot = needsYou && chat.turnImage && onImage ? (
     <ToolImage chatId={chat.id} path={chat.turnImage} autoLoad small onRequest={(path) => onImage(chat.id, path)} />
   ) : null;
+  const inset = indent > 0 ? { marginLeft: 16 * indent } : null;
   if (!inline || !onAnswer || !onDecide) {
     return (
-      <View style={[styles.row, shot ? rowStyle.stack : null, needsYou && rowStyle.blocked]}>
+      <View style={[styles.row, inset, shot ? rowStyle.stack : null, needsYou && rowStyle.blocked]}>
         {main}
         {shot}
       </View>
     );
   }
   return (
-    <View style={[styles.row, rowStyle.stack, rowStyle.blocked]}>
+    <View style={[styles.row, inset, rowStyle.stack, rowStyle.blocked]}>
       {main}
       {shot}
       <PhoneListNeedsYou
@@ -344,6 +362,7 @@ export function ChatRow({
 }
 
 const rowStyle = StyleSheet.create({
+  nested: { color: palette.muted, fontSize: 14 },
   stack: {
     flexDirection: 'column',
     alignItems: 'stretch',

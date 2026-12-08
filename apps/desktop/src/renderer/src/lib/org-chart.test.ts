@@ -6,6 +6,7 @@ import {
   orgChainTipOf,
   orgRollupBadge,
   nestOrgRoster,
+  nestOrgSidebarChats,
   orgRosterChildren,
 } from './org-chart';
 
@@ -25,6 +26,8 @@ function row(id: string, over: Partial<Thread> = {}): Thread {
     agent: 'claude',
     messages: [],
     queue: [],
+    // A parented orchestration fixture is a create_orchestrator sub-orchestrator (forks opt out with subOrchestrator: false).
+    ...(over.parentThreadId && (over.sourceType ?? 'orchestration') === 'orchestration' ? { subOrchestrator: true } : {}),
     ...over,
   } as Thread;
 }
@@ -76,6 +79,25 @@ describe('org-chart', () => {
     ]);
     const tipOf = orgChainTipOf(roots);
     expect([...tipOf]).toEqual([['rel', 'rel2']]);
+  });
+
+  it('sidebar nests sub-orchestrators under their parent; forks stay flat', () => {
+    const rows = [
+      row('a'),
+      row('b'),
+      row('fork', { parentThreadId: 'a', subOrchestrator: false }),
+      row('a-sub', { parentThreadId: 'a' }),
+      row('a-sub-sub', { parentThreadId: 'a-sub' }),
+    ];
+    const roots = buildOrgTree(rows);
+    const nested = nestOrgSidebarChats(rows, roots).map((r) => [r.thread.id, r.depth]);
+    expect(nested).toEqual([
+      ['a', 0],
+      ['a-sub', 1],
+      ['a-sub-sub', 2],
+      ['b', 0],
+      ['fork', 0],
+    ]);
   });
 
   it('rollup badge counts and picks the most urgent', () => {

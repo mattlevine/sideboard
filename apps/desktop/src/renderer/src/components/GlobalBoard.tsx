@@ -27,6 +27,8 @@ import { pullNeedsYouReviews, useNeedsYouReviews } from '../lib/needs-you-review
 
 interface Props {
   threads: Thread[];
+  /** Parent lookups only (a continued sub-orchestrator's earlier self is archived). */
+  archived?: Thread[];
   workspaces?: Workspace[];
   runtime: OrchestratorRuntime | null;
   /** Last-opened chat — wrapper click reopens that tab when it belongs to the card. */
@@ -50,8 +52,11 @@ interface Props {
   needsYouOpen?: boolean;
 }
 
+const NO_ARCHIVED: Thread[] = [];
+
 export function GlobalBoard({
   threads,
+  archived = NO_ARCHIVED,
   workspaces = [],
   runtime,
   selectedId = null,
@@ -106,7 +111,7 @@ export function GlobalBoard({
     return map;
   }, [worktrees]);
 
-  const needsYouRows = useMemo(() => listNeedsYouChats(threads), [threads]);
+  const needsYouRows = useMemo(() => listNeedsYouChats(threads, archived), [threads, archived]);
   const reviewRows = useMemo(
     () =>
       reviews.prs.map((pr): NeedsYouReviewPr => ({

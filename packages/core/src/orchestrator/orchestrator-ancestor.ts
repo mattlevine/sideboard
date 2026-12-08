@@ -23,6 +23,7 @@ export type AncestorNode = Pick<
   | 'status'
   | 'quotaContinuationIds'
   | 'createdAt'
+  | 'subOrchestrator'
 >;
 
 export type OrchestratorAncestorSkip =
@@ -52,24 +53,43 @@ export type OrchestratorAncestor<T> =
  * on the way still describe lineage, so the walk passes through them. An
  * archived orchestrator does not wake (`reason: 'archived'` still names it) —
  * unless a live quota continuation of it exists, which is where the user is
- * working now.
+ * working now. A quota continuation's parent link is its earlier self; the walk
+ * passes through that chain to whoever the chain head reports to (`self` when
+ * there is no one, as for a top-level orchestrator). An orchestrator reports
+ * up only when its chain head is a `create_orchestrator` chat
+ * (`subOrchestrator`): a fork of an orchestrator points at its source but is a
+ * top-level orchestrator, so it wakes no one (`org-tree.ts` draws it the same way).
  */
 export function resolveOrchestratorAncestor<T extends AncestorNode>(
-  child: Pick<T, 'id' | 'parentThreadId'>,
+  child: Pick<T, 'id' | 'parentThreadId'> & Partial<Pick<T, 'sourceType' | 'repoPath' | 'subOrchestrator'>>,
   find: (id: string) => T | null | undefined,
 ): OrchestratorAncestor<T> {
   let nextId = child.parentThreadId?.trim();
   if (!nextId) return { ok: false, reason: 'no-parent' };
   const seen = new Set<string>([child.id]);
   let via: T | null = null;
+  /** Passed the child's own earlier quota-chain members (a continuation's parent is its earlier self). */
+  let ownChain = false;
+  /** Orchestrator child: the head of its own quota chain so far (its marker decides whether it reports up). */
+  let head: { subOrchestrator?: boolean } | null =
+    isOrchestratorThread(child as Pick<Thread, 'sourceType' | 'repoPath'>) ? child : null;
   for (let hop = 0; hop < MAX_ORCHESTRATOR_ANCESTOR_HOPS && nextId; hop++) {
     if (seen.has(nextId)) return { ok: false, reason: 'cycle' };
     seen.add(nextId);
     const node = find(nextId);
-    if (!node) return { ok: false, reason: hop === 0 ? 'not-found' : 'no-orchestrator' };
-    if (isOrchestratorThread(node)) {
-      const target = liveContinuationTip(node, find) ?? node;
-      if (target.id === child.id) return { ok: false, reason: 'self' };
+    if (!node) return { ok: false, reason: ownChain ? 'self' : hop === 0 ? 'not-found' : 'no-orchestrator' };
+    const target = isOrchestratorThread(node) ? (liveContinuationTip(node, find) ?? node) : null;
+    if (target?.id === child.id) {
+      // `node` is this chat before a quota failover. Keep climbing from it, so a
+      // continued sub-orchestrator still wakes the orchestrator it reports to.
+      ownChain = true;
+      head = node;
+      nextId = node.parentThreadId?.trim();
+      continue;
+    }
+    // An orchestration fork (parent link, no marker) is top level: it reports to no one.
+    if (head && !head.subOrchestrator) return { ok: false, reason: ownChain ? 'self' : 'no-parent' };
+    if (target) {
       if (target.status === 'archived') {
         return { ok: false, reason: 'archived', orchestrator: target, via };
       }
@@ -78,7 +98,7 @@ export function resolveOrchestratorAncestor<T extends AncestorNode>(
     via ??= node;
     nextId = node.parentThreadId?.trim();
   }
-  return { ok: false, reason: nextId ? 'too-deep' : 'no-orchestrator' };
+  return { ok: false, reason: nextId ? 'too-deep' : ownChain ? 'self' : 'no-orchestrator' };
 }
 
 /**

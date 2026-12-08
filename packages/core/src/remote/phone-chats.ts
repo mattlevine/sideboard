@@ -17,7 +17,8 @@ import { latestPendingPlanQuestions } from '../plan/ask-user.js';
 import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import type { RemoteAskQuestion } from './protocol.js';
 import { loadAppSettings, resolveProjectReviewLabel } from '../store/app-settings.js';
-import { isGlobalThread, listGlobalThreads } from '../store/global-workspace.js';
+import { isGlobalThread } from '../store/global-workspace.js';
+import { phoneChainTip, phoneOrgRows, type PhoneOrgFields } from './phone-org-rows.js';
 import { findThreadByRef, listThreads, readThread } from '../store/thread-store.js';
 import { isRemovedWorkspace, listWorkspaces } from '../store/workspaces.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
@@ -81,7 +82,7 @@ export interface PhoneListPlan {
   text: string;
 }
 
-export interface PhoneChatSummary {
+export interface PhoneChatSummary extends PhoneOrgFields {
   id: string;
   title: string;
   status: ThreadStatus;
@@ -574,7 +575,7 @@ function listAsk(questions: Array<{ question: string; header?: string; options: 
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
 function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
   const block = personNeedsYouBlock(thread);
-  const failed = !block && isGlobalThread(thread) ? orchestratorErrorNeedsYou(thread) : null;
+  const failed = !block && isGlobalThread(thread) ? orchestratorErrorNeedsYou(thread, readThread) : null;
   if (!block) return failed ? { needsYou: true, blockedReason: failed.reason } : {};
   const turnImage = latestTurnImagePath(thread.messages, thread.worktreePath);
   const base = { needsYou: true as const, blockedReason: block.reason, ...(turnImage ? { turnImage } : {}) };
@@ -631,18 +632,16 @@ function isProjectPath(path: string): boolean {
   return !isGlobalThread({ repoPath: path });
 }
 
-/** Global orchestration chats, newest activity first. */
-export function listPhoneChats(): PhoneChatSummary[] {
-  return listGlobalThreads()
-    .slice()
-    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
-    .map(summarize);
+/** Global orchestration chats, same rows and order as the desktop sidebar (`phone-org-rows.ts`). */
+export function listPhoneChats(threads: readonly Thread[] = listThreads({ includeArchived: true })): PhoneChatSummary[] {
+  return phoneOrgRows(threads).map(({ thread, ...org }) => ({ ...summarize(thread), ...org }));
 }
 
 /** Same two sections as the desktop sidebar. */
 export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar {
   const settings = loadAppSettings();
-  const threads = listThreads();
+  const everything = listThreads({ includeArchived: true });
+  const threads = everything.filter((t) => t.status !== 'archived');
   const byRepo = new Map<string, Thread[]>();
   for (const thread of threads) {
     if (!isProjectPath(thread.repoPath) || isRemovedWorkspace(thread.repoPath)) continue;
@@ -673,7 +672,7 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
       }),
     }));
   return {
-    orchestration: listPhoneChats(),
+    orchestration: listPhoneChats(everything),
     projects,
     defaults: phoneAccountDefaults(),
     ...phoneReviewPrFields(),
@@ -764,8 +763,9 @@ export function openedFrom(thread: Thread, place: PhonePlace): PhoneOpened {
 }
 
 export function openPhoneChat(chatId: string): PhoneOpened | null {
-  const thread = readPhoneThread(chatId);
-  if (!thread) return null;
+  const found = readPhoneThread(chatId);
+  if (!found) return null;
+  const thread = phoneChainTip(found);
   const place: PhonePlace = isGlobalThread(thread)
     ? { kind: 'orchestration' }
     : projectPlace(thread);

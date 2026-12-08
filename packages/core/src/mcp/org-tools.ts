@@ -25,7 +25,7 @@ export type OrgToolDeps = {
   /** `SIDEBOARD_ORCHESTRATOR_THREAD_ID` of the calling orchestrator. Wins over an argument id. */
   callerId?: string;
   note?(input: { fromId: string | undefined; to: string; message: string }): PeerNoteResult | Promise<PeerNoteResult>;
-  createChat(opts: { title?: string; sourceRef: string; parentThreadId: string }): Thread;
+  createChat(opts: { title?: string; sourceRef: string; parentThreadId: string; subOrchestrator: true }): Thread;
   send?(id: string, prompt: string): Promise<unknown>;
 };
 
@@ -77,6 +77,7 @@ export async function createOrchestratorChat(
     title: args.title?.trim() || undefined,
     sourceRef: goal,
     parentThreadId: parent.id,
+    subOrchestrator: true,
   });
   const prompt = args.prompt?.trim();
   let started = false;

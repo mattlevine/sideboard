@@ -23,10 +23,14 @@ function Dot({ status, title }: { status: OrgCardStatus; title?: string | null }
 
 /**
  * A workspace and, under it, every agent (chat) on its checkout — the sidebar's
- * nested rows. Both show the same chat hover card as the sidebar (no native tooltip).
+ * nested rows. Both show the same chat hover card as the sidebar (no native tooltip);
+ * so does a question / error line, for the chat it came from.
+ * A workspace with one chat is one row: its agent kind sits on the workspace row
+ * instead of a sub-row that would repeat the same title.
  */
 function WorkspaceCard({ ws, onOpen }: { ws: OrgChartWorkspace; onOpen: (id: string) => void }) {
   const preview = useChatPreview();
+  const only = ws.agents.length === 1 ? ws.agents[0]! : null;
   return (
     <li className={`orgc-ws is-${ws.status}`}>
       <button
@@ -39,13 +43,14 @@ function WorkspaceCard({ ws, onOpen }: { ws: OrgChartWorkspace; onOpen: (id: str
         <Dot status={ws.status} title={ws.blockedReason} />
         <span className="orgc-title">{ws.title}</span>
         {ws.agents.length > 1 ? <span className="orgc-agent">{ws.agents.length} agents</span> : null}
+        {only?.agent ? <span className="orgc-agent-kind">{only.agent}</span> : null}
       </button>
       {ws.blockedReason ? (
-        <div className="orgc-reason" title={ws.blockedReason}>
+        <div className="orgc-reason" {...preview.trigger(ws.blockedId ?? ws.id, { prefer: 'right', worktree: true })}>
           {ws.blockedReason}
         </div>
       ) : null}
-      {ws.agents.length > 0 ? (
+      {ws.agents.length > 1 ? (
         <ul className="orgc-agents" aria-label={`Agents in ${ws.title}`}>
           {ws.agents.map((a) => (
             <li key={a.id}>
@@ -77,6 +82,7 @@ function OrchestratorCard({
   onOpen: (id: string) => void;
   onToggle: (key: string) => void;
 }) {
+  const preview = useChatPreview();
   const hasReports = card.orchestrators.length > 0;
   return (
     <li className="orgc-node">
@@ -85,7 +91,8 @@ function OrchestratorCard({
           <button
             type="button"
             className="orgc-card-open"
-            title={[`Open ${card.title}`, card.goal].filter(Boolean).join(' — ')}
+            aria-label={[`Open ${card.title}`, card.goal].filter(Boolean).join(' — ')}
+            {...preview.trigger(card.id, { prefer: 'right' })}
             onClick={() => onOpen(card.id)}
           >
             <span className="orgc-card-top">
@@ -104,7 +111,7 @@ function OrchestratorCard({
             </span>
           </button>
           {card.blockedReason ? (
-            <div className="orgc-reason" title={card.blockedReason}>
+            <div className="orgc-reason" {...preview.trigger(card.id, { prefer: 'right' })}>
               {card.blockedReason}
             </div>
           ) : null}

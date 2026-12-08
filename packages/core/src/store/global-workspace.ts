@@ -112,6 +112,8 @@ export interface CreateGlobalChatOpts {
   planMode?: boolean;
   attachments?: ThreadAttachment[];
   parentThreadId?: string | null;
+  /** `create_orchestrator`: this chat reports to `parentThreadId` (forks set a parent without this). */
+  subOrchestrator?: boolean;
 }
 
 /** Soccer-team slugs already used by active threads (orchestration + worktrees). */
@@ -170,6 +172,7 @@ export function createGlobalChat(opts: CreateGlobalChatOpts): Thread {
       opts.attachments ?? [],
     ),
     parentThreadId: opts.parentThreadId ?? null,
+    ...(opts.subOrchestrator ? { subOrchestrator: true } : {}),
     status: 'idle',
   });
   writeThread(thread);

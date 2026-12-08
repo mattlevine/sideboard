@@ -5166,6 +5166,19 @@ mark.chat-search-hit.chat-search-current {
   box-shadow: inset 0 -2px 0 var(--text);
 }
 
+/* Orchestration: a sub-orchestrator sits under the orchestrator it reports to. */
+.thread-item.nested.is-indented {
+  padding-left: calc(6px + (var(--nested-chat-depth, 1) - 1) * 14px);
+}
+
+.nested-chat-reports {
+  flex-shrink: 0;
+  margin-right: -2px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1;
+}
+
 .thread-item.nested .thread-status-icon {
   width: 12px;
   height: 12px;

@@ -138,3 +138,48 @@ export function filterPhoneProjects<
   }
   return out;
 }
+
+/** Orchestration row fields the Mac sends for the org tree (`listPhoneChats`). */
+export type PhoneOrgRow = {
+  id: string;
+  /** Row id of the orchestrator this sub-orchestrator reports to (listed above it). */
+  reportsTo?: string;
+  /** Sub-orchestrator level; absent at the top. */
+  depth?: number;
+  /** Earlier quota-chain chats this row stands for. */
+  earlierIds?: string[];
+};
+
+/** Indent level for a row; 0 when the orchestrator it reports to is filtered out. */
+export function phoneOrgIndent(chat: PhoneOrgRow, shownIds: ReadonlySet<string>): number {
+  if (!chat.reportsTo || !shownIds.has(chat.reportsTo)) return 0;
+  return Math.max(1, Math.min(chat.depth ?? 1, 2));
+}
+
+/** Earlier quota-chain chat id → the row that stands for it now. */
+export function phoneChainTips(rows: readonly PhoneOrgRow[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const row of rows) for (const id of row.earlierIds ?? []) if (id && id !== row.id) out.set(id, row.id);
+  return out;
+}
+
+/**
+ * Every chat id the sidebar lists, plus earlier quota-chain ids (they open as
+ * their row), and the row the open chat should follow after a quota failover.
+ */
+export function phoneSidebarChatIds(
+  orchestration: readonly PhoneOrgRow[],
+  projects: ReadonlyArray<{ worktrees?: ReadonlyArray<{ chats?: ReadonlyArray<{ id?: string } | null> }> }>,
+  activeId: string | null,
+): { ids: Set<string>; tip?: string } {
+  const ids = new Set(orchestration.map((row) => row.id));
+  for (const project of projects) {
+    for (const worktree of project.worktrees ?? []) {
+      for (const chat of worktree.chats ?? []) if (chat?.id) ids.add(chat.id);
+    }
+  }
+  const tips = phoneChainTips(orchestration);
+  for (const earlier of tips.keys()) ids.add(earlier);
+  const tip = activeId ? tips.get(activeId) : undefined;
+  return tip ? { ids, tip } : { ids };
+}

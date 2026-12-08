@@ -29,6 +29,8 @@ function t(id: string, over: Partial<OrgThread> = {}): OrgThread {
     agent: 'claude',
     agentBlock: null,
     lastError: null,
+    // A parented orchestration fixture is a create_orchestrator sub-orchestrator (forks opt out with subOrchestrator: false).
+    ...(over.parentThreadId && (over.sourceType ?? 'orchestration') === 'orchestration' ? { subOrchestrator: true } : {}),
     ...over,
   };
 }
@@ -139,6 +141,18 @@ describe('buildOrgTree', () => {
     ]);
     expect(roots.map((m) => [m.id, m.depth])).toEqual([['top', 0], ['orphan', 0]]);
     expect(roots[0]!.orchestrators).toEqual([]);
+  });
+
+  it('keeps an orchestration fork (parent link, no subOrchestrator marker) at the top level', () => {
+    const roots = buildOrgTree([
+      t('top'),
+      t('fork', { parentThreadId: 'top', subOrchestrator: false }),
+      t('sub', { parentThreadId: 'top' }),
+      t('fork-of-sub', { parentThreadId: 'sub', subOrchestrator: false }),
+    ]);
+    expect(roots.map((m) => [m.id, m.depth])).toEqual([['top', 0], ['fork', 0], ['fork-of-sub', 0]]);
+    expect(roots[0]!.orchestrators.map((m) => m.id)).toEqual(['sub']);
+    expect(createOrchestratorBlockedReason(roots, 'fork')).toBeNull();
   });
 
   it('breaks a parent cycle instead of looping', () => {
@@ -254,6 +268,7 @@ describe('helpers', () => {
         t('m2', { parentThreadId: 'm', quotaContinuedFromId: 'm', title: 'Reviews' }),
         t('sub', { parentThreadId: 'm2', title: 'Nits' }),
         t('lone'),
+        t('fork', { parentThreadId: 'top', subOrchestrator: false }),
       ].map((r) => [r.id, r]),
     );
     const find = (id: string) => rows.get(id);
@@ -261,5 +276,6 @@ describe('helpers', () => {
     expect(orgReportsToName(rows.get('sub')!, find)).toBe('Reviews orchestrator');
     expect(orgReportsToName(rows.get('lone')!, find)).toBeNull();
     expect(orgReportsToName(rows.get('top')!, find)).toBeNull();
+    expect(orgReportsToName(rows.get('fork')!, find)).toBeNull();
   });
 });

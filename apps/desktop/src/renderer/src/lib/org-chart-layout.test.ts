@@ -18,6 +18,8 @@ function orch(id: string, over: Partial<Thread> = {}): Thread {
     agent: 'claude',
     messages: [],
     queue: [],
+    // A parented orchestration fixture is a create_orchestrator sub-orchestrator (forks opt out with subOrchestrator: false).
+    ...(over.parentThreadId && (over.sourceType ?? 'orchestration') === 'orchestration' ? { subOrchestrator: true } : {}),
     ...over,
   } as Thread;
 }
@@ -81,7 +83,8 @@ describe('buildOrgChartLayout', () => {
         agentBlock: { source: 'plan', reason: 'Approve plan', at: '2026-12-01T00:00:00.000Z' },
       } as Partial<Thread>),
     ]).roots[0]!;
-    expect(card.workspaces[0]).toMatchObject({ status: 'blocked', blockedReason: 'Approve plan' });
+    // The reason line's hover card is the chat that asked, not just the checkout's newest chat.
+    expect(card.workspaces[0]).toMatchObject({ status: 'blocked', blockedReason: 'Approve plan', blockedId: 'b' });
     expect(card.workspaces[0]!.agents.map((a) => a.status)).toEqual(['error', 'blocked']);
     expect(orgCardStatus(orch('q', { status: 'queued' })).status).toBe('running');
   });

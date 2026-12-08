@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   filterPhoneOrchestration,
   filterPhoneProjects,
+  phoneChainTips,
   phoneOrchestrationVisible,
+  phoneOrgIndent,
+  phoneSidebarChatIds,
   phoneTagChoices,
   togglePhoneTagFilter,
 } from '../../../../apps/mobile/sidebar-filter.ts';
@@ -98,5 +101,36 @@ describe('phone sidebar filter', () => {
     expect(phoneOrchestrationVisible(chats, 'zz')).toBe(false);
     expect(phoneOrchestrationVisible(chats, 'orch')).toBe(true);
     expect(phoneOrchestrationVisible([], '')).toBe(true);
+  });
+});
+
+describe('phoneOrgIndent', () => {
+  it('indents a sub-orchestrator only while the orchestrator it reports to is listed', () => {
+    const sub = { id: 'sub', reportsTo: 'top', depth: 1 };
+    expect(phoneOrgIndent(sub, new Set(['top', 'sub']))).toBe(1);
+    expect(phoneOrgIndent(sub, new Set(['sub']))).toBe(0);
+    expect(phoneOrgIndent({ id: 'top' }, new Set(['top']))).toBe(0);
+    expect(phoneOrgIndent({ id: 'deep', reportsTo: 'sub', depth: 2 }, new Set(['sub', 'deep']))).toBe(2);
+  });
+});
+
+describe('phoneChainTips', () => {
+  it('maps every earlier quota-chain chat to the row that stands for it', () => {
+    const tips = phoneChainTips([{ id: 'c', earlierIds: ['a', 'b'] }, { id: 'x' }]);
+    expect(tips.get('a')).toBe('c');
+    expect(tips.get('b')).toBe('c');
+    expect(tips.has('x')).toBe(false);
+  });
+});
+
+describe('phoneSidebarChatIds', () => {
+  it('lists every chat, keeps earlier chain ids, and names the tip the open chat follows', () => {
+    const orchestration = [{ id: 'c', earlierIds: ['a'] }, { id: 'x' }];
+    const projects = [{ worktrees: [{ chats: [{ id: 'w1' }, null] }] }];
+    const { ids, tip } = phoneSidebarChatIds(orchestration, projects, 'a');
+    expect([...ids].sort()).toEqual(['a', 'c', 'w1', 'x']);
+    expect(tip).toBe('c');
+    expect(phoneSidebarChatIds(orchestration, projects, 'x').tip).toBeUndefined();
+    expect(phoneSidebarChatIds(orchestration, projects, null).tip).toBeUndefined();
   });
 });

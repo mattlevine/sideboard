@@ -349,22 +349,25 @@ export type NeedsYouReviewSnapshot = {
 
 type NeedsYouThread = Pick<
   Thread,
-  'id' | 'status' | 'sourceType' | 'repoPath' | 'agentBlock' | 'dismissedQuestionSignature' | 'lastError' | 'updatedAt'
+  'id' | 'title' | 'status' | 'sourceType' | 'repoPath' | 'parentThreadId' | 'createdAt' | 'quotaContinuationIds'
+  | 'agentBlock' | 'dismissedQuestionSignature' | 'lastError' | 'updatedAt'
 > & {
   messages?: Thread['messages'];
 };
 
 /**
  * Person-attention chats (ask / plan / permission / decision), newest first —
- * workspaces and orchestrators alike, plus orchestrators that errored.
- * Excludes `reported` notify_orchestrator wakes; hides in-flight / dismissed / archived.
+ * workspaces and orchestrators alike, plus top-level orchestrators that errored.
+ * Excludes `reported` wakes; hides in-flight / dismissed / archived (`archived`: parent lookups only).
  */
-export function listNeedsYouChats<T extends NeedsYouThread>(threads: T[]): NeedsYouChat<T>[] {
+export function listNeedsYouChats<T extends NeedsYouThread>(threads: T[], archived: readonly T[] = []): NeedsYouChat<T>[] {
   const rows: NeedsYouChat<T>[] = [];
+  let byId: Map<string, T> | null = null;
+  const find = (id: string) => (byId ??= new Map([...archived, ...threads].map((t) => [t.id, t]))).get(id);
   for (const thread of threads) {
     const orchestrator = !isHomeBoardThread(thread) ? { orchestrator: true } : {};
     const block = personNeedsYouBlock(thread);
-    const failed = !block && 'orchestrator' in orchestrator ? orchestratorErrorNeedsYou(thread) : null;
+    const failed = !block && 'orchestrator' in orchestrator ? orchestratorErrorNeedsYou(thread, find) : null;
     if (block) {
       rows.push({ thread, reason: block.reason, source: block.source, at: block.at, answer: needsYouAnswer(thread, block), ...orchestrator });
     } else if (failed) {

@@ -232,6 +232,8 @@ export interface Thread {
   quotaContinuedFromId?: string | null;
   /** Continuations created from this chat, oldest first — wakes follow these, not a store scan. */
   quotaContinuationIds?: string[];
+  /** `create_orchestrator` chats: `parentThreadId` is who it reports to (a fork has a parent, not this). */
+  subOrchestrator?: boolean;
   /** Orchestrators: notes from note_orchestrator ride its next turn reminder, never start one (orchestrator/peer-notes.ts). */
   peerNotes?: import('./peer-note.js').PeerNote[];
   mcpAppModelContext?: string | null;

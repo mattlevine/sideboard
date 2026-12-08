@@ -169,7 +169,7 @@ function save(thread, patch = {}) {
 }
 
 function orchestrator(title, goal, parentThreadId, patch = {}) {
-  const t = createGlobalChat({ title, sourceRef: goal, agent: patch.agent ?? 'claude', parentThreadId });
+  const t = createGlobalChat({ title, sourceRef: goal, agent: patch.agent ?? 'claude', parentThreadId, subOrchestrator: Boolean(parentThreadId) });
   return save(t, patch);
 }
 

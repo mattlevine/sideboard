@@ -33,10 +33,12 @@ import { ProjectsBrowserModal } from './ProjectsBrowserModal';
 import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
 import { OrgRollupBadge } from './OrgChart';
-import { buildOrgTree, findOrgNode, orgChainTipOf } from '../lib/org-chart';
+import { buildOrgTree, findOrgNode, nestOrgSidebarChats, orgChainTipOf } from '../lib/org-chart';
 
 interface Props {
   threads: Thread[];
+  /** Org tree + Needs you parent lookups: a quota chain's earlier links are archived. */
+  archived?: Thread[];
   selectedId: string | null;
   view: AppView;
   multiSelected: Set<string>;
@@ -93,8 +95,11 @@ function isProjectPath(path: string): boolean {
   return true;
 }
 
+const NO_ARCHIVED: Thread[] = [];
+
 export function Sidebar({
   threads,
+  archived = NO_ARCHIVED,
   selectedId,
   view,
   multiSelected,
@@ -127,7 +132,7 @@ export function Sidebar({
   onSetWorkspaceTags,
 }: Props) {
   const caffeinateHold = useCaffeinateHold();
-  const needsYouCount = useNeedsYouCount(threads);
+  const needsYouCount = useNeedsYouCount(threads, archived);
   const [filterOpen, setFilterOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [filter, setFilter] = useState('');
@@ -161,7 +166,7 @@ export function Sidebar({
   const deferredFilter = useDeferredValue(filter);
   const q = deferredFilter.trim().toLowerCase();
 
-  const orgRoots = useMemo(() => buildOrgTree(threads), [threads]);
+  const orgRoots = useMemo(() => buildOrgTree([...threads, ...archived]), [threads, archived]);
   // Quota chains collapse to one row (the tip); a selected earlier member highlights its tip.
   const chainTipOf = useMemo(() => orgChainTipOf(orgRoots), [orgRoots]);
   const orchSelectedId = (selectedId && chainTipOf.get(selectedId)) || selectedId;
@@ -460,6 +465,7 @@ export function Sidebar({
                   }
                   groupKey={GLOBAL_WORKSPACE_ID}
                   nestedChatBadge={(chat) => <OrgRollupBadge node={findOrgNode(orgRoots, chat.id)} />}
+                  arrangeNestedChats={(ordered) => nestOrgSidebarChats(ordered, orgRoots)}
                   githubLogin={githubLogin}
                   active={orchActive}
                   selected={orchSelected}

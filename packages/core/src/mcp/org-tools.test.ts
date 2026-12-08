@@ -22,6 +22,8 @@ function row(id: string, over: Partial<Thread> = {}): Thread {
     agent: 'claude',
     messages: [],
     queue: [],
+    // A parented orchestration fixture is a create_orchestrator sub-orchestrator (forks opt out with subOrchestrator: false).
+    ...(over.parentThreadId && (over.sourceType ?? 'orchestration') === 'orchestration' ? { subOrchestrator: true } : {}),
     ...over,
   } as Thread;
 }
@@ -105,11 +107,12 @@ describe('sendToChatOwnedBy', () => {
 
 function deps(rows: Thread[], over: Partial<OrgToolDeps> = {}) {
   const store = [...rows];
-  const createChat = vi.fn((opts: { title?: string; sourceRef: string; parentThreadId: string }) => {
+  const createChat = vi.fn((opts: { title?: string; sourceRef: string; parentThreadId: string; subOrchestrator: true }) => {
     const created = row(`new-${store.length}`, {
       title: opts.title ?? 'Ajax',
       sourceRef: opts.sourceRef,
       parentThreadId: opts.parentThreadId,
+      subOrchestrator: opts.subOrchestrator,
     });
     store.push(created);
     return created;
@@ -132,7 +135,7 @@ describe('createOrchestratorChat', () => {
     });
     const res = await createOrchestratorChat(d, { goal: 'Nits', title: 'Nits', parentChatId: 'made-up' });
     expect(res.ok).toBe(true);
-    expect(createChat).toHaveBeenCalledWith({ title: 'Nits', sourceRef: 'Nits', parentThreadId: 'reviews' });
+    expect(createChat).toHaveBeenCalledWith({ title: 'Nits', sourceRef: 'Nits', parentThreadId: 'reviews', subOrchestrator: true });
     const body = JSON.parse(res.text);
     expect(body).toMatchObject({ parentChatId: 'reviews', depth: 2, name: 'Nits orchestrator', parentCorrectedFrom: 'made-up' });
   });

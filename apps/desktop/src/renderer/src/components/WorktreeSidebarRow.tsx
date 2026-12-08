@@ -66,6 +66,7 @@ export function WorktreeSidebarRow({
   multiSelected,
   groupKey,
   nestedChatBadge,
+  arrangeNestedChats,
   titleAction,
 }: {
   primary: Thread;
@@ -101,6 +102,8 @@ export function WorktreeSidebarRow({
   groupKey?: string;
   /** Extra badge on each nested chat row (orchestrators: count + most urgent status). */
   nestedChatBadge?: (chat: Thread) => ReactNode;
+  /** Re-order / indent nested chat rows (Orchestration: sub-orchestrators under their parent). */
+  arrangeNestedChats?: (ordered: Thread[]) => Array<{ thread: Thread; depth: number }>;
   /** Always-visible control right after the row label (Orchestration: open the org chart). */
   titleAction?: ReactNode;
 }) {
@@ -461,6 +464,7 @@ export function WorktreeSidebarRow({
           onRenameChat={onRenameChat}
           onCloseChat={onCloseChat}
           renderBadge={nestedChatBadge}
+          arrange={arrangeNestedChats}
           prBadge={prBadge}
         />
       ) : null}
