@@ -40,15 +40,18 @@ xcrun simctl openurl booted "exp://127.0.0.1:<port>"
 - Phone shots: `site/phone/*.png`, 1206×2622, from the simulator. Not an HTML mock.
 - Marketing kanban: `site/board.png`. Crop the window only. Do not resize the pixels.
 - Marketing desktop: `site/desktop.png`, the same window size as the board. The root `README.md` embeds this file too, so do not keep a separate README copy.
+- Marketing org chart: `site/org-chart.png`, the same window size. The org chart icon after the sidebar's Orchestration label, then **Expand all**. It is the third home page slide (`.shot-c`).
 
 ## Reshooting the marketing set
 
 1. Stop the Dev app, then seed its store with the site story (nine workspaces
-   across every column, an orchestration question): `python3
+   across every column, two orchestrators and a sub-orchestrator, an orchestration question): `python3
    .claude/skills/phone-screenshots/marketing-seed.py "$PWD"`. The script moves
    the current chats to `.context/.sideboard/marketing-seed/backup-<stamp>/`.
-   Put them back when you are done. Every seeded chat is idle or blocked, so no
-   agent starts.
+   Put them back when you are done. Every seeded chat is idle or blocked except one `running` chat held by a
+   `sleep` keeper (the printed `keeper` pid; kill it when done), so no agent starts.
+   Leftover demo projects in the Dev app's `workspaces.json` show in the sidebar:
+   back the file up and keep only `sideboard` for the shots.
 2. The window opens at 1280×840 and the agent cannot resize it. For the shots,
    set `width: 1360, height: 860` in `createWindow` (`apps/desktop/src/main/index.ts`),
    start Dev, and revert before commit.

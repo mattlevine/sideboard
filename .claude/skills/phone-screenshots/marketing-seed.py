@@ -1,9 +1,11 @@
 """Seed the per-worktree dev store with the marketing-site story (site/board.png,
-site/desktop.png, site/phone/*.png): nine sideboard workspaces across every Board
-column plus an orchestration chat waiting on a question.
+site/desktop.png, site/org-chart.png, site/phone/*.png): nine sideboard workspaces
+across every Board column, owned by two orchestrators and a sub-orchestrator; the
+Phone orchestrator waits on a question.
 
-Every chat is idle or blocked (never running/queued) so the dev app starts no
-agent. Worktrees are throwaway `git init` folders under seed/mkt (not the real
+Every chat is idle or blocked, except one `running` chat whose agentPid is a
+detached `sleep` (printed as `keeper`), so the dev app starts no agent.
+Worktrees are throwaway `git init` folders under seed/mkt (not the real
 repo), and PR URLs point at a repo that does not exist so no poll rewrites them.
 
 Usage: python3 marketing-seed.py <worktree>   (moves the current threads to
@@ -313,7 +315,8 @@ ASK = [{
         {'label': 'Leave it red', 'description': 'Stop this turn and keep the branch as it is'},
     ],
 }]
-orch = base('orch', 'Phone', GLOBAL_DIR, 'global', 5, sourceType='orchestration', sourceRef='phone',
+orch = base('orch', 'Phone', GLOBAL_DIR, 'global', 5, sourceType='orchestration',
+            sourceRef='Keep the phone connected through sleep',
             repoPath='__global__',
             agentBlock={'reason': 'Ship the reconnect fix?', 'source': 'ask_user', 'at': ts(5),
                         'questions': ASK, 'onScreen': True, 'questionSignature': 'mkt-ship-reconnect'})
@@ -329,9 +332,47 @@ orch['messages'] = [
 ]
 threads.append(orch)
 
+# --- Org chart ---------------------------------------------------------
+# Phone (above) and Desktop are top-level orchestrators; Phone docs reports to
+# Phone (create_orchestrator stamps subOrchestrator). Each workspace's chats
+# point at the orchestrator that owns it. Jordan's review stays unowned.
+docs = base('orch_docs', 'Phone docs', GLOBAL_DIR, 'global', 45, sourceType='orchestration',
+            sourceRef='Docs and alerts for the phone remote', repoPath='__global__', agent='codex',
+            parentThreadId=tid('orch'), subOrchestrator=True)
+docs['messages'] = [
+    user('Write the phone remote docs and hold alerts overnight.', 120),
+    agent([text('Remote docs is a draft PR. Quiet hours merged. I will report back when the docs are ready for review.')], 45, dur=30000),
+]
+threads.append(docs)
+desk = base('orch_desk', 'Desktop', GLOBAL_DIR, 'global', 20, sourceType='orchestration',
+            sourceRef='Palette, sidebar filter, and j/k this week', repoPath='__global__')
+desk['messages'] = [
+    user('Get the palette, the sidebar filter, and the j/k shortcuts in this week.', 400),
+    agent([text('Three workspaces: the palette is ranking recents now, the filter has no PR yet, and j/k is approved.')], 20, dur=42000),
+]
+threads.append(desk)
+OWNER = {
+    'socket': 'orch', 'replay': 'orch', 'half_open': 'orch', 'qr': 'orch', 'pairing_copy': 'orch',
+    'remote_docs': 'orch_docs', 'quiet': 'orch_docs',
+    'palette': 'orch_desk', 'recents': 'orch_desk', 'filter': 'orch_desk', 'keys': 'orch_desk', 'fleet': 'orch_desk',
+}
+by_id = {t['id']: t for t in threads}
+for key, owner in OWNER.items():
+    by_id[tid(key)]['parentThreadId'] = tid(owner)
+
+# One running chat, so the board and the chart show a live agent. A detached
+# `sleep` stands in as its agentPid, so reconcile does not reclaim it and no
+# agent starts. Kill it when the shots are done (pid printed as `keeper`).
+keeper = subprocess.Popen(['/bin/sleep', '86400'], start_new_session=True,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+lstart = subprocess.run(['ps', '-o', 'lstart=', '-p', str(keeper.pid)], capture_output=True, text=True).stdout.strip()
+recents = by_id[tid('recents')]
+recents.update(status='running', agentPid=keeper.pid, agentPidStartedAt=lstart or None, updatedAt=ts(1))
+recents['messages'].append(user('Use the open time from the sidebar, not the last message.', 2))
+
 for t in threads:
     with open(os.path.join(DATA, 'threads', t['id'] + '.json'), 'w') as f:
         json.dump(t, f, indent=2)
 with open(os.path.join(DATA, 'order.json'), 'w') as f:
     json.dump({'plans': [], 'edges': [], 'marks': []}, f, indent=2)
-print(json.dumps({'threads': len(threads), 'backup': backup, 'socket': tid('socket'), 'orch': tid('orch')}))
+print(json.dumps({'threads': len(threads), 'backup': backup, 'socket': tid('socket'), 'orch': tid('orch'), 'keeper': keeper.pid}))
