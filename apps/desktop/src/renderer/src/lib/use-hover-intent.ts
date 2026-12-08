@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type Foc
 import type { HoverIntent, HoverIntentState, Rect } from './hover-intent';
 import { createNestedHoverLeave } from './nested-hover-leave';
 
-/** Every hover card root carries this attribute (wheel / blur checks). */
+/**
+ * Every hover card root carries this attribute (wheel / blur checks). Expanded
+ * image and diagram overlays carry it too, so a press on an overlay opened from
+ * a card is not an outside press and leaving onto it is a nested leave.
+ */
 export const HOVER_CARD_ATTR = 'data-hover-card';
 
 export function useHoverIntentState<P>(intent: HoverIntent<P>): HoverIntentState<P> {
@@ -63,8 +67,8 @@ export function useNestedHoverLeave(onLeave: () => void, anchor: () => Element |
   );
   useEffect(() => controller.cancel, [controller]);
   const onMouseLeave = useCallback(
-    (e: MouseEvent<HTMLElement>) => {
-      cardRef.current = e.currentTarget;
+    (e: Pick<MouseEvent<HTMLElement>, 'currentTarget' | 'relatedTarget'> | globalThis.MouseEvent) => {
+      cardRef.current = e.currentTarget instanceof Element ? e.currentTarget : null;
       controller.leave(e.relatedTarget);
     },
     [controller],
