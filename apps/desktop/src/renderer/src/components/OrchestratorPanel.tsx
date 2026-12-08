@@ -33,7 +33,7 @@ interface Props {
   worktreeChats: Thread[];
   onRefresh: () => void;
   onSelectChild: (id: string) => void;
-  /** Full-page Org chart (Chief of Staff panel links to it). */
+  /** Full-page Org chart (the sub-orchestrator tree links to it). */
   onShowOrgChart?: () => void;
   onSelectChat: (id: string, created?: Thread) => void;
   /** Leave the chat pane when the last orchestration/global tab is archived. */

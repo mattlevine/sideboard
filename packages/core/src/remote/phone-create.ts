@@ -4,7 +4,6 @@ import { persistPendingFileAttachments } from '../composer/stage-files.js';
 import { startOrchestration } from '../orchestrator/orchestrator.js';
 import { resolveNewThreadOptions, resolveOrchestratorDefaults } from '../store/app-settings.js';
 import { createGlobalChat, isGlobalThread } from '../store/global-workspace.js';
-import { defaultOrchestratorParentId } from '../store/root-orchestrator.js';
 import { readThread, updateThread } from '../store/thread-store.js';
 import { createChatTab } from '../threads/chat-tabs.js';
 import { createThread } from '../threads/create.js';
@@ -52,7 +51,6 @@ function draftAgentOptions(draft: PhoneDraft | undefined, defaults: {
 export function createPhoneChat(agent?: AgentKind): PhoneOpened {
   const defaults = resolveOrchestratorDefaults();
   const thread = createGlobalChat({
-    parentThreadId: defaultOrchestratorParentId(),
     agent: agent ?? defaults.agent,
     model: defaults.model,
     effort: defaults.effort,
@@ -77,7 +75,6 @@ export async function createPhoneOrchestration(draft?: PhoneDraft & { goal?: str
     planMode: options.planMode,
     autonomy: options.autonomy,
     attachments,
-    parentThreadId: defaultOrchestratorParentId(),
   });
   return openedFrom(thread, { kind: 'orchestration' });
 }

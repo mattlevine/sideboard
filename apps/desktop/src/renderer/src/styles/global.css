@@ -1957,21 +1957,20 @@ body.resizing-panels webview {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  /* Fixed Chief of Staff row, capped Orchestrators scroller, fixed Projects
-     header, then the Projects scroller filling the rest. */
+  /* Capped Orchestration scroller, fixed Projects header, then the Projects
+     scroller filling the rest. */
   display: flex;
   flex-direction: column;
   overflow: clip;
   padding: 8px;
 }
 
-.thread-list > .root-orchestrator-block,
 .sidebar-projects-fixed {
   flex-shrink: 0;
   min-width: 0;
 }
 
-/* Orchestrators: shrinks to its content, scrolls past the cap. */
+/* Orchestration: shrinks to its content, scrolls past the cap. */
 .sidebar-pinned {
   flex: 0 1 auto;
   max-height: 42%;
@@ -11411,7 +11410,7 @@ body:has(.update-banner) .team-toast-stack {
   width: 100%;
 }
 
-/* Org chart (OrchestratorPanel): Chief of Staff → Orchestrators → workspaces. */
+/* Org chart (OrchestratorPanel): orchestrator → sub-orchestrators → workspaces. */
 .org-chart {
   display: flex;
   flex-direction: column;
@@ -14351,10 +14350,6 @@ body:has(.update-banner) .team-toast-stack {
   text-align: left;
 }
 
-.orgc-card.is-root {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-}
-
 .orgc-card.is-blocked,
 .orgc-ws.is-blocked {
   box-shadow: inset 3px 0 0 var(--blocked);
@@ -14546,7 +14541,7 @@ body:has(.update-banner) .team-toast-stack {
   background: var(--bg-elevated);
 }
 
-.root-org-chart-link {
+.org-chart-link {
   flex-shrink: 0;
   padding: 0 6px;
   border: 1px solid var(--border);
@@ -14557,7 +14552,21 @@ body:has(.update-banner) .team-toast-stack {
   color: var(--muted);
 }
 
-.root-org-chart-link:hover {
+.org-chart-link:hover {
   background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* Org chart button right after the sidebar's Orchestration label. */
+.thread-item .thread-title .sidebar-org-chart-btn {
+  flex-shrink: 0;
+  margin-left: 0;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.thread-item .thread-title .sidebar-org-chart-btn.active {
   color: var(--text);
 }

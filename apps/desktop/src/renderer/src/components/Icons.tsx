@@ -84,7 +84,6 @@ export function OrchestrationIcon({ size }: { size?: number }) {
   );
 }
 
-/** Tray with an incoming slot: things waiting on you. */
 /** Org chart: one box over two, joined. */
 export function OrgChartIcon({ size }: { size?: number }) {
   return (
@@ -97,6 +96,7 @@ export function OrgChartIcon({ size }: { size?: number }) {
   );
 }
 
+/** Tray with an incoming slot: things waiting on you. */
 export function NeedsYouIcon({ size }: { size?: number }) {
   return (
     <StrokeIcon size={size}>

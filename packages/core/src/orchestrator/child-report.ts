@@ -3,7 +3,6 @@ import { isOrchestratorThread } from '../store/global-workspace.js';
 import { readThread } from '../store/thread-store.js';
 import { lastAgentReply } from '../threads/injected-notices.js';
 import type { Thread } from '../types/thread.js';
-import { shouldWakeParent } from './wake-parent.js';
 
 /** One wake per promised farewell, and a cap so a looping farewell cannot spin. */
 const MAX_REPORT_WAKES = 2;
@@ -67,7 +66,7 @@ export function notifyParentOfChildReport(
 ): boolean {
   if (!child.parentThreadId) return false;
   const parent = readThread(child.parentThreadId);
-  if (!shouldWakeParent(child, readThread) || !parentOwesDeferredReport(parent)) return false;
+  if (!parentOwesDeferredReport(parent)) return false;
   const key = replyKey(parent!);
   if (!key || sentForReply.has(key)) return false;
   const wakes = wakesByParent.get(parent!.id) ?? 0;

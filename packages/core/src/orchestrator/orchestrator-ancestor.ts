@@ -129,7 +129,7 @@ export function quotaContinuations<T extends Pick<AncestorNode, 'id' | 'sourceTy
  * The one definition of a quota chain's tip: the newest live continuation of
  * `orch` (through archived ones), or null when there is none. Children keep
  * pointing at the chat that hit its quota; the continuation is the one the
- * user is using. Wakes, `findRootOrchestrator`, and the org chart all use it.
+ * user is using. Wakes and the org chart both use it.
  */
 export function liveContinuationTip<T extends AncestorNode>(
   orch: T,

@@ -15,9 +15,8 @@ import { appDataDir } from '../store/paths.js';
 import { writePrivateFile } from '../store/private-file.js';
 import { listThreads, readThread, updateThread } from '../store/thread-store.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
+import { connectedOrchestrator } from './orchestrator-ancestor.js';
 import type { Thread } from '../types/thread.js';
-import { isRootOrchestratorThread } from './org-tree.js';
-import { resolveWakeTarget } from './wake-parent.js';
 import {
   GITHUB_EDGE_POLL_MS,
   acceptOpenReadyPr,
@@ -425,8 +424,9 @@ async function listMineFromGh(repoPath: string): Promise<GithubEdgeReviewRow[] |
 function parentIdForThread(threadId: string): string | null {
   const thread = readThread(threadId);
   if (!thread || thread.status === 'archived') return null;
-  const target = resolveWakeTarget(thread, readThread);
-  return target.ok ? target.orchestrator.id : null;
+  const parent = connectedOrchestrator(thread, (id) => readThread(id));
+  if (!parent || parent.status === 'archived') return null;
+  return parent.id;
 }
 
 function designatedOrchestratorId(): string | null {
@@ -435,7 +435,6 @@ function designatedOrchestratorId(): string | null {
       id: thread.id,
       status: thread.status,
       cloud: isCloudCoordinatorThread(thread),
-      root: isRootOrchestratorThread(thread),
     })),
   );
 }

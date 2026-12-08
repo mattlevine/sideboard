@@ -21,7 +21,6 @@ import { WorktreeEditCard } from './WorktreeEditCard';
 import { WorktreeNestedChats } from './WorktreeNestedChats';
 import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
 import { WorkspaceTagEditor, WorkspaceTags } from './WorkspaceTags';
-import { TOP_CHAT_LABEL } from '@sideboard/org-tree';
 
 function TagIcon() {
   return (
@@ -65,6 +64,7 @@ export function WorktreeSidebarRow({
   multiSelected,
   groupKey,
   nestedChatBadge,
+  titleAction,
 }: {
   primary: Thread;
   group: Thread[];
@@ -99,6 +99,8 @@ export function WorktreeSidebarRow({
   groupKey?: string;
   /** Extra badge on each nested chat row (orchestrators: count + most urgent status). */
   nestedChatBadge?: (chat: Thread) => ReactNode;
+  /** Always-visible control right after the row label (Orchestration: open the org chart). */
+  titleAction?: ReactNode;
 }) {
   const [gitCardOpen, setGitCardOpenState] = useState(false);
   const [collapsedWhileSelected, setCollapsedWhileSelected] = useState(false);
@@ -272,6 +274,7 @@ export function WorktreeSidebarRow({
           <div className="thread-item-body">
             <div className="thread-title" title={parentTitle}>
               <span className="thread-title-text">{parentTitle}</span>
+              {titleAction}
               {primary.cowboy ? <span className="board-badge">cowboy</span> : null}
               {orch ? null : (
                 <WorktreePrBadges
@@ -352,7 +355,7 @@ export function WorktreeSidebarRow({
                   type="button"
                   className="icon-btn worktree-add-agent-btn"
                   aria-label="New orchestrator"
-                  title={`New orchestrator (reports to the ${TOP_CHAT_LABEL})`}
+                  title="New orchestrator"
                   onClick={() => onNewOrchestration?.()}
                 >
                   +

@@ -193,32 +193,20 @@ describe('coordinator-prompt', () => {
     expect(text.length).toBeLessThan(900);
   });
 
-  it('turn reminder carries the Chief of Staff brief every turn', () => {
-    const text = coordinatorTurnReminder({ parentId: 'top-1', rootOrchestrator: true });
-    expect(text).toContain('You are the Chief of Staff');
-    expect(text).toContain('list_org');
-    expect(text).toContain('create_orchestrator');
-    expect(text).toContain('Do not do coding work yourself');
-    expect(text).toContain('front desk');
-    expect(text).toContain('never answer from earlier turns');
-    expect(text).toMatch(/create_orchestrator only when the user asks/);
-    expect(text.length).toBeLessThan(1400);
-  });
-
   it('playbook keeps create_orchestrator for an explicit ask', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/create_orchestrator — only when the user explicitly asks/);
   });
 
   it('turn reminder names the orchestrator this chat reports to', () => {
     const text = coordinatorTurnReminder({ parentId: 'm-1', reportsTo: 'Reviews orchestrator' });
-    expect(text).toContain('You are an orchestrator reporting to Reviews orchestrator.');
-    expect(text).not.toContain('Chief of Staff:');
+    expect(text).toContain('You are a sub-orchestrator reporting to Reviews orchestrator.');
+    expect(coordinatorTurnReminder({ parentId: 'top-1' })).not.toContain('reporting to');
   });
 
   it('fleet playbook documents orchestrators', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('create_orchestrator');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('list_org');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Chief of Staff');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('sub-orchestrator');
   });
 
   it('fleet playbook tells coordinators how to read child spend', () => {

@@ -258,9 +258,6 @@ export function createQuotaFailoverChat(
   if (isOrchestratorThread(from)) {
     patch.parentThreadId = from.id;
     patch.sourceType = 'orchestration';
-    // The continuation is the same Chief of Staff on a new agent. The org
-    // chart collapses the chain; findRootOrchestrator prefers this tip.
-    if (from.rootOrchestrator) patch.rootOrchestrator = true;
   }
   const next = updateThread(tab.id, patch);
   const prior = readThread(from.id)?.quotaContinuationIds ?? [];

@@ -26,7 +26,7 @@ function row(id: string, over: Partial<Thread> = {}): Thread {
 }
 
 const threads = [
-  row('top', { rootOrchestrator: true, title: 'Chief of Staff' }),
+  row('top', { title: 'Platform' }),
   row('reviews', { parentThreadId: 'top', title: 'Reviews' }),
   row('nits', { parentThreadId: 'reviews', title: 'Nits' }),
   row('release', { parentThreadId: 'top', title: 'Release' }),
@@ -42,9 +42,10 @@ function render(id: string): string {
 }
 
 describe('OrgChart', () => {
-  it('Chief of Staff shows direct reports; deeper levels start collapsed', () => {
+  it('a top-level orchestrator shows its sub-orchestrators; deeper levels start collapsed', () => {
     const html = render('top');
-    expect(html).toContain('Org chart · 2 reports');
+    expect(html).toContain('Sub-orchestrators · 2');
+    expect(html).not.toContain('Reports to');
     expect(html).toContain('Reviews orchestrator');
     expect(html).toContain('Release orchestrator');
     expect(html).not.toContain('Nits orchestrator');
@@ -60,7 +61,7 @@ describe('OrgChart', () => {
 
   it('a continuation tip reports to the chain parent, not its earlier self', () => {
     const html = render('release2');
-    expect(html).toContain('Reports to Chief of Staff');
+    expect(html).toContain('Reports to Platform orchestrator');
   });
 
 });

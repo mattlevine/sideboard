@@ -5,7 +5,7 @@ import { visibleAgentBlock } from './home-board';
 import { buildOrgTree, orgRollupBadge, type OrgTreeNode } from './org-chart';
 
 /**
- * Layout data for the full-page Org chart (Chief of Staff → orchestrators →
+ * Layout data for the full-page Org chart (orchestrators → sub-orchestrators →
  * workspaces, agents as chips). Built from `buildOrgTree` — the same tree
  * `list_org` returns — so there is no second tree builder. Pure: the view only
  * draws what this returns.
@@ -40,7 +40,6 @@ export interface OrgChartCard {
   key: string;
   /** Chain tip — the chat to open. */
   id: string;
-  root: boolean;
   title: string;
   goal: string;
   agent: string;
@@ -74,7 +73,7 @@ export interface OrgChartLayout {
 /** Workspaces shown before "+N more". */
 export const ORG_CHART_WORKSPACE_PREVIEW = 3;
 /** Orchestrators at this depth or deeper start with their reports collapsed. */
-export const ORG_CHART_COLLAPSED_DEPTH = 2;
+export const ORG_CHART_COLLAPSED_DEPTH = 1;
 
 type ChatFields = Pick<Thread, 'id' | 'title' | 'agent' | 'acpHarness' | 'status' | 'lastError'> &
   Parameters<typeof visibleAgentBlock>[0];
@@ -147,7 +146,6 @@ export function buildOrgChartLayout(
     return {
       key,
       id: node.id,
-      root: node.rootOrchestrator,
       title: orgDisplayName(node),
       goal: node.goal && node.goal !== node.title ? node.goal : '',
       agent: agentOf(tip),

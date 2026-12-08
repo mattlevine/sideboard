@@ -369,8 +369,6 @@ export interface IpcApi
     attachments?: ThreadAttachment[];
   }): Promise<Thread>;
   ensureCloudCoordinator(agent: AgentKind): Promise<Thread>;
-  /** Find or lazily create the singleton Chief of Staff (top of the org chart). */
-  ensureRootOrchestrator(): Promise<Thread>;
   stopThread(threadRef: string): Promise<Thread>;
   getDiff(
     threadRef: string,

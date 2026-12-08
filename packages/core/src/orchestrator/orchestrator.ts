@@ -3833,8 +3833,6 @@ export async function startOrchestration(opts: {
   ephemeralAutomationId?: string;
   /** Sidebar / History label. Defaults to the soccer nickname. */
   ephemeralTitle?: string;
-  /** Orchestrator it reports to: UI/phone pass the Chief of Staff; automations omit (a failed run must not wake it). */
-  parentThreadId?: string | null;
 }): Promise<Thread> {
   const repoPath = opts.repoPath?.trim();
   const goal = opts.goal.trim();
@@ -3852,7 +3850,6 @@ export async function startOrchestration(opts: {
       fast: opts.fast,
       planMode: opts.planMode,
       attachments: opts.attachments,
-      parentThreadId: opts.ephemeralAutomationId ? null : (opts.parentThreadId ?? null),
     });
     const ready = markEphemeralAutomation(thread.id, opts);
     if (goal) {

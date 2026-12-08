@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Seed a DEV Sideboard data dir with an example org chart:
- * Chief of Staff → Orchestrators → workspaces → agents, covering every UI state
- * (running, blocked, idle, error, archived, quota chain, legacy parentless,
- * fork grandchild, 2-layer PR stack, depth 3).
+ * orchestrators → sub-orchestrators → workspaces → agents, covering every UI
+ * state (running, blocked, idle, error, archived, quota chain, fork grandchild,
+ * 2-layer PR stack, three orchestrator levels).
  *
  *   pnpm --filter @sideboard-ai/core build      # the script imports core dist
  *   node scripts/seed-dev-org.mjs               # seeds <worktree>/.sideboard/dev-app-data
@@ -69,7 +69,7 @@ console.log(`Data dir: ${dataDir}`);
 const distEntry = join(repoRoot, 'packages', 'core', 'dist', 'index.js');
 if (!existsSync(distEntry)) throw new Error('Build core first: pnpm --filter @sideboard-ai/core build');
 const core = await import(pathToFileURL(distEntry).href);
-const { createEmptyThread, writeThread, readThread, updateThread, deleteThreadRecord, ensureRootOrchestrator, createGlobalChat } = core;
+const { createEmptyThread, writeThread, readThread, updateThread, deleteThreadRecord, createGlobalChat } = core;
 
 function readManifest() {
   return existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null;
@@ -99,7 +99,6 @@ function reset() {
     }
     rmSync(join(dataDir, 'threads', `${id}.live.json`), { force: true });
   }
-  if (m.rootSeeded && readThread(m.rootSeeded)) updateThread(m.rootSeeded, { messages: [] });
   for (const pid of m.keeperPids) killPid(pid);
   rmSync(join(dataDir, 'demo-repos'), { recursive: true, force: true });
   rmSync(join(dataDir, 'demo-worktrees'), { recursive: true, force: true });
@@ -114,13 +113,11 @@ if (flag('--reset')) {
 if (readManifest()) reset();
 
 // ---------------------------------------------------------------- helpers
-const manifest = { threadIds: [], keeperPids: [], rootSeeded: null };
+const manifest = { threadIds: [], keeperPids: [] };
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: 'pipe' }).toString().trim();
 const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
 const msg = (role, text, minAgo, extra = {}) => ({ role, text, ts: ago(minAgo), ...extra });
 /** Agent turn with tool parts: the transcript renders parts, so the reply text is a text part too. */
-const agentReply = (text, minAgo, tools) => msg('agent', text, minAgo, { parts: [...tools, { type: 'text', text }] });
-const tool = (name, input, result) => ({ type: 'tool', id: `seed-${Math.random().toString(36).slice(2)}`, name, input, result, status: 'done' });
 
 function makeRepo(name, files) {
   const dir = join(dataDir, 'demo-repos', name);
@@ -205,16 +202,8 @@ const billingRepo = makeRepo('billing-service', {
   'db/schema.sql': 'create table invoices (id serial primary key);\n',
 });
 
-// ------------------------------------------------------- Chief of Staff
-const top = ensureRootOrchestrator();
-if (!top.messages.length && !top.sessionId) {
-  manifest.rootSeeded = top.id;
-} else {
-  console.log(`Chief of Staff ${top.id} already has history; leaving its messages alone.`);
-}
-
 // --------------------------------------------------------------- orchestrators
-const phone = orchestrator('Phone sync', 'Make phone ↔ Mac sync survive flaky networks: retry queue, conflict banner, no lost edits.', top.id, {
+const phone = orchestrator('Phone sync', 'Make phone ↔ Mac sync survive flaky networks: retry queue, conflict banner, no lost edits.', null, {
   status: 'running',
   ...keeper(),
   messages: [
@@ -223,7 +212,7 @@ const phone = orchestrator('Phone sync', 'Make phone ↔ Mac sync survive flaky 
     msg('user', 'Conflict banner looks stuck, can you try the other approach in a fork?', 8),
   ],
 });
-const review = orchestrator('Review queue', 'Pick up eng-review PRs in order and leave reviews in chat for the user to approve.', top.id, {
+const review = orchestrator('Review queue', 'Pick up eng-review PRs in order and leave reviews in chat for the user to approve.', null, {
   agentBlock: {
     reason: 'Two PRs touch billing — review #212 or #215 first?',
     source: 'ask_user',
@@ -235,7 +224,7 @@ const review = orchestrator('Review queue', 'Pick up eng-review PRs in order and
     msg('agent', 'Two PRs touch billing — review #212 or #215 first?', 4),
   ],
 });
-const billing = orchestrator('Billing v2', 'Ship usage-based billing: schema, API, and a safe backfill of old invoices.', top.id, {
+const billing = orchestrator('Billing v2', 'Ship usage-based billing: schema, API, and a safe backfill of old invoices.', null, {
   messages: [
     msg('user', 'Plan and run Billing v2.', 180),
     msg('agent', 'Schema and API are a 2-layer PR stack. Migrations are big enough for their own orchestrator, which opened a Backfill orchestrator for the invoice backfill.', 170),
@@ -247,7 +236,7 @@ const migrations = orchestrator('Billing migrations', 'Own every billing data mi
 const backfill = orchestrator('Backfill', 'Backfill historical invoices into the v2 tables, in batches, with a dry run first.', migrations.id, {
   messages: [msg('user', 'Run the invoice backfill dry run.', 30), msg('agent', 'Dry run is running in the backfill workspace.', 29)],
 });
-const release = orchestrator('Release', 'Cut v0.2: changelog, notarized Mac build, npm publish.', top.id, {
+const release = orchestrator('Release', 'Cut v0.2: changelog, notarized Mac build, npm publish.', null, {
   messages: [msg('user', 'Cut v0.2.', 300), msg('agent', 'Started notarization. Claude hit its session limit; continuing on Codex.', 240)],
 });
 const releaseTip = orchestrator('Release', release.sourceRef, release.id, {
@@ -258,7 +247,7 @@ const releaseTip = orchestrator('Release', release.sourceRef, release.id, {
 // Forward link, as quota failover writes it (wakes and the org chart follow these).
 save(readThread(release.id), { quotaContinuationIds: [releaseTip.id] });
 // Errored orchestrator: shows in Needs you (labelled Orchestrator) and as a red dot on the org chart.
-const legacy = orchestrator('Docs cleanup', 'Tidy the docs folder (an older orchestration chat with no parent).', null, {
+const legacy = orchestrator('Docs cleanup', 'Tidy the docs folder.', null, {
   status: 'error',
   lastError: 'claude exited with code 1: the docs workspace was removed while a turn was running',
   messages: [msg('user', 'Clean up the docs folder.', 2000), msg('agent', 'Done for now; one workspace left open.', 1990), msg('user', 'Finish the last pass on the docs index.', 12)],
@@ -294,26 +283,6 @@ ws({ repo: phoneRepo, slug: 'release-changelog', title: 'release: changelog', pa
   messages: [msg('user', 'Write the v0.2 changelog.', 199)] });
 ws({ repo: phoneRepo, slug: 'docs-cleanup', title: 'docs: remove stale guides', parent: legacy.id,
   messages: [msg('user', 'Delete guides that point at removed commands.', 1985)] });
-
-// ------------------------------------------------ Chief of Staff transcript
-if (manifest.rootSeeded) {
-  const link = (t) => `[${t.title}](sideboard://chat/${t.id})`;
-  updateThread(top.id, {
-    messages: [
-      msg('user', "What's going on?", 6),
-      agentReply([
-        'Here is the org right now:',
-        `- ${link(phone)} orchestrator is **running**: retry queue in progress; conflict banner is being retried in a fork.`,
-        `- ${link(review)} orchestrator is **blocked** on you: review #212 or #215 first? (#215 also failed: gh needs auth.)`,
-        `- ${link(billing)} orchestrator is idle: schema → API stack is open; ${link(backfill)} orchestrator is running the invoice dry run.`,
-        `- ${link(releaseTip)} orchestrator continued on Codex after a session limit; changelog is open.`,
-        `- ${link(legacy)} is an older chat with no parent; it reports to me in the org chart.`,
-      ].join('\n'), 5, [tool('mcp__sideboard__list_org', {}, '{"rootOrchestratorId":"…","org":[…]}')]),
-      msg('user', 'Answer the review question: #212 first.', 2),
-      msg('agent', `That question is for you in ${link(review)} — open it and pick #212 there so it carries on.`, 1),
-    ],
-  });
-}
 
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 console.log(`Seeded ${manifest.threadIds.length} chats (${manifest.keeperPids.length} running keepers). Reset: node scripts/seed-dev-org.mjs --reset`);

@@ -29,8 +29,7 @@ const titles = (cards: OrgChartCard[]): string[] => cards.map((c) => c.title);
 /** Shaped like scripts/seed-dev-org.mjs. */
 function seeded(): Thread[] {
   return [
-    orch('cos', { rootOrchestrator: true, title: 'Chief of Staff' }),
-    orch('sync', { title: 'Phone sync', parentThreadId: 'cos' }),
+    orch('sync', { title: 'Phone sync' }),
     ws('s1', 'sync', { status: 'running' }),
     ws('s1-codex', 'sync', { worktreePath: '/wt/s1', agent: 'codex' }),
     ws('s1-fork', 's1', { title: 'sync: conflict banner (fork, CRDT merge)' }),
@@ -39,41 +38,37 @@ function seeded(): Thread[] {
     ws('s4', 'sync'),
     orch('review', {
       title: 'Review queue',
-      parentThreadId: 'cos',
       agentBlock: { source: 'ask_user', reason: 'Which PR first?', at: '2026-12-01T01:00:00.000Z' },
     } as Partial<Thread>),
-    orch('billing', { title: 'Billing v2', parentThreadId: 'cos' }),
+    orch('billing', { title: 'Billing v2' }),
     orch('migr', { title: 'Billing migrations', parentThreadId: 'billing' }),
     ws('m1', 'migr'),
     orch('backfill', { title: 'Backfill', parentThreadId: 'migr' }),
-    orch('rel', { title: 'Release', parentThreadId: 'cos', quotaContinuationIds: ['rel2'] }),
+    orch('rel', { title: 'Release', quotaContinuationIds: ['rel2'] }),
     orch('rel2', { title: 'Release', parentThreadId: 'rel', quotaContinuedFromId: 'rel', agent: 'codex' }),
   ];
 }
 
 describe('buildOrgChartLayout', () => {
-  it('lays out Chief of Staff → orchestrators → workspaces from the org tree', () => {
+  it('lays out top-level orchestrators → sub-orchestrators → workspaces from the org tree', () => {
     const layout = buildOrgChartLayout(seeded());
-    expect(titles(layout.roots)).toEqual(['Chief of Staff']);
-    const cos = layout.roots[0]!;
-    expect(cos.root).toBe(true);
-    expect(titles(cos.orchestrators)).toEqual([
+    expect(titles(layout.roots)).toEqual([
       'Phone sync orchestrator',
       'Review queue orchestrator',
       'Billing v2 orchestrator',
       'Release orchestrator',
     ]);
-    // Chief of Staff + 6 below it; sync's 5 checkouts + migrations' 1.
-    expect(layout).toMatchObject({ orchestrators: 7, workspaces: 6 });
+    // 4 top-level + 2 sub-orchestrators; sync's 5 checkouts + migrations' 1.
+    expect(layout).toMatchObject({ orchestrators: 6, workspaces: 6 });
   });
 
   it('collapses a quota chain to one card at the tip', () => {
-    const rel = buildOrgChartLayout(seeded()).roots[0]!.orchestrators[3]!;
+    const rel = buildOrgChartLayout(seeded()).roots[3]!;
     expect(rel).toMatchObject({ id: 'rel2', key: 'rel', continued: 1, agent: 'Codex' });
   });
 
   it('orders the dot blocked > error > running > idle and shows the reason', () => {
-    const [sync, review] = buildOrgChartLayout(seeded()).roots[0]!.orchestrators;
+    const [sync, review] = buildOrgChartLayout(seeded()).roots;
     expect(review).toMatchObject({ status: 'blocked', blockedReason: 'Which PR first?' });
     expect(sync!.workspaces.map((w) => w.status)).toEqual(['error', 'running', 'idle']);
     expect(sync!.workspaces[0]).toMatchObject({ blockedReason: 'tests failed' });
@@ -92,43 +87,43 @@ describe('buildOrgChartLayout', () => {
   });
 
   it('puts sibling chats on a checkout on one card as agent chips; a fork is its own workspace', () => {
-    const sync = buildOrgChartLayout(seeded(), new Set(['sync:ws'])).roots[0]!.orchestrators[0]!;
+    const sync = buildOrgChartLayout(seeded(), new Set(['sync:ws'])).roots[0]!;
     const s1 = sync.workspaces.find((w) => w.key === '/wt/s1')!;
     expect(s1.agents.map((a) => a.agent).sort()).toEqual(['Claude', 'Codex']);
     expect(sync.workspaces.map((w) => w.title)).toContain('sync: conflict banner (fork, CRDT merge)');
   });
 
   it('caps long workspace lists with "+N more" until expanded', () => {
-    const sync = buildOrgChartLayout(seeded()).roots[0]!.orchestrators[0]!;
+    const sync = buildOrgChartLayout(seeded()).roots[0]!;
     // s1 (+ codex sibling), fork, s2, s3, s4 → 5 checkouts, 3 shown.
     expect(sync.workspaces).toHaveLength(3);
     expect(sync).toMatchObject({ moreWorkspaces: 2, workspacesToggle: 'sync:ws', workspacesOpen: false });
-    const open = buildOrgChartLayout(seeded(), new Set(['sync:ws'])).roots[0]!.orchestrators[0]!;
+    const open = buildOrgChartLayout(seeded(), new Set(['sync:ws'])).roots[0]!;
     expect(open).toMatchObject({ moreWorkspaces: 0, workspacesOpen: true });
     expect(open.workspaces).toHaveLength(5);
   });
 
   it('starts deeper levels collapsed with a hidden count; a toggle or Expand all opens them', () => {
-    const billing = buildOrgChartLayout(seeded()).roots[0]!.orchestrators[2]!;
+    const billing = buildOrgChartLayout(seeded()).roots[2]!;
     const migr = billing.orchestrators[0]!;
     expect(migr.title).toBe('Billing migrations orchestrator');
-    // Depth 2: reports and workspaces start collapsed.
+    // Depth 1: reports and workspaces start collapsed.
     expect(migr).toMatchObject({ orchestratorsOpen: false, hiddenOrchestrators: 1, orchestrators: [] });
     expect(migr).toMatchObject({ workspaces: [], moreWorkspaces: 1, workspacesToggle: 'migr:ws' });
 
-    const toggled = buildOrgChartLayout(seeded(), new Set(['migr:orgs'])).roots[0]!.orchestrators[2]!;
+    const toggled = buildOrgChartLayout(seeded(), new Set(['migr:orgs'])).roots[2]!;
     expect(titles(toggled.orchestrators[0]!.orchestrators)).toEqual(['Backfill orchestrator']);
 
-    const all = buildOrgChartLayout(seeded(), new Set(), true).roots[0]!.orchestrators[2]!.orchestrators[0]!;
+    const all = buildOrgChartLayout(seeded(), new Set(), true).roots[2]!.orchestrators[0]!;
     expect(all).toMatchObject({ orchestratorsOpen: true, workspacesOpen: true, moreWorkspaces: 0 });
     // Under Expand all, a card's own toggle still collapses it.
-    const fewer = buildOrgChartLayout(seeded(), new Set(['migr:orgs', 'migr:ws']), true).roots[0]!.orchestrators[2]!;
+    const fewer = buildOrgChartLayout(seeded(), new Set(['migr:orgs', 'migr:ws']), true).roots[2]!;
     expect(fewer.orchestrators[0]).toMatchObject({ orchestratorsOpen: false, workspacesOpen: false, hiddenOrchestrators: 1 });
   });
 
-  it('collapses the top level when its toggle is flipped', () => {
-    const cos = buildOrgChartLayout(seeded(), new Set(['cos:orgs'])).roots[0]!;
-    expect(cos).toMatchObject({ orchestrators: [], hiddenOrchestrators: 6, orchestratorsOpen: false });
+  it('collapses a top-level card when its toggle is flipped', () => {
+    const billing = buildOrgChartLayout(seeded(), new Set(['billing:orgs'])).roots[2]!;
+    expect(billing).toMatchObject({ orchestrators: [], hiddenOrchestrators: 2, orchestratorsOpen: false });
   });
 
   it('returns no roots with no orchestrators', () => {

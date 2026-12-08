@@ -362,15 +362,11 @@ export function routeGithubEdges(
   return [...groups.values()];
 }
 
-/**
- * Fallback for an event with no live workspace: newest non-cloud Global chat,
- * else the only cloud coordinator. Never the Chief of Staff (`root`; every chat
- * in its quota chain carries the flag) — null means open a new orchestration.
- */
+/** Newest non-cloud Global chat, else the only cloud coordinator. */
 export function pickDesignatedOrchestratorId(
-  threads: Array<{ id: string; status?: string; cloud?: boolean; root?: boolean }>,
+  threads: Array<{ id: string; status?: string; cloud?: boolean }>,
 ): string | null {
-  const live = threads.filter((thread) => thread.status !== 'archived' && thread.id.trim() && !thread.root);
+  const live = threads.filter((thread) => thread.status !== 'archived' && thread.id.trim());
   const preferred = live.find((thread) => !thread.cloud);
   return (preferred ?? live[0])?.id ?? null;
 }

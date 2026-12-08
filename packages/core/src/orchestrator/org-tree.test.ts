@@ -43,34 +43,27 @@ function ws(id: string, parent: string, over: Partial<OrgThread> = {}): OrgThrea
 }
 
 describe('buildOrgTree', () => {
-  it('puts the Chief of Staff on top with parentless orchestrators as implicit reports', () => {
+  it('returns parentless orchestrators as top-level nodes with sub-orchestrators under them', () => {
     const roots = buildOrgTree([
-      t('top', { rootOrchestrator: true }),
+      t('top'),
       t('legacy'),
       t('reviews', { parentThreadId: 'top' }),
       t('sub', { parentThreadId: 'reviews' }),
     ]);
-    expect(roots).toHaveLength(1);
+    expect(roots.map((r) => [r.id, r.depth, r.parentId])).toEqual([
+      ['top', 0, null],
+      ['legacy', 0, null],
+    ]);
     const top = roots[0]!;
-    expect(top.rootOrchestrator).toBe(true);
-    expect(top.depth).toBe(0);
-    expect(top.orchestrators.map((m) => m.id)).toEqual(['legacy', 'reviews']);
-    expect(top.orchestrators[0]!.implicitParent).toBe(true);
-    expect(top.orchestrators[1]!.implicitParent).toBe(false);
+    expect(top.orchestrators.map((m) => m.id)).toEqual(['reviews']);
     expect(findOrgNode(roots, 'sub')?.depth).toBe(2);
     expect(findOrgNode(roots, 'sub')?.parentId).toBe('reviews');
-    expect(top.rollup.orchestrators).toBe(3);
-  });
-
-  it('without a Chief of Staff returns parentless orchestrators at depth 1', () => {
-    const roots = buildOrgTree([t('a'), t('b', { parentThreadId: 'a' })]);
-    expect(roots.map((r) => [r.id, r.depth])).toEqual([['a', 1]]);
-    expect(roots[0]!.orchestrators[0]!.depth).toBe(2);
+    expect(top.rollup.orchestrators).toBe(2);
   });
 
   it('collapses a quota chain to its live tip and never nests a continuation', () => {
     const roots = buildOrgTree([
-      t('top', { rootOrchestrator: true }),
+      t('top'),
       t('m1', { parentThreadId: 'top' }),
       ws('w1', 'm1'),
       // m1 hit a limit → m1b continues (parent = m1, like quota-failover)
@@ -91,7 +84,7 @@ describe('buildOrgTree', () => {
 
   it('collapses a chain from forward links alone, through an archived middle member', () => {
     const roots = buildOrgTree([
-      t('top', { rootOrchestrator: true }),
+      t('top'),
       t('m', { parentThreadId: 'top', status: 'archived', quotaContinuationIds: ['m2'] }),
       t('m2', { parentThreadId: 'm', status: 'archived', quotaContinuationIds: ['m3'] }),
       t('m3', { parentThreadId: 'm2' }),
@@ -107,17 +100,17 @@ describe('buildOrgTree', () => {
   it('orgReportsToName skips a forward-linked quota link', () => {
     const rows = new Map(
       [
-        t('top', { rootOrchestrator: true, title: 'Chief of Staff' }),
+        t('top', { title: 'Release' }),
         t('m', { parentThreadId: 'top', title: 'Reviews', quotaContinuationIds: ['m2'] }),
         t('m2', { parentThreadId: 'm', title: 'Reviews' }),
       ].map((r) => [r.id, r]),
     );
-    expect(orgReportsToName(rows.get('m2')!, (id) => rows.get(id))).toBe('Chief of Staff');
+    expect(orgReportsToName(rows.get('m2')!, (id) => rows.get(id))).toBe('Release orchestrator');
   });
 
   it('keeps the parent of a chain whose original was archived', () => {
     const roots = buildOrgTree([
-      t('top', { rootOrchestrator: true }),
+      t('top'),
       t('boss', { parentThreadId: 'top' }),
       t('m', { parentThreadId: 'boss', status: 'archived' }),
       t('m2', { parentThreadId: 'm', quotaContinuedFromId: 'm' }),
@@ -127,10 +120,10 @@ describe('buildOrgTree', () => {
     expect(node.chainIds).toEqual(['m', 'm2']);
   });
 
-  it('collapses a Chief of Staff chain', () => {
+  it('collapses a top-level chain and keeps its sub-orchestrators', () => {
     const roots = buildOrgTree([
-      t('top', { rootOrchestrator: true }),
-      t('top2', { rootOrchestrator: true, parentThreadId: 'top', quotaContinuedFromId: 'top' }),
+      t('top'),
+      t('top2', { parentThreadId: 'top', quotaContinuedFromId: 'top' }),
       t('m', { parentThreadId: 'top' }),
     ]);
     expect(roots).toHaveLength(1);
@@ -140,21 +133,23 @@ describe('buildOrgTree', () => {
 
   it('drops archived orchestrators and their dead links', () => {
     const roots = buildOrgTree([
-      t('top', { rootOrchestrator: true }),
+      t('top'),
       t('gone', { parentThreadId: 'top', status: 'archived' }),
       t('orphan', { parentThreadId: 'gone' }),
     ]);
-    expect(roots[0]!.orchestrators.map((m) => [m.id, m.implicitParent])).toEqual([['orphan', true]]);
+    expect(roots.map((m) => [m.id, m.depth])).toEqual([['top', 0], ['orphan', 0]]);
+    expect(roots[0]!.orchestrators).toEqual([]);
   });
 
   it('breaks a parent cycle instead of looping', () => {
     const roots = buildOrgTree([
-      t('top', { rootOrchestrator: true }),
+      t('top'),
       t('a', { parentThreadId: 'b' }),
       t('b', { parentThreadId: 'a' }),
     ]);
     const ids = flattenOrgTree(roots).map((n) => n.id).sort();
     expect(ids).toEqual(['a', 'b', 'top']);
+    expect(roots.every((n) => n.depth === 0)).toBe(true);
   });
 
   it('groups workspace chats by checkout and walks fork parents', () => {
@@ -174,7 +169,7 @@ describe('buildOrgTree', () => {
 
   it('rolls up the most urgent status: blocked > running > idle', () => {
     const roots = buildOrgTree([
-      t('top', { rootOrchestrator: true }),
+      t('top'),
       t('a', { parentThreadId: 'top' }),
       ws('wa', 'a', { status: 'running' }),
       t('b', { parentThreadId: 'a' }),
@@ -192,12 +187,13 @@ describe('buildOrgTree', () => {
     const c = findOrgNode(roots, 'c')!;
     expect(c.workspaces[0]).toMatchObject({ urgency: 'blocked', blockedReason: 'boom' });
     expect(roots[0]!.rollup.urgency).toBe('blocked');
+    expect(roots[0]!.rollup.orchestrators).toBe(3);
   });
 });
 
 describe('caps', () => {
   it('refuses past the depth cap', () => {
-    const threads = [t('top', { rootOrchestrator: true })];
+    const threads = [t('top')];
     let parent = 'top';
     for (let i = 1; i <= MAX_ORCHESTRATOR_DEPTH; i++) {
       threads.push(t(`d${i}`, { parentThreadId: parent }));
@@ -209,8 +205,8 @@ describe('caps', () => {
   });
 
   it('refuses past the per-org orchestrator cap', () => {
-    const threads = [t('top', { rootOrchestrator: true })];
-    for (let i = 0; i < MAX_ORCHESTRATORS_PER_ROOT; i++) threads.push(t(`m${i}`, { parentThreadId: 'top' }));
+    const threads = [t('top')];
+    for (let i = 1; i < MAX_ORCHESTRATORS_PER_ROOT; i++) threads.push(t(`m${i}`, { parentThreadId: 'top' }));
     const roots = buildOrgTree(threads);
     expect(orgOrchestratorCount(roots)).toBe(MAX_ORCHESTRATORS_PER_ROOT);
     expect(createOrchestratorBlockedReason(roots, 'top')).toMatch(/Orchestrator cap/);
@@ -218,17 +214,17 @@ describe('caps', () => {
 
   it('counts a quota chain once', () => {
     const roots = buildOrgTree([
-      t('top', { rootOrchestrator: true }),
+      t('top'),
       t('m', { parentThreadId: 'top' }),
       t('m2', { parentThreadId: 'm', quotaContinuedFromId: 'm' }),
     ]);
-    expect(orgOrchestratorCount(roots)).toBe(1);
+    expect(orgOrchestratorCount(roots)).toBe(2);
     // A continuation tip is depth 1 like its chain, not depth 2.
     expect(findOrgNode(roots, 'm2')?.depth).toBe(1);
   });
 
   it('refuses a parent that is not a live orchestrator', () => {
-    const roots = buildOrgTree([t('top', { rootOrchestrator: true }), ws('w', 'top')]);
+    const roots = buildOrgTree([t('top'), ws('w', 'top')]);
     expect(createOrchestratorBlockedReason(roots, 'w')).toMatch(/not a live orchestrator/);
   });
 });
@@ -248,13 +244,12 @@ describe('helpers', () => {
   it('names orchestrators with their title', () => {
     expect(orgDisplayName({ title: 'Reviews' })).toBe('Reviews orchestrator');
     expect(orgDisplayName({ title: 'Release orchestrator' })).toBe('Release orchestrator');
-    expect(orgDisplayName({ title: 'x', rootOrchestrator: true })).toBe('Chief of Staff');
   });
 
   it('orgReportsToName skips the quota link', () => {
     const rows = new Map(
       [
-        t('top', { rootOrchestrator: true, title: 'Chief of Staff' }),
+        t('top', { title: 'Release' }),
         t('m', { parentThreadId: 'top', title: 'Reviews' }),
         t('m2', { parentThreadId: 'm', quotaContinuedFromId: 'm', title: 'Reviews' }),
         t('sub', { parentThreadId: 'm2', title: 'Nits' }),
@@ -262,7 +257,7 @@ describe('helpers', () => {
       ].map((r) => [r.id, r]),
     );
     const find = (id: string) => rows.get(id);
-    expect(orgReportsToName(rows.get('m2')!, find)).toBe('Chief of Staff');
+    expect(orgReportsToName(rows.get('m2')!, find)).toBe('Release orchestrator');
     expect(orgReportsToName(rows.get('sub')!, find)).toBe('Reviews orchestrator');
     expect(orgReportsToName(rows.get('lone')!, find)).toBeNull();
     expect(orgReportsToName(rows.get('top')!, find)).toBeNull();

@@ -15,7 +15,6 @@ import {
 import { globalAgentCwd, sideboardReposDir } from '../store/paths.js';
 import { listWorkspaces, type Workspace } from '../store/workspaces.js';
 import { orgReportsToName, type OrgThread } from './org-tree.js';
-import { TOP_CHAT_LABEL } from './top-chat-label.js';
 
 export type WorkspaceInventoryEntry = Workspace & {
   /** Set when origin is GitHub, or when origin is missing and `gh` resolved one. */
@@ -96,10 +95,10 @@ export const COORDINATOR_TOOL_PLAYBOOK = [
   '- list_schedules / create_schedule / update_schedule / delete_schedule / run_schedule — automations that send a prompt to a chat (chatId or self) or start a new Global chat (omit chatId). A job bound to a chat is removed when that chat is archived. Omit chatId only for a Global automation that should outlive the chat. One-shot `at`, interval `every` (15m/1h/6h/1d), clock time `time` + `days` (07:30 and weekdays, or mon,wed), or 5-field `cron`. Recurring jobs without chatId open a new chat each run and archive it when that run finishes unless archiveChat is false (leave the chat open to keep talking). History keeps the last 5 archived chats for that automation. list_schedules includes runs, the last 10 fires (at, threadId, error). To schedule a prompt from this chat, call create_schedule (omit chatId for a new Global chat, or chatId=self). Worktree agents have the same tools (`chatId=self` continues that coding chat and is removed when that chat is archived). Jobs fire only while Sideboard.app is running; sleep skips until wake. Creating or enabling a future job turns on Settings → Advanced → Caffeinate while automations are enabled (or call set_caffeinate). The desktop lists them in the sidebar after Board. create_follow_up / list_follow_ups / delete_follow_up are on the same chat: kind=ci when that PR’s checks finish, kind=at at a time. A running turn is not interrupted. A CI follow-up that is still pending at its deadline ends silently. Cap 10.',
   'Projects:',
   '- add_project / remove_project — register or unregister a git repo',
-  `Orchestrators (org chart: ${TOP_CHAT_LABEL} → Orchestrators → workspaces → agents):`,
-  `- You are an orchestrator: an orchestration chat with one goal or role. The ${TOP_CHAT_LABEL} is the orchestrator at the top. Orchestrators you create report to you; parentless orchestrators report to the ${TOP_CHAT_LABEL}.`,
+  'Orchestrators (org chart: orchestrators → sub-orchestrators → workspaces → agents):',
+  '- You are an orchestrator: an orchestration chat with one goal or role. Sub-orchestrators you create report to you and wake you like a workspace does.',
   '- list_org — the org chart in one call (each orchestrator\'s goal, status, blockedReason, and a rollup of its workspaces and sub-orchestrators; quota continuations collapsed). Call it fresh for every "what\'s going on?" (state from earlier turns is stale) instead of rebuilding state from list_board + list_chats.',
-  `- create_orchestrator — only when the user explicitly asks for a sub-orchestrator or a separate workstream. Otherwise open workspaces yourself (create_workspace), or send_to_chat an orchestrator from list_org that already owns the goal. It reports to you (goal, title, optional prompt; omit parentChatId). Caps: depth 3 below the ${TOP_CHAT_LABEL}, 16 live orchestrators. Worktree agents cannot create orchestrators.`,
+  `- create_orchestrator — only when the user explicitly asks for a sub-orchestrator or a separate workstream. Otherwise open workspaces yourself (create_workspace), or send_to_chat an orchestrator from list_org that already owns the goal. It reports to you (goal, title, optional prompt; omit parentChatId). Caps: 3 levels of orchestrators, 16 live orchestrators. Worktree agents cannot create orchestrators.`,
   '- Talk to an orchestrator the same way as a workspace chat: send_to_chat, then wait_for_turn.',
   'Workspaces and chats:',
   '- create_workspace — create a workspace (isolated checkout + first chat) from branch | pr | ticket (appears on Home). A ticket, PR, or named branch has one checkout: a second call returns that workspace (alreadyStarted=true) and chats for every agent already on it. That is not one agent. To put another agent on that checkout, fork_chat. send_to_chat only the chat that should do this job. Creating from the default branch still opens a new isolated workspace. Pass repoPath + parentChatId; omit agent and model so Sideboard applies Settings → Default agent, model & effort (never pass your own agent or agent=cursor). Pass the same tags (short labels, e.g. "phone-sync") on every workspace you open for one task so they group in the sidebar; reusing a checkout adds those tags. If the repo has a setup script, Sideboard runs it in the background (does not block send_to_chat). Nested Codex (you are Codex and the child would be Codex) can deadlock on ~/.codex locks — omit agent; Sideboard switches the child to Cursor when a CURSOR_API_KEY is set, otherwise keeps the Account default',
@@ -117,7 +116,7 @@ export const COORDINATOR_TOOL_PLAYBOOK = [
   '- list_archive — Settings → History, newest first. Workspace rows are checkouts whose agents are all archived (gone from Home and list_board). Agent rows are orchestration chats, or one agent archived while the workspace stayed live (workspace-live). kind=agent lists every archived agent, including ones on an archived workspace (workspace-archived). query matches title, branch, repo, agent, ticket, or PR. A phrase inside messages is search_chats. limit default 40 max 250.',
   '- search_chats — full-text search over stored messages on live and archived chats. Use this to find how a problem was solved last time. query is a phrase from the transcript (message text, compacted history, or tool output). Returns id, title, status, a short snippet, and sideboard://chat/<id>. limit default 20 max 50.',
   '- archive_workspace — archive every agent on a checkout and remove the worktree (cowboy keeps the project folder). Pass any chat id on that workspace. The card leaves Home for History.',
-  `- archive_chat — archive one agent. Other agents on the workspace stay; the worktree is removed only when this is the last agent. Also archives an orchestrator (not the ${TOP_CHAT_LABEL} and not the cloud coordinator — those refuse).`,
+  '- archive_chat — archive one agent. Other agents on the workspace stay; the worktree is removed only when this is the last agent. Also archives an orchestration agent (not the cloud coordinator).',
   '- restore_workspace — bring an archived workspace back: recreate the worktree and restore every archived agent on that checkout. Pass any id from list_archive. Also restores archived agents onto a checkout that is still live.',
   '- restore_chat — bring one archived agent back. Recreates the worktree if the folder is gone. Other archived agents on that checkout stay in History.',
   'Setup / run:',
@@ -208,10 +207,6 @@ function projectProfilePlaybookBlock(): string {
   return formatProjectProfilePlaybookLines(projects);
 }
 
-/** Standing brief for the Chief of Staff, repeated every turn. */
-export const ROOT_ORCHESTRATOR_ROLE_LINE =
-  `- You are the ${TOP_CHAT_LABEL}: the front desk at the top of the org chart. Orchestrators do not wake you. For any status question call list_org now (get_chat / wait_for_turn for detail) — never answer from earlier turns; fleet state goes stale. Act through an orchestrator that already owns the goal (send_to_chat) or open a workspace yourself (create_workspace). create_orchestrator only when the user asks for a new goal or workstream to run separately. Do not do coding work yourself.`;
-
 /**
  * Short identity block prepended to every orchestration turn prompt.
  * Survives Claude `--resume` (which drops cachedPrefix). Fleet playbook lives
@@ -221,19 +216,12 @@ export const ROOT_ORCHESTRATOR_ROLE_LINE =
 export function coordinatorTurnReminder(opts: {
   parentId: string;
   goal?: string;
-  /** This chat is the Chief of Staff (top of the org chart). */
-  rootOrchestrator?: boolean;
   /** Display name of the orchestrator this chat reports to, when it has one. */
   reportsTo?: string | null;
 }): string {
   const goal = opts.goal?.trim();
-  // Budget: this block rides on every turn. Plain orchestrators get delegation
-  // rules from AGENTS.md; only the Chief of Staff carries a standing brief.
-  const role = opts.rootOrchestrator
-    ? ROOT_ORCHESTRATOR_ROLE_LINE
-    : opts.reportsTo
-      ? `- You are an orchestrator reporting to ${opts.reportsTo}.`
-      : null;
+  // Budget: this block rides on every turn; delegation rules live in AGENTS.md.
+  const role = opts.reportsTo ? `- You are a sub-orchestrator reporting to ${opts.reportsTo}.` : null;
   return [
     'Sideboard Orchestration (mandatory):',
     '- You oversee worktree agents from a synthetic empty cwd (not a git repo). Follow AGENTS.md (CLAUDE.md imports it).',
@@ -255,9 +243,7 @@ export function coordinatorTurnReminderFor(
 ): string {
   return coordinatorTurnReminder({
     parentId: thread.id,
-    // The Chief of Staff's brief is the role line; its stored goal can be an older wording.
-    goal: thread.rootOrchestrator ? undefined : thread.sourceRef || thread.title,
-    rootOrchestrator: Boolean(thread.rootOrchestrator),
+    goal: thread.sourceRef || thread.title,
     reportsTo: orgReportsToName(thread, find),
   });
 }
@@ -308,7 +294,7 @@ export function ensureGlobalCoordinatorCwd(opts?: {
     '# Sideboard Orchestration',
     '',
     'You are a Sideboard **orchestrator** (an orchestration chat) — you oversee worktree agents in the Sideboard app.',
-    `The org chart is ${TOP_CHAT_LABEL} → Orchestrators → workspaces → agents. The turn reminder says whether you are the ${TOP_CHAT_LABEL} and who you report to. \`list_org\` returns the whole chart.`,
+    'The org chart is orchestrators → sub-orchestrators → workspaces → agents. The turn reminder says who you report to when you are a sub-orchestrator. `list_org` returns the whole chart.',
     'You are **not** connected to a single project workspace. This directory is a synthetic empty cwd (not a git worktree).',
     'It being empty / not a git repo is **normal**. Do not initialize git here or ask the user to point you at a repo for *your* checkout.',
     'Repos from `list_projects`, the Home board from `list_board`, and chats from `list_chats` are the fleet you orchestrate.',
@@ -330,7 +316,7 @@ export function ensureGlobalCoordinatorCwd(opts?: {
       : 'Pass `parentChatId` for children (this chat\'s id from the turn reminder).',
     'Omit `agent` / `model` on `create_workspace`. Sideboard applies Settings → Default agent, model & effort. Do not pass your own agent or `agent=cursor` — those are ignored.',
     'Never pass `agent=codex` when you yourself are Codex — nested Codex can deadlock on shared ~/.codex locks. Omit agent; Sideboard applies Account defaults, and switches that nested-Codex case to Cursor only when a CURSOR_API_KEY is configured.',
-    'Typical flow (delegate): list_org → send_to_chat the orchestrator that owns the goal → wait_for_turn. No orchestrator owns it → create_workspace yourself. create_orchestrator (goal, title, prompt) only when the user asks for a separate workstream or sub-orchestrator.',
+    'Typical flow (sub-orchestrators): list_org → send_to_chat the sub-orchestrator that owns the goal → wait_for_turn. None owns it → create_workspace yourself. create_orchestrator (goal, title, prompt) only when the user asks for a separate workstream or sub-orchestrator.',
     'Typical flow (Home board): list_board → create_workspace (sourceType=ticket|pr|branch) → send_to_chat → wait_for_turn (loop while stillRunning) → ask_git create-draft → wait_for_turn. Merge only if the user explicitly asked (`ask_git` merge).',
     'Typical flow (branch / explicit source): list_projects → list_branches|list_prs|list_issues → create_workspace → send_to_chat → wait_for_turn (loop while stillRunning) → ask_git create-draft.',
     'Typical flow (find work): list_projects → pick repo(s) matching account / project context → Sideboard list_issues / linear_* (tickets) or list_prs(queue=review) (reviews) → show the options. Never wait on Claude Linear MCP. Only create_workspace + send_to_chat when they asked to start (e.g. “find me work and start it”) — then wait_for_turn (loop while stillRunning) → ask_git create-draft.',

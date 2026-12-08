@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { Thread } from '@sideboard-ai/core';
 import {
   buildOrgTree,
-  confirmRootOrchestratorArchive,
   findOrgNode,
   orgChainTipOf,
   orgRollupBadge,
@@ -69,7 +68,7 @@ describe('org-chart', () => {
 
   it('maps earlier quota-chain members to the tip so the sidebar shows one row', () => {
     const roots = buildOrgTree([
-      row('top', { rootOrchestrator: true }),
+      row('top'),
       // As quota failover writes it: forward link on the original, parent = earlier self.
       row('rel', { title: 'Release', parentThreadId: 'top', agent: 'claude', quotaContinuationIds: ['rel2'] }),
       row('rel2', { title: 'Release', parentThreadId: 'rel', quotaContinuedFromId: 'rel', agent: 'codex' }),
@@ -77,16 +76,6 @@ describe('org-chart', () => {
     ]);
     const tipOf = orgChainTipOf(roots);
     expect([...tipOf]).toEqual([['rel', 'rel2']]);
-  });
-
-  it('confirms before archiving the Chief of Staff only', () => {
-    const threads = [row('top', { rootOrchestrator: true }), row('m')];
-    const asked: string[] = [];
-    const no = (m: string) => (asked.push(m), false);
-    expect(confirmRootOrchestratorArchive(['m'], threads, no)).toBe(true);
-    expect(asked).toHaveLength(0);
-    expect(confirmRootOrchestratorArchive(['top'], threads, no)).toBe(false);
-    expect(asked[0]).toMatch(/Chief of Staff/);
   });
 
   it('rollup badge counts and picks the most urgent', () => {

@@ -32,9 +32,8 @@ import type { NewChatTabOptions } from './ChatTabs';
 import { ProjectsBrowserModal } from './ProjectsBrowserModal';
 import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
-import { RootOrchestratorRow, OrgRollupBadge } from './RootOrchestratorRow';
+import { OrgRollupBadge } from './OrgChart';
 import { buildOrgTree, findOrgNode, orgChainTipOf } from '../lib/org-chart';
-import { TOP_CHAT_LABEL } from '@sideboard/org-tree';
 
 interface Props {
   threads: Thread[];
@@ -149,11 +148,7 @@ export function Sidebar({
   const deferredFilter = useDeferredValue(filter);
   const q = deferredFilter.trim().toLowerCase();
 
-  // Org chart: top chat pinned on top; its quota chain stays off the Orchestrators card.
   const orgRoots = useMemo(() => buildOrgTree(threads), [threads]);
-  const rootNode = orgRoots.find((n) => n.rootOrchestrator) ?? null;
-  const rootThread = rootNode ? (threads.find((t) => t.id === rootNode.id) ?? null) : null;
-  const rootChainIds = useMemo(() => new Set(rootNode?.chainIds ?? []), [rootNode]);
   // Quota chains collapse to one row (the tip); a selected earlier member highlights its tip.
   const chainTipOf = useMemo(() => orgChainTipOf(orgRoots), [orgRoots]);
   const orchSelectedId = (selectedId && chainTipOf.get(selectedId)) || selectedId;
@@ -162,13 +157,13 @@ export function Sidebar({
     return threads
       .filter((t) => {
         if (t.repoPath !== GLOBAL_WORKSPACE_ID) return false;
-        if (rootChainIds.has(t.id) || chainTipOf.has(t.id)) return false;
+        if (chainTipOf.has(t.id)) return false;
         if (!q) return true;
         const hay = `${t.title} ${t.agent} global orchestration orchestrator`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  }, [threads, q, rootChainIds, chainTipOf]);
+  }, [threads, q, chainTipOf]);
 
   const byRepo = useMemo(() => {
     const byCheckout = new Map<string, Thread[]>();
@@ -300,16 +295,6 @@ export function Sidebar({
           </button>
           <button
             type="button"
-            className={`sidebar-nav-btn${view === 'org-chart' ? ' active' : ''}`}
-            onClick={onShowOrgChart}
-          >
-            <span className="nav-glyph" aria-hidden>
-              <OrgChartIcon />
-            </span>
-            Org chart
-          </button>
-          <button
-            type="button"
             className={`sidebar-nav-btn${view === 'needs-you' ? ' active' : ''}`}
             onClick={onShowNeedsYou}
           >
@@ -334,23 +319,13 @@ export function Sidebar({
         </nav>
       </div>
 
-      {/* Fixed Chief of Staff row, Orchestrators scroll area (capped), fixed Projects header, Projects scroll area. */}
+      {/* Orchestration scroll area (capped), fixed Projects header, Projects scroll area. */}
       <div className="thread-list">
         {(!q ||
           globalThreads.length > 0 ||
           'orchestration'.includes(q) ||
           'orchestrators'.includes(q) ||
-          TOP_CHAT_LABEL.toLowerCase().includes(q) ||
           'global'.includes(q)) && (
-          <>
-          <RootOrchestratorRow
-            thread={rootThread}
-            node={rootNode}
-            selectedId={selectedId}
-            active={view === 'thread' && rootChainIds.has(selectedId ?? '')}
-            onSelect={onSelect}
-            onShowOrgChart={onShowOrgChart}
-          />
           <div className="sidebar-pinned">
           <div className="workspace-group sidebar-orchestration">
             {globalThreads.length === 0 || !orchPrimary ? (
@@ -359,32 +334,48 @@ export function Sidebar({
                   <button
                     type="button"
                     className="workspace-name-btn"
-                    title={`New orchestrator (reports to the ${TOP_CHAT_LABEL})`}
+                    title="Start an orchestration"
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
                     <span className="orchestration-glyph" aria-hidden>
                       <OrchestrationIcon size={14} />
                     </span>
-                    <span className="workspace-name">Orchestrators</span>
+                    <span className="workspace-name">Orchestration</span>
                   </button>
                   <button
                     type="button"
                     className="icon-btn"
-                    title={`New orchestrator (reports to the ${TOP_CHAT_LABEL})`}
-                    aria-label="New orchestrator"
+                    title="Start an orchestration"
+                    aria-label="Start an orchestration"
                     onClick={() => onNew(undefined, 'orchestration')}
                   >
                     <PlusIcon size={13} />
                   </button>
                 </div>
-                <div className="sidebar-empty-note">No orchestrators yet</div>
+                <div className="sidebar-empty-note">No orchestrations yet</div>
               </>
             ) : (
               <div className="worktree-block">
                 <WorktreeSidebarRow
                   primary={orchPrimary}
                   group={globalThreads}
-                  worktreeLabel="Orchestrators"
+                  worktreeLabel="Orchestration"
+                  titleAction={
+                    <button
+                      type="button"
+                      className={`icon-btn sidebar-org-chart-btn${view === 'org-chart' ? ' active' : ''}`}
+                      title="Org chart"
+                      aria-label="Open the org chart"
+                      aria-pressed={view === 'org-chart'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onShowOrgChart();
+                      }}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <OrgChartIcon size={13} />
+                    </button>
+                  }
                   groupKey={GLOBAL_WORKSPACE_ID}
                   nestedChatBadge={(chat) => <OrgRollupBadge node={findOrgNode(orgRoots, chat.id)} />}
                   githubLogin={githubLogin}
@@ -405,7 +396,6 @@ export function Sidebar({
             )}
           </div>
           </div>
-          </>
         )}
 
         <div className="sidebar-projects-fixed">

@@ -66,7 +66,7 @@ function OrchestratorCard({
   return (
     <li className="orgc-node">
       <div className="orgc-unit">
-        <div className={`orgc-card is-${card.status}${card.root ? ' is-root' : ''}`}>
+        <div className={`orgc-card is-${card.status}`}>
           <button
             type="button"
             className="orgc-card-open"
@@ -147,7 +147,7 @@ function OrgLevel({
 }
 
 /**
- * Full-page org chart: top-down, Chief of Staff → orchestrators → their
+ * Full-page org chart: top-down, orchestrators → sub-orchestrators → their
  * workspaces (agents as chips). Plain DOM + CSS connectors — the `show_plan`
  * Mermaid renderer has no clickable cards or collapse. Opens shrunk to fit;
  * zoom and pan live in OrgChartCanvas.
@@ -209,7 +209,7 @@ export function OrgChartView({
         </button>
       </div>
       {layout.roots.length === 0 ? (
-        <div className="org-chart-empty thread-meta">No orchestrators yet. Open the Chief of Staff to start one.</div>
+        <div className="org-chart-empty thread-meta">No orchestrators yet. Start one with + next to Orchestration.</div>
       ) : (
         <OrgChartCanvas onOpen={onOpenThread}>
           {(open) => (

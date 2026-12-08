@@ -113,7 +113,7 @@ describe('workspaceChromeLabels', () => {
     });
   });
 
-  it('labels orchestration chats under Orchestrators with no worktree', () => {
+  it('labels orchestration chats under Orchestration with no worktree', () => {
     expect(
       workspaceChromeLabels({
         repoPath: GLOBAL_WORKSPACE_ID,
@@ -121,7 +121,7 @@ describe('workspaceChromeLabels', () => {
         title: 'Ajax',
         sourceType: 'orchestration',
       }),
-    ).toEqual({ project: 'Orchestrators', task: null, agent: 'Ajax' });
+    ).toEqual({ project: 'Orchestration', task: null, agent: 'Ajax' });
   });
 
   it('does not use Orchestration as both project and agent', () => {
@@ -132,7 +132,7 @@ describe('workspaceChromeLabels', () => {
         title: 'Orchestration',
         sourceType: 'orchestration',
       }),
-    ).toEqual({ project: 'Orchestrators', task: null, agent: 'New agent' });
+    ).toEqual({ project: 'Orchestration', task: null, agent: 'New agent' });
   });
 });
 
@@ -154,20 +154,20 @@ describe('workspaceChromeCrumbs', () => {
   it('is project > agent when orchestration has no worktree', () => {
     expect(
       workspaceChromeCrumbs({
-        project: 'Orchestrators',
+        project: 'Orchestration',
         task: null,
         agent: 'Lanús',
       }).map((c) => `${c.kind}:${c.label}`),
-    ).toEqual(['project:Orchestrators', 'agent:Lanús']);
+    ).toEqual(['project:Orchestration', 'agent:Lanús']);
   });
 
-  it('does not invent an Orchestrators worktree crumb', () => {
+  it('does not invent an Orchestration worktree crumb', () => {
     expect(
       workspaceChromeCrumbs({
-        project: 'Orchestrators',
-        task: 'Orchestrators',
+        project: 'Orchestration',
+        task: 'Orchestration',
         agent: 'Kyoto Sanga',
       }).map((c) => `${c.kind}:${c.label}`),
-    ).toEqual(['project:Orchestrators', 'agent:Kyoto Sanga']);
+    ).toEqual(['project:Orchestration', 'agent:Kyoto Sanga']);
   });
 });

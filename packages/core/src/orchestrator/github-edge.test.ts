@@ -238,18 +238,6 @@ describe('github edge detection', () => {
     expect(pickDesignatedOrchestratorId([])).toBeNull();
   });
 
-  it('never falls back to the Chief of Staff or its quota chain', () => {
-    expect(
-      pickDesignatedOrchestratorId([
-        { id: 'cos', root: true },
-        { id: 'cos-tip', root: true },
-        { id: 'release' },
-      ]),
-    ).toBe('release');
-    expect(pickDesignatedOrchestratorId([{ id: 'cos', root: true }, { id: 'cloud', cloud: true }])).toBe('cloud');
-    expect(pickDesignatedOrchestratorId([{ id: 'cos', root: true }, { id: 'cos-tip', root: true }])).toBeNull();
-  });
-
   it('formats an information-only note', () => {
     const text = formatGithubEdgePrompt([
       { ...subject(PR, { title: 'Add watcher', threadId: 'card', threadTitle: 'Odense' }), kind: 'ci-failed' },

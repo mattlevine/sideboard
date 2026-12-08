@@ -17,6 +17,17 @@ function RollupBadge({ node }: { node: OrgTreeNode }) {
   );
 }
 
+/** Count + most urgent status for an orchestrator (sidebar rows). */
+export function OrgRollupBadge({ node }: { node: OrgTreeNode | null | undefined }) {
+  const badge = orgRollupBadge(node);
+  if (!badge) return null;
+  return (
+    <span className={`org-rollup is-${badge.urgency}`} title={badge.title}>
+      {badge.text}
+    </span>
+  );
+}
+
 function OrchestratorRow({
   node,
   defaultOpen,
@@ -151,7 +162,7 @@ export function OrgChart({
               {open ? '▾' : '▸'}
             </span>
             <span className="thread-meta">
-              {node.rootOrchestrator ? 'Org chart' : 'Orchestrators'} · {reports} report{reports === 1 ? '' : 's'}
+              Sub-orchestrators · {reports}
             </span>
             {node.rollup.blocked > 0 ? (
               <span className="child-chip-needs" title="Orchestrators or workspaces below that are blocked or failed">
@@ -160,8 +171,8 @@ export function OrgChart({
             ) : null}
           </button>
         ) : null}
-        {node.rootOrchestrator && reports > 0 && onOpenOrgChart ? (
-          <button type="button" className="root-org-chart-link" title="Open the full-page org chart" onClick={onOpenOrgChart}>
+        {reports > 0 && onOpenOrgChart ? (
+          <button type="button" className="org-chart-link" title="Open the full-page org chart" onClick={onOpenOrgChart}>
             Full chart
           </button>
         ) : null}

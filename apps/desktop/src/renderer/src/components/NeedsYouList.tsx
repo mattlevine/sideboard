@@ -49,8 +49,8 @@ function needsYouPlace(
   workspaces: Workspace[],
   orchestrator = false,
 ): { worktree: string; chat: string; project: string } {
-  // An orchestrator has no checkout: "Orchestrators · <title>", like its breadcrumb.
-  if (orchestrator) return { worktree: 'Orchestrators', chat: threadDisplayTitle(thread), project: '' };
+  // An orchestrator has no checkout: "Orchestration · <title>", like its breadcrumb.
+  if (orchestrator) return { worktree: 'Orchestration', chat: threadDisplayTitle(thread), project: '' };
   const anchor = worktreeAnchorLabel([thread]);
   const chat = threadDisplayTitle(thread);
   const project = workspaceName(thread.repoPath, workspaces);

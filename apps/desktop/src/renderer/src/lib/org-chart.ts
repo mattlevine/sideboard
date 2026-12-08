@@ -3,15 +3,13 @@ import {
   buildOrgTree,
   findOrgNode,
   flattenOrgTree,
-  isRootOrchestratorThread,
   isOrgOrchestratorThread,
   type OrgTreeNode,
   type OrgUrgency,
-  TOP_CHAT_LABEL,
 } from '@sideboard/org-tree';
 
 export type { OrgTreeNode, OrgUrgency };
-export { buildOrgTree, findOrgNode, isRootOrchestratorThread };
+export { buildOrgTree, findOrgNode };
 
 /**
  * Chats on an orchestrator's Agents roster: every live workspace chat it owns,
@@ -72,19 +70,6 @@ export function orgChainTipOf(roots: readonly OrgTreeNode[]): Map<string, string
     for (const id of node.chainIds) if (id !== node.id) out.set(id, node.id);
   }
   return out;
-}
-
-/** UI archive of the Chief of Staff needs an explicit yes. */
-export function confirmRootOrchestratorArchive(
-  ids: readonly string[],
-  threads: readonly Thread[],
-  confirm: (message: string) => boolean = (m) => window.confirm(m),
-): boolean {
-  const hit = threads.some((t) => ids.includes(t.id) && isRootOrchestratorThread(t));
-  if (!hit) return true;
-  return confirm(
-    `Archive the ${TOP_CHAT_LABEL}? Orchestrators keep working and a new ${TOP_CHAT_LABEL} is created the next time you open it.`,
-  );
 }
 
 export const ORG_URGENCY_LABEL: Record<OrgUrgency, string> = {
