@@ -3,49 +3,74 @@ import { homedir } from 'node:os';
 import { isInjectedOrchMcpName, listUserClaudeMcpServerEntries } from '../agents/orch-mcp-isolation.js';
 import {
   htmlFromResourceContent,
-  matchClaudeMcpTool,
   mcpUiContentSecurityPolicy,
   parseMcpServerLaunch,
   type McpServerLaunch,
   type McpUiView,
 } from './meta.js';
 import { claudeAiConnectorEntries, listClaudeAiConnectors } from './claude-connectors.js';
+import { agentMcpServerEntries } from './agent-servers.js';
+import { matchAgentMcpTool, pickMatchedTool, type McpAppAgent } from './app-agents.js';
 import { listenMcpUiProxy, type McpUiProxyListen } from './proxy-http.js';
 import { openMcpUiSession, type McpUiSession, type McpUiToolInfo } from './session.js';
 import { toolVisibleTo } from './visibility.js';
 
 const TOOL_TTL_MS = 5 * 60 * 1000;
 
+function sessionKey(server: string, launch: McpServerLaunch): string {
+  return `${server}\n${JSON.stringify(launch)}`;
+}
+/**
+ * A server that failed to open (OAuth-only HTTP, missing env, crashed stdio)
+ * is not retried for this long, so remounting a transcript full of its tool
+ * rows does not reconnect on every lookup.
+ */
+export const FAILED_OPEN_TTL_MS = 30 * 1000;
+
 /**
  * MCP Apps host. Claude talks to a loopback proxy (`proxyEntries`) that
  * shares this process's upstream session and hides app-only tools. The
  * iframe uses the same session for `tools/call` / `resources/read`.
+ * Codex, Cursor, OpenCode, and ACP chats resolve servers from that agent's
+ * own config (`agentMcpServerEntries`) and are not proxied: the card opens
+ * its own session, and app-only tools stay visible to that agent.
  */
 export class McpUiHost {
   private sessions = new Map<string, Promise<McpUiSession>>();
   private toolLists = new Map<string, { at: number; key: string; tools: McpUiToolInfo[] }>();
   private proxy: Promise<McpUiProxyListen> | undefined;
   private proxyDirs = new Map<string, string[] | undefined>();
+  private failedOpens = new Map<string, { at: number }>();
 
   constructor(
     private readonly opts: {
-      entries: (projectDirs?: string[]) => Record<string, Record<string, unknown>>;
+      entries: (projectDirs?: string[], agent?: McpAppAgent) => Record<string, Record<string, unknown>>;
       /** claude.ai connectors (`mcp__claude_ai_<name>__*`). Not in `~/.claude.json`; listed from the Claude account. */
       connectorEntries?: () => Promise<Record<string, Record<string, unknown>>>;
       openSession?: (launch: McpServerLaunch) => Promise<McpUiSession>;
+      now?: () => number;
     },
   ) {}
 
   async viewForClaudeTool(toolName: string, projectDirs?: string[]): Promise<McpUiView | null> {
-    const entries = await this.userEntries(projectDirs);
-    const match = matchClaudeMcpTool(toolName, Object.keys(entries));
+    return this.viewForTool('claude', toolName, projectDirs);
+  }
+
+  /** The card for a tool part as `agent` named it in the transcript. */
+  async viewForTool(
+    agent: McpAppAgent,
+    toolName: string,
+    projectDirs?: string[],
+  ): Promise<McpUiView | null> {
+    const entries = await this.userEntries(projectDirs, agent);
+    const match = matchAgentMcpTool(agent, toolName, Object.keys(entries));
     if (!match) return null;
     const launch = parseMcpServerLaunch(entries[match.server] ?? {});
-    if (!launch) return null;
+    if (!launch || this.recentlyFailed(match.server, launch)) return null;
     try {
       const session = await this.sessionFor(match.server, launch);
       const tools = await this.toolsFor(match.server, launch, session);
-      const tool = tools.find((item) => item.name === match.tool);
+      const tool = pickMatchedTool(match, tools);
       if (!tool?.resourceUri) return null;
       const resource = await session.readResource(tool.resourceUri);
       if (!resource) return null;
@@ -54,7 +79,7 @@ export class McpUiHost {
       const csp = resource.csp ?? tool.csp;
       return {
         server: match.server,
-        tool: match.tool,
+        tool: tool.name,
         uri: html.uri,
         mimeType: html.mimeType,
         html: html.html,
@@ -103,8 +128,9 @@ export class McpUiHost {
     tool: string,
     args: Record<string, unknown>,
     projectDirs?: string[],
+    agent: McpAppAgent = 'claude',
   ): Promise<unknown> {
-    const entry = (await this.userEntries(projectDirs))[server];
+    const entry = (await this.userEntries(projectDirs, agent))[server];
     if (!entry) throw new Error(`MCP server ${server} is not available`);
     const launch = parseMcpServerLaunch(entry);
     if (!launch) throw new Error(`MCP server ${server} is not available`);
@@ -117,8 +143,13 @@ export class McpUiHost {
     return session.callTool(tool, args);
   }
 
-  async readResource(server: string, uri: string, projectDirs?: string[]): Promise<unknown> {
-    const session = await this.sessionForName(server, projectDirs);
+  async readResource(
+    server: string,
+    uri: string,
+    projectDirs?: string[],
+    agent: McpAppAgent = 'claude',
+  ): Promise<unknown> {
+    const session = await this.sessionForName(server, projectDirs, agent);
     if (!session) throw new Error(`MCP server ${server} is not available`);
     const resource = await session.readResource(uri);
     if (!resource) throw new Error(`Resource ${uri} was empty`);
@@ -139,6 +170,7 @@ export class McpUiHost {
     const proxy = this.proxy;
     this.sessions.clear();
     this.toolLists.clear();
+    this.failedOpens.clear();
     this.proxyDirs.clear();
     this.proxy = undefined;
     await Promise.all([
@@ -163,12 +195,14 @@ export class McpUiHost {
 
   private async userEntries(
     projectDirs?: string[],
+    agent: McpAppAgent = 'claude',
   ): Promise<Record<string, Record<string, unknown>>> {
-    const connectors: Record<string, Record<string, unknown>> = this.opts.connectorEntries
-      ? await this.opts.connectorEntries().catch(() => ({}))
-      : {};
+    const connectors: Record<string, Record<string, unknown>> =
+      agent === 'claude' && this.opts.connectorEntries
+        ? await this.opts.connectorEntries().catch(() => ({}))
+        : {};
     const out: Record<string, Record<string, unknown>> = {};
-    for (const [name, entry] of Object.entries({ ...connectors, ...this.opts.entries(projectDirs) })) {
+    for (const [name, entry] of Object.entries({ ...connectors, ...this.opts.entries(projectDirs, agent) })) {
       if (!name.trim() || isInjectedOrchMcpName(name) || !entry) continue;
       out[name] = entry;
     }
@@ -178,23 +212,41 @@ export class McpUiHost {
   private async sessionForName(
     server: string,
     projectDirs?: string[],
+    agent: McpAppAgent = 'claude',
   ): Promise<McpUiSession | null> {
-    const entry = (await this.userEntries(projectDirs))[server];
+    const entry = (await this.userEntries(projectDirs, agent))[server];
     if (!entry) return null;
     const launch = parseMcpServerLaunch(entry);
     if (!launch) return null;
     return this.sessionFor(server, launch);
   }
 
+  /**
+   * Card lookup skips a server whose open failed within `FAILED_OPEN_TTL_MS`.
+   * The Claude proxy and the iframe's own calls still retry right away.
+   */
+  private recentlyFailed(server: string, launch: McpServerLaunch): boolean {
+    const failed = this.failedOpens.get(sessionKey(server, launch));
+    return Boolean(failed && (this.opts.now ?? Date.now)() - failed.at < FAILED_OPEN_TTL_MS);
+  }
+
   private sessionFor(server: string, launch: McpServerLaunch): Promise<McpUiSession> {
-    const key = `${server}\n${JSON.stringify(launch)}`;
+    const key = sessionKey(server, launch);
     const existing = this.sessions.get(key);
     if (existing) return existing;
+    const now = this.opts.now ?? Date.now;
     const open = this.opts.openSession ?? openMcpUiSession;
-    const pending = open(launch).catch((err) => {
-      this.sessions.delete(key);
-      throw err;
-    });
+    const pending = open(launch).then(
+      (session) => {
+        this.failedOpens.delete(key);
+        return session;
+      },
+      (err: unknown) => {
+        this.sessions.delete(key);
+        this.failedOpens.set(key, { at: now() });
+        throw err;
+      },
+    );
     this.sessions.set(key, pending);
     return pending;
   }
@@ -204,7 +256,7 @@ export class McpUiHost {
     launch: McpServerLaunch,
     session: McpUiSession,
   ): Promise<McpUiToolInfo[]> {
-    const key = `${server}\n${JSON.stringify(launch)}`;
+    const key = sessionKey(server, launch);
     const cached = this.toolLists.get(key);
     if (cached && cached.key === key && Date.now() - cached.at < TOOL_TTL_MS) return cached.tools;
     const tools = await session.listTools();
@@ -218,7 +270,10 @@ let singleton: McpUiHost | undefined;
 export function getMcpUiHost(): McpUiHost {
   if (!singleton) {
     singleton = new McpUiHost({
-      entries: (projectDirs) => listUserClaudeMcpServerEntries(homedir(), projectDirs),
+      entries: (projectDirs, agent) =>
+        !agent || agent === 'claude'
+          ? listUserClaudeMcpServerEntries(homedir(), projectDirs)
+          : agentMcpServerEntries(agent, projectDirs),
       connectorEntries: async () => claudeAiConnectorEntries(await listClaudeAiConnectors()),
     });
   }

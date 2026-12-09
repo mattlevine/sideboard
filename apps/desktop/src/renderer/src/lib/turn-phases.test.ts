@@ -152,9 +152,15 @@ describe('persistentTracePartIndexes', () => {
     if (trace?.kind !== 'trace') return;
     expect(persistentTracePartIndexes(trace.parts, 'claude')).toEqual([1]);
     expect(isVisibleMcpAppPart(dice, 'claude')).toBe(true);
-    expect(isVisibleMcpAppPart(dice, 'cursor')).toBe(false);
+    expect(isVisibleMcpAppPart(dice, 'cursor')).toBe(true);
+    expect(isVisibleMcpAppPart(dice, 'codex')).toBe(true);
+    expect(isVisibleMcpAppPart(dice, 'brightsy')).toBe(false);
+    expect(isVisibleMcpAppPart({ ...dice, name: 'dice_roll' }, 'opencode')).toBe(true);
+    expect(isVisibleMcpAppPart({ ...dice, name: 'bash' }, 'opencode')).toBe(false);
+    expect(isVisibleMcpAppPart({ ...dice, name: 'mcp__custom-user-tools__read' }, 'cursor')).toBe(false);
     expect(isVisibleMcpAppPart({ ...dice, status: 'running' }, 'claude')).toBe(false);
     expect(isVisibleMcpAppPart(sideboard, 'claude')).toBe(false);
+    expect(isVisibleMcpAppPart({ ...dice, name: 'mcp__sideboard_rpc__wait_for_job' }, 'claude')).toBe(false);
     expect(isVisibleMcpAppPart(read, 'claude')).toBe(false);
   });
 });

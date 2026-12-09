@@ -1,4 +1,5 @@
 import type { MessagePart } from '@sideboard-ai/core';
+import { isMcpAppCandidateName } from '@sideboard/mcp-app-agents';
 
 type ThinkingPart = Extract<MessagePart, { type: 'thinking' }>;
 type ToolPart = Extract<MessagePart, { type: 'tool' }>;
@@ -14,22 +15,15 @@ export function isHiddenChatTool(name: string | undefined): boolean {
   return /present_plan$/i.test(n) || /ask_user|AskUserQuestion/i.test(n);
 }
 
-/** Claude MCP Apps (`mcp__server__tool`), excluding Sideboard's own injected tools. */
-export function isMcpAppToolName(name: string | undefined): boolean {
-  const n = name ?? '';
-  return n.startsWith('mcp__') && !n.startsWith('mcp__sideboard');
-}
-
+/**
+ * A finished MCP tool that may carry an MCP App card for this agent (Claude,
+ * Codex, Cursor, OpenCode, ACP). Main makes the real call (`mcpUi:lookup`).
+ */
 export function isVisibleMcpAppPart(
   part: MessagePart,
   agent: string | undefined,
 ): part is Extract<MessagePart, { type: 'tool' }> {
-  return (
-    agent === 'claude' &&
-    part.type === 'tool' &&
-    part.status !== 'running' &&
-    isMcpAppToolName(part.name)
-  );
+  return part.type === 'tool' && part.status !== 'running' && isMcpAppCandidateName(agent, part.name);
 }
 
 /** Keep MCP App iframes painted when the Worked/Thought accordion collapses. */

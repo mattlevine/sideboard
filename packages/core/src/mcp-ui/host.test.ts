@@ -8,7 +8,7 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { McpUiHost } from './host.js';
+import { FAILED_OPEN_TTL_MS, McpUiHost } from './host.js';
 import { openMcpUiSessionFromTransport } from './session.js';
 
 describe('McpUiHost', () => {
@@ -40,6 +40,58 @@ describe('McpUiHost', () => {
     const view = await host.viewForClaudeTool('mcp__claude_ai_Scholar_MCP__get_next_step');
     expect(view).toMatchObject({ server: 'claude_ai_Scholar_MCP', tool: 'get_next_step', html: '<p>study</p>' });
     expect(launches).toEqual([{ kind: 'claudeai', id: 'mcpsrv_01abc' }]);
+  });
+
+  it('resolves another agent\'s tool name against that agent\'s servers', async () => {
+    const asked: Array<string | undefined> = [];
+    const host = new McpUiHost({
+      entries: (_dirs, agent): Record<string, Record<string, unknown>> => {
+        asked.push(agent);
+        return agent === 'claude' ? {} : { 'study-app': { command: 'study' } };
+      },
+      connectorEntries: async () => ({ claude_ai_X: { type: 'claudeai-proxy', id: 'mcpsrv_x' } }),
+      openSession: async () =>
+        ({
+          listTools: async () => [
+            { name: 'next-step', resourceUri: 'ui://study/card.html', visibility: ['model', 'app'] },
+          ],
+          readResource: async (uri: string) => ({ uri, mimeType: 'text/html;profile=mcp-app', text: '<p>card</p>' }),
+          close: async () => undefined,
+        }) as never,
+    });
+    hosts.push(host);
+    expect(await host.viewForTool('codex', 'mcp__study-app__next-step')).toMatchObject({
+      server: 'study-app',
+      tool: 'next-step',
+    });
+    expect(await host.viewForTool('opencode', 'study-app_next-step')).toMatchObject({
+      server: 'study-app',
+      tool: 'next-step',
+    });
+    expect(await host.viewForTool('claude', 'mcp__study-app__next-step')).toBeNull();
+    expect(asked).toEqual(['codex', 'opencode', 'claude']);
+  });
+
+  it('does not reopen a server that just failed when a card is looked up again', async () => {
+    let clock = 1_000;
+    let opens = 0;
+    const host = new McpUiHost({
+      entries: () => ({ broken: { type: 'http', url: 'https://mcp.example.com/mcp' } }),
+      now: () => clock,
+      openSession: async () => {
+        opens += 1;
+        throw new Error('401 Unauthorized');
+      },
+    });
+    hosts.push(host);
+    expect(await host.viewForTool('codex', 'mcp__broken__card')).toBeNull();
+    expect(await host.viewForTool('codex', 'mcp__broken__card')).toBeNull();
+    expect(opens).toBe(1);
+    await expect(host.readResource('broken', 'ui://x', undefined, 'codex')).rejects.toThrow('401');
+    expect(opens).toBe(2);
+    clock += FAILED_OPEN_TTL_MS;
+    expect(await host.viewForTool('codex', 'mcp__broken__card')).toBeNull();
+    expect(opens).toBe(3);
   });
 
   it('loads the ui:// resource linked from the Claude tool name', async () => {

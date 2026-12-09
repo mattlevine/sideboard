@@ -117,7 +117,6 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
   useEffect(() => {
     const frameId = mcpUiFrameId(toolCallId);
     cancelPreviewClear(frameId);
-    if (!toolName.startsWith('mcp__')) return;
     let cancelled = false;
     void loadView(toolName, resultRef.current, threadId)
       .then(async (view) => {
