@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.379] - 2026-12-09
+
 ### Changed
 
 - A worktree agent that is stuck, or would have to guess what you meant, now stops and asks one question with its options instead of working around it. When a test fails, it says what the test checks and why it fails, and changes the test only after you confirm the new behavior is intended.
