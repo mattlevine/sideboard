@@ -8,6 +8,21 @@ export type PhoneMcpWaiterReply = {
   error?: string;
 };
 
+/** Sent to the card when the Mac never answered (timeout or dropped link). */
+export const PHONE_MCP_NO_REPLY = 'Sideboard on the Mac did not answer in time.';
+
+/**
+ * The card's JSON-RPC answer for a Mac reply. No reply (timeout, dropped
+ * relay) is an error: an empty success makes a card such as Scholar's render
+ * an empty view.
+ */
+export function phoneMcpRpcAnswer(
+  reply: PhoneMcpWaiterReply | null,
+): { result?: unknown; error?: string } {
+  if (!reply) return { error: PHONE_MCP_NO_REPLY };
+  return reply.error ? { error: reply.error } : { result: reply.result };
+}
+
 const waiters = new Map<string, (reply: PhoneMcpWaiterReply) => void>();
 let seq = 0;
 

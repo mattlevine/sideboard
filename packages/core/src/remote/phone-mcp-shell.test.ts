@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { phoneMcpShellHtml, scriptJson } from '../../../../apps/mobile/phone-mcp-shell';
+import {
+  PHONE_MCP_SHELL_BASE_URL,
+  phoneMcpShellHtml,
+  phoneMcpShellSource,
+  scriptJson,
+} from '../../../../apps/mobile/phone-mcp-shell';
 
 const card = `<!doctype html><html><head><title>Card</title></head><body>
 <div id="root"></div>
@@ -50,5 +55,15 @@ describe('scriptJson', () => {
     const out = scriptJson(value);
     expect(out).not.toContain('<');
     expect(JSON.parse(out)).toEqual(value);
+  });
+
+  it('loads the shell from an https base so the card is a secure context', () => {
+    // about:blank (no baseUrl) is not a secure context in WebKit, so
+    // crypto.randomUUID is undefined and Scholar's quiz player throws on mount.
+    expect(new URL(PHONE_MCP_SHELL_BASE_URL).protocol).toBe('https:');
+    expect(phoneMcpShellSource('<p>x</p>')).toEqual({
+      html: '<p>x</p>',
+      baseUrl: PHONE_MCP_SHELL_BASE_URL,
+    });
   });
 });
