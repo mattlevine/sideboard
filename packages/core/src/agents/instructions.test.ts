@@ -438,8 +438,9 @@ describe('formatWorktreeDirective', () => {
         repoPath,
         branchName: 'thread/paris',
       });
-      expect(text).toContain('would have to guess the intent: stop and ask one concrete question');
-      expect(text).toMatch(/`notify_orchestrator` if an orchestrator owns you, else `ask_user`/);
+      expect(text).toContain('would have to guess the intent: stop and `ask_user` one concrete question');
+      expect(text).toContain('it also wakes an owning orchestrator');
+      expect(text).not.toMatch(/`notify_orchestrator` if an orchestrator owns you/);
       expect(text).toContain('Do not work around it.');
       expect(text).toContain('A failing test: say what it asserts and why it fails.');
       expect(text).toContain(

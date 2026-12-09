@@ -139,7 +139,7 @@ export function formatWorktreeDirective(
     );
   }
   lines.push(
-    '- Stuck, or would have to guess the intent: stop and ask one concrete question with your options (`notify_orchestrator` if an orchestrator owns you, else `ask_user`). Do not work around it.',
+    '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options (it also wakes an owning orchestrator). Do not work around it.',
   );
   lines.push(
     '- A failing test: say what it asserts and why it fails. Change or delete its expectation only after a person confirms the new behavior is intended.',
