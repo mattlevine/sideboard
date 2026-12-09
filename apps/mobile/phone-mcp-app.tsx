@@ -7,7 +7,7 @@ import {
   nextPhoneMcpReqId,
   phoneMcpRpcAnswer as rpcAnswer,
 } from './phone-mcp-waiters';
-import { PHONE_MCP_SHELL_BASE_URL, phoneMcpShellHtml, type PhoneMcpView } from './phone-mcp-shell';
+import { phoneMcpShellHtml, phoneMcpShellSource, type PhoneMcpView } from './phone-mcp-shell';
 
 export type PhoneMcpAppRef = { id: string; tool: string };
 
@@ -118,7 +118,7 @@ function PhoneMcpApp({
     };
   }, [app.id, app.tool, chatId, tearingDown]);
 
-  const source = useMemo(() => (html ? { html, baseUrl: PHONE_MCP_SHELL_BASE_URL } : null), [html]);
+  const source = useMemo(() => (html ? phoneMcpShellSource(html) : null), [html]);
   if (!source) return null;
   return (
     <View style={{ height, marginTop: 8, borderRadius: 8, overflow: 'hidden' }}>

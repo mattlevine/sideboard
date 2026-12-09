@@ -15,10 +15,15 @@ export type PhoneMcpView = {
  * Scholar's quiz player calls it as it mounts, so the quiz threw and left an
  * empty card under its top bar (flashcards never call it). An `https` base
  * makes the shell and the sandboxed card secure contexts, like the desktop
- * renderer. Nothing is fetched from it: the shell is inline and the card's
- * own CSP still governs the card.
+ * renderer. The shell is inline. A card's relative URLs resolve against this
+ * base and fail (subject to the card's own CSP); nothing is served here.
  */
 export const PHONE_MCP_SHELL_BASE_URL = 'https://localhost/';
+
+/** The WebView `source` for a shell page. Always carries the https base. */
+export function phoneMcpShellSource(html: string): { html: string; baseUrl: string } {
+  return { html, baseUrl: PHONE_MCP_SHELL_BASE_URL };
+}
 
 /**
  * JSON for a value inlined in the shell's `<script>`. The card's own HTML
