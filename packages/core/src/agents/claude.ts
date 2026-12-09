@@ -15,8 +15,10 @@ import {
   CLAUDE_POSTHOG_CONNECTOR_ALLOWED_TOOLS,
   CLAUDE_PRINT_BG_WAIT_CEILING_MS,
   mcpAllowToolsFromNames,
+  sanitizeMcpServerName,
 } from './claude-mcp.js';
 import { proxyClaudeUserMcp } from '../mcp-ui/host.js';
+import { claudeAiConnectorNameForId, listClaudeAiConnectors } from '../mcp-ui/claude-connectors.js';
 import {
   CLAUDE_POSTHOG_CONNECTOR_SERVER,
   claudePosthogConnectorForTurn,
@@ -587,20 +589,40 @@ export const claudeAdapter: AgentAdapter = {
     // servers (not sideboard/brightsy) into it so Gmail/etc. still work, and
     // only auto-approve names we actually wrote. Coordinators stay injected-only
     // so HTTP connectors cannot hang the first find-work turn.
-    const userMcpEntries = await proxyClaudeUserMcp(isOrchestrator, [thread.repoPath, thread.worktreePath]);
-    // `--strict-mcp-config` does not fetch claude.ai connectors (Claude Code
-    // 2.1.322+). `--allowedTools` only skips the permission prompt, so the
-    // PostHog connector has to be a dynamic `claudeai-proxy` entry or the
-    // agent never sees those tools. One server, not the whole account list.
+    const { entries: userMcpEntries, connectorServers } = await proxyClaudeUserMcp(isOrchestrator, [
+      thread.repoPath,
+      thread.worktreePath,
+    ]);
+    // claude.ai connectors from the account list ride the same loopback, but
+    // their claude.ai tool policy ("Ask each time") does not reach a loopback
+    // server. Leave them out of `--allowedTools` so each tool goes through the
+    // normal permission ask (or the chat's `approvedMcpServers`).
+    const autoApprovedMcp = new Set(
+      Object.keys(userMcpEntries).filter((name) => !connectorServers.includes(name)),
+    );
+    // `--strict-mcp-config` does not fetch claude.ai connectors itself (Claude
+    // Code 2.1.322+). When Sideboard PostHog is not signed in, the PostHog
+    // connector stays auto-approved like before: from the list when it is
+    // there, otherwise as a dynamic `claudeai-proxy` entry.
     const posthogConnector =
       !isOrchestrator && !isPosthogConnected() ? await claudePosthogConnectorForTurn() : null;
-    if (
-      posthogConnector &&
-      !Object.prototype.hasOwnProperty.call(userMcpEntries, CLAUDE_POSTHOG_CONNECTOR_SERVER)
-    ) {
-      userMcpEntries[CLAUDE_POSTHOG_CONNECTOR_SERVER] = { ...posthogConnector };
-      const hint =
-        'PostHog: Settings → Connectors is not signed in. This turn loads the claude.ai PostHog connector (`claude.ai PostHog`, tools `mcp__claude_ai_PostHog__*`). Use those tools. Do not say PostHog is unavailable.';
+    if (posthogConnector) {
+      // The connector list may already carry PostHog under its own display
+      // name (`claude_ai_PostHog_EU`). Load it once, and name the server that
+      // actually loaded in the hint.
+      const has = (name: string) => Object.prototype.hasOwnProperty.call(userMcpEntries, name);
+      const listed = claudeAiConnectorNameForId(
+        await listClaudeAiConnectors().catch(() => []),
+        posthogConnector.id,
+      );
+      let server = CLAUDE_POSTHOG_CONNECTOR_SERVER;
+      if (listed && has(listed)) server = listed;
+      else if (!has(CLAUDE_POSTHOG_CONNECTOR_SERVER)) {
+        userMcpEntries[CLAUDE_POSTHOG_CONNECTOR_SERVER] = { ...posthogConnector };
+      }
+      autoApprovedMcp.add(server);
+      const tools = `mcp__${sanitizeMcpServerName(server)}__*`;
+      const hint = `PostHog: Settings → Connectors is not signed in. This turn loads the claude.ai PostHog connector (\`${server}\`, tools \`${tools}\`). Use those tools. Do not say PostHog is unavailable.`;
       systemPrompt = systemPrompt ? `${systemPrompt}\n\n${hint}` : hint;
     }
     // The env blocks an explicit claudeai-proxy too. Keep it for orchestrators,
@@ -616,7 +638,7 @@ export const claudeAdapter: AgentAdapter = {
     } else {
       allowedTools = [
         ...BASE_ALLOWED_TOOLS,
-        ...mcpAllowToolsFromNames([...Object.keys(userMcpEntries), ...(thread.approvedMcpServers ?? [])]),
+        ...mcpAllowToolsFromNames([...autoApprovedMcp, ...(thread.approvedMcpServers ?? [])]),
         ...sideboardWorktreeAllowedTools({
           github: true,
           linear: isLinearConnected(),

@@ -9,6 +9,7 @@ import {
   type McpServerLaunch,
   type McpUiView,
 } from './meta.js';
+import { claudeAiConnectorEntries, listClaudeAiConnectors } from './claude-connectors.js';
 import { listenMcpUiProxy, type McpUiProxyListen } from './proxy-http.js';
 import { openMcpUiSession, type McpUiSession, type McpUiToolInfo } from './session.js';
 import { toolVisibleTo } from './visibility.js';
@@ -29,12 +30,14 @@ export class McpUiHost {
   constructor(
     private readonly opts: {
       entries: (projectDirs?: string[]) => Record<string, Record<string, unknown>>;
+      /** claude.ai connectors (`mcp__claude_ai_<name>__*`). Not in `~/.claude.json`; listed from the Claude account. */
+      connectorEntries?: () => Promise<Record<string, Record<string, unknown>>>;
       openSession?: (launch: McpServerLaunch) => Promise<McpUiSession>;
     },
   ) {}
 
   async viewForClaudeTool(toolName: string, projectDirs?: string[]): Promise<McpUiView | null> {
-    const entries = this.userEntries(projectDirs);
+    const entries = await this.userEntries(projectDirs);
     const match = matchClaudeMcpTool(toolName, Object.keys(entries));
     if (!match) return null;
     const launch = parseMcpServerLaunch(entries[match.server] ?? {});
@@ -101,7 +104,7 @@ export class McpUiHost {
     args: Record<string, unknown>,
     projectDirs?: string[],
   ): Promise<unknown> {
-    const entry = this.userEntries(projectDirs)[server];
+    const entry = (await this.userEntries(projectDirs))[server];
     if (!entry) throw new Error(`MCP server ${server} is not available`);
     const launch = parseMcpServerLaunch(entry);
     if (!launch) throw new Error(`MCP server ${server} is not available`);
@@ -158,9 +161,14 @@ export class McpUiHost {
     return this.proxy;
   }
 
-  private userEntries(projectDirs?: string[]): Record<string, Record<string, unknown>> {
+  private async userEntries(
+    projectDirs?: string[],
+  ): Promise<Record<string, Record<string, unknown>>> {
+    const connectors: Record<string, Record<string, unknown>> = this.opts.connectorEntries
+      ? await this.opts.connectorEntries().catch(() => ({}))
+      : {};
     const out: Record<string, Record<string, unknown>> = {};
-    for (const [name, entry] of Object.entries(this.opts.entries(projectDirs))) {
+    for (const [name, entry] of Object.entries({ ...connectors, ...this.opts.entries(projectDirs) })) {
       if (!name.trim() || isInjectedOrchMcpName(name) || !entry) continue;
       out[name] = entry;
     }
@@ -171,7 +179,7 @@ export class McpUiHost {
     server: string,
     projectDirs?: string[],
   ): Promise<McpUiSession | null> {
-    const entry = this.userEntries(projectDirs)[server];
+    const entry = (await this.userEntries(projectDirs))[server];
     if (!entry) return null;
     const launch = parseMcpServerLaunch(entry);
     if (!launch) return null;
@@ -211,19 +219,43 @@ export function getMcpUiHost(): McpUiHost {
   if (!singleton) {
     singleton = new McpUiHost({
       entries: (projectDirs) => listUserClaudeMcpServerEntries(homedir(), projectDirs),
+      connectorEntries: async () => claudeAiConnectorEntries(await listClaudeAiConnectors()),
     });
   }
   return singleton;
 }
 
-/** Orchestrators stay unproxied. Worktree Claude talks to the loopback host. */
+/** Proxied servers for a Claude turn. `connectorServers` came from the claude.ai list (not `~/.claude.json`). */
+export type ClaudeUserMcp = {
+  entries: Record<string, Record<string, unknown>>;
+  connectorServers: string[];
+};
+
+/**
+ * Orchestrators stay unproxied. Worktree Claude talks to the loopback host.
+ * `--strict-mcp-config` stops Claude Code from loading claude.ai connectors,
+ * so connected ones go through the same loopback (tools stay
+ * `mcp__claude_ai_<name>__*`, app-only tools stay hidden from the model).
+ * A `~/.claude.json` / plugin server wins on the same name. Connector names
+ * are returned separately: they must not be auto-approved, because the
+ * claude.ai tool policy ("Ask each time") does not reach a loopback server.
+ */
 export async function proxyClaudeUserMcp(
   orchestrator: boolean,
   projectDirs: Array<string | null | undefined>,
-): Promise<Record<string, Record<string, unknown>>> {
-  if (orchestrator) return {};
+): Promise<ClaudeUserMcp> {
+  if (orchestrator) return { entries: {}, connectorServers: [] };
   const dirs = projectDirs.filter((d): d is string => typeof d === 'string' && d.length > 0);
-  return getMcpUiHost().proxyEntries(listUserClaudeMcpServerEntries(homedir(), dirs), dirs);
+  const connectors = claudeAiConnectorEntries(
+    await listClaudeAiConnectors().catch(() => []),
+  );
+  const user = listUserClaudeMcpServerEntries(homedir(), dirs);
+  const entries = await getMcpUiHost().proxyEntries({ ...connectors, ...user }, dirs);
+  const has = (rec: object, name: string) => Object.prototype.hasOwnProperty.call(rec, name);
+  const connectorServers = Object.keys(connectors).filter(
+    (name) => !has(user, name) && has(entries, name),
+  );
+  return { entries, connectorServers };
 }
 
 export function closeMcpUiHost(): void {

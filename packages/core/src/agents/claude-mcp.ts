@@ -42,6 +42,10 @@ export function sanitizeMcpServerName(name: string): string {
 /**
  * Claude.ai directory connectors ("claude.ai Notion") use tool names
  * `mcp__claude_ai_<Display>__<tool>`. Desktop's "Always allow" is this server.
+ * When Claude reports another source, trust it: Sideboard's loopback proxy
+ * serves connectors as `claude_ai_<Display>` (`dynamic`), and the claude.ai
+ * tool policy never reaches that server, so a missing decision reason there
+ * does not mean "Always allow".
  */
 export function isClaudeAiConnectorMcp(
   toolName: string,
@@ -50,6 +54,7 @@ export function isClaudeAiConnectorMcp(
 ): boolean {
   if (!toolName.startsWith('mcp__')) return false;
   if (serverSource === 'claudeai') return true;
+  if (serverSource?.trim()) return false;
   if (serverName && /^claude\.ai\b/i.test(serverName.trim())) return true;
   if (/^mcp__claude_ai_/i.test(toolName)) return true;
   const id = mcpServerIdForPermission(toolName, serverName);

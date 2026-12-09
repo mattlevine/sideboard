@@ -28,7 +28,9 @@ export type McpServerLaunch =
       env?: Record<string, string>;
       cwd?: string;
     }
-  | { kind: 'http' | 'sse'; url: string; headers?: Record<string, string> };
+  | { kind: 'http' | 'sse'; url: string; headers?: Record<string, string> }
+  /** claude.ai connector, reached through Anthropic's MCP proxy with the Claude login. */
+  | { kind: 'claudeai'; id: string };
 
 const HTML_MAX = 1_500_000;
 
@@ -60,6 +62,10 @@ export function matchClaudeMcpTool(
 }
 
 export function parseMcpServerLaunch(entry: Record<string, unknown>): McpServerLaunch | null {
+  if (entry.type === 'claudeai-proxy') {
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    return /^[A-Za-z0-9_-]+$/.test(id) ? { kind: 'claudeai', id } : null;
+  }
   const command = typeof entry.command === 'string' ? entry.command.trim() : '';
   if (command) {
     const args = Array.isArray(entry.args)

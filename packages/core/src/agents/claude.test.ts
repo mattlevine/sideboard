@@ -57,13 +57,12 @@ vi.mock('./orch-mcp-isolation.js', async (importOriginal) => {
 });
 
 vi.mock('../mcp-ui/host.js', () => ({
-  proxyClaudeUserMcp: async (orchestrator: boolean) =>
-    orchestrator ? {} : Object.fromEntries(
-      Object.keys(userClaudeMcpEntries).map((name) => [
-        name,
-        { type: 'http', url: `http://127.0.0.1:9/s/${encodeURIComponent(name)}`, headers: { Authorization: 'Bearer t' } },
-      ]),
-    ),
+  proxyClaudeUserMcp: async (orchestrator: boolean) => ({ connectorServers: [], entries: orchestrator ? {} : Object.fromEntries(
+    Object.keys(userClaudeMcpEntries).map((name) => [
+      name,
+      { type: 'http', url: `http://127.0.0.1:9/s/${encodeURIComponent(name)}`, headers: { Authorization: 'Bearer t' } },
+    ]),
+  ) }),
 }));
 
 let dataDir: string;
