@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, View } from 'react-native';
 import WebView from 'react-native-webview';
-import { askPhoneMcp, deliverPhoneMcpWaiter, nextPhoneMcpReqId } from './phone-mcp-waiters';
-import { phoneMcpShellHtml, type PhoneMcpView } from './phone-mcp-shell';
+import {
+  askPhoneMcp,
+  deliverPhoneMcpWaiter,
+  nextPhoneMcpReqId,
+  phoneMcpRpcAnswer as rpcAnswer,
+} from './phone-mcp-waiters';
+import { PHONE_MCP_SHELL_BASE_URL, phoneMcpShellHtml, type PhoneMcpView } from './phone-mcp-shell';
 
 export type PhoneMcpAppRef = { id: string; tool: string };
 
@@ -113,7 +118,7 @@ function PhoneMcpApp({
     };
   }, [app.id, app.tool, chatId, tearingDown]);
 
-  const source = useMemo(() => (html ? { html } : null), [html]);
+  const source = useMemo(() => (html ? { html, baseUrl: PHONE_MCP_SHELL_BASE_URL } : null), [html]);
   if (!source) return null;
   return (
     <View style={{ height, marginTop: 8, borderRadius: 8, overflow: 'hidden' }}>
@@ -190,7 +195,7 @@ async function onGuest(
       reqId,
       text: text.slice(0, 8000),
     });
-    post({ kind: 'rpc', id: msg.id, result: reply?.result ?? {}, error: reply?.error });
+    post({ kind: 'rpc', id: msg.id, ...rpcAnswer(reply) });
     return;
   }
   if (!ctx.server) return;
@@ -204,7 +209,7 @@ async function onGuest(
       tool: msg.name,
       args: msg.args ?? {},
     });
-    post({ kind: 'rpc', id: msg.id, result: reply?.result, error: reply?.error });
+    post({ kind: 'rpc', id: msg.id, ...rpcAnswer(reply) });
     return;
   }
   if (msg.kind === 'legacy-call' && msg.name) {
@@ -217,12 +222,7 @@ async function onGuest(
       tool: msg.name,
       args: msg.args ?? {},
     });
-    post({
-      kind: 'rpc',
-      legacyMessageId: msg.messageId,
-      result: reply?.result,
-      error: reply?.error,
-    });
+    post({ kind: 'rpc', legacyMessageId: msg.messageId, ...rpcAnswer(reply) });
     return;
   }
   if (msg.kind === 'read' && msg.uri && msg.id != null) {
@@ -234,6 +234,6 @@ async function onGuest(
       server: ctx.server,
       uri: msg.uri,
     });
-    post({ kind: 'rpc', id: msg.id, result: reply?.result, error: reply?.error });
+    post({ kind: 'rpc', id: msg.id, ...rpcAnswer(reply) });
   }
 }
