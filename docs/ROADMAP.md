@@ -36,7 +36,7 @@ What is still Sideboard's:
 | A phone app people can install | Orca (App Store, Android APK), Conductor (iOS), ChatGPT and Claude apps | TestFlight link ships on the site and in Settings → Remote. No App Store or Play listing yet. Source docs remain for contributors. |
 | Push on a relay you host | Orca, Codex, Claude, Multica channels | The Sideboard relay pushes when a chat needs you, a turn finishes, or a chat fails. A custom relay does not. Alerts name the Mac and carry no message text. |
 | Agents keep working with the laptop closed | Orca and Emdash (SSH, your VPS), Codex (Remote SSH), Conductor / Cursor / Claude (their cloud) | Always this Mac. A connected phone keeps it awake with the lid closed on power. |
-| Many harnesses | Orca 27, Emdash 34, Paradev "any CLI", Multica 31 | Four hand-written coding harnesses plus Brightsy, plus one ACP adapter (Gemini CLI and Copilot CLI via `acp-harness.ts`, AgentKind `acp`). Item 6 **Done when** met. |
+| Many harnesses | Orca 27, Emdash 34, Paradev "any CLI", Multica 31 | Four hand-written coding harnesses plus Brightsy, plus one ACP adapter (`acp-harness.ts`, AgentKind `acp`) with three built-in harnesses: Gemini CLI, Copilot CLI, and Antigravity (`agy acp`, PR 486). MCP App cards render for every local agent (PRs 516/517). Item 6 **Done when** met. |
 | Work that starts from an event | Conductor Cloud routines (webhook trigger, per a third-party migration guide), Multica (CI finish, inbox) | Ticket-assigned (and related) event triggers ship on this Mac (PR 424 / event-ticket-assign). GitHub wakes remain information-only. Clock automations remain. A chat can register its own follow-up for CI or a time. Agent-written listeners are still item 7 step 2. Codex automations are clock-only too. |
 | Search across past chats | Orca (transcript search), Conductor (`run_sql`) | Find remains one open chat. MCP `search_chats` and History UIs (Settings → History, phone History) full-text-search stored transcripts (**Done when** met). |
 | Company controls | Conductor Enterprise (provisioning, security controls) | No audit log and no managed policy. Agents run as the local user. |
@@ -152,7 +152,7 @@ The README, the site, [COMPARE.md](COMPARE.md), and [safety.md](system/safety.md
 
 ### 6. Agent Client Protocol adapter (decided)
 
-Done (shipped path via `packages/core/src/agents/acp-harness.ts`, AgentKind `acp`, in PR 404 / merge `7468cec1`). Gemini CLI and Copilot CLI are the built-in ACP harnesses: each runs a worktree turn, appears on the board, and can be a child of an orchestration chat. One adapter speaks ACP over stdio (`acp-runner.ts`); which CLI launches is the harness id. The runner hands the Sideboard MCP server to the harness so it gets the board, `ask_user`, and orchestration tools. Hand-written adapters stay first-class and keep `attach`. An ACP harness resumes with `loadSession` only when it reports that it can; otherwise the runner replays the transcript into a new session. `attach` stays hidden for ACP. **Done when** is met: Gemini CLI and Copilot CLI each run a worktree turn, appear on the board, and can be a child of an orchestration chat.
+Done (shipped path via `packages/core/src/agents/acp-harness.ts`, AgentKind `acp`, in PR 404 / merge `7468cec1`). Gemini CLI and Copilot CLI are the built-in ACP harnesses, and Antigravity (`agy acp`) is the third (PR 486): each runs a worktree turn, appears on the board, and can be a child of an orchestration chat. One adapter speaks ACP over stdio (`acp-runner.ts`); which CLI launches is the harness id. The runner hands the Sideboard MCP server to the harness so it gets the board, `ask_user`, and orchestration tools. Hand-written adapters stay first-class and keep `attach`. An ACP harness resumes with `loadSession` only when it reports that it can; otherwise the runner replays the transcript into a new session. `attach` stays hidden for ACP. **Done when** is met: Gemini CLI and Copilot CLI each run a worktree turn, appear on the board, and can be a child of an orchestration chat.
 
 ### 7. Automations that start from an event
 
@@ -205,20 +205,21 @@ What exists:
 - Needs you bubbles attention on Home / phone without opening a conversation feed.
 - The desktop chat collapses thinking and tool calls into "Worked for …" blocks and leaves the agent's text visible.
 - Desktop orch Agents roster (main session, [PR 454](https://github.com/mattlevine/sideboard/pull/454)): **compact by default** — summary strip (`Agents · N · … · needs you`) + horizontal single-line chips (status; **Needs you** badge when blocked). Plan badge + muted last-reply preview appear on **expand** (height-capped). Back to main agent on child sessions. Chat/transcript stays the primary surface. No Conversation column / shared feed / `post_to_person`.
+- Sub-orchestrators and the org chart ([PR 489](https://github.com/mattlevine/sideboard/pull/489), v0.1.375, 2026-12-08). Top-level orchestrators are peers with their own goals. `create_orchestrator` starts a sub-orchestrator (three levels, 16 live). The desktop org chart shows every orchestrator, its workspaces and agents, and the open question on a blocked card. The phone list nests sub-orchestrators.
 
 What is missing:
 
-- Following a five-child plan end-to-end from the Orca-style main session + Agents roster (Done-when below).
+- Following a five-child plan end-to-end from the org chart or the Orca-style main session + Agents roster (Done-when below).
 
 Steps:
 
 1. **Keep collapsed sections inline.** A finished turn folds thinking and tool calls into "Worked for …" headers where the work happened. Those headers stay in the desktop chat. PR 433 closed without merge. It would have taken those headers out of the column. A prior call on 2026-11-28 keeps them where the work happened. This does not separate a conversation from a session.
 2. **A tool the agent calls to post to the person.** Removed. Ordinary assistant text is the phone / Slack / `get_turn_result` reply. A comment-on-work surface (e.g. PR workspace comments) would need its own design if that product shape appears later.
-3. **One conversation per piece of work.** Not a Multica Conversation tab. Desktop direction is Orca-shaped: main agent session + **compact** Agents roster (summary strip + one-line chips; expand for plan badge + muted preview; open a child only to debug; Back to main agent). Phone unchanged. Needs you for attention. Chat stays primary. No Home talk-to-everything. Done-when below is still unmet until five-child plan follow is verified end-to-end.
+3. **One conversation per piece of work.** Not a Multica Conversation tab. Desktop direction is Orca-shaped: main agent session + **compact** Agents roster (summary strip + one-line chips; expand for plan badge + muted preview; open a child only to debug; Back to main agent). Phone unchanged. Needs you for attention. Chat stays primary. No Home talk-to-everything. The org chart is a second place to follow the same plan. Done-when below is still unmet until a five-child plan is followed end-to-end from the org chart or the main session + Agents roster.
 
 Step 1 left the collapsed headers in the chat. Step 2 is out. Step 3 is Orca nesting + roster enrichment, not a shared conversation feed. Deferred item 5 is untouched.
 
-**Done when** a person follows a plan with five child workspaces from the main session + Agents roster, and opens a child session only to debug.
+**Done when** a person follows a plan with five child workspaces from the org chart or the main session + Agents roster, and opens a child session only to debug.
 
 ## Later
 
