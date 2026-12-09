@@ -24,6 +24,23 @@ describe('coordinator-prompt', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('A finished turn is not shipped');
   });
 
+  it('checks a worker claim before relaying it', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
+      'Before you relay a worker\'s "done", "CI green", or any number or measurement to the user, check it against get_pr_checks, get_diff, or the source it cites',
+    );
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
+      'a claim the worker could not have measured is not a fact',
+    );
+  });
+
+  it('confirms a cross-agent miss with search_chats, then dispatches one worker to /skill-improver', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('The worker who heard it writes it down first.');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(
+      /search_chats shows the same correction in two or more chats, send_to_chat one worker .* following `\/skill-improver`/,
+    );
+    expect(COORDINATOR_TOOL_PLAYBOOK).not.toContain('no Sideboard tool hands that chat to a later run');
+  });
+
   const prevData = process.env.SIDEBOARD_APP_DATA;
   const prevVault = process.env.SIDEBOARD_SECRET_VAULT;
   let dataDir: string;

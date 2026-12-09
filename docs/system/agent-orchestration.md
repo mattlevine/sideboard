@@ -68,6 +68,8 @@ Helpers: `packages/core/src/orchestrator/outbound-turn-reply.ts`, `formatCloudTu
 
 Worktree MCP `notify_orchestrator` wakes the parent Global chat so the coordinator does not have to poll `wait_for_turn`. Same star as `notifyParentOfChildHalt` (unexpected stop/error). Always `followUp: 'queue'` — never steers an in-flight coordinator turn. The prompt is information only — not a git command.
 
+**Worker stop rules and claim checks.** The worktree directive (`formatWorktreeDirective`) tells a worker that is stuck, or would have to guess the intent, to stop and ask one concrete question (`notify_orchestrator` when an orchestrator owns it, otherwise `ask_user`) instead of working around it, and to change or delete a failing test's expectation only after a person confirms the behavior change. The coordinator playbook's Dispatch line has the orchestrator check a worker's "done", "CI green", or measurement against `get_pr_checks`, `get_diff`, or the cited source before relaying it.
+
 | Trigger | reason |
 |---------|--------|
 | Child calls `ask_user` | `input-required` (automatic; questions only, not options) |
