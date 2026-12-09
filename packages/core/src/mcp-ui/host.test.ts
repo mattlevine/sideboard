@@ -42,6 +42,31 @@ describe('McpUiHost', () => {
     expect(launches).toEqual([{ kind: 'claudeai', id: 'mcpsrv_01abc' }]);
   });
 
+  it('knows which listed tools have no card, and only after a list', async () => {
+    const host = new McpUiHost({
+      entries: () => ({}),
+      connectorEntries: async () => ({
+        claude_ai_Scholar_MCP: { type: 'claudeai-proxy', id: 'mcpsrv_01abc' },
+      }),
+      openSession: async () =>
+        ({
+          listTools: async () => [
+            { name: 'get_next_step', resourceUri: 'ui://scholar/study.html', visibility: ['model', 'app'] },
+            { name: 'list_courses', resourceUri: null, visibility: ['model', 'app'] },
+          ],
+          readResource: async (uri: string) => ({ uri, mimeType: 'text/html;profile=mcp-app', text: '<p>study</p>' }),
+          close: async () => undefined,
+        }) as never,
+    });
+    hosts.push(host);
+    expect(host.knownWithoutCard('claude', 'mcp__claude_ai_Scholar_MCP__list_courses')).toBe(false);
+    await host.viewForClaudeTool('mcp__claude_ai_Scholar_MCP__get_next_step');
+    expect(host.knownWithoutCard('claude', 'mcp__claude_ai_Scholar_MCP__list_courses')).toBe(true);
+    expect(host.knownWithoutCard('claude', 'mcp__claude_ai_Scholar_MCP__get_next_step')).toBe(false);
+    expect(host.knownWithoutCard('claude', 'mcp__claude_ai_Scholar_MCP__new_tool')).toBe(false);
+    expect(host.knownWithoutCard('claude', 'mcp__other__list_courses')).toBe(false);
+  });
+
   it('resolves another agent\'s tool name against that agent\'s servers', async () => {
     const asked: Array<string | undefined> = [];
     const host = new McpUiHost({

@@ -32,7 +32,8 @@ export type McpServerLaunch =
   /** claude.ai connector, reached through Anthropic's MCP proxy with the Claude login. */
   | { kind: 'claudeai'; id: string };
 
-const HTML_MAX = 1_500_000;
+/** Largest card HTML the host serves (desktop and phone alike). */
+export const MCP_UI_HTML_MAX = 1_500_000;
 
 export function mcpUiFrameId(toolCallId: string): string {
   let h = 2166136261;
@@ -153,7 +154,7 @@ export function embeddedMcpUiFromText(text: string | undefined): {
   html: string;
   csp?: McpUiCsp;
 } | null {
-  if (!text || text.length > HTML_MAX) return null;
+  if (!text || text.length > MCP_UI_HTML_MAX) return null;
   const trimmed = text.trim();
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
   let parsed: unknown;
@@ -256,12 +257,12 @@ function findEmbedded(
 
 function htmlText(text: string | undefined, blob: string | undefined): string | null {
   if (typeof text === 'string' && text.trim()) {
-    return text.length <= HTML_MAX ? text : null;
+    return text.length <= MCP_UI_HTML_MAX ? text : null;
   }
   if (typeof blob !== 'string' || !blob.trim()) return null;
   try {
     const decoded = decodeBase64(blob.trim());
-    if (!decoded.trim() || decoded.length > HTML_MAX) return null;
+    if (!decoded.trim() || decoded.length > MCP_UI_HTML_MAX) return null;
     return decoded;
   } catch {
     return null;

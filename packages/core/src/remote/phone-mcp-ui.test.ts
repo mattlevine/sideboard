@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { McpUiHost } from '../mcp-ui/host.js';
+import { MCP_UI_HTML_MAX } from '../mcp-ui/meta.js';
+import { mcpAppsAgent } from '../mcp-ui/app-agents.js';
 import { PHONE_CONTROL_PREFIX, takePhoneControl } from './phone-chats.js';
-import { phoneMcpApps, phoneMcpToolPayload, phoneMcpToolPayloadFromMessages } from './phone-mcp-ui.js';
+import {
+  phoneMcpApps,
+  phoneMcpToolPayload,
+  phoneMcpToolPayloadFromMessages,
+  phoneMcpUiView,
+} from './phone-mcp-ui.js';
 import type { MessagePart } from '../types/thread.js';
 
 const roll: MessagePart = {
@@ -37,6 +45,87 @@ describe('phoneMcpApps', () => {
         { type: 'tool', id: 'o4', name: 'sideboard_ask_user', status: 'done' },
       ]),
     ).toEqual([{ id: 'o1', tool: 'dice_roll' }]);
+  });
+
+  it('gives a claude.ai connector reply its card tools, not its first four tools', async () => {
+    // Order and card tools as Scholar's dev server returned them in a real chat.
+    const names = [
+      'list_courses',
+      'get_planner',
+      'get_next_step',
+      'list_course_materials',
+      'search_course_material',
+      'search_my_notes',
+      'show_study_plan',
+      'show_concept_map',
+    ];
+    const cards = new Set(['get_planner', 'get_next_step', 'show_study_plan', 'show_concept_map']);
+    const parts: MessagePart[] = names.map((name, i) => ({
+      type: 'tool',
+      id: `toolu_${i}`,
+      name: `mcp__claude_ai_Scholar_MCP__${name}`,
+      status: 'done',
+    }));
+    const host = new McpUiHost({
+      entries: () => ({}),
+      connectorEntries: async () => ({
+        claude_ai_Scholar_MCP: { type: 'claudeai-proxy', id: 'mcpsrv_scholar' },
+      }),
+      openSession: async () =>
+        ({
+          listTools: async () =>
+            names.map((name) => ({
+              name,
+              resourceUri: cards.has(name) ? 'ui://scholar/study.html' : null,
+              visibility: ['model', 'app'],
+            })),
+          readResource: async (uri: string) => ({ uri, mimeType: 'text/html;profile=mcp-app', text: '<p>plan</p>' }),
+          close: async () => undefined,
+        }) as never,
+    });
+    const knows = (agent: string | undefined, tool: string) => {
+      const kind = mcpAppsAgent(agent);
+      return kind ? host.knownWithoutCard(kind, tool) : false;
+    };
+    // Before the host has listed Scholar's tools, every connector tool is a candidate.
+    expect(phoneMcpApps('claude', parts, knows).map((app) => app.id)).toEqual([
+      'toolu_0',
+      'toolu_1',
+      'toolu_2',
+      'toolu_3',
+    ]);
+    // One lookup (or Claude's proxy tools/list at turn start) lists them.
+    expect(await host.viewForClaudeTool('mcp__claude_ai_Scholar_MCP__show_study_plan')).toMatchObject({
+      server: 'claude_ai_Scholar_MCP',
+    });
+    expect(phoneMcpApps('claude', parts, knows)).toEqual([
+      { id: 'toolu_1', tool: 'mcp__claude_ai_Scholar_MCP__get_planner' },
+      { id: 'toolu_2', tool: 'mcp__claude_ai_Scholar_MCP__get_next_step' },
+      { id: 'toolu_6', tool: 'mcp__claude_ai_Scholar_MCP__show_study_plan' },
+      { id: 'toolu_7', tool: 'mcp__claude_ai_Scholar_MCP__show_concept_map' },
+    ]);
+    await host.closeAll();
+  });
+
+  it('sends a connector card as large as the desktop host serves', () => {
+    const view = {
+      server: 'claude_ai_Scholar_MCP',
+      tool: 'show_study_plan',
+      uri: 'ui://scholar/study.html',
+      mimeType: 'text/html;profile=mcp-app',
+      // Scholar's single-file bundle is ~897K chars, past the old 700K phone cap.
+      html: `<p>${'x'.repeat(897_538)}</p>`,
+      csp: "default-src 'none'",
+    };
+    const payload = { input: { courseId: 'bio' }, resultText: '{"view":"plan"}', isError: false };
+    expect(phoneMcpUiView(view, payload)).toMatchObject({
+      server: 'claude_ai_Scholar_MCP',
+      tool: 'show_study_plan',
+      input: { courseId: 'bio' },
+      resultText: '{"view":"plan"}',
+    });
+    expect(phoneMcpUiView({ ...view, html: 'x'.repeat(MCP_UI_HTML_MAX + 1) }, payload)).toBeNull();
+    expect(phoneMcpUiView(null, payload)).toBeNull();
   });
 
   it('reads the matching tool result for the phone frame', () => {

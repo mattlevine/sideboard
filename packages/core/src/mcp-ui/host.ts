@@ -41,6 +41,8 @@ export class McpUiHost {
   private proxy: Promise<McpUiProxyListen> | undefined;
   private proxyDirs = new Map<string, string[] | undefined>();
   private failedOpens = new Map<string, { at: number }>();
+  /** Last tool list any caller (card lookup, Claude's proxy `tools/list`) saw, by server name. */
+  private seenTools = new Map<string, McpUiToolInfo[]>();
 
   constructor(
     private readonly opts: {
@@ -165,11 +167,24 @@ export class McpUiHost {
     };
   }
 
+  /**
+   * True only when a tool list already seen for that server has this tool
+   * without a `ui://` card. Unknown servers and tools stay false, so the
+   * caller still asks. No I/O: the phone transcript builds on this.
+   */
+  knownWithoutCard(agent: McpAppAgent, toolName: string): boolean {
+    const match = matchAgentMcpTool(agent, toolName, [...this.seenTools.keys()]);
+    if (!match) return false;
+    const tool = pickMatchedTool(match, this.seenTools.get(match.server) ?? []);
+    return Boolean(tool && !tool.resourceUri);
+  }
+
   async closeAll(): Promise<void> {
     const pending = [...this.sessions.values()];
     const proxy = this.proxy;
     this.sessions.clear();
     this.toolLists.clear();
+    this.seenTools.clear();
     this.failedOpens.clear();
     this.proxyDirs.clear();
     this.proxy = undefined;
@@ -237,9 +252,16 @@ export class McpUiHost {
     const now = this.opts.now ?? Date.now;
     const open = this.opts.openSession ?? openMcpUiSession;
     const pending = open(launch).then(
-      (session) => {
+      (session): McpUiSession => {
         this.failedOpens.delete(key);
-        return session;
+        return {
+          ...session,
+          listTools: async () => {
+            const tools = await session.listTools();
+            this.seenTools.set(server, tools);
+            return tools;
+          },
+        };
       },
       (err: unknown) => {
         this.sessions.delete(key);
