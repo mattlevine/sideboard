@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.380] - 2026-12-09
+
+### Fixed
+
+- MCP App cards on the desktop and the phone now grow to the full height the app reports, and the chat scrolls past them. A tall card such as Scholar's study plan no longer scrolls inside itself, and on the desktop the mouse wheel over a card scrolls the chat.
+- On the phone, a card runs the full width of the screen, so its buttons no longer wrap, and long-pressing a reply to select text no longer reloads the card. This needs the new phone build.
+
 ## [0.1.379] - 2026-12-09
 
 ### Changed
