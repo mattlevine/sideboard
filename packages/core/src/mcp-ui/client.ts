@@ -16,3 +16,4 @@ export {
   toolInputNotification,
   toolResultNotification,
 } from './bridge.js';
+export { fitMcpAppHeight } from './app-height.js';

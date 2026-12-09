@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { Dimensions, Linking, View } from 'react-native';
 import WebView from 'react-native-webview';
 import {
   askPhoneMcp,
@@ -7,6 +7,8 @@ import {
   nextPhoneMcpReqId,
   phoneMcpRpcAnswer as rpcAnswer,
 } from './phone-mcp-waiters';
+import { fitMcpAppHeight } from '../../packages/core/src/mcp-ui/app-height';
+import { styles } from './styles';
 import { phoneMcpShellHtml, phoneMcpShellSource, type PhoneMcpView } from './phone-mcp-shell';
 
 export type PhoneMcpAppRef = { id: string; tool: string };
@@ -57,8 +59,9 @@ export function PhoneMcpApps({
     const timer = setTimeout(() => setHeld(apps), TEARDOWN_MS);
     return () => clearTimeout(timer);
   }, [apps]);
+  if (held.length === 0) return null;
   return (
-    <View>
+    <View style={styles.mcpBleed}>
       {held.map((app) => (
         <PhoneMcpApp
           key={app.id}
@@ -121,7 +124,7 @@ function PhoneMcpApp({
   const source = useMemo(() => (html ? phoneMcpShellSource(html) : null), [html]);
   if (!source) return null;
   return (
-    <View style={{ height, marginTop: 8, borderRadius: 8, overflow: 'hidden' }}>
+    <View style={[styles.mcpCard, { height }]}>
       <WebView
         ref={webRef}
         originWhitelist={['*']}
@@ -148,7 +151,7 @@ async function onGuest(
     send: (payload: object) => void;
     server: string;
     webRef: { current: WebView | null };
-    setHeight: (height: number) => void;
+    setHeight: (next: (current: number) => number) => void;
   },
 ) {
   let msg: {
@@ -169,7 +172,8 @@ async function onGuest(
   }
   const post = (body: object) => ctx.webRef.current?.postMessage(JSON.stringify(body));
   if (msg.kind === 'height' && typeof msg.height === 'number') {
-    ctx.setHeight(Math.min(640, Math.max(120, Math.round(msg.height))));
+    const reported = msg.height;
+    ctx.setHeight((current) => fitMcpAppHeight(reported, Dimensions.get('window').height, current));
     return;
   }
   if (msg.kind === 'link' && msg.url && /^https?:\/\//.test(msg.url)) {

@@ -36,7 +36,12 @@ export function scriptJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, '\\u003c');
 }
 
-/** The WebView page: a sandboxed iframe for the card plus the MCP Apps bridge. */
+/**
+ * The WebView page: a sandboxed iframe for the card plus the MCP Apps bridge.
+ * `containerDimensions` sets no `maxHeight`, so the card lays out at its full
+ * height and the chat scrolls it, as Claude's phone app does. A height cap made
+ * a tall card (Scholar's plan) scroll inside itself.
+ */
 export function phoneMcpShellHtml(view: PhoneMcpView): string {
   const csp = view.csp.replace(/"/g, '');
   const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
@@ -75,7 +80,7 @@ window.addEventListener('message', function (event) {
       protocolVersion: '2026-01-26',
       hostInfo: { name: 'sideboard-phone', version: '1.0.0' },
       hostCapabilities: { openLinks: {}, serverTools: {}, serverResources: {} },
-      hostContext: { theme: 'dark', displayMode: 'inline', platform: 'mobile', containerDimensions: { maxWidth: window.innerWidth || 390, maxHeight: 640 } }
+      hostContext: { theme: 'dark', displayMode: 'inline', platform: 'mobile', containerDimensions: { maxWidth: window.innerWidth || 390 } }
     });
     return;
   }

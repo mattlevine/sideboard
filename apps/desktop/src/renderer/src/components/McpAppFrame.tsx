@@ -4,6 +4,7 @@ import { isVisibleMcpAppPart } from '../lib/turn-phases';
 import {
   agentTextToCallToolResult,
   embeddedMcpUiFromText,
+  fitMcpAppHeight,
   guestBridgeEffects,
   legacyAck,
   legacyResponse,
@@ -73,9 +74,15 @@ export function ToolRowFooter({
   );
 }
 
-const MIN_HEIGHT = 120;
-const MAX_HEIGHT = 720;
 const PREVIEW_CLEAR_MS = 250;
+/**
+ * `.mcp-app-frame`'s top + bottom border (1px each). The app reports its
+ * content height, and the frame is `border-box`, so the iframe adds the border
+ * on top. Without it the guest page is 2px taller than its viewport, scrolls by
+ * those 2px, and Chromium latches every wheel gesture over the card to it —
+ * the chat behind never scrolls.
+ */
+const FRAME_BORDER_Y = 2;
 const pendingPreviewClears = new Map<string, ReturnType<typeof window.setTimeout>>();
 
 function cancelPreviewClear(frameId: string) {
@@ -153,7 +160,8 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
           post(toolInputNotification(input));
           post(toolResultNotification(agentTextToCallToolResult(result, isError)));
         } else if (effect.type === 'resize' && effect.height != null) {
-          setHeight(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.round(effect.height))));
+          const reported = effect.height;
+          setHeight((current) => fitMcpAppHeight(reported, window.innerHeight, current));
         } else if (effect.type === 'open-link') {
           void window.sideboard.openExternal(effect.url).then(
             () => post(rpcResult(effect.id, {})),
@@ -226,7 +234,7 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
       className="mcp-app-frame"
       title={toolName}
       sandbox="allow-scripts allow-forms allow-same-origin"
-      style={{ height }}
+      style={{ height: height + FRAME_BORDER_Y }}
       src={url}
     />
   );
@@ -261,10 +269,9 @@ function hostContext(iframe: HTMLIFrameElement): Record<string, unknown> {
     platform: 'desktop',
     locale: navigator.language,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    containerDimensions: {
-      maxWidth: Math.max(320, Math.round(iframe.clientWidth || 640)),
-      maxHeight: MAX_HEIGHT,
-    },
+    // No maxHeight: the card takes its full height and the chat scrolls it
+    // (`fitMcpAppHeight`). A cap made a tall card scroll inside itself.
+    containerDimensions: { maxWidth: Math.max(320, Math.round(iframe.clientWidth || 640)) },
     styles: {
       variables: {
         '--color-background-primary': style.getPropertyValue('--bg').trim() || undefined,
