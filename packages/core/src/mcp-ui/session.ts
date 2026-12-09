@@ -4,6 +4,8 @@ import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotoc
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { ResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { randomUUID } from 'node:crypto';
+import { CLAUDE_AI_MCP_PROXY_URL, claudeAiProxyFetch } from './claude-connectors.js';
 import {
   cspFromMeta,
   uiResourceUriFromMeta,
@@ -155,6 +157,12 @@ function transportForLaunch(launch: McpServerLaunch): Transport {
       env: { ...getDefaultEnvironment(), ...launch.env },
       stderr: 'ignore',
       ...(launch.cwd ? { cwd: launch.cwd } : {}),
+    });
+  }
+  if (launch.kind === 'claudeai') {
+    return new StreamableHTTPClientTransport(new URL(`${CLAUDE_AI_MCP_PROXY_URL}${launch.id}`), {
+      fetch: claudeAiProxyFetch(),
+      requestInit: { headers: { 'X-Mcp-Client-Session-Id': randomUUID() } },
     });
   }
   const url = new URL(launch.url);

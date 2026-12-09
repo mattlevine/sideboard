@@ -18,6 +18,30 @@ describe('McpUiHost', () => {
     await Promise.all(hosts.splice(0).map((host) => host.closeAll()));
   });
 
+  it('matches claude.ai connector tools and opens them through the proxy launch', async () => {
+    const launches: unknown[] = [];
+    const host = new McpUiHost({
+      entries: () => ({}),
+      connectorEntries: async () => ({
+        claude_ai_Scholar_MCP: { type: 'claudeai-proxy', id: 'mcpsrv_01abc' },
+      }),
+      openSession: async (launch) => {
+        launches.push(launch);
+        return {
+          listTools: async () => [
+            { name: 'get_next_step', resourceUri: 'ui://scholar/study.html', visibility: ['model', 'app'] },
+          ],
+          readResource: async (uri: string) => ({ uri, mimeType: 'text/html;profile=mcp-app', text: '<p>study</p>' }),
+          close: async () => undefined,
+        } as never;
+      },
+    });
+    hosts.push(host);
+    const view = await host.viewForClaudeTool('mcp__claude_ai_Scholar_MCP__get_next_step');
+    expect(view).toMatchObject({ server: 'claude_ai_Scholar_MCP', tool: 'get_next_step', html: '<p>study</p>' });
+    expect(launches).toEqual([{ kind: 'claudeai', id: 'mcpsrv_01abc' }]);
+  });
+
   it('loads the ui:// resource linked from the Claude tool name', async () => {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const server = new Server({ name: 'dice', version: '0.0.0' }, { capabilities: { tools: {}, resources: {} } });

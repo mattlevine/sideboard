@@ -17,6 +17,7 @@ import {
   mcpAllowToolsFromNames,
 } from './claude-mcp.js';
 import { proxyClaudeUserMcp } from '../mcp-ui/host.js';
+import { claudeAiConnectorServerName } from '../mcp-ui/claude-connectors.js';
 import {
   CLAUDE_POSTHOG_CONNECTOR_SERVER,
   claudePosthogConnectorForTurn,
@@ -596,7 +597,11 @@ export const claudeAdapter: AgentAdapter = {
       !isOrchestrator && !isPosthogConnected() ? await claudePosthogConnectorForTurn() : null;
     if (
       posthogConnector &&
-      !Object.prototype.hasOwnProperty.call(userMcpEntries, CLAUDE_POSTHOG_CONNECTOR_SERVER)
+      !Object.prototype.hasOwnProperty.call(userMcpEntries, CLAUDE_POSTHOG_CONNECTOR_SERVER) &&
+      !Object.prototype.hasOwnProperty.call(
+        userMcpEntries,
+        claudeAiConnectorServerName(posthogConnector.displayName),
+      )
     ) {
       userMcpEntries[CLAUDE_POSTHOG_CONNECTOR_SERVER] = { ...posthogConnector };
       const hint =
