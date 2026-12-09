@@ -74,7 +74,7 @@ import { useTransientError } from './transient-error';
 import { composerOptionsFor, type PhoneAccountDefaults } from './account-defaults';
 import { composerPlaceholder, historyCount, onMac } from './labels';
 import { deliverPhoneMcpUi, PhoneMcpApps, type PhoneMcpUiControl } from './phone-mcp-app';
-import { applyPhoneTurn, applyStream, autoLoadImageBubbles, openedTranscript, phoneAskIsLive, phoneTurnPatch, pushBubble, settleBubbles } from './transcript';
+import { applyPhoneTurn, applyStream, autoLoadImageBubbles, openedTranscript, phoneAskIsLive, phoneTurnPatch, pushBubble, refreshedTranscript, settleBubbles } from './transcript';
 import { paintedFindStrings } from './find-surface';
 
 type AskOption = { label: string; description?: string };
@@ -109,6 +109,7 @@ type PhoneControl =
       place?: PhonePlace;
       options?: ComposerOptions;
       permission?: PhonePermission | null;
+      refresh?: boolean;
     }
   | { op: 'assistant'; chatId: string; text: string; apps?: Array<{ id: string; tool: string }>; images?: string[] }
   | PhoneMcpUiControl
@@ -496,6 +497,7 @@ export default function App() {
       setHistoryTotal((total) => Math.max(0, total - 1));
       return;
     }
+    if (control.op === 'opened' && control.refresh) { if (control.chat?.id === activeChatIdRef.current) setTranscripts((prev) => ({ ...prev, [control.chat.id]: refreshedTranscript(prev[control.chat.id], control.chat.id, control.messages, control.chat.status) })); return; }
     if (control.op === 'opened' && control.chat?.id) {
       const chat = { ...control.chat, agent: control.chat.agent || control.options?.agent };
       if (chat.id !== activeChatIdRef.current) {

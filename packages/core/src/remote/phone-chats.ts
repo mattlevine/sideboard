@@ -300,7 +300,7 @@ export type PhoneControlReply =
       after?: string;
     }
   | { op: 'restored'; chatId: string }
-  | ({ op: 'opened' } & PhoneOpened)
+  | ({ op: 'opened'; refresh?: true } & PhoneOpened)
   | ({ op: 'sources'; repoPath: string; query?: string } & PhoneSources)
   | { op: 'models'; agent: AgentKind; models: PhoneModelRow[] }
   | { op: 'dictated'; id: string; text: string }

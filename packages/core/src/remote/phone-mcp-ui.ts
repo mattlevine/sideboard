@@ -8,11 +8,22 @@ export type PhoneMcpAppRef = { id: string; tool: string };
 
 const MAX_APPS = 4;
 
-/** The host already listed this tool and it has no card. */
-function hostKnowsNoCard(agent: string | undefined, tool: string): boolean {
-  const kind = mcpAppsAgent(agent);
-  return kind ? getMcpUiHost().knownWithoutCard(kind, tool) : false;
+/** Same dirs desktop Claude turns pass the host, so lookups share its bindings. */
+export function phoneMcpProjectDirs(thread: { repoPath: string; worktreePath: string }): string[] {
+  return [thread.repoPath, thread.worktreePath];
 }
+
+export type PhoneKnownWithoutCard = (
+  agent: string | undefined,
+  tool: string,
+  projectDirs: string[] | undefined,
+) => boolean;
+
+/** The host already listed this tool (for this agent and project) and it has no card. */
+const hostKnowsNoCard: PhoneKnownWithoutCard = (agent, tool, projectDirs) => {
+  const kind = mcpAppsAgent(agent);
+  return kind ? getMcpUiHost().knownWithoutCard(kind, tool, projectDirs) : false;
+};
 
 /**
  * Up to four finished MCP tools per reply for the phone to look up. A
@@ -22,14 +33,15 @@ function hostKnowsNoCard(agent: string | undefined, tool: string): boolean {
 export function phoneMcpApps(
   agent: string | undefined,
   parts: MessagePart[] | undefined,
-  knownWithoutCard: (agent: string | undefined, tool: string) => boolean = hostKnowsNoCard,
+  projectDirs?: string[],
+  knownWithoutCard: PhoneKnownWithoutCard = hostKnowsNoCard,
 ): PhoneMcpAppRef[] {
   if (!parts?.length) return [];
   const out: PhoneMcpAppRef[] = [];
   for (const part of parts) {
     if (part.type !== 'tool' || part.parentId || part.status === 'running') continue;
     if (!isMcpAppCandidateName(agent, part.name)) continue;
-    if (knownWithoutCard(agent, part.name)) continue;
+    if (knownWithoutCard(agent, part.name, projectDirs)) continue;
     out.push({ id: part.id, tool: part.name });
     if (out.length >= MAX_APPS) break;
   }

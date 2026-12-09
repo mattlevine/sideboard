@@ -3,7 +3,7 @@ import { coerceOrchestratorAgent } from '../agents/orchestrator-capable.js';
 import { buildCodeRefAttachment } from '../composer/code-ref.js';
 import { stageBuffersAsAttachments } from '../composer/stage-files.js';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
-import { dispatchPhoneMcpUi } from './phone-mcp-ui-listen.js';
+import { dispatchPhoneMcpUi, notePhoneOpenedApps } from './phone-mcp-ui-listen.js';
 import { followUpBehavior, resolveOrchestratorDefaults } from '../store/app-settings.js';
 import { resolveCreateFirstPrompt } from '../threads/implied-first-prompt.js';
 import { visibleAssistantText } from '../agents/message-parts.js';
@@ -74,9 +74,11 @@ export { formatRemotePrompt, interruptRemoteCoordinator, isRemoteStopCommand } f
 function emitOpened(
   opts: { onOutbound: (msg: RemoteOutbound) => void },
   opened: PhoneOpened,
+  refresh?: true,
 ): void {
   setPhoneOpenChat(opened.chat.id);
-  emitControl(opts, { op: 'opened', ...opened, permission: phonePermissionView(opened.chat.id) });
+  notePhoneOpenedApps(opened.chat.id, opened.messages);
+  emitControl(opts, { op: 'opened', ...opened, permission: phonePermissionView(opened.chat.id), ...(refresh && { refresh }) });
 }
 
 function publishOpenedChat(
@@ -331,7 +333,9 @@ function handlePhoneControl(
     void phoneMediaReply(thread?.worktreePath ?? null, cmd.chatId, cmd.path).then((reply) => emitControl(opts, reply));
     return;
   }
-  if (dispatchPhoneMcpUi(cmd, opts)) return;
+  // Card refs changed for the open chat: transcript only, so a pending ask and the phone's sheets stay put.
+  const refreshApps = (chatId: string) => { const opened = openPhoneChat(chatId); if (opened) emitOpened(opts, opened, true); };
+  if (dispatchPhoneMcpUi(cmd, opts, refreshApps)) return;
   if (cmd.op === 'open-file') {
     const thread = readPhoneThread(cmd.chatId);
     const relative = thread ? phoneWorktreeRelative(thread.worktreePath, cmd.path) : null;

@@ -67,6 +67,37 @@ describe('McpUiHost', () => {
     expect(host.knownWithoutCard('claude', 'mcp__other__list_courses')).toBe(false);
   });
 
+  it('scopes known card-less tools to the agent and project dirs that resolved the server', async () => {
+    const tools: Record<string, Array<{ name: string; resourceUri: string | null; visibility: string[] }>> = {
+      claude: [{ name: 'search', resourceUri: 'ui://gh/search.html', visibility: ['model', 'app'] }],
+      codex: [{ name: 'search', resourceUri: null, visibility: ['model', 'app'] }],
+    };
+    const host = new McpUiHost({
+      entries: (_dirs, agent) => ({
+        github: { command: agent === 'codex' ? 'gh-codex' : 'gh-claude' },
+      }),
+      openSession: async (launch) =>
+        ({
+          listTools: async () =>
+            tools[launch.kind === 'stdio' && launch.command === 'gh-codex' ? 'codex' : 'claude'],
+          readResource: async (uri: string) => ({ uri, mimeType: 'text/html;profile=mcp-app', text: '<p>gh</p>' }),
+          close: async () => undefined,
+        }) as never,
+    });
+    hosts.push(host);
+    const dirs = ['/repo', '/repo/.worktrees/a'];
+    expect(host.hasListedServerFor('codex', 'mcp__github__search', dirs)).toBe(false);
+    await host.viewForTool('codex', 'mcp__github__search', dirs);
+    expect(host.hasListedServerFor('codex', 'mcp__github__search', dirs)).toBe(true);
+    expect(host.knownWithoutCard('codex', 'mcp__github__search', dirs)).toBe(true);
+    // Claude's `github` is a different server with a card: Codex's list must not hide it.
+    expect(host.knownWithoutCard('claude', 'mcp__github__search', dirs)).toBe(false);
+    // Nor does it carry over to another project's dirs.
+    expect(host.knownWithoutCard('codex', 'mcp__github__search', ['/other'])).toBe(false);
+    expect(await host.viewForTool('claude', 'mcp__github__search', dirs)).toMatchObject({ tool: 'search' });
+    expect(host.knownWithoutCard('claude', 'mcp__github__search', dirs)).toBe(false);
+  });
+
   it('resolves another agent\'s tool name against that agent\'s servers', async () => {
     const asked: Array<string | undefined> = [];
     const host = new McpUiHost({

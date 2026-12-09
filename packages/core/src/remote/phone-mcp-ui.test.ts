@@ -83,22 +83,23 @@ describe('phoneMcpApps', () => {
           close: async () => undefined,
         }) as never,
     });
-    const knows = (agent: string | undefined, tool: string) => {
+    const dirs = ['/repo', '/repo/.worktrees/a'];
+    const knows = (agent: string | undefined, tool: string, projectDirs: string[] | undefined) => {
       const kind = mcpAppsAgent(agent);
-      return kind ? host.knownWithoutCard(kind, tool) : false;
+      return kind ? host.knownWithoutCard(kind, tool, projectDirs) : false;
     };
     // Before the host has listed Scholar's tools, every connector tool is a candidate.
-    expect(phoneMcpApps('claude', parts, knows).map((app) => app.id)).toEqual([
+    expect(phoneMcpApps('claude', parts, dirs, knows).map((app) => app.id)).toEqual([
       'toolu_0',
       'toolu_1',
       'toolu_2',
       'toolu_3',
     ]);
     // One lookup (or Claude's proxy tools/list at turn start) lists them.
-    expect(await host.viewForClaudeTool('mcp__claude_ai_Scholar_MCP__show_study_plan')).toMatchObject({
+    expect(await host.viewForClaudeTool('mcp__claude_ai_Scholar_MCP__show_study_plan', dirs)).toMatchObject({
       server: 'claude_ai_Scholar_MCP',
     });
-    expect(phoneMcpApps('claude', parts, knows)).toEqual([
+    expect(phoneMcpApps('claude', parts, dirs, knows)).toEqual([
       { id: 'toolu_1', tool: 'mcp__claude_ai_Scholar_MCP__get_planner' },
       { id: 'toolu_2', tool: 'mcp__claude_ai_Scholar_MCP__get_next_step' },
       { id: 'toolu_6', tool: 'mcp__claude_ai_Scholar_MCP__show_study_plan' },

@@ -2,17 +2,47 @@ import { getMcpUiHost } from '../mcp-ui/host.js';
 import { mcpAppsAgent } from '../mcp-ui/app-agents.js';
 import { stashMcpAppModelContext } from '../mcp-ui/model-context.js';
 import { readPhoneThread, type PhoneControlRequest } from './phone-chats.js';
-import { emitControl, phoneError, type RemoteOutbound } from './phone-live.js';
+import { emitControl, getPhoneOpenChat, phoneError, type RemoteOutbound } from './phone-live.js';
 import {
+  phoneMcpProjectDirs,
   phoneMcpToolPayloadFromMessages,
   phoneMcpUiView,
   type PhoneMcpUiRequest,
 } from './phone-mcp-ui.js';
+import { listPhoneMessages, type PhoneTranscriptMessage } from './phone-transcript.js';
+
+/** App refs in the last `opened` transcript sent for the phone's open chat. */
+let openedApps: { chatId: string; key: string } | null = null;
+
+function appsKey(messages: PhoneTranscriptMessage[]): string {
+  return messages.map((message) => (message.apps ?? []).map((app) => app.id).join(',')).join('|');
+}
+
+/** Record the app refs an `opened` frame carried, so a later lookup can tell whether they changed. */
+export function notePhoneOpenedApps(chatId: string, messages: PhoneTranscriptMessage[]): void {
+  openedApps = { chatId, key: appsKey(messages) };
+}
+
+/**
+ * A lookup that listed a server for the first time (cold host after a Mac
+ * restart) can change which tools get a card slot. Send the open, idle chat
+ * again (`opened` with `refresh`: transcript only, no pending-ask re-send) so
+ * the phone asks for the card tools instead of the first four.
+ */
+function republishIfAppsChanged(chatId: string, republish: (chatId: string) => void): void {
+  if (getPhoneOpenChat() !== chatId) return;
+  const thread = readPhoneThread(chatId);
+  if (!thread || thread.status === 'running' || thread.status === 'queued') return;
+  const key = appsKey(listPhoneMessages(thread));
+  if (openedApps?.chatId === chatId && openedApps.key === key) return;
+  republish(chatId);
+}
 
 /** Handle phone MCP App lookup, tool call, and resource read. */
 export function dispatchPhoneMcpUi(
   cmd: PhoneControlRequest,
   opts: { onOutbound: (msg: RemoteOutbound) => void },
+  republish?: (chatId: string) => void,
 ): cmd is PhoneMcpUiRequest {
   if (
     cmd.op !== 'mcp-ui' &&
@@ -31,7 +61,7 @@ export function dispatchPhoneMcpUi(
     else emitControl(opts, { op: cmd.op, chatId, reqId, error: 'MCP Apps are not available for this chat.' });
     return true;
   }
-  const projectDirs = [thread.repoPath, thread.worktreePath];
+  const projectDirs = phoneMcpProjectDirs(thread);
   if (cmd.op === 'mcp-ui-context') {
     stashMcpAppModelContext(thread.id, cmd.text);
     emitControl(opts, { op: 'mcp-ui-context', chatId, reqId, result: {} });
@@ -56,9 +86,16 @@ export function dispatchPhoneMcpUi(
     return true;
   }
   const payload = phoneMcpToolPayloadFromMessages(thread.messages, cmd.tool, cmd.callId);
-  void getMcpUiHost()
+  const host = getMcpUiHost();
+  const listedBefore = host.hasListedServerFor(agent, cmd.tool, projectDirs);
+  void host
     .viewForTool(agent, cmd.tool, projectDirs)
-    .then((view) => emitControl(opts, { op: 'mcp-ui', chatId, reqId, view: phoneMcpUiView(view, payload) }))
+    .then((view) => {
+      emitControl(opts, { op: 'mcp-ui', chatId, reqId, view: phoneMcpUiView(view, payload) });
+      if (republish && !listedBefore && host.hasListedServerFor(agent, cmd.tool, projectDirs)) {
+        republishIfAppsChanged(chatId, republish);
+      }
+    })
     .catch((err: unknown) => emitControl(opts, { op: 'error', chatId, message: phoneError(err) }));
   return true;
 }

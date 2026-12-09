@@ -10,7 +10,7 @@ import {
 } from './meta.js';
 import { claudeAiConnectorEntries, listClaudeAiConnectors } from './claude-connectors.js';
 import { agentMcpServerEntries } from './agent-servers.js';
-import { matchAgentMcpTool, pickMatchedTool, type McpAppAgent } from './app-agents.js';
+import { matchAgentMcpTool, pickMatchedTool, type AgentMcpToolMatch, type McpAppAgent } from './app-agents.js';
 import { listenMcpUiProxy, type McpUiProxyListen } from './proxy-http.js';
 import { openMcpUiSession, type McpUiSession, type McpUiToolInfo } from './session.js';
 import { toolVisibleTo } from './visibility.js';
@@ -41,8 +41,10 @@ export class McpUiHost {
   private proxy: Promise<McpUiProxyListen> | undefined;
   private proxyDirs = new Map<string, string[] | undefined>();
   private failedOpens = new Map<string, { at: number }>();
-  /** Last tool list any caller (card lookup, Claude's proxy `tools/list`) saw, by server name. */
+  /** Last tool list any caller (card lookup, Claude's proxy `tools/list`) saw, by `sessionKey`. */
   private seenTools = new Map<string, McpUiToolInfo[]>();
+  /** Which session each agent's server name resolved to, per project dirs (`bindingKey`). */
+  private bindings = new Map<string, Map<string, string>>();
 
   constructor(
     private readonly opts: {
@@ -68,7 +70,9 @@ export class McpUiHost {
     const match = matchAgentMcpTool(agent, toolName, Object.keys(entries));
     if (!match) return null;
     const launch = parseMcpServerLaunch(entries[match.server] ?? {});
-    if (!launch || this.recentlyFailed(match.server, launch)) return null;
+    if (!launch) return null;
+    this.bind(agent, projectDirs, match.server, launch);
+    if (this.recentlyFailed(match.server, launch)) return null;
     try {
       const session = await this.sessionFor(match.server, launch);
       const tools = await this.toolsFor(match.server, launch, session);
@@ -136,6 +140,7 @@ export class McpUiHost {
     if (!entry) throw new Error(`MCP server ${server} is not available`);
     const launch = parseMcpServerLaunch(entry);
     if (!launch) throw new Error(`MCP server ${server} is not available`);
+    this.bind(agent, projectDirs, server, launch);
     const session = await this.sessionFor(server, launch);
     const tools = await this.toolsFor(server, launch, session);
     const info = tools.find((item) => item.name === tool);
@@ -168,15 +173,46 @@ export class McpUiHost {
   }
 
   /**
-   * True only when a tool list already seen for that server has this tool
-   * without a `ui://` card. Unknown servers and tools stay false, so the
-   * caller still asks. No I/O: the phone transcript builds on this.
+   * True only when a tool list already seen for the server this agent's
+   * `toolName` resolves to (in these project dirs) has the tool without a
+   * `ui://` card. Unknown servers and tools stay false, so the caller still
+   * asks. No I/O: the phone transcript builds on this. Only as fresh as the
+   * last `tools/list` of that server (a card lookup, or Claude's proxy at turn
+   * start): a card added to a listed tool shows after the next listing.
    */
-  knownWithoutCard(agent: McpAppAgent, toolName: string): boolean {
-    const match = matchAgentMcpTool(agent, toolName, [...this.seenTools.keys()]);
-    if (!match) return false;
-    const tool = pickMatchedTool(match, this.seenTools.get(match.server) ?? []);
+  knownWithoutCard(agent: McpAppAgent, toolName: string, projectDirs?: string[]): boolean {
+    const tools = this.seenToolsFor(agent, toolName, projectDirs);
+    if (!tools) return false;
+    const tool = pickMatchedTool(tools.match, tools.list);
     return Boolean(tool && !tool.resourceUri);
+  }
+
+  /** The server this tool resolves to has been listed (no I/O). */
+  hasListedServerFor(agent: McpAppAgent, toolName: string, projectDirs?: string[]): boolean {
+    return Boolean(this.seenToolsFor(agent, toolName, projectDirs));
+  }
+
+  private seenToolsFor(
+    agent: McpAppAgent,
+    toolName: string,
+    projectDirs?: string[],
+  ): { match: AgentMcpToolMatch; list: McpUiToolInfo[] } | null {
+    const servers = this.bindings.get(bindingKey(agent, projectDirs));
+    if (!servers) return null;
+    const match = matchAgentMcpTool(agent, toolName, [...servers.keys()]);
+    const key = match ? servers.get(match.server) : undefined;
+    const list = key ? this.seenTools.get(key) : undefined;
+    return match && list ? { match, list } : null;
+  }
+
+  private bind(agent: McpAppAgent, projectDirs: string[] | undefined, server: string, launch: McpServerLaunch): void {
+    const key = bindingKey(agent, projectDirs);
+    let servers = this.bindings.get(key);
+    if (!servers) {
+      servers = new Map();
+      this.bindings.set(key, servers);
+    }
+    servers.set(server, sessionKey(server, launch));
   }
 
   async closeAll(): Promise<void> {
@@ -185,6 +221,7 @@ export class McpUiHost {
     this.sessions.clear();
     this.toolLists.clear();
     this.seenTools.clear();
+    this.bindings.clear();
     this.failedOpens.clear();
     this.proxyDirs.clear();
     this.proxy = undefined;
@@ -233,6 +270,7 @@ export class McpUiHost {
     if (!entry) return null;
     const launch = parseMcpServerLaunch(entry);
     if (!launch) return null;
+    this.bind(agent, projectDirs, server, launch);
     return this.sessionFor(server, launch);
   }
 
@@ -258,7 +296,7 @@ export class McpUiHost {
           ...session,
           listTools: async () => {
             const tools = await session.listTools();
-            this.seenTools.set(server, tools);
+            this.seenTools.set(key, tools);
             return tools;
           },
         };
@@ -339,6 +377,10 @@ export function closeMcpUiHost(): void {
   const host = singleton;
   singleton = undefined;
   if (host) void host.closeAll();
+}
+
+function bindingKey(agent: McpAppAgent, projectDirs?: string[]): string {
+  return `${agent}\n${dirsKeyFor(projectDirs)}`;
 }
 
 function dirsKeyFor(projectDirs?: string[]): string {
