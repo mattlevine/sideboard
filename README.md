@@ -253,7 +253,7 @@ claude mcp add sideboard -- sideboard mcp
 
 Confirm with `/mcp` inside a Claude session, or `claude mcp list`.
 
-A Claude worktree turn also loads MCP servers from plugins that are enabled for that checkout (`enabledPlugins` in `~/.claude/settings.json`, then the project’s `.claude/settings.json`, then `.claude/settings.local.json`). A server already in `~/.claude.json` wins on the same name. Orchestration turns stay on the injected Sideboard server. Plugin UIs render in the MCP App frame on the desktop and the phone. claude.ai connectors with an MCP App (for example a `ui://` study card) render there too, using your Claude Code login.
+A Claude worktree turn also loads MCP servers from plugins that are enabled for that checkout (`enabledPlugins` in `~/.claude/settings.json`, then the project’s `.claude/settings.json`, then `.claude/settings.local.json`). A server already in `~/.claude.json` wins on the same name. Orchestration turns stay on the injected Sideboard server. Plugin UIs render in the MCP App frame on the desktop and the phone. claude.ai connectors with an MCP App (for example a `ui://` study card) render there too, using your Claude Code login. Codex, Cursor, OpenCode, and ACP chats (Gemini CLI, Copilot CLI) show the same cards for MCP servers in that agent's own config (`~/.codex/config.toml`, `~/.cursor/mcp.json`, `opencode.json`).
 
 ### Connect Cursor
 

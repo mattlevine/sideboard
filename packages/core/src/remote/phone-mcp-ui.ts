@@ -1,6 +1,7 @@
 import type { MessagePart } from '../types/thread.js';
+import { isMcpAppCandidateName } from '../mcp-ui/app-agents.js';
 
-/** A finished Claude MCP tool the phone can ask the Mac to render. */
+/** A finished MCP tool (any agent with MCP Apps) the phone can ask the Mac to render. */
 export type PhoneMcpAppRef = { id: string; tool: string };
 
 const MAX_APPS = 4;
@@ -9,11 +10,11 @@ export function phoneMcpApps(
   agent: string | undefined,
   parts: MessagePart[] | undefined,
 ): PhoneMcpAppRef[] {
-  if (agent !== 'claude' || !parts?.length) return [];
+  if (!parts?.length) return [];
   const out: PhoneMcpAppRef[] = [];
   for (const part of parts) {
     if (part.type !== 'tool' || part.parentId || part.status === 'running') continue;
-    if (!part.name.startsWith('mcp__') || part.name.startsWith('mcp__sideboard')) continue;
+    if (!isMcpAppCandidateName(agent, part.name)) continue;
     out.push({ id: part.id, tool: part.name });
     if (out.length >= MAX_APPS) break;
   }
@@ -64,7 +65,7 @@ export function parsePhoneMcpUi(value: object, op: string, chatId: string): Phon
     const tool = controlText(value, 'tool');
     const callId = controlText(value, 'callId');
     const reqId = controlText(value, 'reqId');
-    if (!tool.startsWith('mcp__') || tool.length > 200 || !callId || !reqId || reqId.length > 40) {
+    if (!tool || tool.length > 300 || !callId || !reqId || reqId.length > 40) {
       return 'invalid';
     }
     return { op: 'mcp-ui', chatId, tool, callId, reqId };

@@ -20,7 +20,23 @@ describe('phoneMcpApps', () => {
       { type: 'tool', id: 'run', name: 'mcp__dice__roll', status: 'running' },
     ];
     expect(phoneMcpApps('claude', parts)).toEqual([{ id: 'toolu_1', tool: 'mcp__dice__roll' }]);
-    expect(phoneMcpApps('cursor', parts)).toEqual([]);
+    expect(phoneMcpApps('cursor', parts)).toEqual([{ id: 'toolu_1', tool: 'mcp__dice__roll' }]);
+    expect(phoneMcpApps('brightsy', parts)).toEqual([]);
+    const rpcWaits: MessagePart[] = [1, 2, 3, 4].map((i) => ({
+      type: 'tool',
+      id: `w${i}`,
+      name: 'mcp__sideboard_rpc__wait_for_job',
+      status: 'done',
+    }));
+    expect(phoneMcpApps('claude', [...rpcWaits, ...parts])).toEqual([{ id: 'toolu_1', tool: 'mcp__dice__roll' }]);
+    expect(
+      phoneMcpApps('opencode', [
+        { type: 'tool', id: 'o1', name: 'dice_roll', status: 'done' },
+        { type: 'tool', id: 'o2', name: 'bash', status: 'done' },
+        { type: 'tool', id: 'o3', name: 'present_artifact', status: 'done' },
+        { type: 'tool', id: 'o4', name: 'sideboard_ask_user', status: 'done' },
+      ]),
+    ).toEqual([{ id: 'o1', tool: 'dice_roll' }]);
   });
 
   it('reads the matching tool result for the phone frame', () => {

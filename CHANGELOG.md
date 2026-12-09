@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.377] - 2026-12-08
+
+### Added
+
+- MCP App cards (`ui://`) now show in Codex, Cursor, OpenCode, and ACP chats (Gemini CLI, Copilot CLI, Antigravity), on the desktop and the phone, not only in Claude chats. Sideboard finds the server in that agent's own MCP config (`~/.codex/config.toml`, `~/.cursor/mcp.json`, `opencode.json`, and their project files). ACP agents only report a tool call's title, so an ACP card shows when the title names the server and the tool.
+
 ## [0.1.376] - 2026-12-08
 
 ### Added
