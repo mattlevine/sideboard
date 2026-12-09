@@ -111,4 +111,23 @@ describe('mcpStatusThinkingFromClaudeInit', () => {
       ]),
     ).toBeNull();
   });
+
+  it('hides a loopback claude.ai connector failure for an unrelated service', () => {
+    expect(
+      mcpStatusThinkingFromClaudeInit({
+        mcp_servers: [
+          { name: 'sideboard', status: 'connected' },
+          { name: 'claude_ai_Gmail', status: 'failed' },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      mcpStatusThinkingFromClaudeInit({
+        mcp_servers: [
+          { name: 'sideboard', status: 'connected' },
+          { name: 'claude_ai_Linear', status: 'failed' },
+        ],
+      }),
+    ).toBe('MCP: claude_ai_Linear failed');
+  });
 });

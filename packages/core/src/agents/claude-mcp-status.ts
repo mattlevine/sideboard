@@ -91,7 +91,8 @@ function isSideboardMcpName(name: string): boolean {
 }
 
 function isVendorClaudeAiMcpName(name: string): boolean {
-  return /^claude\.ai\b/i.test(name.trim()) || /^mcp__claude_ai_/i.test(name.trim());
+  // `claude_ai_<Name>` is a connector served through Sideboard's loopback proxy.
+  return /^claude\.ai\b/i.test(name.trim()) || /^(?:mcp__)?claude_ai_/i.test(name.trim());
 }
 
 function sideboardMcpOk(servers: ClaudeMcpServerStatus[]): boolean {

@@ -20,8 +20,9 @@ vi.mock('../git/run.js', () => ({
 }));
 
 vi.mock('../mcp-ui/host.js', () => ({
-  proxyClaudeUserMcp: async (orchestrator: boolean) =>
-    orchestrator
+  proxyClaudeUserMcp: async (orchestrator: boolean) => ({
+    connectorServers: [],
+    entries: orchestrator
       ? {}
       : Object.fromEntries(
           Object.keys(userClaudeMcpEntries).map((name) => [
@@ -33,6 +34,7 @@ vi.mock('../mcp-ui/host.js', () => ({
             },
           ]),
         ),
+  }),
 }));
 
 describe('Claude user MCP proxy', () => {

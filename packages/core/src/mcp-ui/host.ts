@@ -30,7 +30,7 @@ export class McpUiHost {
   constructor(
     private readonly opts: {
       entries: (projectDirs?: string[]) => Record<string, Record<string, unknown>>;
-      /** claude.ai connectors (`mcp__claude_ai_<name>__*`). Claude Code loads these itself. */
+      /** claude.ai connectors (`mcp__claude_ai_<name>__*`). Not in `~/.claude.json`; listed from the Claude account. */
       connectorEntries?: () => Promise<Record<string, Record<string, unknown>>>;
       openSession?: (launch: McpServerLaunch) => Promise<McpUiSession>;
     },
@@ -225,25 +225,37 @@ export function getMcpUiHost(): McpUiHost {
   return singleton;
 }
 
+/** Proxied servers for a Claude turn. `connectorServers` came from the claude.ai list (not `~/.claude.json`). */
+export type ClaudeUserMcp = {
+  entries: Record<string, Record<string, unknown>>;
+  connectorServers: string[];
+};
+
 /**
  * Orchestrators stay unproxied. Worktree Claude talks to the loopback host.
  * `--strict-mcp-config` stops Claude Code from loading claude.ai connectors,
  * so connected ones go through the same loopback (tools stay
  * `mcp__claude_ai_<name>__*`, app-only tools stay hidden from the model).
+ * A `~/.claude.json` / plugin server wins on the same name. Connector names
+ * are returned separately: they must not be auto-approved, because the
+ * claude.ai tool policy ("Ask each time") does not reach a loopback server.
  */
 export async function proxyClaudeUserMcp(
   orchestrator: boolean,
   projectDirs: Array<string | null | undefined>,
-): Promise<Record<string, Record<string, unknown>>> {
-  if (orchestrator) return {};
+): Promise<ClaudeUserMcp> {
+  if (orchestrator) return { entries: {}, connectorServers: [] };
   const dirs = projectDirs.filter((d): d is string => typeof d === 'string' && d.length > 0);
   const connectors = claudeAiConnectorEntries(
     await listClaudeAiConnectors().catch(() => []),
   );
-  return getMcpUiHost().proxyEntries(
-    { ...connectors, ...listUserClaudeMcpServerEntries(homedir(), dirs) },
-    dirs,
+  const user = listUserClaudeMcpServerEntries(homedir(), dirs);
+  const entries = await getMcpUiHost().proxyEntries({ ...connectors, ...user }, dirs);
+  const has = (rec: object, name: string) => Object.prototype.hasOwnProperty.call(rec, name);
+  const connectorServers = Object.keys(connectors).filter(
+    (name) => !has(user, name) && has(entries, name),
   );
+  return { entries, connectorServers };
 }
 
 export function closeMcpUiHost(): void {

@@ -123,6 +123,25 @@ describe('claudePermissionResult', () => {
     expect(result.behavior).toBe('deny');
   });
 
+  it('asks for a claude.ai connector served through the Sideboard loopback', async () => {
+    let asked = false;
+    const result = await claudePermissionResult({
+      permissionMode: 'acceptEdits',
+      threadId: 't1',
+      toolName: 'mcp__claude_ai_Gmail__send_email',
+      toolInput: {},
+      mcpServer: 'claude_ai_Gmail',
+      mcpServerSource: 'dynamic',
+      options: {},
+      call: async () => {
+        asked = true;
+        return { behavior: 'deny', message: 'no' };
+      },
+    });
+    expect(asked).toBe(true);
+    expect(result.behavior).toBe('deny');
+  });
+
   it.each(['plan', 'acceptEdits', 'bypassPermissions'])(
     'allows ask-user tools without a permission prompt in %s',
     async (permissionMode) => {
