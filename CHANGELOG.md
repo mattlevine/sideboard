@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.376] - 2026-12-08
+
+### Added
+
+- claude.ai connectors with an MCP App (a `ui://` card, such as a study plan or quiz) render that card in a worktree Claude chat on the desktop and the phone, the same as plugin and `~/.claude.json` servers. Sideboard lists the connectors with your Claude Code login and keeps the token on this Mac.
+
+### Changed
+
+- A claude.ai connector tool asks for permission in the chat (Allow / Deny) unless you already allowed that server in this chat. The PostHog connector keeps working without a prompt when Settings → Connectors → PostHog is not signed in.
+- A PostHog connector you add on claude.ai is picked up within about 30 seconds again, instead of waiting out the 5 minute connector cache.
+- A failed claude.ai connector for an unrelated service (Gmail, Slack) no longer shows an MCP error line in the chat.
+
 ## [0.1.375] - 2026-12-08
 
 ### Added
