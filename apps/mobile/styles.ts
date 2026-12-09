@@ -16,6 +16,9 @@ export const palette = {
   err: '#f87171',
 };
 
+/** Transcript list inset, and an agent bubble's own side padding. */
+const TRANSCRIPT_PAD = 16;
+const BUBBLE_PAD_X = 14;
 
 export const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.bg },
@@ -158,7 +161,7 @@ export const styles = StyleSheet.create({
   primaryText: { color: palette.text, fontSize: 15, fontWeight: '600' },
   footer: { padding: 16, borderTopWidth: 1, borderTopColor: palette.border },
   transcript: { flex: 1 },
-  listPad: { padding: 16, paddingBottom: 24 },
+  listPad: { padding: TRANSCRIPT_PAD, paddingBottom: 24 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -342,7 +345,7 @@ export const styles = StyleSheet.create({
   },
   ghostText: { color: palette.muted, fontSize: 13, fontWeight: '600' },
   bubble: {
-    paddingHorizontal: 14,
+    paddingHorizontal: BUBBLE_PAD_X,
     paddingVertical: 12,
     marginBottom: 8,
   },
@@ -353,10 +356,24 @@ export const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
   },
+  /**
+   * An agent reply spans the transcript inset (its text keeps the same indent),
+   * so the MCP App card inside it can run edge to edge and still sit inside its
+   * parent's bounds. Android does not deliver taps outside a parent's bounds.
+   */
   agent: {
     alignSelf: 'stretch',
     backgroundColor: 'transparent',
+    marginHorizontal: -TRANSCRIPT_PAD,
+    paddingHorizontal: TRANSCRIPT_PAD + BUBBLE_PAD_X,
   },
+  /**
+   * An MCP App card runs edge to edge, like Claude's phone app: a 393pt screen
+   * gives the card the full 393pt instead of 333pt (where Scholar's buttons
+   * wrapped). It cancels the agent reply's padding, which covers the inset.
+   */
+  mcpBleed: { marginHorizontal: -(TRANSCRIPT_PAD + BUBBLE_PAD_X) },
+  mcpCard: { marginTop: 12, overflow: 'hidden', backgroundColor: palette.bg },
   streamRow: {
     flexDirection: 'row',
     alignItems: 'center',

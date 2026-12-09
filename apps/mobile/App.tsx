@@ -1628,9 +1628,9 @@ export default function App() {
                       findLocal={currentLocalIndex(findHits, findSafeIndex, bubble.id)}
                     />
                     <ToolImages chatId={activeChatId ?? ''} paths={bubble.images} autoLoad={autoLoadImages.has(bubble.id)} onRequest={requestDesktopImage} />
-                    {activeChatId ? <PhoneMcpApps apps={bubble.apps ?? []} chatId={activeChatId} send={(payload) => link?.send(phoneCommand(payload))} /> : null}
                   </Pressable>
                 )}
+                {activeChatId && bubble.role !== 'user' ? <PhoneMcpApps apps={bubble.apps ?? []} chatId={activeChatId} send={(payload) => link?.send(phoneCommand(payload))} /> : null}
               </View>
             );
           })}

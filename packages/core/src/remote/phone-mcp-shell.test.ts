@@ -47,6 +47,12 @@ describe('phoneMcpShellHtml', () => {
     expect(literal('INPUT')).toEqual({ topic: '</script><b>x</b>' });
     expect(literal('RESULT_TEXT')).toBe('{"note":"</script>"}');
   });
+
+  it('gives the card no maxHeight, so a tall card grows and the chat scrolls it', () => {
+    const html = shell();
+    expect(html).toContain('containerDimensions: { maxWidth:');
+    expect(html).not.toContain('maxHeight');
+  });
 });
 
 describe('scriptJson', () => {
