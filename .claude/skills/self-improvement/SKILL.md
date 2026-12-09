@@ -67,7 +67,7 @@ Search the open web. Prefer a primary source with a date: changelog, release not
 
 Survey the harnesses Sideboard already runs, and the connector CLIs it already tells agents to use. This sits beside the competition scan. A dated advance matters when Sideboard should incorporate it: a flag or session change in an adapter, a breaking CLI change, or a command the connector path should grow. Do not adopt an advance only because it shipped. Do not survey a product Sideboard does not run.
 
-Read the list on `origin/main`. Agents are the support matrix in `docs/agent-adapters.md` and **Agent CLIs** in `README.md`: Claude Code (`claude`), Codex (`codex`), OpenCode (`opencode`), Cursor (`@cursor/sdk`, not a CLI spawn), Brightsy (hosted chat, no local CLI), and Gemini CLI and Copilot CLI (ACP: `gemini`, `copilot`). Connector CLIs are `vercel`, `supabase`, and `sentry-cli` in `packages/core/src/integrations/optional-services.ts`. PostHog is `posthog_api`, not a CLI. Include a dated PostHog API change only when it changes that tool.
+Read the list on `origin/main`. Agents are the support matrix in `docs/agent-adapters.md` and **Agent CLIs** in `README.md`: Claude Code (`claude`), Codex (`codex`), OpenCode (`opencode`), Cursor (`@cursor/sdk`, not a CLI spawn), Brightsy (hosted chat, no local CLI), and Gemini CLI, Copilot CLI, and Antigravity CLI (ACP: `gemini`, `copilot`, `agy`). Connector CLIs are `vercel`, `supabase`, and `sentry-cli` in `packages/core/src/integrations/optional-services.ts`. PostHog is `posthog_api`, not a CLI. Include a dated PostHog API change only when it changes that tool.
 
 Search a primary source with a date: changelog, release notes, or docs. Skip undated roundups. Name the advance, the date, the URL, and whether the adapter or connector path on `origin/main` already covers it. Read that code with `git show`. Quote that tree. Leave it unedited.
 
@@ -75,7 +75,7 @@ A dated advance can support the roadmap slice, point the slice at a different No
 
 ## X
 
-Read X posts and X Articles published since the last log entry about agent harnesses, agent orchestrators, and ADEs. Read practitioners, founders, and the teams behind Claude Code, Codex, Cursor, OpenCode, Gemini CLI, Copilot CLI, and the peers under **Who**.
+Read X posts and X Articles published since the last log entry about agent harnesses, agent orchestrators, and ADEs. Read practitioners, founders, and the teams behind Claude Code, Codex, Cursor, OpenCode, Gemini CLI, Copilot CLI, Antigravity CLI, and the peers under **Who**.
 
 Read through the X API v2 first. Use the account keys `X_API_KEY`, `X_API_KEY_SECRET`, `X_ACCESS_TOKEN`, and `X_ACCESS_TOKEN_SECRET`, which are already in the environment for announce-on-x. Auth is OAuth 1.0a user context, signed with HMAC-SHA1. Call `GET https://api.x.com/2/tweets/search/recent` with `query`, `start_time`, `sort_order=relevancy`, `tweet.fields=created_at,public_metrics,author_id,article,note_tweet`, and `expansions=author_id`. Rank by likes and reposts.
 
