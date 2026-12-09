@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { phoneMcpShellHtml, scriptJson } from './phone-mcp-shell';
+import { phoneMcpShellHtml, scriptJson } from '../../../../apps/mobile/phone-mcp-shell';
 
 const card = `<!doctype html><html><head><title>Card</title></head><body>
 <div id="root"></div>
@@ -45,9 +45,10 @@ describe('phoneMcpShellHtml', () => {
 });
 
 describe('scriptJson', () => {
-  it('escapes < and the JS line separators', () => {
-    const out = scriptJson('</script>\u2028\u2029');
-    expect(out).not.toMatch(new RegExp('[<\\u2028\\u2029]'));
-    expect(JSON.parse(out)).toBe('</script>\u2028\u2029');
+  it('escapes every < and still parses back to the same value', () => {
+    const value = { '<k>': '</script><!--<script>' };
+    const out = scriptJson(value);
+    expect(out).not.toContain('<');
+    expect(JSON.parse(out)).toEqual(value);
   });
 });

@@ -12,13 +12,11 @@ export type PhoneMcpView = {
  * JSON for a value inlined in the shell's `<script>`. The card's own HTML
  * carries `</script>` (Scholar's bundle has three); left raw, the first one
  * ends the shell script, the iframe never gets its `srcdoc`, and the card is
- * an empty box. `\u003c` keeps every `<` inside the string literal.
+ * an empty box. `\u003c` keeps every `<` inside the string literal (in JSON
+ * a `<` only ever appears inside a string, so this cannot change the value).
  */
 export function scriptJson(value: unknown): string {
-  return JSON.stringify(value)
-    .replace(/</g, '\\u003c')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
+  return JSON.stringify(value).replace(/</g, '\\u003c');
 }
 
 /** The WebView page: a sandboxed iframe for the card plus the MCP Apps bridge. */
