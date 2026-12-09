@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.378] - 2026-12-09
+
+### Fixed
+
+- claude.ai connector MCP App cards (such as Scholar's study plan) now show on the phone. The phone gets the same card size the desktop does, and a reply's four phone card slots go to tools that have a card instead of the first four tools the agent called.
+- On the phone, when the Mac finds new card tools for the chat you have open, only the transcript updates. A pending question, an open sheet, and the current pane stay as they were. This needs the new phone build; older phone builds still show the cards.
+
 ## [0.1.377] - 2026-12-08
 
 ### Added
