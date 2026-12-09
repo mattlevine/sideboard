@@ -10,7 +10,7 @@ description: >-
 
 You are the one who heard it. Write it down before this turn ends.
 
-Nothing collects it afterwards. No Sideboard tool returns another chat's transcript, and you are told to stay inside your own checkout. The transcripts do exist on disk in Sideboard's app data, so a later pass that reads them could be built. This repo has not built one: it would mean agents reading other chats. You already have the correction and the context it came with, so the sentence lands now. The next agent remembers it by reading the skill.
+You stay inside your own checkout and do not read other chats. The orchestrator can: its `search_chats` tool does full-text search over live and archived chats, so it catches a miss no single agent saw twice (below). That is a fallback. You already have the correction and the context it came with, so the sentence lands now. The next agent remembers it by reading the skill.
 
 ## When
 
@@ -20,6 +20,8 @@ One bar: the miss will recur. That is true when either of these happened.
 - A person told you the rule, and their reason will still hold next time. This includes a pull-request review reply you are addressing.
 
 Skip a one-off. Skip "fixed in abc123" and a bug in one file. Those are code fixes.
+
+Across agents: "twice" is counted per agent, so the same miss made once each by three workers never qualifies on its own. The orchestrator, which sees the fleet but has no checkout, confirms with `search_chats` that the correction recurred in two or more chats, then dispatches one worker to write the sentence by following this skill.
 
 Verifiable fan-out (migration, port, batch fix) stays on `/graph-engineering`. That batch edits its own rulebook, because a command can say pass or fail. This skill is the sentence for judgment a script cannot score.
 

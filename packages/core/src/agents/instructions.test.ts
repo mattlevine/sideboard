@@ -398,6 +398,7 @@ describe('formatWorktreeReminder', () => {
     expect(text).toMatch(/If a goal is given/);
     expect(text).toMatch(/do not watch after every push/i);
     expect(text).toMatch(/create_schedule/);
+    expect(text).toMatch(/chatId=self/);
   });
 });
 
@@ -421,13 +422,31 @@ describe('formatWorktreeDirective', () => {
     expect(text).toMatch(/set_dependency/);
     expect(text).toMatch(/list_order/);
     expect(text).toMatch(/show_plan/);
-    expect(text).toMatch(/create_schedule/);
-    expect(text).toMatch(/chatId=self/);
+    // Automations ride the every-turn reminder and the schedule tool descriptions, not this prefix.
+    expect(text).not.toMatch(/Automations \(sidebar/);
     expect(text).toMatch(/\/repo-listeners/);
     expect(text).toMatch(/SIDEBOARD_PORT/);
     expect(text).toMatch(/not 3000/);
     expect(text).toMatch(/preview=window/);
     expect(text).toMatch(/Electron/);
+  });
+
+  it('tells workers to stop and ask instead of guessing, and not to rewrite a failing test unasked', () => {
+    for (const repoPath of ['/Users/me/Projects/app', '/tmp/sideboard/workspaces/app/paris']) {
+      const text = formatWorktreeDirective({
+        worktreePath: '/tmp/sideboard/workspaces/app/paris',
+        repoPath,
+        branchName: 'thread/paris',
+      });
+      expect(text).toContain('would have to guess the intent: stop and `ask_user` one concrete question');
+      expect(text).toContain('it also wakes an owning orchestrator');
+      expect(text).not.toMatch(/`notify_orchestrator` if an orchestrator owns you/);
+      expect(text).toContain('Do not work around it.');
+      expect(text).toContain('A failing test: say what it asserts and why it fails.');
+      expect(text).toContain(
+        'Change or delete its expectation only after a person confirms the new behavior is intended.',
+      );
+    }
   });
 
   it('names the live Dev URL when a run script is already up', () => {

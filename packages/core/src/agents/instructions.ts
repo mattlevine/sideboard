@@ -138,6 +138,12 @@ export function formatWorktreeDirective(
       'All file operations and shell commands must use this workspace as cwd. Do not switch to another checkout.',
     );
   }
+  lines.push(
+    '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options (it also wakes an owning orchestrator). Do not work around it.',
+  );
+  lines.push(
+    '- A failing test: say what it asserts and why it fails. Change or delete its expectation only after a person confirms the new behavior is intended.',
+  );
 
   lines.push('');
   lines.push('Git remotes + pull requests (when the work is ready to share):');
@@ -196,9 +202,6 @@ export function formatWorktreeDirective(
   lines.push(formatDevAccessHint(opts?.activeRuns));
   lines.push(formatComputerUseHint(computerUseEnabled()));
   lines.push('');
-  lines.push(
-    'Automations (sidebar, after Board): `create_schedule` / `list_schedules` (`at` / `every` / `cron` / `time`+`days`). `archiveChat=false` keeps the new chat. `chatId=self` is removed when this chat is archived. Fires only while Sideboard.app is running. Future jobs turn on Caffeinate. `create_follow_up` (ci|at) waits behind this turn.',
-  );
   lines.push('Repo listeners: `/repo-listeners` (always available).');
   lines.push(
     '`set_workspace_tags` labels this checkout (omit ref). `set_wake_on_github_edges` opts this checkout in when Advanced is already on (omit ref).',
