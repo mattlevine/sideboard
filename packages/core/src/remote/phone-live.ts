@@ -8,7 +8,7 @@ import type { RemoteAskQuestion } from './protocol.js';
 import { encodePhoneControl, phoneAskQuestions, readPhoneThread, type PhoneControlReply } from './phone-chats.js';
 import { phoneArtifactText } from './phone-artifact.js';
 import { toolImagePaths } from '../agents/tool-images.js';
-import { phoneMcpApps } from './phone-mcp-ui.js';
+import { phoneMcpApps, phoneMcpProjectDirs } from './phone-mcp-ui.js';
 import {
   PHONE_STREAM_FLUSH_MS,
   phoneStreamFlushNow,
@@ -181,7 +181,7 @@ export function emitChatTurn(
       detail ? `Sideboard failed: ${detail}` : 'Sideboard failed before producing a result.',
   });
   const agent = [...thread.messages].reverse().find((m) => m.role === 'agent');
-  const apps = phoneMcpApps(thread.agent, agent?.parts);
+  const apps = phoneMcpApps(thread.agent, agent?.parts, phoneMcpProjectDirs(thread));
   const images = toolImagePaths(agent?.parts, thread.worktreePath, agent?.text ?? '');
   emitControl(opts, {
     op: 'assistant',

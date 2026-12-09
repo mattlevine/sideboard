@@ -1,20 +1,47 @@
 import type { MessagePart } from '../types/thread.js';
-import { isMcpAppCandidateName } from '../mcp-ui/app-agents.js';
+import { isMcpAppCandidateName, mcpAppsAgent } from '../mcp-ui/app-agents.js';
+import { getMcpUiHost } from '../mcp-ui/host.js';
+import { MCP_UI_HTML_MAX, type McpUiView } from '../mcp-ui/meta.js';
 
 /** A finished MCP tool (any agent with MCP Apps) the phone can ask the Mac to render. */
 export type PhoneMcpAppRef = { id: string; tool: string };
 
 const MAX_APPS = 4;
 
+/** Same dirs desktop Claude turns pass the host, so lookups share its bindings. */
+export function phoneMcpProjectDirs(thread: { repoPath: string; worktreePath: string }): string[] {
+  return [thread.repoPath, thread.worktreePath];
+}
+
+export type PhoneKnownWithoutCard = (
+  agent: string | undefined,
+  tool: string,
+  projectDirs: string[] | undefined,
+) => boolean;
+
+/** The host already listed this tool (for this agent and project) and it has no card. */
+const hostKnowsNoCard: PhoneKnownWithoutCard = (agent, tool, projectDirs) => {
+  const kind = mcpAppsAgent(agent);
+  return kind ? getMcpUiHost().knownWithoutCard(kind, tool, projectDirs) : false;
+};
+
+/**
+ * Up to four finished MCP tools per reply for the phone to look up. A
+ * connector (claude.ai Scholar) puts every tool through the name check, so a
+ * tool the host already knows has no card does not take one of the four.
+ */
 export function phoneMcpApps(
   agent: string | undefined,
   parts: MessagePart[] | undefined,
+  projectDirs?: string[],
+  knownWithoutCard: PhoneKnownWithoutCard = hostKnowsNoCard,
 ): PhoneMcpAppRef[] {
   if (!parts?.length) return [];
   const out: PhoneMcpAppRef[] = [];
   for (const part of parts) {
     if (part.type !== 'tool' || part.parentId || part.status === 'running') continue;
     if (!isMcpAppCandidateName(agent, part.name)) continue;
+    if (knownWithoutCard(agent, part.name, projectDirs)) continue;
     out.push({ id: part.id, tool: part.name });
     if (out.length >= MAX_APPS) break;
   }
@@ -93,6 +120,28 @@ export function parsePhoneMcpUi(value: object, op: string, chatId: string): Phon
     return 'invalid';
   }
   return { op, chatId, reqId, server, tool, args: args as Record<string, unknown> };
+}
+
+/**
+ * The card the Mac sends for a phone lookup. Same HTML limit as the desktop
+ * host: connector bundles (Scholar's is ~900K chars) are larger than an
+ * image frame's text but well under what the relay already carries.
+ */
+export function phoneMcpUiView(
+  view: McpUiView | null,
+  payload: { input: Record<string, unknown>; resultText: string; isError: boolean } | null,
+): PhoneMcpUiView | null {
+  if (!view || view.html.length > MCP_UI_HTML_MAX) return null;
+  return {
+    server: view.server,
+    tool: view.tool,
+    html: view.html,
+    csp: view.csp,
+    uri: view.uri,
+    input: payload?.input ?? {},
+    resultText: payload?.resultText ?? '',
+    isError: payload?.isError ?? false,
+  };
 }
 
 export function phoneMcpToolPayload(

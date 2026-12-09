@@ -3,7 +3,7 @@ import { isJobContinuePrompt } from '../mcp/wait-for-job.js';
 import type { Thread } from '../types/thread.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
 import { phoneArtifactText } from './phone-artifact.js';
-import { phoneMcpApps, type PhoneMcpAppRef } from './phone-mcp-ui.js';
+import { phoneMcpApps, phoneMcpProjectDirs, type PhoneMcpAppRef } from './phone-mcp-ui.js';
 export {
   parsePhoneMcpUi,
   type PhoneMcpAppsField,
@@ -80,7 +80,7 @@ export function listPhoneMessages(thread: Thread): PhoneTranscriptMessage[] {
       .join('\n');
     const text =
       message.role === 'agent' ? phoneArtifactText(visible, message.parts, MESSAGE_LIMIT) : clip(visible, MESSAGE_LIMIT);
-    const apps = message.role === 'agent' ? phoneMcpApps(thread.agent, message.parts) : [];
+    const apps = message.role === 'agent' ? phoneMcpApps(thread.agent, message.parts, phoneMcpProjectDirs(thread)) : [];
     const images =
       message.role === 'agent' ? toolImagePaths(message.parts, thread.worktreePath, message.text) : [];
     if (!text && apps.length === 0 && images.length === 0) continue;

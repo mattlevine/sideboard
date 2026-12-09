@@ -35,6 +35,20 @@ export function openedTranscript(
   return { bubbles, questions: null, working, activity: '' };
 }
 
+/**
+ * `opened` with `refresh` for the chat already on screen: the Mac changed which
+ * tools get card slots. Only the transcript changes (no sheet, pane, or screen
+ * reset), and a pending question stays (the Mac does not re-send the ask).
+ */
+export function refreshedTranscript<Q>(
+  current: { questions: Q | null } | undefined,
+  chatId: string,
+  messages: OpenedMessage[] | undefined,
+  status: string | undefined,
+): { bubbles: OpenedBubble[]; questions: Q | null; working: boolean; activity: string } {
+  return { ...openedTranscript(chatId, messages, status), questions: current?.questions ?? null };
+}
+
 export function pushBubble(bubbles: OpenedBubble[], role: OpenedBubble['role'], text: string): OpenedBubble[] {
   if (!text.trim()) return bubbles;
   return [...bubbles, { id: `${Date.now()}-${bubbles.length}`, role, text }];
