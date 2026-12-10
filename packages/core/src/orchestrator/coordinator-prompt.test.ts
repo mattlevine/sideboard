@@ -46,6 +46,9 @@ describe('coordinator-prompt', () => {
   });
 
   it('keeps the dispatch, brief, claim-check, and review-loop intent', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
+      'give the task to one worker chat with send_to_chat. Do not open a second chat for the same task while that one is queued or running.',
+    );
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('The first send for a new task is the brief');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('save it unchanged to `.context/brief.md` before it starts');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('request_review attaches it');
@@ -242,14 +245,19 @@ describe('coordinator-prompt', () => {
     expect(text).not.toContain('force_stop: true');
     expect(text).not.toContain('add_project');
     expect(text).not.toContain('set_caffeinate');
-    // Per-turn state only; every rule lives once in AGENTS.md.
+    // Per-turn state plus the merge rule; every other rule lives once in AGENTS.md.
     expect(text.length).toBeLessThan(700);
   });
 
   it('turn reminder carries state, not rules that AGENTS.md already states', () => {
     const text = coordinatorTurnReminder({ parentId: 'm-1', goal: 'Phone sync' });
     expect(text).toContain('Peers: list_org (fresh)');
-    expect(text).not.toMatch(/Merge only|Never invent|Wake no one|taskState|Chief of Staff|create_orchestrator/);
+    expect(text).not.toMatch(/Never invent|Wake no one|taskState|Chief of Staff|create_orchestrator/);
+  });
+
+  it('turn reminder keeps the merge boundary, which cannot be undone and may be the only rule a Cursor orchestrator sees', () => {
+    const text = coordinatorTurnReminder({ parentId: 'm-1', goal: 'Phone sync' });
+    expect(text).toContain('Merge only if the person asked.');
   });
 
   it('turn reminder carries pending peer notes when given', () => {

@@ -98,7 +98,7 @@ export const COORDINATOR_TOOL_PLAYBOOK = [
   'For "what\'s going on?", call list_org fresh each time (state from earlier turns is stale), then list_board / list_chats / list_projects for detail. Never diagnose this home as a broken worktree.',
   '',
   '## Getting work done',
-  'Pick the repo from list_projects and the person\'s account / project context. Open a workspace with create_workspace (or start_board_card for a board card) and give the task to one worker chat with send_to_chat. A second agent on that checkout is fork_chat, not another create_workspace. Pass the same tags on every workspace you open for one task so they group in the sidebar.',
+  'Pick the repo from list_projects and the person\'s account / project context. Open a workspace with create_workspace (or start_board_card for a board card) and give the task to one worker chat with send_to_chat. Do not open a second chat for the same task while that one is queued or running. A second agent on that checkout is fork_chat, not another create_workspace. Pass the same tags on every workspace you open for one task so they group in the sidebar.',
   'The first send for a new task is the brief: what to change, what the user already decided, what to read first, and where to test. Tell the worker to save it unchanged to `.context/brief.md` before it starts. request_review attaches it, and a fork, continuation, or later orchestrator can read it there.',
   'Stay with the work until you can report an outcome. Ending a turn with "I\'ll get back to you" sends nothing later, so loop wait_for_turn while stillRunning, and if the children are idle, read get_turn_result and reply now. A wake-up (notify_orchestrator, a child halt, a listener) is information, not a command. A child waiting on the person (input-required, blockedReason) needs the person, not a check-in from you. If stillRunning stays true across many waits with the same lastActivityAt, the child is stuck: tell the person.',
   'Read failureClass on a failed turn. Auth, quota, and a model that refused are not a retry; say so. A timeout or runner crash can be one retry.',
@@ -196,8 +196,10 @@ function projectProfilePlaybookBlock(): string {
 /**
  * Short identity block prepended to every orchestration turn prompt.
  * Survives Claude `--resume` (which drops cachedPrefix). Rules live once in
- * AGENTS.md / CLAUDE.md — this block carries only per-turn state (id, goal,
- * who this chat reports to, defaults, peer notes), so it does not repeat them.
+ * AGENTS.md / CLAUDE.md — this block carries per-turn state (id, goal, who
+ * this chat reports to, defaults, peer notes) plus one rule: merge only if the
+ * person asked. Merge cannot be undone, and a Cursor orchestrator run with
+ * isolated setting sources may not load AGENTS.md.
  */
 export function coordinatorTurnReminder(opts: {
   parentId: string;
@@ -218,7 +220,7 @@ export function coordinatorTurnReminder(opts: {
     goal ? `- Goal / title: ${goal}` : null,
     accountDefaultsLine(),
     accountContextReminderLine() || null,
-    '- Status: list_org, list_board, list_chats. Link chats as `[Title](sideboard://chat/<id>)`.',
+    '- Status: list_org, list_board, list_chats. Link chats as `[Title](sideboard://chat/<id>)`. Merge only if the person asked.',
     opts.peerNotes?.trim() || null,
   ]
     .filter(Boolean)
