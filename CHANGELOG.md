@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The orchestrator's instructions now say what a finished task looks like and why each rule exists, instead of step-by-step recipes. They are about a third as long. Every hard rule stays, stated once with its reason: merge only when you ask, no PR or ticket comments after a review until you say so, landing and purge stay yours, no full-screen images leave the Mac, PRs go to origin, and the others. The per-turn reminder now carries only that chat's id, goal, and defaults.
+
 ## [0.1.381] - 2026-12-09
 
 ### Changed

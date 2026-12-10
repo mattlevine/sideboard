@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLOUD_ORCHESTRATOR_GOAL } from '../brightsy/cloud-connect-constants.js';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -12,51 +12,70 @@ import {
 } from './coordinator-prompt.js';
 
 describe('coordinator-prompt', () => {
-  it('assigns one worker and does not retry auth or quota', () => {
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Dispatch —');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
-      'A second send_to_chat joins that prompt only while it is still queued',
-    );
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Read failureClass on a failed turn');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
-      'Auth, quota, and a model that refused are not a retry',
-    );
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('A finished turn is not shipped');
+  /** Each boundary: a phrase that names it, and the reason that must sit on the same line. */
+  const BOUNDARIES: Array<[string, string, string]> = [
+    ['merge only when asked', 'only when the person explicitly asked to merge that PR', 'ships the change to everyone'],
+    ['review-write gate', 'until the person types a next step', 'The author sees those writes immediately'],
+    ['land and purge are human-only', 'Landing (confirm_land) and purge_chat are human-only', 'irreversible'],
+    ['no full-display images leave the Mac', 'No full-display screenshot leaves the Mac', 'can show private windows'],
+    ['no git in the synthetic cwd', 'Never run git, gh, origin, or entire here, and never git init', 'not a repo'],
+    ['parentChatId is never invented', 'Never invent a uuid', 'detaches the child from this chat'],
+    ['draft PRs target origin', 'never `upstream`', 'template remote the person does not own'],
+    ['other orchestrators\' workspaces', "Do not steer another orchestrator's workspaces", 'running its own plan'],
+    ['ask_user only for a real choice', 'ask_user only when you are blocked on a real choice', 'It interrupts the person'],
+    ['viewer context needs confirmation', "Rewriting Settings → Agents / Projects context needs the person's confirmation", 'steers every later chat'],
+    ['ignore vendor Linear MCP', 'Do not call the Claude Linear MCP', 'hang or flap'],
+    ['nested Codex deadlock', 'Nested Codex can deadlock', '~/.codex locks'],
+    ['max threads cap', 'Max orchestration threads', "the person's limit"],
+    ['account defaults', 'Omit agent and model on create_workspace', 'the person chose Settings → Default agent'],
+  ];
+
+  const count = (text: string, phrase: string) => text.split(phrase).length - 1;
+
+  it.each(BOUNDARIES)('states the %s boundary once, with its reason', (_name, phrase, reason) => {
+    expect(count(COORDINATOR_TOOL_PLAYBOOK, phrase)).toBe(1);
+    const line = COORDINATOR_TOOL_PLAYBOOK.split('\n').find((l) => l.includes(phrase));
+    expect(line).toContain(reason);
   });
 
-  it('checks a worker claim before relaying it', () => {
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
-      'Before you relay a worker\'s "done", "CI green", or any number or measurement to the user, check it against get_pr_checks, get_diff, or the source it cites',
-    );
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
-      'a claim the worker could not have measured is not a fact',
-    );
+  it('states goals and completion criteria, not Typical-flow recipes', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('A task is done when');
+    expect(COORDINATOR_TOOL_PLAYBOOK).not.toContain('Typical flow');
+    expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(/\b(MUST|CRITICAL|IMPORTANT|ALWAYS|NEVER)\b/);
+    expect(count(COORDINATOR_TOOL_PLAYBOOK, 'loop wait_for_turn while stillRunning')).toBe(1);
   });
 
-  it('briefs a new task into .context/brief.md that review and later chats can read', () => {
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
-      'The first send for a new task is the brief: what to change, what the user already decided, what to read first, and where to test.',
-    );
+  it('keeps the dispatch, brief, claim-check, and review-loop intent', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('The first send for a new task is the brief');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('save it unchanged to `.context/brief.md` before it starts');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('request_review attaches it');
-  });
-
-  it('runs a review loop: simplify, review, then send the findings that hold up to the worker', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Auth, quota, and a model that refused are not a retry');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('a claim the worker could not have measured is not a fact');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('A finished turn is not shipped');
     expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(
-      /Review loop, for a change that adds or changes behavior .* once the worker reports its PR, ask the worker for a simplify pass .* then request_review so the reviewed code is the code that ships/,
+      /Review loop, for a change that adds or changes behavior .* simplify pass .* then request_review so the reviewed code is the code that ships/,
     );
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
-      'check each blocking finding against the code yourself and send_to_chat the worker (not the reviewer) only the findings that hold up',
-    );
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('before you tell the user the PR is ready');
-  });
-
-  it('confirms a cross-agent miss with search_chats, then dispatches one worker to /skill-improver', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('send_to_chat the worker (not the reviewer) only the findings that hold up');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('The worker who heard it writes it down first.');
     expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(
       /search_chats shows the same correction in two or more chats, send_to_chat one worker .* following `\/skill-improver`/,
     );
-    expect(COORDINATOR_TOOL_PLAYBOOK).not.toContain('no Sideboard tool hands that chat to a later run');
+  });
+
+  it('maps review asks to PRs and finding work to showing options', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('list_prs(queue=review, limit=N)');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Show the options and stop');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('find me work and start it');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('updatedSince');
+  });
+
+  it('keeps peers and sub-orchestrators', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Top-level orchestrators are peers');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('list_org fresh');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('note_orchestrator');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('ownedBy');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/create_orchestrator\) only when the person explicitly asks/);
+    expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(/Chief of Staff/);
   });
 
   const prevData = process.env.SIDEBOARD_APP_DATA;
@@ -200,7 +219,7 @@ describe('coordinator-prompt', () => {
       workspaces: [],
     });
     expect(prompt).toContain('Brightsy cloud agent');
-    expect(prompt).toContain('ALL registered workspaces');
+    expect(prompt).toContain('all registered workspaces');
     expect(prompt).toContain('synthetic and empty on purpose');
     expect(prompt).not.toContain('Coordinator home repo');
   });
@@ -213,28 +232,24 @@ describe('coordinator-prompt', () => {
     expect(text).toContain('oversee worktree agents');
     expect(text).toContain('synthetic empty cwd');
     expect(text).toContain('abc-123');
-    expect(text).toContain('YOUR orchestration chat id');
+    expect(text).toContain('Your orchestration chat id');
     expect(text).toContain('parentChatId="abc-123"');
     expect(text).toContain('AGENTS.md');
     expect(text).toContain('list_board');
     expect(text).toContain('list_chats');
     expect(text).toContain('sideboard://chat/');
-    expect(text).toContain('Merge only if the user asked');
-    expect(text).toContain('If children are idle, read get_turn_result and reply now');
     expect(text).not.toContain('Typical flow (existing)');
     expect(text).not.toContain('force_stop: true');
     expect(text).not.toContain('add_project');
     expect(text).not.toContain('set_caffeinate');
-    // One short peer line (fleet, ownership, no waking) rides on every turn; the rest is AGENTS.md.
-    expect(text.length).toBeLessThan(1050);
+    // Per-turn state only; every rule lives once in AGENTS.md.
+    expect(text.length).toBeLessThan(700);
   });
 
-  it('turn reminder makes every orchestrator a peer: fresh list_org, notes, ownership, no waking', () => {
+  it('turn reminder carries state, not rules that AGENTS.md already states', () => {
     const text = coordinatorTurnReminder({ parentId: 'm-1', goal: 'Phone sync' });
     expect(text).toContain('Peers: list_org (fresh)');
-    expect(text).toContain('Not your workspace → note_orchestrator its owner');
-    expect(text).toContain('Wake no one unless asked');
-    expect(text).not.toMatch(/Chief of Staff|reporting to|create_orchestrator/);
+    expect(text).not.toMatch(/Merge only|Never invent|Wake no one|taskState|Chief of Staff|create_orchestrator/);
   });
 
   it('turn reminder carries pending peer notes when given', () => {
@@ -242,96 +257,10 @@ describe('coordinator-prompt', () => {
     expect(text.endsWith('Peer notes from other orchestrators (1) — x')).toBe(true);
   });
 
-  it('fleet playbook documents peers, list_org, note_orchestrator and ownership', () => {
-    const playbook = COORDINATOR_TOOL_PLAYBOOK;
-    expect(playbook).toContain('list_org');
-    expect(playbook).toContain('note_orchestrator');
-    expect(playbook).toContain('never starts or steers a turn');
-    expect(playbook).toContain('Wake another orchestrator with send_to_chat only when the user asks');
-    expect(playbook).toContain('ownedBy');
-    expect(playbook).not.toMatch(/Chief of Staff/);
-  });
-
-  it('playbook keeps create_orchestrator for an explicit ask', () => {
-    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/create_orchestrator — a sub-orchestrator .* only when the user explicitly asks/);
-  });
-
   it('turn reminder names the orchestrator this chat reports to', () => {
     const text = coordinatorTurnReminder({ parentId: 'm-1', reportsTo: 'Reviews orchestrator' });
     expect(text).toContain('You are a sub-orchestrator reporting to Reviews orchestrator.');
     expect(coordinatorTurnReminder({ parentId: 'top-1' })).not.toContain('reporting to');
-  });
-
-  it('fleet playbook documents orchestrators', () => {
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('create_orchestrator');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('list_org');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('sub-orchestrator');
-  });
-
-  it('fleet playbook tells coordinators how to read child spend', () => {
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('costUsd');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('not the Claude session total');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('taskState');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('input-required');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
-      'If stillRunning, text and usage are empty (they would be the previous turn)',
-    );
-    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/get_chat.*usage/s);
-    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/get_turn_result.*usage/s);
-  });
-
-  it('fleet playbook maps review-inbox asks to list_prs, not tickets', () => {
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('list_prs(queue=review, limit=N)');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('do not use it for that review-inbox ask');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('engineering-team');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Settings → Agents / Projects context');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('eng-review');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Find work:');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('updatedSince');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Ticket updates:');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('update_viewer_context');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('scope=project');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('repoPath from list_projects');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('confirmed=true');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
-      'A workspace is one isolated checkout and can have many agent chats',
-    );
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Do not treat a workspace as one agent');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
-      'To put another agent on that checkout, fork_chat',
-    );
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Max orchestration threads');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
-      'fork_chat on an existing checkout does not use a slot',
-    );
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('never pass your own agent or agent=cursor');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('CURSOR_API_KEY');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('find me work and start it');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Show the options');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Do not call Claude Linear MCP');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('flap');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('github_*');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('abletime_*');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Do not tell the child to ask_user after the review');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('or after a review');
-    expect(COORDINATOR_TOOL_PLAYBOOK).not.toContain('Post this review');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('do not tell the child to comment');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('notify_orchestrator');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('list_archive');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('search_chats');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('archive_workspace');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('restore_workspace');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('workspace-live');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('set_workspace_tags');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('list_order');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('show_plan');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('The Orchestration row in the sidebar');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('set_plan');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('execute_plan');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Do not start a step listed under Do not start');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('An edge line marked merge is a merge hold');
-    expect(COORDINATOR_TOOL_PLAYBOOK).not.toContain('marks that step waiting');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('same tags');
   });
 
   it('writes CLAUDE.md and AGENTS.md into the global cwd', () => {
@@ -345,56 +274,26 @@ describe('coordinator-prompt', () => {
       const claude = readFileSync(join(cwd, 'CLAUDE.md'), 'utf8');
       const agents = readFileSync(join(cwd, 'AGENTS.md'), 'utf8');
       expect(claude).toBe('@AGENTS.md\n');
-      expect(agents).toContain('Orchestration');
-      expect(agents).toContain('create_workspace');
-      expect(agents).toContain('Do not pass your own agent or `agent=cursor`');
-      expect(agents).toContain('Settings → Default agent');
-      expect(agents).toContain('oversee worktree agents');
-      expect(agents).toContain('normal');
-      expect(agents).toContain('add_project');
-      expect(agents).toContain('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+      expect(agents).toContain('# Sideboard Orchestration');
+      expect(agents).toContain('oversees worktree agents');
+      expect(agents).toContain('which is normal');
       expect(agents).toContain('parentChatId="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"');
-      expect(agents).toContain(COORDINATOR_TOOL_PLAYBOOK.slice(0, 80));
-      expect(agents).toContain('list_board');
-      expect(agents).toContain('start_board_card');
-      expect(agents).toContain('Typical flow (Home board)');
-      expect(agents).toContain('Typical flow (find work)');
-      expect(agents).toContain('show the options');
-      expect(agents).toContain('find me work and start it');
-      expect(agents).toContain('Never wait on Claude Linear MCP');
-      expect(agents).toContain('Typical flow (review inbox)');
-      expect(agents).toContain('list_prs(queue=review, limit=N)');
-      expect(agents).toContain('do not ask_user after it');
-      expect(agents).not.toContain('Post this review');
-      expect(agents).toContain('force_stop: true');
-      expect(agents).toContain('does not stop it');
-      expect(agents).toContain('Greenfield');
-      expect(agents).toContain('ask_git');
-      expect(agents).toContain('get_pr_checks');
-      expect(agents).toMatch(/If the user gave a goal/);
-      expect(agents).toContain('set_caffeinate');
-      expect(agents).toContain('create_schedule');
-      expect(agents).toContain('phone remote');
-      expect(agents).toContain('Sideboard MCP');
-      expect(agents).toMatch(/Prefer official CLIs/);
-      expect(agents).toMatch(/needsAuth/);
-      expect(agents).toMatch(/native CLI/);
-      expect(agents).toMatch(/Do not add vendor MCPs/);
-      expect(agents).toMatch(/stop_job/);
-      expect(agents).toMatch(/write CLI output to `\.context\/cli\/`/);
-      expect(agents).toMatch(/Claude \/ Cursor \/ Codex \/ OpenCode/);
-      expect(agents).toContain('ask_user');
-      expect(agents).toContain('taskState');
-      expect(agents).toMatch(/failed = error\/broken/);
-      expect(agents).toContain('.claude/skills/');
-      expect(agents).toContain('/long-running');
-      expect(agents).toContain('/repo-listeners');
-      expect(agents).toContain('graph-engineering');
-      expect(agents).toContain('/graph-engineering');
-      expect(agents).toContain('/skill-improver');
-      expect(agents).toMatch(/Do not use `\.sideboard\/skills\//);
-      expect(agents).toContain('only if the user explicitly asked');
-      expect(agents).not.toContain('when ready) ask_git merge');
+      expect(agents).toContain(COORDINATOR_TOOL_PLAYBOOK);
+      expect(agents).toContain('Account defaults for create_workspace: agent=');
+      expect(agents).toContain('## New repos');
+      expect(agents).toContain('add_project');
+      // Every boundary, once, in the file the agent actually loads.
+      for (const [, phrase] of BOUNDARIES) expect(count(agents, phrase)).toBe(1);
+      expect(agents).not.toContain('Typical flow');
+
+      // The older all-caps id line still seeds the id on a reconcile rewrite.
+      writeFileSync(
+        join(cwd, 'AGENTS.md'),
+        'YOUR orchestration chat id is `bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee`.\n',
+      );
+      ensureGlobalCoordinatorCwd();
+      expect(readFileSync(join(cwd, 'AGENTS.md'), 'utf8')).toContain('bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee');
+      ensureGlobalCoordinatorCwd({ orchestratorThreadId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' });
 
       // reconcile-style rewrite without an id must keep the prior uuid
       ensureGlobalCoordinatorCwd();
