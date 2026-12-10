@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.381] - 2026-12-09
+
 ### Changed
 
 - An orchestrator now writes a short brief for each new task (what to change, what is already decided, what to read first, where to test), and the worker saves it as `.context/brief.md`. A Review on that workspace attaches the brief, so the reviewer checks the change against it.
