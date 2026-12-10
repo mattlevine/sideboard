@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- An orchestrator now writes a short brief for each new task (what to change, what is already decided, what to read first, where to test), and the worker saves it as `.context/brief.md`. A Review on that workspace attaches the brief, so the reviewer checks the change against it.
+- For a change that adds or changes behavior, an orchestrator now runs a review loop before telling you a PR is ready: it has the worker do a simplify pass, runs a Review, checks each blocking finding against the code, and sends only the findings that hold up back to the worker.
+
 ## [0.1.380] - 2026-12-09
 
 ### Fixed
