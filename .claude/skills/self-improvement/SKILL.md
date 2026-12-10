@@ -5,8 +5,9 @@ description: >-
   order. Change a line when it is not the best path, given how the code and
   the UI are implemented today. UI conventions and coding conventions can
   change the same way. The competition scan, a survey of the supported
-  agents and connector CLIs, and X posts and Articles on agent harnesses,
-  orchestrators, and ADEs inform that judgment. So does recurring friction in
+  agents and connector CLIs, X posts and Articles on agent harnesses,
+  orchestrators, and ADEs, and posts on developer blogs (claude.dev/blog)
+  inform that judgment. So does recurring friction in
   this Mac's chat archive (`sideboard history signals`). Incorporate a dated advance
   only when that is the best next step. Each run starts from the last queue
   outcome and names one undone slice of the unfinished Now item, then Next,
@@ -28,7 +29,7 @@ description: >-
 
 # Self-improvement
 
-The main thing is the self-improvement loop. `docs/ROADMAP.md` is the default order. Change it when that order is not the best path to make Sideboard as successful as it can be. Judge that from how the code and the UI are implemented today, from the competition scan, from a survey of the supported agents and connector CLIs, from X posts and X Articles about agent harnesses, orchestrators, and ADEs, and from recurring friction in this Mac's own chat archive. Incorporate a dated advance only when that is the best next step. A UI convention or a coding convention can change when keeping it is not the best path.
+The main thing is the self-improvement loop. `docs/ROADMAP.md` is the default order. Change it when that order is not the best path to make Sideboard as successful as it can be. Judge that from how the code and the UI are implemented today, from the competition scan, from a survey of the supported agents and connector CLIs, from X posts and X Articles about agent harnesses, orchestrators, and ADEs, from posts on developer blogs listed under **Blogs**, and from recurring friction in this Mac's own chat archive. Incorporate a dated advance only when that is the best next step. A UI convention or a coding convention can change when keeping it is not the best path.
 
 Each run starts from the last queue outcome, reads Now then Next on the default branch, and reads how the code and the UI are implemented. It recommends one undone slice of the first unfinished item that is still the best next step. When that item is not the best path, the one recommendation is a change to the roadmap line: what to rewrite, reorder, or drop, and the better next step. A dated peer fact, or a dated release of a supported agent or CLI, can point at a different item, make incorporating that advance the one slice, or make a marketing change or a prior-call change the one recommendation instead. A day with no new peer fact still recommends the next open slice when that slice is the best path. A skipped or deferred slice stays out until a new fact makes that outcome the wrong product. The loop then takes the next open slice, a roadmap change when that slice is the wrong path, or a change to a UI or coding convention when that convention is in the way.
 
@@ -95,6 +96,18 @@ Keep a post only when it has an author, a date, a URL, and an insight that bears
 
 An X insight informs the same judgment as the scan. It can support a roadmap-line change, reorder Now or Next, or support a marketing change. It is a dated peer fact only when the author ships that product: a founder or team post about their own release. An opinion alone does not override an open slice that is still the best path.
 
+## Blogs
+
+Read posts dated after the last log entry on each blog:
+
+- https://claude.dev/blog/ — Anthropic's developer blog (Agents, Engineering, Playbooks, Skills, Tutorials). No RSS feed. WebFetch the index, then each new post.
+
+Keep a post only when it has an author (or the team), a date, a URL, and an insight that bears on a roadmap line, a convention, or the pitch.
+
+A post about a Claude Code release or change is a dated advance under **Agents and CLIs**. Any other post informs the same judgment as **X**: an opinion alone does not override an open slice that is still the best path.
+
+When a blog cannot be read, say so in the report. That is not a quiet day.
+
 ## Local history
 
 The chats on this Mac are the most direct evidence of what is broken or slow in Sideboard today. Read them as a digest, not as transcripts.
@@ -151,6 +164,7 @@ Write the report in the chat, in this order:
 - **Changed.** Product, what shipped, date, and URL. Leave out anything you cannot date or source. These inform which roadmap item the loop picks. The recommendation is the change to Sideboard.
 - **Agents and CLIs.** Each dated advance from the survey: harness or CLI, what shipped, date, URL, and whether `origin/main` already covers it. Leave out anything you cannot date or source. These inform the same judgment as **Changed**. A missing row is not a quiet day.
 - **Read on X.** Each kept post: author handle, date, URL, one-line insight, and the roadmap line or convention it bears on. Name the path used: the X API, WebSearch, or Chrome. Say when the API window was clamped to 7 days. Say when X could not be read. A missing row is not a quiet day.
+- **Read on blogs.** Each kept post: date, title, URL, one-line insight, and the roadmap line or convention it bears on. Say when a blog could not be read. A missing row is not a quiet day.
 - **Local history.** The window, then each recurring signal from the digest: owner, label, count, chats, whether it was in the previous report, and whether `origin/main` already fixes it. Leave out one-off signals and `agent` signals that no Sideboard prompt or tool causes. Say when local history could not be read. A missing row is not a quiet day.
 - **New name.** A product missing from the compare notes. One sentence on its shape, and whether the notes should name it.
 - **Recommendation.** Zero or one. The default is one undone slice of the first unfinished Now item that is still the best next step, then Next, given how the code and the UI are implemented today. Name the item, the slice (for example, Now item 1 as "EAS TestFlight build + install links on `site/index.html` and Settings → Remote," not the whole item), and the repo paths. When that slice is not the best path to make Sideboard as successful as it can be, the recommendation is a change to the roadmap line: the old line, the new line, and why. When a UI convention or a coding convention is in the way, the recommendation is `kind: convention`: name the convention, the current behavior, the better behavior, and the paths. A dated peer fact, or a dated release of a supported agent or CLI, can name a different Now or Next item, make incorporating that advance the one slice, or replace the slice with marketing copy (`README.md`, `site/index.html`, `docs/COMPARE.md`, `site/docs/_src/compare.md`, `site/docs/compare/index.html`), a change to a Later, Open, Decided, or Not building line that is the wrong path, or a change to a prior call. For marketing, name the file, quote the sentence, and write the replacement. For a prior call, name the old call and why it should move. For a roadmap line, quote the old line and write the new one. A stale true sentence qualifies. A quiet day is when no open slice is the best path and no roadmap, marketing, prior-call, or convention change is the better next step. Write that. Do not write that the day is quiet because no peer, agent, or CLI shipped. Do not describe a product recommendation that has no slice. Do not describe a skipped or deferred slice as today's recommendation.
