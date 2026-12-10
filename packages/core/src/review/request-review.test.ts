@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  CONTEXT_BRIEF_PATH,
   CONTEXT_REVIEW_PATH,
   REPO_REVIEW_PATH,
   REVIEW_REQUEST_PATH,
@@ -17,6 +18,7 @@ import {
   readExistingReviewRequestFile,
   requestReview,
   resolveReviewGuidelines,
+  reviewBriefAttachment,
   wrapReviewSkillMarkdown,
 } from './request-review.js';
 
@@ -317,6 +319,55 @@ describe('requestReview', () => {
 
     expect(createTabMock).toHaveBeenCalled();
     expect(send).toHaveBeenCalledWith('review-tab', REVIEW_REQUEST_PREFILL);
+  });
+
+  it('attaches .context/brief.md after the guidelines so the reviewer checks the change against it', async () => {
+    mkdirSync(join(worktree, '.claude', 'skills', 'review'), { recursive: true });
+    writeFileSync(join(worktree, REVIEW_SKILL_PATH), wrapReviewSkillMarkdown('## Recommendation required\n'));
+    mkdirSync(join(worktree, '.context'), { recursive: true });
+    writeFileSync(join(worktree, CONTEXT_BRIEF_PATH), 'Change: add retries.\nDecided: GET only.\n');
+    const from = {
+      id: 'from-id',
+      sourceType: 'branch',
+      repoPath: '/repo',
+      worktreePath: worktree,
+      status: 'idle',
+      title: 'Feature',
+      messages: [{ role: 'user', text: 'implement it' }],
+      attachments: [],
+      queue: [],
+    };
+    const tab = { id: 'review-tab', title: REVIEW_TAB_TITLE, status: 'queued' };
+    findMock.mockReturnValue(from as never);
+    sharingMock.mockReturnValue([from] as never);
+    createTabMock.mockReturnValue(tab as never);
+
+    await requestReview('from-id', vi.fn(async () => tab as never));
+
+    expect(createTabMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachments: [
+          expect.objectContaining({ path: REVIEW_SKILL_PATH }),
+          expect.objectContaining({
+            name: 'brief.md',
+            path: CONTEXT_BRIEF_PATH,
+            content: expect.stringContaining('Decided: GET only.'),
+          }),
+        ],
+      }),
+    );
+  });
+
+  it('has no brief attachment when .context/brief.md is missing or blank, and caps a long one', () => {
+    expect(reviewBriefAttachment(worktree)).toBeNull();
+    mkdirSync(join(worktree, '.context'), { recursive: true });
+    writeFileSync(join(worktree, CONTEXT_BRIEF_PATH), '  \n');
+    expect(reviewBriefAttachment(worktree)).toBeNull();
+    writeFileSync(join(worktree, CONTEXT_BRIEF_PATH), 'x'.repeat(20_000));
+    const att = reviewBriefAttachment(worktree)!;
+    expect(att.content).toContain('note it for them to confirm rather than as a blocker');
+    expect(att.content).toContain('…(truncated)');
+    expect(att.content!.length).toBeLessThan(8_400);
   });
 
   it('builds a file attachment with optional path', () => {

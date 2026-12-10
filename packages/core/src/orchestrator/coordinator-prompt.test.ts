@@ -33,6 +33,24 @@ describe('coordinator-prompt', () => {
     );
   });
 
+  it('briefs a new task into .context/brief.md that review and later chats can read', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
+      'The first send for a new task is the brief: what to change, what the user already decided, what to read first, and where to test.',
+    );
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('save it unchanged to `.context/brief.md` before it starts');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('request_review attaches it');
+  });
+
+  it('runs a review loop: simplify, review, then send the findings that hold up to the worker', () => {
+    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(
+      /Review loop, for a change that adds or changes behavior .* once the worker reports its PR, ask the worker for a simplify pass .* then request_review so the reviewed code is the code that ships/,
+    );
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(
+      'check each blocking finding against the code yourself and send_to_chat the worker (not the reviewer) only the findings that hold up',
+    );
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('before you tell the user the PR is ready');
+  });
+
   it('confirms a cross-agent miss with search_chats, then dispatches one worker to /skill-improver', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('The worker who heard it writes it down first.');
     expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(

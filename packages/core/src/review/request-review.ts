@@ -28,6 +28,14 @@ export const REPO_REVIEW_NAME = 'review.md';
 /** Worktree working copy (gitignored). Review attaches this when there is no skill. */
 export const CONTEXT_REVIEW_PATH = '.context/review.md';
 
+/** Task brief an orchestrator has its worker save (gitignored). Review attaches it when present. */
+export const CONTEXT_BRIEF_PATH = '.context/brief.md';
+
+const BRIEF_MAX_CHARS = 8_000;
+
+const BRIEF_HEADER =
+  'Task brief from the orchestrator. Check that the change does what this asks. A decision it records that the code contradicts is a finding. A change outside it may be a later request from the person, so note it for them to confirm rather than as a blocker.';
+
 /**
  * Leftover local scratch from an older fallback. Still read; new writes go to
  * {@link CONTEXT_REVIEW_PATH}.
@@ -272,6 +280,25 @@ export function canReuseIdleWorktreeAgentForReview(
   return (from.messages?.length ?? 0) === 0 && (only.messages?.length ?? 0) === 0;
 }
 
+/** The worktree's `.context/brief.md` as a Review attachment, or null when there is none. */
+export function reviewBriefAttachment(worktreePath: string): ThreadAttachment | null {
+  const raw = readTextIfPresent(join(worktreePath, CONTEXT_BRIEF_PATH))?.trim();
+  if (!raw) return null;
+  const body = raw.length > BRIEF_MAX_CHARS ? `${raw.slice(0, BRIEF_MAX_CHARS)}\n…(truncated)` : raw;
+  return {
+    id: randomUUID(),
+    name: 'brief.md',
+    kind: 'file',
+    path: CONTEXT_BRIEF_PATH,
+    content: `${BRIEF_HEADER}\n\n${body}\n`,
+  };
+}
+
+function reviewAttachments(from: Thread): ThreadAttachment[] {
+  const brief = reviewBriefAttachment(from.worktreePath);
+  return brief ? [reviewGuidelinesAttachment(from), brief] : [reviewGuidelinesAttachment(from)];
+}
+
 function reviewGuidelinesAttachment(from: Thread): ThreadAttachment {
   const guidelines = resolveReviewGuidelines(from.worktreePath, from.repoPath);
   return buildReviewRequestAttachment(guidelines.content, {
@@ -300,13 +327,13 @@ export async function requestReview(
     throw new Error(`Thread is archived: ${from.id}`);
   }
 
-  const attachment = reviewGuidelinesAttachment(from);
+  const attachments = reviewAttachments(from);
   const siblings = threadsSharingWorktree(from.worktreePath);
   if (canReuseIdleWorktreeAgentForReview(from, siblings)) {
     const reused = updateThread(from.id, {
       title: REVIEW_TAB_TITLE,
       userSetTitle: true,
-      attachments: [...(from.attachments ?? []), attachment],
+      attachments: [...(from.attachments ?? []), ...attachments],
     });
     const started = await send(reused.id, REVIEW_REQUEST_PREFILL);
     return { tab: started, from: reused };
@@ -315,7 +342,7 @@ export async function requestReview(
   const tab = createChatTab({
     fromThreadId: from.id,
     title: REVIEW_TAB_TITLE,
-    attachments: [attachment],
+    attachments,
   });
   const started = await send(tab.id, REVIEW_REQUEST_PREFILL);
   return { tab: started, from };
