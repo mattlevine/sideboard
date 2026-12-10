@@ -54,7 +54,7 @@ describe('cloud-connect prompts', () => {
         },
       ],
     });
-    expect(prompt).toContain('ALL registered workspaces');
+    expect(prompt).toContain('all registered workspaces');
     expect(prompt).toContain('AGENTS.md');
     expect(prompt).toContain('no project git home');
     expect(prompt).toContain('- sideboard: /Users/me/sideboard');
