@@ -12,9 +12,12 @@ function mountCard(kind: string) {
   const parent = { postMessage: (m: Msg) => sent.push(m) };
   const frameWin = {};
   const frame = { contentWindow: frameWin, srcdoc: '', style: {} as Record<string, string> };
+  const clicks: Array<(ev: unknown) => void> = [];
   const root = {
     innerHTML: '',
-    addEventListener() {},
+    addEventListener(type: string, fn: (ev: unknown) => void) {
+      if (type === 'click') clicks.push(fn);
+    },
     insertAdjacentHTML(_where: string, html: string) {
       this.innerHTML += html;
     },
@@ -50,7 +53,19 @@ function mountCard(kind: string) {
     for (const fn of listeners) fn({ source, data });
   };
   const flush = () => new Promise((r) => setTimeout(r, 0));
-  return { sent, deliver, flush, root, frame, frameWin, docEl };
+  /** Click a fake element carrying these attributes (the handler walks up to root). */
+  const click = (attrs: Record<string, string>) => {
+    const el = {
+      disabled: false,
+      textContent: '',
+      title: '',
+      parentNode: root,
+      getAttribute: (n: string) => attrs[n] ?? null,
+    };
+    for (const fn of clicks) fn({ target: el, preventDefault() {} });
+    return el;
+  };
+  return { sent, deliver, flush, root, frame, frameWin, docEl, click };
 }
 
 async function initialized(kind: string, hostContext: Record<string, unknown> = {}) {
@@ -124,6 +139,37 @@ describe('card bridge', () => {
     card.deliver({ jsonrpc: '2.0', id: 'p1', method: 'ping' });
     card.deliver({ jsonrpc: '2.0', id: 't1', method: 'ui/resource-teardown', params: {} });
     expect(card.sent.filter((m) => m.id === 'p1' || m.id === 't1').map((m) => m.result)).toEqual([{}, {}]);
+  });
+
+  it('Open asks the host to open the sideboard://chat link, and nothing else', async () => {
+    const card = await initialized('fleet');
+    const before = card.sent.length;
+    const el = card.click({ 'data-act': 'open', 'data-chat-link': 'sideboard://chat/w1' });
+    const req = card.sent[before]!;
+    expect(req).toMatchObject({ method: 'ui/open-link', params: { url: 'sideboard://chat/w1' } });
+    expect(el.disabled).toBe(true);
+    card.deliver({ jsonrpc: '2.0', id: req.id, result: {} });
+    await card.flush();
+    expect(el.disabled).toBe(false);
+    expect(el.textContent).toBe('');
+  });
+
+  it('Open says so when the host refuses the link', async () => {
+    const card = await initialized('board');
+    const before = card.sent.length;
+    const el = card.click({ 'data-act': 'open', 'data-chat-link': 'sideboard://chat/t1' });
+    card.deliver({ jsonrpc: '2.0', id: card.sent[before]!.id, error: { code: -32000, message: 'scheme not allowed' } });
+    await card.flush();
+    expect(el.textContent).toBe('Can’t open');
+  });
+
+  it('Open will not send any other link, and data-href stays http(s) only', async () => {
+    const card = await initialized('board');
+    const before = card.sent.length;
+    card.click({ 'data-act': 'open', 'data-chat-link': 'sideboard://file/secret.txt' });
+    card.click({ 'data-href': 'sideboard://chat/t1' });
+    card.click({ 'data-href': 'javascript:alert(1)' });
+    expect(card.sent.slice(before).some((m) => m.method === 'ui/open-link')).toBe(false);
   });
 
   it('never calls server tools', async () => {

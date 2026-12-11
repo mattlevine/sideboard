@@ -234,6 +234,7 @@ import {
 } from '@sideboard-ai/core';
 import { closeTsServer, setupTsServer } from './tsserver';
 import { startDesktopHost, stopDesktopHost } from './desktop-host';
+import { installDeepLinks } from './deep-link';
 import { stopComputerUseBridge, syncComputerUseBridge, syncComputerUseFromPatch } from './computer-use-bridge';
 
 /** Walk up from `startDir` to the nearest `.git` (worktree root or repo checkout). */
@@ -262,6 +263,7 @@ if (!app.isPackaged && !process.env.SIDEBOARD_APP_DATA?.trim()) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+installDeepLinks(() => (showMainWindow(), mainWindow));
 let repoPath = '';
 const orch = getOrchestrator();
 {
@@ -523,8 +525,12 @@ function overlayCaffeinateOnIcon(base: Electron.NativeImage): Electron.NativeIma
   return nativeImage.createFromBitmap(bitmap, { width: size, height: size });
 }
 
+/** Show (or recreate: macOS keeps the app alive with no window) and focus the main window. */
 function showMainWindow(): void {
-  if (!mainWindow) createWindow();
+  if (!mainWindow) {
+    createWindow();
+    if (mainWindow) setupTsServer(mainWindow);
+  }
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
@@ -1999,20 +2005,14 @@ app.whenReady().then(async () => {
   armDesktopHostWatchers();
   syncCaffeinate();
   orch.listWorkspaces();
-  createWindow();
-  if (mainWindow) setupTsServer(mainWindow);
+  showMainWindow(); // A sideboard:// link during the awaits above may have made it already.
   bindRemoteHostActivity(syncCaffeinate);
   bindPhoneOpenFile((request) => showPhoneFile(mainWindow, request));
   bindPhoneOpenArtifact((request) => showPhoneArtifact(mainWindow, request));
   syncSlackListenDaemon();
   startRemoteHost();
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-      if (mainWindow) setupTsServer(mainWindow);
-    }
-  });
+  app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && showMainWindow());
 });
 
 app.on('window-all-closed', () => {

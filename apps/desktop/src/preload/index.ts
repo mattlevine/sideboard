@@ -389,6 +389,14 @@ const api: IpcApi = {
       ipcRenderer.removeListener('phone:open-artifact', handler);
     };
   },
+  onOpenChatLink: (listener) => {
+    const handler = (_event: IpcRendererEvent, chatId: string) => listener(chatId);
+    ipcRenderer.on('deep-link:chat', handler);
+    return () => {
+      ipcRenderer.removeListener('deep-link:chat', handler);
+    };
+  },
+  takeOpenChatLink: () => ipcRenderer.invoke('deep-link:take'),
   onThreadsChanged: (listener) => {
     const handler = () => listener();
     ipcRenderer.on('threads:changed', handler);

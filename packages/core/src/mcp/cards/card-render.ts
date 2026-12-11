@@ -29,6 +29,38 @@ var SB = (function () {
     return /^https?:\/\/[^\s"'<>]+$/i.test(String(u || ''));
   }
 
+  /**
+   * The Sideboard mark (desktop BrandMark): a tilted outline cube over the
+   * blue offset plate. Inline SVG, so the card's CSP needs no image domain.
+   */
+  var MARK = '<svg class="brand" viewBox="0 0 18 18" width="16" height="16" role="img" aria-label="Sideboard">' +
+    '<title>Sideboard</title>' +
+    '<rect x="4.25" y="4.25" width="11" height="11" rx="2.5" fill="#004070" transform="rotate(14 9.75 9.75)"/>' +
+    '<rect x="2.25" y="2.25" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" transform="rotate(14 7.75 7.75)"/>' +
+    '</svg>';
+
+  function brand() {
+    return MARK;
+  }
+
+  /** sideboard://chat/<id> for a chat id, or '' when the id is not a plain id. */
+  function chatLink(id) {
+    var s = String(id == null ? '' : id);
+    return /^[A-Za-z0-9_-]{1,128}$/.test(s) ? 'sideboard://chat/' + s : '';
+  }
+
+  /** The only non-http link a card opens: a Sideboard chat, by id. */
+  function isChatLink(u) {
+    return /^sideboard:\/\/chat\/[A-Za-z0-9_-]{1,128}$/.test(String(u || ''));
+  }
+
+  function openButton(id) {
+    var url = chatLink(id);
+    return url
+      ? '<button type="button" class="ghost" data-act="open" data-chat-link="' + esc(url) + '" title="Open this chat in Sideboard">Open</button>'
+      : '';
+  }
+
   function linkHtml(label, url) {
     if (!isHttpUrl(url)) return label;
     var u = esc(url);
@@ -164,7 +196,7 @@ var SB = (function () {
     var a = args || {};
     var type = String(a.type || 'markdown');
     var title = a.title ? esc(a.title) : 'Untitled';
-    var head = '<header class="bar"><span class="title">' + title + '</span>';
+    var head = '<header class="bar">' + MARK + '<span class="title">' + title + '</span>';
     if (type === 'log' && a.status) {
       head += '<span class="dot ' + esc(a.status) + '" title="' + esc(a.status) + '"></span>';
     }
@@ -246,8 +278,10 @@ var SB = (function () {
       ? '<a class="pill" href="' + esc(pr) + '" data-href="' + esc(pr) + '">' + esc(prLabel(pr)) + '</a>'
       : '';
     var reason = blocked ? '<div class="reason">' + esc(c.blockedReason) + '</div>' : '';
+    var open = c.kind === 'thread' ? openButton(c.id) : '';
+    var acts = open ? '<span class="acts">' + open + '</span>' : '';
     return '<li class="' + cls + '">' +
-      '<div class="row-main"><span class="mark">' + mark + '</span><span class="row-title">' + esc(cardTitle(c)) + '</span>' + prHtml + '</div>' +
+      '<div class="row-main"><span class="mark">' + mark + '</span><span class="row-title">' + esc(cardTitle(c)) + '</span>' + prHtml + acts + '</div>' +
       '<div class="row-meta">' + meta.join(' · ') + (tags ? ' ' + tags : '') + '</div>' +
       reason + '</li>';
   }
@@ -271,7 +305,7 @@ var SB = (function () {
     if (needs.length) summary.push(needs.length + ' need' + (needs.length === 1 ? 's' : '') + ' you');
     if (running) summary.push(running + ' running');
     summary.push(total + ' workspace' + (total === 1 ? '' : 's'));
-    var html = '<header class="bar"><span class="title">Sideboard</span><span class="muted">' + esc(summary.join(' · ')) + '</span></header>';
+    var html = '<header class="bar">' + MARK + '<span class="title">Sideboard</span><span class="muted">' + esc(summary.join(' · ')) + '</span></header>';
     if (!total) return html + '<p class="note">No open workspaces.</p>';
     if (needs.length) {
       html += '<section class="needs"><h3>Needs you</h3><ul>' + needs.map(function (n) {
@@ -301,6 +335,11 @@ var SB = (function () {
     return '<button type="button" class="ghost ask" data-act="ask" data-ask="' + esc(text) + '" title="Ask about it in this chat">Ask</button>';
   }
 
+  /** Row actions: Open in Sideboard, then Ask in this chat. */
+  function rowActs(title, id) {
+    return '<span class="acts">' + openButton(id) + askButton(title, id) + '</span>';
+  }
+
   function fleetRow(w, extra) {
     var blocked = !!w.blockedReason;
     var meta = [];
@@ -308,7 +347,7 @@ var SB = (function () {
     if (w.repo) meta.push(esc(w.repo));
     if (w.chats > 1) meta.push(esc(w.chats) + ' chats');
     return '<li class="row' + (blocked ? ' blocked' : '') + '">' +
-      '<div class="row-main"><span class="mark">' + urgencyMark(w.urgency, w.status) + '</span><span class="row-title">' + esc(w.title) + '</span>' + askButton(w.title, w.id) + '</div>' +
+      '<div class="row-main"><span class="mark">' + urgencyMark(w.urgency, w.status) + '</span><span class="row-title">' + esc(w.title) + '</span>' + rowActs(w.title, w.id) + '</div>' +
       (meta.length ? '<div class="row-meta">' + meta.join(' · ') + '</div>' : '') +
       (blocked ? '<div class="reason">' + esc(w.blockedReason) + '</div>' : '') + '</li>';
   }
@@ -339,7 +378,7 @@ var SB = (function () {
     if (running) summary.push(running + ' running');
     summary.push(orgs.length + ' orchestrator' + (orgs.length === 1 ? '' : 's'));
     summary.push(workspaces + ' workspace' + (workspaces === 1 ? '' : 's'));
-    var html = '<header class="bar"><span class="title">Sideboard fleet</span><span class="muted">' + esc(summary.join(' · ')) + '</span></header>';
+    var html = '<header class="bar">' + MARK + '<span class="title">Sideboard fleet</span><span class="muted">' + esc(summary.join(' · ')) + '</span></header>';
     if (!orgs.length && !unowned.length) return html + '<p class="note">No orchestrators or open workspaces.</p>';
     if (needs.length) {
       html += '<section class="needs"><h3>Needs you</h3><ul>' + needs.map(function (n) { return fleetRow(n, n.extra); }).join('') + '</ul></section>';
@@ -356,7 +395,7 @@ var SB = (function () {
         '<div class="org-head"><span class="mark">' + (o.urgency === 'blocked' ? '' : urgencyMark(o.urgency, o.status)) + '</span>' +
         '<span class="org-name">' + (depth ? '↳ ' : '') + esc(o.name) + '</span>' +
         (bits.length ? '<span class="org-tag">' + esc(bits.join(' · ')) + '</span>' : '') +
-        askButton(o.name, o.id) + '</div>' +
+        rowActs(o.name, o.id) + '</div>' +
         (o.goal ? '<div class="org-goal">' + esc(o.goal) + '</div>' : '') +
         (own.length ? '<ul>' + own.map(function (w) { return fleetRow(w); }).join('') + '</ul>' : '') + '</section>';
     });
@@ -370,7 +409,7 @@ var SB = (function () {
   /** ask_user card: options per question, one Send button. */
   function question(args) {
     var qs = (args && args.questions) || [];
-    var html = '';
+    var html = '<header class="bar">' + MARK + '<span class="title">' + (qs.length === 1 ? 'Question' : esc(qs.length) + ' questions') + '</span><span class="muted">Sideboard</span></header>';
     qs.forEach(function (q, qi) {
       var type = q.multiSelect ? 'checkbox' : 'radio';
       html += '<fieldset class="q" data-q="' + qi + '"><legend>';
@@ -413,6 +452,9 @@ var SB = (function () {
   return {
     esc: esc,
     isHttpUrl: isHttpUrl,
+    brand: brand,
+    chatLink: chatLink,
+    isChatLink: isChatLink,
     inline: inline,
     md: md,
     artifact: artifact,

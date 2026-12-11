@@ -51,9 +51,11 @@ body { margin: 0; }
 body { font: 13px/1.5 var(--sb-font); color: var(--sb-text); }
 #root { padding: 12px 14px; }
 .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-height: 24px; }
+.brand { flex: none; color: var(--sb-text); }
 .title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .muted, .more { color: var(--sb-text-2); font-size: 12px; }
-.bar .muted { margin-right: auto; white-space: nowrap; }
+.bar .title { flex: none; max-width: 60%; }
+.bar .muted { flex: 0 1 auto; min-width: 0; margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .note { color: var(--sb-text-2); margin: 4px 0; }
 .note.error, .status.error { color: var(--sb-danger); }
 a { color: var(--sb-accent); text-decoration: none; }
@@ -119,10 +121,11 @@ fieldset.q legend { padding: 0; margin-bottom: 6px; }
 .org-tag { color: var(--sb-text-2); font-size: 12px; white-space: nowrap; margin-right: auto; }
 .org-goal { color: var(--sb-text-2); font-size: 12px; padding: 0 8px 2px 22px; }
 .org ul { margin-top: 2px; }
-.org-head .ask { margin-left: auto; }
-.org-tag + .ask { margin-left: 0; }
-button.ask { flex: none; font-size: 12px; padding: 0 8px; opacity: 0; }
-.row:hover button.ask, .org-head:hover button.ask, button.ask:focus-visible, button.ask:disabled { opacity: 1; }
+.acts { display: inline-flex; flex: none; gap: 2px; }
+.org-head .acts { margin-left: auto; }
+.org-tag + .acts { margin-left: 0; }
+.acts button { flex: none; font-size: 12px; padding: 0 8px; opacity: 0; }
+.row:hover .acts button, .org-head:hover .acts button, .acts button:focus-visible, .acts button:disabled { opacity: 1; }
 .actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .status { color: var(--sb-text-2); font-size: 12px; margin-right: auto; }
 `;

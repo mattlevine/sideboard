@@ -149,6 +149,21 @@ describe('board card', () => {
     expect(out).toContain('class="dot running"');
   });
 
+  it('gives workspace rows an Open link to the chat in Sideboard, and nothing else', () => {
+    const out = SB.board({
+      columns: {
+        review: [
+          { kind: 'thread', id: 't-1', title: 'Cards' },
+          { kind: 'thread', id: 'bad id"><b>', title: 'Odd' },
+          { kind: 'pr', number: 7, title: 'PR', url: 'https://github.com/o/r/pull/7' },
+        ],
+      },
+    });
+    expect(out).toContain('data-act="open" data-chat-link="sideboard://chat/t-1"');
+    expect(out.split('data-act="open"').length - 1).toBe(1);
+    expect(out).not.toContain('<b>');
+  });
+
   it('says so when there are no open workspaces', () => {
     expect(SB.board({ columns: {} })).toContain('No open workspaces.');
   });
@@ -192,6 +207,14 @@ describe('fleet card', () => {
     expect(out).toContain('data-ask="Tell me where the Sideboard chat “Fix &lt;b&gt;scroll&lt;/b&gt;” stands (chat id u1)."');
   });
 
+  it('gives orchestrators and workspaces an Open link next to Ask', () => {
+    const out = SB.fleet(data);
+    for (const id of ['o1', 'o2', 'w1', 'w2', 'u1']) {
+      expect(out).toContain('data-chat-link="sideboard://chat/' + id + '"');
+    }
+    expect(out.indexOf('data-chat-link="sideboard://chat/u1"')).toBeLessThan(out.indexOf('(chat id u1)'));
+  });
+
   it('says so when there is nothing', () => {
     expect(SB.fleet({ fleet: [] })).toContain('No orchestrators or open workspaces.');
   });
@@ -219,6 +242,29 @@ describe('question card', () => {
     expect(SB.answerText(args, [['OAuth'], ['  ']])).toBe('');
     expect(SB.answerText(args, [['OAuth'], ['Today', 'Later']])).toBe('Auth: OAuth\nShip?: Today, Later');
     expect(SB.answerText({ questions: [args.questions[0]] }, [['Token']])).toBe('Token');
+  });
+});
+
+describe('chat links', () => {
+  it('builds and accepts only sideboard://chat/<plain id>', () => {
+    expect(SB.chatLink('abc_1-2')).toBe('sideboard://chat/abc_1-2');
+    expect(SB.chatLink('a/b')).toBe('');
+    expect(SB.chatLink('')).toBe('');
+    expect(SB.isChatLink('sideboard://chat/abc')).toBe(true);
+    expect(SB.isChatLink('sideboard://file/a.ts')).toBe(false);
+    expect(SB.isChatLink('sideboard://chat/a?x=1')).toBe(false);
+    expect(SB.isChatLink('javascript:alert(1)')).toBe(false);
+  });
+});
+
+describe('branding', () => {
+  it('puts the inline Sideboard mark in every card header', () => {
+    const mark = 'aria-label="Sideboard"';
+    expect(SB.artifact({ type: 'markdown', title: 'Notes', content: 'x' })).toContain(mark);
+    expect(SB.board({ columns: {} })).toContain(mark);
+    expect(SB.fleet({ fleet: [] })).toContain(mark);
+    expect(SB.question({ questions: [{ question: 'Q?', options: [{ label: 'A' }] }] })).toContain(mark);
+    expect(SB.brand()).not.toMatch(/href|src=/);
   });
 });
 

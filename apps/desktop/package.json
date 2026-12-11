@@ -72,6 +72,14 @@
   "build": {
     "appId": "ai.sideboard.app",
     "productName": "Sideboard",
+    "protocols": [
+      {
+        "name": "Sideboard",
+        "schemes": [
+          "sideboard"
+        ]
+      }
+    ],
     "directories": {
       "output": "release"
     },
