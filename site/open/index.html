@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- Opens sideboard://chat/<id> for apps that only open https links (Claude
+     desktop cards). The chat id is after the #, so it is never sent to a
+     server. Keep this page free of analytics and third-party scripts: they
+     can read the #. See docs/system/architecture.md ("sideboard:// from
+     other apps"). -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Open in Sideboard</title>
+<meta name="theme-color" content="#09090b">
+<link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/styles.css?v=20261106-1">
+</head>
+<body>
+<main style="max-width:520px;margin:0 auto;padding:120px 32px;text-align:center">
+<h1 id="title" style="font-weight:700;font-size:32px;line-height:1.2;letter-spacing:-.02em;margin:0 0 12px">Open in Sideboard</h1>
+<p id="note" style="font-size:16px;line-height:1.6;color:#b3bcc4;margin:0 0 28px">This page opens a chat in the Sideboard app on your Mac.</p>
+<p id="action" hidden><a class="btn btn-primary" id="open" href="#">Open Sideboard</a></p>
+<p style="font-size:14px;line-height:1.6;color:#8b949c;margin:28px 0 0">Needs Sideboard 0.1.384 or later. <a href="https://download.sideboard.build/Sideboard-latest-arm64.dmg" rel="noreferrer">Download for Mac</a></p>
+</main>
+<script>
+(function () {
+  var match = /^#chat\/([A-Za-z0-9_-]{1,128})$/.exec(window.location.hash);
+  var note = document.getElementById('note');
+  if (!match) {
+    note.textContent = 'This link has no chat in it. Open Sideboard and find the chat there.';
+    return;
+  }
+  var url = 'sideboard://chat/' + match[1];
+  document.getElementById('open').href = url;
+  document.getElementById('action').hidden = false;
+  note.textContent = 'Your browser may ask before it opens Sideboard. You can close this tab afterwards.';
+  window.location.href = url;
+})();
+</script>
+</body>
+</html>

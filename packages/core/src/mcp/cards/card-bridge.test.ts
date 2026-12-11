@@ -151,16 +151,39 @@ describe('card bridge', () => {
     card.deliver({ jsonrpc: '2.0', id: req.id, result: {} });
     await card.flush();
     expect(el.disabled).toBe(false);
-    expect(el.textContent).toBe('');
+    expect(el.textContent).toBe('Open');
+    expect(card.sent.slice(before).filter((m) => m.method === 'ui/open-link')).toHaveLength(1);
   });
 
-  it('Open says so when the host refuses the link', async () => {
+  it('Open goes through the https page when the host only opens https links', async () => {
+    const card = await initialized('board');
+    const before = card.sent.length;
+    const el = card.click({ 'data-act': 'open', 'data-chat-link': 'sideboard://chat/t1' });
+    // Claude desktop: not an error response, a result with isError.
+    card.deliver({ jsonrpc: '2.0', id: card.sent[before]!.id, result: { isError: true } });
+    await card.flush();
+    const web = card.sent[before + 1]!;
+    expect(web).toMatchObject({
+      method: 'ui/open-link',
+      params: { url: 'https://www.sideboard.build/open/#chat/t1' },
+    });
+    expect(el.disabled).toBe(true);
+    card.deliver({ jsonrpc: '2.0', id: web.id, result: { isError: false } });
+    await card.flush();
+    expect(el.disabled).toBe(false);
+    expect(el.textContent).toBe('Open');
+  });
+
+  it('Open says so when the host refuses both links, and can be tried again', async () => {
     const card = await initialized('board');
     const before = card.sent.length;
     const el = card.click({ 'data-act': 'open', 'data-chat-link': 'sideboard://chat/t1' });
     card.deliver({ jsonrpc: '2.0', id: card.sent[before]!.id, error: { code: -32000, message: 'scheme not allowed' } });
     await card.flush();
+    card.deliver({ jsonrpc: '2.0', id: card.sent[before + 1]!.id, result: { isError: true } });
+    await card.flush();
     expect(el.textContent).toBe('Can’t open');
+    expect(el.disabled).toBe(false);
   });
 
   it('Open will not send any other link, and data-href stays http(s) only', async () => {
