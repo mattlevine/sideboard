@@ -2,6 +2,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
 import { createClippedMcpServer } from '../wrap-mcp-tools.js';
+import { registerOrgTools } from '../org-tools.js';
+import type { Thread } from '../../types/thread.js';
 import { registerAskUserTool, registerPresentArtifactTool, registerPresentSchemaTool } from '../present-tools.js';
 import {
   attachSideboardCard,
@@ -24,6 +26,19 @@ async function connect(opts: { outside: boolean; rendersCards: boolean; asked?: 
   if (opts.outside) registerSideboardCardResources(server);
   registerPresentArtifactTool(server, new Set(['present_artifact']), opts.outside);
   registerPresentSchemaTool(server, opts.outside);
+  const threads = [
+    { id: 'o1', title: 'Relay', status: 'idle', sourceType: 'orchestration', sourceRef: 'Ship relay', repoPath: '__global__', worktreePath: '', parentThreadId: null, createdAt: '2026-12-01T00:00:01Z', agent: 'claude', agentBlock: null, lastError: null, messages: [] },
+    { id: 'w1', title: 'Owned', status: 'idle', sourceType: 'branch', sourceRef: 'b', repoPath: '/r/app', worktreePath: '/wt/w1', parentThreadId: 'o1', createdAt: '2026-12-01T00:00:02Z', agent: 'claude', agentBlock: null, lastError: null, messages: [] },
+    { id: 'u1', title: 'Mine from Claude', status: 'idle', sourceType: 'branch', sourceRef: 'b', repoPath: '/r/app', worktreePath: '/wt/u1', parentThreadId: null, createdAt: '2026-12-01T00:00:03Z', agent: 'claude', agentBlock: null, lastError: null, messages: [] },
+  ] as unknown as Thread[];
+  registerOrgTools(server, {
+    getThread: (id) => threads.find((t) => t.id === id),
+    getThreads: () => threads,
+    outside: opts.outside,
+    createChat: () => {
+      throw new Error('not in this test');
+    },
+  });
   const board = server.tool('list_board', 'board', {}, async () => ({ content: [{ type: 'text', text: '{}' }] }));
   if (opts.outside) attachSideboardCard(board, 'board');
   const client = new Client(
@@ -132,4 +147,21 @@ describe('Sideboard cards over MCP', () => {
     expect(text).toContain('Sideboard’s composer');
     expect(asked).toEqual([questions]);
   });
+
+  it('list_org: outside callers also get unowned workspaces and the fleet card', async () => {
+    const outside = await connect({ outside: true, rendersCards: true });
+    const tool = (await outside.listTools()).tools.find((t) => t.name === 'list_org');
+    expect(tool?._meta).toMatchObject({ ui: { resourceUri: SIDEBOARD_CARD_URIS.fleet } });
+    const text = (await outside.callTool({ name: 'list_org', arguments: {} })) as { content: Array<{ text: string }> };
+    const body = JSON.parse(text.content[0]!.text) as { fleet: Array<{ workspaces: Array<{ title: string }> }>; unowned: Array<{ title: string; repo: string }> };
+    expect(body.fleet[0]!.workspaces.map((w) => w.title)).toEqual(['Owned']);
+    expect(body.unowned).toEqual([expect.objectContaining({ title: 'Mine from Claude', repo: 'app' })]);
+
+    const inside = await connect({ outside: false, rendersCards: true });
+    const insideBody = JSON.parse(
+      ((await inside.callTool({ name: 'list_org', arguments: {} })) as { content: Array<{ text: string }> }).content[0]!.text,
+    ) as Record<string, unknown>;
+    expect(insideBody.unowned).toBeUndefined();
+  });
 });
+

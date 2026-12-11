@@ -48,7 +48,9 @@ function orchWithChildren(parentId: string, children: ChildFixture[]) {
   }));
   const orch = {
     getThread(id: string) {
-      if (id === parentId) return { id: parentId, agent: 'claude' as const, parentThreadId: null };
+      if (id === parentId) {
+        return { id: parentId, agent: 'claude' as const, parentThreadId: null, sourceType: 'orchestration' as const, repoPath: '__global__', status: 'idle' as const };
+      }
       return children.find((t) => t.id === id) ?? null;
     },
     getThreads() {
@@ -138,4 +140,28 @@ describe('createOrchChildThread cap', () => {
     expect(result.ok).toBe(true);
     expect(createThread).toHaveBeenCalledOnce();
   });
+
+  it('drops a parent that is not an orchestrator (a worktree chat owns no workspaces)', async () => {
+    isolateSettings();
+    const createThread = vi.fn(async () => ({
+      id: 'created', title: 'Created', branchName: 'b', worktreePath: undefined, agent: 'claude' as const,
+      model: null, status: 'idle' as const, cowboy: false, parentThreadId: null, tags: [] as string[],
+    }));
+    const orch = {
+      getThread: (id: string) =>
+        id === 'wt-chat' ? { id, agent: 'claude' as const, parentThreadId: null, sourceType: 'branch' as const, repoPath: '/tmp/repo', status: 'idle' as const } : null,
+      getThreads: () => [],
+      createThread,
+    } as unknown as ReturnType<typeof getOrchestrator>;
+    const result = await createOrchChildThread(
+      orch,
+      { sourceType: 'branch', sourceRef: 'main', repoPath: '/tmp/repo', parentChatId: 'wt-chat' },
+      resolveNewThreadOptions,
+      undefined,
+    );
+    expect(result.ok).toBe(true);
+    expect(createThread).toHaveBeenCalledWith(expect.objectContaining({ parentThreadId: null }));
+    expect(result.text).toContain('not a live orchestrator');
+  });
 });
+

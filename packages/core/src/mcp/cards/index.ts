@@ -20,12 +20,14 @@ export const MCP_APP_EXTENSION_ID = 'io.modelcontextprotocol/ui';
 export const SIDEBOARD_CARD_URIS: Record<SideboardCardKind, string> = {
   artifact: 'ui://sideboard/artifact',
   board: 'ui://sideboard/board',
+  fleet: 'ui://sideboard/fleet',
   question: 'ui://sideboard/question',
 };
 
 const CARD_DESCRIPTIONS: Record<SideboardCardKind, string> = {
   artifact: 'A document or log from present_artifact, shown inline',
   board: 'Sideboard workspaces by stage, with what needs you first',
+  fleet: 'Sideboard orchestrators and the workspaces each owns, with what needs you first',
   question: 'An ask_user question with a Send answer button',
 };
 

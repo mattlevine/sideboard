@@ -176,17 +176,9 @@ function orchestratorChains(byId: Map<string, FleetThread>): { chains: Map<strin
  */
 export function buildFleet(threads: readonly FleetThread[]): FleetOrchestrator[] {
   const byId = withForwardLinks(threads);
-  const find = (id: string) => byId.get(id);
   const { chains, headOf } = orchestratorChains(byId);
 
-  const workspaceChats = new Map<string, FleetThread[]>(); // headId → chats
-  for (const t of byId.values()) {
-    if (!live(t) || isFleetOrchestratorThread(t)) continue;
-    const r = resolveOrchestratorAncestor(t, find);
-    const owner = r.ok || r.reason === 'archived' ? headOf.get(r.orchestrator.id) : undefined;
-    if (!owner || !chains.has(owner)) continue;
-    workspaceChats.set(owner, [...(workspaceChats.get(owner) ?? []), t]);
-  }
+  const { owned: workspaceChats } = assignWorkspaceChats(byId, chains, headOf);
 
   const out: FleetOrchestrator[] = [];
   for (const chain of chains.values()) {
@@ -216,6 +208,39 @@ export function buildFleet(threads: readonly FleetThread[]): FleetOrchestrator[]
   }
   const headCreated = (n: FleetOrchestrator) => byId.get(n.chainIds[0]!)!;
   return out.sort((a, b) => byCreated(headCreated(a), headCreated(b)));
+}
+
+/** Live workspace chats by owning orchestrator chain head, and the ones no live orchestrator owns. */
+function assignWorkspaceChats(
+  byId: Map<string, FleetThread>,
+  chains: Map<string, unknown>,
+  headOf: Map<string, string>,
+): { owned: Map<string, FleetThread[]>; unowned: FleetThread[] } {
+  const find = (id: string) => byId.get(id);
+  const owned = new Map<string, FleetThread[]>(); // headId → chats
+  const unowned: FleetThread[] = [];
+  for (const t of byId.values()) {
+    if (!live(t) || isFleetOrchestratorThread(t)) continue;
+    const r = resolveOrchestratorAncestor(t, find);
+    const owner = r.ok || r.reason === 'archived' ? headOf.get(r.orchestrator.id) : undefined;
+    if (!owner || !chains.has(owner)) {
+      unowned.push(t);
+      continue;
+    }
+    owned.set(owner, [...(owned.get(owner) ?? []), t]);
+  }
+  return { owned, unowned };
+}
+
+/**
+ * Workspaces no live orchestrator owns (started from the sidebar, the Board,
+ * or a caller with no Sideboard chat). `buildFleet` leaves them out; the
+ * outside fleet view lists them so nothing that caller started disappears.
+ */
+export function buildUnownedWorkspaces(threads: readonly FleetThread[]): FleetWorkspace[] {
+  const byId = withForwardLinks(threads);
+  const { chains, headOf } = orchestratorChains(byId);
+  return groupWorkspaces(assignWorkspaceChats(byId, chains, headOf).unowned);
 }
 
 function groupWorkspaces(chats: FleetThread[]): FleetWorkspace[] {

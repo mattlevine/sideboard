@@ -11,6 +11,7 @@ type SB = {
   artifact(args: Record<string, unknown>, canExpand?: boolean): string;
   artifactDoc(type: string, content: string): string;
   board(data: unknown): string;
+  fleet(data: unknown): string;
   question(args: unknown): string;
   answerText(args: unknown, picks: string[][]): string;
 };
@@ -153,6 +154,49 @@ describe('board card', () => {
   });
 });
 
+describe('fleet card', () => {
+  const data = {
+    fleet: [
+      {
+        id: 'o1', name: 'Relay orchestrator', goal: 'Ship the phone relay', status: 'idle', urgency: 'idle',
+        pendingNotes: 2, runFrom: 'Claude', you: true,
+        workspaces: [
+          { id: 'w1', title: 'Login flow', status: 'idle', urgency: 'blocked', blockedReason: 'Pick OAuth or token', chats: 1 },
+          { id: 'w2', title: 'Retry backoff', status: 'running', urgency: 'running', chats: 2 },
+        ],
+      },
+      { id: 'o2', name: 'Reviews orchestrator', status: 'error', urgency: 'blocked', blockedReason: 'Crashed', reportsTo: 'o1', depth: 1, workspaces: [] },
+    ],
+    unowned: [{ id: 'u1', title: 'Fix <b>scroll</b>', status: 'idle', urgency: 'idle', chats: 1, repo: 'sideboard' }],
+  };
+
+  it('puts what needs you first, then each orchestrator, then unowned workspaces', () => {
+    const out = SB.fleet(data);
+    expect(out).toContain('2 need you · 1 running · 2 orchestrators · 3 workspaces');
+    const needs = out.indexOf('Needs you');
+    expect(needs).toBeGreaterThan(-1);
+    expect(needs).toBeLessThan(out.indexOf('org-name'));
+    expect(out).toContain('Pick OAuth or token');
+    expect(out).toContain('Crashed');
+    expect(out).toContain('run from Claude · this chat · 2 waiting');
+    expect(out).toContain('↳ Reviews orchestrator');
+    expect(out).toContain('Not under an orchestrator');
+    expect(out).toContain('Fix &lt;b&gt;scroll&lt;/b&gt;');
+    // The blocked workspace is listed once, under Needs you.
+    expect(out.split('row-title">Login flow').length - 1).toBe(1);
+  });
+
+  it('gives each row an Ask button that only carries an escaped message', () => {
+    const out = SB.fleet(data);
+    expect(out).toContain('data-act="ask"');
+    expect(out).toContain('data-ask="Tell me where the Sideboard chat “Fix &lt;b&gt;scroll&lt;/b&gt;” stands (chat id u1)."');
+  });
+
+  it('says so when there is nothing', () => {
+    expect(SB.fleet({ fleet: [] })).toContain('No orchestrators or open workspaces.');
+  });
+});
+
 describe('question card', () => {
   const args = {
     questions: [
@@ -180,7 +224,7 @@ describe('question card', () => {
 
 describe('card document', () => {
   it('closes its one script element once, and puts the kind on <html>', () => {
-    for (const kind of ['artifact', 'board', 'question'] as const) {
+    for (const kind of ['artifact', 'board', 'fleet', 'question'] as const) {
       const html = sideboardCardHtml(kind);
       expect(html).toContain(`data-card="${kind}"`);
       expect(html.match(/<\/script/gi)?.length).toBe(1);

@@ -289,6 +289,83 @@ var SB = (function () {
     return html;
   }
 
+  function urgencyMark(u, status) {
+    if (u === 'running' || status === 'running') return '<span class="dot running" title="Running"></span>';
+    if (status === 'queued') return '<span class="dot queued" title="Queued"></span>';
+    if (status === 'error' || status === 'broken') return '<span class="dot failed" title="Error"></span>';
+    return '';
+  }
+
+  function askButton(title, id) {
+    var text = 'Tell me where the Sideboard chat “' + String(title || 'Untitled') + '” stands (chat id ' + String(id) + ').';
+    return '<button type="button" class="ghost ask" data-act="ask" data-ask="' + esc(text) + '" title="Ask about it in this chat">Ask</button>';
+  }
+
+  function fleetRow(w, extra) {
+    var blocked = !!w.blockedReason;
+    var meta = [];
+    if (extra) meta.push(esc(extra));
+    if (w.repo) meta.push(esc(w.repo));
+    if (w.chats > 1) meta.push(esc(w.chats) + ' chats');
+    return '<li class="row' + (blocked ? ' blocked' : '') + '">' +
+      '<div class="row-main"><span class="mark">' + urgencyMark(w.urgency, w.status) + '</span><span class="row-title">' + esc(w.title) + '</span>' + askButton(w.title, w.id) + '</div>' +
+      (meta.length ? '<div class="row-meta">' + meta.join(' · ') + '</div>' : '') +
+      (blocked ? '<div class="reason">' + esc(w.blockedReason) + '</div>' : '') + '</li>';
+  }
+
+  /** Fleet card from list_org JSON ({ fleet, unowned? }): what needs you, then each orchestrator and its workspaces. */
+  function fleet(data) {
+    var d = data || {};
+    var orgs = d.fleet || [];
+    var unowned = d.unowned || [];
+    var needs = [];
+    var running = 0;
+    var workspaces = unowned.length;
+    orgs.forEach(function (o) {
+      if (o.urgency === 'blocked') needs.push({ title: o.name, id: o.id, urgency: o.urgency, status: o.status, blockedReason: o.blockedReason || 'Waiting on you', extra: 'Orchestrator' });
+      if (o.urgency === 'running') running++;
+      (o.workspaces || []).forEach(function (w) {
+        workspaces++;
+        if (w.urgency === 'running') running++;
+        if (w.urgency === 'blocked') needs.push({ title: w.title, id: w.id, urgency: w.urgency, status: w.status, blockedReason: w.blockedReason || 'Waiting on you', chats: w.chats, extra: o.name });
+      });
+    });
+    unowned.forEach(function (w) {
+      if (w.urgency === 'running') running++;
+      if (w.urgency === 'blocked') needs.push({ title: w.title, id: w.id, urgency: w.urgency, status: w.status, blockedReason: w.blockedReason || 'Waiting on you', chats: w.chats, repo: w.repo });
+    });
+    var summary = [];
+    if (needs.length) summary.push(needs.length + ' need' + (needs.length === 1 ? 's' : '') + ' you');
+    if (running) summary.push(running + ' running');
+    summary.push(orgs.length + ' orchestrator' + (orgs.length === 1 ? '' : 's'));
+    summary.push(workspaces + ' workspace' + (workspaces === 1 ? '' : 's'));
+    var html = '<header class="bar"><span class="title">Sideboard fleet</span><span class="muted">' + esc(summary.join(' · ')) + '</span></header>';
+    if (!orgs.length && !unowned.length) return html + '<p class="note">No orchestrators or open workspaces.</p>';
+    if (needs.length) {
+      html += '<section class="needs"><h3>Needs you</h3><ul>' + needs.map(function (n) { return fleetRow(n, n.extra); }).join('') + '</ul></section>';
+    }
+    orgs.forEach(function (o) {
+      var depth = Math.max(0, Math.min(4, Number(o.depth || 0)));
+      var bits = [];
+      if (o.runFrom) bits.push('run from ' + o.runFrom);
+      if (o.you) bits.push('this chat');
+      if (o.pendingNotes) bits.push(o.pendingNotes + ' waiting');
+      var own = (o.workspaces || []).filter(function (w) { return w.urgency !== 'blocked'; });
+      html += '<section class="org" style="margin-left:' + (depth * 14) + 'px">' +
+        '<div class="org-head"><span class="mark">' + (o.urgency === 'blocked' ? '' : urgencyMark(o.urgency, o.status)) + '</span>' +
+        '<span class="org-name">' + (depth ? '↳ ' : '') + esc(o.name) + '</span>' +
+        (bits.length ? '<span class="org-tag">' + esc(bits.join(' · ')) + '</span>' : '') +
+        askButton(o.name, o.id) + '</div>' +
+        (o.goal ? '<div class="org-goal">' + esc(o.goal) + '</div>' : '') +
+        (own.length ? '<ul>' + own.map(function (w) { return fleetRow(w); }).join('') + '</ul>' : '') + '</section>';
+    });
+    var calm = unowned.filter(function (w) { return w.urgency !== 'blocked'; });
+    if (calm.length) {
+      html += '<section><h3>Not under an orchestrator</h3><ul>' + calm.map(function (w) { return fleetRow(w); }).join('') + '</ul></section>';
+    }
+    return html;
+  }
+
   /** ask_user card: options per question, one Send button. */
   function question(args) {
     var qs = (args && args.questions) || [];
@@ -340,6 +417,7 @@ var SB = (function () {
     artifact: artifact,
     artifactDoc: artifactDoc,
     board: board,
+    fleet: fleet,
     question: question,
     answerText: answerText,
     errorNote: errorNote

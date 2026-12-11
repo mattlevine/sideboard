@@ -14,7 +14,7 @@ import {
 } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
 import { createGlobalChat, GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
-import { registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
+import { chatOwnedByOrchestrator, registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import { sideboardMcpProfile, SIDEBOARD_THREAD_ID_ENV, shouldRegisterMcpWaitForTurn, worktreeMcpToolNames } from './profile.js';
 import {
@@ -165,6 +165,9 @@ export async function startMcpServer(): Promise<void> {
   // Sideboard's MCP App cards so hosts that render them show UI inline.
   const outside = outsideSideboardChat();
   if (outside) registerSideboardCardResources(server);
+  /** The orchestrator this caller acts as: its Sideboard chat's env id. */
+  const callerOrchestratorId = (): string | undefined =>
+    process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID?.trim() || undefined;
   // Worktree profile: present_* / ask_user / wait_for_job / stop_job /
   // list_run_scripts / run_dev_script / stop_dev_script / get_run_log /
   // notify_orchestrator / viewer context + Account issue tools
@@ -878,7 +881,7 @@ export async function startMcpServer(): Promise<void> {
         ),
     },
     async (args) => {
-      const result = await createOrchChildThread(orch, args, resolveNewThreadOptions);
+      const result = await createOrchChildThread(orch, args, resolveNewThreadOptions, callerOrchestratorId());
       return {
         content: [{ type: 'text', text: result.text }],
         ...(result.ok ? {} : { isError: true }),
@@ -891,6 +894,7 @@ export async function startMcpServer(): Promise<void> {
     getThread: (id) => orch.getThread(id),
     getThreads: (includeArchived) => orch.getThreads(includeArchived),
     callerId: process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID,
+    outside,
     createChat: (opts) => createGlobalChat(opts),
     send: (id, prompt) => orch.send(id, prompt, { followUp: 'join' }),
   });
@@ -1040,13 +1044,23 @@ export async function startMcpServer(): Promise<void> {
         followUp: force_stop ? 'steer' : 'join',
       });
       // Another orchestrator's workspace (or a peer orchestrator): say whose, so the caller can note the owner instead.
-      const ownedBy = sendToChatOwnedBy(orch.getThreads(true), process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID, thread.id);
+      const callerId = callerOrchestratorId();
+      const ownedBy = callerId
+        ? sendToChatOwnedBy(orch.getThreads(true), callerId, thread.id)
+        : outside
+          ? chatOwnedByOrchestrator(orch.getThreads(true), thread.id)
+          : null;
+      const ownedByNote = !ownedBy
+        ? null
+        : callerId
+          ? `This chat belongs to ${ownedBy.title}. Next time leave its owner a note (note_orchestrator) unless the user asked you to act on it.`
+          : `This chat belongs to ${ownedBy.title}, which may also be steering it. Tell the person, and send it only what they asked for.`;
       return mcpJson({
         id: thread.id,
         status: thread.status,
         queueLength: thread.queue.length,
         forceStopped: Boolean(force_stop),
-        ...(ownedBy ? { ownedBy, ownedByNote: `This chat belongs to ${ownedBy.title}. Next time leave its owner a note (note_orchestrator) unless the user asked you to act on it.` } : {}),
+        ...(ownedBy ? { ownedBy, ownedByNote } : {}),
       });
     },
   );

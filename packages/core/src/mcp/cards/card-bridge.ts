@@ -8,8 +8,8 @@
  *   opaque origin) may only report its height. Nothing it posts reaches the
  *   host bridge through this card.
  * - The only things a card asks the host for: open an http(s) link, go full
- *   screen, report its size, and (question card, after a Send click) post the
- *   chosen answer as a chat message. It never calls server tools.
+ *   screen, report its size, and post a chat message after a click (question
+ *   card Send answer; fleet card Ask). It never calls server tools.
  */
 export const CARD_BRIDGE_JS = String.raw`
 (function () {
@@ -103,13 +103,19 @@ export const CARD_BRIDGE_JS = String.raw`
       reportSize();
       return;
     }
-    if (KIND === 'board') {
+    if (KIND === 'board' || KIND === 'fleet') {
       var text = resultText(result);
       var data = null;
       try { data = JSON.parse(text); } catch (e) { data = null; }
-      root.innerHTML = data && data.columns
-        ? SB.board(data)
-        : SB.errorNote('This board is too large to draw here. The text result has it.');
+      if (KIND === 'board') {
+        root.innerHTML = data && data.columns
+          ? SB.board(data)
+          : SB.errorNote('This board is too large to draw here. The text result has it.');
+      } else {
+        root.innerHTML = data && data.fleet
+          ? SB.fleet(data)
+          : SB.errorNote('This fleet is too large to draw here. The text result has it.');
+      }
       reportSize();
     }
   }
@@ -164,6 +170,19 @@ export const CARD_BRIDGE_JS = String.raw`
     }, failed);
   }
 
+  /** Fleet row Ask: one click posts a question about that chat into this chat. Nothing else changes. */
+  function askAbout(btn) {
+    var text = btn.getAttribute('data-ask') || '';
+    if (!text || btn.disabled) return;
+    btn.disabled = true;
+    request('ui/message', { role: 'user', content: [{ type: 'text', text: text }] }).then(function (r) {
+      btn.textContent = r && r.isError ? 'Not sent' : 'Asked';
+    }, function () {
+      btn.disabled = false;
+      btn.textContent = 'Not sent';
+    });
+  }
+
   if (root) {
     root.addEventListener('click', function (ev) {
       var el = ev.target;
@@ -179,6 +198,7 @@ export const CARD_BRIDGE_JS = String.raw`
       }
       var act = el.getAttribute('data-act');
       if (act === 'send') sendAnswer();
+      if (act === 'ask') askAbout(el);
       if (act === 'expand') {
         request('ui/request-display-mode', { mode: 'fullscreen' }).then(function (r) {
           if (r && r.mode) applyContext({ displayMode: r.mode });

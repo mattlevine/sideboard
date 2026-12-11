@@ -10,10 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - When Claude desktop (the Code tab or chat) or Codex desktop runs Sideboard's MCP server, three tools show cards in that chat. `present_artifact` shows the document inline (HTML and SVG in a sandboxed frame, markdown and logs drawn in the card). `list_board` shows your workspaces by stage, with what needs you first and links to each pull request. `ask_user` shows the question with its options and a Send answer button. Inside Sideboard nothing changes.
+- From Claude or Codex, `list_org` is a fleet card: what needs you first, then each orchestrator with its goal and workspaces, then the workspaces no orchestrator owns (including ones that chat started, which the fleet list left out before). Each row has an Ask button that asks about that chat in the conversation.
 
 ### Fixed
 
 - Called from an app outside Sideboard, `present_artifact`, `present_schema`, `present_files`, and `ask_user` no longer say a Sideboard pane or composer showed the content. Where no card showed it, the agent is told to put the content in its reply. A `needs_decision` document says it is not on the Needs you list instead of telling the agent to wait for it, and `ask_user` no longer marks a Sideboard chat that happens to share the folder as waiting on you.
+- `create_workspace` ignores a `parentChatId` that is not a live orchestrator (a workspace chat owns no workspaces) and says so, instead of filing the new workspace under it. `send_to_chat` from Claude or Codex now says which orchestrator owns the chat it messaged.
 
 ## [0.1.382] - 2026-12-10
 

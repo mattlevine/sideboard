@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildFleet,
+  buildUnownedWorkspaces,
   findFleetOrchestrator,
   fleetOwnerOf,
   orchestratorDisplayName,
@@ -149,3 +150,22 @@ describe('orchestratorDisplayName', () => {
     expect(orchestratorDisplayName({ title: ' ' })).toBe('Untitled orchestrator');
   });
 });
+
+describe('buildUnownedWorkspaces', () => {
+  it('lists live workspaces no orchestrator owns, and none that one does', () => {
+    const threads = [
+      t('o1'),
+      ws('mine', 'o1'),
+      ws('loose', null as unknown as string),
+      ws('loose-2nd-chat', null as unknown as string, { worktreePath: '/wt/loose' }),
+      ws('gone', null as unknown as string, { status: 'archived' }),
+      ws('orphan', 'archived-or-missing'),
+    ];
+    const unowned = buildUnownedWorkspaces(threads);
+    expect(unowned.map((w) => w.title).sort()).toEqual(['loose', 'orphan']);
+    expect(unowned.find((w) => w.title === 'loose')?.chatIds).toEqual(['loose', 'loose-2nd-chat']);
+    // The same split buildFleet uses: o1 still owns its workspace.
+    expect(buildFleet(threads)[0]!.workspaces.map((w) => w.title)).toEqual(['mine']);
+  });
+});
+

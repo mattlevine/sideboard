@@ -1,7 +1,7 @@
 import { CARD_BRIDGE_JS } from './card-bridge.js';
 import { CARD_RENDER_JS } from './card-render.js';
 
-export type SideboardCardKind = 'artifact' | 'board' | 'question';
+export type SideboardCardKind = 'artifact' | 'board' | 'fleet' | 'question';
 
 /**
  * Theme: the host's MCP Apps CSS variables win; the fallbacks follow the
@@ -113,6 +113,16 @@ fieldset.q legend { padding: 0; margin-bottom: 6px; }
 .opt-label { font-weight: 500; }
 .opt-desc { color: var(--sb-text-2); font-size: 12px; }
 .other-text { margin-top: 4px; font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--sb-border); background: var(--sb-bg); color: var(--sb-text); width: 100%; }
+.org { border-top: 1px solid var(--sb-border); padding-top: 8px; }
+.org-head { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px; }
+.org-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-tag { color: var(--sb-text-2); font-size: 12px; white-space: nowrap; margin-right: auto; }
+.org-goal { color: var(--sb-text-2); font-size: 12px; padding: 0 8px 2px 22px; }
+.org ul { margin-top: 2px; }
+.org-head .ask { margin-left: auto; }
+.org-tag + .ask { margin-left: 0; }
+button.ask { flex: none; font-size: 12px; padding: 0 8px; opacity: 0; }
+.row:hover button.ask, .org-head:hover button.ask, button.ask:focus-visible, button.ask:disabled { opacity: 1; }
 .actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .status { color: var(--sb-text-2); font-size: 12px; margin-right: auto; }
 `;

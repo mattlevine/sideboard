@@ -17,13 +17,21 @@ import {
 } from '../orchestrator/org-tree.js';
 import { PEER_NOTE_MAX_CHARS, sendPeerNote, type PeerNoteResult } from '../orchestrator/peer-notes.js';
 import type { Thread } from '../types/thread.js';
+import { buildUnownedWorkspaces } from '../orchestrator/fleet.js';
+import { attachSideboardCard } from './cards/index.js';
 import { mcpJson } from './issue-list.js';
 
 export type OrgToolDeps = {
   getThread(id: string): Thread | null | undefined;
   getThreads(includeArchived: boolean): Thread[];
-  /** `SIDEBOARD_ORCHESTRATOR_THREAD_ID` of the calling orchestrator. Wins over an argument id. */
+  /**
+   * The calling orchestrator: `SIDEBOARD_ORCHESTRATOR_THREAD_ID` in a Sideboard
+   * chat, or the orchestrator an outside chat runs (mcp/outside-orchestrator.ts).
+   * Wins over an argument id. Read per call: an outside chat can take one on.
+   */
   callerId?: string;
+  /** No Sideboard chat called (mcp/cards): list_org adds unowned workspaces and the fleet card. */
+  outside?: boolean;
   note?(input: { fromId: string | undefined; to: string; message: string }): PeerNoteResult | Promise<PeerNoteResult>;
   createChat(opts: { title?: string; sourceRef: string; parentThreadId: string; subOrchestrator: true }): Thread;
   send?(id: string, prompt: string): Promise<unknown>;
@@ -184,6 +192,20 @@ export function fleetJson(
   }));
 }
 
+/** Workspaces no orchestrator owns, in `fleetJson`'s workspace shape plus the project folder name. */
+export function unownedWorkspacesJson(threads: readonly Thread[]) {
+  return buildUnownedWorkspaces(threads).map((w) => ({
+    id: w.id,
+    title: w.title,
+    status: w.status,
+    urgency: w.urgency,
+    ...(w.blockedReason ? { blockedReason: clip(w.blockedReason, 200) } : {}),
+    chats: w.chatIds.length,
+    repo: w.repoPath.split(/[\\/]/).filter(Boolean).pop() ?? '',
+    link: `sideboard://chat/${w.id}`,
+  }));
+}
+
 /**
  * `ownedBy` for a send_to_chat result: the orchestrator that owns `targetId`
  * when that is not the caller (a peer's workspace, or a peer orchestrator
@@ -206,11 +228,23 @@ export function sendToChatOwnedBy(
   return { id: owner.id, title: orchestratorDisplayName(owner) };
 }
 
+/**
+ * `ownedBy` for a caller that is no orchestrator (an outside chat in
+ * view-and-steer mode): whichever orchestrator owns `targetId`, if any.
+ */
+export function chatOwnedByOrchestrator(
+  threads: readonly Thread[],
+  targetId: string,
+): { id: string; title: string } | null {
+  const owner = fleetOwnerOf(flattenOrgTree(buildOrgTree(threads)), targetId) as OrgTreeNode | null;
+  return owner ? { id: owner.id, title: orchestratorDisplayName(owner) } : null;
+}
+
 /** Orchestration-profile only: list_org, note_orchestrator, create_orchestrator. Worktree agents never get these. */
 export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
-  server.tool(
+  const listOrg = server.tool(
     'list_org',
-    `The whole fleet in one call: every orchestrator, each with its goal, status, urgency (blocked > running > idle; a failed chat counts as blocked), blockedReason, pendingNotes, and the workspaces it owns. Top-level orchestrators are peers; a sub-orchestrator (create_orchestrator) has reportsTo (its parent's id) and depth, and is listed right after its parent. "you": true marks this chat. Quota continuations are collapsed into one orchestrator (continuedChain lists the ids; id is the live tip). Call it fresh for every "what's going on?" — state from earlier turns is stale. A workspace belongs to the orchestrator it is listed under: do not steer another orchestrator's workspaces; note_orchestrator its owner instead. orchestratorId limits to one orchestrator; includeWorkspaces=false returns orchestrators only.`,
+    `The whole fleet in one call: every orchestrator, each with its goal, status, urgency (blocked > running > idle; a failed chat counts as blocked), blockedReason, pendingNotes, and the workspaces it owns. Top-level orchestrators are peers; a sub-orchestrator (create_orchestrator) has reportsTo (its parent's id) and depth, and is listed right after its parent. "you": true marks this chat. Quota continuations are collapsed into one orchestrator (continuedChain lists the ids; id is the live tip). Call it fresh for every "what's going on?" — state from earlier turns is stale. A workspace belongs to the orchestrator it is listed under: do not steer another orchestrator's workspaces; note_orchestrator its owner instead. orchestratorId limits to one orchestrator; includeWorkspaces=false returns orchestrators only.${deps.outside ? ' Called from an app outside Sideboard, the whole-fleet answer also has unowned: workspaces no orchestrator owns, including the ones this chat started.' : ''}`,
     {
       orchestratorId: z.string().optional().describe('Orchestrator chat id; omit for the whole fleet.'),
       rootId: z.string().optional().describe('Legacy alias for orchestratorId.'),
@@ -227,9 +261,15 @@ export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
         }
         scope = flattenOrgTree([hit]);
       }
-      return mcpJson({ fleet: fleetJson(scope, { includeWorkspaces, callerId: deps.callerId }) });
+      const fleet = fleetJson(scope, { includeWorkspaces, callerId: deps.callerId });
+      // An outside chat starts parentless workspaces; buildFleet leaves those out.
+      if (deps.outside && !want && includeWorkspaces !== false) {
+        return mcpJson({ fleet, unowned: unownedWorkspacesJson(deps.getThreads(true)) });
+      }
+      return mcpJson({ fleet });
     },
   );
+  if (deps.outside) attachSideboardCard(listOrg, 'fleet');
 
   server.tool(
     'note_orchestrator',
