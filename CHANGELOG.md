@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.385] - 2026-12-10
+
 ### Fixed
 
 - Open on the board and fleet cards works in Claude desktop. Claude opens only `https` links from a card and refused the `sideboard://` one, so the button did nothing but say "Can’t open". The card now falls back to a page on sideboard.build that opens the chat in Sideboard. The chat id is never sent to the site. If an app refuses that too, the button can be clicked again.
