@@ -108,37 +108,99 @@ function fieldOptions(spec: Record<string, unknown>): string[] | undefined {
   return options.length ? options : undefined;
 }
 
+/** An object, or a JSON string of one (models often stringify nested schema). */
+function objectOrJson(value: unknown): Record<string, unknown> | null {
+  const direct = asRecord(value);
+  if (direct) return direct;
+  if (typeof value !== 'string' || !value.trim().startsWith('{')) return null;
+  try {
+    return asRecord(JSON.parse(value));
+  } catch {
+    return null;
+  }
+}
+
+/** JSON Schema with properties from the shapes present_schema calls actually send. */
+function findSchema(input: Record<string, unknown>): Record<string, unknown> | null {
+  const resource = objectOrJson(input.resource);
+  const candidates = [
+    resource?.schema,
+    resource?.json_schema,
+    resource?.jsonSchema,
+    input.schema,
+    input.json_schema,
+    input.jsonSchema,
+    // The schema itself passed as `resource`.
+    resource,
+  ];
+  for (const raw of candidates) {
+    const schema = objectOrJson(raw);
+    if (schema && asRecord(schema.properties)) return schema;
+  }
+  return null;
+}
+
+/** Current values: record.data, record.fields, or the record itself. */
+function recordValues(input: Record<string, unknown>): Record<string, unknown> {
+  const record = objectOrJson(input.record);
+  if (!record) return {};
+  const nested = objectOrJson(record.data) ?? objectOrJson(record.fields);
+  if (nested) return nested;
+  const { id: _id, published_at: _published, ...rest } = record;
+  return rest;
+}
+
 function schemaFields(input: Record<string, unknown>): {
   fields: AgentDecisionField[];
   omitted: string[];
 } {
-  const resource = asRecord(input.resource);
-  const schema =
-    asRecord(resource?.schema) ?? asRecord(resource?.json_schema) ?? asRecord(input.schema);
-  const props = asRecord(schema?.properties);
-  if (!props) return { fields: [], omitted: [] };
-  const required = new Set(
-    Array.isArray(schema?.required)
-      ? schema.required.filter((item): item is string => typeof item === 'string')
-      : [],
-  );
-  const record = asRecord(input.record);
-  const data = asRecord(record?.data) ?? asRecord(record?.fields) ?? {};
+  const schema = findSchema(input);
+  const data = recordValues(input);
   const candidates: AgentDecisionField[] = [];
-  for (const [name, raw] of Object.entries(props)) {
-    const spec = asRecord(raw) ?? {};
-    const type = str(spec.type);
-    if (type === 'object' || type === 'array') continue;
-    const options = fieldOptions(spec);
-    const value = fieldValue(data[name]);
-    candidates.push({
-      name,
-      label: fieldLabel(name, spec),
-      ...(type ? { type } : {}),
-      ...(required.has(name) ? { required: true } : {}),
-      ...(value ? { value } : {}),
-      ...(options ? { options } : {}),
-    });
+  // Lists and nested values do not fit one line on Needs you. Name them under
+  // "Not shown" so the person and the agent know the form has more.
+  const nested: string[] = [];
+  if (schema) {
+    const props = asRecord(schema.properties) ?? {};
+    const required = new Set(
+      Array.isArray(schema.required)
+        ? schema.required.filter((item): item is string => typeof item === 'string')
+        : [],
+    );
+    for (const [name, raw] of Object.entries(props)) {
+      const spec = asRecord(raw) ?? {};
+      // Nullable fields send ["null", "string"]: the field's type is the non-null one.
+      const type = Array.isArray(spec.type) ? str(spec.type.find((t) => t !== 'null')) : str(spec.type);
+      if (type === 'object' || type === 'array') {
+        nested.push(fieldLabel(name, spec));
+        continue;
+      }
+      const options = fieldOptions(spec);
+      const value = fieldValue(data[name]);
+      candidates.push({
+        name,
+        label: fieldLabel(name, spec),
+        ...(type ? { type } : {}),
+        ...(required.has(name) ? { required: true } : {}),
+        ...(value ? { value } : {}),
+        ...(options ? { options } : {}),
+      });
+    }
+  } else {
+    // No schema came through, but the record says which fields there are.
+    for (const [name, raw] of Object.entries(data)) {
+      if (raw !== null && typeof raw === 'object') {
+        nested.push(fieldLabel(name, {}));
+        continue;
+      }
+      const value = fieldValue(raw);
+      candidates.push({
+        name,
+        label: fieldLabel(name, {}),
+        ...(typeof raw === 'number' ? { type: 'number' } : typeof raw === 'boolean' ? { type: 'boolean' } : {}),
+        ...(value ? { value } : {}),
+      });
+    }
   }
   // Required fields stay on the phone when the row is capped.
   const ordered = [
@@ -147,7 +209,7 @@ function schemaFields(input: Record<string, unknown>): {
   ];
   return {
     fields: ordered.slice(0, MAX_DECISION_FIELDS),
-    omitted: ordered.slice(MAX_DECISION_FIELDS).map((field) => field.label),
+    omitted: [...ordered.slice(MAX_DECISION_FIELDS).map((field) => field.label), ...nested],
   };
 }
 

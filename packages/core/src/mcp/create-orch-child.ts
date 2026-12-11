@@ -73,8 +73,10 @@ export async function createOrchChildThread(
   orch: ReturnType<typeof getOrchestrator>,
   args: CreateOrchThreadArgs,
   resolveNewThreadOptions: ResolveNewThreadOptions,
+  /** The calling orchestrator (env id, or an outside chat's orchestrator). Defaults to the env. */
+  callerOrchestratorId: string | undefined = process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID,
 ): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
-  const envParentId = process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID?.trim() || '';
+  const envParentId = callerOrchestratorId?.trim() || '';
   let parentId = args.parentChatId?.trim() || args.parentThreadId?.trim() || '';
   let parent = parentId ? orch.getThread(parentId) : null;
   let parentCorrectedFrom: string | undefined;
@@ -87,6 +89,13 @@ export async function createOrchChildThread(
       parentId = envParentId;
       parent = envParent;
     }
+  }
+  // Only an orchestrator owns workspaces; a worktree chat id here would make
+  // a reporting line nothing reads (no cap, no wake target).
+  let parentNotOrchestrator = false;
+  if (parentId && parent && (!isOrchestratorThread(parent) || parent.status === 'archived')) {
+    parentNotOrchestrator = true;
+    parent = null;
   }
   if (parentId && !parent) {
     parentCorrectedFrom = parentId;
@@ -134,7 +143,9 @@ export async function createOrchChildThread(
     );
     const alreadyStarted = priorIds.has(thread.id);
     const parentNote = parentCorrectedFrom
-      ? parentId
+      ? parentNotOrchestrator
+        ? `Ignored parentChatId ${parentCorrectedFrom}: not a live orchestrator; created without parent`
+        : parentId
         ? `Ignored unknown/stale parentThreadId ${parentCorrectedFrom}; nested under ${parentId}`
         : `Ignored unknown/stale parentThreadId ${parentCorrectedFrom}; created without parent`
       : undefined;

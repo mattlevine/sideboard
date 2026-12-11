@@ -778,7 +778,7 @@ describe('phone orchestration chats', () => {
       kind: 'schema',
       id: 'post',
       title: 'Publish post',
-      text: 'Submitted the schema form "Publish post".',
+      text: 'The schema form "Publish post" reached Needs you without its fields, so nothing was filled in. Ask for the values in chat.',
       fields: [{ name: 'title', label: 'Title', type: 'string', required: true, value: 'Hello' }],
     });
   });

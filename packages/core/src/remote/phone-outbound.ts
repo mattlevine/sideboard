@@ -21,9 +21,9 @@ export function omittedFieldNote(omitted: string[] | undefined): string {
 }
 
 /**
- * Submit a schema form. An empty field list is the done action for a form
- * the phone could not render (no inline properties). Omitted labels tell
- * the agent the row was not the whole form.
+ * Submit a schema form. An empty field list means the form reached Needs you
+ * without fields (an older phone still sends that from a bare Submit): say so,
+ * never "submitted". Omitted labels tell the agent the row was not the whole form.
  */
 export function phoneSchemaSubmitText(
   title: string,
@@ -39,6 +39,6 @@ export function phoneSchemaSubmitText(
   const note = omittedFieldNote(omitted);
   const head = lines.length
     ? `Submitted the schema form "${name}":\n${lines.join('\n')}`
-    : `Submitted the schema form "${name}".`;
+    : `The schema form "${name}" reached Needs you without its fields, so nothing was filled in. Ask for the values in chat.`;
   return note ? `${head}\n${note}` : head;
 }

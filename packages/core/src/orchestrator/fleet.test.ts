@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildFleet,
+  buildUnownedWorkspaces,
   findFleetOrchestrator,
   fleetOwnerOf,
   orchestratorDisplayName,
@@ -149,3 +150,34 @@ describe('orchestratorDisplayName', () => {
     expect(orchestratorDisplayName({ title: ' ' })).toBe('Untitled orchestrator');
   });
 });
+
+describe('buildUnownedWorkspaces', () => {
+  it('lists live workspaces no orchestrator owns, and none that one does', () => {
+    const threads = [
+      t('o1'),
+      ws('mine', 'o1'),
+      ws('loose', null as unknown as string),
+      ws('loose-2nd-chat', null as unknown as string, { worktreePath: '/wt/loose' }),
+      ws('gone', null as unknown as string, { status: 'archived' }),
+      ws('orphan', 'archived-or-missing'),
+    ];
+    const unowned = buildUnownedWorkspaces(threads);
+    expect(unowned.map((w) => w.title).sort()).toEqual(['loose', 'orphan']);
+    expect(unowned.find((w) => w.title === 'loose')?.chatIds).toEqual(['loose', 'loose-2nd-chat']);
+    // The same split buildFleet uses: o1 still owns its workspace.
+    expect(buildFleet(threads)[0]!.workspaces.map((w) => w.title)).toEqual(['mine']);
+  });
+});
+
+describe('orchestrators run from another app', () => {
+  it('carry runFrom and how much is held for them', () => {
+    const ext = { label: 'Codex', sessionKey: null, pid: 1, claimedAt: 'x', lastSeenAt: 'x' };
+    const [node] = buildFleet([t('o', { externalHost: ext, queue: ['wake 1', 'wake 2'] }), ws('w', 'o')]);
+    expect(node).toMatchObject({ runFrom: 'Codex', held: 2 });
+    expect(node!.workspaces.map((w) => w.id)).toEqual(['w']);
+    const [plain] = buildFleet([t('p', { queue: ['queued turn'] })]);
+    expect(plain!.runFrom).toBeUndefined();
+    expect(plain!.held).toBeUndefined();
+  });
+});
+

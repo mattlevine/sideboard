@@ -454,6 +454,52 @@ describe('presented decisions', () => {
     expect(block?.reason).toBe('Complete "Publish post"');
   });
 
+  it('finds the fields in the shapes models send, not only resource.schema', () => {
+    const schema = { type: 'object', required: ['name'], properties: { name: { type: 'string', title: 'Name' }, tier: { type: 'string', enum: ['free', 'pro'] } } };
+    const names = (input: Record<string, unknown>) =>
+      decisionBlockFromInput('schema', { needs_decision: true, title: 'Signup', ...input })?.decision?.fields?.map((f) => f.name);
+    // Stringified nested schema.
+    expect(names({ resource: { schema: JSON.stringify(schema) } })).toEqual(['name', 'tier']);
+    // The schema passed as `resource`.
+    expect(names({ resource: schema })).toEqual(['name', 'tier']);
+    // camelCase key, and the whole resource stringified.
+    expect(names({ resource: { jsonSchema: schema } })).toEqual(['name', 'tier']);
+    expect(names({ resource: JSON.stringify({ schema }) })).toEqual(['name', 'tier']);
+  });
+
+  it('builds fields from the record when no schema came through, with its values', () => {
+    const decision = decisionBlockFromInput('schema', {
+      needs_decision: true,
+      title: 'Edit post',
+      record: { id: 'r1', data: { title: 'Hello', draft: true, views: 3, tags: ['a'] } },
+    })?.decision;
+    expect(decision?.fields).toEqual([
+      { name: 'title', label: 'Title', value: 'Hello' },
+      { name: 'draft', label: 'Draft', type: 'boolean', value: 'true' },
+      { name: 'views', label: 'Views', type: 'number', value: '3' },
+    ]);
+    expect(decision?.omitted).toEqual(['Tags']);
+  });
+
+  it('reads values from a record without a data wrapper', () => {
+    const decision = decisionBlockFromInput('schema', {
+      needs_decision: true,
+      title: 'Edit',
+      resource: { schema: { properties: { title: { type: 'string' } } } },
+      record: { id: 'r1', title: 'Hi' },
+    })?.decision;
+    expect(decision?.fields?.[0]).toMatchObject({ name: 'title', value: 'Hi' });
+  });
+
+  it('reads a nullable field type as its non-null type', () => {
+    const decision = decisionBlockFromInput('schema', {
+      needs_decision: true,
+      title: 'Edit',
+      resource: { schema: { properties: { note: { type: ['null', 'string'] } } } },
+    })?.decision;
+    expect(decision?.fields?.[0]).toMatchObject({ name: 'note', type: 'string' });
+  });
+
   it('keeps required fields when the phone row is capped', () => {
     const properties: Record<string, { type: string; title: string }> = {
       body: { type: 'object', title: 'Body' },
@@ -467,7 +513,8 @@ describe('presented decisions', () => {
     })?.decision;
     expect(decision?.fields?.map((field) => field.name)).toEqual(['slug', 'a', 'b', 'c', 'd', 'e']);
     expect(decision?.fields?.[0]?.required).toBe(true);
-    expect(decision?.omitted).toEqual(['F']);
+    // Cut by the cap first, then the nested field that one line cannot hold.
+    expect(decision?.omitted).toEqual(['F', 'Body']);
   });
 
   it('keeps a marked decision after a later tool and drops an unmarked present', () => {

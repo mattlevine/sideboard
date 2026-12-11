@@ -14,7 +14,12 @@ import {
 } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
 import { createGlobalChat, GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
-import { registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
+import { updateThread, withThreadLock } from '../store/thread-store.js';
+import { isPidAlive } from '../orchestrator/agent-pid.js';
+import { sendPeerNote } from '../orchestrator/peer-notes.js';
+import { maxOrchThreads } from '../store/app-settings.js';
+import { OutsideOrchestrator, registerOutsideOrchestratorTools, type OutsideOrchestratorDeps } from './outside-orchestrator.js';
+import { chatOwnedByOrchestrator, registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import { sideboardMcpProfile, SIDEBOARD_THREAD_ID_ENV, shouldRegisterMcpWaitForTurn, worktreeMcpToolNames } from './profile.js';
 import {
@@ -84,7 +89,13 @@ import { registerFollowUpTools } from './follow-up-tools.js';
 import { classifyTurnFailure } from '../agents/turn-failure-class.js';
 import { registerOrderTools } from './order-tools.js';
 import { registerPeerTools } from './peer-tools.js';
-import { registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
+import { registerAskUserTool, registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
+import {
+  attachSideboardCard,
+  OUTSIDE_SIDEBOARD_TEXT,
+  outsideSideboardChat,
+  registerSideboardCardResources,
+} from './cards/index.js';
 import { AGENT_GIT_ACTIONS } from '../git/agent-git-actions.js';
 import { formatGhLandError } from '../git/gh-errors.js';
 import { warmGithubAgentAuth } from '../git/git-auth-mode.js';
@@ -154,7 +165,17 @@ export async function startMcpServer(): Promise<void> {
     );
   }
 
-  const server = createClippedMcpServer();
+  // Another app started this server (no calling Sideboard chat): serve
+  // Sideboard's MCP App cards so hosts that render them show UI inline, and
+  // let that chat take on an orchestrator (run_as_orchestrator) if asked.
+  const outside = outsideSideboardChat();
+  let outsideOrch: OutsideOrchestrator | null = null;
+  // An orchestrator this chat runs gets its held wakes on every tool result.
+  const server = createClippedMcpServer(async () => (outsideOrch ? outsideOrch.takeInbox() : null));
+  if (outside) registerSideboardCardResources(server);
+  /** The orchestrator this caller acts as: its Sideboard chat's env id, or the one an outside chat runs. */
+  const callerOrchestratorId = (): string | undefined =>
+    process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID?.trim() || outsideOrch?.currentId() || undefined;
   // Worktree profile: present_* / ask_user / wait_for_job / stop_job /
   // list_run_scripts / run_dev_script / stop_dev_script / get_run_log /
   // notify_orchestrator / viewer context + Account issue tools
@@ -240,7 +261,7 @@ export async function startMcpServer(): Promise<void> {
     },
   );
 
-  server.tool(
+  const listBoardTool = server.tool(
     'list_board',
     'Home Kanban of workspaces (New, Draft, Review, Approved, Merged) — one card per checkout; sibling chats on that card are separate agents. Same cards as desktop Home. Path to merge: no PR → draft PR → open PR → approved → merged. Archive removes the card to Settings → History (list_archive to browse, restore_workspace to bring it back). Queued/running are activity on the card, not stages. Orchestration chats are not on the board. Filters: query, repoPath, kind (ticket/PR/branch source), ownership (mine = your PRs / WIP; reviewing = someone else\'s PR), column, limit (default 40). create_workspace adds a workspace (and a Home card), or returns the live checkout if that ticket/PR/named branch is already checked out. That reuse is one checkout, not one agent — fork_chat to add another.',
     {
@@ -300,6 +321,7 @@ export async function startMcpServer(): Promise<void> {
       });
     },
   );
+  if (outside) attachSideboardCard(listBoardTool, 'board');
 
   server.tool(
     'get_chat',
@@ -352,57 +374,17 @@ export async function startMcpServer(): Promise<void> {
   }
 
   const mcpCatalog = new Set(worktreeMcpToolNames());
-  registerPresentArtifactTool(server, mcpCatalog);
-  server.tool(
-    'ask_user',
-    'Ask the user a clarifying multiple-choice question in Sideboard’s composer. Call only when work is blocked on choosing among a few concrete options (approach fork, which API, auth vs cookies). Do not call for greetings, check-ins, “hello”, open-ended how-can-I-help, or to invent a menu of possible next tasks — reply in chat instead. If one option is the obvious default, proceed without asking. Before calling, write a short chat message explaining the decision and what each option means. Include a description on every option. After calling, stop and wait for answers. Not for “is the plan ready?”.',
-    {
-      questions: z
-        .array(
-          z.object({
-            question: z.string().describe('Full question text ending with ?'),
-            header: z
-              .string()
-              .max(24)
-              .optional()
-              .describe('Short label shown above the question'),
-            multiSelect: z
-              .boolean()
-              .optional()
-              .describe('Allow selecting multiple options'),
-            options: z
-              .array(
-                z                .object({
-                  label: z.string(),
-                  description: z
-                    .string()
-                    .optional()
-                    .describe('What this option means / when to choose it (strongly preferred)'),
-                }),
-              )
-              .min(2)
-              .max(6)
-              .describe('2–6 choices (Sideboard also offers Other)'),
-          }),
-        )
-        .min(1)
-        .max(4)
-        .describe('1–4 questions'),
-    },
-    async ({ questions }) => {
-      const payload = {
-        ok: true,
-        questions,
-        message:
-          'Questions shown in Sideboard’s composer. Wait for the user’s next message with their answers before continuing.',
-      };
+  registerPresentArtifactTool(server, mcpCatalog, outside);
+  registerAskUserTool(server, {
+    outside,
+    // Only a Sideboard chat has a composer, a Needs you mark, and a parent to wake.
+    onAsked: async (questions) => {
       await notifyParent({
         reason: 'input-required',
         message: stampAskUserBlock(resolveNotifyCallerThread, questions),
       });
-      return mcpJson(payload);
     },
-  );
+  });
 
   const callingThreadId = process.env[SIDEBOARD_THREAD_ID_ENV]?.trim() || '';
   const callingThread = callingThreadId ? orch.getThread(callingThreadId) : null;
@@ -449,7 +431,7 @@ export async function startMcpServer(): Promise<void> {
     );
   }
 
-  registerPresentSchemaTool(server);
+  registerPresentSchemaTool(server, outside);
   server.tool(
     'present_files',
     'Open Sideboard’s Files column (CMS-style file manager: browse, upload, pick). Use datasource=brightsy when the user is logged into Brightsy account storage; datasource=memory for a session-local demo store. Prefer this over claiming a file manager UI is unavailable. Pair with present_schema when editing records that need media.',
@@ -472,8 +454,9 @@ export async function startMcpServer(): Promise<void> {
         title: args.title?.trim() || 'Files',
         datasource: args.datasource ?? 'brightsy',
         path: args.path,
-        message:
-          'Files pane accepted. Sideboard desktop opens the Files column beside chat.',
+        message: outside
+          ? OUTSIDE_SIDEBOARD_TEXT.paneNone
+          : 'Files pane accepted. Sideboard desktop opens the Files column beside chat.',
       };
       return mcpJson(payload);
     },
@@ -906,7 +889,7 @@ export async function startMcpServer(): Promise<void> {
         ),
     },
     async (args) => {
-      const result = await createOrchChildThread(orch, args, resolveNewThreadOptions);
+      const result = await createOrchChildThread(orch, args, resolveNewThreadOptions, callerOrchestratorId());
       return {
         content: [{ type: 'text', text: result.text }],
         ...(result.ok ? {} : { isError: true }),
@@ -918,10 +901,32 @@ export async function startMcpServer(): Promise<void> {
   registerOrgTools(server, {
     getThread: (id) => orch.getThread(id),
     getThreads: (includeArchived) => orch.getThreads(includeArchived),
-    callerId: process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID,
+    get callerId() {
+      return callerOrchestratorId();
+    },
+    outside,
     createChat: (opts) => createGlobalChat(opts),
     send: (id, prompt) => orch.send(id, prompt, { followUp: 'join' }),
   });
+
+  if (outside) {
+    const outsideDeps: OutsideOrchestratorDeps = {
+      getThread: (id) => orch.getThread(id),
+      getThreads: (includeArchived) => orch.getThreads(includeArchived),
+      createChat: (opts) => createGlobalChat(opts),
+      update: (id, patch) => {
+        updateThread(id, patch);
+      },
+      withLock: (id, fn) => withThreadLock(id, fn),
+      archive: (id) => orch.archive(id),
+      note: (input) => sendPeerNote(input),
+      cap: () => maxOrchThreads(),
+      pidAlive: (pid) => isPidAlive(pid),
+      clientName: () => server.server.getClientVersion()?.name,
+    };
+    outsideOrch = new OutsideOrchestrator(outsideDeps);
+    registerOutsideOrchestratorTools(server, outsideOrch, outsideDeps);
+  }
 
   server.tool(
     'start_board_card',
@@ -1068,13 +1073,26 @@ export async function startMcpServer(): Promise<void> {
         followUp: force_stop ? 'steer' : 'join',
       });
       // Another orchestrator's workspace (or a peer orchestrator): say whose, so the caller can note the owner instead.
-      const ownedBy = sendToChatOwnedBy(orch.getThreads(true), process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID, thread.id);
+      const callerId = callerOrchestratorId();
+      const ownedBy = callerId
+        ? sendToChatOwnedBy(orch.getThreads(true), callerId, thread.id)
+        : outside
+          ? chatOwnedByOrchestrator(orch.getThreads(true), thread.id)
+          : null;
+      const ownedByNote = !ownedBy
+        ? null
+        : callerId
+          ? `This chat belongs to ${ownedBy.title}. Next time leave its owner a note (note_orchestrator) unless the user asked you to act on it.`
+          : `This chat belongs to ${ownedBy.title}, which may also be steering it. Tell the person, and send it only what they asked for.`;
       return mcpJson({
         id: thread.id,
         status: thread.status,
         queueLength: thread.queue.length,
         forceStopped: Boolean(force_stop),
-        ...(ownedBy ? { ownedBy, ownedByNote: `This chat belongs to ${ownedBy.title}. Next time leave its owner a note (note_orchestrator) unless the user asked you to act on it.` } : {}),
+        ...(ownedBy ? { ownedBy, ownedByNote } : {}),
+        ...(thread.externalHost
+          ? { heldFor: `A chat in ${thread.externalHost.label} runs this orchestrator. Sideboard holds this message until that chat next calls a Sideboard tool (last seen ${thread.externalHost.lastSeenAt}).` }
+          : {}),
       });
     },
   );

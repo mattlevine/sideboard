@@ -1275,7 +1275,8 @@ export class Orchestrator {
           break;
         }
         const thread = readThread(threadId);
-        if (!thread || thread.status === 'archived' || thread.queue.length === 0) {
+        // externalHost: the queue is an outside chat's inbox (mcp/outside-orchestrator.ts); runTurn re-checks.
+        if (!thread || thread.status === 'archived' || thread.queue.length === 0 || thread.externalHost) {
           if (thread && thread.status === 'queued') {
             setStatus(threadId, 'idle');
             this.emit({ type: 'status_changed', threadId, status: 'idle' });
@@ -1343,6 +1344,7 @@ export class Orchestrator {
   private async runTurn(threadId: string, prompt: string): Promise<void> {
     const existing = readThread(threadId);
     if (!existing || existing.status === 'archived') return;
+    if (existing.externalHost) return void updateThread(threadId, { queue: [prompt, ...existing.queue] });
     let thread = existing;
     // Drop Claude --resume when a Global chat previously acted like a worktree coder
     // (Bash on synthetic home, no Sideboard MCP) so identity prompts can re-seed.

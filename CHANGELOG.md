@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.383] - 2026-12-10
+
+### Added
+
+- When Claude desktop (the Code tab or chat) or Codex desktop runs Sideboard's MCP server, three tools show cards in that chat. `present_artifact` shows the document inline (HTML and SVG in a sandboxed frame, markdown and logs drawn in the card). `list_board` shows your workspaces by stage, with what needs you first and links to each pull request. `ask_user` shows the question with its options and a Send answer button. Inside Sideboard nothing changes.
+- From Claude or Codex, `list_org` is a fleet card: what needs you first, then each orchestrator with its goal and workspaces, then the workspaces no orchestrator owns (including ones that chat started, which the fleet list left out before). Each row has an Ask button that asks about that chat in the conversation.
+- A Claude or Codex chat can run a goal as a Sideboard orchestrator when you ask it to (`run_as_orchestrator`). It appears in the org chart as run from Claude or Codex, owns the workspaces it opens (the normal workspace cap applies), and is warned before messaging another orchestrator's chats. Sideboard never runs a turn for it: its workspaces' wakes and anything you type to it in Sideboard wait, and reach that chat with its next Sideboard tool call. A resumed Claude chat gets its orchestrator back by itself; a forked one does not. `hand_off_orchestrator` gives its workspaces to a Sideboard orchestrator when that chat is gone.
+
+### Fixed
+
+- A form an agent sends to Needs you now shows its fields when the agent passes the schema as text, passes the schema itself as the resource, or sends only the record's values. Before, those showed a lone Submit button, and pressing it told the agent the form was submitted with nothing filled in. If the fields still do not come through, the desktop and the phone ask for a written answer instead. A phone that has not updated no longer tells the agent such a form was submitted; it says the fields did not come through. Fields that hold a list or nested values are named under "Not shown" instead of being dropped silently. The phone part needs the new phone build.
+- Called from an app outside Sideboard, `present_artifact`, `present_schema`, `present_files`, and `ask_user` no longer say a Sideboard pane or composer showed the content. Where no card showed it, the agent is told to put the content in its reply. A `needs_decision` document says it is not on the Needs you list instead of telling the agent to wait for it, and `ask_user` no longer marks a Sideboard chat that happens to share the folder as waiting on you.
+- `create_workspace` ignores a `parentChatId` that is not a live orchestrator (a workspace chat owns no workspaces) and says so, instead of filing the new workspace under it. `send_to_chat` from Claude or Codex now says which orchestrator owns the chat it messaged.
+
 ## [0.1.382] - 2026-12-10
 
 ### Changed

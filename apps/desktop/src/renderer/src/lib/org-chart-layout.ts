@@ -151,7 +151,8 @@ export function buildOrgChartLayout(
       id: node.id,
       title: orgDisplayName(node),
       goal: node.goal && node.goal !== node.title ? node.goal : '',
-      agent: agentOf(tip),
+      // Run by a chat in Claude / Codex: say so where the agent goes.
+      agent: node.runFrom ? `run from ${node.runFrom}` : agentOf(tip),
       status: own.status,
       blockedReason: own.reason,
       continued: node.chainIds.length - 1,

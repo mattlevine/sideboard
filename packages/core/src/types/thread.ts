@@ -76,10 +76,7 @@ export interface ThreadMessage {
    * in chat history after pending thread.attachments are cleared).
    */
   attachments?: ThreadAttachment[];
-  /**
-   * Host-queued keep-alive (job still running / crash recover). Shown as a
-   * system note — not a user bubble.
-   */
+  /** Host-queued keep-alive (job still running / crash recover). Shown as a system note — not a user bubble. */
   origin?: 'continue';
   ts: string;
 }
@@ -234,6 +231,7 @@ export interface Thread {
   quotaContinuationIds?: string[];
   /** `create_orchestrator` chats: `parentThreadId` is who it reports to (a fork has a parent, not this). */
   subOrchestrator?: boolean;
+  externalHost?: import('./external-host.js').ExternalOrchestratorHost | null;
   /** Orchestrators: notes from note_orchestrator ride its next turn reminder, never start one (orchestrator/peer-notes.ts). */
   peerNotes?: import('./peer-note.js').PeerNote[];
   mcpAppModelContext?: string | null;
