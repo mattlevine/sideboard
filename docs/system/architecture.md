@@ -44,6 +44,7 @@ CLI and MCP run **without** the desktop. Prefer fixing core + CLI first.
 | Shared gitignored worktree dirs | `packages/core/src/hook/conductor.ts` (`linkSharedDirectories`), `[worktree] shared_directories` |
 | CLI commands | `packages/cli/src/` |
 | Local history signals (self-improvement input) | `packages/core/src/store/history-signals.ts`, `packages/cli/src/history-command.ts` |
+| Replay suite (pass, cost, turns, time per task × agent) | `sideboard replay run --agents claude,codex` / `replay ls`: tasks in `replay/tasks/<id>.json` (pinned base commit, prompt, shell check), core `packages/core/src/replay/`, CLI `packages/cli/src/replay-command.ts`. Each run opens a workspace through the Orchestrator (`createThread` from the base sha), so it measures the same injected prompts a person's chat gets; results go to `.context/replay/<timestamp>.json` with the runner's commit and prompt-budget word total. Replay workspaces stay open for inspection; it spends agent quota, so it never runs in CI |
 | Board UI | `apps/desktop/src/renderer/` |
 | Desktop Settings | `apps/desktop/src/renderer/src/components/` — Agents (`SettingsModal`), Git, Issues, Remote, Connectors |
 | Electron main / IPC | `apps/desktop/src/main/` |
