@@ -50,6 +50,8 @@ export type FleetThread = Pick<
   quotaContinuationIds?: string[];
   subOrchestrator?: boolean;
   peerNotes?: PeerNote[];
+  externalHost?: Thread['externalHost'];
+  queue?: string[];
   messages?: Array<{ role: string; ts?: string; origin?: string }>;
 };
 
@@ -89,6 +91,10 @@ export interface FleetOrchestrator {
   rollup: FleetRollup;
   /** Peer notes waiting for this orchestrator's next turn. */
   pendingNotes: number;
+  /** Set when a chat in another app runs this orchestrator ("Claude", "Codex"). */
+  runFrom?: string;
+  /** That orchestrator's held queue: wakes and messages waiting for the outside chat. */
+  held?: number;
 }
 
 /** Same predicate as `store/orchestrator-thread.ts` (kept under the fleet name). */
@@ -204,6 +210,8 @@ export function buildFleet(threads: readonly FleetThread[]): FleetOrchestrator[]
       workspaces,
       rollup,
       pendingNotes: members.reduce((n, m) => n + (m.peerNotes ?? []).filter((x) => !x.deliveredAt).length, 0),
+      ...(tip.externalHost?.label ? { runFrom: tip.externalHost.label } : {}),
+      ...(tip.externalHost && tip.queue?.length ? { held: tip.queue.length } : {}),
     });
   }
   const headCreated = (n: FleetOrchestrator) => byId.get(n.chainIds[0]!)!;

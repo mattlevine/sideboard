@@ -1275,7 +1275,10 @@ export class Orchestrator {
           break;
         }
         const thread = readThread(threadId);
-        if (!thread || thread.status === 'archived' || thread.queue.length === 0) {
+        // An outside chat runs this orchestrator: its queue is that chat's
+        // inbox (mcp/outside-orchestrator.ts), never a Sideboard turn.
+        const heldForOutside = Boolean(thread?.externalHost);
+        if (!thread || thread.status === 'archived' || thread.queue.length === 0 || heldForOutside) {
           if (thread && thread.status === 'queued') {
             setStatus(threadId, 'idle');
             this.emit({ type: 'status_changed', threadId, status: 'idle' });
@@ -1343,6 +1346,11 @@ export class Orchestrator {
   private async runTurn(threadId: string, prompt: string): Promise<void> {
     const existing = readThread(threadId);
     if (!existing || existing.status === 'archived') return;
+    if (existing.externalHost) {
+      // Second guard: never spawn an agent for an orchestrator an outside chat runs.
+      updateThread(threadId, { queue: [prompt, ...existing.queue] });
+      return;
+    }
     let thread = existing;
     // Drop Claude --resume when a Global chat previously acted like a worktree coder
     // (Bash on synthetic home, no Sideboard MCP) so identity prompts can re-seed.

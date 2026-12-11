@@ -169,3 +169,15 @@ describe('buildUnownedWorkspaces', () => {
   });
 });
 
+describe('orchestrators run from another app', () => {
+  it('carry runFrom and how much is held for them', () => {
+    const ext = { label: 'Codex', sessionKey: null, pid: 1, claimedAt: 'x', lastSeenAt: 'x' };
+    const [node] = buildFleet([t('o', { externalHost: ext, queue: ['wake 1', 'wake 2'] }), ws('w', 'o')]);
+    expect(node).toMatchObject({ runFrom: 'Codex', held: 2 });
+    expect(node!.workspaces.map((w) => w.id)).toEqual(['w']);
+    const [plain] = buildFleet([t('p', { queue: ['queued turn'] })]);
+    expect(plain!.runFrom).toBeUndefined();
+    expect(plain!.held).toBeUndefined();
+  });
+});
+

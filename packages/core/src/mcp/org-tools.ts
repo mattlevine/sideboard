@@ -166,6 +166,8 @@ export function fleetJson(
     ...(callerId && n.chainIds.includes(callerId) ? { you: true as const } : {}),
     ...('parentId' in n && n.parentId ? { reportsTo: n.parentId, depth: n.depth } : {}),
     ...(n.pendingNotes ? { pendingNotes: n.pendingNotes } : {}),
+    ...(n.runFrom ? { runFrom: n.runFrom } : {}),
+    ...(n.held ? { held: n.held } : {}),
     link: `sideboard://chat/${n.id}`,
     ...(n.chainIds.length > 1 ? { continuedChain: n.chainIds } : {}),
     rollup: {
@@ -237,7 +239,9 @@ export function chatOwnedByOrchestrator(
   targetId: string,
 ): { id: string; title: string } | null {
   const owner = fleetOwnerOf(flattenOrgTree(buildOrgTree(threads)), targetId) as OrgTreeNode | null;
-  return owner ? { id: owner.id, title: orchestratorDisplayName(owner) } : null;
+  // Messaging an orchestrator itself is not someone else's workspace.
+  if (!owner || owner.chainIds.includes(targetId)) return null;
+  return { id: owner.id, title: orchestratorDisplayName(owner) };
 }
 
 /** Orchestration-profile only: list_org, note_orchestrator, create_orchestrator. Worktree agents never get these. */

@@ -159,7 +159,7 @@ describe('fleet card', () => {
     fleet: [
       {
         id: 'o1', name: 'Relay orchestrator', goal: 'Ship the phone relay', status: 'idle', urgency: 'idle',
-        pendingNotes: 2, runFrom: 'Claude', you: true,
+        pendingNotes: 2, held: 3, runFrom: 'Claude', you: true,
         workspaces: [
           { id: 'w1', title: 'Login flow', status: 'idle', urgency: 'blocked', blockedReason: 'Pick OAuth or token', chats: 1 },
           { id: 'w2', title: 'Retry backoff', status: 'running', urgency: 'running', chats: 2 },
@@ -178,7 +178,7 @@ describe('fleet card', () => {
     expect(needs).toBeLessThan(out.indexOf('org-name'));
     expect(out).toContain('Pick OAuth or token');
     expect(out).toContain('Crashed');
-    expect(out).toContain('run from Claude · this chat · 2 waiting');
+    expect(out).toContain('run from Claude · this chat · 3 held for it · 2 notes waiting');
     expect(out).toContain('↳ Reviews orchestrator');
     expect(out).toContain('Not under an orchestrator');
     expect(out).toContain('Fix &lt;b&gt;scroll&lt;/b&gt;');

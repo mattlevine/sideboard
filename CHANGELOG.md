@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - When Claude desktop (the Code tab or chat) or Codex desktop runs Sideboard's MCP server, three tools show cards in that chat. `present_artifact` shows the document inline (HTML and SVG in a sandboxed frame, markdown and logs drawn in the card). `list_board` shows your workspaces by stage, with what needs you first and links to each pull request. `ask_user` shows the question with its options and a Send answer button. Inside Sideboard nothing changes.
 - From Claude or Codex, `list_org` is a fleet card: what needs you first, then each orchestrator with its goal and workspaces, then the workspaces no orchestrator owns (including ones that chat started, which the fleet list left out before). Each row has an Ask button that asks about that chat in the conversation.
+- A Claude or Codex chat can run a goal as a Sideboard orchestrator when you ask it to (`run_as_orchestrator`). It appears in the org chart as run from Claude or Codex, owns the workspaces it opens (the normal workspace cap applies), and is warned before messaging another orchestrator's chats. Sideboard never runs a turn for it: its workspaces' wakes and anything you type to it in Sideboard wait, and reach that chat with its next Sideboard tool call. A resumed Claude chat gets its orchestrator back by itself; a forked one does not. `hand_off_orchestrator` gives its workspaces to a Sideboard orchestrator when that chat is gone.
 
 ### Fixed
 

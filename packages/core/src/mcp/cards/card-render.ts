@@ -349,7 +349,8 @@ var SB = (function () {
       var bits = [];
       if (o.runFrom) bits.push('run from ' + o.runFrom);
       if (o.you) bits.push('this chat');
-      if (o.pendingNotes) bits.push(o.pendingNotes + ' waiting');
+      if (o.held) bits.push(o.held + ' held for it');
+      if (o.pendingNotes) bits.push(o.pendingNotes + ' note' + (o.pendingNotes === 1 ? '' : 's') + ' waiting');
       var own = (o.workspaces || []).filter(function (w) { return w.urgency !== 'blocked'; });
       html += '<section class="org" style="margin-left:' + (depth * 14) + 'px">' +
         '<div class="org-head"><span class="mark">' + (o.urgency === 'blocked' ? '' : urgencyMark(o.urgency, o.status)) + '</span>' +

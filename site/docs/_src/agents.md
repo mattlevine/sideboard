@@ -31,4 +31,6 @@ A Claude worktree turn also loads MCP servers from plugins enabled for that chec
 
 When another app starts the Sideboard MCP server (Claude desktop’s Code tab or chat, Codex desktop), three tools show cards in that app’s chat: `present_artifact` shows the document inline, `list_board` shows your workspaces by stage with what needs you first, and `ask_user` shows the question with a Send answer button. A card only reads and links; Send answer posts your choice as a chat message after you click it. Claude Code and Codex in a terminal get plain text instead.
 
+That chat can also run a goal as a Sideboard orchestrator when you ask it to. It shows in the org chart as run from Claude or Codex and owns the workspaces it opens. Sideboard never runs its turns: wakes from its workspaces wait until that chat next uses a Sideboard tool. If the chat goes away, hand its workspaces to one of your Sideboard orchestrators.
+
 See [Remote integrations](/docs/remote/) for Settings → Agents vs Git / Issues / Remote / Connectors.

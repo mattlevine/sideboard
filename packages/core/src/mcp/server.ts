@@ -14,6 +14,11 @@ import {
 } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
 import { createGlobalChat, GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
+import { updateThread, withThreadLock } from '../store/thread-store.js';
+import { isPidAlive } from '../orchestrator/agent-pid.js';
+import { sendPeerNote } from '../orchestrator/peer-notes.js';
+import { maxOrchThreads } from '../store/app-settings.js';
+import { OutsideOrchestrator, registerOutsideOrchestratorTools, type OutsideOrchestratorDeps } from './outside-orchestrator.js';
 import { chatOwnedByOrchestrator, registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import { sideboardMcpProfile, SIDEBOARD_THREAD_ID_ENV, shouldRegisterMcpWaitForTurn, worktreeMcpToolNames } from './profile.js';
@@ -160,14 +165,17 @@ export async function startMcpServer(): Promise<void> {
     );
   }
 
-  const server = createClippedMcpServer();
   // Another app started this server (no calling Sideboard chat): serve
-  // Sideboard's MCP App cards so hosts that render them show UI inline.
+  // Sideboard's MCP App cards so hosts that render them show UI inline, and
+  // let that chat take on an orchestrator (run_as_orchestrator) if asked.
   const outside = outsideSideboardChat();
+  let outsideOrch: OutsideOrchestrator | null = null;
+  // An orchestrator this chat runs gets its held wakes on every tool result.
+  const server = createClippedMcpServer(async () => (outsideOrch ? outsideOrch.takeInbox() : null));
   if (outside) registerSideboardCardResources(server);
-  /** The orchestrator this caller acts as: its Sideboard chat's env id. */
+  /** The orchestrator this caller acts as: its Sideboard chat's env id, or the one an outside chat runs. */
   const callerOrchestratorId = (): string | undefined =>
-    process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID?.trim() || undefined;
+    process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID?.trim() || outsideOrch?.currentId() || undefined;
   // Worktree profile: present_* / ask_user / wait_for_job / stop_job /
   // list_run_scripts / run_dev_script / stop_dev_script / get_run_log /
   // notify_orchestrator / viewer context + Account issue tools
@@ -893,11 +901,32 @@ export async function startMcpServer(): Promise<void> {
   registerOrgTools(server, {
     getThread: (id) => orch.getThread(id),
     getThreads: (includeArchived) => orch.getThreads(includeArchived),
-    callerId: process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID,
+    get callerId() {
+      return callerOrchestratorId();
+    },
     outside,
     createChat: (opts) => createGlobalChat(opts),
     send: (id, prompt) => orch.send(id, prompt, { followUp: 'join' }),
   });
+
+  if (outside) {
+    const outsideDeps: OutsideOrchestratorDeps = {
+      getThread: (id) => orch.getThread(id),
+      getThreads: (includeArchived) => orch.getThreads(includeArchived),
+      createChat: (opts) => createGlobalChat(opts),
+      update: (id, patch) => {
+        updateThread(id, patch);
+      },
+      withLock: (id, fn) => withThreadLock(id, fn),
+      archive: (id) => orch.archive(id),
+      note: (input) => sendPeerNote(input),
+      cap: () => maxOrchThreads(),
+      pidAlive: (pid) => isPidAlive(pid),
+      clientName: () => server.server.getClientVersion()?.name,
+    };
+    outsideOrch = new OutsideOrchestrator(outsideDeps);
+    registerOutsideOrchestratorTools(server, outsideOrch, outsideDeps);
+  }
 
   server.tool(
     'start_board_card',
@@ -1061,6 +1090,9 @@ export async function startMcpServer(): Promise<void> {
         queueLength: thread.queue.length,
         forceStopped: Boolean(force_stop),
         ...(ownedBy ? { ownedBy, ownedByNote } : {}),
+        ...(thread.externalHost
+          ? { heldFor: `A chat in ${thread.externalHost.label} runs this orchestrator. Sideboard holds this message until that chat next calls a Sideboard tool (last seen ${thread.externalHost.lastSeenAt}).` }
+          : {}),
       });
     },
   );
