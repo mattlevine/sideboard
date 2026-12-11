@@ -6,13 +6,13 @@ Inputs: the code as it is today, 30 days of this Mac's chat history (`sideboard 
 
 ## What Sideboard should be
 
-Sideboard is where a developer runs a fleet of coding agents — any agent, on any machine — and turns intent into verified, merged changes while spending their attention only on decisions.
+Sideboard is where a developer runs a fleet of coding agents — any agent, on any machine — and turns intent into verified, merged changes while spending their attention only on decisions. It is for a solo developer first and for teams after that.
 
 Eight parts:
 
 1. **A lead agent you talk to.** One standing agent per person that takes requests from anywhere, triages what comes in, plans, delegates to other agents, follows up, remembers, and reports. It works while you sleep. Sub-orchestrators and plans are how it divides big work.
 2. **Any agent, the best agent.** Claude Code, Codex, OpenCode, Grok Build, Gemini, Copilot, Antigravity, and whatever ships next. Sideboard measures which one does which kind of task best for this person, routes to it, and switches when one hits a limit or fails.
-3. **Runs anywhere, always on.** This Mac, a Mac mini, a Linux box, or cloud machines Sideboard can start for a burst of parallel work. Closing the laptop does not stop anything. Every screen is a client of the same fleet.
+3. **Runs anywhere, always on.** This Mac, a Mac mini, a Linux box, or Sideboard Cloud: agents Sideboard runs on its own machines and bills for, like any SaaS. Closing the laptop does not stop anything. Every screen is a client of the same fleet.
 4. **Proof, not trust.** Every change arrives with evidence: tests run, before and after images or a recording of the running app, and a review by a different agent. A person decides from evidence, on any screen.
 5. **An autonomy dial.** For each kind of action (edit, run, merge, deploy, post, spend), the person sets ask, allow, or never, per project. The default for anything that leaves the machine is ask, because that is where this owner pushed back.
 6. **One queue for your attention.** Every decision across every agent and machine in one ranked list, on desktop, phone, notifications, and voice. Similar decisions batch. A morning briefing says what happened and what needs you. Answer with a tap, your voice, or by drawing on a screenshot.
@@ -67,7 +67,7 @@ A UI change carries before and after images or a recording of the window under t
 
 ### 5. The lead agent
 
-A standing orchestrator per person with a role, a memory it keeps and tidies, its own schedules and triggers, and a daily briefing. It takes requests from the phone, Slack, and email, decides which go to a workspace, and reports back where the request came from.
+A standing orchestrator per person with a role, a memory it keeps and tidies, its own schedules and triggers, and a daily briefing. It takes requests from the phone, Slack, and email, sorts them, hands them to agents in workspaces, and opens pull requests on its own. It reports back where the request came from. Merge, deploy, and posting follow the autonomy dial (item 2).
 
 **Done when** a week of inbound work is triaged, delegated, and reported on without the person opening a chat to start it.
 
@@ -75,10 +75,10 @@ A standing orchestrator per person with a role, a memory it keeps and tidies, it
 
 1. The desktop becomes a client of any host (`sideboard serve`), listed by host.
 2. A Linux host.
-3. Cloud hosts Sideboard can start and stop for bursts of parallel work, with the person's own cloud account.
+3. **Sideboard Cloud.** Sideboard starts cloud workspaces on its own machines, runs any supported agent there, and bills for the compute like any SaaS: a Sideboard account, a plan or metered usage, and a payment method. A cloud workspace shows on the same board, queue, and phone as a local one. The person's own agent subscriptions still work there.
 4. The relay holds inbound events while a host sleeps.
 
-**Done when** the laptop closes, work continues elsewhere, and the phone and the reopened laptop show it.
+**Done when** the laptop closes, work continues on another host or in Sideboard Cloud, and the phone and the reopened laptop show it. A new user can start a cloud workspace and pay for it without setting up a machine.
 
 ### 7. Route to the best agent
 
@@ -101,7 +101,7 @@ One Triggers list and one settings page for schedules, follow-ups, tickets, GitH
 ## Later — 2027
 
 - **The workbench:** an embedded browser with annotation and sign-in import; multi-repo workspaces with linked PRs.
-- **Teams:** a shared fleet, per-person permissions and autonomy dials, an audit log, and a team queue.
+- **Teams (after solo):** a shared fleet, per-person permissions and autonomy dials, an audit log, a team queue, and team billing for Sideboard Cloud.
 - **Every platform:** Windows and Linux desktop apps.
 - **A fleet endpoint** so outside orchestrators can delegate to Sideboard (A2A).
 
@@ -109,8 +109,14 @@ One Triggers list and one settings page for schedules, follow-ups, tickets, GitH
 
 - **Sideboard's own model or harness.** Harnesses improve weekly. Sideboard wins by running, measuring, and routing them.
 
-## Open questions for the owner
+## Decided
 
-1. **Who it is for next:** just this owner, more solo developers, or teams. That orders Later.
-2. **Cloud spend:** may Sideboard start cloud machines on the person's account without asking each time (item 6 step 3, under the autonomy dial)?
-3. **What the lead agent may do alone** on day one (item 5): triage only, or delegate and open PRs too.
+2026-12-11, by the owner:
+
+- **Solo developer first, teams later.** Solo work orders Now and Next. Team features stay in Later.
+- **Sideboard Cloud is a paid service.** Sideboard may start cloud agents on its own machines and bill for them like any SaaS (item 6 step 3).
+- **The lead agent sorts, hands off, and opens PRs on its own** (item 5). Merge, deploy, and posting follow the autonomy dial.
+
+## Open questions
+
+1. **Sideboard Cloud's shape:** which sandbox provider, flat plans or metered usage, and whether a cloud workspace can reach a private network.
