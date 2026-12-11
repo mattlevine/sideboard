@@ -23,6 +23,16 @@ export function replayAgentSpec(name: string): { agent: AgentKind; acpHarness?: 
 const ENDED = new Set(['error', 'stopped', 'broken']);
 const SETUP_POLL_MS = 2000;
 const SETUP_TIMEOUT_MS = 15 * 60_000;
+/**
+ * `turn_finished` fires before Sideboard queues its automatic continue (a job
+ * nudge on a clean exit; a crash continue after the quota-failover check on a
+ * failed one). Wait this long after each turn before deciding the chat is done.
+ */
+const CONTINUE_GRACE_MS = 2000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
 
 type TurnOrch = Pick<
   Orchestrator,
@@ -45,9 +55,10 @@ type TurnOrch = Pick<
  */
 export function createOrchestratorReplayHarness(
   orch: TurnOrch,
-  opts?: { setupPollMs?: number },
+  opts?: { setupPollMs?: number; continueGraceMs?: number },
 ): ReplayHarness {
   const setupPollMs = opts?.setupPollMs ?? SETUP_POLL_MS;
+  const continueGraceMs = opts?.continueGraceMs ?? CONTINUE_GRACE_MS;
   return {
     async runTurn({ task, agent, repoPath, timeoutMs }): Promise<ReplayTurn> {
       const spec = replayAgentSpec(agent);
@@ -63,13 +74,22 @@ export function createOrchestratorReplayHarness(
         tags: ['replay'],
       });
 
+      const deadline = started + timeoutMs;
       let error: string | null = null;
       try {
         await orch.send(id, task.prompt);
-        await orch.waitForTurn(id, timeoutMs, { resolveIfStillRunning: true });
-        if (orch.getTurnResult(id).stillRunning) {
-          error = `turn timed out after ${Math.round(timeoutMs / 1000)}s`;
-          orch.stop(id);
+        // Wait through every automatic continue until the chat is quiet or
+        // the deadline passes; a continue's cost and turns count too.
+        for (;;) {
+          const left = deadline - Date.now();
+          if (left > 0) await orch.waitForTurn(id, left, { resolveIfStillRunning: true });
+          await sleep(continueGraceMs);
+          if (!orch.getTurnResult(id).stillRunning) break;
+          if (Date.now() >= deadline) {
+            error = `turn timed out after ${Math.round(timeoutMs / 1000)}s`;
+            orch.stop(id);
+            break;
+          }
         }
       } catch (err) {
         error = err instanceof Error ? err.message : String(err);
@@ -80,7 +100,7 @@ export function createOrchestratorReplayHarness(
       const setupDeadline = Date.now() + SETUP_TIMEOUT_MS;
       let setup = orch.getSetupLog(id);
       while (setup.running && Date.now() < setupDeadline) {
-        await new Promise((r) => setTimeout(r, setupPollMs));
+        await sleep(setupPollMs);
         setup = orch.getSetupLog(id);
       }
       if (setup.running) error ??= 'workspace setup still running at the setup timeout';

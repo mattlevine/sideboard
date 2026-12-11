@@ -159,6 +159,9 @@ describe('replay records', () => {
         ],
       } as ThreadMessage,
       { role: 'agent', text: 'again', ts: '3', parts: [{ type: 'tool', id: 't3', name: 'Edit', status: 'done' }] } as ThreadMessage,
+      // Sideboard notices and status lines are agent-role rows, not turns.
+      { role: 'agent', text: 'Slack reply from @sam (not a command): ok', ts: '4' } as ThreadMessage,
+      { role: 'agent', text: 'Agent is running. Waiting for gate to pass', ts: '5' } as ThreadMessage,
     ];
     expect(countAgentWork(messages)).toEqual({ turns: 2, toolCalls: 2 });
   });
@@ -166,11 +169,15 @@ describe('replay records', () => {
 
 describe('orchestrator harness', () => {
   const task = parseReplayTask({ ...validTask, id: 'one', timeout: 5 });
+  const fast = { setupPollMs: 1, continueGraceMs: 1 };
 
   /** Records the calls the harness makes; the turn finishes unless `hang` is set. */
-  function fakeOrch(over: { hang?: boolean; setupExit?: number | null; status?: string } = {}) {
+  function fakeOrch(
+    over: { hang?: boolean; continueOnce?: boolean; setupExit?: number | null; status?: string } = {},
+  ) {
     const calls: string[] = [];
     let setupPolls = 0;
+    let waits = 0;
     let running = false;
     const thread = {
       id: 'thread-1',
@@ -195,7 +202,17 @@ describe('orchestrator harness', () => {
         return thread;
       },
       waitForTurn: async (id: string, timeoutMs: number) => {
-        calls.push(`wait ${id} ${timeoutMs}`);
+        waits += 1;
+        calls.push(`wait ${id}`);
+        // Like the real one with resolveIfStillRunning: a hung turn holds until the timeout.
+        if (over.hang) await new Promise((r) => setTimeout(r, timeoutMs));
+        if (over.continueOnce && waits === 1) {
+          // Sideboard queued its automatic continue after turn_finished.
+          running = true;
+          thread.messages.push({ role: 'agent', text: 'continued', ts: '3' } as ThreadMessage);
+        } else if (!over.hang) {
+          running = false;
+        }
         return thread;
       },
       getTurnResult: () => ({ stillRunning: running }),
@@ -216,7 +233,7 @@ describe('orchestrator harness', () => {
 
   it('creates at the base commit, sends the prompt, waits, then waits for setup', async () => {
     const { orch, calls } = fakeOrch();
-    const turn = await createOrchestratorReplayHarness(orch, { setupPollMs: 1 }).runTurn({
+    const turn = await createOrchestratorReplayHarness(orch, fast).runTurn({
       task,
       agent: 'claude',
       repoPath: '/repo',
@@ -225,7 +242,7 @@ describe('orchestrator harness', () => {
     expect(calls).toEqual([
       'create branch:abc1234 claude prompt=false',
       'send thread-1 Fix the thing.',
-      'wait thread-1 5000',
+      'wait thread-1',
     ]);
     expect(turn).toMatchObject({
       threadId: 'thread-1',
@@ -238,27 +255,37 @@ describe('orchestrator harness', () => {
     });
   });
 
-  it('stops a turn still running at the timeout and records why', async () => {
-    const { orch, calls } = fakeOrch({ hang: true });
-    const turn = await createOrchestratorReplayHarness(orch, { setupPollMs: 1 }).runTurn({
+  it('keeps waiting when Sideboard continues the turn, and counts the continue', async () => {
+    const { orch, calls } = fakeOrch({ continueOnce: true });
+    const turn = await createOrchestratorReplayHarness(orch, fast).runTurn({
       task,
       agent: 'claude',
       repoPath: '/repo',
       timeoutMs: 5000,
     });
+    expect(calls.filter((c) => c.startsWith('wait'))).toHaveLength(2);
+    expect(calls).not.toContain('stop thread-1');
+    expect(turn).toMatchObject({ error: null, turns: 2 });
+  });
+
+  it('stops a turn still running at the deadline and records why', async () => {
+    const { orch, calls } = fakeOrch({ hang: true });
+    const turn = await createOrchestratorReplayHarness(orch, fast).runTurn({
+      task,
+      agent: 'claude',
+      repoPath: '/repo',
+      timeoutMs: 1000,
+    });
     expect(calls).toContain('stop thread-1');
-    expect(turn.error).toBe('turn timed out after 5s');
+    expect(turn.error).toBe('turn timed out after 1s');
   });
 
   it('records a setup failure and an ended chat', async () => {
-    const setup = await createOrchestratorReplayHarness(fakeOrch({ setupExit: 1 }).orch, {
-      setupPollMs: 1,
-    }).runTurn({ task, agent: 'claude', repoPath: '/repo', timeoutMs: 5000 });
+    const input = { task, agent: 'claude', repoPath: '/repo', timeoutMs: 5000 };
+    const setup = await createOrchestratorReplayHarness(fakeOrch({ setupExit: 1 }).orch, fast).runTurn(input);
     expect(setup.error).toBe('workspace setup exited 1');
 
-    const ended = await createOrchestratorReplayHarness(fakeOrch({ status: 'error' }).orch, {
-      setupPollMs: 1,
-    }).runTurn({ task, agent: 'claude', repoPath: '/repo', timeoutMs: 5000 });
+    const ended = await createOrchestratorReplayHarness(fakeOrch({ status: 'error' }).orch, fast).runTurn(input);
     expect(ended.error).toBe('turn ended error');
   });
 

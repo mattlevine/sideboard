@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isNonTurnAgentText } from '../threads/injected-notices.js';
 import type { ThreadMessage, TokenUsage } from '../types/thread.js';
 import type { PromptBudgetTotal, ReplayResult, ReplayRunFile } from './types.js';
 
@@ -18,7 +19,7 @@ export function parsePromptBudgetTable(text: string): PromptBudgetTotal | null {
   return { totalWords: names.reduce((n, k) => n + surfaces[k]!, 0), surfaces };
 }
 
-/** Turns and top-level tool calls from a chat's agent replies. */
+/** Turns and top-level tool calls from a chat's agent replies (not Sideboard notices). */
 export function countAgentWork(messages: readonly ThreadMessage[]): {
   turns: number;
   toolCalls: number;
@@ -26,7 +27,8 @@ export function countAgentWork(messages: readonly ThreadMessage[]): {
   let turns = 0;
   let toolCalls = 0;
   for (const m of messages) {
-    if (m.role !== 'agent') continue;
+    // Sideboard's own notices and status lines are agent-role rows, not turns.
+    if (m.role !== 'agent' || isNonTurnAgentText(m.text, m.origin)) continue;
     turns += 1;
     for (const p of m.parts ?? []) {
       if (p.type === 'tool' && !p.parentId) toolCalls += 1;
