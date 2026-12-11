@@ -6,7 +6,7 @@ Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, 
 
 Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit, and `attach` returns to the harness session.
 
-Sideboard began as a local port when Conductor started moving the rest of that loop into a paid cloud. The kanban, the orchestrator, and remotes (phone, CLI, MCP) are what stayed on this machine. The phone app is the remote. Slack is not. One phone covers Claude Code, Codex, OpenCode, and Grok Build. The Codex app and Claude Code Remote Control each cover one harness.
+Sideboard began as a local port when Conductor started moving the rest of that loop into a paid cloud. The kanban, the orchestrator, and remotes (phone, CLI, MCP) are what stayed on this machine. The phone app is the remote. Slack is not. One phone covers Claude Code, Codex, OpenCode, and Grok Build. The Codex app, Claude Code Remote Control, and Claude Duet each cover one vendor's harness.
 
 ## vs Conductor (Melty)
 
@@ -60,13 +60,15 @@ That MCP is not a local stdio server. OAuth 2.1 scopes the token to the active o
 | MCP | Hosted at `api.superset.sh`. Org OAuth, or an org API key | Local stdio. No account |
 | Where agents run | A registered host, or a Paradev-managed cloud workspace | Always this Mac |
 
-## vs the Codex app and Claude Code Remote Control
+## vs the Codex app, Claude Code Remote Control, and Claude Duet
 
-Each of these is a phone remote for one harness on a machine you own.
+Each of these reaches one vendor's harness.
 
 The [Codex remote connection](https://learn.chatgpt.com/docs/remote-connections) is the ChatGPT mobile app driving Codex on a Mac or Windows PC that is running the ChatGPT desktop app, or on an SSH host. Setup starts in the desktop app (`Settings → Connections → Control this Mac or PC`), not in the Codex CLI. Files, credentials, and tools stay on that host.
 
 [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) connects the Claude app (iOS and Android) or claude.ai/code to one Claude Code session. The session keeps running on the machine, so the filesystem and MCP servers stay there. The computer has to stay on, and the `claude` process has to keep running. It is Claude Code only.
+
+[Claude Duet](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet) left research preview on December 10, 2026. It runs on iOS, Android, Mac, and the web for Pro, Max, Ultra, and Team plans (Team from December 17, 2026), and is not yet available in the EEA, the UK, or Switzerland. It can start a Claude Code session and message one running on your computer, and it asks before it messages a session. It is Claude Code only, through a Claude account.
 
 Sideboard's phone is one client for every harness on this Mac, and the board shows all of them.
 
@@ -98,3 +100,4 @@ Read 2026-11-22 unless noted.
 - Paradev (formerly Superset) hosted MCP: [MCP server](https://docs.paradev.com/mcp-server).
 - Codex on a connected computer: [Remote connections](https://learn.chatgpt.com/docs/remote-connections).
 - Claude Code Remote Control: [Remote Control](https://code.claude.com/docs/en/remote-control).
+- Claude Duet out of research preview, December 10, 2026 (read 2026-12-10): [changelog](https://claude.com/changelog/claude-duet-out-of-research-preview), [Get started with Claude Duet](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet).

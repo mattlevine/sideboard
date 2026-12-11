@@ -95,10 +95,10 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
         },
         {
           "@type": "Question",
-          "name": "How is this different from the Codex app and Claude Code Remote Control?",
+          "name": "How is this different from the Codex app, Claude Code Remote Control, and Claude Duet?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Each of those is a phone remote for one harness. The ChatGPT app drives Codex on a connected computer. Claude Code Remote Control drives one Claude Code session, and that machine has to stay on. Sideboard’s phone is one client for every harness on this Mac."
+            "text": "Each of those reaches one vendor's harness. The ChatGPT app drives Codex on a connected computer. Claude Code Remote Control drives one Claude Code session. Claude Duet, out of preview since December 10, 2026, can start Claude Code sessions and message ones running on your computer. Sideboard’s phone and orchestrator cover every harness on this Mac, with no vendor account between them and the fleet."
           }
         },
         {
@@ -311,7 +311,7 @@ sideboard land &lt;thread&gt;</pre>
       <span class="kicker">Why it exists</span>
       <h2>Started as a local port. Kept the rest on this machine.</h2>
       <p class="sub">When Conductor started moving the interesting part of a worktree board into a paid cloud, Sideboard began as an open port of the local loop. Then came the pieces that still belong on this Mac: an orchestration tier, a kanban of the fleet, a phone app so you can reach it from somewhere else, and CLI / MCP so other systems can drive it — without moving the repo off the network you already sit on.</p>
-      <p class="sub"><a href="https://www.conductor.build/">Conductor</a>, now part of Meta, is the Mac board. Its iOS app can drive local workspaces (experimental, same Conductor account). <a href="https://www.onorca.dev/">Orca</a> is an agent development environment (an ADE) with an embedded terminal, browser, and design mode, and it has an orchestration CLI. <a href="https://paradev.com">Paradev</a> (formerly Superset) is the same worktree shape, with a hosted MCP that signs in to an org. The Codex app and Claude Code Remote Control each drive one harness. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share a checkout, and <code>attach</code> returns to the harness session.</p>
+      <p class="sub"><a href="https://www.conductor.build/">Conductor</a>, now part of Meta, is the Mac board. Its iOS app can drive local workspaces (experimental, same Conductor account). <a href="https://www.onorca.dev/">Orca</a> is an agent development environment (an ADE) with an embedded terminal, browser, and design mode, and it has an orchestration CLI. <a href="https://paradev.com">Paradev</a> (formerly Superset) is the same worktree shape, with a hosted MCP that signs in to an org. The Codex app, Claude Code Remote Control, and Claude Duet each drive one vendor's harness. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share a checkout, and <code>attach</code> returns to the harness session.</p>
     </div>
     <table class="compare">
       <thead>
@@ -414,8 +414,8 @@ sideboard land &lt;thread&gt;</pre>
       <p><a href="https://paradev.com">Paradev</a> (formerly Superset) is the same shape: a task gets its own git worktree, and many CLI harnesses run there. Its MCP is hosted at <code>api.superset.sh</code>, and the sign-in is an organization. Sideboard’s MCP is a local stdio server on this Mac.</p>
     </details>
     <details>
-      <summary>How is this different from the Codex app and Claude Code Remote Control?</summary>
-      <p>Each of those is a phone remote for one harness. The ChatGPT app drives Codex on a connected computer. Claude Code Remote Control drives one Claude Code session, and that machine has to stay on. Sideboard’s phone is one client for every harness on this Mac.</p>
+      <summary>How is this different from the Codex app, Claude Code Remote Control, and Claude Duet?</summary>
+      <p>Each of those reaches one vendor's harness. The ChatGPT app drives Codex on a connected computer. Claude Code Remote Control drives one Claude Code session. Claude Duet, out of preview since December 10, 2026, can start Claude Code sessions and message ones running on your computer. Sideboard’s phone and orchestrator cover every harness on this Mac, with no vendor account between them and the fleet.</p>
     </details>
     <details>
       <summary>Do I pay Sideboard for models?</summary>
