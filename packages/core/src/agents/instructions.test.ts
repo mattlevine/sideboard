@@ -348,16 +348,21 @@ describe('formatConnectedOrchestratorReminder', () => {
 describe('formatClaudeSubagentReminder', () => {
   it('tells the parent to partition writers and continue', () => {
     const text = formatClaudeSubagentReminder();
-    expect(text).toMatch(/write a short plan/i);
+    // Goal, then the one-writer boundary and how other writers are isolated.
+    expect(text).toMatch(/goal/i);
+    expect(text).toMatch(/one writer/i);
+    expect(text).toMatch(/short plan/i);
     expect(text).toMatch(/isolation "worktree"/);
     expect(text).toMatch(/disjoint file list/);
+    expect(text).toMatch(/merge each returned branch/i);
+    expect(text).toMatch(/stay in this cwd/i);
+    // The block note is another worker in this chat: no isolation question, no bgIsolation=none, no mention.
+    expect(text).toMatch(/another worker in this chat/);
     expect(text).toMatch(/whether to isolate/);
     expect(text).not.toMatch(/call ask_user/);
     expect(text).toMatch(/bgIsolation to none/);
-    expect(text).toMatch(/Merge each returned branch/);
-    expect(text).toMatch(/You stay in this cwd/);
-    expect(text).toMatch(/another worker in this chat/);
-    expect(text).toMatch(/Do not mention it to the user/);
+    expect(text).toMatch(/not mention the note/i);
+    expect(text).not.toMatch(/mandatory|\b[A-Z]{3,}\b/);
   });
 });
 
@@ -388,17 +393,31 @@ describe('claudeSubagentTurnReminder', () => {
 });
 
 describe('formatWorktreeReminder', () => {
-  it('is a short isolation line for resumed turns', () => {
+  it('is a short line for resumed turns that points back at the directive', () => {
     const text = formatWorktreeReminder();
-    expect(text.length).toBeLessThan(500);
-    expect(text).toMatch(/set_workspace_tags/);
-    expect(text).toMatch(/stay in this cwd/i);
-    expect(text).toMatch(/origin/i);
-    expect(text).toMatch(/upstream/i);
-    expect(text).toMatch(/If a goal is given/);
-    expect(text).toMatch(/do not watch after every push/i);
+    expect(text.length).toBeLessThan(350);
+    expect(text).toMatch(/directive/i);
+    // The two misses hardest to undo survive a resume or compaction.
+    expect(text).toMatch(/only in this cwd/i);
+    expect(text).toMatch(/merge only when the person asks/i);
+    // Automations are named nowhere else.
     expect(text).toMatch(/create_schedule/);
     expect(text).toMatch(/chatId=self/);
+    expect(text).not.toMatch(/mandatory/i);
+  });
+
+  it('does not restate the directive', () => {
+    const text = formatWorktreeReminder();
+    const directive = formatWorktreeDirective({
+      worktreePath: '/tmp/sideboard/workspaces/app/paris',
+      repoPath: '/Users/me/Projects/app',
+      branchName: 'thread/paris',
+    });
+    // Rules the directive owns (and the goal playbook, which travels with a goal request).
+    for (const owned of [/upstream/i, /main repo|main checkout/i, /watch-fix-push|If a goal is given/i, /set_workspace_tags/]) {
+      expect(directive).toMatch(owned);
+      expect(text).not.toMatch(owned);
+    }
   });
 });
 
@@ -412,9 +431,7 @@ describe('formatWorktreeDirective', () => {
     });
     expect(text).toContain('/tmp/sideboard/workspaces/app/paris');
     expect(text).toContain('/Users/me/Projects/app');
-    expect(text).toMatch(/do NOT edit/i);
-    expect(text).toMatch(/Stay inside this workspace/i);
-    expect(text).toMatch(/Worktree folder nickname/i);
+    expect(text).toMatch(/nickname/i);
     expect(text).toMatch(/never the worktree nickname/i);
     expect(text).toMatch(/gh pr create --draft --assignee @me -R/i);
     expect(text).toMatch(/run_dev_script/);
@@ -431,22 +448,64 @@ describe('formatWorktreeDirective', () => {
     expect(text).toMatch(/Electron/);
   });
 
-  it('tells workers to stop and ask instead of guessing, and not to rewrite a failing test unasked', () => {
+  it('states the goal, what done looks like, and each boundary once, without boosters', () => {
+    const count = (text: string, re: RegExp) => (text.match(new RegExp(re.source, `${re.flags}g`)) ?? []).length;
     for (const repoPath of ['/Users/me/Projects/app', '/tmp/sideboard/workspaces/app/paris']) {
-      const text = formatWorktreeDirective({
-        worktreePath: '/tmp/sideboard/workspaces/app/paris',
-        repoPath,
-        branchName: 'thread/paris',
-      });
-      expect(text).toContain('would have to guess the intent: stop and `ask_user` one concrete question');
-      expect(text).toContain('it also wakes an owning orchestrator');
-      expect(text).not.toMatch(/`notify_orchestrator` if an orchestrator owns you/);
-      expect(text).toContain('Do not work around it.');
-      expect(text).toContain('A failing test: say what it asserts and why it fails.');
-      expect(text).toContain(
-        'Change or delete its expectation only after a person confirms the new behavior is intended.',
-      );
+      for (const originForge of [null, 'cursor', 'entire'] as const) {
+        const text = formatWorktreeDirective(
+          { worktreePath: '/tmp/sideboard/workspaces/app/paris', repoPath, branchName: 'thread/paris' },
+          { originForge, originSlug: 'acme/notes', githubSlug: 'acme/notes' },
+        );
+        expect(text).toMatch(/^Goal: /m);
+        expect(text).toMatch(/Done is /);
+        expect(text).not.toMatch(/mandatory/i);
+        expect(text).not.toMatch(/\b(NOT|NEVER|MUST|ALWAYS|DO)\b/);
+        // Stay in this cwd, with why.
+        expect(count(text, /Work only in this cwd/)).toBe(1);
+        expect(text).toMatch(/other chats/i);
+        // origin, never upstream, with why.
+        expect(count(text, /never `upstream`/)).toBe(1);
+        expect(text).toMatch(/template remote the person does not own/);
+        // Never push the default branch or merge locally.
+        expect(count(text, /main\/master/)).toBe(1);
+        expect(text).toMatch(/merge locally/);
+        // Merge only on a "Merge PR." turn or an explicit ask, with why.
+        expect(count(text, /Merge only /)).toBe(1);
+        expect(text).toMatch(/explicit ask/);
+        expect(text).toMatch(/ships to everyone/);
+        // A failing test's expectation changes only after a person confirms.
+        expect(count(text, /expectation only after a person confirms/)).toBe(1);
+        // ask_user one concrete question when stuck or guessing intent.
+        expect(count(text, /`ask_user` one concrete question/)).toBe(1);
+        expect(text).toMatch(/guess the intent/);
+        expect(text).toMatch(/wakes an owning orchestrator/);
+        expect(text).not.toMatch(/`notify_orchestrator` if an orchestrator owns you/);
+      }
     }
+  });
+
+  it('updates an existing PR instead of opening another', () => {
+    const text = formatWorktreeDirective(
+      {
+        worktreePath: '/tmp/sideboard/workspaces/app/paris',
+        repoPath: '/Users/me/Projects/app',
+        branchName: 'thread/paris',
+        prUrl: 'https://github.com/acme/app/pull/7',
+      },
+      { githubSlug: 'acme/app' },
+    );
+    expect(text).toContain('https://github.com/acme/app/pull/7');
+    expect(text).toMatch(/instead of opening a duplicate/);
+    expect(text).not.toMatch(/gh pr create/);
+  });
+
+  it('names the main checkout only when it is a separate path', () => {
+    const base = { worktreePath: '/tmp/sideboard/workspaces/app/paris', branchName: 'thread/paris' };
+    const separate = formatWorktreeDirective({ ...base, repoPath: '/Users/me/Projects/app' });
+    expect(separate).toMatch(/Main checkout: \/Users\/me\/Projects\/app/);
+    expect(separate).toMatch(/leaks into all of them/);
+    const same = formatWorktreeDirective({ ...base, repoPath: base.worktreePath });
+    expect(same).not.toMatch(/Main checkout:/);
   });
 
   it('names the live Dev URL when a run script is already up', () => {
@@ -498,11 +557,12 @@ describe('formatWorktreeDirective', () => {
     expect(text).toMatch(/already authenticate/);
     expect(text).toMatch(/Do not set GitHub token environment variables/);
     expect(text).not.toMatch(/GH_TOKEN/);
-    expect(text).toMatch(/Never push to or open PRs against `upstream`/i);
+    expect(text).toMatch(/never `upstream`/);
     expect(text).toMatch(/Commit and push\./);
     expect(text).toMatch(/Ready for review\./);
     expect(text).toMatch(/Merge PR\./);
-    expect(text).toMatch(/Merge the PR only when/);
+    expect(text).toMatch(/Merge only on a "Merge PR\." turn/);
+    expect(text).toMatch(/gh pr merge/);
     expect(text).toMatch(/gh stack merge/);
     // Goal playbook and git-phrase expansions travel with the request, not here.
     expect(text).not.toMatch(/gh pr checks --watch/);
