@@ -248,6 +248,7 @@ export type {
   HistorySignalSample,
   HistorySignalsDigest,
 } from './store/history-signals.js';
+export * from './replay/index.js';
 export { startMcpServer } from './mcp/server.js';
 export {
   AGENT_RPC_PROTOCOL_VERSION,

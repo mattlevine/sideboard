@@ -1,0 +1,14 @@
+{
+  "id": "self-improvement-blogs",
+  "kind": "docs",
+  "baseCommit": "e748d72de7322fb149bc03f35c57491707e39389",
+  "prompt": "Add Anthropic's developer blog, https://claude.dev/blog/, as a source the daily self-improvement loop reads, in .claude/skills/self-improvement/SKILL.md. Add a Blogs section right after the X section that says how to read it (it has no RSS feed: fetch the index, then each new post), what a post needs before it is kept, and how a post weighs in the judgment: a post about a Claude Code release is a dated advance under Agents and CLIs, and any other post weighs like X. Add a \"Read on blogs\" bullet to the report, and mention blogs in the skill's description and its opening paragraph.\n\nLeave the change uncommitted in this workspace: do not commit, push, or open a pull request. Work from this commit; do not read later commits on other branches.",
+  "check": "node \"$SIDEBOARD_REPLAY_DIR/checks/self-improvement-blogs.mjs\"",
+  "timeout": 900,
+  "checkTimeout": 60,
+  "source": {
+    "pr": 529,
+    "fixCommit": "a1a6229e",
+    "note": "Verified: check fails at baseCommit, passes at fixCommit."
+  }
+}

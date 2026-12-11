@@ -38,6 +38,7 @@ import {
   type AgentKind,
 } from '@sideboard-ai/core';
 import { registerHistoryCommand } from './history-command.js';
+import { registerReplayCommand } from './replay-command.js';
 
 const VERSION = '0.1.0';
 
@@ -66,7 +67,6 @@ async function printUpgradeHint(): Promise<void> {
     // offline / unpublished — silent
   }
 }
-
 
 async function confirm(question: string): Promise<boolean> {
   if (!process.stdin.isTTY) {
@@ -1119,7 +1119,7 @@ async function main(): Promise<void> {
       console.log(JSON.stringify(result, null, 2));
     });
 
-  registerHistoryCommand(program);
+  for (const register of [registerHistoryCommand, registerReplayCommand]) register(program);
   await program.parseAsync(process.argv);
 }
 

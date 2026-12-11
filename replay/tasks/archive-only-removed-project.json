@@ -1,0 +1,14 @@
+{
+  "id": "archive-only-removed-project",
+  "kind": "bug-fix",
+  "baseCommit": "fdb7d93fe6f3e45a3dbfe80e98d429da55399765",
+  "prompt": "Bug: removing a project from the sidebar also archived the chats of a different project that is still on the sidebar. It happens when some other project was removed earlier, so its path is still in removed-workspaces.json. Removing a project should archive only that project's chats (including chats in its sibling worktrees), never another project's chats because of an older removal. Fix it in packages/core and add a unit test.\n\nLeave the change uncommitted in this workspace: do not commit, push, or open a pull request. Work from this commit; do not read later commits on other branches.",
+  "check": "sh \"$SIDEBOARD_REPLAY_DIR/checks/archive-only-removed-project.sh\"",
+  "timeout": 1200,
+  "checkTimeout": 300,
+  "source": {
+    "pr": 273,
+    "fixCommit": "e5f38bc4",
+    "note": "Check runs the test PR 273 added (workspaces.test.ts at the merge commit). Verified: fails at baseCommit, passes at fixCommit."
+  }
+}
