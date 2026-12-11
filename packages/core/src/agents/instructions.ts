@@ -125,84 +125,65 @@ export function formatWorktreeDirective(
   const repo = normPath(thread.repoPath);
   const dir = worktreeNameFromPath(thread.worktreePath);
   const separateMain = Boolean(worktree && repo && worktree !== repo);
-  const cursorRepo = opts?.originForge === 'cursor';
-  const entireRepo = opts?.originForge === 'entire';
-  const merge = cursorRepo
-    ? '`origin pr merge` / `origin stack merge`'
-    : entireRepo
-      ? '`entire trail merge`'
-      : '`gh pr merge` / `gh stack merge`';
-  const shared = entireRepo ? 'a Trail' : 'a draft PR';
+  const originForge = opts?.originForge;
+  const slugArg = (originForge === 'cursor' || originForge === 'entire' ? opts?.originSlug : opts?.githubSlug)?.trim();
+  const slug = slugArg || '<origin-owner/name>';
+  const resolve = slugArg
+    ? ''
+    : ' Resolve `<origin-owner/name>` with `git remote get-url origin` in this worktree.';
+  // Per-forge facts in one place; the host block already says which CLI to use.
+  const forge =
+    originForge === 'cursor'
+      ? {
+          shared: 'a draft PR',
+          merge: '`origin pr merge` / `origin stack merge`',
+          host: formatCursorGitDirective(opts?.originSlug),
+          create: `- Open it as a draft: \`origin pr create --draft --push -R ${slug}\` (update via \`origin pr edit -R ${slug}\`). Take the URL from \`--json url\` — do not build it.${resolve} Mark ready only when asked (\`origin pr ready\`). If the body is too long, retry with a short \`--body-file\`.`,
+        }
+      : originForge === 'entire'
+        ? {
+            shared: 'a Trail',
+            merge: '`entire trail merge`',
+            host: formatEntireGitDirective(opts?.originSlug),
+            create:
+              '- Create a Trail: `entire trail create --title "<title>" --body "<short>"`. Take the URL from `--json`. If this branch already has a trail, `entire trail update` instead of creating another. Trails have no draft state.',
+          }
+        : {
+            shared: 'a draft PR',
+            merge: '`gh pr merge` / `gh stack merge`',
+            host: formatGitAuthModeDirective(opts?.gitAuthMode ?? 'auto'),
+            create: `- Open it as a draft: \`gh pr create --draft --assignee @me -R ${slug}\` (update via \`gh pr edit -R ${slug}\`). Always pass \`-R\` — bare \`gh pr create\` may target upstream on dual-remote checkouts.${resolve} Assign to the GitHub-connected user (\`--assignee @me\`) unless the user named someone else. Mark ready for review only when asked. If GitHub rejects the body as too long, retry with a short \`--body-file\` — do not paste a changelog or diff into \`--body\`.`,
+          };
 
   const lines = [
     'Sideboard workspace',
-    `Goal: finish the task in this checkout. Done is the change working and tested here and, once ready to share, ${shared} on origin.`,
+    `Goal: finish the task in this checkout. Done is the change working and tested here and, once ready to share, ${forge.shared} on origin.`,
     `- Checkout (git worktree, your cwd): ${worktree}`,
     `- Branch: ${thread.branchName}`,
     `- Folder nickname: ${dir} (Sideboard tracks the workspace by this path; do not rename it).`,
   ];
   if (separateMain) lines.push(`- Main checkout: ${repo}`);
-
-  lines.push('');
-  lines.push('Boundaries (each guards something hard to undo):');
   lines.push(
-    separateMain
-      ? '- Work only in this cwd (reads, edits, installs, tests, git). Other chats branch from the main checkout, so a change there leaks into all of them.'
-      : '- Work only in this cwd (reads, edits, installs, tests, git). Other checkouts of this repository belong to other chats.',
-  );
-  lines.push(
+    '',
+    'Boundaries (each guards something hard to undo):',
+    `- Work only in this cwd (reads, edits, installs, tests, git). ${
+      separateMain
+        ? 'Other chats branch from the main checkout, so a change there leaks into all of them.'
+        : 'Other checkouts of this repository belong to other chats.'
+    }`,
     '- Push and open PRs on `origin` (`git remote get-url origin`), never `upstream`: that is a template remote the person does not own.',
-  );
-  lines.push(
     '- Stay on this branch. Do not push main/master or merge locally into the main checkout; only a merged PR changes the default branch.',
-  );
-  lines.push(
-    `- Merge only on a "Merge PR." turn or an explicit ask, since a merge ships to everyone on the default branch. Use ${merge} from this worktree.`,
-  );
-  lines.push(
+    `- Merge only on a "Merge PR." turn or an explicit ask, since a merge ships to everyone on the default branch. Use ${forge.merge} from this worktree.`,
     '- When a test fails, say what it asserts and why. Change or delete its expectation only after a person confirms the new behavior; it may be the only record of the intent.',
-  );
-  lines.push(
     '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options instead of working around it (it also wakes an owning orchestrator).',
-  );
-
-  lines.push('');
-  lines.push('Sharing the work:');
-  if (cursorRepo) {
-    lines.push(formatCursorGitDirective(opts?.originSlug));
-  } else if (entireRepo) {
-    lines.push(formatEntireGitDirective(opts?.originSlug));
-  } else {
-    lines.push(formatGitAuthModeDirective(opts?.gitAuthMode ?? 'auto'));
-  }
-  lines.push(
+    '',
+    'Sharing the work:',
+    forge.host,
     '- PR title/body and commit messages state what the change does and why (inspect the diff/commits and the user request) — never the worktree nickname or placeholder branch. Concise imperative title (Conventional Commits when it fits: feat:/fix:/chore:/docs:); body = intent, key changes, test notes.',
+    thread.prUrl
+      ? `- A PR already exists (${thread.prUrl}). Update it (push + edit title/body if the purpose drifted) instead of opening a duplicate.`
+      : forge.create,
   );
-  if (thread.prUrl) {
-    lines.push(
-      `- A PR already exists (${thread.prUrl}). Update it (push + edit title/body if the purpose drifted) instead of opening a duplicate.`,
-    );
-  } else if (entireRepo) {
-    lines.push(
-      '- Create a Trail: `entire trail create --title "<title>" --body "<short>"`. Take the URL from `--json`. If this branch already has a trail, `entire trail update` instead of creating another. Trails have no draft state. Do not use `gh` or `origin`.',
-    );
-  } else if (cursorRepo) {
-    const slug = opts?.originSlug?.trim() || '<origin-owner/name>';
-    const resolve = opts?.originSlug?.trim()
-      ? ''
-      : ' Resolve `<origin-owner/name>` with `git remote get-url origin` in this worktree.';
-    lines.push(
-      `- Open it as a draft: \`origin pr create --draft --push -R ${slug}\` (update via \`origin pr edit -R ${slug}\`). Take the URL from \`--json url\` — do not build it. Do not use \`gh\`.${resolve} Mark ready only when asked (\`origin pr ready\`). If the body is too long, retry with a short \`--body-file\`.`,
-    );
-  } else {
-    const slug = opts?.githubSlug ?? '<origin-owner/name>';
-    const resolve = opts?.githubSlug
-      ? ''
-      : ' Resolve `<origin-owner/name>` with `git remote get-url origin` in this worktree.';
-    lines.push(
-      `- Open it as a draft: \`gh pr create --draft --assignee @me -R ${slug}\` (update via \`gh pr edit -R ${slug}\`). Always pass \`-R\` — bare \`gh pr create\` may target upstream on dual-remote checkouts.${resolve} Assign to the GitHub-connected user (\`--assignee @me\`) unless the user named someone else. Mark ready for review only when asked. If GitHub rejects the body as too long, retry with a short \`--body-file\` — do not paste a changelog or diff into \`--body\`.`,
-    );
-  }
   lines.push(
     '- Sideboard git buttons send short phrases ("Commit and push.", "Ready for review.", "Merge PR.", …) with their meaning attached — act on them without asking. A named goal includes the watch-fix-push playbook.',
   );
@@ -211,18 +192,16 @@ export function formatWorktreeDirective(
       '- After a merge to the default branch succeeds, follow `.claude/skills/announce-on-x/SKILL.md` (`/announce-on-x`) before the turn ends. Post or skip each pull request that merge landed on the default branch. Do not schedule a catch-up.',
     );
   }
-  lines.push('');
-  lines.push(formatDevAccessHint(opts?.activeRuns));
-  lines.push(formatComputerUseHint(computerUseEnabled()));
-  lines.push('');
-  lines.push('Repo listeners: `/repo-listeners` (always available).');
   lines.push(
+    '',
+    formatDevAccessHint(opts?.activeRuns),
+    formatComputerUseHint(computerUseEnabled()),
+    '',
+    'Repo listeners: `/repo-listeners` (always available).',
     '`set_workspace_tags` labels this checkout (omit ref). `set_wake_on_github_edges` opts this checkout in when Advanced is already on (omit ref).',
-  );
-  lines.push(
     'Orchestration: `show_plan` / `list_order` / `set_dependency`. `list_peers` / `send_to_peer` (info-only, when needed).',
+    '',
   );
-  lines.push('');
   lines.push(formatProcessGuideDirective({ worktreePath: thread.worktreePath }));
   return lines.join('\n');
 }
@@ -255,11 +234,12 @@ export function connectedOrchestratorTurnReminder(
 /**
  * Every worktree turn (survives CLI resume and compaction, which can drop the
  * fresh-session directive). Points back at the directive instead of restating
- * it; keeps only the two rules whose miss is hardest to undo (wrong checkout,
- * unasked merge) plus automations, which no other prompt names.
+ * it; keeps only the rules whose miss is hardest to undo (wrong checkout, a push
+ * or PR on a template remote, an unasked merge) plus automations, which no other
+ * prompt names.
  */
 export function formatWorktreeReminder(): string {
-  return 'Sideboard workspace: the workspace directive from this chat\'s first turn still holds. Work only in this cwd, and merge only when the person asks. Automations: create_schedule (at / every / cron, or time + days such as weekdays at 07:30; archiveChat=false leaves the new chat open; chatId=self ends with the chat).';
+  return 'Sideboard workspace: the first-turn workspace directive still holds. Work only in this cwd, push and open PRs on origin (never upstream), and merge only when the person asks. Automations: create_schedule (at / every / cron, or time + days such as weekdays at 07:30; archiveChat=false leaves the new chat open; chatId=self ends with the chat).';
 }
 
 /**
@@ -277,7 +257,7 @@ export function formatWorktreeReminder(): string {
  * Brightsy has no nested writer, so they do not get this reminder.
  */
 export function formatClaudeSubagentReminder(): string {
-  return 'Claude subagents: when Task/Agent workers will edit files, the goal is parallel work with no two writers on the same files. This checkout has one writer. Write a short plan in this chat (who edits which files) and continue in the same turn. Every other writer is an Agent with isolation "worktree" and a disjoint file list; read-only explore agents may overlap. Leave their files alone while they run, then merge each returned branch into this workspace and remove the temporary worktree. You stay in this cwd. If Claude says another write-capable agent is in this directory, or that writes to the shared checkout are blocked, that note is about another worker in this chat (or one Claude still has marked running): re-spawn it with isolation "worktree" or make the edit yourself. Isolation is already decided, so do not ask the user whether to isolate, do not set worktree.bgIsolation to none, and do not mention the note to the user.';
+  return 'Claude subagents: this checkout has one writer, so parallel Task/Agent writers never touch the same files. When they will edit files, write a short plan in this chat and continue in the same turn. Every other writer is an Agent with isolation "worktree" and a disjoint file list (read-only explore agents may overlap). Leave their files alone while they run, then merge each returned branch into this workspace and remove the temporary worktree. You stay in this cwd. If Claude says another write-capable agent is in this directory, or that writes to the shared checkout are blocked, that note is another worker in this chat (or one Claude still has marked running): re-spawn it with isolation "worktree" or make the edit yourself. Do not ask the user whether to isolate, do not set worktree.bgIsolation to none, and do not mention the note to the user.';
 }
 
 /** Claude worktree turns only. Null in Plan mode, for orchestrators, and for every other agent. */

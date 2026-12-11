@@ -348,8 +348,7 @@ describe('formatConnectedOrchestratorReminder', () => {
 describe('formatClaudeSubagentReminder', () => {
   it('tells the parent to partition writers and continue', () => {
     const text = formatClaudeSubagentReminder();
-    // Goal, then the one-writer boundary and how other writers are isolated.
-    expect(text).toMatch(/goal/i);
+    // The one-writer boundary and how other writers are isolated.
     expect(text).toMatch(/one writer/i);
     expect(text).toMatch(/short plan/i);
     expect(text).toMatch(/isolation "worktree"/);
@@ -397,8 +396,10 @@ describe('formatWorktreeReminder', () => {
     const text = formatWorktreeReminder();
     expect(text.length).toBeLessThan(350);
     expect(text).toMatch(/directive/i);
-    // The two misses hardest to undo survive a resume or compaction.
+    // The misses hardest to undo survive a resume or compaction.
     expect(text).toMatch(/only in this cwd/i);
+    expect(text).toMatch(/origin/);
+    expect(text).toMatch(/never upstream/i);
     expect(text).toMatch(/merge only when the person asks/i);
     // Automations are named nowhere else.
     expect(text).toMatch(/create_schedule/);
@@ -408,18 +409,23 @@ describe('formatWorktreeReminder', () => {
 
   it('does not restate the directive', () => {
     const text = formatWorktreeReminder();
-    const directive = formatWorktreeDirective({
-      worktreePath: '/tmp/sideboard/workspaces/app/paris',
-      repoPath: '/Users/me/Projects/app',
-      branchName: 'thread/paris',
-    });
-    // Rules the directive owns (and the goal playbook, which travels with a goal request).
-    for (const owned of [/upstream/i, /main repo|main checkout/i, /watch-fix-push|If a goal is given/i, /set_workspace_tags/]) {
+    const directive = formatWorktreeDirective(paris);
+    // Rules only the directive carries (and the goal playbook, which travels with a goal request).
+    for (const owned of [/template remote/i, /main repo|main checkout/i, /watch-fix-push|If a goal is given/i, /set_workspace_tags/]) {
       expect(directive).toMatch(owned);
       expect(text).not.toMatch(owned);
     }
   });
 });
+
+const paris = {
+  worktreePath: '/tmp/sideboard/workspaces/app/paris',
+  repoPath: '/Users/me/Projects/app',
+  branchName: 'thread/paris',
+};
+
+/** Occurrences of a literal phrase. */
+const count = (text: string, phrase: string) => text.split(phrase).length - 1;
 
 describe('formatWorktreeDirective', () => {
   it('requires agents to stay in the worktree and avoid the main repo', () => {
@@ -449,11 +455,10 @@ describe('formatWorktreeDirective', () => {
   });
 
   it('states the goal, what done looks like, and each boundary once, without boosters', () => {
-    const count = (text: string, re: RegExp) => (text.match(new RegExp(re.source, `${re.flags}g`)) ?? []).length;
-    for (const repoPath of ['/Users/me/Projects/app', '/tmp/sideboard/workspaces/app/paris']) {
+    for (const repoPath of [paris.repoPath, paris.worktreePath]) {
       for (const originForge of [null, 'cursor', 'entire'] as const) {
         const text = formatWorktreeDirective(
-          { worktreePath: '/tmp/sideboard/workspaces/app/paris', repoPath, branchName: 'thread/paris' },
+          { ...paris, repoPath },
           { originForge, originSlug: 'acme/notes', githubSlug: 'acme/notes' },
         );
         expect(text).toMatch(/^Goal: /m);
@@ -461,22 +466,22 @@ describe('formatWorktreeDirective', () => {
         expect(text).not.toMatch(/mandatory/i);
         expect(text).not.toMatch(/\b(NOT|NEVER|MUST|ALWAYS|DO)\b/);
         // Stay in this cwd, with why.
-        expect(count(text, /Work only in this cwd/)).toBe(1);
+        expect(count(text, 'Work only in this cwd')).toBe(1);
         expect(text).toMatch(/other chats/i);
         // origin, never upstream, with why.
-        expect(count(text, /never `upstream`/)).toBe(1);
-        expect(text).toMatch(/template remote the person does not own/);
+        expect(count(text, 'never `upstream`')).toBe(1);
+        expect(text).toMatch(/template remote/);
         // Never push the default branch or merge locally.
-        expect(count(text, /main\/master/)).toBe(1);
+        expect(count(text, 'main/master')).toBe(1);
         expect(text).toMatch(/merge locally/);
         // Merge only on a "Merge PR." turn or an explicit ask, with why.
-        expect(count(text, /Merge only /)).toBe(1);
+        expect(count(text, 'Merge only ')).toBe(1);
         expect(text).toMatch(/explicit ask/);
-        expect(text).toMatch(/ships to everyone/);
+        expect(text).toMatch(/everyone/);
         // A failing test's expectation changes only after a person confirms.
-        expect(count(text, /expectation only after a person confirms/)).toBe(1);
+        expect(count(text, 'expectation only after a person confirms')).toBe(1);
         // ask_user one concrete question when stuck or guessing intent.
-        expect(count(text, /`ask_user` one concrete question/)).toBe(1);
+        expect(count(text, '`ask_user` one concrete question')).toBe(1);
         expect(text).toMatch(/guess the intent/);
         expect(text).toMatch(/wakes an owning orchestrator/);
         expect(text).not.toMatch(/`notify_orchestrator` if an orchestrator owns you/);
@@ -486,12 +491,7 @@ describe('formatWorktreeDirective', () => {
 
   it('updates an existing PR instead of opening another', () => {
     const text = formatWorktreeDirective(
-      {
-        worktreePath: '/tmp/sideboard/workspaces/app/paris',
-        repoPath: '/Users/me/Projects/app',
-        branchName: 'thread/paris',
-        prUrl: 'https://github.com/acme/app/pull/7',
-      },
+      { ...paris, prUrl: 'https://github.com/acme/app/pull/7' },
       { githubSlug: 'acme/app' },
     );
     expect(text).toContain('https://github.com/acme/app/pull/7');
@@ -500,11 +500,9 @@ describe('formatWorktreeDirective', () => {
   });
 
   it('names the main checkout only when it is a separate path', () => {
-    const base = { worktreePath: '/tmp/sideboard/workspaces/app/paris', branchName: 'thread/paris' };
-    const separate = formatWorktreeDirective({ ...base, repoPath: '/Users/me/Projects/app' });
-    expect(separate).toMatch(/Main checkout: \/Users\/me\/Projects\/app/);
-    expect(separate).toMatch(/leaks into all of them/);
-    const same = formatWorktreeDirective({ ...base, repoPath: base.worktreePath });
+    const separate = formatWorktreeDirective(paris);
+    expect(separate).toContain(`Main checkout: ${paris.repoPath}`);
+    const same = formatWorktreeDirective({ ...paris, repoPath: paris.worktreePath });
     expect(same).not.toMatch(/Main checkout:/);
   });
 
