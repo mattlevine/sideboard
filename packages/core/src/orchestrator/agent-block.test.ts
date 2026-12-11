@@ -454,6 +454,42 @@ describe('presented decisions', () => {
     expect(block?.reason).toBe('Complete "Publish post"');
   });
 
+  it('finds the fields in the shapes models send, not only resource.schema', () => {
+    const schema = { type: 'object', required: ['name'], properties: { name: { type: 'string', title: 'Name' }, tier: { type: 'string', enum: ['free', 'pro'] } } };
+    const names = (input: Record<string, unknown>) =>
+      decisionBlockFromInput('schema', { needs_decision: true, title: 'Signup', ...input })?.decision?.fields?.map((f) => f.name);
+    // Stringified nested schema.
+    expect(names({ resource: { schema: JSON.stringify(schema) } })).toEqual(['name', 'tier']);
+    // The schema passed as `resource`.
+    expect(names({ resource: schema })).toEqual(['name', 'tier']);
+    // camelCase key, and the whole resource stringified.
+    expect(names({ resource: { jsonSchema: schema } })).toEqual(['name', 'tier']);
+    expect(names({ resource: JSON.stringify({ schema }) })).toEqual(['name', 'tier']);
+  });
+
+  it('builds fields from the record when no schema came through, with its values', () => {
+    const decision = decisionBlockFromInput('schema', {
+      needs_decision: true,
+      title: 'Edit post',
+      record: { id: 'r1', data: { title: 'Hello', draft: true, views: 3, tags: ['a'] } },
+    })?.decision;
+    expect(decision?.fields).toEqual([
+      { name: 'title', label: 'Title', value: 'Hello' },
+      { name: 'draft', label: 'Draft', type: 'boolean', value: 'true' },
+      { name: 'views', label: 'Views', type: 'number', value: '3' },
+    ]);
+  });
+
+  it('reads values from a record without a data wrapper', () => {
+    const decision = decisionBlockFromInput('schema', {
+      needs_decision: true,
+      title: 'Edit',
+      resource: { schema: { properties: { title: { type: 'string' } } } },
+      record: { id: 'r1', title: 'Hi' },
+    })?.decision;
+    expect(decision?.fields?.[0]).toMatchObject({ name: 'title', value: 'Hi' });
+  });
+
   it('keeps required fields when the phone row is capped', () => {
     const properties: Record<string, { type: string; title: string }> = {
       body: { type: 'object', title: 'Body' },

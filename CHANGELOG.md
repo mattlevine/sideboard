@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A form an agent sends to Needs you now shows its fields when the agent passes the schema as text, passes the schema itself as the resource, or sends only the record's values. Before, those showed a lone Submit button, and pressing it told the agent the form was submitted with nothing filled in. If the fields still do not come through, the desktop asks for a written answer instead.
 - Called from an app outside Sideboard, `present_artifact`, `present_schema`, `present_files`, and `ask_user` no longer say a Sideboard pane or composer showed the content. Where no card showed it, the agent is told to put the content in its reply. A `needs_decision` document says it is not on the Needs you list instead of telling the agent to wait for it, and `ask_user` no longer marks a Sideboard chat that happens to share the folder as waiting on you.
 - `create_workspace` ignores a `parentChatId` that is not a live orchestrator (a workspace chat owns no workspaces) and says so, instead of filing the new workspace under it. `send_to_chat` from Claude or Codex now says which orchestrator owns the chat it messaged.
 

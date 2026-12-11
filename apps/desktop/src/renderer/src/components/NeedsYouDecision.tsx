@@ -59,7 +59,13 @@ export function NeedsYouDecision({
   const omitted = (decision.omitted ?? []).map((label) => label.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const omittedShown = omitted.slice(0, 12);
   const omittedRest = omitted.length - omittedShown.length;
-  const ready = fields.every((field) => !field.required || (values[field.name] ?? '').trim());
+  // A schema decision whose fields did not come through: ask for a written
+  // answer instead of a bare Submit that would tell the agent "submitted".
+  const noFields = decision.kind === 'schema' && fields.length === 0;
+  const [answer, setAnswer] = useState('');
+  const ready = noFields
+    ? Boolean(answer.trim())
+    : fields.every((field) => !field.required || (values[field.name] ?? '').trim());
   const label = decision.kind === 'artifact' ? 'Acknowledge' : 'Submit';
 
   function setValue(name: string, next: string) {
@@ -68,6 +74,10 @@ export function NeedsYouDecision({
 
   function submit() {
     if (!ready || busy) return;
+    if (noFields) {
+      onSubmit([{ label: 'Answer', value: answer.trim() }]);
+      return;
+    }
     if (fields.length === 0) {
       onSubmit();
       return;
@@ -151,6 +161,20 @@ export function NeedsYouDecision({
           </div>
         );
       })}
+      {noFields ? (
+        <>
+          <p className="needs-you-detail">This form’s fields did not come through. Answer in your own words, or open the chat.</p>
+          <textarea
+            className="needs-you-note"
+            value={answer}
+            disabled={busy}
+            rows={3}
+            placeholder="Your answer"
+            aria-label={`Answer for ${decision.title}`}
+            onChange={(e) => setAnswer(e.target.value)}
+          />
+        </>
+      ) : null}
       {omittedShown.length ? (
         <p className="needs-you-detail">
           Not shown here: {omittedShown.join(', ')}
