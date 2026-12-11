@@ -5,14 +5,11 @@
 set -u
 root=$(pwd)
 copy="$root/packages/core/src/store/replay-check-archive.test.ts"
+report=$(mktemp)
 git show e5f38bc4:packages/core/src/store/workspaces.test.ts > "$copy" || exit 2
-trap 'rm -f "$copy"' EXIT
-raw=$(cd "$root/packages/core" && NO_COLOR=1 pnpm exec vitest run src/store/replay-check-archive.test.ts \
-  -t 'archives only the project being removed' 2>&1)
-status=$?
-# Strip color codes in case the runner colors anyway (BSD sed has no \x1b).
-esc=$(printf '\033')
-out=$(printf '%s' "$raw" | sed "s/${esc}\[[0-9;]*m//g")
-printf '%s\n' "$out" | tail -n 30
-# A filter that matched nothing would also exit 0.
-[ "$status" -eq 0 ] && printf '%s' "$out" | grep -Eq 'Tests +1 passed'
+trap 'rm -f "$copy" "$report"' EXIT
+(cd "$root/packages/core" && pnpm exec vitest run src/store/replay-check-archive.test.ts \
+  -t 'archives only the project being removed' \
+  --reporter=default --reporter=json --outputFile.json="$report") 2>&1 | tail -n 30
+# Exactly that one test ran and passed (a filter that matched nothing would also exit 0).
+node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.exit(r.numPassedTests === 1 && r.numFailedTests === 0 ? 0 : 1)' "$report"

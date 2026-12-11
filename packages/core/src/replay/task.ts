@@ -113,7 +113,7 @@ export function loadReplayTasks(dir: string): ReplayTask[] {
 
 /** Keep `ids` in the order given; no ids = every task. Unknown ids throw. */
 export function selectReplayTasks(tasks: ReplayTask[], ids?: string[]): ReplayTask[] {
-  const wanted = (ids ?? []).map((s) => s.trim()).filter(Boolean);
+  const wanted = ids ?? [];
   if (!wanted.length) return tasks;
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const missing = wanted.filter((id) => !byId.has(id));

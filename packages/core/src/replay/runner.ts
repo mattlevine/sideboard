@@ -1,7 +1,7 @@
 import { runReplayCheck } from './check.js';
 import { usageTokens } from './record.js';
 import { DEFAULT_CHECK_TIMEOUT_S, type ReplayTask } from './task.js';
-import type { ReplayResult, ReplayRunFile, ReplayTurn } from './types.js';
+import type { PromptBudgetTotal, ReplayResult, ReplayRunFile, ReplayTurn } from './types.js';
 
 /**
  * Opens a workspace at the task's base commit, sends the prompt, and resolves
@@ -25,8 +25,8 @@ export interface RunReplayOptions {
   /** Absolute `replay/` folder; checks see it as `SIDEBOARD_REPLAY_DIR`. */
   replayDir: string;
   sideboard: ReplayRunFile['sideboard'];
-  promptBudget: ReplayRunFile['promptBudget'];
-  promptBudgetError?: string;
+  /** Injected prompt words, or why they were not measured. */
+  budget: { total: PromptBudgetTotal | null; error?: string };
   /** Called after each task × agent, in order. */
   onResult?: (result: ReplayResult) => void;
   onProgress?: (line: string) => void;
@@ -41,7 +41,7 @@ export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> 
   const now = opts.now ?? (() => new Date());
   const startedAt = now().toISOString();
   const results: ReplayResult[] = [];
-  const promptWords = opts.promptBudget?.totalWords ?? null;
+  const promptWords = opts.budget.total?.totalWords ?? null;
 
   for (const task of opts.tasks) {
     for (const agent of opts.agents) {
@@ -106,8 +106,8 @@ export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> 
     finishedAt: now().toISOString(),
     repoPath: opts.repoPath,
     sideboard: opts.sideboard,
-    promptBudget: opts.promptBudget,
-    ...(opts.promptBudgetError ? { promptBudgetError: opts.promptBudgetError } : {}),
+    promptBudget: opts.budget.total,
+    ...(opts.budget.error ? { promptBudgetError: opts.budget.error } : {}),
     agents: opts.agents,
     tasks: opts.tasks.map((t) => t.id),
     results,

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Thread, ThreadMessage } from '../types/thread.js';
 import { runReplayCheck } from './check.js';
-import { replayAgentSpec, replayTurnSettled } from './orchestrator-harness.js';
+import { createOrchestratorReplayHarness, replayAgentSpec } from './orchestrator-harness.js';
 import {
   countAgentWork,
   formatReplayTable,
@@ -164,31 +164,108 @@ describe('replay records', () => {
   });
 });
 
-describe('replay turn settle', () => {
-  const thread = (over: Partial<Thread>): Thread =>
-    ({ status: 'idle', lastError: null, messages: [], ...over }) as Thread;
-  const user = { role: 'user', text: 'go', ts: '1' } as ThreadMessage;
-  const agent = { role: 'agent', text: 'ok', ts: '2' } as ThreadMessage;
+describe('orchestrator harness', () => {
+  const task = parseReplayTask({ ...validTask, id: 'one', timeout: 5 });
 
-  it('is not done right after create, before the first prompt lands', () => {
-    expect(replayTurnSettled(thread({}), false)).toBe(false);
-    expect(replayTurnSettled(thread({ messages: [user] }), false)).toBe(false);
+  /** Records the calls the harness makes; the turn finishes unless `hang` is set. */
+  function fakeOrch(over: { hang?: boolean; setupExit?: number | null; status?: string } = {}) {
+    const calls: string[] = [];
+    let setupPolls = 0;
+    let running = false;
+    const thread = {
+      id: 'thread-1',
+      status: over.status ?? 'idle',
+      lastError: null,
+      model: null,
+      worktreePath: '/wt/one',
+      branchName: 'thread/one',
+      messages: [
+        { role: 'user', text: 'go', ts: '1' },
+        { role: 'agent', text: 'ok', ts: '2', parts: [{ type: 'tool', id: 't', name: 'Edit', status: 'done' }] },
+      ],
+    } as unknown as Thread;
+    const orch = {
+      createThread: async (input: Record<string, unknown>) => {
+        calls.push(`create ${input.sourceType}:${input.sourceRef} ${input.agent} prompt=${'prompt' in input}`);
+        return thread;
+      },
+      send: async (id: string, prompt: string) => {
+        calls.push(`send ${id} ${prompt}`);
+        running = Boolean(over.hang);
+        return thread;
+      },
+      waitForTurn: async (id: string, timeoutMs: number) => {
+        calls.push(`wait ${id} ${timeoutMs}`);
+        return thread;
+      },
+      getTurnResult: () => ({ stillRunning: running }),
+      stop: (id: string) => {
+        calls.push(`stop ${id}`);
+        running = false;
+        return thread;
+      },
+      getSetupLog: () => {
+        setupPolls += 1;
+        return { output: '', running: setupPolls < 2, exitCode: over.setupExit ?? 0, source: null };
+      },
+      getThread: () => thread,
+      getThreadUsage: () => ({ usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.1 }, lastTurnUsage: null }),
+    };
+    return { orch: orch as unknown as Parameters<typeof createOrchestratorReplayHarness>[0], calls };
+  }
+
+  it('creates at the base commit, sends the prompt, waits, then waits for setup', async () => {
+    const { orch, calls } = fakeOrch();
+    const turn = await createOrchestratorReplayHarness(orch, { setupPollMs: 1 }).runTurn({
+      task,
+      agent: 'claude',
+      repoPath: '/repo',
+      timeoutMs: 5000,
+    });
+    expect(calls).toEqual([
+      'create branch:abc1234 claude prompt=false',
+      'send thread-1 Fix the thing.',
+      'wait thread-1 5000',
+    ]);
+    expect(turn).toMatchObject({
+      threadId: 'thread-1',
+      worktreePath: '/wt/one',
+      status: 'idle',
+      turns: 1,
+      toolCalls: 1,
+      usage: { costUsd: 0.1 },
+      error: null,
+    });
   });
 
-  it('is done once an agent reply follows the prompt and nothing runs', () => {
-    expect(replayTurnSettled(thread({ messages: [user, agent] }), true)).toBe(false);
-    expect(replayTurnSettled(thread({ messages: [user, agent] }), false)).toBe(true);
+  it('stops a turn still running at the timeout and records why', async () => {
+    const { orch, calls } = fakeOrch({ hang: true });
+    const turn = await createOrchestratorReplayHarness(orch, { setupPollMs: 1 }).runTurn({
+      task,
+      agent: 'claude',
+      repoPath: '/repo',
+      timeoutMs: 5000,
+    });
+    expect(calls).toContain('stop thread-1');
+    expect(turn.error).toBe('turn timed out after 5s');
   });
 
-  it('is done when the chat ended in an error', () => {
-    expect(replayTurnSettled(thread({ status: 'error', messages: [user] }), false)).toBe(true);
-    expect(replayTurnSettled(thread({ lastError: 'First prompt failed' }), false)).toBe(true);
+  it('records a setup failure and an ended chat', async () => {
+    const setup = await createOrchestratorReplayHarness(fakeOrch({ setupExit: 1 }).orch, {
+      setupPollMs: 1,
+    }).runTurn({ task, agent: 'claude', repoPath: '/repo', timeoutMs: 5000 });
+    expect(setup.error).toBe('workspace setup exited 1');
+
+    const ended = await createOrchestratorReplayHarness(fakeOrch({ status: 'error' }).orch, {
+      setupPollMs: 1,
+    }).runTurn({ task, agent: 'claude', repoPath: '/repo', timeoutMs: 5000 });
+    expect(ended.error).toBe('turn ended error');
   });
 
   it('maps agent names to agent kinds', () => {
     expect(replayAgentSpec('claude')).toEqual({ agent: 'claude' });
     expect(replayAgentSpec('gemini')).toEqual({ agent: 'acp', acpHarness: 'gemini' });
-    expect(() => replayAgentSpec('gpt')).toThrow(/Unknown replay agent/);
+    expect(() => replayAgentSpec('gpt')).toThrow(/Unknown replay agent: gpt\. Use claude, codex, opencode, brightsy, cursor, gemini, copilot, antigravity\./);
   });
 });
 
@@ -238,7 +315,7 @@ describe('runReplay with a fake agent', () => {
       replayDir: '/repo/replay',
       harness,
       sideboard: { root: '/sb', commit: 'deadbeef', dirty: false },
-      promptBudget: { totalWords: 15000, surfaces: { 'worktree.directive': 800 } },
+      budget: { total: { totalWords: 15000, surfaces: { 'worktree.directive': 800 } } },
       onResult: (r) => seen.push(`${r.task}:${r.agent}:${r.pass}`),
     });
 
@@ -289,8 +366,7 @@ describe('runReplay with a fake agent', () => {
       replayDir: '/repo/replay',
       harness: fakeHarness(),
       sideboard: { root: null, commit: null, dirty: null },
-      promptBudget: null,
-      promptBudgetError: 'not a Sideboard source checkout',
+      budget: { total: null, error: 'not a Sideboard source checkout' },
     });
     expect(run.promptBudgetError).toBe('not a Sideboard source checkout');
     expect(run.results[0]).toMatchObject({

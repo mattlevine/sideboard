@@ -28,7 +28,7 @@ export function runReplayCheck(opts: {
     let timedOut = false;
     let settled = false;
     const append = (chunk: Buffer | string) => {
-      output = (output + chunk.toString()).slice(-TAIL_CHARS * 2);
+      output = (output + chunk.toString()).slice(-TAIL_CHARS);
     };
     const done = (exitCode: number | null, extra?: string) => {
       if (settled) return;
@@ -40,12 +40,12 @@ export function runReplayCheck(opts: {
         exitCode: timedOut ? null : exitCode,
         timedOut,
         durationMs: Date.now() - started,
-        outputTail: output.slice(-TAIL_CHARS),
+        outputTail: output,
       });
     };
 
-    // Plain output: a check that greps a test runner's summary must not
-    // meet color codes (a parent with FORCE_COLOR set them once).
+    // Plain output: `outputTail` is saved to the result file as text, and a
+    // parent's FORCE_COLOR (a detached job sets it) would fill it with codes.
     const env: NodeJS.ProcessEnv = { ...process.env, ...opts.env, CI: '1', NO_COLOR: '1' };
     delete env.FORCE_COLOR;
     const child = spawn('/bin/sh', ['-c', opts.command], {

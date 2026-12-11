@@ -45,15 +45,13 @@ export function usageTokens(u: TokenUsage | null | undefined): ReplayResult['tok
   };
 }
 
-/** `2026-12-11T18-04-05-123Z` — sortable and safe in a file name. */
-export function replayRunStamp(date: Date): string {
-  return date.toISOString().replace(/[:.]/g, '-');
-}
-
-/** Write the run to `<dir>/<stamp>.json` and return that path. */
+/**
+ * Write the run to `<dir>/<startedAt>.json` (`2026-12-11T18-04-05-123Z`:
+ * sortable and safe in a file name) and return that path.
+ */
 export function writeReplayRun(dir: string, run: ReplayRunFile): string {
   mkdirSync(dir, { recursive: true });
-  const path = join(dir, `${replayRunStamp(new Date(run.startedAt))}.json`);
+  const path = join(dir, `${run.startedAt.replace(/[:.]/g, '-')}.json`);
   writeFileSync(path, `${JSON.stringify(run, null, 2)}\n`);
   return path;
 }

@@ -1,33 +1,26 @@
-import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import type { Command } from 'commander';
 import {
+  REPLAY_AGENT_NAMES,
   REPLAY_TASKS_DIR,
   createOrchestratorReplayHarness,
   formatReplayTable,
   getOrchestrator,
+  git,
   loadReplayTasks,
   parsePromptBudgetTable,
   replayAgentSpec,
   resolveRepoRoot,
+  run,
   runReplay,
   selectReplayTasks,
   writeReplayRun,
   type PromptBudgetTotal,
   type ReplayRunFile,
 } from '@sideboard-ai/core';
-
-function run(cmd: string, args: string[], cwd: string, timeoutMs: number): Promise<string> {
-  return new Promise((ok, fail) => {
-    execFile(cmd, args, { cwd, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) fail(new Error(`${cmd} ${args.join(' ')}: ${String(stderr || err.message).trim().slice(-400)}`));
-      else ok(String(stdout));
-    });
-  });
-}
 
 /**
  * The Sideboard source checkout this CLI runs from (`packages/cli/{src,dist}`
@@ -41,9 +34,11 @@ function sideboardSourceRoot(): string | null {
 async function sideboardBuild(root: string | null): Promise<ReplayRunFile['sideboard']> {
   if (!root) return { root: null, commit: null, dirty: null };
   try {
-    const commit = (await run('git', ['rev-parse', 'HEAD'], root, 10_000)).trim();
-    const status = await run('git', ['status', '--porcelain'], root, 10_000);
-    return { root, commit, dirty: status.trim().length > 0 };
+    const [head, status] = await Promise.all([
+      git(['rev-parse', 'HEAD'], root, { timeoutMs: 10_000 }),
+      git(['status', '--porcelain'], root, { timeoutMs: 10_000 }),
+    ]);
+    return { root, commit: head.stdout.trim(), dirty: status.stdout.trim().length > 0 };
   } catch {
     return { root, commit: null, dirty: null };
   }
@@ -59,11 +54,15 @@ async function measurePromptWords(
 ): Promise<{ total: PromptBudgetTotal | null; error?: string }> {
   if (!root) return { total: null, error: 'not a Sideboard source checkout' };
   try {
-    const out = await run('pnpm', ['--filter', '@sideboard-ai/core', 'prompt-budget'], root, 180_000);
-    const total = parsePromptBudgetTable(out);
+    const { stdout } = await run('pnpm', ['--filter', '@sideboard-ai/core', 'prompt-budget'], {
+      cwd: root,
+      timeoutMs: 180_000,
+    });
+    const total = parsePromptBudgetTable(stdout);
     return total ? { total } : { total: null, error: 'prompt-budget printed no table' };
   } catch (err) {
-    return { total: null, error: err instanceof Error ? err.message : String(err) };
+    const message = err instanceof Error ? err.message : String(err);
+    return { total: null, error: message.trim().slice(-400) };
   }
 }
 
@@ -73,7 +72,8 @@ async function measurePromptWords(
  * project it belongs to (`resolveRepoRoot`), like `sideboard new`.
  */
 async function suiteRoot(repo: string): Promise<string> {
-  return (await run('git', ['rev-parse', '--show-toplevel'], resolve(repo), 10_000)).trim();
+  const { stdout } = await git(['rev-parse', '--show-toplevel'], resolve(repo), { timeoutMs: 10_000 });
+  return stdout.trim();
 }
 
 function splitList(raw: string | undefined): string[] {
@@ -112,27 +112,28 @@ export function registerReplayCommand(program: Command): void {
   replay
     .command('run')
     .description('Run each task with each agent in a new workspace at the task’s base commit, then its check')
-    .requiredOption('--agents <list>', 'comma-separated: claude,codex,opencode,cursor,brightsy,gemini,copilot,antigravity')
+    .requiredOption('--agents <list>', `comma-separated: ${REPLAY_AGENT_NAMES.join(',')}`)
     .option('--tasks <ids>', 'comma-separated task ids (default: all)')
     .option('--repo <path>', 'repo path', process.cwd())
     .action(async (opts: { agents: string; tasks?: string; repo: string }) => {
       const agents = splitList(opts.agents);
       if (!agents.length) throw new Error('--agents is required');
       for (const a of agents) replayAgentSpec(a);
-      const suite = await suiteRoot(opts.repo);
-      const repoPath = await resolveRepoRoot(opts.repo);
+      const [suite, repoPath] = await Promise.all([suiteRoot(opts.repo), resolveRepoRoot(opts.repo)]);
       const replayDir = join(suite, 'replay');
       const tasksDir = join(suite, REPLAY_TASKS_DIR);
       const tasks = selectReplayTasks(loadReplayTasks(tasksDir), splitList(opts.tasks));
       if (!tasks.length) throw new Error(`No replay tasks in ${tasksDir}`);
 
       const root = sideboardSourceRoot();
-      console.log(chalk.dim('Measuring injected prompt words…'));
-      const [sideboard, budget] = await Promise.all([sideboardBuild(root), measurePromptWords(root)]);
-      if (budget.error) console.log(chalk.yellow(`Prompt words not measured: ${budget.error}`));
-
       const orch = getOrchestrator();
-      await orch.reconcile(repoPath);
+      console.log(chalk.dim('Measuring injected prompt words…'));
+      const [sideboard, budget] = await Promise.all([
+        sideboardBuild(root),
+        measurePromptWords(root),
+        orch.reconcile(repoPath),
+      ]);
+      if (budget.error) console.log(chalk.yellow(`Prompt words not measured: ${budget.error}`));
       console.log(
         chalk.dim(`Replaying ${tasks.length} task(s) × ${agents.length} agent(s) in ${repoPath}`),
       );
@@ -143,8 +144,7 @@ export function registerReplayCommand(program: Command): void {
         replayDir,
         harness: createOrchestratorReplayHarness(orch),
         sideboard,
-        promptBudget: budget.total,
-        ...(budget.error ? { promptBudgetError: budget.error } : {}),
+        budget,
         onProgress: (line) => console.log(chalk.dim(`${new Date().toLocaleTimeString()}  ${line}`)),
         onResult: (r) =>
           console.log(

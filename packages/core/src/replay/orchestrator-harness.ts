@@ -1,98 +1,86 @@
 import type { Orchestrator } from '../orchestrator/orchestrator.js';
-import { isAcpHarnessId, type AcpHarnessId } from '../types/acp-harness-id.js';
+import {
+  ACP_HARNESS_ID_VALUES,
+  isAcpHarnessId,
+  type AcpHarnessId,
+} from '../types/acp-harness-id.js';
 import type { AgentKind, Thread } from '../types/thread.js';
 import { countAgentWork } from './record.js';
 import type { ReplayHarness } from './runner.js';
 import type { ReplayTurn } from './types.js';
 
-const NATIVE_AGENTS: readonly AgentKind[] = ['claude', 'codex', 'opencode', 'brightsy', 'cursor'];
+const NATIVE_AGENTS = ['claude', 'codex', 'opencode', 'brightsy', 'cursor'] as const;
+/** Every name `--agents` accepts. */
+export const REPLAY_AGENT_NAMES: readonly string[] = [...NATIVE_AGENTS, ...ACP_HARNESS_ID_VALUES];
 
 /** `claude`, `codex`, … or an ACP harness id (`gemini`, `copilot`, `antigravity`). */
-export function replayAgentSpec(raw: string): { agent: AgentKind; acpHarness?: AcpHarnessId } {
-  const name = raw.trim();
+export function replayAgentSpec(name: string): { agent: AgentKind; acpHarness?: AcpHarnessId } {
   if (isAcpHarnessId(name)) return { agent: 'acp', acpHarness: name };
   if ((NATIVE_AGENTS as readonly string[]).includes(name)) return { agent: name as AgentKind };
-  throw new Error(
-    `Unknown replay agent: ${raw}. Use ${[...NATIVE_AGENTS, 'gemini', 'copilot', 'antigravity'].join(', ')}.`,
-  );
+  throw new Error(`Unknown replay agent: ${name}. Use ${REPLAY_AGENT_NAMES.join(', ')}.`);
 }
 
 const ENDED = new Set(['error', 'stopped', 'broken']);
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
+const SETUP_POLL_MS = 2000;
+const SETUP_TIMEOUT_MS = 15 * 60_000;
 
 type TurnOrch = Pick<
   Orchestrator,
-  'createThread' | 'getThread' | 'getTurnResult' | 'getThreadUsage' | 'getSetupLog' | 'stop'
+  | 'createThread'
+  | 'send'
+  | 'waitForTurn'
+  | 'getThread'
+  | 'getTurnResult'
+  | 'getThreadUsage'
+  | 'getSetupLog'
+  | 'stop'
 >;
 
 /**
- * The first prompt is sent in the background after create, so "not running"
- * right after create is not "done". Done = not running and either an agent
- * reply after the last user message, or an ended status / error.
- */
-export function replayTurnSettled(thread: Thread, stillRunning: boolean): boolean {
-  if (stillRunning) return false;
-  if (ENDED.has(thread.status) || thread.lastError) return true;
-  const lastUser = thread.messages.map((m) => m.role).lastIndexOf('user');
-  return lastUser >= 0 && thread.messages.slice(lastUser + 1).some((m) => m.role === 'agent');
-}
-
-/**
- * Real harness: the same Orchestrator path as `sideboard new` / best-of-n.
- * A workspace is created from the task's base commit (a branch source with a
- * sha), the task prompt is its first prompt, and setup (`pnpm install`) runs
- * alongside. Resolves once the turn and setup are both done. Never spawns a
- * harness CLI itself.
+ * Real harness: the same Orchestrator path as `sideboard new` + `sideboard
+ * send`. A workspace is created from the task's base commit (a branch source
+ * with a sha), setup (`pnpm install`) starts in the background, the prompt is
+ * sent, and the harness waits for that turn and then for setup. It never
+ * spawns a harness CLI itself.
  */
 export function createOrchestratorReplayHarness(
   orch: TurnOrch,
-  opts?: { pollMs?: number; setupTimeoutMs?: number; tags?: string[] },
+  opts?: { setupPollMs?: number },
 ): ReplayHarness {
-  const pollMs = opts?.pollMs ?? 2000;
-  const setupTimeoutMs = opts?.setupTimeoutMs ?? 15 * 60_000;
+  const setupPollMs = opts?.setupPollMs ?? SETUP_POLL_MS;
   return {
     async runTurn({ task, agent, repoPath, timeoutMs }): Promise<ReplayTurn> {
       const spec = replayAgentSpec(agent);
       const started = Date.now();
-      const created = await orch.createThread({
+      const { id } = await orch.createThread({
         sourceType: 'branch',
         sourceRef: task.baseCommit,
         agent: spec.agent,
         ...(spec.acpHarness ? { acpHarness: spec.acpHarness } : {}),
         repoPath,
         title: `replay: ${task.id} (${agent})`,
-        prompt: task.prompt,
         reuseExisting: false,
-        tags: opts?.tags ?? ['replay'],
+        tags: ['replay'],
       });
-      const id = created.id;
-      const current = (): Thread => orch.getThread(id) ?? created;
 
       let error: string | null = null;
-      for (;;) {
-        const thread = current();
-        if (replayTurnSettled(thread, orch.getTurnResult(id).stillRunning)) break;
-        if (Date.now() - started > timeoutMs) {
+      try {
+        await orch.send(id, task.prompt);
+        await orch.waitForTurn(id, timeoutMs, { resolveIfStillRunning: true });
+        if (orch.getTurnResult(id).stillRunning) {
           error = `turn timed out after ${Math.round(timeoutMs / 1000)}s`;
-          try {
-            orch.stop(id);
-          } catch {
-            // already stopped
-          }
-          break;
+          orch.stop(id);
         }
-        await sleep(pollMs);
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err);
       }
       const wallMs = Date.now() - started;
 
       // The check needs dependencies; setup may still be installing.
-      const setupDeadline = Date.now() + setupTimeoutMs;
+      const setupDeadline = Date.now() + SETUP_TIMEOUT_MS;
       let setup = orch.getSetupLog(id);
       while (setup.running && Date.now() < setupDeadline) {
-        await sleep(pollMs);
+        await new Promise((r) => setTimeout(r, setupPollMs));
         setup = orch.getSetupLog(id);
       }
       if (setup.running) error ??= 'workspace setup still running at the setup timeout';
@@ -100,7 +88,7 @@ export function createOrchestratorReplayHarness(
         error ??= `workspace setup exited ${setup.exitCode}`;
       }
 
-      const thread = current();
+      const thread = orch.getThread(id) as Thread;
       if (!error && ENDED.has(thread.status)) {
         error = thread.lastError?.trim() || `turn ended ${thread.status}`;
       }
