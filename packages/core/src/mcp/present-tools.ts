@@ -134,7 +134,8 @@ export function registerPresentSchemaTool(
       const id =
         args.pane_id?.trim() ||
         `schema_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-      if (args.needs_decision) {
+      // Only a calling Sideboard chat has a Needs you list (same rule as present_artifact).
+      if (args.needs_decision && !outside) {
         stampPresentedDecision(process.env[SIDEBOARD_THREAD_ID_ENV]?.trim(), 'schema', {
           needs_decision: true,
           title: args.title,

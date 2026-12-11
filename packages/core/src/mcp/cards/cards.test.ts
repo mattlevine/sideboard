@@ -1,6 +1,10 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createEmptyThread, readThread, writeThread } from '../../store/thread-store.js';
 import { createClippedMcpServer } from '../wrap-mcp-tools.js';
 import { registerOrgTools } from '../org-tools.js';
 import type { Thread } from '../../types/thread.js';
@@ -71,6 +75,30 @@ describe('outsideSideboardChat', () => {
 });
 
 describe('Sideboard cards over MCP', () => {
+  // Never the person's real store, whatever chat runs the tests.
+  let dataDir = '';
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'sb-cards-'));
+    vi.stubEnv('SIDEBOARD_APP_DATA', dataDir);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('outside Sideboard, needs_decision never stamps Needs you on a chat', async () => {
+    const chat = createEmptyThread({
+      title: 'Some chat', sourceType: 'branch', sourceRef: 'main', branchName: 'b',
+      worktreePath: dataDir, repoPath: dataDir, agent: 'claude',
+    });
+    writeThread(chat);
+    // Even if a chat id leaks into the env, an outside call must not write a decision.
+    vi.stubEnv('SIDEBOARD_THREAD_ID', chat.id);
+    const client = await connect({ outside: true, rendersCards: false });
+    await client.callTool({ name: 'present_schema', arguments: { title: 'Form', needs_decision: true } });
+    expect(readThread(chat.id)?.agentBlock ?? null).toBeNull();
+  });
+
   it('outside Sideboard: tools point at their card and the card documents are served', async () => {
     const client = await connect({ outside: true, rendersCards: true });
     const { tools } = await client.listTools();
