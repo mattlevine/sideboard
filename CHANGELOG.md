@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.384] - 2026-12-10
+
+### Added
+
+- `sideboard://chat/<id>` links open that chat in Sideboard from any app on the Mac, such as a terminal, Notes or Slack. The installed app claims the link. If Sideboard was closed, the link opens it and goes to the chat once the chat list loads.
+- The board and fleet cards in Claude desktop and Codex desktop have an Open button on each workspace and orchestrator row that opens that chat in Sideboard. If the app will not open Sideboard links, the button says "Can’t open".
+- Every Sideboard card in Claude and Codex shows the Sideboard mark in its header. The question card now has a header too.
+
+### Fixed
+
+- A card header keeps its title visible and shortens the summary next to it when the card is narrow.
+
 ## [0.1.383] - 2026-12-10
 
 ### Added

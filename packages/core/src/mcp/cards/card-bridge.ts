@@ -7,9 +7,10 @@
  * - The nested artifact frame (model-written HTML/SVG, `sandbox="allow-scripts"`,
  *   opaque origin) may only report its height. Nothing it posts reaches the
  *   host bridge through this card.
- * - The only things a card asks the host for: open an http(s) link, go full
- *   screen, report its size, and post a chat message after a click (question
- *   card Send answer; fleet card Ask). It never calls server tools.
+ * - The only things a card asks the host for: open an http(s) link or a
+ *   sideboard://chat/<id> link (board and fleet Open), go full screen, report
+ *   its size, and post a chat message after a click (question card Send
+ *   answer; fleet card Ask). It never calls server tools.
  */
 export const CARD_BRIDGE_JS = String.raw`
 (function () {
@@ -170,6 +171,25 @@ export const CARD_BRIDGE_JS = String.raw`
     }, failed);
   }
 
+  /**
+   * Board / fleet row Open: ask the host to open sideboard://chat/<id>, which
+   * macOS hands to Sideboard. A host may refuse a non-https scheme; say so on
+   * the button instead of failing silently.
+   */
+  function openChat(btn) {
+    var url = btn.getAttribute('data-chat-link') || '';
+    if (!SB.isChatLink(url) || btn.disabled) return;
+    btn.disabled = true;
+    function refused() {
+      btn.textContent = 'Can’t open';
+      btn.title = 'This app would not open Sideboard links. Open Sideboard and find the chat there.';
+    }
+    request('ui/open-link', { url: url }).then(function (r) {
+      if (r && r.isError) refused();
+      else btn.disabled = false;
+    }, refused);
+  }
+
   /** Fleet row Ask: one click posts a question about that chat into this chat. Nothing else changes. */
   function askAbout(btn) {
     var text = btn.getAttribute('data-ask') || '';
@@ -199,6 +219,7 @@ export const CARD_BRIDGE_JS = String.raw`
       var act = el.getAttribute('data-act');
       if (act === 'send') sendAnswer();
       if (act === 'ask') askAbout(el);
+      if (act === 'open') openChat(el);
       if (act === 'expand') {
         request('ui/request-display-mode', { mode: 'fullscreen' }).then(function (r) {
           if (r && r.mode) applyContext({ displayMode: r.mode });
@@ -244,7 +265,7 @@ export const CARD_BRIDGE_JS = String.raw`
       render();
     } else if (msg.method === 'ui/notifications/tool-input-partial') {
       if (!input && KIND === 'artifact' && root && params.arguments && params.arguments.title) {
-        root.innerHTML = '<header class="bar"><span class="title">' + SB.esc(params.arguments.title) + '</span><span class="muted">Writing…</span></header>';
+        root.innerHTML = '<header class="bar">' + SB.brand() + '<span class="title">' + SB.esc(params.arguments.title) + '</span><span class="muted">Writing…</span></header>';
         reportSize();
       }
     } else if (msg.method === 'ui/notifications/tool-result') {

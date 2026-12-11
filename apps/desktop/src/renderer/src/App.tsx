@@ -38,6 +38,7 @@ import { isAgentDoneSound, playAgentDoneSound } from './lib/agent-done-sound';
 import { applyChatTextScale, resolveChatTextScale } from './lib/chat-text-scale';
 import { ShowCostProvider } from './lib/show-cost';
 import { usePhoneOpenFile, usePhoneSelectArtifact } from './lib/phone-open-file';
+import { useDeepLinkChat } from './lib/deep-link-chat';
 import { useReadAloudSession } from './lib/use-read-aloud-session';
 import { FollowUpBehaviorProvider } from './lib/follow-up-behavior';
 import { Sidebar } from './components/Sidebar';
@@ -860,6 +861,7 @@ export function App() {
 
   usePhoneOpenFile(selectedId, selected?.worktreePath, (id) => onSelect(id, false), openFile, revealDirectoryInFiles);
   usePhoneSelectArtifact((id) => onSelect(id, false));
+  useDeepLinkChat(threads.length > 0, openThreadByRef);
 
   const orgThreads = useMemo(() => [...threads, ...archived], [threads, archived]);
   const children = useMemo(
