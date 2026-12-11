@@ -8,7 +8,8 @@
  *   opaque origin) may only report its height. Nothing it posts reaches the
  *   host bridge through this card.
  * - The only things a card asks the host for: open an http(s) link or a
- *   sideboard://chat/<id> link (board and fleet Open), go full screen, report
+ *   sideboard://chat/<id> link (board and fleet Open; the same chat through
+ *   https://www.sideboard.build/open/ when refused), go full screen, report
  *   its size, and post a chat message after a click (question card Send
  *   answer; fleet card Ask). It never calls server tools.
  */
@@ -173,21 +174,31 @@ export const CARD_BRIDGE_JS = String.raw`
 
   /**
    * Board / fleet row Open: ask the host to open sideboard://chat/<id>, which
-   * macOS hands to Sideboard. A host may refuse a non-https scheme; say so on
-   * the button instead of failing silently.
+   * macOS hands to Sideboard. Claude desktop opens only https links, so a
+   * refusal is followed by the https page that opens the same chat. If that is
+   * refused too, say so on the button and leave it clickable: the person may
+   * only have dismissed the host's "open link?" prompt.
    */
   function openChat(btn) {
     var url = btn.getAttribute('data-chat-link') || '';
     if (!SB.isChatLink(url) || btn.disabled) return;
     btn.disabled = true;
-    function refused() {
-      btn.textContent = 'Can’t open';
-      btn.title = 'This app would not open Sideboard links. Open Sideboard and find the chat there.';
+    function opened() {
+      btn.disabled = false;
+      btn.textContent = 'Open';
     }
-    request('ui/open-link', { url: url }).then(function (r) {
-      if (r && r.isError) refused();
-      else btn.disabled = false;
-    }, refused);
+    function refused() {
+      btn.disabled = false;
+      btn.textContent = 'Can’t open';
+      btn.title = 'This app did not open the link. Try again, or open Sideboard and find the chat there.';
+    }
+    function ask(link, onRefused) {
+      request('ui/open-link', { url: link }).then(function (r) {
+        if (r && r.isError) onRefused();
+        else opened();
+      }, onRefused);
+    }
+    ask(url, function () { ask(SB.chatWebLink(url), refused); });
   }
 
   /** Fleet row Ask: one click posts a question about that chat into this chat. Nothing else changes. */

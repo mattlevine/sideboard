@@ -54,6 +54,14 @@ var SB = (function () {
     return /^sideboard:\/\/chat\/[A-Za-z0-9_-]{1,128}$/.test(String(u || ''));
   }
 
+  /**
+   * The https page (site/open/) that opens the same chat, for hosts that only
+   * open https links. The id goes after the #, which browsers never send.
+   */
+  function chatWebLink(u) {
+    return isChatLink(u) ? 'https://www.sideboard.build/open/#chat/' + String(u).slice('sideboard://chat/'.length) : '';
+  }
+
   function openButton(id) {
     var url = chatLink(id);
     return url
@@ -455,6 +463,7 @@ var SB = (function () {
     brand: brand,
     chatLink: chatLink,
     isChatLink: isChatLink,
+    chatWebLink: chatWebLink,
     inline: inline,
     md: md,
     artifact: artifact,
