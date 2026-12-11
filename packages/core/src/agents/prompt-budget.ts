@@ -8,9 +8,11 @@
  *
  * Raise a budget only in the same PR that grows the prompt, with a reason in
  * that PR. Cutting a prompt should lower its budget in the same PR.
+ *
+ * Test-only: it imports `typescript` (a devDependency). Do not export it from
+ * `src/index.ts`.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -88,28 +90,11 @@ const PACKAGED_DETACHED_JOB =
 const ORCH_ID = '00000000-0000-4000-8000-000000000001';
 
 /**
- * Point Sideboard's settings and home at an empty temp dir while rendering, so
- * the count does not depend on this Mac's settings (computer use, defaults,
- * account notes) and nothing is written to the real store.
- */
-function withIsolatedSideboardHome<T>(fn: () => T): T {
-  const dir = mkdtempSync(join(tmpdir(), 'sideboard-prompt-budget-'));
-  const saved = { appData: process.env.SIDEBOARD_APP_DATA, home: process.env.HOME };
-  process.env.SIDEBOARD_APP_DATA = join(dir, 'app-data');
-  process.env.HOME = join(dir, 'home');
-  try {
-    return fn();
-  } finally {
-    if (saved.appData === undefined) delete process.env.SIDEBOARD_APP_DATA;
-    else process.env.SIDEBOARD_APP_DATA = saved.appData;
-    if (saved.home === undefined) delete process.env.HOME;
-    else process.env.HOME = saved.home;
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-/**
- * Render every surface. One representative variant each:
+ * Render every surface. Call with `SIDEBOARD_APP_DATA` and `HOME` pointed at an
+ * empty dir (the test does), so the count does not depend on this machine's
+ * settings and nothing is written to the real store.
+ *
+ * One representative variant each:
  * - coordinator.agents-md: the AGENTS.md `ensureGlobalCoordinatorCwd` writes for
  *   a desktop orchestration chat with an id, default settings, no projects.
  * - coordinator.system-prompt: desktop audience, one GitHub workspace.
@@ -124,55 +109,53 @@ function withIsolatedSideboardHome<T>(fn: () => T): T {
  * - tool-descriptions: see {@link renderToolDescriptions}.
  */
 export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
-  return withIsolatedSideboardHome(() => {
-    const agentsMd = readFileSync(
-      join(ensureGlobalCoordinatorCwd({ orchestratorThreadId: ORCH_ID }), 'AGENTS.md'),
-      'utf8',
-    );
-    const issueOpts = { linear: true, abletime: true, github: true } as const;
-    return {
-      'coordinator.agents-md': agentsMd,
-      'coordinator.system-prompt': coordinatorSystemPrompt({
-        goal: 'Orchestration',
-        parentId: ORCH_ID,
-        audience: 'desktop',
-        workspaces: [
-          {
-            name: 'app',
-            path: '/Users/dev/Projects/app',
-            addedAt: '2026-12-11T00:00:00.000Z',
-            githubSlug: 'acme/app',
-          },
-        ],
-      }),
-      'coordinator.turn-reminder': coordinatorTurnReminder({
-        parentId: ORCH_ID,
-        goal: 'Orchestration',
-      }),
-      'worktree.directive': formatWorktreeDirective(
+  const agentsMd = readFileSync(
+    join(ensureGlobalCoordinatorCwd({ orchestratorThreadId: ORCH_ID }), 'AGENTS.md'),
+    'utf8',
+  );
+  const issueOpts = { linear: true, abletime: true, github: true } as const;
+  return {
+    'coordinator.agents-md': agentsMd,
+    'coordinator.system-prompt': coordinatorSystemPrompt({
+      goal: 'Orchestration',
+      parentId: ORCH_ID,
+      audience: 'desktop',
+      workspaces: [
         {
-          worktreePath: REPO_ROOT,
-          repoPath: '/Users/dev/Projects/app',
-          branchName: 'dev/fix-login-redirect',
+          name: 'app',
+          path: '/Users/dev/Projects/app',
+          addedAt: '2026-12-11T00:00:00.000Z',
+          githubSlug: 'acme/app',
         },
-        { githubSlug: 'acme/app', originForge: 'github', originSlug: 'acme/app', gitAuthMode: 'auto' },
-      ),
-      'worktree.reminder': formatWorktreeReminder(),
-      'claude-subagent.reminder': formatClaudeSubagentReminder(),
-      'ui.artifact-directive': formatArtifactDirective(),
-      'ui.reminder': formatUiReminder(),
-      'issue-tools.directive': formatIssueToolsDirective(issueOpts) ?? '',
-      'issue-tools.reminder': formatIssueToolsReminder(issueOpts) ?? '',
-      'pr-gate.directive': formatPrGateDirective(),
-      'process-guide.directive': formatProcessGuideDirective({ worktreePath: REPO_ROOT }),
-      'long-running.directive': formatLongRunningDirective({ scriptPath: PACKAGED_DETACHED_JOB }),
-      'long-running.reminder': formatLongRunningReminder({ scriptPath: PACKAGED_DETACHED_JOB }),
-      'forge-git.github': formatGitAuthModeDirective('auto'),
-      'forge-git.cursor': formatCursorGitDirective('acme/app'),
-      'forge-git.entire': formatEntireGitDirective('acme/app'),
-      'tool-descriptions': renderToolDescriptions().text,
-    };
-  });
+      ],
+    }),
+    'coordinator.turn-reminder': coordinatorTurnReminder({
+      parentId: ORCH_ID,
+      goal: 'Orchestration',
+    }),
+    'worktree.directive': formatWorktreeDirective(
+      {
+        worktreePath: REPO_ROOT,
+        repoPath: '/Users/dev/Projects/app',
+        branchName: 'dev/fix-login-redirect',
+      },
+      { githubSlug: 'acme/app', originForge: 'github', originSlug: 'acme/app', gitAuthMode: 'auto' },
+    ),
+    'worktree.reminder': formatWorktreeReminder(),
+    'claude-subagent.reminder': formatClaudeSubagentReminder(),
+    'ui.artifact-directive': formatArtifactDirective(),
+    'ui.reminder': formatUiReminder(),
+    'issue-tools.directive': formatIssueToolsDirective(issueOpts) ?? '',
+    'issue-tools.reminder': formatIssueToolsReminder(issueOpts) ?? '',
+    'pr-gate.directive': formatPrGateDirective(),
+    'process-guide.directive': formatProcessGuideDirective({ worktreePath: REPO_ROOT }),
+    'long-running.directive': formatLongRunningDirective({ scriptPath: PACKAGED_DETACHED_JOB }),
+    'long-running.reminder': formatLongRunningReminder({ scriptPath: PACKAGED_DETACHED_JOB }),
+    'forge-git.github': formatGitAuthModeDirective('auto'),
+    'forge-git.cursor': formatCursorGitDirective('acme/app'),
+    'forge-git.entire': formatEntireGitDirective('acme/app'),
+    'tool-descriptions': renderToolDescriptions().text,
+  };
 }
 
 export function measurePromptBudget(): PromptBudgetRow[] {
@@ -217,6 +200,9 @@ function collectSchemaDescriptions(value: unknown, out: string[]): void {
   }
 }
 
+/** Runtime values the last scan counted as one word (see {@link RUNTIME_VALUE}). */
+let unresolved = 0;
+
 /**
  * Pilot tools (`agent-rpc/pilot-tools.ts`: descriptions and schema
  * descriptions, including wait_for_turn) plus every `server.tool(...)`
@@ -227,7 +213,12 @@ function collectSchemaDescriptions(value: unknown, out: string[]): void {
  * (`worktree ? 'a' : 'b'`) counts both branches, since each is injected in one
  * profile. A tool registered in both profiles counts once per registration.
  */
-export function renderToolDescriptions(): { text: string; mcpRegistrations: number } {
+export function renderToolDescriptions(): {
+  text: string;
+  mcpRegistrations: number;
+  unresolved: number;
+} {
+  unresolved = 0;
   const parts: string[] = [];
   for (const name of Object.keys(PILOT_TOOL_DESCRIPTIONS) as (keyof typeof PILOT_TOOL_DESCRIPTIONS)[]) {
     parts.push(PILOT_TOOL_DESCRIPTIONS[name]);
@@ -259,7 +250,7 @@ export function renderToolDescriptions(): { text: string; mcpRegistrations: numb
     };
     visit(sf);
   }
-  return { text: parts.join('\n'), mcpRegistrations };
+  return { text: parts.join('\n'), mcpRegistrations, unresolved };
 }
 
 /** `.describe('…')` text in a zod shape. Skips handler bodies. */
@@ -281,26 +272,19 @@ const sourceCache = new Map<string, ts.SourceFile>();
 function loadSource(path: string): ts.SourceFile {
   let sf = sourceCache.get(path);
   if (!sf) {
-    sf = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
+    sf = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
     sourceCache.set(path, sf);
   }
   return sf;
-}
-
-function resolveImportPath(fromFile: string, spec: string): string | null {
-  if (!spec.startsWith('.')) return null;
-  const base = resolve(dirname(fromFile), spec).replace(/\.js$/, '');
-  return [`${base}.ts`, join(base, 'index.ts')].find((c) => existsSync(c)) ?? null;
 }
 
 type Resolved = { node: ts.Expression; sf: ts.SourceFile };
 
 /**
  * Initializer for `name`: a `const` in this file (one declaration by that name),
- * else a relative named import / re-export followed into its module.
+ * else a relative named import followed into its module.
  */
-function resolveIdentifier(name: string, sf: ts.SourceFile, depth: number): Resolved | null {
-  if (depth > 8) return null;
+function resolveIdentifier(name: string, sf: ts.SourceFile): Resolved | null {
   const decls: ts.VariableDeclaration[] = [];
   const findDecl = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name) {
@@ -313,97 +297,62 @@ function resolveIdentifier(name: string, sf: ts.SourceFile, depth: number): Reso
     return { node: decls[0]!.initializer, sf };
   }
   for (const stmt of sf.statements) {
-    let elements: readonly (ts.ImportSpecifier | ts.ExportSpecifier)[] = [];
-    if (ts.isImportDeclaration(stmt)) {
-      const bindings = stmt.importClause?.namedBindings;
-      if (bindings && ts.isNamedImports(bindings)) elements = bindings.elements;
-    } else if (ts.isExportDeclaration(stmt)) {
-      if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
-        elements = stmt.exportClause.elements;
-      }
-    } else {
-      continue;
-    }
-    const spec =
-      stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)
-        ? stmt.moduleSpecifier.text
-        : null;
-    if (!spec) continue;
-    const hit = elements.find((el) => el.name.text === name);
-    if (!hit) continue;
-    const target = resolveImportPath(sf.fileName, spec);
-    if (!target) return null;
-    return resolveIdentifier(hit.propertyName?.text ?? name, loadSource(target), depth + 1);
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+    const bindings = stmt.importClause?.namedBindings;
+    const hit =
+      bindings && ts.isNamedImports(bindings)
+        ? bindings.elements.find((el) => el.name.text === name)
+        : undefined;
+    const spec = stmt.moduleSpecifier.text;
+    if (!hit || !spec.startsWith('.')) continue;
+    const target = `${resolve(dirname(sf.fileName), spec).replace(/\.js$/, '')}.ts`;
+    if (!existsSync(target)) return null;
+    return resolveIdentifier(hit.propertyName?.text ?? name, loadSource(target));
   }
   return null;
 }
 
+/** `{ … } as const` → the object literal. */
 function unwrap(node: ts.Expression): ts.Expression {
-  let n = node;
-  while (
-    ts.isParenthesizedExpression(n) ||
-    ts.isAsExpression(n) ||
-    ts.isSatisfiesExpression(n) ||
-    ts.isNonNullExpression(n)
-  ) {
-    n = n.expression;
-  }
-  return n;
-}
-
-function resolveExpression(node: ts.Expression, sf: ts.SourceFile, depth: number): Resolved | null {
-  const n = unwrap(node);
-  if (ts.isIdentifier(n)) {
-    const hit = resolveIdentifier(n.text, sf, depth + 1);
-    return hit ? resolveExpression(hit.node, hit.sf, depth + 1) : null;
-  }
-  return { node: n, sf };
+  return ts.isAsExpression(node) ? unwrap(node.expression) : node;
 }
 
 /** Best-effort static text of a description expression. */
 function textOf(node: ts.Expression, sf: ts.SourceFile, depth: number): string {
-  if (depth > 12) return RUNTIME_VALUE;
   const n = unwrap(node);
   if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return n.text;
-  if (ts.isTemplateExpression(n)) {
-    return (
-      n.head.text +
-      n.templateSpans.map((s) => textOf(s.expression, sf, depth + 1) + s.literal.text).join('')
-    );
-  }
-  if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    return textOf(n.left, sf, depth + 1) + textOf(n.right, sf, depth + 1);
-  }
-  if (ts.isConditionalExpression(n)) {
-    return `${textOf(n.whenTrue, sf, depth + 1)}\n${textOf(n.whenFalse, sf, depth + 1)}`;
-  }
-  if (ts.isIdentifier(n)) {
-    const hit = resolveIdentifier(n.text, sf, depth + 1);
-    return hit ? textOf(hit.node, hit.sf, depth + 1) : RUNTIME_VALUE;
-  }
-  if (ts.isPropertyAccessExpression(n)) {
-    const obj = resolveExpression(n.expression, sf, depth + 1);
-    if (obj && ts.isObjectLiteralExpression(obj.node)) {
-      const prop = obj.node.properties.find(
-        (p): p is ts.PropertyAssignment =>
-          ts.isPropertyAssignment(p) &&
-          (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
-          p.name.text === n.name.text,
+  if (depth <= 12) {
+    if (ts.isTemplateExpression(n)) {
+      return (
+        n.head.text +
+        n.templateSpans.map((s) => textOf(s.expression, sf, depth + 1) + s.literal.text).join('')
       );
-      if (prop) return textOf(prop.initializer, obj.sf, depth + 1);
     }
-    return RUNTIME_VALUE;
-  }
-  if (
-    ts.isCallExpression(n) &&
-    ts.isPropertyAccessExpression(n.expression) &&
-    n.expression.name.text === 'join'
-  ) {
-    const arr = resolveExpression(n.expression.expression, sf, depth + 1);
-    if (arr && ts.isArrayLiteralExpression(arr.node)) {
-      const sep = n.arguments[0] ? textOf(n.arguments[0], sf, depth + 1) : ',';
-      return arr.node.elements.map((el) => textOf(el, arr.sf, depth + 1)).join(sep);
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      return textOf(n.left, sf, depth + 1) + textOf(n.right, sf, depth + 1);
+    }
+    if (ts.isConditionalExpression(n)) {
+      return `${textOf(n.whenTrue, sf, depth + 1)}\n${textOf(n.whenFalse, sf, depth + 1)}`;
+    }
+    if (ts.isIdentifier(n)) {
+      const hit = resolveIdentifier(n.text, sf);
+      if (hit) return textOf(hit.node, hit.sf, depth + 1);
+    }
+    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression)) {
+      const hit = resolveIdentifier(n.expression.text, sf);
+      const obj = hit && unwrap(hit.node);
+      const prop =
+        obj && ts.isObjectLiteralExpression(obj)
+          ? obj.properties.find(
+              (p): p is ts.PropertyAssignment =>
+                ts.isPropertyAssignment(p) &&
+                (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+                p.name.text === n.name.text,
+            )
+          : undefined;
+      if (prop && hit) return textOf(prop.initializer, hit.sf, depth + 1);
     }
   }
+  unresolved += 1;
   return RUNTIME_VALUE;
 }
