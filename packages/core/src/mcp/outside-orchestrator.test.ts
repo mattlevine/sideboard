@@ -135,6 +135,24 @@ describe('OutsideOrchestrator inbox', () => {
     expect(again).not.toContain('Held for');
   });
 
+  it('hands over at most a few held items per result and keeps the rest queued', async () => {
+    const s = store();
+    const o = new OutsideOrchestrator(s.deps({ env: { CLAUDE_CODE_SESSION_ID: 'sess-A' } }));
+    o.claim({ goal: 'g', title: 'Relay' });
+    const queue = Array.from({ length: 11 }, (_, i) => `wake ${i + 1}`);
+    s.deps().update('orch-1', { queue, queueAttachments: queue.map(() => []) });
+    const first = (await o.takeInbox())!;
+    expect(first).toContain('8. wake 8');
+    expect(first).not.toContain('wake 9');
+    expect(first).toContain('3 more held');
+    expect(s.threads.get('orch-1')!.queue).toEqual(['wake 9', 'wake 10', 'wake 11']);
+    expect(s.threads.get('orch-1')!.queueAttachments).toHaveLength(3);
+    const second = (await o.takeInbox())!;
+    expect(second).toContain('1. wake 9');
+    expect(second).not.toContain('more held');
+    expect(s.threads.get('orch-1')!.queue).toEqual([]);
+  });
+
   it('a Claude chat with nothing waiting gets nothing appended', async () => {
     const s = store();
     const o = new OutsideOrchestrator(s.deps({ env: { CLAUDE_CODE_SESSION_ID: 'sess-A' } }));

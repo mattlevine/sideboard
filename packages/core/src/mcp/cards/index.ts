@@ -61,7 +61,7 @@ export function outsideSideboardChat(env: NodeJS.ProcessEnv = process.env): bool
   return !env[SIDEBOARD_THREAD_ID_ENV]?.trim() && !env.SIDEBOARD_ORCHESTRATOR_THREAD_ID?.trim();
 }
 
-/** Serve the three card documents as `ui://sideboard/*` resources. */
+/** Serve the four card documents as `ui://sideboard/*` resources. */
 export function registerSideboardCardResources(server: McpServer): void {
   for (const kind of Object.keys(SIDEBOARD_CARD_URIS) as SideboardCardKind[]) {
     const uri = SIDEBOARD_CARD_URIS[kind];

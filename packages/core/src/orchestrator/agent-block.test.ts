@@ -491,6 +491,15 @@ describe('presented decisions', () => {
     expect(decision?.fields?.[0]).toMatchObject({ name: 'title', value: 'Hi' });
   });
 
+  it('reads a nullable field type as its non-null type', () => {
+    const decision = decisionBlockFromInput('schema', {
+      needs_decision: true,
+      title: 'Edit',
+      resource: { schema: { properties: { note: { type: ['null', 'string'] } } } },
+    })?.decision;
+    expect(decision?.fields?.[0]).toMatchObject({ name: 'note', type: 'string' });
+  });
+
   it('keeps required fields when the phone row is capped', () => {
     const properties: Record<string, { type: string; title: string }> = {
       body: { type: 'object', title: 'Body' },

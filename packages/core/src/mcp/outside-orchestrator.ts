@@ -21,7 +21,8 @@ import { z } from 'zod';
 import { orchestratorDisplayName } from '../orchestrator/fleet.js';
 import { PEER_NOTE_MAX_CHARS, takePeerNotesForTurn } from '../orchestrator/peer-notes.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
-import type { AgentKind, ExternalOrchestratorHost, Thread } from '../types/thread.js';
+import type { ExternalOrchestratorHost } from '../types/external-host.js';
+import type { AgentKind, Thread } from '../types/thread.js';
 import { orchChildWorkspaceCount } from './create-orch-child.js';
 import { mcpJson } from './issue-list.js';
 
@@ -45,6 +46,8 @@ export type OutsideOrchestratorDeps = {
 
 const TOUCH_EVERY_MS = 30_000;
 const HELD_ITEM_MAX = 1_500;
+/** Held items handed over per tool result; the rest stay queued for the next call (results are not re-clipped). */
+const HELD_ITEMS_PER_RESULT = 8;
 
 /** "Claude" / "Codex" / the client's own name, and the agent kind for the chat's icon. */
 export function outsideHostLabel(clientName: string | undefined): { label: string; agent?: AgentKind } {
@@ -210,12 +213,14 @@ export class OutsideOrchestrator {
     const id = this.currentId();
     if (!id) return null;
     this.touch();
-    const held = await this.deps.withLock(id, async () => {
+    const { held, left } = await this.deps.withLock(id, async () => {
       const t = this.deps.getThread(id);
-      if (!t?.externalHost || t.queue.length === 0) return [] as string[];
-      const items = [...t.queue];
-      this.deps.update(id, { queue: [], queueAttachments: [], status: t.status === 'queued' ? 'idle' : t.status });
-      return items;
+      if (!t?.externalHost || t.queue.length === 0) return { held: [] as string[], left: 0 };
+      const items = t.queue.slice(0, HELD_ITEMS_PER_RESULT);
+      const queue = t.queue.slice(items.length);
+      const queueAttachments = (t.queueAttachments ?? []).slice(items.length);
+      this.deps.update(id, { queue, queueAttachments, status: t.status === 'queued' ? 'idle' : t.status });
+      return { held: items, left: queue.length };
     });
     const t = this.deps.getThread(id);
     const notes = t ? await takePeerNotesForTurn(t) : null;
@@ -225,6 +230,7 @@ export class OutsideOrchestrator {
       parts.push(
         `Held for ${name}, which you run (Sideboard does not run its turns): ${held.length} message${held.length === 1 ? '' : 's'} from its workspaces or from the person in Sideboard, oldest first.`,
         ...held.map((p, i) => `${i + 1}. ${clip(p, HELD_ITEM_MAX)}`),
+        ...(left ? [`${left} more held; they come with your next Sideboard tool call.`] : []),
       );
     }
     if (notes) parts.push(notes);

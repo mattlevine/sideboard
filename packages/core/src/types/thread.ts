@@ -76,10 +76,7 @@ export interface ThreadMessage {
    * in chat history after pending thread.attachments are cleared).
    */
   attachments?: ThreadAttachment[];
-  /**
-   * Host-queued keep-alive (job still running / crash recover). Shown as a
-   * system note — not a user bubble.
-   */
+  /** Host-queued keep-alive (job still running / crash recover). Shown as a system note — not a user bubble. */
   origin?: 'continue';
   ts: string;
 }
@@ -97,24 +94,6 @@ export interface ThreadAttachment {
 }
 
 /** Persisted chat record (product word: chat). One conversation tab. */
-/** Which outside chat runs an orchestrator (see `Thread.externalHost`). */
-export interface ExternalOrchestratorHost {
-  /** Shown as "run from <label>" in the org chart and fleet card. */
-  label: string;
-  /** MCP clientInfo.name of the app that took it on. */
-  client?: string;
-  /**
-   * The app's own id for that chat when it gives one (Claude Code:
-   * CLAUDE_CODE_SESSION_ID — the same after --resume, new for a fork).
-   * Null when the app does not say which chat is calling (Codex).
-   */
-  sessionKey?: string | null;
-  /** Sideboard MCP server process serving that chat last; a live pid holds the claim. */
-  pid?: number | null;
-  claimedAt: string;
-  lastSeenAt: string;
-}
-
 export interface Thread {
   id: string;
   title: string;
@@ -252,13 +231,7 @@ export interface Thread {
   quotaContinuationIds?: string[];
   /** `create_orchestrator` chats: `parentThreadId` is who it reports to (a fork has a parent, not this). */
   subOrchestrator?: boolean;
-  /**
-   * Set on an orchestrator that a chat in another app (Claude, Codex) runs
-   * (`run_as_orchestrator`, mcp/outside-orchestrator.ts). Sideboard never runs
-   * a turn on it: its queue holds wakes and messages until that chat calls a
-   * Sideboard tool.
-   */
-  externalHost?: ExternalOrchestratorHost | null;
+  externalHost?: import('./external-host.js').ExternalOrchestratorHost | null;
   /** Orchestrators: notes from note_orchestrator ride its next turn reminder, never start one (orchestrator/peer-notes.ts). */
   peerNotes?: import('./peer-note.js').PeerNote[];
   mcpAppModelContext?: string | null;

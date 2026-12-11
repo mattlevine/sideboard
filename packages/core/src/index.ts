@@ -1,5 +1,6 @@
 export * from './types/thread.js';
 export type { PeerNote } from './types/peer-note.js';
+export type { ExternalOrchestratorHost } from './types/external-host.js';
 export type {
   AgentBlock,
   AgentBlockSource,

@@ -169,7 +169,8 @@ function schemaFields(input: Record<string, unknown>): {
     );
     for (const [name, raw] of Object.entries(props)) {
       const spec = asRecord(raw) ?? {};
-      const type = Array.isArray(spec.type) ? str(spec.type[0]) : str(spec.type);
+      // Nullable fields send ["null", "string"]: the field's type is the non-null one.
+      const type = Array.isArray(spec.type) ? str(spec.type.find((t) => t !== 'null')) : str(spec.type);
       if (type === 'object' || type === 'array') {
         nested.push(fieldLabel(name, spec));
         continue;
