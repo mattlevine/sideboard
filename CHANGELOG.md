@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.384] - 2026-12-10
+
 ### Added
 
 - `sideboard://chat/<id>` links open that chat in Sideboard from any app on the Mac, such as a terminal, Notes or Slack. The installed app claims the link. If Sideboard was closed, the link opens it and goes to the chat once the chat list loads.
