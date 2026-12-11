@@ -29,4 +29,6 @@ Connect the Sideboard MCP from each harness so an agent can drive the board. Typ
 
 A Claude worktree turn also loads MCP servers from plugins enabled for that checkout (`enabledPlugins` in `~/.claude/settings.json`, then the project’s `.claude/settings.json`, then `.claude/settings.local.json`). A server already in `~/.claude.json` wins on the same name. Orchestration turns stay on the injected Sideboard server. Plugin UIs render in the MCP App frame on the desktop and the phone.
 
+When another app starts the Sideboard MCP server (Claude desktop’s Code tab or chat, Codex desktop), three tools show cards in that app’s chat: `present_artifact` shows the document inline, `list_board` shows your workspaces by stage with what needs you first, and `ask_user` shows the question with a Send answer button. A card only reads and links; Send answer posts your choice as a chat message after you click it. Claude Code and Codex in a terminal get plain text instead.
+
 See [Remote integrations](/docs/remote/) for Settings → Agents vs Git / Issues / Remote / Connectors.

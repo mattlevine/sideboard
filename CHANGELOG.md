@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- When Claude desktop (the Code tab or chat) or Codex desktop runs Sideboard's MCP server, three tools show cards in that chat. `present_artifact` shows the document inline (HTML and SVG in a sandboxed frame, markdown and logs drawn in the card). `list_board` shows your workspaces by stage, with what needs you first and links to each pull request. `ask_user` shows the question with its options and a Send answer button. Inside Sideboard nothing changes.
+
+### Fixed
+
+- Called from an app outside Sideboard, `present_artifact`, `present_schema`, `present_files`, and `ask_user` no longer say a Sideboard pane or composer showed the content. Where no card showed it, the agent is told to put the content in its reply.
+
 ## [0.1.382] - 2026-12-10
 
 ### Changed

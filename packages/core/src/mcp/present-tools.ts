@@ -6,13 +6,24 @@ import { stampPresentedDecision } from '../orchestrator/agent-block.js';
 import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
 import { mcpJson } from './issue-list.js';
 import { SIDEBOARD_THREAD_ID_ENV } from './profile.js';
+import {
+  attachSideboardCard,
+  clientRendersCards,
+  OUTSIDE_SIDEBOARD_DESCRIPTION,
+  OUTSIDE_SIDEBOARD_TEXT,
+  outsideSideboardChat,
+} from './cards/index.js';
 
 /** Side-column documents. needs_decision is what puts one on the Needs you list. */
-export function registerPresentArtifactTool(server: McpServer, catalog: Set<string>): void {
+export function registerPresentArtifactTool(
+  server: McpServer,
+  catalog: Set<string>,
+  outside: boolean = outsideSideboardChat(),
+): void {
   if (catalog.has('present_artifact')) {
-    server.tool(
+    const tool = server.tool(
       'present_artifact',
-      `Show a document or live log in Sideboard’s side column. For html/svg/markdown/react, pass the FULL document and do not also fence that same body in chat. For type=log, pass only NEW lines (same artifact_id appends). Prefer type=log for long-running job output — do not resend HTML. type=react is a single default-export component (JSX/TSX); only react/react-dom imports. ${NEEDS_DECISION_HINT}`,
+      `Show a document or live log in Sideboard’s side column. For html/svg/markdown/react, pass the FULL document and do not also fence that same body in chat. For type=log, pass only NEW lines (same artifact_id appends). Prefer type=log for long-running job output — do not resend HTML. type=react is a single default-export component (JSX/TSX); only react/react-dom imports. ${NEEDS_DECISION_HINT}${outside ? OUTSIDE_SIDEBOARD_DESCRIPTION.artifact : ''}`,
       {
         title: z.string().describe('Short title shown in the artifact pane header'),
         type: z
@@ -51,6 +62,13 @@ export function registerPresentArtifactTool(server: McpServer, catalog: Set<stri
         // Resolve whole-string `$file:/abs` refs so Needs you / phone get the document.
         const resolvedContent = resolveFileRefContent(content);
         const result = presentArtifactResult({ title, type, artifact_id, status, phase, mode });
+        if (outside) {
+          // No side column to open. Say what the person actually saw.
+          result.message = clientRendersCards(server)
+            ? OUTSIDE_SIDEBOARD_TEXT.artifactCard
+            : OUTSIDE_SIDEBOARD_TEXT.artifactNone;
+          return mcpJson(result);
+        }
         if (needs_decision) {
           stampPresentedDecision(process.env[SIDEBOARD_THREAD_ID_ENV]?.trim(), 'artifact', {
             needs_decision: true,
@@ -65,11 +83,15 @@ export function registerPresentArtifactTool(server: McpServer, catalog: Set<stri
         return mcpJson(result);
       },
     );
+    if (outside) attachSideboardCard(tool, 'artifact');
   }
 }
 
 /** Schema form or table. needs_decision is what puts the form on the Needs you list. */
-export function registerPresentSchemaTool(server: McpServer): void {
+export function registerPresentSchemaTool(
+  server: McpServer,
+  outside: boolean = outsideSideboardChat(),
+): void {
   server.tool(
     'present_schema',
     `Open Sideboard’s schema-driven side column (filterable table and/or form) when the user needs to filter, edit, publish, or persist records. Do not call this just to re-display rows you already wrote as a markdown table. If the user asks for an editable / interactive table, call this even if chat already showed those rows. Pass JSON Schema + optional schemaUi. Prefer datasource=inline with embedded resource/records. Use datasource=brightsy with resource_id only when the user is logged into Brightsy. ${NEEDS_DECISION_HINT}`,
@@ -131,7 +153,9 @@ export function registerPresentSchemaTool(server: McpServer): void {
         datasource: args.datasource ?? (args.resource ? 'inline' : 'brightsy'),
         resource_id: args.resource_id,
         record_id: args.record_id,
-        message: args.needs_decision
+        message: outside
+          ? OUTSIDE_SIDEBOARD_TEXT.paneNone
+          : args.needs_decision
           ? 'Schema pane accepted. It is on the Needs you list until the person submits the form. Stop and wait.'
           : 'Schema pane accepted. Sideboard desktop opens the CMS column beside chat.',
       };
