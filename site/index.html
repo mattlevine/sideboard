@@ -74,7 +74,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           "name": "How is this different from Conductor?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Conductor is joining Meta (announced November 4, 2026). The Mac app is a board around local worktrees. The iOS app can drive those local workspaces: it is experimental, and both devices sign in to the same Conductor account. Conductor Cloud is the sandbox product. A shutdown of Cloud was announced with the acquisition and withdrawn on November 13. Sideboard keeps orchestration on this machine: MCP, a kanban, a phone app to the Mac, and a CLI. The fleet stays on the VPN you already sit on."
+            "text": "Conductor is joining Meta (announced November 4, 2026). The Mac app is a board around local worktrees. The iOS app can drive those local workspaces: it is experimental, and both devices sign in to the same Conductor account. Conductor Cloud is the sandbox product. A shutdown of Cloud was announced with the acquisition and withdrawn on November 13. Sideboard keeps orchestration on this machine: MCP, a kanban, a phone app to the Mac, and a CLI."
           }
         },
         {
@@ -266,7 +266,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       <div>
         <span class="kicker">Remote</span>
         <h3>Your phone, to your Mac</h3>
-        <p>Install the <a href="https://testflight.apple.com/join/6z5pHbqc">iPhone app from TestFlight</a>, then pair it from Settings → Remote. It lists every Mac you have paired and you choose which desktop to open. Quit the window and leave <code>sideboard serve</code> running if you still want the phone and automations. Agents, repos, and VPN-only APIs stay on that machine. A chat that is waiting on you shows Needs you.</p>
+        <p>Install the <a href="https://testflight.apple.com/join/6z5pHbqc">iPhone app from TestFlight</a>, then pair it from Settings → Remote. It lists every Mac you have paired and you choose which desktop to open. Quit the window and leave <code>sideboard serve</code> running if you still want the phone and automations. Agents, repos, and secrets stay on that machine. A chat that is waiting on you shows Needs you.</p>
       </div>
       <div class="phone-pair">
         <img src="phone/chat.png?v=8" width="1206" height="2622" alt="Phone chat on api-auth, with the reconnect patch in the thread">
@@ -333,11 +333,6 @@ sideboard land &lt;thread&gt;</pre>
           <td>MCP + global board, local</td>
         </tr>
         <tr>
-          <td>Stay on the corporate VPN</td>
-          <td>Cloud sandboxes leave it</td>
-          <td>Agents run as you, here</td>
-        </tr>
-        <tr>
           <td>Reach it from other systems</td>
           <td>Product app, or cloud MCP</td>
           <td>CLI, MCP, phone to this Mac</td>
@@ -393,7 +388,7 @@ sideboard land &lt;thread&gt;</pre>
 <section class="wrap">
   <div class="phone-band">
     <h2>The phone is remote control, not a cloud workspace.</h2>
-    <p>Install the iPhone app from <a href="https://testflight.apple.com/join/6z5pHbqc">TestFlight</a>. Pair it from Settings → Remote. Name each Mac. The phone lists those desktops and you pick which one to open. What stays here: agents, worktrees, repos, and secrets — including anything only reachable on the VPN. What leaves: a routing token and ciphertext. The relay cannot read the prompt.</p>
+    <p>Install the iPhone app from <a href="https://testflight.apple.com/join/6z5pHbqc">TestFlight</a>. Pair it from Settings → Remote. Name each Mac. The phone lists those desktops and you pick which one to open. What stays here: agents, worktrees, repos, and secrets. What leaves: a routing token and ciphertext. The relay cannot read the prompt.</p>
     <p style="margin-top:22px;font-size:14px">A connected phone keeps this Mac awake, so the lid can close on power. On battery the lid can still sleep. <a href="/docs/remote/">Pair a phone →</a></p>
   </div>
 </section>
@@ -403,7 +398,7 @@ sideboard land &lt;thread&gt;</pre>
   <div class="faq-list">
     <details open>
       <summary>How is this different from Conductor?</summary>
-      <p>Conductor is joining Meta (announced November 4, 2026). The Mac app is a board around local worktrees. The iOS app can drive those local workspaces: it is experimental, and both devices sign in to the same Conductor account. Conductor Cloud is the sandbox product. A shutdown of Cloud was announced with the acquisition and withdrawn on November 13. Sideboard keeps orchestration on this machine: MCP, a kanban, a phone app to the Mac, and a CLI. The fleet stays on the VPN you already sit on.</p>
+      <p>Conductor is joining Meta (announced November 4, 2026). The Mac app is a board around local worktrees. The iOS app can drive those local workspaces: it is experimental, and both devices sign in to the same Conductor account. Conductor Cloud is the sandbox product. A shutdown of Cloud was announced with the acquisition and withdrawn on November 13. Sideboard keeps orchestration on this machine: MCP, a kanban, a phone app to the Mac, and a CLI.</p>
     </details>
     <details>
       <summary>How is this different from Orca?</summary>
@@ -439,7 +434,7 @@ sideboard land &lt;thread&gt;</pre>
 <section class="wrap split-fit">
   <div class="card">
     <h3>It fits if…</h3>
-    <p>You already run several local CLI agents on a Mac — especially one on a corporate VPN — and you want an orchestrator you can see, an agent can drive, and a phone app, MCP, or the CLI can reach. Extra fit when the agent produces structured content or HTML that should sit next to the diff.</p>
+    <p>You already run several local CLI agents on a Mac and you want an orchestrator you can see, an agent can drive, and a phone app, MCP, or the CLI can reach. Extra fit when the agent produces structured content or HTML that should sit next to the diff.</p>
   </div>
 </section>
 

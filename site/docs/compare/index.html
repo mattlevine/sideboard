@@ -50,7 +50,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <h1>Compare</h1>
 <article>
 <p>Short positioning for contributors and evaluators. Not a feature-complete matrix. Sources were read on 2026-11-22 unless a page itself carries an earlier date this quarter. Undated product docs are cited as read that day.</p>
-<p>Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor&#x27;s Agents window, Claude Code, Emdash). Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the <strong>orchestration tier</strong>: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop — with compute staying on this Mac (corporate VPN, private git, internal APIs). The README section Who it&#x27;s for is the ICP cut.</p>
+<p>Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor&#x27;s Agents window, Claude Code, Emdash). Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the <strong>orchestration tier</strong>: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop, with compute staying on this Mac. The README section Who it&#x27;s for is the ICP cut.</p>
 <p>Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit, and <code>attach</code> returns to the harness session.</p>
 <p>Sideboard began as a local port when Conductor started moving the rest of that loop into a paid cloud. The kanban, the orchestrator, and remotes (phone, CLI, MCP) are what stayed on this machine. The phone app is the remote. Slack is not. One phone covers Claude Code, Codex, OpenCode, and Grok Build. The Codex app, Claude Code Remote Control, and Claude Duet each cover one vendor&#x27;s harness.</p>
 <h2 id="vs-conductor-melty">vs Conductor (Melty)</h2>
@@ -65,7 +65,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <tr>
 <td>Where agents run</td>
 <td>Local workspaces on the Mac, and Conductor Cloud</td>
-<td>Always this Mac — inside the corporate VPN</td>
+<td>Always this Mac</td>
 </tr>
 <tr>
 <td>Phone</td>
@@ -177,7 +177,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <li><strong>Handoff</strong> — attach/adopt/Conductor import, not a closed session cage</li>
 <li><strong>Surface split</strong> — CLI (zero tokens) vs MCP (judgment) vs desktop (board)</li>
 </ol>
-<p>Sideboard is the orchestration those agents can drive, on the VPN you already use.</p>
+<p>Sideboard is the orchestration those agents can drive.</p>
 <h2 id="vs-yaml-workflow-runners-eg-microsoft-conductor">vs YAML workflow runners (e.g. Microsoft Conductor)</h2>
 <p>Those tools version <strong>deterministic multi-agent pipelines</strong> in YAML. Sideboard orchestrates <strong>live coding sessions</strong> in git worktrees. Related category name; different job.</p>
 <p>Recurring <em>method</em> still belongs on disk — as a committed Claude Code skill (<code>.claude/skills/&lt;name&gt;/SKILL.md</code>), not a locked DAG. Sideboard <code>/name</code>, Claude Code, and <code>attach</code> load the same file. Exploratory fleet work stays a loop; fan-out that will repeat earns a skill. This repo’s method skill is <code>/graph-engineering</code>. Sideboard also ships <code>/long-running</code> to every worktree agent (product skill). See <a href="/docs/skills/">Process skills</a>.</p>
