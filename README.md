@@ -24,19 +24,18 @@ Run agents in isolated `thread/*` worktrees from the CLI, desktop, or MCP. A con
 
 ## Who it's for
 
-Fits if you already run several local CLI agents on a Mac — especially one on a corporate VPN — and want an orchestrator you can see, an agent can drive, and a phone app, the CLI, or MCP can reach. Extra fit when the agent produces structured content or HTML that should sit next to the diff.
+Fits if you already run several local CLI agents on a Mac and want an orchestrator you can see, an agent can drive, and a phone app, the CLI, or MCP can reach. Extra fit when the agent produces structured content or HTML that should sit next to the diff.
 
 Peer-by-peer notes: [Compare](docs/COMPARE.md).
 
 ## Why it exists
 
-Spawning worktrees is the shared primitive. When Conductor started moving fleet orchestration into a **paid cloud**, Sideboard started as a local port, then kept the rest on this Mac: an orchestrator, a kanban, a phone app, and CLI / MCP so other systems can drive it — on the VPN you already sit on:
+Spawning worktrees is the shared primitive. When Conductor started moving fleet orchestration into a **paid cloud**, Sideboard started as a local port, then kept the rest on this Mac: an orchestrator, a kanban, a phone app, and CLI / MCP so other systems can drive it:
 
 | Job | Typical tools | Sideboard |
 |-----|---------------|-----------|
 | Run N agents in isolated worktrees | Yes | Yes |
 | Orchestrate the fleet (agent-visible) | Human board, or a cloud API | MCP + Global board, on this Mac |
-| Stay on the corporate VPN | Cloud sandboxes leave it | Agents run as you, on this laptop’s network |
 | Away from the desk | Product cloud / shared sandbox | Phone app paired to this Mac; pick which desktop to open |
 | Keep going when you step away | Cloud sandbox keeps running | A connected phone keeps this Mac awake (lid can close on power; compute stays here) |
 | Run work on a schedule | Cloud cron / always-on sandbox | Local automations on this Mac; opt-in caffeinate so due jobs can fire |
@@ -60,7 +59,7 @@ Also true, and useful on the way:
 - **Schema-agnostic / CMS-optional** — render any JSON Schema + `schemaUi`. CMS is a use case, not the category
 - **Surface-agnostic** — CLI (`sideboard` / `side`), Electron desktop, MCP, or native interactive via `attach`
 - **Origin-agnostic** — create from branch/PR/ticket, adopt any worktree, import Conductor workspaces with chat history
-- **Local-first / phone-remote** — agents stay on this Mac (VPN, private git, internal APIs); the phone app is how you reach them ([pair it](#phone))
+- **Local-first / phone-remote** — agents stay on this Mac; the phone app is how you reach them ([pair it](#phone))
 - **Portable process skills** — recurring guides are Claude Code project skills (`.claude/skills/<name>/SKILL.md`). Sideboard `/name`, Claude Code, and `attach` all load that path ([Process skills](#process-skills))
 
 Docs: [www.sideboard.build/docs](https://www.sideboard.build/docs/) · [Settings](#settings) · [Phone](#phone) · [Automations](#automations)

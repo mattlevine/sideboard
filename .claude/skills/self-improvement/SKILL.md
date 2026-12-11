@@ -50,6 +50,7 @@ The local automation fires this in a new Global chat, or a person asks for the d
    - `docs/COMPARE.md`, `site/docs/_src/compare.md`, and `site/docs/compare/index.html`. The two markdown files carry the same facts and different links. When they disagree with each other or with the published HTML, say so in the report.
    - `docs/ROADMAP.md`. Read Now, Next, Later, Not building, Decided, and Open decisions.
    - How Sideboard is implemented today, in the code and in the UI. Code: the package table and "Data flow (short)" in `docs/system/architecture.md`, and the coding conventions in `docs/system/conventions.md`. UI: `apps/desktop/src/renderer/src/App.tsx` (the board) and `apps/mobile/App.tsx` (the phone), including the conventions those screens follow. Read the surfaces the next slice would touch. The roadmap is the plan. These files are the implementation.
+   - `docs/brand/content-brand-guide.md` section 5 (Claims ledger). A pitch or compare sentence that makes a No-go claim, such as a VPN-only API or a corporate VPN as the edge, is false today even when the product still does it. Report it as a marketing recommendation.
    Quote that tree. Do not quote a worktree that is not that branch, including the checkout that holds this skill. Leave the main repo checkout unedited. When `site/docs/_src/compare.md` is missing on that branch, say so. Do not invent the file.
 3. `list_schedules`. Find this automation and the previous run's chat id. `get_chat` on that id is a preview. The log file is the record.
 4. Local history. Follow **Local history** below.

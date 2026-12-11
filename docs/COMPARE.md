@@ -2,7 +2,7 @@
 
 Short positioning for contributors and evaluators. Not a feature-complete matrix. Sources were read on 2026-11-22 unless a page itself carries an earlier date this quarter. Undated product docs are cited as read that day.
 
-Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor's Agents window, Claude Code, Emdash). Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the **orchestration tier**: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop — with compute staying on this Mac (corporate VPN, private git, internal APIs). README [Who it's for](../README.md#who-its-for) is the ICP cut.
+Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor's Agents window, Claude Code, Emdash). Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the **orchestration tier**: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop, with compute staying on this Mac. README [Who it's for](../README.md#who-its-for) is the ICP cut.
 
 Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit, and `attach` returns to the harness session.
 
@@ -18,7 +18,7 @@ The iOS app is not only the cloud product. [Remote control](https://www.conducto
 
 | | Conductor | Sideboard |
 |-|-----------|-----------|
-| Where agents run | Local workspaces on the Mac, and Conductor Cloud | Always this Mac — inside the corporate VPN |
+| Where agents run | Local workspaces on the Mac, and Conductor Cloud | Always this Mac |
 | Phone | iOS remote control of local workspaces. Experimental. Same Conductor account. Conductor open on an awake Mac | Phone app paired to this Mac. No vendor account between the phone and the fleet |
 | Orchestration | Human board. Programmatic control of cloud workspaces is the Cloud API | MCP + Global board, on this Mac |
 | Away from the laptop | Cloud workspaces, where Cloud is available. Remote control keeps the Mac awake while the iPhone is connected and the Mac is plugged in (0.92.0) | A connected phone keeps this Mac awake while Sideboard.app or `sideboard serve` is the host (lid can close on power; battery may still sleep). Automations still opt in |
@@ -81,7 +81,7 @@ Several OSS projects aim to recreate Conductor’s local board (worktrees + term
 3. **Handoff** — attach/adopt/Conductor import, not a closed session cage
 4. **Surface split** — CLI (zero tokens) vs MCP (judgment) vs desktop (board)
 
-Sideboard is the orchestration those agents can drive, on the VPN you already use.
+Sideboard is the orchestration those agents can drive.
 
 ## vs YAML workflow runners (e.g. Microsoft Conductor)
 
