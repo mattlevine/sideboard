@@ -43,7 +43,7 @@ The local automation fires this in a new Global chat, or a person asks for the d
 
 ## Read first
 
-1. `~/.sideboard/self-improvement-queue.json`, then `~/.sideboard/self-improvement.md`. Before creating either file, rename each missing pair: `~/.sideboard/competition-scan-queue.json` to `~/.sideboard/self-improvement-queue.json`, and `~/.sideboard/competition-scan.md` to `~/.sideboard/self-improvement.md`. Do not keep two logs. Do not create a new file while its old name still exists. The queue is where the loop left off. Any `pending` row is still the open recommendation: refresh it, and do not add another. Any `approved` row with no pull request is still in flight: do not start another slice. A `shipped`, `skipped`, or `deferred` row is closed. Do not recommend that slice again. A skipped or deferred slice stays out until a new dated fact makes that outcome the wrong product. The loop then takes the next open slice when that slice is still the best path, a roadmap change when that slice is the wrong path, or a change to a UI or coding convention when that convention is in the way. The log holds prior calls and past reports. A line in the log is the last answer, not a ban. When the log has a line for a call, that line replaces the same dated line in this skill. Create the log if it is missing, with the prior calls below copied to the top. Copy a seed line only when the log has no line for that call. Create the queue if it is missing, as `{ "items": [] }`.
+1. `~/.sideboard/self-improvement-queue.json`, then `~/.sideboard/self-improvement.md`. Before creating either file, rename each missing pair: `~/.sideboard/competition-scan-queue.json` to `~/.sideboard/self-improvement-queue.json`, and `~/.sideboard/competition-scan.md` to `~/.sideboard/self-improvement.md`. Do not keep two logs. Do not create a new file while its old name still exists. The queue is where the loop left off. Any `pending` row is still the open recommendation: refresh it, and do not add another. Any `approved` row with no pull request is still in flight: do not start another slice. A `shipped`, `skipped`, or `deferred` row is closed. Do not recommend that slice again. A skipped or deferred slice stays out until a new dated fact makes that outcome the wrong product. The loop then takes the next open slice when that slice is still the best path, a roadmap change when that slice is the wrong path, or a change to a UI or coding convention when that convention is in the way. The log holds prior calls and past reports. A line in the log is the last answer, not a ban. When the log has a line for a call, that line replaces the same dated line in this skill. Create the log if it is missing, with an empty Prior calls block at the top. Create the queue if it is missing, as `{ "items": [] }`.
 2. The pitch and the compare notes on the default branch the Approve child will edit (`origin/main`, or that project's default branch). `git fetch origin`, then read each file with `git show origin/main:<path>`:
    - `README.md` through "Why it exists"
    - `site/index.html` (the homepage)
@@ -137,7 +137,7 @@ The excerpts are this Mac's private chats. They stay in this chat and in `~/.sid
 
 ## Judge
 
-Sideboard today is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP), without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit. One orchestrator on this Mac can see every chat. The phone is the remote. Slack is collaboration. Skills live in the repo. Compute stays on this Mac. `attach` returns to the harness session. That describes today, not a limit on what to build. A peer that centers an embedded terminal, browser, or design mode is an ADE with a different wedge. Prefer ADE or agent development environment when naming the category; do not use "agent IDE" as the primary label. Do not write that Sideboard is not an ADE, and do not write that the file editor, the terminal, or the URL preview is absent. That description is the current shape. A recommendation may move it.
+What Sideboard should be is "What Sideboard should be" in `docs/ROADMAP.md` (clean slate, 2026-12-11). How it works today is the code and the UI. A recommendation closes the gap between the two. Prefer ADE or agent development environment when naming the category. Do not write that the file editor, the terminal, or the URL preview is absent.
 
 Being unique is not a goal (owner, 2026-12-11). Judge a change only by whether it makes Sideboard better for the person using it. "A peer already does that" is never a reason to skip it, and "only Sideboard does it" is never a reason to keep a line, a call, or a Not building entry.
 
@@ -157,7 +157,7 @@ A convention recommendation (`kind: convention`) names one UI convention or codi
 
 A marketing recommendation names the file (`README.md`, `site/index.html`, `docs/COMPARE.md`, `site/docs/_src/compare.md`, or `site/docs/compare/index.html`), quotes the sentence from the default branch, and writes the replacement. When compare copy changes, name all three compare paths, including the published HTML. When the sentence is a public category claim, also name `docs/brand/content-brand-guide.md` (Category, required terms, and claim 10). It qualifies when that sentence is false, or when it is still true and the positioning is stale — the sentence tells the wrong story about this shape. Include the fact that prompted it and the URL when there is one.
 
-Prior calls are the lines in the log. The dated list at the bottom of this skill is only the seed for a missing line. Do not treat a seed line as current when the log has a newer line for that call.
+Prior calls are the lines in the log made on or after 2026-12-11. Nothing older binds.
 
 ## Report
 
@@ -265,19 +265,4 @@ A change to the public homepage or compare story is something a reader can see, 
 
 ## Prior calls
 
-Keep this block at the top of `~/.sideboard/self-improvement.md`, one call per line. Copy a line only when the log has no line for that call. A newer line in the log replaces the same call here.
-
-The 2026-12-11 owner reset rewrote `docs/ROADMAP.md`. The seeds below bind only where the roadmap repeats them. Items 17 and 19 replace the 2026-11-24 calls on Gmail, calendar, cloud-held requests, and computers.
-
-Orca Bots (beta, [v1.4.265](https://orca.dev/changelog/1-4-265), November 19, 2026) are a named folder on one computer: soul, memory, one harness. Slack, Linear, GitHub, Gmail, Calendar, and webhooks start runs. Code goes to a child worktree. Orca Cloud holds the inbound request until the computer takes it.
-
-- 2026-11-24 — Sideboard keeps a single orchestrator.
-- 2026-11-24 — One Needs you list across the board.
-- 2026-11-24 — A reply in the thread that asked. A mention wakes the orchestrator with a note. It does not start a workspace.
-- 2026-11-24 — Playbooks live as skills plus a schedule.
-- 2026-11-24 — A named bot with its own soul, as a second identity beside the orchestrator, stayed out.
-- 2026-11-24 — A Slack app per bot, and teammates whose requests run as the person at this Mac, stayed out.
-- 2026-11-24 — Gmail, calendar, or a general connector catalog on the orchestrator, stayed out.
-- 2026-11-24 — Bot groups across computers stayed out.
-- 2026-11-24 — Memory the agent rewrites on its own stayed out.
-- 2026-11-24 — Design mode and a mobile emulator stayed out. Computer use is Settings → Advanced, off by default, so an agent can test a running app, including how it looks. The desktop already has a file editor, a terminal, and a URL preview. `attach` returns to the harness session.
+No call from before 2026-12-11 carries over. The owner reset Sideboard to a clean-slate plan in `docs/ROADMAP.md`. Keep new calls at the top of `~/.sideboard/self-improvement.md`, one per line, as they are made.
