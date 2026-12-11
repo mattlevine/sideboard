@@ -137,7 +137,7 @@ The excerpts are this Mac's private chats. They stay in this chat and in `~/.sid
 
 ## Judge
 
-Sideboard today is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP), without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit. One orchestrator on this Mac can see every chat. The phone is the remote. Slack is collaboration. Skills live in the repo. Compute stays on this Mac. `attach` returns to the harness session. A peer that centers an embedded terminal, browser, or design mode is an ADE with a different wedge. Prefer ADE or agent development environment when naming the category; do not use "agent IDE" as the primary label. Do not write that Sideboard is not an ADE, and do not write that the file editor, the terminal, or the URL preview is absent. That description is the current shape. A recommendation may move it.
+Sideboard today is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP), without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit. One orchestrator on this Mac can see every chat. The phone is the remote. Slack is collaboration. Skills live in the repo. Compute stays on this Mac. `attach` returns to the harness session. That describes today, not a limit on what to build. A peer that centers an embedded terminal, browser, or design mode is an ADE with a different wedge. Prefer ADE or agent development environment when naming the category; do not use "agent IDE" as the primary label. Do not write that Sideboard is not an ADE, and do not write that the file editor, the terminal, or the URL preview is absent. That description is the current shape. A recommendation may move it.
 
 Being unique is not a goal (owner, 2026-12-11). Judge a change only by whether it makes Sideboard better for the person using it. "A peer already does that" is never a reason to skip it, and "only Sideboard does it" is never a reason to keep a line, a call, or a Not building entry.
 
@@ -266,6 +266,8 @@ A change to the public homepage or compare story is something a reader can see, 
 ## Prior calls
 
 Keep this block at the top of `~/.sideboard/self-improvement.md`, one call per line. Copy a line only when the log has no line for that call. A newer line in the log replaces the same call here.
+
+The 2026-12-11 owner reset rewrote `docs/ROADMAP.md`. The seeds below bind only where the roadmap repeats them. Items 17 and 19 replace the 2026-11-24 calls on Gmail, calendar, cloud-held requests, and computers.
 
 Orca Bots (beta, [v1.4.265](https://orca.dev/changelog/1-4-265), November 19, 2026) are a named folder on one computer: soul, memory, one harness. Slack, Linear, GitHub, Gmail, Calendar, and webhooks start runs. Code goes to a child worktree. Orca Cloud holds the inbound request until the computer takes it.
 
