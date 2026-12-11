@@ -478,6 +478,7 @@ describe('presented decisions', () => {
       { name: 'draft', label: 'Draft', type: 'boolean', value: 'true' },
       { name: 'views', label: 'Views', type: 'number', value: '3' },
     ]);
+    expect(decision?.omitted).toEqual(['Tags']);
   });
 
   it('reads values from a record without a data wrapper', () => {
@@ -503,7 +504,8 @@ describe('presented decisions', () => {
     })?.decision;
     expect(decision?.fields?.map((field) => field.name)).toEqual(['slug', 'a', 'b', 'c', 'd', 'e']);
     expect(decision?.fields?.[0]?.required).toBe(true);
-    expect(decision?.omitted).toEqual(['F']);
+    // Cut by the cap first, then the nested field that one line cannot hold.
+    expect(decision?.omitted).toEqual(['F', 'Body']);
   });
 
   it('keeps a marked decision after a later tool and drops an unmarked present', () => {

@@ -231,6 +231,6 @@ export function schemaDecisionPrompt(
     : '';
   const head = lines.length
     ? `Submitted the schema form "${name}":\n${lines.join('\n')}`
-    : `Submitted the schema form "${name}".`;
+    : `The schema form "${name}" reached Needs you without its fields, so nothing was filled in. Ask for the values in chat.`;
   return note ? `${head}\n${note}` : head;
 }

@@ -45,20 +45,29 @@ export function DecisionFields({
   ].join('\u0003');
   const [seen, setSeen] = useState(key);
   const [values, setValues] = useState<Record<string, string>>(() => fieldValues(fields));
+  // A form whose fields did not come through: ask for a written answer, never
+  // a bare Submit that would tell the agent nothing was filled in.
+  const noFields = decision.kind === 'schema' && fields.length === 0;
+  const [answer, setAnswer] = useState('');
   if (seen !== key) {
     setSeen(key);
     setValues(fieldValues(fields));
+    setAnswer('');
   }
-  const ready = fields.every((field) => !field.required || (values[field.name] ?? '').trim());
+  const ready = noFields
+    ? Boolean(answer.trim())
+    : fields.every((field) => !field.required || (values[field.name] ?? '').trim());
   const summary = shownText(reason, decision.summary);
   const label = decision.kind === 'artifact' ? 'Acknowledge' : 'Submit';
-  const text = fields.length
-    ? schemaDecisionPrompt(
-        decision.title,
-        fields.map((field) => ({ label: field.label, value: values[field.name] ?? '' })),
-        decision.omitted,
-      )
-    : decision.text;
+  const text = noFields
+    ? schemaDecisionPrompt(decision.title, [{ label: 'Answer', value: answer }], decision.omitted)
+    : fields.length
+      ? schemaDecisionPrompt(
+          decision.title,
+          fields.map((field) => ({ label: field.label, value: values[field.name] ?? '' })),
+          decision.omitted,
+        )
+      : decision.text;
   return (
     <>
       {summary ? (
@@ -135,6 +144,25 @@ export function DecisionFields({
           </View>
         );
       })}
+      {noFields ? (
+        <View style={list.field}>
+          <Text style={styles.optionDesc}>
+            This form’s fields did not come through. Answer in your own words, or open the chat.
+          </Text>
+          <TextInput
+            value={answer}
+            editable={!busy}
+            onChangeText={setAnswer}
+            placeholder="Your answer"
+            placeholderTextColor={palette.muted}
+            multiline
+            autoCapitalize="sentences"
+            autoCorrect
+            style={[list.input, list.answer]}
+            accessibilityLabel={`Answer for ${decision.title}`}
+          />
+        </View>
+      ) : null}
       <Pressable
         style={[list.allow, !ready || busy ? list.blocked : null]}
         disabled={busy || !ready || !text.trim()}
@@ -179,6 +207,7 @@ const list = StyleSheet.create({
   },
   allowLabel: { fontWeight: '600' },
   field: { gap: 6 },
+  answer: { minHeight: 88, textAlignVertical: 'top' },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   optionChip: {
     minHeight: 36,

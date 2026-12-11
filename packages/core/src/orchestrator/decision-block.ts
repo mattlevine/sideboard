@@ -157,6 +157,9 @@ function schemaFields(input: Record<string, unknown>): {
   const schema = findSchema(input);
   const data = recordValues(input);
   const candidates: AgentDecisionField[] = [];
+  // Lists and nested values do not fit one line on Needs you. Name them under
+  // "Not shown" so the person and the agent know the form has more.
+  const nested: string[] = [];
   if (schema) {
     const props = asRecord(schema.properties) ?? {};
     const required = new Set(
@@ -167,8 +170,10 @@ function schemaFields(input: Record<string, unknown>): {
     for (const [name, raw] of Object.entries(props)) {
       const spec = asRecord(raw) ?? {};
       const type = Array.isArray(spec.type) ? str(spec.type[0]) : str(spec.type);
-      // Needs you edits one line per field; nested values stay in the chat.
-      if (type === 'object' || type === 'array') continue;
+      if (type === 'object' || type === 'array') {
+        nested.push(fieldLabel(name, spec));
+        continue;
+      }
       const options = fieldOptions(spec);
       const value = fieldValue(data[name]);
       candidates.push({
@@ -183,7 +188,10 @@ function schemaFields(input: Record<string, unknown>): {
   } else {
     // No schema came through, but the record says which fields there are.
     for (const [name, raw] of Object.entries(data)) {
-      if (raw !== null && typeof raw === 'object') continue;
+      if (raw !== null && typeof raw === 'object') {
+        nested.push(fieldLabel(name, {}));
+        continue;
+      }
       const value = fieldValue(raw);
       candidates.push({
         name,
@@ -200,7 +208,7 @@ function schemaFields(input: Record<string, unknown>): {
   ];
   return {
     fields: ordered.slice(0, MAX_DECISION_FIELDS),
-    omitted: ordered.slice(MAX_DECISION_FIELDS).map((field) => field.label),
+    omitted: [...ordered.slice(MAX_DECISION_FIELDS).map((field) => field.label), ...nested],
   };
 }
 

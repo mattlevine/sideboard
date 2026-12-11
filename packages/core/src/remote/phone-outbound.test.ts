@@ -5,7 +5,7 @@ describe('phone decision prompts', () => {
   it('acknowledges an artifact and submits a schema form', () => {
     expect(phoneArtifactAckText('Notes')).toBe('Acknowledged the artifact "Notes".');
     expect(phoneArtifactAckText('  ')).toBe('Acknowledged the artifact "the artifact".');
-    expect(phoneSchemaSubmitText('Publish post', [])).toBe('Submitted the schema form "Publish post".');
+    expect(phoneSchemaSubmitText('Publish post', [])).toBe('The schema form "Publish post" reached Needs you without its fields, so nothing was filled in. Ask for the values in chat.');
     expect(
       phoneSchemaSubmitText('Publish post', [
         { label: 'Title', value: 'Hello' },
