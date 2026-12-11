@@ -84,11 +84,9 @@ import { registerFollowUpTools } from './follow-up-tools.js';
 import { classifyTurnFailure } from '../agents/turn-failure-class.js';
 import { registerOrderTools } from './order-tools.js';
 import { registerPeerTools } from './peer-tools.js';
-import { registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
+import { registerAskUserTool, registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
 import {
   attachSideboardCard,
-  clientRendersCards,
-  OUTSIDE_SIDEBOARD_DESCRIPTION,
   OUTSIDE_SIDEBOARD_TEXT,
   outsideSideboardChat,
   registerSideboardCardResources,
@@ -366,67 +364,16 @@ export async function startMcpServer(): Promise<void> {
 
   const mcpCatalog = new Set(worktreeMcpToolNames());
   registerPresentArtifactTool(server, mcpCatalog, outside);
-  const askUserTool = server.tool(
-    'ask_user',
-    `Ask the user a clarifying multiple-choice question in Sideboard’s composer. Call only when work is blocked on choosing among a few concrete options (approach fork, which API, auth vs cookies). Do not call for greetings, check-ins, “hello”, open-ended how-can-I-help, or to invent a menu of possible next tasks — reply in chat instead. If one option is the obvious default, proceed without asking. Before calling, write a short chat message explaining the decision and what each option means. Include a description on every option. After calling, stop and wait for answers. Not for “is the plan ready?”.${outside ? OUTSIDE_SIDEBOARD_DESCRIPTION.question : ''}`,
-    {
-      questions: z
-        .array(
-          z.object({
-            question: z.string().describe('Full question text ending with ?'),
-            header: z
-              .string()
-              .max(24)
-              .optional()
-              .describe('Short label shown above the question'),
-            multiSelect: z
-              .boolean()
-              .optional()
-              .describe('Allow selecting multiple options'),
-            options: z
-              .array(
-                z                .object({
-                  label: z.string(),
-                  description: z
-                    .string()
-                    .optional()
-                    .describe('What this option means / when to choose it (strongly preferred)'),
-                }),
-              )
-              .min(2)
-              .max(6)
-              .describe('2–6 choices (Sideboard also offers Other)'),
-          }),
-        )
-        .min(1)
-        .max(4)
-        .describe('1–4 questions'),
-    },
-    async ({ questions }) => {
-      if (outside) {
-        // No Sideboard composer here. Say whether a card showed the question.
-        return mcpJson({
-          ok: true,
-          questions,
-          message: clientRendersCards(server)
-            ? OUTSIDE_SIDEBOARD_TEXT.questionCard
-            : OUTSIDE_SIDEBOARD_TEXT.questionNone,
-        });
-      }
-      const payload = {
-        ok: true,
-        questions,
-        message:
-          'Questions shown in Sideboard’s composer. Wait for the user’s next message with their answers before continuing.',
-      };
+  registerAskUserTool(server, {
+    outside,
+    // Only a Sideboard chat has a composer, a Needs you mark, and a parent to wake.
+    onAsked: async (questions) => {
       await notifyParent({
         reason: 'input-required',
         message: stampAskUserBlock(resolveNotifyCallerThread, questions),
       });
-      return mcpJson(payload);
     },
-  );
-  if (outside) attachSideboardCard(askUserTool, 'question');
+  });
 
   const callingThreadId = process.env[SIDEBOARD_THREAD_ID_ENV]?.trim() || '';
   const callingThread = callingThreadId ? orch.getThread(callingThreadId) : null;

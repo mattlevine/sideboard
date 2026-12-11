@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
 import { createClippedMcpServer } from '../wrap-mcp-tools.js';
-import { registerPresentArtifactTool, registerPresentSchemaTool } from '../present-tools.js';
+import { registerAskUserTool, registerPresentArtifactTool, registerPresentSchemaTool } from '../present-tools.js';
 import {
   attachSideboardCard,
   MCP_APP_EXTENSION_ID,
@@ -13,8 +13,14 @@ import {
   SIDEBOARD_CARD_URIS,
 } from './index.js';
 
-async function connect(opts: { outside: boolean; rendersCards: boolean }) {
+async function connect(opts: { outside: boolean; rendersCards: boolean; asked?: unknown[] }) {
   const server = createClippedMcpServer();
+  registerAskUserTool(server, {
+    outside: opts.outside,
+    onAsked: async (questions) => {
+      opts.asked?.push(questions);
+    },
+  });
   if (opts.outside) registerSideboardCardResources(server);
   registerPresentArtifactTool(server, new Set(['present_artifact']), opts.outside);
   registerPresentSchemaTool(server, opts.outside);
@@ -90,5 +96,40 @@ describe('Sideboard cards over MCP', () => {
     expect(messageOf(await client.callTool({ name: 'present_artifact', arguments: artifactArgs }))).toContain(
       'side column',
     );
+  });
+
+  it('outside Sideboard, needs_decision says it is not on Needs you instead of "stop and wait"', async () => {
+    const client = await connect({ outside: true, rendersCards: false });
+    const artifact = messageOf(
+      await client.callTool({ name: 'present_artifact', arguments: { ...artifactArgs, needs_decision: true } }),
+    );
+    expect(artifact).toBe(OUTSIDE_SIDEBOARD_TEXT.artifactNone + OUTSIDE_SIDEBOARD_TEXT.decisionNote);
+    expect(artifact).not.toContain('Needs you list until');
+    const schema = messageOf(
+      await client.callTool({ name: 'present_schema', arguments: { title: 'Form', needs_decision: true } }),
+    );
+    expect(schema).toBe(OUTSIDE_SIDEBOARD_TEXT.paneNone + OUTSIDE_SIDEBOARD_TEXT.decisionNote);
+  });
+
+  it('outside Sideboard, ask_user never stamps or wakes a chat (no cwd guess)', async () => {
+    const asked: unknown[] = [];
+    const client = await connect({ outside: true, rendersCards: true, asked });
+    const { tools } = await client.listTools();
+    expect(tools.find((t) => t.name === 'ask_user')?._meta).toMatchObject({
+      ui: { resourceUri: SIDEBOARD_CARD_URIS.question },
+    });
+    const questions = [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }];
+    const text = messageOf(await client.callTool({ name: 'ask_user', arguments: { questions } }));
+    expect(text).toBe(OUTSIDE_SIDEBOARD_TEXT.questionCard);
+    expect(asked).toEqual([]);
+  });
+
+  it('inside a Sideboard chat, ask_user stamps Needs you and wakes the parent as before', async () => {
+    const asked: unknown[] = [];
+    const client = await connect({ outside: false, rendersCards: true, asked });
+    const questions = [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }];
+    const text = messageOf(await client.callTool({ name: 'ask_user', arguments: { questions } }));
+    expect(text).toContain('Sideboard’s composer');
+    expect(asked).toEqual([questions]);
   });
 });

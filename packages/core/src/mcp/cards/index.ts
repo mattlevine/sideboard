@@ -114,6 +114,8 @@ export const OUTSIDE_SIDEBOARD_TEXT = {
     'Nobody has seen this question: no Sideboard chat called, and this app does not show MCP App cards. Ask it in your reply (or with this app’s own question tool) and wait.',
   paneNone:
     'No Sideboard chat called, so no pane opened and nobody has seen it. Show the content in your reply instead (a markdown table for records).',
+  decisionNote:
+    ' It is not on Sideboard’s Needs you list either: that needs a calling Sideboard chat. Ask for the decision in your reply and wait for the person’s answer.',
 } as const;
 
 export const OUTSIDE_SIDEBOARD_DESCRIPTION = {
