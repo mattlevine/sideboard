@@ -23,77 +23,67 @@ import {
 } from './instructions.js';
 
 describe('formatArtifactDirective', () => {
-  it('points agents at present_artifact, present_schema, present_files, ask_user, and html fences', () => {
+  it('names the side-column tools, html fences, and chat links', () => {
     const text = formatArtifactDirective();
-    expect(text).toMatch(/present_artifact/);
-    expect(text).toMatch(/present_schema/);
-    expect(text).toMatch(/present_files/);
-    expect(text).toMatch(/ask_user/);
-    expect(text).toMatch(/notify_orchestrator/);
-    expect(text).toMatch(/blocked on choosing|concrete options/i);
-    expect(text).toMatch(/hello|greetings/i);
+    for (const tool of ['present_artifact', 'present_schema', 'present_files', 'ask_user']) {
+      expect(text).toContain(tool);
+    }
     expect(text).toMatch(/tagged `html`/);
-    expect(text.length).toBeLessThan(2_100);
-    expect(text).toMatch(/type=log/);
-    expect(text).toMatch(/new lines only|append/i);
     expect(text).toMatch(/never say artifacts, the CMS UI, or the Files column are unavailable/i);
-    expect(text).toMatch(/Do not unprompted-duplicate|markdown table/i);
-    expect(text).toMatch(/editable|asks for an editable/i);
     expect(text).toMatch(/sideboard:\/\/artifact\//);
     expect(text).toMatch(/sideboard:\/\/file\//);
+  });
+
+  it('does not restate what the tool descriptions say', () => {
+    const text = formatArtifactDirective();
+    // present_artifact (log appends), present_schema (markdown table first),
+    // ask_user (when to ask), notify_orchestrator (orchestrator vs person).
+    expect(text).not.toMatch(/type=log|markdown table|greetings|notify_orchestrator/);
   });
 });
 
 describe('formatUiReminder', () => {
-  it('reminds resumed turns about the side column and ask_user picker', () => {
+  it('reminds resumed turns about the side column and chat links', () => {
     const text = formatUiReminder();
-    expect(text).toMatch(/present_artifact/);
-    expect(text).toMatch(/present_schema/);
-    expect(text).toMatch(/present_files/);
-    expect(text).toMatch(/ask_user/);
-    expect(text).toMatch(/notify_orchestrator/);
-    expect(text).toMatch(/hello|check-in|what next/i);
-    expect(text).toMatch(/reply in chat/i);
-    expect(text).toMatch(/Do not say artifacts\/CMS UI are unavailable/i);
-    expect(text).toMatch(/markdown table is enough|present_schema if they ask to edit/i);
-    expect(text).toMatch(/not both for the same document/i);
-    expect(text).toMatch(/type=log appends/);
+    for (const tool of ['present_artifact', 'present_schema', 'present_files', 'ask_user']) {
+      expect(text).toContain(tool);
+    }
+    expect(text).toMatch(/never say they are unavailable/i);
+    expect(text).toMatch(/`html`/);
     expect(text).toMatch(/sideboard:\/\/artifact\//);
     expect(text).toMatch(/sideboard:\/\/file\//);
-    expect(text).toMatch(/run_dev_script/);
-    expect(text).toMatch(/get_run_log/);
-    expect(text).toMatch(/SIDEBOARD_PORT/);
-    expect(text).toMatch(/never guess :3000/);
-    expect(text).toMatch(/preview=window/);
-    expect(text).toMatch(/Electron/);
+  });
+
+  it('leaves tool behavior and run scripts to the tool descriptions', () => {
+    const text = formatUiReminder();
+    expect(text).not.toMatch(/type=log|markdown table|hello|notify_orchestrator/);
+    expect(text).not.toMatch(/run_dev_script|SIDEBOARD_PORT|:3000|preview=/);
   });
 });
 
 describe('formatLongRunningDirective', () => {
-  it('tells every worktree agent to detach, wait, and log', () => {
+  it('tells every worktree agent to detach and wait', () => {
     const text = formatLongRunningDirective({
       scriptPath: '/abs/detached-job.js',
     });
     expect(text).toMatch(/Long-running jobs/);
+    expect(text).toMatch(/SIGTERM/);
     expect(text).toContain('node "/abs/detached-job.js"');
     expect(text).toMatch(/start <id>/);
+    expect(text).toMatch(/already-running/);
     expect(text).toMatch(/wait_for_job/);
-    expect(text).toMatch(/present_artifact/);
-    expect(text).toMatch(/type=log/);
     expect(text).toMatch(/\/long-running/);
-    expect(text).toMatch(/never ask the human to poll/);
-    expect(text).toMatch(/Stay in the loop/i);
-    expect(text).toMatch(/stop_job/);
-    expect(text).toMatch(/hanging|wrong thing/);
+    expect(text).toMatch(/never ask the person to poll/);
     expect(text).toMatch(/\.context\/\.sideboard\/detached-jobs/);
+    // A run script is not a detached job; run_dev_script's description has the rest.
     expect(text).toMatch(/run_dev_script/);
-    expect(text).toMatch(/stop_dev_script/);
-    expect(text).toMatch(/get_run_log/);
-    expect(text).toMatch(/Dev button/);
-    expect(text).toMatch(/preview|SIDEBOARD_PORT/);
-    expect(text).toMatch(/:3000/);
-    expect(text).toMatch(/Electron|preview=window/);
     expect(looksLikeDeferredDonePromise(text)).toBe(false);
+  });
+
+  it('leaves the wait / stop loop and run-script details to the tool descriptions', () => {
+    const text = formatLongRunningDirective({ scriptPath: '/abs/detached-job.js' });
+    expect(text).not.toMatch(/present_artifact|stillRunning → wait again|clearly making progress/);
+    expect(text).not.toMatch(/stop_dev_script|get_run_log|SIDEBOARD_PORT|:3000|preview=/);
   });
 });
 
@@ -104,14 +94,9 @@ describe('formatLongRunningReminder', () => {
     });
     expect(text).toContain('node "/abs/detached-job.js"');
     expect(text).toMatch(/wait_for_job/);
-    expect(text).toMatch(/present_artifact type=log/);
-    expect(text).toMatch(/stop_job/);
-    expect(text).toMatch(/let the user know later/);
     expect(text).toMatch(/native CLI Task/);
-    expect(text).toMatch(/run_dev_script/);
-    expect(text).toMatch(/stop_dev_script/);
-    expect(text).toMatch(/get_run_log/);
-    expect(text).toMatch(/SIDEBOARD_PORT|:3000/);
+    // Nothing running: run_dev_script's description covers how to start one.
+    expect(text).not.toMatch(/run_dev_script|Dev app/);
     expect(looksLikeDeferredDonePromise(text)).toBe(false);
   });
 
@@ -121,8 +106,7 @@ describe('formatLongRunningReminder', () => {
       activeRuns: [{ scriptName: 'dev', port: 49152 }],
     });
     expect(text).toContain('http://localhost:49152');
-    expect(text).toMatch(/do not guess :3000/);
-    expect(text).toMatch(/Open that URL/);
+    expect(text).toMatch(/Dev app is running/);
   });
 
   it('names the Electron window when preview=window', () => {
@@ -132,7 +116,7 @@ describe('formatLongRunningReminder', () => {
     });
     expect(text).toContain('http://localhost:5173');
     expect(text).toMatch(/Electron window/);
-    expect(text).not.toMatch(/Open that URL \(browser/);
+    expect(text).toMatch(/do not open it in a browser/i);
   });
 });
 
@@ -149,8 +133,9 @@ describe('formatPrGateDirective', () => {
     expect(text).not.toMatch(/Prompt to fix all with AI/);
     expect(text).toMatch(/gh pr checks --watch/);
     expect(text).toMatch(/wait_for_job/);
-    expect(text).toMatch(/native CLI Task/);
     expect(text).toMatch(/Cap about 5 iterations/);
+    // The merge boundary rides with the worktree directive; the wait loop with long-running.
+    expect(text).not.toMatch(/merge|native CLI Task|poll/i);
     expect(looksLikeDeferredDonePromise(text)).toBe(false);
   });
 });
@@ -265,35 +250,39 @@ describe('issueTicketFromThread', () => {
 });
 
 describe('formatIssueToolsDirective', () => {
-  it('covers Linear, GitHub, and AbleTime Account tools', () => {
+  it('states the cross-tool rules for Linear, GitHub, and AbleTime', () => {
     const text = formatIssueToolsDirective({
       linear: true,
       abletime: true,
       ticketId: 'ENG-9',
       ticketProvider: 'linear',
     });
-    expect(text).toMatch(/linear_search_issues/);
-    expect(text).toMatch(/github_search_issues/);
-    expect(text).toMatch(/updatedSince/);
-    expect(text).toMatch(/linear_get_issue/);
-    expect(text).toMatch(/linear_download_attachment/);
-    expect(text).toMatch(/github_download_attachment/);
-    expect(text).toMatch(/abletime_download_attachment/);
-    expect(text).toMatch(/github_comment/);
-    expect(text).toMatch(/abletime_update_task/);
-    expect(text).toMatch(/abletime_orientation/);
-    expect(text).toMatch(/do not invent them/);
-    expect(text).toMatch(/mcp\/plugins/);
-    expect(text).toMatch(/vendor issue MCP/);
+    expect(text).toMatch(/`linear_\*` \/ `github_\*` \/ `abletime_\*`/);
+    expect(text).toMatch(/Claude connector/);
     expect(text).toMatch(/mcp_github_github/);
-    expect(text).toMatch(/when the Sideboard connection is working/);
+    expect(text).toMatch(/vendor issue MCP/);
+    expect(text).toMatch(/mcp\/plugins/);
+    expect(text).toMatch(/gh project create/);
     expect(text).toMatch(/ENG-9/);
-    expect(text).toMatch(/Do not ask the user to `claude mcp login`/);
+    expect(text).toMatch(/Do not ask the person to `claude mcp login`/);
     expect(text).toMatch(/Do not call ask_user/);
     expect(text).toMatch(/type next steps/);
     expect(text).not.toMatch(/ask_user \(Post this review/);
     expect(text).toMatch(/reviewing a PR or ticket/);
     expect(text).toMatch(/work through the feedback/);
+  });
+
+  it('names only connected sources', () => {
+    const text = formatIssueToolsDirective({ linear: false, abletime: false });
+    expect(text).toMatch(/`github_\*`/);
+    expect(text).not.toMatch(/`linear_\*`|`abletime_\*`|AbleTime/);
+  });
+
+  it('leaves each tool\'s parameters to its description', () => {
+    const text = formatIssueToolsDirective({ linear: true, abletime: true }) ?? '';
+    expect(text).not.toMatch(
+      /linear_get_issue|linear_list_teams|github_download_attachment|abletime_orientation|include=full|updatedSince/,
+    );
   });
 });
 
@@ -309,10 +298,10 @@ describe('formatIssueToolsReminder', () => {
     expect(text).toMatch(/github_\*/);
     expect(text).not.toMatch(/abletime_\*/);
     expect(text).toMatch(/#4/);
-    expect(text).toMatch(/do not ask_user after it/);
+    expect(text).toMatch(/no ask_user, comment, or update after it/);
     expect(text).toMatch(/Claude connector/);
-    expect(text).toMatch(/when Sideboard covers it/);
-    expect(text).toMatch(/type next steps/);
+    expect(text).toMatch(/connector startup failure/);
+    expect(text).toMatch(/type a next step/);
   });
 });
 
@@ -401,9 +390,8 @@ describe('formatWorktreeReminder', () => {
     expect(text).toMatch(/origin/);
     expect(text).toMatch(/never upstream/i);
     expect(text).toMatch(/merge only when the person asks/i);
-    // Automations are named nowhere else.
-    expect(text).toMatch(/create_schedule/);
-    expect(text).toMatch(/chatId=self/);
+    // create_schedule's own description covers automations.
+    expect(text).not.toMatch(/create_schedule|chatId=self/);
     expect(text).not.toMatch(/mandatory/i);
   });
 
@@ -411,7 +399,7 @@ describe('formatWorktreeReminder', () => {
     const text = formatWorktreeReminder();
     const directive = formatWorktreeDirective(paris);
     // Rules only the directive carries (and the goal playbook, which travels with a goal request).
-    for (const owned of [/template remote/i, /main repo|main checkout/i, /watch-fix-push|If a goal is given/i, /set_workspace_tags/]) {
+    for (const owned of [/template remote/i, /main repo|main checkout/i, /watch-fix-push|If a goal is given/i, /Folder nickname/]) {
       expect(directive).toMatch(owned);
       expect(text).not.toMatch(owned);
     }
@@ -441,17 +429,11 @@ describe('formatWorktreeDirective', () => {
     expect(text).toMatch(/never the worktree nickname/i);
     expect(text).toMatch(/gh pr create --draft --assignee @me -R/i);
     expect(text).toMatch(/run_dev_script/);
-    expect(text).toMatch(/set_workspace_tags/);
-    expect(text).toMatch(/set_dependency/);
-    expect(text).toMatch(/list_order/);
-    expect(text).toMatch(/show_plan/);
-    // Automations ride the every-turn reminder and the schedule tool descriptions, not this prefix.
-    expect(text).not.toMatch(/Automations \(sidebar/);
     expect(text).toMatch(/\/repo-listeners/);
-    expect(text).toMatch(/SIDEBOARD_PORT/);
-    expect(text).toMatch(/not 3000/);
-    expect(text).toMatch(/preview=window/);
-    expect(text).toMatch(/Electron/);
+    // Tool behavior is in each tool's description, not this prefix.
+    expect(text).not.toMatch(/Automations \(sidebar/);
+    expect(text).not.toMatch(/set_workspace_tags|set_dependency|list_order|show_plan|send_to_peer/);
+    expect(text).not.toMatch(/SIDEBOARD_PORT|:3000|preview=window/);
   });
 
   it('states the goal, what done looks like, and each boundary once, without boosters', () => {
@@ -483,7 +465,6 @@ describe('formatWorktreeDirective', () => {
         // ask_user one concrete question when stuck or guessing intent.
         expect(count(text, '`ask_user` one concrete question')).toBe(1);
         expect(text).toMatch(/guess the intent/);
-        expect(text).toMatch(/wakes an owning orchestrator/);
         expect(text).not.toMatch(/`notify_orchestrator` if an orchestrator owns you/);
       }
     }
@@ -517,8 +498,8 @@ describe('formatWorktreeDirective', () => {
     );
     expect(text).toContain('http://localhost:4173');
     expect(text).toMatch(/web/);
-    expect(text).toMatch(/Open that URL/);
-    expect(text).not.toMatch(/allocated `SIDEBOARD_PORT`/);
+    expect(text).toMatch(/Dev app is running/);
+    expect(text).not.toMatch(/start it with `run_dev_script`/);
     expect(text).not.toMatch(/Electron window/);
   });
 

@@ -179,7 +179,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_comment',
-    'Add a markdown comment on an AbleTime task (id or CRM-232). When reviewing a PR or ticket, show the draft in chat and wait until they type a next step — do not ask_user after the review. The author sees this immediately.',
+    'Add a markdown comment on an AbleTime task (id or CRM-232). The author sees this immediately.',
     { id: z.string(), body: z.string() },
     async (args) => {
       try {
@@ -197,7 +197,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_update_task',
-    'Update an AbleTime task (id or CRM-232). Call abletime_get_task first when a description exists. Pass title, description, state, labels, project, parent, and/or relations. labels replaces tags — use tags that already exist on the project. project is name or id (tasks stay in a project; do not invent one). parent is CRM-232 or "none". relations sets the wait-on dependency (blockedBy/blocks); removeRelations clears it. When reviewing a PR or ticket, wait until they type a next step before changing the task — do not ask_user after the review. The author is notified.',
+    'Update an AbleTime task (id or CRM-232). Call abletime_get_task first when a description exists. Pass title, description, state, labels, project, parent, and/or relations. labels replaces tags — use tags that already exist on the project. project is name or id (tasks stay in a project; do not invent one). parent is CRM-232 or "none". relations sets the wait-on dependency (blockedBy/blocks); removeRelations clears it. The author is notified.',
     {
       id: z.string(),
       title: z.string().optional(),
