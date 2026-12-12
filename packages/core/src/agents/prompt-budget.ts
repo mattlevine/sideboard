@@ -52,7 +52,7 @@ export const PROMPT_WORD_BUDGETS = {
   'coordinator.agents-md': 1367,
   'coordinator.system-prompt': 39,
   'coordinator.turn-reminder': 38,
-  'lead.turn-block': 452, // full role + memory at its cap; sent only when this session has not seen them
+  'lead.turn-block': 513, // acting rules + full role + memory at its cap; role and memory only when this session has not seen them
   'worktree.directive': 756,
   'worktree.reminder': 30,
   'claude-subagent.reminder': 146,
@@ -67,7 +67,7 @@ export const PROMPT_WORD_BUDGETS = {
   'forge-git.github': 125,
   'forge-git.cursor': 129,
   'forge-git.entire': 111,
-  'tool-descriptions': 10299, // 10223 on main + 76 for lead_memory, which only the lead agent's MCP registers
+  'tool-descriptions': 10318, // 10223 on main + 95 for lead_memory (with its memory rules), which only the lead agent's MCP registers
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;

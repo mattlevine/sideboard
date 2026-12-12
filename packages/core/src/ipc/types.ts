@@ -73,7 +73,7 @@ import type { SlackWorkspaceInfo } from '../slack/workspaces.js';
 import type { ListIssuesOptions, ListIssuesResult } from '../integrations/issues.js';
 import type { RelayAccountProvider } from '../relay/account-oauth.js';
 import type { RemoteAccountIpc } from './remote-account-api.js';
-import type { LeadAgentInfo } from '../store/lead-agent.js';
+import type { LeadAgentInfo, LeadMemoryResult } from '../store/lead-agent.js';
 /** Live status of the Brightsy cloud connect daemon in the desktop app. */
 export interface CloudConnectStatus {
   enabled: boolean;
@@ -380,12 +380,16 @@ export interface IpcApi
     attachments?: ThreadAttachment[];
   }): Promise<Thread>;
   ensureCloudCoordinator(agent: AgentKind): Promise<Thread>;
-  /** The lead agent (Settings → Agents): its live chat id (null until created), role, and memory size. */
+  /** The lead agent: its live chat id (null until created), role, memory, and Undo state. */
   getLeadAgent(): Promise<LeadAgentInfo>;
   /** Find or create the lead agent's chat. */
   ensureLeadAgent(): Promise<Thread>;
   /** Save the lead's role (trimmed, capped). Returns what was stored. */
   setLeadRole(role: string): Promise<string>;
+  /** The person's edit of the lead's memory (whole text, capped). The old text is kept for Undo. */
+  setLeadMemory(text: string): Promise<LeadMemoryResult>;
+  /** Restore the lead's memory from before its last change. */
+  undoLeadMemory(): Promise<LeadAgentInfo>;
   stopThread(threadRef: string): Promise<Thread>;
   getDiff(
     threadRef: string,

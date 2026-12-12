@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToolDescriptions } from '../agents/prompt-budget.js';
-import { LEAD_AGENT_SOURCE_REF, addLeadMemory, saveLeadRole } from '../store/lead-agent.js';
+import { addLeadMemory, ensureLeadAgent, saveLeadRole } from '../store/lead-agent.js';
+import { createGlobalChat } from '../store/global-workspace.js';
 import type { OrgThread } from './org-tree.js';
 import {
   COORDINATOR_TOOL_PLAYBOOK,
@@ -127,18 +128,9 @@ describe('coordinator-prompt', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
   it('gives the lead agent its role and memory each turn, and no other orchestrator', () => {
-    const base = {
-      title: 'Lead',
-      status: 'idle',
-      sourceType: 'orchestration',
-      repoPath: '__global__',
-      worktreePath: dataDir,
-      parentThreadId: null,
-      createdAt: '2026-12-12T00:00:00.000Z',
-      agent: 'claude',
-    } as const;
-    const lead = { ...base, id: 'lead-1', sourceRef: LEAD_AGENT_SOURCE_REF } as unknown as OrgThread;
-    const other = { ...base, id: 'orch-2', title: 'Arsenal', sourceRef: 'Ship it' } as unknown as OrgThread;
+    const lead = ensureLeadAgent(createGlobalChat) as unknown as OrgThread;
+    // Same goal text a lead once used: identity comes from the record, not from goal or title.
+    const other = createGlobalChat({ agent: 'claude', title: 'Lead', sourceRef: 'Ship it' }) as unknown as OrgThread;
     saveLeadRole('Engineering lead for the app repo');
     addLeadMemory('Prefers draft PRs');
 

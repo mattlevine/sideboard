@@ -9,7 +9,6 @@ import type {
   Autonomy,
   BrightsySession,
   CliAgentKind,
-  LeadAgentInfo,
   ProjectProfilePatch,
   PublicAppSettings,
   ThinkingEffort,
@@ -959,7 +958,6 @@ export function SettingsModal({
                     </div>
                   </div>
                 </div>
-                <LeadAgentSection />
                 <div className="settings-section settings-section-card">
                   <div className="settings-section-title">Account context</div>
                   <p className="settings-hint">
@@ -2319,93 +2317,6 @@ export function SettingsModal({
           });
         }}
       />
-    </div>
-  );
-}
-
-/**
- * Settings → Agents → Lead agent: create the one standing orchestrator and
- * edit its role. The lead keeps its own memory through `lead_memory`; this
- * card only shows how full it is.
- */
-function LeadAgentSection() {
-  const [info, setInfo] = useState<LeadAgentInfo | null>(null);
-  const [roleDraft, setRoleDraft] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    void window.sideboard
-      .getLeadAgent()
-      .then((next) => {
-        if (!live) return;
-        setInfo(next);
-        setRoleDraft(next.role);
-      })
-      .catch((err: unknown) => live && setError(err instanceof Error ? err.message : String(err)));
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  async function create() {
-    setCreating(true);
-    setError(null);
-    try {
-      const thread = await window.sideboard.ensureLeadAgent();
-      setInfo((prev) => (prev ? { ...prev, threadId: thread.id } : prev));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  async function saveRole() {
-    if (!info) return;
-    const next = roleDraft.trim();
-    if (next === info.role) return;
-    try {
-      const stored = await window.sideboard.setLeadRole(next);
-      setInfo({ ...info, role: stored });
-      setRoleDraft(stored);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  const exists = Boolean(info?.threadId);
-  return (
-    <div className="settings-section settings-section-card">
-      <div className="settings-toggle-row">
-        <div>
-          <div className="settings-section-title">Lead agent</div>
-          <p className="settings-hint">
-            {exists
-              ? `Pinned first under Orchestration. It reads this role every turn and keeps its own memory (${info?.memoryChars ?? 0}/${info?.maxMemoryChars ?? 0} characters).`
-              : 'One standing orchestrator you come back to. It reads this role every turn and keeps its own memory.'}
-          </p>
-        </div>
-        {info && !exists ? (
-          <button type="button" disabled={creating} onClick={() => void create()}>
-            {creating ? 'Creating…' : 'Create'}
-          </button>
-        ) : null}
-      </div>
-      <textarea
-        className="settings-history-search"
-        rows={3}
-        maxLength={info?.maxRoleChars ?? 1000}
-        aria-label="Lead agent role"
-        placeholder="Engineering lead for my repos. Sort what comes in, hand it to workspaces, and tell me what needs me."
-        value={roleDraft}
-        disabled={!info}
-        onChange={(e) => setRoleDraft(e.target.value)}
-        onBlur={() => void saveRole()}
-        style={{ marginTop: '0.65rem' }}
-      />
-      {error ? <div className="settings-error">{error}</div> : null}
     </div>
   );
 }

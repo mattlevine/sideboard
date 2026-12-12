@@ -13,6 +13,7 @@ import {
   resolveNewOrchestratorOptions,
   resolveOrchestratorDefaults,
 } from './app-settings.js';
+import { ensureLeadAgent, resolveLeadAgent } from './lead-agent.js';
 import { globalAgentCwd } from './paths.js';
 import {
   createEmptyThread,
@@ -300,26 +301,21 @@ export function remoteCoordinatorSourceRef(deviceId: string): string {
   return `remote:${id}`;
 }
 
-export function findRemoteCoordinator(deviceId: string): Thread | undefined {
-  const ref = remoteCoordinatorSourceRef(deviceId);
-  return listThreads({ includeArchived: true }).find(
-    (t) => t.status !== 'archived' && t.sourceRef === ref && isGlobalThread(t),
-  );
+/** The person's lead agent, created on first use. Who the lead is lives in `lead-agent.ts`. */
+export function ensureLead(): Thread {
+  return ensureLeadAgent(createGlobalChat);
 }
 
-export function ensureRemoteCoordinator(deviceId: string, agent: AgentKind): Thread {
-  const defaults = resolveOrchestratorDefaults();
-  const desired = assertOrchestratorCapableAgent(agent);
-  const existing = findRemoteCoordinator(deviceId);
-  if (existing) return existing;
-  return createGlobalChat({
-    sourceRef: remoteCoordinatorSourceRef(deviceId),
-    title: 'Phone',
-    agent: desired,
-    model: defaults.model,
-    effort: defaults.effort,
-    fast: defaults.fast,
-  });
+/**
+ * The phone paired to this Mac talks to the lead (Next 5): it is the person's
+ * own device. Older `remote:<deviceId>` chats stay as ordinary orchestrations.
+ */
+export function findRemoteCoordinator(_deviceId: string): Thread | undefined {
+  return resolveLeadAgent() ?? undefined;
+}
+
+export function ensureRemoteCoordinator(_deviceId: string, _agent: AgentKind): Thread {
+  return ensureLead();
 }
 
 /** Find or create the singleton Brightsy cloud coordinator under Global. */

@@ -6,9 +6,11 @@ import { formatOrchestratorDeferredContinuePrompt } from '../mcp/wait-for-job.js
 import { Orchestrator } from '../orchestrator/orchestrator.js';
 import {
   createGlobalChat,
+  ensureLead,
   ensureSlackCoordinator,
   isSlackCoordinatorThread,
 } from '../store/global-workspace.js';
+import { getSlackReplyTarget } from './reply-target.js';
 import { writeTurnLive } from '../store/turn-live.js';
 import {
   deleteThreadRecord,
@@ -33,7 +35,7 @@ import {
 import type { SlackInboundMessage } from './socket-mode.js';
 import { upsertSlackWorkspace } from './workspaces.js';
 
-function msg(partial: Partial<SlackInboundMessage> & { text: string }): SlackInboundMessage {
+function baseMsg(partial: Partial<SlackInboundMessage> & { text: string }): SlackInboundMessage {
   return {
     teamId: 'T1',
     channelId: 'D1',
@@ -42,6 +44,8 @@ function msg(partial: Partial<SlackInboundMessage> & { text: string }): SlackInb
     ...partial,
   };
 }
+
+const msg = baseMsg;
 
 describe('formatSlackInboundPrompt', () => {
   it('stores only the Slack origin and user text — not the coordinator playbook', () => {
@@ -262,6 +266,10 @@ describe('isInboundForThisDesktop', () => {
 });
 
 describe('handleSlackInbound interrupt', () => {
+  // A channel @mention keeps its own Slack coordinator, which interrupts and
+  // replaces a busy turn. DMs go to the lead instead (see 'Slack DMs reach the lead').
+  const msg = (partial: Partial<SlackInboundMessage> & { text: string }) =>
+    baseMsg({ kind: 'mention', ...partial });
   let dataDir: string;
 
   beforeEach(() => {
@@ -335,10 +343,30 @@ describe('handleSlackInbound interrupt', () => {
       onLog: (line) => logs.push(line),
     });
     expect(stop).toHaveBeenCalledWith(coord.id, { clearQueue: true, notifyParent: false });
-    expect(send).toHaveBeenCalledWith(coord.id, 'Slack DM\n\nnever mind, do this');
+    expect(send).toHaveBeenCalledWith(coord.id, 'Slack @mention\n\nnever mind, do this', undefined);
     expect(replies.some((r) => /busy/i.test(r))).toBe(false);
     expect(replies.some((r) => r.includes('all done'))).toBe(true);
     expect(logs.some((l) => l.startsWith('interrupt '))).toBe(true);
+  });
+
+  it('sends a DM to the lead, queued behind its own work, and does not relay later turns', async () => {
+    const lead = ensureLead();
+    updateThread(lead.id, { status: 'running' });
+    const { send } = stubTurn();
+    const stop = vi.spyOn(Orchestrator.prototype, 'stop');
+    const replies: string[] = [];
+    await handleSlackInbound(baseMsg({ text: 'ship the fix', userId: 'Umatt', ts: '3.0' }), {
+      agent: 'claude',
+      postReply: async (_m, text) => {
+        replies.push(text);
+      },
+      addReaction: async () => undefined,
+    });
+    expect(stop).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledWith(lead.id, 'Slack DM\n\nship the fix', { followUp: 'queue' });
+    expect(replies.some((r) => r.includes('all done'))).toBe(true);
+    expect(getSlackReplyTarget(lead.id)).toBeNull();
+    expect(listThreads().some((t) => isSlackCoordinatorThread(t))).toBe(false);
   });
 
   it('does not post an interrupted turn to Slack', async () => {

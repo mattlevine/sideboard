@@ -12,64 +12,145 @@ import { listThreads } from './thread-store.js';
  * The lead agent: one standing orchestration chat per person, with a role they
  * write in Settings and a memory the lead keeps through `lead_memory`.
  *
- * The chat is a Global orchestration chat marked by `sourceRef`. A quota
- * continuation copies `sourceRef`, so the continuation is still the lead and
- * nothing in the orchestrator has to know about it. Role and memory live in
- * app data, not on the thread, so they outlast an archived lead.
+ * Who the lead is lives in one record (`lead-agent.json`), not on the chat:
+ * the chat is a session of the lead. Only a person changes the record (the
+ * Settings Create button), so a goal, a title, or a sub-orchestrator never
+ * becomes the lead by accident. A quota continuation is followed forward from
+ * the recorded chat, so `orchestrator.ts` needs no lead-specific code. Role and
+ * memory belong to the lead, not the chat, so they outlast an archived chat.
+ *
+ * The record is keyed by lead id. There is one lead (`default`) today; the
+ * shape leaves room for more without a migration.
  */
 
-/** `Thread.sourceRef` of the lead. Also its goal in the org chart. */
-export const LEAD_AGENT_SOURCE_REF = 'Lead agent';
+export const DEFAULT_LEAD_ID = 'default';
 export const LEAD_AGENT_TITLE = 'Lead';
 /** Role text cap (Settings → Agents). */
 export const LEAD_ROLE_MAX_CHARS = 1000;
-/** Memory cap. It rides on every lead turn, so it stays short; the lead tidies to stay under. */
+/** Memory cap. The lead's turns carry it, so it stays short; the lead tidies to stay under. */
 export const LEAD_MEMORY_MAX_CHARS = 2000;
+/** Longest quota-continuation chain followed from the recorded chat. */
+const MAX_CONTINUATION_HOPS = 32;
 
-function leadSettingsPath(): string {
+function leadRecordPath(): string {
   return join(appDataDir(), 'lead-agent.json');
 }
 
-export function leadMemoryPath(): string {
-  return join(appDataDir(), 'lead-memory.md');
+export function leadMemoryPath(leadId: string = DEFAULT_LEAD_ID): string {
+  return join(appDataDir(), 'lead-memory', `${leadId}.md`);
 }
 
-export function isLeadAgentThread(
-  thread: Pick<Thread, 'sourceRef' | 'repoPath'> | null | undefined,
-): boolean {
-  return Boolean(thread && thread.sourceRef === LEAD_AGENT_SOURCE_REF && isGlobalThread(thread));
+/** The memory before its last change, for Undo (the person's or the lead's change). */
+function leadMemoryPrevPath(leadId: string = DEFAULT_LEAD_ID): string {
+  return join(appDataDir(), 'lead-memory', `${leadId}.prev.md`);
 }
+
+// --- Record ----------------------------------------------------------------
+
+interface LeadEntry {
+  /** The chat the person made the lead. Continuations are followed from here. */
+  threadId?: string | null;
+  role?: string;
+  /** Which session last received role + memory in full (`leadTurnBlockFor`). */
+  delivered?: { threadId: string; sessionId: string | null; hash: string };
+}
+
+interface LeadRecordFile {
+  leads?: Record<string, LeadEntry>;
+}
+
+function readLeadEntry(leadId: string = DEFAULT_LEAD_ID): LeadEntry {
+  try {
+    const raw = JSON.parse(readFileSync(leadRecordPath(), 'utf8')) as LeadRecordFile;
+    const entry = raw?.leads?.[leadId];
+    return entry && typeof entry === 'object' ? entry : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLeadEntry(patch: Partial<LeadEntry>, leadId: string = DEFAULT_LEAD_ID): void {
+  let file: LeadRecordFile = {};
+  try {
+    const raw = JSON.parse(readFileSync(leadRecordPath(), 'utf8')) as LeadRecordFile;
+    if (raw && typeof raw === 'object') file = raw;
+  } catch {
+    // first write
+  }
+  const leads = { ...(file.leads ?? {}) };
+  leads[leadId] = { ...(leads[leadId] ?? {}), ...patch };
+  writePrivateFile(leadRecordPath(), `${JSON.stringify({ ...file, leads }, null, 2)}\n`);
+}
+
+// --- Which chat is the lead ------------------------------------------------
 
 /**
- * The live lead, or null. During a quota drain the original and its
- * continuation are both live; the newest one is the chat the person is in.
+ * The live chat for the recorded lead: the recorded chat, or the newest live
+ * quota continuation reached from it (both directions of the link count, so a
+ * continuation that started before its original was patched is still found).
+ * Null when the record is empty or every chat in the chain is archived.
  */
-export function findLeadAgent(threads: readonly Thread[] = listThreads()): Thread | null {
-  const live = threads
-    .filter((t) => t.status !== 'archived' && isLeadAgentThread(t))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
-  return live[0] ?? null;
+export function resolveLeadAgent(
+  threads: readonly Thread[] = listThreads({ includeArchived: true }),
+  leadId: string = DEFAULT_LEAD_ID,
+): Thread | null {
+  const start = readLeadEntry(leadId).threadId?.trim();
+  if (!start) return null;
+  const byId = new Map(threads.map((t) => [t.id, t] as const));
+  const continuedBy = new Map<string, string[]>();
+  for (const t of threads) {
+    const from = t.quotaContinuedFromId?.trim();
+    if (from) continuedBy.set(from, [...(continuedBy.get(from) ?? []), t.id]);
+  }
+  const seen = new Set<string>();
+  let frontier = [start];
+  let best: Thread | null = null;
+  for (let hop = 0; hop <= MAX_CONTINUATION_HOPS && frontier.length > 0; hop += 1) {
+    const next: string[] = [];
+    for (const id of frontier) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const t = byId.get(id);
+      if (!t) continue;
+      if (t.status !== 'archived' && isGlobalThread(t)) {
+        if (!best || t.createdAt > best.createdAt || (t.createdAt === best.createdAt && t.id > best.id)) {
+          best = t;
+        }
+      }
+      next.push(...(t.quotaContinuationIds ?? []), ...(continuedBy.get(id) ?? []));
+    }
+    frontier = next;
+  }
+  return best;
+}
+
+/** True when `thread` is the lead's live chat. Goal, title, and sourceRef play no part. */
+export function isLeadAgentThread(thread: Pick<Thread, 'id'> | null | undefined): boolean {
+  if (!thread?.id) return false;
+  return resolveLeadAgent()?.id === thread.id;
 }
 
 /**
- * Find or create the lead. `createChat` is `createGlobalChat` (passed in so
- * this file does not import global-workspace, which imports the coordinator
- * prompt, which imports this file).
+ * Find or create the lead. Only a person calls this (Settings → Agents →
+ * Create). `createChat` is `createGlobalChat` (passed in so this file does not
+ * import global-workspace, which imports the coordinator prompt, which imports
+ * this file).
  */
 export function ensureLeadAgent(createChat: (opts: CreateGlobalChatOpts) => Thread): Thread {
-  const existing = findLeadAgent();
+  const existing = resolveLeadAgent();
   if (existing) return existing;
-  createChat({ title: LEAD_AGENT_TITLE, sourceRef: LEAD_AGENT_SOURCE_REF });
-  // Re-read so two racing callers settle on the same (newest) chat.
-  const lead = findLeadAgent();
-  if (!lead) throw new Error('Could not create the lead agent');
-  return lead;
+  const created = createChat({ title: LEAD_AGENT_TITLE });
+  writeLeadEntry({ threadId: created.id, delivered: undefined });
+  return created;
 }
 
 /** Settings → Agents → Lead agent (desktop IPC `getLeadAgent`). */
 export interface LeadAgentInfo {
   threadId: string | null;
   role: string;
+  memory: string;
+  /** True when Undo has an earlier memory to restore. */
+  canUndoMemory: boolean;
   memoryChars: number;
   maxMemoryChars: number;
   maxRoleChars: number;
@@ -77,8 +158,10 @@ export interface LeadAgentInfo {
 
 export function leadAgentInfo(): LeadAgentInfo {
   return {
-    threadId: findLeadAgent()?.id ?? null,
+    threadId: resolveLeadAgent()?.id ?? null,
     role: loadLeadRole(),
+    memory: readLeadMemory(),
+    canUndoMemory: existsSync(leadMemoryPrevPath()),
     memoryChars: readLeadMemory().length,
     maxMemoryChars: LEAD_MEMORY_MAX_CHARS,
     maxRoleChars: LEAD_ROLE_MAX_CHARS,
@@ -87,33 +170,14 @@ export function leadAgentInfo(): LeadAgentInfo {
 
 // --- Role ------------------------------------------------------------------
 
-/** `lead-agent.json`: the role, and which session last received role + memory in full. */
-interface LeadSettingsFile {
-  role?: string;
-  delivered?: { threadId: string; sessionId: string | null; hash: string };
-}
-
-function readLeadSettings(): LeadSettingsFile {
-  try {
-    const raw = JSON.parse(readFileSync(leadSettingsPath(), 'utf8')) as unknown;
-    return raw && typeof raw === 'object' ? (raw as LeadSettingsFile) : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeLeadSettings(next: LeadSettingsFile): void {
-  writePrivateFile(leadSettingsPath(), `${JSON.stringify(next, null, 2)}\n`);
-}
-
 export function loadLeadRole(): string {
-  const role = readLeadSettings().role;
+  const role = readLeadEntry().role;
   return typeof role === 'string' ? role.trim() : '';
 }
 
 export function saveLeadRole(role: string): string {
   const next = role.trim().slice(0, LEAD_ROLE_MAX_CHARS);
-  writeLeadSettings({ ...readLeadSettings(), role: next });
+  writeLeadEntry({ role: next });
   return next;
 }
 
@@ -139,7 +203,30 @@ function result(memory: string, error?: string): LeadMemoryResult {
 }
 
 function writeLeadMemory(memory: string): void {
+  const before = readLeadMemory();
+  if (before === memory) return;
+  writePrivateFile(leadMemoryPrevPath(), before ? `${before}\n` : '');
   writePrivateFile(leadMemoryPath(), memory ? `${memory}\n` : '');
+}
+
+function readFileTrim(path: string): string {
+  try {
+    return readFileSync(path, 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Restore the memory from before its last change (the person's edit or the
+ * lead's add / tidy). Undo again swaps back. Null when there is nothing to undo.
+ */
+export function undoLeadMemory(): string | null {
+  const prevPath = leadMemoryPrevPath();
+  if (!existsSync(prevPath)) return null;
+  const prev = readFileTrim(prevPath);
+  writeLeadMemory(prev);
+  return prev;
 }
 
 /** Append one line. Refuses (and changes nothing) when it would pass the cap. */
@@ -173,8 +260,10 @@ export function replaceLeadMemory(text: string): LeadMemoryResult {
   return result(next);
 }
 
-const LEAD_IDENTITY_LINE =
-  "- You are this person's lead agent: the standing orchestrator they come back to. Keep what you learn about them with lead_memory.";
+const LEAD_IDENTITY_LINE = [
+  "- You are this person's lead agent and act for them: their requests from the app, phone, and their own Slack DMs come to you. Do the work they would do (triage, open workspaces or sub-orchestrators, answer your workers, review) instead of handing it back. Merge, post, deploy, and images follow each project's autonomy dial; when it says ask, ask them.",
+  '- Report outcomes and what needs them; answer status only when asked. Keep what you learn about them with lead_memory.',
+].join('\n');
 
 /** Role and memory in full, for the lead's turn reminder. */
 export function formatLeadTurnBlock(
@@ -183,7 +272,7 @@ export function formatLeadTurnBlock(
 ): string {
   return [
     LEAD_IDENTITY_LINE,
-    `Role (Settings → Agents):\n${role || '(not set)'}`,
+    `Role (the person sets it):\n${role || '(not set)'}`,
     `Memory (${memory.length}/${LEAD_MEMORY_MAX_CHARS} chars):\n${memory || '(empty)'}`,
   ].join('\n');
 }
@@ -201,8 +290,7 @@ export function leadTurnBlockFor(thread: { id: string; sessionId?: string | null
   const memory = readLeadMemory();
   const hash = createHash('sha256').update(`${role}\u0000${memory}`).digest('hex').slice(0, 16);
   const sessionId = thread.sessionId?.trim() || null;
-  const settings = readLeadSettings();
-  const last = settings.delivered;
+  const last = readLeadEntry().delivered;
   // A full copy sent on a fresh turn (no session yet) belongs to the session that turn started.
   const seen =
     sessionId !== null &&
@@ -211,10 +299,10 @@ export function leadTurnBlockFor(thread: { id: string; sessionId?: string | null
     (last.sessionId === sessionId || last.sessionId === null);
   if (seen) {
     if (last.sessionId === null) {
-      writeLeadSettings({ ...settings, delivered: { ...last, sessionId } });
+      writeLeadEntry({ delivered: { ...last, sessionId } });
     }
     return `${LEAD_IDENTITY_LINE}\n- Your role and memory are unchanged since they were last shown in this chat (lead_memory read shows both).`;
   }
-  writeLeadSettings({ ...settings, delivered: { threadId: thread.id, sessionId, hash } });
+  writeLeadEntry({ delivered: { threadId: thread.id, sessionId, hash } });
   return formatLeadTurnBlock(role, memory);
 }

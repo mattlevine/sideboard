@@ -1172,6 +1172,8 @@ export function App() {
     mode: CreateState['mode'] = 'quick',
     extras?: Pick<CreateState, 'openPicker' | 'stayOnBoard'>,
   ) {
+    // New orchestration is a request to the lead (Next 5): open it, focused on its composer.
+    if (mode === 'orchestration') return void window.sideboard.ensureLeadAgent().then((t) => openThread(t.id));
     const repo =
       forRepo && forRepo !== GLOBAL_WORKSPACE_ID ? forRepo : null;
     setCreateState({ repoPath: repo, mode, ...extras });

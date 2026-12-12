@@ -40,3 +40,11 @@ export function setSlackReplyTarget(target: SlackReplyTarget): void {
 export function getSlackReplyTarget(threadId: string): SlackReplyTarget | null {
   return readStore()[threadId] ?? null;
 }
+
+/** Forget the Slack reply target for a chat, so later desktop turns stay off Slack. */
+export function clearSlackReplyTarget(threadId: string): void {
+  const targets = readStore();
+  if (!(threadId in targets)) return;
+  delete targets[threadId];
+  writePrivateFile(storePath(), `${JSON.stringify({ targets }, null, 2)}\n`);
+}

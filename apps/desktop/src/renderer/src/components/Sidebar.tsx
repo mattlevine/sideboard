@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   normalizeWorktreePath,
   threadDisplayLabel,
@@ -35,22 +35,7 @@ import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
 import { OrgRollupBadge } from './OrgChart';
 import { buildOrgTree, findOrgNode, nestOrgSidebarChats, orgChainTipOf } from '../lib/org-chart';
-
-/**
- * `LEAD_AGENT_SOURCE_REF` in `packages/core/src/store/lead-agent.ts` (the
- * renderer does not bundle core runtime code). A quota continuation copies it.
- */
-const LEAD_AGENT_SOURCE_REF = 'Lead agent';
-
-function isLeadAgentChat(t: Pick<Thread, 'sourceRef' | 'repoPath'>): boolean {
-  return t.repoPath === GLOBAL_WORKSPACE_ID && t.sourceRef === LEAD_AGENT_SOURCE_REF;
-}
-
-/** The lead agent is pinned first under Orchestration, ahead of the person's tab order. */
-function leadAgentFirst<T extends Pick<Thread, 'sourceRef' | 'repoPath'>>(ordered: T[]): T[] {
-  const i = ordered.findIndex(isLeadAgentChat);
-  return i <= 0 ? ordered : [ordered[i]!, ...ordered.slice(0, i), ...ordered.slice(i + 1)];
-}
+import { useLeadAgentId } from '../lib/lead-agent';
 
 interface Props {
   threads: Thread[];
@@ -185,22 +170,29 @@ export function Sidebar({
   const chainTipOf = useMemo(() => orgChainTipOf(orgRoots), [orgRoots]);
   const orchSelectedId = (selectedId && chainTipOf.get(selectedId)) || selectedId;
 
+  const leadId = useLeadAgentId(threads);
+  const openLead = () =>
+    leadId ? onSelect(leadId, false) : void window.sideboard.ensureLeadAgent().then((t) => onSelect(t.id, false));
+  // The lead is home: land on it at launch when nothing else is open.
+  const landed = useRef(false);
+  useEffect(() => {
+    if (landed.current || !leadId) return;
+    landed.current = true;
+    if (!selectedId && view === 'board') onSelect(leadId, false);
+  }, [leadId, selectedId, view, onSelect]);
+
   const globalThreads = useMemo(() => {
     return threads
       .filter((t) => {
-        if (t.repoPath !== GLOBAL_WORKSPACE_ID) return false;
+        // The lead is home (its own nav item), not one of the orchestrations below.
+        if (t.repoPath !== GLOBAL_WORKSPACE_ID || t.id === leadId) return false;
         if (chainTipOf.has(t.id)) return false;
         if (!q) return true;
         const hay = `${t.title} ${t.agent} global orchestration orchestrator`.toLowerCase();
         return hay.includes(q);
       })
-      .sort(
-        (a, b) =>
-          Number(isLeadAgentChat(b)) - Number(isLeadAgentChat(a)) ||
-          a.createdAt.localeCompare(b.createdAt) ||
-          a.id.localeCompare(b.id),
-      );
-  }, [threads, q, chainTipOf]);
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  }, [threads, q, chainTipOf, leadId]);
 
   const byRepo = useMemo(() => {
     const byCheckout = new Map<string, Thread[]>();
@@ -382,6 +374,17 @@ export function Sidebar({
         <nav className="sidebar-nav">
           <button
             type="button"
+            className={`sidebar-nav-btn${view === 'thread' && leadId && selectedId === leadId ? ' active' : ''}`}
+            title="Your lead agent: it acts for you"
+            onClick={openLead}
+          >
+            <span className="nav-glyph" aria-hidden>
+              <OrchestrationIcon size={14} />
+            </span>
+            Lead
+          </button>
+          <button
+            type="button"
             className={`sidebar-nav-btn${view === 'board' ? ' active' : ''}`}
             onClick={onShowBoard}
           >
@@ -484,7 +487,7 @@ export function Sidebar({
                   }
                   groupKey={GLOBAL_WORKSPACE_ID}
                   nestedChatBadge={(chat) => <OrgRollupBadge node={findOrgNode(orgRoots, chat.id)} />}
-                  arrangeNestedChats={(ordered) => nestOrgSidebarChats(leadAgentFirst(ordered), orgRoots)}
+                  arrangeNestedChats={(ordered) => nestOrgSidebarChats(ordered, orgRoots)}
                   githubLogin={githubLogin}
                   active={orchActive}
                   selected={orchSelected}

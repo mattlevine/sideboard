@@ -44,6 +44,7 @@ import { registerHistorySearchIpc } from './history-search-ipc';
 import { registerChatPreviewIpc } from './chat-preview-ipc';
 import { registerPersonSendIpc } from './person-send-ipc';
 import { registerListenersIpc } from './listeners-ipc';
+import { registerLeadIpc, startOrchestrationFromDesktop } from './lead-ipc';
 import { armDesktopHostWatchers } from './host-watchers';
 import { formatUpdaterCheckError } from './updater-error';
 import {
@@ -164,10 +165,8 @@ import {
   saveAppSettings,
   setHttpFetchImpl,
   bootstrapSystemCa,
-  startOrchestration,
   createGlobalChat,
   ensureCloudCoordinator,
-  ensureLeadAgent, leadAgentInfo, saveLeadRole,
   hasConductorHook,
   getRepoSetupInfo,
   threadsDir,
@@ -1498,7 +1497,7 @@ function registerIpc(): void {
         planMode?: boolean;
         attachments?: ThreadAttachment[];
       },
-    ) => startOrchestration(opts),
+    ) => startOrchestrationFromDesktop(opts),
   );
   ipcMain.handle('listSchedules', () => listSchedules());
   ipcMain.handle('listOrder', () => listOrderBoard());
@@ -1555,9 +1554,6 @@ function registerIpc(): void {
   ipcMain.handle('ensureCloudCoordinator', (_e, agent: AgentKind) =>
     ensureCloudCoordinator(agent),
   );
-  ipcMain.handle('getLeadAgent', () => leadAgentInfo());
-  ipcMain.handle('ensureLeadAgent', () => ensureLeadAgent(createGlobalChat));
-  ipcMain.handle('setLeadRole', (_e, role: string) => saveLeadRole(String(role ?? '')));
   // A person pressed Stop: never wake the parent orchestrator.
   ipcMain.handle('stopThread', (_e, ref: string) =>
     orch.stop(ref, { clearQueue: false, notifyParent: false }),
@@ -1697,6 +1693,7 @@ function registerIpc(): void {
   registerHistorySearchIpc(orch);
   registerChatPreviewIpc(orch);
   registerListenersIpc();
+  registerLeadIpc();
   ipcMain.handle(
     'bestOfN',
     (

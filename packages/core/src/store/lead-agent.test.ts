@@ -1,22 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGlobalChat } from './global-workspace.js';
 import {
   addLeadMemory,
   ensureLeadAgent,
-  findLeadAgent,
   formatLeadTurnBlock,
   leadAgentInfo,
   leadTurnBlockFor,
   isLeadAgentThread,
-  LEAD_AGENT_SOURCE_REF,
+  leadMemoryPath,
   LEAD_MEMORY_MAX_CHARS,
   LEAD_ROLE_MAX_CHARS,
   loadLeadRole,
   readLeadMemory,
   replaceLeadMemory,
+  resolveLeadAgent,
+  undoLeadMemory,
   saveLeadRole,
 } from './lead-agent.js';
 import { updateThread } from './thread-store.js';
@@ -36,7 +37,7 @@ describe('lead-agent', () => {
 
   it('has no lead until one is created', () => {
     createGlobalChat({ agent: 'claude', title: 'Other orchestration' });
-    expect(findLeadAgent()).toBeNull();
+    expect(resolveLeadAgent()).toBeNull();
   });
 
   it('creates one lead and returns the same chat after that', () => {
@@ -46,18 +47,55 @@ describe('lead-agent', () => {
     expect(isLeadAgentThread(first)).toBe(true);
     const again = ensureLeadAgent(createGlobalChat);
     expect(again.id).toBe(first.id);
-    expect(findLeadAgent()?.id).toBe(first.id);
+    expect(resolveLeadAgent()?.id).toBe(first.id);
+    const record = JSON.parse(readFileSync(join(dataDir, 'lead-agent.json'), 'utf8'));
+    expect(record.leads.default.threadId).toBe(first.id);
   });
 
-  it('follows a quota continuation, which copies sourceRef', () => {
+  it('is decided by the record, never by goal, title, or sourceRef', () => {
     const lead = ensureLeadAgent(createGlobalChat);
-    // createQuotaFailoverChat stamps the continuation with the original's sourceRef.
-    const next = createGlobalChat({ agent: 'claude', sourceRef: LEAD_AGENT_SOURCE_REF });
+    const lookalike = createGlobalChat({ agent: 'claude', title: 'Lead', sourceRef: 'Lead agent' });
+    const sub = createGlobalChat({
+      agent: 'claude',
+      sourceRef: 'Lead',
+      parentThreadId: lead.id,
+      subOrchestrator: true,
+    });
+    expect(isLeadAgentThread(lookalike)).toBe(false);
+    expect(isLeadAgentThread(sub)).toBe(false);
+    expect(resolveLeadAgent()?.id).toBe(lead.id);
+  });
+
+  it('stays the lead after a rename', () => {
+    const lead = ensureLeadAgent(createGlobalChat);
+    updateThread(lead.id, { title: 'Chief of staff' });
+    expect(isLeadAgentThread({ id: lead.id })).toBe(true);
+  });
+
+  it('follows quota continuations forward, newest live chat first', () => {
+    const lead = ensureLeadAgent(createGlobalChat);
+    const next = createGlobalChat({ agent: 'claude' });
     updateThread(next.id, { quotaContinuedFromId: lead.id, createdAt: '2999-01-01T00:00:00.000Z' });
-    expect(findLeadAgent()?.id).toBe(next.id);
-    // The drained original archives; the continuation is still the lead.
+    updateThread(lead.id, { quotaContinuationIds: [next.id] });
+    expect(resolveLeadAgent()?.id).toBe(next.id);
+    expect(isLeadAgentThread(lead)).toBe(false);
+    // The drained original archives; a second continuation is reached through the first.
     updateThread(lead.id, { status: 'archived' });
-    expect(ensureLeadAgent(createGlobalChat).id).toBe(next.id);
+    const third = createGlobalChat({ agent: 'claude' });
+    updateThread(third.id, { quotaContinuedFromId: next.id, createdAt: '2999-02-01T00:00:00.000Z' });
+    expect(resolveLeadAgent()?.id).toBe(third.id);
+    expect(ensureLeadAgent(createGlobalChat).id).toBe(third.id);
+  });
+
+  it('keeps the shape for more than one lead', () => {
+    ensureLeadAgent(createGlobalChat);
+    saveLeadRole('Engineering lead');
+    addLeadMemory('Ships on Fridays');
+    const record = JSON.parse(readFileSync(join(dataDir, 'lead-agent.json'), 'utf8'));
+    expect(Object.keys(record.leads)).toEqual(['default']);
+    expect(record.leads.default.role).toBe('Engineering lead');
+    expect(leadMemoryPath()).toBe(join(dataDir, 'lead-memory', 'default.md'));
+    expect(existsSync(leadMemoryPath())).toBe(true);
   });
 
   it('opens a new lead after the last one is archived, keeping role and memory', () => {
@@ -107,7 +145,7 @@ describe('lead-agent', () => {
     addLeadMemory('Ships on Fridays');
     const block = formatLeadTurnBlock();
     expect(block).toContain('lead_memory');
-    expect(block).toContain('Role (Settings → Agents):\nEngineering lead');
+    expect(block).toContain('Role (the person sets it):\nEngineering lead');
     expect(block).toContain(`Memory (18/${LEAD_MEMORY_MAX_CHARS} chars):\n- Ships on Fridays`);
   });
 });
@@ -181,9 +219,40 @@ describe('leadAgentInfo', () => {
     expect(leadAgentInfo()).toEqual({
       threadId: lead.id,
       role: 'Engineering lead',
+      memory: '- Ships on Fridays',
+      canUndoMemory: true,
       memoryChars: 18,
       maxMemoryChars: LEAD_MEMORY_MAX_CHARS,
       maxRoleChars: LEAD_ROLE_MAX_CHARS,
     });
+  });
+});
+
+describe('lead memory undo', () => {
+  let dataDir: string;
+
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'sideboard-lead-undo-'));
+    vi.stubEnv('SIDEBOARD_APP_DATA', dataDir);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('restores the memory from before the last change, and undo again swaps back', () => {
+    expect(undoLeadMemory()).toBeNull();
+    addLeadMemory('Ships on Fridays');
+    replaceLeadMemory('- Ships on Thursdays');
+    expect(undoLeadMemory()).toBe('- Ships on Fridays');
+    expect(readLeadMemory()).toBe('- Ships on Fridays');
+    expect(undoLeadMemory()).toBe('- Ships on Thursdays');
+  });
+
+  it('keeps the current memory when a write changes nothing', () => {
+    addLeadMemory('Ships on Fridays');
+    replaceLeadMemory('- Ships on Fridays');
+    expect(undoLeadMemory()).toBe('');
   });
 });

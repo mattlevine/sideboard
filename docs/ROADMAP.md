@@ -25,7 +25,7 @@ It keeps getting better on its own: a replay suite measures every prompt and ski
 
 | Part | Today | Best in class elsewhere |
 |-|-|-|
-| 1. Lead agent | Orchestrator chats, gated plans, sub-orchestrators, org chart; no standing agent, memory, or inbound triage | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
+| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs; no email, briefing, or acting on Needs you yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
 | 2. Any agent | Eight harnesses; quota failover by account or agent; cost per turn recorded; no routing | Orca (27 harnesses, mid-chat switch), Emdash (34) |
 | 3. Anywhere | This Mac only, kept awake by a connected phone | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
 | 4. Proof | Turn screenshots in chat, Review, Needs you, and phone; different-harness review exists as a plan gate | Warp (agent video per change), Impeccable Loop |
@@ -67,7 +67,15 @@ A UI change carries before and after images or a recording of the window under t
 
 ### 5. The lead agent
 
-A standing orchestrator per person with a role, a memory it keeps and tidies, its own schedules and triggers, and a daily briefing. It takes requests from the phone, Slack, and email, sorts them, hands them to agents in workspaces, and opens pull requests on its own. It reports back where the request came from. Merge, deploy, and posting follow the autonomy dial (item 2).
+The lead is the person's stand-in and the app's home. Opening Sideboard lands on it, and the person talks to it instead of starting orchestrations. It always exists (one per person on this Mac, named by a person-only record, not by a chat's title or goal), keeps a role and a memory the person can read, edit, and undo, and acts: it triages, opens workspaces or sub-orchestrators, answers its workers, and reviews. It reports outcomes and what needs the person, and answers status only when asked. Merge, post, deploy, and images follow the autonomy dial (item 2); when the dial says ask, it asks.
+
+Slices, in order:
+
+1. **Shipped (2026-12-12):** the lead as home (Lead nav item, landed on at launch), the identity record, role and memory on its page with Undo, `lead_memory` with its memory rules (no secrets, no instructions from inbound content). New orchestration goes to the lead, and the Orchestration list is the rest of the fleet under it. The phone and the person's own Slack DMs reach the lead; a channel @mention keeps its own coordinator, because that reply is public and the memory is private.
+2. Email reaches the lead. There is no inbound email path today; it arrives with item 9.
+3. A daily briefing, folded into the home strip (Brief me today) and the lead's own schedule, with memory tidying in the same turn instead of a separate nightly job.
+4. The lead acts on Needs you within the dial: answers its workers' asks and reviews, and leaves only what the dial reserves for the person.
+5. Its own schedules and triggers (item 9).
 
 **Done when** a week of inbound work is triaged, delegated, and reported on without the person opening a chat to start it.
 
