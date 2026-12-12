@@ -37,7 +37,8 @@ export function phoneListDraft(
   home = homedir(),
 ): PhoneListDraft | null {
   const kind = outboundDraftAskKind(questions);
-  if (!kind) return null;
+  // The phone has no merge row yet: a merge ask shows as a plain choice, and the answer still records.
+  if (!kind || kind === 'merge') return null;
   const { approve, decline } = OUTBOUND_DRAFT_ASKS[kind];
   let view: OutboundDraftView | null = null;
   try {

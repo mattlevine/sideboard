@@ -6,6 +6,7 @@ import { announceSkillPresent } from './announce-skill.js';
 import {
   agentGitPrompt,
   expandCanonicalGitRequest,
+  MERGE_GATE_STEP,
   resolveSidebarGitPrompt,
 } from './agent-git-actions.js';
 
@@ -238,5 +239,16 @@ describe('resolveSidebarGitPrompt', () => {
     expect(
       resolveSidebarGitPrompt('create-web', { createPr: '   ' }),
     ).toBe('Commit, push, and open a PR in the browser.');
+  });
+});
+
+describe('merge gate step', () => {
+  it.each([null, 'cursor', 'entire'] as const)('every merge expansion calls merge_gate first (forge %s)', (forge) => {
+    for (const prompt of ['Merge PR.', 'Merge PR into dev.']) {
+      const out = expandCanonicalGitRequest(prompt, { forge });
+      expect(out).toContain(MERGE_GATE_STEP);
+      expect(out.indexOf('merge_gate')).toBeLessThan(out.indexOf('This phrase is the explicit ask'));
+    }
+    expect(expandCanonicalGitRequest('Commit and push.', { forge })).not.toContain('merge_gate');
   });
 });

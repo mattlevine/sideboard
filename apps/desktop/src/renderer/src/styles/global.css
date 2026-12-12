@@ -12965,7 +12965,7 @@ body:has(.update-banner) .team-toast-stack {
   box-sizing: border-box;
 }
 
-/* A draft (a post, an image caption): the exact text that would leave this Mac, set apart from the card copy. */
+/* A draft (a post, an image caption, a merge): the exact text or pull request that would leave this Mac, set apart from the card copy. */
 .needs-you-draft {
   gap: 10px;
 }
@@ -12986,6 +12986,25 @@ body:has(.update-banner) .team-toast-stack {
 
 .needs-you-draft .needs-you-decisions {
   max-width: 320px;
+}
+
+/* A merge draft: diff stat and checks under the PR title. */
+.needs-you-merge-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+}
+
+.needs-you-merge-add {
+  color: var(--ok);
+}
+
+.needs-you-merge-del,
+.needs-you-merge-failing {
+  color: var(--err);
 }
 
 .needs-you-sent {

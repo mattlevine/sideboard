@@ -94,6 +94,7 @@ describe('sideboardMcpProfile', () => {
       'stop_dev_script',
       'get_run_log',
       'computer_use',
+      'merge_gate',
       'get_orchestrator',
       'notify_orchestrator',
       'list_peers',

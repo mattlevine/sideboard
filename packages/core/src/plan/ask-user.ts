@@ -310,6 +310,11 @@ export function isPlanQuestionAnswersMessage(text: string): boolean {
   return text.startsWith(PLAN_QUESTION_ANSWERS_PREFIX);
 }
 
+/** The picked labels (and Other text) in formatted answers: each `   → …` line, in order. */
+export function pickedAnswerLines(message: string): string[] {
+  return [...message.matchAll(/^\s*→\s*(.+?)\s*$/gm)].map((m) => m[1]!);
+}
+
 /** Format answers as a concise user message for the agent. */
 export function formatPlanQuestionAnswers(
   questions: PlanQuestion[],

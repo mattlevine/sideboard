@@ -65,7 +65,7 @@ export const PROMPT_WORD_BUDGETS = {
   'forge-git.github': 125,
   'forge-git.cursor': 129,
   'forge-git.entire': 111,
-  'tool-descriptions': 10195,
+  'tool-descriptions': 10223, // 10187 on main + 36 for merge_gate, the merge setting's gate
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;

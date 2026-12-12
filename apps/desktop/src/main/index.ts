@@ -1752,20 +1752,7 @@ function registerIpc(): void {
   );
   ipcMain.handle('markPrReady', (_e, ref: string) => orch.markPrReady(ref));
   ipcMain.handle('mergePr', (_e, ref: string) => orch.mergePr(ref));
-  ipcMain.handle(
-    'askGit',
-    (
-      _e,
-      ref: string,
-      action:
-        | 'commit-push'
-        | 'create-draft'
-        | 'create-web'
-        | 'resolve-conflicts'
-        | 'ready-for-review'
-        | 'merge',
-    ) => orch.askGit(ref, action),
-  );
+  // askGit is the person's click: registerPersonSendIpc.
   ipcMain.handle('archiveThread', (_e, ref: string) => orch.archive(ref));
   ipcMain.handle('purgeThread', (_e, ref: string, opts?: { deleteBranch?: boolean }) =>
     orch.purge(ref, opts),

@@ -3,12 +3,10 @@ import { join } from 'node:path';
 import { ipcMain } from 'electron';
 import {
   chatPreviewFields,
-  findPendingOutboundDraft,
   OUTBOUND_DRAFT_ASKS,
-  outboundDraftImages,
+  outboundDraftView,
   latestTurnImagePath,
   slimThreadForUiList,
-  worktreeImagePath,
   type Orchestrator,
   type OutboundDraftKind,
 } from '@sideboard-ai/core';
@@ -36,20 +34,12 @@ export function registerChatPreviewIpc(orch: Orchestrator): void {
     if (!root || !path) return null;
     return existsSync(join(root, path)) ? { path } : { path, missing: true };
   });
-  // The draft behind a "Post to X" or "Upload image" ask: its PR and images. Each
-  // image is a path in the draft's worktree, read through `readFile`; an image
-  // outside it is not shown (the row says so instead).
+  // The draft behind a "Post to X", "Upload image", or "Merge PR" ask: its PR, images,
+  // and merge facts. Scoped to this chat's worktree: the same text in another chat is
+  // another draft. Images are worktree paths read through `readFile`.
   ipcMain.handle('getOutboundDraft', (_e, id: string, kind: unknown, text: string) => {
     if (typeof text !== 'string' || typeof kind !== 'string' || !Object.hasOwn(OUTBOUND_DRAFT_ASKS, kind)) return null;
-    // Scoped to this chat's worktree: the same caption in another chat is another draft.
     const root = orch.getThread(String(id ?? '').trim())?.worktreePath?.trim() ?? '';
-    const draft = findPendingOutboundDraft(kind as OutboundDraftKind, text, root);
-    if (!draft) return null;
-    const images = outboundDraftImages(draft).map((file) => {
-      const rel = root ? worktreeImagePath(file, root) : null;
-      if (!rel) return { path: file, outside: true };
-      return existsSync(join(root, rel)) ? { path: rel } : { path: rel, missing: true };
-    });
-    return { pr: draft.pr, repo: draft.repo, images };
+    return outboundDraftView(kind as OutboundDraftKind, text, root);
   });
 }
