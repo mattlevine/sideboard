@@ -103,6 +103,11 @@ describe('cursor-stream-cutoff', () => {
       'after_reply',
     ],
     [
+      'a second tool still running after the first finished',
+      [{ type: 'tool_use', id: 'r1' }, { type: 'tool_result', id: 'r1' }, { type: 'tool_use', id: 'r2' }],
+      'during_tool',
+    ],
+    [
       'a new tool after the reply',
       [{ type: 'tool_use', id: 'r1' }, { type: 'tool_result', id: 'r1' }, reply('Next.'), { type: 'tool_use', id: 'r2' }],
       'during_tool',

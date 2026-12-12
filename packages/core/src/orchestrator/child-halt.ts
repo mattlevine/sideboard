@@ -41,7 +41,7 @@ export function childHaltNotice(
   ].join('\n');
 }
 
-/** Failover / crash-continue already kept the work alive — do not wake the parent. */
+/** Failover, or a crash-continue this turn queued, kept the work alive — do not wake the parent. */
 export function shouldNotifyParentAfterTurnError(opts: {
   quotaFailoverHandled: boolean;
   crashContinued: boolean;

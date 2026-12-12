@@ -100,8 +100,8 @@ export function formatCursorStreamIdleError(
 export type CursorStreamToolProgress = {
   completedTool: boolean;
   assistantAfterTool: boolean;
-  /** Last top-level frame: the model's text or a tool starting/finishing. */
-  last: 'reply' | 'tool' | null;
+  /** Last top-level frame: the model's text, a tool starting, or a tool finishing. */
+  last: 'reply' | 'tool_running' | 'tool_done' | null;
   /** Finished top-level tool ids, so a late duplicate start does not reopen one. */
   doneToolIds: Set<string>;
 };
@@ -122,13 +122,13 @@ export function noteCursorAgentEvent(
     state.completedTool = true;
     state.assistantAfterTool = false;
     if (!event.parentId) {
-      state.last = 'tool';
+      state.last = 'tool_done';
       if (event.id) state.doneToolIds.add(event.id);
     }
     return;
   }
   if (event.type === 'tool_use' && !event.parentId) {
-    if (!event.id || !state.doneToolIds.has(event.id)) state.last = 'tool';
+    if (!event.id || !state.doneToolIds.has(event.id)) state.last = 'tool_running';
     return;
   }
   if (event.type === 'stdout' && !event.parentId) {
@@ -140,8 +140,9 @@ export function noteCursorAgentEvent(
 }
 
 export function classifyCursorStreamIdle(state: CursorStreamToolProgress): CursorStreamIdleKind {
+  // A running tool first: r1 finished and r2 still running is `during_tool`.
+  if (state.last === 'tool_running') return 'during_tool';
   if (state.completedTool && !state.assistantAfterTool) return 'after_tool';
-  if (state.last === 'tool') return 'during_tool';
   if (state.last === 'reply') return 'after_reply';
   return 'no_reply';
 }
