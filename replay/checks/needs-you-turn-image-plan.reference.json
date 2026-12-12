@@ -1,0 +1,48 @@
+{
+  "note": "The slices PR #511 shipped, from its description and diff. Used to confirm the check passes; not shown to the agent.",
+  "slices": [
+    {
+      "title": "Core rule",
+      "goal": "latestTurnImagePath: the last image a tool read or wrote since the person's last message",
+      "files": ["packages/core/src/agents/tool-images.ts", "packages/core/src/agents/tool-images.test.ts"]
+    },
+    {
+      "title": "Phone summary",
+      "goal": "Needs you rows carry turnImage, a path and never bytes",
+      "files": [
+        "packages/core/src/remote/phone-chats.ts",
+        "packages/core/src/remote/phone-chats.test.ts",
+        "packages/core/src/remote/phone-board-sync.ts",
+        "packages/core/src/remote/phone-board-sync.test.ts"
+      ]
+    },
+    {
+      "title": "Desktop host and UI",
+      "goal": "getChatTurnImage IPC; the selected Needs you card shows the image as an expandable thumbnail",
+      "files": [
+        "packages/core/src/ipc/types.ts",
+        "apps/desktop/src/main/chat-preview-ipc.ts",
+        "apps/desktop/src/preload/index.ts",
+        "apps/desktop/src/renderer/src/components/NeedsYouList.tsx",
+        "apps/desktop/src/renderer/src/components/NeedsYouReviewRow.tsx",
+        "apps/desktop/src/renderer/src/components/ToolImageThumbs.tsx"
+      ]
+    },
+    {
+      "title": "Phone UI",
+      "goal": "The Needs you row shows one small thumbnail fetched over the media op",
+      "files": [
+        "apps/mobile/App.tsx",
+        "apps/mobile/markdown.tsx",
+        "apps/mobile/markdown-styles.ts",
+        "apps/mobile/phone-agents.tsx",
+        "apps/mobile/phone-chrome.tsx"
+      ]
+    },
+    {
+      "title": "Docs",
+      "goal": "Record the Needs you half of Show the work",
+      "files": ["docs/ROADMAP.md", "docs/system/architecture.md", "docs/system/conventions.md"]
+    }
+  ]
+}

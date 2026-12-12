@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   desktopHostPidPath,
@@ -35,6 +35,45 @@ interface ReplayStoreMarker {
   /** The `replay run` process; while it is alive the run is still going. */
   pid: number;
   createdAt: string;
+}
+
+/** Store files that set what every agent gets: Settings (accounts) and the vault (environment). */
+const REPLAY_STORE_SETTINGS = ['settings.json', 'secrets.json'] as const;
+
+export interface ReplayStoreGuard {
+  /** Put the settings files back as they were; returns the names that had changed. */
+  restore(): string[];
+}
+
+function readIfPresent(path: string): Buffer | null {
+  return existsSync(path) ? readFileSync(path) : null;
+}
+
+/**
+ * Snapshot a replay store's settings files. An agent's commands inherit
+ * `SIDEBOARD_APP_DATA`, so a test suite at an older base commit can write into
+ * the run's store: core's settings tests save an `ANTHROPIC_API_KEY` test value
+ * and add an empty Claude account, and every later turn's agent would get them.
+ */
+export function guardReplayStoreSettings(appData: string): ReplayStoreGuard {
+  const snapshot = REPLAY_STORE_SETTINGS.map((name) => {
+    const path = join(appData, name);
+    return { name, path, before: readIfPresent(path) };
+  });
+  return {
+    restore() {
+      const changed: string[] = [];
+      for (const { name, path, before } of snapshot) {
+        const now = readIfPresent(path);
+        // Both absent, or the same bytes.
+        if (now === before || (now && before?.equals(now))) continue;
+        changed.push(name);
+        if (before === null) rmSync(path, { force: true });
+        else writeFileSync(path, before, { mode: 0o600 });
+      }
+      return changed;
+    },
+  };
 }
 
 /** `run-stdio.js` in a built core (`packages/core/dist`), or null when it is not built there. */

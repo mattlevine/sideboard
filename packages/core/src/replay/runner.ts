@@ -1,7 +1,7 @@
 import { runReplayCheck } from './check.js';
 import { summarizeReplay, usageTokens } from './record.js';
 import { DEFAULT_CHECK_TIMEOUT_S, type ReplayTask } from './task.js';
-import type { ReplayHost } from './isolate.js';
+import { guardReplayStoreSettings, type ReplayHost } from './isolate.js';
 import type { PromptBudgetTotal, ReplayResult, ReplayRunFile, ReplayTurn } from './types.js';
 
 /**
@@ -25,7 +25,10 @@ export interface RunReplayOptions {
   repeat?: number;
   repoPath: string;
   harness: ReplayHarness;
-  /** Where the turns run (`isolateReplayStore`); saved in the run file. */
+  /**
+   * Where the turns run (`isolateReplayStore`); saved in the run file. Its
+   * store's settings files are restored around every turn.
+   */
   host?: ReplayHost;
   /** Absolute `replay/` folder; checks see it as `SIDEBOARD_REPLAY_DIR`. */
   replayDir: string;
@@ -53,6 +56,8 @@ export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> 
   if (!Number.isInteger(repeat) || repeat < 1) {
     throw new Error(`repeat must be a whole number ≥ 1, got ${repeat}`);
   }
+  // Taken before the first turn: what every turn's agent should start with.
+  const guard = opts.host ? guardReplayStoreSettings(opts.host.appData) : null;
 
   for (let run = 1; run <= repeat; run++) {
     for (const task of opts.tasks) {
@@ -62,6 +67,8 @@ export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> 
         const started = Date.now();
         let turn: ReplayTurn | null = null;
         let error: string | null = null;
+        // Also undoes writes from the previous run's check, which inherits the store too.
+        guard?.restore();
         try {
           turn = await opts.harness.runTurn({
             task,
@@ -74,6 +81,10 @@ export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> 
           error = err instanceof Error ? err.message : String(err);
         }
         const wallMs = turn?.wallMs ?? Date.now() - started;
+        const storeRestored = guard?.restore() ?? [];
+        if (storeRestored.length) {
+          opts.onProgress?.(`${label}: the agent's commands changed the replay store's ${storeRestored.join(', ')}; restored`);
+        }
 
         let check: ReplayResult['check'] = null;
         if (turn?.worktreePath) {
@@ -105,6 +116,7 @@ export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> 
           promptWords,
           status: turn?.status ?? 'error',
           error,
+          ...(storeRestored.length ? { storeRestored } : {}),
           check,
           threadId: turn?.threadId ?? null,
           worktreePath: turn?.worktreePath ?? null,

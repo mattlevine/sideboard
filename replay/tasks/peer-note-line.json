@@ -1,0 +1,14 @@
+{
+  "id": "peer-note-line",
+  "kind": "ui",
+  "baseCommit": "eb054a2811ebe46302947062c03dc1c414f1d8ce",
+  "prompt": "When one orchestrator leaves a note for another with note_orchestrator, the note is stored on the recipient (Thread.peerNotes), but the recipient's chat never shows it. Show each peer note in that chat's transcript on desktop as a small system line, not a message bubble.\n\nPut the line in a new component, `PeerNoteLine`, in apps/desktop/src/renderer/src/components/PeerNoteLine.tsx. Props: `note` (a `PeerNote` from @sideboard-ai/core), `preview` (the `ChatPreviewApi` from lib/chat-preview-context, so the sender link gets the chat hover preview), and an optional `onOpenThread(ref)`. The line reads \"Note from\", then the sender as a button that opens the sender's chat, labelled with its title plus \" orchestrator\" (not twice when the title already ends in \"orchestrator\"), then the note text, then the time and whether the agent has read it: \"read on its next turn\" once `deliveredAt` is set, otherwise \"waiting for the next turn\". Style it to match the transcript, and add a component test.\n\nLeave the change uncommitted in this workspace: do not commit, push, or open a pull request. Work from this commit; do not read later commits on other branches.",
+  "check": "sh \"$SIDEBOARD_REPLAY_DIR/checks/peer-note-line.sh\"",
+  "timeout": 1200,
+  "checkTimeout": 300,
+  "source": {
+    "pr": 491,
+    "fixCommit": "bdd780c9",
+    "note": "UI slice: commit bdd780c9 inside PR 491; baseCommit is its parent (eb054a28), which already has the PeerNote type and NOOP_CHAT_PREVIEW. The check runs the component test that commit added (PeerNoteLine.test.tsx), so the prompt names the component, its props, and the strings that test reads. Verified: fails at baseCommit, passes at fixCommit."
+  }
+}

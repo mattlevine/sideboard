@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +19,7 @@ import {
   writeReplayRun,
 } from './record.js';
 import { runReplay, type ReplayHarness } from './runner.js';
-import { loadReplayTasks, parseReplayTask, selectReplayTasks, type ReplayTask } from './task.js';
+import { REPLAY_TASK_KINDS, loadReplayTasks, parseReplayTask, selectReplayTasks, type ReplayTask } from './task.js';
 import type { ReplayTurn } from './types.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
@@ -80,8 +80,15 @@ describe('replay tasks', () => {
 
   it('keeps the tasks committed in replay/tasks valid', () => {
     const tasks = loadReplayTasks(join(REPO_ROOT, 'replay', 'tasks'));
-    expect(tasks.length).toBeGreaterThanOrEqual(2);
-    for (const t of tasks) expect(t.baseCommit).toMatch(/^[0-9a-f]{40}$/);
+    // ROADMAP Now 1: a bug fix, a UI slice, a docs change, and an orchestration plan.
+    expect(new Set(tasks.map((t) => t.kind))).toEqual(new Set(REPLAY_TASK_KINDS));
+    for (const t of tasks) {
+      expect(t.baseCommit).toMatch(/^[0-9a-f]{40}$/);
+      // A check script the task names is in the suite.
+      for (const [, script] of t.check.matchAll(/\$SIDEBOARD_REPLAY_DIR\/([^"\s]+)/g)) {
+        expect(existsSync(join(REPO_ROOT, 'replay', script!)), `${t.id}: ${script}`).toBe(true);
+      }
+    }
   });
 });
 
@@ -547,6 +554,48 @@ describe('runReplay with a fake agent', () => {
         meanWallMs: 500,
       },
     ]);
+  });
+
+  it('restores the store settings an agent’s commands changed, before the next turn', async () => {
+    const appData = join(dir, 'store');
+    mkdirSync(appData);
+    const settings = join(appData, 'settings.json');
+    const secrets = join(appData, 'secrets.json');
+    writeFileSync(settings, '{"accounts":{"accounts":[]}}\n');
+    const inner = fakeHarness();
+    const seen: string[] = [];
+    const harness: ReplayHarness = {
+      async runTurn(input) {
+        seen.push(readFileSync(settings, 'utf8') + (existsSync(secrets) ? 'secrets' : ''));
+        // Like core's settings tests run by an agent at an old base commit.
+        if (seen.length === 1) {
+          writeFileSync(settings, '{"accounts":{"accounts":[{"label":"work"}]}}\n');
+          writeFileSync(secrets, '{"environment":{"ANTHROPIC_API_KEY":"sk-test"}}');
+        }
+        return inner.runTurn(input);
+      },
+    };
+    const progress: string[] = [];
+    const run = await runReplay({
+      tasks,
+      agents: ['claude'],
+      repoPath: '/repo',
+      replayDir: '/repo/replay',
+      harness,
+      host: { pid: process.pid, appData, mcpEntry: null, desktopWasRunning: false },
+      sideboard: { root: null, commit: null, dirty: null },
+      budget: { total: null },
+      onProgress: (line) => progress.push(line),
+    });
+    expect(seen).toEqual(['{"accounts":{"accounts":[]}}\n', '{"accounts":{"accounts":[]}}\n']);
+    expect(readFileSync(settings, 'utf8')).toBe('{"accounts":{"accounts":[]}}\n');
+    expect(existsSync(secrets)).toBe(false);
+    expect(run.results.map((r) => r.storeRestored)).toEqual([['settings.json', 'secrets.json'], undefined]);
+    expect(run.results.every((r) => r.pass)).toBe(true);
+    expect(progress).toContain("one × claude: the agent's commands changed the replay store's settings.json, secrets.json; restored");
+    expect(formatReplayTable(run.results)).toContain(
+      "one × claude: its commands changed the replay store's settings.json, secrets.json (restored)",
+    );
   });
 
   it('rejects a repeat below 1', async () => {
