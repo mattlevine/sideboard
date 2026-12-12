@@ -6,6 +6,8 @@ import { isOrchestratorThread } from '../store/global-workspace.js';
 import { createChatTab, threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { findThreadByRef, updateThread } from '../store/thread-store.js';
 import { REVIEW_TAB_TITLE } from './review-write-gate.js';
+import { chooseReviewAgent, type ReviewerChoice } from './review-agent.js';
+import { applyThreadAgentPatch } from '../orchestrator/thread-agent-patch.js';
 import {
   REVIEW_REQUEST_TEMPLATE,
   REVIEW_SKILL_NAME,
@@ -260,6 +262,22 @@ export interface RequestReviewResult {
 
 type SendFn = (threadRef: string, prompt: string) => Promise<Thread>;
 
+/**
+ * Moves the unused chat a Review reuses onto the reviewer's agent with an Auto
+ * model, through the same switch as the composer's agent picker (which also
+ * clears the session). A fallback reviewer is that chat's own agent: no switch.
+ */
+function reviewerAgentPatch(from: Thread, reviewer: ReviewerChoice | null): Partial<Thread> {
+  if (!reviewer || reviewer.agent === from.agent) return {};
+  const next: Partial<Thread> = { model: null };
+  applyThreadAgentPatch(
+    from,
+    { agent: reviewer.agent, acpHarness: reviewer.acpHarness ?? null, model: null },
+    next,
+  );
+  return next;
+}
+
 type ReviewReuseThread = Pick<Thread, 'id' | 'status' | 'messages' | 'queue'>;
 
 /**
@@ -310,7 +328,8 @@ function reviewGuidelinesAttachment(from: Thread): ThreadAttachment {
 /**
  * Run a merge-readiness review on a worktree. Reuses the only unused agent
  * when the checkout has a single idle chat with no messages; otherwise opens
- * a new Review tab so existing work is not interrupted.
+ * a new Review tab so existing work is not interrupted. The review runs on
+ * the agent {@link chooseReviewAgent} picks, and the request leads with its note.
  */
 export async function requestReview(
   threadRef: string,
@@ -329,13 +348,16 @@ export async function requestReview(
 
   const attachments = reviewAttachments(from);
   const siblings = threadsSharingWorktree(from.worktreePath);
+  const reviewer = await chooseReviewAgent(from, siblings);
+  const prompt = reviewer ? `${reviewer.note}\n\n${REVIEW_REQUEST_PREFILL}` : REVIEW_REQUEST_PREFILL;
   if (canReuseIdleWorktreeAgentForReview(from, siblings)) {
     const reused = updateThread(from.id, {
       title: REVIEW_TAB_TITLE,
       userSetTitle: true,
       attachments: [...(from.attachments ?? []), ...attachments],
+      ...reviewerAgentPatch(from, reviewer),
     });
-    const started = await send(reused.id, REVIEW_REQUEST_PREFILL);
+    const started = await send(reused.id, prompt);
     return { tab: started, from: reused };
   }
 
@@ -343,7 +365,8 @@ export async function requestReview(
     fromThreadId: from.id,
     title: REVIEW_TAB_TITLE,
     attachments,
+    ...(reviewer ? { agent: reviewer.agent, acpHarness: reviewer.acpHarness ?? null } : {}),
   });
-  const started = await send(tab.id, REVIEW_REQUEST_PREFILL);
+  const started = await send(tab.id, prompt);
   return { tab: started, from };
 }

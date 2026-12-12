@@ -424,6 +424,8 @@ export interface AdvancedAppSettings {
   showCost?: boolean;
   /** Screenshot, click, and type on this Mac. Default off. */
   computerUse?: boolean;
+  /** Review runs on a different agent than the one that wrote the changes. Default on. */
+  crossAgentReview?: boolean;
   /**
    * Chat text size relative to the left nav.
    * Omitted = {@link CHAT_TEXT_SCALE_DEFAULT} (1.2).
@@ -993,6 +995,7 @@ function normalizeAdvanced(raw: unknown): AdvancedAppSettings {
   if (typeof source.ticketAssignOpensWorkspace === 'boolean') out.ticketAssignOpensWorkspace = source.ticketAssignOpensWorkspace;
   if (typeof source.showCost === 'boolean') out.showCost = source.showCost;
   if (typeof source.computerUse === 'boolean') out.computerUse = source.computerUse;
+  if (typeof source.crossAgentReview === 'boolean') out.crossAgentReview = source.crossAgentReview;
   if (isChatTextScale(source.chatTextScale)) {
     out.chatTextScale = source.chatTextScale;
   }
@@ -2220,6 +2223,7 @@ export function updateAdvancedSettings(
   }
   if (typeof patch.showCost === 'boolean') advanced.showCost = patch.showCost;
   if (typeof patch.computerUse === 'boolean') advanced.computerUse = patch.computerUse;
+  if (typeof patch.crossAgentReview === 'boolean') advanced.crossAgentReview = patch.crossAgentReview;
   if (isChatTextScale(patch.chatTextScale)) {
     advanced.chatTextScale = patch.chatTextScale;
   }
@@ -2377,6 +2381,11 @@ export function showCostEnabled(settings: AppSettings = loadAppSettings()): bool
 /** Settings → Advanced → Computer use (default off). */
 export function computerUseEnabled(settings: AppSettings = loadAppSettings()): boolean {
   return Boolean(settings.advanced.computerUse);
+}
+
+/** Settings → Advanced → Review on a different agent (default on). */
+export function crossAgentReviewEnabled(settings: AppSettings = loadAppSettings()): boolean {
+  return settings.advanced.crossAgentReview !== false;
 }
 
 /** Settings → Advanced → Chat text size (default 1.2× the left nav). */

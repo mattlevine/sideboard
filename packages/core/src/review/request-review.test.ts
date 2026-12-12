@@ -27,6 +27,8 @@ vi.mock('../store/thread-store.js', () => ({
   updateThread: vi.fn(),
 }));
 
+vi.mock('./review-agent.js', () => ({ chooseReviewAgent: vi.fn(async () => null) }));
+
 vi.mock('../threads/chat-tabs.js', () => ({
   createChatTab: vi.fn(),
   threadsSharingWorktree: vi.fn(),
@@ -34,6 +36,7 @@ vi.mock('../threads/chat-tabs.js', () => ({
 
 import { findThreadByRef, updateThread } from '../store/thread-store.js';
 import { createChatTab, threadsSharingWorktree } from '../threads/chat-tabs.js';
+import { chooseReviewAgent } from './review-agent.js';
 import { REVIEW_TAB_TITLE } from './review-write-gate.js';
 
 const findMock = vi.mocked(findThreadByRef);
@@ -387,5 +390,97 @@ describe('requestReview', () => {
     expect(REVIEW_REQUEST_TEMPLATE).toMatch(/Confirm before posting/);
     expect(REVIEW_REQUEST_TEMPLATE).toMatch(/Do not call ask_user/);
     expect(REVIEW_REQUEST_TEMPLATE).not.toMatch(/ask_user \(Post this review/);
+  });
+});
+
+describe('requestReview with a chosen reviewer', () => {
+  let worktree: string;
+  const chooseMock = vi.mocked(chooseReviewAgent);
+  const codexChoice = {
+    agent: 'codex' as const,
+    note: 'Reviewing on Codex, a different agent from Claude, which wrote these changes.',
+  };
+
+  beforeEach(() => {
+    worktree = join(tmpdir(), `sideboard-review-agent-${Date.now()}`);
+    mkdirSync(worktree, { recursive: true });
+    findMock.mockReset();
+    updateMock.mockReset();
+    updateMock.mockImplementation(((id: string, patch: object) => ({
+      id,
+      ...patch,
+    })) as typeof updateThread);
+    createTabMock.mockReset();
+    sharingMock.mockReset();
+  });
+
+  afterEach(() => {
+    rmSync(worktree, { recursive: true, force: true });
+  });
+
+  function claudeChat(id: string, messages: unknown[] = []) {
+    return {
+      id,
+      agent: 'claude',
+      sourceType: 'branch',
+      repoPath: '/repo',
+      worktreePath: worktree,
+      status: 'idle',
+      title: id,
+      messages,
+      attachments: [],
+      queue: [],
+    };
+  }
+
+  it('opens the Review tab on the chosen agent and leads with its note', async () => {
+    const from = claudeChat('writer', [{ role: 'user', text: 'hi', ts: '1' }]);
+    const tab = { id: 'review-tab', title: REVIEW_TAB_TITLE, status: 'queued' };
+    findMock.mockReturnValue(from as never);
+    sharingMock.mockReturnValue([from] as never);
+    createTabMock.mockReturnValue(tab as never);
+    const send = vi.fn(async () => tab as never);
+    chooseMock.mockResolvedValueOnce(codexChoice);
+
+    await requestReview('writer', send);
+
+    expect(chooseMock).toHaveBeenCalledWith(from, [from]);
+    expect(createTabMock).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: 'codex', title: REVIEW_TAB_TITLE }),
+    );
+    expect(send).toHaveBeenCalledWith(
+      'review-tab',
+      `${codexChoice.note}\n\n${REVIEW_REQUEST_PREFILL}`,
+    );
+  });
+
+  it('moves the only unused chat onto the chosen agent with an Auto model', async () => {
+    const from = claudeChat('solo');
+    findMock.mockReturnValue(from as never);
+    sharingMock.mockReturnValue([from] as never);
+    const send = vi.fn(async (id: string, _prompt: string) => ({ id, status: 'queued' }) as never);
+
+    chooseMock.mockResolvedValueOnce(codexChoice);
+    await requestReview('solo', send);
+
+    expect(createTabMock).not.toHaveBeenCalled();
+    expect(updateMock).toHaveBeenCalledWith(
+      'solo',
+      expect.objectContaining({ agent: 'codex', model: null, sessionId: null }),
+    );
+    expect(send.mock.calls[0]![1]).toMatch(/^Reviewing on Codex, a different agent from Claude/);
+  });
+
+  it('sends the plain request and keeps the agent when the chooser returns null (setting off)', async () => {
+    const from = claudeChat('solo');
+    findMock.mockReturnValue(from as never);
+    sharingMock.mockReturnValue([from] as never);
+    const send = vi.fn(async (id: string, _prompt: string) => ({ id, status: 'queued' }) as never);
+
+    chooseMock.mockResolvedValueOnce(null);
+    await requestReview('solo', send);
+
+    expect(updateMock.mock.calls[0]![1]).not.toHaveProperty('agent');
+    expect(send).toHaveBeenCalledWith('solo', REVIEW_REQUEST_PREFILL);
   });
 });
