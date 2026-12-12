@@ -15,12 +15,10 @@ import {
 describe('coordinator-prompt', () => {
   /** Each boundary: a phrase that names it, and the reason that must sit on the same line. */
   const BOUNDARIES: Array<[string, string, string]> = [
-    ['review-write gate', 'until the person types a next step', 'The author sees those writes immediately'],
     ['land and purge are human-only', 'Landing (confirm_land) and purge_chat are human-only', 'irreversible'],
     ['no full-display images leave the Mac', 'No full-display screenshot leaves the Mac', 'can show private windows'],
     ['no git in the synthetic cwd', 'Never run git, gh, origin, or entire here, and never git init', 'not a repo'],
     ['draft PRs target origin', 'never `upstream`', 'template remote the person does not own'],
-    ['other orchestrators\' workspaces', "Do not steer another orchestrator's workspaces", 'running its own plan'],
     ['ignore vendor Linear MCP', 'Do not call the Claude Linear MCP', 'hang or flap'],
     ['nested Codex deadlock', 'Nested Codex can deadlock', '~/.codex locks'],
   ];
@@ -37,6 +35,8 @@ describe('coordinator-prompt', () => {
     ['viewer context needs confirmation', 'update_viewer_context', /Never call until the user confirmed/],
     ['max threads cap', 'create_workspace', /Max orchestration threads/],
     ['account defaults', 'create_workspace', /Usually omit\. Sideboard uses Account default agent/],
+    ['other orchestrators', 'send_to_chat', /Do not steer or wake another orchestrator[^.]*running its own plan/],
+    ['review-write gate', 'github_comment', /After a review, call this only when the person asked to post: the author sees it immediately/],
   ];
 
   const count = (text: string, phrase: string) => text.split(phrase).length - 1;
@@ -99,8 +99,8 @@ describe('coordinator-prompt', () => {
   it('keeps peers and sub-orchestrators', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Top-level orchestrators are peers');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('start from list_org');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('note_orchestrator');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('ownedBy');
+    // send_to_chat owns the steer rule, and names ownedBy and note_orchestrator.
+    expect(byTool.send_to_chat).toMatch(/ownedBy[^.]*note_orchestrator/);
     // create_orchestrator's description says when to use it.
     expect(byTool.create_orchestrator).toMatch(/only when the user explicitly asks/);
     expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(/Chief of Staff/);

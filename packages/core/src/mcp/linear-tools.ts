@@ -25,6 +25,7 @@ import {
   mcpJson,
 } from './issue-list.js';
 import { formatLinearIssuePayload, mcpIssueIncludeSchema } from './issue-payload.js';
+import { REVIEW_WRITE_RULE } from './review-write-rule.js';
 
 function text(payload: unknown, isError = false) {
   return mcpJson(payload, isError);
@@ -293,7 +294,7 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_update_issue',
-    'Update a Linear issue (uuid or ENG-123). Pass title, description, state, assignee, priority, cycle, labels, project, parent, and/or relations. Cycle/project/parent: name or id, or "none" to clear. labels replaces all names (pass [] to clear; get the issue first to keep existing). relations adds; removeRelations removes by type + issue. The author is notified.',
+    'Update a Linear issue (uuid or ENG-123). Pass title, description, state, assignee, priority, cycle, labels, project, parent, and/or relations. Cycle/project/parent: name or id, or "none" to clear. labels replaces all names (pass [] to clear; get the issue first to keep existing). relations adds; removeRelations removes by type + issue. ' + REVIEW_WRITE_RULE,
     {
       id: z.string(),
       title: z.string().optional(),
@@ -340,7 +341,7 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_comment',
-    'Add a markdown comment on a Linear issue (uuid or ENG-123). The author sees this immediately.',
+    'Add a markdown comment on a Linear issue (uuid or ENG-123). ' + REVIEW_WRITE_RULE,
     {
       id: z.string(),
       body: z.string(),

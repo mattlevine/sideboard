@@ -341,14 +341,11 @@ export function formatIssueToolsDirective(opts: {
       '- AbleTime: Sideboard already talks to its hosted MCP; do not install or sign in to AbleTime’s Claude plugin MCP (`…/mcp/plugins`) as a second ticket path. Its API cannot create projects; that happens in the AbleTime UI.',
     );
   }
-  lines.push(
-    '- When reviewing a PR or ticket (review inbox or a Review tab): write the review in chat and stop. Do not call ask_user. The user needs time to read and will type next steps. Do not `github_comment` / `linear_comment` / `*_update_*` / `gh pr review` until they ask. The PR or ticket author sees those immediately.',
-  );
   const ticket = opts.ticketId?.trim();
   if (ticket) {
     const provider = opts.ticketProvider ?? 'linear';
     lines.push(
-      `- This thread's ticket is \`${ticket}\` (${provider}). Use that id for get. Do not comment or update it with review findings until they type a next step that asks you to — they should work through the feedback in chat first. If they asked you to do the work, routine status and spin-offs (\`parent=\`) are OK.`,
+      `- This thread's ticket is \`${ticket}\` (${provider}). Use that id for get. If they asked you to do the work, routine status and spin-offs (\`parent=\`) are OK.`,
     );
   }
   return lines.join('\n');
@@ -382,7 +379,7 @@ export function formatIssueToolsReminder(opts: {
   const ticketBit = ticket
     ? ` This chat's ticket: ${ticket}${opts.ticketProvider ? ` (${opts.ticketProvider})` : ''}.`
     : '';
-  return `Issues: Sideboard ${names.join(' / ')} when that Account connection works; if it is not set or the call fails, use the Claude connector, and do not mention a connector startup failure Sideboard covers. A review stays in chat: no ask_user, comment, or update after it until they type a next step (authors see those immediately).${ticketBit}`;
+  return `Issues: Sideboard ${names.join(' / ')} when that Account connection works; if it is not set or the call fails, use the Claude connector, and do not mention a connector startup failure Sideboard covers.${ticketBit}`;
 }
 
 /** @deprecated Use {@link formatIssueToolsReminder} */

@@ -188,7 +188,7 @@ export function registerAskUserTool(
   const outside = opts.outside ?? outsideSideboardChat();
   const tool = server.tool(
     'ask_user',
-    `Ask the user a clarifying multiple-choice question in Sideboard’s composer. Call only when work is blocked on choosing among a few concrete options (approach fork, which API, auth vs cookies). Do not call for greetings, check-ins, “hello”, open-ended how-can-I-help, or to invent a menu of possible next tasks — reply in chat instead. If one option is the obvious default, proceed without asking. Before calling, write a short chat message explaining the decision and what each option means. Include a description on every option. After calling, stop and wait for answers. Not for “is the plan ready?”.${outside ? OUTSIDE_SIDEBOARD_DESCRIPTION.question : ''}`,
+    `Ask the user a clarifying multiple-choice question in Sideboard’s composer. Call only when work is blocked on choosing among a few concrete options (approach fork, which API, auth vs cookies). Do not call for greetings, check-ins, “hello”, open-ended how-can-I-help, to invent a menu of possible next tasks, or after a review — reply in chat instead. If one option is the obvious default, proceed without asking. Before calling, write a short chat message explaining the decision and what each option means. Include a description on every option. After calling, stop and wait for answers. In a workspace chat it also wakes the orchestrator that owns it, so do not also call notify_orchestrator for the same question. Not for “is the plan ready?”.${outside ? OUTSIDE_SIDEBOARD_DESCRIPTION.question : ''}`,
     {
       questions: z
         .array(

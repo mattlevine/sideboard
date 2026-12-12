@@ -48,7 +48,7 @@ import {
  * lowered 2026-12-12 after cutting rules stated in more than one surface.
  */
 export const PROMPT_WORD_BUDGETS = {
-  'coordinator.agents-md': 1494,
+  'coordinator.agents-md': 1367,
   'coordinator.system-prompt': 39,
   'coordinator.turn-reminder': 38,
   'worktree.directive': 756,
@@ -56,8 +56,8 @@ export const PROMPT_WORD_BUDGETS = {
   'claude-subagent.reminder': 146,
   'ui.artifact-directive': 75,
   'ui.reminder': 38,
-  'issue-tools.directive': 227,
-  'issue-tools.reminder': 60,
+  'issue-tools.directive': 167,
+  'issue-tools.reminder': 37,
   'pr-gate.directive': 153,
   'process-guide.directive': 166,
   'long-running.directive': 121,

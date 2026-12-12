@@ -19,6 +19,7 @@ import {
   mcpJson,
 } from './issue-list.js';
 import { formatGitHubIssuePayload, mcpIssueIncludeSchema } from './issue-payload.js';
+import { REVIEW_WRITE_RULE } from './review-write-rule.js';
 
 function text(payload: unknown, isError = false) {
   return mcpJson(payload, isError);
@@ -172,7 +173,7 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_comment',
-    'Add a markdown comment on a GitHub issue (#123 or URL). Uses Account gh. The author sees this immediately.',
+    'Add a markdown comment on a GitHub issue (#123 or URL). Uses Account gh. ' + REVIEW_WRITE_RULE,
     { id: z.string(), body: z.string(), repoPath: repoPathSchema },
     async ({ id, body, repoPath }) => {
       try {
@@ -192,7 +193,7 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_update_issue',
-    'Update a GitHub issue (#123). Pass title, body, state (open|closed), labels, project, parent, and/or relations. labels replaces all names (pass [] to clear). project is a Project title, or "none" to remove. parent is #123 or "none". relations adds blockedBy/blocks; removeRelations drops them (`gh` 2.94+). The author is notified.',
+    'Update a GitHub issue (#123). Pass title, body, state (open|closed), labels, project, parent, and/or relations. labels replaces all names (pass [] to clear). project is a Project title, or "none" to remove. parent is #123 or "none". relations adds blockedBy/blocks; removeRelations drops them (`gh` 2.94+). ' + REVIEW_WRITE_RULE,
     {
       id: z.string(),
       title: z.string().optional(),

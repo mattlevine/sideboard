@@ -667,7 +667,7 @@ export async function startMcpServer(): Promise<void> {
     );
     server.tool(
       'notify_orchestrator',
-      'Wake the parent Global orchestrator with a short status so it does not have to poll wait_for_turn. Use when you are blocked and the parent may have moved on (missing access, waiting on something the coordinator must handle). reason=blocked (default) is a request to the coordinator — it does not join the human Needs you list or the worktree left-sidebar ask mark; the parent still sees blockedReason until the next user message in this chat. ask_user already notifies for input-required — do not call this for the same question, and do not use ask_user to talk to the orchestrator. reason=blocked stops the coordinator\'s in-flight turn so it reads this now (its queue is kept); input-required waits behind that turn. Information only: never a git command. Do not use this to steer other worktrees.',
+      'Wake the parent Global orchestrator with a short status so it does not have to poll wait_for_turn. Use when you are blocked and the parent may have moved on (missing access, waiting on something the coordinator must handle). reason=blocked (default) is a request to the coordinator — it does not join the human Needs you list or the worktree left-sidebar ask mark; the parent still sees blockedReason until the next user message in this chat. Do not use ask_user to talk to the orchestrator. reason=blocked stops the coordinator\'s in-flight turn so it reads this now (its queue is kept); input-required waits behind that turn. Information only: never a git command. Do not use this to steer other worktrees.',
       {
         message: z
           .string()
@@ -1055,7 +1055,7 @@ export async function startMcpServer(): Promise<void> {
 
   server.tool(
     'send_to_chat',
-    'Send a prompt to a workspace chat. A second send joins that prompt only while it is still queued or not yet handed to the process. Once the process has started, the send waits behind the turn and does not stop it or change the prompt already running. force_stop=true kills the in-flight turn and clears the queue before this prompt — only when the current request is wrong and must be replaced. The workspace composer still follows Settings → Follow-up. Use after create_workspace to start or continue a conversation. For commit, push, PR, or merge, use ask_git (canonical desktop-button phrases). Do not send_to_chat to resume after a halt notice.',
+    'Send a prompt to a workspace chat. A second send joins that prompt only while it is still queued or not yet handed to the process. Once the process has started, the send waits behind the turn and does not stop it or change the prompt already running. force_stop=true kills the in-flight turn and clears the queue before this prompt — only when the current request is wrong and must be replaced. The workspace composer still follows Settings → Follow-up. Use after create_workspace to start or continue a conversation. For commit, push, PR, or merge, use ask_git (canonical desktop-button phrases). Do not send_to_chat to resume after a halt notice. Do not steer or wake another orchestrator, or its workspaces, unless the person asks or it is your own sub-orchestrator: that orchestrator is running its own plan. A send to a chat that is not yours returns ownedBy; leave its owner a note_orchestrator instead.',
     {
       ref: z.string(),
       prompt: z.string(),
