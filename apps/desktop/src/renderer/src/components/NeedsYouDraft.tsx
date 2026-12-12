@@ -9,18 +9,20 @@ import {
 import { ToolImageThumbs } from './ToolImageThumbs';
 
 /** What the row says about a draft, per kind. */
-function draftDetail(kind: OutboundDraftKind, draft: OutboundDraftView): string {
-  if (kind === 'post') {
+const DRAFT_DETAIL: Record<OutboundDraftKind, (draft: OutboundDraftView) => string> = {
+  post: (draft) => {
     const image = draft.images.length ? ' with the image above' : '';
     return `Ship note for PR #${draft.pr}${image}. Nothing reaches X until you tap Post.`;
-  }
-  if (kind === 'merge') {
+  },
+  image: (draft) => {
+    const n = draft.images.length;
+    return `${n === 1 ? 'This image' : `These ${n} images`} and caption, as a comment on PR #${draft.pr} in ${draft.repo}. Nothing reaches GitHub until you tap Upload.`;
+  },
+  merge: (draft) => {
     const into = draft.merge?.base ? ` into ${draft.merge.base}` : '';
     return `An agent wants to merge PR #${draft.pr}${into} in ${draft.repo}. Nothing merges until you tap Merge.`;
-  }
-  const n = draft.images.length;
-  return `${n === 1 ? 'This image' : `These ${n} images`} and caption, as a comment on PR #${draft.pr} in ${draft.repo}. Nothing reaches GitHub until you tap Upload.`;
-}
+  },
+};
 
 const NO_DRAFT: Record<OutboundDraftKind, string> = {
   post: 'No draft on file for this text, so Post cannot reach X yet. Open the chat to ask for a new draft.',
@@ -98,13 +100,15 @@ export function NeedsYouDraft({
 
   const shown = draft?.images.filter((i) => !i.missing && !i.outside).map((i) => i.path) ?? [];
   const unseen = draft ? draft.images.length - shown.length : 0;
+  // Only a merge draft carries merge facts.
+  const merge = draft?.merge ? { pr: draft.pr, ...draft.merge } : null;
 
   return (
     <div className="needs-you-actions needs-you-draft">
       <blockquote className="needs-you-draft-text">
-        {kind === 'merge' && draft?.merge ? `#${draft.pr} ${draft.merge.title}` : text}
+        {merge ? `#${merge.pr} ${merge.title}` : text}
       </blockquote>
-      {kind === 'merge' && draft?.merge ? <MergeFacts facts={draft.merge} /> : null}
+      {merge ? <MergeFacts facts={merge} /> : null}
       {shown.length ? <ToolImageThumbs paths={shown} threadId={threadId} /> : null}
       {unseen ? (
         <p className="needs-you-detail">
@@ -113,7 +117,7 @@ export function NeedsYouDraft({
         </p>
       ) : null}
       {draft ? (
-        <p className="needs-you-detail">{draftDetail(kind, draft)}</p>
+        <p className="needs-you-detail">{DRAFT_DETAIL[kind](draft)}</p>
       ) : draft === null ? (
         <p className="needs-you-detail">{NO_DRAFT[kind]}</p>
       ) : null}

@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
 import {
-  findMergeGrant,
   mergeGate,
   mergeGrantsPath,
   personMergeRequest,
   readMergeGrants,
   recordPersonMergeRequest,
   type MergeGateChat,
+  type PersonChat,
   type MergePr,
 } from './merge-gate.js';
 import { outboundDraftAskKind } from './outbound-autonomy.js';
@@ -66,7 +66,7 @@ describe('mergeGate', () => {
   const wt = () => join(home, 'wt');
   const gate = (over: Partial<Parameters<typeof mergeGate>[0]> = {}) =>
     mergeGate({ policy: 'ask', chat: worker, pr: PR, worktreePath: wt(), home, now, ...over });
-  const person = (chat: { id: string; repoPath?: string | null }, text: string, at = now) =>
+  const person = (chat: PersonChat, text: string, at = now) =>
     recordPersonMergeRequest(chat, text, { home, now: at });
 
   beforeEach(() => {
@@ -163,11 +163,6 @@ describe('mergeGate', () => {
     const wait = formatPlanQuestionAnswers(other, [{ questionIndex: 0, selected: ['Wait'] }]);
     expect(person({ id: 'worker', agentBlock: { questions: other } }, wait)).toBeNull();
     expect(readMergeGrants(mergeGrantsPath(home))).toEqual([]);
-  });
-
-  it('findMergeGrant ignores expired grants', () => {
-    const grant = { chatId: 'worker', repoPath: null, prs: [], at: '', expiresAt: '2026-12-11T11:00:00Z' };
-    expect(findMergeGrant([grant], worker, PR, now)).toBeNull();
   });
 });
 

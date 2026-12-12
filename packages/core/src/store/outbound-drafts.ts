@@ -49,11 +49,10 @@ export interface ImageDraft extends DraftBase {
   images: Array<{ path: string; sha256: string }>;
 }
 
+/** Its id hashes the repo, PR, and head, so a new push is a new draft (`merge-gate.ts`). */
 export interface MergeDraft extends DraftBase, MergeDraftFacts {
   /** The ask's question: `mergeAskQuestion` in `merge-gate.ts`. */
   question: string;
-  /** The head the person saw. A new push is a new draft. */
-  headSha: string;
 }
 
 export type OutboundDraft = PostDraft | ImageDraft | MergeDraft;
@@ -64,28 +63,22 @@ export interface OutboundDraftFile<K extends OutboundDraftKind = OutboundDraftKi
   drafts: Record<string, DraftOf<K>>;
 }
 
-const DRAFT_FILES: Record<OutboundDraftKind, string> = {
-  post: 'x-post-drafts.json',
-  image: 'image-drafts.json',
-  merge: 'merge-drafts.json',
+/**
+ * Per kind: its drafts file, the text its ask showed (the post, the image
+ * caption, or the merge line), and every image it would send, in order.
+ */
+type DraftKind<D> = { file: string; question: (draft: D) => string; images: (draft: D) => string[] };
+
+const DRAFT_KINDS: { [K in OutboundDraftKind]: DraftKind<DraftOf<K>> } = {
+  post: { file: 'x-post-drafts.json', question: (d) => d.text ?? '', images: (d) => (d.image ? [d.image] : []) },
+  image: { file: 'image-drafts.json', question: (d) => d.caption ?? '', images: (d) => (d.images ?? []).map((i) => i.path) },
+  merge: { file: 'merge-drafts.json', question: (d) => d.question ?? '', images: () => [] },
 };
 
+const draftKind = <K extends OutboundDraftKind>(kind: K) => DRAFT_KINDS[kind] as DraftKind<DraftOf<K>>;
+
 export function outboundDraftsPath(kind: OutboundDraftKind, home = homedir()): string {
-  return join(home, '.sideboard', DRAFT_FILES[kind]);
-}
-
-/** The text the ask showed for this draft: the post, the image caption, or the merge line. */
-function draftQuestion(draft: OutboundDraft): string {
-  if ('text' in draft) return draft.text ?? '';
-  if ('caption' in draft) return draft.caption ?? '';
-  return draft.question ?? '';
-}
-
-/** Every image a draft would send, in order. A post has at most one; a merge has none. */
-export function outboundDraftImages(draft: OutboundDraft): string[] {
-  if ('images' in draft) return draft.images.map((i) => i.path);
-  if ('image' in draft) return draft.image ? [draft.image] : [];
-  return [];
+  return join(home, '.sideboard', DRAFT_KINDS[kind].file);
 }
 
 export function readOutboundDrafts<K extends OutboundDraftKind>(
@@ -103,11 +96,16 @@ export function readOutboundDrafts<K extends OutboundDraftKind>(
   return { drafts: {} };
 }
 
-export function writeOutboundDrafts(file: OutboundDraftFile, path: string): void {
+/** Write JSON readable only by this user, atomically (temp file, then rename). */
+export function writePrivateJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, path);
+}
+
+export function writeOutboundDrafts(file: OutboundDraftFile, path: string): void {
+  writePrivateJson(path, file);
 }
 
 /**
@@ -125,9 +123,10 @@ export function findPendingOutboundDraft<K extends OutboundDraftKind>(
   const want = text.trim();
   const root = worktreePath?.trim() ? canonicalizeRepoPath(worktreePath.trim()) : '';
   if (!want || !root) return null;
+  const { question } = draftKind(kind);
   let best: DraftOf<K> | null = null;
   for (const draft of Object.values(file.drafts)) {
-    if (draft.status !== 'pending' || draftQuestion(draft).trim() !== want) continue;
+    if (draft.status !== 'pending' || question(draft).trim() !== want) continue;
     if (!draft.worktreePath || canonicalizeRepoPath(draft.worktreePath) !== root) continue;
     if (!best || draft.createdAt > best.createdAt) best = draft;
   }
@@ -149,13 +148,13 @@ export function outboundDraftView(
   const root = worktreePath?.trim() ?? '';
   const draft = findPendingOutboundDraft(kind, text, root, path);
   if (!draft) return null;
-  const images = outboundDraftImages(draft).map((file) => {
+  const images = draftKind(kind).images(draft).map((file) => {
     const rel = root ? worktreeImagePath(file, root) : null;
     if (!rel) return { path: file, outside: true };
     return existsSync(join(root, rel)) ? { path: rel } : { path: rel, missing: true };
   });
-  if (!('question' in draft)) return { pr: draft.pr, repo: draft.repo, images };
-  const { title, base, additions, deletions, changedFiles, checks } = draft;
+  if (kind !== 'merge') return { pr: draft.pr, repo: draft.repo, images };
+  const { title, base, additions, deletions, changedFiles, checks } = draft as MergeDraft;
   return {
     pr: draft.pr,
     repo: draft.repo,

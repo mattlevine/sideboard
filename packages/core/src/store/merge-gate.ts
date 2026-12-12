@@ -21,11 +21,11 @@
  * - any chat in the same project, for a PR it names by number.
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { canonicalizeRepoPath, getPrCiChecks, getPrDetails } from '../git/worktree.js';
-import { PLAN_QUESTION_ANSWERS_PREFIX } from '../plan/ask-user.js';
+import { isPlanQuestionAnswersMessage, pickedAnswerLines } from '../plan/ask-user.js';
 import type { PrCheckRun } from '../types/thread.js';
 import {
   OUTBOUND_DRAFT_ASKS,
@@ -35,10 +35,16 @@ import {
   type OutboundPolicy,
   type PostDraftAskQuestion,
 } from './outbound-autonomy.js';
-import { outboundDraftsPath, readOutboundDrafts, writeOutboundDrafts, type MergeDraft } from './outbound-drafts.js';
+import {
+  outboundDraftsPath,
+  readOutboundDrafts,
+  writeOutboundDrafts,
+  writePrivateJson,
+  type MergeDraft,
+} from './outbound-drafts.js';
 
 /** How long "merge" from the person stays an answer: long enough to wait out CI, short enough to mean this request. */
-export const MERGE_GRANT_MS = 60 * 60 * 1000;
+const MERGE_GRANT_MS = 60 * 60 * 1000;
 
 export interface MergeGrant {
   /** The chat the person typed in, or whose Merge button they clicked. */
@@ -47,7 +53,6 @@ export interface MergeGrant {
   repoPath: string | null;
   /** PR numbers the person named. Empty: that chat's PR, or its workers' ready PRs. */
   prs: number[];
-  at: string;
   expiresAt: string;
 }
 
@@ -68,6 +73,7 @@ const PAST_QUESTION = /^(?:did|was|were|has|have|had|is|are|why|what|when|who|ho
  * PR it names: a stray number only narrows the request, so the gate asks.
  */
 export function personMergeRequest(message: string): { prs: number[] } | null {
+  if (!/merge/i.test(message)) return null;
   const prs = new Set<number>();
   let asked = false;
   for (const m of message.matchAll(/\/pull\/(\d+)/g)) prs.add(Number(m[1]));
@@ -87,11 +93,6 @@ export function personMergeRequest(message: string): { prs: number[] } | null {
   return { prs: [...prs].filter((n) => n > 0).sort((a, b) => a - b) };
 }
 
-/** The labels the person picked (and any Other text) in a formatted ask_user answer. */
-function pickedAnswers(message: string): string {
-  return [...message.matchAll(/^\s*→\s*(.+?)\s*$/gm)].map((m) => m[1]).join('\n');
-}
-
 // ── Grants ─────────────────────────────────────────────────────────────────
 
 export function mergeGrantsPath(home = homedir()): string {
@@ -107,18 +108,36 @@ export function readMergeGrants(path = mergeGrantsPath()): MergeGrant[] {
   }
 }
 
-function writeMergeGrants(grants: MergeGrant[], path: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ grants }, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, path);
-}
-
-type PersonChat = {
+/** The chat a person sent from: enough to record a draft answer or a merge request. */
+export type PersonChat = {
   id: string;
   repoPath?: string | null;
+  worktreePath?: string | null;
   agentBlock?: { questions?: readonly PostDraftAskQuestion[] } | null;
 };
+
+/**
+ * Write a grant for a merge the person asked for in `chat`: the PRs they named,
+ * or none for that chat's PR (and its workers' ready PRs). The Merge button
+ * calls this directly; typed messages go through `recordPersonMergeRequest`.
+ */
+export function grantPersonMerge(
+  chat: Pick<PersonChat, 'id' | 'repoPath'>,
+  prs: number[],
+  opts: { home?: string; now?: Date } = {},
+): MergeGrant {
+  const now = opts.now ?? new Date();
+  const grant: MergeGrant = {
+    chatId: chat.id,
+    repoPath: chat.repoPath?.trim() || null,
+    prs,
+    expiresAt: new Date(now.getTime() + MERGE_GRANT_MS).toISOString(),
+  };
+  const path = mergeGrantsPath(opts.home);
+  const live = readMergeGrants(path).filter((g) => Date.parse(g.expiresAt) > now.getTime());
+  writePrivateJson(path, { grants: [...live, grant] });
+  return grant;
+}
 
 /**
  * Record a merge the person asked for in `chat`. Call only from the person's
@@ -133,30 +152,9 @@ export function recordPersonMergeRequest(
 ): MergeGrant | null {
   if (!chat?.id || typeof message !== 'string') return null;
   if (outboundDraftAnswer(chat.agentBlock?.questions, message)) return null;
-  const said = message.trim().startsWith(PLAN_QUESTION_ANSWERS_PREFIX) ? pickedAnswers(message) : message;
+  const said = isPlanQuestionAnswersMessage(message.trim()) ? pickedAnswerLines(message).join('\n') : message;
   const request = personMergeRequest(said);
-  if (!request) return null;
-  const now = opts.now ?? new Date();
-  const grant: MergeGrant = {
-    chatId: chat.id,
-    repoPath: chat.repoPath?.trim() || null,
-    prs: request.prs,
-    at: now.toISOString(),
-    expiresAt: new Date(now.getTime() + MERGE_GRANT_MS).toISOString(),
-  };
-  const path = mergeGrantsPath(opts.home);
-  const live = readMergeGrants(path).filter((g) => Date.parse(g.expiresAt) > now.getTime());
-  writeMergeGrants([...live, grant], path);
-  return grant;
-}
-
-/** Record from a person's send. A broken grants file must not block the message. */
-export function recordPersonMergeRequestQuietly(chat: PersonChat | null | undefined, message: string): void {
-  try {
-    recordPersonMergeRequest(chat, message);
-  } catch (err) {
-    console.warn('[sideboard] could not record the merge request', err);
-  }
+  return request ? grantPersonMerge(chat, request.prs, opts) : null;
 }
 
 // ── The gate ───────────────────────────────────────────────────────────────
@@ -167,7 +165,7 @@ export type MergeGateChat = { id: string; repoPath: string | null; ancestors: st
 /** The pull request about to merge, as the forge reports it now. */
 export type MergePr = MergeDraftFacts & { number: number; repo: string; headSha: string; isDraft: boolean };
 
-export type MergeAskUser = {
+type MergeAskUser = {
   questions: Array<{
     header: string;
     question: string;
@@ -190,7 +188,7 @@ function isReady(pr: MergePr): boolean {
 }
 
 /** The live grant that covers this merge, if any (see the module comment for the rule). */
-export function findMergeGrant(
+function findMergeGrant(
   grants: readonly MergeGrant[],
   chat: MergeGateChat,
   pr: MergePr,
@@ -208,18 +206,18 @@ export function findMergeGrant(
 }
 
 /** Same id for the same repo, PR, and head. A new push is a new draft, so the person sees what merges. */
-export function mergeDraftId(repo: string, pr: number, headSha: string): string {
+function mergeDraftId(repo: string, pr: number, headSha: string): string {
   return createHash('sha256').update(`${repo}\n${pr}\n${headSha}`).digest('hex').slice(0, 16);
 }
 
 /** The ask's question, and the draft's match key. */
-export function mergeAskQuestion(pr: Pick<MergePr, 'number' | 'title' | 'base'>): string {
+function mergeAskQuestion(pr: Pick<MergePr, 'number' | 'title' | 'base'>): string {
   const title = pr.title.trim() ? ` “${pr.title.trim()}”` : '';
   const base = pr.base.trim() ? ` into ${pr.base.trim()}` : '';
   return `Merge PR #${pr.number}${title}${base}?`;
 }
 
-export function mergeAskPayload(pr: MergePr): MergeAskUser {
+function mergeAskPayload(pr: MergePr): MergeAskUser {
   const ask = OUTBOUND_DRAFT_ASKS.merge;
   const base = pr.base.trim() || 'its base branch';
   return {
@@ -271,24 +269,21 @@ export function mergeGate(input: {
   if (existing?.status === 'declined') {
     return { action: 'refuse', reason: "The person tapped Don't merge. Do not merge unless they ask again." };
   }
+  const { number, isDraft: _isDraft, headSha: _headSha, ...facts } = pr;
   const draft: MergeDraft = {
+    ...facts,
     id,
-    pr: pr.number,
-    repo: pr.repo,
+    pr: number,
     worktreePath: input.worktreePath,
     status: 'pending',
     createdAt: existing?.createdAt ?? now.toISOString(),
     question: mergeAskQuestion(pr),
-    headSha: pr.headSha,
-    title: pr.title,
-    base: pr.base,
-    additions: pr.additions,
-    deletions: pr.deletions,
-    changedFiles: pr.changedFiles,
-    checks: pr.checks,
   };
-  file.drafts[id] = draft;
-  writeOutboundDrafts(file, path);
+  // A retry on the same head with the same facts leaves the file alone.
+  if (JSON.stringify(existing) !== JSON.stringify(draft)) {
+    file.drafts[id] = draft;
+    writeOutboundDrafts(file, path);
+  }
   return {
     action: 'ask',
     reason: 'Merges are set to Ask first, and the person has not asked for this merge.',
@@ -300,13 +295,13 @@ export function mergeGate(input: {
 // ── The forge's view of the PR ─────────────────────────────────────────────
 
 /** `owner/name` from a pull request URL, or ''. */
-export function repoFromPrUrl(url: string | null | undefined): string {
+function repoFromPrUrl(url: string | null | undefined): string {
   const m = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pulls?\/\d+/.exec(String(url ?? '').trim());
   return m ? m[1]! : '';
 }
 
 /** Count CI rows by outcome. Skipped and cancelled rows are neither. Null when there are none. */
-export function summarizeChecks(rows: readonly PrCheckRun[] | null | undefined): MergeChecks | null {
+function summarizeChecks(rows: readonly PrCheckRun[] | null | undefined): MergeChecks | null {
   if (!rows?.length) return null;
   const out = { passed: 0, failed: 0, pending: 0 };
   for (const row of rows) {
@@ -319,9 +314,11 @@ export function summarizeChecks(rows: readonly PrCheckRun[] | null | undefined):
 
 /** The PR as the forge reports it now (title, head, diff stat, checks). Null when it cannot be read. */
 export async function fetchMergePr(cwd: string, selector: string): Promise<MergePr | null> {
-  const details = await getPrDetails(cwd, selector);
+  const [details, checks] = await Promise.all([
+    getPrDetails(cwd, selector),
+    getPrCiChecks(cwd, selector).catch(() => null),
+  ]);
   if (!details || !Number.isFinite(details.number)) return null;
-  const checks = await getPrCiChecks(cwd, selector).catch(() => null);
   return {
     number: details.number,
     repo: repoFromPrUrl(details.url),

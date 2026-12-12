@@ -39,9 +39,11 @@ export async function runMergeGate(
   if (!selector) throw new Error('No pull request linked to this chat. Pass pr.');
   const pr = await (opts.fetchPr ?? fetchMergePr)(cwd, selector);
   if (!pr) throw new Error(`Could not read PR ${selector} from the forge. Do not merge; try merge_gate again.`);
+  const policy = resolveProjectOutboundPolicy('merge', thread.repoPath);
   const result = mergeGate({
-    policy: resolveProjectOutboundPolicy('merge', thread.repoPath),
-    chat: { id: thread.id, repoPath: thread.repoPath ?? null, ancestors: chatAncestors(thread) },
+    policy,
+    // Only Ask reads grants, so only Ask needs the orchestrator chain.
+    chat: { id: thread.id, repoPath: thread.repoPath ?? null, ancestors: policy === 'ask' ? chatAncestors(thread) : [] },
     pr,
     worktreePath: cwd,
     home: opts.home,

@@ -1,3 +1,5 @@
+import { pickedAnswerLines } from '../plan/ask-user.js';
+
 /**
  * The autonomy dial: per project and per kind of action that leaves this Mac,
  * ask, allow, or never. Stored on the project profile (Settings → Projects).
@@ -157,8 +159,8 @@ export function outboundDraftAnswer(
   if (!kind) return null;
   const ask = OUTBOUND_DRAFT_ASKS[kind];
   const text = message.trim();
-  const arrow = [...text.matchAll(/^\s*→\s*(.+?)\s*$/gm)].at(-1);
-  const picked = plainLabel((arrow ? arrow[1]! : text).replace(/[.!]+$/, ''));
+  const arrow = pickedAnswerLines(text).at(-1);
+  const picked = plainLabel((arrow ?? text).replace(/[.!]+$/, ''));
   if (picked === ask.approve) return { kind, answer: 'approved' };
   if (picked === ask.decline) return { kind, answer: 'declined' };
   return null;

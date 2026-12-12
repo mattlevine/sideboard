@@ -1,5 +1,11 @@
 import { ipcMain } from 'electron';
-import { followUpBehavior, recordPersonSend, type AgentGitAction, type Orchestrator } from '@sideboard-ai/core';
+import {
+  followUpBehavior,
+  recordPersonMergeButton,
+  recordPersonSend,
+  type AgentGitAction,
+  type Orchestrator,
+} from '@sideboard-ai/core';
 
 /**
  * What the person sent from the composer, a Needs you row, or a git button.
@@ -15,7 +21,7 @@ export function registerPersonSendIpc(orch: Orchestrator): void {
     return orch.send(ref, prompt, { followUp: followUpBehavior() });
   });
   ipcMain.handle('askGit', (_e, ref: string, action: AgentGitAction) => {
-    if (action === 'merge') recordPersonSend(orch.getThread(ref), 'Merge PR.');
+    if (action === 'merge') recordPersonMergeButton(orch.getThread(ref));
     return orch.askGit(ref, action);
   });
 }

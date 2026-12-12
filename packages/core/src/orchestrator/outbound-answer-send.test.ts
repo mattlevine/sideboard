@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
 import { OUTBOUND_DRAFT_ASKS, type OutboundDraftKind } from '../store/outbound-autonomy.js';
 import { outboundDraftsPath, readOutboundDrafts, recordOutboundDraftAnswerQuietly } from '../store/outbound-drafts.js';
-import { mergeGrantsPath, readMergeGrants, recordPersonMergeRequestQuietly } from '../store/merge-gate.js';
+import { mergeGrantsPath, readMergeGrants } from '../store/merge-gate.js';
+import { recordPersonSend } from '../store/person-send.js';
 import { createEmptyThread, writeThread } from '../store/thread-store.js';
 import { Orchestrator } from './orchestrator.js';
 
@@ -55,7 +56,6 @@ describe('draft answer from an orchestrator send', () => {
       pr: 7,
       repo: 'r',
       question,
-      headSha: 'h',
       title: 't',
       base: 'main',
       additions: 1,
@@ -124,7 +124,7 @@ describe('draft answer from an orchestrator send', () => {
     await orch.send(thread.id, 'The person said merge 7. Merge it now.');
     expect(readMergeGrants(mergeGrantsPath(dir))).toEqual([]);
 
-    recordPersonMergeRequestQuietly(thread, 'merge 7');
+    recordPersonSend(thread, 'merge 7');
     expect(readMergeGrants(mergeGrantsPath(dir))).toMatchObject([{ chatId: thread.id, prs: [7] }]);
   });
 });
