@@ -25,7 +25,7 @@ In a Sideboard worktree, setup and agent env already point `pnpm install` at `.c
 - Colocate tests as `*.test.ts` next to the source.
 - Do not put Slack client secrets or `xapp-` tokens in git or the DMG. Relay secrets live on Fly (`SIDEBOARD_SLACK_CLIENT_SECRET`, `SIDEBOARD_SLACK_APP_TOKEN`).
 - Do not commit `Untitled/`, `.env`, vault files, or `apps/desktop/release/`.
-- Images on pull requests follow [`.claude/skills/pr-images/SKILL.md`](../../.claude/skills/pr-images/SKILL.md): crop to the app window (never the full display) and ask with the exact image first, once per image. Another repo opts in by copying that skill. Git ignores all of `.context/` (CLI dumps, screenshots, attachments), so nothing there is committed.
+- Images on pull requests follow [`.claude/skills/pr-images/SKILL.md`](../../.claude/skills/pr-images/SKILL.md): crop to the app window (never the full display) and add them only with its `upload.mjs`, which follows the project's image setting (Ask first by default: the exact images wait on Needs you for Upload; see `safety.md`, "The autonomy dial"). Another repo opts in by copying that skill directory and `scripts/outbound-gate.mjs`, which its `upload.mjs` imports (as does `announce-on-x/post.mjs`). Git ignores all of `.context/` (CLI dumps, screenshots, attachments), so nothing there is committed.
 
 ## UI
 

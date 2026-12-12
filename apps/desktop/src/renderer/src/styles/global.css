@@ -12805,12 +12805,12 @@ body:has(.update-banner) .team-toast-stack {
   box-sizing: border-box;
 }
 
-/* A drafted post: the exact text that would reach X, set apart from the card copy. */
-.needs-you-post {
+/* A draft (a post, an image caption): the exact text that would leave this Mac, set apart from the card copy. */
+.needs-you-draft {
   gap: 10px;
 }
 
-.needs-you-post-text {
+.needs-you-draft-text {
   margin: 0;
   padding: 12px 14px;
   border: 1px solid var(--border);
@@ -12824,7 +12824,7 @@ body:has(.update-banner) .team-toast-stack {
   user-select: text;
 }
 
-.needs-you-post .needs-you-decisions {
+.needs-you-draft .needs-you-decisions {
   max-width: 320px;
 }
 

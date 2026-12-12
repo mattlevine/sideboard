@@ -7,15 +7,17 @@ const ANNOUNCE_SKILL = '`.claude/skills/announce-on-x/SKILL.md` (`/announce-on-x
  * What a default-branch merge says about announcing, per the project's post
  * setting (the autonomy dial). Ask is the default: nothing reaches X until
  * the person taps Post on the draft. post.mjs enforces the same setting.
+ * `merge` is "that merge" in a merge prompt, "a merge" in the worktree directive.
  */
-export function announceAfterMerge(policy: OutboundPolicy = 'ask'): string {
+export function announceAfterMerge(policy: OutboundPolicy = 'ask', merge = 'that merge'): string {
+  const after = `After ${merge} to the default branch succeeds`;
   switch (policy) {
     case 'allow':
-      return `After that merge to the default branch succeeds, follow ${ANNOUNCE_SKILL} before the turn ends. Posting is set to Allow for this project. Post or skip each pull request that merge landed on the default branch. Do not schedule a catch-up.`;
+      return `${after}, follow ${ANNOUNCE_SKILL} before the turn ends. Posting is set to Allow for this project. Post or skip each pull request that merge landed on the default branch. Do not schedule a catch-up.`;
     case 'never':
-      return `Posting to X is set to Never for this project. Do not draft or post. After that merge to the default branch succeeds, record a skip for each pull request it landed (\`node .claude/skills/announce-on-x/post.mjs skip --pr <n> --reason "posting set to never"\`). Do not schedule a catch-up.`;
+      return `Posting to X is set to Never for this project. Do not draft or post. ${after}, record a skip for each pull request it landed (\`node .claude/skills/announce-on-x/post.mjs skip --pr <n> --reason "posting set to never"\`). Do not schedule a catch-up.`;
     case 'ask':
-      return `After that merge to the default branch succeeds, follow ${ANNOUNCE_SKILL} before the turn ends. Posting is set to Ask for this project: write each post, run \`post.mjs draft\`, and call \`ask_user\` with the payload it prints, so the person sees the exact post with Post and Don't post. Do not post until they tap Post. Do not schedule a catch-up.`;
+      return `${after}, follow ${ANNOUNCE_SKILL} before the turn ends. Posting is set to Ask for this project: write each post, run \`post.mjs draft\`, and call \`ask_user\` with the payload it prints, so the person sees the exact post with Post and Don't post. Do not post until they tap Post. Do not schedule a catch-up.`;
   }
 }
 

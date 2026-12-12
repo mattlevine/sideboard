@@ -21,7 +21,7 @@ The account keys `X_API_KEY`, `X_API_KEY_SECRET`, `X_ACCESS_TOKEN`, and `X_ACCES
 
 ## When
 
-You just merged onto the default branch. Before the turn ends, post or skip each pull request that merge landed. A stack merge can land more than this thread's pull request. Do not schedule a later job.
+You just merged onto the default branch. Before the turn ends, draft, post, or skip each pull request that merge landed, as the setting says. A stack merge can land more than this thread's pull request. Do not schedule a later job.
 
 ## Read
 

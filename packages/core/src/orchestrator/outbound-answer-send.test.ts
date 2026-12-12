@@ -1,0 +1,88 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
+import { OUTBOUND_DRAFT_ASKS, type OutboundDraftKind } from '../store/outbound-autonomy.js';
+import { outboundDraftsPath, readOutboundDrafts, recordOutboundDraftAnswerQuietly } from '../store/outbound-drafts.js';
+import { createEmptyThread, writeThread } from '../store/thread-store.js';
+import { Orchestrator } from './orchestrator.js';
+
+/**
+ * Only a person approves a draft that would leave this Mac. An agent's
+ * send_to_chat (an orchestrator replying "Post" or "Upload") goes through
+ * Orchestrator.send, which records nothing.
+ */
+describe('draft answer from an orchestrator send', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sideboard-draft-answer-'));
+    vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'app'));
+    vi.stubEnv('HOME', dir);
+    mkdirSync(join(dir, 'wt'), { recursive: true });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const DRAFTS: Record<OutboundDraftKind, (text: string) => Record<string, unknown>> = {
+    post: (text) => ({
+      id: 'd',
+      pr: 7,
+      repo: 'r',
+      text,
+      worktreePath: join(dir, 'wt'),
+      status: 'pending',
+      createdAt: '2026-12-11T00:00:00Z',
+    }),
+    image: (caption) => ({
+      id: 'd',
+      pr: 7,
+      repo: 'r',
+      caption,
+      images: [{ path: join(dir, 'wt', 'shot.png'), sha256: 'abc' }],
+      worktreePath: join(dir, 'wt'),
+      status: 'pending',
+      createdAt: '2026-12-11T00:00:00Z',
+    }),
+  };
+
+  it.each(['post', 'image'] as const)('does not approve a %s draft; the person path does', async (kind) => {
+    const ask = OUTBOUND_DRAFT_ASKS[kind];
+    const text = kind === 'post' ? 'Posting to X now asks first.' : 'The Settings card';
+    const questions = [
+      {
+        header: ask.header,
+        question: text,
+        multiSelect: false,
+        options: [{ label: ask.approve }, { label: ask.decline }],
+      },
+    ];
+    const path = outboundDraftsPath(kind, dir);
+    mkdirSync(join(dir, '.sideboard'), { recursive: true });
+    writeFileSync(path, JSON.stringify({ drafts: { d: DRAFTS[kind](text) } }));
+    const thread = createEmptyThread({
+      title: 'Outbound',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'thread/outbound',
+      worktreePath: join(dir, 'wt'),
+      repoPath: join(dir, 'repo'),
+      agent: 'claude',
+    });
+    thread.agentBlock = { source: 'ask_user', reason: text, at: '2026-12-11T00:00:00Z', onScreen: true, questions };
+    writeThread(thread);
+    const orch = new Orchestrator();
+    (orch as unknown as { armDrain: (id: string) => void }).armDrain = vi.fn();
+
+    const reply = formatPlanQuestionAnswers(questions, [{ questionIndex: 0, selected: [ask.approve] }]);
+    await orch.send(thread.id, reply);
+    expect(readOutboundDrafts(kind, path).drafts.d?.status).toBe('pending');
+
+    recordOutboundDraftAnswerQuietly(questions, reply, thread.worktreePath);
+    expect(readOutboundDrafts(kind, path).drafts.d?.status).toBe('approved');
+  });
+});

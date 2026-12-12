@@ -1,35 +1,48 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
 import {
   DEFAULT_OUTBOUND_POLICY,
+  OUTBOUND_DRAFT_ASKS,
   OUTBOUND_KINDS,
-  isPostDraftAsk,
+  outboundDraftAnswer,
+  outboundDraftAskKind,
   normalizeOutboundPolicies,
-  postDraftAnswer,
-  POST_DRAFT_APPROVE,
-  POST_DRAFT_DECLINE,
-  POST_DRAFT_HEADER,
+  type PostDraftAskQuestion,
 } from './outbound-autonomy.js';
 import {
-  findPendingPostDraft,
-  postDraftsPath,
-  readPostDrafts,
-  recordPostDraftAnswer,
-} from './post-drafts.js';
+  findPendingOutboundDraft,
+  outboundDraftsPath,
+  readOutboundDrafts,
+  recordOutboundDraftAnswer,
+} from './outbound-drafts.js';
 
 const POST_MJS = resolve(__dirname, '../../../../.claude/skills/announce-on-x/post.mjs');
+const UPLOAD_MJS = resolve(__dirname, '../../../../.claude/skills/pr-images/upload.mjs');
+
+const postDraftsPath = (home?: string) => outboundDraftsPath('post', home);
+const readPostDrafts = (path: string) => readOutboundDrafts('post', path);
+const findPendingPostDraft = (text: string, worktree: string, path: string) =>
+  findPendingOutboundDraft('post', text, worktree, path);
+const { post: POST, image: IMAGE } = OUTBOUND_DRAFT_ASKS;
+const isPostDraftAsk = (q: PostDraftAskQuestion[]) => outboundDraftAskKind(q) === 'post';
+const isImageDraftAsk = (q: PostDraftAskQuestion[]) => outboundDraftAskKind(q) === 'image';
+/** The answer to a post ask only. */
+const postDraftAnswer = (q: PostDraftAskQuestion[], message: string) => {
+  const got = outboundDraftAnswer(q, message);
+  return got?.kind === 'post' ? got.answer : null;
+};
 
 function askFor(text: string) {
   return [
     {
-      header: POST_DRAFT_HEADER,
+      header: POST.header,
       question: text,
       multiSelect: false,
-      options: [{ label: POST_DRAFT_APPROVE }, { label: POST_DRAFT_DECLINE }],
+      options: [{ label: POST.approve }, { label: POST.decline }],
     },
   ];
 }
@@ -107,15 +120,16 @@ describe('post answers', () => {
     expect(postDraftAnswer(askFor(text), answer(text, 'Post'))).toBe('approved');
     expect(postDraftAnswer(askFor(text), answer(text, "Don't post"))).toBe('declined');
     const dir = mkdtempSync(join(tmpdir(), 'sb-drafts-arrow-'));
-    const path = join(dir, 'x-post-drafts.json');
+    const path = postDraftsPath(dir);
+    mkdirSync(join(dir, '.sideboard'), { recursive: true });
     try {
       writeFileSync(
         path,
         JSON.stringify({
-          drafts: { d: { id: 'd', pr: 1, repo: 'r', text, status: 'pending', createdAt: '2026-12-11T00:00:00Z' } },
+          drafts: { d: { id: 'd', pr: 1, repo: 'r', text, worktreePath: dir, status: 'pending', createdAt: '2026-12-11T00:00:00Z' } },
         }),
       );
-      expect(recordPostDraftAnswer(askFor(text), answer(text, 'Post'), { path })?.status).toBe('approved');
+      expect(recordOutboundDraftAnswer(askFor(text), answer(text, 'Post'), dir, { home: dir })?.status).toBe('approved');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -134,22 +148,25 @@ describe('post answers', () => {
 
   it('records the answer on the pending draft with that exact text', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sb-drafts-'));
-    const path = join(dir, 'x-post-drafts.json');
+    const path = postDraftsPath(dir);
+    mkdirSync(join(dir, '.sideboard'), { recursive: true });
     try {
       const text = 'Posting to X now asks first.';
       const id = 'draft-12';
       writeFileSync(
         path,
         JSON.stringify({
-          drafts: { [id]: { id, pr: 12, repo: 'r', text, status: 'pending', createdAt: '2026-12-11T00:00:00Z' } },
+          drafts: {
+            [id]: { id, pr: 12, repo: 'r', text, worktreePath: dir, status: 'pending', createdAt: '2026-12-11T00:00:00Z' },
+          },
         }),
       );
-      expect(findPendingPostDraft(text, path)?.id).toBe(id);
-      expect(recordPostDraftAnswer(askFor('Some other text'), answer('Some other text', 'Post'), { path })).toBeNull();
+      expect(findPendingPostDraft(text, dir, path)?.id).toBe(id);
+      expect(recordOutboundDraftAnswer(askFor('Some other text'), answer('Some other text', 'Post'), dir, { home: dir })).toBeNull();
       expect(readPostDrafts(path).drafts[id]?.status).toBe('pending');
-      expect(recordPostDraftAnswer(askFor(text), answer(text, 'Post'), { path })?.status).toBe('approved');
+      expect(recordOutboundDraftAnswer(askFor(text), answer(text, 'Post'), dir, { home: dir })?.status).toBe('approved');
       expect(readPostDrafts(path).drafts[id]?.status).toBe('approved');
-      expect(findPendingPostDraft(text, path)).toBeNull();
+      expect(findPendingPostDraft(text, dir, path)).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -206,8 +223,7 @@ describe('post.mjs follows the setting', () => {
     expect(waiting.code).toBe(5);
     expect(waiting.stderr).toMatch(/Waiting for Post/);
 
-    const draftsPath = postDraftsPath(home);
-    expect(recordPostDraftAnswer(questions, answer(text, 'Post'), { path: draftsPath })?.status).toBe('approved');
+    expect(recordOutboundDraftAnswer(questions, answer(text, 'Post'), project, { home })?.status).toBe('approved');
     const posted = run('post', '--pr', '41', '--text', text, '--dry-run');
     expect(posted.code).toBe(0);
     expect(posted.json).toMatchObject({ dryRun: true, wouldPost: text, policy: 'ask' });
@@ -221,9 +237,7 @@ describe('post.mjs follows the setting', () => {
     setPolicy(null);
     const text = 'A note nobody wants.';
     const drafted = run('draft', '--pr', '42', '--text', text);
-    recordPostDraftAnswer(drafted.json.askUser.questions, answer(text, "Don't post"), {
-      path: postDraftsPath(home),
-    });
+    recordOutboundDraftAnswer(drafted.json.askUser.questions, answer(text, "Don't post"), project, { home });
     const out = run('post', '--pr', '42', '--text', text);
     expect(out.code).toBe(0);
     expect(out.json).toMatchObject({ action: 'skipped' });
@@ -245,5 +259,232 @@ describe('post.mjs follows the setting', () => {
     expect(Object.keys(readPostDrafts(postDraftsPath(home)).drafts)).toHaveLength(0);
     const ledger = JSON.parse(readFileSync(join(home, '.sideboard', 'x-announced.json'), 'utf8'));
     expect(ledger.prs['44'].action).toBe('skipped');
+  });
+});
+
+function imageAsk(caption: string) {
+  return [
+    {
+      header: IMAGE.header,
+      question: caption,
+      multiSelect: false,
+      options: [{ label: IMAGE.approve }, { label: IMAGE.decline }],
+    },
+  ];
+}
+
+function imageAnswer(caption: string, label: string): string {
+  return formatPlanQuestionAnswers(imageAsk(caption), [{ questionIndex: 0, selected: [label] }]);
+}
+
+describe('image answers', () => {
+  it('reads Upload and Don’t upload only from an image-draft ask', () => {
+    const caption = 'Settings → Projects → Image uploads';
+    expect(isImageDraftAsk(imageAsk(caption))).toBe(true);
+    expect(isPostDraftAsk(imageAsk(caption))).toBe(false);
+    expect(outboundDraftAnswer(imageAsk(caption), imageAnswer(caption, 'Upload'))).toEqual({
+      kind: 'image',
+      answer: 'approved',
+    });
+    expect(outboundDraftAnswer(imageAsk(caption), imageAnswer(caption, "Don't upload"))?.answer).toBe('declined');
+    expect(outboundDraftAnswer(imageAsk(caption), 'Don’t upload')?.answer).toBe('declined');
+    // A post's button is not an answer to an image, and the reverse.
+    expect(outboundDraftAnswer(imageAsk(caption), 'Post')).toBeNull();
+    expect(outboundDraftAnswer(askFor(caption), 'Upload')).toBeNull();
+    expect(postDraftAnswer(imageAsk(caption), 'Upload')).toBeNull();
+  });
+
+  it('records the answer on the pending image draft with that caption only', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sb-image-drafts-'));
+    const path = outboundDraftsPath('image', dir);
+    mkdirSync(join(dir, '.sideboard'), { recursive: true });
+    try {
+      const caption = 'The new Settings card';
+      writeFileSync(
+        path,
+        JSON.stringify({
+          drafts: {
+            i: {
+              id: 'i',
+              pr: 3,
+              repo: 'r',
+              caption,
+              images: [],
+              worktreePath: dir,
+              status: 'pending',
+              createdAt: '2026-12-11T00:00:00Z',
+            },
+          },
+        }),
+      );
+      // Same text on a post ask does not touch the image draft.
+      expect(recordOutboundDraftAnswer(askFor(caption), answer(caption, 'Post'), dir, { home: dir })).toBeNull();
+      expect(readOutboundDrafts('image', path).drafts.i?.status).toBe('pending');
+      expect(recordOutboundDraftAnswer(imageAsk(caption), imageAnswer(caption, 'Upload'), dir, { home: dir })?.status).toBe(
+        'approved',
+      );
+      expect(findPendingOutboundDraft('image', caption, dir, path)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('drafts are scoped to the chat that asked', () => {
+  it.each(['post', 'image'] as const)('an answer in one worktree never approves the same %s text in another', (kind) => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'sb-draft-scope-')));
+    const wtA = join(home, 'wt-a');
+    const wtB = join(home, 'wt-b');
+    mkdirSync(wtA, { recursive: true });
+    mkdirSync(wtB, { recursive: true });
+    mkdirSync(join(home, '.sideboard'), { recursive: true });
+    const path = outboundDraftsPath(kind, home);
+    const text = 'Fixed it.';
+    const base = { pr: 1, repo: 'r', status: 'pending', createdAt: '2026-12-11T00:00:00Z' };
+    const body = kind === 'post' ? { text } : { caption: text, images: [] };
+    try {
+      // B drafted later, so a caption-only match would pick B's.
+      writeFileSync(
+        path,
+        JSON.stringify({
+          drafts: {
+            a: { id: 'a', ...base, ...body, worktreePath: wtA },
+            b: { id: 'b', ...base, ...body, worktreePath: `${wtB}/`, createdAt: '2026-12-11T00:05:00Z' },
+          },
+        }),
+      );
+      const ask = OUTBOUND_DRAFT_ASKS[kind];
+      const q = [{ header: ask.header, question: text, options: [{ label: ask.approve }, { label: ask.decline }] }];
+      const reply = formatPlanQuestionAnswers(q, [{ questionIndex: 0, selected: [ask.approve] }]);
+
+      // No worktree: nothing is approved.
+      expect(recordOutboundDraftAnswer(q, reply, null, { home })).toBeNull();
+      expect(findPendingOutboundDraft(kind, text, wtA, path)?.id).toBe('a');
+      expect(findPendingOutboundDraft(kind, text, wtB, path)?.id).toBe('b');
+      expect(findPendingOutboundDraft(kind, text, join(home, 'wt-c'), path)).toBeNull();
+
+      expect(recordOutboundDraftAnswer(q, reply, wtA, { home })?.id).toBe('a');
+      const drafts = readOutboundDrafts(kind, path).drafts;
+      expect(drafts.a?.status).toBe('approved');
+      expect(drafts.b?.status).toBe('pending');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+/** The image gate, run against core's settings and draft files. Never uploads: --dry-run, and no git remote. */
+describe('upload.mjs follows the setting', () => {
+  let home = '';
+  let project = '';
+  const shot = '.context/cli/shot.png';
+
+  beforeEach(() => {
+    // Real path: the script resolves the cwd, and /var is /private/var on macOS.
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'sb-upload-mjs-')));
+    project = join(home, 'project');
+    mkdirSync(join(home, 'app'), { recursive: true });
+    mkdirSync(join(project, '.context', 'cli'), { recursive: true });
+    writeFileSync(join(project, shot), 'png bytes one');
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  function setPolicy(policy: string | null) {
+    const projects = policy ? { [project]: { outbound: { image: policy } } } : {};
+    writeFileSync(join(home, 'app', 'settings.json'), JSON.stringify({ projects }));
+  }
+
+  function run(...args: string[]) {
+    const out = spawnSync(process.execPath, [UPLOAD_MJS, ...args, '--repo', 'acme/app', '--project', project], {
+      cwd: project,
+      encoding: 'utf8',
+      // No `gh` on PATH: a gate bug would fail loudly instead of uploading.
+      env: { PATH: '/usr/bin:/bin', HOME: home, SIDEBOARD_APP_DATA: join(home, 'app') },
+    });
+    const line = out.stdout.trim().split('\n').pop() ?? '';
+    return { code: out.status, json: line ? JSON.parse(line) : null, stderr: out.stderr };
+  }
+
+  const imagesPath = () => outboundDraftsPath('image', home);
+
+  it('ask: drafts, waits, then uploads only after Upload', () => {
+    setPolicy(null);
+    const caption = 'Settings → Projects shows Image uploads.';
+    const drafted = run('draft', '--pr', '51', '--caption', caption, '--image', shot);
+    expect(drafted.code).toBe(0);
+    expect(drafted.json.policy).toBe('ask');
+    const questions = drafted.json.askUser.questions;
+    expect(isImageDraftAsk(questions)).toBe(true);
+    expect(questions[0].question).toBe(caption);
+    const stored = readOutboundDrafts('image', imagesPath()).drafts[drafted.json.draft];
+    expect(stored?.status).toBe('pending');
+    expect(stored?.images.map((i) => i.path)).toEqual([join(project, shot)]);
+
+    const waiting = run('upload', '--pr', '51', '--caption', caption, '--image', shot, '--dry-run');
+    expect(waiting.code).toBe(5);
+    expect(waiting.stderr).toMatch(/Waiting for Upload/);
+    expect(run('check', '--pr', '51', '--caption', caption, '--image', shot).code).toBe(5);
+
+    expect(recordOutboundDraftAnswer(questions, imageAnswer(caption, 'Upload'), project, { home })?.status).toBe('approved');
+    const uploaded = run('upload', '--pr', '51', '--caption', caption, '--image', shot, '--dry-run');
+    expect(uploaded.code).toBe(0);
+    expect(uploaded.json).toMatchObject({ dryRun: true, policy: 'ask', repo: 'acme/app', wouldUpload: [join(project, shot)] });
+    expect(run('check', '--pr', '51', '--caption', caption, '--image', shot).json.action).toBe('send');
+
+    // A re-cropped image is a different draft: still waits.
+    writeFileSync(join(project, shot), 'png bytes two');
+    expect(run('upload', '--pr', '51', '--caption', caption, '--image', shot, '--dry-run').code).toBe(5);
+  });
+
+  it("ask: Don't upload skips", () => {
+    setPolicy(null);
+    const caption = 'An image nobody wants.';
+    const drafted = run('draft', '--pr', '52', '--caption', caption, '--image', shot);
+    recordOutboundDraftAnswer(drafted.json.askUser.questions, imageAnswer(caption, "Don't upload"), project, { home });
+    const out = run('upload', '--pr', '52', '--caption', caption, '--image', shot);
+    expect(out.code).toBe(0);
+    expect(out.json).toMatchObject({ action: 'skipped' });
+    expect(readOutboundDrafts('image', imagesPath()).drafts[drafted.json.draft]?.status).toBe('skipped');
+  });
+
+  it('skip leaves the same PR number in another repo alone', () => {
+    setPolicy(null);
+    const drafted = run('draft', '--pr', '56', '--caption', 'Ours.', '--image', shot);
+    const file = readOutboundDrafts('image', imagesPath());
+    const ours = file.drafts[drafted.json.draft]!;
+    file.drafts.theirs = { ...ours, id: 'theirs', repo: 'other/app' };
+    writeFileSync(imagesPath(), JSON.stringify(file));
+    expect(run('skip', '--pr', '56', '--reason', 'person declined').json).toMatchObject({ repo: 'acme/app' });
+    const after = readOutboundDrafts('image', imagesPath()).drafts;
+    expect(after[drafted.json.draft]?.status).toBe('skipped');
+    expect(after.theirs?.status).toBe('pending');
+  });
+
+  it('allow uploads without a draft', () => {
+    setPolicy('allow');
+    const out = run('upload', '--pr', '53', '--caption', 'Allowed.', '--image', shot, '--dry-run');
+    expect(out.code).toBe(0);
+    expect(out.json).toMatchObject({ dryRun: true, policy: 'allow', wouldUpload: [join(project, shot)] });
+  });
+
+  it('never skips and does not draft', () => {
+    setPolicy('never');
+    expect(run('draft', '--pr', '54', '--caption', 'Never.', '--image', shot).json).toMatchObject({
+      policy: 'never',
+      action: 'skipped',
+    });
+    expect(run('upload', '--pr', '54', '--caption', 'Never.', '--image', shot).json).toMatchObject({ action: 'skipped' });
+    expect(Object.keys(readOutboundDrafts('image', imagesPath()).drafts)).toHaveLength(0);
+  });
+
+  it('refuses an image outside the checkout, so the row always shows the file', () => {
+    setPolicy('allow');
+    writeFileSync(join(home, 'outside.png'), 'x');
+    const out = run('upload', '--pr', '55', '--caption', 'Outside.', '--image', join(home, 'outside.png'), '--dry-run');
+    expect(out.code).toBe(1);
+    expect(out.stderr).toMatch(/outside this checkout/);
   });
 });

@@ -6,8 +6,9 @@
  *
  * Follows the project's post setting (Settings → Projects, the autonomy dial):
  * ask (default) posts only a draft the person approved with Post on Needs you,
- * allow posts, never records a skip. The draft file is shared with core
- * (`packages/core/src/store/post-drafts.ts`); keep the two in step.
+ * allow posts, never records a skip. The setting, the draft file, and the gate
+ * are in `scripts/outbound-gate.mjs`, shared with `pr-images/upload.mjs` and
+ * mirrored from core (`packages/core/src/store/outbound-drafts.ts`).
  *
  *   node .claude/skills/announce-on-x/post.mjs status
  *   node .claude/skills/announce-on-x/post.mjs policy
@@ -19,7 +20,6 @@
  * --project <checkout> names the project when the cwd is not inside it.
  * --dry-run applies the gate and prints what would post. Nothing reaches X.
  */
-import { execFileSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
   closeSync,
@@ -28,25 +28,34 @@ import {
   openSync,
   readFileSync,
   readSync,
-  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import {
+  arg,
+  draftAskPayload,
+  EXIT_WAITING,
+  gitPaths,
+  looksSecret,
+  markDrafts,
+  outboundGate,
+  outboundPolicyFrom,
+  readDrafts,
+  readJson,
+  readPolicy,
+  runCli,
+  upsertPendingDraft,
+  writeJsonAtomic,
+} from '../../../scripts/outbound-gate.mjs';
+
+/** Re-exported for post.test.mjs. */
+export { looksSecret };
 
 const LEDGER_PATH = join(homedir(), '.sideboard', 'x-announced.json');
 const LOCK_PATH = join(homedir(), '.sideboard', 'x-announce.lock');
-const DRAFTS_PATH = join(homedir(), '.sideboard', 'x-post-drafts.json');
-/** Same strings as `packages/core/src/store/outbound-autonomy.ts`. */
-const POST_DRAFT_HEADER = 'Post to X';
-const POST_DRAFT_APPROVE = 'Post';
-const POST_DRAFT_DECLINE = "Don't post";
-const POLICIES = new Set(['ask', 'allow', 'never']);
-/** Exit code while a draft waits on Post. */
-const EXIT_WAITING = 5;
 const NEVER_SKIP = 'posting set to never';
 const DEFAULT_REPO = 'mattlevine/sideboard';
 const EXPECTED_USERNAME = 'sideboard_build';
@@ -122,70 +131,8 @@ export function shipNoteText(text) {
   return note;
 }
 
-
-/** Sideboard's app data directory (same rule as core `appDataDir`). */
-function appDataDir() {
-  const override = process.env.SIDEBOARD_APP_DATA?.trim();
-  if (override) return override;
-  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'sideboard');
-  if (process.platform === 'win32') return join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'sideboard');
-  return join(homedir(), '.local', 'share', 'sideboard');
-}
-
-const trimSlash = (path) => String(path ?? '').trim().replace(/\/+$/, '');
-
-/** The project's post setting. Same match as core `findProjectProfileKey`; unset = ask. */
-export function postPolicyFrom(settings, projectPath) {
-  const projects = settings?.projects;
-  const want = trimSlash(projectPath);
-  if (!want || !projects || typeof projects !== 'object') return 'ask';
-  let best = null;
-  let bestLen = 0;
-  for (const key of Object.keys(projects)) {
-    const stored = trimSlash(key);
-    if (!stored) continue;
-    if ((stored === want || want.startsWith(`${stored}/`)) && stored.length > bestLen) {
-      best = key;
-      bestLen = stored.length;
-    }
-  }
-  const policy = best ? projects[best]?.outbound?.post : null;
-  return POLICIES.has(policy) ? policy : 'ask';
-}
-
-let gitPathsCache = null;
-/** This checkout's git common dir and top level, from one `git rev-parse` (empty outside git). */
-function gitPaths() {
-  if (gitPathsCache) return gitPathsCache;
-  let common = '';
-  let top = '';
-  try {
-    const out = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    [common = '', top = ''] = out.trim().split('\n');
-  } catch {
-    // not a git checkout
-  }
-  gitPathsCache = { common, top };
-  return gitPathsCache;
-}
-
-/** The project checkout: --project, or the main checkout behind this worktree. */
-function projectPath() {
-  const given = arg('--project');
-  if (given) return resolve(given);
-  const { common, top } = gitPaths();
-  if (common && basename(common) === '.git') return dirname(common);
-  return top || process.cwd();
-}
-
-function readPolicy() {
-  const project = projectPath();
-  const settings = readJson(join(appDataDir(), 'settings.json'), null);
-  return { policy: postPolicyFrom(settings, project), project };
-}
+/** The project's post setting. Unset = ask. */
+export const postPolicyFrom = (settings, projectPath) => outboundPolicyFrom(settings, projectPath, 'post');
 
 /** Same id core matches on: PR, exact text, and image bytes. */
 export function postDraftId(pr, text, imageSha256) {
@@ -199,84 +146,25 @@ function imageSha(image) {
   return image ? createHash('sha256').update(readFileSync(image)).digest('hex') : null;
 }
 
-function readJson(path, fallback) {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJsonAtomic(path, value, mode) {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, mode ? { mode } : undefined);
-  renameSync(tmp, path);
-}
-
-function readDrafts() {
-  const parsed = readJson(DRAFTS_PATH, null);
-  return parsed && typeof parsed.drafts === 'object' && parsed.drafts ? { drafts: parsed.drafts } : { drafts: {} };
-}
-
-const writeDrafts = (file) => writeJsonAtomic(DRAFTS_PATH, file, 0o600);
-
-/** Set `status` on every draft `match(draft, id)` picks, in one write. `answered` stamps answeredAt. */
-function markDrafts(match, status, { answered = false } = {}) {
-  const file = readDrafts();
-  let changed = false;
-  for (const [id, draft] of Object.entries(file.drafts)) {
-    if (!match(draft, id)) continue;
-    const stamp = answered ? { answeredAt: draft.answeredAt ?? new Date().toISOString() } : {};
-    file.drafts[id] = { ...draft, status, ...stamp };
-    changed = true;
-  }
-  if (changed) writeDrafts(file);
-}
-
 /**
  * The gate before anything reaches X. allow posts; never skips; ask posts
  * only an approved draft.
  */
 export function postGate(policy, draft) {
-  if (policy === 'allow') return { action: 'post' };
-  if (policy === 'never') return { action: 'skip', reason: 'Posting is set to Never for this project' };
-  if (!draft) return { action: 'wait', reason: 'No draft. Run draft first, then ask with the payload it prints.' };
-  if (draft.status === 'approved') return { action: 'post' };
-  if (draft.status === 'declined') return { action: 'skip', reason: "The person tapped Don't post" };
-  if (draft.status === 'posted') return { action: 'skip', reason: 'Already posted' };
-  if (draft.status === 'skipped') return { action: 'skip', reason: 'Already skipped' };
-  return { action: 'wait', reason: 'Waiting for Post on Needs you' };
+  const gate = outboundGate('post', policy, draft);
+  return gate.action === 'send' ? { ...gate, action: 'post' } : gate;
 }
 
 /** The ask_user payload that shows the exact post with Post and Don't post. */
 export function postAskPayload(pr, text, hasImage) {
-  return {
-    questions: [
-      {
-        header: POST_DRAFT_HEADER,
-        question: text,
-        multiSelect: false,
-        options: [
-          {
-            label: POST_DRAFT_APPROVE,
-            description: hasImage
-              ? `Posts this text and the image to @${EXPECTED_USERNAME} for PR #${pr}.`
-              : `Posts this text to @${EXPECTED_USERNAME} for PR #${pr}.`,
-          },
-          { label: POST_DRAFT_DECLINE, description: `Records a skip for PR #${pr}.` },
-        ],
-      },
-    ],
-  };
-}
-
-function arg(name) {
-  const index = process.argv.indexOf(name);
-  if (index < 0) return null;
-  const value = process.argv[index + 1];
-  if (!value || value.startsWith('--')) return null;
-  return value;
+  return draftAskPayload(
+    'post',
+    text,
+    hasImage
+      ? `Posts this text and the image to @${EXPECTED_USERNAME} for PR #${pr}.`
+      : `Posts this text to @${EXPECTED_USERNAME} for PR #${pr}.`,
+    `Records a skip for PR #${pr}.`,
+  );
 }
 
 function credentials() {
@@ -483,10 +371,6 @@ async function whoami() {
   return { id, username };
 }
 
-export function looksSecret(text) {
-  return /gh[pousr]_|github_pat_|AKIA|xox[baprs]-|(?:^|[^A-Za-z0-9])sk-|BEGIN [A-Z ]*PRIVATE KEY/i.test(text);
-}
-
 async function alreadyOnTimeline(userId, note) {
   const timeline = await xFetch(
     `https://api.x.com/2/users/${userId}/tweets?max_results=100&tweet.fields=text`,
@@ -533,7 +417,7 @@ function prelude(command) {
     console.log(JSON.stringify({ ok: true, already: true, pr: Number(note.pr), ...prior }));
     return null;
   }
-  return { ...note, prior, ...readPolicy() };
+  return { ...note, prior, ...readPolicy('post') };
 }
 
 function draftWithinLock() {
@@ -549,22 +433,13 @@ function draftWithinLock() {
     console.log(JSON.stringify({ ok: true, pr: Number(pr), policy, project, next: 'post' }));
     return;
   }
-  const file = readDrafts();
-  const existing = file.drafts[id];
-  if (!existing || existing.status === 'pending') {
-    file.drafts[id] = {
-      id,
-      pr: Number(pr),
-      repo: DEFAULT_REPO,
-      text: full,
-      ...(imagePath ? { image: imagePath, imageSha256: sha } : {}),
-      worktreePath: gitPaths().top || process.cwd(),
-      status: 'pending',
-      createdAt: existing?.createdAt ?? new Date().toISOString(),
-    };
-    writeDrafts(file);
-  }
-  const status = file.drafts[id].status;
+  const status = upsertPendingDraft('post', id, {
+    pr: Number(pr),
+    repo: DEFAULT_REPO,
+    text: full,
+    ...(imagePath ? { image: imagePath, imageSha256: sha } : {}),
+    worktreePath: gitPaths().top || process.cwd(),
+  });
   console.log(
     JSON.stringify({
       ok: true,
@@ -587,7 +462,7 @@ async function postWithinLock() {
   if (!ctx) return;
   const { pr, full, imagePath: image, id, prior, policy, project } = ctx;
   const dryRun = process.argv.includes('--dry-run');
-  const draft = readDrafts().drafts[id] ?? null;
+  const draft = readDrafts('post').drafts[id] ?? null;
   const thisDraft = (_, key) => key === id;
   const gate = postGate(policy, draft);
   if (gate.action === 'wait') {
@@ -598,7 +473,7 @@ async function postWithinLock() {
   if (gate.action === 'skip') {
     if (!dryRun) {
       if (prior?.action !== 'skipped') remember(pr, { action: 'skipped', reason: gate.reason });
-      if (draft?.status === 'declined') markDrafts(thisDraft, 'skipped', { answered: true });
+      if (draft?.status === 'declined') markDrafts('post', thisDraft, 'skipped', { answered: true });
     }
     console.log(JSON.stringify({ ok: true, pr: Number(pr), policy, action: 'skipped', reason: gate.reason, ...(dryRun ? { dryRun: true } : {}) }));
     return;
@@ -639,7 +514,7 @@ async function postWithinLock() {
   if (!tweetId) throw new Error('X accepted the post but returned no tweet id.');
   const url = `https://x.com/${EXPECTED_USERNAME}/status/${tweetId}`;
   remember(pr, { action: 'posted', tweetId, url });
-  markDrafts(thisDraft, 'posted', { answered: true });
+  markDrafts('post', thisDraft, 'posted', { answered: true });
   console.log(JSON.stringify({ ok: true, pr: Number(pr), tweetId, url, text: full }));
 }
 
@@ -654,7 +529,7 @@ function skipWithinLock() {
     return;
   }
   remember(pr, { action: 'skipped', reason: reason.trim() });
-  markDrafts((d) => String(d.pr) === pr && (d.status === 'pending' || d.status === 'declined'), 'skipped');
+  markDrafts('post', (d) => String(d.pr) === pr && (d.status === 'pending' || d.status === 'declined'), 'skipped');
   console.log(JSON.stringify({ ok: true, pr: Number(pr), action: 'skipped', reason: reason.trim() }));
 }
 
@@ -674,18 +549,12 @@ function status() {
 }
 
 function printPolicy() {
-  console.log(JSON.stringify({ ok: true, ...readPolicy() }));
+  console.log(JSON.stringify({ ok: true, ...readPolicy('post') }));
 }
 
 async function printWhoami() {
   const me = await whoami();
   console.log(JSON.stringify({ ok: true, ...me }));
-}
-
-function isMain() {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  return import.meta.url === pathToFileURL(entry).href;
 }
 
 const COMMANDS = {
@@ -698,16 +567,4 @@ const COMMANDS = {
   post: () => withLock(postWithinLock),
 };
 
-if (isMain()) {
-  const command = process.argv[2];
-  const run = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : null;
-  if (!run) {
-    console.error(`Usage: post.mjs ${Object.keys(COMMANDS).join('|')}`);
-    process.exitCode = 1;
-  } else {
-    Promise.resolve(run()).catch((error) => {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    });
-  }
-}
+runCli(import.meta.url, 'post.mjs', COMMANDS);

@@ -12,7 +12,14 @@ import {
 import { formatDetachedJobInvoke } from '../skills/detached-job-path.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
 import { connectedOrchestrator } from '../orchestrator/orchestrator-ancestor.js';
-import { computerUseEnabled, type GithubGitAuthMode, type IssueSource } from '../store/app-settings.js';
+import {
+  computerUseEnabled,
+  loadAppSettings,
+  resolveProjectOutboundPolicy,
+  type GithubGitAuthMode,
+  type IssueSource,
+} from '../store/app-settings.js';
+import { announceAfterMerge } from '../git/agent-git-actions.js';
 import { formatComputerUseHint } from '../computer-use/computer-use.js';
 import type { DevPreview } from '../hook/dev-preview.js';
 import type { ActiveRun, Thread } from '../types/thread.js';
@@ -186,15 +193,16 @@ export function formatWorktreeDirective(
   lines.push(
     '- Sideboard git buttons send short phrases ("Commit and push.", "Ready for review.", "Merge PR.", …) with their meaning attached — act on them without asking. A named goal includes the watch-fix-push playbook.',
   );
+  // One settings read for the post setting and computer use.
+  const settings = loadAppSettings();
   if (existsSync(join(worktree, '.claude/skills/announce-on-x/SKILL.md'))) {
-    lines.push(
-      '- After a merge to the default branch succeeds, follow `.claude/skills/announce-on-x/SKILL.md` (`/announce-on-x`) before the turn ends. Post or skip each pull request that merge landed on the default branch. Do not schedule a catch-up.',
-    );
+    // Follows the project's post setting, like the merge prompt; post.mjs enforces it.
+    lines.push(`- ${announceAfterMerge(resolveProjectOutboundPolicy('post', repo, settings), 'a merge')}`);
   }
   lines.push(
     '',
     formatDevAccessHint(opts?.activeRuns) ?? 'Dev app: start it with `run_dev_script`.',
-    formatComputerUseHint(computerUseEnabled()),
+    formatComputerUseHint(computerUseEnabled(settings)),
     'Repo listeners: `/repo-listeners` (always available).',
     '',
   );
