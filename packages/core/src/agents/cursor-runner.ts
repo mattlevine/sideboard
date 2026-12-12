@@ -41,10 +41,11 @@ import {
   withCursorLocalHangGuards,
 } from './cursor-session.js';
 import {
+  classifyCursorStreamIdle,
   createCursorStreamToolProgress,
-  formatCursorStreamIdleAfterToolsError,
-  isCursorIdleAfterCompletedTool,
+  formatCursorStreamIdleError,
   noteCursorAgentEvent,
+  type CursorStreamIdleKind,
 } from './cursor-stream-cutoff.js';
 import { formatUnknownDetail } from './error-detail.js';
 import { slicedReadCustomToolConfig } from './sliced-file-read.js';
@@ -345,20 +346,21 @@ async function main(): Promise<number> {
       },
     });
     liveRun = run;
-    let streamIdle = false;
-    let streamIdleAfterTools = false;
+    // Set inside the onIdle callback, so keep TS from narrowing it to null.
+    let idleKind = null as CursorStreamIdleKind | null;
     try {
       for await (const msg of iterateUntilIdle(
         run.stream(),
         CURSOR_STREAM_IDLE_MS,
         () => {
-          streamIdle = true;
-          streamIdleAfterTools = isCursorIdleAfterCompletedTool(toolProgress);
+          idleKind = classifyCursorStreamIdle(toolProgress);
+          const failure = formatCursorStreamIdleError(idleKind, req.model);
+          // An early end fails the turn so the orchestrator resumes it once.
           emit({
             type: 'stderr',
-            data: streamIdleAfterTools
-              ? `Cursor run failed: ${formatCursorStreamIdleAfterToolsError(req.model)}`
-              : 'Cursor stream idle — finishing the turn (SDK stream did not close)',
+            data: failure
+              ? `Cursor run failed: ${failure}`
+              : 'Cursor stream idle after the reply — finishing the turn (SDK stream did not close)',
           });
           void cancelLiveRun();
         },
@@ -376,7 +378,7 @@ async function main(): Promise<number> {
       }
       stream.flush();
 
-      const result = streamIdle
+      const result = idleKind
         ? await Promise.race([
             run.wait(),
             new Promise<{ status: 'cancelled' }>((resolve) => {
@@ -384,7 +386,7 @@ async function main(): Promise<number> {
             }),
           ])
         : await run.wait();
-      if (streamIdleAfterTools) {
+      if (idleKind && idleKind !== 'after_reply') {
         return 2;
       }
       if (result.status === 'error') {
@@ -410,12 +412,9 @@ async function main(): Promise<number> {
         return 2;
       }
       // User stop / abort — not a failure for lastError.
-      if (result.status === 'cancelled') {
-        // Idle-cancel already logged stderr. A user stop is also `cancelled`
-        // but did not set streamIdle — that one is a clean exit.
-        if (streamIdle) return 1;
-        return 0;
-      }
+      // The reply was in when the stream went idle, so the idle-cancel is a
+      // finished turn, the same as a user stop.
+      if (result.status === 'cancelled') return 0;
 
       // Billed USD is not on the stream — pull getUsage when the account supports it.
       try {

@@ -1908,6 +1908,11 @@ export class Orchestrator {
           event: { type: 'stderr', data: retryNote },
         });
         const retryThread = this.requireThread(threadId);
+        if (retryThread.agent === 'cursor') {
+          // This respawn is the early end's one resume. If it fails too, the
+          // crash-continue below parks instead of resuming a second time.
+          this.crashContinued.set(threadId, (this.crashContinued.get(threadId) ?? 0) + 1);
+        }
         const prior = retryThread.messages.slice(0, -1);
         const retrySeed = isBrightsy
           ? buildBrightsySessionSeed(prior)
