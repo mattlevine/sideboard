@@ -4,9 +4,9 @@ import { AgentRpcClient } from './client.js';
 import {
   holdElapsedJobResult,
   holdElapsedTurnResult,
-  isLate,
+  LATE,
   LateJobDeltas,
-  raceDeadline,
+  withDeadline,
 } from './hold.js';
 import type { AgentRpcConnect } from './metadata.js';
 import { AGENT_RPC_CALL_GUARD_MS, AGENT_RPC_HOLD_CLIENT_GUARD_MS } from './protocol.js';
@@ -193,49 +193,39 @@ export function createPilotRpcExecutors(
   const callGuardMs = opts.callGuardMs ?? AGENT_RPC_CALL_GUARD_MS;
   const lateDeltas = new LateJobDeltas();
 
+  /** A held wait: bounded by the hold guard, and still running when late. */
+  type Held = {
+    onLate: (pending: Promise<unknown>) => unknown;
+    onTime?: (result: unknown) => unknown;
+  };
+
   /**
    * Every call is bounded here, on this process's timers, so a late reply
    * (desktop stalled, Mac asleep) never surfaces as a transport timeout. A
    * held wait past its guard returns `stillRunning: true`.
    */
-  const call = async (method: string, args: Record<string, unknown>): Promise<string> => {
+  const call = async (
+    method: string,
+    args: Record<string, unknown>,
+    held?: Held,
+  ): Promise<string> => {
     try {
       const pending = client.call(method, args);
-      if (method === 'job.wait') {
-        const id = typeof args.id === 'string' ? args.id.trim() : '';
-        const raced = await raceDeadline(pending, holdGuardMs);
-        if (isLate(raced)) {
-          lateDeltas.keep(id, pending as Promise<{ delta?: string }>);
-          return jsonToolResult(holdElapsedJobResult(id));
-        }
-        const result = raced as { delta?: unknown };
-        return jsonToolResult(
-          typeof result?.delta === 'string'
-            ? lateDeltas.merge(id, result as { delta: string })
-            : raced,
-        );
-      }
-      if (method === 'turn.wait') {
-        const raced = await raceDeadline(pending, holdGuardMs);
-        if (isLate(raced)) {
-          void pending.catch(() => undefined);
-          const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
-          return jsonToolResult(holdElapsedTurnResult(ref));
-        }
-        return jsonToolResult(raced);
-      }
-      const raced = await raceDeadline(pending, callGuardMs);
-      if (isLate(raced)) {
-        void pending.catch(() => undefined);
-        throw new Error(`Sideboard did not answer ${method} within ${callGuardMs / 1000}s`);
-      }
-      return jsonToolResult(raced);
+      const guardMs = held ? holdGuardMs : callGuardMs;
+      const result = await withDeadline(pending, guardMs);
+      if (result !== LATE) return jsonToolResult(held?.onTime ? held.onTime(result) : result);
+      if (held) return jsonToolResult(held.onLate(pending));
+      throw new Error(`Sideboard did not answer ${method} within ${guardMs / 1000}s`);
     } catch (err) {
       return jsonToolError(err);
     }
   };
-  const callJob = (method: string, args: Record<string, unknown>): Promise<string> =>
-    call(method, { ...args, cwd: opts.cwd });
+  const callJob = (
+    method: string,
+    args: Record<string, unknown>,
+    held?: Held,
+  ): Promise<string> => call(method, { ...args, cwd: opts.cwd }, held);
+  const trimmed = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
   const threadId = opts.threadId?.trim() || undefined;
   return {
@@ -249,7 +239,14 @@ export function createPilotRpcExecutors(
       waitToolCallId =
         typeof context?.toolCallId === 'string' ? context.toolCallId : undefined;
       try {
-        return await callJob('job.wait', args);
+        const id = trimmed(args.id);
+        return await callJob('job.wait', args, {
+          onLate: (pending) => {
+            lateDeltas.keep(id, pending);
+            return holdElapsedJobResult(id);
+          },
+          onTime: (result) => lateDeltas.merge(id, result),
+        });
       } finally {
         waitToolCallId = prev;
       }
@@ -261,7 +258,9 @@ export function createPilotRpcExecutors(
       waitToolCallId =
         typeof context?.toolCallId === 'string' ? context.toolCallId : undefined;
       try {
-        return await call('turn.wait', args);
+        return await call('turn.wait', args, {
+          onLate: () => holdElapsedTurnResult(trimmed(args.ref)),
+        });
       } finally {
         waitToolCallId = prev;
       }

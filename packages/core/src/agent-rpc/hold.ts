@@ -7,31 +7,26 @@
 import type { WaitForJobResult } from '../mcp/wait-for-job.js';
 import type { WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 
-const LATE = Symbol('late');
+/** What `withDeadline` resolves to when `pending` missed the deadline. */
+export const LATE = Symbol('late');
 
 /**
  * Resolve with `pending`, or with `LATE` once `ms` passes. A rejection from
- * `pending` before the deadline still rejects.
+ * `pending` before the deadline still rejects; one after it is dropped.
  */
-export async function raceDeadline<T>(
-  pending: Promise<T>,
-  ms: number,
-): Promise<T | typeof LATE> {
+export async function withDeadline<T>(pending: Promise<T>, ms: number): Promise<T | typeof LATE> {
+  pending.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       pending,
       new Promise<typeof LATE>((resolve) => {
-        timer = setTimeout(() => resolve(LATE), Math.max(0, ms));
+        timer = setTimeout(() => resolve(LATE), ms);
       }),
     ]);
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
   }
-}
-
-export function isLate(value: unknown): value is typeof LATE {
-  return value === LATE;
 }
 
 /**
@@ -53,15 +48,21 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
     const remaining = deadline - Date.now();
     if (remaining <= 0) return last;
     const pending = opts.slice(Math.min(opts.sliceMs, remaining));
-    const raced = await raceDeadline(pending, remaining);
-    if (isLate(raced)) {
+    const result = await withDeadline(pending, remaining);
+    if (result === LATE) {
       opts.onLate?.(pending);
       return last;
     }
-    last = raced;
+    last = result;
     if (!last.stillRunning) return last;
     opts.onProgress(last);
   }
+}
+
+function deltaOf(result: unknown): string | undefined {
+  if (!result || typeof result !== 'object') return undefined;
+  const delta = (result as { delta?: unknown }).delta;
+  return typeof delta === 'string' ? delta : undefined;
 }
 
 /**
@@ -72,10 +73,10 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
 export class LateJobDeltas {
   private readonly carried = new Map<string, string>();
 
-  keep(key: string, pending: Promise<{ delta?: string }>): void {
-    void pending.then(
+  keep(key: string, pending: Promise<unknown>): void {
+    pending.then(
       (result) => {
-        const delta = result.delta ?? '';
+        const delta = deltaOf(result);
         if (!delta) return;
         const prev = this.carried.get(key);
         this.carried.set(key, prev ? `${prev}\n${delta}` : delta);
@@ -84,12 +85,13 @@ export class LateJobDeltas {
     );
   }
 
-  /** Prepend carried lines to `result.delta` and forget them. */
-  merge<T extends { delta: string }>(key: string, result: T): T {
+  /** Prepend carried lines to `result.delta` and forget them. A result without a string delta passes through. */
+  merge<T>(key: string, result: T): T {
+    const delta = deltaOf(result);
     const carried = this.carried.get(key);
-    if (!carried) return result;
+    if (delta === undefined || !carried) return result;
     this.carried.delete(key);
-    return { ...result, delta: result.delta ? `${carried}\n${result.delta}` : carried };
+    return { ...result, delta: delta ? `${carried}\n${delta}` : carried };
   }
 }
 

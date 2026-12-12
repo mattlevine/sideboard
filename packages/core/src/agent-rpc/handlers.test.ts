@@ -231,7 +231,7 @@ describe('held waits return within the hold', () => {
         new Promise<WaitForJobResult>((resolve) => setTimeout(() => resolve(running(id, 'x')), 200)),
     );
     const started = Date.now();
-    const result = await handleJobWait({ id: 'pack', cwd: '/work' }, ctx, waitFn, { holdMs });
+    const result = await handleJobWait({ id: 'overrun', cwd: '/work' }, ctx, waitFn, { holdMs });
     const elapsed = Date.now() - started;
     expect(result.stillRunning).toBe(true);
     expect(elapsed).toBeGreaterThanOrEqual(holdMs - 5);
@@ -263,7 +263,7 @@ describe('held waits return within the hold', () => {
         new Promise<WaitForJobResult>((resolve) => setTimeout(() => resolve(running(id)), 45_000)),
     );
     let settled: WaitForJobResult | undefined;
-    void handleJobWait({ id: 'pack', cwd: '/work' }, ctx, waitFn).then((r) => {
+    void handleJobWait({ id: 'hold-max', cwd: '/work' }, ctx, waitFn).then((r) => {
       settled = r;
     });
     await vi.advanceTimersByTimeAsync(AGENT_RPC_JOB_HOLD_MAX_MS - 1);

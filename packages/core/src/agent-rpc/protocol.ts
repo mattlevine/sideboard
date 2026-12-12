@@ -16,7 +16,7 @@ export const AGENT_RPC_JOB_SLICE_MS = 10_000;
  * After that the hook returns `stillRunning: true` on its own, so the model
  * calls again instead of seeing a transport timeout.
  */
-export const AGENT_RPC_HOLD_REPLY_MARGIN_MS = 10_000;
+const AGENT_RPC_HOLD_REPLY_MARGIN_MS = 10_000;
 /** Hook-side bound on `job.wait` / `turn.wait`: the hold plus the reply margin. */
 export const AGENT_RPC_HOLD_CLIENT_GUARD_MS =
   AGENT_RPC_JOB_HOLD_MAX_MS + AGENT_RPC_HOLD_REPLY_MARGIN_MS;

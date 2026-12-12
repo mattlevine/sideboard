@@ -166,7 +166,7 @@ export type JobWaitFn = (
 ) => Promise<WaitForJobResult>;
 
 /** Test seam: a shorter hold than `AGENT_RPC_JOB_HOLD_MAX_MS`. */
-export type HoldOptions = { holdMs?: number };
+type HoldOptions = { holdMs?: number };
 
 const lateJobDeltas = new LateJobDeltas();
 
