@@ -172,7 +172,7 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
             post(rpcError(effect.id, 'Message sending denied'));
             continue;
           }
-          void window.sideboard.sendToThread(threadId, effect.text).then(
+          void window.sideboard.sendMcpAppMessage(threadId, effect.text).then(
             () => post(rpcResult(effect.id, {})),
             () => post(rpcError(effect.id, 'Message sending denied')),
           );
@@ -217,7 +217,7 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
             },
           );
         } else if (effect.type === 'legacy-chat' && threadId) {
-          void window.sideboard.sendToThread(threadId, effect.text);
+          void window.sideboard.sendMcpAppMessage(threadId, effect.text);
         } else if (effect.type === 'legacy-link') {
           void window.sideboard.openExternal(effect.url);
         }

@@ -37,6 +37,12 @@ export function chatAncestors(
   return [...out];
 }
 
+/** The PR number in a selector (a PR URL or a bare number), or null for a branch name. */
+function prNumberOf(selector: string | null): number | null {
+  const m = /\/pulls?\/(\d+)/.exec(selector ?? '') ?? /^#?(\d+)$/.exec(selector?.trim() ?? '');
+  return m ? Number(m[1]) : null;
+}
+
 /**
  * The `merge_gate` call for one chat: the project's merge setting, the
  * person's requests, and the PR as the forge reports it now. `fetchPr` is a
@@ -53,7 +59,8 @@ export async function runMergeGate(
 ): Promise<MergeGateResult & { pr: number }> {
   const cwd = thread.worktreePath?.trim();
   if (!cwd) throw new Error('merge_gate runs in a worktree chat.');
-  const selector = opts.pr ? String(opts.pr) : resolvePrSelector(thread);
+  const own = resolvePrSelector(thread);
+  const selector = opts.pr ? String(opts.pr) : own;
   if (!selector) throw new Error('No pull request linked to this chat. Pass pr.');
   const pr = await (opts.fetchPr ?? fetchMergePr)(cwd, selector);
   if (!pr) throw new Error(`Could not read PR ${selector} from the forge. Do not merge; try merge_gate again.`);
@@ -61,7 +68,13 @@ export async function runMergeGate(
   const result = mergeGate({
     policy,
     // Only Ask reads grants, so only Ask needs the orchestrator chain.
-    chat: { id: thread.id, repoPath: thread.repoPath ?? null, ancestors: policy === 'ask' ? chatAncestors(thread) : [] },
+    chat: {
+      id: thread.id,
+      repoPath: thread.repoPath ?? null,
+      ancestors: policy === 'ask' ? chatAncestors(thread) : [],
+      // With no pr, the PR read is this chat's own. Otherwise compare with its linked PR.
+      ownPr: opts.pr ? prNumberOf(own) : pr.number,
+    },
     pr,
     worktreePath: cwd,
     home: opts.home,

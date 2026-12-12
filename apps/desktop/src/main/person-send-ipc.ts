@@ -20,6 +20,11 @@ export function registerPersonSendIpc(orch: Orchestrator): void {
     recordPersonSend(orch.getThread(ref), prompt);
     return orch.send(ref, prompt, { followUp: followUpBehavior() });
   });
+  // An embedded MCP App's chat message is not the person: it records nothing,
+  // so an app cannot answer a draft (Post, Upload, Merge) or grant a merge.
+  ipcMain.handle('sendMcpAppMessage', (_e, ref: string, prompt: string) =>
+    orch.send(ref, prompt, { followUp: followUpBehavior() }),
+  );
   ipcMain.handle('askGit', (_e, ref: string, action: AgentGitAction) => {
     if (action === 'merge') recordPersonMergeButton(orch.getThread(ref));
     return orch.askGit(ref, action);

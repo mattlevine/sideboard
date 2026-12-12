@@ -19,13 +19,21 @@ import { outboundDraftsPath, outboundDraftView, readOutboundDrafts, recordOutbou
 describe('personMergeRequest', () => {
   it.each([
     ['merge', []],
+    ['merge 547', [547]],
+    ['ok merge it', []],
+    ['yes, merge 547 and 548', [547, 548]],
+    ['merge #12', [12]],
+    ['go ahead and merge', []],
     ['Merge PR.', []],
     ['Merge PR into dev.', []],
     ['ok, merge 547', [547]],
+    ['merge 547, 548', [547, 548]],
     ['merge #547 and #548 please', [547, 548]],
     ['Looks good. Merge it.', []],
-    ['review and merge https://github.com/o/r/pull/12', [12]],
+    ['merge https://github.com/o/r/pull/12', [12]],
     ['can you merge 9?', [9]],
+    ['you can merge PR 12 when CI is green', [12]],
+    ['merge after 3 reviews', []],
   ])('%s asks to merge', (text, prs) => {
     expect(personMergeRequest(text)).toEqual({ prs });
   });
@@ -41,6 +49,15 @@ describe('personMergeRequest', () => {
     'Why was 547 merged?',
     'the merge_gate tool',
     'Commit and push.',
+    'Hold the merge for now',
+    'skip the merge',
+    'fix the merge gate tests',
+    'merge the two helpers into one file',
+    'merge sort is slow',
+    'Review the merge step in PR 12',
+    'review and merge https://github.com/o/r/pull/12',
+    'Is this merge-ready?',
+    'wait on the merge until Monday',
   ])('%s does not', (text) => {
     expect(personMergeRequest(text)).toBeNull();
   });
@@ -62,7 +79,7 @@ const PR: MergePr = {
 describe('mergeGate', () => {
   let home: string;
   const now = new Date('2026-12-11T12:00:00Z');
-  const worker: MergeGateChat = { id: 'worker', repoPath: '/repo/app', ancestors: ['orch'] };
+  const worker: MergeGateChat = { id: 'worker', repoPath: '/repo/app', ancestors: ['orch'], ownPr: 7 };
   const wt = () => join(home, 'wt');
   const gate = (over: Partial<Parameters<typeof mergeGate>[0]> = {}) =>
     mergeGate({ policy: 'ask', chat: worker, pr: PR, worktreePath: wt(), home, now, ...over });
@@ -120,15 +137,24 @@ describe('mergeGate', () => {
     expect(gate({ pr: { ...PR, headSha: 'bbb' } }).action).toBe('refuse');
   });
 
-  it('a merge the person typed in the worker chat passes without asking', () => {
+  it('a merge the person typed in the worker chat passes for that chat’s own PR only', () => {
     person({ id: 'worker', repoPath: '/repo/app' }, 'merge');
     expect(gate().action).toBe('merge');
+    expect(gate({ pr: { ...PR, number: 8 } }).action).toBe('ask');
   });
 
-  it('"merge 7" in the orchestrator chat passes for PR 7 only', () => {
-    person({ id: 'orch' }, 'merge 7');
+  it('"merge 7" in the orchestrator chat passes for PR 7 in its project only', () => {
+    person({ id: 'orch', repoPath: '/repo/app' }, 'merge 7');
     expect(gate().action).toBe('merge');
     expect(gate({ pr: { ...PR, number: 8 } }).action).toBe('ask');
+    // Same number, another project's worker under the same orchestrator.
+    expect(gate({ chat: { ...worker, repoPath: '/repo/other' } }).action).toBe('ask');
+  });
+
+  it('"merge 7" in a Global orchestrator covers PR 7 of the workers under it', () => {
+    person({ id: 'orch', repoPath: '__global__' }, 'merge 7');
+    expect(gate().action).toBe('merge');
+    expect(gate({ chat: { ...worker, ancestors: [] } }).action).toBe('ask');
   });
 
   it('a bare "merge" in the orchestrator chat covers its workers’ ready PRs', () => {
@@ -143,7 +169,7 @@ describe('mergeGate', () => {
   it('a PR named from another chat in the same project passes; another project asks', () => {
     person({ id: 'sibling', repoPath: '/repo/app' }, 'merge #7');
     expect(gate({ chat: { ...worker, ancestors: [] } }).action).toBe('merge');
-    expect(gate({ chat: { id: 'w2', repoPath: '/repo/other', ancestors: [] } }).action).toBe('ask');
+    expect(gate({ chat: { id: 'w2', repoPath: '/repo/other', ancestors: [], ownPr: null } }).action).toBe('ask');
   });
 
   it('a grant expires after an hour', () => {

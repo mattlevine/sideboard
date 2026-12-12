@@ -334,7 +334,10 @@ export interface IpcApi
   adopt(input: AdoptInput): Promise<Thread>;
   listConductor(): Promise<ConductorWorkspace[]>;
   adoptFromConductor(workspaceId: string): Promise<Thread>;
+  /** The person's own message (composer, Needs you, git buttons): records draft answers and merge requests. */
   sendToThread(threadRef: string, prompt: string): Promise<Thread>;
+  /** A message an embedded MCP App sends into the chat. Never counts as the person (records nothing). */
+  sendMcpAppMessage(threadRef: string, prompt: string): Promise<Thread>;
   answerToolPermission(id: string, decision: 'allow' | 'deny' | 'allow_session'): Promise<boolean>;
   /** Edit the text of a not-yet-started queued message. */
   editQueuedMessage(threadRef: string, index: number, text: string): Promise<Thread>;

@@ -15,10 +15,14 @@
  * (`runPhonePrompt` in `remote/listen.ts`). Never from `Orchestrator.send`,
  * so an orchestrator's `ask_git merge` or `send_to_chat` grants nothing. A
  * grant lasts `MERGE_GRANT_MS` and covers:
- * - the chat it was typed in (its own PR, or the PRs it names);
- * - chats under it (an orchestrator's workers): the PRs it names, or with no
- *   number, each worker's PR that is ready (not a draft, no failing check);
- * - any chat in the same project, for a PR it names by number.
+ * - the chat it was typed in (a bare "merge": that chat's own PR; or the PRs it names);
+ * - chats under it (an orchestrator's workers, and its quota continuations count
+ *   as the same orchestrator): with no number, each worker's PR that is ready
+ *   (not a draft, no failing check);
+ * - any chat in the same project, for a PR it names by number. A Global
+ *   orchestrator has no project, so its numbers cover the workers under it.
+ *
+ * An embedded MCP App's messages use their own IPC and grant nothing.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -26,6 +30,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalizeRepoPath, getPrCiChecks, getPrDetails } from '../git/worktree.js';
 import { isPlanQuestionAnswersMessage, pickedAnswerLines } from '../plan/ask-user.js';
+import { GLOBAL_WORKSPACE_ID } from './orchestrator-thread.js';
 import type { PrCheckRun } from '../types/thread.js';
 import {
   OUTBOUND_DRAFT_ASKS,
@@ -58,36 +63,54 @@ export interface MergeGrant {
 
 // ── What the person said ───────────────────────────────────────────────────
 
-/** A word just before "merge" that turns it down: "don't merge", "no need to merge". */
-const NEGATION = /\b(?:don[’']?t|do not|never|not|no|without|won[’']?t|shouldn[’']?t|can[’']?t|stop|hold off(?: on)?)\b/i;
-/** "merge" as a branch operation, not a pull request: "merge main into", "merge conflicts". */
-const BRANCH_MERGE = /^merge\s+(?:in\s+)?(?:the\s+)?(?:latest\s+)?(?:remote branch|conflicts?\b|(?:origin\/|upstream\/)?(?:main|master|develop|trunk)\b|from\b|upstream\b)/i;
-/** A question about what happened, not a request: "did you merge it?". */
-const PAST_QUESTION = /^(?:did|was|were|has|have|had|is|are|why|what|when|who|how|where)\b[^?]*\?$/i;
+/** Words that may come before the verb in an instruction: "ok merge", "go ahead and merge", "can you merge". */
+const LEAD = /^(?:(?:ok(?:ay)?|yes|please|then|go ahead and|can you|you can)[\s,]+)*/i;
+/** A list of PR numbers: "547", "#12", "547, 548", "547 and 548". */
+const NUMBER_LIST = String.raw`#?\d{1,6}(?:\s*(?:,|and|&)\s*#?\d{1,6})*`;
+/** What may follow the verb: a pull request, a number list, a PR link, or a pronoun. */
+const OBJECT = String.raw`(?:it|them|both|all|this(?:\s+one)?|that(?:\s+one)?|(?:the\s+|this\s+|that\s+|my\s+)?(?:prs?|pull\s+requests?)(?:\s+${NUMBER_LIST})?(?:\s+into\s+\S+)?|${NUMBER_LIST}|https?:\/\/\S+\/pulls?\/\d+\S*)`;
+/** What may close the instruction: "now", "please", or a condition ("when green", "after 3 reviews"). */
+const TAIL = String.raw`(?:\s+(?:now|please|too|for me|(?:when|once|after|if|as soon as|and|then)\b.*))?`;
+const INSTRUCTION = new RegExp(String.raw`^merge(?:\s+${OBJECT})?${TAIL}\s*[.!?;]?$`, 'i');
+
+/** Clauses: sentences, lines, and comma clauses that start with a word ("yes, merge 547"; not "547, 548"). */
+function clauses(message: string): string[] {
+  return message
+    .split(/(?<=[.!?;])\s+|\n+|,\s*(?=[a-z])/i)
+    .map((c) => c.trim())
+    .filter(Boolean);
+}
+
+/** The PRs an instruction names: `#n`, `PR n`, `/pull/n`, or the number list right after the verb. */
+function namedPrs(instruction: string): number[] {
+  const out: number[] = [];
+  const list = new RegExp(String.raw`^merge\s+(?:(?:the\s+)?(?:prs?|pull\s+requests?)\s+)?(${NUMBER_LIST})`, 'i').exec(instruction);
+  if (list) for (const n of list[1]!.matchAll(/\d+/g)) out.push(Number(n[0]));
+  for (const m of instruction.matchAll(/#(\d{1,6})\b|\bprs?\s*#?(\d{1,6})\b|\/pulls?\/(\d+)/gi)) {
+    out.push(Number(m[1] ?? m[2] ?? m[3]));
+  }
+  return out;
+}
 
 /**
  * Whether the person's message asks to merge, and which PRs it names. Null
- * when it does not ask. "merge", "merge 547 and 548", "ok merge #12",
- * "Merge PR." all ask; "don't merge yet", "merge main into this branch",
- * and "did you merge?" do not. A number in a clause that asks to merge is a
- * PR it names: a stray number only narrows the request, so the gate asks.
+ * when it does not ask. "merge" counts only as an instruction: at the start of
+ * a clause, after at most ok / yes / please / then / go ahead and / can you /
+ * you can, followed by nothing, a pull request, PR numbers, a link, a
+ * pronoun, or a condition. So "merge", "merge 547", "ok merge it",
+ * "yes, merge 547 and 548", "merge #12", and "go ahead and merge" ask; "don't
+ * merge", "hold the merge", "merge main into this branch", "merge sort is
+ * slow", and "did you merge?" do not.
  */
 export function personMergeRequest(message: string): { prs: number[] } | null {
   if (!/merge/i.test(message)) return null;
   const prs = new Set<number>();
   let asked = false;
-  for (const m of message.matchAll(/\/pull\/(\d+)/g)) prs.add(Number(m[1]));
-  for (const sentence of message.match(/[^.!?;\n]+[.!?;]?/g) ?? []) {
-    const clause = sentence.trim();
-    if (PAST_QUESTION.test(clause)) continue;
-    for (const hit of clause.matchAll(/\bmerge\b/gi)) {
-      const at = hit.index ?? 0;
-      const before = clause.slice(0, at).split(/\s+/).filter(Boolean).slice(-3).join(' ');
-      const after = clause.slice(at);
-      if (NEGATION.test(before) || BRANCH_MERGE.test(after) || /^merge[- ]conflict/i.test(after)) continue;
-      asked = true;
-      for (const n of after.matchAll(/#?\b(\d{1,6})\b/g)) prs.add(Number(n[1]));
-    }
+  for (const clause of clauses(message)) {
+    const instruction = clause.replace(LEAD, '');
+    if (!INSTRUCTION.test(instruction)) continue;
+    asked = true;
+    for (const n of namedPrs(instruction)) prs.add(n);
   }
   if (!asked) return null;
   return { prs: [...prs].filter((n) => n > 0).sort((a, b) => a - b) };
@@ -160,7 +183,13 @@ export function recordPersonMergeRequest(
 // ── The gate ───────────────────────────────────────────────────────────────
 
 /** The chat asking to merge: its id, project, and the chats above it (orchestrators), nearest first. */
-export type MergeGateChat = { id: string; repoPath: string | null; ancestors: string[] };
+export type MergeGateChat = {
+  id: string;
+  repoPath: string | null;
+  ancestors: string[];
+  /** This chat's own linked PR, when known. A bare "merge" typed here covers only that one. */
+  ownPr: number | null;
+};
 
 /** The pull request about to merge, as the forge reports it now. */
 export type MergePr = MergeDraftFacts & { number: number; repo: string; headSha: string; isDraft: boolean };
@@ -198,9 +227,16 @@ function findMergeGrant(
     if (!(Date.parse(grant.expiresAt) > now.getTime())) continue;
     const named = grant.prs.length > 0;
     if (named && !grant.prs.includes(pr.number)) continue;
-    if (grant.chatId === chat.id) return grant;
-    if (chat.ancestors.includes(grant.chatId) && (named || isReady(pr))) return grant;
-    if (named && samePath(grant.repoPath, chat.repoPath)) return grant;
+    if (grant.chatId === chat.id) {
+      if (named || chat.ownPr === pr.number) return grant;
+      continue;
+    }
+    // A named PR must be in this chat's project. A Global orchestrator spans
+    // projects, so its numbers cover only the workers under it.
+    const sameRepo = samePath(grant.repoPath, chat.repoPath);
+    const above = chat.ancestors.includes(grant.chatId);
+    if (named && (sameRepo || (above && grant.repoPath === GLOBAL_WORKSPACE_ID))) return grant;
+    if (!named && above && isReady(pr)) return grant;
   }
   return null;
 }

@@ -154,6 +154,7 @@ const api: IpcApi = {
   listConductor: () => ipcRenderer.invoke('listConductor'),
   adoptFromConductor: (workspaceId) => ipcRenderer.invoke('adoptFromConductor', workspaceId),
   sendToThread: (threadRef, prompt) => ipcRenderer.invoke('sendToThread', threadRef, prompt),
+  sendMcpAppMessage: (threadRef, prompt) => ipcRenderer.invoke('sendMcpAppMessage', threadRef, prompt),
   answerToolPermission: (id, decision) =>
     ipcRenderer.invoke('answerToolPermission', id, decision),
   editQueuedMessage: (threadRef, index, text) =>
