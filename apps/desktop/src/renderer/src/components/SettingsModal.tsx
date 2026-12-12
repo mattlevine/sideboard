@@ -45,6 +45,7 @@ import { emptyPublicIntegrations } from '../lib/optional-services';
 import { agentKindLabel, isAcpHarness } from '../lib/agent-kind-label';
 import { orchestratorDefaultsFromSettings } from '../lib/thread-defaults';
 import { ComputerUseSetting } from './ComputerUseSetting';
+import { SettingsSwitchRow } from './SettingsSwitchRow';
 import { TicketAssignSetting } from './TicketAssignSetting';
 import { RepoListenersSetting } from './RepoListenersSetting';
 import { ConnectorsSettings } from './ConnectorsSettings';
@@ -1949,6 +1950,13 @@ export function SettingsModal({
                   </div>
                 </div>
                 <ComputerUseSetting on={Boolean(advanced.computerUse)} disabled={busy} onToggle={() => void saveAdvancedPatch({ computerUse: !advanced.computerUse })} />
+                <SettingsSwitchRow
+                  title="Review on a different agent"
+                  hint="Review runs on another installed, signed-in agent than the one that wrote the changes (Claude → Codex, others → Claude). With no other agent, it stays on the same one and says so. On by default."
+                  on={advanced.crossAgentReview !== false}
+                  disabled={busy}
+                  onToggle={() => void saveAdvancedPatch({ crossAgentReview: advanced.crossAgentReview === false })}
+                />
 
                 <div className="settings-section">
                   <div className="settings-toggle-row">
