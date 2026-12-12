@@ -60,6 +60,7 @@ import { SettingsModal, type SettingsNavId } from './components/SettingsModal';
 import { PanelResizeHandle } from './components/PanelResizeHandle';
 import { TeamToastStack, type TeamToastItem } from './components/TeamToast';
 import { GLOBAL_WORKSPACE_ID, isGlobalThread } from './lib/global-workspace';
+import { isSettingsProjectPath } from './components/project-settings-scope';
 import { useScheduleThis } from './lib/use-schedule-this';
 import { normalizePreviewUrl } from './lib/preview-url';
 import { readSidebarPref, readSidebarWidth, writeSidebarWidth } from './lib/left-sidebar-prefs';
@@ -328,6 +329,8 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   settingsOpenRef.current = settingsOpen;
   const [settingsInitialNav, setSettingsInitialNav] = useState<SettingsNavId>('agents');
+  /** Repo path when Settings opens on one project (sidebar project gear). */
+  const [settingsInitialProject, setSettingsInitialProject] = useState<string | null>(null);
   /** Settings → Advanced → Show cost (when available) (default off). */
   const [showCost, setShowCost] = useState(false);
   /** Settings → Agents → Follow-up behavior (default steer). */
@@ -1258,6 +1261,10 @@ export function App() {
             }}
             onToggleSidebar={toggleLeftSidebar}
             onOpenSettings={() => setSettingsOpen(true)}
+            onOpenProjectSettings={(repoPath) => {
+              setSettingsInitialProject(repoPath);
+              setSettingsOpen(true);
+            }}
             historyNav={chatNav.buttons}
           />
           <PanelResizeHandle
@@ -1591,6 +1598,14 @@ export function App() {
       {settingsOpen && (
         <SettingsModal
           initialNav={settingsInitialNav}
+          initialProject={settingsInitialProject}
+          sidebarProjectPaths={[
+            ...new Set(
+              threads
+                .map((t) => t.repoPath)
+                .filter((p) => isSettingsProjectPath(p, GLOBAL_WORKSPACE_ID)),
+            ),
+          ].sort()}
           archived={archived}
           onRestoreArchived={(id) => {
             void window.sideboard.restoreThread(id).then(() => {
@@ -1624,6 +1639,7 @@ export function App() {
           onOpenArchived={(id) => {
             setSettingsOpen(false);
             setSettingsInitialNav('agents');
+            setSettingsInitialProject(null);
             openThread(id);
           }}
           onSettingsChange={(s) => {
@@ -1639,6 +1655,7 @@ export function App() {
           onClose={() => {
             setSettingsOpen(false);
             setSettingsInitialNav('agents');
+            setSettingsInitialProject(null);
           }}
         />
       )}

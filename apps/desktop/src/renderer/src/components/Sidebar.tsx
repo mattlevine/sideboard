@@ -64,6 +64,8 @@ interface Props {
   /** Back / Forward between chats, beside the toggle. */
   historyNav?: ReactNode;
   onOpenSettings?: () => void;
+  /** Open Settings → Projects at this repo (the gear on a project header). */
+  onOpenProjectSettings?: (repoPath: string) => void;
   worktreeSort?: WorktreeSortMode;
   onWorktreeSortChange?: (mode: WorktreeSortMode) => void;
   ownership?: BoardOwnershipFilter;
@@ -118,6 +120,7 @@ export function Sidebar({
   onToggleSidebar,
   historyNav,
   onOpenSettings,
+  onOpenProjectSettings,
   worktreeSort = DEFAULT_WORKTREE_SORT,
   onWorktreeSortChange,
   ownership = 'all',
@@ -633,6 +636,17 @@ export function Sidebar({
                     {repoName(path)}
                   </span>
                 </button>
+                {onOpenProjectSettings && (
+                  <button
+                    type="button"
+                    className="icon-btn workspace-settings-btn"
+                    title={`${repoName(path)} settings`}
+                    aria-label={`${repoName(path)} settings`}
+                    onClick={() => onOpenProjectSettings(path)}
+                  >
+                    <span className="sidebar-footer-icon gear" aria-hidden />
+                  </button>
+                )}
                 {onRemoveWorkspace && (
                   <button
                     type="button"

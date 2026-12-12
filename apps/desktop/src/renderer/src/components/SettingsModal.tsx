@@ -25,6 +25,7 @@ import {
 } from '@sideboard/history-retention';
 import { ORCHESTRATOR_AGENT_KINDS } from '@sideboard/orchestrator-capable';
 import {
+  DEFAULT_OUTBOUND_POLICY,
   normalizeOutboundPolicy,
   outboundPolicyFor,
   type OutboundDraftKind,
@@ -58,6 +59,16 @@ import { RemoteSettings } from './RemoteSettings';
 import { AgentOptionsPicker } from './AgentOptionsPicker';
 import { SettingsHistorySearch } from './SettingsHistorySearch';
 import { parseThinkingEffort, thinkingEffortLabel } from './ThinkingEffortChip';
+import {
+  envKeyProject,
+  OUTBOUND_POLICY_LABELS,
+  projectDialOverrides,
+  projectDialSummary,
+  projectEnvKeys,
+  projectEnvPrefix,
+  samePath,
+  withProjectPaths,
+} from './project-settings-scope';
 
 export type SettingsNavId =
   | 'agents'
@@ -185,17 +196,28 @@ function OutboundPolicyField({
   policy,
   busy,
   onChange,
+  onReset,
 }: {
   kind: OutboundDraftKind;
   policy: OutboundPolicy;
   busy?: boolean;
   onChange: (policy: OutboundPolicy) => void;
+  /** Return this kind to the default every project starts with. */
+  onReset: () => void;
 }) {
   const field = OUTBOUND_FIELDS[kind];
+  const overridden = policy !== DEFAULT_OUTBOUND_POLICY;
   return (
-    <>
-      <label className="settings-field" style={{ marginTop: '0.85rem' }}>
-        {field.label}
+    <div className="settings-dial-field">
+      <label className="settings-field">
+        <span className="settings-dial-label">
+          {field.label}
+          {overridden ? (
+            <span className="settings-override-tag" title="This project differs from the default">
+              Changed
+            </span>
+          ) : null}
+        </span>
         <select
           className="settings-post-policy"
           value={policy}
@@ -205,20 +227,33 @@ function OutboundPolicyField({
             if (next) onChange(next);
           }}
         >
-          <option value="ask">Ask first</option>
+          <option value="ask">Ask first{policy === 'ask' ? '' : ' (default)'}</option>
           <option value="allow">Allow</option>
           <option value="never">Never</option>
         </select>
       </label>
-      <p className="settings-hint">{field[policy]}</p>
-    </>
+      <p className="settings-hint">
+        {field[policy]}
+        {overridden ? (
+          <>
+            {' '}
+            <button type="button" className="settings-link" disabled={busy} onClick={onReset}>
+              Reset to {OUTBOUND_POLICY_LABELS[DEFAULT_OUTBOUND_POLICY]}
+            </button>
+          </>
+        ) : null}
+      </p>
+    </div>
   );
 }
 
+/** Settings → Projects → one project: everything that applies only to this repo. */
 function ProjectProfileCard({
   workspace,
   notesDraft,
   reviewLabelDraft,
+  accountNotes,
+  envKeys,
   busy,
   onNotesChange,
   onNotesFocus,
@@ -228,67 +263,133 @@ function ProjectProfileCard({
   onReviewLabelBlur,
   outbound,
   onOutboundChange,
+  onOpenAgents,
+  onOpenEnvironment,
 }: {
   workspace: Workspace;
   notesDraft: string;
   reviewLabelDraft: string;
+  /** Account context (Settings → Agents), which project context adds to. */
+  accountNotes: string;
+  /** This project's `PREFIX_` env keys. */
+  envKeys: string[];
   busy?: boolean;
   outbound: OutboundPolicies | undefined;
-  onOutboundChange: (kind: OutboundDraftKind, policy: OutboundPolicy) => void;
+  /** A policy sets that kind; `null` returns it to the default. */
+  onOutboundChange: (patch: Partial<Record<OutboundDraftKind, OutboundPolicy | null>>) => void;
   onNotesChange: (notes: string) => void;
   onNotesFocus: () => void;
   onNotesBlur: () => void;
   onReviewLabelChange: (label: string) => void;
   onReviewLabelFocus: () => void;
   onReviewLabelBlur: () => void;
+  onOpenAgents: () => void;
+  onOpenEnvironment: () => void;
 }) {
+  const overrides = projectDialOverrides({ outbound }).length;
   return (
-    <div className="settings-section settings-section-card">
-      <div className="settings-section-title">{workspace.name}</div>
-      <p className="settings-hint">{workspace.path}</p>
-      <label className="settings-field" style={{ marginTop: '0.85rem' }}>
-        Ready-for-review label
-        <input
-          type="text"
-          className="settings-history-search"
-          maxLength={50}
-          placeholder="eng-review"
-          spellCheck={false}
-          value={reviewLabelDraft}
-          disabled={busy}
-          onFocus={onReviewLabelFocus}
-          onChange={(e) => onReviewLabelChange(e.target.value)}
-          onBlur={onReviewLabelBlur}
-        />
-      </label>
-      <p className="settings-hint">
-        GitHub label that marks a PR ready for coworkers (sidebar shows this tag). Leave
-        empty if this repo does not use a ready-for-review label.
-      </p>
-      {(Object.keys(OUTBOUND_FIELDS) as OutboundDraftKind[]).map((kind) => (
-        <OutboundPolicyField
-          key={kind}
-          kind={kind}
-          policy={outboundPolicyFor(outbound, kind)}
-          busy={busy}
-          onChange={(policy) => onOutboundChange(kind, policy)}
-        />
-      ))}
-      <label className="settings-field" style={{ marginTop: '0.85rem' }}>
-        Project context
+    <>
+      <div className="settings-section settings-section-card">
+        <div className="settings-section-title">Autonomy</div>
+        <p className="settings-hint">
+          What agents in this project may do without asking. Every project starts at{' '}
+          {OUTBOUND_POLICY_LABELS[DEFAULT_OUTBOUND_POLICY]}.
+          {overrides > 0 ? (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="settings-link"
+                disabled={busy}
+                onClick={() =>
+                  onOutboundChange(
+                    Object.fromEntries(projectDialOverrides({ outbound }).map((o) => [o.kind, null])),
+                  )
+                }
+              >
+                Reset all to {OUTBOUND_POLICY_LABELS[DEFAULT_OUTBOUND_POLICY]}
+              </button>
+            </>
+          ) : null}
+        </p>
+        {(Object.keys(OUTBOUND_FIELDS) as OutboundDraftKind[]).map((kind) => (
+          <OutboundPolicyField
+            key={kind}
+            kind={kind}
+            policy={outboundPolicyFor(outbound, kind)}
+            busy={busy}
+            onChange={(policy) => onOutboundChange({ [kind]: policy })}
+            onReset={() => onOutboundChange({ [kind]: null })}
+          />
+        ))}
+      </div>
+      <div className="settings-section settings-section-card">
+        <div className="settings-section-title">Project context</div>
+        <p className="settings-hint">
+          Agents read this after your account context
+          {accountNotes ? <> (“{accountNotes.length > 80 ? `${accountNotes.slice(0, 80)}…` : accountNotes}”)</> : null}
+          .{' '}
+          <button type="button" className="settings-link" onClick={onOpenAgents}>
+            Edit account context
+          </button>
+        </p>
         <textarea
           className="settings-history-search"
           rows={3}
           maxLength={2000}
-          placeholder="Adds to account context — roles, tickets, and review queues for this repo"
+          aria-label={`Project context for ${workspace.name}`}
+          placeholder="Roles, tickets, and review queues for this repo"
           value={notesDraft}
           disabled={busy}
           onFocus={onNotesFocus}
           onChange={(e) => onNotesChange(e.target.value)}
           onBlur={onNotesBlur}
+          style={{ marginTop: '0.65rem' }}
         />
-      </label>
-    </div>
+        <label className="settings-field" style={{ marginTop: '0.85rem' }}>
+          Ready-for-review label
+          <input
+            type="text"
+            className="settings-history-search"
+            maxLength={50}
+            placeholder="eng-review"
+            spellCheck={false}
+            value={reviewLabelDraft}
+            disabled={busy}
+            onFocus={onReviewLabelFocus}
+            onChange={(e) => onReviewLabelChange(e.target.value)}
+            onBlur={onReviewLabelBlur}
+          />
+        </label>
+        <p className="settings-hint">
+          GitHub label that marks a PR ready for coworkers (sidebar shows this tag). Leave
+          empty if this repo does not use a ready-for-review label.
+        </p>
+      </div>
+      <div className="settings-section settings-section-card">
+        <div className="settings-section-title">Project environment</div>
+        <p className="settings-hint">
+          Keys named <code>{projectEnvPrefix(workspace.name)}…</code> belong to this project.
+          Agents save project secrets that way (<code>set_env scope=project</code>).{' '}
+          <button type="button" className="settings-link" onClick={onOpenEnvironment}>
+            Manage in Environment
+          </button>
+        </p>
+        {envKeys.length === 0 ? (
+          <p className="settings-hint" style={{ marginTop: '0.5rem' }}>
+            None yet.
+          </p>
+        ) : (
+          <div className="settings-project-env">
+            {envKeys.map((key) => (
+              <code key={key} className="settings-env-key">
+                {key}
+              </code>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -336,6 +437,10 @@ interface Props {
   onClose: () => void;
   /** Initial sidebar section (e.g. Issues from Create-from Linear setup). */
   initialNav?: NavId;
+  /** Open straight to Settings → Projects → this repo path (sidebar project gear). */
+  initialProject?: string | null;
+  /** Project paths the sidebar shows, so Settings → Projects lists the same projects. */
+  sidebarProjectPaths?: string[];
   /** Archived threads for Settings → History. */
   archived?: Thread[];
   onRestoreArchived?: (id: string) => void;
@@ -402,6 +507,8 @@ const AGENT_PANELS: Array<{
   { id: 'antigravity', label: 'Antigravity CLI', envKey: null, blurb: 'ACP harness (`agy acp`). Install opens Terminal with Google’s install script. Sign in with `agy acp --login`. No attach — continue the chat in Sideboard.', docsUrl: 'https://antigravity.google/docs/cli/acp/' },
 ];
 
+const NO_PATHS: string[] = [];
+
 function maskSecret(value: string): string {
   if (!value) return '';
   if (value.length <= 8) return '••••••••';
@@ -418,6 +525,8 @@ function statusFor(statuses: AgentStatus[], id: AgentPanel): AgentStatus | undef
 export function SettingsModal({
   onClose,
   initialNav = 'agents',
+  initialProject = null,
+  sidebarProjectPaths = NO_PATHS,
   archived = [],
   onRestoreArchived,
   onOpenArchived,
@@ -425,7 +534,9 @@ export function SettingsModal({
   onClearOlderArchived,
   onSettingsChange,
 }: Props) {
-  const [nav, setNav] = useState<NavId>(initialNav);
+  const [nav, setNav] = useState<NavId>(initialProject ? 'projects' : initialNav);
+  /** Settings → Projects: the open project's repo path, or null for the list. */
+  const [projectPath, setProjectPath] = useState<string | null>(initialProject);
   const [agentPanel, setAgentPanel] = useState<AgentPanel | null>(null);
   const [gitPanel, setGitPanel] = useState<GitSettingsPanel | null>(null);
   const [gitHostReady, setGitHostReady] = useState({ github: false, cursor: false, entire: false });
@@ -545,6 +656,24 @@ export function SettingsModal({
   const envKeys = useMemo(
     () => Object.keys(settings.environment).sort((a, b) => a.localeCompare(b)),
     [settings.environment],
+  );
+
+  const projectList = useMemo(
+    () =>
+      withProjectPaths(workspaces, [initialProject, ...sidebarProjectPaths], (path, name) => ({
+        path,
+        name,
+        addedAt: '',
+      })),
+    [workspaces, initialProject, sidebarProjectPaths],
+  );
+  const activeProject = projectPath
+    ? (projectList.find((ws) => samePath(ws.path, projectPath)) ?? null)
+    : null;
+  /** Environment rows: the project each `PREFIX_` key was stored for. */
+  const envKeyOwner = useMemo(
+    () => new Map(envKeys.map((key) => [key, envKeyProject(key, projectList)?.name ?? null])),
+    [envKeys, projectList],
   );
 
   const activeAgent = agentPanel
@@ -901,14 +1030,39 @@ export function SettingsModal({
             )}
             <button
               type="button"
-              className={`settings-nav-btn${nav === 'projects' ? ' active' : ''}`}
+              className={`settings-nav-btn${nav === 'projects' && !activeProject ? ' active' : ''}`}
               onClick={() => {
                 setNav('projects');
                 setAgentPanel(null);
+                setProjectPath(null);
               }}
             >
               Projects
             </button>
+            {nav === 'projects' && projectList.length > 0 && (
+              <div className="settings-nav-sub">
+                {projectList.map((ws) => {
+                  const changed = projectDialOverrides(settings.projects?.[ws.path]).length > 0;
+                  return (
+                    <button
+                      key={ws.path}
+                      type="button"
+                      className={`settings-nav-sub-btn${activeProject?.path === ws.path ? ' active' : ''}`}
+                      title={ws.path}
+                      onClick={() => setProjectPath(ws.path)}
+                    >
+                      <span className="settings-nav-sub-label">{ws.name}</span>
+                      {changed ? (
+                        <span
+                          className="settings-dot changed"
+                          title="Autonomy differs from the default"
+                        />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <GitSettingsNav
               active={nav === 'git'}
               panel={gitPanel}
@@ -951,13 +1105,31 @@ export function SettingsModal({
 
           <div className="settings-main">
             <div className="settings-main-header">
-              <h3>
-                {nav === 'agents'
-                  ? activeAgent
-                    ? activeAgent.label
-                    : 'Agents'
-                  : SETTINGS_NAV_TITLES[nav]}
-              </h3>
+              <div className="settings-main-title">
+                <h3>
+                  {nav === 'agents'
+                    ? activeAgent
+                      ? activeAgent.label
+                      : 'Agents'
+                    : nav === 'projects' && activeProject
+                      ? activeProject.name
+                      : SETTINGS_NAV_TITLES[nav]}
+                </h3>
+                <span
+                  className={`settings-scope${nav === 'projects' ? ' project' : ''}`}
+                  title={
+                    nav === 'projects'
+                      ? 'These settings apply to one project each'
+                      : 'These settings apply to every project'
+                  }
+                >
+                  {nav === 'projects'
+                    ? activeProject
+                      ? 'This project only'
+                      : 'Per project'
+                    : 'All projects'}
+                </span>
+              </div>
               <button type="button" className="icon-btn" title="Close" onClick={onClose}>
                 ✕
               </button>
@@ -965,59 +1137,97 @@ export function SettingsModal({
 
             {error && <div className="settings-error">{error}</div>}
 
-            {nav === 'projects' && (
+            {nav === 'projects' && !activeProject && (
               <div className="settings-body">
                 <p className="settings-lead">
-                  Per-project context for finding tickets and review PRs. Adds to Settings →
-                  Agents. Set the GitHub label your team uses when a PR is ready for review
-                  (for example eng-review). Agents may propose context updates; they ask you
-                  to confirm first.
+                  Each project can change its autonomy, context, review label, and secrets.
+                  Every other page in Settings applies to all projects.
                 </p>
-                {workspaces.length === 0 ? (
+                {projectList.length === 0 ? (
                   <p className="settings-hint">
-                    No registered projects yet. Add a workspace from Home or Create.
+                    No projects yet. Add one from the sidebar (+ beside Projects).
                   </p>
                 ) : (
-                  workspaces.map((ws) => (
-                    <ProjectProfileCard
-                      key={ws.path}
-                      workspace={ws}
-                      notesDraft={projectNotesDrafts[ws.path] ?? ''}
-                      reviewLabelDraft={projectReviewLabelDrafts[ws.path] ?? ''}
-                      busy={busy}
-                      onNotesChange={(notes) =>
-                        setProjectNotesDrafts((prev) => ({ ...prev, [ws.path]: notes }))
-                      }
-                      onNotesFocus={() => {
-                        projectNotesFocused.current = ws.path;
-                      }}
-                      onNotesBlur={() => {
-                        projectNotesFocused.current = null;
-                        const next = (projectNotesDrafts[ws.path] ?? '').trim();
-                        if (next === (settings.projects?.[ws.path]?.notes ?? '')) return;
-                        void saveProjectPatch(ws.path, { notes: next || null });
-                      }}
-                      onReviewLabelChange={(label) =>
-                        setProjectReviewLabelDrafts((prev) => ({ ...prev, [ws.path]: label }))
-                      }
-                      onReviewLabelFocus={() => {
-                        projectReviewLabelFocused.current = ws.path;
-                      }}
-                      onReviewLabelBlur={() => {
-                        projectReviewLabelFocused.current = null;
-                        const next = (projectReviewLabelDrafts[ws.path] ?? '').trim();
-                        if (next === (settings.projects?.[ws.path]?.reviewLabel ?? '')) {
-                          return;
-                        }
-                        void saveProjectPatch(ws.path, { reviewLabel: next || null });
-                      }}
-                      outbound={settings.projects?.[ws.path]?.outbound}
-                      onOutboundChange={(kind, policy) =>
-                        void saveProjectPatch(ws.path, { outbound: { [kind]: policy } })
-                      }
-                    />
-                  ))
+                  <div className="settings-project-list">
+                    {projectList.map((ws) => {
+                      const profile = settings.projects?.[ws.path];
+                      const changed = projectDialOverrides(profile).length > 0;
+                      return (
+                        <button
+                          key={ws.path}
+                          type="button"
+                          className="settings-project-row"
+                          onClick={() => setProjectPath(ws.path)}
+                        >
+                          <span className="settings-project-row-text">
+                            <span className="settings-project-row-name">{ws.name}</span>
+                            <span className={`settings-project-row-summary${changed ? ' changed' : ''}`}>
+                              {projectDialSummary(profile)}
+                            </span>
+                          </span>
+                          <span className="settings-project-row-chevron" aria-hidden>
+                            ›
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
+              </div>
+            )}
+
+            {nav === 'projects' && activeProject && (
+              <div className="settings-body">
+                <p className="settings-lead settings-project-path" title={activeProject.path}>
+                  {activeProject.path}
+                </p>
+                <ProjectProfileCard
+                  key={activeProject.path}
+                  workspace={activeProject}
+                  notesDraft={projectNotesDrafts[activeProject.path] ?? ''}
+                  reviewLabelDraft={projectReviewLabelDrafts[activeProject.path] ?? ''}
+                  accountNotes={settings.defaults?.notes ?? ''}
+                  envKeys={projectEnvKeys(envKeys, activeProject, projectList)}
+                  busy={busy}
+                  onNotesChange={(notes) =>
+                    setProjectNotesDrafts((prev) => ({ ...prev, [activeProject.path]: notes }))
+                  }
+                  onNotesFocus={() => {
+                    projectNotesFocused.current = activeProject.path;
+                  }}
+                  onNotesBlur={() => {
+                    projectNotesFocused.current = null;
+                    const next = (projectNotesDrafts[activeProject.path] ?? '').trim();
+                    if (next === (settings.projects?.[activeProject.path]?.notes ?? '')) return;
+                    void saveProjectPatch(activeProject.path, { notes: next || null });
+                  }}
+                  onReviewLabelChange={(label) =>
+                    setProjectReviewLabelDrafts((prev) => ({ ...prev, [activeProject.path]: label }))
+                  }
+                  onReviewLabelFocus={() => {
+                    projectReviewLabelFocused.current = activeProject.path;
+                  }}
+                  onReviewLabelBlur={() => {
+                    projectReviewLabelFocused.current = null;
+                    const next = (projectReviewLabelDrafts[activeProject.path] ?? '').trim();
+                    if (next === (settings.projects?.[activeProject.path]?.reviewLabel ?? '')) {
+                      return;
+                    }
+                    void saveProjectPatch(activeProject.path, { reviewLabel: next || null });
+                  }}
+                  outbound={settings.projects?.[activeProject.path]?.outbound}
+                  onOutboundChange={(patch) =>
+                    void saveProjectPatch(activeProject.path, { outbound: patch })
+                  }
+                  onOpenAgents={() => {
+                    setNav('agents');
+                    setAgentPanel(null);
+                  }}
+                  onOpenEnvironment={() => {
+                    setNav('environment');
+                    setAgentPanel(null);
+                  }}
+                />
               </div>
             )}
 
@@ -2207,7 +2417,19 @@ export function SettingsModal({
                       ) : (
                         <>
                           <code className="settings-env-key">{key}</code>
-                          <span className="settings-env-value">Saved on this Mac</span>
+                          <span className="settings-env-value">
+                            {envKeyOwner.get(key) ? (
+                              <>
+                                <span
+                                  className="settings-scope project"
+                                  title="Stored for this project by its name prefix"
+                                >
+                                  {envKeyOwner.get(key)}
+                                </span>{' '}
+                              </>
+                            ) : null}
+                            Saved on this Mac
+                          </span>
                           <button
                             type="button"
                             onClick={() => {
