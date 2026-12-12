@@ -37,7 +37,14 @@ import {
   saveWorktreeRunPorts,
 } from './worktree-run-ports.js';
 import { processGroupAlive } from '../mcp/wait-for-job.js';
-import { isUnderWorktree, listenerCwd, reapWorktreeListeners } from './listener-reap.js';
+import {
+  classifyListener,
+  listenerCwd,
+  reapWorktreeListeners,
+  signalPid,
+  systemListenerProbe,
+  usableWorktreePath,
+} from './listener-reap.js';
 import {
   PORT_RANGE_SIZE,
   allocatePort,
@@ -329,40 +336,28 @@ export interface ScriptHandle {
   child: ResultPromise;
 }
 
-export { killableListenerPids, listenerCwd } from './listener-reap.js';
-
-/**
- * True when `cwd` is this worktree (or a nested package dir). Used to refuse
- * killing a reused pid that now belongs to some other process.
- */
-export function isThisWorktreeListenerCwd(
-  cwd: string,
-  worktreePath: string,
-): boolean {
-  return isUnderWorktree(cwd, worktreePath);
-}
-
-function signalPid(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(pid, signal);
-  } catch {
-    // already exited
-  }
-}
-
 /**
  * Tear down a detached Dev/setup process group after Electron restart.
  * `execa(..., { detached: true })` reparents to launchd; port-only reap
  * misses turbo/`pnpm dev` children that are not listening on SIDEBOARD_PORT.
- * Never `kill(-1)`. Skip when wrap cwd is another worktree (pid reuse).
- * If wrap cwd is missing (zsh already exited), still `kill(-pid)` when
- * `processGroupAlive` — leftover turbo/pnpm children keep that group.
+ * Never `kill(-1)`. Same guard as the port reap (`listener-reap.ts`): the
+ * recorded pid's cwd must be inside the worktree. One exception: when that
+ * cwd is gone (zsh already exited) but `processGroupAlive`, still `kill(-pid)`
+ * — the group is the one we created, and its turbo/pnpm children remain.
  */
 export function killDetachedRunTree(pid: number, worktreePath: string): void {
-  if (!Number.isFinite(pid) || pid <= 1 || pid === process.pid) return;
+  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return;
+  const wt = usableWorktreePath(worktreePath);
+  if (!wt) return;
   const cwd = listenerCwd(pid);
   if (cwd) {
-    if (!isThisWorktreeListenerCwd(cwd, worktreePath)) return;
+    const verdict = classifyListener(cwd, wt);
+    if (!verdict.kill) {
+      systemListenerProbe.log(
+        `skipped run group ${pid} (${verdict.reason}; cwd ${cwd}; worktree ${wt})`,
+      );
+      return;
+    }
   } else if (!processGroupAlive(pid)) {
     return;
   }
@@ -374,26 +369,11 @@ export function killDetachedRunTree(pid: number, worktreePath: string): void {
 }
 
 /**
- * Free TCP listeners on ports we allocated for a run script in `worktreePath`.
- * Used when the in-memory process handle is gone (app restart), as a backstop
- * when process-group kill leaves grandchildren bound, and to reclaim sticky
- * ports from a previous Dev instance.
- *
- * Only a listener whose cwd is inside `worktreePath` is signalled — a recorded
- * port may since belong to Sideboard.app, a test worker, or another checkout.
- * Unknown cwd and other checkouts are skipped and logged; no worktree path
- * kills nothing. Never signals `process.pid`. See `listener-reap.ts`.
+ * Free TCP listeners on ports a run script in `worktreePath` held — only
+ * those whose cwd is inside that worktree. See `listener-reap.ts`.
  */
-export function killListenersOnPorts(
-  ports: readonly number[],
-  worktreePath: string | null | undefined,
-  signal: NodeJS.Signals = 'SIGTERM',
-): void {
-  try {
-    reapWorktreeListeners(ports, worktreePath, signal);
-  } catch {
-    // Tooling unavailable — ignore.
-  }
+export function killListenersOnPorts(ports: readonly number[], worktreePath: string): void {
+  reapWorktreeListeners(ports, worktreePath);
 }
 
 /** Kill a workspace script and its descendants (pnpm → electron-vite → Electron, etc.). */

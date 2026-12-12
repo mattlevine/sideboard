@@ -1,19 +1,9 @@
 import { createServer } from 'node:net';
+import { reapWorktreeListeners } from './listener-reap.js';
 
 export const PORT_RANGE_SIZE = 10;
 const RECLAIM_RETRY_DELAY_MS = 40;
 const RECLAIM_TRIES = 8;
-
-async function killReclaimable(
-  ports: number[],
-  worktreePath: string | undefined,
-  signal: NodeJS.Signals,
-): Promise<void> {
-  // Only listeners whose cwd is inside this worktree; with no worktree path the
-  // guard kills nothing (the port is just not reused).
-  const { reapWorktreeListeners } = await import('./listener-reap.js');
-  reapWorktreeListeners(ports, worktreePath, signal);
-}
 
 export type PortReservation = {
   port: number;
@@ -231,17 +221,15 @@ async function reclaimPreferredPorts(
 
   let held = await takePrimary();
   if (held) return held;
-  // Without a worktree there is no cwd to prove the listener is ours: leave it
-  // and allocate a fresh range.
-  if (!worktreePath?.trim()) return null;
-  await killReclaimable(reclaimable, worktreePath, 'SIGTERM');
+  // Only listeners whose cwd is inside this worktree. When the guard signals
+  // nothing (no worktree path, another checkout, unknown cwd), do not wait for
+  // the port: allocate a fresh range.
+  if (reapWorktreeListeners(reclaimable, worktreePath, 'SIGTERM').length === 0) return null;
   for (let i = 0; i < RECLAIM_TRIES; i++) {
     await delay(RECLAIM_RETRY_DELAY_MS);
     held = await takePrimary();
     if (held) return held;
-    if (i === 2) {
-      await killReclaimable(reclaimable, worktreePath, 'SIGKILL');
-    }
+    if (i === 2) reapWorktreeListeners(reclaimable, worktreePath, 'SIGKILL');
   }
   return null;
 }

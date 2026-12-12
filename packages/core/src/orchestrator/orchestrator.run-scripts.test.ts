@@ -74,8 +74,9 @@ describe('Orchestrator run-script orphan reclaim', () => {
     expect(next.activeRuns).toEqual([]);
     expect(next.devPort).toBeNull();
     // Every reap is scoped to the worktree that recorded the ports.
+    // devPort (41234) is already in the run's range, so one reap covers both.
+    expect(reapSpy).toHaveBeenCalledTimes(1);
     expect(reapSpy).toHaveBeenCalledWith([41234, 41235], thread.worktreePath);
-    expect(reapSpy).toHaveBeenCalledWith([41234], thread.worktreePath);
     for (const call of reapSpy.mock.calls) expect(call[1]).toBe(thread.worktreePath);
   });
 

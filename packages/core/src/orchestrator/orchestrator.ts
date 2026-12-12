@@ -2637,10 +2637,9 @@ export class Orchestrator {
           killDetachedRunTree(run.pid, thread.worktreePath);
         }
       }
-      killListenersOnPorts(collectActiveRunPorts(shared.activeRuns), thread.worktreePath);
-      if (shared.devPort != null) {
-        killListenersOnPorts([shared.devPort], thread.worktreePath);
-      }
+      const ports = collectActiveRunPorts(shared.activeRuns);
+      if (shared.devPort != null && !ports.includes(shared.devPort)) ports.push(shared.devPort);
+      killListenersOnPorts(ports, thread.worktreePath);
       this.syncWorktreeRuns(thread.worktreePath, [], null);
       for (const sibling of siblings) {
         this.emit({ type: 'dev_server_stopped', threadId: sibling.id });

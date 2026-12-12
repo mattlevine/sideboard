@@ -5,92 +5,99 @@ import { parse, resolve, sep } from 'node:path';
 
 /**
  * One guard for every stale-port reap (Dev Stop after restart, orphan sweep on
- * launch/quit, sticky-port reclaim, the kill backstop).
+ * launch/quit, sticky-port reclaim, the kill backstop, the detached group kill).
  *
  * A port number alone says nothing about who owns it: once a Dev run exits,
  * the OS hands that ephemeral port to anything — Sideboard.app's own loopback
- * servers, a vitest worker, another checkout's Dev server. So a listener is
+ * servers, a vitest worker, another checkout's Dev server. So a process is
  * signalled only when its cwd is inside the worktree being reclaimed. Unknown
  * cwd, Sideboard.app, and every other checkout are skipped and logged. With no
- * worktree path, nothing is killed.
+ * usable worktree path, nothing is killed.
  */
 
-export type ListenerSkipReason =
-  | 'no-worktree'
-  | 'unknown-cwd'
-  | 'sideboard-app'
-  | 'other-checkout';
-
-export type ListenerVerdict = { kill: true } | { kill: false; reason: ListenerSkipReason };
+export type ListenerSkipReason = 'unknown-cwd' | 'sideboard-app' | 'other-checkout';
 
 export interface ListenerProbe {
-  /** Pids listening on TCP `port` (may include this process). */
-  listPids(port: number): number[];
-  /** Cwd of `pid`, or null when unknown. */
-  cwdOf(pid: number): string | null;
+  /** Listening pids per port, for all `ports` at once (may include this process). */
+  listListeners(ports: readonly number[]): Map<number, number[]>;
+  /** Cwd per pid, for all `pids` at once. Missing = unknown. */
+  cwdsOf(pids: readonly number[]): Map<number, string>;
   signal(pid: number, signal: NodeJS.Signals): void;
   log(message: string): void;
 }
 
-export interface ReapResult {
-  signalled: { port: number; pid: number; cwd: string }[];
-  skipped: { port: number | null; pid: number | null; cwd: string | null; reason: ListenerSkipReason }[];
+function lsof(args: string[]): string {
+  try {
+    return execFileSync('lsof', args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3_000,
+    });
+  } catch (err) {
+    // lsof exits 1 when some selection matched nothing but still prints the rest.
+    const out = (err as { stdout?: unknown }).stdout;
+    return typeof out === 'string' ? out : '';
+  }
 }
 
-/** Parse `lsof -ti` output, skipping this process (port reservations listen here). */
-export function killableListenerPids(raw: string, selfPid = process.pid): number[] {
-  const pids: number[] = [];
-  for (const token of raw.trim().split(/\s+/)) {
-    const pid = Number(token);
-    if (!Number.isFinite(pid) || pid <= 0 || pid === selfPid) continue;
-    pids.push(pid);
+/** `lsof -F pn` → pid to its `n` values, in order. */
+export function parseLsofFields(raw: string): Map<number, string[]> {
+  const out = new Map<number, string[]>();
+  let pid: number | null = null;
+  for (const line of raw.split('\n')) {
+    if (line.startsWith('p')) {
+      const n = Number(line.slice(1));
+      pid = Number.isInteger(n) && n > 0 ? n : null;
+      if (pid != null && !out.has(pid)) out.set(pid, []);
+    } else if (line.startsWith('n') && line.length > 1 && pid != null) {
+      out.get(pid)!.push(line.slice(1));
+    }
   }
-  return pids;
+  return out;
 }
 
 /** Cwd of a pid via lsof (`-d cwd`). Null when unknown / unavailable. */
 export function listenerCwd(pid: number): string | null {
-  if (!Number.isFinite(pid) || pid <= 0) return null;
-  try {
-    const raw = execFileSync('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2_000,
-    });
-    for (const line of raw.split('\n')) {
-      if (line.startsWith('n') && line.length > 1) return line.slice(1);
-    }
-  } catch {
-    // lsof missing, pid exited, or cwd not readable
-  }
-  return null;
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  return systemListenerProbe.cwdsOf([pid]).get(pid) ?? null;
 }
 
-function listUnixListenerPids(port: number): number[] {
+export function signalPid(pid: number, signal: NodeJS.Signals): void {
   try {
-    const raw = execFileSync('lsof', [`-tiTCP:${port}`, '-sTCP:LISTEN'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2_000,
-    });
-    return killableListenerPids(raw, -1);
+    process.kill(pid, signal);
   } catch {
-    return [];
+    // already exited
   }
 }
 
 export const systemListenerProbe: ListenerProbe = {
-  // No cwd lookup on Windows, so every listener there is "unknown cwd" and
-  // skipped. Run-script teardown on Windows is `taskkill /T` on the tree.
-  listPids: (port) => (process.platform === 'win32' ? [] : listUnixListenerPids(port)),
-  cwdOf: (pid) => (process.platform === 'win32' ? null : listenerCwd(pid)),
-  signal: (pid, signal) => {
-    try {
-      process.kill(pid, signal);
-    } catch {
-      // already exited
+  // One lsof for every port. No cwd lookup on Windows, so nothing is listed
+  // there; run-script teardown on Windows is `taskkill /T` on the tree.
+  listListeners: (ports) => {
+    const byPort = new Map<number, number[]>();
+    if (process.platform === 'win32' || ports.length === 0) return byPort;
+    const raw = lsof(['-nP', `-iTCP:${ports.join(',')}`, '-sTCP:LISTEN', '-Fpn']);
+    for (const [pid, names] of parseLsofFields(raw)) {
+      for (const name of names) {
+        const port = Number(/:(\d+)$/.exec(name)?.[1]);
+        if (!ports.includes(port)) continue;
+        const list = byPort.get(port) ?? [];
+        if (!list.includes(pid)) list.push(pid);
+        byPort.set(port, list);
+      }
     }
+    return byPort;
   },
+  // One lsof for every pid.
+  cwdsOf: (pids) => {
+    const cwds = new Map<number, string>();
+    if (pids.length === 0) return cwds;
+    for (const [pid, names] of parseLsofFields(lsof(['-a', '-p', pids.join(','), '-d', 'cwd', '-Fpn']))) {
+      if (names[0]) cwds.set(pid, names[0]);
+    }
+    return cwds;
+  },
+  signal: signalPid,
   log: (message) => console.warn(`[sideboard] port reap: ${message}`),
 };
 
@@ -102,47 +109,48 @@ function realpathOrResolve(path: string): string {
   }
 }
 
-/** True when `cwd` is `root` or inside it (realpath on both). */
-export function isUnderWorktree(cwd: string, worktreePath: string): boolean {
-  const wt = realpathOrResolve(worktreePath);
-  const c = realpathOrResolve(cwd);
-  return c === wt || c.startsWith(wt.endsWith(sep) ? wt : wt + sep);
+/** `cwd` (already resolved) is `wt` (already resolved) or inside it. */
+function isUnderResolved(cwd: string, wt: string): boolean {
+  return cwd === wt || cwd.startsWith(wt.endsWith(sep) ? wt : wt + sep);
 }
 
-/** Sideboard.app (or any packaged `.app` bundle) — never a Dev leftover. */
-export function isSideboardAppCwd(cwd: string): boolean {
-  const c = realpathOrResolve(cwd);
-  return /(^|[\\/])Sideboard[^\\/]*\.app([\\/]|$)/i.test(c) || /\.app[\\/]Contents([\\/]|$)/.test(c);
+/** True when `cwd` is `worktreePath` or inside it (realpath on both). */
+export function isUnderWorktree(cwd: string, worktreePath: string): boolean {
+  return isUnderResolved(realpathOrResolve(cwd), realpathOrResolve(worktreePath));
 }
 
 /**
- * A worktree path the guard can trust: absolute, not a filesystem root, and
- * not the home dir (everything would be "under" those).
+ * A worktree path the guard can trust: not empty, not a filesystem root, and
+ * not the home dir (everything would be "under" those). Resolved, or null.
  */
 export function usableWorktreePath(worktreePath: string | null | undefined): string | null {
   const raw = worktreePath?.trim();
   if (!raw) return null;
   const wt = realpathOrResolve(raw);
-  if (wt === parse(wt).root) return null;
-  if (wt === realpathOrResolve(homedir())) return null;
+  if (wt === parse(wt).root || wt === realpathOrResolve(homedir())) return null;
   return wt;
 }
 
+/** Why a cwd (already resolved) outside the worktree was left alone — for the log. */
+function skipReason(cwd: string | null): ListenerSkipReason {
+  if (!cwd) return 'unknown-cwd';
+  return /(^|[\\/])Sideboard[^\\/]*\.app([\\/]|$)/i.test(cwd) ? 'sideboard-app' : 'other-checkout';
+}
+
+/** Kill or skip one process, given the resolved worktree from `usableWorktreePath`. */
 export function classifyListener(
   cwd: string | null,
-  worktreePath: string | null | undefined,
-): ListenerVerdict {
-  const wt = usableWorktreePath(worktreePath);
-  if (!wt) return { kill: false, reason: 'no-worktree' };
-  if (!cwd) return { kill: false, reason: 'unknown-cwd' };
-  if (isSideboardAppCwd(cwd)) return { kill: false, reason: 'sideboard-app' };
-  if (isUnderWorktree(cwd, wt)) return { kill: true };
-  return { kill: false, reason: 'other-checkout' };
+  resolvedWorktree: string,
+): { kill: true } | { kill: false; reason: ListenerSkipReason } {
+  const c = cwd ? realpathOrResolve(cwd) : null;
+  if (c && isUnderResolved(c, resolvedWorktree)) return { kill: true };
+  return { kill: false, reason: skipReason(c) };
 }
 
 /**
- * Signal listeners on `ports` whose cwd is inside `worktreePath`. Never this
- * process. Everything else is left alone and logged.
+ * Signal processes listening on `ports` whose cwd is inside `worktreePath`.
+ * Never this process or pid 1. Everything else is left alone and logged.
+ * Two lsof calls total (ports, then cwds). Returns the pids signalled.
  */
 export function reapWorktreeListeners(
   ports: readonly number[],
@@ -150,44 +158,37 @@ export function reapWorktreeListeners(
   signal: NodeJS.Signals = 'SIGTERM',
   probe: ListenerProbe = systemListenerProbe,
   selfPid: number = process.pid,
-): ReapResult {
-  const result: ReapResult = { signalled: [], skipped: [] };
-  const valid = ports.filter((p) => Number.isInteger(p) && p > 0 && p <= 65535);
-  if (valid.length === 0) return result;
+): number[] {
+  const valid = [...new Set(ports.filter((p) => Number.isInteger(p) && p > 0 && p <= 65535))];
+  if (valid.length === 0) return [];
   const wt = usableWorktreePath(worktreePath);
   if (!wt) {
-    result.skipped.push({ port: null, pid: null, cwd: null, reason: 'no-worktree' });
     probe.log(
       `no usable worktree path (${JSON.stringify(worktreePath ?? null)}); left ports ${valid.join(', ')} alone`,
     );
-    return result;
+    return [];
   }
-  for (const port of valid) {
-    let pids: number[];
-    try {
-      pids = probe.listPids(port);
-    } catch {
-      continue;
-    }
+  const portsByPid = new Map<number, number[]>();
+  for (const [port, pids] of probe.listListeners(valid)) {
     for (const pid of pids) {
       if (!Number.isInteger(pid) || pid <= 1 || pid === selfPid) continue;
-      let cwd: string | null;
-      try {
-        cwd = probe.cwdOf(pid);
-      } catch {
-        cwd = null;
-      }
-      const verdict = classifyListener(cwd, wt);
-      if (verdict.kill) {
-        probe.signal(pid, signal);
-        result.signalled.push({ port, pid, cwd: cwd! });
-        continue;
-      }
-      result.skipped.push({ port, pid, cwd, reason: verdict.reason });
-      probe.log(
-        `skipped pid ${pid} on port ${port} (${verdict.reason}; cwd ${cwd ?? 'unknown'}; worktree ${wt})`,
-      );
+      portsByPid.set(pid, [...(portsByPid.get(pid) ?? []), port]);
     }
   }
-  return result;
+  if (portsByPid.size === 0) return [];
+  const cwds = probe.cwdsOf([...portsByPid.keys()]);
+  const signalled: number[] = [];
+  for (const [pid, pidPorts] of portsByPid) {
+    const cwd = cwds.get(pid) ?? null;
+    const verdict = classifyListener(cwd, wt);
+    if (verdict.kill) {
+      probe.signal(pid, signal);
+      signalled.push(pid);
+      continue;
+    }
+    probe.log(
+      `skipped pid ${pid} on port ${pidPorts.join(', ')} (${verdict.reason}; cwd ${cwd ?? 'unknown'}; worktree ${wt})`,
+    );
+  }
+  return signalled;
 }
