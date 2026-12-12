@@ -9,10 +9,18 @@ import { listPhoneSidebar, type PhoneChatSummary, type PhoneSidebar } from './ph
 /** Match the desktop thread watcher so a new worktree shows up without a refresh. */
 export const PHONE_BOARD_SYNC_MS = 300;
 
+/** A Post or Image draft's PR and images, so a new draft file pushes even when the ask text stays. */
+function draftKey(row: PhoneChatSummary): string {
+  const draft = row.ask?.draft;
+  if (!draft) return '';
+  const images = draft.images.map((image) => `${image.path}${image.missing ? '!' : ''}${image.outside ? '^' : ''}`);
+  return [draft.kind, draft.pr ?? '', draft.repo ?? '', images.join(',')].join('\u0001');
+}
+
 /** Choice payload, so a new option or permission id pushes even when the reason text stays. */
 function pendingKey(row: PhoneChatSummary): string {
   if (row.ask) {
-    return row.ask.questions
+    return draftKey(row) + row.ask.questions
       .map(
         (question) =>
           `${question.header ?? ''}:${question.question}:${question.options
