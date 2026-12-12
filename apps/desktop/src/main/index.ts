@@ -42,6 +42,7 @@ import {
 import { registerGitHostIpc } from './git-host-ipc';
 import { registerHistorySearchIpc } from './history-search-ipc';
 import { registerChatPreviewIpc } from './chat-preview-ipc';
+import { registerPersonSendIpc } from './person-send-ipc';
 import { registerListenersIpc } from './listeners-ipc';
 import { armDesktopHostWatchers } from './host-watchers';
 import { formatUpdaterCheckError } from './updater-error';
@@ -220,6 +221,7 @@ import {
   type CliAgentKind,
   type CloudConnectStatus,
   type DefaultsSettingsPatch,
+  type ProjectProfilePatch,
   type IntegrationsSettings,
   type IssueSource,
   type ThinkingEffort,
@@ -1120,7 +1122,7 @@ function registerIpc(): void {
     (
       _e,
       repoPath: string,
-      patch: { notes?: string | null; reviewLabel?: string | null },
+      patch: ProjectProfilePatch,
     ) => toPublicAppSettings(updateProjectProfileSettings(repoPath, patch)),
   );
   ipcMain.handle('getGitHubStatus', () => getGitHubStatus());
@@ -1460,9 +1462,7 @@ function registerIpc(): void {
   ipcMain.handle('adopt', (_e, input: AdoptInput) => orch.adopt(input));
   ipcMain.handle('listConductor', () => orch.listConductor());
   ipcMain.handle('adoptFromConductor', (_e, id: string) => orch.adoptFromConductor(id));
-  ipcMain.handle('sendToThread', (_e, ref: string, prompt: string) =>
-    orch.send(ref, prompt, { followUp: followUpBehavior() }),
-  );
+  registerPersonSendIpc(orch);
   ipcMain.handle('answerToolPermission', (_e, id: string, decision: 'allow' | 'deny' | 'allow_session') => answerToolPermission(id, decision));
   ipcMain.handle('editQueuedMessage', (_e, ref: string, index: number, text: string) =>
     orch.editQueuedMessage(ref, index, text),

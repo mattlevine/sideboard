@@ -27,6 +27,7 @@
       "@sideboard/teams": ["../../packages/core/src/git/teams.ts"],
       "@sideboard/orchestrator-capable": ["../../packages/core/src/agents/orchestrator-capable.ts"],
       "@sideboard/plan-ask-user": ["../../packages/core/src/plan/ask-user.ts"],
+      "@sideboard/outbound-autonomy": ["../../packages/core/src/store/outbound-autonomy.ts"],
       "@sideboard/plan-file": ["../../packages/core/src/plan/plan-present.ts"],
       "@sideboard/agent-git-actions": ["../../packages/core/src/git/agent-git-actions.ts"],
       "@sideboard/branch-prefix": ["../../packages/core/src/git/branch-prefix.ts"],

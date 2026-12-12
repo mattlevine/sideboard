@@ -1,5 +1,5 @@
 import { expandCanonicalGitRequest } from '../git/agent-git-actions.js';
-import { announceSkillPresent } from '../git/announce-skill.js';
+import { announceMergeOptions } from '../git/announce-skill.js';
 import type { GitForge } from '../git/remote-forge.js';
 import {
   joinSteerPrompt,
@@ -84,6 +84,8 @@ export function promptAfterJoinedSteer(input: {
   agentPrompt: string;
   expandedPrompt: string;
   worktreePath: string;
+  /** Project checkout, for the post setting a merge expansion follows. */
+  repoPath?: string | null;
   gitForge?: GitForge | null;
 }): string {
   if (input.draft) input.draft.spawned = true;
@@ -94,6 +96,7 @@ export function promptAfterJoinedSteer(input: {
     agentPrompt: input.agentPrompt,
     expandedPrompt: input.expandedPrompt,
     worktreePath: input.worktreePath,
+    repoPath: input.repoPath,
     attachments: input.expandedAttachments,
     latestAttachments: openSteerTurnAttachments(
       input.draft,
@@ -179,6 +182,7 @@ export function promptForJoinedSteer(input: {
   attachments: ThreadAttachment[];
   /** Files the turn should send now, including a follow-up image. */
   latestAttachments?: ThreadAttachment[];
+  repoPath?: string | null;
   gitForge?: GitForge | null;
 }): string {
   const latestAttachments = input.latestAttachments ?? input.attachments;
@@ -194,7 +198,7 @@ export function promptForJoinedSteer(input: {
     expandCanonicalGitRequest(input.latestPrompt, {
       forge: input.gitForge,
       worktreePath: input.worktreePath,
-      hasAnnounceSkill: announceSkillPresent(input.worktreePath),
+      ...announceMergeOptions(input.worktreePath, input.repoPath),
     }),
     { attachments: latestAttachments },
   );

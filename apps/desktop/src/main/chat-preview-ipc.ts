@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { ipcMain } from 'electron';
 import {
   chatPreviewFields,
+  findPendingPostDraft,
   latestTurnImagePath,
   slimThreadForUiList,
+  worktreeImagePath,
   type Orchestrator,
 } from '@sideboard-ai/core';
 
@@ -30,5 +32,16 @@ export function registerChatPreviewIpc(orch: Orchestrator): void {
     const path = thread && root ? latestTurnImagePath(thread.messages, root) : null;
     if (!root || !path) return null;
     return existsSync(join(root, path)) ? { path } : { path, missing: true };
+  });
+  // The draft behind a "Post to X" ask: its PR and image. The image is a path in the
+  // draft's worktree, read through `readFile`; an image outside it is not shown.
+  ipcMain.handle('getPostDraft', (_e, id: string, text: string) => {
+    if (typeof text !== 'string') return null;
+    const draft = findPendingPostDraft(text);
+    if (!draft) return null;
+    const root = (draft.worktreePath || orch.getThread(String(id ?? '').trim())?.worktreePath || '').trim();
+    const rel = draft.image && root ? worktreeImagePath(draft.image, root) : null;
+    if (!rel) return { pr: draft.pr };
+    return { pr: draft.pr, image: existsSync(join(root, rel)) ? { path: rel } : { path: rel, missing: true } };
   });
 }

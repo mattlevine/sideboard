@@ -8,6 +8,10 @@ import {
   looksSecret,
   oauthHeader,
   percentEncode,
+  postAskPayload,
+  postDraftId,
+  postGate,
+  postPolicyFrom,
   releaseOwnedLock,
   signatureBaseString,
   signHmacSha1,
@@ -147,4 +151,40 @@ test('a live owner is left alone', () => {
     assert.equal(tryAcquireLock(lockPath), null);
     assert.equal(readFileSync(lockPath, 'utf8'), existing);
   });
+});
+
+test('post setting: unset asks, a worktree under the project matches, junk asks', () => {
+  const settings = { projects: { '/repo/app': { outbound: { post: 'never' } }, '/repo/b': { outbound: { post: 'allow' } } } };
+  assert.equal(postPolicyFrom(null, '/repo/app'), 'ask');
+  assert.equal(postPolicyFrom(settings, '/repo/app'), 'never');
+  assert.equal(postPolicyFrom(settings, '/repo/app/'), 'never');
+  assert.equal(postPolicyFrom(settings, '/repo/b'), 'allow');
+  assert.equal(postPolicyFrom(settings, '/repo/bb'), 'ask');
+  assert.equal(postPolicyFrom({ projects: { '/r': { outbound: { post: 'yes' } } } }, '/r'), 'ask');
+});
+
+test('post gate: ask waits for Post, allow posts, never skips', () => {
+  assert.equal(postGate('ask', null).action, 'wait');
+  assert.equal(postGate('ask', { status: 'pending' }).action, 'wait');
+  assert.equal(postGate('ask', { status: 'approved' }).action, 'post');
+  assert.equal(postGate('ask', { status: 'declined' }).action, 'skip');
+  assert.equal(postGate('allow', null).action, 'post');
+  assert.equal(postGate('never', { status: 'approved' }).action, 'skip');
+});
+
+test('draft id changes with the text and the image', () => {
+  const a = postDraftId(1, 'Note.', null);
+  assert.equal(a, postDraftId('1', '  Note.  ', null));
+  assert.notEqual(a, postDraftId(1, 'Note!', null));
+  assert.notEqual(a, postDraftId(1, 'Note.', 'abc'));
+  assert.notEqual(a, postDraftId(2, 'Note.', null));
+});
+
+test('ask payload shows the exact text with Post and Don\'t post', () => {
+  const { questions } = postAskPayload(7, 'Exact text.', true);
+  assert.equal(questions.length, 1);
+  assert.equal(questions[0].header, 'Post to X');
+  assert.equal(questions[0].question, 'Exact text.');
+  assert.deepEqual(questions[0].options.map((o) => o.label), ['Post', "Don't post"]);
+  assert.match(questions[0].options[0].description, /image/);
 });

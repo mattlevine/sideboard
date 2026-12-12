@@ -37,7 +37,7 @@ import {
   resolveSidebarGitPrompt,
   type AgentGitAction,
 } from '../git/agent-git-actions.js';
-import { announceSkillPresent } from '../git/announce-skill.js';
+import { announceMergeOptions } from '../git/announce-skill.js';
 import {
   normalizePrState,
   shouldAutoArchiveOnPrMerge,
@@ -1454,7 +1454,7 @@ export class Orchestrator {
     const gitPrompt = expandCanonicalGitRequest(promptText, {
       forge: turnOrigin?.forge,
       worktreePath: thread.worktreePath,
-      hasAnnounceSkill: announceSkillPresent(thread.worktreePath),
+      ...announceMergeOptions(thread.worktreePath, thread.repoPath),
     });
     const expandedAttachments = openSteerTurnAttachments(this.openSteerPrompt.get(threadId), turnAttachments, autoContinue);
     const { agentPrompt: expandedPrompt } = expandComposerPrompt(
@@ -1727,7 +1727,7 @@ export class Orchestrator {
         promptText,
         agentPrompt,
         expandedPrompt,
-        worktreePath: fresh.worktreePath,
+        worktreePath: fresh.worktreePath, repoPath: fresh.repoPath,
         gitForge: turnOrigin?.forge,
       });
       const handle = await spawnAgentTurn(
