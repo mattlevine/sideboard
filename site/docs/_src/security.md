@@ -15,7 +15,7 @@ We will acknowledge and work on a fix. Please give a reasonable window before pu
 
 ## Design notes
 
-- Landing and purge are intentionally human-gated (no MCP land/purge; no `--yes` on `land` in v1). Orchestrators may tell a worktree agent to merge only when the user explicitly asked.
+- Landing and purge are intentionally human-gated (no MCP land/purge; no `--yes` on `land` in v1). Merges, posts to X, and images on a pull request ask first by default (Settings → Projects): the agent drafts the exact action and waits on Needs you. A merge you ask for yourself goes straight through.
 - Agents run with the permissions of your local user account, on this Mac’s network. Treat inbound remote prompts as untrusted.
 - The phone app reaches this machine through a relay. Message text is encrypted between the phone and this Mac; the relay forwards ciphertext. The default is Sideboard’s relay. You can [run your own](/docs/relay/); that process is the relay, not the website. Push messages are not supported on a custom relay. Pair it in Settings → Remote. Repos, secrets, and VPN-only endpoints stay on the Mac.
 - Linear / AbleTime (Settings → Issues), GitHub PAT (Settings → Git), and optional Vercel / Supabase / PostHog / Sentry tokens (Settings → Connectors) live in the Mac vault.

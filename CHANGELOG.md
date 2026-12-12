@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.386] - 2026-12-11
+
+### Added
+
+- **The autonomy dial: posting, image uploads, and merges ask first.** Settings → Projects has a per-project choice for Merges, Posting to X, and Image uploads: Ask first (the default), Allow, or Never.
+  - **Posting to X.** An agent drafts the post and waits. Needs you shows a Post row with the exact text, the image, and the pull request, plus Post and Don't post. Nothing is posted until you press Post, and only that exact text and image go out. Under Never, the agent records a skip.
+  - **Images on a pull request.** An agent drafts the exact images and caption and waits for Upload or Don't upload. A changed or re-cropped image asks again. Only images cropped to the app window go up, never a full-screen image.
+  - **Merges.** A merge you ask for yourself (the Merge button, or typing "merge" in the chat or its orchestrator) still goes straight through. A merge an agent starts on its own, or that a schedule asks for, shows a Merge PR row with the PR, its size, and its checks, plus Merge and Don't merge. Approving covers that commit only, so a new push asks again. Under Never, agents do not merge; you merge on the forge.
+  - The phone shows the same Post and Upload image rows on Needs you, with the full text and image thumbnails, and answers them. This needs the new phone build.
+- **Proof on a UI change.** An agent changing the UI captures the app window before and after its change. A new **Proof** tab next to Checks shows the pairs side by side, with a Compare view. Captures stay in the worktree and are never committed.
+- **Review runs on a different agent.** The Review button, `request_review`, and the phone send the review to a different agent from the one that wrote the changes (Claude-authored work goes to Codex, for example), because a different agent catches different mistakes. The review says which agent wrote the code and which one is reviewing. If no other agent is installed, it reviews on the same one and says so. Turn it off in Settings → Advanced → Review on a different agent.
+- **Replay suite.** `sideboard replay run` replays real tasks (a bug fix, a UI slice, a docs change, and an orchestration plan) at a pinned commit and records pass rate, cost, turns, tools, and time. `--repeat N` runs each task several times. Every replay runs in its own store, so a running Sideboard.app cannot take over its turns. `sideboard replay compare --base origin/main` builds the base in its own worktree, runs the same tasks on both builds, prints the difference, and cleans up after itself, including after an interrupted run. `sideboard replay rm` removes a run's workspaces.
+
+### Changed
+
+- **Screenshots capture the app window by default.** A `computer_use` screenshot saves only the app's window, never the whole display, unless the agent asks for `full: true`. Click and scroll points are measured from the window's top-left corner, and Sideboard checks that the window is on top at that point before it clicks.
+- **Shorter agent prompts.** Each rule an agent receives now appears once, where it belongs: a rule about one tool sits in that tool's description, and the worktree directive states the goal and boundaries instead of step-by-step recipes. Every injected prompt has a word budget that the tests enforce.
+- **Full autonomy never asks for tool permission.** A chat on full autonomy, including an orchestrator, no longer stops on prompts like "Allow Bash?". Your own `permissions.ask` and deny rules still apply, and default autonomy still asks.
+
+### Fixed
+
+- `wait_for_job` returns within its hold, even when the Mac sleeps during the wait. Before, closing the lid could make the call time out after about ten minutes.
+- A Cursor turn survives the Mac sleeping: the idle guard no longer counts the sleep. A Cursor turn that stalls during a tool call or before it replies now resumes once on its own instead of ending.
+- `sideboard history signals` no longer counts tool calls you interrupted (Stop or a mid-turn message) as errors. It reports them as a separate count.
+- Core, desktop, and CLI tests run in a throwaway home and store, so a test run can no longer overwrite your real Sideboard settings.
+
 ## [0.1.385] - 2026-12-10
 
 ### Fixed
