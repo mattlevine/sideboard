@@ -23,6 +23,7 @@ import type { AppView } from '../lib/app-view';
 import { useNeedsYouCount } from '../lib/needs-you-reviews';
 import { SidebarViewMenu, type SidebarGroupBy } from './SidebarViewMenu';
 import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
+import { isProjectPath } from './project-settings-scope';
 import { isGroupUnread } from '../lib/unread-worktrees';
 import { pickWorktreeChat } from '../lib/worktree-tabs';
 import { useCaffeinateHold } from '../lib/caffeinate-tab';
@@ -64,6 +65,8 @@ interface Props {
   /** Back / Forward between chats, beside the toggle. */
   historyNav?: ReactNode;
   onOpenSettings?: () => void;
+  /** Open Settings → Projects at this repo (the gear on a project header). */
+  onOpenProjectSettings?: (repoPath: string) => void;
   worktreeSort?: WorktreeSortMode;
   onWorktreeSortChange?: (mode: WorktreeSortMode) => void;
   ownership?: BoardOwnershipFilter;
@@ -88,12 +91,6 @@ function repoName(repoPath: string): string {
   return parts[parts.length - 1] || repoPath;
 }
 
-/** Paths that should never appear as a project row (e.g. packaged-app cwd `/`). */
-function isProjectPath(path: string): boolean {
-  if (!path || path === GLOBAL_WORKSPACE_ID) return false;
-  if (path === '/' || path === '.') return false;
-  return true;
-}
 
 const NO_ARCHIVED: Thread[] = [];
 
@@ -118,6 +115,7 @@ export function Sidebar({
   onToggleSidebar,
   historyNav,
   onOpenSettings,
+  onOpenProjectSettings,
   worktreeSort = DEFAULT_WORKTREE_SORT,
   onWorktreeSortChange,
   ownership = 'all',
@@ -633,6 +631,17 @@ export function Sidebar({
                     {repoName(path)}
                   </span>
                 </button>
+                {onOpenProjectSettings && (
+                  <button
+                    type="button"
+                    className="icon-btn workspace-settings-btn"
+                    title={`${repoName(path)} settings`}
+                    aria-label={`${repoName(path)} settings`}
+                    onClick={() => onOpenProjectSettings(path)}
+                  >
+                    <span className="sidebar-footer-icon gear" aria-hidden />
+                  </button>
+                )}
                 {onRemoveWorkspace && (
                   <button
                     type="button"
