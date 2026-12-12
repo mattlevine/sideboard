@@ -71,7 +71,8 @@ export function permissionMode(
   // hang create_workspace; Claude does not — so Claude orch works and Codex does not.
   if (thread.sourceType === 'orchestration') {
     return {
-      claude: 'acceptEdits',
+      // acceptEdits still asks before Bash. Full autonomy means no prompts.
+      claude: thread.autonomy === 'full' ? 'bypassPermissions' : 'acceptEdits',
       // Unattended coordinators cannot answer permission prompts. Explicit
       // allows override the user's OpenCode denies for this process only.
       opencodePermission: JSON.stringify({

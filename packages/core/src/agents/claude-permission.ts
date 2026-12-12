@@ -90,8 +90,24 @@ function claudeAiConnectorAlreadyAllowed(input: {
 }
 
 /**
+ * The person wrote a `permissions.ask` rule for this tool. Claude keeps that
+ * ask under bypass, and so does Sideboard: it is explicit configuration, like
+ * a deny rule (deny rules never reach `canUseTool`).
+ */
+function forcedByAskRule(options: ClaudePermissionOptions): boolean {
+  return Boolean(options.matchedAskRule) || options.decisionReasonType === 'rule';
+}
+
+/**
  * Surface a Claude SDK permission ask in Sideboard.
  * Plan mode stays read-only. A missing chat id denies instead of hanging.
+ *
+ * Full autonomy (`bypassPermissions`) allows every ask except one forced by
+ * the person's own ask rule. Claude still sends some asks under bypass:
+ * bypass-immune safety checks (a dangerous `rm`, restricted mode, blocked
+ * outside reads), tools that require user interaction, connector "Ask each
+ * time" ceilings, and tools Claude keeps out of mode bypass. The person chose
+ * not to be asked, and an unattended turn would otherwise sit on a prompt.
  */
 export async function claudePermissionResult(input: {
   permissionMode: string;
@@ -113,9 +129,10 @@ export async function claudePermissionResult(input: {
   if (input.permissionMode === 'plan') {
     return deny('Plan mode is on, so this action stays blocked.');
   }
-  if (input.permissionMode === 'bypassPermissions') {
+  if (input.permissionMode === 'bypassPermissions' && !forcedByAskRule(input.options)) {
     const serverId = mcpServerIdForPermission(input.toolName, input.mcpServer);
     if (serverId) return allowMcpServer(serverId);
+    return { behavior: 'allow', decisionClassification: 'user_temporary' };
   }
   // Desktop "Always allow" on a claude.ai connector is tool policy `allow`.
   // Claude Code only turns `permission_policy: always_allow` into an allow
