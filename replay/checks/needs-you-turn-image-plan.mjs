@@ -26,24 +26,26 @@ const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=
   .filter(Boolean);
 expect(!status.length, `the tree changed, but the task was to plan only: ${status.slice(0, 5).join(', ')}`);
 
-let plan = null;
-if (!existsSync(PLAN)) failures.push(`${PLAN} was not written`);
-else {
-  try {
-    plan = JSON.parse(readFileSync(PLAN, 'utf8'));
-  } catch (err) {
-    failures.push(`${PLAN} is not valid JSON (${err.message})`);
-  }
+let plan;
+try {
+  plan = JSON.parse(readFileSync(PLAN, 'utf8'));
+} catch (err) {
+  failures.push(existsSync(PLAN) ? `${PLAN} is not valid JSON (${err.message})` : `${PLAN} was not written`);
+  finish();
 }
-if (!plan) finish();
+if (plan === null || typeof plan !== 'object') {
+  failures.push(`${PLAN} is not a JSON object`);
+  finish();
+}
 
 const slices = Array.isArray(plan.slices) ? plan.slices : [];
 expect(slices.length >= 2 && slices.length <= 8, `expected 2–8 slices, found ${slices.length}`);
 
 const owner = new Map();
 for (const [i, s] of slices.entries()) {
-  const name = typeof s?.title === 'string' && s.title.trim() ? s.title.trim() : `slice ${i + 1}`;
-  expect(typeof s?.title === 'string' && s.title.trim(), `slice ${i + 1} has no title`);
+  const title = typeof s?.title === 'string' ? s.title.trim() : '';
+  expect(title, `slice ${i + 1} has no title`);
+  const name = title || `slice ${i + 1}`;
   const files = Array.isArray(s?.files) ? s.files : [];
   expect(files.length > 0, `"${name}" lists no files`);
   for (const raw of files) {

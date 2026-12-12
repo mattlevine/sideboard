@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   desktopHostPidPath,
   isDesktopHostAlive,
@@ -38,11 +38,15 @@ interface ReplayStoreMarker {
 }
 
 /** Store files that set what every agent gets: Settings (accounts) and the vault (environment). */
-export const REPLAY_STORE_SETTINGS = ['settings.json', 'secrets.json'] as const;
+const REPLAY_STORE_SETTINGS = ['settings.json', 'secrets.json'] as const;
 
 export interface ReplayStoreGuard {
   /** Put the settings files back as they were; returns the names that had changed. */
   restore(): string[];
+}
+
+function readIfPresent(path: string): Buffer | null {
+  return existsSync(path) ? readFileSync(path) : null;
 }
 
 /**
@@ -54,15 +58,16 @@ export interface ReplayStoreGuard {
 export function guardReplayStoreSettings(appData: string): ReplayStoreGuard {
   const snapshot = REPLAY_STORE_SETTINGS.map((name) => {
     const path = join(appData, name);
-    return { path, before: existsSync(path) ? readFileSync(path) : null };
+    return { name, path, before: readIfPresent(path) };
   });
   return {
     restore() {
       const changed: string[] = [];
-      for (const { path, before } of snapshot) {
-        const now = existsSync(path) ? readFileSync(path) : null;
-        if (before === null ? now === null : now !== null && now.equals(before)) continue;
-        changed.push(basename(path));
+      for (const { name, path, before } of snapshot) {
+        const now = readIfPresent(path);
+        // Both absent, or the same bytes.
+        if (now === before || (now && before?.equals(now))) continue;
+        changed.push(name);
         if (before === null) rmSync(path, { force: true });
         else writeFileSync(path, before, { mode: 0o600 });
       }

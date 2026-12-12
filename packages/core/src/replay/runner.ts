@@ -67,6 +67,7 @@ export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> 
         const started = Date.now();
         let turn: ReplayTurn | null = null;
         let error: string | null = null;
+        // Also undoes writes from the previous run's check, which inherits the store too.
         guard?.restore();
         try {
           turn = await opts.harness.runTurn({
