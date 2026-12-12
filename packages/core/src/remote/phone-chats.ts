@@ -16,6 +16,7 @@ import { latestTurnImagePath } from '../agents/tool-images.js';
 import { latestPendingPlanQuestions } from '../plan/ask-user.js';
 import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import type { RemoteAskQuestion } from './protocol.js';
+import { phoneListAsk, type PhoneListAsk } from './phone-list-ask.js';
 import { loadAppSettings, resolveProjectReviewLabel } from '../store/app-settings.js';
 import { isGlobalThread } from '../store/global-workspace.js';
 import { phoneChainTip, phoneOrgRows, type PhoneOrgFields } from './phone-org-rows.js';
@@ -59,23 +60,7 @@ export function phonePlanApproveText(): string {
   return `Implement the plan in ${PLAN_FILE_REL}.`;
 }
 
-/** Options the open chat and the Needs you list both send as a prompt. */
-export function phoneAskQuestions(
-  questions: Array<{ question: string; options: Array<{ label: string; description?: string }> }>,
-): RemoteAskQuestion[] {
-  return questions.map((question) => ({
-    question: question.question,
-    options: question.options.map(({ label, description }) => (description ? { label, description } : { label })),
-  }));
-}
-
-export interface PhoneListAskQuestion extends RemoteAskQuestion {
-  header?: string;
-}
-
-export interface PhoneListAsk {
-  questions: PhoneListAskQuestion[];
-}
+export { phoneAskQuestions, type PhoneListAsk, type PhoneListAskQuestion } from './phone-list-ask.js';
 
 export interface PhoneListPlan {
   /** Prompt text for Approve. The phone also turns plan mode off. */
@@ -563,15 +548,6 @@ function parsePhoneCreate(value: object): PhoneControlRequest | 'invalid' {
   return 'invalid';
 }
 
-function listAsk(questions: Array<{ question: string; header?: string; options: Array<{ label: string; description?: string }> }>): PhoneListAsk {
-  return {
-    questions: phoneAskQuestions(questions).map((question, index) => ({
-      ...question,
-      ...(questions[index]?.header?.trim() ? { header: questions[index]!.header!.trim() } : {}),
-    })),
-  };
-}
-
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
 function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
   const block = personNeedsYouBlock(thread);
@@ -597,7 +573,7 @@ function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'bl
       status: thread.status,
     });
     if (!pending?.questions.length) return base;
-    return { ...base, ask: listAsk(pending.questions) };
+    return { ...base, ask: phoneListAsk(pending.questions, thread.worktreePath) };
   }
   return base;
 }

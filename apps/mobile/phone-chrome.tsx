@@ -15,7 +15,7 @@ import {
 import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
 import { agentStatus } from './labels';
 import { ToolImage } from './markdown';
-import { rowReason } from './phone-display';
+import { canAnswerInline, needsYouRowReason } from './phone-display';
 import { OrgRollupBadge, type PhoneOrgRollup } from './phone-org-badge';
 import {
   PhoneListNeedsYou,
@@ -229,13 +229,6 @@ export function confirmArchive(title: string, onArchive: () => void) {
   ]);
 }
 
-function canAnswerInline(chat: PhoneChat): boolean {
-  if (chat.permission?.id) return true;
-  if (chat.plan?.text) return true;
-  if (chat.decision && (chat.decision.text || chat.decision.fields?.length)) return true;
-  return Boolean(chat.ask?.questions.some((question) => question.options.length > 0));
-}
-
 export function ChatRow({
   chat,
   onOpen,
@@ -279,7 +272,7 @@ export function ChatRow({
   }, [held]);
   const working = chat.status === 'running' || chat.status === 'queued';
   const failed = chat.status === 'error' || chat.status === 'broken';
-  const reason = needsYou ? rowReason(chat.blockedReason, chat.title) : '';
+  const reason = needsYou ? needsYouRowReason(chat) : '';
   const main = (
     <Pressable
       style={styles.rowMain}
@@ -324,7 +317,7 @@ export function ChatRow({
     </Pressable>
   );
   // The latest screenshot, where the person decides. Loads once the row shows; tap for full size.
-  const shot = needsYou && chat.turnImage && onImage ? (
+  const shot = needsYou && chat.turnImage && onImage && !chat.ask?.draft ? (
     <ToolImage chatId={chat.id} path={chat.turnImage} autoLoad small onRequest={(path) => onImage(chat.id, path)} />
   ) : null;
   const inset = indent > 0 ? { marginLeft: 16 * indent } : null;
@@ -344,6 +337,7 @@ export function ChatRow({
         chat={view}
         busy={held != null}
         onOpen={onOpen}
+        onImage={onImage}
         onAnswer={(chatId, text, opts) => {
           if (answering.current) return;
           answering.current = true;

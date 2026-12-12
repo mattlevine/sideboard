@@ -409,6 +409,24 @@ export const styles = StyleSheet.create({
   optionBody: { flex: 1, gap: 2 },
   optionLabel: { color: palette.text, fontSize: 15, fontWeight: '500' },
   optionDesc: { color: palette.muted, fontSize: 13, lineHeight: 18 },
+  /** Two answers side by side on a Needs you row (Allow / Deny, Read plan / Approve, Post / Don't post). */
+  decisionRow: { flexDirection: 'row', gap: 8 },
+  decision: {
+    flex: 1,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: palette.border,
+    backgroundColor: palette.bg,
+    paddingHorizontal: 12,
+  },
+  /** The approving answer, on top of `decision`. */
+  decisionAllow: { borderColor: palette.accent, backgroundColor: palette.accentDim },
+  decisionAllowLabel: { fontWeight: '600' },
+  decisionDenyText: { color: palette.secondary },
+  pressedRow: { backgroundColor: palette.hover },
   composerShell: {
     paddingHorizontal: 16,
     paddingTop: 12,

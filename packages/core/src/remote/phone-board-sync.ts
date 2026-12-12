@@ -9,10 +9,10 @@ import { listPhoneSidebar, type PhoneChatSummary, type PhoneSidebar } from './ph
 /** Match the desktop thread watcher so a new worktree shows up without a refresh. */
 export const PHONE_BOARD_SYNC_MS = 300;
 
-/** Choice payload, so a new option or permission id pushes even when the reason text stays. */
+/** Choice payload (and a draft's PR and images), so a new option or permission id pushes even when the reason text stays. */
 function pendingKey(row: PhoneChatSummary): string {
   if (row.ask) {
-    return row.ask.questions
+    return JSON.stringify(row.ask.draft ?? null) + row.ask.questions
       .map(
         (question) =>
           `${question.header ?? ''}:${question.question}:${question.options

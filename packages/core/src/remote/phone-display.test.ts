@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { headerHasWork, rowReason, withPhoneViewport } from '../../../../apps/mobile/phone-display.ts';
+import {
+  canAnswerInline,
+  draftDetail,
+  draftUnseenNote,
+  headerHasWork,
+  needsYouRowReason,
+  rowReason,
+  withPhoneViewport,
+  type PhoneListDraft,
+} from '../../../../apps/mobile/phone-display.ts';
 
 describe('rowReason', () => {
   it('drops the chat title the reason repeats', () => {
@@ -32,5 +41,65 @@ describe('withPhoneViewport', () => {
     expect(withPhoneViewport('<html><body><header>x</header></body></html>')).toContain(
       '<html><head><meta name="viewport"',
     );
+  });
+});
+
+describe('Post and Image draft rows', () => {
+  const post: PhoneListDraft = { kind: 'post', approve: 'Post', decline: "Don't post", pr: 545, repo: 'o/r', images: [] };
+  const image: PhoneListDraft = {
+    kind: 'image',
+    approve: 'Upload',
+    decline: "Don't upload",
+    pr: 12,
+    repo: 'o/r',
+    images: ['shots/a.png'],
+    unseen: 2,
+  };
+
+  it('names the row by its kind instead of the blocked reason', () => {
+    const ask = { questions: [{ header: 'Post to X' }], draft: post };
+    expect(needsYouRowReason({ title: 'Ship', blockedReason: 'Waiting on you: Ship', ask })).toBe('Post to X');
+    expect(needsYouRowReason({ title: 'Ship', blockedReason: 'Waiting on you: Ship', ask: { questions: [{ header: 'Pick' }] } })).toBe(
+      'Waiting on you',
+    );
+  });
+
+  it('says what the button sends, like the desktop row', () => {
+    expect(draftDetail(post)).toBe('Ship note for PR #545. Nothing reaches X until you tap Post.');
+    expect(draftDetail({ ...post, images: ['card.png'] })).toBe(
+      'Ship note for PR #545 with the image below. Nothing reaches X until you tap Post.',
+    );
+    expect(draftDetail(image)).toBe(
+      'These 3 images and caption, as a comment on PR #12 in o/r. Nothing reaches GitHub until you tap Upload.',
+    );
+    expect(draftDetail({ ...image, images: ['a.png'], unseen: undefined })).toMatch(/^This image and caption/);
+    expect(draftDetail({ ...post, images: [], unseen: 1 })).toMatch(/with the image below/);
+  });
+
+  it('says when no draft is on file, so the button cannot send', () => {
+    expect(draftDetail({ kind: 'post', approve: 'Post', decline: "Don't post", images: [] })).toBe(
+      'No draft on file for this text, so Post cannot reach X yet. Open the chat to ask for a new draft.',
+    );
+    expect(draftDetail({ kind: 'image', approve: 'Upload', decline: "Don't upload", images: [] })).toMatch(
+      /^No draft on file for this caption, so Upload cannot reach GitHub yet/,
+    );
+  });
+
+  it('says how many images it cannot show', () => {
+    expect(draftUnseenNote(image)).toBe(
+      '2 images can’t be shown here (no longer on this Mac, or outside the checkout). Open the chat before you answer.',
+    );
+    expect(draftUnseenNote(post)).toBe('');
+  });
+});
+
+describe('canAnswerInline', () => {
+  it('answers a permission, plan, decision, or an ask with choices in place', () => {
+    expect(canAnswerInline({ permission: { id: 'p' } })).toBe(true);
+    expect(canAnswerInline({ plan: { text: 'Implement' } })).toBe(true);
+    expect(canAnswerInline({ decision: { fields: [{}] } })).toBe(true);
+    expect(canAnswerInline({ ask: { questions: [{ options: [{}] }] } })).toBe(true);
+    expect(canAnswerInline({ ask: { questions: [{ options: [] }] } })).toBe(false);
+    expect(canAnswerInline({})).toBe(false);
   });
 });

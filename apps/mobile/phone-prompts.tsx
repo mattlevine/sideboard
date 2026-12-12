@@ -2,6 +2,8 @@ import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MarkdownText } from './markdown';
 import { DecisionFields } from './phone-decision';
+import type { PhoneListDraft } from './phone-display';
+import { DraftAnswer } from './phone-draft';
 import { palette, styles } from './styles';
 
 type AskOption = { label: string; description?: string };
@@ -25,6 +27,8 @@ export type PhoneListAsk = {
     header?: string;
     options: Array<{ label: string; description?: string }>;
   }>;
+  /** A Post or Image draft: the row shows its text, images, and two buttons. */
+  draft?: PhoneListDraft;
 };
 
 export type PhoneListPlan = { text: string };
@@ -151,12 +155,12 @@ export function PhonePlanBar({ onApprove }: { onApprove: (() => void) | null }) 
     <View style={[bar.wrap, planBar.row]}>
       <Text style={[styles.optionLabel, planBar.label]}>Plan ready</Text>
       <Pressable
-        style={[list.decision, list.allow, planBar.button]}
+        style={[styles.decision, styles.decisionAllow, planBar.button]}
         accessibilityRole="button"
         accessibilityLabel="Approve plan"
         onPress={onApprove}
       >
-        <Text style={[styles.optionLabel, list.allowLabel]}>Approve</Text>
+        <Text style={[styles.optionLabel, styles.decisionAllowLabel]}>Approve</Text>
       </Pressable>
     </View>
   );
@@ -211,6 +215,7 @@ function shownText(reason: string | undefined, value: string | undefined): strin
  * Approve sends the plan text and the caller turns plan mode off.
  * Allow / Deny uses the same decision PhonePermissionBar sends.
  * An artifact acknowledge or a schema submit sends that prompt too.
+ * A Post or Image draft sends its button label, which the Mac records on the draft.
  */
 export function PhoneListNeedsYou({
   chat,
@@ -218,9 +223,12 @@ export function PhoneListNeedsYou({
   onAnswer,
   onDecide,
   onOpen,
+  onImage,
 }: {
   chat: PhoneListAnswer;
   busy?: boolean;
+  /** Draft images, fetched over E2E `media`. */
+  onImage?: (chatId: string, path: string) => void;
   /** Opens the chat. A plan is read there before it is approved. */
   onOpen?: () => void;
   onAnswer: (chatId: string, text: string, opts?: { planMode: false }) => void;
@@ -234,19 +242,19 @@ export function PhoneListNeedsYou({
     const deny = (
       <Pressable
         key="deny"
-        style={list.decision}
+        style={styles.decision}
         disabled={busy}
         accessibilityRole="button"
         accessibilityLabel="Deny"
         onPress={() => onDecide(chat.id, prompt.id, 'deny')}
       >
-        <Text style={[styles.optionLabel, denyFirst ? null : list.denyText]}>Deny</Text>
+        <Text style={[styles.optionLabel, denyFirst ? null : styles.decisionDenyText]}>Deny</Text>
       </Pressable>
     );
     const allow = (
       <Pressable
         key="allow"
-        style={[list.decision, denyFirst ? null : list.allow]}
+        style={[styles.decision, denyFirst ? null : styles.decisionAllow]}
         disabled={busy}
         accessibilityRole="button"
         accessibilityLabel="Allow"
@@ -269,7 +277,7 @@ export function PhoneListNeedsYou({
             {path}
           </Text>
         ) : null}
-        <View style={list.decisions}>
+        <View style={styles.decisionRow}>
           {denyFirst ? deny : allow}
           {denyFirst ? allow : deny}
         </View>
@@ -287,10 +295,10 @@ export function PhoneListNeedsYou({
     );
   } else if (chat.plan?.text) {
     body = (
-      <View style={list.decisions}>
+      <View style={styles.decisionRow}>
         {onOpen ? (
           <Pressable
-            style={list.decision}
+            style={styles.decision}
             disabled={busy}
             accessibilityRole="button"
             accessibilityLabel="Read the plan"
@@ -300,15 +308,26 @@ export function PhoneListNeedsYou({
           </Pressable>
         ) : null}
         <Pressable
-          style={[list.decision, list.allow]}
+          style={[styles.decision, styles.decisionAllow]}
           disabled={busy}
           accessibilityRole="button"
           accessibilityLabel="Approve plan"
           onPress={() => onAnswer(chat.id, chat.plan!.text, { planMode: false })}
         >
-          <Text style={[styles.optionLabel, list.allowLabel]}>Approve</Text>
+          <Text style={[styles.optionLabel, styles.decisionAllowLabel]}>Approve</Text>
         </Pressable>
       </View>
+    );
+  } else if (chat.ask?.draft && chat.ask.questions[0]) {
+    body = (
+      <DraftAnswer
+        chatId={chat.id}
+        text={chat.ask.questions[0].question}
+        draft={chat.ask.draft}
+        busy={busy}
+        onAnswer={(text) => onAnswer(chat.id, text)}
+        onImage={onImage}
+      />
     );
   } else if (chat.ask?.questions.some((question) => question.options.length > 0)) {
     body = (
@@ -326,7 +345,7 @@ export function PhoneListNeedsYou({
               {question.options.map((option) => (
                 <Pressable
                   key={option.label}
-                  style={({ pressed }) => [list.choice, pressed && !busy ? list.pressed : null]}
+                  style={({ pressed }) => [list.choice, pressed && !busy ? styles.pressedRow : null]}
                   disabled={busy}
                   accessibilityRole="button"
                   accessibilityLabel={option.label}
@@ -450,29 +469,4 @@ const list = StyleSheet.create({
     paddingHorizontal: 12,
     gap: 2,
   },
-  pressed: { backgroundColor: palette.hover },
-  decisions: { flexDirection: 'row', gap: 8 },
-  decision: {
-    flex: 1,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: palette.border,
-    backgroundColor: palette.bg,
-    paddingHorizontal: 12,
-  },
-  allow: {
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: palette.accent,
-    backgroundColor: palette.accentDim,
-    paddingHorizontal: 12,
-  },
-  allowLabel: { fontWeight: '600' },
-  denyText: { color: palette.secondary },
 });

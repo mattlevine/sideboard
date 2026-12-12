@@ -8,14 +8,16 @@
  * person's answer is recorded here. Only the person's send path records it
  * (`recordOutboundDraftAnswer`), never `Orchestrator.send`.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { worktreeImagePath } from '../agents/tool-images.js';
 import { canonicalizeRepoPath } from '../git/worktree.js';
 import {
   outboundDraftAnswer,
   type OutboundDraftKind,
   type OutboundDraftStatus,
+  type OutboundDraftView,
   type PostDraftAskQuestion,
 } from './outbound-autonomy.js';
 
@@ -115,6 +117,29 @@ export function findPendingOutboundDraft<K extends OutboundDraftKind>(
     if (!best || draft.createdAt > best.createdAt) best = draft;
   }
   return best;
+}
+
+/**
+ * What a Needs you row shows for the pending draft behind an ask: its PR,
+ * repo, and each image as a path in the chat's worktree (`outside` keeps the
+ * absolute path and is never read; `missing` when the file is gone). Scoped
+ * to that worktree, like `findPendingOutboundDraft`. Read-only.
+ */
+export function outboundDraftView(
+  kind: OutboundDraftKind,
+  text: string,
+  worktreePath: string | null | undefined,
+  path = outboundDraftsPath(kind),
+): OutboundDraftView | null {
+  const root = worktreePath?.trim() ?? '';
+  const draft = findPendingOutboundDraft(kind, text, root, path);
+  if (!draft) return null;
+  const images = outboundDraftImages(draft).map((file) => {
+    const rel = root ? worktreeImagePath(file, root) : null;
+    if (!rel) return { path: file, outside: true };
+    return existsSync(join(root, rel)) ? { path: rel } : { path: rel, missing: true };
+  });
+  return { pr: draft.pr, repo: draft.repo, images };
 }
 
 /**
