@@ -343,17 +343,44 @@ describe('handleSlackInbound interrupt', () => {
       onLog: (line) => logs.push(line),
     });
     expect(stop).toHaveBeenCalledWith(coord.id, { clearQueue: true, notifyParent: false });
-    expect(send).toHaveBeenCalledWith(coord.id, 'Slack @mention\n\nnever mind, do this', undefined);
+    expect(send).toHaveBeenCalledWith(coord.id, 'Slack @mention\n\nnever mind, do this');
     expect(replies.some((r) => /busy/i.test(r))).toBe(false);
     expect(replies.some((r) => r.includes('all done'))).toBe(true);
     expect(logs.some((l) => l.startsWith('interrupt '))).toBe(true);
   });
 
-  it('sends a DM to the lead, queued behind its own work, and does not relay later turns', async () => {
+  it('answers a DM from the lead with its own turn, queued behind desktop work, without a reply target', async () => {
     const lead = ensureLead();
-    updateThread(lead.id, { status: 'running' });
-    const { send } = stubTurn();
+    // The lead is busy with a desktop request when the DM arrives.
+    updateThread(lead.id, {
+      status: 'running',
+      messages: [{ role: 'user', text: 'desktop: refactor the board', ts: '2026-12-12T00:00:00.000Z' }],
+    });
+    const send = vi.spyOn(Orchestrator.prototype, 'send').mockImplementation(async (id) => readThread(id)!);
     const stop = vi.spyOn(Orchestrator.prototype, 'stop');
+    let waits = 0;
+    vi.spyOn(Orchestrator.prototype, 'waitForTurn').mockImplementation(async (id) => {
+      waits += 1;
+      const t = readThread(id)!;
+      const at = (n: number) => new Date(Date.now() + n).toISOString();
+      if (waits === 1) {
+        // The desktop turn finishes first; the DM is still queued.
+        updateThread(id, {
+          status: 'running',
+          messages: [...t.messages, { role: 'agent', text: 'desktop answer', ts: at(1) }],
+        });
+      } else {
+        updateThread(id, {
+          status: 'idle',
+          messages: [
+            ...t.messages,
+            { role: 'user', text: 'Slack DM\n\nship the fix', ts: at(2) },
+            { role: 'agent', text: 'Shipped the fix.', ts: at(3) },
+          ],
+        });
+      }
+      return readThread(id)!;
+    });
     const replies: string[] = [];
     await handleSlackInbound(baseMsg({ text: 'ship the fix', userId: 'Umatt', ts: '3.0' }), {
       agent: 'claude',
@@ -364,7 +391,9 @@ describe('handleSlackInbound interrupt', () => {
     });
     expect(stop).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledWith(lead.id, 'Slack DM\n\nship the fix', { followUp: 'queue' });
-    expect(replies.some((r) => r.includes('all done'))).toBe(true);
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toContain('Shipped the fix.');
+    expect(replies[0]).not.toContain('desktop answer');
     expect(getSlackReplyTarget(lead.id)).toBeNull();
     expect(listThreads().some((t) => isSlackCoordinatorThread(t))).toBe(false);
   });
@@ -583,7 +612,7 @@ describe('handleSlackInbound interrupt', () => {
       usage: null,
     }));
     const replies: string[] = [];
-    await handleSlackInbound(msg({ text: 'approve the open PRs', userId: 'Umatt', ts: '11.0' }), {
+    await handleSlackInbound(msg({ kind: 'mention', text: 'approve the open PRs', userId: 'Umatt', ts: '11.0' }), {
       agent: 'claude',
       progressDelayMs: 60_000,
       postReply: async (_m, text) => {
@@ -649,7 +678,7 @@ describe('handleSlackInbound interrupt', () => {
     });
     const posts: string[] = [];
     const updates: string[] = [];
-    const inbound = handleSlackInbound(msg({ text: 'long job', userId: 'Umatt', ts: '9.0' }), {
+    const inbound = handleSlackInbound(msg({ kind: 'mention', text: 'long job', userId: 'Umatt', ts: '9.0' }), {
       agent: 'claude',
       progressDelayMs: 25,
       progressEditMs: 20,

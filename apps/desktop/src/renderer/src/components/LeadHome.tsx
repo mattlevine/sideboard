@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { LeadAgentInfo, Thread } from '@sideboard-ai/core';
 
 const BRIEF_PROMPT =
@@ -15,6 +15,8 @@ export function LeadHome({ thread }: { thread: Thread }) {
   const [role, setRole] = useState('');
   const [memory, setMemory] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // Fields the person is editing: a refresh after a lead turn must not replace them.
+  const dirty = useRef({ role: false, memory: false });
   const turns = thread.messages.length;
 
   useEffect(() => {
@@ -24,8 +26,8 @@ export function LeadHome({ thread }: { thread: Thread }) {
       .then((next) => {
         if (!live) return;
         setInfo(next);
-        setRole(next.role);
-        setMemory(next.memory);
+        if (!dirty.current.role) setRole(next.role);
+        if (!dirty.current.memory) setMemory(next.memory);
       })
       .catch(() => undefined);
     return () => {
@@ -39,9 +41,13 @@ export function LeadHome({ thread }: { thread: Thread }) {
   const fail = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
 
   async function saveRole() {
-    if (!info || role.trim() === info.role) return;
+    if (!info || role.trim() === info.role) {
+      dirty.current.role = false;
+      return;
+    }
     try {
       const stored = await window.sideboard.setLeadRole(role);
+      dirty.current.role = false;
       setInfo({ ...info, role: stored });
       setRole(stored);
     } catch (err) {
@@ -50,14 +56,19 @@ export function LeadHome({ thread }: { thread: Thread }) {
   }
 
   async function saveMemory() {
-    if (!info || memory.trim() === info.memory) return;
+    if (!info || memory.trim() === info.memory) {
+      dirty.current.memory = false;
+      return;
+    }
     setError(null);
     try {
       const out = await window.sideboard.setLeadMemory(memory);
       if (!out.ok) {
+        // Keep the draft (still dirty) so the person can shorten it.
         setError(out.error);
         return;
       }
+      dirty.current.memory = false;
       setInfo({ ...info, memory: out.memory, memoryChars: out.chars, canUndoMemory: true });
       setMemory(out.memory);
     } catch (err) {
@@ -69,6 +80,7 @@ export function LeadHome({ thread }: { thread: Thread }) {
     setError(null);
     try {
       const next = await window.sideboard.undoLeadMemory();
+      dirty.current.memory = false;
       setInfo(next);
       setMemory(next.memory);
     } catch (err) {
@@ -109,7 +121,10 @@ export function LeadHome({ thread }: { thread: Thread }) {
             maxLength={info.maxRoleChars}
             placeholder="Engineering lead for my repos. Sort what comes in, hand it to workspaces, and tell me what needs me."
             value={role}
-            onChange={(e) => setRole(e.target.value)}
+            onChange={(e) => {
+              dirty.current.role = true;
+              setRole(e.target.value);
+            }}
             onBlur={() => void saveRole()}
           />
           <div className="lead-drawer-row">
@@ -126,7 +141,10 @@ export function LeadHome({ thread }: { thread: Thread }) {
             rows={5}
             placeholder="Empty. The lead adds what it learns about you here."
             value={memory}
-            onChange={(e) => setMemory(e.target.value)}
+            onChange={(e) => {
+              dirty.current.memory = true;
+              setMemory(e.target.value);
+            }}
             onBlur={() => void saveMemory()}
           />
           {error ? <div className="settings-error">{error}</div> : null}

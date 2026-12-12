@@ -58,7 +58,12 @@ export async function createPhoneOrchestration(draft?: PhoneDraft & { goal?: str
   const goal = (draft?.goal ?? draft?.prompt ?? '').trim();
   const attachments = phoneTurnAttachments(draft ?? {});
   if (!goal && attachments.length === 0) return createPhoneChat(draft?.agent);
-  const thread = await sendToLead({ goal, attachments });
+  const thread = await sendToLead({
+    goal,
+    attachments,
+    ...(draft?.planMode !== undefined ? { planMode: Boolean(draft.planMode) } : {}),
+    ...(draft?.autonomy ? { autonomy: draft.autonomy } : {}),
+  });
   return openedFrom(thread, { kind: 'orchestration' });
 }
 

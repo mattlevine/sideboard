@@ -36,6 +36,7 @@ import {
   type GithubEdgeSnapshot,
   type GithubEdgeSubject,
 } from './github-edge.js';
+import { resolveLeadAgent } from '../store/lead-agent.js';
 
 export interface GithubEdgeCiCard {
   threadId: string;
@@ -429,7 +430,10 @@ function parentIdForThread(threadId: string): string | null {
   return parent.id;
 }
 
+/** Unowned GitHub wakes go to the person's lead (Next 5); without one, the first live Global chat. */
 function designatedOrchestratorId(): string | null {
+  const lead = resolveLeadAgent();
+  if (lead) return lead.id;
   return pickDesignatedOrchestratorId(
     listGlobalThreads().map((thread) => ({
       id: thread.id,

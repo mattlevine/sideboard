@@ -87,8 +87,9 @@ function writeLeadEntry(patch: Partial<LeadEntry>, leadId: string = DEFAULT_LEAD
 /**
  * The live chat for the recorded lead: the recorded chat, or the newest live
  * quota continuation reached from it (both directions of the link count, so a
- * continuation that started before its original was patched is still found).
- * Null when the record is empty or every chat in the chain is archived.
+ * continuation that started before its original was patched is still found,
+ * and a purged link still leads to its continuations). The record follows the
+ * live chat. Null when the record is empty or every chat in the chain is gone.
  */
 export function resolveLeadAgent(
   threads: readonly Thread[] = listThreads({ includeArchived: true }),
@@ -111,16 +112,20 @@ export function resolveLeadAgent(
       if (seen.has(id)) continue;
       seen.add(id);
       const t = byId.get(id);
+      // A purged record (History cleanup) still leads to its continuations.
+      next.push(...(continuedBy.get(id) ?? []));
       if (!t) continue;
       if (t.status !== 'archived' && isGlobalThread(t)) {
         if (!best || t.createdAt > best.createdAt || (t.createdAt === best.createdAt && t.id > best.id)) {
           best = t;
         }
       }
-      next.push(...(t.quotaContinuationIds ?? []), ...(continuedBy.get(id) ?? []));
+      next.push(...(t.quotaContinuationIds ?? []));
     }
     frontier = next;
   }
+  // Move the record to the live chat, so purging earlier links can never lose it.
+  if (best && best.id !== start) writeLeadEntry({ threadId: best.id }, leadId);
   return best;
 }
 
@@ -301,7 +306,9 @@ export function leadTurnBlockFor(thread: { id: string; sessionId?: string | null
     if (last.sessionId === null) {
       writeLeadEntry({ delivered: { ...last, sessionId } });
     }
-    return `${LEAD_IDENTITY_LINE}\n- Your role and memory are unchanged since they were last shown in this chat (lead_memory read shows both).`;
+    // The agent's session can still turn out to be new (an adapter drops a stale
+    // session after this is built), so the line says how to recover.
+    return `${LEAD_IDENTITY_LINE}\n- Your role and memory are unchanged since they were last shown in this chat. If they are not in this conversation, call lead_memory read first.`;
   }
   writeLeadEntry({ delivered: { threadId: thread.id, sessionId, hash } });
   return formatLeadTurnBlock(role, memory);

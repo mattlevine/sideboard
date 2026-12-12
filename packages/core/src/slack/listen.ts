@@ -6,8 +6,10 @@ import {
 } from '../orchestrator/coordinator-prompt.js';
 import { ensureSlackDeviceIdentity } from '../store/device-identity.js';
 import { resolveOrchestratorDefaults } from '../store/app-settings.js';
-import { findSlackCoordinator } from '../store/global-workspace.js';
-import { releaseLeadSlackTarget, slackInboundChat } from './lead-inbound.js';
+import {
+  ensureSlackCoordinator,
+  findSlackCoordinator,
+} from '../store/global-workspace.js';
 import { isJobContinuePrompt } from '../mcp/wait-for-job.js';
 import {
   awaitDeferredOrchestratorReply,
@@ -30,6 +32,7 @@ import {
   disconnectSlackWorkspace,
 } from './workspaces.js';
 import { getSlackReplyTarget, setSlackReplyTarget } from './reply-target.js';
+import { handleLeadSlackDm, isLeadSlackDm } from './lead-inbound.js';
 import { slackRelayUrl } from './baked-app.js';
 import { runSlackRelayClient } from './relay-client.js';
 
@@ -526,10 +529,6 @@ async function relayCoordinatorReplyToSlack(
 }
 
 export async function handleSlackInbound(msg: SlackInboundMessage, opts: SlackListenOptions): Promise<void> {
-  await runSlackInbound(msg, opts).finally(() => releaseLeadSlackTarget(msg));
-}
-
-async function runSlackInbound(msg: SlackInboundMessage, opts: SlackListenOptions): Promise<void> {
   const log = opts.onLog ?? (() => undefined);
   if (!opts.skipAck) {
     await ackSlackInboundSeen(msg, opts);
@@ -538,6 +537,7 @@ async function runSlackInbound(msg: SlackInboundMessage, opts: SlackListenOption
     log(`skip superseded ${msg.kind} ${msg.ts}`);
     return;
   }
+  if (isLeadSlackDm(msg)) return handleLeadSlackDm(msg, { prompt: formatSlackInboundPrompt(msg), post: (t) => postSlackReply(msg, t, opts), log });
   const agent = coerceOrchestratorAgent(opts.agent ?? resolveOrchestratorDefaults().agent);
   const workspaces = refreshWorkspaces();
   for (const ws of workspaces) {
@@ -553,9 +553,8 @@ async function runSlackInbound(msg: SlackInboundMessage, opts: SlackListenOption
     log(`skip superseded ${msg.kind} ${msg.ts}`);
     return;
   }
-  const chat = slackInboundChat(msg, userId, agent);
   if (isSlackStopCommand(msg.text)) {
-    const live = chat.live();
+    const live = findSlackCoordinator(msg.teamId, userId);
     if (live) {
       try {
         getOrchestrator().stop(live.id, { clearQueue: true, notifyParent: false });
@@ -574,11 +573,11 @@ async function runSlackInbound(msg: SlackInboundMessage, opts: SlackListenOption
     return;
   }
 
-  const opened = chat.open();
+  const opened = ensureSlackCoordinator(msg.teamId, userId, agent);
   let fresh = readThread(opened.id) ?? opened;
 
-  // Follow-up while busy: interrupt-and-replace (do not wait for the old turn). The lead queues.
-  if (!chat.toLead && (fresh.status === 'running' || fresh.status === 'queued')) {
+  // Follow-up while busy: interrupt-and-replace (do not wait for the old turn).
+  if (fresh.status === 'running' || fresh.status === 'queued') {
     interruptSlackCoordinatorForInbound(msg, agent, log);
     fresh = readThread(fresh.id) ?? fresh;
   }
@@ -601,7 +600,7 @@ async function runSlackInbound(msg: SlackInboundMessage, opts: SlackListenOption
 
   const progress = startSlackTurnProgress(msg, () => fresh.id, opts);
   const runTurn = async (threadId: string) => {
-    await orch.send(threadId, prompt, chat.sendOpts);
+    await orch.send(threadId, prompt);
     await orch.waitForTurn(threadId, 14 * 60 * 1000);
   };
 
@@ -617,7 +616,7 @@ async function runSlackInbound(msg: SlackInboundMessage, opts: SlackListenOption
     } catch (err) {
       if (!slackCoordinatorGone(err)) throw err;
       log(`coordinator ${fresh.id.slice(0, 8)} gone, opening a new chat`);
-      fresh = chat.open(true);
+      fresh = ensureSlackCoordinator(msg.teamId, userId, agent, { forceNew: true });
       bindReplyTarget(fresh.id);
       await runTurn(fresh.id);
     }
@@ -632,7 +631,7 @@ async function runSlackInbound(msg: SlackInboundMessage, opts: SlackListenOption
     }
     if (!after || after.status === 'archived') {
       log(`coordinator ${fresh.id.slice(0, 8)} closed, opening a new chat`);
-      fresh = chat.open(true);
+      fresh = ensureSlackCoordinator(msg.teamId, userId, agent, { forceNew: true });
       bindReplyTarget(fresh.id);
       await runTurn(fresh.id);
       if (slackInboundSuperseded(opts)) {
@@ -744,6 +743,7 @@ export async function runSlackListen(opts: SlackListenOptions = {}): Promise<voi
       );
       return;
     }
+    if (isLeadSlackDm(msg)) return void handleSlackInbound(msg, opts).catch((err) => log(`lead dm: ${err}`));
     const generation = ++inboundGeneration;
     void ackSlackInboundSeen(msg, opts);
     // Interrupt immediately so the previous waitForTurn unblocks — do not wait

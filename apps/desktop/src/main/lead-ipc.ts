@@ -20,7 +20,8 @@ type StartOrchestrationOpts = Parameters<typeof startOrchestration>[0];
 export function startOrchestrationFromDesktop(opts: StartOrchestrationOpts) {
   const repoPath = opts.repoPath?.trim();
   if (!repoPath || isGlobalRepoPath(repoPath)) {
-    return sendToLead({ goal: opts.goal, attachments: opts.attachments });
+    const { goal, attachments, planMode, autonomy } = opts;
+    return sendToLead({ goal, attachments, planMode, autonomy });
   }
   return startOrchestration(opts);
 }

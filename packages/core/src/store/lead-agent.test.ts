@@ -20,7 +20,7 @@ import {
   undoLeadMemory,
   saveLeadRole,
 } from './lead-agent.js';
-import { updateThread } from './thread-store.js';
+import { deleteThreadRecord, updateThread } from './thread-store.js';
 
 describe('lead-agent', () => {
   let dataDir: string;
@@ -85,6 +85,18 @@ describe('lead-agent', () => {
     updateThread(third.id, { quotaContinuedFromId: next.id, createdAt: '2999-02-01T00:00:00.000Z' });
     expect(resolveLeadAgent()?.id).toBe(third.id);
     expect(ensureLeadAgent(createGlobalChat).id).toBe(third.id);
+  });
+
+  it('keeps the live continuation after History purges the original record', () => {
+    const lead = ensureLeadAgent(createGlobalChat);
+    const next = createGlobalChat({ agent: 'claude' });
+    updateThread(next.id, { quotaContinuedFromId: lead.id, createdAt: '2999-01-01T00:00:00.000Z' });
+    deleteThreadRecord(lead.id);
+    expect(resolveLeadAgent()?.id).toBe(next.id);
+    // The record moved to the live chat, and ensure does not open a new one.
+    const record = JSON.parse(readFileSync(join(dataDir, 'lead-agent.json'), 'utf8'));
+    expect(record.leads.default.threadId).toBe(next.id);
+    expect(ensureLeadAgent(createGlobalChat).id).toBe(next.id);
   });
 
   it('keeps the shape for more than one lead', () => {
