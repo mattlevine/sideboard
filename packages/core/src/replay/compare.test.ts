@@ -7,6 +7,9 @@ import {
   formatReplayCompareMarkdown,
   formatReplayCompareTable,
   replayCompareDelta,
+  replayCompareSummary,
+  replayNoiseVerdict,
+  replayRunRanges,
   writeReplayComparison,
 } from './compare.js';
 import { EventEmitter } from 'node:events';
@@ -195,6 +198,142 @@ describe('replay compare output', () => {
     expect(table).toContain('prompt words: 1000 → 1000 (0)');
     expect(table).toMatch(/pass\s+1\/1 100%\s+1\/1 100%\s+0\n/);
     expect(table).toMatch(/cost\s+\$0\.50\s+\$0\.50\s+0\n/);
+  });
+});
+
+/** Three runs of `blogs` × claude, one per entry of each list. */
+function threeRuns(per: { cost: number[]; tools?: number[]; wallMs?: number[]; pass?: boolean[] }): ReplayRunFile {
+  return runFile(
+    per.cost.map((costUsd, i) =>
+      result({
+        task: 'blogs',
+        agent: 'claude',
+        run: i + 1,
+        costUsd,
+        toolCalls: per.tools?.[i] ?? 10,
+        wallMs: per.wallMs?.[i] ?? 60_000,
+        pass: per.pass?.[i] ?? true,
+      }),
+    ),
+  );
+}
+
+function compareThree(base: ReplayRunFile, head: ReplayRunFile) {
+  return compareReplayRuns({
+    base: { ref: 'origin/main', runFile: 'b.json', run: base },
+    head: { ref: 'HEAD', runFile: 'h.json', run: head },
+    now,
+  });
+}
+
+describe('replay compare noise', () => {
+  it('records each side’s min–max per metric from its runs', () => {
+    const ranges = replayRunRanges(threeRuns({ cost: [0.4, 0.6, 0.5], tools: [8, 12, 10], pass: [true, false, true] }).results);
+    expect(ranges.meanCostUsd).toEqual({ min: 0.4, max: 0.6, runs: 3 });
+    expect(ranges.meanToolCalls).toEqual({ min: 8, max: 12, runs: 3 });
+    expect(ranges.passRate).toEqual({ min: 0, max: 100, runs: 3 });
+  });
+
+  it('labels a delta inside the spread within noise, and one that clears it better or worse', () => {
+    const range = (min: number, max: number, runs = 3) => ({ min, max, runs });
+    // Head is 20% cheaper on average, but its runs overlap the base's.
+    expect(replayNoiseVerdict('meanCostUsd', range(0.4, 0.6), range(0.3, 0.5))).toBe('within noise');
+    // Touching ranges are still overlap.
+    expect(replayNoiseVerdict('meanCostUsd', range(0.4, 0.6), range(0.2, 0.4))).toBe('within noise');
+    expect(replayNoiseVerdict('meanCostUsd', range(0.4, 0.6), range(0.2, 0.35))).toBe('better');
+    expect(replayNoiseVerdict('meanWallMs', range(40_000, 50_000), range(55_000, 70_000))).toBe('worse');
+    // Pass: higher is better; 3/3 vs 0/3 clears, 3/3 vs 1/3 does not.
+    expect(replayNoiseVerdict('passRate', range(0, 0), range(100, 100))).toBe('better');
+    expect(replayNoiseVerdict('passRate', range(0, 100), range(100, 100))).toBe('within noise');
+    expect(replayNoiseVerdict('passRate', range(100, 100), range(0, 0))).toBe('worse');
+  });
+
+  it('adds no label under 3 runs on either side', () => {
+    expect(replayNoiseVerdict('meanCostUsd', { min: 1, max: 1, runs: 2 }, { min: 0.1, max: 0.1, runs: 3 })).toBeNull();
+    expect(replayNoiseVerdict('meanCostUsd', null, { min: 0.1, max: 0.1, runs: 3 })).toBeNull();
+    const cmp = fixture();
+    expect(cmp.rows[0]!.verdict).toEqual({ passRate: null, meanCostUsd: null, meanToolCalls: null, meanWallMs: null });
+    expect(cmp.summary).toBeNull();
+    expect(formatReplayCompareTable(cmp)).not.toMatch(/verdict|noise/);
+    expect(cmp.notes.join('\n')).toMatch(/Fewer than 3 runs/);
+  });
+
+  it('calls identical runs within noise, even when one run swings cost', () => {
+    // The same build twice: one run is 30% dearer, which a raw delta would report.
+    const cmp = compareThree(threeRuns({ cost: [0.5, 0.65, 0.45] }), threeRuns({ cost: [0.45, 0.5, 0.65] }));
+    expect(cmp.rows[0]!.verdict).toEqual({
+      passRate: 'within noise',
+      meanCostUsd: 'within noise',
+      meanToolCalls: 'within noise',
+      meanWallMs: 'within noise',
+    });
+    expect(cmp.summary).toBe(
+      'No delta cleared the run-to-run spread (every head run beat, or lost to, every base run): all 4 are within noise.',
+    );
+    expect(cmp.notes.join('\n')).not.toMatch(/Fewer than 3 runs/);
+  });
+
+  it('prints each side’s range, a verdict column, and which deltas are real', () => {
+    const cmp = compareThree(
+      threeRuns({ cost: [0.5, 0.6, 0.55], tools: [10, 11, 12], wallMs: [60_000, 70_000, 65_000] }),
+      threeRuns({ cost: [0.3, 0.35, 0.4], tools: [9, 11, 13], wallMs: [80_000, 90_000, 85_000] }),
+    );
+    expect(cmp.rows[0]!.verdict).toEqual({
+      passRate: 'within noise',
+      meanCostUsd: 'better',
+      meanToolCalls: 'within noise',
+      meanWallMs: 'worse',
+    });
+    expect(formatReplayCompareTable(cmp)).toBe(
+      [
+        'base: origin/main aaaaaaaaaa',
+        'head: HEAD aaaaaaaaaa',
+        'prompt words: 1000 → 1000 (0)',
+        '',
+        'task   agent   runs         metric                 base                 head              Δ  verdict',
+        'blogs  claude  3 runs each  pass               3/3 100%             3/3 100%              0  within noise',
+        '                            cost    $0.55 ($0.50–$0.60)  $0.35 ($0.30–$0.40)  -$0.20 (-36%)  better',
+        '                            tools            11 (10–12)            11 (9–13)              0  within noise',
+        '                            time    1m05s (1m00s–1m10s)  1m25s (1m20s–1m30s)           +20s  worse',
+        '',
+        'Real deltas (every head run beat, or lost to, every base run): cost better, time worse. The other 2 are within noise.',
+      ].join('\n'),
+    );
+    const md = formatReplayCompareMarkdown(cmp);
+    expect(md).toContain('| task × agent | runs | metric | base | head | Δ | verdict |');
+    expect(md).toContain('|  |  | cost | $0.55 ($0.50–$0.60) | $0.35 ($0.30–$0.40) | -$0.20 (-36%) | better |');
+    expect(md).toContain('Real deltas (every head run beat, or lost to, every base run): cost better, time worse.');
+  });
+
+  it('words one leftover delta in the singular', () => {
+    const row = (passRate: 'better' | 'within noise', cost: 'better' | 'within noise' | null) => ({
+      task: 't',
+      agent: 'claude',
+      base: null,
+      head: null,
+      delta: { passRate: null, meanCostUsd: null, meanToolCalls: null, meanWallMs: null },
+      ranges: { base: null, head: null },
+      verdict: { passRate, meanCostUsd: cost, meanToolCalls: null, meanWallMs: null },
+    });
+    expect(replayCompareSummary([row('better', 'within noise')])).toMatch(/: pass better\. The other one is within noise\.$/);
+    expect(replayCompareSummary([row('within noise', null)])).toMatch(/: it is within noise\.$/);
+  });
+
+  it('names the pair in the summary when there are several, and skips a metric with too few values', () => {
+    const base = runFile([
+      ...threeRuns({ cost: [0.5, 0.6, 0.55] }).results,
+      ...[1, 2, 3].map((run) => result({ task: 'docs', agent: 'codex', run, costUsd: null, toolCalls: 20 })),
+    ]);
+    const head = runFile([
+      ...threeRuns({ cost: [0.3, 0.35, 0.4] }).results,
+      ...[1, 2, 3].map((run) => result({ task: 'docs', agent: 'codex', run, costUsd: null, toolCalls: 5 })),
+    ]);
+    const cmp = compareThree(base, head);
+    expect(cmp.rows[1]!.verdict?.meanCostUsd).toBeNull();
+    expect(cmp.rows[1]!.verdict?.meanToolCalls).toBe('better');
+    expect(cmp.summary).toBe(
+      'Real deltas (every head run beat, or lost to, every base run): blogs × claude cost better, docs × codex tools better. The other 5 are within noise.',
+    );
   });
 });
 

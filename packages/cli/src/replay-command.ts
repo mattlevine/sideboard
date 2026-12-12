@@ -333,7 +333,12 @@ export function registerReplayCommand(program: Command): void {
     .requiredOption('--agents <list>', `comma-separated: ${REPLAY_AGENT_NAMES.join(',')}`)
     .option('--base <ref>', 'git ref to compare against (built in a temporary worktree)', 'origin/main')
     .option('--tasks <ids>', 'comma-separated task ids (default: all)')
-    .option('--repeat <n>', 'runs per task × agent on each side', parseRepeat, 1)
+    .option(
+      '--repeat <n>',
+      'runs per task × agent on each side; 3 or more shows each side’s range and labels each delta better, worse, or within noise',
+      parseRepeat,
+      1,
+    )
     .option('--keep', 'keep the base worktree, both stores, and the replay workspaces')
     .option('--repo <path>', 'repo path', process.cwd())
     .action(
