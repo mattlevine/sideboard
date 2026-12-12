@@ -53,6 +53,7 @@ import { SettingsHistorySearch } from './SettingsHistorySearch';
 import { parseThinkingEffort, thinkingEffortLabel } from './ThinkingEffortChip';
 import { envKeyOwners, samePath, withProjectPaths } from './project-settings-scope';
 import { ProjectsSettings, ProjectsSettingsNav } from './ProjectsSettings';
+import { createSettingsReadGuard } from './settings-read-guard';
 
 export type SettingsNavId =
   | 'agents'
@@ -319,6 +320,9 @@ export function SettingsModal({
   const [defaultsPickerOpen, setDefaultsPickerOpen] = useState(false);
   const [orchDefaultsPickerOpen, setOrchDefaultsPickerOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  /** First read landed; Projects waits for it before showing editable values. */
+  const [loaded, setLoaded] = useState(false);
+  const [readGuard] = useState(createSettingsReadGuard);
   const [accountNotesDraft, setAccountNotesDraft] = useState('');
   const accountNotesFocused = useRef(false);
   const [setupBusy, setSetupBusy] = useState<'install' | 'login' | null>(null);
@@ -326,19 +330,23 @@ export function SettingsModal({
   const loginAbortRef = useRef<AbortController | null>(null);
 
   async function reload() {
+    const fresh = readGuard.begin();
     const [s, agents, session, listed] = await Promise.all([
       window.sideboard.getAppSettings(),
       window.sideboard.detectAgents(),
       window.sideboard.getBrightsySession().catch(() => null),
       window.sideboard.listWorkspaces().catch(() => [] as Workspace[]),
     ]);
+    setStatuses(agents);
+    setBrightsySession(session);
+    setWorkspaces(listed);
+    setLoaded(true);
+    // A save that landed while this read was in flight already holds newer settings.
+    if (!fresh()) return;
     const next = normalizeSettings(s);
     setSettings(next);
     setMaxConcurrentDraft(String(s.advanced?.maxConcurrent ?? 5));
     setMaxOrchThreadsDraft(String(s.advanced?.maxOrchThreads ?? 5));
-    setStatuses(agents);
-    setBrightsySession(session);
-    setWorkspaces(listed);
     if (!accountNotesFocused.current) {
       setAccountNotesDraft(next.defaults?.notes ?? '');
     }
@@ -555,6 +563,7 @@ export function SettingsModal({
   }
 
   function applySettings(next: PublicAppSettings) {
+    readGuard.saved();
     const normalized = normalizeSettings(next);
     setSettings(normalized);
     setMaxConcurrentDraft(String(next.advanced?.maxConcurrent ?? 5));
@@ -830,6 +839,7 @@ export function SettingsModal({
             {nav === 'projects' && (
               <ProjectsSettings
                 settings={settings}
+                loaded={loaded}
                 projects={projectList}
                 active={activeProject}
                 activeEnvKeys={activeEnvKeys}
@@ -2034,7 +2044,7 @@ export function SettingsModal({
                               <>
                                 <span
                                   className="settings-scope project"
-                                  title="Stored for this project by its name prefix"
+                                  title="Named for this project; every agent still receives it"
                                 >
                                   {envKeyOwner.get(key)?.name}
                                 </span>{' '}

@@ -1,6 +1,6 @@
 /**
- * Settings → Projects scope helpers: which project an env key belongs to, and
- * which of a project's settings differ from the default every project starts with.
+ * Settings → Projects scope helpers: which project an env key is named for, and
+ * the autonomy dial as core enforces it (own value, a parent's, or the default).
  * Pure, so the Settings modal and the sidebar can share it.
  */
 import type { ProjectProfileSettings, Workspace } from '@sideboard-ai/core';
@@ -99,22 +99,82 @@ export const OUTBOUND_POLICY_LABELS: Record<OutboundPolicy, string> = {
   never: 'Never',
 };
 
-/** Autonomy-dial kinds this project sets away from the default (Ask first). */
-export function projectDialOverrides(
-  profile: ProjectProfileSettings | undefined,
-): Array<{ kind: OutboundDraftKind; policy: OutboundPolicy }> {
+type Profiles = Record<string, ProjectProfileSettings>;
+type DialPatch = Partial<Record<OutboundDraftKind, OutboundPolicy | null>>;
+
+/**
+ * The stored profile that governs a repo path: its own, else the longest stored
+ * ancestor. Same rule as core `findProjectProfileKey` (`project-profile.ts`) and
+ * `outboundPolicyFrom` in `scripts/outbound-gate.mjs`, which enforce the dial.
+ */
+function governingKey(projects: Profiles, path: string): string | undefined {
+  const want = pathKey(path);
+  if (!want) return undefined;
+  if (projects[want]) return want;
+  let best: string | undefined;
+  let bestLen = 0;
+  for (const key of Object.keys(projects)) {
+    const stored = pathKey(key);
+    if (stored && (stored === want || want.startsWith(`${stored}/`)) && stored.length > bestLen) {
+      best = key;
+      bestLen = stored.length;
+    }
+  }
+  return best;
+}
+
+/** This project's own stored profile (not a parent's). */
+export function ownProfile(projects: Profiles, path: string): ProjectProfileSettings | undefined {
+  return projects[pathKey(path)];
+}
+
+/** One dial row as core enforces it: the policy, whether this project set it, and the parent it comes from. */
+export type DialRow = { kind: OutboundDraftKind; policy: OutboundPolicy; own: boolean; from: string | null };
+
+export function projectDial(projects: Profiles, path: string): DialRow[] {
+  const key = governingKey(projects, path);
+  const from = key && pathKey(key) !== pathKey(path) ? key : null;
+  const outbound = key ? projects[key]?.outbound : undefined;
   return OUTBOUND_DIAL_KINDS.map((kind) => ({
     kind,
-    policy: outboundPolicyFor(profile?.outbound, kind),
-  })).filter((row) => row.policy !== DEFAULT_OUTBOUND_POLICY);
+    policy: outboundPolicyFor(outbound, kind),
+    own: !from && outbound?.[kind] != null,
+    from,
+  }));
+}
+
+/**
+ * The profiles after a dial edit on this project, as core `applyProjectProfilePatch`
+ * stores it: Ask is not written, and a profile left with nothing is removed (so the
+ * project falls back to a parent's profile again).
+ */
+export function withDialPatch(projects: Profiles, path: string, patch: DialPatch): Profiles {
+  const key = pathKey(path);
+  const own = projects[key];
+  const outbound: Record<string, OutboundPolicy> = { ...own?.outbound };
+  for (const [kind, policy] of Object.entries(patch)) {
+    if (policy == null || policy === DEFAULT_OUTBOUND_POLICY) delete outbound[kind];
+    else outbound[kind] = policy;
+  }
+  const next: ProjectProfileSettings = { ...own, outbound: Object.keys(outbound).length ? outbound : undefined };
+  const out = { ...projects };
+  if (next.notes || next.reviewLabel || next.outbound) out[key] = next;
+  else delete out[key];
+  return out;
+}
+
+/** What one kind would resolve to after this patch. */
+export function dialAfter(projects: Profiles, path: string, patch: DialPatch, kind: OutboundDraftKind): DialRow {
+  return projectDial(withDialPatch(projects, path, patch), path).find((r) => r.kind === kind)!;
 }
 
 /** One line for the project list: what differs from the default, or that nothing does. */
-export function projectDialSummary(
-  overrides: ReturnType<typeof projectDialOverrides>,
-): string {
-  if (overrides.length === 0) return `Autonomy: ${OUTBOUND_POLICY_LABELS[DEFAULT_OUTBOUND_POLICY]} for all`;
-  return overrides
-    .map((o) => `${OUTBOUND_DIAL_LABELS[o.kind]}: ${OUTBOUND_POLICY_LABELS[o.policy]}`)
-    .join(' · ');
+export function projectDialSummary(rows: DialRow[], nameOf: (key: string) => string): string {
+  const changed = rows.filter((r) => r.policy !== DEFAULT_OUTBOUND_POLICY);
+  if (changed.length === 0) return `Autonomy: ${OUTBOUND_POLICY_LABELS[DEFAULT_OUTBOUND_POLICY]} for all`;
+  const from = changed[0].from;
+  return (
+    changed.map((r) => `${OUTBOUND_DIAL_LABELS[r.kind]}: ${OUTBOUND_POLICY_LABELS[r.policy]}`).join(' · ') +
+    (from ? ` (from ${nameOf(from)})` : '')
+  );
 }

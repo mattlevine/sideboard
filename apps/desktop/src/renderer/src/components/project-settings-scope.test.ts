@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { projectEnvPrefix as coreProjectEnvPrefix } from '../../../../../../packages/core/src/store/env-vars';
 import {
+  applyProjectProfilePatch,
+  projectOutboundPolicy,
+  type ProjectProfileSettings,
+} from '../../../../../../packages/core/src/store/project-profile';
+import {
+  dialAfter,
   envKeyOwners,
   isProjectPath,
-  projectDialOverrides,
+  OUTBOUND_DIAL_KINDS,
+  projectDial,
   projectDialSummary,
   projectEnvPrefix,
   samePath,
@@ -41,20 +48,78 @@ describe('envKeyOwners', () => {
   });
 });
 
-describe('projectDialOverrides', () => {
-  it('reports nothing when every kind is on the default', () => {
-    expect(projectDialOverrides(undefined)).toEqual([]);
-    expect(projectDialOverrides({ notes: 'x' })).toEqual([]);
-    expect(projectDialSummary([])).toBe('Autonomy: Ask first for all');
+describe('projectDial', () => {
+  const name = (key: string) => key.split('/').pop() ?? key;
+
+  it('reports the default when nothing is stored', () => {
+    const rows = projectDial({}, '/r/app');
+    expect(rows.every((r) => r.policy === 'ask' && !r.own && r.from === null)).toBe(true);
+    expect(projectDialSummary(rows, name)).toBe('Autonomy: Ask first for all');
   });
 
-  it('reports each kind set away from Ask first, in dial order', () => {
-    const overrides = projectDialOverrides({ outbound: { post: 'never', merge: 'allow' } });
-    expect(overrides).toEqual([
-      { kind: 'merge', policy: 'allow' },
-      { kind: 'post', policy: 'never' },
+  it('marks this project\'s own choices, in dial order', () => {
+    const rows = projectDial({ '/r/app': { outbound: { post: 'never', merge: 'allow' } } }, '/r/app/');
+    expect(rows.map((r) => [r.kind, r.policy, r.own])).toEqual([
+      ['merge', 'allow', true],
+      ['post', 'never', true],
+      ['image', 'ask', false],
     ]);
-    expect(projectDialSummary(overrides)).toBe('Merges: Allow · Posting to X: Never');
+    expect(projectDialSummary(rows, name)).toBe('Merges: Allow · Posting to X: Never');
+  });
+
+  describe('a repo nested inside another project', () => {
+    const parent = { '/r/mono': { outbound: { merge: 'allow' } } } as Record<string, ProjectProfileSettings>;
+    const child = '/r/mono/apps/web';
+
+    it('follows the parent until it has a profile of its own', () => {
+      const merge = projectDial(parent, child)[0];
+      expect(merge).toEqual({ kind: 'merge', policy: 'allow', own: false, from: '/r/mono' });
+      expect(projectDialSummary(projectDial(parent, child), name)).toBe('Merges: Allow (from mono)');
+      const withNotes = { ...parent, [child]: { notes: 'x' } };
+      expect(projectDial(withNotes, child)[0]).toMatchObject({ policy: 'ask', from: null });
+    });
+
+    it('resets to the parent\'s value, not Ask, when nothing else is stored here', () => {
+      const own = { ...parent, [child]: { outbound: { merge: 'never' } } } as typeof parent;
+      expect(dialAfter(own, child, { merge: null }, 'merge')).toMatchObject({ policy: 'allow', from: '/r/mono' });
+      const ownWithNotes = { ...parent, [child]: { notes: 'x', outbound: { merge: 'never' } } } as typeof parent;
+      expect(dialAfter(ownWithNotes, child, { merge: null }, 'merge')).toMatchObject({ policy: 'ask', from: null });
+    });
+
+    it('cannot pick Ask over the parent (core does not store Ask)', () => {
+      expect(dialAfter(parent, child, { merge: 'ask' }, 'merge').policy).toBe('allow');
+      expect(dialAfter(parent, child, { merge: 'never' }, 'merge').policy).toBe('never');
+    });
+  });
+
+  it('matches what core enforces after every patch', () => {
+    const fixtures: Array<Record<string, ProjectProfileSettings>> = [
+      {},
+      { '/r/mono': { outbound: { merge: 'allow', post: 'never' } } },
+      { '/r/mono': { outbound: { merge: 'allow' } }, '/r/mono/apps/web': { notes: 'x' } },
+      { '/r/mono': { outbound: { image: 'never' } }, '/r/mono/apps/web': { outbound: { merge: 'never' } } },
+      { '/r/mono/': { outbound: { post: 'allow' } } },
+    ];
+    const paths = ['/r/mono', '/r/mono/apps/web', '/r/mono/apps/web/', '/r/other'];
+    const patches = [{}, ...OUTBOUND_DIAL_KINDS.flatMap((kind) =>
+      ([null, 'ask', 'allow', 'never'] as const).map((policy) => ({ [kind]: policy })),
+    )];
+    for (const projects of fixtures) {
+      for (const path of paths) {
+        for (const patch of patches) {
+          const key = path.replace(/\/+$/, '');
+          const coreNext = { ...projects };
+          const applied = applyProjectProfilePatch(coreNext[key], { outbound: patch });
+          if (applied) coreNext[key] = applied;
+          else delete coreNext[key];
+          for (const kind of OUTBOUND_DIAL_KINDS) {
+            expect(dialAfter(projects, path, patch, kind).policy, `${path} ${JSON.stringify(patch)} ${kind}`).toBe(
+              projectOutboundPolicy(coreNext, path, kind),
+            );
+          }
+        }
+      }
+    }
   });
 });
 
