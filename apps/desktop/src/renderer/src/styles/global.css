@@ -13308,16 +13308,23 @@ body:has(.update-banner) .team-toast-stack {
   opacity: 0;
 }
 
-.workspace-remove-btn {
+/* A project's × and gear (Settings → Projects → this project) show on hover. */
+.workspace-remove-btn,
+.workspace-settings-btn {
   opacity: 0;
   pointer-events: none;
-  font-size: 16px;
-  line-height: 1;
   color: var(--muted);
 }
 
+.workspace-remove-btn {
+  font-size: 16px;
+  line-height: 1;
+}
+
 .workspace-label:hover .workspace-remove-btn,
-.workspace-remove-btn:focus-visible {
+.workspace-remove-btn:focus-visible,
+.workspace-label:hover .workspace-settings-btn,
+.workspace-settings-btn:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
@@ -13326,22 +13333,9 @@ body:has(.update-banner) .team-toast-stack {
   color: var(--err);
 }
 
-/* A project's gear (Settings → Projects → this project) shows with its ×. */
-.workspace-settings-btn {
-  opacity: 0;
-  pointer-events: none;
-  color: var(--muted);
-}
-
 .workspace-settings-btn .sidebar-footer-icon.gear {
   width: 12px;
   height: 12px;
-}
-
-.workspace-label:hover .workspace-settings-btn,
-.workspace-settings-btn:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
 }
 
 .workspace-settings-btn:hover {

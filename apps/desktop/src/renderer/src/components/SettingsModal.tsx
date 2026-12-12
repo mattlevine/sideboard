@@ -51,7 +51,7 @@ import { RemoteSettings } from './RemoteSettings';
 import { AgentOptionsPicker } from './AgentOptionsPicker';
 import { SettingsHistorySearch } from './SettingsHistorySearch';
 import { parseThinkingEffort, thinkingEffortLabel } from './ThinkingEffortChip';
-import { envKeyProject, samePath, withProjectPaths } from './project-settings-scope';
+import { envKeyOwners, samePath, withProjectPaths } from './project-settings-scope';
 import { ProjectsSettings, ProjectsSettingsNav } from './ProjectsSettings';
 
 export type SettingsNavId =
@@ -393,22 +393,21 @@ export function SettingsModal({
   );
 
   const projectList = useMemo(
-    () =>
-      withProjectPaths(workspaces, [initialProject, ...sidebarProjectPaths], (path, name) => ({
-        path,
-        name,
-        addedAt: '',
-      })),
+    () => withProjectPaths(workspaces, [initialProject, ...sidebarProjectPaths]),
     [workspaces, initialProject, sidebarProjectPaths],
   );
   const activeProject = projectPath
     ? (projectList.find((ws) => samePath(ws.path, projectPath)) ?? null)
     : null;
   /** Environment rows: the project each `PREFIX_` key was stored for. */
-  const envKeyOwner = useMemo(
-    () => new Map(envKeys.map((key) => [key, envKeyProject(key, projectList)?.name ?? null])),
-    [envKeys, projectList],
-  );
+  /** Registered projects only: core stores `PREFIX_` env keys for those alone. */
+  const envKeyOwner = useMemo(() => envKeyOwners(envKeys, workspaces), [envKeys, workspaces]);
+  const activeRegistered = activeProject
+    ? workspaces.find((ws) => samePath(ws.path, activeProject.path))
+    : undefined;
+  const activeEnvKeys = activeRegistered
+    ? envKeys.filter((key) => envKeyOwner.get(key) === activeRegistered)
+    : null;
 
   const activeAgent = agentPanel
     ? AGENT_PANELS.find((a) => a.id === agentPanel) ?? null
@@ -701,6 +700,14 @@ export function SettingsModal({
   const orchEffort = orchDefaults.effort;
   const orchFast = orchDefaults.fast;
   const orchAutonomy = orchDefaults.autonomy;
+  const onProjects = nav === 'projects';
+  const pageTitle =
+    nav === 'agents'
+      ? (activeAgent?.label ?? 'Agents')
+      : onProjects && activeProject
+        ? activeProject.name
+        : SETTINGS_NAV_TITLES[nav];
+  const scopeLabel = !onProjects ? 'All projects' : activeProject ? 'This project only' : 'Per project';
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -805,28 +812,12 @@ export function SettingsModal({
           <div className="settings-main">
             <div className="settings-main-header">
               <div className="settings-main-title">
-                <h3>
-                  {nav === 'agents'
-                    ? activeAgent
-                      ? activeAgent.label
-                      : 'Agents'
-                    : nav === 'projects' && activeProject
-                      ? activeProject.name
-                      : SETTINGS_NAV_TITLES[nav]}
-                </h3>
+                <h3>{pageTitle}</h3>
                 <span
-                  className={`settings-scope${nav === 'projects' ? ' project' : ''}`}
-                  title={
-                    nav === 'projects'
-                      ? 'These settings apply to one project each'
-                      : 'These settings apply to every project'
-                  }
+                  className={`settings-scope${onProjects ? ' project' : ''}`}
+                  title={`These settings apply to ${onProjects ? 'one project each' : 'every project'}`}
                 >
-                  {nav === 'projects'
-                    ? activeProject
-                      ? 'This project only'
-                      : 'Per project'
-                    : 'All projects'}
+                  {scopeLabel}
                 </span>
               </div>
               <button type="button" className="icon-btn" title="Close" onClick={onClose}>
@@ -841,7 +832,7 @@ export function SettingsModal({
                 settings={settings}
                 projects={projectList}
                 active={activeProject}
-                envKeys={envKeys}
+                activeEnvKeys={activeEnvKeys}
                 busy={busy}
                 onOpenProject={setProjectPath}
                 onSave={(repoPath, patch) => void saveProjectPatch(repoPath, patch)}
@@ -2039,13 +2030,13 @@ export function SettingsModal({
                         <>
                           <code className="settings-env-key">{key}</code>
                           <span className="settings-env-value">
-                            {envKeyOwner.get(key) ? (
+                            {envKeyOwner.has(key) ? (
                               <>
                                 <span
                                   className="settings-scope project"
                                   title="Stored for this project by its name prefix"
                                 >
-                                  {envKeyOwner.get(key)}
+                                  {envKeyOwner.get(key)?.name}
                                 </span>{' '}
                               </>
                             ) : null}

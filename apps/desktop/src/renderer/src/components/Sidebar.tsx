@@ -23,6 +23,7 @@ import type { AppView } from '../lib/app-view';
 import { useNeedsYouCount } from '../lib/needs-you-reviews';
 import { SidebarViewMenu, type SidebarGroupBy } from './SidebarViewMenu';
 import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
+import { isProjectPath } from './project-settings-scope';
 import { isGroupUnread } from '../lib/unread-worktrees';
 import { pickWorktreeChat } from '../lib/worktree-tabs';
 import { useCaffeinateHold } from '../lib/caffeinate-tab';
@@ -90,12 +91,6 @@ function repoName(repoPath: string): string {
   return parts[parts.length - 1] || repoPath;
 }
 
-/** Paths that should never appear as a project row (e.g. packaged-app cwd `/`). */
-function isProjectPath(path: string): boolean {
-  if (!path || path === GLOBAL_WORKSPACE_ID) return false;
-  if (path === '/' || path === '.') return false;
-  return true;
-}
 
 const NO_ARCHIVED: Thread[] = [];
 

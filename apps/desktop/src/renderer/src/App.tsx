@@ -330,6 +330,7 @@ export function App() {
   settingsOpenRef.current = settingsOpen;
   const [settingsInitialNav, setSettingsInitialNav] = useState<SettingsNavId>('agents');
   const [settingsInitialProject, setSettingsInitialProject] = useState<string | null>(null);
+  const settingsPaths = useMemo(() => settingsProjectPaths(threads.map((t) => t.repoPath)), [threads]);
   /** Settings → Advanced → Show cost (when available) (default off). */
   const [showCost, setShowCost] = useState(false);
   /** Settings → Agents → Follow-up behavior (default steer). */
@@ -1598,7 +1599,7 @@ export function App() {
         <SettingsModal
           initialNav={settingsInitialNav}
           initialProject={settingsInitialProject}
-          sidebarProjectPaths={settingsProjectPaths(threads.map((t) => t.repoPath))}
+          sidebarProjectPaths={settingsPaths}
           archived={archived}
           onRestoreArchived={(id) => {
             void window.sideboard.restoreThread(id).then(() => {

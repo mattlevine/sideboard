@@ -14,29 +14,26 @@ import {
 } from '@sideboard/outbound-autonomy';
 import {
   OUTBOUND_DIAL_KINDS,
+  OUTBOUND_DIAL_LABELS,
   OUTBOUND_POLICY_LABELS,
   projectDialOverrides,
   projectDialSummary,
-  projectEnvKeys,
   projectEnvPrefix,
 } from './project-settings-scope';
 
-/** The autonomy dial for each enforced kind: label, then a hint for each choice. */
-const OUTBOUND_FIELDS: Record<OutboundDraftKind, { label: string } & Record<OutboundPolicy, string>> = {
+/** The autonomy dial: a hint for each choice of each enforced kind. */
+const OUTBOUND_HINTS: Record<OutboundDraftKind, Record<OutboundPolicy, string>> = {
   merge: {
-    label: 'Merges',
     allow: 'Agents merge pull requests without asking, including when an orchestrator tells them to.',
     never: 'Agents never merge, even when you ask. Merge on GitHub yourself.',
     ask: 'A merge you ask for (the Merge button, or typing “merge” in the chat or its orchestrator) goes straight through. A merge an agent starts waits on Needs you with Merge and Don’t merge.',
   },
   post: {
-    label: 'Posting to X',
     allow: 'Agents post a ship note after a merge without asking.',
     never: 'Agents record a skip and never post.',
     ask: 'The exact post waits on Needs you with Post and Don’t post. Nothing reaches X until you tap Post.',
   },
   image: {
-    label: 'Image uploads',
     allow: 'Agents add screenshots to pull requests without asking.',
     never: 'Agents never upload an image. Pull requests go out with text only.',
     ask: 'The exact images and caption wait on Needs you with Upload and Don’t upload. Nothing reaches GitHub until you tap Upload.',
@@ -57,13 +54,12 @@ function OutboundPolicyField({
   /** A policy sets this kind; `null` returns it to the default. */
   onChange: (policy: OutboundPolicy | null) => void;
 }) {
-  const field = OUTBOUND_FIELDS[kind];
   const overridden = policy !== DEFAULT_OUTBOUND_POLICY;
   return (
     <div className="settings-dial-field">
       <label className="settings-field">
         <span className="settings-dial-label">
-          {field.label}
+          {OUTBOUND_DIAL_LABELS[kind]}
           {overridden ? (
             <span className="settings-override-tag" title="This project differs from the default">
               Changed
@@ -79,13 +75,18 @@ function OutboundPolicyField({
             if (next) onChange(next);
           }}
         >
-          <option value="ask">Ask first{overridden ? ' (default)' : ''}</option>
-          <option value="allow">Allow</option>
-          <option value="never">Never</option>
+          {(Object.entries(OUTBOUND_POLICY_LABELS) as Array<[OutboundPolicy, string]>).map(
+            ([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+                {overridden && value === DEFAULT_OUTBOUND_POLICY ? ' (default)' : ''}
+              </option>
+            ),
+          )}
         </select>
       </label>
       <p className="settings-hint">
-        {field[policy]}
+        {OUTBOUND_HINTS[kind][policy]}
         {overridden ? (
           <>
             {' '}
@@ -131,7 +132,8 @@ function ProjectPage({
 }: {
   workspace: Workspace;
   settings: PublicAppSettings;
-  envKeys: string[];
+  /** This project's `PREFIX_` keys; null when it is not registered (no project env). */
+  envKeys: string[] | null;
   busy?: boolean;
   onSave: (patch: ProjectProfilePatch) => void;
   onOpenNav: (nav: 'agents' | 'environment') => void;
@@ -220,25 +222,34 @@ function ProjectPage({
       </div>
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">Project environment</div>
-        <p className="settings-hint">
-          Keys named <code>{projectEnvPrefix(workspace.name)}…</code> belong to this project.
-          Agents save project secrets that way (<code>set_env scope=project</code>).{' '}
-          <button type="button" className="settings-link" onClick={() => onOpenNav('environment')}>
-            Manage in Environment
-          </button>
-        </p>
-        {envKeys.length === 0 ? (
-          <p className="settings-hint" style={{ marginTop: '0.5rem' }}>
-            None yet.
+        {envKeys == null ? (
+          <p className="settings-hint">
+            Add this project (+ beside Projects in the sidebar) to keep secrets for it. Until
+            then its agents use the keys every project shares.
           </p>
         ) : (
-          <div className="settings-project-env">
-            {envKeys.map((key) => (
-              <code key={key} className="settings-env-key">
-                {key}
-              </code>
-            ))}
-          </div>
+          <>
+            <p className="settings-hint">
+              Keys named <code>{projectEnvPrefix(workspace.name)}…</code> belong to this project.
+              Agents save project secrets that way (<code>set_env scope=project</code>).{' '}
+              <button type="button" className="settings-link" onClick={() => onOpenNav('environment')}>
+                Manage in Environment
+              </button>
+            </p>
+            {envKeys.length === 0 ? (
+              <p className="settings-hint" style={{ marginTop: '0.5rem' }}>
+                None yet.
+              </p>
+            ) : (
+              <div className="settings-project-env">
+                {envKeys.map((key) => (
+                  <code key={key} className="settings-env-key">
+                    {key}
+                  </code>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -249,7 +260,7 @@ export function ProjectsSettings({
   settings,
   projects,
   active,
-  envKeys,
+  activeEnvKeys,
   busy,
   onOpenProject,
   onSave,
@@ -259,7 +270,8 @@ export function ProjectsSettings({
   /** Same projects as the sidebar (registered or not). */
   projects: Workspace[];
   active: Workspace | null;
-  envKeys: string[];
+  /** The open project's `PREFIX_` env keys; null when it is not registered. */
+  activeEnvKeys: string[] | null;
   busy?: boolean;
   onOpenProject: (path: string) => void;
   onSave: (repoPath: string, patch: ProjectProfilePatch) => void;
@@ -271,7 +283,7 @@ export function ProjectsSettings({
         key={active.path}
         workspace={active}
         settings={settings}
-        envKeys={projectEnvKeys(envKeys, active, projects)}
+        envKeys={activeEnvKeys}
         busy={busy}
         onSave={(patch) => onSave(active.path, patch)}
         onOpenNav={onOpenNav}
@@ -289,8 +301,8 @@ export function ProjectsSettings({
       ) : (
         <div className="settings-project-list">
           {projects.map((ws) => {
-            const profile = settings.projects?.[ws.path];
-            const changed = projectDialOverrides(profile).length > 0;
+            const overrides = projectDialOverrides(settings.projects?.[ws.path]);
+            const changed = overrides.length > 0;
             return (
               <button
                 key={ws.path}
@@ -301,7 +313,7 @@ export function ProjectsSettings({
                 <span className="settings-project-row-text">
                   <span className="settings-project-row-name">{ws.name}</span>
                   <span className={`settings-project-row-summary${changed ? ' changed' : ''}`}>
-                    {projectDialSummary(profile)}
+                    {projectDialSummary(overrides)}
                   </span>
                 </span>
                 <span className="settings-project-row-chevron" aria-hidden>

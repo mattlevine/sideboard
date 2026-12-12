@@ -3,8 +3,9 @@
  * which of a project's settings differ from the default every project starts with.
  * Pure, so the Settings modal and the sidebar can share it.
  */
-import type { ProjectProfileSettings } from '@sideboard-ai/core';
+import type { ProjectProfileSettings, Workspace } from '@sideboard-ai/core';
 import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
+import { repoBasename } from '../lib/workspace-chrome';
 import {
   DEFAULT_OUTBOUND_POLICY,
   outboundPolicyFor,
@@ -27,21 +28,24 @@ export function projectEnvPrefix(projectName: string): string {
   return `${slug || 'PROJECT'}_`;
 }
 
-type NamedProject = { name: string; path: string };
+/** Same key core `profileRepoKey` stores project profiles under (no trailing slash). */
+function pathKey(path: string): string {
+  return path.trim().replace(/\/+$/, '');
+}
 
 export function samePath(a: string, b: string): boolean {
-  return a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+  return pathKey(a) === pathKey(b);
 }
 
 /** A sidebar project row path, not the global chat group or a packaged-app cwd. */
-export function isSettingsProjectPath(path: string | null | undefined): boolean {
+export function isProjectPath(path: string | null | undefined): path is string {
   const p = path?.trim();
   return Boolean(p && p !== GLOBAL_WORKSPACE_ID && p !== '/' && p !== '.');
 }
 
 /** The project paths the sidebar shows from chats, for Settings → Projects (sorted, once each). */
 export function settingsProjectPaths(repoPaths: Array<string | null | undefined>): string[] {
-  return [...new Set(repoPaths.filter(isSettingsProjectPath) as string[])].sort();
+  return [...new Set(repoPaths.filter(isProjectPath))].sort();
 }
 
 /**
@@ -49,44 +53,36 @@ export function settingsProjectPaths(repoPaths: Array<string | null | undefined>
  * sidebar shows (repos that only come from chats, or the launch repo). Profiles
  * are keyed by path, so an unregistered project saves the same way.
  */
-export function withProjectPaths<T extends NamedProject>(
-  projects: T[],
+export function withProjectPaths(
+  projects: Workspace[],
   paths: Array<string | null | undefined>,
-  make: (path: string, name: string) => T,
-): T[] {
-  let out = projects;
+): Workspace[] {
+  const out = [...projects];
   for (const raw of paths) {
-    const path = raw?.trim();
-    if (!path || out.some((p) => samePath(p.path, path))) continue;
-    const name = path.replace(/\/+$/, '').split('/').pop() || path;
-    out = [...out, make(path, name)];
+    if (!raw?.trim() || out.some((p) => samePath(p.path, raw))) continue;
+    const path = pathKey(raw);
+    out.push({ path, name: repoBasename(path), addedAt: '' });
   }
-  return out;
+  return out.length === projects.length ? projects : out;
 }
 
 /**
- * The project an env key was stored for, by prefix (longest prefix wins, as in
- * core `classifyEnvKey`). Null for an account key every project shares.
+ * Each env key's project, by name prefix (longest prefix wins, as in core
+ * `classifyEnvKey`). Pass registered projects only: core stores `PREFIX_` keys
+ * for those alone. Keys every project shares are absent from the map.
  */
-export function envKeyProject<T extends NamedProject>(key: string, projects: T[]): T | null {
-  let best: T | null = null;
-  let bestLen = 0;
-  for (const project of projects) {
-    const name = project.name.trim();
-    if (!name) continue;
-    const prefix = projectEnvPrefix(name);
-    if (prefix === 'PROJECT_') continue;
-    if (key.startsWith(prefix) && prefix.length > bestLen) {
-      best = project;
-      bestLen = prefix.length;
-    }
+export function envKeyOwners<T extends { name: string }>(keys: string[], projects: T[]): Map<string, T> {
+  const prefixes = projects
+    .filter((p) => p.name.trim())
+    .map((project) => ({ project, prefix: projectEnvPrefix(project.name.trim()) }))
+    .filter((p) => p.prefix !== 'PROJECT_')
+    .sort((x, y) => y.prefix.length - x.prefix.length);
+  const owners = new Map<string, T>();
+  for (const key of keys) {
+    const hit = prefixes.find((p) => key.startsWith(p.prefix));
+    if (hit) owners.set(key, hit.project);
   }
-  return best;
-}
-
-/** Env keys stored for this project (its `PREFIX_` keys). */
-export function projectEnvKeys(keys: string[], project: NamedProject, projects: NamedProject[]): string[] {
-  return keys.filter((key) => envKeyProject(key, projects)?.path === project.path);
+  return owners;
 }
 
 export const OUTBOUND_DIAL_KINDS: OutboundDraftKind[] = ['merge', 'post', 'image'];
@@ -114,8 +110,9 @@ export function projectDialOverrides(
 }
 
 /** One line for the project list: what differs from the default, or that nothing does. */
-export function projectDialSummary(profile: ProjectProfileSettings | undefined): string {
-  const overrides = projectDialOverrides(profile);
+export function projectDialSummary(
+  overrides: ReturnType<typeof projectDialOverrides>,
+): string {
   if (overrides.length === 0) return `Autonomy: ${OUTBOUND_POLICY_LABELS[DEFAULT_OUTBOUND_POLICY]} for all`;
   return overrides
     .map((o) => `${OUTBOUND_DIAL_LABELS[o.kind]}: ${OUTBOUND_POLICY_LABELS[o.policy]}`)

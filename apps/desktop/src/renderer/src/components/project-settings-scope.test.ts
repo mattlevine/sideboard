@@ -1,20 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { projectEnvPrefix as coreProjectEnvPrefix } from '../../../../../../packages/core/src/store/env-vars';
 import {
-  envKeyProject,
+  envKeyOwners,
+  isProjectPath,
   projectDialOverrides,
   projectDialSummary,
-  projectEnvKeys,
   projectEnvPrefix,
-  isSettingsProjectPath,
   samePath,
   settingsProjectPaths,
   withProjectPaths,
 } from './project-settings-scope';
 
-const sideboard = { name: 'sideboard', path: '/r/sideboard' };
-const sideboardSite = { name: 'sideboard site', path: '/r/site' };
-const blank = { name: '  ', path: '/r/blank' };
+const sideboard = { name: 'sideboard', path: '/r/sideboard', addedAt: '' };
+const sideboardSite = { name: 'sideboard site', path: '/r/site', addedAt: '' };
+const blank = { name: '  ', path: '/r/blank', addedAt: '' };
 const projects = [sideboard, sideboardSite, blank];
 
 describe('projectEnvPrefix', () => {
@@ -25,22 +24,20 @@ describe('projectEnvPrefix', () => {
   });
 });
 
-describe('envKeyProject', () => {
+describe('envKeyOwners', () => {
+  const keys = ['CURSOR_API_KEY', 'SIDEBOARD_APPLE_ID', 'SIDEBOARD_SITE_TOKEN', 'PROJECT_X'];
+
   it('tags a key with the project whose prefix it carries, longest prefix first', () => {
-    expect(envKeyProject('SIDEBOARD_APPLE_ID', projects)).toBe(sideboard);
-    expect(envKeyProject('SIDEBOARD_SITE_TOKEN', projects)).toBe(sideboardSite);
+    const owners = envKeyOwners(keys, projects);
+    expect(owners.get('SIDEBOARD_APPLE_ID')).toBe(sideboard);
+    expect(owners.get('SIDEBOARD_SITE_TOKEN')).toBe(sideboardSite);
   });
 
   it('leaves account keys and unnamed projects untagged', () => {
-    expect(envKeyProject('CURSOR_API_KEY', projects)).toBeNull();
-    expect(envKeyProject('PROJECT_X', projects)).toBeNull();
-    expect(envKeyProject('ANY', [])).toBeNull();
-  });
-
-  it('lists only the keys stored for one project', () => {
-    const keys = ['CURSOR_API_KEY', 'SIDEBOARD_APPLE_ID', 'SIDEBOARD_SITE_TOKEN'];
-    expect(projectEnvKeys(keys, sideboard, projects)).toEqual(['SIDEBOARD_APPLE_ID']);
-    expect(projectEnvKeys(keys, sideboardSite, projects)).toEqual(['SIDEBOARD_SITE_TOKEN']);
+    const owners = envKeyOwners(keys, projects);
+    expect(owners.has('CURSOR_API_KEY')).toBe(false);
+    expect(owners.has('PROJECT_X')).toBe(false);
+    expect(envKeyOwners(keys, []).size).toBe(0);
   });
 });
 
@@ -48,39 +45,37 @@ describe('projectDialOverrides', () => {
   it('reports nothing when every kind is on the default', () => {
     expect(projectDialOverrides(undefined)).toEqual([]);
     expect(projectDialOverrides({ notes: 'x' })).toEqual([]);
-    expect(projectDialSummary(undefined)).toBe('Autonomy: Ask first for all');
+    expect(projectDialSummary([])).toBe('Autonomy: Ask first for all');
   });
 
   it('reports each kind set away from Ask first, in dial order', () => {
-    const profile = { outbound: { post: 'never', merge: 'allow' } } as const;
-    expect(projectDialOverrides(profile)).toEqual([
+    const overrides = projectDialOverrides({ outbound: { post: 'never', merge: 'allow' } });
+    expect(overrides).toEqual([
       { kind: 'merge', policy: 'allow' },
       { kind: 'post', policy: 'never' },
     ]);
-    expect(projectDialSummary(profile)).toBe('Merges: Allow · Posting to X: Never');
+    expect(projectDialSummary(overrides)).toBe('Merges: Allow · Posting to X: Never');
   });
 });
 
 describe('withProjectPaths', () => {
-  const make = (path: string, name: string) => ({ path, name });
-
-  it('adds sidebar projects that are not registered, once each', () => {
-    expect(withProjectPaths([sideboard], ['/r/other/', '/r/other', '/r/sideboard/'], make)).toEqual([
+  it('adds sidebar projects that are not registered, once each, keyed without a trailing slash', () => {
+    expect(withProjectPaths([sideboard], ['/r/other/', '/r/other', '/r/sideboard/'])).toEqual([
       sideboard,
-      { path: '/r/other/', name: 'other' },
+      { path: '/r/other', name: 'other', addedAt: '' },
     ]);
   });
 
   it('keeps the list as is when every path is registered or empty', () => {
     const list = [sideboard];
-    expect(withProjectPaths(list, ['/r/sideboard/', null, '  '], make)).toBe(list);
+    expect(withProjectPaths(list, ['/r/sideboard/', null, '  '])).toBe(list);
     expect(samePath('/a/b/', '/a/b')).toBe(true);
   });
 
   it('skips the global chat group and packaged-app cwd', () => {
-    expect(isSettingsProjectPath('/r/sideboard')).toBe(true);
+    expect(isProjectPath('/r/sideboard')).toBe(true);
     for (const p of ['__global__', '/', '.', '', null]) {
-      expect(isSettingsProjectPath(p)).toBe(false);
+      expect(isProjectPath(p)).toBe(false);
     }
     expect(settingsProjectPaths(['/r/b', '__global__', '/r/a', '/r/b', '/'])).toEqual(['/r/a', '/r/b']);
   });
