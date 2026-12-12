@@ -55,10 +55,10 @@ export interface ReplayCompareRow {
   base: ReplaySummary | null;
   head: ReplaySummary | null;
   delta: ReplayCompareDelta;
-  /** Each side's run-to-run spread. Absent in comparisons from before it was recorded. */
-  ranges?: { base: ReplayCompareRanges | null; head: ReplayCompareRanges | null };
+  /** Each side's run-to-run spread. */
+  ranges: { base: ReplayCompareRanges | null; head: ReplayCompareRanges | null };
   /** Null for a metric either side ran fewer than {@link REPLAY_NOISE_MIN_RUNS} times. */
-  verdict?: Record<ReplayCompareMetric, ReplayCompareVerdict | null>;
+  verdict: Record<ReplayCompareMetric, ReplayCompareVerdict | null>;
 }
 
 /** `.context/replay/compare-<time>.json` */
@@ -68,11 +68,6 @@ export interface ReplayComparison {
   base: ReplayCompareSide;
   head: ReplayCompareSide;
   rows: ReplayCompareRow[];
-  /**
-   * Which deltas cleared the run-to-run spread; null when no pair ran
-   * {@link REPLAY_NOISE_MIN_RUNS} times on both sides.
-   */
-  summary?: string | null;
   /** Why a delta may not mean what it says: turns that ran elsewhere, a dirty head, few runs. */
   notes: string[];
 }
@@ -91,28 +86,26 @@ export function replayCompareDelta(base: ReplaySummary | null, head: ReplaySumma
   };
 }
 
-const METRICS: readonly ReplayCompareMetric[] = ['passRate', 'meanCostUsd', 'meanToolCalls', 'meanWallMs'];
-
-/** What one run contributes to each metric. */
-const PER_RUN: Record<ReplayCompareMetric, (r: ReplayResult) => number | null> = {
-  passRate: (r) => (r.pass ? 100 : 0),
-  meanCostUsd: (r) => r.costUsd,
-  meanToolCalls: (r) => r.toolCalls,
-  meanWallMs: (r) => r.wallMs,
+/**
+ * Each metric's table label, what one run contributes to it (the values
+ * `summarizeReplay` averages; pass as 0 or 100 points), and which way is better.
+ */
+const METRIC: Record<
+  ReplayCompareMetric,
+  { label: string; perRun: (r: ReplayResult) => number | null; higherIsBetter: boolean }
+> = {
+  passRate: { label: 'pass', perRun: (r) => (r.pass ? 100 : 0), higherIsBetter: true },
+  meanCostUsd: { label: 'cost', perRun: (r) => r.costUsd, higherIsBetter: false },
+  meanToolCalls: { label: 'tools', perRun: (r) => r.toolCalls, higherIsBetter: false },
+  meanWallMs: { label: 'time', perRun: (r) => r.wallMs, higherIsBetter: false },
 };
-
-const METRIC_LABEL: Record<ReplayCompareMetric, string> = {
-  passRate: 'pass',
-  meanCostUsd: 'cost',
-  meanToolCalls: 'tools',
-  meanWallMs: 'time',
-};
+const METRICS = Object.keys(METRIC) as ReplayCompareMetric[];
 
 /** Lowest and highest value per metric across one pair's runs. */
 export function replayRunRanges(runs: readonly ReplayResult[]): ReplayCompareRanges {
   const ranges = {} as ReplayCompareRanges;
   for (const m of METRICS) {
-    const values = runs.map(PER_RUN[m]).filter((v): v is number => v != null);
+    const values = runs.map(METRIC[m].perRun).filter((v): v is number => v != null);
     ranges[m] = values.length ? { min: Math.min(...values), max: Math.max(...values), runs: values.length } : null;
   }
   return ranges;
@@ -132,13 +125,7 @@ export function replayNoiseVerdict(
   if (!base || !head || Math.min(base.runs, head.runs) < REPLAY_NOISE_MIN_RUNS) return null;
   const up = head.min > base.max;
   if (!up && !(head.max < base.min)) return 'within noise';
-  return up === (metric === 'passRate') ? 'better' : 'worse';
-}
-
-function verdicts(base: ReplayCompareRanges | null, head: ReplayCompareRanges | null): ReplayCompareRow['verdict'] {
-  const out = {} as NonNullable<ReplayCompareRow['verdict']>;
-  for (const m of METRICS) out[m] = replayNoiseVerdict(m, base?.[m] ?? null, head?.[m] ?? null);
-  return out;
+  return up === METRIC[metric].higherIsBetter ? 'better' : 'worse';
 }
 
 /**
@@ -148,7 +135,7 @@ function verdicts(base: ReplayCompareRanges | null, head: ReplayCompareRanges | 
 export function replayCompareSummary(rows: readonly ReplayCompareRow[]): string | null {
   const labeled = rows.flatMap((row) =>
     METRICS.flatMap((m) => {
-      const v = row.verdict?.[m];
+      const v = row.verdict[m];
       return v ? [{ row, m, v }] : [];
     }),
   );
@@ -160,7 +147,7 @@ export function replayCompareSummary(rows: readonly ReplayCompareRow[]): string 
     return `No delta cleared the run-to-run spread (${rule}): ${which} within noise.`;
   }
   const pairs = rows.length > 1;
-  const list = real.map(({ row, m, v }) => `${pairs ? `${row.task} × ${row.agent} ` : ''}${METRIC_LABEL[m]} ${v}`);
+  const list = real.map(({ row, m, v }) => `${pairs ? `${row.task} × ${row.agent} ` : ''}${METRIC[m].label} ${v}`);
   const rest = labeled.length - real.length;
   const others = !rest ? '' : rest === 1 ? ' The other one is within noise.' : ` The other ${rest} are within noise.`;
   return `Real deltas (${rule}): ${list.join(', ')}.${others}`;
@@ -212,7 +199,8 @@ export function compareReplayRuns(input: {
       base: b ? replayRunRanges(baseRuns.get(key(b)) ?? []) : null,
       head: h ? replayRunRanges(headRuns.get(key(h)) ?? []) : null,
     };
-    const verdict = verdicts(ranges.base, ranges.head);
+    const verdict = {} as ReplayCompareRow['verdict'];
+    for (const m of METRICS) verdict[m] = replayNoiseVerdict(m, ranges.base?.[m] ?? null, ranges.head?.[m] ?? null);
     return { task, agent, base: b, head: h, delta: replayCompareDelta(b, h), ranges, verdict };
   };
   const baseByKey = new Map(base.run.summary.map((s) => [key(s), s]));
@@ -236,7 +224,7 @@ export function compareReplayRuns(input: {
   }
   if (head.run.sideboard.dirty) notes.push('head: the checkout had uncommitted changes; they were measured too.');
   if (rows.some((r) => !r.base || !r.head)) notes.push('A pair only one side ran shows — on the other.');
-  if (Math.min(base.run.repeat, head.run.repeat) < 3) {
+  if (Math.min(base.run.repeat, head.run.repeat) < REPLAY_NOISE_MIN_RUNS) {
     notes.push('Fewer than 3 runs per pair: one run can swing pass rate and cost. Use --repeat 3 or more to decide.');
   }
 
@@ -246,7 +234,6 @@ export function compareReplayRuns(input: {
     base: side(base),
     head: side(head),
     rows,
-    summary: replayCompareSummary(rows),
     notes,
   };
 }
@@ -274,8 +261,8 @@ function formatCostDelta(d: number | null, base: number | null | undefined): str
 
 /** A mean both sides show the same way, and the step its delta rounds to. */
 const MEANS = [
-  ['tools', 'meanToolCalls', formatMean, 0.1],
-  ['time', 'meanWallMs', formatDuration, 1000],
+  ['meanToolCalls', formatMean, 0.1],
+  ['meanWallMs', formatDuration, 1000],
 ] as const;
 
 /**
@@ -287,42 +274,50 @@ function withRange(mean: string, range: ReplayRunRange | null | undefined, text:
   return `${mean} (${text(range.min)}–${text(range.max)})`;
 }
 
-/** Rows of `metric  base  head  Δ  verdict` for one pair. */
-function metricRows(row: ReplayCompareRow): string[][] {
+/** One table row: `metric  base  head  Δ`, and its verdict ('' when unlabeled). */
+interface TableRow {
+  cells: string[];
+  verdict: string;
+}
+
+/** The pass, cost, tools, and time rows for one pair. */
+function metricRows(row: ReplayCompareRow): TableRow[] {
   const { base: b, head: h, delta: d, ranges: r, verdict: v } = row;
   return [
-    ['pass', formatPass(b), formatPass(h), formatPassDelta(d.passRate), v?.passRate ?? ''],
-    [
-      'cost',
-      withRange(formatCost(b?.meanCostUsd ?? null), r?.base?.meanCostUsd, formatCost),
-      withRange(formatCost(h?.meanCostUsd ?? null), r?.head?.meanCostUsd, formatCost),
-      formatCostDelta(d.meanCostUsd, b?.meanCostUsd),
-      v?.meanCostUsd ?? '',
-    ],
-    ...MEANS.map(([label, key, text, step]) => {
+    {
+      cells: [METRIC.passRate.label, formatPass(b), formatPass(h), formatPassDelta(d.passRate)],
+      verdict: v.passRate ?? '',
+    },
+    {
+      cells: [
+        METRIC.meanCostUsd.label,
+        withRange(formatCost(b?.meanCostUsd ?? null), r.base?.meanCostUsd, formatCost),
+        withRange(formatCost(h?.meanCostUsd ?? null), r.head?.meanCostUsd, formatCost),
+        formatCostDelta(d.meanCostUsd, b?.meanCostUsd),
+      ],
+      verdict: v.meanCostUsd ?? '',
+    },
+    ...MEANS.map(([key, text, step]) => {
       const delta = d[key];
-      return [
-        label,
-        b ? withRange(text(b[key]), r?.base?.[key], text) : '—',
-        h ? withRange(text(h[key]), r?.head?.[key], text) : '—',
-        delta == null ? '—' : signed(delta, text, step),
-        v?.[key] ?? '',
-      ];
+      return {
+        cells: [
+          METRIC[key].label,
+          b ? withRange(text(b[key]), r.base?.[key], text) : '—',
+          h ? withRange(text(h[key]), r.head?.[key], text) : '—',
+          delta == null ? '—' : signed(delta, text, step),
+        ],
+        verdict: v[key] ?? '',
+      };
     }),
   ];
 }
 
 /** Every pair's metric rows, its first row led by `lead(row)` and the rest by blanks. */
-function blockRows(cmp: ReplayComparison, lead: (row: ReplayCompareRow) => string[]): string[][] {
+function blockRows(cmp: ReplayComparison, lead: (row: ReplayCompareRow) => string[]): TableRow[] {
   return cmp.rows.flatMap((row) => {
     const first = lead(row);
-    return metricRows(row).map((m, i) => [...(i === 0 ? first : first.map(() => '')), ...m]);
+    return metricRows(row).map((m, i) => ({ ...m, cells: [...(i === 0 ? first : first.map(() => '')), ...m.cells] }));
   });
-}
-
-/** Any delta labeled, so the table has a verdict column. */
-function hasVerdicts(cmp: ReplayComparison): boolean {
-  return cmp.rows.some((row) => METRICS.some((m) => row.verdict?.[m]));
 }
 
 function sideLabel(s: ReplayCompareSide): string {
@@ -345,20 +340,23 @@ function promptWordsLine(cmp: ReplayComparison, label: string): string {
 /** The terminal table: one block of pass, cost, tools, and time per task × agent. */
 export function formatReplayCompareTable(cmp: ReplayComparison): string {
   const rows = blockRows(cmp, (row) => [row.task, row.agent, runsLabel(row)]);
-  const verdict = hasVerdicts(cmp);
-  // The verdict reads left-aligned, after the right-aligned numbers.
-  const table = formatColumns(
+  const summary = replayCompareSummary(cmp.rows);
+  const [header, ...body] = formatColumns(
     ['task', 'agent', 'runs', 'metric', 'base', 'head', 'Δ'],
-    rows.map((r) => r.slice(0, -1)),
+    rows.map((r) => r.cells),
     4,
-  ).map((line, i) => (verdict ? `${line}  ${i === 0 ? 'verdict' : rows[i - 1]!.at(-1)}`.trimEnd() : line));
+  );
+  // The verdict reads left-aligned, after the right-aligned numbers.
+  const table = summary
+    ? [`${header}  verdict`, ...body.map((line, i) => `${line}  ${rows[i]!.verdict}`.trimEnd())]
+    : [header!, ...body];
   return [
     `base: ${sideLabel(cmp.base)}`,
     `head: ${sideLabel(cmp.head)}`,
     promptWordsLine(cmp, 'prompt words'),
     '',
     ...table,
-    ...(cmp.summary ? ['', cmp.summary] : []),
+    ...(summary ? ['', summary] : []),
     ...(cmp.notes.length ? ['', ...cmp.notes] : []),
   ].join('\n');
 }
@@ -369,17 +367,17 @@ function mdCell(text: string): string {
 
 /** The same table as markdown, for a pull request. */
 export function formatReplayCompareMarkdown(cmp: ReplayComparison): string {
-  const verdict = hasVerdicts(cmp);
+  const summary = replayCompareSummary(cmp.rows);
   const lines = [
     `Base: \`${sideLabel(cmp.base)}\` · Head: \`${sideLabel(cmp.head)}\` · ${promptWordsLine(cmp, 'Prompt words')}`,
     '',
-    `| task × agent | runs | metric | base | head | Δ |${verdict ? ' verdict |' : ''}`,
-    `|---|---|---|--:|--:|--:|${verdict ? '---|' : ''}`,
+    `| task × agent | runs | metric | base | head | Δ |${summary ? ' verdict |' : ''}`,
+    `|---|---|---|--:|--:|--:|${summary ? '---|' : ''}`,
     ...blockRows(cmp, (row) => [`\`${row.task}\` × ${row.agent}`, runsLabel(row)]).map(
-      (cells) => `| ${(verdict ? cells : cells.slice(0, -1)).map(mdCell).join(' | ')} |`,
+      ({ cells, verdict }) => `| ${(summary ? [...cells, verdict] : cells).map(mdCell).join(' | ')} |`,
     ),
   ];
-  if (cmp.summary) lines.push('', cmp.summary);
+  if (summary) lines.push('', summary);
   if (cmp.notes.length) lines.push('', ...cmp.notes.map((n) => `- ${n}`));
   return lines.join('\n');
 }
