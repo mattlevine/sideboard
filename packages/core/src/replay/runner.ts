@@ -92,7 +92,7 @@ export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> 
           baseCommit: task.baseCommit,
           agent,
           run,
-          inProcess: (turn?.turnsStartedHere ?? 0) > 0,
+          inProcess: turn?.startedHere ?? false,
           model: turn?.model ?? null,
           // A timed-out or errored turn can still leave a passing tree; the
           // check is the verdict, and `error` says what went wrong.
@@ -124,7 +124,7 @@ export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> 
     sideboard: opts.sideboard,
     promptBudget: opts.budget.total,
     ...(opts.budget.error ? { promptBudgetError: opts.budget.error } : {}),
-    ...(opts.host ? { host: opts.host } : {}),
+    host: opts.host,
     repeat,
     agents: opts.agents,
     tasks: opts.tasks.map((t) => t.id),

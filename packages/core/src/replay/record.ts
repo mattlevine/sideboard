@@ -47,13 +47,15 @@ export function usageTokens(u: TokenUsage | null | undefined): ReplayResult['tok
   };
 }
 
-/**
- * Write the run to `<dir>/<startedAt>.json` (`2026-12-11T18-04-05-123Z`:
- * sortable and safe in a file name) and return that path.
- */
+/** An ISO time as a file name: `2026-12-11T18-04-05-123Z`, sortable and safe. */
+export function replayStamp(iso: string): string {
+  return iso.replace(/[:.]/g, '-');
+}
+
+/** Write the run to `<dir>/<startedAt stamp>.json` and return that path. */
 export function writeReplayRun(dir: string, run: ReplayRunFile): string {
   mkdirSync(dir, { recursive: true });
-  const path = join(dir, `${run.startedAt.replace(/[:.]/g, '-')}.json`);
+  const path = join(dir, `${replayStamp(run.startedAt)}.json`);
   writeFileSync(path, `${JSON.stringify(run, null, 2)}\n`);
   return path;
 }
@@ -67,7 +69,9 @@ export function summarizeReplay(results: readonly ReplayResult[]): ReplaySummary
   const groups = new Map<string, ReplayResult[]>();
   for (const r of results) {
     const key = `${r.task}\u0000${r.agent}`;
-    groups.set(key, [...(groups.get(key) ?? []), r]);
+    const group = groups.get(key);
+    if (group) group.push(r);
+    else groups.set(key, [r]);
   }
   return [...groups.values()].map((runs) => {
     const passed = runs.filter((r) => r.pass).length;
@@ -114,7 +118,11 @@ function formatMean(n: number): string {
  * One row per run, then (when a pair ran more than once) a pass rate and
  * means per task × agent, then a pass and cost line per agent.
  */
-export function formatReplayTable(results: readonly ReplayResult[]): string {
+export function formatReplayTable(
+  results: readonly ReplayResult[],
+  /** The run file's summary, when the caller already has it. */
+  summary?: readonly ReplaySummary[],
+): string {
   const repeated = results.some((r) => r.run > 1);
   const header = [
     'task',
@@ -140,14 +148,14 @@ export function formatReplayTable(results: readonly ReplayResult[]): string {
     formatDuration(r.wallMs),
     r.promptWords == null ? '—' : String(r.promptWords),
   ]);
-  const out = formatColumns(header, rows, repeated ? 5 : 4);
+  const out = formatColumns(header, rows, header.indexOf('cost'));
 
   if (repeated) {
     out.push('');
     out.push(
       ...formatColumns(
         ['task', 'agent', 'runs', 'pass rate', 'mean cost', 'mean turns', 'mean tools', 'mean time'],
-        summarizeReplay(results).map((s) => [
+        (summary ?? summarizeReplay(results)).map((s) => [
           s.task,
           s.agent,
           String(s.runs),
@@ -168,9 +176,7 @@ export function formatReplayTable(results: readonly ReplayResult[]): string {
     const mine = results.filter((r) => r.agent === agent);
     const passed = mine.filter((r) => r.pass).length;
     const costs = mine.map((r) => r.costUsd).filter((c): c is number => c != null);
-    const cost = costs.length
-      ? `$${costs.reduce((a, b) => a + b, 0).toFixed(2)}`
-      : 'no cost reported';
+    const cost = costs.length ? formatCost(costs.reduce((a, b) => a + b, 0)) : 'no cost reported';
     out.push(`${agent}: ${passed}/${mine.length} passed, ${cost}`);
   }
   for (const r of results) {

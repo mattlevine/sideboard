@@ -30,6 +30,16 @@ export function builtMcpEntry(coreDistDir: string): string | null {
 }
 
 /**
+ * Every later store read in this process goes to `appData` (`SIDEBOARD_APP_DATA`).
+ * `replay rm` uses it to open a run's store; {@link isolateReplayStore} to start one.
+ */
+export function useReplayStore(appData: string): string {
+  const dir = resolve(appData);
+  process.env.SIDEBOARD_APP_DATA = dir;
+  return dir;
+}
+
+/**
  * Point this process at its own store, so it runs the replay's turns itself.
  *
  * A running desktop app claims `desktop-host.pid` in its store and takes every
@@ -40,9 +50,8 @@ export function builtMcpEntry(coreDistDir: string): string | null {
  */
 export function isolateReplayStore(opts: { appData: string; mcpEntry: string | null }): ReplayHost {
   const desktopWasRunning = isDesktopHostAlive();
-  const appData = resolve(opts.appData);
+  const appData = useReplayStore(opts.appData);
   mkdirSync(appData, { recursive: true });
-  process.env.SIDEBOARD_APP_DATA = appData;
   if (opts.mcpEntry) process.env.SIDEBOARD_MCP_ENTRY = opts.mcpEntry;
   if (appDataDir() !== appData || !thisProcessShouldDrainAgentQueues()) {
     throw new Error(

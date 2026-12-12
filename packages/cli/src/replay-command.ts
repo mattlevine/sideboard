@@ -18,8 +18,10 @@ import {
   replayAgentSpec,
   resolveRepoRoot,
   run,
+  replayStamp,
   runReplay,
   selectReplayTasks,
+  useReplayStore,
   writeReplayRun,
   type PromptBudgetTotal,
   type ReplayRunFile,
@@ -122,13 +124,13 @@ function storeFromArg(arg: string): string {
  * then delete the store. A folder that is still there afterwards is listed
  * and the store is kept, so it can be found again.
  */
-async function removeReplayStore(store: string): Promise<string[]> {
+async function removeReplayStore(store: string): Promise<number> {
   if (!existsSync(store)) {
     console.log(chalk.dim(`${store}: already removed`));
-    return [];
+    return 0;
   }
   // Same switch the run made: every read below is against this store.
-  process.env.SIDEBOARD_APP_DATA = store;
+  useReplayStore(store);
   const orch = getOrchestrator();
   const left: string[] = [];
   for (const thread of orch.getThreads(true)) {
@@ -147,7 +149,7 @@ async function removeReplayStore(store: string): Promise<string[]> {
     rmSync(store, { recursive: true, force: true });
     console.log(chalk.dim(`Removed store ${store}`));
   }
-  return left;
+  return left.length;
 }
 
 function oneLine(text: string, max: number): string {
@@ -184,13 +186,14 @@ export function registerReplayCommand(program: Command): void {
     .description('Run each task with each agent in a new workspace at the task’s base commit, then its check')
     .requiredOption('--agents <list>', `comma-separated: ${REPLAY_AGENT_NAMES.join(',')}`)
     .option('--tasks <ids>', 'comma-separated task ids (default: all)')
-    .option('--repeat <n>', 'run each task × agent this many times; prints a pass rate and means', '1')
+    .option('--repeat <n>', 'run each task × agent this many times; prints a pass rate and means', parseRepeat, 1)
     .option('--repo <path>', 'repo path', process.cwd())
-    .action(async (opts: { agents: string; tasks?: string; repeat: string; repo: string }) => {
+    .action(async (opts: { agents: string; tasks?: string; repeat: number; repo: string }) => {
       const agents = splitList(opts.agents);
       if (!agents.length) throw new Error('--agents is required');
       for (const a of agents) replayAgentSpec(a);
-      const repeat = parseRepeat(opts.repeat);
+      const { repeat } = opts;
+      const runLabel = (r: { run: number }) => (repeat > 1 ? ` run ${r.run}` : '');
       const [suite, repoPath] = await Promise.all([suiteRoot(opts.repo), resolveRepoRoot(opts.repo)]);
       const replayDir = join(suite, 'replay');
       const tasksDir = join(suite, REPLAY_TASKS_DIR);
@@ -199,15 +202,16 @@ export function registerReplayCommand(program: Command): void {
 
       // Its own store, before anything reads one. A running desktop app would
       // otherwise take these turns and measure the installed build's prompts.
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const mcpEntry = builtMcpEntry(coreDistDir());
+      const stamp = replayStamp(new Date().toISOString());
+      const distDir = coreDistDir();
+      const mcpEntry = builtMcpEntry(distDir);
       const host = isolateReplayStore({ appData: join(suite, STORES_DIR, stamp), mcpEntry });
       console.log(chalk.dim(`Store: ${host.appData} (turns run in this process, pid ${host.pid})`));
       if (host.desktopWasRunning) {
         console.log(chalk.dim('Sideboard.app is running; this replay keeps its turns out of the app.'));
       }
       if (!mcpEntry) {
-        console.log(chalk.yellow(`No built MCP server in ${coreDistDir()}; agents get Sideboard's default lookup.`));
+        console.log(chalk.yellow(`No built MCP server in ${distDir}; agents get Sideboard's default lookup.`));
       }
 
       const root = sideboardSourceRoot();
@@ -237,13 +241,13 @@ export function registerReplayCommand(program: Command): void {
         onProgress: (line) => console.log(chalk.dim(`${new Date().toLocaleTimeString()}  ${line}`)),
         onResult: (r) =>
           console.log(
-            `${r.pass ? chalk.green('PASS') : chalk.red('FAIL')}  ${r.task} × ${r.agent}${repeat > 1 ? ` run ${r.run}` : ''}${r.error ? chalk.yellow(`  (${r.error})`) : ''}`,
+            `${r.pass ? chalk.green('PASS') : chalk.red('FAIL')}  ${r.task} × ${r.agent}${runLabel(r)}${r.error ? chalk.yellow(`  (${r.error})`) : ''}`,
           ),
       });
 
       const path = writeReplayRun(join(suite, '.context', 'replay'), runFile);
       console.log('');
-      console.log(formatReplayTable(runFile.results));
+      console.log(formatReplayTable(runFile.results, runFile.summary));
       console.log('');
       console.log(`Results: ${path}`);
 
@@ -254,7 +258,7 @@ export function registerReplayCommand(program: Command): void {
         console.log('');
         console.log('Replay workspaces are left in place to inspect:');
         for (const r of left) {
-          console.log(`  ${r.worktreePath}   # ${r.task} × ${r.agent}${repeat > 1 ? ` run ${r.run}` : ''}`);
+          console.log(`  ${r.worktreePath}   # ${r.task} × ${r.agent}${runLabel(r)}`);
         }
         console.log(`Chats: SIDEBOARD_APP_DATA=${host.appData} ${thisCli()} ls`);
         console.log(`Remove the folders, branches, and store: ${thisCli()} replay rm ${path}`);
@@ -277,7 +281,7 @@ export function registerReplayCommand(program: Command): void {
       }
       if (!stores.length) throw new Error('Name a run file or store, or pass --all');
       let left = 0;
-      for (const store of stores) left += (await removeReplayStore(store)).length;
+      for (const store of stores) left += await removeReplayStore(store);
       process.exit(left ? 1 : 0);
     });
 }

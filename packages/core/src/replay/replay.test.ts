@@ -289,7 +289,7 @@ describe('orchestrator harness', () => {
       repoPath: '/repo',
       timeoutMs: 5000,
     });
-    expect(turn).toMatchObject({ turnsStartedHere: 1, error: null });
+    expect(turn).toMatchObject({ startedHere: true, error: null });
     expect(listeners.size).toBe(0);
   });
 
@@ -300,7 +300,7 @@ describe('orchestrator harness', () => {
       repoPath: '/repo',
       timeoutMs: 5000,
     });
-    expect(turn.turnsStartedHere).toBe(0);
+    expect(turn.startedHere).toBe(false);
     expect(turn.error).toMatch(/ran in another Sideboard process/);
   });
 
@@ -378,7 +378,7 @@ describe('runReplay with a fake agent', () => {
           turns: call,
           toolCalls: 7,
           wallMs: 95_000 * call,
-          turnsStartedHere: 1,
+          startedHere: true,
           error: null,
         };
       },

@@ -18,11 +18,11 @@ export interface ReplayTurn {
   /** Workspace create → turn finished. */
   wallMs: number;
   /**
-   * Agent turns this process started on the chat (`turn_started` events it
-   * emitted). Zero means another Sideboard host ran the turn, so the run did
-   * not measure this build's prompts.
+   * This process started the chat's turn (its Orchestrator emitted
+   * `turn_started`). False means another Sideboard host ran it, so the run
+   * did not measure this build's prompts.
    */
-  turnsStartedHere: number;
+  startedHere: boolean;
   /** Turn error, timeout, or setup failure; null when the turn finished cleanly. */
   error: string | null;
 }
@@ -36,7 +36,7 @@ export interface ReplayResult {
   agent: string;
   /** 1…`repeat`: which pass over the tasks this was. */
   run: number;
-  /** The turn ran in the replay process ({@link ReplayTurn.turnsStartedHere} > 0). */
+  /** The turn ran in the replay process ({@link ReplayTurn.startedHere}). */
   inProcess: boolean;
   /** The chat's model; null = that agent's default. */
   model: string | null;
