@@ -54,6 +54,11 @@ export interface ReplayResult {
   promptWords: number | null;
   status: string;
   error: string | null;
+  /**
+   * Store settings files the agent's commands changed during this run
+   * (`guardReplayStoreSettings`); restored before the next turn. Absent when none changed.
+   */
+  storeRestored?: string[];
   check: ReplayCheckResult | null;
   threadId: string | null;
   worktreePath: string | null;

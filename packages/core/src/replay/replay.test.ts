@@ -556,6 +556,48 @@ describe('runReplay with a fake agent', () => {
     ]);
   });
 
+  it('restores the store settings an agent’s commands changed, before the next turn', async () => {
+    const appData = join(dir, 'store');
+    mkdirSync(appData);
+    const settings = join(appData, 'settings.json');
+    const secrets = join(appData, 'secrets.json');
+    writeFileSync(settings, '{"accounts":{"accounts":[]}}\n');
+    const inner = fakeHarness();
+    const seen: string[] = [];
+    const harness: ReplayHarness = {
+      async runTurn(input) {
+        seen.push(readFileSync(settings, 'utf8') + (existsSync(secrets) ? 'secrets' : ''));
+        // Like core's settings tests run by an agent at an old base commit.
+        if (seen.length === 1) {
+          writeFileSync(settings, '{"accounts":{"accounts":[{"label":"work"}]}}\n');
+          writeFileSync(secrets, '{"environment":{"ANTHROPIC_API_KEY":"sk-test"}}');
+        }
+        return inner.runTurn(input);
+      },
+    };
+    const progress: string[] = [];
+    const run = await runReplay({
+      tasks,
+      agents: ['claude'],
+      repoPath: '/repo',
+      replayDir: '/repo/replay',
+      harness,
+      host: { pid: process.pid, appData, mcpEntry: null, desktopWasRunning: false },
+      sideboard: { root: null, commit: null, dirty: null },
+      budget: { total: null },
+      onProgress: (line) => progress.push(line),
+    });
+    expect(seen).toEqual(['{"accounts":{"accounts":[]}}\n', '{"accounts":{"accounts":[]}}\n']);
+    expect(readFileSync(settings, 'utf8')).toBe('{"accounts":{"accounts":[]}}\n');
+    expect(existsSync(secrets)).toBe(false);
+    expect(run.results.map((r) => r.storeRestored)).toEqual([['settings.json', 'secrets.json'], undefined]);
+    expect(run.results.every((r) => r.pass)).toBe(true);
+    expect(progress).toContain("one × claude: the agent's commands changed the replay store's settings.json, secrets.json; restored");
+    expect(formatReplayTable(run.results)).toContain(
+      "one × claude: its commands changed the replay store's settings.json, secrets.json (restored)",
+    );
+  });
+
   it('rejects a repeat below 1', async () => {
     await expect(
       runReplay({

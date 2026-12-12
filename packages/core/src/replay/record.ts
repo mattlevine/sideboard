@@ -180,7 +180,11 @@ export function formatReplayTable(
     out.push(`${agent}: ${passed}/${mine.length} passed, ${cost}`);
   }
   for (const r of results) {
-    if (r.error) out.push(`${r.task} × ${r.agent}${repeated ? ` (run ${r.run})` : ''}: ${r.error}`);
+    const label = `${r.task} × ${r.agent}${repeated ? ` (run ${r.run})` : ''}`;
+    if (r.error) out.push(`${label}: ${r.error}`);
+    if (r.storeRestored?.length) {
+      out.push(`${label}: its commands changed the replay store's ${r.storeRestored.join(', ')} (restored)`);
+    }
   }
   return out.join('\n');
 }
