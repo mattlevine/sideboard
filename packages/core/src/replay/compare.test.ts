@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   compareReplayRuns,
   formatReplayCompareMarkdown,
@@ -9,7 +9,15 @@ import {
   replayCompareDelta,
   writeReplayComparison,
 } from './compare.js';
-import { replayRunFileFromLine } from './compare-run.js';
+import { EventEmitter } from 'node:events';
+import {
+  ReplayCompareStopped,
+  compareContext,
+  replayRunFileFromLine,
+  stream,
+  watchStopSignals,
+  type SignalSource,
+} from './compare-run.js';
 import { summarizeReplay } from './record.js';
 import type { ReplayResult, ReplayRunFile } from './types.js';
 
@@ -195,5 +203,55 @@ describe('replay compare run file', () => {
     expect(replayRunFileFromLine('Results: /a/b/2026.json')).toBe('/a/b/2026.json');
     expect(replayRunFileFromLine('  Results: /a/b/2026.json  ')).toBe('/a/b/2026.json');
     expect(replayRunFileFromLine('Store: /a/stores/x')).toBeNull();
+  });
+});
+
+describe('replay compare stop signals', () => {
+  function fakeProcess() {
+    const events = new EventEmitter();
+    const exit = vi.fn();
+    const source: SignalSource = {
+      on: (signal, handler) => events.on(signal, handler),
+      off: (signal, handler) => events.off(signal, handler),
+      exit: exit as unknown as SignalSource['exit'],
+    };
+    return { events, exit, source };
+  }
+
+  it('ends the running child on the first signal and marks the compare stopped', async () => {
+    const lines: string[] = [];
+    // compareContext makes the suite's package cache folder; keep it out of the shared tmpdir.
+    const suite = mkdtempSync(join(tmpdir(), 'sideboard-replay-compare-stop-'));
+    onTestFinished(() => rmSync(suite, { recursive: true, force: true }));
+    const ctx = compareContext(suite, (l) => lines.push(l));
+    const { events, exit, source } = fakeProcess();
+    let clock = 1_000;
+    const unwatch = watchStopSignals(ctx, source, () => clock);
+    const running = stream(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], suite, ctx, () => {});
+    expect(ctx.children.size).toBe(1);
+
+    events.emit('SIGINT', 'SIGINT');
+    expect(await running).not.toBe(0);
+    expect(ctx.stopped).toBe('SIGINT');
+    expect(ctx.children.size).toBe(0);
+    expect(lines[0]).toMatch(/SIGINT: stopping; the base worktree and stores are removed next/);
+
+    // The same Ctrl-C forwarded by the launcher: still the one stop, cleanup goes on.
+    clock += 50;
+    events.emit('SIGTERM', 'SIGTERM');
+    expect(exit).not.toHaveBeenCalled();
+
+    // A later signal skips cleanup and exits with the shell's code for it.
+    clock += 5_000;
+    events.emit('SIGINT', 'SIGINT');
+    expect(exit).toHaveBeenCalledWith(130);
+
+    unwatch();
+    expect(events.listenerCount('SIGINT') + events.listenerCount('SIGTERM')).toBe(0);
+  });
+
+  it('exits 128 + the signal number', () => {
+    expect(new ReplayCompareStopped('SIGINT').exitCode).toBe(130);
+    expect(new ReplayCompareStopped('SIGTERM').exitCode).toBe(143);
   });
 });

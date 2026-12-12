@@ -1,5 +1,6 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { constants as osConstants } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { ensureAgentPath } from '../agents/path.js';
@@ -43,9 +44,13 @@ export interface ReplayCompareOutcome {
 }
 
 /** What every child of one compare shares. */
-interface CompareContext {
+export interface CompareContext {
   suite: string;
   onLine: (line: string) => void;
+  /** Children running now; a stop signal ends them. */
+  children: Set<ChildProcess>;
+  /** The signal that stopped this compare; later steps are skipped, cleanup still runs. */
+  stopped: NodeJS.Signals | null;
   /**
    * No MCP entry from this process, so each side's CLI points its agents at its
    * own built MCP server; no host Electron keys; the suite's worktree pnpm store
@@ -54,22 +59,79 @@ interface CompareContext {
   env: NodeJS.ProcessEnv;
 }
 
-function compareContext(suite: string, onLine: (line: string) => void): CompareContext {
+export function compareContext(suite: string, onLine: (line: string) => void): CompareContext {
   ensureAgentPath();
   const env = stripNestedElectronEnv(process.env);
   delete env.SIDEBOARD_MCP_ENTRY;
   applyWorktreePkgCacheEnv(env, suite);
-  return { suite, onLine, env };
+  return { suite, onLine, env, children: new Set(), stopped: null };
 }
 
 /** Run a command, passing each line of its stdout and stderr to `onLine`. Resolves with the exit code. */
-function stream(cmd: string, args: string[], cwd: string, ctx: CompareContext, onLine: (line: string) => void) {
+export function stream(cmd: string, args: string[], cwd: string, ctx: CompareContext, onLine: (line: string) => void) {
   return new Promise<number>((done, fail) => {
     const child = spawn(cmd, args, { cwd, env: ctx.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    ctx.children.add(child);
     for (const out of [child.stdout, child.stderr]) createInterface({ input: out, crlfDelay: Infinity }).on('line', onLine);
     child.on('error', fail);
-    child.on('close', (code) => done(code ?? 1));
+    child.on('close', (code) => {
+      ctx.children.delete(child);
+      done(code ?? 1);
+    });
   });
+}
+
+/** A compare a stop signal ended after it cleaned up; `exitCode` is the shell's 128 + signal number. */
+export class ReplayCompareStopped extends Error {
+  readonly exitCode: number;
+  constructor(readonly signal: NodeJS.Signals) {
+    super(`Stopped by ${signal}.`);
+    this.exitCode = 128 + (osConstants.signals[signal] ?? 15);
+  }
+}
+
+/** Throw once a stop signal arrived, so no later step starts. */
+function throwIfStopped(ctx: CompareContext): void {
+  if (ctx.stopped) throw new ReplayCompareStopped(ctx.stopped);
+}
+
+/** What {@link watchStopSignals} listens on; `process` in the CLI. */
+export interface SignalSource {
+  on(signal: NodeJS.Signals, handler: (signal: NodeJS.Signals) => void): unknown;
+  off(signal: NodeJS.Signals, handler: (signal: NodeJS.Signals) => void): unknown;
+  exit(code: number): never;
+}
+
+const STOP_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
+/**
+ * One Ctrl-C reaches every process in the group, and the CLI's launcher
+ * forwards it too, so the same stop can arrive twice within this window.
+ */
+const REPEAT_SIGNAL_MS = 2000;
+
+/**
+ * SIGINT / SIGTERM stop the compare instead of killing it: the first ends the
+ * running child and marks `ctx.stopped`, so the run fails at its next step and
+ * cleanup removes the base worktree and stores. A later signal, past
+ * {@link REPEAT_SIGNAL_MS}, exits without cleanup. Returns the unsubscribe.
+ */
+export function watchStopSignals(ctx: CompareContext, source: SignalSource = process, now = Date.now): () => void {
+  let firstAt = 0;
+  const handler = (signal: NodeJS.Signals) => {
+    if (!ctx.stopped) {
+      ctx.stopped = signal;
+      firstAt = now();
+      ctx.onLine(`${signal}: stopping; the base worktree and stores are removed next (signal again to skip that).`);
+      for (const child of ctx.children) child.kill('SIGTERM');
+    } else if (now() - firstAt > REPEAT_SIGNAL_MS) {
+      ctx.onLine(`${signal} again: exiting without cleanup. Remove what is left with: sideboard replay rm --all`);
+      source.exit(new ReplayCompareStopped(signal).exitCode);
+    }
+  };
+  for (const s of STOP_SIGNALS) source.on(s, handler);
+  return () => {
+    for (const s of STOP_SIGNALS) source.off(s, handler);
+  };
 }
 
 function prefixed(ctx: CompareContext, prefix: string): (line: string) => void {
@@ -77,7 +139,9 @@ function prefixed(ctx: CompareContext, prefix: string): (line: string) => void {
 }
 
 async function must(label: string, cmd: string, args: string[], cwd: string, ctx: CompareContext, prefix: string) {
+  throwIfStopped(ctx);
   const code = await stream(cmd, args, cwd, ctx, prefixed(ctx, prefix));
+  throwIfStopped(ctx);
   if (code !== 0) throw new Error(`${label} failed (exit ${code}): ${cmd} ${args.join(' ')}`);
 }
 
@@ -127,6 +191,7 @@ async function runSide(
   opts: ReplayCompareOptions,
   stores: Set<string>,
 ): Promise<{ runFile: string; run: ReplayRunFile }> {
+  throwIfStopped(ctx);
   const before = storeNames(ctx.suite);
   const args = [join(root, CLI_ENTRY), 'replay', 'run', '--agents', opts.agents.join(','), '--repo', ctx.suite];
   if (opts.tasks.length) args.push('--tasks', opts.tasks.join(','));
@@ -144,6 +209,7 @@ async function runSide(
   // The run file names its store; a run that wrote none left a new folder, if any.
   if (run?.host?.appData) stores.add(run.host.appData);
   else for (const s of storeNames(ctx.suite)) if (!before.has(s)) stores.add(join(ctx.suite, REPLAY_STORES_DIR, s));
+  throwIfStopped(ctx);
   if (code !== 0 || !runFile || !run) {
     throw new Error(`The ${name} replay run failed (exit ${code})${runFile ? '' : ' and wrote no run file'}.`);
   }
@@ -205,7 +271,9 @@ export async function runReplayCompare(opts: ReplayCompareOptions): Promise<Repl
   const stores = new Set<string>();
   ctx.onLine(`Base ${opts.base} = ${baseSha.slice(0, 10)}; head = ${headSha.slice(0, 10)}`);
 
+  const unwatch = watchStopSignals(ctx);
   try {
+    throwIfStopped(ctx);
     await git(['worktree', 'add', '--detach', baseDir, baseSha], sourceRoot, { timeoutMs: 120_000 });
     await buildCli(ctx, 'base', baseDir, true);
     const base = await runSide(ctx, 'base', baseDir, opts, stores);
@@ -221,5 +289,6 @@ export async function runReplayCompare(opts: ReplayCompareOptions): Promise<Repl
       ctx.onLine(`Kept the base worktree ${baseDir}`);
       for (const s of stores) ctx.onLine(`Kept store ${s} (remove with: sideboard replay rm ${s})`);
     }
+    unwatch();
   }
 }

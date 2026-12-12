@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { constants as osConstants } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,7 @@ import {
   REPLAY_OUT_DIR,
   REPLAY_STORES_DIR,
   REPLAY_TASKS_DIR,
+  ReplayCompareStopped,
   buildReplayHeadCli,
   builtMcpEntry,
   createOrchestratorReplayHarness,
@@ -191,15 +193,21 @@ async function removeReplayStore(store: string): Promise<number> {
 /** Set on the `replay compare` process started after the head build. */
 const HEAD_BUILT_ENV = 'SIDEBOARD_REPLAY_COMPARE_HEAD_BUILT';
 
-/** Run this same command again in a new process (same node flags and args); resolves with its exit code. */
+/**
+ * Run this same command again in a new process (same node flags and args);
+ * resolves with its exit code. SIGINT / SIGTERM go to that process, which
+ * cleans up before it exits, so this one waits for it instead of dying first.
+ */
 function rerunWithHeadBuilt(): Promise<number> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
       stdio: 'inherit',
       env: { ...process.env, [HEAD_BUILT_ENV]: '1' },
     });
+    const forward = (signal: NodeJS.Signals) => child.kill(signal);
+    for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, forward);
     child.on('error', fail);
-    child.on('close', (code) => done(code ?? 1));
+    child.on('close', (code, signal) => done(code ?? (signal ? 128 + (osConstants.signals[signal] ?? 15) : 1)));
   });
 }
 
@@ -359,6 +367,10 @@ export function registerReplayCommand(program: Command): void {
           repeat: opts.repeat,
           keep: Boolean(opts.keep),
           onLine,
+        }).catch((err: unknown) => {
+          if (!(err instanceof ReplayCompareStopped)) throw err;
+          console.log(chalk.yellow(err.message));
+          process.exit(err.exitCode);
         });
         console.log('');
         console.log(formatReplayCompareTable(comparison));
