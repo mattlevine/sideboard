@@ -102,6 +102,25 @@ describe('outbound autonomy setting', () => {
 });
 
 describe('post answers', () => {
+  it('reads the answer line, not an arrow inside the post text', () => {
+    const text = 'Settings → Projects → Posting to X now asks first.\n→ Post is the only way out.';
+    expect(postDraftAnswer(askFor(text), answer(text, 'Post'))).toBe('approved');
+    expect(postDraftAnswer(askFor(text), answer(text, "Don't post"))).toBe('declined');
+    const dir = mkdtempSync(join(tmpdir(), 'sb-drafts-arrow-'));
+    const path = join(dir, 'x-post-drafts.json');
+    try {
+      writeFileSync(
+        path,
+        JSON.stringify({
+          drafts: { d: { id: 'd', pr: 1, repo: 'r', text, status: 'pending', createdAt: '2026-12-11T00:00:00Z' } },
+        }),
+      );
+      expect(recordPostDraftAnswer(askFor(text), answer(text, 'Post'), { path })?.status).toBe('approved');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('reads Post and Don’t post only from a post-draft ask', () => {
     const text = 'Posting to X now asks first.';
     expect(isPostDraftAsk(askFor(text))).toBe(true);

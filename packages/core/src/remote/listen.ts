@@ -66,6 +66,7 @@ import {
   phoneFollowUpQueues,
   waitForPhoneTurn,
 } from './phone-turn.js';
+import { recordPostDraftAnswerQuietly } from '../store/post-drafts.js';
 
 export { REMOTE_STOPPED_REPLY };
 export type { RemoteOutbound };
@@ -495,6 +496,7 @@ function runPhonePrompt(
       const followUp = followUpBehavior();
       const staged = stagePhoneTurnFiles(live.worktreePath, cmd);
       const text = cmd.text.trim() || (staged.length ? 'See the attached files.' : '');
+      recordPostDraftAnswerQuietly(live.agentBlock?.questions, text);
       await getOrchestrator().send(thread.id, formatRemotePrompt(text), {
         attachments: staged,
         followUp,

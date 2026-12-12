@@ -96,8 +96,10 @@ export function isPostDraftAsk(questions: readonly PostDraftAskQuestion[] | unde
 /**
  * Read the person's answer to a post-draft ask from the message they sent.
  * The Needs you row, the chat picker, and the phone all send the formatted
- * answer (`→ Post`). A typed reply that is exactly the label counts too.
- * Anything else is not an answer to the draft.
+ * answer, whose last line is `   → Post`. The post text sits above it and can
+ * hold its own arrows ("Settings → Projects"), so only the last line that
+ * starts with an arrow is the answer. A typed reply that is exactly the label
+ * counts too. Anything else is not an answer to the draft.
  */
 export function postDraftAnswer(
   questions: readonly PostDraftAskQuestion[] | undefined | null,
@@ -105,7 +107,7 @@ export function postDraftAnswer(
 ): 'approved' | 'declined' | null {
   if (!isPostDraftAsk(questions)) return null;
   const text = message.trim();
-  const arrow = /→\s*(.+?)\s*$/m.exec(text);
+  const arrow = [...text.matchAll(/^\s*→\s*(.+?)\s*$/gm)].at(-1);
   const picked = (arrow ? arrow[1]! : text).replace(/[.!]+$/, '').trim();
   if (picked === POST_DRAFT_APPROVE) return 'approved';
   if (picked === POST_DRAFT_DECLINE || picked === "Don’t post") return 'declined';

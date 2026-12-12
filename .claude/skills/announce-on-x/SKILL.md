@@ -13,7 +13,7 @@ Post to [@sideboard_build](https://x.com/sideboard_build) when a pull request me
 
 The project's post setting decides whether you ask first (Settings → Projects → Posting to X, the autonomy dial). It is **Ask first** unless the person changed it. `post.mjs` reads the same setting and refuses to post under Ask until the person tapped Post on that exact draft. Check it with `node .claude/skills/announce-on-x/post.mjs policy`.
 
-- **Ask first** (default): write the post, run `draft`, and call `ask_user` with the `askUser` payload it prints, unchanged. The person sees the exact text (and image) on Needs you with **Post** and **Don't post**. Stop there. When the answer is Post, run `post` with the same `--pr`, `--text`, and `--image`. When it is Don't post, run `skip`. A merge turn ends with the draft waiting; that is not a missed announce.
+- **Ask first** (default): write the post, run `draft`, and call `ask_user` with the `askUser` payload it prints, unchanged. The person sees the exact text (and image) on Needs you with **Post** and **Don't post**. Stop there. When the answer is Post, run `post` with the same `--pr`, `--text`, and `--image`. When it is Don't post, run `skip`. A merge turn ends with the draft waiting; that is not a missed announce. When the merge landed several pull requests, draft and ask for the first one only; after its answer, draft and ask for the next.
 - **Allow**: post without asking.
 - **Never**: do not write a post. Run `skip --reason "posting set to never"` for each pull request.
 
