@@ -5,18 +5,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 describe('optional services', () => {
   const prevHome = process.env.HOME;
-  const prevAppData = process.env.SIDEBOARD_APP_DATA;
 
   afterEach(() => {
     process.env.HOME = prevHome;
-    process.env.SIDEBOARD_APP_DATA = prevAppData;
     vi.resetModules();
   });
 
   async function load() {
     const home = mkdtempSync(join(tmpdir(), 'sb-optional-svc-'));
     process.env.HOME = home;
-    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     const [mod, fetchMod] = await Promise.all([
       import('./optional-services.js'),
       import('../http/fetch.js'),

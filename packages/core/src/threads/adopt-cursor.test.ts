@@ -5,19 +5,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 describe('resolveConductorCursorAgentId', () => {
   const prevHome = process.env.HOME;
-  const prevAppData = process.env.SIDEBOARD_APP_DATA;
   let home: string;
 
   afterEach(() => {
     process.env.HOME = prevHome;
-    process.env.SIDEBOARD_APP_DATA = prevAppData;
     vi.resetModules();
   });
 
   it('picks the newest durable agent for a workspace cwd', async () => {
     home = mkdtempSync(join(tmpdir(), 'sb-cursor-adopt-'));
     process.env.HOME = home;
-    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     const store = join(home, 'Library', 'Application Support', 'com.conductor.app', 'cursor-sdk-store', 'abc');
     mkdirSync(store, { recursive: true });
     writeFileSync(

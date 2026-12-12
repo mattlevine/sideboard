@@ -15,11 +15,9 @@ import {
 
 describe('posthog oauth', () => {
   const prevHome = process.env.HOME;
-  const prevAppData = process.env.SIDEBOARD_APP_DATA;
 
   afterEach(() => {
     process.env.HOME = prevHome;
-    process.env.SIDEBOARD_APP_DATA = prevAppData;
     delete process.env.SIDEBOARD_POSTHOG_OAUTH_CLIENT_ID;
     vi.resetModules();
     vi.restoreAllMocks();
@@ -93,7 +91,6 @@ describe('posthog oauth', () => {
   it('refreshes an expired access token and keeps the stored host', async () => {
     const home = mkdtempSync(join(tmpdir(), 'sb-posthog-oauth-'));
     process.env.HOME = home;
-    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     vi.resetModules();
     const [oauth, settings, fetchMod] = await Promise.all([
       import('./posthog-oauth.js'),
@@ -134,7 +131,6 @@ describe('posthog oauth', () => {
   it('shares one refresh across overlapping callers', async () => {
     const home = mkdtempSync(join(tmpdir(), 'sb-posthog-oauth-'));
     process.env.HOME = home;
-    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     vi.resetModules();
     const [oauth, settings, fetchMod] = await Promise.all([
       import('./posthog-oauth.js'),
@@ -176,7 +172,6 @@ describe('posthog oauth', () => {
   it('keeps a legacy personal API key when OAuth is absent', async () => {
     const home = mkdtempSync(join(tmpdir(), 'sb-posthog-oauth-'));
     process.env.HOME = home;
-    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     vi.resetModules();
     const [oauth, settings] = await Promise.all([
       import('./posthog-oauth.js'),

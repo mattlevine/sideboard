@@ -491,17 +491,14 @@ describe('ensureAbleTimeTask', () => {
 
 describe('AbleTime settings connection', () => {
   const prevHome = process.env.HOME;
-  const prevAppData = process.env.SIDEBOARD_APP_DATA;
 
   afterEach(() => {
     process.env.HOME = prevHome;
-    process.env.SIDEBOARD_APP_DATA = prevAppData;
     vi.resetModules();
   });
 
   it('connects an organization API key over REST', async () => {
     process.env.HOME = mkdtempSync(join(tmpdir(), 'sb-abletime-org-'));
-    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     vi.resetModules();
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
       const href = String(url);
@@ -531,7 +528,6 @@ describe('AbleTime settings connection', () => {
 
   it('persists a PAT and treats AbleTime as connected', async () => {
     process.env.HOME = mkdtempSync(join(tmpdir(), 'sb-abletime-'));
-    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     const settings = await import('../store/app-settings.js');
     const saved = settings.updateIntegrationsSettings({
       abletimeAccessToken: 'apt_test',

@@ -5,17 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 describe('account default autonomy', () => {
   const prevHome = process.env.HOME;
-  const prevAppData = process.env.SIDEBOARD_APP_DATA;
 
   afterEach(() => {
     process.env.HOME = prevHome;
-    process.env.SIDEBOARD_APP_DATA = prevAppData;
     vi.resetModules();
   });
 
   async function load() {
     process.env.HOME = mkdtempSync(join(tmpdir(), 'sb-autonomy-'));
-    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     return import('./app-settings.js');
   }
 
