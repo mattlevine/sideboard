@@ -968,9 +968,7 @@ export function SettingsModal({
                       }}
                       postPolicy={outboundPolicyFor(settings.projects?.[ws.path]?.outbound, 'post')}
                       onPostPolicyChange={(policy) =>
-                        void saveProjectPatch(ws.path, {
-                          outbound: { post: policy === 'ask' ? null : policy },
-                        })
+                        void saveProjectPatch(ws.path, { outbound: { post: policy } })
                       }
                     />
                   ))

@@ -5,7 +5,7 @@ import { threadDisplayTitle } from '../lib/global-workspace';
 import type { NeedsYouChat, NeedsYouReviewPr } from '../lib/home-board';
 import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from '../lib/composer-send';
 import { loadThreadDefaults } from '../lib/thread-defaults';
-import { isPostDraftAsk } from '@sideboard/outbound-autonomy';
+import { isPostDraftAsk, POST_DRAFT_HEADER } from '@sideboard/outbound-autonomy';
 import { NeedsYouAsk } from './NeedsYouAsk';
 import { NeedsYouPost } from './NeedsYouPost';
 import { NeedsYouDecision } from './NeedsYouDecision';
@@ -364,7 +364,7 @@ function NeedsYouRow({
   }, [answerKey]);
   const post = isPostRow(row);
   // A post row shows the exact text in its own block, under a plain title.
-  const subject = post ? 'Post to X' : needsYouSubject(row);
+  const subject = post ? POST_DRAFT_HEADER : needsYouSubject(row);
   const showSubject = Boolean(subject) && subject !== chatName && subject !== worktreeName;
   const open = () => onOpenThread(row.thread.id);
   const previewProps = useChatPreview().trigger(row.thread.id);
@@ -457,9 +457,7 @@ function NeedsYouRow({
       {showReason ? <p className="needs-you-reason">{row.reason}</p> : null}
       {permissionDetail ? <p className="needs-you-detail">{permissionDetail}</p> : null}
       {permissionPath ? <p className="needs-you-detail">{permissionPath}</p> : null}
-      {post ? null : (
-        <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />
-      )}
+      {post ? null : <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />}
       {sent ? (
         <p className="needs-you-sent">Sent</p>
       ) : answer?.kind === 'permission' ? (

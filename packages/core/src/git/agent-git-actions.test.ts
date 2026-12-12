@@ -146,6 +146,16 @@ describe('expandCanonicalGitRequest', () => {
       expect(never).toMatch(/set to Never/);
       expect(never).toMatch(/post\.mjs skip/);
       expect(never).not.toMatch(/follow `\.claude\/skills\/announce-on-x/);
+      // The setting is read only for a default-branch merge.
+      const unread = () => {
+        throw new Error('read the post setting for a non-merge prompt');
+      };
+      expect(() =>
+        expandCanonicalGitRequest('Commit and push.', { hasAnnounceSkill: true, postPolicy: unread }),
+      ).not.toThrow();
+      expect(
+        expandCanonicalGitRequest('Merge PR.', { hasAnnounceSkill: true, postPolicy: () => 'allow' }),
+      ).toMatch(/Posting is set to Allow/);
       expect(expandCanonicalGitRequest('Merge PR into matt/parent.', {
         worktreePath: root,
         hasAnnounceSkill: announceSkillPresent(root),

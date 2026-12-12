@@ -3,7 +3,6 @@
  * `.claude/skills/announce-on-x/post.mjs`, which writes the draft and refuses
  * to post under `ask` until the person's answer is recorded here.
  */
-import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -18,7 +17,7 @@ export interface PostDraft {
   pr: number;
   repo: string;
   text: string;
-  /** Path as the agent passed it (worktree-relative when it was). */
+  /** Absolute path; post.mjs resolves it from the cwd. */
   image?: string;
   /** sha256 of the image bytes, so a swapped file is a different draft. */
   imageSha256?: string;
@@ -35,14 +34,6 @@ export interface PostDraftFile {
 
 export function postDraftsPath(home = homedir()): string {
   return join(home, '.sideboard', 'x-post-drafts.json');
-}
-
-/** Same draft id post.mjs computes: PR, exact text, and image bytes. */
-export function postDraftId(pr: number | string, text: string, imageSha256?: string | null): string {
-  return createHash('sha256')
-    .update(`${String(pr)}\n${text.trim()}\n${imageSha256 ?? ''}`)
-    .digest('hex')
-    .slice(0, 16);
 }
 
 export function readPostDrafts(path = postDraftsPath()): PostDraftFile {
@@ -65,11 +56,15 @@ function writePostDrafts(file: PostDraftFile, path: string): void {
 }
 
 /** The newest pending draft with exactly this text. */
-export function findPendingPostDraft(text: string, path = postDraftsPath()): PostDraft | null {
+export function findPendingPostDraft(
+  text: string,
+  path = postDraftsPath(),
+  file: PostDraftFile = readPostDrafts(path),
+): PostDraft | null {
   const want = text.trim();
   if (!want) return null;
   let best: PostDraft | null = null;
-  for (const draft of Object.values(readPostDrafts(path).drafts)) {
+  for (const draft of Object.values(file.drafts)) {
     if (draft.status !== 'pending' || draft.text.trim() !== want) continue;
     if (!best || draft.createdAt > best.createdAt) best = draft;
   }
@@ -89,9 +84,9 @@ export function recordPostDraftAnswer(
   const answer = postDraftAnswer(questions, message);
   if (!answer) return null;
   const path = opts.path ?? postDraftsPath();
-  const draft = findPendingPostDraft(questions![0]!.question, path);
-  if (!draft) return null;
   const file = readPostDrafts(path);
+  const draft = findPendingPostDraft(questions![0]!.question, path, file);
+  if (!draft) return null;
   const next: PostDraft = {
     ...draft,
     status: answer,
@@ -102,3 +97,15 @@ export function recordPostDraftAnswer(
   return next;
 }
 
+
+/** Record from a send. A broken drafts file must not block the message. */
+export function recordPostDraftAnswerQuietly(
+  questions: readonly PostDraftAskQuestion[] | undefined | null,
+  message: string,
+): void {
+  try {
+    recordPostDraftAnswer(questions, message);
+  } catch (err) {
+    console.warn('[sideboard] could not record the post answer', err);
+  }
+}

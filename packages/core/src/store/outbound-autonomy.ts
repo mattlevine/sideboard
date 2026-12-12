@@ -2,9 +2,9 @@
  * The autonomy dial: per project and per kind of action that leaves this Mac,
  * ask, allow, or never. Stored on the project profile (Settings → Projects).
  *
- * Only `post` is enforced so far: `.claude/skills/announce-on-x/post.mjs`
- * reads the same settings file and the same draft file. Keep the two in step
- * (see `docs/system/safety.md`, "The autonomy dial").
+ * Only `post` is enforced so far, by `.claude/skills/announce-on-x/post.mjs`,
+ * which reads the same settings file and draft file (see `docs/system/safety.md`,
+ * "The autonomy dial").
  *
  * Pure: the renderer imports this through `@sideboard/outbound-autonomy`.
  * Draft file IO is in `post-drafts.ts`.
@@ -13,18 +13,15 @@
 export const OUTBOUND_KINDS = ['merge', 'post', 'deploy', 'image'] as const;
 export type OutboundKind = (typeof OUTBOUND_KINDS)[number];
 
-export const OUTBOUND_POLICIES = ['ask', 'allow', 'never'] as const;
+const OUTBOUND_POLICIES = ['ask', 'allow', 'never'] as const;
 export type OutboundPolicy = (typeof OUTBOUND_POLICIES)[number];
 
 /** Nothing leaves the machine without an answer unless the person allowed that kind. */
 export const DEFAULT_OUTBOUND_POLICY: OutboundPolicy = 'ask';
 
-/** Kinds the agent tooling enforces today. The rest are stored but not yet checked. */
-export const ENFORCED_OUTBOUND_KINDS: readonly OutboundKind[] = ['post'];
-
 export type OutboundPolicies = Partial<Record<OutboundKind, OutboundPolicy>>;
 
-export function isOutboundKind(value: unknown): value is OutboundKind {
+function isOutboundKind(value: unknown): value is OutboundKind {
   return typeof value === 'string' && (OUTBOUND_KINDS as readonly string[]).includes(value);
 }
 
@@ -55,8 +52,8 @@ export function patchOutboundPolicies(
   patch: Partial<Record<OutboundKind, OutboundPolicy | null>>,
 ): OutboundPolicies | undefined {
   const next: Record<string, unknown> = { ...(current ?? {}) };
+  // Unknown kinds fall out in normalizeOutboundPolicies.
   for (const [kind, value] of Object.entries(patch)) {
-    if (!isOutboundKind(kind)) continue;
     if (value == null) delete next[kind];
     else if (normalizeOutboundPolicy(value)) next[kind] = value;
   }
@@ -113,24 +110,4 @@ export function postDraftAnswer(
   if (picked === POST_DRAFT_APPROVE) return 'approved';
   if (picked === POST_DRAFT_DECLINE || picked === "Don’t post") return 'declined';
   return null;
-}
-
-export type PostGateResult =
-  | { action: 'post' }
-  | { action: 'skip'; reason: string }
-  | { action: 'wait'; reason: string };
-
-/**
- * The post gate post.mjs applies before anything reaches X.
- * allow posts; never skips; ask posts only an approved draft.
- */
-export function postGate(policy: OutboundPolicy, draft: { status: PostDraftStatus } | null): PostGateResult {
-  if (policy === 'allow') return { action: 'post' };
-  if (policy === 'never') return { action: 'skip', reason: 'Posting is set to Never for this project' };
-  if (!draft) return { action: 'wait', reason: 'No draft. Run draft first, then ask with the payload it prints.' };
-  if (draft.status === 'approved') return { action: 'post' };
-  if (draft.status === 'declined') return { action: 'skip', reason: "The person tapped Don't post" };
-  if (draft.status === 'posted') return { action: 'skip', reason: 'Already posted' };
-  if (draft.status === 'skipped') return { action: 'skip', reason: 'Already skipped' };
-  return { action: 'wait', reason: 'Waiting for Post on Needs you' };
 }

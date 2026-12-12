@@ -41,12 +41,13 @@ const LEDGER_PATH = join(homedir(), '.sideboard', 'x-announced.json');
 const LOCK_PATH = join(homedir(), '.sideboard', 'x-announce.lock');
 const DRAFTS_PATH = join(homedir(), '.sideboard', 'x-post-drafts.json');
 /** Same strings as `packages/core/src/store/outbound-autonomy.ts`. */
-export const POST_DRAFT_HEADER = 'Post to X';
-export const POST_DRAFT_APPROVE = 'Post';
-export const POST_DRAFT_DECLINE = "Don't post";
+const POST_DRAFT_HEADER = 'Post to X';
+const POST_DRAFT_APPROVE = 'Post';
+const POST_DRAFT_DECLINE = "Don't post";
 const POLICIES = new Set(['ask', 'allow', 'never']);
 /** Exit code while a draft waits on Post. */
-export const EXIT_WAITING = 5;
+const EXIT_WAITING = 5;
+const NEVER_SKIP = 'posting set to never';
 const DEFAULT_REPO = 'mattlevine/sideboard';
 const EXPECTED_USERNAME = 'sideboard_build';
 export const LOCK_MS = 2 * 60 * 1000;
@@ -123,17 +124,15 @@ export function shipNoteText(text) {
 
 
 /** Sideboard's app data directory (same rule as core `appDataDir`). */
-export function appDataDir(env = process.env, platform = process.platform) {
-  const override = env.SIDEBOARD_APP_DATA?.trim();
+function appDataDir() {
+  const override = process.env.SIDEBOARD_APP_DATA?.trim();
   if (override) return override;
-  if (platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'sideboard');
-  if (platform === 'win32') return join(env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'sideboard');
+  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'sideboard');
+  if (process.platform === 'win32') return join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'sideboard');
   return join(homedir(), '.local', 'share', 'sideboard');
 }
 
-function trimSlash(path) {
-  return String(path ?? '').trim().replace(/\/+$/, '');
-}
+const trimSlash = (path) => String(path ?? '').trim().replace(/\/+$/, '');
 
 /** The project's post setting. Same match as core `findProjectProfileKey`; unset = ask. */
 export function postPolicyFrom(settings, projectPath) {
@@ -154,35 +153,41 @@ export function postPolicyFrom(settings, projectPath) {
   return POLICIES.has(policy) ? policy : 'ask';
 }
 
-function git(args) {
+let gitPathsCache = null;
+/** This checkout's git common dir and top level, from one `git rev-parse` (empty outside git). */
+function gitPaths() {
+  if (gitPathsCache) return gitPathsCache;
+  let common = '';
+  let top = '';
   try {
-    return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const out = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    [common = '', top = ''] = out.trim().split('\n');
   } catch {
-    return '';
+    // not a git checkout
   }
+  gitPathsCache = { common, top };
+  return gitPathsCache;
 }
 
 /** The project checkout: --project, or the main checkout behind this worktree. */
 function projectPath() {
   const given = arg('--project');
   if (given) return resolve(given);
-  const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const { common, top } = gitPaths();
   if (common && basename(common) === '.git') return dirname(common);
-  return git(['rev-parse', '--show-toplevel']) || process.cwd();
+  return top || process.cwd();
 }
 
 function readPolicy() {
   const project = projectPath();
-  let settings = null;
-  try {
-    settings = JSON.parse(readFileSync(join(appDataDir(), 'settings.json'), 'utf8'));
-  } catch {
-    settings = null;
-  }
+  const settings = readJson(join(appDataDir(), 'settings.json'), null);
   return { policy: postPolicyFrom(settings, project), project };
 }
 
-/** Same id as core `postDraftId`: PR, exact text, and image bytes. */
+/** Same id core matches on: PR, exact text, and image bytes. */
 export function postDraftId(pr, text, imageSha256) {
   return createHash('sha256')
     .update(`${String(pr)}\n${String(text).trim()}\n${imageSha256 ?? ''}`)
@@ -194,34 +199,44 @@ function imageSha(image) {
   return image ? createHash('sha256').update(readFileSync(image)).digest('hex') : null;
 }
 
-export function readDrafts(path = DRAFTS_PATH) {
+function readJson(path, fallback) {
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8'));
-    if (parsed && typeof parsed.drafts === 'object' && parsed.drafts) return { drafts: parsed.drafts };
+    return JSON.parse(readFileSync(path, 'utf8'));
   } catch {
-    // missing or unreadable
+    return fallback;
   }
-  return { drafts: {} };
 }
 
-function writeDrafts(file, path = DRAFTS_PATH) {
+function writeJsonAtomic(path, value, mode) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, mode ? { mode } : undefined);
   renameSync(tmp, path);
 }
 
-function setDraftStatus(id, status) {
+function readDrafts() {
+  const parsed = readJson(DRAFTS_PATH, null);
+  return parsed && typeof parsed.drafts === 'object' && parsed.drafts ? { drafts: parsed.drafts } : { drafts: {} };
+}
+
+const writeDrafts = (file) => writeJsonAtomic(DRAFTS_PATH, file, 0o600);
+
+/** Set `status` on every draft `match(draft, id)` picks, in one write. `answered` stamps answeredAt. */
+function markDrafts(match, status, { answered = false } = {}) {
   const file = readDrafts();
-  const draft = file.drafts[id];
-  if (!draft) return;
-  file.drafts[id] = { ...draft, status, answeredAt: draft.answeredAt ?? new Date().toISOString() };
-  writeDrafts(file);
+  let changed = false;
+  for (const [id, draft] of Object.entries(file.drafts)) {
+    if (!match(draft, id)) continue;
+    const stamp = answered ? { answeredAt: draft.answeredAt ?? new Date().toISOString() } : {};
+    file.drafts[id] = { ...draft, status, ...stamp };
+    changed = true;
+  }
+  if (changed) writeDrafts(file);
 }
 
 /**
- * The gate before anything reaches X. Mirrors core `postGate`.
- * allow posts; never skips; ask posts only an approved draft.
+ * The gate before anything reaches X. allow posts; never skips; ask posts
+ * only an approved draft.
  */
 export function postGate(policy, draft) {
   if (policy === 'allow') return { action: 'post' };
@@ -284,19 +299,10 @@ function credentials() {
 }
 
 function readLedger() {
-  try {
-    return JSON.parse(readFileSync(LEDGER_PATH, 'utf8'));
-  } catch {
-    return { repo: DEFAULT_REPO, account: EXPECTED_USERNAME, since: null, prs: {} };
-  }
+  return readJson(LEDGER_PATH, { repo: DEFAULT_REPO, account: EXPECTED_USERNAME, since: null, prs: {} });
 }
 
-function writeLedger(ledger) {
-  mkdirSync(join(homedir(), '.sideboard'), { recursive: true });
-  const tmp = `${LEDGER_PATH}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(ledger, null, 2)}\n`);
-  renameSync(tmp, LEDGER_PATH);
-}
+const writeLedger = (ledger) => writeJsonAtomic(LEDGER_PATH, ledger);
 
 function lockOwnerAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 1) return false;
@@ -503,10 +509,6 @@ function remember(pr, entry) {
   return ledger;
 }
 
-async function post() {
-  return withLock(() => postWithinLock());
-}
-
 /** Validate --pr / --text / --image / --repo the same way for draft and post. */
 function noteArgs(command) {
   const pr = arg('--pr');
@@ -523,21 +525,24 @@ function noteArgs(command) {
   return { pr, full, imagePath, sha, id: postDraftId(pr, full, sha) };
 }
 
-function draft() {
-  return withLock(() => draftWithinLock());
+/** Shared start of draft and post: the note, the ledger entry, the policy. Null once this PR is posted. */
+function prelude(command) {
+  const note = noteArgs(command);
+  const prior = readLedger().prs?.[note.pr];
+  if (prior?.action === 'posted') {
+    console.log(JSON.stringify({ ok: true, already: true, pr: Number(note.pr), ...prior }));
+    return null;
+  }
+  return { ...note, prior, ...readPolicy() };
 }
 
 function draftWithinLock() {
-  const { pr, full, imagePath, sha, id } = noteArgs('draft');
-  const { policy, project } = readPolicy();
-  const prior = readLedger().prs?.[pr];
-  if (prior?.action === 'posted') {
-    console.log(JSON.stringify({ ok: true, already: true, pr: Number(pr), ...prior }));
-    return;
-  }
+  const ctx = prelude('draft');
+  if (!ctx) return;
+  const { pr, full, imagePath, sha, id, policy, project } = ctx;
   if (policy === 'never') {
-    remember(pr, { action: 'skipped', reason: 'posting set to never' });
-    console.log(JSON.stringify({ ok: true, pr: Number(pr), policy, project, action: 'skipped', reason: 'posting set to never' }));
+    remember(pr, { action: 'skipped', reason: NEVER_SKIP });
+    console.log(JSON.stringify({ ok: true, pr: Number(pr), policy, project, action: 'skipped', reason: NEVER_SKIP }));
     return;
   }
   if (policy === 'allow') {
@@ -553,7 +558,7 @@ function draftWithinLock() {
       repo: DEFAULT_REPO,
       text: full,
       ...(imagePath ? { image: imagePath, imageSha256: sha } : {}),
-      worktreePath: git(['rev-parse', '--show-toplevel']) || process.cwd(),
+      worktreePath: gitPaths().top || process.cwd(),
       status: 'pending',
       createdAt: existing?.createdAt ?? new Date().toISOString(),
     };
@@ -578,18 +583,13 @@ function draftWithinLock() {
 }
 
 async function postWithinLock() {
-  const { pr, full, imagePath: image, id } = noteArgs('post');
+  const ctx = prelude('post');
+  if (!ctx) return;
+  const { pr, full, imagePath: image, id, prior, policy, project } = ctx;
   const dryRun = process.argv.includes('--dry-run');
-
-  const ledger = readLedger();
-  const prior = ledger.prs?.[pr];
-  if (prior?.action === 'posted') {
-    console.log(JSON.stringify({ ok: true, already: true, pr: Number(pr), ...prior }));
-    return;
-  }
-
-  const { policy, project } = readPolicy();
-  const gate = postGate(policy, readDrafts().drafts[id] ?? null);
+  const draft = readDrafts().drafts[id] ?? null;
+  const thisDraft = (_, key) => key === id;
+  const gate = postGate(policy, draft);
   if (gate.action === 'wait') {
     console.error(`${gate.reason} (PR #${pr}, draft ${id}, posting set to Ask for ${project}).`);
     process.exitCode = EXIT_WAITING;
@@ -598,7 +598,7 @@ async function postWithinLock() {
   if (gate.action === 'skip') {
     if (!dryRun) {
       if (prior?.action !== 'skipped') remember(pr, { action: 'skipped', reason: gate.reason });
-      if (readDrafts().drafts[id]?.status === 'declined') setDraftStatus(id, 'skipped');
+      if (draft?.status === 'declined') markDrafts(thisDraft, 'skipped', { answered: true });
     }
     console.log(JSON.stringify({ ok: true, pr: Number(pr), policy, action: 'skipped', reason: gate.reason, ...(dryRun ? { dryRun: true } : {}) }));
     return;
@@ -639,12 +639,8 @@ async function postWithinLock() {
   if (!tweetId) throw new Error('X accepted the post but returned no tweet id.');
   const url = `https://x.com/${EXPECTED_USERNAME}/status/${tweetId}`;
   remember(pr, { action: 'posted', tweetId, url });
-  if (readDrafts().drafts[id]) setDraftStatus(id, 'posted');
+  markDrafts(thisDraft, 'posted', { answered: true });
   console.log(JSON.stringify({ ok: true, pr: Number(pr), tweetId, url, text: full }));
-}
-
-function skip() {
-  return withLock(() => skipWithinLock());
 }
 
 function skipWithinLock() {
@@ -658,20 +654,8 @@ function skipWithinLock() {
     return;
   }
   remember(pr, { action: 'skipped', reason: reason.trim() });
-  const file = readDrafts();
-  let changed = false;
-  for (const d of Object.values(file.drafts)) {
-    if (String(d.pr) === pr && (d.status === 'pending' || d.status === 'declined')) {
-      d.status = 'skipped';
-      changed = true;
-    }
-  }
-  if (changed) writeDrafts(file);
+  markDrafts((d) => String(d.pr) === pr && (d.status === 'pending' || d.status === 'declined'), 'skipped');
   console.log(JSON.stringify({ ok: true, pr: Number(pr), action: 'skipped', reason: reason.trim() }));
-}
-
-function init() {
-  return withLock(() => initWithinLock());
 }
 
 function initWithinLock() {
@@ -704,26 +688,21 @@ function isMain() {
   return import.meta.url === pathToFileURL(entry).href;
 }
 
+const COMMANDS = {
+  status,
+  policy: printPolicy,
+  whoami: printWhoami,
+  init: () => withLock(initWithinLock),
+  draft: () => withLock(draftWithinLock),
+  skip: () => withLock(skipWithinLock),
+  post: () => withLock(postWithinLock),
+};
+
 if (isMain()) {
   const command = process.argv[2];
-  const run =
-    command === 'status'
-      ? status
-      : command === 'policy'
-        ? printPolicy
-        : command === 'draft'
-          ? draft
-      : command === 'whoami'
-        ? printWhoami
-        : command === 'init'
-        ? init
-        : command === 'skip'
-          ? skip
-          : command === 'post'
-            ? post
-            : null;
+  const run = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : null;
   if (!run) {
-    console.error('Usage: post.mjs status|policy|whoami|init|draft|skip|post');
+    console.error(`Usage: post.mjs ${Object.keys(COMMANDS).join('|')}`);
     process.exitCode = 1;
   } else {
     Promise.resolve(run()).catch((error) => {

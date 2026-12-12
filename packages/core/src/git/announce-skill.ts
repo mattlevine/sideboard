@@ -11,15 +11,15 @@ export function announceSkillPresent(worktreePath: string | null | undefined): b
 
 /**
  * What `expandCanonicalGitRequest` needs to word the announce after a merge:
- * whether this worktree has the skill, and the project's post setting.
+ * whether this worktree has the skill, and the project's post setting. The
+ * setting is read only when the prompt is a default-branch merge.
  */
 export function announceMergeOptions(
   worktreePath: string | null | undefined,
   repoPath: string | null | undefined,
-): { hasAnnounceSkill: boolean; postPolicy: OutboundPolicy } {
-  const hasAnnounceSkill = announceSkillPresent(worktreePath);
+): { hasAnnounceSkill: boolean; postPolicy: () => OutboundPolicy } {
   return {
-    hasAnnounceSkill,
-    postPolicy: hasAnnounceSkill ? resolveProjectOutboundPolicy('post', repoPath) : 'ask',
+    hasAnnounceSkill: announceSkillPresent(worktreePath),
+    postPolicy: () => resolveProjectOutboundPolicy('post', repoPath),
   };
 }

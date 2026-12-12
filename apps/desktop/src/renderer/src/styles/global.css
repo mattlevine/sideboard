@@ -12817,7 +12817,7 @@ body:has(.update-banner) .team-toast-stack {
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;

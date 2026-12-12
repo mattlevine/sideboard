@@ -209,8 +209,8 @@ export function expandCanonicalGitRequest(
     worktreePath?: string | null;
     /** Caller checks the worktree. This module stays free of node:fs so the renderer can import it. */
     hasAnnounceSkill?: boolean;
-    /** The project's post setting (Settings → Projects). Omitted = ask. */
-    postPolicy?: OutboundPolicy;
+    /** The project's post setting (Settings → Projects), or a lazy read of it. Omitted = ask. */
+    postPolicy?: OutboundPolicy | (() => OutboundPolicy);
   },
 ): string {
   const trimmed = prompt.trim();
@@ -261,7 +261,8 @@ export function expandCanonicalGitRequest(
     (!base || isMainishPrBase(base)) &&
     opts?.hasAnnounceSkill
   ) {
-    expansion = `${expansion} ${announceAfterMerge(opts.postPolicy)}`;
+    const policy = typeof opts.postPolicy === 'function' ? opts.postPolicy() : opts.postPolicy;
+    expansion = `${expansion} ${announceAfterMerge(policy)}`;
   }
   if (expansionPushes(action, trimmed)) expansion = withPushReview(expansion);
   return `${trimmed}\n\n(Sideboard git request — do not ask for clarification: ${expansion})`;

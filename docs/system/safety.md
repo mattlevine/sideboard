@@ -17,8 +17,10 @@ Only **post** (the `announce-on-x` ship note) is enforced so far, and only it ha
 
 - A default-branch merge prompt (`announceAfterMerge` in `packages/core/src/git/agent-git-actions.ts`) words the announce by the project's post setting. It never tells the agent to post without asking unless the setting is Allow.
 - Under ask, `post.mjs draft` writes the draft to `~/.sideboard/x-post-drafts.json` and prints an `ask_user` payload (header `Post to X`, the exact text, options Post / Don't post). Needs you shows that ask as a Post row with the text, the draft image, and the two buttons.
-- The answer is recorded host-side: `Orchestrator.send` reads the chat's pending ask and marks the matching draft approved or declined (`recordPostDraftAnswer`, `packages/core/src/store/post-drafts.ts`). That covers the Needs you row, the chat picker, and any remote that answers through `send`.
-- `post.mjs post` reads the same settings file and draft file and posts only under Allow, or under Ask when that exact draft (PR, text, image bytes) is approved. Never records a skip. `post.mjs` cannot import core, so it mirrors the draft id, the project match, and the gate; `outbound-autonomy.test.ts` runs the script against core's files to keep them in step.
+- The answer is recorded host-side: `enqueueThreadSend` (every `Orchestrator.send`) reads the chat's pending ask and marks the matching draft approved or declined (`recordPostDraftAnswer`, `packages/core/src/store/post-drafts.ts`). That covers the Needs you row, the chat picker, and any remote that answers through `send`.
+- `post.mjs post` reads the same settings file and draft file and posts only under Allow, or under Ask when that exact draft (PR, text, image bytes) is approved. Never records a skip. The gate and the draft id live only in `post.mjs`. It cannot import core, so it mirrors the settings path and the project match; `outbound-autonomy.test.ts` runs the script against core's files to keep them in step.
+- The merge prompt reads the setting lazily, only for a default-branch merge, so other turns do not load settings for it.
+- The per-project settings (notes, review label, `outbound`) live in `packages/core/src/store/project-profile.ts`; `app-settings.ts` loads, saves, and re-exports them.
 - This is a gate for a cooperating agent, not a sandbox: the agent's shell has the X keys. The point is that the person's answer, not the merge prompt, decides whether anything is posted.
 
 ## Agents and remotes

@@ -10,14 +10,12 @@ import {
   isPostDraftAsk,
   normalizeOutboundPolicies,
   postDraftAnswer,
-  postGate,
   POST_DRAFT_APPROVE,
   POST_DRAFT_DECLINE,
   POST_DRAFT_HEADER,
 } from './outbound-autonomy.js';
 import {
   findPendingPostDraft,
-  postDraftId,
   postDraftsPath,
   readPostDrafts,
   recordPostDraftAnswer,
@@ -103,17 +101,7 @@ describe('outbound autonomy setting', () => {
   });
 });
 
-describe('post gate', () => {
-  it('ask waits until the draft is approved, allow posts, never skips', () => {
-    expect(postGate('ask', null).action).toBe('wait');
-    expect(postGate('ask', { status: 'pending' }).action).toBe('wait');
-    expect(postGate('ask', { status: 'approved' }).action).toBe('post');
-    expect(postGate('ask', { status: 'declined' }).action).toBe('skip');
-    expect(postGate('ask', { status: 'posted' }).action).toBe('skip');
-    expect(postGate('allow', null).action).toBe('post');
-    expect(postGate('never', { status: 'approved' }).action).toBe('skip');
-  });
-
+describe('post answers', () => {
   it('reads Post and Don’t post only from a post-draft ask', () => {
     const text = 'Posting to X now asks first.';
     expect(isPostDraftAsk(askFor(text))).toBe(true);
@@ -130,7 +118,7 @@ describe('post gate', () => {
     const path = join(dir, 'x-post-drafts.json');
     try {
       const text = 'Posting to X now asks first.';
-      const id = postDraftId(12, text);
+      const id = 'draft-12';
       writeFileSync(
         path,
         JSON.stringify({
@@ -190,7 +178,7 @@ describe('post.mjs follows the setting', () => {
     const drafted = run('draft', '--pr', '41', '--text', text);
     expect(drafted.code).toBe(0);
     expect(drafted.json.policy).toBe('ask');
-    expect(drafted.json.draft).toBe(postDraftId(41, text));
+    expect(readPostDrafts(postDraftsPath(home)).drafts[drafted.json.draft]?.status).toBe('pending');
     const questions = drafted.json.askUser.questions;
     expect(isPostDraftAsk(questions)).toBe(true);
     expect(questions[0].question).toBe(text);

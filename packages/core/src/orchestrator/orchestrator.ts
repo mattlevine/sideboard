@@ -272,7 +272,6 @@ import {
   type FollowUpBehavior,
 } from '../store/app-settings.js';
 import { formatEnvDirective, formatEnvReminder, projectNameForRepoPath } from '../store/env-vars.js';
-import { recordPostDraftAnswer } from '../store/post-drafts.js';
 import { planModeTurnInstruction } from '../agents/types.js';
 import {
   extractPresentedPlan,
@@ -1146,16 +1145,6 @@ export class Orchestrator {
     prompt: string,
     opts?: { followUp?: SendFollowUp; attachments?: Thread['attachments'] },
   ): Promise<Thread> {
-    // Post / Don't post on a "Post to X" ask: record it on the draft before the
-    // agent reads the answer, so post.mjs sees the approval (autonomy dial).
-    const asked = this.getThread(threadRef)?.agentBlock?.questions;
-    if (asked) {
-      try {
-        recordPostDraftAnswer(asked, prompt);
-      } catch (err) {
-        console.warn('[sideboard] could not record the post answer', err);
-      }
-    }
     const sent = await enqueueThreadSend(
       {
         activeTurns: this.activeTurns,
@@ -1738,8 +1727,7 @@ export class Orchestrator {
         promptText,
         agentPrompt,
         expandedPrompt,
-        worktreePath: fresh.worktreePath,
-        repoPath: fresh.repoPath,
+        worktreePath: fresh.worktreePath, repoPath: fresh.repoPath,
         gitForge: turnOrigin?.forge,
       });
       const handle = await spawnAgentTurn(

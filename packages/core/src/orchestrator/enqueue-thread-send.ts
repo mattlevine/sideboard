@@ -1,5 +1,6 @@
 import { expandCanonicalGitRequest } from '../git/agent-git-actions.js';
 import { announceMergeOptions } from '../git/announce-skill.js';
+import { recordPostDraftAnswerQuietly } from '../store/post-drafts.js';
 import type { GitForge } from '../git/remote-forge.js';
 import {
   joinSteerPrompt,
@@ -231,6 +232,9 @@ export async function enqueueThreadSend(
   if (thread.status === 'archived') {
     throw new Error(`Thread is archived: ${thread.id}`);
   }
+  // Post / Don't post on a "Post to X" ask: record it on the draft before the
+  // agent reads the answer, so post.mjs sees the approval (the autonomy dial).
+  recordPostDraftAnswerQuietly(thread.agentBlock?.questions, prompt);
   let shouldSteer = false;
   const sent = await withThreadLock(thread.id, async () => {
     const current = host.requireThread(thread.id);
