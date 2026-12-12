@@ -73,13 +73,25 @@ function deltaOf(result: unknown): string | undefined {
 export class LateJobDeltas {
   private readonly carried = new Map<string, string>();
 
+  /**
+   * An agent can abandon a job and never wait on it again, so the oldest
+   * entry is dropped past `maxJobs`. Each entry is one capped delta (≤4k).
+   */
+  constructor(private readonly maxJobs = 32) {}
+
   keep(key: string, pending: Promise<unknown>): void {
     pending.then(
       (result) => {
         const delta = deltaOf(result);
         if (!delta) return;
         const prev = this.carried.get(key);
+        // Re-insert so the map's order is least recently carried first.
+        this.carried.delete(key);
         this.carried.set(key, prev ? capJobLogDelta(`${prev}\n${delta}`) : delta);
+        for (const oldest of this.carried.keys()) {
+          if (this.carried.size <= this.maxJobs) break;
+          this.carried.delete(oldest);
+        }
       },
       () => undefined,
     );
@@ -89,6 +101,10 @@ export class LateJobDeltas {
    * Prepend carried lines to `result.delta` (capped like any job delta) and
    * forget them. A result without a string delta passes through.
    */
+  get size(): number {
+    return this.carried.size;
+  }
+
   merge<T>(key: string, result: T): T {
     const delta = deltaOf(result);
     const carried = this.carried.get(key);

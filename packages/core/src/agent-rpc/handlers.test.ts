@@ -261,7 +261,7 @@ describe('held waits return within the hold', () => {
 
   it('job.wait returns by AGENT_RPC_JOB_HOLD_MAX_MS with a waiter that overruns every slice', async () => {
     vi.useFakeTimers();
-    // Each slice asks for at most 10s and takes 45s (the MCP waiter floor).
+    // Each slice asks for at most 10s and takes 45s (the MCP waiter max, `MCP_WAIT_FOR_JOB_MAX_MS`).
     const waitFn = vi.fn(
       (_cwd: string, id: string) =>
         new Promise<WaitForJobResult>((resolve) => setTimeout(() => resolve(running(id)), 45_000)),
