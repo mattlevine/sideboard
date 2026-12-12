@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   desktopHostPidPath,
   isDesktopHostAlive,
   thisProcessShouldDrainAgentQueues,
 } from '../store/desktop-host.js';
+import { isPidAlive } from '../orchestrator/agent-pid.js';
 import { appDataDir } from '../store/paths.js';
 
 /** Where a replay's turns ran. Saved in the run file as `host`. */
@@ -21,6 +22,19 @@ export interface ReplayHost {
    * installed build's prompts.
    */
   desktopWasRunning: boolean;
+}
+
+/**
+ * Written into every store `isolateReplayStore` makes. `replay rm` deletes only
+ * a folder that has it, so a typo'd path, a worktree, or a person's own store
+ * is never purged.
+ */
+export const REPLAY_STORE_MARKER = 'replay-store.json';
+
+interface ReplayStoreMarker {
+  /** The `replay run` process; while it is alive the run is still going. */
+  pid: number;
+  createdAt: string;
 }
 
 /** `run-stdio.js` in a built core (`packages/core/dist`), or null when it is not built there. */
@@ -58,5 +72,48 @@ export function isolateReplayStore(opts: { appData: string; mcpEntry: string | n
       `Replay store ${appData} is in use by another Sideboard (${desktopHostPidPath()}); use a new folder.`,
     );
   }
+  const marker: ReplayStoreMarker = { pid: process.pid, createdAt: new Date().toISOString() };
+  writeFileSync(join(appData, REPLAY_STORE_MARKER), `${JSON.stringify(marker)}\n`);
   return { pid: process.pid, appData, mcpEntry: opts.mcpEntry, desktopWasRunning };
+}
+
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** The store Sideboard uses when `SIDEBOARD_APP_DATA` is not set. */
+function defaultAppDataDir(): string {
+  const override = process.env.SIDEBOARD_APP_DATA;
+  delete process.env.SIDEBOARD_APP_DATA;
+  try {
+    return appDataDir();
+  } finally {
+    if (override !== undefined) process.env.SIDEBOARD_APP_DATA = override;
+  }
+}
+
+/**
+ * A replay store `replay rm` may delete: the folder exists, it is neither
+ * this process's store (call it before any `useReplayStore`) nor Sideboard's
+ * default one, and it has the
+ * {@link REPLAY_STORE_MARKER} a replay run wrote. Throws otherwise.
+ * `running` is true while the run that made it is still alive.
+ */
+export function openReplayStore(dir: string): { dir: string; pid: number; running: boolean } {
+  const path = realPath(dir);
+  for (const own of [appDataDir(), defaultAppDataDir()]) {
+    if (path === realPath(own)) throw new Error(`${dir} is Sideboard's own store, not a replay store.`);
+  }
+  let marker: Partial<ReplayStoreMarker>;
+  try {
+    marker = JSON.parse(readFileSync(join(path, REPLAY_STORE_MARKER), 'utf8')) as Partial<ReplayStoreMarker>;
+  } catch {
+    throw new Error(`${dir} is not a replay store (no ${REPLAY_STORE_MARKER}); nothing removed.`);
+  }
+  if (typeof marker.pid !== 'number') throw new Error(`${dir}/${REPLAY_STORE_MARKER} has no run pid.`);
+  return { dir: path, pid: marker.pid, running: marker.pid !== process.pid && isPidAlive(marker.pid) };
 }

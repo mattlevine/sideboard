@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
 import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
 import type { OrchestratorEvent, Thread, ThreadMessage } from '../types/thread.js';
 import { runReplayCheck } from './check.js';
-import { builtMcpEntry, isolateReplayStore } from './isolate.js';
+import { REPLAY_STORE_MARKER, builtMcpEntry, isolateReplayStore, openReplayStore } from './isolate.js';
 import { createOrchestratorReplayHarness, replayAgentSpec } from './orchestrator-harness.js';
 import {
   countAgentWork,
@@ -632,6 +632,53 @@ describe('replay store isolation', () => {
     expect(drainedHere).toBe(true);
     // The chat is in the replay store, not the app's.
     expect(readFileSync(join(store, 'threads', `${thread.id}.json`), 'utf8')).toContain(thread.id);
+  });
+
+  it('marks its store, and replay rm accepts that store once the run is over', () => {
+    const store = join(dir, 'replay-store');
+    isolateReplayStore({ appData: store, mcpEntry: null });
+    const marker = JSON.parse(readFileSync(join(store, REPLAY_STORE_MARKER), 'utf8'));
+    expect(marker.pid).toBe(process.pid);
+    // `replay rm` is a later process, still on the person's store.
+    vi.stubEnv('SIDEBOARD_APP_DATA', appStore);
+    // This process made it, so it is not "another run still going".
+    expect(openReplayStore(store)).toEqual({ dir: realpathSync(store), pid: process.pid, running: false });
+  });
+
+  it('reports a store whose run is still alive', () => {
+    const store = join(dir, 'live-store');
+    mkdirSync(store);
+    writeFileSync(join(store, REPLAY_STORE_MARKER), JSON.stringify({ pid: desktop.pid, createdAt: '' }));
+    expect(openReplayStore(store)).toMatchObject({ pid: desktop.pid, running: true });
+  });
+
+  it('refuses to treat anything but a marked replay store as one', () => {
+    // The current folder (the core package), a worktree, and a plain folder.
+    expect(() => openReplayStore('.')).toThrow(/is not a replay store/);
+    const worktree = join(dir, 'wt');
+    mkdirSync(worktree);
+    writeFileSync(join(worktree, '.git'), 'gitdir: /repo/.git/worktrees/wt\n');
+    expect(() => openReplayStore(worktree)).toThrow(/is not a replay store/);
+    const plain = join(dir, 'plain');
+    mkdirSync(plain);
+    expect(() => openReplayStore(plain)).toThrow(/is not a replay store/);
+    const noPid = join(dir, 'no-pid');
+    mkdirSync(noPid);
+    writeFileSync(join(noPid, REPLAY_STORE_MARKER), '{}');
+    expect(() => openReplayStore(noPid)).toThrow(/has no run pid/);
+  });
+
+  it('refuses Sideboard’s own store, even with a marker in it', () => {
+    // This process's store (SIDEBOARD_APP_DATA), marked as if it were a replay store.
+    writeFileSync(join(appStore, REPLAY_STORE_MARKER), JSON.stringify({ pid: 1, createdAt: '' }));
+    expect(() => openReplayStore(appStore)).toThrow(/is Sideboard's own store/);
+    // The store the app uses when SIDEBOARD_APP_DATA is not set.
+    const appDefault =
+      process.platform === 'darwin'
+        ? join(homedir(), 'Library', 'Application Support', 'sideboard')
+        : join(homedir(), '.local', 'share', 'sideboard');
+    expect(() => openReplayStore(appDefault)).toThrow(/is Sideboard's own store/);
+    expect(process.env.SIDEBOARD_APP_DATA).toBe(appStore);
   });
 
   it('refuses a store another Sideboard already claimed', () => {

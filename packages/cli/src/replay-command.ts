@@ -14,6 +14,7 @@ import {
   git,
   isolateReplayStore,
   loadReplayTasks,
+  openReplayStore,
   parsePromptBudgetTable,
   replayAgentSpec,
   resolveRepoRoot,
@@ -120,30 +121,62 @@ function storeFromArg(arg: string): string {
 }
 
 /**
+ * The stores `replay rm` will delete. Each named one must be a finished
+ * replay store (`openReplayStore`), or nothing is removed. `--all` skips any
+ * folder in the stores dir that is not one, and any whose run is still going.
+ */
+async function replayStoresToRemove(runs: string[], all: { repo: string } | null): Promise<string[]> {
+  const stores: string[] = [];
+  for (const arg of runs) {
+    const path = storeFromArg(arg);
+    if (!existsSync(path)) {
+      console.log(chalk.dim(`${arg}: already removed`));
+      continue;
+    }
+    const store = openReplayStore(path);
+    if (store.running) throw new Error(`${arg}: its replay run (pid ${store.pid}) is still going; nothing removed.`);
+    stores.push(store.dir);
+  }
+  if (all) {
+    const dir = join(await suiteRoot(all.repo), STORES_DIR);
+    for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+      const path = join(dir, name);
+      try {
+        const store = openReplayStore(path);
+        if (store.running) console.log(chalk.dim(`Skipped ${path}: its replay run (pid ${store.pid}) is still going`));
+        else stores.push(store.dir);
+      } catch (err) {
+        console.log(chalk.dim(`Skipped: ${err instanceof Error ? err.message : String(err)}`));
+      }
+    }
+  }
+  return stores;
+}
+
+/**
  * Purge every chat in one replay store (worktree folder and branch included),
- * then delete the store. A folder that is still there afterwards is listed
- * and the store is kept, so it can be found again.
+ * then delete the store. When a purge fails or a folder is still there, the
+ * store is kept so it can be found again; returns how many were kept.
  */
 async function removeReplayStore(store: string): Promise<number> {
-  if (!existsSync(store)) {
-    console.log(chalk.dim(`${store}: already removed`));
-    return 0;
-  }
   // Same switch the run made: every read below is against this store.
   useReplayStore(store);
   const orch = getOrchestrator();
   const left: string[] = [];
   for (const thread of orch.getThreads(true)) {
+    const label = thread.worktreePath ?? thread.id;
     try {
       await orch.purge(thread.id, { deleteBranch: true });
     } catch (err) {
       console.log(chalk.yellow(`${thread.id.slice(0, 8)}: ${err instanceof Error ? err.message : String(err)}`));
+      left.push(label);
+      continue;
     }
-    if (thread.worktreePath && existsSync(thread.worktreePath)) left.push(thread.worktreePath);
-    else console.log(`Removed ${thread.worktreePath ?? thread.id}`);
+    if (thread.worktreePath && existsSync(thread.worktreePath)) left.push(label);
+    else console.log(`Removed ${label}`);
   }
   if (left.length) {
-    console.log(chalk.yellow(`Kept ${store}; these folders are still there:`));
+    console.log(chalk.yellow(`Kept ${store}; these were not removed:`));
     for (const p of left) console.log(`  ${p}`);
   } else {
     rmSync(store, { recursive: true, force: true });
@@ -271,15 +304,11 @@ export function registerReplayCommand(program: Command): void {
     .command('rm')
     .description('Remove replay workspaces (folders and branches) and their store')
     .argument('[runs...]', 'run files (.context/replay/<time>.json) or store folders')
-    .option('--all', `every store in ${STORES_DIR}`)
+    .option('--all', `every finished store in ${STORES_DIR}`)
     .option('--repo <path>', 'repo path', process.cwd())
     .action(async (runs: string[], opts: { all?: boolean; repo: string }) => {
-      const stores = runs.map(storeFromArg);
-      if (opts.all) {
-        const dir = join(await suiteRoot(opts.repo), STORES_DIR);
-        if (existsSync(dir)) stores.push(...readdirSync(dir).map((name) => join(dir, name)));
-      }
-      if (!stores.length) throw new Error('Name a run file or store, or pass --all');
+      if (!runs.length && !opts.all) throw new Error('Name a run file or store, or pass --all');
+      const stores = await replayStoresToRemove(runs, opts.all ? { repo: opts.repo } : null);
       let left = 0;
       for (const store of stores) left += await removeReplayStore(store);
       process.exit(left ? 1 : 0);
