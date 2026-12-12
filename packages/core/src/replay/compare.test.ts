@@ -226,9 +226,14 @@ describe('replay compare noise', () => {
     expect(replayNoiseVerdict('passRate', range(100, 100), range(0, 0))).toBe('worse');
   });
 
-  it('adds no label under 3 runs on either side', () => {
-    expect(replayNoiseVerdict('meanCostUsd', { min: 1, max: 1, runs: 2 }, { min: 0.1, max: 0.1, runs: 3 })).toBeNull();
-    expect(replayNoiseVerdict('meanCostUsd', null, { min: 0.1, max: 0.1, runs: 3 })).toBeNull();
+  it('calls a metric unmeasured under 3 measured runs on a side', () => {
+    expect(replayNoiseVerdict('meanCostUsd', { min: 1, max: 1, runs: 2 }, { min: 0.1, max: 0.1, runs: 3 })).toBe(
+      'unmeasured',
+    );
+    expect(replayNoiseVerdict('meanCostUsd', null, { min: 0.1, max: 0.1, runs: 3 })).toBe('unmeasured');
+  });
+
+  it('adds no label under 3 passes', () => {
     const cmp = fixture();
     expect(cmp.rows[0]!.verdict).toEqual({ passRate: null, meanCostUsd: null, meanToolCalls: null, meanWallMs: null });
     expect(replayCompareSummary(cmp.rows)).toBeNull();
@@ -246,7 +251,7 @@ describe('replay compare noise', () => {
       meanWallMs: 'within noise',
     });
     expect(replayCompareSummary(cmp.rows)).toBe(
-      'No delta cleared the run-to-run spread (every head run beat, or lost to, every base run): all 4 are within noise.',
+      'No delta cleared the run-to-run spread (every head run beat, or lost to, every base run). 4 within noise.',
     );
     expect(cmp.notes.join('\n')).not.toMatch(/Fewer than 3 runs/);
   });
@@ -268,33 +273,87 @@ describe('replay compare noise', () => {
         'head: HEAD aaaaaaaaaa',
         'prompt words: 1000 → 1000 (0)',
         '',
-        'task   agent   runs         metric                 base                 head              Δ  verdict',
-        'blogs  claude  3 runs each  pass               3/3 100%             3/3 100%              0  within noise',
-        '                            cost    $0.55 ($0.50–$0.60)  $0.35 ($0.30–$0.40)  -$0.20 (-36%)  better',
-        '                            tools            11 (10–12)            11 (9–13)              0  within noise',
-        '                            time    1m05s (1m00s–1m10s)  1m25s (1m20s–1m30s)           +20s  worse',
+        'task   agent   runs         metric                  base                  head              Δ  verdict',
+        'blogs  claude  3 runs each  pass    3/3 100% (100%–100%)  3/3 100% (100%–100%)              0  within noise',
+        '                            cost     $0.55 ($0.50–$0.60)   $0.35 ($0.30–$0.40)  -$0.20 (-36%)  better',
+        '                            tools             11 (10–12)             11 (9–13)              0  within noise',
+        '                            time     1m05s (1m00s–1m10s)   1m25s (1m20s–1m30s)           +20s  worse',
         '',
-        'Real deltas (every head run beat, or lost to, every base run): cost better, time worse. The other 2 are within noise.',
+        'Real deltas (every head run beat, or lost to, every base run): cost better, time worse. 2 within noise.',
       ].join('\n'),
     );
     const md = formatReplayCompareMarkdown(cmp);
     expect(md).toContain('| task × agent | runs | metric | base | head | Δ | verdict |');
+    expect(md).toContain('| `blogs` × claude | 3 runs each | pass | 3/3 100% (100%–100%) | 3/3 100% (100%–100%) | 0 | within noise |');
     expect(md).toContain('|  |  | cost | $0.55 ($0.50–$0.60) | $0.35 ($0.30–$0.40) | -$0.20 (-36%) | better |');
     expect(md).toContain('Real deltas (every head run beat, or lost to, every base run): cost better, time worse.');
   });
 
-  it('words one leftover delta in the singular', () => {
-    const row = (passRate: 'better' | 'within noise', cost: 'better' | 'within noise' | null) => ({
-      task: 't',
-      agent: 'claude',
-      base: null,
-      head: null,
-      delta: { passRate: null, meanCostUsd: null, meanToolCalls: null, meanWallMs: null },
-      ranges: { base: null, head: null },
-      verdict: { passRate, meanCostUsd: cost, meanToolCalls: null, meanWallMs: null },
+  it('leaves out runs that never started, so they cannot make a delta real', () => {
+    // Head's three attempts failed before the agent started: no tools, a few ms, no cost.
+    const notStarted = [1, 2, 3].map((run) =>
+      result({
+        task: 'blogs',
+        agent: 'claude',
+        run,
+        inProcess: false,
+        pass: false,
+        costUsd: null,
+        toolCalls: 0,
+        wallMs: 400,
+        status: 'error',
+        error: 'workspace setup failed',
+      }),
+    );
+    const cmp = compare(threeRuns({ cost: [0.5, 0.6, 0.55] }), runFile(notStarted));
+    const row = cmp.rows[0]!;
+    expect(row.head).toBeNull();
+    expect(row.unmeasured).toEqual({ base: 0, head: 3 });
+    expect(row.delta).toEqual({ passRate: null, meanCostUsd: null, meanToolCalls: null, meanWallMs: null });
+    expect(row.verdict).toEqual({
+      passRate: 'unmeasured',
+      meanCostUsd: 'unmeasured',
+      meanToolCalls: 'unmeasured',
+      meanWallMs: 'unmeasured',
     });
-    expect(replayCompareSummary([row('better', 'within noise')])).toMatch(/: pass better\. The other one is within noise\.$/);
-    expect(replayCompareSummary([row('within noise', null)])).toMatch(/: it is within noise\.$/);
+    const summary = replayCompareSummary(cmp.rows)!;
+    expect(summary).not.toMatch(/Real deltas|better/);
+    expect(summary).toMatch(/4 unmeasured/);
+    const table = formatReplayCompareTable(cmp);
+    expect(table).toMatch(/runs 3 \/ 0\s+pass\s+3\/3 100% \(100%–100%\)\s+—\s+—\s+unmeasured/);
+    expect(table).toMatch(/head: 3 run\(s\) did not start in the replay process.*left out/);
+    expect(table).not.toMatch(/only one side ran/);
+  });
+
+  it('keeps measured runs when only some attempts started', () => {
+    const base = threeRuns({ cost: [0.5, 0.6, 0.55], tools: [20, 21, 22] });
+    const head = runFile([
+      ...threeRuns({ cost: [0.3, 0.35, 0.4], tools: [9, 10, 11] }).results,
+      result({ task: 'blogs', agent: 'claude', run: 4, inProcess: false, costUsd: null, toolCalls: 0, wallMs: 1 }),
+    ]);
+    const row = compare(base, head).rows[0]!;
+    expect(row.head?.runs).toBe(3);
+    expect(row.ranges.head?.meanToolCalls).toEqual({ min: 9, max: 11, runs: 3 });
+    expect(row.delta.meanToolCalls).toBe(-11);
+    expect(row.verdict.meanToolCalls).toBe('better');
+    expect(row.verdict.meanWallMs).toBe('within noise');
+  });
+
+  it('shows sub-cent costs with enough digits that a range or delta is not rounded away', () => {
+    const cmp = compare(threeRuns({ cost: [0.004, 0.0042, 0.0045] }), threeRuns({ cost: [0.001, 0.0011, 0.0012] }));
+    expect(cmp.rows[0]!.verdict.meanCostUsd).toBe('better');
+    const cost = formatReplayCompareTable(cmp)
+      .split('\n')
+      .find((l) => /^\s+cost/.test(l))!;
+    expect(cost).toContain('$0.0042 ($0.0040–$0.0045)');
+    expect(cost).toContain('$0.0011 ($0.0010–$0.0012)');
+    expect(cost).toMatch(/-\$0\.0031 \(-74%\)\s+better$/);
+    expect(cost).not.toMatch(/\$0\.00[ )–]/);
+    // Ordinary costs keep cents.
+    const cents = formatReplayCompareTable(
+      compare(threeRuns({ cost: [0.5, 0.6, 0.55] }), threeRuns({ cost: [0.3, 0.35, 0.4] })),
+    );
+    expect(cents).toContain('$0.55 ($0.50–$0.60)');
   });
 
   it('names the pair in the summary when there are several, and skips a metric with too few values', () => {
@@ -307,10 +366,11 @@ describe('replay compare noise', () => {
       ...[1, 2, 3].map((run) => result({ task: 'docs', agent: 'codex', run, costUsd: null, toolCalls: 5 })),
     ]);
     const cmp = compare(base, head);
-    expect(cmp.rows[1]!.verdict.meanCostUsd).toBeNull();
+    expect(cmp.rows[1]!.verdict.meanCostUsd).toBe('unmeasured');
     expect(cmp.rows[1]!.verdict.meanToolCalls).toBe('better');
     expect(replayCompareSummary(cmp.rows)).toBe(
-      'Real deltas (every head run beat, or lost to, every base run): blogs × claude cost better, docs × codex tools better. The other 5 are within noise.',
+      'Real deltas (every head run beat, or lost to, every base run): blogs × claude cost better, docs × codex tools better. ' +
+        '5 within noise. 1 unmeasured (fewer than 3 runs that started in the replay process).',
     );
   });
 });
