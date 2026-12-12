@@ -30,7 +30,7 @@ In a Sideboard worktree, setup and agent env already point `pnpm install` at `.c
 
 ## UI
 
-A change to a screen a person sees is judged for visual design as well as behavior: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface. Computer use (Settings → Advanced, off by default) is how an agent looks at and drives the running app. Clicks and scrolls use screen points. The screenshot result includes scale, and scroll is a wheel event at that point. A browser tab is not the Electron window.
+A change to a screen a person sees is judged for visual design as well as behavior: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface. Computer use (Settings → Advanced, off by default) is how an agent looks at and drives the running app. A screenshot is the app window by default (`full: true` is the whole display, which can show private windows and never leaves the Mac). Clicks and scrolls use points in that window image; Sideboard adds the window's screen origin and refuses a point outside the window or covered by another window. The screenshot result includes scale, and scroll is a wheel event at that point. A browser tab is not the Electron window.
 
 Desktop chrome rules (`apps/desktop/src/renderer/src/styles/global.css`):
 
