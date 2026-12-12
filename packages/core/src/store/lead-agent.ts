@@ -66,6 +66,25 @@ export function ensureLeadAgent(createChat: (opts: CreateGlobalChatOpts) => Thre
   return lead;
 }
 
+/** Settings → Agents → Lead agent (desktop IPC `getLeadAgent`). */
+export interface LeadAgentInfo {
+  threadId: string | null;
+  role: string;
+  memoryChars: number;
+  maxMemoryChars: number;
+  maxRoleChars: number;
+}
+
+export function leadAgentInfo(): LeadAgentInfo {
+  return {
+    threadId: findLeadAgent()?.id ?? null,
+    role: loadLeadRole(),
+    memoryChars: readLeadMemory().length,
+    maxMemoryChars: LEAD_MEMORY_MAX_CHARS,
+    maxRoleChars: LEAD_ROLE_MAX_CHARS,
+  };
+}
+
 // --- Role ------------------------------------------------------------------
 
 /** `lead-agent.json`: the role, and which session last received role + memory in full. */

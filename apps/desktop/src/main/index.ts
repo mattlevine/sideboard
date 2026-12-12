@@ -167,13 +167,7 @@ import {
   startOrchestration,
   createGlobalChat,
   ensureCloudCoordinator,
-  ensureLeadAgent,
-  findLeadAgent,
-  loadLeadRole,
-  saveLeadRole,
-  readLeadMemory,
-  LEAD_MEMORY_MAX_CHARS,
-  LEAD_ROLE_MAX_CHARS,
+  ensureLeadAgent, leadAgentInfo, saveLeadRole,
   hasConductorHook,
   getRepoSetupInfo,
   threadsDir,
@@ -1561,13 +1555,7 @@ function registerIpc(): void {
   ipcMain.handle('ensureCloudCoordinator', (_e, agent: AgentKind) =>
     ensureCloudCoordinator(agent),
   );
-  ipcMain.handle('getLeadAgent', () => ({
-    threadId: findLeadAgent()?.id ?? null,
-    role: loadLeadRole(),
-    memoryChars: readLeadMemory().length,
-    maxMemoryChars: LEAD_MEMORY_MAX_CHARS,
-    maxRoleChars: LEAD_ROLE_MAX_CHARS,
-  }));
+  ipcMain.handle('getLeadAgent', () => leadAgentInfo());
   ipcMain.handle('ensureLeadAgent', () => ensureLeadAgent(createGlobalChat));
   ipcMain.handle('setLeadRole', (_e, role: string) => saveLeadRole(String(role ?? '')));
   // A person pressed Stop: never wake the parent orchestrator.

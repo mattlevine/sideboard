@@ -73,15 +73,7 @@ import type { SlackWorkspaceInfo } from '../slack/workspaces.js';
 import type { ListIssuesOptions, ListIssuesResult } from '../integrations/issues.js';
 import type { RelayAccountProvider } from '../relay/account-oauth.js';
 import type { RemoteAccountIpc } from './remote-account-api.js';
-/** Settings → Agents → Lead agent. */
-export interface LeadAgentInfo {
-  threadId: string | null;
-  role: string;
-  memoryChars: number;
-  maxMemoryChars: number;
-  maxRoleChars: number;
-}
-
+import type { LeadAgentInfo } from '../store/lead-agent.js';
 /** Live status of the Brightsy cloud connect daemon in the desktop app. */
 export interface CloudConnectStatus {
   enabled: boolean;

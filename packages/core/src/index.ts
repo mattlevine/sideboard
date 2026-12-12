@@ -276,7 +276,6 @@ export type { SideboardMcpProfile } from './mcp/profile.js';
 export type {
   IpcApi,
   CloudConnectStatus,
-  LeadAgentInfo,
   SlackListenStatus,
   RemoteHostStatus,
   WorktreeOpener,

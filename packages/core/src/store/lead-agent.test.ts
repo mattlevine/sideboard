@@ -8,6 +8,7 @@ import {
   ensureLeadAgent,
   findLeadAgent,
   formatLeadTurnBlock,
+  leadAgentInfo,
   leadTurnBlockFor,
   isLeadAgentThread,
   LEAD_AGENT_SOURCE_REF,
@@ -156,5 +157,33 @@ describe('leadTurnBlockFor', () => {
     saveLeadRole('Engineering lead');
     leadTurnBlockFor({ id: 'lead-1', sessionId: 's-1' });
     expect(loadLeadRole()).toBe('Engineering lead');
+  });
+});
+
+describe('leadAgentInfo', () => {
+  let dataDir: string;
+
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'sideboard-lead-info-'));
+    vi.stubEnv('SIDEBOARD_APP_DATA', dataDir);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('reports no lead, then the lead, role, and memory size', () => {
+    expect(leadAgentInfo()).toMatchObject({ threadId: null, role: '', memoryChars: 0 });
+    const lead = ensureLeadAgent(createGlobalChat);
+    saveLeadRole('Engineering lead');
+    addLeadMemory('Ships on Fridays');
+    expect(leadAgentInfo()).toEqual({
+      threadId: lead.id,
+      role: 'Engineering lead',
+      memoryChars: 18,
+      maxMemoryChars: LEAD_MEMORY_MAX_CHARS,
+      maxRoleChars: LEAD_ROLE_MAX_CHARS,
+    });
   });
 });
