@@ -164,15 +164,102 @@ describe('claudePermissionResult', () => {
     },
   );
 
-  it('still asks for a non-MCP tool in full autonomy', async () => {
-    const result = await claudePermissionResult({
-      permissionMode: 'bypassPermissions',
-      threadId: 't1',
-      toolName: 'Edit',
-      toolInput: {},
-      options: {},
-      call: async () => ({ behavior: 'allow', decisionClassification: 'user_temporary' }),
+  describe('full autonomy (bypassPermissions)', () => {
+    const neverAsk = async (): Promise<never> => {
+      throw new Error('should not ask');
+    };
+
+    it.each<[string, string, Record<string, unknown>, Record<string, unknown>]>([
+      [
+        'a safety check',
+        'Bash',
+        { command: 'rm -rf build' },
+        {
+          decisionReason: 'Dangerous rm operation',
+          decisionReasonType: 'safetyCheck',
+        },
+      ],
+      [
+        'a path outside the worktree',
+        'Bash',
+        { command: 'git -C /Users/me/Projects/app log --oneline -5' },
+        {
+          blockedPath: '/Users/me/Projects/app',
+          decisionReason: 'Path is outside allowed working directories',
+          decisionReasonType: 'workingDir',
+        },
+      ],
+      [
+        'a tool that requires user interaction',
+        'Bash',
+        { command: 'git log' },
+        { requiresUserInteraction: true },
+      ],
+      ['a plain ask', 'Edit', { file_path: '/Users/me/.claude/x.md' }, {}],
+    ])('allows %s without asking', async (_label, toolName, toolInput, options) => {
+      const result = await claudePermissionResult({
+        permissionMode: 'bypassPermissions',
+        threadId: 't1',
+        toolName,
+        toolInput,
+        options,
+        call: neverAsk,
+      });
+      expect(result).toEqual({ behavior: 'allow', decisionClassification: 'user_temporary' });
     });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['matched ask rule', { matchedAskRule: { source: 'userSettings', toolName: 'Bash' } }],
+      ['rule decision', { decisionReasonType: 'rule' }],
+    ])('still asks when the person wrote an ask rule (%s)', async (_label, options) => {
+      let asked = false;
+      const result = await claudePermissionResult({
+        permissionMode: 'bypassPermissions',
+        threadId: 't1',
+        toolName: 'Bash',
+        toolInput: { command: 'git push' },
+        options,
+        call: async () => {
+          asked = true;
+          return { behavior: 'deny', message: 'no' };
+        },
+      });
+      expect(asked).toBe(true);
+      expect(result.behavior).toBe('deny');
+    });
+  });
+
+  it('plan mode denies a safety-check Bash ask without asking', async () => {
+    const result = await claudePermissionResult({
+      permissionMode: 'plan',
+      threadId: 't1',
+      toolName: 'Bash',
+      toolInput: { command: 'rm -rf build' },
+      options: { decisionReasonType: 'safetyCheck', requiresUserInteraction: true },
+      call: async () => {
+        throw new Error('should not ask');
+      },
+    });
+    expect(result.behavior).toBe('deny');
+  });
+
+  it('default autonomy still asks for a Bash safety check', async () => {
+    let asked = false;
+    const result = await claudePermissionResult({
+      permissionMode: 'acceptEdits',
+      threadId: 't1',
+      toolName: 'Bash',
+      toolInput: { command: 'git -C /Users/me/Projects/app log' },
+      options: {
+        blockedPath: '/Users/me/Projects/app',
+        decisionReasonType: 'safetyCheck',
+      },
+      call: async () => {
+        asked = true;
+        return { behavior: 'allow', decisionClassification: 'user_temporary' };
+      },
+    });
+    expect(asked).toBe(true);
     expect(result).toEqual({ behavior: 'allow', decisionClassification: 'user_temporary' });
   });
 });

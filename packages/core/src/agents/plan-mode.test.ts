@@ -35,6 +35,21 @@ describe('permissionMode', () => {
     });
     expect(mode.codexSandbox).toBe('danger-full-access');
   });
+
+  it('runs Claude coordinators in bypass only under full autonomy', () => {
+    expect(
+      permissionMode({ autonomy: 'full', planMode: false, sourceType: 'orchestration' }).claude,
+    ).toBe('bypassPermissions');
+    expect(
+      permissionMode({ autonomy: 'default', planMode: false, sourceType: 'orchestration' }).claude,
+    ).toBe('acceptEdits');
+  });
+
+  it('uses bypassPermissions for a full-autonomy worktree chat', () => {
+    expect(
+      permissionMode({ autonomy: 'full', planMode: false, sourceType: 'branch' }).claude,
+    ).toBe('bypassPermissions');
+  });
 });
 
 describe('PLAN_MODE_INSTRUCTION', () => {
