@@ -27,6 +27,7 @@ import type {
   WorktreeDirtyStat,
   AcpHarnessId,
 } from '../types/thread.js';
+import type { EvidencePair } from '../computer-use/evidence.js';
 import type { McpUiIpc } from './mcp-ui-api.js';
 import type { WindowDragIpc } from './window-drag-api.js';
 import type { ThinkingEffort } from '../types/thinking-effort.js';
@@ -432,6 +433,8 @@ export interface IpcApi
   /** PR description / reviews for the Review tab. */
   getPrDetails(threadRef: string): Promise<PrDetails | null>;
   listFiles(threadRef: string): Promise<string[]>;
+  /** Newest before/after window captures under `.context/evidence/` (Proof tab). */
+  listEvidence(threadRef: string): Promise<EvidencePair[]>;
   /** Classify a worktree path so chat links can preview files or reveal folders. */
   statPath(threadRef: string, relativePath: string): Promise<'file' | 'dir' | 'missing'>;
   readFile(

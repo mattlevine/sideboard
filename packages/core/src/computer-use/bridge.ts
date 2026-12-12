@@ -170,3 +170,49 @@ export async function fetchComputerUseScreenshot(
   const header = Number(res.headers.get('x-sideboard-scale'));
   return { png, scale: Number.isFinite(header) && header > 0 ? header : 1 };
 }
+
+export type ComputerUseWindow = {
+  /** CGWindowID. */
+  id: number;
+  /** Bounds in screen points. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+/**
+ * PNG bytes of one window from the desktop app. Null when the bridge is not
+ * running, or it is an older app without `/v1/window`: the caller falls back
+ * to `screencapture -l`.
+ */
+export async function fetchComputerUseWindow(
+  win: ComputerUseWindow,
+  file = computerUseBridgePath(),
+): Promise<{ png: Buffer; scale: number } | null> {
+  const info = readComputerUseBridge(file);
+  if (!info) return null;
+  const res = await bridgeFetch(info, '/v1/window', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(win),
+  });
+  if (!res || res.status === 404) return null;
+  if (!res.ok) throw new Error(await bridgeError(res));
+  const png = Buffer.from(await res.arrayBuffer());
+  if (png.length < 24) throw new Error('window capture was empty');
+  const header = Number(res.headers.get('x-sideboard-scale'));
+  return { png, scale: Number.isFinite(header) && header > 0 ? header : 1 };
+}
+
+export function parseComputerUseWindow(value: unknown): ComputerUseWindow | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  const id = intIn(rec.id, 1, 2 ** 31 - 1);
+  const x = intIn(rec.x, -20000, 20000);
+  const y = intIn(rec.y, -20000, 20000);
+  const width = intIn(rec.width, 1, 20000);
+  const height = intIn(rec.height, 1, 20000);
+  if (id === null || x === null || y === null || width === null || height === null) return null;
+  return { id, x, y, width, height };
+}

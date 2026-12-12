@@ -1,9 +1,12 @@
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { listEvidencePairs } from './evidence.js';
 import {
   appleScriptString,
+  COMPUTER_USE_DESCRIPTION,
+  parseFoundWindow,
   performComputerUse,
   typeScripts,
   pngPointSize,
@@ -203,5 +206,114 @@ describe('performComputerUse', () => {
     expect(result.ok).toBe(false);
     expect(fake.scripts).toEqual([]);
     expect(fake.scrolls).toEqual([]);
+  });
+});
+
+describe('capture (before/after evidence)', () => {
+  const win = { id: 77, x: 0, y: 25, width: 1200, height: 800 };
+
+  function captureRunner(found: typeof win | null = win) {
+    const fake = runner();
+    const owners: string[] = [];
+    const captured: Array<[number, string]> = [];
+    fake.findWindow = vi.fn(async (owner: string) => {
+      owners.push(owner);
+      return found;
+    });
+    fake.captureWindow = vi.fn(async (w, file) => {
+      captured.push([w.id, file]);
+      return { pixelWidth: 2400, pixelHeight: 1600, scale: 2 };
+    });
+    return { fake, owners, captured };
+  }
+
+  it('saves only the window, tagged, under .context/evidence, and pairs before with after', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'computer-use-'));
+    const { fake, owners, captured } = captureRunner();
+    const before = await performComputerUse({
+      enabled: true,
+      cwd,
+      input: { action: 'capture', evidence: 'before', label: 'Review Tab' },
+      runner: fake,
+      now: 1765400000000,
+    });
+    expect(before).toMatchObject({
+      ok: true,
+      action: 'capture',
+      evidence: 'before',
+      label: 'review-tab',
+      path: '.context/evidence/1765400000000-review-tab-before.png',
+      width: 1200,
+      height: 800,
+    });
+    if (before.ok) expect(before.message).toMatch(/capture evidence after with label review-tab/);
+    const after = await performComputerUse({
+      enabled: true,
+      cwd,
+      input: { action: 'capture', evidence: 'after', label: 'review-tab', window: 'Simulator' },
+      runner: fake,
+      now: 1765400060000,
+    });
+    expect(after.ok).toBe(true);
+    if (after.ok) expect(after.message).toMatch(/Proof tab/);
+    expect(owners).toEqual(['Electron', 'Simulator']);
+    expect(captured.map(([id]) => id)).toEqual([77, 77]);
+    expect(captured[0][1]).toBe(
+      join(cwd, '.context', 'evidence', '1765400000000-review-tab-before.png'),
+    );
+    expect(fake.shots).toEqual([]);
+    expect(existsSync(join(cwd, '.context', 'evidence'))).toBe(true);
+  });
+
+  it('requires before or after and an on-screen window', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'computer-use-'));
+    const { fake, captured } = captureRunner(null);
+    const untagged = await performComputerUse({
+      enabled: true,
+      cwd,
+      input: { action: 'capture' },
+      runner: fake,
+    });
+    expect(untagged).toEqual({ ok: false, error: 'capture requires evidence before or after' });
+    const missing = await performComputerUse({
+      enabled: true,
+      cwd,
+      input: { action: 'capture', evidence: 'after' },
+      runner: fake,
+    });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.error).toMatch(/No on-screen Electron window/);
+    expect(captured).toEqual([]);
+    expect(listEvidencePairs(cwd)).toEqual([]);
+  });
+
+  it('is off with the Advanced setting', async () => {
+    const { fake, owners } = captureRunner();
+    const result = await performComputerUse({
+      enabled: false,
+      cwd: '/tmp/wt',
+      input: { action: 'capture', evidence: 'before' },
+      runner: fake,
+    });
+    expect(result.ok).toBe(false);
+    expect(owners).toEqual([]);
+  });
+
+  it('parses the window finder output', () => {
+    expect(parseFoundWindow('{"id":12,"x":0,"y":25,"width":900,"height":700}\n')).toEqual({
+      id: 12,
+      x: 0,
+      y: 25,
+      width: 900,
+      height: 700,
+    });
+    expect(parseFoundWindow('')).toBeNull();
+    expect(parseFoundWindow('nope')).toBeNull();
+  });
+
+  it('tells the worker when to capture', () => {
+    expect(COMPUTER_USE_DESCRIPTION).toMatch(/capture evidence before once the app shows the surface, before you edit it/);
+    expect(COMPUTER_USE_DESCRIPTION).toMatch(/capture evidence after once the change is built and exercised/);
+    expect(COMPUTER_USE_DESCRIPTION).toMatch(/Proof tab/);
   });
 });

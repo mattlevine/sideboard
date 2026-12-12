@@ -4,6 +4,7 @@ import {
   computerUseEnabled,
   readComputerUseBridge,
   type ComputerUseInput,
+  type ComputerUseWindow,
 } from '@sideboard-ai/core';
 import { postComputerUseEvent } from './cg-events';
 import {
@@ -57,6 +58,36 @@ async function captureMainDisplay(): Promise<{ png: Buffer; scale: number }> {
   return { png, scale };
 }
 
+/**
+ * Only the window under test. desktopCapturer window ids on macOS are
+ * `window:<CGWindowID>:0`. The thumbnail is fit inside thumbnailSize, so ask
+ * for the window's full backing size.
+ */
+async function captureWindow(win: ComputerUseWindow): Promise<{ png: Buffer; scale: number }> {
+  if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+    throw new Error(ALLOW_SCREEN);
+  }
+  const display = screen.getDisplayMatching({
+    x: win.x,
+    y: win.y,
+    width: win.width,
+    height: win.height,
+  });
+  const scale = display.scaleFactor > 0 ? display.scaleFactor : 1;
+  const sources = await desktopCapturer.getSources({
+    types: ['window'],
+    thumbnailSize: {
+      width: Math.max(1, Math.round(win.width * scale)),
+      height: Math.max(1, Math.round(win.height * scale)),
+    },
+  });
+  const source = sources.find((item) => item.id.startsWith(`window:${win.id}:`));
+  if (!source) throw new Error('That window is not on screen. Bring it forward and try again.');
+  const png = source.thumbnail.toPNG();
+  if (!png || png.length < 24) throw new Error(ALLOW_SCREEN);
+  return { png, scale };
+}
+
 function postEvent(event: ComputerUseInput): void {
   if (!systemPreferences.isTrustedAccessibilityClient(false)) {
     throw new Error(ALLOW_CONTROL);
@@ -97,7 +128,11 @@ export function syncComputerUseBridge(opts: { accessibility: boolean; screen: bo
   starting = anotherAppIsPosting()
     .then((busy) => {
       if (busy || gen !== generation) return null;
-      return listenComputerUseBridge({ postEvent, capturePng: captureMainDisplay });
+      return listenComputerUseBridge({
+        postEvent,
+        capturePng: captureMainDisplay,
+        captureWindowPng: captureWindow,
+      });
     })
     .then((bridge) => {
       starting = null;

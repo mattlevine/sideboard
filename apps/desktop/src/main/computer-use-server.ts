@@ -5,13 +5,17 @@ import { dirname } from 'node:path';
 import {
   computerUseBridgePath,
   parseComputerUseInput,
+  parseComputerUseWindow,
   readComputerUseBridge,
   type ComputerUseInput,
+  type ComputerUseWindow,
 } from '@sideboard-ai/core';
 
 export type ComputerUseBridgeHandlers = {
   postEvent: (event: ComputerUseInput) => void;
   capturePng: () => Promise<{ png: Buffer; scale: number }>;
+  /** One window only (before/after evidence). */
+  captureWindowPng: (win: ComputerUseWindow) => Promise<{ png: Buffer; scale: number }>;
 };
 
 export type RunningComputerUseBridge = { server: Server; port: number };
@@ -99,6 +103,20 @@ async function handle(
     }
     if (req.url === '/v1/screenshot') {
       const shot = await handlers.capturePng();
+      res.writeHead(200, {
+        'content-type': 'image/png',
+        'x-sideboard-scale': String(shot.scale),
+      });
+      res.end(shot.png);
+      return;
+    }
+    if (req.url === '/v1/window') {
+      const win = parseComputerUseWindow(JSON.parse(await readBody(req, 2000)) as unknown);
+      if (!win) {
+        sendJson(res, 400, { error: 'invalid window' });
+        return;
+      }
+      const shot = await handlers.captureWindowPng(win);
       res.writeHead(200, {
         'content-type': 'image/png',
         'x-sideboard-scale': String(shot.scale),

@@ -487,6 +487,7 @@ export {
 } from './slack/relay-protocol.js';
 export * from './computer-use/bridge.js';
 export * from './computer-use/computer-use.js';
+export * from './computer-use/evidence.js';
 export type {
   SlackRelayClientMessage,
   SlackRelayServerMessage,

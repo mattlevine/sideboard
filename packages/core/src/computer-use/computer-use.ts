@@ -6,17 +6,33 @@ import { promisify } from 'node:util';
 import {
   cgScrollWheels,
   fetchComputerUseScreenshot,
+  fetchComputerUseWindow,
+  parseComputerUseWindow,
   postComputerUseBridge,
   type ComputerUseInput,
+  type ComputerUseWindow,
 } from './bridge.js';
+import { evidenceFile, evidenceLabel, isEvidenceSide, type EvidenceSide } from './evidence.js';
 
 const execFileAsync = promisify(execFile);
 
 export const COMPUTER_USE_OFF =
   'Computer use is off. Turn it on in Settings → Advanced.';
 
+export const COMPUTER_USE_ACTIONS = ['screenshot', 'capture', 'click', 'type', 'key', 'scroll'] as const;
+
+/** Default `window` for capture: the process name of a dev Electron app. */
+export const CAPTURE_DEFAULT_OWNER = 'Electron';
+
 export const COMPUTER_USE_DESCRIPTION =
-  'Drive this Mac to test an app you started. Off unless Settings → Advanced → Computer use is on. action is screenshot, click, type, key, or scroll. screenshot writes a PNG of the main display under the worktree .context/cli/ and returns that path plus point width, height, and scale. That PNG is the full display and can show private windows: never commit it, attach it to a pull request, upload it, or post it as is. A window-only image comes from screencapture -x -o -l <windowId> (id from CGWindowListCopyWindowInfo). Read the image. x and y are screen points from the top-left of that image, not PNG pixels: divide a pixel by scale. click and scroll use those points. scroll posts a wheel event at the point (positive dx is right, positive dy is down). type sends text. key is one key (return, tab, escape, arrows, delete, or one character) with optional modifiers command, shift, option, control. Use it to check behavior and visual design (hierarchy, alignment, spacing, type, contrast, fit with the surrounding surface). preview=window means the Electron window, not a browser tab. Clicks, typing, scrolling, and screenshots are posted by Sideboard after macOS allows Sideboard to control this Mac and record the screen. Do not drive an app you did not start for this test.';
+  'Drive this Mac to test an app you started. Off unless Settings → Advanced → Computer use is on. action is screenshot, capture, click, type, key, or scroll. screenshot writes a PNG of the main display under the worktree .context/cli/ and returns that path plus point width, height, and scale. That PNG is the full display and can show private windows: never commit it, attach it to a pull request, upload it, or post it as is. capture is proof for a UI change: it saves only the frontmost window of the app under test (window is its process name, default Electron for a dev Electron app; Simulator for the phone) to .context/evidence/, tagged evidence before or after, and the person sees each before/after pair side by side in the Proof tab. On a UI change, capture evidence before once the app shows the surface, before you edit it, and capture evidence after once the change is built and exercised, with the same short label (the surface, e.g. review-tab) for both. Several labels per turn are fine. A retake replaces the open side. Bring that app forward first. Read the image. x and y are screen points from the top-left of the screenshot, not PNG pixels: divide a pixel by scale. A capture image is the window, not the screen, so do not click from its pixels. click and scroll use those points. scroll posts a wheel event at the point (positive dx is right, positive dy is down). type sends text. key is one key (return, tab, escape, arrows, delete, or one character) with optional modifiers command, shift, option, control. Use it to check behavior and visual design (hierarchy, alignment, spacing, type, contrast, fit with the surrounding surface). preview=window means the Electron window, not a browser tab. Clicks, typing, scrolling, and screenshots are posted by Sideboard after macOS allows Sideboard to control this Mac and record the screen. Do not drive an app you did not start for this test.';
+
+/** Schema fields `capture` adds, shared by every harness's computer_use. */
+export const COMPUTER_USE_CAPTURE_FIELDS = {
+  evidence: 'before or after (capture). before: the surface before you edit it. after: once the change is exercised',
+  label: 'capture: short kebab-case name of the surface under test. A before and an after with the same label pair up',
+  window: 'capture: process name of the app under test. Default Electron (dev Electron app). Simulator for the phone',
+} as const;
 
 const KEY_CODES: Record<string, number> = {
   return: 36,
@@ -51,6 +67,10 @@ export type ScreenshotCapture = {
 
 export type ComputerUseRunner = {
   screenshot: (file: string) => Promise<ScreenshotCapture>;
+  /** Frontmost on-screen window of this process name, or null. */
+  findWindow?: (owner: string) => Promise<ComputerUseWindow | null>;
+  /** Write a PNG of only that window. */
+  captureWindow?: (win: ComputerUseWindow, file: string) => Promise<ScreenshotCapture>;
   runAppleScript: (script: string) => Promise<void>;
   scroll: (x: number, y: number, dx: number, dy: number) => Promise<void>;
   /**
@@ -65,6 +85,8 @@ export type ComputerUseResult =
       ok: true;
       action: string;
       path?: string;
+      evidence?: EvidenceSide;
+      label?: string;
       width?: number;
       height?: number;
       scale?: number;
@@ -207,6 +229,14 @@ function screenshotMessage(width: number, height: number, scale: number): string
   return `Screenshot saved (main display). Read that PNG. x and y are screen points from the top-left of this image, not PNG pixels. Divide a pixel by scale ${scale}. Point size is ${width}×${height}. Judge behavior and visual design: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface. This PNG is the full display and can show private windows, so never commit it, attach it to a pull request, upload it, or post it as is. A window-only image comes from screencapture -x -o -l <windowId>, with the id from CGWindowListCopyWindowInfo.`;
 }
 
+function captureMessage(side: EvidenceSide, label: string, owner: string): string {
+  const next =
+    side === 'before'
+      ? `Make the change, exercise it, then capture evidence after with label ${label}.`
+      : 'The person sees this pair side by side in the Proof tab.';
+  return `Saved the ${owner} window only, as ${side} evidence for ${label}. ${next} Read the PNG to check it shows the surface. It stays under .context/ and is never committed.`;
+}
+
 export async function performComputerUse(opts: {
   enabled: boolean;
   cwd: string;
@@ -230,6 +260,40 @@ export async function performComputerUse(opts: {
         height: geo.height,
         scale: geo.scale,
         message: screenshotMessage(geo.width, geo.height, geo.scale),
+      };
+    }
+    if (action === 'capture') {
+      if (!isEvidenceSide(rec.evidence)) {
+        return { ok: false, error: 'capture requires evidence before or after' };
+      }
+      if (!opts.runner.findWindow || !opts.runner.captureWindow) {
+        return { ok: false, error: 'window capture is not available on this Mac' };
+      }
+      const owner =
+        typeof rec.window === 'string' && rec.window.trim()
+          ? rec.window.trim().slice(0, 80)
+          : CAPTURE_DEFAULT_OWNER;
+      const win = await opts.runner.findWindow(owner);
+      if (!win) {
+        return {
+          ok: false,
+          error: `No on-screen ${owner} window. Start the app under test, bring its window forward, or pass window (its process name).`,
+        };
+      }
+      if (!isAbsolute(opts.cwd)) return { ok: false, error: 'capture needs the worktree path' };
+      const label = evidenceLabel(rec.label);
+      const file = evidenceFile(opts.cwd, label, rec.evidence, opts.now ?? Date.now());
+      const geo = pointGeometry(await opts.runner.captureWindow(win, file.absolute));
+      return {
+        ok: true,
+        action,
+        path: file.relative,
+        evidence: rec.evidence,
+        label,
+        width: geo.width,
+        height: geo.height,
+        scale: geo.scale,
+        message: captureMessage(rec.evidence, label, owner),
       };
     }
     if (action === 'click') {
@@ -303,7 +367,7 @@ export async function performComputerUse(opts: {
         message: `Scrolled at ${px}, ${py} by ${sdx}, ${sdy}. Positive dx is right, positive dy is down.`,
       };
     }
-    return { ok: false, error: 'action must be screenshot, click, type, key, or scroll' };
+    return { ok: false, error: 'action must be screenshot, capture, click, type, key, or scroll' };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { ok: false, error: message };
@@ -317,6 +381,39 @@ export function formatComputerUseHint(enabled: boolean): string {
   return 'Computer use is on. Screenshot returns scale; x and y are screen points (divide a PNG pixel by scale). Scroll is a wheel event at that point.';
 }
 
+/**
+ * JXA: frontmost on-screen, layer-0 window of one process name, as JSON.
+ * CGWindowListCopyWindowInfo lists front to back. Owner names and bounds do
+ * not need screen recording permission.
+ */
+export const FIND_WINDOW_JXA = `ObjC.import('CoreGraphics');
+ObjC.import('Foundation');
+function run(argv) {
+  const owner = argv[0];
+  const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0));
+  for (let i = 0; i < list.count; i++) {
+    const w = list.objectAtIndex(i);
+    if (ObjC.unwrap(w.objectForKey('kCGWindowOwnerName')) !== owner) continue;
+    if (ObjC.unwrap(w.objectForKey('kCGWindowLayer')) !== 0) continue;
+    const b = w.objectForKey('kCGWindowBounds');
+    const width = Math.round(ObjC.unwrap(b.objectForKey('Width')));
+    const height = Math.round(ObjC.unwrap(b.objectForKey('Height')));
+    if (width < 120 || height < 80) continue;
+    return JSON.stringify({ id: ObjC.unwrap(w.objectForKey('kCGWindowNumber')), x: Math.round(ObjC.unwrap(b.objectForKey('X'))), y: Math.round(ObjC.unwrap(b.objectForKey('Y'))), width: width, height: height });
+  }
+  return '';
+}`;
+
+export function parseFoundWindow(stdout: string): ComputerUseWindow | null {
+  const text = stdout.trim();
+  if (!text) return null;
+  try {
+    return parseComputerUseWindow(JSON.parse(text) as unknown);
+  } catch {
+    return null;
+  }
+}
+
 export const macosComputerUseRunner: ComputerUseRunner = {
   async screenshot(file) {
     const via = await fetchComputerUseScreenshot();
@@ -326,6 +423,27 @@ export const macosComputerUseRunner: ComputerUseRunner = {
       return { ...info, scale: via.scale > 0 ? via.scale : info.scale };
     }
     await execFileAsync('screencapture', ['-x', '-m', file]);
+    return pngPointSize(readFileSync(file));
+  },
+  async findWindow(owner) {
+    const { stdout } = await execFileAsync('osascript', [
+      '-l',
+      'JavaScript',
+      '-e',
+      FIND_WINDOW_JXA,
+      owner,
+    ]);
+    return parseFoundWindow(String(stdout));
+  },
+  async captureWindow(win, file) {
+    const via = await fetchComputerUseWindow(win);
+    if (via) {
+      writeFileSync(file, via.png);
+      const info = pngPointSize(via.png);
+      return { ...info, scale: via.scale > 0 ? via.scale : info.scale };
+    }
+    // -o drops the window shadow. -l is only that window, even when another covers it.
+    await execFileAsync('screencapture', ['-x', '-o', '-l', String(win.id), file]);
     return pngPointSize(readFileSync(file));
   },
   async runAppleScript(script) {

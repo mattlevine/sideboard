@@ -3,6 +3,7 @@ import type {
   DiffFile,
   DiffResult,
   DiffScope,
+  EvidencePair,
   PrCheckRun,
   RepoSetupInfo,
   Thread,
@@ -18,6 +19,7 @@ import {
 } from './AddReferenceAction';
 import { FileTree } from './FileTree';
 import { PrChecksPanel } from './PrChecksPanel';
+import { ProofPanel } from './ProofPanel';
 import { StackMap } from './StackMap';
 import { ChangesScopeMenu } from './ChangesScopeMenu';
 import { AGENT_ADD_SETUP_PROMPT, AGENT_SETUP_PROMPT } from '../lib/agent-setup-prompt';
@@ -92,7 +94,7 @@ interface Props {
   sidebarToggle?: ReactNode;
 }
 
-type UpperTab = 'changes' | 'files' | 'checks';
+type UpperTab = 'changes' | 'files' | 'checks' | 'proof';
 type LowerTab = 'setup' | 'run' | 'terminal';
 
 export interface RightSidebarFocus {
@@ -283,6 +285,7 @@ export function RightSidebar({
   const [diffScope, setDiffScope] = useState<DiffScope>('commits');
   const [commitSha, setCommitSha] = useState<string | null>(null);
   const [allFiles, setAllFiles] = useState<string[] | null>(null);
+  const [evidence, setEvidence] = useState<EvidencePair[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [initGitBusy, setInitGitBusy] = useState(false);
@@ -696,6 +699,26 @@ export function RightSidebar({
     };
     // Agent turns bump updatedAt constantly — don't re-walk files on every token.
   }, [thread.id, upper]);
+
+  // Before/after window captures (computer_use capture). Re-read after a turn moves, debounced
+  // like the diff, so the Proof tab appears once the first capture lands.
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void window.sideboard
+        .listEvidence(thread.id)
+        .then((pairs) => {
+          if (!cancelled) setEvidence(pairs);
+        })
+        .catch(() => {
+          if (!cancelled) setEvidence([]);
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [thread.id, thread.updatedAt, thread.status, upper]);
 
   const loadPrChecks = useCallback(async () => {
     const forWorktree = worktreeKey;
@@ -1493,6 +1516,17 @@ export function RightSidebar({
               <span className="tab-full">{checksTabLabel}</span>
               <span className="tab-short">{checksTabShort}</span>
             </button>
+            {evidence.length > 0 || upper === 'proof' ? (
+              <button
+                type="button"
+                className={upper === 'proof' ? 'active' : ''}
+                onClick={() => setUpper('proof')}
+                title="Before and after captures of the window under test"
+              >
+                <span className="tab-full">Proof{evidence.length ? ` ${evidence.length}` : ''}</span>
+                <span className="tab-short">Proof</span>
+              </button>
+            ) : null}
           </div>
           {changeCount ? (
           <div className="right-tabs-review">
@@ -1741,6 +1775,8 @@ export function RightSidebar({
               />
             </>
           )}
+
+          {upper === 'proof' && <ProofPanel pairs={evidence} threadId={thread.id} />}
 
           {pathRefMenu && onAddReference && (
             <AddReferenceMenu
