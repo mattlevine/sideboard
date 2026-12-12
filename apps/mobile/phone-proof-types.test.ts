@@ -33,15 +33,13 @@ describe('proofFromPhoneReply', () => {
     expect(proofFromPhoneReply({ op: 'proof', pairs: [] })).toBeUndefined();
   });
 
-  it('falls back to its own wording when the Mac sends none', () => {
-    const proof = proofFromPhoneReply({ op: 'proof', chatId: 'c1', pairs: [] });
-    expect(proof?.approveText).toMatch(/^Approved from the phone/);
-    expect(proof?.sendBackLead).toMatch(/^Sent back from the phone/);
+  it('drops a reply without the buttons’ wording', () => {
+    expect(proofFromPhoneReply({ op: 'proof', chatId: 'c1', pairs: [] })).toBeUndefined();
   });
 });
 
 describe('proofSendBackText', () => {
-  it('matches the core wording: lead, blank line, note', () => {
+  it('puts the note under the lead', () => {
     expect(proofSendBackText('Lead:', ' Fix the padding. ')).toBe('Lead:\n\nFix the padding.');
     expect(proofSendBackText('Lead:', '  ')).toBe('');
   });

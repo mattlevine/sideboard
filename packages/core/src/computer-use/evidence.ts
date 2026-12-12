@@ -105,8 +105,14 @@ export function pairEvidence(shots: EvidenceShot[]): EvidencePair[] {
   return pairs.sort((a, b) => b.at - a.at);
 }
 
+/** Pairs the Proof tab shows, desktop and phone. */
+export const EVIDENCE_PAIR_LIMIT = 6;
+
 /** Newest pairs first, at most `limit`. A missing folder is no evidence. */
-export async function listEvidencePairs(worktreePath: string, limit = 6): Promise<EvidencePair[]> {
+export async function listEvidencePairs(
+  worktreePath: string,
+  limit = EVIDENCE_PAIR_LIMIT,
+): Promise<EvidencePair[]> {
   let names: string[];
   try {
     names = await readdir(join(worktreePath, EVIDENCE_DIR));

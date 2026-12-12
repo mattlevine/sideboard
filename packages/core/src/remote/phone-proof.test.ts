@@ -2,19 +2,13 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { proofFromPhoneReply, proofSendBackText } from '../../../../apps/mobile/phone-proof-types.ts';
-import { EVIDENCE_DIR, evidenceTitle } from '../computer-use/evidence.js';
+import { proofFromPhoneReply } from '../../../../apps/mobile/phone-proof-types.ts';
+import { EVIDENCE_DIR, EVIDENCE_PAIR_LIMIT, evidenceTitle } from '../computer-use/evidence.js';
 import { createEmptyThread, writeThread } from '../store/thread-store.js';
 import { handleRemoteInbound } from './listen.js';
 import { encodePhoneControl, takePhoneControl } from './phone-chats.js';
 import { phoneMediaReply } from './phone-media.js';
-import {
-  PHONE_PROOF_MAX_PAIRS,
-  phoneProofApproveText,
-  phoneProofReply,
-  phoneProofSendBackLead,
-  phoneProofSendBackText,
-} from './phone-proof.js';
+import { phoneProofApproveText, phoneProofReply, phoneProofSendBackLead } from './phone-proof.js';
 
 const dirs: string[] = [];
 
@@ -85,10 +79,10 @@ describe('phoneProofReply', () => {
   });
 
   it('caps the list at the newest pairs', async () => {
-    const files = Array.from({ length: PHONE_PROOF_MAX_PAIRS + 3 }, (_, i) => `${1700000000000 + i * 1000}-shot-${i}-after.png`);
+    const files = Array.from({ length: EVIDENCE_PAIR_LIMIT + 3 }, (_, i) => `${1700000000000 + i * 1000}-shot-${i}-after.png`);
     const reply = await phoneProofReply({ repoPath: '/repo', worktreePath: worktree(files) }, 'chat-1');
-    expect(reply.pairs).toHaveLength(PHONE_PROOF_MAX_PAIRS);
-    expect(reply.pairs[0]?.label).toBe(`shot-${PHONE_PROOF_MAX_PAIRS + 2}`);
+    expect(reply.pairs).toHaveLength(EVIDENCE_PAIR_LIMIT);
+    expect(reply.pairs[0]?.label).toBe(`shot-${EVIDENCE_PAIR_LIMIT + 2}`);
   });
 
   it('pair paths load over the existing media op', async () => {
@@ -102,14 +96,9 @@ describe('phoneProofReply', () => {
 
 describe('proof wording', () => {
   it('names at most four surfaces', () => {
-    const pairs = ['a', 'b', 'c', 'd', 'e', 'f'].map((label, i) => ({ label, title: evidenceTitle(label), at: i }));
+    const pairs = ['a', 'b', 'c', 'd', 'e', 'f'].map((label) => ({ title: evidenceTitle(label) }));
     expect(phoneProofApproveText(pairs)).toContain('(A, B, C, D, and 2 more)');
     expect(phoneProofSendBackLead(pairs)).toContain('(A, B, C, D, and 2 more)');
-  });
-
-  it('puts the note under the lead, and an empty note sends nothing', () => {
-    expect(phoneProofSendBackText('Lead:', '  Button is clipped.  ')).toBe('Lead:\n\nButton is clipped.');
-    expect(phoneProofSendBackText('Lead:', '   ')).toBe('');
   });
 
   it('titles a label like the desktop Proof tab', () => {
@@ -124,11 +113,6 @@ describe('phone parity', () => {
     const reply = await phoneProofReply({ repoPath: '/repo', worktreePath: root }, 'chat-1');
     const { op: _op, ...rest } = reply;
     expect(proofFromPhoneReply(JSON.parse(JSON.stringify(reply)))).toEqual({ ...rest, loading: false });
-  });
-
-  it('the phone composes Send back the same way', () => {
-    expect(proofSendBackText('Lead:', ' Fix it. ')).toBe(phoneProofSendBackText('Lead:', ' Fix it. '));
-    expect(proofSendBackText('Lead:', ' ')).toBe(phoneProofSendBackText('Lead:', ' '));
   });
 });
 

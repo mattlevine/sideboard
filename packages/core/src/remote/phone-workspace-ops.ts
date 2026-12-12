@@ -2,6 +2,7 @@ import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import type { PhoneControlReply, PhoneControlRequest } from './phone-chats.js';
 import { readPhoneThread } from './phone-chats.js';
 import { readPhoneHeader } from './phone-header.js';
+import { phoneError } from './phone-live.js';
 import { readPhonePane } from './phone-panes.js';
 import { phoneProofReply } from './phone-proof.js';
 
@@ -13,12 +14,22 @@ export function dispatchPhoneWorkspace(
   emit: (reply: PhoneControlReply) => void,
   publishOpened: (chatId: string) => void,
 ): void {
+  const fail = (err: unknown) => emit({ op: 'error', chatId: cmd.chatId, message: phoneError(err) });
+  if (cmd.op === 'git') {
+    void getOrchestrator().askGit(cmd.chatId, cmd.action).then((tab) => publishOpened(tab.id)).catch(fail);
+    return;
+  }
+  if (cmd.op === 'review') {
+    void getOrchestrator().requestReview(cmd.chatId).then((tab) => publishOpened(tab.id)).catch(fail);
+    return;
+  }
+  // Pane, header, and proof read this chat's worktree.
+  const thread = readPhoneThread(cmd.chatId);
+  if (!thread) {
+    emit({ op: 'error', chatId: cmd.chatId, message: 'That agent is not on this Mac.' });
+    return;
+  }
   if (cmd.op === 'pane') {
-    const thread = readPhoneThread(cmd.chatId);
-    if (!thread) {
-      emit({ op: 'error', chatId: cmd.chatId, message: 'That agent is not on this Mac.' });
-      return;
-    }
     void readPhonePane(thread, cmd.pane, cmd.scope, cmd.query, cmd.commitSha).then((body) => {
       emit({
         op: 'pane',
@@ -42,51 +53,11 @@ export function dispatchPhoneWorkspace(
     return;
   }
   if (cmd.op === 'header') {
-    const thread = readPhoneThread(cmd.chatId);
-    if (!thread) {
-      emit({ op: 'error', chatId: cmd.chatId, message: 'That agent is not on this Mac.' });
-      return;
-    }
     void readPhoneHeader(thread).then((header) => {
       emit({ op: 'header', chatId: cmd.chatId, ...header });
     });
     return;
   }
-  if (cmd.op === 'proof') {
-    // Before/after pairs. The images follow over `media`, the same end-to-end path as chat images.
-    const thread = readPhoneThread(cmd.chatId);
-    if (!thread) {
-      emit({ op: 'error', chatId: cmd.chatId, message: 'That agent is not on this Mac.' });
-      return;
-    }
-    void phoneProofReply(thread, cmd.chatId)
-      .then(emit)
-      .catch((err: unknown) => {
-        emit({ op: 'error', chatId: cmd.chatId, message: err instanceof Error ? err.message : String(err) });
-      });
-    return;
-  }
-  if (cmd.op === 'git') {
-    void getOrchestrator()
-      .askGit(cmd.chatId, cmd.action)
-      .then((tab) => publishOpened(tab.id))
-      .catch((err: unknown) => {
-        emit({
-          op: 'error',
-          chatId: cmd.chatId,
-          message: err instanceof Error ? err.message : String(err),
-        });
-      });
-    return;
-  }
-  void getOrchestrator()
-    .requestReview(cmd.chatId)
-    .then((tab) => publishOpened(tab.id))
-    .catch((err: unknown) => {
-      emit({
-        op: 'error',
-        chatId: cmd.chatId,
-        message: err instanceof Error ? err.message : String(err),
-      });
-    });
+  // Before/after pairs. The images follow over `media`, the same end-to-end path as chat images.
+  void phoneProofReply(thread, cmd.chatId).then(emit).catch(fail);
 }

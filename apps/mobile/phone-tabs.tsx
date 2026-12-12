@@ -7,10 +7,10 @@ import { PhoneOpenFiles } from './phone-open-files';
 import type { PhoneCodeSelection } from './phone-code-ref';
 import type { PhoneOpenDoc } from './phone-open-docs';
 import { changeFilterFromReply } from './phone-change-scope';
-import { keepPaneOnOpenedChat, staleChangeReply, type PhoneChangeScope, type PhonePaneId, type PhonePaneRow, type PhoneSide } from './phone-pane-types';
+import { keepPaneOnOpenedChat, macErrorNote, PHONE_OP_UNSUPPORTED, staleChangeReply, type PhoneChangeScope, type PhonePaneId, type PhonePaneRow, type PhoneSide } from './phone-pane-types';
 import { PhoneRightTop, type PhoneRightHeader } from './phone-right-header';
-import { PhoneProofPane } from './phone-proof';
-import { PROOF_UNSUPPORTED, proofFromPhoneReply, type PhoneProof } from './phone-proof-types';
+import { PhoneProofPane, usePhoneProof } from './phone-proof';
+import type { PhoneProof } from './phone-proof-types';
 import { palette } from './styles';
 
 export { keepPaneOnOpenedChat };
@@ -48,27 +48,12 @@ export function usePhonePanes(send: (payload: object) => void, chatId: () => str
   const paneRef = useRef<PhoneTab>('chat');
   const queryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   paneRef.current = pane;
-  const [proof, setProof] = useState<PhoneProof | null>(null);
-  const proofRef = useRef(proof);
-  proofRef.current = proof;
+  const proof = usePhoneProof(send, chatId);
 
   function takeControl(control: object): boolean {
+    if (proof.takeControl(control)) return true;
     const record = control as { op?: unknown; chatId?: unknown; message?: unknown; query?: unknown };
     const replyChat = typeof record.chatId === 'string' ? record.chatId : '';
-    const proofReply = proofFromPhoneReply(control);
-    if (proofReply) {
-      // A reply for a chat left behind is dropped.
-      if (proofReply.chatId === chatId()) setProof(proofReply);
-      return true;
-    }
-    const waitingProof = proofRef.current?.loading ? proofRef.current : null;
-    if (record.op === 'error' && waitingProof && (!replyChat || replyChat === waitingProof.chatId)) {
-      const raw = typeof record.message === 'string' ? record.message : '';
-      if (raw === 'invalid phone command' || raw === 'That agent is not on this Mac.') {
-        setProof({ ...waitingProof, loading: false, note: raw === 'invalid phone command' ? PROOF_UNSUPPORTED : raw });
-        return true;
-      }
-    }
     const wanted = requestedRef.current;
     const next = sideFromPhoneReply(control);
     if (next) {
@@ -83,13 +68,10 @@ export function usePhonePanes(send: (payload: object) => void, chatId: () => str
     if (record.op !== 'error' || !sideRef.current?.loading || !wanted) return false;
     if (replyChat && replyChat !== wanted.chatId) return false;
     const raw = typeof record.message === 'string' ? record.message : '';
-    if (raw !== 'invalid phone command' && raw !== 'That agent is not on this Mac.') return false;
+    if (raw !== PHONE_OP_UNSUPPORTED && raw !== 'That agent is not on this Mac.') return false;
     requestedRef.current = null;
-    const message =
-      raw === 'invalid phone command'
-        ? 'This Mac’s Sideboard app doesn’t have these tabs yet. Update Sideboard on the Mac.'
-        : raw;
-    setSide({ ...sideRef.current, loading: false, rows: [], note: message });
+    const note = macErrorNote(raw, 'This Mac’s Sideboard app doesn’t have these tabs yet. Update Sideboard on the Mac.');
+    setSide({ ...sideRef.current, loading: false, rows: [], note });
     return true;
   }
 
@@ -108,21 +90,7 @@ export function usePhonePanes(send: (payload: object) => void, chatId: () => str
       clearTimeout(queryTimer.current);
       queryTimer.current = null;
     }
-    if (next === 'proof') {
-      requestedRef.current = null;
-      const id = chatId();
-      if (!id) return;
-      const previous = proofRef.current;
-      // Keep the pairs on screen while the refresh is in flight (same chat only).
-      const loading: PhoneProof =
-        previous?.chatId === id
-          ? { ...previous, loading: true, note: undefined }
-          : { chatId: id, pairs: [], approveText: '', sendBackLead: '', loading: true };
-      proofRef.current = loading;
-      setProof(loading);
-      send({ op: 'proof', chatId: id });
-      return;
-    }
+    if (next === 'proof') proof.request();
     if (next !== 'files' && next !== 'changes' && next !== 'checks') {
       requestedRef.current = null;
       return;
@@ -200,7 +168,7 @@ export function usePhonePanes(send: (payload: object) => void, chatId: () => str
     pane,
     paneNow: () => paneRef.current,
     side,
-    proof,
+    proof: proof.proof,
     fileQuery,
     changeScope,
     commitSha,
@@ -217,7 +185,7 @@ export function PhoneWorkspace({
   docs,
   activeDocId,
   side,
-  proof = null,
+  proof,
   onProofAnswer,
   header,
   onSelect,
@@ -241,9 +209,9 @@ export function PhoneWorkspace({
   docs: PhoneOpenDoc[];
   activeDocId: string | null;
   side: PhoneSide | null;
-  proof?: PhoneProof | null;
+  proof: PhoneProof | null;
   /** Approve / Send back on the Proof tab: a prompt to that chat. */
-  onProofAnswer?: (chatId: string, text: string) => void;
+  onProofAnswer: (chatId: string, text: string) => void;
   header: PhoneRightHeader | null;
   onSelect: (tab: PhoneTab, scope?: PhoneChangeScope, commitSha?: string | null) => void;
   onReview: () => void;
@@ -296,9 +264,10 @@ export function PhoneWorkspace({
           />
         ) : pane === 'proof' ? (
           <PhoneProofPane
+            key={proof?.chatId ?? ''}
             proof={proof}
-            onRequestImage={(path, id) => onLocalImage?.(path, id)}
-            onAnswer={(id, text) => onProofAnswer?.(id, text)}
+            onRequestImage={onLocalImage ?? ignoreImage}
+            onAnswer={onProofAnswer}
           />
         ) : (
           <PhonePaneBody
@@ -322,6 +291,8 @@ export function PhoneWorkspace({
     </View>
   );
 }
+
+const ignoreImage = () => undefined;
 
 export function sideFromPhoneReply(control: object): PhoneSide | undefined {
   const record = control as Record<string, unknown>;

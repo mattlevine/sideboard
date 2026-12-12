@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { imageCacheKey, isImageMissing, peekImage, watchImage } from './media-cache';
+import { useMacImage } from './media-cache';
+import { macErrorNote, PHONE_OP_UNSUPPORTED } from './phone-pane-types';
 import {
   PROOF_SIDES,
+  PROOF_UNSUPPORTED,
   proofAge,
+  proofFromPhoneReply,
   proofSendBackText,
   type PhoneProof,
   type PhoneProofPair,
@@ -14,23 +17,58 @@ import { palette, styles as shared } from './styles';
 /** Pairs whose images load as soon as the tab opens. Older pairs wait for a tap (each image crosses the relay). */
 const AUTOLOAD_PAIRS = 3;
 
-/** A worktree image over `media`: undefined while asked, null when the Mac could not send it. */
-function useProofImage(chatId: string, path: string | undefined, load: boolean, onRequest: (path: string, chatId: string) => void) {
-  const key = path ? imageCacheKey(chatId, path) : '';
-  const [url, setUrl] = useState<string | null | undefined>(() => (key ? peekImage(key) : null));
-  useEffect(() => {
-    if (!key) {
-      setUrl(null);
-      return;
+/**
+ * Proof tab state: `request` asks the Mac for the open chat's pairs, `takeControl` takes its reply
+ * (or an error for that chat) and returns true when it was for this tab.
+ */
+export function usePhoneProof(send: (payload: object) => void, chatId: () => string | null) {
+  const [proof, setProof] = useState<PhoneProof | null>(null);
+  const proofRef = useRef(proof);
+  proofRef.current = proof;
+
+  function show(next: PhoneProof) {
+    proofRef.current = next;
+    setProof(next);
+  }
+
+  function request() {
+    const id = chatId();
+    if (!id) return;
+    const previous = proofRef.current;
+    // Same chat: keep the pairs on screen while the refresh is in flight.
+    show(
+      previous?.chatId === id
+        ? { ...previous, loading: true, note: undefined }
+        : { chatId: id, pairs: [], approveText: '', sendBackLead: '', loading: true },
+    );
+    send({ op: 'proof', chatId: id });
+  }
+
+  function takeControl(control: object): boolean {
+    const reply = proofFromPhoneReply(control);
+    if (reply) {
+      if (reply.chatId === chatId()) show(reply); // a reply for a chat left behind is dropped
+      return true;
     }
-    setUrl(peekImage(key));
-    return watchImage(key, setUrl);
-  }, [key]);
-  useEffect(() => {
-    if (!key || !path || !load || peekImage(key) !== undefined) return;
-    onRequest(path, chatId);
-  }, [key, path, load, chatId, onRequest]);
-  return { url, missing: key ? isImageMissing(key) : false };
+    const waiting = proofRef.current?.loading ? proofRef.current : null;
+    const record = control as { op?: unknown; chatId?: unknown; message?: unknown };
+    if (!waiting || record.op !== 'error') return false;
+    const raw = typeof record.message === 'string' ? record.message : '';
+    // An older Mac answers with no chat id. Any other error for this chat ends the wait.
+    const forThis = record.chatId === waiting.chatId || (record.chatId == null && raw === PHONE_OP_UNSUPPORTED);
+    if (!forThis) return false;
+    show({ ...waiting, loading: false, note: macErrorNote(raw, PROOF_UNSUPPORTED) || 'Proof could not load.' });
+    return true;
+  }
+
+  return { proof, request, takeControl };
+}
+
+/** What a frame shows while there is no image to draw. */
+function shotStatus(path: string | undefined, url: string | null | undefined, missing: boolean, load: boolean): string {
+  if (!path) return 'Not captured';
+  if (url === null) return missing ? 'No longer on this Mac' : 'Could not be shown';
+  return load ? 'Loading…' : 'Tap to load';
 }
 
 function ProofShot({
@@ -53,14 +91,10 @@ function ProofShot({
   onLoad: () => void;
 }) {
   const path = pair[side];
-  const { url, missing } = useProofImage(chatId, path, load, onRequest);
+  const request = useMemo(() => (src: string) => onRequest(src, chatId), [onRequest, chatId]);
+  const { url, missing } = useMacImage(chatId, path, load, request);
   const source = useMemo(() => (url ? { uri: url } : null), [url]);
-  let body;
-  if (!path) body = <Text style={styles.shotNote}>Not captured</Text>;
-  else if (source) body = <Image source={source} style={styles.shotImage} resizeMode="contain" accessibilityLabel={`${pair.title}, ${label.toLowerCase()}`} />;
-  else if (url === null) body = <Text style={styles.shotNote}>{missing ? 'No longer on this Mac' : 'Could not be shown'}</Text>;
-  else if (load) body = <Text style={styles.shotNote}>Loading…</Text>;
-  else body = <Text style={[styles.shotNote, styles.shotLoad]}>Tap to load</Text>;
+  const name = `${pair.title}, ${label.toLowerCase()}`;
   return (
     <View style={styles.shot}>
       <Text style={styles.side}>{label}</Text>
@@ -69,10 +103,16 @@ function ProofShot({
         disabled={!path}
         onPress={source ? onOpen : onLoad}
         accessibilityRole={source ? 'imagebutton' : 'button'}
-        accessibilityLabel={source ? `${pair.title}, ${label.toLowerCase()}` : `Load ${pair.title} ${label.toLowerCase()}`}
+        accessibilityLabel={source ? name : `Load ${name}`}
         accessibilityHint={source ? 'Opens the pair full size' : undefined}
       >
-        {body}
+        {source ? (
+          <Image source={source} style={styles.shotImage} resizeMode="contain" accessibilityLabel={name} />
+        ) : (
+          <Text style={[styles.shotNote, path && !load && url === undefined && styles.shotLoad]}>
+            {shotStatus(path, url, missing, load)}
+          </Text>
+        )}
       </Pressable>
     </View>
   );
@@ -94,7 +134,8 @@ function ProofCompare({
   onClose: () => void;
   onRequest: (path: string, chatId: string) => void;
 }) {
-  const { url } = useProofImage(chatId, pair[side], true, onRequest);
+  const request = useMemo(() => (src: string) => onRequest(src, chatId), [onRequest, chatId]);
+  const { url, missing } = useMacImage(chatId, pair[side], true, request);
   const source = useMemo(() => (url ? { uri: url } : null), [url]);
   const other: PhoneProofSide = side === 'before' ? 'after' : 'before';
   const canFlip = Boolean(pair[other]);
@@ -133,7 +174,7 @@ function ProofCompare({
           {source ? (
             <Image source={source} style={styles.compareImage} resizeMode="contain" />
           ) : (
-            <Text style={styles.shotNote}>{pair[side] ? (url === null ? 'Could not be shown' : 'Loading…') : 'Not captured'}</Text>
+            <Text style={styles.shotNote}>{shotStatus(pair[side], url, missing, true)}</Text>
           )}
         </Pressable>
         {canFlip ? <Text style={styles.compareHint}>Tap the image to flip to {other}</Text> : null}
@@ -145,6 +186,7 @@ function ProofCompare({
 /**
  * Proof tab: the workspace's before/after captures, newest first, with Approve and Send back.
  * Approve and Send back are prompts to this chat (wording from the Mac), so the agent picks them up.
+ * Render it with `key={proof.chatId}` so another chat starts with fresh state.
  */
 export function PhoneProofPane({
   proof,
@@ -161,14 +203,6 @@ export function PhoneProofPane({
   const [writing, setWriting] = useState(false);
   const [note, setNote] = useState('');
   const [sent, setSent] = useState<'approved' | 'sent-back' | null>(null);
-  const chatId = proof?.chatId ?? '';
-  useEffect(() => {
-    setComparing(null);
-    setLoaded(new Set());
-    setWriting(false);
-    setNote('');
-    setSent(null);
-  }, [chatId]);
 
   if (!proof || (proof.loading && proof.pairs.length === 0)) {
     return <Text style={styles.note}>Loading…</Text>;
@@ -191,7 +225,7 @@ export function PhoneProofPane({
     <View style={styles.fill}>
       <ScrollView style={styles.fill} contentContainerStyle={styles.list}>
         {proof.pairs.map((pair, index) => {
-          const id = pair.before ?? pair.after ?? pair.label;
+          const id = `${pair.label}:${pair.at}`;
           const load = index < AUTOLOAD_PAIRS || loaded.has(id);
           const age = proofAge(pair.at);
           return (

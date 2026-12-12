@@ -26,10 +26,6 @@ export const PROOF_SIDES = [
 
 export type PhoneProofSide = (typeof PROOF_SIDES)[number][1];
 
-/** Used when the Mac sends no wording (not expected from a Mac that answers `proof`). */
-const APPROVE_FALLBACK = 'Approved from the phone. The UI change looks right. Nothing to change.';
-const SEND_BACK_FALLBACK = 'Sent back from the phone after reviewing the before and after captures. Change this before it is ready:';
-
 /** Old Mac without the `proof` op. */
 export const PROOF_UNSUPPORTED = 'This Mac’s Sideboard app doesn’t send proof yet. Update Sideboard on the Mac.';
 
@@ -48,22 +44,19 @@ function pair(value: unknown): PhoneProofPair[] {
   return [{ label, title: text(row.title) || label, at, ...(before ? { before } : {}), ...(after ? { after } : {}) }];
 }
 
-/** A `proof` reply from the Mac, or undefined for any other op. */
+/** A `proof` reply from the Mac, or undefined for any other op. The Mac always sends both buttons' wording. */
 export function proofFromPhoneReply(control: object): PhoneProof | undefined {
   const record = control as Record<string, unknown>;
   if (record.op !== 'proof') return undefined;
   const chatId = text(record.chatId);
-  if (!chatId) return undefined;
-  return {
-    chatId,
-    pairs: Array.isArray(record.pairs) ? record.pairs.flatMap(pair) : [],
-    approveText: text(record.approveText) || APPROVE_FALLBACK,
-    sendBackLead: text(record.sendBackLead) || SEND_BACK_FALLBACK,
-    loading: false,
-  };
+  const approveText = text(record.approveText);
+  const sendBackLead = text(record.sendBackLead);
+  if (!chatId || !approveText || !sendBackLead) return undefined;
+  const pairs = Array.isArray(record.pairs) ? record.pairs.flatMap(pair) : [];
+  return { chatId, pairs, approveText, sendBackLead, loading: false };
 }
 
-/** Same as phoneProofSendBackText in core: the lead, a blank line, the note. Empty note sends nothing. */
+/** Send back prompt: the Mac's lead line, a blank line, the note. Empty note sends nothing. */
 export function proofSendBackText(lead: string, note: string): string {
   const body = note.trim();
   return body ? `${lead}\n\n${body}` : '';

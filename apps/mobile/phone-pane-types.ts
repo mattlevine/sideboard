@@ -70,3 +70,11 @@ export function emptyChangesNote(
   if (commitSha) return 'No changes in this commit';
   return `No changes vs ${base || 'the branch base'}`;
 }
+
+/** The Mac's reply when it has no handler for an op: its Sideboard app is older than this phone's. */
+export const PHONE_OP_UNSUPPORTED = 'invalid phone command';
+
+/** What a tab shows for an error: the Mac's message, or `unsupported` when that Mac is too old for the tab. */
+export function macErrorNote(raw: string, unsupported: string): string {
+  return raw === PHONE_OP_UNSUPPORTED ? unsupported : raw;
+}

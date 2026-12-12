@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 type Listener = (url: string | null) => void;
 
 const values = new Map<string, string | null>();
@@ -38,4 +40,30 @@ export function watchImage(key: string, listener: Listener): () => void {
 /** True when the Mac said the file is no longer in that worktree. */
 export function isImageMissing(key: string): boolean {
   return missing.has(key);
+}
+
+/**
+ * A worktree image the Mac sends over `media`. `url` is undefined until it answers, null when it could not.
+ * Asks once `load` is true and nothing is cached. `missing` means the file is gone from the worktree.
+ */
+export function useMacImage(
+  chatId: string,
+  path: string | undefined,
+  load: boolean,
+  onRequest: ((path: string) => void) | undefined,
+): { url: string | null | undefined; missing: boolean } {
+  const key = path ? imageCacheKey(chatId, path) : '';
+  const [url, setUrl] = useState<string | null | undefined>(() => (key ? peekImage(key) : null));
+  useEffect(() => {
+    if (!key) {
+      setUrl(null);
+      return;
+    }
+    setUrl(peekImage(key));
+    return watchImage(key, setUrl);
+  }, [key]);
+  useEffect(() => {
+    if (key && path && load && peekImage(key) === undefined) onRequest?.(path);
+  }, [key, path, load, onRequest]);
+  return { url, missing: key ? isImageMissing(key) : false };
 }
