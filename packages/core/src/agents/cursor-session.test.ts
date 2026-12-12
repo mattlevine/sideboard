@@ -1,6 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  CURSOR_SLEEP_GAP_MS,
   CURSOR_STREAM_IDLE_MS,
+  CURSOR_STREAM_IDLE_POLL_MS,
   cursorDisallowedTools,
   cursorErrorMessage,
   cursorSendOptions,
@@ -254,5 +256,89 @@ describe('iterateUntilIdle', () => {
 
   it('exports a multi-minute default', () => {
     expect(CURSOR_STREAM_IDLE_MS).toBe(180_000);
+    expect(CURSOR_SLEEP_GAP_MS).toBeLessThan(CURSOR_STREAM_IDLE_MS);
+    expect(CURSOR_STREAM_IDLE_POLL_MS * 2).toBeLessThan(CURSOR_SLEEP_GAP_MS);
+  });
+});
+
+describe('iterateUntilIdle across sleep', () => {
+  // Fake timers: Date.now() and setTimeout move together, like Node on macOS
+  // (libuv reads mach_continuous_time, so both count time asleep).
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /**
+   * Iterate a stream that yields 'a', then stays silent until release().
+   * `done` settles when the guard ends it or the stream finishes.
+   */
+  function start(activity: { at: number } = { at: Date.now() }) {
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    async function* src() {
+      yield 'a';
+      await gate;
+      yield 'b';
+    }
+    const idle = vi.fn();
+    const out: string[] = [];
+    const done = (async () => {
+      for await (const n of iterateUntilIdle(src(), CURSOR_STREAM_IDLE_MS, idle, activity)) out.push(n);
+    })();
+    return { idle, out, done, release, activity };
+  }
+
+  /** Lid closed: wall clock and timers jump together, no poll runs in between. */
+  async function sleepFor(ms: number): Promise<void> {
+    vi.setSystemTime(Date.now() + ms);
+    await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_POLL_MS);
+  }
+
+  it('does not count time asleep as idle', async () => {
+    const { idle, out, done, release } = start();
+    await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS - 30_000);
+    await sleepFor(2 * 60 * 60_000);
+    // Awake again: a fresh window, so another 2.5 minutes of quiet is fine.
+    await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS - 30_000);
+    expect(idle).not.toHaveBeenCalled();
+    release();
+    await done;
+    expect(out).toEqual(['a', 'b']);
+    expect(idle).not.toHaveBeenCalled();
+  });
+
+  it('still ends a stream that stays silent for the full window while awake', async () => {
+    const { idle, out, done } = start();
+    await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS - CURSOR_STREAM_IDLE_POLL_MS);
+    expect(idle).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_POLL_MS);
+    await done;
+    expect(out).toEqual(['a']);
+    expect(idle).toHaveBeenCalledOnce();
+  });
+
+  it('still ends a silent stream after waking from sleep', async () => {
+    const { idle, done } = start();
+    await sleepFor(60 * 60_000);
+    expect(idle).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS);
+    await done;
+    expect(idle).toHaveBeenCalledOnce();
+  });
+
+  it('counts idle from the last activity bump, not the last poll', async () => {
+    const { idle, done, activity } = start();
+    await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS - 5_000);
+    activity.at = Date.now(); // e.g. wait_for_job progress
+    await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS - 5_000);
+    expect(idle).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await done;
+    expect(idle).toHaveBeenCalledOnce();
   });
 });

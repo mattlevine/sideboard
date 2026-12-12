@@ -8,6 +8,7 @@ import { deriveTaskState, userRepliedAfterAgent, type TurnResult } from './task-
 import { lastActivityAtForWait } from '../mcp/wait-for-turn.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { crashContinueCountAfterRespawn } from '../agents/cursor-stream-cutoff.js';
 import { pushTurnStderr, summarizeTurnStderr, formatTurnExitError, fallbackTurnFailDetail, formatAgentErrorContinuePrompt, looksLikeAgentFailureMessage, looksLikeInvalidAgentSession, looksLikeV8Oom, nextCrashContinueCount, shouldFeedErrorBackToAgent, shouldRetryCodexPluginIsolate, shouldRetryFailedAgentTurn, turnFailChatText } from '../agents/error-detail.js';
 import { resolveGitDirsForLockRecovery } from '../git/run.js';
 import { clearStaleIndexLocks } from '../git/stale-lock.js';
@@ -953,31 +954,26 @@ export class Orchestrator {
   /**
    * Cursor-style recovery: after a runner crash, feed the error back as the
    * next prompt so the same agent can continue instead of sitting on lastError.
+   * True only when this call queued a resume — a parked thread has used its
+   * resumes (`crashContinued` is still set) and its parent must hear about it.
    */
   private maybeEnqueueCrashContinue(
     threadId: string,
     opts: { detail: string; assistantText: string; partsCount: number },
-  ): void {
-    if (this.haltDrain.has(threadId)) return;
-    if (
-      !shouldFeedErrorBackToAgent({
-        detail: opts.detail,
-        assistantText: opts.assistantText,
-        partsCount: opts.partsCount,
-      })
-    ) {
-      return;
-    }
+  ): boolean {
+    if (this.haltDrain.has(threadId)) return false;
+    if (!shouldFeedErrorBackToAgent(opts)) return false;
     const resumeCount = nextCrashContinueCount(opts.detail, this.crashContinued.get(threadId) ?? 0);
-    if (resumeCount == null) return;
+    if (resumeCount == null) return false;
     const thread = readThread(threadId);
-    if (!thread || thread.status === 'archived') return;
+    if (!thread || thread.status === 'archived') return false;
     this.crashContinued.set(threadId, resumeCount);
     const prompt = formatAgentErrorContinuePrompt(opts.detail);
     const next = prependQueuedItem(thread.queue, thread.queueAttachments, prompt);
     updateThread(threadId, next);
     this.emit({ type: 'queue_changed', threadId, queue: next.queue });
     this.haltDrain.delete(threadId);
+    return true;
   }
 
   /** Queue a continue when a turn promised a later report or left a detached job running. */
@@ -1908,10 +1904,9 @@ export class Orchestrator {
           event: { type: 'stderr', data: retryNote },
         });
         const retryThread = this.requireThread(threadId);
-        const prior = retryThread.messages.slice(0, -1);
-        const retrySeed = isBrightsy
-          ? buildBrightsySessionSeed(prior)
-          : buildSessionSeed(prior);
+        const respawnCount = crashContinueCountAfterRespawn(retryThread.agent, this.crashContinued.get(threadId) ?? 0);
+        if (respawnCount != null) this.crashContinued.set(threadId, respawnCount);
+        const retrySeed = (isBrightsy ? buildBrightsySessionSeed : buildSessionSeed)(retryThread.messages.slice(0, -1));
         const retryPrefix = [
           coordinatorDirective,
           worktreeDirective,
@@ -2071,7 +2066,7 @@ export class Orchestrator {
           const failedOver = await isolateQuotaFailover(() =>
             this.maybeHandleOrchestrationQuotaFailover(threadId, blob),
           );
-          this.maybeEnqueueCrashContinue(threadId, {
+          const crashContinued = this.maybeEnqueueCrashContinue(threadId, {
             detail: detail || failDetail,
             assistantText: chatText,
             partsCount: parts.length,
@@ -2079,7 +2074,7 @@ export class Orchestrator {
           if (
             shouldNotifyParentAfterTurnError({
               quotaFailoverHandled: failedOver,
-              crashContinued: this.crashContinued.has(threadId),
+              crashContinued,
             })
           ) {
             const failed = readThread(threadId);
@@ -2109,7 +2104,7 @@ export class Orchestrator {
         const failedOver = await isolateQuotaFailover(() =>
           this.maybeHandleOrchestrationQuotaFailover(threadId, message),
         );
-        this.maybeEnqueueCrashContinue(threadId, {
+        const crashContinued = this.maybeEnqueueCrashContinue(threadId, {
           detail: message,
           assistantText: '',
           partsCount: 0,
@@ -2117,7 +2112,7 @@ export class Orchestrator {
         if (
           shouldNotifyParentAfterTurnError({
             quotaFailoverHandled: failedOver,
-            crashContinued: this.crashContinued.has(threadId),
+            crashContinued,
           })
         ) {
           const failed = readThread(threadId);

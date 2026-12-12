@@ -160,6 +160,23 @@ export function withCursorLocalHangGuards<T extends Record<string, unknown>>(
  */
 export const CURSOR_STREAM_IDLE_MS = 180_000;
 
+/** How often the idle guard samples the clock while the stream is silent. */
+export const CURSOR_STREAM_IDLE_POLL_MS = 10_000;
+
+/**
+ * A gap this long between two polls means the process was suspended — the Mac
+ * slept with the lid closed. Node's clocks and timers do not pause for sleep on
+ * macOS (libuv `uv_hrtime` reads `mach_continuous_time`, so `Date.now()`,
+ * `performance.now()`, and `setTimeout` all count it), so the guard cannot
+ * pick a sleep-free clock. It restarts the idle count on wake instead.
+ */
+export const CURSOR_SLEEP_GAP_MS = 60_000;
+
+/**
+ * Yield from `iterable` until it ends or stays silent for `idleMs` of awake
+ * time. `activity.at` lets the caller report progress that is not a stream
+ * item (onDelta, RPC progress). Time the Mac spent asleep never counts.
+ */
 export async function* iterateUntilIdle<T>(
   iterable: AsyncIterable<T>,
   idleMs: number,
@@ -167,36 +184,53 @@ export async function* iterateUntilIdle<T>(
   activity?: { at: number },
 ): AsyncGenerator<T> {
   const iterator = iterable[Symbol.asyncIterator]();
-  const bump = (): void => {
-    if (activity) activity.at = Date.now();
-  };
+  // One handler per item, not one per poll: a long quiet tool polls often.
+  const nextItem = () =>
+    iterator.next().then((result) => ({ kind: 'item' as const, result }));
+  let idle = 0;
+  let last = Date.now();
+  let seenAt = activity?.at;
   try {
-    let pending = iterator.next();
+    let item = nextItem();
     while (true) {
-      const waitMs = activity
-        ? Math.max(0, idleMs - (Date.now() - activity.at))
-        : idleMs;
-      let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      const waitMs = Math.max(1, Math.min(CURSOR_STREAM_IDLE_POLL_MS, idleMs - idle));
+      let pollTimer: ReturnType<typeof setTimeout> | undefined;
       const raced = await Promise.race([
-        pending.then((result) => ({ kind: 'item' as const, result })),
-        new Promise<{ kind: 'idle' }>((resolve) => {
-          idleTimer = setTimeout(() => resolve({ kind: 'idle' }), waitMs);
-          idleTimer.unref?.();
+        item,
+        new Promise<{ kind: 'poll' }>((resolve) => {
+          pollTimer = setTimeout(() => resolve({ kind: 'poll' }), waitMs);
+          pollTimer.unref?.();
         }),
       ]);
-      if (idleTimer) clearTimeout(idleTimer);
-      if (raced.kind === 'idle') {
-        if (activity && Date.now() - activity.at < idleMs) {
+      if (pollTimer) clearTimeout(pollTimer);
+      if (raced.kind === 'poll') {
+        const t = Date.now();
+        const gap = t - last;
+        last = t;
+        if (gap >= CURSOR_SLEEP_GAP_MS) {
+          // Woke from sleep: give the stream a fresh window to reconnect.
+          idle = 0;
+          seenAt = activity?.at;
           continue;
         }
+        if (activity && activity.at !== seenAt) {
+          seenAt = activity.at;
+          idle = Math.min(Math.max(0, gap), Math.max(0, t - activity.at));
+        } else {
+          idle += Math.max(0, gap);
+        }
+        if (idle < idleMs) continue;
         onIdle?.();
         void iterator.return?.();
         return;
       }
       if (raced.result.done) return;
-      bump();
+      if (activity) activity.at = Date.now();
       yield raced.result.value;
-      pending = iterator.next();
+      idle = 0;
+      last = Date.now();
+      seenAt = activity?.at;
+      item = nextItem();
     }
   } catch (err) {
     void iterator.return?.();
