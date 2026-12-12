@@ -296,7 +296,6 @@ import {
   orchestratorSessionPoisonedByBuiltins,
 } from '../store/global-workspace.js';
 import { releaseCaffeinateHoldForThread } from '../store/caffeinate-hold.js';
-import { listEvidencePairs, type EvidencePair } from '../computer-use/evidence.js';
 import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
 import { markPeerNotesDelivered, peekPeerNotesForTurn } from './peer-notes.js';
@@ -3075,13 +3074,6 @@ export class Orchestrator {
   async listFiles(threadRef: string): Promise<string[]> {
     const thread = this.requireThread(threadRef);
     return listWorktreeFiles(thread.worktreePath);
-  }
-
-  /** Newest before/after pairs of the window under test (Proof tab). */
-  async listEvidence(threadRef: string): Promise<EvidencePair[]> {
-    const thread = this.requireThread(threadRef);
-    if (isGlobalThread(thread)) return [];
-    return listEvidencePairs(thread.worktreePath);
   }
 
   async statPath(

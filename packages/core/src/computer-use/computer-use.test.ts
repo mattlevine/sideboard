@@ -65,6 +65,8 @@ function runner(): ComputerUseRunner & {
     scroll: vi.fn(async (x: number, y: number, dx: number, dy: number) => {
       scrolls.push([x, y, dx, dy]);
     }),
+    findWindow: vi.fn(async () => null),
+    captureWindow: vi.fn(async () => capture),
   };
 }
 
@@ -284,7 +286,7 @@ describe('capture (before/after evidence)', () => {
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.error).toMatch(/No on-screen Electron window/);
     expect(captured).toEqual([]);
-    expect(listEvidencePairs(cwd)).toEqual([]);
+    expect(await listEvidencePairs(cwd)).toEqual([]);
   });
 
   it('is off with the Advanced setting', async () => {

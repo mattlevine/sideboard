@@ -9,6 +9,7 @@ import {
   listEvidencePairs,
   pairEvidence,
   parseEvidenceFileName,
+  threadEvidence,
   type EvidenceShot,
 } from './evidence.js';
 
@@ -28,6 +29,7 @@ describe('evidence storage', () => {
     const wt = mkdtempSync(join(tmpdir(), 'evidence-'));
     const file = evidenceFile(wt, 'Proof tab', 'before', 1765400000000);
     expect(file.relative).toBe('.context/evidence/1765400000000-proof-tab-before.png');
+    expect(file.label).toBe('proof-tab');
     expect(file.absolute).toBe(join(wt, '.context', 'evidence', '1765400000000-proof-tab-before.png'));
     expect(parseEvidenceFileName('1765400000000-proof-tab-before.png')).toEqual({
       at: 1765400000000,
@@ -76,9 +78,9 @@ describe('pairEvidence', () => {
 });
 
 describe('listEvidencePairs', () => {
-  it('reads the folder, skips other files, and caps the list', () => {
+  it('reads the folder, skips other files, and caps the list', async () => {
     const wt = mkdtempSync(join(tmpdir(), 'evidence-'));
-    expect(listEvidencePairs(wt)).toEqual([]);
+    expect(await listEvidencePairs(wt)).toEqual([]);
     const dir = join(wt, EVIDENCE_DIR);
     mkdirSync(dir, { recursive: true });
     for (const name of [
@@ -90,9 +92,18 @@ describe('listEvidencePairs', () => {
     ]) {
       writeFileSync(join(dir, name), '');
     }
-    const pairs = listEvidencePairs(wt);
+    const pairs = await listEvidencePairs(wt);
     expect(pairs.map((p) => p.label)).toEqual(['b', 'a']);
     expect(pairs[1].after?.path).toBe('.context/evidence/1765400001000-a-after.png');
-    expect(listEvidencePairs(wt, 1)).toHaveLength(1);
+    expect(await listEvidencePairs(wt, 1)).toHaveLength(1);
+  });
+
+  it('lists a chat worktree, none for the global workspace, and throws for an unknown chat', async () => {
+    const wt = mkdtempSync(join(tmpdir(), 'evidence-'));
+    mkdirSync(join(wt, EVIDENCE_DIR), { recursive: true });
+    writeFileSync(join(wt, EVIDENCE_DIR, '1765400000000-a-before.png'), '');
+    expect(await threadEvidence({ repoPath: '/repo', worktreePath: wt }, 't1')).toHaveLength(1);
+    expect(await threadEvidence({ repoPath: '__global__', worktreePath: wt }, 'g')).toEqual([]);
+    await expect(threadEvidence(null, 'gone')).rejects.toThrow('Thread not found: gone');
   });
 });

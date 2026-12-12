@@ -9,7 +9,7 @@ import {
   AGENT_RPC_CLAUDE_SDK_TOOL_TIMEOUT_MS,
 } from '../agent-rpc/protocol.js';
 import type { AgentRpcConnect } from '../agent-rpc/metadata.js';
-import { COMPUTER_USE_ACTIONS, COMPUTER_USE_CAPTURE_FIELDS } from '../computer-use/computer-use.js';
+import { COMPUTER_USE_ACTIONS, COMPUTER_USE_CAPTURE_ZOD } from '../computer-use/computer-use.js';
 
 type ToolFn = (
   name: string,
@@ -83,12 +83,7 @@ export function createClaudePilotSdkServer(
           modifiers: z.array(z.string()).optional().describe('command, shift, option, control'),
           dx: z.number().optional().describe('Horizontal scroll in points. Positive is right'),
           dy: z.number().optional().describe('Vertical scroll in points. Positive is down'),
-          evidence: z
-            .enum(['before', 'after'])
-            .optional()
-            .describe(COMPUTER_USE_CAPTURE_FIELDS.evidence),
-          label: z.string().optional().describe(COMPUTER_USE_CAPTURE_FIELDS.label),
-          window: z.string().optional().describe(COMPUTER_USE_CAPTURE_FIELDS.window),
+          ...COMPUTER_USE_CAPTURE_ZOD,
         },
         async (args) => textResult(await exec.computer_use(args as Record<string, unknown>)),
       ),

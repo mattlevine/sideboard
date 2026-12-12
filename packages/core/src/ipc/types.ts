@@ -27,7 +27,7 @@ import type {
   WorktreeDirtyStat,
   AcpHarnessId,
 } from '../types/thread.js';
-import type { EvidencePair } from '../computer-use/evidence.js';
+import type { WorktreeFilesIpc } from './worktree-files-api.js';
 import type { McpUiIpc } from './mcp-ui-api.js';
 import type { WindowDragIpc } from './window-drag-api.js';
 import type { ThinkingEffort } from '../types/thinking-effort.js';
@@ -90,7 +90,7 @@ import type { WorktreeOpener, WorktreeOpenerId } from './worktree-opener.js';
 export type { WorktreeOpener, WorktreeOpenerId };
 export interface IpcApi
   extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc, HistorySearchIpc,
-    ListenersIpc, WindowDragIpc {
+    ListenersIpc, WindowDragIpc, WorktreeFilesIpc {
   detectAgents(): Promise<AgentStatus[]>;
   /** Install recipe + docs for Settings → Agents. */
   getAgentSetupInfo(agent: AgentKind): Promise<AgentSetupInfo>;
@@ -432,35 +432,6 @@ export interface IpcApi
   }): Promise<{ stack: PrStack; threads: Thread[] }>;
   /** PR description / reviews for the Review tab. */
   getPrDetails(threadRef: string): Promise<PrDetails | null>;
-  listFiles(threadRef: string): Promise<string[]>;
-  /** Newest before/after window captures under `.context/evidence/` (Proof tab). */
-  listEvidence(threadRef: string): Promise<EvidencePair[]>;
-  /** Classify a worktree path so chat links can preview files or reveal folders. */
-  statPath(threadRef: string, relativePath: string): Promise<'file' | 'dir' | 'missing'>;
-  readFile(
-    threadRef: string,
-    relativePath: string,
-    tail?: boolean,
-  ): Promise<{
-    path: string;
-    content: string;
-    truncated: boolean;
-    binary: boolean;
-    encoding: 'utf8' | 'base64';
-  }>;
-  /** Full file bytes (base64) for CMS / file-manager upload from worktree paths. */
-  readFileForUpload(
-    threadRef: string,
-    relativePath: string,
-  ): Promise<{ path: string; contentBase64: string; size: number }>;
-  writeFile(threadRef: string, relativePath: string, content: string): Promise<{ path: string }>;
-  /** Watch the open file in the worktree; replaces any previous watch. */
-  watchOpenFile(threadRef: string, relativePath: string): Promise<void>;
-  unwatchOpenFile(): Promise<void>;
-  /** Fired when the watched open file changes on disk. */
-  onOpenFileChanged(
-    listener: (payload: { threadRef: string; path: string }) => void,
-  ): () => void;
   listSkills(threadRef: string): Promise<
     Array<{
       id: string;

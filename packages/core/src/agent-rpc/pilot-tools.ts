@@ -3,6 +3,7 @@ import {
   COMPUTER_USE_CAPTURE_FIELDS,
   COMPUTER_USE_DESCRIPTION,
 } from '../computer-use/computer-use.js';
+import { EVIDENCE_SIDES } from '../computer-use/evidence.js';
 import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
 import { AgentRpcClient } from './client.js';
 import {
@@ -120,7 +121,7 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
       dy: { type: 'number', description: 'Vertical scroll in points. Positive is down' },
       evidence: {
         type: 'string',
-        enum: ['before', 'after'],
+        enum: [...EVIDENCE_SIDES],
         description: COMPUTER_USE_CAPTURE_FIELDS.evidence,
       },
       label: { type: 'string', description: COMPUTER_USE_CAPTURE_FIELDS.label },

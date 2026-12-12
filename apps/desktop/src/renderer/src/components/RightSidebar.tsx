@@ -95,6 +95,11 @@ interface Props {
 }
 
 type UpperTab = 'changes' | 'files' | 'checks' | 'proof';
+
+/** Identity of a Proof list: every capture path, in order. */
+function evidenceKey(pairs: EvidencePair[]): string {
+  return pairs.map((p) => `${p.before?.path ?? ''}|${p.after?.path ?? ''}`).join('\n');
+}
 type LowerTab = 'setup' | 'run' | 'terminal';
 
 export interface RightSidebarFocus {
@@ -701,24 +706,23 @@ export function RightSidebar({
   }, [thread.id, upper]);
 
   // Before/after window captures (computer_use capture). Re-read after a turn moves, debounced
-  // like the diff, so the Proof tab appears once the first capture lands.
+  // like the diff, so the Proof tab appears once the first capture lands. Same paths: no re-render.
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void window.sideboard
         .listEvidence(thread.id)
+        .catch(() => [])
         .then((pairs) => {
-          if (!cancelled) setEvidence(pairs);
-        })
-        .catch(() => {
-          if (!cancelled) setEvidence([]);
+          if (cancelled) return;
+          setEvidence((prev) => (evidenceKey(prev) === evidenceKey(pairs) ? prev : pairs));
         });
     }, 400);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [thread.id, thread.updatedAt, thread.status, upper]);
+  }, [thread.id, thread.updatedAt, thread.status]);
 
   const loadPrChecks = useCallback(async () => {
     const forWorktree = worktreeKey;

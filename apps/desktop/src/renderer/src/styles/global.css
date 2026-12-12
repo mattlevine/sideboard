@@ -10459,11 +10459,6 @@ button.linkish:hover {
   max-height: calc(90vh - 110px);
 }
 
-.proof-compare-loading {
-  aspect-ratio: 16 / 10;
-  border-radius: var(--radius-xs);
-  background: var(--bg);
-}
 
 .proof-shot-empty {
   display: flex;
@@ -10478,26 +10473,10 @@ button.linkish:hover {
   border-radius: var(--radius-xs);
 }
 
-.proof-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+/* The Changes empty state, a little tighter and centered. */
+.changes-git-empty.proof-empty {
   gap: 10px;
-  padding: 48px 24px;
   text-align: center;
-}
-
-.proof-empty p {
-  margin: 0;
-  font-size: var(--text-md);
-  color: var(--text);
-}
-
-.proof-empty .thread-meta {
-  max-width: 260px;
-  line-height: 1.4;
 }
 
 .changes-git-empty {

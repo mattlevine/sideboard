@@ -45,6 +45,11 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+function sendPng(res: ServerResponse, shot: { png: Buffer; scale: number }): void {
+  res.writeHead(200, { 'content-type': 'image/png', 'x-sideboard-scale': String(shot.scale) });
+  res.end(shot.png);
+}
+
 /**
  * Localhost bridge so the MCP process can ask the Electron app to post
  * CGEvents. The token file is mode 0600. Bind is 127.0.0.1 only.
@@ -102,12 +107,7 @@ async function handle(
       return;
     }
     if (req.url === '/v1/screenshot') {
-      const shot = await handlers.capturePng();
-      res.writeHead(200, {
-        'content-type': 'image/png',
-        'x-sideboard-scale': String(shot.scale),
-      });
-      res.end(shot.png);
+      sendPng(res, await handlers.capturePng());
       return;
     }
     if (req.url === '/v1/window') {
@@ -116,12 +116,7 @@ async function handle(
         sendJson(res, 400, { error: 'invalid window' });
         return;
       }
-      const shot = await handlers.captureWindowPng(win);
-      res.writeHead(200, {
-        'content-type': 'image/png',
-        'x-sideboard-scale': String(shot.scale),
-      });
-      res.end(shot.png);
+      sendPng(res, await handlers.captureWindowPng(win));
       return;
     }
     if (req.url !== '/v1/event') {

@@ -1,5 +1,8 @@
-import { mkdirSync, readdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isGlobalThread } from '../store/orchestrator-thread.js';
+import type { Thread } from '../types/thread.js';
 
 /**
  * Before/after captures of the window under test. They live under the
@@ -33,7 +36,7 @@ const LABEL_MAX = 40;
 const FILE_RE = /^(\d{10,16})-([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)-(before|after)\.png$/;
 
 export function isEvidenceSide(value: unknown): value is EvidenceSide {
-  return value === 'before' || value === 'after';
+  return EVIDENCE_SIDES.includes(value as EvidenceSide);
 }
 
 /** Kebab-case name of the surface under test. A before and an after pair on it. */
@@ -47,10 +50,6 @@ export function evidenceLabel(raw: unknown): string {
   return slug || DEFAULT_LABEL;
 }
 
-export function evidenceFileName(label: string, side: EvidenceSide, at: number): string {
-  return `${Math.trunc(at)}-${evidenceLabel(label)}-${side}.png`;
-}
-
 export function parseEvidenceFileName(
   name: string,
 ): { label: string; side: EvidenceSide; at: number } | null {
@@ -61,17 +60,18 @@ export function parseEvidenceFileName(
   return { at, label: m[2], side: m[3] as EvidenceSide };
 }
 
-/** Absolute path for a new capture. Creates the folder. */
+/** Paths for a new capture, and its slugged label. Creates the folder. */
 export function evidenceFile(
   worktreePath: string,
-  label: string,
+  rawLabel: unknown,
   side: EvidenceSide,
   at: number,
-): { absolute: string; relative: string } {
+): { absolute: string; relative: string; label: string } {
+  const label = evidenceLabel(rawLabel);
   const dir = join(worktreePath, EVIDENCE_DIR);
   mkdirSync(dir, { recursive: true });
-  const name = evidenceFileName(label, side, at);
-  return { absolute: join(dir, name), relative: `${EVIDENCE_DIR}/${name}` };
+  const name = `${Math.trunc(at)}-${label}-${side}.png`;
+  return { absolute: join(dir, name), relative: `${EVIDENCE_DIR}/${name}`, label };
 }
 
 /**
@@ -87,33 +87,22 @@ export function pairEvidence(shots: EvidenceShot[]): EvidencePair[] {
   const pairs: EvidencePair[] = [];
   for (const shot of sorted) {
     let pair = open.get(shot.label);
-    if (shot.side === 'before') {
-      if (pair && !pair.after) {
-        pair.before = shot;
-        pair.at = shot.at;
-        continue;
-      }
-      pair = { label: shot.label, before: shot, after: null, at: shot.at };
-      open.set(shot.label, pair);
-      pairs.push(pair);
-      continue;
-    }
-    if (!pair) {
+    if (!pair || (shot.side === 'before' && pair.after)) {
       pair = { label: shot.label, before: null, after: null, at: shot.at };
       open.set(shot.label, pair);
       pairs.push(pair);
     }
-    pair.after = shot;
+    pair[shot.side] = shot;
     pair.at = shot.at;
   }
   return pairs.sort((a, b) => b.at - a.at);
 }
 
 /** Newest pairs first, at most `limit`. A missing folder is no evidence. */
-export function listEvidencePairs(worktreePath: string, limit = 6): EvidencePair[] {
+export async function listEvidencePairs(worktreePath: string, limit = 6): Promise<EvidencePair[]> {
   let names: string[];
   try {
-    names = readdirSync(join(worktreePath, EVIDENCE_DIR));
+    names = await readdir(join(worktreePath, EVIDENCE_DIR));
   } catch {
     return [];
   }
@@ -124,3 +113,13 @@ export function listEvidencePairs(worktreePath: string, limit = 6): EvidencePair
   }
   return pairEvidence(shots).slice(0, Math.max(0, limit));
 }
+
+/** Proof tab (IPC `listEvidence`): a chat's worktree pairs. The global workspace has none. */
+export async function threadEvidence(
+  thread: Pick<Thread, 'repoPath' | 'worktreePath'> | null,
+  ref: string,
+): Promise<EvidencePair[]> {
+  if (!thread) throw new Error(`Thread not found: ${ref}`);
+  return isGlobalThread(thread) ? [] : listEvidencePairs(thread.worktreePath);
+}
+

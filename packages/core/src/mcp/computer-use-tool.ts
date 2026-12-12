@@ -2,7 +2,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   COMPUTER_USE_ACTIONS,
-  COMPUTER_USE_CAPTURE_FIELDS,
+  COMPUTER_USE_ACTIONS_TEXT,
+  COMPUTER_USE_CAPTURE_ZOD,
   COMPUTER_USE_DESCRIPTION,
   macosComputerUseRunner,
   performComputerUse,
@@ -19,7 +20,7 @@ export function registerComputerUseTool(server: McpServer, catalog: Set<string>)
     {
       action: z
         .enum(COMPUTER_USE_ACTIONS)
-        .describe('screenshot, capture, click, type, key, or scroll'),
+        .describe(COMPUTER_USE_ACTIONS_TEXT),
       x: z.number().optional().describe('Screen x in points, not PNG pixels, for click and scroll'),
       y: z.number().optional().describe('Screen y in points, not PNG pixels, for click and scroll'),
       text: z.string().optional().describe('Text to type'),
@@ -30,9 +31,7 @@ export function registerComputerUseTool(server: McpServer, catalog: Set<string>)
       modifiers: z.array(z.string()).optional().describe('command, shift, option, control'),
       dx: z.number().optional().describe('Horizontal scroll in points. Positive is right'),
       dy: z.number().optional().describe('Vertical scroll in points. Positive is down'),
-      evidence: z.enum(['before', 'after']).optional().describe(COMPUTER_USE_CAPTURE_FIELDS.evidence),
-      label: z.string().optional().describe(COMPUTER_USE_CAPTURE_FIELDS.label),
-      window: z.string().optional().describe(COMPUTER_USE_CAPTURE_FIELDS.window),
+      ...COMPUTER_USE_CAPTURE_ZOD,
     },
     async (args) => {
       const result = await performComputerUse({
