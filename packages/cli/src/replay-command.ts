@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -6,7 +7,10 @@ import chalk from 'chalk';
 import type { Command } from 'commander';
 import {
   REPLAY_AGENT_NAMES,
+  REPLAY_OUT_DIR,
+  REPLAY_STORES_DIR,
   REPLAY_TASKS_DIR,
+  buildReplayHeadCli,
   builtMcpEntry,
   createOrchestratorReplayHarness,
   formatReplayCompareTable,
@@ -29,9 +33,6 @@ import {
   type PromptBudgetTotal,
   type ReplayRunFile,
 } from '@sideboard-ai/core';
-
-/** Each run's own store, under the suite checkout: `.context/replay/stores/<stamp>/`. */
-const STORES_DIR = join('.context', 'replay', 'stores');
 
 /** The built core this CLI imports (`packages/core/dist`); its MCP server is the one agents get. */
 function coreDistDir(): string {
@@ -140,7 +141,7 @@ async function replayStoresToRemove(runs: string[], all: { repo: string } | null
     stores.push(store.dir);
   }
   if (all) {
-    const dir = join(await suiteRoot(all.repo), STORES_DIR);
+    const dir = join(await suiteRoot(all.repo), REPLAY_STORES_DIR);
     for (const name of existsSync(dir) ? readdirSync(dir) : []) {
       const path = join(dir, name);
       try {
@@ -185,6 +186,21 @@ async function removeReplayStore(store: string): Promise<number> {
     console.log(chalk.dim(`Removed store ${store}`));
   }
   return left.length;
+}
+
+/** Set on the `replay compare` process started after the head build. */
+const HEAD_BUILT_ENV = 'SIDEBOARD_REPLAY_COMPARE_HEAD_BUILT';
+
+/** Run this same command again in a new process (same node flags and args); resolves with its exit code. */
+function rerunWithHeadBuilt(): Promise<number> {
+  return new Promise((done, fail) => {
+    const child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+      stdio: 'inherit',
+      env: { ...process.env, [HEAD_BUILT_ENV]: '1' },
+    });
+    child.on('error', fail);
+    child.on('close', (code) => done(code ?? 1));
+  });
 }
 
 function oneLine(text: string, max: number): string {
@@ -240,7 +256,7 @@ export function registerReplayCommand(program: Command): void {
       const stamp = replayStamp(new Date().toISOString());
       const distDir = coreDistDir();
       const mcpEntry = builtMcpEntry(distDir);
-      const host = isolateReplayStore({ appData: join(suite, STORES_DIR, stamp), mcpEntry });
+      const host = isolateReplayStore({ appData: join(suite, REPLAY_STORES_DIR, stamp), mcpEntry });
       console.log(chalk.dim(`Store: ${host.appData} (turns run in this process, pid ${host.pid})`));
       if (host.desktopWasRunning) {
         console.log(chalk.dim('Sideboard.app is running; this replay keeps its turns out of the app.'));
@@ -280,10 +296,11 @@ export function registerReplayCommand(program: Command): void {
           ),
       });
 
-      const path = writeReplayRun(join(suite, '.context', 'replay'), runFile);
+      const path = writeReplayRun(join(suite, REPLAY_OUT_DIR), runFile);
       console.log('');
       console.log(formatReplayTable(runFile.results, runFile.summary));
       console.log('');
+      // `replay compare` reads the run file from this line (`replayRunFileFromLine`), on bases too.
       console.log(`Results: ${path}`);
 
       const left = runFile.results.filter((r) => r.worktreePath);
@@ -324,6 +341,15 @@ export function registerReplayCommand(program: Command): void {
         if (!selectReplayTasks(loadReplayTasks(join(suite, REPLAY_TASKS_DIR)), taskIds).length) {
           throw new Error(`No replay tasks in ${join(suite, REPLAY_TASKS_DIR)}`);
         }
+        const onLine = (line: string) => console.log(chalk.dim(line));
+        const headBuilt = process.env[HEAD_BUILT_ENV] === '1';
+        delete process.env[HEAD_BUILT_ENV];
+        if (!headBuilt) {
+          // The head build replaces the dist this process is running from, so
+          // the compare runs in a new process that loads the fresh build.
+          await buildReplayHeadCli(sourceRoot, suite, onLine);
+          process.exit(await rerunWithHeadBuilt());
+        }
         const { comparison, paths } = await runReplayCompare({
           sourceRoot,
           suite,
@@ -332,7 +358,7 @@ export function registerReplayCommand(program: Command): void {
           tasks: taskIds,
           repeat: opts.repeat,
           keep: Boolean(opts.keep),
-          onLine: (line) => console.log(chalk.dim(line)),
+          onLine,
         });
         console.log('');
         console.log(formatReplayCompareTable(comparison));
@@ -349,7 +375,7 @@ export function registerReplayCommand(program: Command): void {
     .command('rm')
     .description('Remove replay workspaces (folders and branches) and their store')
     .argument('[runs...]', 'run files (.context/replay/<time>.json) or store folders')
-    .option('--all', `every finished store in ${STORES_DIR}`)
+    .option('--all', `every finished store in ${REPLAY_STORES_DIR}`)
     .option('--repo <path>', 'repo path', process.cwd())
     .action(async (runs: string[], opts: { all?: boolean; repo: string }) => {
       if (!runs.length && !opts.all) throw new Error('Name a run file or store, or pass --all');

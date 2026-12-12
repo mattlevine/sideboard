@@ -9,7 +9,7 @@ import {
   replayCompareDelta,
   writeReplayComparison,
 } from './compare.js';
-import { replayRunFileFromOutput } from './compare-run.js';
+import { replayRunFileFromLine } from './compare-run.js';
 import { summarizeReplay } from './record.js';
 import type { ReplayResult, ReplayRunFile } from './types.js';
 
@@ -191,8 +191,9 @@ describe('replay compare output', () => {
 });
 
 describe('replay compare run file', () => {
-  it('reads the last Results line replay run prints', () => {
-    expect(replayRunFileFromOutput('Store: x\n\nResults: /a/b/2026.json\n\nReplay workspaces…')).toBe('/a/b/2026.json');
-    expect(replayRunFileFromOutput('no results')).toBeNull();
+  it('reads the run file from the Results line replay run prints', () => {
+    expect(replayRunFileFromLine('Results: /a/b/2026.json')).toBe('/a/b/2026.json');
+    expect(replayRunFileFromLine('  Results: /a/b/2026.json  ')).toBe('/a/b/2026.json');
+    expect(replayRunFileFromLine('Store: /a/stores/x')).toBeNull();
   });
 });

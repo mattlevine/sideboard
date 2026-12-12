@@ -1,22 +1,27 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { ensureAgentPath } from '../agents/path.js';
 import { git } from '../git/run.js';
+import { fetchOriginForWorktree, removeWorktree } from '../git/worktree.js';
+import { stripNestedElectronEnv } from '../hook/nested-electron-env.js';
+import { applyWorktreePkgCacheEnv } from '../hook/worktree-pkg-cache.js';
 import { compareReplayRuns, writeReplayComparison, type ReplayComparison } from './compare.js';
 import { replayStamp } from './record.js';
 import type { ReplayRunFile } from './types.js';
 
-/** Under the suite checkout: results, the base worktree, and each run's store. */
-const REPLAY_OUT_DIR = join('.context', 'replay');
-const STORES_DIR = join(REPLAY_OUT_DIR, 'stores');
+/** Under the suite checkout: run files, comparisons, and the base worktree. */
+export const REPLAY_OUT_DIR = join('.context', 'replay');
+/** Each run's own store: `.context/replay/stores/<time>/`. */
+export const REPLAY_STORES_DIR = join(REPLAY_OUT_DIR, 'stores');
 /** The CLI a built checkout runs (`packages/cli/dist/index.js`). */
 const CLI_ENTRY = join('packages', 'cli', 'dist', 'index.js');
 /** Only what `replay run` needs: the CLI and core (no desktop, no phone). */
 const CLI_FILTER = '@sideboard-ai/cli...';
 
 export interface ReplayCompareOptions {
-  /** This Sideboard source checkout: the head side, and where the base worktree comes from. */
+  /** This Sideboard source checkout: the head side (already built), and where the base worktree comes from. */
   sourceRoot: string;
   /** The checkout holding the suite (`replay/`) and the results (`.context/replay/`). Both sides run its tasks. */
   suite: string;
@@ -37,210 +42,184 @@ export interface ReplayCompareOutcome {
   paths: { json: string; markdown: string };
 }
 
-/** Run a command, streaming each output line with a prefix. Resolves with its exit code and stdout. */
-function stream(
-  cmd: string,
-  args: string[],
-  opts: { cwd: string; prefix: string; env?: NodeJS.ProcessEnv; onLine: (line: string) => void },
-): Promise<{ code: number; stdout: string }> {
+/** What every child of one compare shares. */
+interface CompareContext {
+  suite: string;
+  onLine: (line: string) => void;
+  /**
+   * No MCP entry from this process, so each side's CLI points its agents at its
+   * own built MCP server; no host Electron keys; the suite's worktree pnpm store
+   * (never `~/.pnpm-store`).
+   */
+  env: NodeJS.ProcessEnv;
+}
+
+function compareContext(suite: string, onLine: (line: string) => void): CompareContext {
   ensureAgentPath();
-  return new Promise((done, fail) => {
-    const child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    const pipe = (src: NodeJS.ReadableStream, keep: boolean) => {
-      let rest = '';
-      src.setEncoding('utf8');
-      src.on('data', (chunk: string) => {
-        if (keep) stdout += chunk;
-        const lines = (rest + chunk).split('\n');
-        rest = lines.pop() ?? '';
-        for (const l of lines) opts.onLine(`${opts.prefix}${l}`);
-      });
-      src.on('end', () => {
-        if (rest) opts.onLine(`${opts.prefix}${rest}`);
-      });
-    };
-    pipe(child.stdout, true);
-    pipe(child.stderr, false);
+  const env = stripNestedElectronEnv(process.env);
+  delete env.SIDEBOARD_MCP_ENTRY;
+  applyWorktreePkgCacheEnv(env, suite);
+  return { suite, onLine, env };
+}
+
+/** Run a command, passing each line of its stdout and stderr to `onLine`. Resolves with the exit code. */
+function stream(cmd: string, args: string[], cwd: string, ctx: CompareContext, onLine: (line: string) => void) {
+  return new Promise<number>((done, fail) => {
+    const child = spawn(cmd, args, { cwd, env: ctx.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const out of [child.stdout, child.stderr]) createInterface({ input: out, crlfDelay: Infinity }).on('line', onLine);
     child.on('error', fail);
-    child.on('close', (code) => done({ code: code ?? 1, stdout }));
+    child.on('close', (code) => done(code ?? 1));
   });
 }
 
-async function must(
-  label: string,
-  cmd: string,
-  args: string[],
-  opts: Parameters<typeof stream>[2],
-): Promise<string> {
-  const { code, stdout } = await stream(cmd, args, opts);
+function prefixed(ctx: CompareContext, prefix: string): (line: string) => void {
+  return (line) => ctx.onLine(`${prefix}${line}`);
+}
+
+async function must(label: string, cmd: string, args: string[], cwd: string, ctx: CompareContext, prefix: string) {
+  const code = await stream(cmd, args, cwd, ctx, prefixed(ctx, prefix));
   if (code !== 0) throw new Error(`${label} failed (exit ${code}): ${cmd} ${args.join(' ')}`);
-  return stdout;
 }
 
-/** `origin/main` → fetch `main` from `origin` first, so the base is current. Other refs are used as they are. */
-async function fetchRemoteRef(root: string, ref: string, onLine: (l: string) => void): Promise<void> {
-  const { stdout } = await git(['remote'], root, { timeoutMs: 10_000 });
-  const remote = stdout.split('\n').map((s) => s.trim()).find((r) => r && ref.startsWith(`${r}/`));
-  if (!remote) return;
-  const branch = ref.slice(remote.length + 1);
-  const res = await git(['fetch', '--quiet', remote, branch], root, { timeoutMs: 120_000, reject: false });
-  if (res.exitCode !== 0) onLine(`Could not fetch ${ref}; using the local ref. ${res.stderr.trim().split('\n')[0] ?? ''}`);
-}
-
-function storeNames(suite: string): Set<string> {
-  const dir = join(suite, STORES_DIR);
-  return new Set(existsSync(dir) ? readdirSync(dir) : []);
-}
-
-/** The `Results: <path>` line `replay run` prints last. */
-export function replayRunFileFromOutput(stdout: string): string | null {
-  const lines = stdout.split('\n').map((l) => /^Results: (.+\.json)\s*$/.exec(l.trim())?.[1]).filter(Boolean);
-  return lines.at(-1) ?? null;
+/** Install (base only) and build the CLI and core in `root`. */
+async function buildCli(ctx: CompareContext, name: string, root: string, install: boolean): Promise<void> {
+  const prefix = `${name} build │ `;
+  if (install) {
+    ctx.onLine(`Installing the ${name} build's CLI and core in ${root}`);
+    const args = ['install', '--frozen-lockfile', '--prefer-offline', '--filter', CLI_FILTER];
+    await must(`${name} install`, 'pnpm', args, root, ctx, prefix);
+  }
+  ctx.onLine(`Building the ${name} CLI and core`);
+  await must(`${name} build`, 'pnpm', ['--filter', CLI_FILTER, 'run', 'build'], root, ctx, prefix);
+  if (!existsSync(join(root, CLI_ENTRY))) throw new Error(`${name} build has no ${CLI_ENTRY}`);
 }
 
 /**
- * Env for a side's `replay run`: no MCP entry from this process, so that side's
- * CLI points its agents at its own built MCP server. A pnpm store in the
- * suite's worktree cache when Sideboard did not set one (never `~/.pnpm-store`).
+ * Build this checkout's CLI and core for the head side. Call it before
+ * {@link runReplayCompare}, from a process that then exits: the build replaces
+ * the dist that process is running from, so the compare itself runs in a new one.
  */
-function childEnv(suite: string): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  delete env.SIDEBOARD_MCP_ENTRY;
-  env.npm_config_store_dir ??= join(suite, '.context', '.sideboard', 'pkg-cache', 'pnpm-store');
-  return env;
+export function buildReplayHeadCli(sourceRoot: string, suite: string, onLine: (line: string) => void): Promise<void> {
+  return buildCli(compareContext(suite, onLine), 'head', sourceRoot, false);
 }
 
-/** One side's suite run: its own CLI, its own store (made by `replay run`), the suite's tasks. */
+function storeNames(suite: string): Set<string> {
+  const dir = join(suite, REPLAY_STORES_DIR);
+  return new Set(existsSync(dir) ? readdirSync(dir) : []);
+}
+
+/**
+ * The run file from one line of `replay run` output (`Results: <path>`, printed
+ * after the table); null for any other line.
+ */
+export function replayRunFileFromLine(line: string): string | null {
+  return /^Results: (.+\.json)\s*$/.exec(line.trim())?.[1] ?? null;
+}
+
+/**
+ * One side's suite run: its own CLI, its own store (made by `replay run`), the
+ * suite's tasks. Adds that store to `stores` even when the run fails.
+ */
 async function runSide(
+  ctx: CompareContext,
   name: 'base' | 'head',
   root: string,
   opts: ReplayCompareOptions,
   stores: Set<string>,
 ): Promise<{ runFile: string; run: ReplayRunFile }> {
-  const before = storeNames(opts.suite);
-  const args = [join(root, CLI_ENTRY), 'replay', 'run', '--agents', opts.agents.join(','), '--repo', opts.suite];
+  const before = storeNames(ctx.suite);
+  const args = [join(root, CLI_ENTRY), 'replay', 'run', '--agents', opts.agents.join(','), '--repo', ctx.suite];
   if (opts.tasks.length) args.push('--tasks', opts.tasks.join(','));
-  // Older bases have no --repeat; leave it off when it is the default.
-  if (opts.repeat > 1) args.push('--repeat', String(opts.repeat));
-  opts.onLine(`Running the suite with the ${name} build (${root})`);
-  const result = await stream(process.execPath, args, {
-    cwd: opts.suite,
-    prefix: `${name} │ `,
-    env: childEnv(opts.suite),
-    onLine: opts.onLine,
+  // --repeat came with per-run stores (PR 546); a base without it fails here rather than replaying in the app.
+  args.push('--repeat', String(opts.repeat));
+  ctx.onLine(`Running the suite with the ${name} build (${root})`);
+  const show = prefixed(ctx, `${name} │ `);
+  const found: { runFile: string | null } = { runFile: null };
+  const code = await stream(process.execPath, args, ctx.suite, ctx, (line) => {
+    found.runFile = replayRunFileFromLine(line) ?? found.runFile;
+    show(line);
   });
-  for (const s of storeNames(opts.suite)) if (!before.has(s)) stores.add(join(opts.suite, STORES_DIR, s));
-  const runFile = replayRunFileFromOutput(result.stdout);
-  if (result.code !== 0 || !runFile) {
-    throw new Error(`The ${name} replay run failed (exit ${result.code})${runFile ? '' : ' and wrote no run file'}.`);
+  const { runFile } = found;
+  const run = runFile ? (JSON.parse(readFileSync(runFile, 'utf8')) as ReplayRunFile) : null;
+  // The run file names its store; a run that wrote none left a new folder, if any.
+  if (run?.host?.appData) stores.add(run.host.appData);
+  else for (const s of storeNames(ctx.suite)) if (!before.has(s)) stores.add(join(ctx.suite, REPLAY_STORES_DIR, s));
+  if (code !== 0 || !runFile || !run) {
+    throw new Error(`The ${name} replay run failed (exit ${code})${runFile ? '' : ' and wrote no run file'}.`);
   }
-  return { runFile, run: JSON.parse(readFileSync(runFile, 'utf8')) as ReplayRunFile };
-}
-
-/** Install and build the CLI and core in `root`. */
-async function buildCli(name: string, root: string, opts: ReplayCompareOptions, install: boolean): Promise<void> {
-  const env = childEnv(opts.suite);
-  const prefix = `${name} build │ `;
-  if (install) {
-    opts.onLine(`Installing the ${name} build's CLI and core in ${root}`);
-    await must(`${name} install`, 'pnpm', ['install', '--frozen-lockfile', '--prefer-offline', '--filter', CLI_FILTER], {
-      cwd: root,
-      prefix,
-      env,
-      onLine: opts.onLine,
-    });
-  }
-  opts.onLine(`Building the ${name} CLI and core`);
-  await must(`${name} build`, 'pnpm', ['--filter', CLI_FILTER, 'run', 'build'], { cwd: root, prefix, env, onLine: opts.onLine });
-  if (!existsSync(join(root, CLI_ENTRY))) throw new Error(`${name} build has no ${CLI_ENTRY}`);
+  return { runFile, run };
 }
 
 /**
  * Purge both runs' replay workspaces and stores (`replay rm`, with this
- * checkout's CLI), then remove the base worktree. Returns what was left.
+ * checkout's CLI), remove the base worktree, and say what was left.
  */
-async function cleanUp(
-  opts: ReplayCompareOptions,
-  baseDir: string,
-  stores: Set<string>,
-): Promise<string[]> {
+async function cleanUp(ctx: CompareContext, sourceRoot: string, baseDir: string, stores: Set<string>): Promise<void> {
   const left: string[] = [];
   if (stores.size) {
-    opts.onLine('Removing the replay workspaces and both stores');
-    const rm = await stream(process.execPath, [join(opts.sourceRoot, CLI_ENTRY), 'replay', 'rm', ...stores], {
-      cwd: opts.suite,
-      prefix: 'cleanup │ ',
-      env: childEnv(opts.suite),
-      onLine: opts.onLine,
-    }).catch((err: unknown) => ({ code: 1, stdout: String(err) }));
+    ctx.onLine('Removing the replay workspaces and both stores');
+    const rm = [join(sourceRoot, CLI_ENTRY), 'replay', 'rm', ...stores];
+    const code = await stream(process.execPath, rm, ctx.suite, ctx, prefixed(ctx, 'cleanup │ ')).catch(() => 1);
     for (const s of stores) if (existsSync(s)) left.push(s);
-    if (rm.code !== 0 && !left.length) left.push('(replay rm failed; see its output above)');
+    if (code !== 0 && !left.length) left.push('(replay rm failed; see its output above)');
   }
   if (existsSync(baseDir)) {
-    opts.onLine(`Removing the base worktree ${baseDir}`);
-    const res = await git(['worktree', 'remove', '--force', baseDir], opts.sourceRoot, {
-      timeoutMs: 120_000,
-      reject: false,
-    });
-    if (res.exitCode !== 0 || existsSync(baseDir)) left.push(baseDir);
+    ctx.onLine(`Removing the base worktree ${baseDir}`);
+    await removeWorktree(sourceRoot, baseDir);
+    if (existsSync(baseDir)) left.push(baseDir);
   }
-  await git(['worktree', 'prune'], opts.sourceRoot, { timeoutMs: 30_000, reject: false });
-  return left;
+  if (!left.length) {
+    ctx.onLine(`Removed the base worktree and ${stores.size} replay store(s) with their workspaces.`);
+    return;
+  }
+  ctx.onLine('Not removed:');
+  for (const p of left) ctx.onLine(`  ${p}`);
 }
 
 /**
  * `sideboard replay compare`: build `base` in a temporary worktree, run the
- * suite with that build and with this checkout's, each in its own store, and
- * compare pass rate, cost, tools, and time per task × agent. Both run files
- * and the comparison stay in `.context/replay/`; the base worktree, the
- * stores, and their replay workspaces are removed unless `keep`.
+ * suite with that build and with this checkout's (built first,
+ * {@link buildReplayHeadCli}), each in its own store, and compare pass rate,
+ * cost, tools, and time per task × agent. Both run files and the comparison
+ * stay in `.context/replay/`; the base worktree, the stores, and their replay
+ * workspaces are removed unless `keep`.
  */
 export async function runReplayCompare(opts: ReplayCompareOptions): Promise<ReplayCompareOutcome> {
-  const { sourceRoot, onLine } = opts;
-  await fetchRemoteRef(sourceRoot, opts.base, onLine);
-  const resolved = await git(['rev-parse', '--verify', '--quiet', `${opts.base}^{commit}`], sourceRoot, {
-    timeoutMs: 10_000,
-    reject: false,
-  });
+  const { sourceRoot } = opts;
+  const ctx = compareContext(opts.suite, opts.onLine);
+  if (!existsSync(join(sourceRoot, CLI_ENTRY))) throw new Error(`The head build has no ${CLI_ENTRY}`);
+  // `origin/main` → fetch it first, so the base is current. Other refs are used as they are.
+  if (opts.base.startsWith('origin/') && !(await fetchOriginForWorktree(sourceRoot, opts.base, { timeoutMs: 120_000 }))) {
+    ctx.onLine(`Could not fetch ${opts.base}; using the local ref.`);
+  }
+  const [resolved, head] = await Promise.all([
+    git(['rev-parse', '--verify', '--quiet', `${opts.base}^{commit}`], sourceRoot, { timeoutMs: 10_000, reject: false }),
+    git(['rev-parse', 'HEAD'], sourceRoot, { timeoutMs: 10_000 }),
+  ]);
   const baseSha = resolved.stdout.trim();
   if (resolved.exitCode !== 0 || !baseSha) throw new Error(`--base ${opts.base} is not a commit in ${sourceRoot}`);
-  const headSha = (await git(['rev-parse', 'HEAD'], sourceRoot, { timeoutMs: 10_000 })).stdout.trim();
+  const headSha = head.stdout.trim();
 
-  const stamp = replayStamp(new Date().toISOString());
   const outDir = resolve(opts.suite, REPLAY_OUT_DIR);
-  const baseDir = join(outDir, `compare-${stamp}-base`);
+  const baseDir = join(outDir, `compare-${replayStamp(new Date().toISOString())}-base`);
   const stores = new Set<string>();
-  onLine(`Base ${opts.base} = ${baseSha.slice(0, 10)}; head = ${headSha.slice(0, 10)}`);
+  ctx.onLine(`Base ${opts.base} = ${baseSha.slice(0, 10)}; head = ${headSha.slice(0, 10)}`);
 
   try {
-    await must('git worktree add', 'git', ['worktree', 'add', '--detach', baseDir, baseSha], {
-      cwd: sourceRoot,
-      prefix: '',
-      onLine,
-    });
-    await buildCli('base', baseDir, opts, true);
-    await buildCli('head', sourceRoot, opts, false);
-
-    const base = await runSide('base', baseDir, opts, stores);
-    const head = await runSide('head', sourceRoot, opts, stores);
+    await git(['worktree', 'add', '--detach', baseDir, baseSha], sourceRoot, { timeoutMs: 120_000 });
+    await buildCli(ctx, 'base', baseDir, true);
+    const base = await runSide(ctx, 'base', baseDir, opts, stores);
+    const headRun = await runSide(ctx, 'head', sourceRoot, opts, stores);
     const comparison = compareReplayRuns({
       base: { ref: opts.base, commit: baseSha, ...base },
-      head: { ref: 'HEAD', commit: headSha, ...head },
+      head: { ref: 'HEAD', commit: headSha, ...headRun },
     });
     return { comparison, paths: writeReplayComparison(outDir, comparison) };
   } finally {
-    if (opts.keep) {
-      onLine(`Kept the base worktree ${baseDir}`);
-      for (const s of stores) onLine(`Kept store ${s} (remove with: sideboard replay rm ${s})`);
-    } else {
-      const left = await cleanUp(opts, baseDir, stores);
-      if (left.length) {
-        onLine('Not removed:');
-        for (const p of left) onLine(`  ${p}`);
-      } else {
-        onLine(`Removed the base worktree and ${stores.size} replay store(s) with their workspaces.`);
-      }
+    if (!opts.keep) await cleanUp(ctx, sourceRoot, baseDir, stores);
+    else {
+      ctx.onLine(`Kept the base worktree ${baseDir}`);
+      for (const s of stores) ctx.onLine(`Kept store ${s} (remove with: sideboard replay rm ${s})`);
     }
   }
 }

@@ -60,10 +60,18 @@ export function replayCompareDelta(base: ReplaySummary | null, head: ReplaySumma
   };
 }
 
-function side(ref: string, run: ReplayRunFile, runFile: string, commit: string | null): ReplayCompareSide {
+/** One side's input: the ref asked for, the commit it resolved to, and the run that build wrote. */
+export interface ReplayCompareInput {
+  ref: string;
+  commit?: string | null;
+  runFile: string;
+  run: ReplayRunFile;
+}
+
+function side({ ref, commit, runFile, run }: ReplayCompareInput): ReplayCompareSide {
   return {
     ref,
-    commit: run.sideboard.commit ?? commit,
+    commit: run.sideboard.commit ?? commit ?? null,
     dirty: run.sideboard.dirty,
     runFile,
     promptWords: run.promptBudget?.totalWords ?? null,
@@ -75,8 +83,8 @@ function side(ref: string, run: ReplayRunFile, runFile: string, commit: string |
  * pair only the base ran.
  */
 export function compareReplayRuns(input: {
-  base: { ref: string; commit?: string | null; runFile: string; run: ReplayRunFile };
-  head: { ref: string; commit?: string | null; runFile: string; run: ReplayRunFile };
+  base: ReplayCompareInput;
+  head: ReplayCompareInput;
   now?: () => Date;
 }): ReplayComparison {
   const { base, head } = input;
@@ -111,8 +119,8 @@ export function compareReplayRuns(input: {
   return {
     version: 1,
     createdAt: (input.now ?? (() => new Date()))().toISOString(),
-    base: side(base.ref, base.run, base.runFile, base.commit ?? null),
-    head: side(head.ref, head.run, head.runFile, head.commit ?? null),
+    base: side(base),
+    head: side(head),
     rows,
     notes,
   };
@@ -139,6 +147,12 @@ function formatCostDelta(d: number | null, base: number | null | undefined): str
   return `${usd} (${signed(Math.round((d / base) * 100), (n) => `${n}%`)})`;
 }
 
+/** A mean both sides show the same way, and the step its delta rounds to. */
+const MEANS = [
+  ['tools', 'meanToolCalls', formatMean, 0.1],
+  ['time', 'meanWallMs', formatDuration, 1000],
+] as const;
+
 /** Rows of `metric  base  head  Δ` for one pair. */
 function metricRows(row: ReplayCompareRow): string[][] {
   const { base: b, head: h, delta: d } = row;
@@ -146,23 +160,28 @@ function metricRows(row: ReplayCompareRow): string[][] {
     ['pass', formatPass(b), formatPass(h), formatPassDelta(d.passRate)],
     [
       'cost',
-      b ? formatCost(b.meanCostUsd) : '—',
-      h ? formatCost(h.meanCostUsd) : '—',
+      formatCost(b?.meanCostUsd ?? null),
+      formatCost(h?.meanCostUsd ?? null),
       formatCostDelta(d.meanCostUsd, b?.meanCostUsd),
     ],
-    [
-      'tools',
-      b ? formatMean(b.meanToolCalls) : '—',
-      h ? formatMean(h.meanToolCalls) : '—',
-      d.meanToolCalls == null ? '—' : signed(d.meanToolCalls, formatMean, 0.1),
-    ],
-    [
-      'time',
-      b ? formatDuration(b.meanWallMs) : '—',
-      h ? formatDuration(h.meanWallMs) : '—',
-      d.meanWallMs == null ? '—' : signed(d.meanWallMs, formatDuration, 1000),
-    ],
+    ...MEANS.map(([label, key, text, step]) => {
+      const delta = d[key];
+      return [
+        label,
+        b ? text(b[key]) : '—',
+        h ? text(h[key]) : '—',
+        delta == null ? '—' : signed(delta, text, step),
+      ];
+    }),
   ];
+}
+
+/** Every pair's metric rows, its first row led by `lead(row)` and the rest by blanks. */
+function blockRows(cmp: ReplayComparison, lead: (row: ReplayCompareRow) => string[]): string[][] {
+  return cmp.rows.flatMap((row) => {
+    const first = lead(row);
+    return metricRows(row).map((m, i) => [...(i === 0 ? first : first.map(() => '')), ...m]);
+  });
 }
 
 function sideLabel(s: ReplayCompareSide): string {
@@ -175,25 +194,20 @@ function runsLabel(row: ReplayCompareRow): string {
   return runs[0] === runs[1] ? `${runs[0]} run${runs[0] === '1' ? '' : 's'} each` : `runs ${runs[0]} / ${runs[1]}`;
 }
 
-function promptWordsLine(cmp: ReplayComparison): string {
+function promptWordsLine(cmp: ReplayComparison, label: string): string {
   const { base, head } = cmp;
   const d = diff(head.promptWords, base.promptWords);
   const words = (n: number | null) => (n == null ? '—' : String(n));
-  return `prompt words: ${words(base.promptWords)} → ${words(head.promptWords)}${d == null ? '' : ` (${signed(d, String)})`}`;
+  return `${label}: ${words(base.promptWords)} → ${words(head.promptWords)}${d == null ? '' : ` (${signed(d, String)})`}`;
 }
 
 /** The terminal table: one block of pass, cost, tools, and time per task × agent. */
 export function formatReplayCompareTable(cmp: ReplayComparison): string {
-  const rows: string[][] = [];
-  for (const row of cmp.rows) {
-    metricRows(row).forEach((m, i) =>
-      rows.push(i === 0 ? [row.task, row.agent, runsLabel(row), ...m] : ['', '', '', ...m]),
-    );
-  }
+  const rows = blockRows(cmp, (row) => [row.task, row.agent, runsLabel(row)]);
   return [
     `base: ${sideLabel(cmp.base)}`,
     `head: ${sideLabel(cmp.head)}`,
-    promptWordsLine(cmp),
+    promptWordsLine(cmp, 'prompt words'),
     '',
     ...formatColumns(['task', 'agent', 'runs', 'metric', 'base', 'head', 'Δ'], rows, 4),
     ...(cmp.notes.length ? ['', ...cmp.notes] : []),
@@ -207,18 +221,14 @@ function mdCell(text: string): string {
 /** The same table as markdown, for a pull request. */
 export function formatReplayCompareMarkdown(cmp: ReplayComparison): string {
   const lines = [
-    `Base: \`${sideLabel(cmp.base)}\` · Head: \`${sideLabel(cmp.head)}\` · ${promptWordsLine(cmp).replace(/^p/, 'P')}`,
+    `Base: \`${sideLabel(cmp.base)}\` · Head: \`${sideLabel(cmp.head)}\` · ${promptWordsLine(cmp, 'Prompt words')}`,
     '',
     '| task × agent | runs | metric | base | head | Δ |',
     '|---|---|---|--:|--:|--:|',
+    ...blockRows(cmp, (row) => [`\`${row.task}\` × ${row.agent}`, runsLabel(row)]).map(
+      (cells) => `| ${cells.map(mdCell).join(' | ')} |`,
+    ),
   ];
-  for (const row of cmp.rows) {
-    metricRows(row).forEach((m, i) => {
-      const label = i === 0 ? `\`${row.task}\` × ${row.agent}` : '';
-      const runs = i === 0 ? runsLabel(row) : '';
-      lines.push(`| ${[label, runs, ...m].map(mdCell).join(' | ')} |`);
-    });
-  }
   if (cmp.notes.length) lines.push('', ...cmp.notes.map((n) => `- ${n}`));
   return lines.join('\n');
 }
