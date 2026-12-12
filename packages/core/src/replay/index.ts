@@ -1,6 +1,8 @@
 // What `sideboard replay` uses. Tests import the modules directly.
 export { REPLAY_TASKS_DIR, loadReplayTasks, selectReplayTasks } from './task.js';
-export { formatReplayTable, parsePromptBudgetTable, writeReplayRun } from './record.js';
+export { formatReplayTable, parsePromptBudgetTable, summarizeReplay, writeReplayRun } from './record.js';
+export { builtMcpEntry, isolateReplayStore } from './isolate.js';
+export type { ReplayHost } from './isolate.js';
 export { runReplay } from './runner.js';
 export type { ReplayHarness } from './runner.js';
 export {
@@ -8,4 +10,4 @@ export {
   createOrchestratorReplayHarness,
   replayAgentSpec,
 } from './orchestrator-harness.js';
-export type { PromptBudgetTotal, ReplayResult, ReplayRunFile } from './types.js';
+export type { PromptBudgetTotal, ReplayResult, ReplayRunFile, ReplaySummary } from './types.js';

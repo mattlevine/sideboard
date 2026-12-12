@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isNonTurnAgentText } from '../threads/injected-notices.js';
 import type { ThreadMessage, TokenUsage } from '../types/thread.js';
-import type { PromptBudgetTotal, ReplayResult, ReplayRunFile } from './types.js';
+import type { PromptBudgetTotal, ReplayResult, ReplayRunFile, ReplaySummary } from './types.js';
 
 /**
  * Sum the table `pnpm --filter @sideboard-ai/core prompt-budget` prints
@@ -58,33 +58,109 @@ export function writeReplayRun(dir: string, run: ReplayRunFile): string {
   return path;
 }
 
+function mean(values: readonly number[]): number {
+  return values.reduce((a, b) => a + b, 0) / values.length;
+}
+
+/** Pass rate and mean cost, turns, tools, and time per task × agent, in first-run order. */
+export function summarizeReplay(results: readonly ReplayResult[]): ReplaySummary[] {
+  const groups = new Map<string, ReplayResult[]>();
+  for (const r of results) {
+    const key = `${r.task}\u0000${r.agent}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  return [...groups.values()].map((runs) => {
+    const passed = runs.filter((r) => r.pass).length;
+    const costs = runs.map((r) => r.costUsd).filter((c): c is number => c != null);
+    return {
+      task: runs[0]!.task,
+      agent: runs[0]!.agent,
+      runs: runs.length,
+      passed,
+      passRate: passed / runs.length,
+      meanCostUsd: costs.length ? mean(costs) : null,
+      meanTurns: mean(runs.map((r) => r.turns)),
+      meanToolCalls: mean(runs.map((r) => r.toolCalls)),
+      meanWallMs: mean(runs.map((r) => r.wallMs)),
+    };
+  });
+}
+
 function formatDuration(ms: number): string {
   const s = Math.round(ms / 1000);
   return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 }
 
-/** One row per task × agent, then a pass and cost line per agent. */
+/** Columns from `firstNumeric` on are right-aligned. */
+function formatColumns(header: string[], rows: string[][], firstNumeric: number): string[] {
+  const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)));
+  const line = (cells: string[]) =>
+    cells
+      .map((c, i) => (i >= firstNumeric ? c.padStart(widths[i]!) : c.padEnd(widths[i]!)))
+      .join('  ')
+      .trimEnd();
+  return [line(header), ...rows.map(line)];
+}
+
+function formatCost(usd: number | null): string {
+  return usd == null ? '—' : `$${usd.toFixed(2)}`;
+}
+
+function formatMean(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+/**
+ * One row per run, then (when a pair ran more than once) a pass rate and
+ * means per task × agent, then a pass and cost line per agent.
+ */
 export function formatReplayTable(results: readonly ReplayResult[]): string {
-  const header = ['task', 'agent', 'model', 'pass', 'cost', 'turns', 'tools', 'time', 'words'];
+  const repeated = results.some((r) => r.run > 1);
+  const header = [
+    'task',
+    'agent',
+    ...(repeated ? ['run'] : []),
+    'model',
+    'pass',
+    'cost',
+    'turns',
+    'tools',
+    'time',
+    'words',
+  ];
   const rows = results.map((r) => [
     r.task,
     r.agent,
+    ...(repeated ? [String(r.run)] : []),
     r.model ?? 'default',
     r.pass ? 'PASS' : 'FAIL',
-    r.costUsd == null ? '—' : `$${r.costUsd.toFixed(2)}`,
+    formatCost(r.costUsd),
     String(r.turns),
     String(r.toolCalls),
     formatDuration(r.wallMs),
     r.promptWords == null ? '—' : String(r.promptWords),
   ]);
-  const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)));
-  // Text columns left-aligned, numbers right-aligned.
-  const line = (cells: string[]) =>
-    cells
-      .map((c, i) => (i >= 4 ? c.padStart(widths[i]!) : c.padEnd(widths[i]!)))
-      .join('  ')
-      .trimEnd();
-  const out = [line(header), ...rows.map(line)];
+  const out = formatColumns(header, rows, repeated ? 5 : 4);
+
+  if (repeated) {
+    out.push('');
+    out.push(
+      ...formatColumns(
+        ['task', 'agent', 'runs', 'pass rate', 'mean cost', 'mean turns', 'mean tools', 'mean time'],
+        summarizeReplay(results).map((s) => [
+          s.task,
+          s.agent,
+          String(s.runs),
+          `${s.passed}/${s.runs} ${Math.round(s.passRate * 100)}%`,
+          formatCost(s.meanCostUsd),
+          formatMean(s.meanTurns),
+          formatMean(s.meanToolCalls),
+          formatDuration(s.meanWallMs),
+        ]),
+        2,
+      ),
+    );
+  }
 
   const agents = [...new Set(results.map((r) => r.agent))];
   if (agents.length) out.push('');
@@ -98,7 +174,7 @@ export function formatReplayTable(results: readonly ReplayResult[]): string {
     out.push(`${agent}: ${passed}/${mine.length} passed, ${cost}`);
   }
   for (const r of results) {
-    if (r.error) out.push(`${r.task} × ${r.agent}: ${r.error}`);
+    if (r.error) out.push(`${r.task} × ${r.agent}${repeated ? ` (run ${r.run})` : ''}: ${r.error}`);
   }
   return out.join('\n');
 }

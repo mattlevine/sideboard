@@ -1,15 +1,21 @@
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Thread, ThreadMessage } from '../types/thread.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Orchestrator } from '../orchestrator/orchestrator.js';
+import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
+import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
+import type { OrchestratorEvent, Thread, ThreadMessage } from '../types/thread.js';
 import { runReplayCheck } from './check.js';
+import { builtMcpEntry, isolateReplayStore } from './isolate.js';
 import { createOrchestratorReplayHarness, replayAgentSpec } from './orchestrator-harness.js';
 import {
   countAgentWork,
   formatReplayTable,
   parsePromptBudgetTable,
+  summarizeReplay,
   writeReplayRun,
 } from './record.js';
 import { runReplay, type ReplayHarness } from './runner.js';
@@ -173,9 +179,17 @@ describe('orchestrator harness', () => {
 
   /** Records the calls the harness makes; the turn finishes unless `hang` is set. */
   function fakeOrch(
-    over: { hang?: boolean; continueOnce?: boolean; setupExit?: number | null; status?: string } = {},
+    over: {
+      hang?: boolean;
+      continueOnce?: boolean;
+      setupExit?: number | null;
+      status?: string;
+      /** Another Sideboard (the desktop app) takes the turn, so this process emits nothing. */
+      ranElsewhere?: boolean;
+    } = {},
   ) {
     const calls: string[] = [];
+    const listeners = new Set<(event: OrchestratorEvent) => void>();
     let setupPolls = 0;
     let waits = 0;
     let running = false;
@@ -199,7 +213,15 @@ describe('orchestrator harness', () => {
       send: async (id: string, prompt: string) => {
         calls.push(`send ${id} ${prompt}`);
         running = Boolean(over.hang);
+        // Like the real one: the process that spawns the agent emits turn_started.
+        if (!over.ranElsewhere) {
+          for (const l of listeners) l({ type: 'turn_started', threadId: id, prompt });
+        }
         return thread;
+      },
+      on: (listener: (event: OrchestratorEvent) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
       },
       waitForTurn: async (id: string, timeoutMs: number) => {
         waits += 1;
@@ -228,7 +250,11 @@ describe('orchestrator harness', () => {
       getThread: () => thread,
       getThreadUsage: () => ({ usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.1 }, lastTurnUsage: null }),
     };
-    return { orch: orch as unknown as Parameters<typeof createOrchestratorReplayHarness>[0], calls };
+    return {
+      orch: orch as unknown as Parameters<typeof createOrchestratorReplayHarness>[0],
+      calls,
+      listeners,
+    };
   }
 
   it('creates at the base commit, sends the prompt, waits, then waits for setup', async () => {
@@ -253,6 +279,29 @@ describe('orchestrator harness', () => {
       usage: { costUsd: 0.1 },
       error: null,
     });
+  });
+
+  it('marks a turn this process started, and stops listening afterwards', async () => {
+    const { orch, listeners } = fakeOrch();
+    const turn = await createOrchestratorReplayHarness(orch, fast).runTurn({
+      task,
+      agent: 'claude',
+      repoPath: '/repo',
+      timeoutMs: 5000,
+    });
+    expect(turn).toMatchObject({ turnsStartedHere: 1, error: null });
+    expect(listeners.size).toBe(0);
+  });
+
+  it('records an error when another Sideboard ran the turn', async () => {
+    const turn = await createOrchestratorReplayHarness(fakeOrch({ ranElsewhere: true }).orch, fast).runTurn({
+      task,
+      agent: 'claude',
+      repoPath: '/repo',
+      timeoutMs: 5000,
+    });
+    expect(turn.turnsStartedHere).toBe(0);
+    expect(turn.error).toMatch(/ran in another Sideboard process/);
   });
 
   it('keeps waiting when Sideboard continues the turn, and counts the continue', async () => {
@@ -298,16 +347,24 @@ describe('orchestrator harness', () => {
 
 describe('runReplay with a fake agent', () => {
   /** "Fixes" the task by writing fixed.txt — except for agents named in `failFor`. */
-  function fakeHarness(failFor: string[] = []): ReplayHarness & { calls: string[] } {
+  function fakeHarness(
+    failFor: string[] = [],
+    /** Fails these calls of a task × agent (1-based), like a flaky model. */
+    failCalls: Record<string, number[]> = {},
+  ): ReplayHarness & { calls: string[] } {
     const calls: string[] = [];
     return {
       calls,
       async runTurn({ task, agent }): Promise<ReplayTurn> {
-        calls.push(`${task.id}:${agent}`);
+        const key = `${task.id}:${agent}`;
+        calls.push(key);
+        const call = calls.filter((c) => c === key).length;
         if (agent === 'broken') throw new Error('codex is not installed');
-        const worktreePath = join(dir, `${task.id}-${agent}`);
+        const worktreePath = join(dir, `${task.id}-${agent}-${call}`);
         mkdirSync(worktreePath, { recursive: true });
-        if (!failFor.includes(agent)) writeFileSync(join(worktreePath, 'fixed.txt'), 'ok');
+        if (!failFor.includes(agent) && !failCalls[key]?.includes(call)) {
+          writeFileSync(join(worktreePath, 'fixed.txt'), 'ok');
+        }
         return {
           threadId: `thread-${task.id}-${agent}`,
           worktreePath,
@@ -318,9 +375,10 @@ describe('runReplay with a fake agent', () => {
             agent === 'claude'
               ? { inputTokens: 1000, outputTokens: 200, cacheReadTokens: 5000, costUsd: 0.42 }
               : { inputTokens: 800, outputTokens: 100 },
-          turns: 1,
+          turns: call,
           toolCalls: 7,
-          wallMs: 95_000,
+          wallMs: 95_000 * call,
+          turnsStartedHere: 1,
           error: null,
         };
       },
@@ -406,5 +464,185 @@ describe('runReplay with a fake agent', () => {
     });
     expect(run.results[1]).toMatchObject({ agent: 'claude', pass: true });
     expect(formatReplayTable(run.results)).toContain('one × broken: codex is not installed');
+  });
+
+  it('repeats each task × agent, keeps every run, and prints a pass rate and means', async () => {
+    const harness = fakeHarness([], { 'one:claude': [2] });
+    const progress: string[] = [];
+    const run = await runReplay({
+      tasks,
+      agents: ['claude', 'codex'],
+      repeat: 3,
+      repoPath: '/repo',
+      replayDir: '/repo/replay',
+      harness,
+      sideboard: { root: '/sb', commit: 'deadbeef', dirty: false },
+      budget: { total: null },
+      host: { pid: 42, appData: '/store', mcpEntry: '/core/dist/mcp/run-stdio.js', desktopWasRunning: true },
+      onProgress: (line) => progress.push(line),
+    });
+
+    // Each pass covers every pair before the next pass starts.
+    expect(harness.calls).toEqual([
+      ...['one:claude', 'one:codex', 'two:claude', 'two:codex'],
+      ...['one:claude', 'one:codex', 'two:claude', 'two:codex'],
+      ...['one:claude', 'one:codex', 'two:claude', 'two:codex'],
+    ]);
+    expect(progress[0]).toBe('one × claude (run 1/3): starting at abc1234');
+    expect(run.results).toHaveLength(12);
+    expect(run.results.map((r) => r.run)).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]);
+    expect(run.results.every((r) => r.inProcess)).toBe(true);
+    expect(run.results.filter((r) => r.task === 'one' && r.agent === 'claude').map((r) => r.pass)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(run).toMatchObject({
+      repeat: 3,
+      host: { pid: 42, appData: '/store', desktopWasRunning: true },
+    });
+    expect(run.summary).toHaveLength(4);
+    expect(run.summary[0]).toEqual({
+      task: 'one',
+      agent: 'claude',
+      runs: 3,
+      passed: 2,
+      passRate: 2 / 3,
+      meanCostUsd: 0.42,
+      meanTurns: 2,
+      meanToolCalls: 7,
+      meanWallMs: 190_000,
+    });
+    expect(run.summary[1]).toMatchObject({ task: 'one', agent: 'codex', passed: 3, meanCostUsd: null });
+
+    const saved = JSON.parse(readFileSync(writeReplayRun(join(dir, 'out'), run), 'utf8'));
+    expect(saved.results).toHaveLength(12);
+    expect(saved.summary).toEqual(run.summary);
+
+    const table = formatReplayTable(run.results);
+    expect(table.split('\n')[0]).toMatch(/^task\s+agent\s+run\s+model\s+pass\s+cost/);
+    expect(table).toMatch(/one\s+claude\s+2\s+claude-opus-5-5\s+FAIL\s+\$0\.42\s+2\s+7\s+3m10s/);
+    expect(table).toMatch(/task\s+agent\s+runs\s+pass rate\s+mean cost\s+mean turns\s+mean tools\s+mean time/);
+    expect(table).toMatch(/one\s+claude\s+3\s+2\/3 67%\s+\$0\.42\s+2\s+7\s+3m10s/);
+    expect(table).toMatch(/one\s+codex\s+3\s+3\/3 100%\s+—/);
+    expect(table).toContain('claude: 5/6 passed, $2.52');
+  });
+
+  it('averages only the runs that reported a cost', () => {
+    const base = { task: 't', agent: 'a', pass: true, turns: 1, toolCalls: 2, wallMs: 1000 };
+    const summary = summarizeReplay([
+      { ...base, run: 1, costUsd: 0.5 },
+      { ...base, run: 2, costUsd: null, pass: false, turns: 0, toolCalls: 0, wallMs: 0 },
+    ] as unknown as Parameters<typeof summarizeReplay>[0]);
+    expect(summary).toEqual([
+      {
+        task: 't',
+        agent: 'a',
+        runs: 2,
+        passed: 1,
+        passRate: 0.5,
+        meanCostUsd: 0.5,
+        meanTurns: 0.5,
+        meanToolCalls: 1,
+        meanWallMs: 500,
+      },
+    ]);
+  });
+
+  it('rejects a repeat below 1', async () => {
+    await expect(
+      runReplay({
+        tasks,
+        agents: ['claude'],
+        repeat: 0,
+        repoPath: '/repo',
+        replayDir: '/repo/replay',
+        harness: fakeHarness(),
+        sideboard: { root: null, commit: null, dirty: null },
+        budget: { total: null },
+      }),
+    ).rejects.toThrow(/repeat must be a whole number/);
+  });
+});
+
+describe('replay store isolation', () => {
+  let desktop: ChildProcess;
+  let appStore = '';
+
+  beforeEach(() => {
+    // Stands in for Sideboard.app: a live process that claimed the person's store.
+    desktop = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    appStore = join(dir, 'app');
+    mkdirSync(appStore, { recursive: true });
+    writeFileSync(join(appStore, 'desktop-host.pid'), `${desktop.pid}\n`);
+    vi.stubEnv('SIDEBOARD_APP_DATA', appStore);
+    vi.stubEnv('SIDEBOARD_MCP_ENTRY', '');
+  });
+
+  afterEach(() => {
+    desktop.kill();
+    vi.unstubAllEnvs();
+  });
+
+  /** Sends a prompt to a new chat in the current store; true when this process drains it. */
+  async function sendAndSeeWhoDrains(): Promise<{ drainedHere: boolean; thread: Thread }> {
+    const worktreePath = join(dir, `wt-${Math.random().toString(36).slice(2)}`);
+    mkdirSync(worktreePath, { recursive: true });
+    const thread = createEmptyThread({
+      title: 'replay',
+      sourceType: 'branch',
+      sourceRef: 'abc1234',
+      branchName: 'replay/one',
+      worktreePath,
+      repoPath: join(dir, 'repo'),
+      agent: 'claude',
+      status: 'idle',
+    });
+    writeThread(thread);
+    const orch = new Orchestrator();
+    // drainQueue is where this process spawns the agent (and emits turn_started).
+    const drainQueue = vi.fn().mockResolvedValue(undefined);
+    (orch as unknown as { drainQueue: typeof drainQueue }).drainQueue = drainQueue;
+    await orch.send(thread.id, 'Fix the thing.');
+    return { drainedHere: drainQueue.mock.calls.length > 0, thread: readThread(thread.id)! };
+  }
+
+  it('without its own store, a running app takes the turn', async () => {
+    expect(thisProcessShouldDrainAgentQueues()).toBe(false);
+    const { drainedHere, thread } = await sendAndSeeWhoDrains();
+    expect(drainedHere).toBe(false);
+    // Parked in the app's store for the app to adopt.
+    expect(thread.queue).toEqual(['Fix the thing.']);
+  });
+
+  it('with its own store, this process runs the turn on this build', async () => {
+    const store = join(dir, 'replay-store');
+    const host = isolateReplayStore({ appData: store, mcpEntry: '/checkout/core/dist/mcp/run-stdio.js' });
+    expect(host).toEqual({
+      pid: process.pid,
+      appData: store,
+      mcpEntry: '/checkout/core/dist/mcp/run-stdio.js',
+      desktopWasRunning: true,
+    });
+    expect(process.env.SIDEBOARD_APP_DATA).toBe(store);
+    expect(process.env.SIDEBOARD_MCP_ENTRY).toBe('/checkout/core/dist/mcp/run-stdio.js');
+    expect(thisProcessShouldDrainAgentQueues()).toBe(true);
+
+    const { drainedHere, thread } = await sendAndSeeWhoDrains();
+    expect(drainedHere).toBe(true);
+    // The chat is in the replay store, not the app's.
+    expect(readFileSync(join(store, 'threads', `${thread.id}.json`), 'utf8')).toContain(thread.id);
+  });
+
+  it('refuses a store another Sideboard already claimed', () => {
+    expect(() => isolateReplayStore({ appData: appStore, mcpEntry: null })).toThrow(/in use by another Sideboard/);
+  });
+
+  it('finds the MCP server in a built core', () => {
+    const dist = join(dir, 'dist');
+    expect(builtMcpEntry(dist)).toBeNull();
+    mkdirSync(join(dist, 'mcp'), { recursive: true });
+    writeFileSync(join(dist, 'mcp', 'run-stdio.js'), '');
+    expect(builtMcpEntry(dist)).toBe(join(dist, 'mcp', 'run-stdio.js'));
   });
 });

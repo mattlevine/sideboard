@@ -1,5 +1,6 @@
 import type { TokenUsage } from '../types/thread.js';
 import type { ReplayCheckResult } from './check.js';
+import type { ReplayHost } from './isolate.js';
 import type { ReplayTaskKind } from './task.js';
 
 /** What a harness reports after one task's turn. */
@@ -16,6 +17,12 @@ export interface ReplayTurn {
   toolCalls: number;
   /** Workspace create → turn finished. */
   wallMs: number;
+  /**
+   * Agent turns this process started on the chat (`turn_started` events it
+   * emitted). Zero means another Sideboard host ran the turn, so the run did
+   * not measure this build's prompts.
+   */
+  turnsStartedHere: number;
   /** Turn error, timeout, or setup failure; null when the turn finished cleanly. */
   error: string | null;
 }
@@ -27,6 +34,10 @@ export interface ReplayResult {
   baseCommit: string;
   /** `claude`, `codex`, … (the ACP harness id for gemini / copilot / antigravity). */
   agent: string;
+  /** 1…`repeat`: which pass over the tasks this was. */
+  run: number;
+  /** The turn ran in the replay process ({@link ReplayTurn.turnsStartedHere} > 0). */
+  inProcess: boolean;
   /** The chat's model; null = that agent's default. */
   model: string | null;
   /** The check's verdict. False when there was no workspace to check. */
@@ -47,6 +58,21 @@ export interface ReplayResult {
   threadId: string | null;
   worktreePath: string | null;
   branchName: string | null;
+}
+
+/** Every run of one task × agent. */
+export interface ReplaySummary {
+  task: string;
+  agent: string;
+  runs: number;
+  passed: number;
+  /** passed / runs. A run that errored counts as a fail. */
+  passRate: number;
+  /** Mean over the runs that reported a cost; null when none did. */
+  meanCostUsd: number | null;
+  meanTurns: number;
+  meanToolCalls: number;
+  meanWallMs: number;
 }
 
 export interface PromptBudgetTotal {
@@ -71,7 +97,17 @@ export interface ReplayRunFile {
    */
   promptBudget: PromptBudgetTotal | null;
   promptBudgetError?: string;
+  /**
+   * Where the turns ran: this process and its own store. Absent in files from
+   * before the runner isolated itself (PR 537).
+   */
+  host?: ReplayHost;
+  /** Passes over every task × agent (`--repeat`). */
+  repeat: number;
   agents: string[];
   tasks: string[];
+  /** Every run, in the order it ran. */
   results: ReplayResult[];
+  /** One row per task × agent across its runs. */
+  summary: ReplaySummary[];
 }
