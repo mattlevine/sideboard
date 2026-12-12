@@ -1,7 +1,15 @@
 import { COMPUTER_USE_DESCRIPTION } from '../computer-use/computer-use.js';
 import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
 import { AgentRpcClient } from './client.js';
+import {
+  holdElapsedJobResult,
+  holdElapsedTurnResult,
+  isLate,
+  LateJobDeltas,
+  raceDeadline,
+} from './hold.js';
 import type { AgentRpcConnect } from './metadata.js';
+import { AGENT_RPC_CALL_GUARD_MS, AGENT_RPC_HOLD_CLIENT_GUARD_MS } from './protocol.js';
 
 export const PILOT_TOOL_NAMES = [
   'present_artifact',
@@ -137,6 +145,9 @@ export type PilotRpcExecutorsOptions = {
   /** Calling chat id so needs_decision artifacts stamp Needs you. */
   threadId?: string | null;
   onProgress?: (params: unknown, toolCallId?: string) => void;
+  /** Test seams for the hook-side bounds in `protocol.ts`. */
+  holdGuardMs?: number;
+  callGuardMs?: number;
 };
 
 export type PilotToolContext = { toolCallId?: string };
@@ -178,9 +189,47 @@ export function createPilotRpcExecutors(
     });
   }
 
+  const holdGuardMs = opts.holdGuardMs ?? AGENT_RPC_HOLD_CLIENT_GUARD_MS;
+  const callGuardMs = opts.callGuardMs ?? AGENT_RPC_CALL_GUARD_MS;
+  const lateDeltas = new LateJobDeltas();
+
+  /**
+   * Every call is bounded here, on this process's timers, so a late reply
+   * (desktop stalled, Mac asleep) never surfaces as a transport timeout. A
+   * held wait past its guard returns `stillRunning: true`.
+   */
   const call = async (method: string, args: Record<string, unknown>): Promise<string> => {
     try {
-      return jsonToolResult(await client.call(method, args));
+      const pending = client.call(method, args);
+      if (method === 'job.wait') {
+        const id = typeof args.id === 'string' ? args.id.trim() : '';
+        const raced = await raceDeadline(pending, holdGuardMs);
+        if (isLate(raced)) {
+          lateDeltas.keep(id, pending as Promise<{ delta?: string }>);
+          return jsonToolResult(holdElapsedJobResult(id));
+        }
+        const result = raced as { delta?: unknown };
+        return jsonToolResult(
+          typeof result?.delta === 'string'
+            ? lateDeltas.merge(id, result as { delta: string })
+            : raced,
+        );
+      }
+      if (method === 'turn.wait') {
+        const raced = await raceDeadline(pending, holdGuardMs);
+        if (isLate(raced)) {
+          void pending.catch(() => undefined);
+          const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
+          return jsonToolResult(holdElapsedTurnResult(ref));
+        }
+        return jsonToolResult(raced);
+      }
+      const raced = await raceDeadline(pending, callGuardMs);
+      if (isLate(raced)) {
+        void pending.catch(() => undefined);
+        throw new Error(`Sideboard did not answer ${method} within ${callGuardMs / 1000}s`);
+      }
+      return jsonToolResult(raced);
     } catch (err) {
       return jsonToolError(err);
     }

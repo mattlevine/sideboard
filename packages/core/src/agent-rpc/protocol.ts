@@ -11,6 +11,25 @@ export const AGENT_RPC_KEEPALIVE_MS = 10_000;
  */
 export const AGENT_RPC_JOB_HOLD_MAX_MS = 120_000;
 export const AGENT_RPC_JOB_SLICE_MS = 10_000;
+/**
+ * Time a harness hook allows past the hold for the reply to cross the socket.
+ * After that the hook returns `stillRunning: true` on its own, so the model
+ * calls again instead of seeing a transport timeout.
+ */
+export const AGENT_RPC_HOLD_REPLY_MARGIN_MS = 10_000;
+/** Hook-side bound on `job.wait` / `turn.wait`: the hold plus the reply margin. */
+export const AGENT_RPC_HOLD_CLIENT_GUARD_MS =
+  AGENT_RPC_JOB_HOLD_MAX_MS + AGENT_RPC_HOLD_REPLY_MARGIN_MS;
+/** Hook-side bound on every other method (present, stop, computer use). */
+export const AGENT_RPC_CALL_GUARD_MS = 60_000;
+/**
+ * Claude CLI tool-call timeout for the `sideboard_rpc` SDK server. The CLI
+ * measures it in wall-clock time, sleep included: a lid closed during a hold
+ * makes it due the instant the Mac wakes, before any reply can arrive. The
+ * hook guards above are the real bound, so this is only a last resort for a
+ * runner that stopped answering at all.
+ */
+export const AGENT_RPC_CLAUDE_SDK_TOOL_TIMEOUT_MS = 24 * 60 * 60_000;
 /** Query param on the WebSocket upgrade URL (also required on every request). */
 export const AGENT_RPC_TOKEN_QUERY = 'authToken';
 
