@@ -496,7 +496,7 @@ function runPhonePrompt(
       const followUp = followUpBehavior();
       const staged = stagePhoneTurnFiles(live.worktreePath, cmd);
       const text = cmd.text.trim() || (staged.length ? 'See the attached files.' : '');
-      recordOutboundDraftAnswerQuietly(live.agentBlock?.questions, text);
+      recordOutboundDraftAnswerQuietly(live.agentBlock?.questions, text, live.worktreePath);
       await getOrchestrator().send(thread.id, formatRemotePrompt(text), {
         attachments: staged,
         followUp,

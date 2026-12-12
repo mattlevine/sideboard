@@ -9,7 +9,8 @@ import { followUpBehavior, recordOutboundDraftAnswerQuietly, type Orchestrator }
  */
 export function registerPersonSendIpc(orch: Orchestrator): void {
   ipcMain.handle('sendToThread', (_e, ref: string, prompt: string) => {
-    recordOutboundDraftAnswerQuietly(orch.getThread(ref)?.agentBlock?.questions, prompt);
+    const thread = orch.getThread(ref);
+    recordOutboundDraftAnswerQuietly(thread?.agentBlock?.questions, prompt, thread?.worktreePath);
     return orch.send(ref, prompt, { followUp: followUpBehavior() });
   });
 }

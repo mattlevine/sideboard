@@ -11,6 +11,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { canonicalizeRepoPath } from '../git/worktree.js';
 import {
   outboundDraftAnswer,
   type OutboundDraftKind,
@@ -92,18 +93,25 @@ function writeOutboundDrafts(file: OutboundDraftFile, path: string): void {
   renameSync(tmp, path);
 }
 
-/** The newest pending draft of this kind whose ask showed exactly this text. */
+/**
+ * The newest pending draft of this kind whose ask showed exactly this text,
+ * drafted in this chat's worktree. Captions repeat across parallel chats, so
+ * the text alone never picks a draft: no worktree, no match.
+ */
 export function findPendingOutboundDraft<K extends OutboundDraftKind>(
   kind: K,
   text: string,
+  worktreePath: string | null | undefined,
   path = outboundDraftsPath(kind),
   file: OutboundDraftFile<K> = readOutboundDrafts(kind, path),
 ): DraftOf<K> | null {
   const want = text.trim();
-  if (!want) return null;
+  const root = worktreePath?.trim() ? canonicalizeRepoPath(worktreePath.trim()) : '';
+  if (!want || !root) return null;
   let best: DraftOf<K> | null = null;
   for (const draft of Object.values(file.drafts)) {
     if (draft.status !== 'pending' || draftQuestion(draft).trim() !== want) continue;
+    if (!draft.worktreePath || canonicalizeRepoPath(draft.worktreePath) !== root) continue;
     if (!best || draft.createdAt > best.createdAt) best = draft;
   }
   return best;
@@ -111,7 +119,9 @@ export function findPendingOutboundDraft<K extends OutboundDraftKind>(
 
 /**
  * Record the person's answer (Post / Don't post, Upload / Don't upload) on the
- * pending draft whose text the ask showed. Returns the updated draft, or null
+ * pending draft whose text the ask showed, drafted in the answering chat's
+ * worktree (`worktreePath`), so an answer in one chat never approves another
+ * chat's draft with the same text. Returns the updated draft, or null
  * when the message was not an answer or no pending draft matches (then
  * nothing is approved and the script keeps waiting).
  *
@@ -120,13 +130,14 @@ export function findPendingOutboundDraft<K extends OutboundDraftKind>(
 export function recordOutboundDraftAnswer(
   questions: readonly PostDraftAskQuestion[] | undefined | null,
   message: string,
+  worktreePath: string | null | undefined,
   opts: { home?: string; now?: Date } = {},
 ): PostDraft | ImageDraft | null {
   const got = outboundDraftAnswer(questions, message);
   if (!got) return null;
   const path = outboundDraftsPath(got.kind, opts.home);
   const file = readOutboundDrafts(got.kind, path);
-  const draft = findPendingOutboundDraft(got.kind, questions![0]!.question, path, file);
+  const draft = findPendingOutboundDraft(got.kind, questions![0]!.question, worktreePath, path, file);
   if (!draft) return null;
   const next = { ...draft, status: got.answer, answeredAt: (opts.now ?? new Date()).toISOString() };
   file.drafts[draft.id] = next;
@@ -138,9 +149,10 @@ export function recordOutboundDraftAnswer(
 export function recordOutboundDraftAnswerQuietly(
   questions: readonly PostDraftAskQuestion[] | undefined | null,
   message: string,
+  worktreePath: string | null | undefined,
 ): void {
   try {
-    recordOutboundDraftAnswer(questions, message);
+    recordOutboundDraftAnswer(questions, message, worktreePath);
   } catch (err) {
     console.warn('[sideboard] could not record the answer on the draft', err);
   }

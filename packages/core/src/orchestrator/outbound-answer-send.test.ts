@@ -29,13 +29,22 @@ describe('draft answer from an orchestrator send', () => {
   });
 
   const DRAFTS: Record<OutboundDraftKind, (text: string) => Record<string, unknown>> = {
-    post: (text) => ({ id: 'd', pr: 7, repo: 'r', text, status: 'pending', createdAt: '2026-12-11T00:00:00Z' }),
+    post: (text) => ({
+      id: 'd',
+      pr: 7,
+      repo: 'r',
+      text,
+      worktreePath: join(dir, 'wt'),
+      status: 'pending',
+      createdAt: '2026-12-11T00:00:00Z',
+    }),
     image: (caption) => ({
       id: 'd',
       pr: 7,
       repo: 'r',
       caption,
       images: [{ path: join(dir, 'wt', 'shot.png'), sha256: 'abc' }],
+      worktreePath: join(dir, 'wt'),
       status: 'pending',
       createdAt: '2026-12-11T00:00:00Z',
     }),
@@ -73,7 +82,7 @@ describe('draft answer from an orchestrator send', () => {
     await orch.send(thread.id, reply);
     expect(readOutboundDrafts(kind, path).drafts.d?.status).toBe('pending');
 
-    recordOutboundDraftAnswerQuietly(questions, reply);
+    recordOutboundDraftAnswerQuietly(questions, reply, thread.worktreePath);
     expect(readOutboundDrafts(kind, path).drafts.d?.status).toBe('approved');
   });
 });

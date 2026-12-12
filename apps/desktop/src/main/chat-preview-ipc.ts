@@ -41,9 +41,10 @@ export function registerChatPreviewIpc(orch: Orchestrator): void {
   // outside it is not shown (the row says so instead).
   ipcMain.handle('getOutboundDraft', (_e, id: string, kind: unknown, text: string) => {
     if (typeof text !== 'string' || typeof kind !== 'string' || !Object.hasOwn(OUTBOUND_DRAFT_ASKS, kind)) return null;
-    const draft = findPendingOutboundDraft(kind as OutboundDraftKind, text);
+    // Scoped to this chat's worktree: the same caption in another chat is another draft.
+    const root = orch.getThread(String(id ?? '').trim())?.worktreePath?.trim() ?? '';
+    const draft = findPendingOutboundDraft(kind as OutboundDraftKind, text, root);
     if (!draft) return null;
-    const root = (draft.worktreePath || orch.getThread(String(id ?? '').trim())?.worktreePath || '').trim();
     const images = outboundDraftImages(draft).map((file) => {
       const rel = root ? worktreeImagePath(file, root) : null;
       if (!rel) return { path: file, outside: true };

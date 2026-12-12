@@ -245,10 +245,14 @@ function upload() {
 function skip() {
   const pr = arg('--pr');
   const reason = arg('--reason');
+  const repo = arg('--repo') || originRepo();
   if (!pr || !/^\d+$/.test(pr)) throw new Error('skip requires --pr <number>');
   if (!reason?.trim()) throw new Error('skip requires --reason');
-  markDrafts('image', (d) => String(d.pr) === pr && (d.status === 'pending' || d.status === 'declined'), 'skipped');
-  print({ pr: Number(pr), action: 'skipped', reason: reason.trim() });
+  if (!repo) throw new Error('No GitHub repo. Pass --repo owner/name.');
+  // PR numbers repeat across repos: skip only this repo's drafts.
+  const open = (d) => d.status === 'pending' || d.status === 'declined';
+  markDrafts('image', (d) => d.repo === repo && String(d.pr) === pr && open(d), 'skipped');
+  print({ pr: Number(pr), repo, action: 'skipped', reason: reason.trim() });
 }
 
 const COMMANDS = { policy: () => print(readPolicy('image')), draft, check, upload, skip };
