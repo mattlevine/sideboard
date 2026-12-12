@@ -53,11 +53,14 @@ synchronously before closing sockets so Electron `will-quit` need not await.
 (the desktop's own cwd is `/` when packaged). A screenshot is only the frontmost
 window of `window` (process name, default `Electron`); `full: true` is the whole
 display, and a missing window is an error, never a full-display fallback. The
-result includes point `width`, `height`, `scale`, and the window's screen
-`origin`. Click and scroll `x` and `y` are points in that window image (divide a
-PNG pixel by `scale`): the host looks the window up again, adds its current
-origin, and refuses a point outside it, so a click cannot land on another app.
-With `full: true` they are screen points. Scroll posts a wheel event at that point. `job.wait` and `turn.wait`
+result includes point `width`, `height`, `scale`, the window's `windowId`, and
+its screen `origin`. When the window is another worktree's Dev Electron, the
+result says so. Click and scroll `x` and `y` are points in that window image
+(divide a PNG pixel by `scale`). The host finds the window again (by `windowId`
+when passed, which fails if it is gone, or else by `window`) and adds its
+current origin. It refuses a point outside the window, or one where another
+layer-0 window is on top (`screencapture -l` draws a covered window cleanly, so
+the image does not show the cover). With `full: true` they are screen points. Scroll posts a wheel event at that point. `job.wait` and `turn.wait`
 hold until `stillRunning` is false or `AGENT_RPC_JOB_HOLD_MAX_MS` (120s),
 then return `stillRunning: true` and the model calls again. Each waiter slice
 gets at most the time left, and the handler stops waiting for a slice at the

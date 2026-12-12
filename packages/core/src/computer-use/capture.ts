@@ -24,6 +24,7 @@ export const COMPUTER_USE_FIELDS = {
   x: 'click, scroll: x in points from the top-left of the window screenshot (screen points with full), not PNG pixels',
   y: 'click, scroll: y in points from the top-left of the window screenshot (screen points with full), not PNG pixels',
   full: 'screenshot: the whole display, which can show private windows. click, scroll: x and y are screen points',
+  windowId: 'click, scroll: windowId from the screenshot, to target that exact window',
   dx: 'Horizontal scroll in points. Positive is right',
   dy: 'Vertical scroll in points. Positive is down',
   modifiers: 'command, shift, option, control',
@@ -37,6 +38,7 @@ export const COMPUTER_USE_ZOD = {
   x: z.number().optional().describe(COMPUTER_USE_FIELDS.x),
   y: z.number().optional().describe(COMPUTER_USE_FIELDS.y),
   full: z.boolean().optional().describe(COMPUTER_USE_FIELDS.full),
+  windowId: z.number().optional().describe(COMPUTER_USE_FIELDS.windowId),
   dx: z.number().optional().describe(COMPUTER_USE_FIELDS.dx),
   dy: z.number().optional().describe(COMPUTER_USE_FIELDS.dy),
   modifiers: z.array(z.string()).optional().describe(COMPUTER_USE_FIELDS.modifiers),
@@ -47,7 +49,7 @@ export const COMPUTER_USE_ZOD = {
 
 /**
  * Frontmost window of the `window` input (default Electron), or the error to
- * return. appPath costs a `ps` call, so only capture asks for it.
+ * return. appPath costs a `ps` call, so click and scroll skip it.
  */
 export async function findOwnerWindow(
   rec: Record<string, unknown>,
@@ -65,6 +67,12 @@ export async function findOwnerWindow(
   return {
     error: `No on-screen ${owner} window. Start the app under test, bring its window forward, or pass window (its process name).`,
   };
+}
+
+/** A note when a default Electron window runs from outside this worktree, so it may be another worktree's Dev app. */
+export function otherWorktreeNote(owner: string, win: FoundWindow, cwd: string): string | undefined {
+  if (owner !== DEFAULT_WINDOW_OWNER || !win.appPath || win.appPath.startsWith(cwd + sep)) return undefined;
+  return `That Electron app runs from ${win.appPath}, not this worktree, so it may be another worktree's Dev app. Bring yours forward and retake.`;
 }
 
 /** A window `findWindow` picked: its id and bounds, plus what tells a person which one it is. */
@@ -116,15 +124,10 @@ export async function performCapture(opts: {
     beforeGeo && (beforeGeo.width !== geo.width || beforeGeo.height !== geo.height)
       ? { width: beforeGeo.width, height: beforeGeo.height }
       : undefined;
-  const otherApp =
-    owner === DEFAULT_WINDOW_OWNER && win.appPath && !win.appPath.startsWith(opts.cwd + sep)
-      ? win.appPath
-      : undefined;
   const notes = [
     beforeSize &&
       `This after is ${geo.width}×${geo.height} pt but its before was ${beforeSize.width}×${beforeSize.height} pt: check both show the same window, or retake.`,
-    otherApp &&
-      `That Electron app runs from ${otherApp}, not this worktree, so it may be another worktree's Dev app. Bring yours forward and retake.`,
+    otherWorktreeNote(owner, win, opts.cwd),
   ].filter(Boolean);
   const title = win.title || 'untitled';
   return {

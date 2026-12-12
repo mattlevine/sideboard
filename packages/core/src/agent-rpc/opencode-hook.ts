@@ -139,6 +139,7 @@ export const SideboardRpc = async (ctx) => {
           x: tool.schema.number().optional().describe(${JSON.stringify(COMPUTER_USE_FIELDS.x)}),
           y: tool.schema.number().optional().describe(${JSON.stringify(COMPUTER_USE_FIELDS.y)}),
           full: tool.schema.boolean().optional().describe(${JSON.stringify(COMPUTER_USE_FIELDS.full)}),
+          windowId: tool.schema.number().optional().describe(${JSON.stringify(COMPUTER_USE_FIELDS.windowId)}),
           text: opt("Text to type"),
           key: opt("One key: return, tab, escape, arrows, delete, or one character"),
           modifiers: tool.schema.array(tool.schema.string()).optional().describe(${JSON.stringify(COMPUTER_USE_FIELDS.modifiers)}),

@@ -111,6 +111,7 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
       x: { type: 'number', description: COMPUTER_USE_FIELDS.x },
       y: { type: 'number', description: COMPUTER_USE_FIELDS.y },
       full: { type: 'boolean', description: COMPUTER_USE_FIELDS.full },
+      windowId: { type: 'number', description: COMPUTER_USE_FIELDS.windowId },
       text: { type: 'string' },
       key: { type: 'string' },
       modifiers: {

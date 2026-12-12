@@ -7,13 +7,16 @@ import {
   appleScriptString,
   COMPUTER_USE_DESCRIPTION,
   parseFoundWindow,
+  parseWindowList,
   performComputerUse,
+  topWindowAt,
   typeScripts,
   pngPointSize,
   pointGeometry,
   scrollWheelSwift,
   type ComputerUseRunner,
   type FoundWindow,
+  type ListedWindow,
   type ScreenshotCapture,
 } from './computer-use.js';
 
@@ -67,6 +70,7 @@ function runner(): ComputerUseRunner & {
       scrolls.push([x, y, dx, dy]);
     }),
     findWindow: vi.fn(async () => null),
+    listWindows: vi.fn(async (): Promise<ListedWindow[]> => []),
     captureWindow: vi.fn(async () => capture),
   };
 }
@@ -219,7 +223,8 @@ describe('screenshot (app window by default)', () => {
   /** A 2× window at screen (300, 120), 800×600 pt. */
   const win: FoundWindow = { id: 91, x: 300, y: 120, width: 800, height: 600, title: 'Sideboard', pid: 7 };
 
-  function windowRunner(found: FoundWindow | null = win) {
+  /** `found` is what findWindow returns. The window list is `above` in front of it. */
+  function windowRunner(found: FoundWindow | null = win, above: ListedWindow[] = []) {
     const fake = runner();
     const owners: string[] = [];
     const captured: Array<[number, string]> = [];
@@ -227,6 +232,10 @@ describe('screenshot (app window by default)', () => {
       owners.push(owner);
       return found;
     });
+    fake.listWindows = vi.fn(async () => [
+      ...above,
+      ...(found ? [{ id: found.id, x: found.x, y: found.y, width: found.width, height: found.height, owner: 'Electron' }] : []),
+    ]);
     fake.captureWindow = vi.fn(async (w, file) => {
       captured.push([w.id, file]);
       return { pixelWidth: w.width * 2, pixelHeight: w.height * 2, scale: 2 };
@@ -248,6 +257,7 @@ describe('screenshot (app window by default)', () => {
       ok: true,
       action: 'screenshot',
       path: join(cwd, '.context', 'cli', 'computer-use-7.png'),
+      windowId: 91,
       windowTitle: 'Sideboard',
       origin: { x: 300, y: 120 },
       width: 800,
@@ -259,11 +269,12 @@ describe('screenshot (app window by default)', () => {
       expect(result.message).toMatch(/^Saved only the Electron window "Sideboard" \(800×600 pt\)/);
       expect(result.message).toMatch(/divide a pixel by scale 2/);
       expect(result.message).toMatch(/screen origin \(now 300, 120\)/);
+      expect(result.message).toMatch(/Pass windowId 91\./);
       expect(result.message).not.toMatch(/private windows/);
     }
     expect(owners).toEqual(['Electron']);
-    // Only capture asks for the owning executable (a ps call).
-    expect(fake.findWindow).toHaveBeenCalledWith('Electron');
+    // Screenshot and capture ask for the owning executable to flag another worktree's app.
+    expect(fake.findWindow).toHaveBeenCalledWith('Electron', { appPath: true });
     expect(captured).toEqual([[91, join(cwd, '.context', 'cli', 'computer-use-7.png')]]);
     expect(fake.shots).toEqual([]);
   });
@@ -347,11 +358,12 @@ describe('screenshot (app window by default)', () => {
       runner: fake,
     });
     expect(result.ok).toBe(true);
+    // Click and scroll skip the ps call.
     expect(fake.findWindow).toHaveBeenCalledWith('Simulator');
     expect(fake.scripts).toEqual(['tell application "System Events" to click at {-1430, 61}']);
   });
 
-  it('refuses a point outside the window so it cannot land on another app', async () => {
+  it('refuses a point outside the window', async () => {
     const { fake } = windowRunner();
     for (const [x, y] of [
       [800, 10],
@@ -401,13 +413,115 @@ describe('screenshot (app window by default)', () => {
     });
     expect(result).toMatchObject({ ok: true, message: 'Clicked 1500, 900.' });
     expect(fake.findWindow).not.toHaveBeenCalled();
+    expect(fake.listWindows).not.toHaveBeenCalled();
     expect(fake.scripts).toEqual(['tell application "System Events" to click at {1500, 900}']);
+  });
+
+  it('refuses a point where another window covers the app, naming it', async () => {
+    // Chrome covers screen (500..900, 200..500): window point (250, 120) is screen (550, 240).
+    const chrome: ListedWindow = { id: 5, x: 500, y: 200, width: 400, height: 300, owner: 'Google Chrome' };
+    const { fake } = windowRunner(win, [chrome]);
+    const posted: unknown[] = [];
+    fake.postInput = async (event) => {
+      posted.push(event);
+      return true;
+    };
+    for (const action of ['click', 'scroll']) {
+      const result = await performComputerUse({
+        enabled: true,
+        cwd: '/tmp/wt',
+        input: { action, x: 250, y: 120, dy: 40 },
+        runner: fake,
+      });
+      expect(result).toEqual({
+        ok: false,
+        error: `${action} point 250, 120 in the Electron window is covered by Google Chrome; bring the app forward and take a new screenshot.`,
+      });
+    }
+    expect(posted).toEqual([]);
+    expect(fake.scripts).toEqual([]);
+    expect(fake.scrolls).toEqual([]);
+    // A point Chrome does not cover still clicks.
+    const clear = await performComputerUse({
+      enabled: true,
+      cwd: '/tmp/wt',
+      input: { action: 'click', x: 10, y: 10 },
+      runner: fake,
+    });
+    expect(clear.ok).toBe(true);
+    expect(posted).toEqual([{ type: 'click', x: 310, y: 130 }]);
+  });
+
+  it('refuses when the window is not in the on-screen list at that point', async () => {
+    const { fake } = windowRunner();
+    fake.listWindows = vi.fn(async () => []);
+    const result = await performComputerUse({
+      enabled: true,
+      cwd: '/tmp/wt',
+      input: { action: 'click', x: 10, y: 10 },
+      runner: fake,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/in the Electron window is not on screen/);
+    expect(fake.scripts).toEqual([]);
+  });
+
+  it('targets the exact window by windowId, and fails when it is gone', async () => {
+    const other: ListedWindow = { id: 92, x: 1200, y: 0, width: 400, height: 300, owner: 'Electron' };
+    const { fake } = windowRunner(win, [other]);
+    const result = await performComputerUse({
+      enabled: true,
+      cwd: '/tmp/wt',
+      input: { action: 'click', x: 20, y: 30, windowId: 91 },
+      runner: fake,
+    });
+    expect(result).toMatchObject({ ok: true, message: 'Clicked 20, 30 in the Electron window (screen 320, 150).' });
+    expect(fake.findWindow).not.toHaveBeenCalled();
+    expect(fake.scripts).toEqual(['tell application "System Events" to click at {320, 150}']);
+    const gone = await performComputerUse({
+      enabled: true,
+      cwd: '/tmp/wt',
+      input: { action: 'scroll', x: 20, y: 30, dy: 40, windowId: 1234 },
+      runner: fake,
+    });
+    expect(gone).toEqual({
+      ok: false,
+      error: 'Window 1234 is no longer on screen. Take a new screenshot and use its windowId.',
+    });
+    expect(fake.scrolls).toEqual([]);
+  });
+
+  it('warns when the screenshot window is another worktree\'s Dev app', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'computer-use-'));
+    const shoot = (appPath: string) =>
+      performComputerUse({
+        enabled: true,
+        cwd,
+        input: { action: 'screenshot' },
+        runner: windowRunner({ ...win, appPath }).fake,
+      });
+    const foreign = await shoot('/Users/me/sideboard/workspaces/sideboard/other/node_modules/electron/Electron');
+    expect(foreign.ok && foreign.message).toMatch(/runs from .*\/other\/node_modules\/electron\/Electron, not this worktree/);
+    const own = await shoot(join(cwd, 'node_modules/electron/Electron'));
+    expect(own.ok && own.message).not.toMatch(/not this worktree/);
+  });
+
+  it('hit-tests the front-to-back window list', () => {
+    const list = parseWindowList(
+      '[{"id":5,"owner":"Google Chrome","x":500,"y":200,"width":400,"height":300},{"id":91,"owner":"Electron","x":300,"y":120,"width":800,"height":600},{"id":0,"x":1}]\n',
+    );
+    expect(list.map((w) => w.id)).toEqual([5, 91]);
+    expect(topWindowAt(list, 550, 240)?.owner).toBe('Google Chrome');
+    expect(topWindowAt(list, 310, 130)?.id).toBe(91);
+    expect(topWindowAt(list, 900, 240)?.id).toBe(91);
+    expect(topWindowAt(list, 1100, 130)).toBeNull();
+    expect(parseWindowList('nope')).toEqual([]);
   });
 
   it('describes the window default and full', () => {
     expect(COMPUTER_USE_DESCRIPTION).toMatch(/screenshot writes a PNG of only the frontmost window of the app under test/);
     expect(COMPUTER_USE_DESCRIPTION).toMatch(/full: true is the whole display and can show private windows/);
-    expect(COMPUTER_USE_DESCRIPTION).toMatch(/refuses a point outside it/);
+    expect(COMPUTER_USE_DESCRIPTION).toMatch(/refuses a point outside that window or covered by another/);
   });
 });
 
