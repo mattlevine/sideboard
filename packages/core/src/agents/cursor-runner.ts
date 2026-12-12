@@ -45,7 +45,6 @@ import {
   createCursorStreamToolProgress,
   formatCursorStreamIdleError,
   noteCursorAgentEvent,
-  type CursorStreamIdleKind,
 } from './cursor-stream-cutoff.js';
 import { formatUnknownDetail } from './error-detail.js';
 import { slicedReadCustomToolConfig } from './sliced-file-read.js';
@@ -346,20 +345,21 @@ async function main(): Promise<number> {
       },
     });
     liveRun = run;
-    // Set inside the onIdle callback, so keep TS from narrowing it to null.
-    let idleKind = null as CursorStreamIdleKind | null;
+    let idled = false;
+    // An early end (anything but idle after the reply) fails the turn so the
+    // orchestrator resumes it once.
+    let idleFailure: string | null = null;
     try {
       for await (const msg of iterateUntilIdle(
         run.stream(),
         CURSOR_STREAM_IDLE_MS,
         () => {
-          idleKind = classifyCursorStreamIdle(toolProgress);
-          const failure = formatCursorStreamIdleError(idleKind, req.model);
-          // An early end fails the turn so the orchestrator resumes it once.
+          idled = true;
+          idleFailure = formatCursorStreamIdleError(classifyCursorStreamIdle(toolProgress), req.model);
           emit({
             type: 'stderr',
-            data: failure
-              ? `Cursor run failed: ${failure}`
+            data: idleFailure
+              ? `Cursor run failed: ${idleFailure}`
               : 'Cursor stream idle after the reply — finishing the turn (SDK stream did not close)',
           });
           void cancelLiveRun();
@@ -378,7 +378,7 @@ async function main(): Promise<number> {
       }
       stream.flush();
 
-      const result = idleKind
+      const result = idled
         ? await Promise.race([
             run.wait(),
             new Promise<{ status: 'cancelled' }>((resolve) => {
@@ -386,7 +386,7 @@ async function main(): Promise<number> {
             }),
           ])
         : await run.wait();
-      if (idleKind && idleKind !== 'after_reply') {
+      if (idleFailure) {
         return 2;
       }
       if (result.status === 'error') {

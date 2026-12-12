@@ -271,22 +271,26 @@ describe('iterateUntilIdle across sleep', () => {
     vi.useRealTimers();
   });
 
-  /** A stream that yields 'a', then stays silent until release() is called. */
-  function silentAfterFirst(): { src: AsyncIterable<string>; release: () => void } {
+  /**
+   * Iterate a stream that yields 'a', then stays silent until release().
+   * `done` settles when the guard ends it or the stream finishes.
+   */
+  function start(activity: { at: number } = { at: Date.now() }) {
     let release = (): void => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    async function* gen() {
+    async function* src() {
       yield 'a';
       await gate;
       yield 'b';
     }
-    return { src: gen(), release };
-  }
-
-  async function drain(it: AsyncIterable<string>, out: string[]): Promise<void> {
-    for await (const n of it) out.push(n);
+    const idle = vi.fn();
+    const out: string[] = [];
+    const done = (async () => {
+      for await (const n of iterateUntilIdle(src(), CURSOR_STREAM_IDLE_MS, idle, activity)) out.push(n);
+    })();
+    return { idle, out, done, release, activity };
   }
 
   /** Lid closed: wall clock and timers jump together, no poll runs in between. */
@@ -296,10 +300,7 @@ describe('iterateUntilIdle across sleep', () => {
   }
 
   it('does not count time asleep as idle', async () => {
-    const { src, release } = silentAfterFirst();
-    const idle = vi.fn();
-    const out: string[] = [];
-    const done = drain(iterateUntilIdle(src, CURSOR_STREAM_IDLE_MS, idle, { at: Date.now() }), out);
+    const { idle, out, done, release } = start();
     await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS - 30_000);
     await sleepFor(2 * 60 * 60_000);
     // Awake again: a fresh window, so another 2.5 minutes of quiet is fine.
@@ -312,10 +313,7 @@ describe('iterateUntilIdle across sleep', () => {
   });
 
   it('still ends a stream that stays silent for the full window while awake', async () => {
-    const { src } = silentAfterFirst();
-    const idle = vi.fn();
-    const out: string[] = [];
-    const done = drain(iterateUntilIdle(src, CURSOR_STREAM_IDLE_MS, idle, { at: Date.now() }), out);
+    const { idle, out, done } = start();
     await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS - CURSOR_STREAM_IDLE_POLL_MS);
     expect(idle).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_POLL_MS);
@@ -325,10 +323,7 @@ describe('iterateUntilIdle across sleep', () => {
   });
 
   it('still ends a silent stream after waking from sleep', async () => {
-    const { src } = silentAfterFirst();
-    const idle = vi.fn();
-    const out: string[] = [];
-    const done = drain(iterateUntilIdle(src, CURSOR_STREAM_IDLE_MS, idle, { at: Date.now() }), out);
+    const { idle, done } = start();
     await sleepFor(60 * 60_000);
     expect(idle).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS);
@@ -337,10 +332,7 @@ describe('iterateUntilIdle across sleep', () => {
   });
 
   it('counts idle from the last activity bump, not the last poll', async () => {
-    const { src } = silentAfterFirst();
-    const idle = vi.fn();
-    const activity = { at: Date.now() };
-    const done = drain(iterateUntilIdle(src, CURSOR_STREAM_IDLE_MS, idle, activity), []);
+    const { idle, done, activity } = start();
     await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS - 5_000);
     activity.at = Date.now(); // e.g. wait_for_job progress
     await vi.advanceTimersByTimeAsync(CURSOR_STREAM_IDLE_MS - 5_000);

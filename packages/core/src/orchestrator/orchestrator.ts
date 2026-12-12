@@ -8,6 +8,7 @@ import { deriveTaskState, userRepliedAfterAgent, type TurnResult } from './task-
 import { lastActivityAtForWait } from '../mcp/wait-for-turn.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { crashContinueCountAfterRespawn } from '../agents/cursor-stream-cutoff.js';
 import { pushTurnStderr, summarizeTurnStderr, formatTurnExitError, fallbackTurnFailDetail, formatAgentErrorContinuePrompt, looksLikeAgentFailureMessage, looksLikeInvalidAgentSession, looksLikeV8Oom, nextCrashContinueCount, shouldFeedErrorBackToAgent, shouldRetryCodexPluginIsolate, shouldRetryFailedAgentTurn, turnFailChatText } from '../agents/error-detail.js';
 import { resolveGitDirsForLockRecovery } from '../git/run.js';
 import { clearStaleIndexLocks } from '../git/stale-lock.js';
@@ -1908,15 +1909,9 @@ export class Orchestrator {
           event: { type: 'stderr', data: retryNote },
         });
         const retryThread = this.requireThread(threadId);
-        if (retryThread.agent === 'cursor') {
-          // This respawn is the early end's one resume. If it fails too, the
-          // crash-continue below parks instead of resuming a second time.
-          this.crashContinued.set(threadId, (this.crashContinued.get(threadId) ?? 0) + 1);
-        }
-        const prior = retryThread.messages.slice(0, -1);
-        const retrySeed = isBrightsy
-          ? buildBrightsySessionSeed(prior)
-          : buildSessionSeed(prior);
+        const respawnCount = crashContinueCountAfterRespawn(retryThread.agent, this.crashContinued.get(threadId) ?? 0);
+        if (respawnCount != null) this.crashContinued.set(threadId, respawnCount);
+        const retrySeed = (isBrightsy ? buildBrightsySessionSeed : buildSessionSeed)(retryThread.messages.slice(0, -1));
         const retryPrefix = [
           coordinatorDirective,
           worktreeDirective,

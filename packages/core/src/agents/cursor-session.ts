@@ -172,13 +172,6 @@ export const CURSOR_STREAM_IDLE_POLL_MS = 10_000;
  */
 export const CURSOR_SLEEP_GAP_MS = 60_000;
 
-export interface IterateUntilIdleOptions {
-  /** Wall clock in ms. Tests inject a fake one. */
-  now?: () => number;
-  pollMs?: number;
-  sleepGapMs?: number;
-}
-
 /**
  * Yield from `iterable` until it ends or stays silent for `idleMs` of awake
  * time. `activity.at` lets the caller report progress that is not a stream
@@ -189,22 +182,21 @@ export async function* iterateUntilIdle<T>(
   idleMs: number,
   onIdle?: () => void,
   activity?: { at: number },
-  opts: IterateUntilIdleOptions = {},
 ): AsyncGenerator<T> {
-  const now = opts.now ?? (() => Date.now());
-  const pollMs = Math.max(1, opts.pollMs ?? CURSOR_STREAM_IDLE_POLL_MS);
-  const sleepGapMs = opts.sleepGapMs ?? CURSOR_SLEEP_GAP_MS;
   const iterator = iterable[Symbol.asyncIterator]();
+  // One handler per item, not one per poll: a long quiet tool polls often.
+  const nextItem = () =>
+    iterator.next().then((result) => ({ kind: 'item' as const, result }));
   let idle = 0;
-  let last = now();
+  let last = Date.now();
   let seenAt = activity?.at;
   try {
-    let pending = iterator.next();
+    let item = nextItem();
     while (true) {
-      const waitMs = Math.max(1, Math.min(pollMs, idleMs - idle));
+      const waitMs = Math.max(1, Math.min(CURSOR_STREAM_IDLE_POLL_MS, idleMs - idle));
       let pollTimer: ReturnType<typeof setTimeout> | undefined;
       const raced = await Promise.race([
-        pending.then((result) => ({ kind: 'item' as const, result })),
+        item,
         new Promise<{ kind: 'poll' }>((resolve) => {
           pollTimer = setTimeout(() => resolve({ kind: 'poll' }), waitMs);
           pollTimer.unref?.();
@@ -212,10 +204,10 @@ export async function* iterateUntilIdle<T>(
       ]);
       if (pollTimer) clearTimeout(pollTimer);
       if (raced.kind === 'poll') {
-        const t = now();
+        const t = Date.now();
         const gap = t - last;
         last = t;
-        if (gap >= sleepGapMs) {
+        if (gap >= CURSOR_SLEEP_GAP_MS) {
           // Woke from sleep: give the stream a fresh window to reconnect.
           idle = 0;
           seenAt = activity?.at;
@@ -233,12 +225,12 @@ export async function* iterateUntilIdle<T>(
         return;
       }
       if (raced.result.done) return;
-      if (activity) activity.at = now();
+      if (activity) activity.at = Date.now();
       yield raced.result.value;
       idle = 0;
-      last = now();
+      last = Date.now();
       seenAt = activity?.at;
-      pending = iterator.next();
+      item = nextItem();
     }
   } catch (err) {
     void iterator.return?.();
