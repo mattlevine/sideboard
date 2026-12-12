@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
+import { testWorkers } from '../../packages/core/vitest.config';
 
 const core = (rel: string) => resolve(__dirname, '../../packages/core/src', rel);
 
@@ -9,6 +10,7 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'scripts/**/*.test.ts'],
     // Same throwaway store, home, and env as core (never the real Sideboard store).
     setupFiles: [core('test-setup.ts')],
+    maxWorkers: testWorkers(),
   },
   resolve: {
     alias: {
