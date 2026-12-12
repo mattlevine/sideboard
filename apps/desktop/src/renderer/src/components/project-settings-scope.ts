@@ -4,6 +4,7 @@
  * Pure, so the Settings modal and the sidebar can share it.
  */
 import type { ProjectProfileSettings } from '@sideboard-ai/core';
+import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
 import {
   DEFAULT_OUTBOUND_POLICY,
   outboundPolicyFor,
@@ -33,9 +34,14 @@ export function samePath(a: string, b: string): boolean {
 }
 
 /** A sidebar project row path, not the global chat group or a packaged-app cwd. */
-export function isSettingsProjectPath(path: string | null | undefined, globalId: string): boolean {
+export function isSettingsProjectPath(path: string | null | undefined): boolean {
   const p = path?.trim();
-  return Boolean(p && p !== globalId && p !== '/' && p !== '.');
+  return Boolean(p && p !== GLOBAL_WORKSPACE_ID && p !== '/' && p !== '.');
+}
+
+/** The project paths the sidebar shows from chats, for Settings → Projects (sorted, once each). */
+export function settingsProjectPaths(repoPaths: Array<string | null | undefined>): string[] {
+  return [...new Set(repoPaths.filter(isSettingsProjectPath) as string[])].sort();
 }
 
 /**

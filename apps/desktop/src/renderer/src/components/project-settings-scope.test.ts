@@ -8,6 +8,7 @@ import {
   projectEnvPrefix,
   isSettingsProjectPath,
   samePath,
+  settingsProjectPaths,
   withProjectPaths,
 } from './project-settings-scope';
 
@@ -77,9 +78,10 @@ describe('withProjectPaths', () => {
   });
 
   it('skips the global chat group and packaged-app cwd', () => {
-    expect(isSettingsProjectPath('/r/sideboard', '__global__')).toBe(true);
+    expect(isSettingsProjectPath('/r/sideboard')).toBe(true);
     for (const p of ['__global__', '/', '.', '', null]) {
-      expect(isSettingsProjectPath(p, '__global__')).toBe(false);
+      expect(isSettingsProjectPath(p)).toBe(false);
     }
+    expect(settingsProjectPaths(['/r/b', '__global__', '/r/a', '/r/b', '/'])).toEqual(['/r/a', '/r/b']);
   });
 });
