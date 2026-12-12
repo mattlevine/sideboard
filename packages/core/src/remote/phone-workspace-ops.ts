@@ -3,10 +3,11 @@ import type { PhoneControlReply, PhoneControlRequest } from './phone-chats.js';
 import { readPhoneThread } from './phone-chats.js';
 import { readPhoneHeader } from './phone-header.js';
 import { readPhonePane } from './phone-panes.js';
+import { phoneProofReply } from './phone-proof.js';
 
-type WorkspaceCmd = Extract<PhoneControlRequest, { op: 'pane' | 'header' | 'git' | 'review' }>;
+type WorkspaceCmd = Extract<PhoneControlRequest, { op: 'pane' | 'header' | 'git' | 'review' | 'proof' }>;
 
-/** Files, Changes, Checks, the git header, and the header's git actions. */
+/** Files, Changes, Checks, Proof, the git header, and the header's git actions. */
 export function dispatchPhoneWorkspace(
   cmd: WorkspaceCmd,
   emit: (reply: PhoneControlReply) => void,
@@ -49,6 +50,20 @@ export function dispatchPhoneWorkspace(
     void readPhoneHeader(thread).then((header) => {
       emit({ op: 'header', chatId: cmd.chatId, ...header });
     });
+    return;
+  }
+  if (cmd.op === 'proof') {
+    // Before/after pairs. The images follow over `media`, the same end-to-end path as chat images.
+    const thread = readPhoneThread(cmd.chatId);
+    if (!thread) {
+      emit({ op: 'error', chatId: cmd.chatId, message: 'That agent is not on this Mac.' });
+      return;
+    }
+    void phoneProofReply(thread, cmd.chatId)
+      .then(emit)
+      .catch((err: unknown) => {
+        emit({ op: 'error', chatId: cmd.chatId, message: err instanceof Error ? err.message : String(err) });
+      });
     return;
   }
   if (cmd.op === 'git') {

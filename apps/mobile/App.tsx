@@ -1525,6 +1525,7 @@ export default function App() {
           docs={openDocs.docs}
           activeDocId={openDocs.activeId}
           side={panes.side}
+          proof={panes.proof} onProofAnswer={answerFromList}
           header={chatHeader}
           onSelect={panes.selectPane}
           onReview={panes.askReview}

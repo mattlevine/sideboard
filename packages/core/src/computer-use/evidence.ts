@@ -50,6 +50,13 @@ export function evidenceLabel(raw: unknown): string {
   return slug || DEFAULT_LABEL;
 }
 
+/** `review-tab` → `Review tab`. The heading over a pair. */
+export function evidenceTitle(label: string): string {
+  const words = label.replace(/-+/g, ' ').trim();
+  if (!words) return 'Window';
+  return words[0].toUpperCase() + words.slice(1);
+}
+
 export function parseEvidenceFileName(
   name: string,
 ): { label: string; side: EvidenceSide; at: number } | null {

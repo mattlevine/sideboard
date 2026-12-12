@@ -433,7 +433,7 @@ function handlePhoneControl(
     });
     return;
   }
-  if (cmd.op === 'pane' || cmd.op === 'header' || cmd.op === 'git' || cmd.op === 'review') {
+  if (cmd.op === 'pane' || cmd.op === 'header' || cmd.op === 'git' || cmd.op === 'review' || cmd.op === 'proof') {
     dispatchPhoneWorkspace(
       cmd,
       (reply) => emitControl(opts, reply),

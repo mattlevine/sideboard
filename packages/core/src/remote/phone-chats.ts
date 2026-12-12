@@ -47,6 +47,7 @@ import {
 import { phoneAccountDefaults, type PhoneAccountDefaults } from './phone-defaults.js';
 import { phonePrPill } from './phone-header.js';
 import { phoneReviewPrFields, type PhoneReviewPr } from './phone-review-prs.js';
+import type { PhoneProofReply } from './phone-proof.js';
 import { phoneViewerLogin } from './phone-viewer-login.js';
 import { permissionViewFromBlock, type PhonePermissionView } from './phone-permission.js';
 import { lastErrorField, phonePreviewText, previewOf } from './phone-preview.js';
@@ -232,6 +233,7 @@ export type PhoneControlRequest =
   | ({ op: 'prompt'; chatId: string; text: string } & PhoneDraft)
   | { op: 'stop'; chatId: string }
   | { op: 'review'; chatId: string }
+  | { op: 'proof'; chatId: string }
   | { op: 'header'; chatId: string }
   | { op: 'git'; chatId: string; action: PhoneHeaderGitAction }
   | PhonePaneRequest
@@ -299,6 +301,7 @@ export type PhoneControlReply =
   | { op: 'media'; chatId: string; path: string; dataUrl?: string; missing?: boolean }
   | PhoneShownReply
   | PhonePaneReply
+  | PhoneProofReply
   | ({ op: 'header'; chatId: string } & PhoneHeader)
   | { op: 'error'; message: string; chatId?: string };
 
@@ -349,7 +352,7 @@ function parsePhoneControl(value: unknown): PhoneControlRequest | 'invalid' {
     ? (value as { chatId: string }).chatId.trim()
     : '';
   if (!chatId) return 'invalid';
-  if (op === 'open' || op === 'archive' || op === 'restore' || op === 'stop' || op === 'review' || op === 'header') {
+  if (op === 'open' || op === 'archive' || op === 'restore' || op === 'stop' || op === 'review' || op === 'header' || op === 'proof') {
     return { op, chatId };
   }
   if (op === 'git') {
