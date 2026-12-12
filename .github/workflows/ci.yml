@@ -32,9 +32,10 @@ jobs:
           pnpm --filter @sideboard-ai/core build
           pnpm --filter @sideboard-ai/cli build
       - name: Test
+        # Runs each suite with SIDEBOARD_APP_DATA at a seeded store and fails if a test wrote to it.
         run: |
-          pnpm --filter @sideboard-ai/core test
-          pnpm --filter @sideboard-ai/cli test
+          node scripts/check-test-store.mjs -- pnpm --filter @sideboard-ai/core test
+          node scripts/check-test-store.mjs -- pnpm --filter @sideboard-ai/cli test
       - name: CLI smoke (no Electron, no agent auth)
         run: |
           node packages/cli/dist/index.js --help
