@@ -79,12 +79,12 @@ function describeLiveDevRun(run: DevAccessRun): string {
 }
 
 /**
- * How to open the app this worktree can start. Live URL when a run script is
- * already up; otherwise point at `run_dev_script`’s returned `url` / `preview`.
+ * The Dev app this worktree already has running, or null. How to start one and
+ * what `url` / `preview` mean is in the `run_dev_script` description.
  */
 export function formatDevAccessHint(
   runs?: readonly DevAccessRun[] | null,
-): string {
+): string | null {
   const live = (runs ?? []).filter(
     (r) => Number.isFinite(r.port) && r.port > 0,
   );
@@ -92,15 +92,14 @@ export function formatDevAccessHint(
     const r = live[0]!;
     const url = localhostPreviewUrl(r.port);
     if (r.preview === 'window') {
-      return `This worktree's Dev app is the Electron window (${r.scriptName}). Renderer origin ${url} — curl to confirm Vite; do not open it in a browser (no preload/IPC). MCP \`get_run_log\` reads the Run-tab terminal. Do not guess :3000.`;
+      return `This worktree's Dev app is running: the Electron window (${r.scriptName}). ${url} is its renderer only — curl it to confirm Vite; do not open it in a browser.`;
     }
-    return `This worktree's Dev app is ${url} (${r.scriptName}). Open that URL (browser, curl, Playwright). MCP \`get_run_log\` reads the Run-tab terminal — do not guess :3000.`;
+    return `This worktree's Dev app is running at ${url} (${r.scriptName}).`;
   }
   if (live.length > 1) {
-    const bits = live.map(describeLiveDevRun).join('; ');
-    return `This worktree's Dev apps: ${bits}. preview=url → open the URL; preview=window → Electron window is the app. MCP \`get_run_log\` reads the Run-tab terminal. Do not guess :3000.`;
+    return `This worktree's Dev apps are running: ${live.map(describeLiveDevRun).join('; ')}.`;
   }
-  return 'To open a project Dev app: MCP `run_dev_script` (same as the desktop Dev button; pass `name` for one script — several can run at once, each with its own port) returns `{url, port, preview}` (`SIDEBOARD_PORT`, not 3000). preview=url → open that URL (browser, curl, Playwright). preview=window → Electron: the native window is the app; url is renderer/HMR only (no preload/IPC in a browser). If already running, `list_run_scripts` `active[].url`. `get_run_log` reads that script’s Run-tab terminal (tail). `stop_dev_script` stops one script; omit name to stop all.';
+  return null;
 }
 
 /**
@@ -175,7 +174,7 @@ export function formatWorktreeDirective(
     '- Stay on this branch. Do not push main/master or merge locally into the main checkout; only a merged PR changes the default branch.',
     `- Merge only on a "Merge PR." turn or an explicit ask, since a merge ships to everyone on the default branch. Use ${forge.merge} from this worktree.`,
     '- When a test fails, say what it asserts and why. Change or delete its expectation only after a person confirms the new behavior; it may be the only record of the intent.',
-    '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options instead of working around it (it also wakes an owning orchestrator).',
+    '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options instead of working around it.',
     '',
     'Sharing the work:',
     forge.host,
@@ -194,12 +193,9 @@ export function formatWorktreeDirective(
   }
   lines.push(
     '',
-    formatDevAccessHint(opts?.activeRuns),
+    formatDevAccessHint(opts?.activeRuns) ?? 'Dev app: start it with `run_dev_script`.',
     formatComputerUseHint(computerUseEnabled()),
-    '',
     'Repo listeners: `/repo-listeners` (always available).',
-    '`set_workspace_tags` labels this checkout (omit ref). `set_wake_on_github_edges` opts this checkout in when Advanced is already on (omit ref).',
-    'Orchestration: `show_plan` / `list_order` / `set_dependency`. `list_peers` / `send_to_peer` (info-only, when needed).',
     '',
   );
   lines.push(formatProcessGuideDirective({ worktreePath: thread.worktreePath }));
@@ -235,11 +231,11 @@ export function connectedOrchestratorTurnReminder(
  * Every worktree turn (survives CLI resume and compaction, which can drop the
  * fresh-session directive). Points back at the directive instead of restating
  * it; keeps only the rules whose miss is hardest to undo (wrong checkout, a push
- * or PR on a template remote, an unasked merge) plus automations, which no other
- * prompt names.
+ * or PR on a template remote, an unasked merge). Tools such as create_schedule
+ * are described by their own MCP descriptions.
  */
 export function formatWorktreeReminder(): string {
-  return 'Sideboard workspace: the first-turn workspace directive still holds. Work only in this cwd, push and open PRs on origin (never upstream), and merge only when the person asks. Automations: create_schedule (at / every / cron, or time + days such as weekdays at 07:30; archiveChat=false leaves the new chat open; chatId=self ends with the chat).';
+  return 'Sideboard workspace: the first-turn workspace directive still holds. Work only in this cwd, push and open PRs on origin (never upstream), and merge only when the person asks.';
 }
 
 /**
@@ -306,6 +302,15 @@ export function linearTicketIdFromThread(
   return ticket?.provider === 'linear' ? ticket.id : null;
 }
 
+/** Connected Account issue tool families, in prompt order. GitHub is on unless `github: false`. */
+function issueToolNames(opts: { linear: boolean; abletime: boolean; github?: boolean }): string[] {
+  return [
+    opts.linear ? 'linear_*' : null,
+    opts.github !== false ? 'github_*' : null,
+    opts.abletime ? 'abletime_*' : null,
+  ].filter((n): n is string => n !== null);
+}
+
 /**
  * Fresh-session playbook: Account Linear / GitHub / AbleTime via Sideboard MCP.
  * A Claude connector is the fallback when that Account connection is unset or
@@ -321,34 +326,26 @@ export function formatIssueToolsDirective(opts: {
 }): string | null {
   const github = opts.github !== false;
   if (!opts.linear && !opts.abletime && !github) return null;
+  // Per-tool parameters and order (list teams first, read before update) are
+  // in each tool's description; this block carries only cross-tool rules.
   const lines = [
-    'Issue tracking (Settings → Issues / Git — already signed in):',
-    '- Use Sideboard `linear_*` / `github_*` / `abletime_*` when that Account connection is set and the call works. If it is not set, or the Sideboard call fails because the connection is down, use the Claude connector for that service. Do not mention a Claude connector that failed to start (for example `mcp_github_github` or `plugin:github:github`) when the Sideboard connection is working. A vendor issue MCP that only needsAuth is noise — do not sign in to it while Sideboard covers that service.',
+    'Issue tracking (Settings → Issues / Git, already signed in):',
+    `- Use Sideboard ${issueToolNames(opts).map((n) => `\`${n}\``).join(' / ')} when that Account connection is set and the call works. If it is not set, or the call fails because the connection is down, use the Claude connector for that service. While Sideboard covers a service, do not mention a Claude connector that failed to start (for example \`mcp_github_github\` or \`plugin:github:github\`), and do not sign in to a vendor issue MCP that only needsAuth.`,
+    '- Do not ask the person to `claude mcp login` for tickets. Scope or auth errors: reconnect that Account source in Settings → Issues (or Git for `gh`).',
   ];
-  if (opts.linear) {
-    lines.push(
-      '- Linear: `linear_search_issues` (assignee=me; pass `updatedSince` for “any updates since yesterday?” — new tickets, edits, and comments; rows include the project), `linear_list_projects` / `linear_list_initiatives` (id, name — use on update/create), `linear_get_issue` (comments, project, attachments; pass `include=full` if crush.truncated), `linear_download_attachment` (saves to `.context/attachments/`), `linear_comment`, `linear_update_issue` (state, cycle, labels, project, parent, relations), `linear_create_issue` (pass `parent` for spin-offs; call `linear_list_teams` first), `linear_create_initiative`, `linear_create_project` (team/teams required; optional initiative link), `linear_create_milestone` (project required). Scope errors: reconnect Linear in Settings → Issues.',
-    );
-  }
   if (github) {
-    lines.push(
-      '- GitHub: `github_search_issues` (assignee=me; `updatedSince` for inbox updates + comments; rows include projects when `gh` can read them), `github_list_projects` (titles for update), `github_get_issue` (comments, projects, attachments; pass `include=full` if crush.truncated; `projectsError` means run `gh auth refresh -s read:project`), `github_download_attachment` (saves to `.context/attachments/`), `github_comment`, `github_update_issue` (state open|closed, labels, project, parent, relations), `github_create_issue` (pass `parent` for spin-offs). Create a GitHub Project with `gh project create` (needs `project` scope). Uses Account `gh`.',
-    );
+    lines.push('- GitHub Projects: create one with `gh project create` (needs `project` scope).');
   }
   if (opts.abletime) {
     lines.push(
-      '- AbleTime: call `abletime_orientation` first when resolving the viewer or projects. Read with `abletime_get_task` before changing a task. Use people, projects, categories, and labels that already exist — do not invent them. Tools: `abletime_list_tasks` / `abletime_search_tasks` (`updatedSince` for inbox updates + comments; rows include the project), `abletime_get_task` (comments, project, attachments; pass `include=full` if crush.truncated), `abletime_download_attachment` (saves to `.context/attachments/`), `abletime_comment`, `abletime_update_task` (state, labels, project, parent, relations), `abletime_create_task` (pass `parent` for spin-offs; `abletime_list_projects` if needed). AbleTime’s API lists projects but cannot create them — create projects in the AbleTime UI. Sideboard already talks to AbleTime’s hosted MCP under the hood; do not install or sign in to AbleTime’s Claude plugin MCP (`…/mcp/plugins`) as a second ticket path.',
+      '- AbleTime: Sideboard already talks to its hosted MCP; do not install or sign in to AbleTime’s Claude plugin MCP (`…/mcp/plugins`) as a second ticket path. Its API cannot create projects; that happens in the AbleTime UI.',
     );
   }
-  lines.push(
-    '- Do not ask the user to `claude mcp login` for tickets. Reconnect the Account source in Settings → Issues (or Git for `gh`).',
-    '- When reviewing a PR or ticket (review inbox or a Review tab): write the review in chat and stop. Do not call ask_user. The user needs time to read and will type next steps. Do not `github_comment` / `linear_comment` / `*_update_*` / `gh pr review` until they ask. The PR or ticket author sees those immediately.',
-  );
   const ticket = opts.ticketId?.trim();
   if (ticket) {
     const provider = opts.ticketProvider ?? 'linear';
     lines.push(
-      `- This thread's ticket is \`${ticket}\` (${provider}). Use that id for get. Do not comment or update it with review findings until they type a next step that asks you to — they should work through the feedback in chat first. If they asked you to do the work, routine status and spin-offs (\`parent=\`) are OK.`,
+      `- This thread's ticket is \`${ticket}\` (${provider}). Use that id for get. If they asked you to do the work, routine status and spin-offs (\`parent=\`) are OK.`,
     );
   }
   return lines.join('\n');
@@ -376,18 +373,13 @@ export function formatIssueToolsReminder(opts: {
   ticketId?: string | null;
   ticketProvider?: IssueSource | null;
 }): string | null {
-  const github = opts.github !== false;
-  if (!opts.linear && !opts.abletime && !github) return null;
-  const names = [
-    opts.linear ? 'linear_*' : null,
-    github ? 'github_*' : null,
-    opts.abletime ? 'abletime_*' : null,
-  ].filter(Boolean);
+  const names = issueToolNames(opts);
+  if (!names.length) return null;
   const ticket = opts.ticketId?.trim();
   const ticketBit = ticket
-    ? ` This ticket: ${ticket}${opts.ticketProvider ? ` (${opts.ticketProvider})` : ''} — get; comment/update review findings only after they ask. Spin-offs use parent=.`
-    : ' get/comment/update/create (parent= for spin-offs).';
-  return `Issues: Sideboard ${names.join(' / ')} when that Account connection works. If it is not set or the call fails, use the Claude connector. Do not mention a Claude connector startup failure when Sideboard covers it.${ticketBit} Review stays in chat — do not ask_user after it; they type next steps. Authors see comments immediately.`;
+    ? ` This chat's ticket: ${ticket}${opts.ticketProvider ? ` (${opts.ticketProvider})` : ''}.`
+    : '';
+  return `Issues: Sideboard ${names.join(' / ')} when that Account connection works; if it is not set or the call fails, use the Claude connector, and do not mention a connector startup failure Sideboard covers.${ticketBit}`;
 }
 
 /** @deprecated Use {@link formatIssueToolsReminder} */
@@ -413,8 +405,8 @@ export function formatPrGateDirective(): string {
   return [
     'If a goal is given (not after every push):',
     '- Enter a watch-fix-push loop and stay in it until that goal is met or you are blocked (examples: “Greptile 5/5”, “CI green”, “until checks pass”). Do not stop after one red run or one review cycle.',
-    '- Wait with `/long-running`: detach `gh pr checks --watch` (add `-R <origin>` when needed), then loop `wait_for_job` until stillRunning is false. Do not end the turn — a native CLI Task or bash notify does not resume this chat. Do not ask the human to poll.',
-    '- A commit or push can start or refresh a third-party PR review (Greptile, CodeRabbit, Bugbot, Copilot, or another bot on the PR). Read that reviewer’s latest comment and unresolved threads, including any score or fix-it block they posted. Acknowledge it: make the requested changes, push, and wait for the refreshed review. Done = the goal the user named, with that reviewer’s unresolved comments addressed. Do not invent a vendor trigger. Cap about 5 iterations, then report leftovers. Do not merge unless asked.',
+    '- Wait on checks as a long-running job: detach `gh pr checks --watch` (add `-R <origin>` when needed) and loop `wait_for_job`.',
+    '- A commit or push can start or refresh a third-party PR review (Greptile, CodeRabbit, Bugbot, Copilot, or another bot on the PR). Read that reviewer’s latest comment and unresolved threads, including any score or fix-it block they posted. Acknowledge it: make the requested changes, push, and wait for the refreshed review. Done = the goal the user named, with that reviewer’s unresolved comments addressed. Do not invent a vendor trigger. Cap about 5 iterations, then report leftovers.',
   ].join('\n');
 }
 
@@ -449,32 +441,32 @@ export function formatProcessGuideDirective(opts?: { worktreePath?: string | nul
 
 /**
  * How to keep a long shell job alive across Sideboard turn interrupts.
- * Injected on every fresh worktree session; reminder repeats the helper path
- * because CLI `--resume` drops cachedPrefix.
+ * Injected on every fresh worktree session; the reminder repeats the helper
+ * path because CLI `--resume` drops cachedPrefix. The wait / stop loop is in
+ * the `wait_for_job` and `stop_job` descriptions, and run scripts in
+ * `run_dev_script`'s.
  */
 export function formatLongRunningDirective(opts?: {
   scriptPath?: string | null;
 }): string {
   const invoke = formatDetachedJobInvoke(opts?.scriptPath);
   return [
-    'Long-running jobs (mandatory when a command may run more than ~30s — pack, test, deploy, `gh pr checks --watch`):',
-    'A Sideboard worktree turn SIGTERMs the agent shell (and its process group) when the user sends another message or the turn is interrupted; `block_until_ms: 0` is not enough. Detach instead, and never ask the human to poll.',
-    `- Start once: \`${invoke} start <id> -- <command> [args...]\` (cwd = this worktree; same tool as \`scripts/detached-job.cjs\` when the worktree has it). If JSON says already-running, do not start again.`,
-    '- Loop Sideboard MCP `wait_for_job` (returns in ~45s). The desktop opens a `type=log` pane from wait/stop (and shell detached-job JSON) automatically — you may still `present_artifact` with `artifact_id=<id>` for a custom title. stillRunning → wait again. Shell fallback: the same helper with `wait <id>`.',
-    '- Hanging, no useful output, or the wrong thing → `stop_job` (or the helper with `stop <id>`). Do not stop a pack/test/deploy that is clearly making progress.',
-    '- Stay in the loop until stillRunning is false (or you stopped it). ok → finish the task. failed / stopped → read the log, fix or narrow the command, start once.',
-    'State: `.context/.sideboard/detached-jobs/<id>/` (local scratch). Full guide: `/long-running` (always available).',
-    'Project Dev / run scripts (`.sideboard` `[scripts.run.*]`, same as the desktop Dev button): use MCP `list_run_scripts` / `run_dev_script` / `stop_dev_script` / `get_run_log`. Pass `name` to start one script; several can run at once, each with its own port. `get_run_log` is that script’s Run-tab terminal (tail; raise `tail` only if truncated). Do not detached-job or shell-spawn that same command. `run_dev_script` returns `{url, port, preview}` (`SIDEBOARD_PORT`). preview=url → open that URL; preview=window → Electron window is the app (url is renderer/HMR only). Never guess :3000.',
+    'Long-running jobs (any command that may run more than ~30s: pack, test, deploy, `gh pr checks --watch`):',
+    'A worktree turn SIGTERMs the agent shell and its process group when the person sends another message or the turn is interrupted; `block_until_ms: 0` is not enough. Detach instead, and never ask the person to poll.',
+    `- Start once: \`${invoke} start <id> -- <command> [args...]\` (cwd = this worktree). If the JSON says already-running, do not start again.`,
+    '- Then loop `wait_for_job` until stillRunning is false. Shell fallback: the same helper with `wait <id>` / `stop <id>`. State: `.context/.sideboard/detached-jobs/<id>/`. Full guide: `/long-running`.',
+    '- A Dev server or other run script is not a detached job: use `run_dev_script`.',
   ].join('\n');
 }
 
-/** Short long-job line on every worktree turn (survives CLI resume). */
+/** Short long-job line on every worktree turn (survives CLI resume), plus a running Dev app. */
 export function formatLongRunningReminder(opts?: {
   scriptPath?: string | null;
   activeRuns?: readonly DevAccessRun[] | null;
 }): string {
   const invoke = formatDetachedJobInvoke(opts?.scriptPath);
-  return `Long jobs: \`${invoke} start <id> -- <cmd>\`, loop wait_for_job (or detached-job wait). The log pane updates from wait JSON; present_artifact type=log is optional. stop_job if hanging or wrong. Do not say you will let the user know later — stay in the turn. A native CLI Task or bash notify does not resume this chat. Project Dev button: list_run_scripts / run_dev_script / stop_dev_script / get_run_log (UI-connected — not detached-job). ${formatDevAccessHint(opts?.activeRuns)}`;
+  const dev = formatDevAccessHint(opts?.activeRuns);
+  return `Long jobs (over ~30s): \`${invoke} start <id> -- <cmd>\`, then loop wait_for_job. A native CLI Task or bash notify does not resume this chat.${dev ? ` ${dev}` : ''}`;
 }
 
 export { formatArtifactDirective, formatUiReminder } from './instructions-ui.js';

@@ -29,7 +29,7 @@ export function registerPresentArtifactTool(
         type: z
           .enum(['html', 'svg', 'markdown', 'react', 'log'])
           .describe(
-            'html/svg/markdown/react replace the pane. log appends content to the same artifact_id (new lines only).',
+            'html/svg/markdown/react replace the pane. log appends.',
           ),
         content: z
           .string()
@@ -53,7 +53,7 @@ export function registerPresentArtifactTool(
           .boolean()
           .optional()
           .describe(
-            'When true, the person must acknowledge this document. It joins the Needs you list. Then stop and wait.',
+            'True when the person must acknowledge this document before you continue.',
           ),
       },
       async ({ title, type, content, artifact_id, status, phase, mode, needs_decision }) => {
@@ -127,7 +127,7 @@ export function registerPresentSchemaTool(
         .boolean()
         .optional()
         .describe(
-          'When true, the person must submit this form. It joins the Needs you list. Include schema properties and the current record so the phone can show the fields. Then stop and wait.',
+          'True when the person must submit this form before you continue. Include schema properties and the current record so the phone can show the fields.',
         ),
     },
     async (args) => {
@@ -188,7 +188,7 @@ export function registerAskUserTool(
   const outside = opts.outside ?? outsideSideboardChat();
   const tool = server.tool(
     'ask_user',
-    `Ask the user a clarifying multiple-choice question in Sideboard’s composer. Call only when work is blocked on choosing among a few concrete options (approach fork, which API, auth vs cookies). Do not call for greetings, check-ins, “hello”, open-ended how-can-I-help, or to invent a menu of possible next tasks — reply in chat instead. If one option is the obvious default, proceed without asking. Before calling, write a short chat message explaining the decision and what each option means. Include a description on every option. After calling, stop and wait for answers. Not for “is the plan ready?”.${outside ? OUTSIDE_SIDEBOARD_DESCRIPTION.question : ''}`,
+    `Ask the user a clarifying multiple-choice question in Sideboard’s composer. Call only when work is blocked on choosing among a few concrete options (approach fork, which API, auth vs cookies). Do not call for greetings, check-ins, “hello”, open-ended how-can-I-help, to invent a menu of possible next tasks, or after a review — reply in chat instead. If one option is the obvious default, proceed without asking. Before calling, write a short chat message explaining the decision and what each option means. Include a description on every option. After calling, stop and wait for answers. In a workspace chat it also wakes the orchestrator that owns it, so do not also call notify_orchestrator for the same question. Not for “is the plan ready?”.${outside ? OUTSIDE_SIDEBOARD_DESCRIPTION.question : ''}`,
     {
       questions: z
         .array(

@@ -43,26 +43,29 @@ import {
   formatWorktreeReminder,
 } from './instructions.js';
 
-/** Surface → max words. Started at the 2026-12-11 count plus ~5% headroom. */
+/**
+ * Surface → max words: the last count plus ~5% headroom. Started 2026-12-11;
+ * lowered 2026-12-12 after cutting rules stated in more than one surface.
+ */
 export const PROMPT_WORD_BUDGETS = {
-  'coordinator.agents-md': 2018,
-  'coordinator.system-prompt': 76,
-  'coordinator.turn-reminder': 81,
-  'worktree.directive': 853,
-  'worktree.reminder': 58,
+  'coordinator.agents-md': 1367,
+  'coordinator.system-prompt': 39,
+  'coordinator.turn-reminder': 38,
+  'worktree.directive': 756,
+  'worktree.reminder': 30,
   'claude-subagent.reminder': 146,
-  'ui.artifact-directive': 272,
-  'ui.reminder': 162,
-  'issue-tools.directive': 456,
-  'issue-tools.reminder': 62,
-  'pr-gate.directive': 184,
+  'ui.artifact-directive': 75,
+  'ui.reminder': 38,
+  'issue-tools.directive': 167,
+  'issue-tools.reminder': 37,
+  'pr-gate.directive': 153,
   'process-guide.directive': 166,
-  'long-running.directive': 297,
-  'long-running.reminder': 162,
+  'long-running.directive': 121,
+  'long-running.reminder': 27,
   'forge-git.github': 125,
   'forge-git.cursor': 129,
   'forge-git.entire': 111,
-  'tool-descriptions': 10666,
+  'tool-descriptions': 10195,
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;
@@ -217,9 +220,12 @@ export function renderToolDescriptions(): {
   text: string;
   mcpRegistrations: number;
   unresolved: number;
+  /** Sideboard MCP tool name → its description and parameter text (every registration). */
+  byTool: Record<string, string>;
 } {
   unresolved = 0;
   const parts: string[] = [];
+  const byTool: Record<string, string[]> = {};
   for (const name of Object.keys(PILOT_TOOL_DESCRIPTIONS) as (keyof typeof PILOT_TOOL_DESCRIPTIONS)[]) {
     parts.push(PILOT_TOOL_DESCRIPTIONS[name]);
     collectSchemaDescriptions(PILOT_TOOL_SCHEMAS[name], parts);
@@ -242,15 +248,23 @@ export function renderToolDescriptions(): {
         node.arguments.length >= 3
       ) {
         mcpRegistrations += 1;
-        parts.push(textOf(node.arguments[1]!, sf, 0));
-        for (const arg of node.arguments.slice(2)) collectDescribeCalls(arg, sf, parts);
+        const own: string[] = [textOf(node.arguments[1]!, sf, 0)];
+        for (const arg of node.arguments.slice(2)) collectDescribeCalls(arg, sf, own);
+        parts.push(...own);
+        const name = node.arguments[0]!;
+        if (ts.isStringLiteral(name)) (byTool[name.text] ??= []).push(...own);
         return;
       }
       ts.forEachChild(node, visit);
     };
     visit(sf);
   }
-  return { text: parts.join('\n'), mcpRegistrations, unresolved };
+  return {
+    text: parts.join('\n'),
+    mcpRegistrations,
+    unresolved,
+    byTool: Object.fromEntries(Object.entries(byTool).map(([k, v]) => [k, v.join('\n')])),
+  };
 }
 
 /** `.describe('…')` text in a zod shape. Skips handler bodies. */

@@ -54,14 +54,15 @@ describe('cloud-connect prompts', () => {
         },
       ],
     });
-    expect(prompt).toContain('all registered workspaces');
+    expect(prompt).toContain('Registered workspaces:');
+    // The empty synthetic cwd is explained once, in AGENTS.md.
     expect(prompt).toContain('AGENTS.md');
-    expect(prompt).toContain('no project git home');
     expect(prompt).toContain('- sideboard: /Users/me/sideboard');
     expect(prompt).toContain('- storycycle-ai: /Users/me/storycycle-ai');
     expect(prompt).not.toContain('Coordinator home repo');
     expect(prompt).not.toContain('Typical flow (existing)');
-    expect(prompt).toContain('parent-1');
+    // The chat id rides in the per-turn coordinator reminder, not this prompt.
+    expect(prompt).not.toContain('parent-1');
   });
 
   it('exports fixed busy and timeout replies for cloud agents', () => {
