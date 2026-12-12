@@ -180,7 +180,7 @@ describe('runMergeGate', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('asks for an orchestrator-started merge and passes one the person typed in the orchestrator', async () => {
+  it('asks for an orchestrator-started merge and passes one the person typed in the orchestrator or its quota continuation', async () => {
     const { createEmptyThread, writeThread } = await import('./thread-store.js');
     const { runMergeGate } = await import('../mcp/merge-gate-tool.js');
     const { updateProjectProfileSettings } = await import('./app-settings.js');
@@ -215,6 +215,26 @@ describe('runMergeGate', () => {
 
     recordPersonMergeRequest(orch, 'merge 7');
     expect(await runMergeGate(worker, { fetchPr })).toMatchObject({ action: 'merge' });
+
+    // The orchestrator hit a quota limit; the person types in its continuation.
+    const continued = createEmptyThread({
+      title: 'Orchestrator (continued)',
+      sourceType: 'orchestration',
+      sourceRef: 'main',
+      branchName: 'orch',
+      worktreePath: join(dir, 'orch'),
+      repoPath: repo,
+      agent: 'codex',
+    });
+    continued.parentThreadId = orch.id;
+    continued.quotaContinuedFromId = orch.id;
+    writeThread(continued);
+    writeThread({ ...orch, status: 'archived', quotaContinuationIds: [continued.id] });
+    const eight = { ...PR, number: 8 };
+    expect(await runMergeGate(worker, { fetchPr: async () => eight })).toMatchObject({ action: 'ask' });
+    // A bare "merge" covers only chats under that orchestrator, so this needs the continuation link.
+    recordPersonMergeRequest(continued, 'ok merge');
+    expect(await runMergeGate(worker, { fetchPr: async () => eight })).toMatchObject({ action: 'merge' });
 
     updateProjectProfileSettings(repo, { outbound: { merge: 'never' } });
     expect(await runMergeGate(worker, { fetchPr })).toMatchObject({ action: 'refuse' });

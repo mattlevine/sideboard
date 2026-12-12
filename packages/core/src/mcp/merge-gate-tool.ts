@@ -2,21 +2,39 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { resolvePrSelector } from '../git/worktree.js';
 import { resolveNotifyCallerThread } from '../orchestrator/notify-orchestrator.js';
+import { quotaContinuations, resolveOrchestratorAncestor } from '../orchestrator/orchestrator-ancestor.js';
+import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { resolveProjectOutboundPolicy } from '../store/app-settings.js';
 import { fetchMergePr, mergeGate, type MergeGateResult, type MergePr } from '../store/merge-gate.js';
 import { findThreadByRef } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import { mcpJson } from './issue-list.js';
 
-/** The chats above this one (its orchestrator, and that one's), nearest first. */
-export function chatAncestors(thread: Pick<Thread, 'id' | 'parentThreadId'>, find = findThreadByRef): string[] {
-  const out: string[] = [];
+/**
+ * The chats whose "merge" covers this one, nearest first: the chats above it
+ * (its orchestrator, and that one's), and each orchestrator's quota
+ * continuations. A continuation is the same orchestrator, and the person
+ * keeps typing there (`resolveOrchestratorAncestor` names the live one).
+ */
+export function chatAncestors(
+  thread: Pick<Thread, 'id' | 'parentThreadId' | 'sourceType' | 'repoPath' | 'subOrchestrator'>,
+  find: (id: string) => Thread | null = findThreadByRef,
+): string[] {
+  const parents: string[] = [];
   let parent = thread.parentThreadId?.trim() || null;
-  while (parent && !out.includes(parent) && parent !== thread.id && out.length < 8) {
-    out.push(parent);
+  while (parent && !parents.includes(parent) && parent !== thread.id && parents.length < 8) {
+    parents.push(parent);
     parent = find(parent)?.parentThreadId?.trim() || null;
   }
-  return out;
+  const out = new Set(parents);
+  const owner = resolveOrchestratorAncestor(thread, find);
+  if (owner.ok || owner.reason === 'archived') out.add(owner.orchestrator.id);
+  for (const id of parents) {
+    const node = find(id);
+    if (node && isOrchestratorThread(node)) for (const c of quotaContinuations(node, find)) out.add(c.id);
+  }
+  out.delete(thread.id);
+  return [...out];
 }
 
 /**
