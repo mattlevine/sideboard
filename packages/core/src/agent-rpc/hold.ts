@@ -4,7 +4,7 @@
  * ignores its slice, an event loop that stalled, or a reply that never
  * arrives. Light on imports — the Claude runner and Cursor hook load this.
  */
-import type { WaitForJobResult } from '../mcp/wait-for-job.js';
+import { capJobLogDelta, type WaitForJobResult } from '../mcp/wait-for-job.js';
 import type { WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 
 /** What `withDeadline` resolves to when `pending` missed the deadline. */
@@ -79,19 +79,22 @@ export class LateJobDeltas {
         const delta = deltaOf(result);
         if (!delta) return;
         const prev = this.carried.get(key);
-        this.carried.set(key, prev ? `${prev}\n${delta}` : delta);
+        this.carried.set(key, prev ? capJobLogDelta(`${prev}\n${delta}`) : delta);
       },
       () => undefined,
     );
   }
 
-  /** Prepend carried lines to `result.delta` and forget them. A result without a string delta passes through. */
+  /**
+   * Prepend carried lines to `result.delta` (capped like any job delta) and
+   * forget them. A result without a string delta passes through.
+   */
   merge<T>(key: string, result: T): T {
     const delta = deltaOf(result);
     const carried = this.carried.get(key);
     if (delta === undefined || !carried) return result;
     this.carried.delete(key);
-    return { ...result, delta: delta ? `${carried}\n${delta}` : carried };
+    return { ...result, delta: delta ? capJobLogDelta(`${carried}\n${delta}`) : carried };
   }
 }
 

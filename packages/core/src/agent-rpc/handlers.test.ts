@@ -15,7 +15,11 @@ import {
   AGENT_RPC_PROTOCOL_VERSION,
 } from './protocol.js';
 import { CURSOR_STREAM_IDLE_MS } from '../agents/cursor-session.js';
-import type { WaitForJobResult } from '../mcp/wait-for-job.js';
+import {
+  MAX_JOB_DELTA_CHARS,
+  MAX_JOB_DELTA_LINES,
+  type WaitForJobResult,
+} from '../mcp/wait-for-job.js';
 import type { WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 
 describe('agent-rpc handlers', () => {
@@ -293,6 +297,34 @@ describe('held waits return within the hold', () => {
       { holdMs: 50 },
     );
     expect(second.delta).toBe('line 1\nline 2');
+  });
+
+  it('job.wait caps the joined delta when a late slice carries lines', async () => {
+    const line = (prefix: string, i: number) => `${prefix}${i} ${'x'.repeat(40)}`;
+    const big = (prefix: string) => Array.from({ length: 80 }, (_, i) => line(prefix, i)).join('\n');
+    let lateResolve: ((r: WaitForJobResult) => void) | undefined;
+    await handleJobWait(
+      { id: 'cap', cwd: '/work' },
+      ctx,
+      () =>
+        new Promise<WaitForJobResult>((resolve) => {
+          lateResolve = resolve;
+        }),
+      { holdMs: 50 },
+    );
+    lateResolve?.(running('cap', big('late ')));
+    await Promise.resolve();
+    const next = await handleJobWait(
+      { id: 'cap', cwd: '/work' },
+      ctx,
+      async (_cwd, id) => ({ ...running(id, big('next ')), stillRunning: false, ok: true, status: 'ok' }),
+      { holdMs: 50 },
+    );
+    // Each part alone is at the cap; joined, it is trimmed back to it, keeping the newest lines.
+    expect(next.delta.length).toBeLessThanOrEqual(MAX_JOB_DELTA_CHARS + 40);
+    expect(next.delta.split('\n').length).toBeLessThanOrEqual(MAX_JOB_DELTA_LINES + 2);
+    expect(next.delta).toMatch(/earlier lines omitted|truncated/);
+    expect(next.delta.endsWith(line('next ', 79))).toBe(true);
   });
 
   it('turn.wait returns at the hold when the waiter never answers', async () => {
