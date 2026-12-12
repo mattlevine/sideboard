@@ -1,7 +1,12 @@
+/**
+ * Agent display names. Pure (no Node imports): the desktop renderer loads this
+ * file through the `@sideboard/agent-label` alias.
+ */
+import { isAcpHarnessId, type AcpHarnessId } from '../types/acp-harness-id.js';
 import type { AgentKind } from '../types/thread.js';
-import { acpHarnessLabel } from './acp-harness.js';
 
-/** Core twin of the renderer's `AGENT_KIND_LABELS` (the renderer imports core types only). */
+export { isAcpHarnessId };
+
 export const AGENT_KIND_LABELS: Record<AgentKind, string> = {
   claude: 'Claude',
   codex: 'Codex',
@@ -12,7 +17,20 @@ export const AGENT_KIND_LABELS: Record<AgentKind, string> = {
   acp: 'ACP',
 };
 
-/** Display name for an agent kind; ACP uses its harness label. */
-export function agentKindLabel(agent: AgentKind, acpHarness?: string | null): string {
-  return agent === 'acp' ? acpHarnessLabel(acpHarness) : AGENT_KIND_LABELS[agent];
+/** One row per ACP harness core can launch. A missing id fails typecheck. */
+export const ACP_HARNESS_LABELS: Record<AcpHarnessId, string> = {
+  gemini: 'Gemini CLI',
+  copilot: 'Copilot CLI',
+  antigravity: 'Antigravity CLI',
+};
+
+/** ACP harness name, or `ACP` when the id is unknown. */
+export function acpHarnessLabel(id: string | null | undefined): string {
+  return isAcpHarnessId(id) ? ACP_HARNESS_LABELS[id] : AGENT_KIND_LABELS.acp;
+}
+
+/** Display name for an agent kind (ACP uses its harness); unknown kinds pass through. */
+export function agentKindLabel(agent: string, acpHarness?: string | null): string {
+  if (agent === 'acp') return acpHarnessLabel(acpHarness);
+  return AGENT_KIND_LABELS[agent as AgentKind] ?? agent;
 }

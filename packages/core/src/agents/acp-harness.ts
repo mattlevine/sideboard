@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { run } from '../git/run.js';
 import { loadAppSettings } from '../store/app-settings.js';
 import { isAcpHarnessId, type AcpHarnessId, type AgentKind, type AgentStatus } from '../types/thread.js';
+import { ACP_HARNESS_LABELS, acpHarnessLabel } from './agent-label.js';
 
 export type { AcpHarnessId } from '../types/thread.js';
 export { isAcpHarnessId } from '../types/thread.js';
@@ -29,7 +30,7 @@ export type AcpHarnessSpec = {
 export const ACP_HARNESSES: Record<AcpHarnessId, AcpHarnessSpec> = {
   gemini: {
     id: 'gemini',
-    label: 'Gemini CLI',
+    label: ACP_HARNESS_LABELS.gemini,
     bin: 'gemini',
     args: ['--acp'],
     npmPackage: '@google/gemini-cli',
@@ -41,7 +42,7 @@ export const ACP_HARNESSES: Record<AcpHarnessId, AcpHarnessSpec> = {
   },
   copilot: {
     id: 'copilot',
-    label: 'Copilot CLI',
+    label: ACP_HARNESS_LABELS.copilot,
     bin: 'copilot',
     args: ['--acp', '--stdio'],
     npmPackage: '@github/copilot',
@@ -53,7 +54,7 @@ export const ACP_HARNESSES: Record<AcpHarnessId, AcpHarnessSpec> = {
   },
   antigravity: {
     id: 'antigravity',
-    label: 'Antigravity CLI',
+    label: ACP_HARNESS_LABELS.antigravity,
     bin: 'agy',
     args: ['acp'],
     installCommand: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
@@ -66,10 +67,7 @@ export const ACP_HARNESSES: Record<AcpHarnessId, AcpHarnessSpec> = {
 
 export const ACP_HARNESS_IDS = Object.keys(ACP_HARNESSES) as AcpHarnessId[];
 
-export function acpHarnessLabel(id: string | null | undefined): string {
-  if (isAcpHarnessId(id)) return ACP_HARNESSES[id].label;
-  return 'ACP';
-}
+export { acpHarnessLabel };
 
 /** Settings default, else Gemini CLI. */
 export function defaultAcpHarness(): AcpHarnessId {

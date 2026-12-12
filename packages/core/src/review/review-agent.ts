@@ -1,6 +1,8 @@
 import { agentKindLabel } from '../agents/agent-label.js';
 import { requireAgent } from '../detect/detect.js';
 import { crossAgentReviewEnabled } from '../store/app-settings.js';
+import { listThreads } from '../store/thread-store.js';
+import { sameWorktreePath } from '../threads/chat-tabs.js';
 import type { AcpHarnessId, AgentKind, Thread } from '../types/thread.js';
 import { REVIEW_TAB_TITLE } from './review-write-gate.js';
 
@@ -59,13 +61,12 @@ function refOf(thread: AuthorThread): ReviewAgentRef {
 
 /**
  * The agent that wrote the workspace's changes: the chat that made the latest
- * commit, else the workspace's first agent. Review chats are never the author.
+ * commit (archived chats count, so archiving the author does not hide it),
+ * else the workspace's first live agent. Review chats are never the author.
  */
-export function reviewAuthor(from: AuthorThread, siblings: AuthorThread[]): ReviewAgentRef {
-  const pool = siblings.some((thread) => thread.id === from.id) ? siblings : [from, ...siblings];
-  const writers = pool.filter(
-    (thread) => thread.status !== 'archived' && thread.title.trim() !== REVIEW_TAB_TITLE,
-  );
+export function reviewAuthor(from: AuthorThread, chats: AuthorThread[]): ReviewAgentRef {
+  const pool = chats.some((thread) => thread.id === from.id) ? chats : [from, ...chats];
+  const writers = pool.filter((thread) => thread.title.trim() !== REVIEW_TAB_TITLE);
   let committer: AuthorThread | null = null;
   let committedAt = '';
   for (const thread of writers) {
@@ -76,7 +77,9 @@ export function reviewAuthor(from: AuthorThread, siblings: AuthorThread[]): Revi
     }
   }
   if (committer) return refOf(committer);
-  const first = writers.sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  const first = writers
+    .filter((thread) => thread.status !== 'archived')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
   return refOf(first ?? from);
 }
 
@@ -113,6 +116,21 @@ async function agentSignedIn(agent: AgentKind): Promise<boolean> {
 }
 
 /**
+ * Archived chats from this workspace: same checkout, project, and branch. A
+ * later workspace can reuse a freed checkout folder; its branch differs.
+ */
+function archivedWorkspaceChats(from: Thread): Thread[] {
+  return listThreads({ includeArchived: true }).filter(
+    (thread) =>
+      thread.status === 'archived' &&
+      Boolean(thread.worktreePath) &&
+      sameWorktreePath(thread.worktreePath, from.worktreePath) &&
+      thread.repoPath === from.repoPath &&
+      thread.branchName === from.branchName,
+  );
+}
+
+/**
  * Reviewer for {@link requestReview}: reads the setting and probes agents
  * one at a time in order (never every detector). A review-inbox PR chat
  * (`sourceType=pr`) has no author agent here, so it keeps today's agent.
@@ -123,7 +141,7 @@ export async function chooseReviewAgent(
 ): Promise<ReviewerChoice | null> {
   if (from.sourceType === 'pr' || !crossAgentReviewEnabled()) return null;
   return selectReviewAgent({
-    author: reviewAuthor(from, siblings),
+    author: reviewAuthor(from, [...siblings, ...archivedWorkspaceChats(from)]),
     isAvailable: agentSignedIn,
   });
 }

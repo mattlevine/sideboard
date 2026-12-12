@@ -21,6 +21,7 @@ export default defineConfig({
       '@sideboard/gh-errors': core('git/gh-errors.ts'),
       '@sideboard/diff-comment': core('composer/diff-comment.ts'),
       '@sideboard/code-ref': core('composer/code-ref.ts'),
+      '@sideboard/agent-label': core('agents/agent-label.ts'),
       '@sideboard/teams': core('git/teams.ts'),
       '@sideboard/orchestrator-capable': core('agents/orchestrator-capable.ts'),
       '@sideboard/plan-ask-user': core('plan/ask-user.ts'),

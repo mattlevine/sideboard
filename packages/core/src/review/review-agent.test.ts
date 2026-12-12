@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AgentKind, Thread, ThreadMessage } from '../types/thread.js';
 import { requireAgent } from '../detect/detect.js';
 import { crossAgentReviewEnabled } from '../store/app-settings.js';
+import { listThreads } from '../store/thread-store.js';
 import {
   chooseReviewAgent,
   reviewAuthor,
@@ -12,6 +13,10 @@ import {
 
 vi.mock('../detect/detect.js', () => ({ requireAgent: vi.fn() }));
 vi.mock('../store/app-settings.js', () => ({ crossAgentReviewEnabled: vi.fn(() => true) }));
+vi.mock('../store/thread-store.js', () => ({ listThreads: vi.fn(() => []) }));
+vi.mock('../threads/chat-tabs.js', () => ({
+  sameWorktreePath: (a: string, b: string) => a === b,
+}));
 
 const ALL: AgentKind[] = ['claude', 'codex', 'cursor', 'opencode'];
 
@@ -26,13 +31,23 @@ async function pick(author: ReviewAgentRef, agents: AgentKind[] = ALL) {
 function chat(
   id: string,
   agent: AgentKind,
-  opts: { createdAt?: string; title?: string; messages?: ThreadMessage[] } = {},
+  opts: {
+    createdAt?: string;
+    title?: string;
+    messages?: ThreadMessage[];
+    status?: Thread['status'];
+    branchName?: string;
+  } = {},
 ): Thread {
   return {
     id,
     agent,
     title: opts.title ?? id,
-    status: 'idle',
+    status: opts.status ?? 'idle',
+    worktreePath: '/wt',
+    repoPath: '/repo',
+    branchName: opts.branchName ?? 'matt/task',
+    sourceType: 'branch',
     createdAt: opts.createdAt ?? '2026-12-01T00:00:00Z',
     messages: opts.messages ?? [],
   } as unknown as Thread;
@@ -110,6 +125,24 @@ describe('chooseReviewAgent', () => {
     expect(requireAgent).not.toHaveBeenCalled();
   });
 
+  it('finds an archived authoring chat on this workspace, so the reviewer differs from it', async () => {
+    const authoring = chat('gone', 'claude', {
+      status: 'archived',
+      messages: [commitMessage('2026-12-02T00:00:00Z')],
+    });
+    const oldWorkspace = chat('older', 'opencode', {
+      status: 'archived',
+      branchName: 'matt/earlier-task',
+      messages: [commitMessage('2026-12-03T00:00:00Z')],
+    });
+    vi.mocked(listThreads).mockReturnValueOnce([authoring, oldWorkspace]);
+    vi.mocked(requireAgent).mockResolvedValueOnce({} as never);
+    const live = chat('live', 'codex', { createdAt: '2026-12-04T00:00:00Z' });
+    const choice = await chooseReviewAgent(live, [live]);
+    expect(choice?.agent).toBe('codex');
+    expect(choice?.note).toContain('a different agent from Claude');
+  });
+
   it('probes with requireAgent when the setting is on', async () => {
     vi.mocked(requireAgent).mockResolvedValueOnce({} as never);
     const writer = chat('a', 'claude');
@@ -153,5 +186,21 @@ describe('reviewAuthor', () => {
     });
     const writer = chat('w', 'claude', { createdAt: '2026-12-01T00:00:00Z' });
     expect(reviewAuthor(writer, [review, writer])).toEqual({ agent: 'claude' });
+  });
+
+  it('counts an archived chat that made the latest commit', () => {
+    const live = chat('live', 'claude', { createdAt: '2026-12-01T00:00:00Z' });
+    const archived = chat('gone', 'codex', {
+      status: 'archived',
+      createdAt: '2026-12-01T01:00:00Z',
+      messages: [commitMessage('2026-12-02T00:00:00Z')],
+    });
+    expect(reviewAuthor(live, [live, archived])).toEqual({ agent: 'codex' });
+  });
+
+  it('falls back to the first live chat, not an archived one, when no chat committed', () => {
+    const archived = chat('gone', 'codex', { status: 'archived', createdAt: '2026-11-01T00:00:00Z' });
+    const live = chat('live', 'claude', { createdAt: '2026-12-01T00:00:00Z' });
+    expect(reviewAuthor(live, [live, archived])).toEqual({ agent: 'claude' });
   });
 });

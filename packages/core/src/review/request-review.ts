@@ -7,6 +7,7 @@ import { createChatTab, threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { findThreadByRef, updateThread } from '../store/thread-store.js';
 import { REVIEW_TAB_TITLE } from './review-write-gate.js';
 import { chooseReviewAgent, type ReviewerChoice } from './review-agent.js';
+import { applyThreadAgentPatch } from '../orchestrator/thread-agent-patch.js';
 import {
   REVIEW_REQUEST_TEMPLATE,
   REVIEW_SKILL_NAME,
@@ -262,16 +263,19 @@ export interface RequestReviewResult {
 type SendFn = (threadRef: string, prompt: string) => Promise<Thread>;
 
 /**
- * Moves the unused chat a Review reuses onto the reviewer's agent (Auto model).
- * That chat is the only one, so it is the author: a different reviewer is never
- * ACP, and a fallback reviewer is that same agent.
+ * Moves the unused chat a Review reuses onto the reviewer's agent with an Auto
+ * model, through the same switch as the composer's agent picker (which also
+ * clears the session). A fallback reviewer is that chat's own agent: no switch.
  */
-function reviewerAgentPatch(
-  from: Thread,
-  reviewer: ReviewerChoice | null,
-): Partial<Pick<Thread, 'agent' | 'acpHarness' | 'model'>> {
+function reviewerAgentPatch(from: Thread, reviewer: ReviewerChoice | null): Partial<Thread> {
   if (!reviewer || reviewer.agent === from.agent) return {};
-  return { agent: reviewer.agent, acpHarness: null, model: null };
+  const next: Partial<Thread> = { model: null };
+  applyThreadAgentPatch(
+    from,
+    { agent: reviewer.agent, acpHarness: reviewer.acpHarness ?? null, model: null },
+    next,
+  );
+  return next;
 }
 
 type ReviewReuseThread = Pick<Thread, 'id' | 'status' | 'messages' | 'queue'>;

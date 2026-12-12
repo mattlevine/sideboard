@@ -466,7 +466,7 @@ describe('requestReview with a chosen reviewer', () => {
     expect(createTabMock).not.toHaveBeenCalled();
     expect(updateMock).toHaveBeenCalledWith(
       'solo',
-      expect.objectContaining({ agent: 'codex', acpHarness: null, model: null }),
+      expect.objectContaining({ agent: 'codex', model: null, sessionId: null }),
     );
     expect(send.mock.calls[0]![1]).toMatch(/^Reviewing on Codex, a different agent from Claude/);
   });

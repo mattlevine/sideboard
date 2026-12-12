@@ -80,6 +80,10 @@ export default defineConfig({
           __dirname,
           '../../packages/core/src/composer/code-ref.ts',
         ),
+        '@sideboard/agent-label': resolve(
+          __dirname,
+          '../../packages/core/src/agents/agent-label.ts',
+        ),
         '@sideboard/teams': resolve(
           __dirname,
           '../../packages/core/src/git/teams.ts',
