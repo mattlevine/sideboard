@@ -9,6 +9,7 @@ import {
   REPLAY_TASKS_DIR,
   builtMcpEntry,
   createOrchestratorReplayHarness,
+  formatReplayCompareTable,
   formatReplayTable,
   getOrchestrator,
   git,
@@ -21,6 +22,7 @@ import {
   run,
   replayStamp,
   runReplay,
+  runReplayCompare,
   selectReplayTasks,
   useReplayStore,
   writeReplayRun,
@@ -190,7 +192,7 @@ function oneLine(text: string, max: number): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
-/** `sideboard replay run|ls` — the replay suite in `replay/tasks/`. */
+/** `sideboard replay ls|run|compare|rm` — the replay suite in `replay/tasks/`. */
 export function registerReplayCommand(program: Command): void {
   const replay = program
     .command('replay')
@@ -299,6 +301,49 @@ export function registerReplayCommand(program: Command): void {
       // Orchestrator timers and watchers would keep the CLI alive.
       process.exit(0);
     });
+
+  replay
+    .command('compare')
+    .description('Run the suite with a base build and with this checkout, and print the difference per task × agent')
+    .requiredOption('--agents <list>', `comma-separated: ${REPLAY_AGENT_NAMES.join(',')}`)
+    .option('--base <ref>', 'git ref to compare against (built in a temporary worktree)', 'origin/main')
+    .option('--tasks <ids>', 'comma-separated task ids (default: all)')
+    .option('--repeat <n>', 'runs per task × agent on each side', parseRepeat, 1)
+    .option('--keep', 'keep the base worktree, both stores, and the replay workspaces')
+    .option('--repo <path>', 'repo path', process.cwd())
+    .action(
+      async (opts: { agents: string; base: string; tasks?: string; repeat: number; keep?: boolean; repo: string }) => {
+        const agents = splitList(opts.agents);
+        if (!agents.length) throw new Error('--agents is required');
+        for (const a of agents) replayAgentSpec(a);
+        const sourceRoot = sideboardSourceRoot();
+        if (!sourceRoot) throw new Error('replay compare builds Sideboard from source; run it from a Sideboard checkout.');
+        const suite = await suiteRoot(opts.repo);
+        const taskIds = splitList(opts.tasks);
+        // Fail on a typo before building anything.
+        if (!selectReplayTasks(loadReplayTasks(join(suite, REPLAY_TASKS_DIR)), taskIds).length) {
+          throw new Error(`No replay tasks in ${join(suite, REPLAY_TASKS_DIR)}`);
+        }
+        const { comparison, paths } = await runReplayCompare({
+          sourceRoot,
+          suite,
+          base: opts.base,
+          agents,
+          tasks: taskIds,
+          repeat: opts.repeat,
+          keep: Boolean(opts.keep),
+          onLine: (line) => console.log(chalk.dim(line)),
+        });
+        console.log('');
+        console.log(formatReplayCompareTable(comparison));
+        console.log('');
+        console.log(`Base run: ${comparison.base.runFile}`);
+        console.log(`Head run: ${comparison.head.runFile}`);
+        console.log(`Comparison: ${paths.json}`);
+        console.log(`For the pull request: ${paths.markdown}`);
+        process.exit(0);
+      },
+    );
 
   replay
     .command('rm')

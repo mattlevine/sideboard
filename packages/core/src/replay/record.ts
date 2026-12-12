@@ -90,13 +90,13 @@ export function summarizeReplay(results: readonly ReplayResult[]): ReplaySummary
   });
 }
 
-function formatDuration(ms: number): string {
+export function formatDuration(ms: number): string {
   const s = Math.round(ms / 1000);
   return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 }
 
 /** Columns from `firstNumeric` on are right-aligned. */
-function formatColumns(header: string[], rows: string[][], firstNumeric: number): string[] {
+export function formatColumns(header: string[], rows: string[][], firstNumeric: number): string[] {
   const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)));
   const line = (cells: string[]) =>
     cells
@@ -106,11 +106,11 @@ function formatColumns(header: string[], rows: string[][], firstNumeric: number)
   return [line(header), ...rows.map(line)];
 }
 
-function formatCost(usd: number | null): string {
+export function formatCost(usd: number | null): string {
   return usd == null ? '—' : `$${usd.toFixed(2)}`;
 }
 
-function formatMean(n: number): string {
+export function formatMean(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
