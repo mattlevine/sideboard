@@ -40,7 +40,9 @@ Break the judge once: a test with a bad `authToken` must fail closed.
 - Long waits **hold the call** and send `runtime.progress` notifications.
   The hold cap (`AGENT_RPC_JOB_HOLD_MAX_MS`) must stay under the harness's
   own idle guard (Cursor: `CURSOR_STREAM_IDLE_MS`), and the hook must feed
-  progress back into that guard. MCP `wait_*` keeps the 45s cap until that
+  progress back into that guard. Bound a held call in the hook on its own
+  timers (`AGENT_RPC_HOLD_CLIENT_GUARD_MS`), returning `stillRunning`, and
+  never rely on a harness tool timeout for it: those count sleep. MCP `wait_*` keeps the 45s cap until that
   harness migrates.
 - Methods that touch the worktree (`job.*`) require an absolute `cwd` param.
   The desktop's cwd is not the agent's.

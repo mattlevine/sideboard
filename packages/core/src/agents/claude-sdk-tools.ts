@@ -4,7 +4,10 @@ import {
   PILOT_TOOL_DESCRIPTIONS,
   type PilotRpcExecutors,
 } from '../agent-rpc/pilot-tools.js';
-import { AGENT_RPC_CLAUDE_SDK_SERVER } from '../agent-rpc/protocol.js';
+import {
+  AGENT_RPC_CLAUDE_SDK_SERVER,
+  AGENT_RPC_CLAUDE_SDK_TOOL_TIMEOUT_MS,
+} from '../agent-rpc/protocol.js';
 import type { AgentRpcConnect } from '../agent-rpc/metadata.js';
 
 type ToolFn = (
@@ -37,7 +40,9 @@ export function createClaudePilotSdkServer(
   const server = createSdkMcpServer({
     name: AGENT_RPC_CLAUDE_SDK_SERVER,
     version: '1.0.0',
-    timeout: 180_000,
+    // Not the hold bound: the executors return `stillRunning` at the hold. The
+    // CLI counts sleep in this timeout, so a short one fails a wait on wake.
+    timeout: AGENT_RPC_CLAUDE_SDK_TOOL_TIMEOUT_MS,
     tools: [
       tool(
         'present_artifact',

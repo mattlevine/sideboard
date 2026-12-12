@@ -15,6 +15,12 @@ import { stampPresentedDecision } from '../orchestrator/agent-block.js';
 import { resolveFileRefContent } from '../util/file-ref-node.js';
 import { handlePermissionAsk } from './permission-handler.js';
 import {
+  holdElapsedJobResult,
+  holdElapsedTurnResult,
+  holdUntilDone,
+  LateJobDeltas,
+} from './hold.js';
+import {
   AGENT_RPC_JOB_HOLD_MAX_MS,
   AGENT_RPC_JOB_SLICE_MS,
   AGENT_RPC_PROTOCOL_VERSION,
@@ -159,35 +165,30 @@ export type JobWaitFn = (
   opts?: { timeoutMs?: number },
 ) => Promise<WaitForJobResult>;
 
+/** Test seam: a shorter hold than `AGENT_RPC_JOB_HOLD_MAX_MS`. */
+type HoldOptions = { holdMs?: number };
+
+const lateJobDeltas = new LateJobDeltas();
+
 export async function handleJobWait(
   params: unknown,
   ctx: AgentRpcCallContext,
   waitFn: JobWaitFn = waitForDetachedJob,
+  opts: HoldOptions = {},
 ): Promise<WaitForJobResult> {
   const rec = asRecord(params);
   const id = str(rec.id).trim();
   if (!id) throw invalidParams('id is required');
   const cwd = jobCwd(rec);
-  const deadline = Date.now() + AGENT_RPC_JOB_HOLD_MAX_MS;
-  let last: WaitForJobResult | undefined;
-  while (Date.now() < deadline) {
-    const slice = Math.min(AGENT_RPC_JOB_SLICE_MS, Math.max(50, deadline - Date.now()));
-    last = await waitFn(cwd, id, { timeoutMs: slice });
-    if (!last.stillRunning) return last;
-    ctx.notify('runtime.progress', last);
-  }
-  return (
-    last ?? {
-      stillRunning: true,
-      ok: false,
-      failed: false,
-      status: 'running',
-      id,
-      delta: '',
-      progress: 'Job still running after max hold. Call wait_for_job again.',
-      hint: 'The RPC hold cap was reached. Call wait_for_job again — do not assume success.',
-    }
-  );
+  const key = `${cwd}\0${id}`;
+  const last = await holdUntilDone({
+    holdMs: opts.holdMs ?? AGENT_RPC_JOB_HOLD_MAX_MS,
+    sliceMs: AGENT_RPC_JOB_SLICE_MS,
+    slice: (timeoutMs) => waitFn(cwd, id, { timeoutMs }),
+    onProgress: (result) => ctx.notify('runtime.progress', result),
+    onLate: (pending) => lateJobDeltas.keep(key, pending),
+  });
+  return lateJobDeltas.merge(key, last ?? holdElapsedJobResult(id));
 }
 
 export async function handleJobStop(
@@ -235,6 +236,7 @@ export async function handleTurnWait(
   params: unknown,
   ctx: AgentRpcCallContext,
   waitFn: TurnWaitFn = defaultTurnWait,
+  opts: HoldOptions = {},
 ): Promise<WaitForTurnToolResult> {
   const rec = asRecord(params);
   const ref = str(rec.ref).trim();
@@ -243,36 +245,16 @@ export async function handleTurnWait(
     typeof rec.timeoutMs === 'number' && Number.isFinite(rec.timeoutMs)
       ? rec.timeoutMs
       : undefined;
-  const holdMax =
-    requested !== undefined
-      ? Math.min(Math.max(1_000, Math.floor(requested)), AGENT_RPC_JOB_HOLD_MAX_MS)
-      : AGENT_RPC_JOB_HOLD_MAX_MS;
-  const deadline = Date.now() + holdMax;
-  let last: WaitForTurnToolResult | undefined;
-  while (Date.now() < deadline) {
-    const slice = Math.min(AGENT_RPC_JOB_SLICE_MS, Math.max(50, deadline - Date.now()));
-    last = await waitFn(ref, slice);
-    if (!last.stillRunning) return last;
-    ctx.notify('runtime.progress', last);
-  }
-  return (
-    last ?? {
-      id: ref,
-      status: 'running',
-      taskState: 'working',
-      text: '',
-      lastError: null,
-      stillRunning: true,
-      progress: null,
-      lastActivityAt: null,
-      usage: null,
-      hint: 'Child is still working after max hold. Call wait_for_turn again. Do not send_to_chat a check-in (that steers / interrupts).',
-      incomplete: false,
-      blockedReason: null,
-      blockedSource: null,
-      failureClass: null,
-    }
-  );
+  const cap = opts.holdMs ?? AGENT_RPC_JOB_HOLD_MAX_MS;
+  const holdMs =
+    requested !== undefined ? Math.min(Math.max(1_000, Math.floor(requested)), cap) : cap;
+  const last = await holdUntilDone({
+    holdMs,
+    sliceMs: AGENT_RPC_JOB_SLICE_MS,
+    slice: (timeoutMs) => waitFn(ref, timeoutMs),
+    onProgress: (result) => ctx.notify('runtime.progress', result),
+  });
+  return last ?? holdElapsedTurnResult(ref);
 }
 
 async function handleComputerAct(

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   handleJobStop,
   handleJobWait,
@@ -7,8 +7,19 @@ import {
   handleTurnWait,
   presentArtifactResult,
 } from './handlers.js';
-import { AGENT_RPC_PROTOCOL_VERSION } from './protocol.js';
-import type { WaitForJobResult } from '../mcp/wait-for-job.js';
+import {
+  AGENT_RPC_CALL_GUARD_MS,
+  AGENT_RPC_CLAUDE_SDK_TOOL_TIMEOUT_MS,
+  AGENT_RPC_HOLD_CLIENT_GUARD_MS,
+  AGENT_RPC_JOB_HOLD_MAX_MS,
+  AGENT_RPC_PROTOCOL_VERSION,
+} from './protocol.js';
+import { CURSOR_STREAM_IDLE_MS } from '../agents/cursor-session.js';
+import {
+  MAX_JOB_DELTA_CHARS,
+  MAX_JOB_DELTA_LINES,
+  type WaitForJobResult,
+} from '../mcp/wait-for-job.js';
 import type { WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 
 describe('agent-rpc handlers', () => {
@@ -190,6 +201,160 @@ describe('agent-rpc handlers', () => {
       handleTurnWait({}, { cwd: '/', notify: () => undefined }, waitFn),
     ).rejects.toMatchObject({ rpcCode: -32602 });
     expect(waitFn).not.toHaveBeenCalled();
+  });
+});
+
+function running(id: string, delta = ''): WaitForJobResult {
+  return {
+    stillRunning: true,
+    ok: false,
+    failed: false,
+    status: 'running',
+    id,
+    delta,
+    progress: 'building',
+  };
+}
+
+function never<T>(): Promise<T> {
+  return new Promise<T>(() => undefined);
+}
+
+describe('held waits return within the hold', () => {
+  const ctx = { cwd: '/', notify: () => undefined };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('job.wait returns at the hold when a slice overruns its timeout', async () => {
+    const holdMs = 300;
+    // Ignores timeoutMs and takes 200ms per slice: the second slice ends past the hold.
+    const waitFn = vi.fn(
+      (_cwd: string, id: string, _opts?: { timeoutMs?: number }) =>
+        new Promise<WaitForJobResult>((resolve) => setTimeout(() => resolve(running(id, 'x')), 200)),
+    );
+    const started = Date.now();
+    const result = await handleJobWait({ id: 'overrun', cwd: '/work' }, ctx, waitFn, { holdMs });
+    const elapsed = Date.now() - started;
+    expect(result.stillRunning).toBe(true);
+    expect(elapsed).toBeGreaterThanOrEqual(holdMs - 5);
+    expect(elapsed).toBeLessThan(holdMs + 100);
+    // Every slice was offered at most the time left in the hold.
+    for (const call of waitFn.mock.calls) {
+      expect(call[2]?.timeoutMs).toBeLessThanOrEqual(holdMs);
+    }
+  });
+
+  it('job.wait returns stillRunning at the hold when the waiter never answers', async () => {
+    const started = Date.now();
+    const result = await handleJobWait(
+      { id: 'stuck', cwd: '/work' },
+      ctx,
+      () => never(),
+      { holdMs: 150 },
+    );
+    expect(Date.now() - started).toBeLessThan(250);
+    expect(result).toMatchObject({ stillRunning: true, status: 'running', id: 'stuck' });
+    expect(result.hint).toMatch(/wait_for_job again/);
+  });
+
+  it('job.wait returns by AGENT_RPC_JOB_HOLD_MAX_MS with a waiter that overruns every slice', async () => {
+    vi.useFakeTimers();
+    // Each slice asks for at most 10s and takes 45s (the MCP waiter max, `MCP_WAIT_FOR_JOB_MAX_MS`).
+    const waitFn = vi.fn(
+      (_cwd: string, id: string) =>
+        new Promise<WaitForJobResult>((resolve) => setTimeout(() => resolve(running(id)), 45_000)),
+    );
+    let settled: WaitForJobResult | undefined;
+    void handleJobWait({ id: 'hold-max', cwd: '/work' }, ctx, waitFn).then((r) => {
+      settled = r;
+    });
+    await vi.advanceTimersByTimeAsync(AGENT_RPC_JOB_HOLD_MAX_MS - 1);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled?.stillRunning).toBe(true);
+  });
+
+  it('job.wait hands log lines from a late slice to the next wait', async () => {
+    let lateResolve: ((r: WaitForJobResult) => void) | undefined;
+    const first = await handleJobWait(
+      { id: 'carry', cwd: '/work' },
+      ctx,
+      () =>
+        new Promise<WaitForJobResult>((resolve) => {
+          lateResolve = resolve;
+        }),
+      { holdMs: 50 },
+    );
+    expect(first.delta).toBe('');
+    lateResolve?.(running('carry', 'line 1'));
+    await Promise.resolve();
+    const second = await handleJobWait(
+      { id: 'carry', cwd: '/work' },
+      ctx,
+      async (_cwd, id) => ({ ...running(id, 'line 2'), stillRunning: false, ok: true, status: 'ok' }),
+      { holdMs: 50 },
+    );
+    expect(second.delta).toBe('line 1\nline 2');
+  });
+
+  it('job.wait caps the joined delta when a late slice carries lines', async () => {
+    const line = (prefix: string, i: number) => `${prefix}${i} ${'x'.repeat(40)}`;
+    const big = (prefix: string) => Array.from({ length: 80 }, (_, i) => line(prefix, i)).join('\n');
+    let lateResolve: ((r: WaitForJobResult) => void) | undefined;
+    await handleJobWait(
+      { id: 'cap', cwd: '/work' },
+      ctx,
+      () =>
+        new Promise<WaitForJobResult>((resolve) => {
+          lateResolve = resolve;
+        }),
+      { holdMs: 50 },
+    );
+    lateResolve?.(running('cap', big('late ')));
+    await Promise.resolve();
+    const next = await handleJobWait(
+      { id: 'cap', cwd: '/work' },
+      ctx,
+      async (_cwd, id) => ({ ...running(id, big('next ')), stillRunning: false, ok: true, status: 'ok' }),
+      { holdMs: 50 },
+    );
+    // Each part alone is at the cap; joined, it is trimmed back to it, keeping the newest lines.
+    expect(next.delta.length).toBeLessThanOrEqual(MAX_JOB_DELTA_CHARS + 40);
+    expect(next.delta.split('\n').length).toBeLessThanOrEqual(MAX_JOB_DELTA_LINES + 2);
+    expect(next.delta).toMatch(/earlier lines omitted|truncated/);
+    expect(next.delta.endsWith(line('next ', 79))).toBe(true);
+  });
+
+  it('turn.wait returns at the hold when the waiter never answers', async () => {
+    const started = Date.now();
+    const result = await handleTurnWait({ ref: 'child-1' }, ctx, () => never(), { holdMs: 150 });
+    expect(Date.now() - started).toBeLessThan(250);
+    expect(result).toMatchObject({ stillRunning: true, id: 'child-1', taskState: 'working' });
+  });
+
+  it('turn.wait keeps a shorter requested hold', async () => {
+    vi.useFakeTimers();
+    let settled = false;
+    void handleTurnWait({ ref: 'c', timeoutMs: 5_000 }, ctx, () => never()).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+  });
+});
+
+describe('client timeouts sit above the hold', () => {
+  it('every hook guard and harness timeout leaves room for the hold reply', () => {
+    // Hook guards (Claude runner, Cursor hook, OpenCode plugin).
+    expect(AGENT_RPC_HOLD_CLIENT_GUARD_MS).toBeGreaterThan(AGENT_RPC_JOB_HOLD_MAX_MS);
+    expect(AGENT_RPC_CALL_GUARD_MS).toBeLessThan(AGENT_RPC_CLAUDE_SDK_TOOL_TIMEOUT_MS);
+    // Harness timeouts above the hook guard.
+    expect(AGENT_RPC_HOLD_CLIENT_GUARD_MS).toBeLessThan(CURSOR_STREAM_IDLE_MS);
+    expect(AGENT_RPC_HOLD_CLIENT_GUARD_MS).toBeLessThan(AGENT_RPC_CLAUDE_SDK_TOOL_TIMEOUT_MS);
   });
 });
 

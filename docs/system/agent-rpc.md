@@ -54,7 +54,16 @@ synchronously before closing sockets so Electron `will-quit` need not await.
 `width`, `height`, and `scale`. `x` and `y` are screen points (divide a PNG pixel
 by `scale`). Scroll posts a wheel event at that point. `job.wait` and `turn.wait`
 hold until `stillRunning` is false or `AGENT_RPC_JOB_HOLD_MAX_MS` (120s),
-then return `stillRunning: true` and the model calls again. The cap sits
+then return `stillRunning: true` and the model calls again. Each waiter slice
+gets at most the time left, and the handler stops waiting for a slice at the
+deadline (a late slice's log lines go out with the next wait). The harness
+hook also bounds the call on its own timers: past the hold plus
+`AGENT_RPC_HOLD_REPLY_MARGIN_MS` (130s total) it returns `stillRunning: true`
+itself; other methods error after `AGENT_RPC_CALL_GUARD_MS` (60s). That hook
+guard is the real bound. The Claude CLI's per-server tool timeout counts
+wall-clock time with the Mac asleep, so a lid closed mid-hold made a 180s
+timeout due the instant the Mac woke, before any reply could arrive. It is
+now a last resort (`AGENT_RPC_CLAUDE_SDK_TOOL_TIMEOUT_MS`, 24h). The cap sits
 under the Cursor runner's stream-idle guard (`CURSOR_STREAM_IDLE_MS`, 180s);
 every `runtime.progress` slice also bumps that guard via
 `sideboardCursorRpcTools({ onProgress })` and emits a partial `tool_result`

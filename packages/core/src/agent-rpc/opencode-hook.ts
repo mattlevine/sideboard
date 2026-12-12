@@ -5,8 +5,11 @@ import {
   PILOT_TOOL_DESCRIPTIONS,
   PILOT_TOOL_SCHEMAS,
 } from './pilot-tools.js';
+import { holdElapsedJobResult } from './hold.js';
 import {
+  AGENT_RPC_CALL_GUARD_MS,
   AGENT_RPC_CWD_ENV,
+  AGENT_RPC_HOLD_CLIENT_GUARD_MS,
   AGENT_RPC_TOKEN_ENV,
   AGENT_RPC_TOKEN_QUERY,
   AGENT_RPC_URL_ENV,
@@ -42,7 +45,8 @@ function call(method, params) {
   if (!RPC_URL || !TOKEN) {
     return Promise.resolve(jsonError(new Error("Agent RPC runtime is not running")))
   }
-  const timeoutMs = method === "job.wait" ? 130000 : 30000
+  const held = method === "job.wait"
+  const timeoutMs = held ? ${AGENT_RPC_HOLD_CLIENT_GUARD_MS} : ${AGENT_RPC_CALL_GUARD_MS}
   return new Promise((resolve) => {
     let settled = false
     let ws
@@ -54,7 +58,11 @@ function call(method, params) {
       try { ws.close() } catch {}
       resolve(value)
     }
-    timer = setTimeout(() => done(jsonError(new Error("Agent RPC timed out"))), timeoutMs)
+    // A held wait past its guard is still running, not an error: the model calls again.
+    const late = () => held
+      ? jsonResult({ ...${JSON.stringify(holdElapsedJobResult(''))}, id: String((params && params.id) || "") })
+      : jsonError(new Error("Agent RPC timed out"))
+    timer = setTimeout(() => done(late()), timeoutMs)
     ws = new WebSocket(socketUrl())
     const id = Date.now()
     ws.addEventListener("open", () => {
