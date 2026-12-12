@@ -32,7 +32,7 @@ import { pickDocuments, pickPhotos, releaseAudioSession, startMic, stopMic, take
 import { type FilePathLink } from './file-link';
 import { type PhoneCodeSelection } from './phone-code-ref';
 import { PhoneCodeRefChips } from './phone-file-select';
-import { imageCacheKey, publishImage } from './media-cache';
+import { claimImageRequest, dropPendingImages, imageCacheKey, publishImage } from './media-cache';
 import { EmptyChat } from './empty-chat';
 import { MarkdownText, streamVerb, ToolImages, type ArtifactLink } from './markdown';
 import { PhoneAsks, PhoneChatError, PhoneChatNotices, type PhonePermission, type PhoneReviewPr } from './phone-prompts';
@@ -245,7 +245,6 @@ export default function App() {
   const headerOkRef = useRef(true);
   const headerPendingRef = useRef(false);
   const pendingImageRef = useRef<string | null>(null);
-  const requestedImagesRef = useRef(new Set<string>());
   const projectsRef = useRef(projects);
   const accountDefaultsRef = useRef<PhoneAccountDefaults | null>(null);
   const pendingTokenRef = useRef<string | null>(null);
@@ -287,7 +286,7 @@ export default function App() {
       onMessage: (raw) => onMessageRef.current(raw),
       onError: (message) => (checkingHostsRef.current = false, setError(message, message === RELAY_UNREACHABLE)),
       onOpen: () => (errorRef.current === RELAY_UNREACHABLE ? setError(null) : undefined),
-      onClose: () => (attachedRef.current = false, pairingCodeRef.current = null, setPairing(false)),
+      onClose: () => (attachedRef.current = false, dropPendingImages(), pairingCodeRef.current = null, setPairing(false)),
       onNeedsRetry: () => {
         const tokens = screenRef.current === 'desktops' ? desktopsRef.current.map((row) => row.sessionToken) : [];
         if (tokens.length === 0) return;
@@ -780,7 +779,7 @@ export default function App() {
       return;
     }
     if (msg.type === 'host_offline') {
-      attachedRef.current = false;
+      attachedRef.current = false; dropPendingImages();
       pairingCodeRef.current = null; setPairing(false);
       if (screenRef.current === 'desktops' && checkingHostsRef.current) return;
       const token = pendingTokenRef.current;
@@ -805,7 +804,7 @@ export default function App() {
       const token = pendingTokenRef.current;
       if (token && /pair again/i.test(msg.message)) {
         patchDesktop(token, { online: false, expired: true });
-        attachedRef.current = false;
+        attachedRef.current = false; dropPendingImages();
         pendingSendRef.current = null;
         link.cancelResume();
       }
@@ -943,8 +942,7 @@ export default function App() {
 
   function requestDesktopImage(src: string, id = activeChatIdRef.current) { // a Needs you row passes its chat
     const key = imageCacheKey(id ?? '', src);
-    if (!id || requestedImagesRef.current.has(key)) return;
-    requestedImagesRef.current.add(key);
+    if (!id || !claimImageRequest(key)) return; // retried after a drop or IMAGE_WAIT_MS
     lastPhoneOpRef.current = 'media';
     pendingImageRef.current = key;
     link.send(phoneCommand({ op: 'media', chatId: id, path: src }));

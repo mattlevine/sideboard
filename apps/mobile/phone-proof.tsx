@@ -1,14 +1,14 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useMacImage } from './media-cache';
-import { macErrorNote, PHONE_OP_UNSUPPORTED } from './phone-pane-types';
+import type { PhoneProofTab } from './phone-proof-state';
 import {
   PROOF_SIDES,
-  PROOF_UNSUPPORTED,
   proofAge,
-  proofFromPhoneReply,
+  proofApproveText,
+  proofGateReason,
   proofSendBackText,
-  type PhoneProof,
+  seenProofPairs,
   type PhoneProofPair,
   type PhoneProofSide,
 } from './phone-proof-types';
@@ -17,57 +17,11 @@ import { palette, styles as shared } from './styles';
 /** Pairs whose images load as soon as the tab opens. Older pairs wait for a tap (each image crosses the relay). */
 const AUTOLOAD_PAIRS = 3;
 
-/**
- * Proof tab state: `request` asks the Mac for the open chat's pairs, `takeControl` takes its reply
- * (or an error for that chat) and returns true when it was for this tab.
- */
-export function usePhoneProof(send: (payload: object) => void, chatId: () => string | null) {
-  const [proof, setProof] = useState<PhoneProof | null>(null);
-  const proofRef = useRef(proof);
-  proofRef.current = proof;
-
-  function show(next: PhoneProof) {
-    proofRef.current = next;
-    setProof(next);
-  }
-
-  function request() {
-    const id = chatId();
-    if (!id) return;
-    const previous = proofRef.current;
-    // Same chat: keep the pairs on screen while the refresh is in flight.
-    show(
-      previous?.chatId === id
-        ? { ...previous, loading: true, note: undefined }
-        : { chatId: id, pairs: [], approveText: '', sendBackLead: '', loading: true },
-    );
-    send({ op: 'proof', chatId: id });
-  }
-
-  function takeControl(control: object): boolean {
-    const reply = proofFromPhoneReply(control);
-    if (reply) {
-      if (reply.chatId === chatId()) show(reply); // a reply for a chat left behind is dropped
-      return true;
-    }
-    const waiting = proofRef.current?.loading ? proofRef.current : null;
-    const record = control as { op?: unknown; chatId?: unknown; message?: unknown };
-    if (!waiting || record.op !== 'error') return false;
-    const raw = typeof record.message === 'string' ? record.message : '';
-    // An older Mac answers with no chat id. Any other error for this chat ends the wait.
-    const forThis = record.chatId === waiting.chatId || (record.chatId == null && raw === PHONE_OP_UNSUPPORTED);
-    if (!forThis) return false;
-    show({ ...waiting, loading: false, note: macErrorNote(raw, PROOF_UNSUPPORTED) || 'Proof could not load.' });
-    return true;
-  }
-
-  return { proof, request, takeControl };
-}
-
 /** What a frame shows while there is no image to draw. */
-function shotStatus(path: string | undefined, url: string | null | undefined, missing: boolean, load: boolean): string {
+function shotStatus(path: string | undefined, url: string | null | undefined, missing: boolean, load: boolean, stalled: boolean): string {
   if (!path) return 'Not captured';
   if (url === null) return missing ? 'No longer on this Mac' : 'Could not be shown';
+  if (stalled) return 'Did not arrive. Tap to retry';
   return load ? 'Loading…' : 'Tap to load';
 }
 
@@ -80,6 +34,7 @@ function ProofShot({
   onRequest,
   onOpen,
   onLoad,
+  onSeen,
 }: {
   chatId: string;
   pair: PhoneProofPair;
@@ -89,10 +44,12 @@ function ProofShot({
   onRequest: (path: string, chatId: string) => void;
   onOpen: () => void;
   onLoad: () => void;
+  /** The image drew on this phone (counts toward Approve). */
+  onSeen: (path: string) => void;
 }) {
   const path = pair[side];
   const request = useMemo(() => (src: string) => onRequest(src, chatId), [onRequest, chatId]);
-  const { url, missing } = useMacImage(chatId, path, load, request);
+  const { url, missing, stalled, retry } = useMacImage(chatId, path, load, request);
   const source = useMemo(() => (url ? { uri: url } : null), [url]);
   const name = `${pair.title}, ${label.toLowerCase()}`;
   return (
@@ -101,16 +58,22 @@ function ProofShot({
       <Pressable
         style={({ pressed }) => [styles.shotFrame, !path && styles.shotFrameEmpty, pressed && path ? styles.pressed : null]}
         disabled={!path}
-        onPress={source ? onOpen : onLoad}
+        onPress={source ? onOpen : stalled ? retry : onLoad}
         accessibilityRole={source ? 'imagebutton' : 'button'}
         accessibilityLabel={source ? name : `Load ${name}`}
         accessibilityHint={source ? 'Opens the pair full size' : undefined}
       >
         {source ? (
-          <Image source={source} style={styles.shotImage} resizeMode="contain" accessibilityLabel={name} />
+          <Image
+            source={source}
+            style={styles.shotImage}
+            resizeMode="contain"
+            accessibilityLabel={name}
+            onLoad={() => path && onSeen(path)}
+          />
         ) : (
-          <Text style={[styles.shotNote, path && !load && url === undefined && styles.shotLoad]}>
-            {shotStatus(path, url, missing, load)}
+          <Text style={[styles.shotNote, path && url === undefined && (!load || stalled) && styles.shotLoad]}>
+            {shotStatus(path, url, missing, load, stalled)}
           </Text>
         )}
       </Pressable>
@@ -126,6 +89,7 @@ function ProofCompare({
   onSide,
   onClose,
   onRequest,
+  onSeen,
 }: {
   chatId: string;
   pair: PhoneProofPair;
@@ -133,9 +97,10 @@ function ProofCompare({
   onSide: (side: PhoneProofSide) => void;
   onClose: () => void;
   onRequest: (path: string, chatId: string) => void;
+  onSeen: (path: string) => void;
 }) {
   const request = useMemo(() => (src: string) => onRequest(src, chatId), [onRequest, chatId]);
-  const { url, missing } = useMacImage(chatId, pair[side], true, request);
+  const { url, missing, stalled, retry } = useMacImage(chatId, pair[side], true, request);
   const source = useMemo(() => (url ? { uri: url } : null), [url]);
   const other: PhoneProofSide = side === 'before' ? 'after' : 'before';
   const canFlip = Boolean(pair[other]);
@@ -168,13 +133,21 @@ function ProofCompare({
         </View>
         <Pressable
           style={styles.compareBody}
-          onPress={() => (canFlip ? onSide(other) : undefined)}
+          onPress={() => (stalled ? retry() : canFlip ? onSide(other) : undefined)}
           accessibilityLabel={canFlip ? `Show ${other}` : undefined}
         >
           {source ? (
-            <Image source={source} style={styles.compareImage} resizeMode="contain" />
+            <Image
+              source={source}
+              style={styles.compareImage}
+              resizeMode="contain"
+              onLoad={() => {
+                const path = pair[side];
+                if (path) onSeen(path);
+              }}
+            />
           ) : (
-            <Text style={styles.shotNote}>{shotStatus(pair[side], url, missing, true)}</Text>
+            <Text style={styles.shotNote}>{shotStatus(pair[side], url, missing, true, stalled)}</Text>
           )}
         </Pressable>
         {canFlip ? <Text style={styles.compareHint}>Tap the image to flip to {other}</Text> : null}
@@ -185,24 +158,25 @@ function ProofCompare({
 
 /**
  * Proof tab: the workspace's before/after captures, newest first, with Approve and Send back.
- * Approve and Send back are prompts to this chat (wording from the Mac), so the agent picks them up.
- * Render it with `key={proof.chatId}` so another chat starts with fresh state.
+ * Both are prompts to this chat, sent only after a full pair drew here, naming the pairs seen.
+ * Render it with `key={proofEvidenceKey(...)}`: another chat or a new capture set starts fresh.
  */
 export function PhoneProofPane({
-  proof,
+  tab,
   onRequestImage,
   onAnswer,
 }: {
-  proof: PhoneProof | null;
+  tab: PhoneProofTab;
   onRequestImage: (path: string, chatId: string) => void;
-  /** Sends a prompt to the proof's chat. */
-  onAnswer: (chatId: string, text: string) => void;
+  /** Sends a prompt to the proof's chat. `sendId` asks the Mac to ack it. */
+  onAnswer: (chatId: string, text: string, opts: { sendId: string }) => void;
 }) {
+  const { proof, answer, draft, setDraft } = tab;
   const [comparing, setComparing] = useState<{ pair: PhoneProofPair; side: PhoneProofSide } | null>(null);
   const [loaded, setLoaded] = useState<Set<string>>(() => new Set());
-  const [writing, setWriting] = useState(false);
-  const [note, setNote] = useState('');
-  const [sent, setSent] = useState<'approved' | 'sent-back' | null>(null);
+  const [seen, setSeen] = useState<Set<string>>(() => new Set());
+  const [writing, setWriting] = useState(() => Boolean(draft));
+  const onSeen = (path: string) => setSeen((prev) => (prev.has(path) ? prev : new Set(prev).add(path)));
 
   if (!proof || (proof.loading && proof.pairs.length === 0)) {
     return <Text style={styles.note}>Loading…</Text>;
@@ -220,7 +194,84 @@ export function PhoneProofPane({
     );
   }
 
-  const sendBack = proofSendBackText(proof.sendBackLead, note);
+  const chatId = proof.chatId;
+  const seenPairs = seenProofPairs(proof.pairs, seen);
+  const gate = proofGateReason(proof.pairs, seen);
+  const sending = answer?.status === 'sending';
+  const sendBack = proofSendBackText(seenPairs, draft);
+  const answerWith = (kind: 'approve' | 'send-back', text: string) => {
+    if (!text || gate || sending) return;
+    onAnswer(chatId, text, { sendId: tab.beginAnswer(kind, chatId) });
+  };
+
+  let bar;
+  if (answer?.status === 'sent') {
+    bar = <Text style={styles.sent}>{answer.kind === 'approve' ? 'Approved. Sent to the chat.' : 'Sent back to the chat.'}</Text>;
+  } else if (sending && answer.kind === 'approve') {
+    bar = <Text style={styles.sent}>Sending…</Text>;
+  } else if (writing) {
+    bar = (
+      <>
+        <TextInput
+          style={[shared.input, styles.noteInput, sending && styles.off]}
+          value={draft}
+          onChangeText={setDraft}
+          editable={!sending}
+          placeholder="What should change?"
+          placeholderTextColor={palette.muted}
+          multiline
+          autoFocus={!sending}
+          accessibilityLabel="Send back note"
+        />
+        <View style={shared.decisionRow}>
+          <Pressable
+            style={[shared.decision, sending && styles.off]}
+            disabled={sending}
+            onPress={() => setWriting(false)}
+            accessibilityRole="button"
+          >
+            <Text style={[shared.optionLabel, shared.decisionDenyText]}>Cancel</Text>
+          </Pressable>
+          <Pressable
+            style={[shared.decision, shared.decisionAllow, (!sendBack || sending || gate) && styles.off]}
+            disabled={!sendBack || sending || Boolean(gate)}
+            onPress={() => answerWith('send-back', sendBack)}
+            accessibilityRole="button"
+            accessibilityLabel="Send back"
+            accessibilityState={{ disabled: !sendBack || sending || Boolean(gate), busy: sending }}
+          >
+            <Text style={[shared.optionLabel, shared.decisionAllowLabel]}>{sending ? 'Sending…' : 'Send back'}</Text>
+          </Pressable>
+        </View>
+      </>
+    );
+  } else {
+    bar = (
+      <View style={shared.decisionRow}>
+        <Pressable
+          style={[shared.decision, gate && styles.off]}
+          disabled={Boolean(gate)}
+          onPress={() => setWriting(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Send back with a note"
+          accessibilityState={{ disabled: Boolean(gate) }}
+        >
+          <Text style={[shared.optionLabel, shared.decisionDenyText]}>Send back</Text>
+        </Pressable>
+        <Pressable
+          style={[shared.decision, shared.decisionAllow, gate && styles.off]}
+          disabled={Boolean(gate)}
+          onPress={() => answerWith('approve', proofApproveText(seenPairs))}
+          accessibilityRole="button"
+          accessibilityLabel="Approve the UI change"
+          accessibilityState={{ disabled: Boolean(gate) }}
+        >
+          <Text style={[shared.optionLabel, shared.decisionAllowLabel]}>Approve</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.fill}>
       <ScrollView style={styles.fill} contentContainerStyle={styles.list}>
@@ -240,7 +291,7 @@ export function PhoneProofPane({
                 {PROOF_SIDES.map(([label, side]) => (
                   <ProofShot
                     key={side}
-                    chatId={proof.chatId}
+                    chatId={chatId}
                     pair={pair}
                     side={side}
                     label={label}
@@ -248,6 +299,7 @@ export function PhoneProofPane({
                     onRequest={onRequestImage}
                     onOpen={() => setComparing({ pair, side })}
                     onLoad={() => setLoaded((prev) => new Set(prev).add(id))}
+                    onSeen={onSeen}
                   />
                 ))}
               </View>
@@ -256,75 +308,23 @@ export function PhoneProofPane({
         })}
       </ScrollView>
       <View style={styles.bar}>
-        {sent ? (
-          <Text style={styles.sent}>{sent === 'approved' ? 'Approved. Sent to the chat.' : 'Sent back to the chat.'}</Text>
-        ) : writing ? (
-          <>
-            <TextInput
-              style={[shared.input, styles.noteInput]}
-              value={note}
-              onChangeText={setNote}
-              placeholder="What should change?"
-              placeholderTextColor={palette.muted}
-              multiline
-              autoFocus
-              accessibilityLabel="Send back note"
-            />
-            <View style={shared.decisionRow}>
-              <Pressable
-                style={shared.decision}
-                onPress={() => {
-                  setWriting(false);
-                  setNote('');
-                }}
-                accessibilityRole="button"
-              >
-                <Text style={[shared.optionLabel, shared.decisionDenyText]}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                style={[shared.decision, shared.decisionAllow, !sendBack && styles.off]}
-                disabled={!sendBack}
-                onPress={() => {
-                  onAnswer(proof.chatId, sendBack);
-                  setSent('sent-back');
-                  setWriting(false);
-                  setNote('');
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Send back"
-                accessibilityState={{ disabled: !sendBack }}
-              >
-                <Text style={[shared.optionLabel, shared.decisionAllowLabel]}>Send back</Text>
-              </Pressable>
-            </View>
-          </>
-        ) : (
-          <View style={shared.decisionRow}>
-            <Pressable style={shared.decision} onPress={() => setWriting(true)} accessibilityRole="button" accessibilityLabel="Send back with a note">
-              <Text style={[shared.optionLabel, shared.decisionDenyText]}>Send back</Text>
-            </Pressable>
-            <Pressable
-              style={[shared.decision, shared.decisionAllow]}
-              onPress={() => {
-                onAnswer(proof.chatId, proof.approveText);
-                setSent('approved');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Approve the UI change"
-            >
-              <Text style={[shared.optionLabel, shared.decisionAllowLabel]}>Approve</Text>
-            </Pressable>
-          </View>
-        )}
+        {answer?.status === 'failed' ? (
+          <Text style={styles.error} accessibilityRole="alert">
+            {answer.error}
+          </Text>
+        ) : null}
+        {gate && answer?.status !== 'sent' ? <Text style={styles.reason}>{gate}</Text> : null}
+        {bar}
       </View>
       {comparing ? (
         <ProofCompare
-          chatId={proof.chatId}
+          chatId={chatId}
           pair={comparing.pair}
           side={comparing.side}
           onSide={(side) => setComparing({ pair: comparing.pair, side })}
           onClose={() => setComparing(null)}
           onRequest={onRequestImage}
+          onSeen={onSeen}
         />
       ) : null}
     </View>
@@ -379,6 +379,8 @@ const styles = StyleSheet.create({
   noteInput: { minHeight: 72, maxHeight: 160, textAlignVertical: 'top' },
   off: { opacity: 0.5 },
   sent: { color: palette.secondary, fontSize: 14, textAlign: 'center', paddingVertical: 12 },
+  reason: { color: palette.muted, fontSize: 13, textAlign: 'center' },
+  error: { color: palette.err, fontSize: 13, lineHeight: 18 },
   scrim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', paddingTop: 56, paddingBottom: 32, paddingHorizontal: 12, gap: 12 },
   compareHead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4 },
   compareTitle: { flex: 1, color: palette.text, fontSize: 16, fontWeight: '600' },

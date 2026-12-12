@@ -9,8 +9,9 @@ import type { PhoneOpenDoc } from './phone-open-docs';
 import { changeFilterFromReply } from './phone-change-scope';
 import { keepPaneOnOpenedChat, macErrorNote, PHONE_OP_UNSUPPORTED, staleChangeReply, type PhoneChangeScope, type PhonePaneId, type PhonePaneRow, type PhoneSide } from './phone-pane-types';
 import { PhoneRightTop, type PhoneRightHeader } from './phone-right-header';
-import { PhoneProofPane, usePhoneProof } from './phone-proof';
-import type { PhoneProof } from './phone-proof-types';
+import { PhoneProofPane } from './phone-proof';
+import { usePhoneProof, type PhoneProofTab } from './phone-proof-state';
+import { proofEvidenceKey } from './phone-proof-types';
 import { palette } from './styles';
 
 export { keepPaneOnOpenedChat };
@@ -168,7 +169,7 @@ export function usePhonePanes(send: (payload: object) => void, chatId: () => str
     pane,
     paneNow: () => paneRef.current,
     side,
-    proof: proof.proof,
+    proof,
     fileQuery,
     changeScope,
     commitSha,
@@ -209,9 +210,9 @@ export function PhoneWorkspace({
   docs: PhoneOpenDoc[];
   activeDocId: string | null;
   side: PhoneSide | null;
-  proof: PhoneProof | null;
-  /** Approve / Send back on the Proof tab: a prompt to that chat. */
-  onProofAnswer: (chatId: string, text: string) => void;
+  proof: PhoneProofTab;
+  /** Approve / Send back on the Proof tab: a prompt to that chat, acked by the Mac for `sendId`. */
+  onProofAnswer: (chatId: string, text: string, opts: { sendId: string }) => void;
   header: PhoneRightHeader | null;
   onSelect: (tab: PhoneTab, scope?: PhoneChangeScope, commitSha?: string | null) => void;
   onReview: () => void;
@@ -264,8 +265,8 @@ export function PhoneWorkspace({
           />
         ) : pane === 'proof' ? (
           <PhoneProofPane
-            key={proof?.chatId ?? ''}
-            proof={proof}
+            key={proofEvidenceKey(proof.proof)}
+            tab={proof}
             onRequestImage={onLocalImage ?? ignoreImage}
             onAnswer={onProofAnswer}
           />

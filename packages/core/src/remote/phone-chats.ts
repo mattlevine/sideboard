@@ -230,7 +230,8 @@ export type PhoneControlRequest =
   | { op: 'open'; chatId: string }
   | { op: 'archive'; chatId: string }
   | { op: 'restore'; chatId: string }
-  | ({ op: 'prompt'; chatId: string; text: string } & PhoneDraft)
+  /** `sendId`: the phone wants a `received` ack once this Mac has the prompt (Proof's Sending… state). */
+  | ({ op: 'prompt'; chatId: string; text: string; sendId?: string } & PhoneDraft)
   | { op: 'stop'; chatId: string }
   | { op: 'review'; chatId: string }
   | { op: 'proof'; chatId: string }
@@ -298,6 +299,7 @@ export type PhoneControlReply =
   | { op: 'ask'; chatId: string; text: string; questions: RemoteAskQuestion[] }
   | { op: 'permission'; chatId: string; prompt: PhonePermissionView | null }
   | { op: 'stopped'; chatId: string }
+  | { op: 'received'; chatId: string; sendId: string }
   | { op: 'media'; chatId: string; path: string; dataUrl?: string; missing?: boolean }
   | PhoneShownReply
   | PhonePaneReply
@@ -391,7 +393,8 @@ function parsePhoneControl(value: unknown): PhoneControlRequest | 'invalid' {
       : '';
     const hasPayload = Boolean(text || draft.files?.length || draft.links?.length || draft.refs?.length);
     if (!hasPayload) return 'invalid';
-    return { op: 'prompt', chatId, text, ...draft };
+    const sendId = textField(value, 'sendId').slice(0, 100);
+    return { op: 'prompt', chatId, text, ...(sendId ? { sendId } : {}), ...draft };
   }
   return 'invalid';
 }

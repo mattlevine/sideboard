@@ -320,13 +320,7 @@ function handlePhoneControl(
         emitControl(opts, { op: 'sidebar', ...listPhoneSidebar() });
         emitControl(opts, { op: 'restored', chatId });
       })
-      .catch((err: unknown) => {
-        emitControl(opts, {
-          op: 'error',
-          chatId,
-          message: err instanceof Error ? err.message : String(err),
-        });
-      });
+      .catch((err: unknown) => emitControl(opts, { op: 'error', chatId, message: phoneError(err) }));
     return;
   }
   if (cmd.op === 'media') {
@@ -454,6 +448,8 @@ function handlePhoneControl(
 
   const chatId = cmd.chatId;
   const existing = readPhoneThread(chatId);
+  // The prompt reached this Mac. A missing chat answers with an error for it instead.
+  if (existing && cmd.sendId) emitControl(opts, { op: 'received', chatId, sendId: cmd.sendId });
   // Queue keeps the in-flight waiter. This prompt starts after that reply.
   if (phoneFollowUpQueues(existing?.status)) {
     deliverPhoneTurn(opts, chatId);

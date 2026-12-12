@@ -13,10 +13,16 @@ export type PhoneProofPair = {
 export type PhoneProof = {
   chatId: string;
   pairs: PhoneProofPair[];
-  approveText: string;
-  sendBackLead: string;
   loading: boolean;
   note?: string;
+};
+
+/** Approve or Send back on its way to the chat. `sending` until the Mac acks it with `received`. */
+export type PhoneProofAnswer = {
+  kind: 'approve' | 'send-back';
+  sendId: string;
+  status: 'sending' | 'sent' | 'failed';
+  error?: string;
 };
 
 export const PROOF_SIDES = [
@@ -28,6 +34,10 @@ export type PhoneProofSide = (typeof PROOF_SIDES)[number][1];
 
 /** Old Mac without the `proof` op. */
 export const PROOF_UNSUPPORTED = 'This Mac’s Sideboard app doesn’t send proof yet. Update Sideboard on the Mac.';
+
+/** How long Approve / Send back wait for the Mac's `received` before they say it did not arrive. */
+export const PROOF_ANSWER_WAIT_MS = 20_000;
+export const PROOF_ANSWER_LOST = 'The Mac did not confirm it got this. Check the connection, then try again.';
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -44,22 +54,51 @@ function pair(value: unknown): PhoneProofPair[] {
   return [{ label, title: text(row.title) || label, at, ...(before ? { before } : {}), ...(after ? { after } : {}) }];
 }
 
-/** A `proof` reply from the Mac, or undefined for any other op. The Mac always sends both buttons' wording. */
+/** A `proof` reply from the Mac, or undefined for any other op. */
 export function proofFromPhoneReply(control: object): PhoneProof | undefined {
   const record = control as Record<string, unknown>;
   if (record.op !== 'proof') return undefined;
   const chatId = text(record.chatId);
-  const approveText = text(record.approveText);
-  const sendBackLead = text(record.sendBackLead);
-  if (!chatId || !approveText || !sendBackLead) return undefined;
-  const pairs = Array.isArray(record.pairs) ? record.pairs.flatMap(pair) : [];
-  return { chatId, pairs, approveText, sendBackLead, loading: false };
+  if (!chatId) return undefined;
+  return { chatId, pairs: Array.isArray(record.pairs) ? record.pairs.flatMap(pair) : [], loading: false };
 }
 
-/** Send back prompt: the Mac's lead line, a blank line, the note. Empty note sends nothing. */
-export function proofSendBackText(lead: string, note: string): string {
+/** Identity of the capture set on screen. A new capture is a new key, so the decision starts over. */
+export function proofEvidenceKey(proof: Pick<PhoneProof, 'chatId' | 'pairs'> | null): string {
+  if (!proof) return '';
+  return [proof.chatId, ...proof.pairs.flatMap((pair) => [pair.before ?? '-', pair.after ?? '-'])].join('\n');
+}
+
+/** Pairs whose before and after both drew on this phone. */
+export function seenProofPairs(pairs: PhoneProofPair[], seen: ReadonlySet<string>): PhoneProofPair[] {
+  return pairs.filter((pair) => pair.before && pair.after && seen.has(pair.before) && seen.has(pair.after));
+}
+
+/** Why Approve / Send back are off, or null when a full pair was seen. */
+export function proofGateReason(pairs: PhoneProofPair[], seen: ReadonlySet<string>): string | null {
+  if (seenProofPairs(pairs, seen).length > 0) return null;
+  if (!pairs.some((pair) => pair.before && pair.after)) return 'No pair has both a before and an after yet.';
+  return 'Load a pair’s before and after to decide.';
+}
+
+/** `the before and after captures (Sidebar, Review tab)`, naming at most four surfaces. */
+function capturesNamed(seen: PhoneProofPair[]): string {
+  const names = [...new Set(seen.map((pair) => pair.title))];
+  const rest = names.length - 4;
+  const list = `${names.slice(0, 4).join(', ')}${rest > 0 ? `, and ${rest} more` : ''}`;
+  return names.length ? `the before and after captures (${list})` : 'the before and after captures';
+}
+
+/** Approve: a note in the chat (not a merge, not a GitHub review) naming the pairs the person saw. */
+export function proofApproveText(seen: PhoneProofPair[]): string {
+  return `Approved from the phone. I reviewed ${capturesNamed(seen)} and the UI change looks right. Nothing to change.`;
+}
+
+/** Send back: which pairs were seen, a blank line, the note. Empty note sends nothing. */
+export function proofSendBackText(seen: PhoneProofPair[], note: string): string {
   const body = note.trim();
-  return body ? `${lead}\n\n${body}` : '';
+  if (!body) return '';
+  return `Sent back from the phone after reviewing ${capturesNamed(seen)}. Change this before it is ready:\n\n${body}`;
 }
 
 /** `3m ago` style age for a pair heading. */

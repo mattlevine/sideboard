@@ -101,7 +101,9 @@ function ChatImage({
   onRequest?: (src: string) => void;
 }) {
   const remote = isRemoteImage(src);
-  const { url: local } = useMacImage(chatId, remote ? undefined : src, true, onRequest);
+  const { url, stalled } = useMacImage(chatId, remote ? undefined : src, true, onRequest);
+  // Stalled (no answer, or the link dropped): the file chip, like an image that could not be shown.
+  const local = stalled ? null : url;
   const uri = remote ? src : local;
   if (!remote && local === undefined) {
     return <Text style={imageWait}>{alt.trim() || 'Image'}</Text>;
@@ -156,16 +158,16 @@ export function ToolImage({
   small?: boolean;
 }) {
   const [asked, setAsked] = useState(autoLoad);
-  const { url, missing } = useMacImage(chatId, path, asked, onRequest);
+  const { url, missing, stalled, retry } = useMacImage(chatId, path, asked, onRequest);
   const name = path.split('/').pop() || path;
   if (url) return <ImageThumb uri={url} alt={name} small={small} />;
   if (url === null) {
     return <Text style={imageWait}>{missing ? 'Image no longer on this Mac' : `${name} could not be shown`}</Text>;
   }
-  if (asked) return <Text style={imageWait}>Loading {name}…</Text>;
+  if (asked && !stalled) return <Text style={imageWait}>Loading {name}…</Text>;
   return (
     <Pressable
-      onPress={() => setAsked(true)}
+      onPress={() => (asked ? retry() : setAsked(true))}
       style={toolImageLoad}
       accessibilityRole="button"
       accessibilityLabel={`Show ${name}`}
