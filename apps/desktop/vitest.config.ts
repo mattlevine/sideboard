@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'scripts/**/*.test.ts'],
+    // Same throwaway store, home, and env as core (never the real Sideboard store).
+    setupFiles: [core('test-setup.ts')],
   },
   resolve: {
     alias: {

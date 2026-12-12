@@ -5,14 +5,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 describe('relay account settings', () => {
   const prevHome = process.env.HOME;
+  const prevAppData = process.env.SIDEBOARD_APP_DATA;
 
   afterEach(() => {
     process.env.HOME = prevHome;
+    process.env.SIDEBOARD_APP_DATA = prevAppData;
     vi.resetModules();
   });
 
   it('vaults the relay account token and keeps the email label', async () => {
     process.env.HOME = mkdtempSync(join(tmpdir(), 'sb-relay-account-settings-'));
+    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     const mod = await import('./app-settings.js');
     const saved = mod.updateIntegrationsSettings({
       remoteAccountToken: 'relay-token',
@@ -30,6 +33,7 @@ describe('relay account settings', () => {
   it('stores a relay URL and drops the account when the origin changes', async () => {
     delete process.env.SIDEBOARD_REMOTE_RELAY_URL;
     process.env.HOME = mkdtempSync(join(tmpdir(), 'sb-relay-url-settings-'));
+    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     const mod = await import('./app-settings.js');
     mod.updateIntegrationsSettings({
       remoteAccountToken: 'relay-token',
@@ -48,6 +52,7 @@ describe('relay account settings', () => {
   it('keeps the account when the relay URL is the same origin', async () => {
     delete process.env.SIDEBOARD_REMOTE_RELAY_URL;
     process.env.HOME = mkdtempSync(join(tmpdir(), 'sb-relay-url-same-'));
+    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     const mod = await import('./app-settings.js');
     mod.updateIntegrationsSettings({
       remoteAccountToken: 'relay-token',
@@ -61,6 +66,7 @@ describe('relay account settings', () => {
 
   it('rejects a relay URL that is not the phone path', async () => {
     process.env.HOME = mkdtempSync(join(tmpdir(), 'sb-relay-url-bad-'));
+    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     const mod = await import('./app-settings.js');
     expect(() => mod.updateIntegrationsSettings({ remoteRelayUrl: 'https://example.com/docs' })).toThrow(
       /WebSocket address/,

@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
-    // Drop the calling Sideboard chat's ids so no test writes to its real store.
+    // Throwaway store and home per test file; drops the calling chat's ids and credentials.
     setupFiles: ['src/test-setup.ts'],
   },
 });

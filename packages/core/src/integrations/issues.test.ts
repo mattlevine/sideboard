@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 describe('integrations / issues', () => {
   const prevHome = process.env.HOME;
+  const prevAppData = process.env.SIDEBOARD_APP_DATA;
   let home: string;
 
   afterEach(() => {
     process.env.HOME = prevHome;
+    process.env.SIDEBOARD_APP_DATA = prevAppData;
     vi.resetModules();
     vi.restoreAllMocks();
   });
@@ -16,6 +18,7 @@ describe('integrations / issues', () => {
   async function load() {
     home = mkdtempSync(join(tmpdir(), 'sb-issues-'));
     process.env.HOME = home;
+    process.env.SIDEBOARD_APP_DATA = join(process.env.HOME!, 'app-data');
     return {
       settings: await import('../store/app-settings.js'),
       issues: await import('./issues.js'),

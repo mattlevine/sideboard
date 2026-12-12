@@ -4,17 +4,17 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 describe('app settings', () => {
-  const prevHome = process.env.HOME;
+  const prevEnv = { HOME: process.env.HOME, SIDEBOARD_APP_DATA: process.env.SIDEBOARD_APP_DATA };
   let home: string;
 
   afterEach(() => {
-    process.env.HOME = prevHome;
+    Object.assign(process.env, prevEnv);
     vi.resetModules();
   });
 
   async function load() {
     home = mkdtempSync(join(tmpdir(), 'sb-app-settings-'));
-    process.env.HOME = home;
+    Object.assign(process.env, { HOME: home, SIDEBOARD_APP_DATA: join(home, 'app-data') });
     return import('./app-settings.js');
   }
 
