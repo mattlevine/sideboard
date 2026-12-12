@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Thread, ThreadMessage } from '../types/thread.js';
 import { GLOBAL_WORKSPACE_ID } from './global-workspace.js';
+import { isInterruptedToolResult } from './history-interrupts.js';
 import { threadsDir } from './paths.js';
 import { listThreads } from './thread-store.js';
 
@@ -49,6 +50,11 @@ export interface HistorySignalsDigest {
   since: string;
   until: string;
   scanned: { chats: number; messages: number; runLogs: number };
+  /**
+   * Tool results a person's Stop or mid-turn message caused. Not friction a
+   * Sideboard fix removes, so they are counted here instead of as signals.
+   */
+  interrupts: number;
   signals: HistorySignal[];
 }
 
@@ -173,10 +179,16 @@ function toolOwner(name: string): HistorySignalOwner {
   return /^mcp__sideboard/.test(name) || name.startsWith('sideboard_') ? 'sideboard' : 'agent';
 }
 
+/** `1 chat`, `2 chats`. */
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
 type Bucket = Omit<HistorySignal, 'chats'> & { chatIds: Set<string> };
 
 class SignalCollector {
   private readonly buckets = new Map<string, Bucket>();
+  interrupts = 0;
 
   add(
     key: string,
@@ -234,6 +246,7 @@ function collectMessage(
   thread: Thread,
   message: ThreadMessage,
   previous: ThreadMessage | undefined,
+  next: ThreadMessage | undefined,
 ): void {
   const base = { chatId: thread.id, title: thread.title ?? '', repo: repoOf(thread) };
   const at = message.ts;
@@ -266,9 +279,13 @@ function collectMessage(
   }
 
   if (message.role !== 'agent') return;
-  for (const part of message.parts ?? []) {
+  for (const [index, part] of (message.parts ?? []).entries()) {
     if (part.type !== 'tool' || part.status !== 'error') continue;
     const raw = extractErrorText(part.result);
+    if (isInterruptedToolResult(raw, message, index, next)) {
+      collector.interrupts += 1;
+      continue;
+    }
     const line = headline(raw);
     const norm = normalizeSignalText(line) || 'error with no message';
     collector.add(
@@ -361,7 +378,7 @@ export function digestHistorySignals(input: DigestHistorySignalsInput): HistoryS
       if (!inWindow(msOf(message.ts), sinceMs, untilMs)) continue;
       touched = true;
       messages += 1;
-      collectMessage(collector, thread, message, list[i - 1]);
+      collectMessage(collector, thread, message, list[i - 1], list[i + 1]);
     }
     if (inWindow(msOf(thread.updatedAt), sinceMs, untilMs)) touched = true;
     if (touched) chats += 1;
@@ -378,6 +395,7 @@ export function digestHistorySignals(input: DigestHistorySignalsInput): HistoryS
     since: new Date(sinceMs).toISOString(),
     until: new Date(untilMs).toISOString(),
     scanned: { chats, messages, runLogs },
+    interrupts: collector.interrupts,
     signals: collector.ranked(input.limit ?? HISTORY_SIGNALS_LIMIT_DEFAULT),
   };
 }
@@ -434,14 +452,16 @@ export function formatHistorySignals(digest: HistorySignalsDigest): string {
   const lines = [
     `Local history ${day(digest.since)} → ${day(digest.until)}: ${chats} chats, ${messages} messages, ${runLogs} run logs`,
   ];
+  if (digest.interrupts > 0) {
+    lines.push(`Skipped ${plural(digest.interrupts, 'tool call')} a person interrupted (Stop or a mid-turn message); not counted as errors.`);
+  }
   if (digest.signals.length === 0) {
     lines.push('No recurring friction in this window.');
     return lines.join('\n');
   }
   digest.signals.forEach((signal, i) => {
-    const chatsLabel = signal.chats === 1 ? '1 chat' : `${signal.chats} chats`;
     lines.push(
-      `${i + 1}. [${signal.owner}] ${signal.label} — ${signal.count}× in ${chatsLabel} (last ${day(signal.lastSeen)})`,
+      `${i + 1}. [${signal.owner}] ${signal.label} — ${signal.count}× in ${plural(signal.chats, 'chat')} (last ${day(signal.lastSeen)})`,
     );
     for (const sample of signal.samples) {
       const where = [sample.repo, sample.chatId.slice(0, 8)].filter(Boolean).join(' ');
