@@ -302,6 +302,15 @@ export function linearTicketIdFromThread(
   return ticket?.provider === 'linear' ? ticket.id : null;
 }
 
+/** Connected Account issue tool families, in prompt order. GitHub is on unless `github: false`. */
+function issueToolNames(opts: { linear: boolean; abletime: boolean; github?: boolean }): string[] {
+  return [
+    opts.linear ? 'linear_*' : null,
+    opts.github !== false ? 'github_*' : null,
+    opts.abletime ? 'abletime_*' : null,
+  ].filter((n): n is string => n !== null);
+}
+
 /**
  * Fresh-session playbook: Account Linear / GitHub / AbleTime via Sideboard MCP.
  * A Claude connector is the fallback when that Account connection is unset or
@@ -321,7 +330,7 @@ export function formatIssueToolsDirective(opts: {
   // in each tool's description; this block carries only cross-tool rules.
   const lines = [
     'Issue tracking (Settings → Issues / Git, already signed in):',
-    `- Use Sideboard ${[opts.linear ? '`linear_*`' : null, github ? '`github_*`' : null, opts.abletime ? '`abletime_*`' : null].filter(Boolean).join(' / ')} when that Account connection is set and the call works. If it is not set, or the call fails because the connection is down, use the Claude connector for that service. While Sideboard covers a service, do not mention a Claude connector that failed to start (for example \`mcp_github_github\` or \`plugin:github:github\`), and do not sign in to a vendor issue MCP that only needsAuth.`,
+    `- Use Sideboard ${issueToolNames(opts).map((n) => `\`${n}\``).join(' / ')} when that Account connection is set and the call works. If it is not set, or the call fails because the connection is down, use the Claude connector for that service. While Sideboard covers a service, do not mention a Claude connector that failed to start (for example \`mcp_github_github\` or \`plugin:github:github\`), and do not sign in to a vendor issue MCP that only needsAuth.`,
     '- Do not ask the person to `claude mcp login` for tickets. Scope or auth errors: reconnect that Account source in Settings → Issues (or Git for `gh`).',
   ];
   if (github) {
@@ -367,13 +376,8 @@ export function formatIssueToolsReminder(opts: {
   ticketId?: string | null;
   ticketProvider?: IssueSource | null;
 }): string | null {
-  const github = opts.github !== false;
-  if (!opts.linear && !opts.abletime && !github) return null;
-  const names = [
-    opts.linear ? 'linear_*' : null,
-    github ? 'github_*' : null,
-    opts.abletime ? 'abletime_*' : null,
-  ].filter(Boolean);
+  const names = issueToolNames(opts);
+  if (!names.length) return null;
   const ticket = opts.ticketId?.trim();
   const ticketBit = ticket
     ? ` This chat's ticket: ${ticket}${opts.ticketProvider ? ` (${opts.ticketProvider})` : ''}.`

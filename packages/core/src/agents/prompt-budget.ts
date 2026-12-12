@@ -225,7 +225,7 @@ export function renderToolDescriptions(): {
 } {
   unresolved = 0;
   const parts: string[] = [];
-  const byTool: Record<string, string> = {};
+  const byTool: Record<string, string[]> = {};
   for (const name of Object.keys(PILOT_TOOL_DESCRIPTIONS) as (keyof typeof PILOT_TOOL_DESCRIPTIONS)[]) {
     parts.push(PILOT_TOOL_DESCRIPTIONS[name]);
     collectSchemaDescriptions(PILOT_TOOL_SCHEMAS[name], parts);
@@ -252,16 +252,19 @@ export function renderToolDescriptions(): {
         for (const arg of node.arguments.slice(2)) collectDescribeCalls(arg, sf, own);
         parts.push(...own);
         const name = node.arguments[0]!;
-        if (ts.isStringLiteral(name)) {
-          byTool[name.text] = [byTool[name.text], ...own].filter(Boolean).join('\n');
-        }
+        if (ts.isStringLiteral(name)) (byTool[name.text] ??= []).push(...own);
         return;
       }
       ts.forEachChild(node, visit);
     };
     visit(sf);
   }
-  return { text: parts.join('\n'), mcpRegistrations, unresolved, byTool };
+  return {
+    text: parts.join('\n'),
+    mcpRegistrations,
+    unresolved,
+    byTool: Object.fromEntries(Object.entries(byTool).map(([k, v]) => [k, v.join('\n')])),
+  };
 }
 
 /** `.describe('…')` text in a zod shape. Skips handler bodies. */

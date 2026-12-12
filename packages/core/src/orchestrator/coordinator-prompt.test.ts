@@ -47,8 +47,11 @@ describe('coordinator-prompt', () => {
     expect(line).toContain(reason);
   });
 
+  /** Parsed once: the scan walks every mcp/*.ts source. */
+  const { byTool } = renderToolDescriptions();
+
   it.each(TOOL_BOUNDARIES)('keeps the %s boundary in the %s description only', (_name, tool, rule) => {
-    expect(renderToolDescriptions().byTool[tool]).toMatch(rule);
+    expect(byTool[tool]).toMatch(rule);
     expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(rule);
     expect(coordinatorTurnReminder({ parentId: 'm-1', goal: 'Phone sync' })).not.toMatch(rule);
   });
@@ -99,7 +102,7 @@ describe('coordinator-prompt', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('note_orchestrator');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('ownedBy');
     // create_orchestrator's description says when to use it.
-    expect(renderToolDescriptions().byTool.create_orchestrator).toMatch(/only when the user explicitly asks/);
+    expect(byTool.create_orchestrator).toMatch(/only when the user explicitly asks/);
     expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(/Chief of Staff/);
   });
 
