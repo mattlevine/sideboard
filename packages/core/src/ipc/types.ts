@@ -45,6 +45,7 @@ import type {
 import type { OptionalServiceId } from '../integrations/optional-services.js';
 import type { OptionalServiceCliStatus } from '../integrations/optional-cli.js';
 import type { Workspace } from '../store/workspaces.js';
+import type { OutboundDraftKind, OutboundDraftView } from '../store/outbound-autonomy.js';
 import type { AddBoardPinInput, BoardPin, HomeBoardLoaded, NeedsYouReviewSnapshot } from '../board/home-board.js';
 import type { BrightsyChatTargets } from '../agents/brightsy-targets.js';
 import type { AgentModelInfo, CursorModelInfo } from '../agents/model-info.js';
@@ -295,8 +296,7 @@ export interface IpcApi
   getChatPreview(idOrRef: string): Promise<import('../threads/chat-preview.js').ChatPreviewFields | null>;
   /** Needs you card: worktree path of the latest turn's last tool image, never bytes. `missing` when deleted. */
   getChatTurnImage(idOrRef: string): Promise<{ path: string; missing?: boolean } | null>;
-  /** A "Post to X" ask's pending draft: PR and worktree image path. Null when never drafted. */
-  getPostDraft(idOrRef: string, text: string): Promise<{ pr: number; image?: { path: string; missing?: boolean } } | null>;
+  getOutboundDraft(idOrRef: string, kind: OutboundDraftKind, text: string): Promise<OutboundDraftView | null>;
   getRuntime(): Promise<OrchestratorRuntime>;
   setMaxConcurrent(n: number): Promise<void>;
   createThread(input: CreateThreadInput): Promise<Thread>;

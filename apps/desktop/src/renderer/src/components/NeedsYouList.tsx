@@ -5,9 +5,9 @@ import { threadDisplayTitle } from '../lib/global-workspace';
 import type { NeedsYouChat, NeedsYouReviewPr } from '../lib/home-board';
 import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from '../lib/composer-send';
 import { loadThreadDefaults } from '../lib/thread-defaults';
-import { isPostDraftAsk, POST_DRAFT_HEADER } from '@sideboard/outbound-autonomy';
+import { OUTBOUND_DRAFT_ASKS, outboundDraftAskKind, type OutboundDraftKind } from '@sideboard/outbound-autonomy';
 import { NeedsYouAsk } from './NeedsYouAsk';
-import { NeedsYouPost } from './NeedsYouPost';
+import { NeedsYouDraft } from './NeedsYouDraft';
 import { NeedsYouDecision } from './NeedsYouDecision';
 import { NeedsYouReviewRow } from './NeedsYouReviewRow';
 import { ChatTurnImage } from './ToolImageThumbs';
@@ -47,13 +47,14 @@ function needsYouKindLabel(source: NeedsYouChat<Thread>['source']): string {
   }
 }
 
-/** A "Post to X" draft waiting on Post / Don't post (the autonomy dial). */
-function isPostRow(row: NeedsYouChat<Thread>): boolean {
-  return row.answer?.kind === 'ask' && isPostDraftAsk(row.answer.questions);
+/** A draft waiting on the autonomy dial ("Post to X", "Upload image"): its text in a block, under a plain title. */
+function draftKind(row: NeedsYouChat<Thread>): OutboundDraftKind | null {
+  return row.answer?.kind === 'ask' ? outboundDraftAskKind(row.answer.questions) : null;
 }
 
 function rowKindLabel(row: NeedsYouChat<Thread>): string {
-  return isPostRow(row) ? 'Post' : needsYouKindLabel(row.source);
+  const kind = draftKind(row);
+  return kind ? OUTBOUND_DRAFT_ASKS[kind].label : needsYouKindLabel(row.source);
 }
 
 /** Checkout and chat, as two different names. A placeholder branch is named after the chat, so fall back to the folder or project. */
@@ -362,13 +363,12 @@ function NeedsYouRow({
     setBusy(false);
     setError('');
   }, [answerKey]);
-  const post = isPostRow(row);
-  // A post row shows the exact text in its own block, under a plain title.
-  const subject = post ? POST_DRAFT_HEADER : needsYouSubject(row);
+  const draft = draftKind(row);
+  const subject = draft ? OUTBOUND_DRAFT_ASKS[draft].header : needsYouSubject(row);
   const showSubject = Boolean(subject) && subject !== chatName && subject !== worktreeName;
   const open = () => onOpenThread(row.thread.id);
   const previewProps = useChatPreview().trigger(row.thread.id);
-  const showReason = !post && reasonWorthShowing(showSubject ? subject : chatName, row.reason)
+  const showReason = !draft && reasonWorthShowing(showSubject ? subject : chatName, row.reason)
     && row.reason.trim() !== worktreeName
     && !(answer?.kind === 'decision' && decisionReasonEchoesTitle(row.reason, answer.decision));
 
@@ -457,7 +457,7 @@ function NeedsYouRow({
       {showReason ? <p className="needs-you-reason">{row.reason}</p> : null}
       {permissionDetail ? <p className="needs-you-detail">{permissionDetail}</p> : null}
       {permissionPath ? <p className="needs-you-detail">{permissionPath}</p> : null}
-      {post ? null : <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />}
+      {draft ? null : <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />}
       {sent ? (
         <p className="needs-you-sent">Sent</p>
       ) : answer?.kind === 'permission' ? (
@@ -475,8 +475,9 @@ function NeedsYouRow({
             Approve
           </button>
         </div>
-      ) : answer?.kind === 'ask' && post ? (
-        <NeedsYouPost
+      ) : answer?.kind === 'ask' && draft ? (
+        <NeedsYouDraft
+          kind={draft}
           threadId={row.thread.id}
           questions={answer.questions}
           busy={busy}

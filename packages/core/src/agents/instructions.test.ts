@@ -215,7 +215,10 @@ describe('formatProcessGuideDirective', () => {
     const text = formatWorktreeDirective(thread);
     expect(text).toMatch(/\/announce-on-x/);
     expect(text).toMatch(/before the turn ends/);
-    expect(text).toMatch(/each pull request that merge landed/);
+    // Follows the post setting: an unset project asks first.
+    expect(text).toMatch(/Posting is set to Ask for this project/);
+    expect(text).toMatch(/Do not post until they tap Post/);
+    expect(text).not.toMatch(/Post or skip each pull request/);
     expect(text).toMatch(/Do not schedule a catch-up/);
     expect(text).not.toMatch(/Post once/);
     expect(formatProcessGuideDirective({ worktreePath: root })).not.toMatch(/announce-on-x/);

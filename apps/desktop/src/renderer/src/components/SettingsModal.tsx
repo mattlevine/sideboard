@@ -156,6 +156,57 @@ function normalizeSettings(next: PublicAppSettings): PublicAppSettings {
   };
 }
 
+/** The autonomy dial for one enforced kind: label, then a hint for each choice. */
+const OUTBOUND_FIELDS = {
+  post: {
+    label: 'Posting to X',
+    allow: 'Agents post a ship note after a merge without asking.',
+    never: 'Agents record a skip and never post.',
+    ask: 'The exact post waits on Needs you with Post and Don’t post. Nothing reaches X until you tap Post.',
+  },
+  image: {
+    label: 'Image uploads',
+    allow: 'Agents add screenshots to pull requests without asking.',
+    never: 'Agents never upload an image. Pull requests go out with text only.',
+    ask: 'The exact images and caption wait on Needs you with Upload and Don’t upload. Nothing reaches GitHub until you tap Upload.',
+  },
+} as const;
+
+function OutboundPolicyField({
+  kind,
+  policy,
+  busy,
+  onChange,
+}: {
+  kind: keyof typeof OUTBOUND_FIELDS;
+  policy: OutboundPolicy;
+  busy?: boolean;
+  onChange: (policy: OutboundPolicy) => void;
+}) {
+  const field = OUTBOUND_FIELDS[kind];
+  return (
+    <>
+      <label className="settings-field" style={{ marginTop: '0.85rem' }}>
+        {field.label}
+        <select
+          className="settings-post-policy"
+          value={policy}
+          disabled={busy}
+          onChange={(e) => {
+            const next = normalizeOutboundPolicy(e.target.value);
+            if (next) onChange(next);
+          }}
+        >
+          <option value="ask">Ask first</option>
+          <option value="allow">Allow</option>
+          <option value="never">Never</option>
+        </select>
+      </label>
+      <p className="settings-hint">{field[policy]}</p>
+    </>
+  );
+}
+
 function ProjectProfileCard({
   workspace,
   notesDraft,
@@ -169,6 +220,8 @@ function ProjectProfileCard({
   onReviewLabelBlur,
   postPolicy,
   onPostPolicyChange,
+  imagePolicy,
+  onImagePolicyChange,
 }: {
   workspace: Workspace;
   notesDraft: string;
@@ -176,6 +229,8 @@ function ProjectProfileCard({
   busy?: boolean;
   postPolicy: OutboundPolicy;
   onPostPolicyChange: (policy: OutboundPolicy) => void;
+  imagePolicy: OutboundPolicy;
+  onImagePolicyChange: (policy: OutboundPolicy) => void;
   onNotesChange: (notes: string) => void;
   onNotesFocus: () => void;
   onNotesBlur: () => void;
@@ -206,29 +261,8 @@ function ProjectProfileCard({
         GitHub label that marks a PR ready for coworkers (sidebar shows this tag). Leave
         empty if this repo does not use a ready-for-review label.
       </p>
-      <label className="settings-field" style={{ marginTop: '0.85rem' }}>
-        Posting to X
-        <select
-          className="settings-post-policy"
-          value={postPolicy}
-          disabled={busy}
-          onChange={(e) => {
-            const next = normalizeOutboundPolicy(e.target.value);
-            if (next) onPostPolicyChange(next);
-          }}
-        >
-          <option value="ask">Ask first</option>
-          <option value="allow">Allow</option>
-          <option value="never">Never</option>
-        </select>
-      </label>
-      <p className="settings-hint">
-        {postPolicy === 'allow'
-          ? 'Agents post a ship note after a merge without asking.'
-          : postPolicy === 'never'
-            ? 'Agents record a skip and never post.'
-            : 'The exact post waits on Needs you with Post and Don’t post. Nothing reaches X until you tap Post.'}
-      </p>
+      <OutboundPolicyField kind="post" policy={postPolicy} busy={busy} onChange={onPostPolicyChange} />
+      <OutboundPolicyField kind="image" policy={imagePolicy} busy={busy} onChange={onImagePolicyChange} />
       <label className="settings-field" style={{ marginTop: '0.85rem' }}>
         Project context
         <textarea
@@ -969,6 +1003,10 @@ export function SettingsModal({
                       postPolicy={outboundPolicyFor(settings.projects?.[ws.path]?.outbound, 'post')}
                       onPostPolicyChange={(policy) =>
                         void saveProjectPatch(ws.path, { outbound: { post: policy } })
+                      }
+                      imagePolicy={outboundPolicyFor(settings.projects?.[ws.path]?.outbound, 'image')}
+                      onImagePolicyChange={(policy) =>
+                        void saveProjectPatch(ws.path, { outbound: { image: policy } })
                       }
                     />
                   ))
