@@ -129,12 +129,10 @@ export async function claudePermissionResult(input: {
   if (input.permissionMode === 'plan') {
     return deny('Plan mode is on, so this action stays blocked.');
   }
-  if (input.permissionMode === 'bypassPermissions') {
+  if (input.permissionMode === 'bypassPermissions' && !forcedByAskRule(input.options)) {
     const serverId = mcpServerIdForPermission(input.toolName, input.mcpServer);
     if (serverId) return allowMcpServer(serverId);
-    if (!forcedByAskRule(input.options)) {
-      return { behavior: 'allow', decisionClassification: 'user_temporary' };
-    }
+    return { behavior: 'allow', decisionClassification: 'user_temporary' };
   }
   // Desktop "Always allow" on a claude.ai connector is tool policy `allow`.
   // Claude Code only turns `permission_policy: always_allow` into an allow

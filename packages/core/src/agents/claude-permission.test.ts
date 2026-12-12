@@ -227,6 +227,24 @@ describe('claudePermissionResult', () => {
       expect(asked).toBe(true);
       expect(result.behavior).toBe('deny');
     });
+
+    it('still asks when the person wrote an ask rule for an MCP tool', async () => {
+      let asked = false;
+      const result = await claudePermissionResult({
+        permissionMode: 'bypassPermissions',
+        threadId: 't1',
+        toolName: 'mcp__gmail__send',
+        toolInput: { to: 'a@example.com' },
+        mcpServer: 'gmail',
+        options: { matchedAskRule: { source: 'userSettings', toolName: 'mcp__gmail__send' } },
+        call: async () => {
+          asked = true;
+          return { behavior: 'deny', message: 'no' };
+        },
+      });
+      expect(asked).toBe(true);
+      expect(result.behavior).toBe('deny');
+    });
   });
 
   it('plan mode denies a safety-check Bash ask without asking', async () => {
