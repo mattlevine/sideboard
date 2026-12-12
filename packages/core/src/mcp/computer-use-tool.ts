@@ -3,8 +3,8 @@ import { z } from 'zod';
 import {
   COMPUTER_USE_ACTIONS,
   COMPUTER_USE_ACTIONS_TEXT,
-  COMPUTER_USE_CAPTURE_ZOD,
   COMPUTER_USE_DESCRIPTION,
+  COMPUTER_USE_ZOD,
   macosComputerUseRunner,
   performComputerUse,
 } from '../computer-use/computer-use.js';
@@ -21,8 +21,6 @@ export function registerComputerUseTool(server: McpServer, catalog: Set<string>)
       action: z
         .enum(COMPUTER_USE_ACTIONS)
         .describe(COMPUTER_USE_ACTIONS_TEXT),
-      x: z.number().optional().describe('Screen x in points, not PNG pixels, for click and scroll'),
-      y: z.number().optional().describe('Screen y in points, not PNG pixels, for click and scroll'),
       text: z.string().optional().describe('Text to type'),
       key: z
         .string()
@@ -31,7 +29,7 @@ export function registerComputerUseTool(server: McpServer, catalog: Set<string>)
       modifiers: z.array(z.string()).optional().describe('command, shift, option, control'),
       dx: z.number().optional().describe('Horizontal scroll in points. Positive is right'),
       dy: z.number().optional().describe('Vertical scroll in points. Positive is down'),
-      ...COMPUTER_USE_CAPTURE_ZOD,
+      ...COMPUTER_USE_ZOD,
     },
     async (args) => {
       const result = await performComputerUse({

@@ -16,22 +16,39 @@ import { pngPointSize, pointGeometry } from './png.js';
 
 const execFileAsync = promisify(execFile);
 
-/** Default `window` for capture: the process name of a dev Electron app. */
-const CAPTURE_DEFAULT_OWNER = 'Electron';
+/** Default `window`: the process name of a dev Electron app. */
+export const DEFAULT_WINDOW_OWNER = 'Electron';
 
-/** Schema fields `capture` adds, shared by every harness's computer_use. */
-export const COMPUTER_USE_CAPTURE_FIELDS = {
+/** Schema field descriptions every harness's computer_use shares. */
+export const COMPUTER_USE_FIELDS = {
+  x: 'click, scroll: x in points from the top-left of the window screenshot (screen points with full), not PNG pixels',
+  y: 'click, scroll: y in points from the top-left of the window screenshot (screen points with full), not PNG pixels',
+  full: 'screenshot: the whole display, which can show private windows. click, scroll: x and y are screen points',
   evidence: 'before or after (capture). before: the surface before you edit it. after: once the change is exercised',
   label: 'capture: short kebab-case name of the surface under test. A before and an after with the same label pair up',
-  window: 'capture: process name of the app under test. Default Electron (dev Electron app). Simulator for the phone',
+  window: 'screenshot, capture, click, scroll: process name of the app under test. Default Electron (dev Electron app). Simulator for the phone',
 } as const;
 
-/** The capture fields as zod, for the MCP tool and the Claude SDK hook. */
-export const COMPUTER_USE_CAPTURE_ZOD = {
-  evidence: z.enum(EVIDENCE_SIDES).optional().describe(COMPUTER_USE_CAPTURE_FIELDS.evidence),
-  label: z.string().optional().describe(COMPUTER_USE_CAPTURE_FIELDS.label),
-  window: z.string().optional().describe(COMPUTER_USE_CAPTURE_FIELDS.window),
+/** The shared fields as zod, for the MCP tool and the Claude SDK hook. */
+export const COMPUTER_USE_ZOD = {
+  x: z.number().optional().describe(COMPUTER_USE_FIELDS.x),
+  y: z.number().optional().describe(COMPUTER_USE_FIELDS.y),
+  full: z.boolean().optional().describe(COMPUTER_USE_FIELDS.full),
+  evidence: z.enum(EVIDENCE_SIDES).optional().describe(COMPUTER_USE_FIELDS.evidence),
+  label: z.string().optional().describe(COMPUTER_USE_FIELDS.label),
+  window: z.string().optional().describe(COMPUTER_USE_FIELDS.window),
 };
+
+/** The `window` input, or Electron. */
+export function windowOwner(rec: Record<string, unknown>): string {
+  return typeof rec.window === 'string' && rec.window.trim()
+    ? rec.window.trim().slice(0, 80)
+    : DEFAULT_WINDOW_OWNER;
+}
+
+export function noWindowError(owner: string): string {
+  return `No on-screen ${owner} window. Start the app under test, bring its window forward, or pass window (its process name).`;
+}
 
 /** A window `findWindow` picked: its id and bounds, plus what tells a person which one it is. */
 export type FoundWindow = ComputerUseWindow & {
@@ -69,17 +86,9 @@ export async function performCapture(opts: {
   if (!isEvidenceSide(rec.evidence)) {
     return { ok: false, error: 'capture requires evidence before or after' };
   }
-  const owner =
-    typeof rec.window === 'string' && rec.window.trim()
-      ? rec.window.trim().slice(0, 80)
-      : CAPTURE_DEFAULT_OWNER;
+  const owner = windowOwner(rec);
   const win = await opts.runner.findWindow(owner);
-  if (!win) {
-    return {
-      ok: false,
-      error: `No on-screen ${owner} window. Start the app under test, bring its window forward, or pass window (its process name).`,
-    };
-  }
+  if (!win) return { ok: false, error: noWindowError(owner) };
   if (!isAbsolute(opts.cwd)) return { ok: false, error: 'capture needs the worktree path' };
   const file = evidenceFile(opts.cwd, rec.label, rec.evidence, opts.now ?? Date.now());
   const geo = pointGeometry(await opts.runner.captureWindow(win, file.absolute));
@@ -91,7 +100,7 @@ export async function performCapture(opts: {
       ? { width: beforeGeo.width, height: beforeGeo.height }
       : undefined;
   const otherApp =
-    owner === CAPTURE_DEFAULT_OWNER && win.appPath && !win.appPath.startsWith(opts.cwd + sep)
+    owner === DEFAULT_WINDOW_OWNER && win.appPath && !win.appPath.startsWith(opts.cwd + sep)
       ? win.appPath
       : undefined;
   const notes = [

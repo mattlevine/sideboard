@@ -1,7 +1,7 @@
 import {
   COMPUTER_USE_ACTIONS,
-  COMPUTER_USE_CAPTURE_FIELDS,
   COMPUTER_USE_DESCRIPTION,
+  COMPUTER_USE_FIELDS,
 } from '../computer-use/computer-use.js';
 import { EVIDENCE_SIDES } from '../computer-use/evidence.js';
 import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
@@ -108,8 +108,9 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
         type: 'string',
         enum: [...COMPUTER_USE_ACTIONS],
       },
-      x: { type: 'number', description: 'Screen x in points, not PNG pixels' },
-      y: { type: 'number', description: 'Screen y in points, not PNG pixels' },
+      x: { type: 'number', description: COMPUTER_USE_FIELDS.x },
+      y: { type: 'number', description: COMPUTER_USE_FIELDS.y },
+      full: { type: 'boolean', description: COMPUTER_USE_FIELDS.full },
       text: { type: 'string' },
       key: { type: 'string' },
       modifiers: {
@@ -122,10 +123,10 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
       evidence: {
         type: 'string',
         enum: [...EVIDENCE_SIDES],
-        description: COMPUTER_USE_CAPTURE_FIELDS.evidence,
+        description: COMPUTER_USE_FIELDS.evidence,
       },
-      label: { type: 'string', description: COMPUTER_USE_CAPTURE_FIELDS.label },
-      window: { type: 'string', description: COMPUTER_USE_CAPTURE_FIELDS.window },
+      label: { type: 'string', description: COMPUTER_USE_FIELDS.label },
+      window: { type: 'string', description: COMPUTER_USE_FIELDS.window },
     },
     required: ['action'],
   },

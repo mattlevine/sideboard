@@ -11,13 +11,20 @@ import {
   type ComputerUseInput,
   type ComputerUseWindow,
 } from './bridge.js';
-import { macosFindWindow, performCapture, type FoundWindow } from './capture.js';
+import {
+  macosFindWindow,
+  noWindowError,
+  performCapture,
+  windowOwner,
+  type FoundWindow,
+} from './capture.js';
 import type { EvidenceSide } from './evidence.js';
 import { pngPointSize, pointGeometry, type ScreenshotCapture } from './png.js';
 
 export {
-  COMPUTER_USE_CAPTURE_FIELDS,
-  COMPUTER_USE_CAPTURE_ZOD,
+  COMPUTER_USE_FIELDS,
+  COMPUTER_USE_ZOD,
+  DEFAULT_WINDOW_OWNER,
   parseFoundWindow,
   type FoundWindow,
 } from './capture.js';
@@ -34,7 +41,7 @@ export const COMPUTER_USE_ACTIONS = ['screenshot', 'capture', 'click', 'type', '
 export const COMPUTER_USE_ACTIONS_TEXT = `${COMPUTER_USE_ACTIONS.slice(0, -1).join(', ')}, or ${COMPUTER_USE_ACTIONS.at(-1)}`;
 
 export const COMPUTER_USE_DESCRIPTION =
-  'Drive this Mac to test an app you started. Off unless Settings → Advanced → Computer use is on. action is screenshot, capture, click, type, key, or scroll. screenshot writes a PNG of the main display under the worktree .context/cli/ and returns that path plus point width, height, and scale. That PNG is the full display and can show private windows: never commit it, attach it to a pull request, upload it, or post it as is. capture is proof for a UI change: it saves only the frontmost window of the app under test (window is its process name, default Electron for a dev Electron app; Simulator for the phone) to .context/evidence/, tagged evidence before or after, and the person sees each before/after pair side by side in the Proof tab. On a UI change, capture evidence before once the app shows the surface, before you edit it, and capture evidence after once the change is built and exercised, with the same short label (the surface, e.g. review-tab) for both. Several labels per turn are fine. A retake replaces the open side. Bring that app forward first. Read the image. x and y are screen points from the top-left of the screenshot, not PNG pixels: divide a pixel by scale. A capture image is the window, not the screen, so do not click from its pixels. click and scroll use those points. scroll posts a wheel event at the point (positive dx is right, positive dy is down). type sends text. key is one key (return, tab, escape, arrows, delete, or one character) with optional modifiers command, shift, option, control. Use it to check behavior and visual design (hierarchy, alignment, spacing, type, contrast, fit with the surrounding surface). preview=window means the Electron window, not a browser tab. Clicks, typing, scrolling, and screenshots are posted by Sideboard after macOS allows Sideboard to control this Mac and record the screen. Do not drive an app you did not start for this test.';
+  'Drive this Mac to test an app you started. Off unless Settings → Advanced → Computer use is on. action is screenshot, capture, click, type, key, or scroll. screenshot writes a PNG of only the frontmost window of the app under test (window is its process name: default Electron; Simulator for the phone) under the worktree .context/cli/ and returns that path plus point width, height, and scale. full: true is the whole display and can show private windows: never commit it, attach it to a pull request, upload it, or post it as is. capture is proof for a UI change: it saves that same window to .context/evidence/, tagged evidence before or after, and the person sees each before/after pair side by side in the Proof tab. On a UI change, capture evidence before once the app shows the surface, before you edit it, and capture evidence after once the change is built and exercised, with the same short label (the surface, e.g. review-tab) for both. Several labels per turn are fine. A retake replaces the open side. Bring that app forward first. Read the image. click and scroll x and y are points from the top-left of that window image, not PNG pixels: divide a pixel by scale. Pass the same window. Sideboard adds the window screen position and refuses a point outside it. With full: true they are screen points. scroll posts a wheel event at the point (positive dx is right, positive dy is down). type sends text. key is one key (return, tab, escape, arrows, delete, or one character) with optional modifiers command, shift, option, control. Use it to check behavior and visual design (hierarchy, alignment, spacing, type, contrast, fit with the surrounding surface). preview=window means the Electron window, not a browser tab. Clicks, typing, scrolling, and screenshots are posted by Sideboard after macOS allows Sideboard to control this Mac and record the screen. Do not drive an app you did not start for this test.';
 
 const KEY_CODES: Record<string, number> = {
   return: 36,
@@ -84,6 +91,10 @@ export type ComputerUseResult =
       windowTitle?: string;
       /** capture after: the before's point size, when it differs from this capture. */
       beforeSize?: { width: number; height: number };
+      /** screenshot: the window's top-left in screen points, which click and scroll add. */
+      origin?: { x: number; y: number };
+      /** screenshot: true for the whole display. */
+      full?: boolean;
       width?: number;
       height?: number;
       scale?: number;
@@ -176,8 +187,48 @@ async function posted(runner: ComputerUseRunner, event: ComputerUseInput): Promi
   return runner.postInput(event);
 }
 
-function screenshotMessage(width: number, height: number, scale: number): string {
-  return `Screenshot saved (main display). Read that PNG. x and y are screen points from the top-left of this image, not PNG pixels. Divide a pixel by scale ${scale}. Point size is ${width}×${height}. Judge behavior and visual design: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface. This PNG is the full display and can show private windows, so never commit it, attach it to a pull request, upload it, or post it as is. A window-only image comes from screencapture -x -o -l <windowId>, with the id from CGWindowListCopyWindowInfo.`;
+const JUDGE_DESIGN =
+  'Judge behavior and visual design: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface.';
+
+function screenshotMessage(owner: string, win: FoundWindow, width: number, height: number, scale: number): string {
+  return `Saved only the ${owner} window "${win.title || 'untitled'}" (${width}×${height} pt). Read that PNG. For click and scroll, x and y are points from the top-left of this image, not PNG pixels: divide a pixel by scale ${scale}. Pass the same window. Sideboard adds the window's screen origin (now ${win.x}, ${win.y}) and refuses a point outside it. ${JUDGE_DESIGN}`;
+}
+
+function fullScreenshotMessage(width: number, height: number, scale: number): string {
+  return `Screenshot saved (main display, full: true). Read that PNG. x and y are screen points from the top-left of this image, not PNG pixels. Divide a pixel by scale ${scale}. Point size is ${width}×${height}. Pass full: true to click and scroll from this image. ${JUDGE_DESIGN} This PNG is the full display and can show private windows, so never commit it, attach it to a pull request, upload it, or post it as is. Without full, screenshot saves only the app window.`;
+}
+
+/**
+ * Screen point for click or scroll. Default: x and y are points in the window
+ * screenshot, so the window's current origin is added and a point outside the
+ * window is refused. full: true takes screen points as is.
+ */
+async function screenPoint(
+  rec: Record<string, unknown>,
+  runner: ComputerUseRunner,
+  verb: 'click' | 'scroll',
+): Promise<{ x: number; y: number; where: string } | { error: string }> {
+  const x = finite(rec.x);
+  const y = finite(rec.y);
+  if (x === null || y === null) return { error: `${verb} requires finite x and y` };
+  if (rec.full === true) {
+    const px = point(x);
+    const py = point(y);
+    if (px === null || py === null) return { error: `${verb} point is out of range` };
+    return { x: px, y: py, where: `${px}, ${py}` };
+  }
+  const owner = windowOwner(rec);
+  const win = await runner.findWindow(owner);
+  if (!win) return { error: noWindowError(owner) };
+  if (x < 0 || y < 0 || x >= win.width || y >= win.height) {
+    return {
+      error: `${verb} point ${x}, ${y} is outside the ${owner} window (${win.width}×${win.height} pt). x and y are points from the top-left of the window screenshot, not PNG pixels.`,
+    };
+  }
+  const px = point(win.x + x);
+  const py = point(win.y + y);
+  if (px === null || py === null) return { error: `${verb} point is out of range` };
+  return { x: px, y: py, where: `${Math.round(x)}, ${Math.round(y)} in the ${owner} window (screen ${px}, ${py})` };
 }
 
 export async function performComputerUse(opts: {
@@ -192,33 +243,53 @@ export async function performComputerUse(opts: {
   const action = typeof rec.action === 'string' ? rec.action : '';
   try {
     if (action === 'screenshot') {
+      if (rec.full === true) {
+        const file = screenshotFile(opts.cwd, opts.now ?? Date.now());
+        const geo = pointGeometry(await opts.runner.screenshot(file));
+        return {
+          ok: true,
+          action,
+          path: file,
+          full: true,
+          width: geo.width,
+          height: geo.height,
+          scale: geo.scale,
+          message: fullScreenshotMessage(geo.width, geo.height, geo.scale),
+        };
+      }
+      // Never fall back to the full display: it can show private windows.
+      const owner = windowOwner(rec);
+      const win = await opts.runner.findWindow(owner);
+      if (!win) {
+        return {
+          ok: false,
+          error: `${noWindowError(owner)} screenshot does not fall back to the full display.`,
+        };
+      }
       const file = screenshotFile(opts.cwd, opts.now ?? Date.now());
-      const captured = await opts.runner.screenshot(file);
-      const geo = pointGeometry(captured);
+      const geo = pointGeometry(await opts.runner.captureWindow(win, file));
       return {
         ok: true,
         action,
         path: file,
+        windowTitle: win.title,
+        origin: { x: win.x, y: win.y },
         width: geo.width,
         height: geo.height,
         scale: geo.scale,
-        message: screenshotMessage(geo.width, geo.height, geo.scale),
+        message: screenshotMessage(owner, win, geo.width, geo.height, geo.scale),
       };
     }
     if (action === 'capture') return await performCapture({ ...opts, input: rec });
     if (action === 'click') {
-      const x = finite(rec.x);
-      const y = finite(rec.y);
-      if (x === null || y === null) return { ok: false, error: 'click requires finite x and y' };
-      const px = point(x);
-      const py = point(y);
-      if (px === null || py === null) return { ok: false, error: 'click point is out of range' };
-      if (!(await posted(opts.runner, { type: 'click', x: px, y: py }))) {
+      const at = await screenPoint(rec, opts.runner, 'click');
+      if ('error' in at) return { ok: false, error: at.error };
+      if (!(await posted(opts.runner, { type: 'click', x: at.x, y: at.y }))) {
         await opts.runner.runAppleScript(
-          `tell application "System Events" to click at {${px}, ${py}}`,
+          `tell application "System Events" to click at {${at.x}, ${at.y}}`,
         );
       }
-      return { ok: true, action, message: `Clicked ${px}, ${py}.` };
+      return { ok: true, action, message: `Clicked ${at.where}.` };
     }
     if (action === 'type') {
       const text = typeof rec.text === 'string' ? rec.text : '';
@@ -256,25 +327,21 @@ export async function performComputerUse(opts: {
       return { ok: true, action, message: `Pressed ${key}.` };
     }
     if (action === 'scroll') {
-      const x = finite(rec.x);
-      const y = finite(rec.y);
-      if (x === null || y === null) return { ok: false, error: 'scroll requires finite x and y' };
-      const px = point(x);
-      const py = point(y);
-      if (px === null || py === null) return { ok: false, error: 'scroll point is out of range' };
       const dx = finite(rec.dx) ?? 0;
       const dy = finite(rec.dy) ?? 0;
       const sdx = scrollDelta(dx);
       const sdy = scrollDelta(dy);
       if (sdx === null || sdy === null) return { ok: false, error: 'scroll delta is out of range' };
       if (sdx === 0 && sdy === 0) return { ok: false, error: 'scroll requires dx or dy' };
-      if (!(await posted(opts.runner, { type: 'scroll', x: px, y: py, dx: sdx, dy: sdy }))) {
-        await opts.runner.scroll(px, py, sdx, sdy);
+      const at = await screenPoint(rec, opts.runner, 'scroll');
+      if ('error' in at) return { ok: false, error: at.error };
+      if (!(await posted(opts.runner, { type: 'scroll', x: at.x, y: at.y, dx: sdx, dy: sdy }))) {
+        await opts.runner.scroll(at.x, at.y, sdx, sdy);
       }
       return {
         ok: true,
         action,
-        message: `Scrolled at ${px}, ${py} by ${sdx}, ${sdy}. Positive dx is right, positive dy is down.`,
+        message: `Scrolled at ${at.where} by ${sdx}, ${sdy}. Positive dx is right, positive dy is down.`,
       };
     }
     return { ok: false, error: `action must be ${COMPUTER_USE_ACTIONS_TEXT}` };
@@ -288,7 +355,7 @@ export function formatComputerUseHint(enabled: boolean): string {
   if (!enabled) {
     return 'Computer use is off (Settings → Advanced). Say the visual pass was not seen.';
   }
-  return 'Computer use is on. Screenshot returns scale; x and y are screen points (divide a PNG pixel by scale). Scroll is a wheel event at that point.';
+  return 'Computer use is on. screenshot is the app window and returns scale. click and scroll x and y are points in that image (divide a PNG pixel by scale). Scroll is a wheel event at that point.';
 }
 
 /** Write the desktop app's PNG, or fall back to `screencapture <args> <file>`. */

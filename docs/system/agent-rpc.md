@@ -50,9 +50,14 @@ synchronously before closing sockets so Electron `will-quit` need not await.
 | `computer.act` | `computer_use` (Cursor/OpenCode); `mcp__sideboard_rpc__computer_use` (Claude SDK) | omitted when `SIDEBOARD_AGENT_RPC_NATIVE=1` |
 
 `job.wait`, `job.stop`, and `computer.act` require an absolute worktree `cwd` in params
-(the desktop's own cwd is `/` when packaged). A screenshot result includes point
-`width`, `height`, and `scale`. `x` and `y` are screen points (divide a PNG pixel
-by `scale`). Scroll posts a wheel event at that point. `job.wait` and `turn.wait`
+(the desktop's own cwd is `/` when packaged). A screenshot is only the frontmost
+window of `window` (process name, default `Electron`); `full: true` is the whole
+display, and a missing window is an error, never a full-display fallback. The
+result includes point `width`, `height`, `scale`, and the window's screen
+`origin`. Click and scroll `x` and `y` are points in that window image (divide a
+PNG pixel by `scale`): the host looks the window up again, adds its current
+origin, and refuses a point outside it, so a click cannot land on another app.
+With `full: true` they are screen points. Scroll posts a wheel event at that point. `job.wait` and `turn.wait`
 hold until `stillRunning` is false or `AGENT_RPC_JOB_HOLD_MAX_MS` (120s),
 then return `stillRunning: true` and the model calls again. Each waiter slice
 gets at most the time left, and the handler stops waiting for a slice at the
