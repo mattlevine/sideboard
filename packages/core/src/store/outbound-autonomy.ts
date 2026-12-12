@@ -66,6 +66,13 @@ export function patchOutboundPolicies(
   return normalizeOutboundPolicies(next);
 }
 
+/** The strictest of several settings (never, then ask, then allow); ask when there are none. */
+export function strictestOutboundPolicy(policies: readonly OutboundPolicy[]): OutboundPolicy {
+  if (policies.includes('never')) return 'never';
+  if (!policies.length || policies.includes('ask')) return 'ask';
+  return 'allow';
+}
+
 export function outboundPolicyFor(
   policies: OutboundPolicies | undefined,
   kind: OutboundKind,
@@ -114,6 +121,19 @@ export type CommentService = keyof typeof COMMENT_SERVICES;
 /** A comment's destination: the service, and `owner/repo#12` or a ticket (`ENG-123`). */
 export type CommentTarget = { service: CommentService; target: string };
 
+/** "owner/repo#12 on GitHub", "ENG-123 on Linear". */
+export function commentWhere(comment: CommentTarget): string {
+  return `${comment.target} on ${COMMENT_SERVICES[comment.service]}`;
+}
+
+/**
+ * The Post option's description on a comment ask. It names the draft id, so
+ * the answer binds to the draft the person saw (`outboundDraftLookup`).
+ */
+export function commentPostDescription(where: string, id: string): string {
+  return `Posts this comment on ${where} as you (draft ${id}).`;
+}
+
 /**
  * What a Needs you row shows for a pending draft: the PR, the repo, and each
  * image as a worktree path (`outside` when it is not under the draft's
@@ -130,7 +150,15 @@ export type OutboundDraftView = {
 };
 
 /** `posted` and `uploaded` are written by the skill scripts once the draft went out. */
-export type OutboundDraftStatus = 'pending' | 'approved' | 'declined' | 'posted' | 'uploaded' | 'skipped';
+export type OutboundDraftStatus =
+  | 'pending'
+  | 'approved'
+  | 'declined'
+  /** A comment claimed by the one call sending it (`commentGate`). */
+  | 'sending'
+  | 'posted'
+  | 'uploaded'
+  | 'skipped';
 
 export type PostDraftAskQuestion = {
   question: string;
@@ -181,3 +209,17 @@ export function outboundDraftAnswer(
   return null;
 }
 
+/**
+ * The key that finds an ask's draft (`findPendingOutboundDraft`): a comment's
+ * draft id from its Post option, or for the other kinds the ask's exact text.
+ * '' when a comment ask names no draft, so nothing matches.
+ */
+export function outboundDraftLookup(
+  kind: OutboundDraftKind,
+  questions: readonly PostDraftAskQuestion[] | undefined | null,
+): string {
+  const ask = questions?.[0];
+  if (kind !== 'comment') return ask?.question ?? '';
+  const post = ask?.options.find((o) => plainLabel(o.label) === OUTBOUND_DRAFT_ASKS.comment.approve);
+  return /\(draft ([0-9a-f]{16})\)\.$/.exec(post?.description ?? '')?.[1] ?? '';
+}

@@ -11,19 +11,18 @@ import {
   outboundDraftAnswer,
   outboundDraftAskKind,
   normalizeOutboundPolicies,
+  outboundDraftLookup,
+  strictestOutboundPolicy,
   type PostDraftAskQuestion,
 } from './outbound-autonomy.js';
 import {
   commentGate,
   findPendingOutboundDraft,
-  markCommentPosted,
+  finishCommentSend,
   outboundDraftView,
   outboundDraftsPath,
-  personTypedComment,
   readOutboundDrafts,
   recordOutboundDraftAnswer,
-  recordTypedComments,
-  typedCommentCandidates,
   type CommentInput,
 } from './outbound-drafts.js';
 
@@ -514,114 +513,115 @@ describe('PR and issue comments follow the post setting', () => {
     commentGate({ policy, comment, worktreePath, home });
   const reply = (q: PostDraftAskQuestion[], label: string) =>
     formatPlanQuestionAnswers(q, [{ questionIndex: 0, selected: [label] }]);
+  const asked = (comment = gh) => {
+    const got = gate('ask', comment);
+    if (got.action !== 'ask') throw new Error(`expected ask, got ${got.action}`);
+    return got;
+  };
+  const drafts = () => readOutboundDrafts('comment', outboundDraftsPath('comment', home)).drafts;
 
   it('allow sends, and never refuses with the reason, without a draft', () => {
     expect(gate('allow')).toMatchObject({ action: 'send' });
-    const never = gate('never');
-    expect(never.action).toBe('refuse');
-    expect(never.reason).toMatch(/set to Never for this project/);
-    expect(readOutboundDrafts('comment', outboundDraftsPath('comment', home)).drafts).toEqual({});
+    expect(gate('never')).toMatchObject({ action: 'refuse', reason: expect.stringMatching(/set to Never for this project/) });
+    expect(drafts()).toEqual({});
   });
 
   it('ask drafts the exact text and target, and sends only after Post, once', () => {
-    const first = gate('ask');
-    if (first.action !== 'ask') throw new Error(`expected ask, got ${first.action}`);
+    const first = asked();
     const q = first.askUser.questions;
     expect(q[0]).toMatchObject({ header: COMMENT.header, question: body });
     expect(q[0]!.options.map((o) => o.label)).toEqual([COMMENT.approve, COMMENT.decline]);
-    expect(q[0]!.options[0]!.description).toContain('acme/app#12 on GitHub');
+    expect(q[0]!.options[0]!.description).toBe(`Posts this comment on acme/app#12 on GitHub as you (draft ${first.draft}).`);
     expect(outboundDraftAskKind(q)).toBe('comment');
+    expect(outboundDraftLookup('comment', q)).toBe(first.draft);
     // A comment ask is not a post to X, though both buttons say Post.
     expect(outboundDraftAnswer(q, reply(q, 'Post'))).toEqual({ kind: 'comment', answer: 'approved' });
 
-    // The Needs you row reads it from this worktree only.
-    expect(outboundDraftView('comment', body, wt, outboundDraftsPath('comment', home))).toMatchObject({
+    // The Needs you row reads it by id, from this worktree only.
+    const path = outboundDraftsPath('comment', home);
+    expect(outboundDraftView('comment', first.draft, wt, path)).toMatchObject({
       pr: 12,
       repo: 'acme/app',
       comment: { service: 'github', target: 'acme/app#12' },
     });
-    expect(outboundDraftView('comment', body, join(home, 'other'), outboundDraftsPath('comment', home))).toBeNull();
+    expect(outboundDraftView('comment', first.draft, join(home, 'other'), path)).toBeNull();
+    expect(outboundDraftView('comment', body, wt, path)).toBeNull();
 
     // A retry before the answer asks again without a second draft.
-    expect(gate('ask').action).toBe('ask');
-    expect(Object.keys(readOutboundDrafts('comment', outboundDraftsPath('comment', home)).drafts)).toHaveLength(1);
+    expect(asked().draft).toBe(first.draft);
+    expect(Object.keys(drafts())).toHaveLength(1);
 
     expect(recordOutboundDraftAnswer(q, reply(q, COMMENT.approve), wt, { home })?.status).toBe('approved');
-    const approved = gate('ask');
-    expect(approved).toMatchObject({ action: 'send', draft: first.draft });
-    markCommentPosted(first.draft, home);
+    expect(gate('ask')).toMatchObject({ action: 'send', draft: first.draft });
+    expect(drafts()[first.draft]?.status).toBe('sending');
+    // A second call while the first is sending does not send.
+    expect(gate('ask')).toMatchObject({ action: 'refuse', reason: expect.stringMatching(/Another call is sending/) });
+    finishCommentSend(first.draft, true, home);
     expect(gate('ask')).toMatchObject({ action: 'refuse', reason: expect.stringMatching(/already posted/) });
   });
 
+  it('a failed send returns the draft to approved, so one retry can send', () => {
+    const first = asked();
+    const q = first.askUser.questions;
+    recordOutboundDraftAnswer(q, reply(q, COMMENT.approve), wt, { home });
+    expect(gate('ask').action).toBe('send');
+    finishCommentSend(first.draft, false, home);
+    expect(drafts()[first.draft]?.status).toBe('approved');
+    expect(gate('ask')).toMatchObject({ action: 'send', draft: first.draft });
+  });
+
   it("ask: Don't post refuses", () => {
-    const first = gate('ask');
-    if (first.action !== 'ask') throw new Error('expected ask');
-    recordOutboundDraftAnswer(first.askUser.questions, reply(first.askUser.questions, COMMENT.decline), wt, { home });
+    const q = asked().askUser.questions;
+    recordOutboundDraftAnswer(q, reply(q, COMMENT.decline), wt, { home });
     expect(gate('ask')).toMatchObject({ action: 'refuse', reason: expect.stringMatching(/Don't post/) });
   });
 
-  it('a different target is a different draft', () => {
+  it('the same text to two destinations: each answer approves only the draft its ask named', () => {
     const linear: CommentInput = { service: 'linear', target: 'ENG-7', body };
-    const a = gate('ask');
-    const b = gate('ask', linear);
-    if (a.action !== 'ask' || b.action !== 'ask') throw new Error('expected ask');
+    const a = asked();
+    const b = asked(linear);
     expect(a.draft).not.toBe(b.draft);
     expect(b.askUser.questions[0]!.options[0]!.description).toContain('ENG-7 on Linear');
+
+    // Answer the GitHub ask even though the Linear draft is newer.
+    const qa = a.askUser.questions;
+    expect(recordOutboundDraftAnswer(qa, reply(qa, COMMENT.approve), wt, { home })?.id).toBe(a.draft);
+    expect(drafts()[a.draft]?.status).toBe('approved');
+    expect(drafts()[b.draft]?.status).toBe('pending');
+    expect(gate('ask', linear).action).toBe('ask');
   });
 
-  it('ask in a chat with no worktree refuses, since nothing could answer the draft', () => {
-    expect(gate('ask', gh, null)).toMatchObject({ action: 'refuse', reason: expect.stringMatching(/worktree chat/) });
+  it('an ask that no longer shows its draft approves nothing', () => {
+    const a = asked();
+    const b = asked({ service: 'linear', target: 'ENG-7', body });
+    const swapped = a.askUser.questions.map((q) => ({ ...q, options: [b.askUser.questions[0]!.options[0]!, q.options[1]!] }));
+    // The Post option names the Linear draft, so the GitHub target the row would show is not what approves.
+    expect(recordOutboundDraftAnswer(swapped, reply(swapped, COMMENT.approve), wt, { home })?.id).toBe(b.draft);
+    const edited = a.askUser.questions.map((q) => ({ ...q, question: `${body} (edited)` }));
+    expect(recordOutboundDraftAnswer(edited, reply(edited, COMMENT.approve), wt, { home })).toBeNull();
+    const noId = a.askUser.questions.map((q) => ({ ...q, options: [{ label: 'Post' }, { label: "Don't post" }] }));
+    expect(recordOutboundDraftAnswer(noId, reply(noId, COMMENT.approve), wt, { home })).toBeNull();
+    expect(drafts()[a.draft]?.status).toBe('pending');
   });
 
-  it('a comment the person typed in this chat is the answer', () => {
-    recordTypedComments(`comment on #12: ${body}`, wt, { home });
-    expect(personTypedComment(body, wt, { home })).toBe(true);
-    expect(gate('ask')).toMatchObject({ action: 'send', reason: expect.stringMatching(/typed this comment/) });
-    // Only that exact text, only in that worktree.
-    expect(gate('ask', { ...gh, body: `${body} Thanks!` }).action).toBe('ask');
-    expect(gate('ask', gh, join(home, 'other')).action).toBe('ask');
+  it('ask in a chat with no worktree refuses and says to show the person the comment and target', () => {
+    expect(gate('ask', gh, null)).toMatchObject({
+      action: 'refuse',
+      reason: expect.stringMatching(/no worktree.*Show the person the exact comment and where it goes \(acme\/app#12 on GitHub\)/),
+    });
   });
 
-  it('a typed comment expires after an hour', () => {
-    const then = new Date('2026-12-12T10:00:00Z');
-    recordTypedComments(body, wt, { home, now: then });
-    expect(personTypedComment(body, wt, { home, now: new Date('2026-12-12T10:59:00Z') })).toBe(true);
-    expect(personTypedComment(body, wt, { home, now: new Date('2026-12-12T11:01:00Z') })).toBe(false);
-  });
-
-  it('keeps only hashes of what the person typed', () => {
-    recordTypedComments(`please post "${body}"`, wt, { home });
-    expect(readFileSync(join(home, '.sideboard', 'typed-comments.json'), 'utf8')).not.toContain('Needs you');
-  });
-
-  it('a picked answer counts by its picked line only', () => {
-    const q = [{ question: 'Which wording?', options: [{ label: 'Short' }, { label: 'Long' }] }];
-    recordTypedComments(formatPlanQuestionAnswers(q, [{ questionIndex: 0, selected: ['Short'] }]), wt, { home });
-    expect(personTypedComment('Short', wt, { home })).toBe(true);
-    expect(personTypedComment('Which wording?', wt, { home })).toBe(false);
+  it('a quoted span the person typed does not post anything', () => {
+    // There is no typed-comment shortcut: under ask every comment waits for Post.
+    expect(gate('ask', { ...gh, body: 'X' }).action).toBe('ask');
   });
 });
 
-describe('typedCommentCandidates', () => {
-  it('reads the message, the text after a colon, quotes, fences, and a blockquote', () => {
-    const got = typedCommentCandidates(
-      'Post on ENG-12: Looks good\nthen reply "Thanks!" or `Fixed.`\n> quoted\n> reply\n```md\nfenced body\n```',
-    );
-    expect(got).toEqual(
-      expect.arrayContaining(['Thanks!', 'Fixed.', 'quoted reply', 'fenced body']),
-    );
-    expect(got.some((c) => c.startsWith('Looks good then reply'))).toBe(true);
-  });
-
-  it('never reads a word inside an instruction as the comment', () => {
-    const got = typedCommentCandidates('ok merge it');
-    expect(got).toEqual(['ok merge it']);
-    expect(typedCommentCandidates('see https://github.com/a/b/issues/1')).toEqual(['see https://github.com/a/b/issues/1']);
-  });
-
-  it('bounds the work on a long or colon-heavy send', () => {
-    expect(typedCommentCandidates('x'.repeat(4001))).toEqual([]);
-    const log = Array.from({ length: 50 }, (_, i) => `k${i}: v${i}`).join(' ');
-    expect(typedCommentCandidates(log)).toHaveLength(4);
+describe('strictestOutboundPolicy', () => {
+  it('never wins, then ask; allow only when every setting allows', () => {
+    expect(strictestOutboundPolicy(['allow', 'never'])).toBe('never');
+    expect(strictestOutboundPolicy(['allow', 'ask'])).toBe('ask');
+    expect(strictestOutboundPolicy(['allow', 'allow'])).toBe('allow');
+    expect(strictestOutboundPolicy([])).toBe('ask');
   });
 });

@@ -23,11 +23,13 @@ import {
 import { formatGitHubIssuePayload, mcpIssueIncludeSchema } from './issue-payload.js';
 import { REVIEW_WRITE_RULE } from './review-write-rule.js';
 import { resolveNotifyCallerThread } from '../orchestrator/notify-orchestrator.js';
-import { resolveProjectOutboundPolicy } from '../store/app-settings.js';
-import type { OutboundPolicy } from '../store/outbound-autonomy.js';
+import { basename, dirname } from 'node:path';
+import { git } from '../git/run.js';
+import { loadAppSettings, resolveProjectOutboundPolicy, type AppSettings } from '../store/app-settings.js';
+import { strictestOutboundPolicy } from '../store/outbound-autonomy.js';
 import {
   commentGate,
-  markCommentPosted,
+  finishCommentSend,
   type CommentGateResult,
   type CommentInput,
 } from '../store/outbound-drafts.js';
@@ -51,7 +53,7 @@ async function cursorIssueBlock(repoPath: string | undefined): Promise<string | 
 }
 
 const COMMENT_NEXT: Record<Exclude<CommentGateResult['action'], 'send'>, string> = {
-  refuse: 'Nothing was posted. Tell the person why in one line.',
+  refuse: 'Nothing was posted. Do what the reason says, in one short message.',
   ask: 'Nothing was posted. Call ask_user with askUser exactly as returned, then stop. When the person answers, call this tool again with the same id and body.',
 };
 
@@ -64,11 +66,23 @@ function callerThread(): Thread | null {
   }
 }
 
+/** The project a checkout belongs to: the main checkout behind a worktree, so its Settings → Projects entry matches. */
+async function projectOf(path: string): Promise<string> {
+  const common = await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], path, {
+    reject: false,
+    timeoutMs: 5_000,
+  });
+  const dir = common.exitCode === 0 ? common.stdout.trim() : '';
+  return dir && basename(dir) === '.git' ? dirname(dir) : resolveRepoRoot(path);
+}
+
 /**
- * Post a PR or issue comment through the autonomy dial (the project's `post`
- * setting; `commentGate` in `outbound-drafts.ts`). Allow, a typed comment, and
- * an approved draft call `send` and return its result unchanged; otherwise
- * nothing is sent and the result says why (and, under ask, what to ask).
+ * Post a PR or issue comment through the autonomy dial (the `post` setting;
+ * `commentGate` in `outbound-drafts.ts`). The setting is the strictest of the
+ * calling chat's project and, when `repoPath` names one, the destination's
+ * project, so Never on the destination wins over the caller's Allow. Allow
+ * and an approved draft call `send` and return its result unchanged;
+ * otherwise nothing is sent and the result says why (and, under ask, what to ask).
  */
 export async function postCommentThroughGate(
   comment: CommentInput,
@@ -76,17 +90,26 @@ export async function postCommentThroughGate(
   opts: {
     repoPath?: string;
     thread?: Thread | null;
-    policy?: OutboundPolicy;
+    settings?: Pick<AppSettings, 'projects'>;
     home?: string;
   } = {},
 ) {
   const thread = opts.thread === undefined ? callerThread() : opts.thread;
-  const project = thread?.repoPath?.trim() || (await resolveRepoRoot(opts.repoPath?.trim() || process.cwd()));
-  const policy = opts.policy ?? resolveProjectOutboundPolicy('post', project);
+  const projects = thread?.repoPath?.trim() ? [thread.repoPath.trim()] : [];
+  const destination = opts.repoPath?.trim() || (projects.length ? '' : process.cwd());
+  if (destination) projects.push(await projectOf(destination));
+  const settings = opts.settings ?? loadAppSettings();
+  const policy = strictestOutboundPolicy(projects.map((project) => resolveProjectOutboundPolicy('post', project, settings)));
   const gate = commentGate({ policy, comment, worktreePath: thread?.worktreePath, home: opts.home });
   if (gate.action !== 'send') return text({ posted: false, ...gate, next: COMMENT_NEXT[gate.action] });
-  const sent = await send();
-  if (gate.draft) markCommentPosted(gate.draft, opts.home);
+  let sent: unknown;
+  try {
+    sent = await send();
+  } catch (err) {
+    if (gate.draft) finishCommentSend(gate.draft, false, opts.home);
+    throw err;
+  }
+  if (gate.draft) finishCommentSend(gate.draft, true, opts.home);
   return text(sent);
 }
 

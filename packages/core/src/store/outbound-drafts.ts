@@ -5,23 +5,25 @@
  * - image: `~/.sideboard/image-drafts.json`, `.claude/skills/pr-images/upload.mjs`
  * - merge: `~/.sideboard/merge-drafts.json`, the `merge_gate` tool (`merge-gate.ts`)
  * - comment: `~/.sideboard/comment-drafts.json`, `commentGate` below, called by
- *   `github_comment`, `linear_comment`, and `abletime_comment` (the `post` setting)
+ *   `github_comment`, `linear_comment`, and `abletime_comment` (the `post` setting);
+ *   `~/.sideboard/comment-sends/<id>` is the claim on one approved send
  *
  * The script (or the gate) writes the draft and refuses under `ask` until the
  * person's answer is recorded here. Only the person's send path records it
  * (`recordOutboundDraftAnswer`), never `Orchestrator.send`.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { worktreeImagePath } from '../agents/tool-images.js';
 import { canonicalizeRepoPath } from '../git/worktree.js';
-import { isPlanQuestionAnswersMessage, pickedAnswerLines } from '../plan/ask-user.js';
 import {
-  COMMENT_SERVICES,
   OUTBOUND_DRAFT_ASKS,
+  commentPostDescription,
+  commentWhere,
   outboundDraftAnswer,
+  outboundDraftLookup,
   type CommentTarget,
   type MergeDraftFacts,
   type OutboundPolicy,
@@ -133,44 +135,51 @@ export function writeOutboundDrafts(file: OutboundDraftFile, path: string): void
 }
 
 /**
- * The newest pending draft of this kind whose ask showed exactly this text,
- * drafted in this chat's worktree. Captions repeat across parallel chats, so
- * the text alone never picks a draft: no worktree, no match.
+ * The pending draft behind an ask, in this chat's worktree. `key` is what
+ * `outboundDraftLookup` reads from the ask: a comment's draft id (the ask
+ * names it, so the same text to two destinations never picks the wrong one),
+ * or for the other kinds the ask's exact text, newest first. Captions repeat
+ * across parallel chats, so no worktree, no match.
  */
 export function findPendingOutboundDraft<K extends OutboundDraftKind>(
   kind: K,
-  text: string,
+  key: string,
   worktreePath: string | null | undefined,
   path = outboundDraftsPath(kind),
   file: OutboundDraftFile<K> = readOutboundDrafts(kind, path),
 ): DraftOf<K> | null {
-  const want = text.trim();
+  const want = key.trim();
   const root = worktreeRoot(worktreePath);
   if (!want || !root) return null;
+  const pendingHere = (draft: DraftOf<K>) =>
+    draft.status === 'pending' && Boolean(draft.worktreePath) && canonicalizeRepoPath(draft.worktreePath!) === root;
+  if (kind === 'comment') {
+    const draft = Object.hasOwn(file.drafts, want) ? file.drafts[want]! : null;
+    return draft && pendingHere(draft) ? draft : null;
+  }
   const { question } = draftKind(kind);
   let best: DraftOf<K> | null = null;
   for (const draft of Object.values(file.drafts)) {
-    if (draft.status !== 'pending' || question(draft).trim() !== want) continue;
-    if (!draft.worktreePath || canonicalizeRepoPath(draft.worktreePath) !== root) continue;
+    if (!pendingHere(draft) || question(draft).trim() !== want) continue;
     if (!best || draft.createdAt > best.createdAt) best = draft;
   }
   return best;
 }
 
 /**
- * What a Needs you row shows for the pending draft behind an ask: its PR,
- * repo, and each image as a path in the chat's worktree (`outside` keeps the
- * absolute path and is never read; `missing` when the file is gone). Scoped
- * to that worktree, like `findPendingOutboundDraft`. Read-only.
+ * What a Needs you row shows for the pending draft behind an ask (`key` as in
+ * `findPendingOutboundDraft`): its PR, repo, and each image as a path in the
+ * chat's worktree (`outside` keeps the absolute path and is never read;
+ * `missing` when the file is gone). Read-only.
  */
 export function outboundDraftView(
   kind: OutboundDraftKind,
-  text: string,
+  key: string,
   worktreePath: string | null | undefined,
   path = outboundDraftsPath(kind),
 ): OutboundDraftView | null {
   const root = worktreePath?.trim() ?? '';
-  const draft = findPendingOutboundDraft(kind, text, root, path);
+  const draft = findPendingOutboundDraft(kind, key, root, path);
   if (!draft) return null;
   const images = draftKind(kind).images(draft).map((file) => {
     const rel = root ? worktreeImagePath(file, root) : null;
@@ -191,13 +200,20 @@ export function outboundDraftView(
   };
 }
 
+/** Whether a comment ask still shows this draft: its exact text, and its target and id on Post. */
+function commentAskShows(draft: CommentDraft, ask: PostDraftAskQuestion): boolean {
+  const post = ask.options.find((o) => o.label.trim() === OUTBOUND_DRAFT_ASKS.comment.approve);
+  return ask.question.trim() === draft.text && post?.description === commentPostDescription(commentWhere(draft), draft.id);
+}
+
 /**
  * Record the person's answer (Post / Don't post, Upload / Don't upload) on the
- * pending draft whose text the ask showed, drafted in the answering chat's
- * worktree (`worktreePath`), so an answer in one chat never approves another
- * chat's draft with the same text. Returns the updated draft, or null
- * when the message was not an answer or no pending draft matches (then
- * nothing is approved and the script keeps waiting).
+ * pending draft behind the ask, drafted in the answering chat's worktree
+ * (`worktreePath`), so an answer in one chat never approves another chat's
+ * draft. A comment answer binds to the draft id its ask named, and only while
+ * the ask still shows that draft's text and target. Returns the updated
+ * draft, or null when the message was not an answer or no pending draft
+ * matches (then nothing is approved and the script keeps waiting).
  *
  * `home` points the drafts files at another home directory (tests).
  */
@@ -211,128 +227,26 @@ export function recordOutboundDraftAnswer(
   if (!got) return null;
   const path = outboundDraftsPath(got.kind, opts.home);
   const file = readOutboundDrafts(got.kind, path);
-  const draft = findPendingOutboundDraft(got.kind, questions![0]!.question, worktreePath, path, file);
+  const draft = findPendingOutboundDraft(got.kind, outboundDraftLookup(got.kind, questions), worktreePath, path, file);
   if (!draft) return null;
+  if (got.kind === 'comment' && !commentAskShows(draft as CommentDraft, questions![0]!)) return null;
   const next = { ...draft, status: got.answer, answeredAt: (opts.now ?? new Date()).toISOString() };
   file.drafts[draft.id] = next;
   writeOutboundDrafts(file, path);
   return next;
 }
 
-/**
- * Record from a person's send: the answer on a pending draft, or else the
- * comments the message could be typing (`recordTypedComments`). A broken
- * drafts file must not block the message.
- */
+/** Record from a person's send. A broken drafts file must not block the message. */
 export function recordOutboundDraftAnswerQuietly(
   questions: readonly PostDraftAskQuestion[] | undefined | null,
   message: string,
   worktreePath: string | null | undefined,
 ): void {
   try {
-    if (outboundDraftAnswer(questions, message)) recordOutboundDraftAnswer(questions, message, worktreePath);
-    else recordTypedComments(message, worktreePath);
+    recordOutboundDraftAnswer(questions, message, worktreePath);
   } catch (err) {
     console.warn('[sideboard] could not record the answer on the draft', err);
   }
-}
-
-// ── Comments the person typed ──────────────────────────────────────────────
-
-/** How long a typed comment stays an answer: this request, not a later one. */
-const TYPED_COMMENT_MS = 60 * 60 * 1000;
-/** Recent sends kept per file; older ones fall off. */
-const TYPED_COMMENT_KEEP = 40;
-
-type TypedComments = { sends: Array<{ worktreePath: string; hashes: string[]; expiresAt: string }> };
-
-function typedCommentsPath(home = homedir()): string {
-  return join(home, '.sideboard', 'typed-comments.json');
-}
-
-/** Whitespace-insensitive, so a reflowed paste is the same comment. */
-function normalizeCommentText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
-}
-
-const QUOTED = [/"([^"]+)"/g, /“([^”]+)”/g, /`([^`\n]+)`/g, /```[^\n]*\n([\s\S]*?)```/g];
-/** Longer sends (a pasted log) are not typed comments; this bounds the work on every send. */
-const TYPED_COMMENT_MAX_CHARS = 4000;
-/** "comment on #12: Thanks: great" needs only the first colons. */
-const TYPED_COMMENT_COLONS = 3;
-
-/**
- * The comments a person's message could be typing, normalized: the whole
- * message, what follows one of its first colons ("comment on #12: Thanks,
- * fixed"), each quoted or fenced span, and a `>` blockquote. A comment tool
- * posts without asking only when its body is exactly one of these, so "ok" in
- * "ok merge it" is not a typed comment, and an agent's own wording always asks.
- */
-export function typedCommentCandidates(message: string): string[] {
-  const text = message.trim();
-  if (!text || text.length > TYPED_COMMENT_MAX_CHARS) return [];
-  const out = new Set<string>([text]);
-  for (const m of [...text.matchAll(/:\s+/g)].slice(0, TYPED_COMMENT_COLONS)) {
-    out.add(text.slice(m.index! + m[0].length));
-  }
-  for (const re of QUOTED) for (const m of text.matchAll(re)) out.add(m[1]!);
-  const quote = text
-    .split('\n')
-    .filter((line) => /^\s*>/.test(line))
-    .map((line) => line.replace(/^\s*>\s?/, ''));
-  if (quote.length) out.add(quote.join('\n'));
-  return [...out].map(normalizeCommentText).filter(Boolean);
-}
-
-/** Only hashes go to disk, never the person's words. */
-const commentHash = (text: string) => createHash('sha256').update(normalizeCommentText(text)).digest('hex');
-
-function readTypedComments(path: string): TypedComments {
-  try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<TypedComments>;
-    return { sends: Array.isArray(parsed.sends) ? parsed.sends : [] };
-  } catch {
-    return { sends: [] };
-  }
-}
-
-/**
- * Remember what a person's message could be typing as a comment, for this
- * worktree (`typedCommentCandidates`), so a comment tool that posts exactly
- * that text does not ask again: the person already wrote it. Call only from
- * the person's own send paths. Picked ask answers count by their picked
- * lines only.
- */
-export function recordTypedComments(
-  message: string,
-  worktreePath: string | null | undefined,
-  opts: { home?: string; now?: Date } = {},
-): void {
-  const root = worktreeRoot(worktreePath);
-  if (!root || typeof message !== 'string') return;
-  const said = isPlanQuestionAnswersMessage(message.trim()) ? pickedAnswerLines(message).join('\n') : message;
-  const hashes = typedCommentCandidates(said).map(commentHash);
-  if (!hashes.length) return;
-  const now = opts.now ?? new Date();
-  const path = typedCommentsPath(opts.home);
-  const live = readTypedComments(path).sends.filter((s) => Date.parse(s.expiresAt) > now.getTime());
-  const send = { worktreePath: root, hashes, expiresAt: new Date(now.getTime() + TYPED_COMMENT_MS).toISOString() };
-  writePrivateJson(path, { sends: [...live, send].slice(-TYPED_COMMENT_KEEP) });
-}
-
-/** Whether the person typed exactly this comment in this worktree's chat, recently. */
-export function personTypedComment(
-  body: string,
-  worktreePath: string | null | undefined,
-  opts: { home?: string; now?: Date } = {},
-): boolean {
-  const root = worktreeRoot(worktreePath);
-  if (!root || !normalizeCommentText(body)) return false;
-  const want = commentHash(body);
-  const now = (opts.now ?? new Date()).getTime();
-  return readTypedComments(typedCommentsPath(opts.home)).sends.some(
-    (s) => s.worktreePath === root && Date.parse(s.expiresAt) > now && s.hashes?.includes(want),
-  );
 }
 
 // ── The comment gate ───────────────────────────────────────────────────────
@@ -354,11 +268,6 @@ export type CommentGateResult =
 /** What the comment tools send: where, and the exact body (already trimmed the way the service posts it). */
 export type CommentInput = CommentTarget & { body: string; pr?: number; repo?: string };
 
-/** "owner/repo#12 on GitHub", "ENG-123 on Linear". */
-function commentWhere(comment: CommentTarget): string {
-  return `${comment.target} on ${COMMENT_SERVICES[comment.service]}`;
-}
-
 /** Same id for the same destination, text, and worktree, so a retry finds its answer. */
 function commentDraftId(comment: CommentInput, root: string): string {
   return createHash('sha256')
@@ -367,7 +276,7 @@ function commentDraftId(comment: CommentInput, root: string): string {
     .slice(0, 16);
 }
 
-function commentAskPayload(comment: CommentInput): CommentAskUser {
+function commentAskPayload(comment: CommentInput, id: string): CommentAskUser {
   const ask = OUTBOUND_DRAFT_ASKS.comment;
   return {
     questions: [
@@ -376,7 +285,7 @@ function commentAskPayload(comment: CommentInput): CommentAskUser {
         question: comment.body.trim(),
         multiSelect: false,
         options: [
-          { label: ask.approve, description: `Posts this comment on ${commentWhere(comment)} as you.` },
+          { label: ask.approve, description: commentPostDescription(commentWhere(comment), id) },
           { label: ask.decline, description: 'Nothing is posted.' },
         ],
       },
@@ -384,18 +293,51 @@ function commentAskPayload(comment: CommentInput): CommentAskUser {
   };
 }
 
+/** One send at a time per approved draft: an exclusive file, created before the network call. */
+const commentClaimPath = (id: string, home = homedir()) => join(home, '.sideboard', 'comment-sends', id);
+
+function setCommentStatus(id: string, status: OutboundDraftStatus, home?: string): void {
+  const path = outboundDraftsPath('comment', home);
+  const file = readOutboundDrafts('comment', path);
+  const draft = file.drafts[id];
+  if (!draft) return;
+  file.drafts[id] = { ...draft, status };
+  writeOutboundDrafts(file, path);
+}
+
+/** Claim an approved draft for this send (approved → sending). False when another call holds it. */
+function claimCommentSend(id: string, home?: string): boolean {
+  const claim = commentClaimPath(id, home);
+  mkdirSync(dirname(claim), { recursive: true });
+  try {
+    closeSync(openSync(claim, 'wx', 0o600));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw err;
+  }
+  setCommentStatus(id, 'sending', home);
+  return true;
+}
+
+/** After a claimed send: posted, or back to approved so one retry can send it. Releases the claim. */
+export function finishCommentSend(id: string, sent: boolean, home?: string): void {
+  setCommentStatus(id, sent ? 'posted' : 'approved', home);
+  rmSync(commentClaimPath(id, home), { force: true });
+}
+
 /**
- * Decide one PR or issue comment under the project's `post` setting, and under
- * ask write the pending draft the Needs you row reads.
+ * Decide one PR or issue comment under the `post` setting, and under ask
+ * write the pending draft the Needs you row reads.
  *
  * - allow: send. never: refuse with the reason.
- * - ask (default): send when the person tapped Post on this exact comment, or
- *   typed it in this chat (`personTypedComment`). Otherwise write a draft to
- *   `~/.sideboard/comment-drafts.json` and return the ask_user payload.
+ * - ask (default): send only when the person tapped Post on this exact draft
+ *   (same destination, text, and worktree), and only from the one call that
+ *   claims it. Otherwise write a draft to `~/.sideboard/comment-drafts.json`
+ *   and return the ask_user payload, which names the draft id.
  *
  * A draft lives in a worktree (the Needs you row and the answer find it
- * there), so a chat without one cannot be asked and is refused under ask.
- * After a `send` with `draft`, call `markCommentPosted`.
+ * there), so a chat without one is refused under ask. After a `send` with
+ * `draft`, call `finishCommentSend`.
  */
 export function commentGate(input: {
   policy: OutboundPolicy;
@@ -418,22 +360,24 @@ export function commentGate(input: {
   if (!root) {
     return {
       action: 'refuse',
-      reason:
-        'Posting is set to Ask first for this project, and only a worktree chat can ask. Do not post. Give the person the comment in chat.',
+      reason: `Posting is set to Ask first for this project, and this chat has no worktree to hold a draft. Do not post. Show the person the exact comment and where it goes (${commentWhere(comment)}) in chat, and ask them to post it.`,
     };
   }
-  const now = input.now ?? new Date();
   const path = outboundDraftsPath('comment', input.home);
   const file = readOutboundDrafts('comment', path);
   const id = commentDraftId(comment, root);
   const existing = file.drafts[id];
-  if (existing?.status === 'approved') return { action: 'send', reason: 'The person tapped Post on this comment.', draft: id };
-  if (existing?.status === 'declined') {
-    return { action: 'refuse', reason: "The person tapped Don't post. Do not post this comment unless they ask again." };
-  }
-  if (existing?.status === 'posted') return { action: 'refuse', reason: 'This comment is already posted. Do not post it again.' };
-  if (personTypedComment(body, root, { home: input.home, now })) {
-    return { action: 'send', reason: 'The person typed this comment in this chat.' };
+  switch (existing?.status) {
+    case 'approved':
+      return claimCommentSend(id, input.home)
+        ? { action: 'send', reason: 'The person tapped Post on this comment.', draft: id }
+        : { action: 'refuse', reason: 'Another call is sending this comment. Do not send it again.' };
+    case 'sending':
+      return { action: 'refuse', reason: 'Another call is sending this comment. Do not send it again.' };
+    case 'declined':
+      return { action: 'refuse', reason: "The person tapped Don't post. Do not post this comment unless they ask again." };
+    case 'posted':
+      return { action: 'refuse', reason: 'This comment is already posted. Do not post it again.' };
   }
   if (!existing) {
     file.drafts[id] = {
@@ -445,7 +389,7 @@ export function commentGate(input: {
       text: body,
       worktreePath: root,
       status: 'pending',
-      createdAt: now.toISOString(),
+      createdAt: (input.now ?? new Date()).toISOString(),
     };
     writeOutboundDrafts(file, path);
   }
@@ -453,16 +397,6 @@ export function commentGate(input: {
     action: 'ask',
     reason: 'Posting is set to Ask first for this project, and the person has not seen this comment.',
     draft: id,
-    askUser: commentAskPayload(comment),
+    askUser: commentAskPayload(comment, id),
   };
-}
-
-/** Mark a sent comment draft posted, so a retry does not post it twice. */
-export function markCommentPosted(id: string, home?: string): void {
-  const path = outboundDraftsPath('comment', home);
-  const file = readOutboundDrafts('comment', path);
-  const draft = file.drafts[id];
-  if (!draft) return;
-  file.drafts[id] = { ...draft, status: 'posted' };
-  writeOutboundDrafts(file, path);
 }

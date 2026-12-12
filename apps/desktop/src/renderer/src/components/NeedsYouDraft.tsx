@@ -3,6 +3,7 @@ import { formatPlanQuestionAnswers, type PlanQuestion } from '@sideboard/plan-as
 import {
   COMMENT_SERVICES,
   OUTBOUND_DRAFT_ASKS,
+  outboundDraftLookup,
   type MergeDraftFacts,
   type OutboundDraftKind,
   type OutboundDraftView,
@@ -83,12 +84,14 @@ export function NeedsYouDraft({
 }) {
   const ask = OUTBOUND_DRAFT_ASKS[kind];
   const text = questions[0]?.question ?? '';
+  // A comment ask names its draft id; the other kinds find their draft by text.
+  const lookup = outboundDraftLookup(kind, questions);
   const [draft, setDraft] = useState<OutboundDraftView | null | undefined>(undefined);
   useEffect(() => {
     let cancelled = false;
     setDraft(undefined);
     void window.sideboard
-      .getOutboundDraft(threadId, kind, text)
+      .getOutboundDraft(threadId, kind, lookup)
       .then((next) => {
         if (!cancelled) setDraft(next);
       })
@@ -98,7 +101,7 @@ export function NeedsYouDraft({
     return () => {
       cancelled = true;
     };
-  }, [threadId, kind, text]);
+  }, [threadId, kind, lookup]);
 
   function answer(label: string) {
     onSend(formatPlanQuestionAnswers(questions, [{ questionIndex: 0, selected: [label] }]));
