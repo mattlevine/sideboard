@@ -22,6 +22,8 @@ const CUT_OFF_TEXT_RE = /\bConnection closed\b|\bAbortError\b|\bstream closed be
 /**
  * Most a mid-turn send takes between saving the cut-off turn and the person's
  * message (this Mac: under 300 ms). A restart, or Stop then typing, takes longer.
+ * A mid-turn send that triggers auto-compact can miss this window; the error
+ * then counts as a sideboard signal, the safe direction.
  */
 const SEND_NOW_GAP_MS = 2_000;
 
