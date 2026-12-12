@@ -9,7 +9,7 @@ import { repoBasename } from '../lib/workspace-chrome';
 import {
   DEFAULT_OUTBOUND_POLICY,
   outboundPolicyFor,
-  type OutboundDraftKind,
+  type OutboundKind,
   type OutboundPolicy,
 } from '@sideboard/outbound-autonomy';
 
@@ -85,11 +85,14 @@ export function envKeyOwners<T extends { name: string }>(keys: string[], project
   return owners;
 }
 
-export const OUTBOUND_DIAL_KINDS: OutboundDraftKind[] = ['merge', 'post', 'image'];
+/** The kinds with a control in Settings (deploy is stored but not enforced yet; comments follow post). */
+export type DialKind = Extract<OutboundKind, 'merge' | 'post' | 'image'>;
 
-export const OUTBOUND_DIAL_LABELS: Record<OutboundDraftKind, string> = {
+export const OUTBOUND_DIAL_KINDS: DialKind[] = ['merge', 'post', 'image'];
+
+export const OUTBOUND_DIAL_LABELS: Record<DialKind, string> = {
   merge: 'Merges',
-  post: 'Posting to X',
+  post: 'Posts and comments',
   image: 'Image uploads',
 };
 
@@ -100,7 +103,7 @@ export const OUTBOUND_POLICY_LABELS: Record<OutboundPolicy, string> = {
 };
 
 type Profiles = Record<string, ProjectProfileSettings>;
-type DialPatch = Partial<Record<OutboundDraftKind, OutboundPolicy | null>>;
+type DialPatch = Partial<Record<DialKind, OutboundPolicy | null>>;
 
 /**
  * The stored profile that governs a repo path: its own, else the longest stored
@@ -129,7 +132,7 @@ export function ownProfile(projects: Profiles, path: string): ProjectProfileSett
 }
 
 /** One dial row as core enforces it: the policy, whether this project set it, and the parent it comes from. */
-export type DialRow = { kind: OutboundDraftKind; policy: OutboundPolicy; own: boolean; from: string | null };
+export type DialRow = { kind: DialKind; policy: OutboundPolicy; own: boolean; from: string | null };
 
 export function projectDial(projects: Profiles, path: string): DialRow[] {
   const key = governingKey(projects, path);
@@ -164,7 +167,7 @@ export function withDialPatch(projects: Profiles, path: string, patch: DialPatch
 }
 
 /** What one kind would resolve to after this patch. */
-export function dialAfter(projects: Profiles, path: string, patch: DialPatch, kind: OutboundDraftKind): DialRow {
+export function dialAfter(projects: Profiles, path: string, patch: DialPatch, kind: DialKind): DialRow {
   return projectDial(withDialPatch(projects, path, patch), path).find((r) => r.kind === kind)!;
 }
 

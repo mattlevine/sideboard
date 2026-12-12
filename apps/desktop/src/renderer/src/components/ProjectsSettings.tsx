@@ -8,7 +8,6 @@ import type { ProjectProfilePatch, PublicAppSettings, Workspace } from '@sideboa
 import {
   DEFAULT_OUTBOUND_POLICY,
   normalizeOutboundPolicy,
-  type OutboundDraftKind,
   type OutboundPolicy,
 } from '@sideboard/outbound-autonomy';
 import {
@@ -21,21 +20,22 @@ import {
   projectDialSummary,
   projectEnvPrefix,
   samePath,
+  type DialKind,
   type DialRow,
 } from './project-settings-scope';
 import { repoBasename } from '../lib/workspace-chrome';
 
 /** The autonomy dial: a hint for each choice of each enforced kind. */
-const OUTBOUND_HINTS: Record<OutboundDraftKind, Record<OutboundPolicy, string>> = {
+const OUTBOUND_HINTS: Record<DialKind, Record<OutboundPolicy, string>> = {
   merge: {
     allow: 'Agents merge pull requests without asking, including when an orchestrator tells them to.',
     never: 'Agents never merge, even when you ask. Merge on GitHub yourself.',
     ask: 'A merge you ask for (the Merge button, or typing “merge” in the chat or its orchestrator) goes straight through. A merge an agent starts waits on Needs you with Merge and Don’t merge.',
   },
   post: {
-    allow: 'Agents post a ship note after a merge without asking.',
-    never: 'Agents record a skip and never post.',
-    ask: 'The exact post waits on Needs you with Post and Don’t post. Nothing reaches X until you tap Post.',
+    allow: 'Agents post a ship note to X after a merge, and PR and issue comments, without asking.',
+    never: 'Agents never post to X or comment on PRs and issues; they give you the text in chat instead.',
+    ask: 'The exact post or comment waits on Needs you. Nothing reaches X, GitHub, Linear, or AbleTime until you answer.',
   },
   image: {
     allow: 'Agents add screenshots to pull requests without asking.',

@@ -64,7 +64,7 @@ describe('projectDial', () => {
       ['post', 'never', true],
       ['image', 'ask', false],
     ]);
-    expect(projectDialSummary(rows, name)).toBe('Merges: Allow · Posting to X: Never');
+    expect(projectDialSummary(rows, name)).toBe('Merges: Allow · Posts and comments: Never');
   });
 
   describe('a repo nested inside another project', () => {

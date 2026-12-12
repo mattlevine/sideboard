@@ -13,7 +13,7 @@ Do not weaken these without an explicit human request.
 
 Per project and per kind of action that leaves this Mac: **ask**, **allow**, or **never** (Settings → Projects → the project, or the gear on its sidebar header; a kind not on ask shows **Changed** with a reset). Kinds are `merge`, `post`, `deploy`, and `image`. Every kind defaults to ask. The setting lives on the project profile in app settings (`ProjectProfileSettings.outbound`, `packages/core/src/store/outbound-autonomy.ts`); only non-default choices are written.
 
-**merge**, **post** (the `announce-on-x` ship note), and **image** (images on a pull request, the `pr-images` skill) are enforced, and only they have a control in Settings (Merges, Posting to X, Image uploads). Deploy is stored and resolved but not checked; add its control when its gate lands.
+**merge**, **post** (the `announce-on-x` ship note), and **image** (images on a pull request, the `pr-images` skill) are enforced, and only they have a control in Settings (Merges, Posts and comments, Image uploads). Deploy is stored and resolved but not checked; add its control when its gate lands.
 
 Merge (`packages/core/src/store/merge-gate.ts`):
 
