@@ -181,32 +181,3 @@ export function outboundDraftAnswer(
   return null;
 }
 
-// ── A comment the person typed ─────────────────────────────────────────────
-
-/** Whitespace-insensitive, so a reflowed paste is the same comment. */
-export function normalizeCommentText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
-}
-
-const QUOTED = [/"([^"]+)"/g, /“([^”]+)”/g, /`([^`\n]+)`/g, /```[^\n]*\n([\s\S]*?)```/g];
-
-/**
- * The comments a person's message could be typing, normalized: the whole
- * message, what follows a colon ("comment on #12: Thanks, fixed"), each quoted
- * or fenced span, and a `>` blockquote. A comment tool posts without asking
- * only when its body is exactly one of these, so "ok" in "ok merge it" is not
- * a typed comment, and an agent's own wording always asks.
- */
-export function typedCommentCandidates(message: string): string[] {
-  const text = message.trim();
-  if (!text) return [];
-  const out = new Set<string>([text]);
-  for (const m of text.matchAll(/:\s+/g)) out.add(text.slice(m.index! + m[0].length));
-  for (const re of QUOTED) for (const m of text.matchAll(re)) out.add(m[1]!);
-  const quote = text
-    .split('\n')
-    .filter((line) => /^\s*>/.test(line))
-    .map((line) => line.replace(/^\s*>\s?/, ''));
-  if (quote.length) out.add(quote.join('\n'));
-  return [...out].map(normalizeCommentText).filter(Boolean);
-}

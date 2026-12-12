@@ -21,9 +21,7 @@ import { isPlanQuestionAnswersMessage, pickedAnswerLines } from '../plan/ask-use
 import {
   COMMENT_SERVICES,
   OUTBOUND_DRAFT_ASKS,
-  normalizeCommentText,
   outboundDraftAnswer,
-  typedCommentCandidates,
   type CommentTarget,
   type MergeDraftFacts,
   type OutboundPolicy,
@@ -73,13 +71,12 @@ export interface CommentDraft extends DraftBase, CommentTarget {
 
 export type OutboundDraft = PostDraft | ImageDraft | MergeDraft | CommentDraft;
 
-type DraftOf<K extends OutboundDraftKind> = K extends 'post'
-  ? PostDraft
-  : K extends 'image'
-    ? ImageDraft
-    : K extends 'comment'
-      ? CommentDraft
-      : MergeDraft;
+type DraftOf<K extends OutboundDraftKind> = {
+  post: PostDraft;
+  image: ImageDraft;
+  merge: MergeDraft;
+  comment: CommentDraft;
+}[K];
 
 export interface OutboundDraftFile<K extends OutboundDraftKind = OutboundDraftKind> {
   drafts: Record<string, DraftOf<K>>;
@@ -97,6 +94,10 @@ const DRAFT_KINDS: { [K in OutboundDraftKind]: DraftKind<DraftOf<K>> } = {
   merge: { file: 'merge-drafts.json', question: (d) => d.question ?? '', images: () => [] },
   comment: { file: 'comment-drafts.json', question: (d) => d.text ?? '', images: () => [] },
 };
+
+/** A worktree path as drafts store it, or '' when there is none. */
+const worktreeRoot = (path: string | null | undefined): string =>
+  path?.trim() ? canonicalizeRepoPath(path.trim()) : '';
 
 const draftKind = <K extends OutboundDraftKind>(kind: K) => DRAFT_KINDS[kind] as DraftKind<DraftOf<K>>;
 
@@ -144,7 +145,7 @@ export function findPendingOutboundDraft<K extends OutboundDraftKind>(
   file: OutboundDraftFile<K> = readOutboundDrafts(kind, path),
 ): DraftOf<K> | null {
   const want = text.trim();
-  const root = worktreePath?.trim() ? canonicalizeRepoPath(worktreePath.trim()) : '';
+  const root = worktreeRoot(worktreePath);
   if (!want || !root) return null;
   const { question } = draftKind(kind);
   let best: DraftOf<K> | null = null;
@@ -245,8 +246,42 @@ const TYPED_COMMENT_KEEP = 40;
 
 type TypedComments = { sends: Array<{ worktreePath: string; hashes: string[]; expiresAt: string }> };
 
-export function typedCommentsPath(home = homedir()): string {
+function typedCommentsPath(home = homedir()): string {
   return join(home, '.sideboard', 'typed-comments.json');
+}
+
+/** Whitespace-insensitive, so a reflowed paste is the same comment. */
+function normalizeCommentText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+const QUOTED = [/"([^"]+)"/g, /“([^”]+)”/g, /`([^`\n]+)`/g, /```[^\n]*\n([\s\S]*?)```/g];
+/** Longer sends (a pasted log) are not typed comments; this bounds the work on every send. */
+const TYPED_COMMENT_MAX_CHARS = 4000;
+/** "comment on #12: Thanks: great" needs only the first colons. */
+const TYPED_COMMENT_COLONS = 3;
+
+/**
+ * The comments a person's message could be typing, normalized: the whole
+ * message, what follows one of its first colons ("comment on #12: Thanks,
+ * fixed"), each quoted or fenced span, and a `>` blockquote. A comment tool
+ * posts without asking only when its body is exactly one of these, so "ok" in
+ * "ok merge it" is not a typed comment, and an agent's own wording always asks.
+ */
+export function typedCommentCandidates(message: string): string[] {
+  const text = message.trim();
+  if (!text || text.length > TYPED_COMMENT_MAX_CHARS) return [];
+  const out = new Set<string>([text]);
+  for (const m of [...text.matchAll(/:\s+/g)].slice(0, TYPED_COMMENT_COLONS)) {
+    out.add(text.slice(m.index! + m[0].length));
+  }
+  for (const re of QUOTED) for (const m of text.matchAll(re)) out.add(m[1]!);
+  const quote = text
+    .split('\n')
+    .filter((line) => /^\s*>/.test(line))
+    .map((line) => line.replace(/^\s*>\s?/, ''));
+  if (quote.length) out.add(quote.join('\n'));
+  return [...out].map(normalizeCommentText).filter(Boolean);
 }
 
 /** Only hashes go to disk, never the person's words. */
@@ -273,7 +308,7 @@ export function recordTypedComments(
   worktreePath: string | null | undefined,
   opts: { home?: string; now?: Date } = {},
 ): void {
-  const root = worktreePath?.trim() ? canonicalizeRepoPath(worktreePath.trim()) : '';
+  const root = worktreeRoot(worktreePath);
   if (!root || typeof message !== 'string') return;
   const said = isPlanQuestionAnswersMessage(message.trim()) ? pickedAnswerLines(message).join('\n') : message;
   const hashes = typedCommentCandidates(said).map(commentHash);
@@ -291,7 +326,7 @@ export function personTypedComment(
   worktreePath: string | null | undefined,
   opts: { home?: string; now?: Date } = {},
 ): boolean {
-  const root = worktreePath?.trim() ? canonicalizeRepoPath(worktreePath.trim()) : '';
+  const root = worktreeRoot(worktreePath);
   if (!root || !normalizeCommentText(body)) return false;
   const want = commentHash(body);
   const now = (opts.now ?? new Date()).getTime();
@@ -320,7 +355,7 @@ export type CommentGateResult =
 export type CommentInput = CommentTarget & { body: string; pr?: number; repo?: string };
 
 /** "owner/repo#12 on GitHub", "ENG-123 on Linear". */
-export function commentWhere(comment: CommentTarget): string {
+function commentWhere(comment: CommentTarget): string {
   return `${comment.target} on ${COMMENT_SERVICES[comment.service]}`;
 }
 
@@ -379,7 +414,7 @@ export function commentGate(input: {
   }
   const body = comment.body.trim();
   if (!body) return { action: 'refuse', reason: 'The comment is empty.' };
-  const root = input.worktreePath?.trim() ? canonicalizeRepoPath(input.worktreePath.trim()) : '';
+  const root = worktreeRoot(input.worktreePath);
   if (!root) {
     return {
       action: 'refuse',

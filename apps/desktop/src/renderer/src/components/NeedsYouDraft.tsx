@@ -23,11 +23,9 @@ const DRAFT_DETAIL: Record<OutboundDraftKind, (draft: OutboundDraftView) => stri
     const into = draft.merge?.base ? ` into ${draft.merge.base}` : '';
     return `An agent wants to merge PR #${draft.pr}${into} in ${draft.repo}. Nothing merges until you tap Merge.`;
   },
-  comment: (draft) => {
-    const service = draft.comment ? COMMENT_SERVICES[draft.comment.service] : 'the tracker';
-    const target = draft.comment?.target || `#${draft.pr}`;
-    return `A comment on ${target}, posted as you. Nothing reaches ${service} until you tap Post.`;
-  },
+  // outboundDraftView always sets `comment` for a comment draft.
+  comment: (draft) =>
+    `A comment on ${draft.comment!.target}, posted as you. Nothing reaches ${COMMENT_SERVICES[draft.comment!.service]} until you tap Post.`,
 };
 
 const NO_DRAFT: Record<OutboundDraftKind, string> = {

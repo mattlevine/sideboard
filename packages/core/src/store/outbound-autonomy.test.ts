@@ -11,7 +11,6 @@ import {
   outboundDraftAnswer,
   outboundDraftAskKind,
   normalizeOutboundPolicies,
-  typedCommentCandidates,
   type PostDraftAskQuestion,
 } from './outbound-autonomy.js';
 import {
@@ -24,6 +23,7 @@ import {
   readOutboundDrafts,
   recordOutboundDraftAnswer,
   recordTypedComments,
+  typedCommentCandidates,
   type CommentInput,
 } from './outbound-drafts.js';
 
@@ -617,5 +617,11 @@ describe('typedCommentCandidates', () => {
     const got = typedCommentCandidates('ok merge it');
     expect(got).toEqual(['ok merge it']);
     expect(typedCommentCandidates('see https://github.com/a/b/issues/1')).toEqual(['see https://github.com/a/b/issues/1']);
+  });
+
+  it('bounds the work on a long or colon-heavy send', () => {
+    expect(typedCommentCandidates('x'.repeat(4001))).toEqual([]);
+    const log = Array.from({ length: 50 }, (_, i) => `k${i}: v${i}`).join(' ');
+    expect(typedCommentCandidates(log)).toHaveLength(4);
   });
 });

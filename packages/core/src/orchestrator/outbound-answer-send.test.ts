@@ -66,12 +66,24 @@ describe('draft answer from an orchestrator send', () => {
       status: 'pending',
       createdAt: '2026-12-11T00:00:00Z',
     }),
+    comment: (text) => ({
+      id: 'd',
+      pr: 7,
+      repo: 'r',
+      service: 'github',
+      target: 'r#7',
+      text,
+      worktreePath: join(dir, 'wt'),
+      status: 'pending',
+      createdAt: '2026-12-11T00:00:00Z',
+    }),
   };
 
   const TEXT: Record<OutboundDraftKind, string> = {
     post: 'Posting to X now asks first.',
     image: 'The Settings card',
     merge: 'Merge PR #7 “t” into main?',
+    comment: 'Fixed in the next release.',
   };
 
   function workerThread(): ReturnType<typeof createEmptyThread> {
