@@ -7,13 +7,21 @@ import {
   cgScrollWheels,
   fetchComputerUseScreenshot,
   fetchComputerUseWindow,
-  parseComputerUseWindow,
   postComputerUseBridge,
   type ComputerUseInput,
   type ComputerUseWindow,
 } from './bridge.js';
-import { z } from 'zod';
-import { EVIDENCE_SIDES, evidenceFile, isEvidenceSide, type EvidenceSide } from './evidence.js';
+import { macosFindWindow, performCapture, type FoundWindow } from './capture.js';
+import type { EvidenceSide } from './evidence.js';
+import { pngPointSize, pointGeometry, type ScreenshotCapture } from './png.js';
+
+export {
+  COMPUTER_USE_CAPTURE_FIELDS,
+  COMPUTER_USE_CAPTURE_ZOD,
+  parseFoundWindow,
+  type FoundWindow,
+} from './capture.js';
+export { pngPointSize, pointGeometry, type ScreenshotCapture } from './png.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -25,25 +33,8 @@ export const COMPUTER_USE_ACTIONS = ['screenshot', 'capture', 'click', 'type', '
 /** `screenshot, capture, click, type, key, or scroll`. */
 export const COMPUTER_USE_ACTIONS_TEXT = `${COMPUTER_USE_ACTIONS.slice(0, -1).join(', ')}, or ${COMPUTER_USE_ACTIONS.at(-1)}`;
 
-/** Default `window` for capture: the process name of a dev Electron app. */
-const CAPTURE_DEFAULT_OWNER = 'Electron';
-
 export const COMPUTER_USE_DESCRIPTION =
   'Drive this Mac to test an app you started. Off unless Settings → Advanced → Computer use is on. action is screenshot, capture, click, type, key, or scroll. screenshot writes a PNG of the main display under the worktree .context/cli/ and returns that path plus point width, height, and scale. That PNG is the full display and can show private windows: never commit it, attach it to a pull request, upload it, or post it as is. capture is proof for a UI change: it saves only the frontmost window of the app under test (window is its process name, default Electron for a dev Electron app; Simulator for the phone) to .context/evidence/, tagged evidence before or after, and the person sees each before/after pair side by side in the Proof tab. On a UI change, capture evidence before once the app shows the surface, before you edit it, and capture evidence after once the change is built and exercised, with the same short label (the surface, e.g. review-tab) for both. Several labels per turn are fine. A retake replaces the open side. Bring that app forward first. Read the image. x and y are screen points from the top-left of the screenshot, not PNG pixels: divide a pixel by scale. A capture image is the window, not the screen, so do not click from its pixels. click and scroll use those points. scroll posts a wheel event at the point (positive dx is right, positive dy is down). type sends text. key is one key (return, tab, escape, arrows, delete, or one character) with optional modifiers command, shift, option, control. Use it to check behavior and visual design (hierarchy, alignment, spacing, type, contrast, fit with the surrounding surface). preview=window means the Electron window, not a browser tab. Clicks, typing, scrolling, and screenshots are posted by Sideboard after macOS allows Sideboard to control this Mac and record the screen. Do not drive an app you did not start for this test.';
-
-/** Schema fields `capture` adds, shared by every harness's computer_use. */
-export const COMPUTER_USE_CAPTURE_FIELDS = {
-  evidence: 'before or after (capture). before: the surface before you edit it. after: once the change is exercised',
-  label: 'capture: short kebab-case name of the surface under test. A before and an after with the same label pair up',
-  window: 'capture: process name of the app under test. Default Electron (dev Electron app). Simulator for the phone',
-} as const;
-
-/** The capture fields as zod, for the MCP tool and the Claude SDK hook. */
-export const COMPUTER_USE_CAPTURE_ZOD = {
-  evidence: z.enum(EVIDENCE_SIDES).optional().describe(COMPUTER_USE_CAPTURE_FIELDS.evidence),
-  label: z.string().optional().describe(COMPUTER_USE_CAPTURE_FIELDS.label),
-  window: z.string().optional().describe(COMPUTER_USE_CAPTURE_FIELDS.window),
-};
 
 const KEY_CODES: Record<string, number> = {
   return: 36,
@@ -67,19 +58,10 @@ export function macKeyCode(key: string): number | null {
   return code === undefined ? null : code;
 }
 
-const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-export type ScreenshotCapture = {
-  pixelWidth: number;
-  pixelHeight: number;
-  /** PNG pixels per screen point (1 on a non-Retina display, 2 on a typical Mac). */
-  scale: number;
-};
-
 export type ComputerUseRunner = {
   screenshot: (file: string) => Promise<ScreenshotCapture>;
   /** Frontmost on-screen window of this process name, or null. */
-  findWindow: (owner: string) => Promise<ComputerUseWindow | null>;
+  findWindow: (owner: string) => Promise<FoundWindow | null>;
   /** Write a PNG of only that window. */
   captureWindow: (win: ComputerUseWindow, file: string) => Promise<ScreenshotCapture>;
   runAppleScript: (script: string) => Promise<void>;
@@ -98,6 +80,10 @@ export type ComputerUseResult =
       path?: string;
       evidence?: EvidenceSide;
       label?: string;
+      /** capture: the window's title, so a capture of the wrong window is noticeable. */
+      windowTitle?: string;
+      /** capture after: the before's point size, when it differs from this capture. */
+      beforeSize?: { width: number; height: number };
       width?: number;
       height?: number;
       scale?: number;
@@ -133,52 +119,6 @@ export function modifierClause(modifiers: string[]): string {
   });
   if (!downs.length) return '';
   return ` using {${downs.join(', ')}}`;
-}
-
-/**
- * Pixel size and backing scale from a PNG `screencapture` wrote.
- * pHYs in pixels-per-meter becomes scale = dpi / 72. Missing pHYs is scale 1.
- */
-export function pngPointSize(bytes: Buffer): ScreenshotCapture {
-  if (bytes.length < 24 || !bytes.subarray(0, 8).equals(PNG_SIG)) {
-    throw new Error('screenshot is not a PNG');
-  }
-  let pixelWidth = 0;
-  let pixelHeight = 0;
-  let scale = 1;
-  let offset = 8;
-  while (offset + 8 <= bytes.length) {
-    const length = bytes.readUInt32BE(offset);
-    const type = bytes.toString('ascii', offset + 4, offset + 8);
-    const data = offset + 8;
-    if (data + length > bytes.length) break;
-    if (type === 'IHDR' && length >= 8) {
-      pixelWidth = bytes.readUInt32BE(data);
-      pixelHeight = bytes.readUInt32BE(data + 4);
-    } else if (type === 'pHYs' && length >= 9 && bytes[data + 8] === 1) {
-      const ppm = bytes.readUInt32BE(data);
-      if (ppm > 0) scale = (ppm * 0.0254) / 72;
-    } else if (type === 'IEND') {
-      break;
-    }
-    offset = data + length + 4;
-  }
-  if (pixelWidth <= 0 || pixelHeight <= 0) throw new Error('screenshot PNG has no size');
-  return { pixelWidth, pixelHeight, scale };
-}
-
-export function pointGeometry(info: ScreenshotCapture): {
-  width: number;
-  height: number;
-  scale: number;
-} {
-  const raw = info.scale > 0 && Number.isFinite(info.scale) ? info.scale : 1;
-  const scale = Math.round(raw * 100) / 100;
-  return {
-    width: Math.round(info.pixelWidth / scale),
-    height: Math.round(info.pixelHeight / scale),
-    scale,
-  };
 }
 
 /**
@@ -240,14 +180,6 @@ function screenshotMessage(width: number, height: number, scale: number): string
   return `Screenshot saved (main display). Read that PNG. x and y are screen points from the top-left of this image, not PNG pixels. Divide a pixel by scale ${scale}. Point size is ${width}×${height}. Judge behavior and visual design: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface. This PNG is the full display and can show private windows, so never commit it, attach it to a pull request, upload it, or post it as is. A window-only image comes from screencapture -x -o -l <windowId>, with the id from CGWindowListCopyWindowInfo.`;
 }
 
-function captureMessage(side: EvidenceSide, label: string, owner: string): string {
-  const next =
-    side === 'before'
-      ? `Make the change, exercise it, then capture evidence after with label ${label}.`
-      : 'The person sees this pair side by side in the Proof tab.';
-  return `Saved the ${owner} window only, as ${side} evidence for ${label}. ${next} Read the PNG to check it shows the surface. It stays under .context/ and is never committed.`;
-}
-
 export async function performComputerUse(opts: {
   enabled: boolean;
   cwd: string;
@@ -273,36 +205,7 @@ export async function performComputerUse(opts: {
         message: screenshotMessage(geo.width, geo.height, geo.scale),
       };
     }
-    if (action === 'capture') {
-      if (!isEvidenceSide(rec.evidence)) {
-        return { ok: false, error: 'capture requires evidence before or after' };
-      }
-      const owner =
-        typeof rec.window === 'string' && rec.window.trim()
-          ? rec.window.trim().slice(0, 80)
-          : CAPTURE_DEFAULT_OWNER;
-      const win = await opts.runner.findWindow(owner);
-      if (!win) {
-        return {
-          ok: false,
-          error: `No on-screen ${owner} window. Start the app under test, bring its window forward, or pass window (its process name).`,
-        };
-      }
-      if (!isAbsolute(opts.cwd)) return { ok: false, error: 'capture needs the worktree path' };
-      const file = evidenceFile(opts.cwd, rec.label, rec.evidence, opts.now ?? Date.now());
-      const geo = pointGeometry(await opts.runner.captureWindow(win, file.absolute));
-      return {
-        ok: true,
-        action,
-        path: file.relative,
-        evidence: rec.evidence,
-        label: file.label,
-        width: geo.width,
-        height: geo.height,
-        scale: geo.scale,
-        message: captureMessage(rec.evidence, file.label, owner),
-      };
-    }
+    if (action === 'capture') return await performCapture({ ...opts, input: rec });
     if (action === 'click') {
       const x = finite(rec.x);
       const y = finite(rec.y);
@@ -388,39 +291,6 @@ export function formatComputerUseHint(enabled: boolean): string {
   return 'Computer use is on. Screenshot returns scale; x and y are screen points (divide a PNG pixel by scale). Scroll is a wheel event at that point.';
 }
 
-/**
- * JXA: frontmost on-screen, layer-0 window of one process name, as JSON.
- * CGWindowListCopyWindowInfo lists front to back. Owner names and bounds do
- * not need screen recording permission.
- */
-const FIND_WINDOW_JXA = `ObjC.import('CoreGraphics');
-ObjC.import('Foundation');
-function run(argv) {
-  const owner = argv[0];
-  const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0));
-  for (let i = 0; i < list.count; i++) {
-    const w = list.objectAtIndex(i);
-    if (ObjC.unwrap(w.objectForKey('kCGWindowOwnerName')) !== owner) continue;
-    if (ObjC.unwrap(w.objectForKey('kCGWindowLayer')) !== 0) continue;
-    const b = w.objectForKey('kCGWindowBounds');
-    const width = Math.round(ObjC.unwrap(b.objectForKey('Width')));
-    const height = Math.round(ObjC.unwrap(b.objectForKey('Height')));
-    if (width < 120 || height < 80) continue;
-    return JSON.stringify({ id: ObjC.unwrap(w.objectForKey('kCGWindowNumber')), x: Math.round(ObjC.unwrap(b.objectForKey('X'))), y: Math.round(ObjC.unwrap(b.objectForKey('Y'))), width: width, height: height });
-  }
-  return '';
-}`;
-
-export function parseFoundWindow(stdout: string): ComputerUseWindow | null {
-  const text = stdout.trim();
-  if (!text) return null;
-  try {
-    return parseComputerUseWindow(JSON.parse(text) as unknown);
-  } catch {
-    return null;
-  }
-}
-
 /** Write the desktop app's PNG, or fall back to `screencapture <args> <file>`. */
 async function savePng(
   file: string,
@@ -439,19 +309,12 @@ export const macosComputerUseRunner: ComputerUseRunner = {
   async screenshot(file) {
     return savePng(file, await fetchComputerUseScreenshot(), ['-x', '-m']);
   },
-  async findWindow(owner) {
-    const { stdout } = await execFileAsync('osascript', [
-      '-l',
-      'JavaScript',
-      '-e',
-      FIND_WINDOW_JXA,
-      owner,
-    ]);
-    return parseFoundWindow(String(stdout));
-  },
+  findWindow: macosFindWindow,
   async captureWindow(win, file) {
+    const { id, x, y, width, height } = win;
+    const via = await fetchComputerUseWindow({ id, x, y, width, height });
     // -o drops the window shadow. -l is only that window, even when another covers it.
-    return savePng(file, await fetchComputerUseWindow(win), ['-x', '-o', '-l', String(win.id)]);
+    return savePng(file, via, ['-x', '-o', '-l', String(id)]);
   },
   async runAppleScript(script) {
     await execFileAsync('osascript', ['-e', script]);

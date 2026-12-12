@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import {
   pointGeometry,
   scrollWheelSwift,
   type ComputerUseRunner,
+  type FoundWindow,
   type ScreenshotCapture,
 } from './computer-use.js';
 
@@ -212,21 +213,25 @@ describe('performComputerUse', () => {
 });
 
 describe('capture (before/after evidence)', () => {
-  const win = { id: 77, x: 0, y: 25, width: 1200, height: 800 };
+  const win: FoundWindow = { id: 77, x: 0, y: 25, width: 1200, height: 800, title: 'Sideboard', pid: 42 };
+  const PPM_2X = Math.round(144 / 0.0254);
 
-  function captureRunner(found: typeof win | null = win) {
+  /** Fake runner whose capture writes a real 2× PNG of `size` points (default 1200×800). */
+  function captureRunner(found: FoundWindow | null = win) {
     const fake = runner();
     const owners: string[] = [];
     const captured: Array<[number, string]> = [];
+    const size = { width: 1200, height: 800 };
     fake.findWindow = vi.fn(async (owner: string) => {
       owners.push(owner);
       return found;
     });
     fake.captureWindow = vi.fn(async (w, file) => {
       captured.push([w.id, file]);
-      return { pixelWidth: 2400, pixelHeight: 1600, scale: 2 };
+      writeFileSync(file, png({ width: size.width * 2, height: size.height * 2, ppm: PPM_2X }));
+      return { pixelWidth: size.width * 2, pixelHeight: size.height * 2, scale: 2 };
     });
-    return { fake, owners, captured };
+    return { fake, owners, captured, size };
   }
 
   it('saves only the window, tagged, under .context/evidence, and pairs before with after', async () => {
@@ -267,6 +272,60 @@ describe('capture (before/after evidence)', () => {
     expect(existsSync(join(cwd, '.context', 'evidence'))).toBe(true);
   });
 
+  it('names the window and flags an after whose size differs from its before', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'computer-use-'));
+    const { fake, size } = captureRunner();
+    const capture = (evidence: string, now: number) =>
+      performComputerUse({
+        enabled: true,
+        cwd,
+        input: { action: 'capture', evidence, label: 'tab' },
+        runner: fake,
+        now,
+      });
+    const before = await capture('before', 1765400000000);
+    expect(before).toMatchObject({ ok: true, windowTitle: 'Sideboard' });
+    if (before.ok) {
+      expect(before.message).toMatch(/^Saved only the Electron window "Sideboard" \(1200×800 pt\)/);
+      expect(before.beforeSize).toBeUndefined();
+    }
+    const same = await capture('after', 1765400001000);
+    expect(same.ok && same.beforeSize).toBeUndefined();
+    if (same.ok) expect(same.message).not.toMatch(/its before was/);
+    size.width = 1000;
+    const resized = await capture('after', 1765400002000);
+    expect(resized).toMatchObject({ ok: true, width: 1000, beforeSize: { width: 1200, height: 800 } });
+    if (resized.ok) {
+      expect(resized.message).toMatch(/This after is 1000×800 pt but its before was 1200×800 pt/);
+    }
+  });
+
+  it('flags an Electron window that runs from another worktree', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'computer-use-'));
+    const elsewhere = '/Users/me/sideboard/workspaces/sideboard/other/node_modules/electron/Electron';
+    const foreign = await performComputerUse({
+      enabled: true,
+      cwd,
+      input: { action: 'capture', evidence: 'before' },
+      runner: captureRunner({ ...win, appPath: elsewhere }).fake,
+    });
+    expect(foreign.ok && foreign.message).toMatch(/runs from .*\/other\/node_modules\/electron\/Electron, not this worktree/);
+    const own = await performComputerUse({
+      enabled: true,
+      cwd,
+      input: { action: 'capture', evidence: 'before' },
+      runner: captureRunner({ ...win, appPath: join(cwd, 'node_modules/electron/Electron') }).fake,
+    });
+    expect(own.ok && own.message).not.toMatch(/not this worktree/);
+    const simulator = await performComputerUse({
+      enabled: true,
+      cwd,
+      input: { action: 'capture', evidence: 'before', window: 'Simulator' },
+      runner: captureRunner({ ...win, appPath: '/Applications/Xcode.app/Simulator' }).fake,
+    });
+    expect(simulator.ok && simulator.message).not.toMatch(/not this worktree/);
+  });
+
   it('requires before or after and an on-screen window', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'computer-use-'));
     const { fake, captured } = captureRunner(null);
@@ -302,12 +361,12 @@ describe('capture (before/after evidence)', () => {
   });
 
   it('parses the window finder output', () => {
-    expect(parseFoundWindow('{"id":12,"x":0,"y":25,"width":900,"height":700}\n')).toEqual({
-      id: 12,
-      x: 0,
-      y: 25,
-      width: 900,
-      height: 700,
+    expect(
+      parseFoundWindow('{"id":12,"x":0,"y":25,"width":900,"height":700,"title":"Sideboard","pid":9}\n'),
+    ).toEqual({ id: 12, x: 0, y: 25, width: 900, height: 700, title: 'Sideboard', pid: 9 });
+    expect(parseFoundWindow('{"id":12,"x":0,"y":25,"width":900,"height":700}')).toMatchObject({
+      title: '',
+      pid: 0,
     });
     expect(parseFoundWindow('')).toBeNull();
     expect(parseFoundWindow('nope')).toBeNull();

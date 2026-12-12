@@ -114,6 +114,15 @@ export async function listEvidencePairs(worktreePath: string, limit = 6): Promis
   return pairEvidence(shots).slice(0, Math.max(0, limit));
 }
 
+/** The before of the newest pair on this label (what an after is compared with), or null. */
+export async function latestPairBefore(
+  worktreePath: string,
+  label: string,
+): Promise<EvidenceShot | null> {
+  const pairs = await listEvidencePairs(worktreePath, Number.POSITIVE_INFINITY);
+  return pairs.find((pair) => pair.label === label)?.before ?? null;
+}
+
 /** Proof tab (IPC `listEvidence`): a chat's worktree pairs. The global workspace has none. */
 export async function threadEvidence(
   thread: Pick<Thread, 'repoPath' | 'worktreePath'> | null,
