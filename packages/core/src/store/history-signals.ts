@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Thread, ThreadMessage } from '../types/thread.js';
 import { GLOBAL_WORKSPACE_ID } from './global-workspace.js';
+import { isInterruptedToolResult } from './history-interrupts.js';
 import { threadsDir } from './paths.js';
 import { listThreads } from './thread-store.js';
 
@@ -94,21 +95,6 @@ const RECOVER_PREFIX = 'The previous agent process ended before it finished.';
 const CORRECTION_RE =
   /^(no[,.! ]|nope\b|wrong\b|that'?s (not|wrong)|still (broken|not|doesn|fails|failing)|it (still )?(doesn'?t|didn'?t|isn'?t|wasn'?t)|why (did|didn'?t|is|are|does)\b|you (didn'?t|forgot|broke|missed)|stop\b|don'?t\b|dont\b|again[,.!]|this is (wrong|broken)|not what i)/i;
 
-/**
- * Tool results that only a stop leaves: Claude Code's interrupt marker,
- * OpenCode's aborted tool, and a bare `aborted` tool output.
- */
-const INTERRUPT_TEXT_RE =
-  /^\[Request interrupted by user|^Tool execution aborted\b|^aborted(?: by user)?\.?$|^The operation was aborted\b/i;
-
-/**
- * Transport errors a killed agent process leaves on its in-flight tool (MCP
- * `Connection closed`, an aborted permission prompt). A real host failure leaves
- * the same text, so these count as an interrupt only when the turn ended there
- * and a person spoke next.
- */
-const CUT_OFF_TEXT_RE = /\bConnection closed\b|\bAbortError\b|\bstream closed before\b/i;
-
 /** Signal exits from Stop (SIGINT / SIGTERM) are not failures. */
 const STOP_EXIT_CODES = new Set([0, 130, 143]);
 
@@ -193,31 +179,9 @@ function toolOwner(name: string): HistorySignalOwner {
   return /^mcp__sideboard/.test(name) || name.startsWith('sideboard_') ? 'sideboard' : 'agent';
 }
 
-type ToolPart = Extract<NonNullable<ThreadMessage['parts']>[number], { type: 'tool' }>;
-
-/** Nothing after `index` produced output: no text, and later tools have no result. */
-function turnEndedAt(parts: NonNullable<ThreadMessage['parts']>, index: number): boolean {
-  return parts.slice(index + 1).every((p) => {
-    if (p.type === 'tool') return !p.result?.trim();
-    return p.type === 'thinking' || !p.text.trim();
-  });
-}
-
-/**
- * True when a person's Stop or mid-turn message caused this tool error. Stop
- * kills the agent process, so its in-flight tool fails as the person's next
- * message arrives.
- */
-export function isInterruptedToolResult(
-  part: ToolPart,
-  parts: NonNullable<ThreadMessage['parts']>,
-  next: ThreadMessage | undefined,
-): boolean {
-  const text = extractErrorText(part.result);
-  if (INTERRUPT_TEXT_RE.test(text)) return true;
-  if (!CUT_OFF_TEXT_RE.test(text)) return false;
-  const personSpokeNext = next?.role === 'user' && next.origin !== 'continue';
-  return personSpokeNext && turnEndedAt(parts, parts.indexOf(part));
+/** `1 chat`, `2 chats`. */
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 type Bucket = Omit<HistorySignal, 'chats'> & { chatIds: Set<string> };
@@ -315,14 +279,13 @@ function collectMessage(
   }
 
   if (message.role !== 'agent') return;
-  const parts = message.parts ?? [];
-  for (const part of parts) {
+  for (const [index, part] of (message.parts ?? []).entries()) {
     if (part.type !== 'tool' || part.status !== 'error') continue;
-    if (isInterruptedToolResult(part, parts, next)) {
+    const raw = extractErrorText(part.result);
+    if (isInterruptedToolResult(raw, message, index, next)) {
       collector.interrupts += 1;
       continue;
     }
-    const raw = extractErrorText(part.result);
     const line = headline(raw);
     const norm = normalizeSignalText(line) || 'error with no message';
     collector.add(
@@ -490,17 +453,15 @@ export function formatHistorySignals(digest: HistorySignalsDigest): string {
     `Local history ${day(digest.since)} → ${day(digest.until)}: ${chats} chats, ${messages} messages, ${runLogs} run logs`,
   ];
   if (digest.interrupts > 0) {
-    const calls = digest.interrupts === 1 ? '1 tool call' : `${digest.interrupts} tool calls`;
-    lines.push(`Skipped ${calls} a person interrupted (Stop or a mid-turn message); not counted as errors.`);
+    lines.push(`Skipped ${plural(digest.interrupts, 'tool call')} a person interrupted (Stop or a mid-turn message); not counted as errors.`);
   }
   if (digest.signals.length === 0) {
     lines.push('No recurring friction in this window.');
     return lines.join('\n');
   }
   digest.signals.forEach((signal, i) => {
-    const chatsLabel = signal.chats === 1 ? '1 chat' : `${signal.chats} chats`;
     lines.push(
-      `${i + 1}. [${signal.owner}] ${signal.label} — ${signal.count}× in ${chatsLabel} (last ${day(signal.lastSeen)})`,
+      `${i + 1}. [${signal.owner}] ${signal.label} — ${signal.count}× in ${plural(signal.chats, 'chat')} (last ${day(signal.lastSeen)})`,
     );
     for (const sample of signal.samples) {
       const where = [sample.repo, sample.chatId.slice(0, 8)].filter(Boolean).join(' ');

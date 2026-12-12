@@ -177,27 +177,26 @@ describe('digestHistorySignals', () => {
 });
 
 describe('interrupted tool calls', () => {
+  const failed = agentWithToolError;
   const person = (ts = '2026-12-02T10:00:01.000Z'): ThreadMessage => ({ role: 'user', text: 'actually, do X', ts });
-  const agent = (parts: NonNullable<ThreadMessage['parts']>): ThreadMessage => ({
-    role: 'agent',
-    text: '',
-    ts: '2026-12-02T10:00:00.000Z',
-    parts,
-  });
-  const tool = (name: string, status: 'done' | 'error', result?: string, id = 't1') =>
-    ({ type: 'tool', id, name, status, ...(result === undefined ? {} : { result }) }) as const;
   const digest = (threads: Thread[]) => digestHistorySignals({ sinceMs: WEEK_AGO, untilMs: NOW, threads });
+  const closedLabel = 'mcp__sideboard__wait_for_turn: Connection closed';
 
   it('skips a Sideboard MCP call cut off when a person sends a message mid-turn', () => {
     const d = digest([
-      thread('a', [agent([tool('mcp__sideboard__wait_for_turn', 'error', 'Connection closed')]), person()]),
+      thread('a', [failed('mcp__sideboard__wait_for_turn', 'Connection closed'), person()]),
       // Parallel calls Stop cut off finish with no result; the turn still ended at the error.
       thread('b', [
-        agent([
-          tool('mcp__sideboard__wait_for_turn', 'error', 'MCP error -32000: Connection closed', 't1'),
-          tool('mcp__sideboard__wait_for_turn', 'done', undefined, 't2'),
-        ]),
-        person('2026-12-02T10:01:10.000Z'),
+        {
+          role: 'agent',
+          text: '',
+          ts: '2026-12-02T10:00:00.000Z',
+          parts: [
+            { type: 'tool', id: 't1', name: 'mcp__sideboard__wait_for_turn', status: 'error', result: 'MCP error -32000: Connection closed' },
+            { type: 'tool', id: 't2', name: 'mcp__sideboard__wait_for_turn', status: 'done' },
+          ],
+        },
+        person('2026-12-02T10:00:00.250Z'),
       ]),
     ]);
     expect(d.signals).toEqual([]);
@@ -206,17 +205,13 @@ describe('interrupted tool calls', () => {
 
   it('skips the marker each agent leaves on Stop, wherever it lands', () => {
     const d = digest([
-      thread('claude', [agent([tool('Bash', 'error', '[Request interrupted by user for tool use]')])], {
-        agent: 'claude',
-      }),
+      thread('claude', [failed('Bash', '[Request interrupted by user for tool use]')], { agent: 'claude' }),
       thread('perm', [
-        agent([
-          tool('Bash', 'error', 'Tool permission request failed: AbortError: Tool permission stream closed before response received'),
-        ]),
+        failed('Bash', 'Tool permission request failed: AbortError: Tool permission stream closed before response received'),
         person(),
       ]),
-      thread('opencode', [agent([tool('bash', 'error', 'Tool execution aborted')])], { agent: 'opencode' }),
-      thread('codex', [agent([tool('shell', 'error', 'aborted')])], { agent: 'codex' }),
+      thread('opencode', [failed('bash', 'Tool execution aborted')], { agent: 'opencode' }),
+      thread('codex', [failed('shell', 'aborted')], { agent: 'codex' }),
     ]);
     expect(d.signals).toEqual([]);
     expect(d.interrupts).toBe(4);
@@ -226,40 +221,54 @@ describe('interrupted tool calls', () => {
     const d = digest([
       // The turn went on after the error.
       thread('a', [
-        agent([
-          tool('mcp__sideboard__wait_for_turn', 'error', 'Connection closed', 't1'),
-          { type: 'text', text: 'The Sideboard server dropped; retrying.' },
-        ]),
+        {
+          role: 'agent',
+          text: '',
+          ts: '2026-12-02T10:00:00.000Z',
+          parts: [
+            { type: 'tool', id: 't1', name: 'mcp__sideboard__wait_for_turn', status: 'error', result: 'Connection closed' },
+            { type: 'text', text: 'The Sideboard server dropped; retrying.' },
+          ],
+        },
         person(),
       ]),
       // The agent process died and the host queued a recover, not a person.
       thread('b', [
-        agent([tool('mcp__sideboard__wait_for_turn', 'error', 'Connection closed')]),
+        failed('mcp__sideboard__wait_for_turn', 'Connection closed'),
         { role: 'user', origin: 'continue', text: 'The previous agent process ended before it finished.', ts: '2026-12-02T10:00:02.000Z' },
       ]),
       // Nobody spoke next.
-      thread('c', [agent([tool('mcp__sideboard__wait_for_turn', 'error', 'Connection closed')])]),
+      thread('c', [failed('mcp__sideboard__wait_for_turn', 'Connection closed')]),
     ]);
-    const closed = d.signals.find((s) => s.kind === 'tool-error')!;
-    expect(closed).toMatchObject({
+    expect(d.signals.find((s) => s.kind === 'tool-error')).toMatchObject({
       owner: 'sideboard',
-      label: 'mcp__sideboard__wait_for_turn: Connection closed',
+      label: closedLabel,
       count: 3,
       chats: 3,
     });
     expect(d.interrupts).toBe(0);
   });
 
+  it('counts a call cut off by a Sideboard restart: the person wrote well after the turn', () => {
+    // A restart leaves the same `Connection closed`, but the person can only write
+    // once the app is back, long after the cut-off turn was saved.
+    const d = digest([
+      thread('a', [failed('mcp__sideboard__wait_for_turn', 'Connection closed'), person('2026-12-02T10:00:45.000Z')]),
+    ]);
+    expect(d.signals[0]).toMatchObject({ kind: 'tool-error', owner: 'sideboard', label: closedLabel, count: 1 });
+    expect(d.interrupts).toBe(0);
+  });
+
   it('still counts a real tool error followed by a person', () => {
     const d = digest([
-      thread('a', [agent([tool('mcp__sideboard__create_workspace', 'error', '{"error":"Workspace cap reached"}')]), person()]),
+      thread('a', [failed('mcp__sideboard__create_workspace', '{"error":"Workspace cap reached"}'), person()]),
     ]);
     expect(d.signals[0]).toMatchObject({ kind: 'tool-error', owner: 'sideboard', count: 1 });
     expect(d.interrupts).toBe(0);
   });
 
   it('reports skipped interrupts in the text report', () => {
-    const d = digest([thread('a', [agent([tool('Bash', 'error', '[Request interrupted by user]')])])]);
+    const d = digest([thread('a', [failed('Bash', '[Request interrupted by user]')])]);
     expect(formatHistorySignals(d)).toContain('Skipped 1 tool call a person interrupted');
   });
 });
