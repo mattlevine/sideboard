@@ -1,6 +1,7 @@
 import { runReplayCheck } from './check.js';
-import { usageTokens } from './record.js';
+import { summarizeReplay, usageTokens } from './record.js';
 import { DEFAULT_CHECK_TIMEOUT_S, type ReplayTask } from './task.js';
+import type { ReplayHost } from './isolate.js';
 import type { PromptBudgetTotal, ReplayResult, ReplayRunFile, ReplayTurn } from './types.js';
 
 /**
@@ -20,8 +21,12 @@ export interface ReplayHarness {
 export interface RunReplayOptions {
   tasks: ReplayTask[];
   agents: string[];
+  /** Passes over every task × agent; default 1. */
+  repeat?: number;
   repoPath: string;
   harness: ReplayHarness;
+  /** Where the turns run (`isolateReplayStore`); saved in the run file. */
+  host?: ReplayHost;
   /** Absolute `replay/` folder; checks see it as `SIDEBOARD_REPLAY_DIR`. */
   replayDir: string;
   sideboard: ReplayRunFile['sideboard'];
@@ -35,68 +40,79 @@ export interface RunReplayOptions {
 
 /**
  * Every task × agent, one after another (they share quota, and a check may
- * run a test suite). A failure in one pair is recorded and the run goes on.
+ * run a test suite), `repeat` times. Each pass covers every pair before the
+ * next starts, so a slow hour or a quota blip lands on all of them rather
+ * than on one pair's runs. A failure in one run is recorded and the run goes on.
  */
 export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> {
   const now = opts.now ?? (() => new Date());
   const startedAt = now().toISOString();
   const results: ReplayResult[] = [];
   const promptWords = opts.budget.total?.totalWords ?? null;
+  const repeat = opts.repeat ?? 1;
+  if (!Number.isInteger(repeat) || repeat < 1) {
+    throw new Error(`repeat must be a whole number ≥ 1, got ${repeat}`);
+  }
 
-  for (const task of opts.tasks) {
-    for (const agent of opts.agents) {
-      opts.onProgress?.(`${task.id} × ${agent}: starting at ${task.baseCommit.slice(0, 10)}`);
-      const started = Date.now();
-      let turn: ReplayTurn | null = null;
-      let error: string | null = null;
-      try {
-        turn = await opts.harness.runTurn({
-          task,
+  for (let run = 1; run <= repeat; run++) {
+    for (const task of opts.tasks) {
+      for (const agent of opts.agents) {
+        const label = `${task.id} × ${agent}${repeat > 1 ? ` (run ${run}/${repeat})` : ''}`;
+        opts.onProgress?.(`${label}: starting at ${task.baseCommit.slice(0, 10)}`);
+        const started = Date.now();
+        let turn: ReplayTurn | null = null;
+        let error: string | null = null;
+        try {
+          turn = await opts.harness.runTurn({
+            task,
+            agent,
+            repoPath: opts.repoPath,
+            timeoutMs: task.timeout * 1000,
+          });
+          error = turn.error;
+        } catch (err) {
+          error = err instanceof Error ? err.message : String(err);
+        }
+        const wallMs = turn?.wallMs ?? Date.now() - started;
+
+        let check: ReplayResult['check'] = null;
+        if (turn?.worktreePath) {
+          opts.onProgress?.(`${label}: turn ${turn.status}; running check`);
+          check = await runReplayCheck({
+            command: task.check,
+            cwd: turn.worktreePath,
+            timeoutMs: (task.checkTimeout ?? DEFAULT_CHECK_TIMEOUT_S) * 1000,
+            env: { SIDEBOARD_REPLAY_DIR: opts.replayDir, SIDEBOARD_REPLAY_TASK: task.id },
+          });
+        }
+
+        const result: ReplayResult = {
+          task: task.id,
+          kind: task.kind,
+          baseCommit: task.baseCommit,
           agent,
-          repoPath: opts.repoPath,
-          timeoutMs: task.timeout * 1000,
-        });
-        error = turn.error;
-      } catch (err) {
-        error = err instanceof Error ? err.message : String(err);
+          run,
+          inProcess: turn?.startedHere ?? false,
+          model: turn?.model ?? null,
+          // A timed-out or errored turn can still leave a passing tree; the
+          // check is the verdict, and `error` says what went wrong.
+          pass: check?.pass ?? false,
+          costUsd: turn?.usage?.costUsd ?? null,
+          tokens: usageTokens(turn?.usage),
+          turns: turn?.turns ?? 0,
+          toolCalls: turn?.toolCalls ?? 0,
+          wallMs,
+          promptWords,
+          status: turn?.status ?? 'error',
+          error,
+          check,
+          threadId: turn?.threadId ?? null,
+          worktreePath: turn?.worktreePath ?? null,
+          branchName: turn?.branchName ?? null,
+        };
+        results.push(result);
+        opts.onResult?.(result);
       }
-      const wallMs = turn?.wallMs ?? Date.now() - started;
-
-      let check: ReplayResult['check'] = null;
-      if (turn?.worktreePath) {
-        opts.onProgress?.(`${task.id} × ${agent}: turn ${turn.status}; running check`);
-        check = await runReplayCheck({
-          command: task.check,
-          cwd: turn.worktreePath,
-          timeoutMs: (task.checkTimeout ?? DEFAULT_CHECK_TIMEOUT_S) * 1000,
-          env: { SIDEBOARD_REPLAY_DIR: opts.replayDir, SIDEBOARD_REPLAY_TASK: task.id },
-        });
-      }
-
-      const result: ReplayResult = {
-        task: task.id,
-        kind: task.kind,
-        baseCommit: task.baseCommit,
-        agent,
-        model: turn?.model ?? null,
-        // A timed-out or errored turn can still leave a passing tree; the
-        // check is the verdict, and `error` says what went wrong.
-        pass: check?.pass ?? false,
-        costUsd: turn?.usage?.costUsd ?? null,
-        tokens: usageTokens(turn?.usage),
-        turns: turn?.turns ?? 0,
-        toolCalls: turn?.toolCalls ?? 0,
-        wallMs,
-        promptWords,
-        status: turn?.status ?? 'error',
-        error,
-        check,
-        threadId: turn?.threadId ?? null,
-        worktreePath: turn?.worktreePath ?? null,
-        branchName: turn?.branchName ?? null,
-      };
-      results.push(result);
-      opts.onResult?.(result);
     }
   }
 
@@ -108,8 +124,11 @@ export async function runReplay(opts: RunReplayOptions): Promise<ReplayRunFile> 
     sideboard: opts.sideboard,
     promptBudget: opts.budget.total,
     ...(opts.budget.error ? { promptBudgetError: opts.budget.error } : {}),
+    host: opts.host,
+    repeat,
     agents: opts.agents,
     tasks: opts.tasks.map((t) => t.id),
     results,
+    summary: summarizeReplay(results),
   };
 }

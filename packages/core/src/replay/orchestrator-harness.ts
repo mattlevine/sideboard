@@ -44,6 +44,7 @@ type TurnOrch = Pick<
   | 'getThreadUsage'
   | 'getSetupLog'
   | 'stop'
+  | 'on'
 >;
 
 /**
@@ -76,6 +77,13 @@ export function createOrchestratorReplayHarness(
 
       const deadline = started + timeoutMs;
       let error: string | null = null;
+      // The marker that this process ran the turn: the Orchestrator emits
+      // `turn_started` only where it spawns the agent (from `send` and its
+      // continues). A desktop app that adopted the queued turn emits it there.
+      let startedHere = false;
+      const unsubscribe = orch.on((event) => {
+        if (event.type === 'turn_started' && event.threadId === id) startedHere = true;
+      });
       try {
         await orch.send(id, task.prompt);
         // Wait through every automatic continue until the chat is quiet or
@@ -93,6 +101,8 @@ export function createOrchestratorReplayHarness(
         }
       } catch (err) {
         error = err instanceof Error ? err.message : String(err);
+      } finally {
+        unsubscribe();
       }
       const wallMs = Date.now() - started;
 
@@ -112,6 +122,9 @@ export function createOrchestratorReplayHarness(
       if (!error && ENDED.has(thread.status)) {
         error = thread.lastError?.trim() || `turn ended ${thread.status}`;
       }
+      if (!error && !startedHere) {
+        error = 'the turn ran in another Sideboard process, not this replay, so it measured that build';
+      }
       const work = countAgentWork(thread.messages);
       return {
         threadId: id,
@@ -123,6 +136,7 @@ export function createOrchestratorReplayHarness(
         turns: work.turns,
         toolCalls: work.toolCalls,
         wallMs,
+        startedHere,
         error,
       };
     },
