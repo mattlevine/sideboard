@@ -27,6 +27,8 @@ vi.mock('../store/thread-store.js', () => ({
   updateThread: vi.fn(),
 }));
 
+vi.mock('./review-agent.js', () => ({ chooseReviewAgent: vi.fn(async () => null) }));
+
 vi.mock('../threads/chat-tabs.js', () => ({
   createChatTab: vi.fn(),
   threadsSharingWorktree: vi.fn(),
@@ -34,6 +36,7 @@ vi.mock('../threads/chat-tabs.js', () => ({
 
 import { findThreadByRef, updateThread } from '../store/thread-store.js';
 import { createChatTab, threadsSharingWorktree } from '../threads/chat-tabs.js';
+import { chooseReviewAgent } from './review-agent.js';
 import { REVIEW_TAB_TITLE } from './review-write-gate.js';
 
 const findMock = vi.mocked(findThreadByRef);
@@ -392,10 +395,9 @@ describe('requestReview', () => {
 
 describe('requestReview with a chosen reviewer', () => {
   let worktree: string;
+  const chooseMock = vi.mocked(chooseReviewAgent);
   const codexChoice = {
     agent: 'codex' as const,
-    author: { agent: 'claude' as const },
-    switched: true,
     note: 'Reviewing on Codex, a different agent from Claude, which wrote these changes.',
   };
 
@@ -438,11 +440,11 @@ describe('requestReview with a chosen reviewer', () => {
     sharingMock.mockReturnValue([from] as never);
     createTabMock.mockReturnValue(tab as never);
     const send = vi.fn(async () => tab as never);
-    const chooseReviewer = vi.fn(async () => codexChoice);
+    chooseMock.mockResolvedValueOnce(codexChoice);
 
-    await requestReview('writer', send, { chooseReviewer });
+    await requestReview('writer', send);
 
-    expect(chooseReviewer).toHaveBeenCalledWith(from, [from]);
+    expect(chooseMock).toHaveBeenCalledWith(from, [from]);
     expect(createTabMock).toHaveBeenCalledWith(
       expect.objectContaining({ agent: 'codex', title: REVIEW_TAB_TITLE }),
     );
@@ -458,7 +460,8 @@ describe('requestReview with a chosen reviewer', () => {
     sharingMock.mockReturnValue([from] as never);
     const send = vi.fn(async (id: string, _prompt: string) => ({ id, status: 'queued' }) as never);
 
-    await requestReview('solo', send, { chooseReviewer: async () => codexChoice });
+    chooseMock.mockResolvedValueOnce(codexChoice);
+    await requestReview('solo', send);
 
     expect(createTabMock).not.toHaveBeenCalled();
     expect(updateMock).toHaveBeenCalledWith(
@@ -474,7 +477,8 @@ describe('requestReview with a chosen reviewer', () => {
     sharingMock.mockReturnValue([from] as never);
     const send = vi.fn(async (id: string, _prompt: string) => ({ id, status: 'queued' }) as never);
 
-    await requestReview('solo', send, { chooseReviewer: async () => null });
+    chooseMock.mockResolvedValueOnce(null);
+    await requestReview('solo', send);
 
     expect(updateMock.mock.calls[0]![1]).not.toHaveProperty('agent');
     expect(send).toHaveBeenCalledWith('solo', REVIEW_REQUEST_PREFILL);

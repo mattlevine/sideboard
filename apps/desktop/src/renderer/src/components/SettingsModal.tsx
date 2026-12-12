@@ -44,7 +44,6 @@ import {
 import { emptyPublicIntegrations } from '../lib/optional-services';
 import { agentKindLabel, isAcpHarness } from '../lib/agent-kind-label';
 import { orchestratorDefaultsFromSettings } from '../lib/thread-defaults';
-import { ComputerUseSetting } from './ComputerUseSetting';
 import { SettingsSwitchRow } from './SettingsSwitchRow';
 import { TicketAssignSetting } from './TicketAssignSetting';
 import { RepoListenersSetting } from './RepoListenersSetting';
@@ -1949,7 +1948,13 @@ export function SettingsModal({
                     </select>
                   </div>
                 </div>
-                <ComputerUseSetting on={Boolean(advanced.computerUse)} disabled={busy} onToggle={() => void saveAdvancedPatch({ computerUse: !advanced.computerUse })} />
+                <SettingsSwitchRow
+                  title="Computer use"
+                  hint="Let an agent screenshot, click, and type on this Mac to test a running app, including how the screen looks. Off by default. Turning this on asks macOS to allow Sideboard to control this Mac and record the screen. Allow Sideboard. This is not design mode."
+                  on={Boolean(advanced.computerUse)}
+                  disabled={busy}
+                  onToggle={() => void saveAdvancedPatch({ computerUse: !advanced.computerUse })}
+                />
                 <SettingsSwitchRow
                   title="Review on a different agent"
                   hint="Review runs on another installed, signed-in agent than the one that wrote the changes (Claude → Codex, others → Claude). With no other agent, it stays on the same one and says so. On by default."

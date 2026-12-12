@@ -1,4 +1,4 @@
-import { acpHarnessLabel } from '../agents/acp-harness.js';
+import { agentKindLabel } from '../agents/agent-label.js';
 import { requireAgent } from '../detect/detect.js';
 import { crossAgentReviewEnabled } from '../store/app-settings.js';
 import type { AcpHarnessId, AgentKind, Thread } from '../types/thread.js';
@@ -16,10 +16,6 @@ export interface ReviewAgentRef {
 }
 
 export interface ReviewerChoice extends ReviewAgentRef {
-  /** The agent that wrote the changes. */
-  author: ReviewAgentRef;
-  /** False when no other agent was available and Review stays on the author's agent. */
-  switched: boolean;
   /** First line of the review chat: which agent reviews and why. */
   note: string;
 }
@@ -29,28 +25,12 @@ type AuthorThread = Pick<
   'id' | 'title' | 'status' | 'agent' | 'acpHarness' | 'messages' | 'createdAt'
 >;
 
-const AGENT_LABELS: Record<AgentKind, string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  opencode: 'OpenCode',
-  // Cursor became Grok Build on 2026-11-30; the kind id stays `cursor`.
-  cursor: 'Grok Build',
-  brightsy: 'Brightsy',
-  acp: 'ACP',
-};
-
-/** Agents that can review a local checkout. Brightsy runs in the cloud. */
+/** Agents that can review a local checkout, in preference order. Brightsy runs in the cloud. */
 const REVIEWERS: AgentKind[] = ['claude', 'codex', 'cursor', 'opencode'];
-
-export function reviewAgentLabel(ref: ReviewAgentRef): string {
-  return ref.agent === 'acp' ? acpHarnessLabel(ref.acpHarness) : AGENT_LABELS[ref.agent];
-}
 
 /** Claude → Codex first; every other author → Claude first. Never the author. */
 export function reviewerOrder(author: AgentKind): AgentKind[] {
-  const order: AgentKind[] =
-    author === 'claude' ? ['codex', 'cursor', 'opencode'] : REVIEWERS;
-  return order.filter((agent) => agent !== author);
+  return REVIEWERS.filter((agent) => agent !== author);
 }
 
 const GIT_COMMIT_RE = /\bgit\b(?:\s+-[cC]\s+\S+)*\s+commit\b/;
@@ -82,12 +62,10 @@ function refOf(thread: AuthorThread): ReviewAgentRef {
  * commit, else the workspace's first agent. Review chats are never the author.
  */
 export function reviewAuthor(from: AuthorThread, siblings: AuthorThread[]): ReviewAgentRef {
-  const seen = new Set<string>();
-  const writers = [from, ...siblings].filter((thread) => {
-    if (seen.has(thread.id)) return false;
-    seen.add(thread.id);
-    return thread.status !== 'archived' && thread.title.trim() !== REVIEW_TAB_TITLE;
-  });
+  const pool = siblings.some((thread) => thread.id === from.id) ? siblings : [from, ...siblings];
+  const writers = pool.filter(
+    (thread) => thread.status !== 'archived' && thread.title.trim() !== REVIEW_TAB_TITLE,
+  );
   let committer: AuthorThread | null = null;
   let committedAt = '';
   for (const thread of writers) {
@@ -98,36 +76,29 @@ export function reviewAuthor(from: AuthorThread, siblings: AuthorThread[]): Revi
     }
   }
   if (committer) return refOf(committer);
-  const first = [...writers].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  const first = writers.sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
   return refOf(first ?? from);
 }
 
 /**
- * Pick the reviewer for `author`. Null when the setting is off (Review keeps
- * today's agent). Falls back to the author's agent, with a note, when no other
- * agent is installed and signed in.
+ * Pick the reviewer for `author`: the first available agent in
+ * {@link reviewerOrder}, else the author's own agent with a note saying so.
  */
 export async function selectReviewAgent(input: {
   author: ReviewAgentRef;
-  enabled: boolean;
   isAvailable: (agent: AgentKind) => Promise<boolean>;
-}): Promise<ReviewerChoice | null> {
+}): Promise<ReviewerChoice> {
   const { author } = input;
-  if (!input.enabled) return null;
-  const authorLabel = reviewAgentLabel(author);
+  const authorLabel = agentKindLabel(author.agent, author.acpHarness);
   for (const agent of reviewerOrder(author.agent)) {
     if (!(await input.isAvailable(agent))) continue;
     return {
       agent,
-      author,
-      switched: true,
-      note: `Reviewing on ${reviewAgentLabel({ agent })}, a different agent from ${authorLabel}, which wrote these changes.`,
+      note: `Reviewing on ${agentKindLabel(agent)}, a different agent from ${authorLabel}, which wrote these changes.`,
     };
   }
   return {
     ...author,
-    author,
-    switched: false,
     note: `Reviewing on ${authorLabel}, the agent that wrote these changes: no other agent is installed and signed in.`,
   };
 }
@@ -142,7 +113,7 @@ async function agentSignedIn(agent: AgentKind): Promise<boolean> {
 }
 
 /**
- * Host default for {@link requestReview}: reads the setting and probes agents
+ * Reviewer for {@link requestReview}: reads the setting and probes agents
  * one at a time in order (never every detector). A review-inbox PR chat
  * (`sourceType=pr`) has no author agent here, so it keeps today's agent.
  */
@@ -150,10 +121,9 @@ export async function chooseReviewAgent(
   from: Thread,
   siblings: Thread[],
 ): Promise<ReviewerChoice | null> {
-  if (from.sourceType === 'pr') return null;
+  if (from.sourceType === 'pr' || !crossAgentReviewEnabled()) return null;
   return selectReviewAgent({
     author: reviewAuthor(from, siblings),
-    enabled: crossAgentReviewEnabled(),
     isAvailable: agentSignedIn,
   });
 }

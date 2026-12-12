@@ -6,7 +6,7 @@ import { isOrchestratorThread } from '../store/global-workspace.js';
 import { createChatTab, threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { findThreadByRef, updateThread } from '../store/thread-store.js';
 import { REVIEW_TAB_TITLE } from './review-write-gate.js';
-import type { ReviewerChoice } from './review-agent.js';
+import { chooseReviewAgent, type ReviewerChoice } from './review-agent.js';
 import {
   REVIEW_REQUEST_TEMPLATE,
   REVIEW_SKILL_NAME,
@@ -261,29 +261,17 @@ export interface RequestReviewResult {
 
 type SendFn = (threadRef: string, prompt: string) => Promise<Thread>;
 
-export interface RequestReviewOptions {
-  /**
-   * Pick the reviewing agent (host default: `chooseReviewAgent`). Null keeps
-   * the source chat's agent and sends the plain request.
-   */
-  chooseReviewer?: (from: Thread, siblings: Thread[]) => Promise<ReviewerChoice | null>;
-}
-
-/** The review request, led by the reviewer note when an agent was chosen. */
-export function reviewRequestPrompt(reviewer: ReviewerChoice | null): string {
-  return reviewer ? `${reviewer.note}\n\n${REVIEW_REQUEST_PREFILL}` : REVIEW_REQUEST_PREFILL;
-}
-
-/** Thread patch that moves an unused chat onto the reviewer's agent (Auto model). */
+/**
+ * Moves the unused chat a Review reuses onto the reviewer's agent (Auto model).
+ * That chat is the only one, so it is the author: a different reviewer is never
+ * ACP, and a fallback reviewer is that same agent.
+ */
 function reviewerAgentPatch(
   from: Thread,
   reviewer: ReviewerChoice | null,
 ): Partial<Pick<Thread, 'agent' | 'acpHarness' | 'model'>> {
-  if (!reviewer) return {};
-  const harness = reviewer.agent === 'acp' ? (reviewer.acpHarness ?? null) : null;
-  const fromHarness = from.agent === 'acp' ? (from.acpHarness ?? null) : null;
-  if (reviewer.agent === from.agent && harness === fromHarness) return {};
-  return { agent: reviewer.agent, acpHarness: harness, model: null };
+  if (!reviewer || reviewer.agent === from.agent) return {};
+  return { agent: reviewer.agent, acpHarness: null, model: null };
 }
 
 type ReviewReuseThread = Pick<Thread, 'id' | 'status' | 'messages' | 'queue'>;
@@ -336,14 +324,12 @@ function reviewGuidelinesAttachment(from: Thread): ThreadAttachment {
 /**
  * Run a merge-readiness review on a worktree. Reuses the only unused agent
  * when the checkout has a single idle chat with no messages; otherwise opens
- * a new Review tab so existing work is not interrupted. With
- * `opts.chooseReviewer`, the review runs on the chosen agent and the request
- * leads with its note.
+ * a new Review tab so existing work is not interrupted. The review runs on
+ * the agent {@link chooseReviewAgent} picks, and the request leads with its note.
  */
 export async function requestReview(
   threadRef: string,
   send: SendFn,
-  opts?: RequestReviewOptions,
 ): Promise<RequestReviewResult> {
   const from = findThreadByRef(threadRef);
   if (!from) throw new Error(`Thread not found: ${threadRef}`);
@@ -358,8 +344,8 @@ export async function requestReview(
 
   const attachments = reviewAttachments(from);
   const siblings = threadsSharingWorktree(from.worktreePath);
-  const reviewer = opts?.chooseReviewer ? await opts.chooseReviewer(from, siblings) : null;
-  const prompt = reviewRequestPrompt(reviewer);
+  const reviewer = await chooseReviewAgent(from, siblings);
+  const prompt = reviewer ? `${reviewer.note}\n\n${REVIEW_REQUEST_PREFILL}` : REVIEW_REQUEST_PREFILL;
   if (canReuseIdleWorktreeAgentForReview(from, siblings)) {
     const reused = updateThread(from.id, {
       title: REVIEW_TAB_TITLE,

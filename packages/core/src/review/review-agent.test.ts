@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentKind, Thread, ThreadMessage } from '../types/thread.js';
+import { requireAgent } from '../detect/detect.js';
+import { crossAgentReviewEnabled } from '../store/app-settings.js';
 import {
+  chooseReviewAgent,
   reviewAuthor,
   reviewerOrder,
   selectReviewAgent,
@@ -16,8 +19,8 @@ function available(...agents: AgentKind[]) {
   return vi.fn(async (agent: AgentKind) => agents.includes(agent));
 }
 
-async function pick(author: ReviewAgentRef, agents: AgentKind[] = ALL, enabled = true) {
-  return selectReviewAgent({ author, enabled, isAvailable: available(...agents) });
+async function pick(author: ReviewAgentRef, agents: AgentKind[] = ALL) {
+  return selectReviewAgent({ author, isAvailable: available(...agents) });
 }
 
 function chat(
@@ -47,16 +50,16 @@ function commitMessage(ts: string, command = 'git commit -m "feat: x"'): ThreadM
 describe('selectReviewAgent', () => {
   it('Claude-authored changes review on Codex and say why', async () => {
     const choice = await pick({ agent: 'claude' });
-    expect(choice).toMatchObject({ agent: 'codex', switched: true });
-    expect(choice?.note).toBe(
+    expect(choice.agent).toBe('codex');
+    expect(choice.note).toBe(
       'Reviewing on Codex, a different agent from Claude, which wrote these changes.',
     );
   });
 
   it('Codex-authored changes review on Claude', async () => {
     const choice = await pick({ agent: 'codex' });
-    expect(choice).toMatchObject({ agent: 'claude', switched: true });
-    expect(choice?.note).toContain('a different agent from Codex');
+    expect(choice.agent).toBe('claude');
+    expect(choice.note).toContain('a different agent from Codex');
   });
 
   it.each<[ReviewAgentRef, string]>([
@@ -66,8 +69,8 @@ describe('selectReviewAgent', () => {
     [{ agent: 'acp', acpHarness: 'gemini' }, 'Gemini CLI'],
   ])('other authors (%o) review on Claude', async (author, label) => {
     const choice = await pick(author);
-    expect(choice).toMatchObject({ agent: 'claude', switched: true });
-    expect(choice?.note).toContain(`a different agent from ${label}`);
+    expect(choice.agent).toBe('claude');
+    expect(choice.note).toContain(`a different agent from ${label}`);
   });
 
   it('skips an agent that is not installed or signed in', async () => {
@@ -81,13 +84,9 @@ describe('selectReviewAgent', () => {
 
   it('falls back to the author agent with a note when it is the only one available', async () => {
     const isAvailable = available('claude');
-    const choice = await selectReviewAgent({
-      author: { agent: 'claude' },
-      enabled: true,
-      isAvailable,
-    });
-    expect(choice).toMatchObject({ agent: 'claude', switched: false });
-    expect(choice?.note).toBe(
+    const choice = await selectReviewAgent({ author: { agent: 'claude' }, isAvailable });
+    expect(choice.agent).toBe('claude');
+    expect(choice.note).toBe(
       'Reviewing on Claude, the agent that wrote these changes: no other agent is installed and signed in.',
     );
     // Never probes the author's own agent.
@@ -96,16 +95,26 @@ describe('selectReviewAgent', () => {
 
   it('keeps an ACP author harness on fallback', async () => {
     const choice = await pick({ agent: 'acp', acpHarness: 'copilot' }, []);
-    expect(choice).toMatchObject({ agent: 'acp', acpHarness: 'copilot', switched: false });
-    expect(choice?.note).toContain('Reviewing on Copilot CLI, the agent that wrote');
+    expect(choice).toMatchObject({ agent: 'acp', acpHarness: 'copilot' });
+    expect(choice.note).toContain('Reviewing on Copilot CLI, the agent that wrote');
   });
 
+});
+
+describe('chooseReviewAgent', () => {
   it('returns null and probes nothing when the setting is off', async () => {
-    const isAvailable = available(...ALL);
-    expect(
-      await selectReviewAgent({ author: { agent: 'claude' }, enabled: false, isAvailable }),
-    ).toBeNull();
-    expect(isAvailable).not.toHaveBeenCalled();
+    vi.mocked(requireAgent).mockClear();
+    vi.mocked(crossAgentReviewEnabled).mockReturnValueOnce(false);
+    const writer = chat('a', 'claude');
+    expect(await chooseReviewAgent(writer, [writer])).toBeNull();
+    expect(requireAgent).not.toHaveBeenCalled();
+  });
+
+  it('probes with requireAgent when the setting is on', async () => {
+    vi.mocked(requireAgent).mockResolvedValueOnce({} as never);
+    const writer = chat('a', 'claude');
+    expect((await chooseReviewAgent(writer, [writer]))?.agent).toBe('codex');
+    expect(requireAgent).toHaveBeenCalledWith('codex');
   });
 });
 

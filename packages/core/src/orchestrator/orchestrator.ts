@@ -166,7 +166,6 @@ import {
   shouldStampSetupLastError,
 } from './setup-last-error.js';
 import { requestReview } from '../review/request-review.js';
-import { chooseReviewAgent } from '../review/review-agent.js';
 import { forkThreadWorktree as forkThreadWorktreeImpl } from '../threads/fork-worktree.js';
 import {
   isWorktreeRunProcessKey,
@@ -3462,8 +3461,7 @@ export class Orchestrator {
    * chat; otherwise opens a Review tab so existing work is not interrupted.
    */
   async requestReview(threadRef: string): Promise<Thread> {
-    const send = (ref: string, prompt: string) => this.send(ref, prompt);
-    const { tab } = await requestReview(threadRef, send, { chooseReviewer: chooseReviewAgent });
+    const { tab } = await requestReview(threadRef, (ref, prompt) => this.send(ref, prompt));
     this.emit({ type: 'status_changed', threadId: tab.id, status: tab.status });
     return tab;
   }
