@@ -10,6 +10,14 @@ export {
 } from './isolate.js';
 export type { ReplayHost } from './isolate.js';
 export { runReplay } from './runner.js';
+export { formatReplayCompareTable } from './compare.js';
+export {
+  REPLAY_OUT_DIR,
+  REPLAY_STORES_DIR,
+  ReplayCompareStopped,
+  buildReplayHeadCli,
+  runReplayCompare,
+} from './compare-run.js';
 export type { ReplayHarness } from './runner.js';
 export {
   REPLAY_AGENT_NAMES,
