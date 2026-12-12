@@ -49,7 +49,7 @@ export const PROMPT_WORD_BUDGETS = {
   'coordinator.system-prompt': 76,
   'coordinator.turn-reminder': 81,
   'worktree.directive': 853,
-  'worktree.reminder': 87,
+  'worktree.reminder': 58,
   'claude-subagent.reminder': 146,
   'ui.artifact-directive': 272,
   'ui.reminder': 162,
