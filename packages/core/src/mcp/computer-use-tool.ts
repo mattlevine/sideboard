@@ -26,9 +26,6 @@ export function registerComputerUseTool(server: McpServer, catalog: Set<string>)
         .string()
         .optional()
         .describe('One key: return, tab, escape, arrows, delete, or one character'),
-      modifiers: z.array(z.string()).optional().describe('command, shift, option, control'),
-      dx: z.number().optional().describe('Horizontal scroll in points. Positive is right'),
-      dy: z.number().optional().describe('Vertical scroll in points. Positive is down'),
       ...COMPUTER_USE_ZOD,
     },
     async (args) => {

@@ -116,10 +116,10 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
       modifiers: {
         type: 'array',
         items: { type: 'string' },
-        description: 'command, shift, option, control',
+        description: COMPUTER_USE_FIELDS.modifiers,
       },
-      dx: { type: 'number', description: 'Horizontal scroll in points. Positive is right' },
-      dy: { type: 'number', description: 'Vertical scroll in points. Positive is down' },
+      dx: { type: 'number', description: COMPUTER_USE_FIELDS.dx },
+      dy: { type: 'number', description: COMPUTER_USE_FIELDS.dy },
       evidence: {
         type: 'string',
         enum: [...EVIDENCE_SIDES],

@@ -223,7 +223,6 @@ describe('screenshot (app window by default)', () => {
     const fake = runner();
     const owners: string[] = [];
     const captured: Array<[number, string]> = [];
-    const posted: unknown[] = [];
     fake.findWindow = vi.fn(async (owner: string) => {
       owners.push(owner);
       return found;
@@ -232,7 +231,7 @@ describe('screenshot (app window by default)', () => {
       captured.push([w.id, file]);
       return { pixelWidth: w.width * 2, pixelHeight: w.height * 2, scale: 2 };
     });
-    return { fake, owners, captured, posted };
+    return { fake, owners, captured };
   }
 
   it('saves only the app window, never the display, and returns its origin', async () => {
@@ -263,6 +262,8 @@ describe('screenshot (app window by default)', () => {
       expect(result.message).not.toMatch(/private windows/);
     }
     expect(owners).toEqual(['Electron']);
+    // Only capture asks for the owning executable (a ps call).
+    expect(fake.findWindow).toHaveBeenCalledWith('Electron');
     expect(captured).toEqual([[91, join(cwd, '.context', 'cli', 'computer-use-7.png')]]);
     expect(fake.shots).toEqual([]);
   });
@@ -463,6 +464,7 @@ describe('capture (before/after evidence)', () => {
     if (after.ok) expect(after.message).toMatch(/Proof tab/);
     expect(owners).toEqual(['Electron', 'Simulator']);
     expect(captured.map(([id]) => id)).toEqual([77, 77]);
+    expect(fake.findWindow).toHaveBeenCalledWith('Electron', { appPath: true });
     expect(captured[0][1]).toBe(
       join(cwd, '.context', 'evidence', '1765400000000-review-tab-before.png'),
     );

@@ -11,20 +11,13 @@ import {
   type ComputerUseInput,
   type ComputerUseWindow,
 } from './bridge.js';
-import {
-  macosFindWindow,
-  noWindowError,
-  performCapture,
-  windowOwner,
-  type FoundWindow,
-} from './capture.js';
+import { findOwnerWindow, macosFindWindow, performCapture, type FoundWindow } from './capture.js';
 import type { EvidenceSide } from './evidence.js';
 import { pngPointSize, pointGeometry, type ScreenshotCapture } from './png.js';
 
 export {
   COMPUTER_USE_FIELDS,
   COMPUTER_USE_ZOD,
-  DEFAULT_WINDOW_OWNER,
   parseFoundWindow,
   type FoundWindow,
 } from './capture.js';
@@ -67,8 +60,8 @@ export function macKeyCode(key: string): number | null {
 
 export type ComputerUseRunner = {
   screenshot: (file: string) => Promise<ScreenshotCapture>;
-  /** Frontmost on-screen window of this process name, or null. */
-  findWindow: (owner: string) => Promise<FoundWindow | null>;
+  /** Frontmost on-screen window of this process name, or null. appPath adds the owning executable. */
+  findWindow: (owner: string, opts?: { appPath?: boolean }) => Promise<FoundWindow | null>;
   /** Write a PNG of only that window. */
   captureWindow: (win: ComputerUseWindow, file: string) => Promise<ScreenshotCapture>;
   runAppleScript: (script: string) => Promise<void>;
@@ -190,11 +183,13 @@ async function posted(runner: ComputerUseRunner, event: ComputerUseInput): Promi
 const JUDGE_DESIGN =
   'Judge behavior and visual design: hierarchy, alignment, spacing, type, contrast, and fit with the surrounding surface.';
 
-function screenshotMessage(owner: string, win: FoundWindow, width: number, height: number, scale: number): string {
+type Geometry = { width: number; height: number; scale: number };
+
+function screenshotMessage(owner: string, win: FoundWindow, { width, height, scale }: Geometry): string {
   return `Saved only the ${owner} window "${win.title || 'untitled'}" (${width}×${height} pt). Read that PNG. For click and scroll, x and y are points from the top-left of this image, not PNG pixels: divide a pixel by scale ${scale}. Pass the same window. Sideboard adds the window's screen origin (now ${win.x}, ${win.y}) and refuses a point outside it. ${JUDGE_DESIGN}`;
 }
 
-function fullScreenshotMessage(width: number, height: number, scale: number): string {
+function fullScreenshotMessage({ width, height, scale }: Geometry): string {
   return `Screenshot saved (main display, full: true). Read that PNG. x and y are screen points from the top-left of this image, not PNG pixels. Divide a pixel by scale ${scale}. Point size is ${width}×${height}. Pass full: true to click and scroll from this image. ${JUDGE_DESIGN} This PNG is the full display and can show private windows, so never commit it, attach it to a pull request, upload it, or post it as is. Without full, screenshot saves only the app window.`;
 }
 
@@ -211,24 +206,25 @@ async function screenPoint(
   const x = finite(rec.x);
   const y = finite(rec.y);
   if (x === null || y === null) return { error: `${verb} requires finite x and y` };
-  if (rec.full === true) {
-    const px = point(x);
-    const py = point(y);
-    if (px === null || py === null) return { error: `${verb} point is out of range` };
-    return { x: px, y: py, where: `${px}, ${py}` };
+  let origin = { x: 0, y: 0 };
+  let inWindow = '';
+  if (rec.full !== true) {
+    const found = await findOwnerWindow(rec, runner);
+    if ('error' in found) return found;
+    const { owner, win } = found;
+    if (x < 0 || y < 0 || x >= win.width || y >= win.height) {
+      return {
+        error: `${verb} point ${x}, ${y} is outside the ${owner} window (${win.width}×${win.height} pt). x and y are points from the top-left of the window screenshot, not PNG pixels.`,
+      };
+    }
+    origin = win;
+    inWindow = `${Math.round(x)}, ${Math.round(y)} in the ${owner} window`;
   }
-  const owner = windowOwner(rec);
-  const win = await runner.findWindow(owner);
-  if (!win) return { error: noWindowError(owner) };
-  if (x < 0 || y < 0 || x >= win.width || y >= win.height) {
-    return {
-      error: `${verb} point ${x}, ${y} is outside the ${owner} window (${win.width}×${win.height} pt). x and y are points from the top-left of the window screenshot, not PNG pixels.`,
-    };
-  }
-  const px = point(win.x + x);
-  const py = point(win.y + y);
+  const px = point(origin.x + x);
+  const py = point(origin.y + y);
   if (px === null || py === null) return { error: `${verb} point is out of range` };
-  return { x: px, y: py, where: `${Math.round(x)}, ${Math.round(y)} in the ${owner} window (screen ${px}, ${py})` };
+  const at = `${px}, ${py}`;
+  return { x: px, y: py, where: inWindow ? `${inWindow} (screen ${at})` : at };
 }
 
 export async function performComputerUse(opts: {
@@ -243,41 +239,24 @@ export async function performComputerUse(opts: {
   const action = typeof rec.action === 'string' ? rec.action : '';
   try {
     if (action === 'screenshot') {
-      if (rec.full === true) {
-        const file = screenshotFile(opts.cwd, opts.now ?? Date.now());
-        const geo = pointGeometry(await opts.runner.screenshot(file));
-        return {
-          ok: true,
-          action,
-          path: file,
-          full: true,
-          width: geo.width,
-          height: geo.height,
-          scale: geo.scale,
-          message: fullScreenshotMessage(geo.width, geo.height, geo.scale),
-        };
-      }
-      // Never fall back to the full display: it can show private windows.
-      const owner = windowOwner(rec);
-      const win = await opts.runner.findWindow(owner);
-      if (!win) {
-        return {
-          ok: false,
-          error: `${noWindowError(owner)} screenshot does not fall back to the full display.`,
-        };
+      // Only full: true takes the display. A missing window never falls back to it.
+      const found = rec.full === true ? null : await findOwnerWindow(rec, opts.runner);
+      if (found && 'error' in found) {
+        return { ok: false, error: `${found.error} screenshot does not fall back to the full display.` };
       }
       const file = screenshotFile(opts.cwd, opts.now ?? Date.now());
-      const geo = pointGeometry(await opts.runner.captureWindow(win, file));
+      const geo = pointGeometry(
+        await (found ? opts.runner.captureWindow(found.win, file) : opts.runner.screenshot(file)),
+      );
       return {
         ok: true,
         action,
         path: file,
-        windowTitle: win.title,
-        origin: { x: win.x, y: win.y },
-        width: geo.width,
-        height: geo.height,
-        scale: geo.scale,
-        message: screenshotMessage(owner, win, geo.width, geo.height, geo.scale),
+        ...(found
+          ? { windowTitle: found.win.title, origin: { x: found.win.x, y: found.win.y } }
+          : { full: true }),
+        ...geo,
+        message: found ? screenshotMessage(found.owner, found.win, geo) : fullScreenshotMessage(geo),
       };
     }
     if (action === 'capture') return await performCapture({ ...opts, input: rec });

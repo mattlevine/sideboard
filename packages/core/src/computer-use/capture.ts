@@ -24,6 +24,9 @@ export const COMPUTER_USE_FIELDS = {
   x: 'click, scroll: x in points from the top-left of the window screenshot (screen points with full), not PNG pixels',
   y: 'click, scroll: y in points from the top-left of the window screenshot (screen points with full), not PNG pixels',
   full: 'screenshot: the whole display, which can show private windows. click, scroll: x and y are screen points',
+  dx: 'Horizontal scroll in points. Positive is right',
+  dy: 'Vertical scroll in points. Positive is down',
+  modifiers: 'command, shift, option, control',
   evidence: 'before or after (capture). before: the surface before you edit it. after: once the change is exercised',
   label: 'capture: short kebab-case name of the surface under test. A before and an after with the same label pair up',
   window: 'screenshot, capture, click, scroll: process name of the app under test. Default Electron (dev Electron app). Simulator for the phone',
@@ -34,20 +37,34 @@ export const COMPUTER_USE_ZOD = {
   x: z.number().optional().describe(COMPUTER_USE_FIELDS.x),
   y: z.number().optional().describe(COMPUTER_USE_FIELDS.y),
   full: z.boolean().optional().describe(COMPUTER_USE_FIELDS.full),
+  dx: z.number().optional().describe(COMPUTER_USE_FIELDS.dx),
+  dy: z.number().optional().describe(COMPUTER_USE_FIELDS.dy),
+  modifiers: z.array(z.string()).optional().describe(COMPUTER_USE_FIELDS.modifiers),
   evidence: z.enum(EVIDENCE_SIDES).optional().describe(COMPUTER_USE_FIELDS.evidence),
   label: z.string().optional().describe(COMPUTER_USE_FIELDS.label),
   window: z.string().optional().describe(COMPUTER_USE_FIELDS.window),
 };
 
-/** The `window` input, or Electron. */
-export function windowOwner(rec: Record<string, unknown>): string {
-  return typeof rec.window === 'string' && rec.window.trim()
-    ? rec.window.trim().slice(0, 80)
-    : DEFAULT_WINDOW_OWNER;
-}
-
-export function noWindowError(owner: string): string {
-  return `No on-screen ${owner} window. Start the app under test, bring its window forward, or pass window (its process name).`;
+/**
+ * Frontmost window of the `window` input (default Electron), or the error to
+ * return. appPath costs a `ps` call, so only capture asks for it.
+ */
+export async function findOwnerWindow(
+  rec: Record<string, unknown>,
+  runner: ComputerUseRunner,
+  withAppPath = false,
+): Promise<{ owner: string; win: FoundWindow } | { error: string }> {
+  const owner =
+    typeof rec.window === 'string' && rec.window.trim()
+      ? rec.window.trim().slice(0, 80)
+      : DEFAULT_WINDOW_OWNER;
+  const win = await (withAppPath
+    ? runner.findWindow(owner, { appPath: true })
+    : runner.findWindow(owner));
+  if (win) return { owner, win };
+  return {
+    error: `No on-screen ${owner} window. Start the app under test, bring its window forward, or pass window (its process name).`,
+  };
 }
 
 /** A window `findWindow` picked: its id and bounds, plus what tells a person which one it is. */
@@ -86,9 +103,9 @@ export async function performCapture(opts: {
   if (!isEvidenceSide(rec.evidence)) {
     return { ok: false, error: 'capture requires evidence before or after' };
   }
-  const owner = windowOwner(rec);
-  const win = await opts.runner.findWindow(owner);
-  if (!win) return { ok: false, error: noWindowError(owner) };
+  const found = await findOwnerWindow(rec, opts.runner, true);
+  if ('error' in found) return { ok: false, error: found.error };
+  const { owner, win } = found;
   if (!isAbsolute(opts.cwd)) return { ok: false, error: 'capture needs the worktree path' };
   const file = evidenceFile(opts.cwd, rec.label, rec.evidence, opts.now ?? Date.now());
   const geo = pointGeometry(await opts.runner.captureWindow(win, file.absolute));
@@ -167,8 +184,11 @@ export function parseFoundWindow(stdout: string): FoundWindow | null {
   }
 }
 
-/** Frontmost window of `owner`, with the owning executable's path. */
-export async function macosFindWindow(owner: string): Promise<FoundWindow | null> {
+/** Frontmost window of `owner`, with the owning executable's path when asked. */
+export async function macosFindWindow(
+  owner: string,
+  opts: { appPath?: boolean } = {},
+): Promise<FoundWindow | null> {
   const { stdout } = await execFileAsync('osascript', [
     '-l',
     'JavaScript',
@@ -177,7 +197,7 @@ export async function macosFindWindow(owner: string): Promise<FoundWindow | null
     owner,
   ]);
   const win = parseFoundWindow(String(stdout));
-  if (!win || win.pid <= 0) return win;
+  if (!win || win.pid <= 0 || !opts.appPath) return win;
   try {
     // comm is the full executable path on macOS.
     const ps = await execFileAsync('ps', ['-o', 'comm=', '-p', String(win.pid)]);
