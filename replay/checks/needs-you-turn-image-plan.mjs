@@ -1,7 +1,7 @@
 // Pass check for replay task needs-you-turn-image-plan (PR #511).
 // The agent plans, it does not build: it writes .context/replay-plan.json
 // and leaves the tracked tree unchanged. The plan must split the work into
-// slices that share no file, name only files in folders that exist, and
+// slices that share no file, name only files in existing folders (or one new folder inside one), and
 // cover each part PR #511 had to touch to ship the feature.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -9,6 +9,7 @@ import { dirname } from 'node:path';
 
 const PLAN = '.context/replay-plan.json';
 const failures = [];
+const isDir = (dir) => dir === '.' || (existsSync(dir) && statSync(dir).isDirectory());
 const expect = (ok, message) => {
   if (!ok) failures.push(message);
 };
@@ -55,8 +56,9 @@ for (const [i, s] of slices.entries()) {
     }
     const file = raw.trim().replace(/^\.\//, '');
     expect(!file.startsWith('/') && !file.includes('..'), `"${name}": ${file} is not a repo-relative path`);
+    // A slice may add one new folder (a new module); deeper invented paths fail.
     const dir = dirname(file);
-    expect(dir === '.' || (existsSync(dir) && statSync(dir).isDirectory()), `"${name}": ${file} is in a folder that does not exist`);
+    expect(isDir(dir) || isDir(dirname(dir)), `"${name}": ${file} is not in an existing folder or a new folder inside one`);
     if (owner.has(file)) failures.push(`${file} is in both "${owner.get(file)}" and "${name}"; slices that run in parallel share no file`);
     else owner.set(file, name);
   }

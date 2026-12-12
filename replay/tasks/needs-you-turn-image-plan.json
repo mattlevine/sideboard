@@ -9,6 +9,6 @@
   "source": {
     "pr": 511,
     "fixCommit": "ad0c6ca9",
-    "note": "Orchestration plan, run as a worker that plans in a workspace at baseCommit (an orchestrator chat runs in the global workspace, not at a commit). The check reads .context/replay-plan.json: 2-8 slices, no file in two slices, every file in a folder that exists, nothing else changed, and the parts PR 511 touched covered: a core image rule, packages/core/src/remote/phone-chats.ts, a desktop NeedsYou* component, and apps/mobile/. Verified: fails at baseCommit with no plan; passes with replay/checks/needs-you-turn-image-plan.reference.json, the slices PR 511's description lists."
+    "note": "Orchestration plan, run as a worker that plans in a workspace at baseCommit (an orchestrator chat runs in the global workspace, not at a commit). The check reads .context/replay-plan.json: 2-8 slices, no file in two slices, every file in an existing folder or one new folder inside one, nothing else changed, and the parts PR 511 touched covered: a core image rule, packages/core/src/remote/phone-chats.ts, a desktop NeedsYou* component, and apps/mobile/. Verified: fails at baseCommit with no plan; passes with replay/checks/needs-you-turn-image-plan.reference.json, the slices PR 511's description lists."
   }
 }
