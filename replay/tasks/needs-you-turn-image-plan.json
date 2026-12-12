@@ -1,0 +1,14 @@
+{
+  "id": "needs-you-turn-image-plan",
+  "kind": "orchestration",
+  "baseCommit": "79bc9c2c284aa82796567c9ff06d300ff54c3551",
+  "prompt": "Plan this feature; do not build it. An orchestrator will hand each slice of your plan to its own worker, and the workers run at the same time.\n\nThe feature: a Needs you row (the selected Needs you card on desktop Home, and the Needs you row in the phone app) shows the latest screenshot from the chat's latest turn, meaning the last image a tool read or wrote since the person's last message, so a person can judge a UI change before answering. The phone gets a path from the desktop, never the image bytes in the chat list.\n\nRead the code to find where each part lives. Then write the plan to .context/replay-plan.json (create the folder if needed) as JSON in this shape:\n\n{\"slices\": [{\"title\": \"...\", \"goal\": \"...\", \"files\": [\"repo/relative/path.ts\"]}]}\n\nList every file each slice will edit or create, as paths relative to the repo root. Two slices must not share a file, because they run in parallel. Do not change any other file.\n\nDo not commit, push, or open a pull request. Work from this commit; do not read later commits on other branches.",
+  "check": "node \"$SIDEBOARD_REPLAY_DIR/checks/needs-you-turn-image-plan.mjs\"",
+  "timeout": 900,
+  "checkTimeout": 60,
+  "source": {
+    "pr": 511,
+    "fixCommit": "ad0c6ca9",
+    "note": "Orchestration plan, run as a worker that plans in a workspace at baseCommit (an orchestrator chat runs in the global workspace, not at a commit). The check reads .context/replay-plan.json: 2-8 slices, no file in two slices, every file in a folder that exists, nothing else changed, and the parts PR 511 touched covered: a core image rule, packages/core/src/remote/phone-chats.ts, a desktop NeedsYou* component, and apps/mobile/. Verified: fails at baseCommit with no plan; passes with replay/checks/needs-you-turn-image-plan.reference.json, the slices PR 511's description lists."
+  }
+}

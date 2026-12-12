@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +19,7 @@ import {
   writeReplayRun,
 } from './record.js';
 import { runReplay, type ReplayHarness } from './runner.js';
-import { loadReplayTasks, parseReplayTask, selectReplayTasks, type ReplayTask } from './task.js';
+import { REPLAY_TASK_KINDS, loadReplayTasks, parseReplayTask, selectReplayTasks, type ReplayTask } from './task.js';
 import type { ReplayTurn } from './types.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
@@ -80,8 +80,15 @@ describe('replay tasks', () => {
 
   it('keeps the tasks committed in replay/tasks valid', () => {
     const tasks = loadReplayTasks(join(REPO_ROOT, 'replay', 'tasks'));
-    expect(tasks.length).toBeGreaterThanOrEqual(2);
-    for (const t of tasks) expect(t.baseCommit).toMatch(/^[0-9a-f]{40}$/);
+    // ROADMAP Now 1: a bug fix, a UI slice, a docs change, and an orchestration plan.
+    expect(new Set(tasks.map((t) => t.kind))).toEqual(new Set(REPLAY_TASK_KINDS));
+    for (const t of tasks) {
+      expect(t.baseCommit).toMatch(/^[0-9a-f]{40}$/);
+      // A check script the task names is in the suite.
+      for (const [, script] of t.check.matchAll(/\$SIDEBOARD_REPLAY_DIR\/([^"\s]+)/g)) {
+        expect(existsSync(join(REPO_ROOT, 'replay', script!)), `${t.id}: ${script}`).toBe(true);
+      }
+    }
   });
 });
 
