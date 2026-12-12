@@ -94,13 +94,6 @@ export type OutboundDraftView = {
   images: Array<{ path: string; missing?: boolean; outside?: boolean }>;
 };
 
-export const POST_DRAFT_HEADER = OUTBOUND_DRAFT_ASKS.post.header;
-export const POST_DRAFT_APPROVE = OUTBOUND_DRAFT_ASKS.post.approve;
-export const POST_DRAFT_DECLINE = OUTBOUND_DRAFT_ASKS.post.decline;
-export const IMAGE_DRAFT_HEADER = OUTBOUND_DRAFT_ASKS.image.header;
-export const IMAGE_DRAFT_APPROVE = OUTBOUND_DRAFT_ASKS.image.approve;
-export const IMAGE_DRAFT_DECLINE = OUTBOUND_DRAFT_ASKS.image.decline;
-
 /** `posted` and `uploaded` are written by the skill scripts once the draft went out. */
 export type OutboundDraftStatus = 'pending' | 'approved' | 'declined' | 'posted' | 'uploaded' | 'skipped';
 
@@ -123,20 +116,11 @@ export function outboundDraftAskKind(
   if (q.multiSelect) return null;
   const header = (q.header ?? '').trim();
   const labels = q.options.map((o) => plainLabel(o.label));
-  for (const [kind, ask] of Object.entries(OUTBOUND_DRAFT_ASKS) as [OutboundDraftKind, (typeof OUTBOUND_DRAFT_ASKS)[OutboundDraftKind]][]) {
+  for (const kind of Object.keys(OUTBOUND_DRAFT_ASKS) as OutboundDraftKind[]) {
+    const ask = OUTBOUND_DRAFT_ASKS[kind];
     if (header === ask.header && labels.includes(ask.approve) && labels.includes(ask.decline)) return kind;
   }
   return null;
-}
-
-/** True when this ask_user set is one post draft with Post / Don't post. */
-export function isPostDraftAsk(questions: readonly PostDraftAskQuestion[] | undefined | null): boolean {
-  return outboundDraftAskKind(questions) === 'post';
-}
-
-/** True when this ask_user set is one image draft with Upload / Don't upload. */
-export function isImageDraftAsk(questions: readonly PostDraftAskQuestion[] | undefined | null): boolean {
-  return outboundDraftAskKind(questions) === 'image';
 }
 
 /**
@@ -160,13 +144,4 @@ export function outboundDraftAnswer(
   if (picked === ask.approve) return { kind, answer: 'approved' };
   if (picked === ask.decline) return { kind, answer: 'declined' };
   return null;
-}
-
-/** The answer to a post-draft ask only. */
-export function postDraftAnswer(
-  questions: readonly PostDraftAskQuestion[] | undefined | null,
-  message: string,
-): 'approved' | 'declined' | null {
-  const got = outboundDraftAnswer(questions, message);
-  return got?.kind === 'post' ? got.answer : null;
 }

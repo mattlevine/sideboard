@@ -34,21 +34,25 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import {
   arg,
   draftAskPayload,
   EXIT_WAITING,
   gitPaths,
-  markDrafts as markKindDrafts,
+  looksSecret,
+  markDrafts,
   outboundGate,
   outboundPolicyFrom,
-  readDrafts as readKindDrafts,
+  readDrafts,
   readJson,
-  readPolicy as readKindPolicy,
-  writeDrafts as writeKindDrafts,
+  readPolicy,
+  runCli,
+  upsertPendingDraft,
   writeJsonAtomic,
 } from '../../../scripts/outbound-gate.mjs';
+
+/** Re-exported for post.test.mjs. */
+export { looksSecret };
 
 const LEDGER_PATH = join(homedir(), '.sideboard', 'x-announced.json');
 const LOCK_PATH = join(homedir(), '.sideboard', 'x-announce.lock');
@@ -129,7 +133,6 @@ export function shipNoteText(text) {
 
 /** The project's post setting. Unset = ask. */
 export const postPolicyFrom = (settings, projectPath) => outboundPolicyFrom(settings, projectPath, 'post');
-const readPolicy = () => readKindPolicy('post');
 
 /** Same id core matches on: PR, exact text, and image bytes. */
 export function postDraftId(pr, text, imageSha256) {
@@ -143,26 +146,14 @@ function imageSha(image) {
   return image ? createHash('sha256').update(readFileSync(image)).digest('hex') : null;
 }
 
-const POST_GATE_WORDS = {
-  never: 'Posting is set to Never for this project',
-  declined: "The person tapped Don't post",
-  doneStatus: 'posted',
-  done: 'Already posted',
-  waiting: 'Waiting for Post on Needs you',
-};
-
 /**
  * The gate before anything reaches X. allow posts; never skips; ask posts
  * only an approved draft.
  */
 export function postGate(policy, draft) {
-  const gate = outboundGate(policy, draft, POST_GATE_WORDS);
+  const gate = outboundGate('post', policy, draft);
   return gate.action === 'send' ? { ...gate, action: 'post' } : gate;
 }
-
-const readDrafts = () => readKindDrafts('post');
-const writeDrafts = (file) => writeKindDrafts('post', file);
-const markDrafts = (match, status, opts) => markKindDrafts('post', match, status, opts);
 
 /** The ask_user payload that shows the exact post with Post and Don't post. */
 export function postAskPayload(pr, text, hasImage) {
@@ -380,10 +371,6 @@ async function whoami() {
   return { id, username };
 }
 
-export function looksSecret(text) {
-  return /gh[pousr]_|github_pat_|AKIA|xox[baprs]-|(?:^|[^A-Za-z0-9])sk-|BEGIN [A-Z ]*PRIVATE KEY/i.test(text);
-}
-
 async function alreadyOnTimeline(userId, note) {
   const timeline = await xFetch(
     `https://api.x.com/2/users/${userId}/tweets?max_results=100&tweet.fields=text`,
@@ -430,7 +417,7 @@ function prelude(command) {
     console.log(JSON.stringify({ ok: true, already: true, pr: Number(note.pr), ...prior }));
     return null;
   }
-  return { ...note, prior, ...readPolicy() };
+  return { ...note, prior, ...readPolicy('post') };
 }
 
 function draftWithinLock() {
@@ -446,22 +433,13 @@ function draftWithinLock() {
     console.log(JSON.stringify({ ok: true, pr: Number(pr), policy, project, next: 'post' }));
     return;
   }
-  const file = readDrafts();
-  const existing = file.drafts[id];
-  if (!existing || existing.status === 'pending') {
-    file.drafts[id] = {
-      id,
-      pr: Number(pr),
-      repo: DEFAULT_REPO,
-      text: full,
-      ...(imagePath ? { image: imagePath, imageSha256: sha } : {}),
-      worktreePath: gitPaths().top || process.cwd(),
-      status: 'pending',
-      createdAt: existing?.createdAt ?? new Date().toISOString(),
-    };
-    writeDrafts(file);
-  }
-  const status = file.drafts[id].status;
+  const status = upsertPendingDraft('post', id, {
+    pr: Number(pr),
+    repo: DEFAULT_REPO,
+    text: full,
+    ...(imagePath ? { image: imagePath, imageSha256: sha } : {}),
+    worktreePath: gitPaths().top || process.cwd(),
+  });
   console.log(
     JSON.stringify({
       ok: true,
@@ -484,7 +462,7 @@ async function postWithinLock() {
   if (!ctx) return;
   const { pr, full, imagePath: image, id, prior, policy, project } = ctx;
   const dryRun = process.argv.includes('--dry-run');
-  const draft = readDrafts().drafts[id] ?? null;
+  const draft = readDrafts('post').drafts[id] ?? null;
   const thisDraft = (_, key) => key === id;
   const gate = postGate(policy, draft);
   if (gate.action === 'wait') {
@@ -495,7 +473,7 @@ async function postWithinLock() {
   if (gate.action === 'skip') {
     if (!dryRun) {
       if (prior?.action !== 'skipped') remember(pr, { action: 'skipped', reason: gate.reason });
-      if (draft?.status === 'declined') markDrafts(thisDraft, 'skipped', { answered: true });
+      if (draft?.status === 'declined') markDrafts('post', thisDraft, 'skipped', { answered: true });
     }
     console.log(JSON.stringify({ ok: true, pr: Number(pr), policy, action: 'skipped', reason: gate.reason, ...(dryRun ? { dryRun: true } : {}) }));
     return;
@@ -536,7 +514,7 @@ async function postWithinLock() {
   if (!tweetId) throw new Error('X accepted the post but returned no tweet id.');
   const url = `https://x.com/${EXPECTED_USERNAME}/status/${tweetId}`;
   remember(pr, { action: 'posted', tweetId, url });
-  markDrafts(thisDraft, 'posted', { answered: true });
+  markDrafts('post', thisDraft, 'posted', { answered: true });
   console.log(JSON.stringify({ ok: true, pr: Number(pr), tweetId, url, text: full }));
 }
 
@@ -551,7 +529,7 @@ function skipWithinLock() {
     return;
   }
   remember(pr, { action: 'skipped', reason: reason.trim() });
-  markDrafts((d) => String(d.pr) === pr && (d.status === 'pending' || d.status === 'declined'), 'skipped');
+  markDrafts('post', (d) => String(d.pr) === pr && (d.status === 'pending' || d.status === 'declined'), 'skipped');
   console.log(JSON.stringify({ ok: true, pr: Number(pr), action: 'skipped', reason: reason.trim() }));
 }
 
@@ -571,18 +549,12 @@ function status() {
 }
 
 function printPolicy() {
-  console.log(JSON.stringify({ ok: true, ...readPolicy() }));
+  console.log(JSON.stringify({ ok: true, ...readPolicy('post') }));
 }
 
 async function printWhoami() {
   const me = await whoami();
   console.log(JSON.stringify({ ok: true, ...me }));
-}
-
-function isMain() {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  return import.meta.url === pathToFileURL(entry).href;
 }
 
 const COMMANDS = {
@@ -595,16 +567,4 @@ const COMMANDS = {
   post: () => withLock(postWithinLock),
 };
 
-if (isMain()) {
-  const command = process.argv[2];
-  const run = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : null;
-  if (!run) {
-    console.error(`Usage: post.mjs ${Object.keys(COMMANDS).join('|')}`);
-    process.exitCode = 1;
-  } else {
-    Promise.resolve(run()).catch((error) => {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    });
-  }
-}
+runCli(import.meta.url, 'post.mjs', COMMANDS);

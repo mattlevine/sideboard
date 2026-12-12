@@ -27,6 +27,8 @@ import { ORCHESTRATOR_AGENT_KINDS } from '@sideboard/orchestrator-capable';
 import {
   normalizeOutboundPolicy,
   outboundPolicyFor,
+  type OutboundDraftKind,
+  type OutboundPolicies,
   type OutboundPolicy,
 } from '@sideboard/outbound-autonomy';
 import {
@@ -156,8 +158,8 @@ function normalizeSettings(next: PublicAppSettings): PublicAppSettings {
   };
 }
 
-/** The autonomy dial for one enforced kind: label, then a hint for each choice. */
-const OUTBOUND_FIELDS = {
+/** The autonomy dial for each enforced kind: label, then a hint for each choice. */
+const OUTBOUND_FIELDS: Record<OutboundDraftKind, { label: string } & Record<OutboundPolicy, string>> = {
   post: {
     label: 'Posting to X',
     allow: 'Agents post a ship note after a merge without asking.',
@@ -170,7 +172,7 @@ const OUTBOUND_FIELDS = {
     never: 'Agents never upload an image. Pull requests go out with text only.',
     ask: 'The exact images and caption wait on Needs you with Upload and Don’t upload. Nothing reaches GitHub until you tap Upload.',
   },
-} as const;
+};
 
 function OutboundPolicyField({
   kind,
@@ -178,7 +180,7 @@ function OutboundPolicyField({
   busy,
   onChange,
 }: {
-  kind: keyof typeof OUTBOUND_FIELDS;
+  kind: OutboundDraftKind;
   policy: OutboundPolicy;
   busy?: boolean;
   onChange: (policy: OutboundPolicy) => void;
@@ -218,19 +220,15 @@ function ProjectProfileCard({
   onReviewLabelChange,
   onReviewLabelFocus,
   onReviewLabelBlur,
-  postPolicy,
-  onPostPolicyChange,
-  imagePolicy,
-  onImagePolicyChange,
+  outbound,
+  onOutboundChange,
 }: {
   workspace: Workspace;
   notesDraft: string;
   reviewLabelDraft: string;
   busy?: boolean;
-  postPolicy: OutboundPolicy;
-  onPostPolicyChange: (policy: OutboundPolicy) => void;
-  imagePolicy: OutboundPolicy;
-  onImagePolicyChange: (policy: OutboundPolicy) => void;
+  outbound: OutboundPolicies | undefined;
+  onOutboundChange: (kind: OutboundDraftKind, policy: OutboundPolicy) => void;
   onNotesChange: (notes: string) => void;
   onNotesFocus: () => void;
   onNotesBlur: () => void;
@@ -261,8 +259,15 @@ function ProjectProfileCard({
         GitHub label that marks a PR ready for coworkers (sidebar shows this tag). Leave
         empty if this repo does not use a ready-for-review label.
       </p>
-      <OutboundPolicyField kind="post" policy={postPolicy} busy={busy} onChange={onPostPolicyChange} />
-      <OutboundPolicyField kind="image" policy={imagePolicy} busy={busy} onChange={onImagePolicyChange} />
+      {(Object.keys(OUTBOUND_FIELDS) as OutboundDraftKind[]).map((kind) => (
+        <OutboundPolicyField
+          key={kind}
+          kind={kind}
+          policy={outboundPolicyFor(outbound, kind)}
+          busy={busy}
+          onChange={(policy) => onOutboundChange(kind, policy)}
+        />
+      ))}
       <label className="settings-field" style={{ marginTop: '0.85rem' }}>
         Project context
         <textarea
@@ -1000,13 +1005,9 @@ export function SettingsModal({
                         }
                         void saveProjectPatch(ws.path, { reviewLabel: next || null });
                       }}
-                      postPolicy={outboundPolicyFor(settings.projects?.[ws.path]?.outbound, 'post')}
-                      onPostPolicyChange={(policy) =>
-                        void saveProjectPatch(ws.path, { outbound: { post: policy } })
-                      }
-                      imagePolicy={outboundPolicyFor(settings.projects?.[ws.path]?.outbound, 'image')}
-                      onImagePolicyChange={(policy) =>
-                        void saveProjectPatch(ws.path, { outbound: { image: policy } })
+                      outbound={settings.projects?.[ws.path]?.outbound}
+                      onOutboundChange={(kind, policy) =>
+                        void saveProjectPatch(ws.path, { outbound: { [kind]: policy } })
                       }
                     />
                   ))

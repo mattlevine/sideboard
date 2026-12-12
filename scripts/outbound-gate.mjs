@@ -13,26 +13,48 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-export const POLICIES = new Set(['ask', 'allow', 'never']);
+const POLICIES = new Set(['ask', 'allow', 'never']);
 /** Exit code while a draft waits on the person's answer. */
 export const EXIT_WAITING = 5;
 
-/** Same strings as core `OUTBOUND_DRAFT_ASKS`. */
-export const DRAFT_ASKS = {
-  post: { header: 'Post to X', approve: 'Post', decline: "Don't post" },
-  image: { header: 'Upload image', approve: 'Upload', decline: "Don't upload" },
+/**
+ * Per kind: the ask wording (same strings as core `OUTBOUND_DRAFT_ASKS`), the
+ * gate's reasons, and `doneStatus`, the status a sent draft has.
+ */
+const DRAFT_ASKS = {
+  post: {
+    header: 'Post to X',
+    approve: 'Post',
+    decline: "Don't post",
+    never: 'Posting is set to Never for this project',
+    declined: "The person tapped Don't post",
+    doneStatus: 'posted',
+    done: 'Already posted',
+    waiting: 'Waiting for Post on Needs you',
+  },
+  image: {
+    header: 'Upload image',
+    approve: 'Upload',
+    decline: "Don't upload",
+    never: 'Image uploads are set to Never for this project',
+    declined: "The person tapped Don't upload",
+    doneStatus: 'uploaded',
+    done: 'Already uploaded',
+    waiting: 'Waiting for Upload on Needs you',
+  },
 };
 
 const DRAFT_FILES = { post: 'x-post-drafts.json', image: 'image-drafts.json' };
 
 /** Same path as core `outboundDraftsPath`. */
-export function draftsPath(kind, home = homedir()) {
+function draftsPath(kind, home = homedir()) {
   return join(home, '.sideboard', DRAFT_FILES[kind]);
 }
 
 /** Sideboard's app data directory (same rule as core `appDataDir`). */
-export function appDataDir() {
+function appDataDir() {
   const override = process.env.SIDEBOARD_APP_DATA?.trim();
   if (override) return override;
   if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'sideboard');
@@ -100,7 +122,7 @@ export function args(name, argv = process.argv) {
 }
 
 /** The project checkout: --project, or the main checkout behind this worktree. */
-export function projectPath() {
+function projectPath() {
   const given = arg('--project');
   if (given) return resolve(given);
   const { common, top } = gitPaths();
@@ -135,7 +157,21 @@ export function readDrafts(kind) {
   return parsed && typeof parsed.drafts === 'object' && parsed.drafts ? { drafts: parsed.drafts } : { drafts: {} };
 }
 
-export const writeDrafts = (kind, file) => writeJsonAtomic(draftsPath(kind), file, 0o600);
+const writeDrafts = (kind, file) => writeJsonAtomic(draftsPath(kind), file, 0o600);
+
+/**
+ * Write a pending draft unless the person already answered it (an answered
+ * draft keeps its answer). Keeps the first `createdAt`. Returns its status.
+ */
+export function upsertPendingDraft(kind, id, fields) {
+  const file = readDrafts(kind);
+  const existing = file.drafts[id];
+  if (!existing || existing.status === 'pending') {
+    file.drafts[id] = { id, ...fields, status: 'pending', createdAt: existing?.createdAt ?? new Date().toISOString() };
+    writeDrafts(kind, file);
+  }
+  return file.drafts[id].status;
+}
 
 /** Set `status` on every draft `match(draft, id)` picks, in one write. `answered` stamps answeredAt. */
 export function markDrafts(kind, match, status, { answered = false } = {}) {
@@ -150,13 +186,9 @@ export function markDrafts(kind, match, status, { answered = false } = {}) {
   if (changed) writeDrafts(kind, file);
 }
 
-/**
- * The gate before anything leaves this Mac. allow sends; never skips; ask
- * sends only an approved draft. `words` names the kind's reasons
- * (`never`, `declined`, `done`, `waiting`) and `doneStatus`, the status a sent
- * draft has (`posted`, `uploaded`).
- */
-export function outboundGate(policy, draft, words) {
+/** The gate before anything of `kind` leaves this Mac. allow sends; never skips; ask sends only an approved draft. */
+export function outboundGate(kind, policy, draft) {
+  const words = DRAFT_ASKS[kind];
   if (policy === 'allow') return { action: 'send' };
   if (policy === 'never') return { action: 'skip', reason: words.never };
   if (!draft) return { action: 'wait', reason: 'No draft. Run draft first, then ask with the payload it prints.' };
@@ -183,4 +215,31 @@ export function draftAskPayload(kind, question, approveDescription, declineDescr
       },
     ],
   };
+}
+
+/** A token-shaped string in text that would leave this Mac. */
+export function looksSecret(text) {
+  return /gh[pousr]_|github_pat_|AKIA|xox[baprs]-|(?:^|[^A-Za-z0-9])sk-|BEGIN [A-Z ]*PRIVATE KEY/i.test(text);
+}
+
+/**
+ * Run `commands[argv[2]]` when `moduleUrl` is the script node was started
+ * with. An error prints its message and exits 1; an unknown command prints usage.
+ */
+export function runCli(moduleUrl, script, commands) {
+  const entry = process.argv[1];
+  if (!entry || moduleUrl !== pathToFileURL(entry).href) return;
+  const command = process.argv[2];
+  const run = Object.hasOwn(commands, command) ? commands[command] : null;
+  if (!run) {
+    console.error(`Usage: ${script} ${Object.keys(commands).join('|')}`);
+    process.exitCode = 1;
+    return;
+  }
+  Promise.resolve()
+    .then(run)
+    .catch((error) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    });
 }

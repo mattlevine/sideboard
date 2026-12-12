@@ -29,18 +29,19 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { extname, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import {
   arg,
   args,
   draftAskPayload,
   EXIT_WAITING,
   gitPaths,
+  looksSecret,
   markDrafts,
   outboundGate,
   readDrafts,
   readPolicy,
-  writeDrafts,
+  runCli,
+  upsertPendingDraft,
 } from '../../../scripts/outbound-gate.mjs';
 
 export const IMAGES_BRANCH = 'sideboard-pr-images';
@@ -48,17 +49,9 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const CAPTION_LIMIT = 500;
 const TYPES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 
-const GATE_WORDS = {
-  never: 'Image uploads are set to Never for this project',
-  declined: "The person tapped Don't upload",
-  doneStatus: 'uploaded',
-  done: 'Already uploaded',
-  waiting: 'Waiting for Upload on Needs you',
-};
-
 /** The gate before an image reaches GitHub. allow uploads; never skips; ask uploads only an approved draft. */
 export function imageGate(policy, draft) {
-  return outboundGate(policy, draft, GATE_WORDS);
+  return outboundGate('image', policy, draft);
 }
 
 /** Same id for the same repo, PR, caption, and image bytes (in order). Any change is a new draft. */
@@ -97,10 +90,6 @@ export function commentBody(repo, commit, caption, paths) {
   return `${caption}\n\n${images.join('\n\n')}\n`;
 }
 
-function looksSecret(text) {
-  return /gh[pousr]_|github_pat_|AKIA|xox[baprs]-|(?:^|[^A-Za-z0-9])sk-|BEGIN [A-Z ]*PRIVATE KEY/i.test(text);
-}
-
 function originRepo() {
   try {
     return repoFromRemote(execFileSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
@@ -131,7 +120,8 @@ function imageArgs(command) {
     }
     if (!TYPES.has(extname(path).toLowerCase())) throw new Error(`${file} is not a png, jpg, gif, or webp.`);
     if (statSync(path).size > MAX_BYTES) throw new Error(`${file} is over 10MB.`);
-    return { path, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') };
+    const bytes = readFileSync(path);
+    return { path, sha256: createHash('sha256').update(bytes).digest('hex'), bytes };
   });
   const id = imageDraftId(repo, pr, caption, images.map((i) => i.sha256));
   return { pr: Number(pr), caption, images, repo, id, ...readPolicy('image') };
@@ -142,26 +132,19 @@ function print(value) {
 }
 
 function draft() {
-  const ctx = imageArgs('draft');
-  const { pr, caption, images, repo, id, policy, project } = ctx;
-  if (policy === 'never') return print({ pr, policy, project, action: 'skipped', reason: GATE_WORDS.never });
-  if (policy === 'allow') return print({ pr, policy, project, next: 'upload' });
-  const file = readDrafts('image');
-  const existing = file.drafts[id];
-  if (!existing || existing.status === 'pending') {
-    file.drafts[id] = {
-      id,
-      pr,
-      repo,
-      caption,
-      images,
-      worktreePath: gitPaths().top || process.cwd(),
-      status: 'pending',
-      createdAt: existing?.createdAt ?? new Date().toISOString(),
-    };
-    writeDrafts('image', file);
+  const { pr, caption, images, repo, id, policy, project } = imageArgs('draft');
+  if (policy !== 'ask') {
+    const gate = imageGate(policy, null);
+    if (gate.action === 'skip') return print({ pr, policy, project, action: 'skipped', reason: gate.reason });
+    return print({ pr, policy, project, next: 'upload' });
   }
-  const status = file.drafts[id].status;
+  const status = upsertPendingDraft('image', id, {
+    pr,
+    repo,
+    caption,
+    images: images.map(({ path, sha256 }) => ({ path, sha256 })),
+    worktreePath: gitPaths().top || process.cwd(),
+  });
   print({
     pr,
     policy,
@@ -191,7 +174,7 @@ function gateFor(ctx) {
 function check() {
   const ctx = imageArgs('check');
   const { gate } = gateFor(ctx);
-  if (gate.action !== 'wait') print({ pr: ctx.pr, policy: ctx.policy, draft: ctx.id, action: gate.action, ...(gate.reason ? { reason: gate.reason } : {}) });
+  if (gate.action !== 'wait') print({ pr: ctx.pr, policy: ctx.policy, draft: ctx.id, action: gate.action, reason: gate.reason });
 }
 
 function gh(argv, input) {
@@ -220,7 +203,7 @@ function branchHead(repo) {
 function pushImages(repo, pr, images) {
   const entries = images.map((image) => {
     const blob = ghApi('POST', `repos/${repo}/git/blobs`, {
-      content: readFileSync(image.path).toString('base64'),
+      content: image.bytes.toString('base64'),
       encoding: 'base64',
     });
     return { path: branchPath(pr, image.sha256, image.path), mode: '100644', type: 'blob', sha: blob.sha };
@@ -270,23 +253,4 @@ function skip() {
 
 const COMMANDS = { policy: () => print(readPolicy('image')), draft, check, upload, skip };
 
-function isMain() {
-  const entry = process.argv[1];
-  return Boolean(entry) && import.meta.url === pathToFileURL(entry).href;
-}
-
-if (isMain()) {
-  const command = process.argv[2];
-  const run = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : null;
-  if (!run) {
-    console.error(`Usage: upload.mjs ${Object.keys(COMMANDS).join('|')}`);
-    process.exitCode = 1;
-  } else {
-    try {
-      run();
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
-  }
-}
+runCli(import.meta.url, 'upload.mjs', COMMANDS);

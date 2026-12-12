@@ -14,6 +14,7 @@ import { isOrchestratorThread } from '../store/global-workspace.js';
 import { connectedOrchestrator } from '../orchestrator/orchestrator-ancestor.js';
 import {
   computerUseEnabled,
+  loadAppSettings,
   resolveProjectOutboundPolicy,
   type GithubGitAuthMode,
   type IssueSource,
@@ -192,14 +193,16 @@ export function formatWorktreeDirective(
   lines.push(
     '- Sideboard git buttons send short phrases ("Commit and push.", "Ready for review.", "Merge PR.", …) with their meaning attached — act on them without asking. A named goal includes the watch-fix-push playbook.',
   );
+  // One settings read for the post setting and computer use.
+  const settings = loadAppSettings();
   if (existsSync(join(worktree, '.claude/skills/announce-on-x/SKILL.md'))) {
     // Follows the project's post setting, like the merge prompt; post.mjs enforces it.
-    lines.push(`- ${announceAfterMerge(resolveProjectOutboundPolicy('post', repo), 'a merge')}`);
+    lines.push(`- ${announceAfterMerge(resolveProjectOutboundPolicy('post', repo, settings), 'a merge')}`);
   }
   lines.push(
     '',
     formatDevAccessHint(opts?.activeRuns) ?? 'Dev app: start it with `run_dev_script`.',
-    formatComputerUseHint(computerUseEnabled()),
+    formatComputerUseHint(computerUseEnabled(settings)),
     'Repo listeners: `/repo-listeners` (always available).',
     '',
   );

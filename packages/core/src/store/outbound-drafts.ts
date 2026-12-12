@@ -64,6 +64,12 @@ function draftQuestion(draft: PostDraft | ImageDraft): string {
   return ('text' in draft ? draft.text : draft.caption) ?? '';
 }
 
+/** Every image a draft would send, in order. A post has at most one. */
+export function outboundDraftImages(draft: PostDraft | ImageDraft): string[] {
+  if ('images' in draft) return draft.images.map((i) => i.path);
+  return draft.image ? [draft.image] : [];
+}
+
 export function readOutboundDrafts<K extends OutboundDraftKind>(
   kind: K,
   path = outboundDraftsPath(kind),

@@ -6,18 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
 import {
   DEFAULT_OUTBOUND_POLICY,
-  IMAGE_DRAFT_APPROVE,
-  IMAGE_DRAFT_DECLINE,
-  IMAGE_DRAFT_HEADER,
+  OUTBOUND_DRAFT_ASKS,
   OUTBOUND_KINDS,
-  isImageDraftAsk,
-  isPostDraftAsk,
   outboundDraftAnswer,
+  outboundDraftAskKind,
   normalizeOutboundPolicies,
-  postDraftAnswer,
-  POST_DRAFT_APPROVE,
-  POST_DRAFT_DECLINE,
-  POST_DRAFT_HEADER,
+  type PostDraftAskQuestion,
 } from './outbound-autonomy.js';
 import {
   findPendingOutboundDraft,
@@ -32,14 +26,22 @@ const UPLOAD_MJS = resolve(__dirname, '../../../../.claude/skills/pr-images/uplo
 const postDraftsPath = (home?: string) => outboundDraftsPath('post', home);
 const readPostDrafts = (path: string) => readOutboundDrafts('post', path);
 const findPendingPostDraft = (text: string, path: string) => findPendingOutboundDraft('post', text, path);
+const { post: POST, image: IMAGE } = OUTBOUND_DRAFT_ASKS;
+const isPostDraftAsk = (q: PostDraftAskQuestion[]) => outboundDraftAskKind(q) === 'post';
+const isImageDraftAsk = (q: PostDraftAskQuestion[]) => outboundDraftAskKind(q) === 'image';
+/** The answer to a post ask only. */
+const postDraftAnswer = (q: PostDraftAskQuestion[], message: string) => {
+  const got = outboundDraftAnswer(q, message);
+  return got?.kind === 'post' ? got.answer : null;
+};
 
 function askFor(text: string) {
   return [
     {
-      header: POST_DRAFT_HEADER,
+      header: POST.header,
       question: text,
       multiSelect: false,
-      options: [{ label: POST_DRAFT_APPROVE }, { label: POST_DRAFT_DECLINE }],
+      options: [{ label: POST.approve }, { label: POST.decline }],
     },
   ];
 }
@@ -260,10 +262,10 @@ describe('post.mjs follows the setting', () => {
 function imageAsk(caption: string) {
   return [
     {
-      header: IMAGE_DRAFT_HEADER,
+      header: IMAGE.header,
       question: caption,
       multiSelect: false,
-      options: [{ label: IMAGE_DRAFT_APPROVE }, { label: IMAGE_DRAFT_DECLINE }],
+      options: [{ label: IMAGE.approve }, { label: IMAGE.decline }],
     },
   ];
 }
