@@ -8,6 +8,8 @@ import {
   getGitHubIssue,
   listGitHubIssueCommentsSince,
   listGitHubProjects,
+  parseGitHubIssueNumber,
+  resolveGitHubIssueRepo,
   updateGitHubIssue,
 } from '../integrations/github-issues.js';
 import { cursorIssuesUnavailableReason, listGitHubIssues } from '../integrations/issues.js';
@@ -20,6 +22,16 @@ import {
 } from './issue-list.js';
 import { formatGitHubIssuePayload, mcpIssueIncludeSchema } from './issue-payload.js';
 import { REVIEW_WRITE_RULE } from './review-write-rule.js';
+import { resolveNotifyCallerThread } from '../orchestrator/notify-orchestrator.js';
+import { resolveProjectOutboundPolicy } from '../store/app-settings.js';
+import type { OutboundPolicy } from '../store/outbound-autonomy.js';
+import {
+  commentGate,
+  markCommentPosted,
+  type CommentGateResult,
+  type CommentInput,
+} from '../store/outbound-drafts.js';
+import type { Thread } from '../types/thread.js';
 
 function text(payload: unknown, isError = false) {
   return mcpJson(payload, isError);
@@ -36,6 +48,46 @@ function fail(err: unknown) {
 async function cursorIssueBlock(repoPath: string | undefined): Promise<string | null> {
   const cwd = await resolveRepoRoot((repoPath ?? '').trim() || process.cwd());
   return cursorIssuesUnavailableReason(cwd);
+}
+
+const COMMENT_NEXT: Record<Exclude<CommentGateResult['action'], 'send'>, string> = {
+  refuse: 'Nothing was posted. Tell the person why in one line.',
+  ask: 'Nothing was posted. Call ask_user with askUser exactly as returned, then stop. When the person answers, call this tool again with the same id and body.',
+};
+
+/** The calling Sideboard chat, or null outside one (an app outside Sideboard). */
+function callerThread(): Thread | null {
+  try {
+    return resolveNotifyCallerThread();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Post a PR or issue comment through the autonomy dial (the project's `post`
+ * setting; `commentGate` in `outbound-drafts.ts`). Allow, a typed comment, and
+ * an approved draft call `send` and return its result unchanged; otherwise
+ * nothing is sent and the result says why (and, under ask, what to ask).
+ */
+export async function postCommentThroughGate(
+  comment: CommentInput,
+  send: () => Promise<unknown>,
+  opts: {
+    repoPath?: string;
+    thread?: Thread | null;
+    policy?: OutboundPolicy;
+    home?: string;
+  } = {},
+) {
+  const thread = opts.thread === undefined ? callerThread() : opts.thread;
+  const project = thread?.repoPath?.trim() || (await resolveRepoRoot(opts.repoPath?.trim() || process.cwd()));
+  const policy = opts.policy ?? resolveProjectOutboundPolicy('post', project);
+  const gate = commentGate({ policy, comment, worktreePath: thread?.worktreePath, home: opts.home });
+  if (gate.action !== 'send') return text({ posted: false, ...gate, next: COMMENT_NEXT[gate.action] });
+  const sent = await send();
+  if (gate.draft) markCommentPosted(gate.draft, opts.home);
+  return text(sent);
 }
 
 const repoPathSchema = z
@@ -179,7 +231,13 @@ export function registerGithubIssueTools(server: McpServer): void {
       try {
         const blocked = await cursorIssueBlock(repoPath);
         if (blocked) throw new Error(blocked);
-        return text(await commentGitHubIssue({ id, body }, { repoPath }));
+        const number = parseGitHubIssueNumber(id);
+        const { slug } = await resolveGitHubIssueRepo(repoPath);
+        return await postCommentThroughGate(
+          { service: 'github', target: `${slug ?? ''}#${number}`, pr: number, repo: slug ?? '', body },
+          () => commentGitHubIssue({ id, body }, { repoPath }),
+          { repoPath },
+        );
       } catch (err) {
         return fail(err);
       }

@@ -6,8 +6,11 @@ import { pickedAnswerLines } from '../plan/ask-user.js';
  *
  * `post` and `image` are enforced, by `.claude/skills/announce-on-x/post.mjs`
  * and `.claude/skills/pr-images/upload.mjs`, which read the same settings
- * file and draft files. `merge` is enforced by the worktree `merge_gate` tool
- * (`merge-gate.ts`). See `docs/system/safety.md`, "The autonomy dial".
+ * file and draft files. `post` also covers PR and issue comments from the
+ * `github_comment`, `linear_comment`, and `abletime_comment` tools
+ * (`commentGate` in `outbound-drafts.ts`). `merge` is enforced by the worktree
+ * `merge_gate` tool (`merge-gate.ts`). See `docs/system/safety.md`, "The
+ * autonomy dial".
  *
  * Pure: the renderer imports this through `@sideboard/outbound-autonomy`.
  * Draft file IO is in `outbound-drafts.ts`.
@@ -75,14 +78,17 @@ export function outboundPolicyFor(
 /**
  * The ask_user wording that marks a draft for each enforced kind. The skill
  * scripts print the same payloads: `announce-on-x/post.mjs` (post) and
- * `pr-images/upload.mjs` (image); the `merge_gate` tool prints merge's. The
- * question is the exact text (the post, the image caption, or the merge
- * line), so the answer can find its draft. `label` is the Needs you row's kind.
+ * `pr-images/upload.mjs` (image); the `merge_gate` tool prints merge's, and the
+ * comment tools print comment's. The question is the exact text (the post,
+ * the image caption, the merge line, or the comment), so the answer can find
+ * its draft. `label` is the Needs you row's kind. A comment is a `post` under
+ * the dial; its own header keeps its row apart from a post to X.
  */
 export const OUTBOUND_DRAFT_ASKS = {
   post: { label: 'Post', header: 'Post to X', approve: 'Post', decline: "Don't post" },
   image: { label: 'Image', header: 'Upload image', approve: 'Upload', decline: "Don't upload" },
   merge: { label: 'Merge', header: 'Merge PR', approve: 'Merge', decline: "Don't merge" },
+  comment: { label: 'Comment', header: 'Post comment', approve: 'Post', decline: "Don't post" },
 } as const;
 
 export type OutboundDraftKind = keyof typeof OUTBOUND_DRAFT_ASKS;
@@ -101,17 +107,26 @@ export type MergeDraftFacts = {
   checks: MergeChecks | null;
 };
 
+/** Where a comment draft goes. */
+export const COMMENT_SERVICES = { github: 'GitHub', linear: 'Linear', abletime: 'AbleTime' } as const;
+export type CommentService = keyof typeof COMMENT_SERVICES;
+
+/** A comment's destination: the service, and `owner/repo#12` or a ticket (`ENG-123`). */
+export type CommentTarget = { service: CommentService; target: string };
+
 /**
  * What a Needs you row shows for a pending draft: the PR, the repo, and each
  * image as a worktree path (`outside` when it is not under the draft's
  * worktree, so it is not read; `missing` when the file is gone). A merge
- * draft has no images and carries `merge`.
+ * draft has no images and carries `merge`; a comment draft carries `comment`
+ * (`pr` is the GitHub issue or PR number, 0 for a ticket).
  */
 export type OutboundDraftView = {
   pr: number;
   repo: string;
   images: Array<{ path: string; missing?: boolean; outside?: boolean }>;
   merge?: MergeDraftFacts;
+  comment?: CommentTarget;
 };
 
 /** `posted` and `uploaded` are written by the skill scripts once the draft went out. */
@@ -164,4 +179,34 @@ export function outboundDraftAnswer(
   if (picked === ask.approve) return { kind, answer: 'approved' };
   if (picked === ask.decline) return { kind, answer: 'declined' };
   return null;
+}
+
+// ── A comment the person typed ─────────────────────────────────────────────
+
+/** Whitespace-insensitive, so a reflowed paste is the same comment. */
+export function normalizeCommentText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+const QUOTED = [/"([^"]+)"/g, /“([^”]+)”/g, /`([^`\n]+)`/g, /```[^\n]*\n([\s\S]*?)```/g];
+
+/**
+ * The comments a person's message could be typing, normalized: the whole
+ * message, what follows a colon ("comment on #12: Thanks, fixed"), each quoted
+ * or fenced span, and a `>` blockquote. A comment tool posts without asking
+ * only when its body is exactly one of these, so "ok" in "ok merge it" is not
+ * a typed comment, and an agent's own wording always asks.
+ */
+export function typedCommentCandidates(message: string): string[] {
+  const text = message.trim();
+  if (!text) return [];
+  const out = new Set<string>([text]);
+  for (const m of text.matchAll(/:\s+/g)) out.add(text.slice(m.index! + m[0].length));
+  for (const re of QUOTED) for (const m of text.matchAll(re)) out.add(m[1]!);
+  const quote = text
+    .split('\n')
+    .filter((line) => /^\s*>/.test(line))
+    .map((line) => line.replace(/^\s*>\s?/, ''));
+  if (quote.length) out.add(quote.join('\n'));
+  return [...out].map(normalizeCommentText).filter(Boolean);
 }
