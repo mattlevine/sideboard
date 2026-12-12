@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { HOVER_CARD_ATTR } from '../lib/use-hover-intent';
 import { useOverlayEscape } from '../lib/use-overlay-escape';
@@ -77,8 +77,6 @@ export function MarkdownImage({
     };
   }, [src, threadId, filePath, nearViewport]);
 
-  useOverlayEscape(Boolean(expanded), () => setExpanded(false));
-
   if (!resolvedSrc) {
     // Observed until near the viewport; a missing file stays this invisible marker.
     return worktreeFile ? <span ref={pendingRef} className="md-image-pending" aria-hidden /> : null;
@@ -92,35 +90,11 @@ export function MarkdownImage({
     return image;
   }
 
-  const overlay =
-    expanded &&
-    typeof document !== 'undefined' &&
-    createPortal(
-      <div
-        className="md-image-overlay"
-        {...{ [HOVER_CARD_ATTR]: '' }}
-        role="presentation"
-        onClick={() => setExpanded(false)}
-      >
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={label}
-          className="md-image-dialog"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="md-image-close"
-            onClick={() => setExpanded(false)}
-          >
-            Close
-          </button>
-          <div className="md-image-dialog-body">{image}</div>
-        </div>
-      </div>,
-      document.body,
-    );
+  const overlay = expanded ? (
+    <ImageOverlay label={label} onClose={() => setExpanded(false)}>
+      <div className="md-image-dialog-body">{image}</div>
+    </ImageOverlay>
+  ) : null;
 
   return (
     <>
@@ -154,6 +128,47 @@ export function MarkdownImage({
       ) : null}
       {overlay}
     </>
+  );
+}
+
+/**
+ * Full-size image dialog over the app (also ProofPanel's before/after compare).
+ * Escape, a backdrop click, or Close dismisses it.
+ */
+export function ImageOverlay({
+  label,
+  onClose,
+  className,
+  children,
+}: {
+  label: string;
+  onClose: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  useOverlayEscape(true, onClose);
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div
+      className="md-image-overlay"
+      {...{ [HOVER_CARD_ATTR]: '' }}
+      role="presentation"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        className={className ? `md-image-dialog ${className}` : 'md-image-dialog'}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button type="button" className="md-image-close" onClick={onClose}>
+          Close
+        </button>
+        {children}
+      </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -212,6 +212,7 @@ const api: IpcApi = {
   createPrStack: (input) => ipcRenderer.invoke('createPrStack', input),
   getPrDetails: (threadRef) => ipcRenderer.invoke('getPrDetails', threadRef),
   listFiles: (threadRef) => ipcRenderer.invoke('listFiles', threadRef),
+  listEvidence: (threadRef) => ipcRenderer.invoke('listEvidence', threadRef),
   statPath: (threadRef, relativePath) =>
     ipcRenderer.invoke('statPath', threadRef, relativePath),
   readFile: (threadRef, relativePath, tail) =>

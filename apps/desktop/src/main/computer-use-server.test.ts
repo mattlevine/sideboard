@@ -1,8 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { postComputerUseBridge, readComputerUseBridge } from '@sideboard-ai/core';
+import {
+  fetchComputerUseWindow,
+  postComputerUseBridge,
+  readComputerUseBridge,
+  type ComputerUseWindow,
+} from '@sideboard-ai/core';
 import { closeComputerUseBridge, listenComputerUseBridge } from './computer-use-server';
 
 const dirs: string[] = [];
@@ -24,6 +30,9 @@ describe('computer use bridge server', () => {
         },
         async capturePng() {
           return { png: Buffer.from('not-a-png-but-long-enough!!'), scale: 2 };
+        },
+        async captureWindowPng() {
+          throw new Error('not in this test');
         },
       },
       file,
@@ -59,6 +68,9 @@ describe('computer use bridge server', () => {
         async capturePng() {
           return { png: Buffer.from('not-a-png-but-long-enough!!'), scale: 1 };
         },
+        async captureWindowPng() {
+          throw new Error('not in this test');
+        },
       },
       file,
     );
@@ -66,5 +78,50 @@ describe('computer use bridge server', () => {
     writeFileSync(file, JSON.stringify(other), { mode: 0o600 });
     closeComputerUseBridge(running, file);
     expect(readComputerUseBridge(file)).toEqual(other);
+  });
+
+  it('captures one window and rejects a bad window', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cu-server-'));
+    dirs.push(dir);
+    const file = join(dir, 'computer-use-bridge.json');
+    const asked: ComputerUseWindow[] = [];
+    const running = await listenComputerUseBridge(
+      {
+        postEvent() {},
+        async capturePng() {
+          throw new Error('full display is not used here');
+        },
+        async captureWindowPng(win) {
+          asked.push(win);
+          return { png: Buffer.from('window-png-bytes-long-enough!!'), scale: 2 };
+        },
+      },
+      file,
+    );
+    const win = { id: 4242, x: 10, y: 20, width: 800, height: 600 };
+    const shot = await fetchComputerUseWindow(win, file);
+    expect(asked).toEqual([win]);
+    expect(shot?.scale).toBe(2);
+    expect(shot?.png.toString()).toBe('window-png-bytes-long-enough!!');
+    await expect(fetchComputerUseWindow({ ...win, id: 0 }, file)).rejects.toThrow('invalid window');
+    closeComputerUseBridge(running, file);
+  });
+
+  it('falls back when the app has no window endpoint', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cu-server-'));
+    dirs.push(dir);
+    const file = join(dir, 'computer-use-bridge.json');
+    const server = createServer((_req, res) => {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not found' }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    writeFileSync(file, JSON.stringify({ port, token: 't'.repeat(32) }), { mode: 0o600 });
+    expect(
+      await fetchComputerUseWindow({ id: 1, x: 0, y: 0, width: 10, height: 10 }, file),
+    ).toBeNull();
+    server.close();
   });
 });

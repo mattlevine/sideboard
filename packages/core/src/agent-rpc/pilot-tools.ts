@@ -1,4 +1,9 @@
-import { COMPUTER_USE_DESCRIPTION } from '../computer-use/computer-use.js';
+import {
+  COMPUTER_USE_ACTIONS,
+  COMPUTER_USE_CAPTURE_FIELDS,
+  COMPUTER_USE_DESCRIPTION,
+} from '../computer-use/computer-use.js';
+import { EVIDENCE_SIDES } from '../computer-use/evidence.js';
 import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
 import { AgentRpcClient } from './client.js';
 import {
@@ -101,7 +106,7 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
     properties: {
       action: {
         type: 'string',
-        enum: ['screenshot', 'click', 'type', 'key', 'scroll'],
+        enum: [...COMPUTER_USE_ACTIONS],
       },
       x: { type: 'number', description: 'Screen x in points, not PNG pixels' },
       y: { type: 'number', description: 'Screen y in points, not PNG pixels' },
@@ -114,6 +119,13 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
       },
       dx: { type: 'number', description: 'Horizontal scroll in points. Positive is right' },
       dy: { type: 'number', description: 'Vertical scroll in points. Positive is down' },
+      evidence: {
+        type: 'string',
+        enum: [...EVIDENCE_SIDES],
+        description: COMPUTER_USE_CAPTURE_FIELDS.evidence,
+      },
+      label: { type: 'string', description: COMPUTER_USE_CAPTURE_FIELDS.label },
+      window: { type: 'string', description: COMPUTER_USE_CAPTURE_FIELDS.window },
     },
     required: ['action'],
   },

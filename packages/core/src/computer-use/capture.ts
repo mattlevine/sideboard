@@ -1,0 +1,180 @@
+import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { isAbsolute, join, sep } from 'node:path';
+import { promisify } from 'node:util';
+import { z } from 'zod';
+import { parseComputerUseWindow, type ComputerUseWindow } from './bridge.js';
+import type { ComputerUseResult, ComputerUseRunner } from './computer-use.js';
+import {
+  EVIDENCE_SIDES,
+  evidenceFile,
+  isEvidenceSide,
+  latestPairBefore,
+  type EvidenceSide,
+} from './evidence.js';
+import { pngPointSize, pointGeometry } from './png.js';
+
+const execFileAsync = promisify(execFile);
+
+/** Default `window` for capture: the process name of a dev Electron app. */
+const CAPTURE_DEFAULT_OWNER = 'Electron';
+
+/** Schema fields `capture` adds, shared by every harness's computer_use. */
+export const COMPUTER_USE_CAPTURE_FIELDS = {
+  evidence: 'before or after (capture). before: the surface before you edit it. after: once the change is exercised',
+  label: 'capture: short kebab-case name of the surface under test. A before and an after with the same label pair up',
+  window: 'capture: process name of the app under test. Default Electron (dev Electron app). Simulator for the phone',
+} as const;
+
+/** The capture fields as zod, for the MCP tool and the Claude SDK hook. */
+export const COMPUTER_USE_CAPTURE_ZOD = {
+  evidence: z.enum(EVIDENCE_SIDES).optional().describe(COMPUTER_USE_CAPTURE_FIELDS.evidence),
+  label: z.string().optional().describe(COMPUTER_USE_CAPTURE_FIELDS.label),
+  window: z.string().optional().describe(COMPUTER_USE_CAPTURE_FIELDS.window),
+};
+
+/** A window `findWindow` picked: its id and bounds, plus what tells a person which one it is. */
+export type FoundWindow = ComputerUseWindow & {
+  title: string;
+  pid: number;
+  /** Executable of the owning process, when known. A dev Electron runs from its worktree. */
+  appPath?: string;
+};
+
+function captureMessage(side: EvidenceSide, label: string): string {
+  const next =
+    side === 'before'
+      ? `Make the change, exercise it, then capture evidence after with label ${label}.`
+      : 'The person sees this pair side by side in the Proof tab.';
+  return `${next} Read the PNG to check it shows the surface. It stays under .context/ and is never committed.`;
+}
+
+/** Point size of a capture already on disk, or null when it cannot be read. */
+function pngGeometryOf(file: string): { width: number; height: number } | null {
+  try {
+    return pointGeometry(pngPointSize(readFileSync(file)));
+  } catch {
+    return null;
+  }
+}
+
+/** `computer_use` capture: one window, tagged before or after, under `.context/evidence/`. */
+export async function performCapture(opts: {
+  cwd: string;
+  input: Record<string, unknown>;
+  runner: ComputerUseRunner;
+  now?: number;
+}): Promise<ComputerUseResult> {
+  const rec = opts.input;
+  if (!isEvidenceSide(rec.evidence)) {
+    return { ok: false, error: 'capture requires evidence before or after' };
+  }
+  const owner =
+    typeof rec.window === 'string' && rec.window.trim()
+      ? rec.window.trim().slice(0, 80)
+      : CAPTURE_DEFAULT_OWNER;
+  const win = await opts.runner.findWindow(owner);
+  if (!win) {
+    return {
+      ok: false,
+      error: `No on-screen ${owner} window. Start the app under test, bring its window forward, or pass window (its process name).`,
+    };
+  }
+  if (!isAbsolute(opts.cwd)) return { ok: false, error: 'capture needs the worktree path' };
+  const file = evidenceFile(opts.cwd, rec.label, rec.evidence, opts.now ?? Date.now());
+  const geo = pointGeometry(await opts.runner.captureWindow(win, file.absolute));
+  const before =
+    rec.evidence === 'after' ? await latestPairBefore(opts.cwd, file.label) : null;
+  const beforeGeo = before ? pngGeometryOf(join(opts.cwd, before.path)) : null;
+  const beforeSize =
+    beforeGeo && (beforeGeo.width !== geo.width || beforeGeo.height !== geo.height)
+      ? { width: beforeGeo.width, height: beforeGeo.height }
+      : undefined;
+  const otherApp =
+    owner === CAPTURE_DEFAULT_OWNER && win.appPath && !win.appPath.startsWith(opts.cwd + sep)
+      ? win.appPath
+      : undefined;
+  const notes = [
+    beforeSize &&
+      `This after is ${geo.width}×${geo.height} pt but its before was ${beforeSize.width}×${beforeSize.height} pt: check both show the same window, or retake.`,
+    otherApp &&
+      `That Electron app runs from ${otherApp}, not this worktree, so it may be another worktree's Dev app. Bring yours forward and retake.`,
+  ].filter(Boolean);
+  const title = win.title || 'untitled';
+  return {
+    ok: true,
+    action: 'capture',
+    path: file.relative,
+    evidence: rec.evidence,
+    label: file.label,
+    windowTitle: win.title,
+    ...(beforeSize ? { beforeSize } : {}),
+    width: geo.width,
+    height: geo.height,
+    scale: geo.scale,
+    message: [
+      `Saved only the ${owner} window "${title}" (${geo.width}×${geo.height} pt) as ${rec.evidence} evidence for ${file.label}.`,
+      ...notes,
+      captureMessage(rec.evidence, file.label),
+    ].join(' '),
+  };
+}
+
+/**
+ * JXA: frontmost on-screen, layer-0 window of one process name, as JSON.
+ * CGWindowListCopyWindowInfo lists front to back. Owner names and bounds do
+ * not need screen recording permission.
+ */
+const FIND_WINDOW_JXA = `ObjC.import('CoreGraphics');
+ObjC.import('Foundation');
+function run(argv) {
+  const owner = argv[0];
+  const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0));
+  for (let i = 0; i < list.count; i++) {
+    const w = list.objectAtIndex(i);
+    if (ObjC.unwrap(w.objectForKey('kCGWindowOwnerName')) !== owner) continue;
+    if (ObjC.unwrap(w.objectForKey('kCGWindowLayer')) !== 0) continue;
+    const b = w.objectForKey('kCGWindowBounds');
+    const width = Math.round(ObjC.unwrap(b.objectForKey('Width')));
+    const height = Math.round(ObjC.unwrap(b.objectForKey('Height')));
+    if (width < 120 || height < 80) continue;
+    return JSON.stringify({ id: ObjC.unwrap(w.objectForKey('kCGWindowNumber')), x: Math.round(ObjC.unwrap(b.objectForKey('X'))), y: Math.round(ObjC.unwrap(b.objectForKey('Y'))), width: width, height: height, title: ObjC.unwrap(w.objectForKey('kCGWindowName')) || '', pid: ObjC.unwrap(w.objectForKey('kCGWindowOwnerPID')) });
+  }
+  return '';
+}`;
+
+export function parseFoundWindow(stdout: string): FoundWindow | null {
+  const text = stdout.trim();
+  if (!text) return null;
+  try {
+    const raw = JSON.parse(text) as Record<string, unknown>;
+    const win = parseComputerUseWindow(raw);
+    if (!win) return null;
+    const title = typeof raw.title === 'string' ? raw.title.slice(0, 200) : '';
+    const pid = typeof raw.pid === 'number' && Number.isInteger(raw.pid) ? raw.pid : 0;
+    return { ...win, title, pid };
+  } catch {
+    return null;
+  }
+}
+
+/** Frontmost window of `owner`, with the owning executable's path. */
+export async function macosFindWindow(owner: string): Promise<FoundWindow | null> {
+  const { stdout } = await execFileAsync('osascript', [
+    '-l',
+    'JavaScript',
+    '-e',
+    FIND_WINDOW_JXA,
+    owner,
+  ]);
+  const win = parseFoundWindow(String(stdout));
+  if (!win || win.pid <= 0) return win;
+  try {
+    // comm is the full executable path on macOS.
+    const ps = await execFileAsync('ps', ['-o', 'comm=', '-p', String(win.pid)]);
+    const appPath = String(ps.stdout).trim();
+    return appPath ? { ...win, appPath } : win;
+  } catch {
+    return win;
+  }
+}

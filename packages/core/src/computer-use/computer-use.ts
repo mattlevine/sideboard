@@ -6,17 +6,35 @@ import { promisify } from 'node:util';
 import {
   cgScrollWheels,
   fetchComputerUseScreenshot,
+  fetchComputerUseWindow,
   postComputerUseBridge,
   type ComputerUseInput,
+  type ComputerUseWindow,
 } from './bridge.js';
+import { macosFindWindow, performCapture, type FoundWindow } from './capture.js';
+import type { EvidenceSide } from './evidence.js';
+import { pngPointSize, pointGeometry, type ScreenshotCapture } from './png.js';
+
+export {
+  COMPUTER_USE_CAPTURE_FIELDS,
+  COMPUTER_USE_CAPTURE_ZOD,
+  parseFoundWindow,
+  type FoundWindow,
+} from './capture.js';
+export { pngPointSize, pointGeometry, type ScreenshotCapture } from './png.js';
 
 const execFileAsync = promisify(execFile);
 
 export const COMPUTER_USE_OFF =
   'Computer use is off. Turn it on in Settings → Advanced.';
 
+export const COMPUTER_USE_ACTIONS = ['screenshot', 'capture', 'click', 'type', 'key', 'scroll'] as const;
+
+/** `screenshot, capture, click, type, key, or scroll`. */
+export const COMPUTER_USE_ACTIONS_TEXT = `${COMPUTER_USE_ACTIONS.slice(0, -1).join(', ')}, or ${COMPUTER_USE_ACTIONS.at(-1)}`;
+
 export const COMPUTER_USE_DESCRIPTION =
-  'Drive this Mac to test an app you started. Off unless Settings → Advanced → Computer use is on. action is screenshot, click, type, key, or scroll. screenshot writes a PNG of the main display under the worktree .context/cli/ and returns that path plus point width, height, and scale. That PNG is the full display and can show private windows: never commit it, attach it to a pull request, upload it, or post it as is. A window-only image comes from screencapture -x -o -l <windowId> (id from CGWindowListCopyWindowInfo). Read the image. x and y are screen points from the top-left of that image, not PNG pixels: divide a pixel by scale. click and scroll use those points. scroll posts a wheel event at the point (positive dx is right, positive dy is down). type sends text. key is one key (return, tab, escape, arrows, delete, or one character) with optional modifiers command, shift, option, control. Use it to check behavior and visual design (hierarchy, alignment, spacing, type, contrast, fit with the surrounding surface). preview=window means the Electron window, not a browser tab. Clicks, typing, scrolling, and screenshots are posted by Sideboard after macOS allows Sideboard to control this Mac and record the screen. Do not drive an app you did not start for this test.';
+  'Drive this Mac to test an app you started. Off unless Settings → Advanced → Computer use is on. action is screenshot, capture, click, type, key, or scroll. screenshot writes a PNG of the main display under the worktree .context/cli/ and returns that path plus point width, height, and scale. That PNG is the full display and can show private windows: never commit it, attach it to a pull request, upload it, or post it as is. capture is proof for a UI change: it saves only the frontmost window of the app under test (window is its process name, default Electron for a dev Electron app; Simulator for the phone) to .context/evidence/, tagged evidence before or after, and the person sees each before/after pair side by side in the Proof tab. On a UI change, capture evidence before once the app shows the surface, before you edit it, and capture evidence after once the change is built and exercised, with the same short label (the surface, e.g. review-tab) for both. Several labels per turn are fine. A retake replaces the open side. Bring that app forward first. Read the image. x and y are screen points from the top-left of the screenshot, not PNG pixels: divide a pixel by scale. A capture image is the window, not the screen, so do not click from its pixels. click and scroll use those points. scroll posts a wheel event at the point (positive dx is right, positive dy is down). type sends text. key is one key (return, tab, escape, arrows, delete, or one character) with optional modifiers command, shift, option, control. Use it to check behavior and visual design (hierarchy, alignment, spacing, type, contrast, fit with the surrounding surface). preview=window means the Electron window, not a browser tab. Clicks, typing, scrolling, and screenshots are posted by Sideboard after macOS allows Sideboard to control this Mac and record the screen. Do not drive an app you did not start for this test.';
 
 const KEY_CODES: Record<string, number> = {
   return: 36,
@@ -40,17 +58,12 @@ export function macKeyCode(key: string): number | null {
   return code === undefined ? null : code;
 }
 
-const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-export type ScreenshotCapture = {
-  pixelWidth: number;
-  pixelHeight: number;
-  /** PNG pixels per screen point (1 on a non-Retina display, 2 on a typical Mac). */
-  scale: number;
-};
-
 export type ComputerUseRunner = {
   screenshot: (file: string) => Promise<ScreenshotCapture>;
+  /** Frontmost on-screen window of this process name, or null. */
+  findWindow: (owner: string) => Promise<FoundWindow | null>;
+  /** Write a PNG of only that window. */
+  captureWindow: (win: ComputerUseWindow, file: string) => Promise<ScreenshotCapture>;
   runAppleScript: (script: string) => Promise<void>;
   scroll: (x: number, y: number, dx: number, dy: number) => Promise<void>;
   /**
@@ -65,6 +78,12 @@ export type ComputerUseResult =
       ok: true;
       action: string;
       path?: string;
+      evidence?: EvidenceSide;
+      label?: string;
+      /** capture: the window's title, so a capture of the wrong window is noticeable. */
+      windowTitle?: string;
+      /** capture after: the before's point size, when it differs from this capture. */
+      beforeSize?: { width: number; height: number };
       width?: number;
       height?: number;
       scale?: number;
@@ -100,52 +119,6 @@ export function modifierClause(modifiers: string[]): string {
   });
   if (!downs.length) return '';
   return ` using {${downs.join(', ')}}`;
-}
-
-/**
- * Pixel size and backing scale from a PNG `screencapture` wrote.
- * pHYs in pixels-per-meter becomes scale = dpi / 72. Missing pHYs is scale 1.
- */
-export function pngPointSize(bytes: Buffer): ScreenshotCapture {
-  if (bytes.length < 24 || !bytes.subarray(0, 8).equals(PNG_SIG)) {
-    throw new Error('screenshot is not a PNG');
-  }
-  let pixelWidth = 0;
-  let pixelHeight = 0;
-  let scale = 1;
-  let offset = 8;
-  while (offset + 8 <= bytes.length) {
-    const length = bytes.readUInt32BE(offset);
-    const type = bytes.toString('ascii', offset + 4, offset + 8);
-    const data = offset + 8;
-    if (data + length > bytes.length) break;
-    if (type === 'IHDR' && length >= 8) {
-      pixelWidth = bytes.readUInt32BE(data);
-      pixelHeight = bytes.readUInt32BE(data + 4);
-    } else if (type === 'pHYs' && length >= 9 && bytes[data + 8] === 1) {
-      const ppm = bytes.readUInt32BE(data);
-      if (ppm > 0) scale = (ppm * 0.0254) / 72;
-    } else if (type === 'IEND') {
-      break;
-    }
-    offset = data + length + 4;
-  }
-  if (pixelWidth <= 0 || pixelHeight <= 0) throw new Error('screenshot PNG has no size');
-  return { pixelWidth, pixelHeight, scale };
-}
-
-export function pointGeometry(info: ScreenshotCapture): {
-  width: number;
-  height: number;
-  scale: number;
-} {
-  const raw = info.scale > 0 && Number.isFinite(info.scale) ? info.scale : 1;
-  const scale = Math.round(raw * 100) / 100;
-  return {
-    width: Math.round(info.pixelWidth / scale),
-    height: Math.round(info.pixelHeight / scale),
-    scale,
-  };
 }
 
 /**
@@ -232,6 +205,7 @@ export async function performComputerUse(opts: {
         message: screenshotMessage(geo.width, geo.height, geo.scale),
       };
     }
+    if (action === 'capture') return await performCapture({ ...opts, input: rec });
     if (action === 'click') {
       const x = finite(rec.x);
       const y = finite(rec.y);
@@ -303,7 +277,7 @@ export async function performComputerUse(opts: {
         message: `Scrolled at ${px}, ${py} by ${sdx}, ${sdy}. Positive dx is right, positive dy is down.`,
       };
     }
-    return { ok: false, error: 'action must be screenshot, click, type, key, or scroll' };
+    return { ok: false, error: `action must be ${COMPUTER_USE_ACTIONS_TEXT}` };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { ok: false, error: message };
@@ -317,16 +291,30 @@ export function formatComputerUseHint(enabled: boolean): string {
   return 'Computer use is on. Screenshot returns scale; x and y are screen points (divide a PNG pixel by scale). Scroll is a wheel event at that point.';
 }
 
+/** Write the desktop app's PNG, or fall back to `screencapture <args> <file>`. */
+async function savePng(
+  file: string,
+  via: { png: Buffer; scale: number } | null,
+  screencaptureArgs: string[],
+): Promise<ScreenshotCapture> {
+  if (via) {
+    writeFileSync(file, via.png);
+    return { ...pngPointSize(via.png), scale: via.scale };
+  }
+  await execFileAsync('screencapture', [...screencaptureArgs, file]);
+  return pngPointSize(readFileSync(file));
+}
+
 export const macosComputerUseRunner: ComputerUseRunner = {
   async screenshot(file) {
-    const via = await fetchComputerUseScreenshot();
-    if (via) {
-      writeFileSync(file, via.png);
-      const info = pngPointSize(via.png);
-      return { ...info, scale: via.scale > 0 ? via.scale : info.scale };
-    }
-    await execFileAsync('screencapture', ['-x', '-m', file]);
-    return pngPointSize(readFileSync(file));
+    return savePng(file, await fetchComputerUseScreenshot(), ['-x', '-m']);
+  },
+  findWindow: macosFindWindow,
+  async captureWindow(win, file) {
+    const { id, x, y, width, height } = win;
+    const via = await fetchComputerUseWindow({ id, x, y, width, height });
+    // -o drops the window shadow. -l is only that window, even when another covers it.
+    return savePng(file, via, ['-x', '-o', '-l', String(id)]);
   },
   async runAppleScript(script) {
     await execFileAsync('osascript', ['-e', script]);

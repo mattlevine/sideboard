@@ -208,7 +208,7 @@ import {
   renameManagedAccount,
   importAgentDoneCustomSound,
   clearAgentDoneCustomSoundFile,
-  readAgentDoneCustomSound,
+  readAgentDoneCustomSound, threadEvidence,
   AGENT_DONE_CUSTOM_SOUND_EXTENSIONS,
   type AdvancedAppSettings,
   type AgentKind,
@@ -1599,6 +1599,7 @@ function registerIpc(): void {
   ipcMain.handle('createPrStack', (_e, input) => orch.createPrStack(input));
   ipcMain.handle('getPrDetails', (_e, ref: string) => orch.getPrDetails(ref));
   ipcMain.handle('listFiles', (_e, ref: string) => orch.listFiles(ref));
+  ipcMain.handle('listEvidence', (_e, ref: string) => threadEvidence(orch.getThread(ref), ref));
   ipcMain.handle('statPath', (_e, ref: string, relativePath: string) =>
     orch.statPath(ref, relativePath),
   );

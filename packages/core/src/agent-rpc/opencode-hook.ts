@@ -5,6 +5,8 @@ import {
   PILOT_TOOL_DESCRIPTIONS,
   PILOT_TOOL_SCHEMAS,
 } from './pilot-tools.js';
+import { COMPUTER_USE_ACTIONS, COMPUTER_USE_CAPTURE_FIELDS } from '../computer-use/computer-use.js';
+import { EVIDENCE_SIDES } from '../computer-use/evidence.js';
 import { holdElapsedJobResult } from './hold.js';
 import {
   AGENT_RPC_CALL_GUARD_MS,
@@ -133,7 +135,7 @@ export const SideboardRpc = async (ctx) => {
       computer_use: tool({
         description: ${JSON.stringify(PILOT_TOOL_DESCRIPTIONS.computer_use)},
         args: {
-          action: tool.schema.enum(["screenshot", "click", "type", "key", "scroll"]),
+          action: tool.schema.enum(${JSON.stringify(COMPUTER_USE_ACTIONS)}),
           x: tool.schema.number().optional().describe("Screen x in points, not PNG pixels"),
           y: tool.schema.number().optional().describe("Screen y in points, not PNG pixels"),
           text: opt("Text to type"),
@@ -141,6 +143,9 @@ export const SideboardRpc = async (ctx) => {
           modifiers: tool.schema.array(tool.schema.string()).optional().describe("command, shift, option, control"),
           dx: tool.schema.number().optional().describe("Horizontal scroll in points. Positive is right"),
           dy: tool.schema.number().optional().describe("Vertical scroll in points. Positive is down"),
+          evidence: tool.schema.enum(${JSON.stringify(EVIDENCE_SIDES)}).optional().describe(${JSON.stringify(COMPUTER_USE_CAPTURE_FIELDS.evidence)}),
+          label: opt(${JSON.stringify(COMPUTER_USE_CAPTURE_FIELDS.label)}),
+          window: opt(${JSON.stringify(COMPUTER_USE_CAPTURE_FIELDS.window)}),
         },
         async execute(args) {
           return job("computer.act", args)

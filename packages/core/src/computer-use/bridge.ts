@@ -156,17 +156,66 @@ export async function postComputerUseBridge(
   return true;
 }
 
-/** PNG bytes from the desktop app, or null when the bridge is not running. */
-export async function fetchComputerUseScreenshot(
-  file = computerUseBridgePath(),
+/**
+ * PNG bytes and backing scale from a bridge endpoint. Null when the bridge is
+ * not running, or it is an older app without that endpoint (404): the caller
+ * falls back to `screencapture`.
+ */
+async function fetchBridgePng(
+  path: string,
+  init: RequestInit,
+  empty: string,
+  file: string,
 ): Promise<{ png: Buffer; scale: number } | null> {
   const info = readComputerUseBridge(file);
   if (!info) return null;
-  const res = await bridgeFetch(info, '/v1/screenshot', { method: 'POST' });
-  if (!res) return null;
+  const res = await bridgeFetch(info, path, init);
+  if (!res || res.status === 404) return null;
   if (!res.ok) throw new Error(await bridgeError(res));
   const png = Buffer.from(await res.arrayBuffer());
-  if (png.length < 24) throw new Error('screen capture was empty');
+  if (png.length < 24) throw new Error(empty);
   const header = Number(res.headers.get('x-sideboard-scale'));
   return { png, scale: Number.isFinite(header) && header > 0 ? header : 1 };
+}
+
+/** PNG bytes of the main display from the desktop app, or null when the bridge is not running. */
+export function fetchComputerUseScreenshot(
+  file = computerUseBridgePath(),
+): Promise<{ png: Buffer; scale: number } | null> {
+  return fetchBridgePng('/v1/screenshot', { method: 'POST' }, 'screen capture was empty', file);
+}
+
+export type ComputerUseWindow = {
+  /** CGWindowID. */
+  id: number;
+  /** Bounds in screen points. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+/** PNG bytes of one window from the desktop app, or null (see `fetchBridgePng`). */
+export function fetchComputerUseWindow(
+  win: ComputerUseWindow,
+  file = computerUseBridgePath(),
+): Promise<{ png: Buffer; scale: number } | null> {
+  return fetchBridgePng(
+    '/v1/window',
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(win) },
+    'window capture was empty',
+    file,
+  );
+}
+
+export function parseComputerUseWindow(value: unknown): ComputerUseWindow | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  const id = intIn(rec.id, 1, 2 ** 31 - 1);
+  const x = intIn(rec.x, -20000, 20000);
+  const y = intIn(rec.y, -20000, 20000);
+  const width = intIn(rec.width, 1, 20000);
+  const height = intIn(rec.height, 1, 20000);
+  if (id === null || x === null || y === null || width === null || height === null) return null;
+  return { id, x, y, width, height };
 }

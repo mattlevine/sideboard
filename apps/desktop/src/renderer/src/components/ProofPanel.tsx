@@ -1,0 +1,143 @@
+import { useState } from 'react';
+import type { EvidencePair, EvidenceShot } from '@sideboard-ai/core';
+import { relativeAge } from '../lib/chat-preview-model';
+import { ImageOverlay, MarkdownImage } from './MarkdownImage';
+
+/** `review-tab` → `Review tab`. */
+export function proofLabel(label: string): string {
+  const words = label.replace(/-+/g, ' ').trim();
+  if (!words) return 'Window';
+  return words[0].toUpperCase() + words.slice(1);
+}
+
+const SIDES = [
+  ['Before', 'before'],
+  ['After', 'after'],
+] as const;
+
+/** One side of a pair. With `onCompare` it is a thumbnail button that opens the pair large. */
+function ProofShot({
+  side,
+  shot,
+  threadId,
+  label,
+  onCompare,
+}: {
+  side: string;
+  shot: EvidenceShot | null;
+  threadId: string;
+  label: string;
+  onCompare?: () => void;
+}) {
+  const image = shot ? (
+    <MarkdownImage
+      src={shot.path}
+      alt={`${label}, ${side.toLowerCase()}`}
+      threadId={threadId}
+      expand={false}
+    />
+  ) : null;
+  return (
+    <figure className={`proof-shot${shot ? '' : ' is-missing'}`}>
+      <figcaption className="proof-shot-side">{side}</figcaption>
+      {!image ? (
+        <div className="proof-shot-empty">Not captured yet</div>
+      ) : onCompare ? (
+        <button
+          type="button"
+          className="proof-shot-open"
+          title={`Compare ${label} before and after`}
+          onClick={onCompare}
+        >
+          {image}
+        </button>
+      ) : (
+        image
+      )}
+    </figure>
+  );
+}
+
+/**
+ * Before/after captures of the window under test (`computer_use` capture), newest pair
+ * first. Images load from the worktree through `readFile`, like chat images. A click
+ * opens the pair large, side by side. Nothing here leaves the Mac.
+ */
+export function ProofPanel({
+  pairs,
+  threadId,
+  now = Date.now(),
+}: {
+  pairs: EvidencePair[];
+  threadId: string;
+  now?: number;
+}) {
+  const [comparing, setComparing] = useState<EvidencePair | null>(null);
+  if (pairs.length === 0) {
+    return (
+      <div className="empty changes-git-empty proof-empty">
+        <p>No before and after captures yet</p>
+        <span className="thread-meta">
+          On a UI change, the agent captures the app window before it edits and after the
+          change runs. Each pair shows here.
+        </span>
+      </div>
+    );
+  }
+  const compareLabel = comparing ? proofLabel(comparing.label) : '';
+  return (
+    <div className="proof-panel">
+      {pairs.map((pair) => {
+        const label = proofLabel(pair.label);
+        const compare = () => setComparing(pair);
+        return (
+          <section key={(pair.before ?? pair.after)?.path} className="proof-pair">
+            <header className="proof-pair-head">
+              <span className="proof-pair-label">{label}</span>
+              <span className="proof-pair-age">
+                {relativeAge(new Date(pair.at).toISOString(), now)}
+              </span>
+              <button type="button" className="proof-pair-compare" onClick={compare}>
+                Compare
+              </button>
+            </header>
+            <div className="proof-pair-grid">
+              {SIDES.map(([side, key]) => (
+                <ProofShot
+                  key={key}
+                  side={side}
+                  shot={pair[key]}
+                  threadId={threadId}
+                  label={label}
+                  onCompare={compare}
+                />
+              ))}
+            </div>
+          </section>
+        );
+      })}
+      {comparing ? (
+        <ImageOverlay
+          label={`${compareLabel}, before and after`}
+          className="proof-compare"
+          onClose={() => setComparing(null)}
+        >
+          <header className="proof-compare-head">
+            <span className="proof-pair-label">{compareLabel}</span>
+          </header>
+          <div className="proof-compare-grid">
+            {SIDES.map(([side, key]) => (
+              <ProofShot
+                key={key}
+                side={side}
+                shot={comparing[key]}
+                threadId={threadId}
+                label={compareLabel}
+              />
+            ))}
+          </div>
+        </ImageOverlay>
+      ) : null}
+    </div>
+  );
+}

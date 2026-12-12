@@ -1,9 +1,16 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { desktopCapturer, screen, shell, systemPreferences } from 'electron';
 import {
   computerUseBridgePath,
   computerUseEnabled,
+  pngPointSize,
   readComputerUseBridge,
   type ComputerUseInput,
+  type ComputerUseWindow,
 } from '@sideboard-ai/core';
 import { postComputerUseEvent } from './cg-events';
 import {
@@ -39,10 +46,16 @@ function promptComputerUseAccess(opts: { accessibility: boolean; screen: boolean
   }
 }
 
-async function captureMainDisplay(): Promise<{ png: Buffer; scale: number }> {
+const execFileAsync = promisify(execFile);
+
+function requireScreenAccess(): void {
   if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
     throw new Error(ALLOW_SCREEN);
   }
+}
+
+async function captureMainDisplay(): Promise<{ png: Buffer; scale: number }> {
+  requireScreenAccess();
   const display = screen.getPrimaryDisplay();
   const scale = display.scaleFactor > 0 ? display.scaleFactor : 1;
   const width = Math.max(1, Math.round(display.size.width * scale));
@@ -55,6 +68,25 @@ async function captureMainDisplay(): Promise<{ png: Buffer; scale: number }> {
   const png = source?.thumbnail.toPNG();
   if (!png || png.length < 24) throw new Error(ALLOW_SCREEN);
   return { png, scale };
+}
+
+/**
+ * Only the window under test: `screencapture -l` of that one window, run by
+ * this app so it records under Sideboard's screen permission. The PNG's pHYs
+ * carries the backing scale.
+ */
+async function captureWindow(win: ComputerUseWindow): Promise<{ png: Buffer; scale: number }> {
+  requireScreenAccess();
+  const dir = await mkdtemp(join(tmpdir(), 'sideboard-window-'));
+  try {
+    const file = join(dir, 'window.png');
+    await execFileAsync('screencapture', ['-x', '-o', '-l', String(win.id), file]);
+    const png = await readFile(file);
+    if (png.length < 24) throw new Error(ALLOW_SCREEN);
+    return { png, scale: pngPointSize(png).scale };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 function postEvent(event: ComputerUseInput): void {
@@ -97,7 +129,11 @@ export function syncComputerUseBridge(opts: { accessibility: boolean; screen: bo
   starting = anotherAppIsPosting()
     .then((busy) => {
       if (busy || gen !== generation) return null;
-      return listenComputerUseBridge({ postEvent, capturePng: captureMainDisplay });
+      return listenComputerUseBridge({
+        postEvent,
+        capturePng: captureMainDisplay,
+        captureWindowPng: captureWindow,
+      });
     })
     .then((bridge) => {
       starting = null;

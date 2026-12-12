@@ -5,13 +5,17 @@ import { dirname } from 'node:path';
 import {
   computerUseBridgePath,
   parseComputerUseInput,
+  parseComputerUseWindow,
   readComputerUseBridge,
   type ComputerUseInput,
+  type ComputerUseWindow,
 } from '@sideboard-ai/core';
 
 export type ComputerUseBridgeHandlers = {
   postEvent: (event: ComputerUseInput) => void;
   capturePng: () => Promise<{ png: Buffer; scale: number }>;
+  /** One window only (before/after evidence). */
+  captureWindowPng: (win: ComputerUseWindow) => Promise<{ png: Buffer; scale: number }>;
 };
 
 export type RunningComputerUseBridge = { server: Server; port: number };
@@ -39,6 +43,11 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(body));
+}
+
+function sendPng(res: ServerResponse, shot: { png: Buffer; scale: number }): void {
+  res.writeHead(200, { 'content-type': 'image/png', 'x-sideboard-scale': String(shot.scale) });
+  res.end(shot.png);
 }
 
 /**
@@ -98,12 +107,16 @@ async function handle(
       return;
     }
     if (req.url === '/v1/screenshot') {
-      const shot = await handlers.capturePng();
-      res.writeHead(200, {
-        'content-type': 'image/png',
-        'x-sideboard-scale': String(shot.scale),
-      });
-      res.end(shot.png);
+      sendPng(res, await handlers.capturePng());
+      return;
+    }
+    if (req.url === '/v1/window') {
+      const win = parseComputerUseWindow(JSON.parse(await readBody(req, 2000)) as unknown);
+      if (!win) {
+        sendJson(res, 400, { error: 'invalid window' });
+        return;
+      }
+      sendPng(res, await handlers.captureWindowPng(win));
       return;
     }
     if (req.url !== '/v1/event') {
