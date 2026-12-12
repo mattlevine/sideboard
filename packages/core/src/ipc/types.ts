@@ -39,6 +39,7 @@ import type {
   ClaudeHarnessSettings,
   CliAgentKind,
   DefaultsSettingsPatch,
+  ProjectProfilePatch,
   GithubGitAuthMode,
   IssueSource,
 } from '../store/app-settings.js';
@@ -204,7 +205,7 @@ export interface IpcApi
   updateDefaultsSettings(patch: DefaultsSettingsPatch): Promise<PublicAppSettings>;
   updateProjectProfileSettings(
     repoPath: string,
-    patch: { notes?: string | null; reviewLabel?: string | null },
+    patch: ProjectProfilePatch,
   ): Promise<PublicAppSettings>;
   /** Machine-global GitHub status via `gh`. */
   getGitHubStatus(): Promise<GitHubStatus>;
@@ -295,6 +296,14 @@ export interface IpcApi
   getChatPreview(idOrRef: string): Promise<import('../threads/chat-preview.js').ChatPreviewFields | null>;
   /** Needs you card: worktree path of the latest turn's last tool image, never bytes. `missing` when deleted. */
   getChatTurnImage(idOrRef: string): Promise<{ path: string; missing?: boolean } | null>;
+  /**
+   * The pending post draft a "Post to X" ask shows: its PR and image (a
+   * worktree path, read through `readFile`). Null when post.mjs never drafted it.
+   */
+  getPostDraft(
+    idOrRef: string,
+    text: string,
+  ): Promise<{ pr: number; image?: { path: string; missing?: boolean } } | null>;
   getRuntime(): Promise<OrchestratorRuntime>;
   setMaxConcurrent(n: number): Promise<void>;
   createThread(input: CreateThreadInput): Promise<Thread>;

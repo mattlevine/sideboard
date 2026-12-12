@@ -1,7 +1,23 @@
+import type { OutboundPolicy } from '../store/outbound-autonomy.js';
 import type { GitForge } from './remote-forge.js';
 
-const ANNOUNCE_AFTER_MERGE =
-  'After that merge to the default branch succeeds, follow `.claude/skills/announce-on-x/SKILL.md` (`/announce-on-x`) before the turn ends. Post or skip each pull request that merge landed on the default branch. Do not schedule a catch-up.';
+const ANNOUNCE_SKILL = '`.claude/skills/announce-on-x/SKILL.md` (`/announce-on-x`)';
+
+/**
+ * What a default-branch merge says about announcing, per the project's post
+ * setting (the autonomy dial). Ask is the default: nothing reaches X until
+ * the person taps Post on the draft. post.mjs enforces the same setting.
+ */
+export function announceAfterMerge(policy: OutboundPolicy = 'ask'): string {
+  switch (policy) {
+    case 'allow':
+      return `After that merge to the default branch succeeds, follow ${ANNOUNCE_SKILL} before the turn ends. Posting is set to Allow for this project. Post or skip each pull request that merge landed on the default branch. Do not schedule a catch-up.`;
+    case 'never':
+      return `Posting to X is set to Never for this project. Do not draft or post. After that merge to the default branch succeeds, record a skip for each pull request it landed (\`node .claude/skills/announce-on-x/post.mjs skip --pr <n> --reason "posting set to never"\`). Do not schedule a catch-up.`;
+    case 'ask':
+      return `After that merge to the default branch succeeds, follow ${ANNOUNCE_SKILL} before the turn ends. Posting is set to Ask for this project: write each post, run \`post.mjs draft\`, and call \`ask_user\` with the payload it prints, so the person sees the exact post with Post and Don't post. Do not post until they tap Post. Do not schedule a catch-up.`;
+  }
+}
 
 /** Canonical git prompts the desktop buttons and orchestration `ask_git` send. */
 
@@ -193,6 +209,8 @@ export function expandCanonicalGitRequest(
     worktreePath?: string | null;
     /** Caller checks the worktree. This module stays free of node:fs so the renderer can import it. */
     hasAnnounceSkill?: boolean;
+    /** The project's post setting (Settings → Projects). Omitted = ask. */
+    postPolicy?: OutboundPolicy;
   },
 ): string {
   const trimmed = prompt.trim();
@@ -243,7 +261,7 @@ export function expandCanonicalGitRequest(
     (!base || isMainishPrBase(base)) &&
     opts?.hasAnnounceSkill
   ) {
-    expansion = `${expansion} ${ANNOUNCE_AFTER_MERGE}`;
+    expansion = `${expansion} ${announceAfterMerge(opts.postPolicy)}`;
   }
   if (expansionPushes(action, trimmed)) expansion = withPushReview(expansion);
   return `${trimmed}\n\n(Sideboard git request — do not ask for clarification: ${expansion})`;

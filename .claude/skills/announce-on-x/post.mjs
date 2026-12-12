@@ -4,12 +4,23 @@
  * Reads X_API_KEY, X_API_KEY_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET
  * from the environment. Never prints those values.
  *
+ * Follows the project's post setting (Settings → Projects, the autonomy dial):
+ * ask (default) posts only a draft the person approved with Post on Needs you,
+ * allow posts, never records a skip. The draft file is shared with core
+ * (`packages/core/src/store/post-drafts.ts`); keep the two in step.
+ *
  *   node .claude/skills/announce-on-x/post.mjs status
+ *   node .claude/skills/announce-on-x/post.mjs policy
  *   node .claude/skills/announce-on-x/post.mjs init
+ *   node .claude/skills/announce-on-x/post.mjs draft --pr 123 --text "..." [--image file.png]
  *   node .claude/skills/announce-on-x/post.mjs skip --pr 123 --reason "ci only"
- *   node .claude/skills/announce-on-x/post.mjs post --pr 123 --text "..." [--image file.png]
+ *   node .claude/skills/announce-on-x/post.mjs post --pr 123 --text "..." [--image file.png] [--dry-run]
+ *
+ * --project <checkout> names the project when the cwd is not inside it.
+ * --dry-run applies the gate and prints what would post. Nothing reaches X.
  */
-import { createHmac, randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
   closeSync,
   fstatSync,
@@ -23,11 +34,19 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const LEDGER_PATH = join(homedir(), '.sideboard', 'x-announced.json');
 const LOCK_PATH = join(homedir(), '.sideboard', 'x-announce.lock');
+const DRAFTS_PATH = join(homedir(), '.sideboard', 'x-post-drafts.json');
+/** Same strings as `packages/core/src/store/outbound-autonomy.ts`. */
+export const POST_DRAFT_HEADER = 'Post to X';
+export const POST_DRAFT_APPROVE = 'Post';
+export const POST_DRAFT_DECLINE = "Don't post";
+const POLICIES = new Set(['ask', 'allow', 'never']);
+/** Exit code while a draft waits on Post. */
+export const EXIT_WAITING = 5;
 const DEFAULT_REPO = 'mattlevine/sideboard';
 const EXPECTED_USERNAME = 'sideboard_build';
 export const LOCK_MS = 2 * 60 * 1000;
@@ -100,6 +119,141 @@ export function shipNoteText(text) {
     throw new Error(`Post is ${length} characters. Keep it at or under ${POST_LIMIT}.`);
   }
   return note;
+}
+
+
+/** Sideboard's app data directory (same rule as core `appDataDir`). */
+export function appDataDir(env = process.env, platform = process.platform) {
+  const override = env.SIDEBOARD_APP_DATA?.trim();
+  if (override) return override;
+  if (platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'sideboard');
+  if (platform === 'win32') return join(env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'sideboard');
+  return join(homedir(), '.local', 'share', 'sideboard');
+}
+
+function trimSlash(path) {
+  return String(path ?? '').trim().replace(/\/+$/, '');
+}
+
+/** The project's post setting. Same match as core `findProjectProfileKey`; unset = ask. */
+export function postPolicyFrom(settings, projectPath) {
+  const projects = settings?.projects;
+  const want = trimSlash(projectPath);
+  if (!want || !projects || typeof projects !== 'object') return 'ask';
+  let best = null;
+  let bestLen = 0;
+  for (const key of Object.keys(projects)) {
+    const stored = trimSlash(key);
+    if (!stored) continue;
+    if ((stored === want || want.startsWith(`${stored}/`)) && stored.length > bestLen) {
+      best = key;
+      bestLen = stored.length;
+    }
+  }
+  const policy = best ? projects[best]?.outbound?.post : null;
+  return POLICIES.has(policy) ? policy : 'ask';
+}
+
+function git(args) {
+  try {
+    return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+}
+
+/** The project checkout: --project, or the main checkout behind this worktree. */
+function projectPath() {
+  const given = arg('--project');
+  if (given) return resolve(given);
+  const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (common && basename(common) === '.git') return dirname(common);
+  return git(['rev-parse', '--show-toplevel']) || process.cwd();
+}
+
+function readPolicy() {
+  const project = projectPath();
+  let settings = null;
+  try {
+    settings = JSON.parse(readFileSync(join(appDataDir(), 'settings.json'), 'utf8'));
+  } catch {
+    settings = null;
+  }
+  return { policy: postPolicyFrom(settings, project), project };
+}
+
+/** Same id as core `postDraftId`: PR, exact text, and image bytes. */
+export function postDraftId(pr, text, imageSha256) {
+  return createHash('sha256')
+    .update(`${String(pr)}\n${String(text).trim()}\n${imageSha256 ?? ''}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
+function imageSha(image) {
+  return image ? createHash('sha256').update(readFileSync(image)).digest('hex') : null;
+}
+
+export function readDrafts(path = DRAFTS_PATH) {
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8'));
+    if (parsed && typeof parsed.drafts === 'object' && parsed.drafts) return { drafts: parsed.drafts };
+  } catch {
+    // missing or unreadable
+  }
+  return { drafts: {} };
+}
+
+function writeDrafts(file, path = DRAFTS_PATH) {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+function setDraftStatus(id, status) {
+  const file = readDrafts();
+  const draft = file.drafts[id];
+  if (!draft) return;
+  file.drafts[id] = { ...draft, status, answeredAt: draft.answeredAt ?? new Date().toISOString() };
+  writeDrafts(file);
+}
+
+/**
+ * The gate before anything reaches X. Mirrors core `postGate`.
+ * allow posts; never skips; ask posts only an approved draft.
+ */
+export function postGate(policy, draft) {
+  if (policy === 'allow') return { action: 'post' };
+  if (policy === 'never') return { action: 'skip', reason: 'Posting is set to Never for this project' };
+  if (!draft) return { action: 'wait', reason: 'No draft. Run draft first, then ask with the payload it prints.' };
+  if (draft.status === 'approved') return { action: 'post' };
+  if (draft.status === 'declined') return { action: 'skip', reason: "The person tapped Don't post" };
+  if (draft.status === 'posted') return { action: 'skip', reason: 'Already posted' };
+  if (draft.status === 'skipped') return { action: 'skip', reason: 'Already skipped' };
+  return { action: 'wait', reason: 'Waiting for Post on Needs you' };
+}
+
+/** The ask_user payload that shows the exact post with Post and Don't post. */
+export function postAskPayload(pr, text, hasImage) {
+  return {
+    questions: [
+      {
+        header: POST_DRAFT_HEADER,
+        question: text,
+        multiSelect: false,
+        options: [
+          {
+            label: POST_DRAFT_APPROVE,
+            description: hasImage
+              ? `Posts this text and the image to @${EXPECTED_USERNAME} for PR #${pr}.`
+              : `Posts this text to @${EXPECTED_USERNAME} for PR #${pr}.`,
+          },
+          { label: POST_DRAFT_DECLINE, description: `Records a skip for PR #${pr}.` },
+        ],
+      },
+    ],
+  };
 }
 
 function arg(name) {
@@ -353,22 +507,104 @@ async function post() {
   return withLock(() => postWithinLock());
 }
 
-async function postWithinLock() {
+/** Validate --pr / --text / --image / --repo the same way for draft and post. */
+function noteArgs(command) {
   const pr = arg('--pr');
   const text = arg('--text');
   const image = arg('--image');
   const repo = arg('--repo') || DEFAULT_REPO;
-  if (!pr || !/^\d+$/.test(pr)) throw new Error('post requires --pr <number>');
-  if (!text?.trim()) throw new Error('post requires --text');
+  if (!pr || !/^\d+$/.test(pr)) throw new Error(`${command} requires --pr <number>`);
+  if (!text?.trim()) throw new Error(`${command} requires --text`);
   if (repo !== DEFAULT_REPO) throw new Error(`Refusing to announce ${repo}. This account is for ${DEFAULT_REPO}.`);
   if (looksSecret(text)) throw new Error('Refusing to post. The text looks like it contains a token.');
-
   const full = shipNoteText(text);
+  const imagePath = image ? resolve(image) : null;
+  const sha = imagePath ? imageSha(imagePath) : null;
+  return { pr, full, imagePath, sha, id: postDraftId(pr, full, sha) };
+}
+
+function draft() {
+  return withLock(() => draftWithinLock());
+}
+
+function draftWithinLock() {
+  const { pr, full, imagePath, sha, id } = noteArgs('draft');
+  const { policy, project } = readPolicy();
+  const prior = readLedger().prs?.[pr];
+  if (prior?.action === 'posted') {
+    console.log(JSON.stringify({ ok: true, already: true, pr: Number(pr), ...prior }));
+    return;
+  }
+  if (policy === 'never') {
+    remember(pr, { action: 'skipped', reason: 'posting set to never' });
+    console.log(JSON.stringify({ ok: true, pr: Number(pr), policy, project, action: 'skipped', reason: 'posting set to never' }));
+    return;
+  }
+  if (policy === 'allow') {
+    console.log(JSON.stringify({ ok: true, pr: Number(pr), policy, project, next: 'post' }));
+    return;
+  }
+  const file = readDrafts();
+  const existing = file.drafts[id];
+  if (!existing || existing.status === 'pending') {
+    file.drafts[id] = {
+      id,
+      pr: Number(pr),
+      repo: DEFAULT_REPO,
+      text: full,
+      ...(imagePath ? { image: imagePath, imageSha256: sha } : {}),
+      worktreePath: git(['rev-parse', '--show-toplevel']) || process.cwd(),
+      status: 'pending',
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+    };
+    writeDrafts(file);
+  }
+  const status = file.drafts[id].status;
+  console.log(
+    JSON.stringify({
+      ok: true,
+      pr: Number(pr),
+      policy,
+      project,
+      draft: id,
+      status,
+      next:
+        status === 'pending'
+          ? "Call ask_user with askUser exactly as printed. Then run post with the same --pr, --text, and --image if the answer is Post, or skip if it is Don't post."
+          : `This draft is already ${status}. Run post with the same arguments.`,
+      askUser: postAskPayload(pr, full, Boolean(imagePath)),
+    }),
+  );
+}
+
+async function postWithinLock() {
+  const { pr, full, imagePath: image, id } = noteArgs('post');
+  const dryRun = process.argv.includes('--dry-run');
 
   const ledger = readLedger();
   const prior = ledger.prs?.[pr];
   if (prior?.action === 'posted') {
     console.log(JSON.stringify({ ok: true, already: true, pr: Number(pr), ...prior }));
+    return;
+  }
+
+  const { policy, project } = readPolicy();
+  const gate = postGate(policy, readDrafts().drafts[id] ?? null);
+  if (gate.action === 'wait') {
+    console.error(`${gate.reason} (PR #${pr}, draft ${id}, posting set to Ask for ${project}).`);
+    process.exitCode = EXIT_WAITING;
+    return;
+  }
+  if (gate.action === 'skip') {
+    if (!dryRun) {
+      if (prior?.action !== 'skipped') remember(pr, { action: 'skipped', reason: gate.reason });
+      if (readDrafts().drafts[id]?.status === 'declined') setDraftStatus(id, 'skipped');
+    }
+    console.log(JSON.stringify({ ok: true, pr: Number(pr), policy, action: 'skipped', reason: gate.reason, ...(dryRun ? { dryRun: true } : {}) }));
+    return;
+  }
+  if (dryRun) {
+    console.log(JSON.stringify({ ok: true, dryRun: true, pr: Number(pr), policy, draft: id, wouldPost: full, ...(image ? { image } : {}) }));
     return;
   }
 
@@ -403,6 +639,7 @@ async function postWithinLock() {
   if (!tweetId) throw new Error('X accepted the post but returned no tweet id.');
   const url = `https://x.com/${EXPECTED_USERNAME}/status/${tweetId}`;
   remember(pr, { action: 'posted', tweetId, url });
+  if (readDrafts().drafts[id]) setDraftStatus(id, 'posted');
   console.log(JSON.stringify({ ok: true, pr: Number(pr), tweetId, url, text: full }));
 }
 
@@ -421,6 +658,15 @@ function skipWithinLock() {
     return;
   }
   remember(pr, { action: 'skipped', reason: reason.trim() });
+  const file = readDrafts();
+  let changed = false;
+  for (const d of Object.values(file.drafts)) {
+    if (String(d.pr) === pr && (d.status === 'pending' || d.status === 'declined')) {
+      d.status = 'skipped';
+      changed = true;
+    }
+  }
+  if (changed) writeDrafts(file);
   console.log(JSON.stringify({ ok: true, pr: Number(pr), action: 'skipped', reason: reason.trim() }));
 }
 
@@ -443,6 +689,10 @@ function status() {
   console.log(JSON.stringify({ ok: true, path: LEDGER_PATH, ...ledger }));
 }
 
+function printPolicy() {
+  console.log(JSON.stringify({ ok: true, ...readPolicy() }));
+}
+
 async function printWhoami() {
   const me = await whoami();
   console.log(JSON.stringify({ ok: true, ...me }));
@@ -459,6 +709,10 @@ if (isMain()) {
   const run =
     command === 'status'
       ? status
+      : command === 'policy'
+        ? printPolicy
+        : command === 'draft'
+          ? draft
       : command === 'whoami'
         ? printWhoami
         : command === 'init'
@@ -469,7 +723,7 @@ if (isMain()) {
             ? post
             : null;
   if (!run) {
-    console.error('Usage: post.mjs status|whoami|init|skip|post');
+    console.error('Usage: post.mjs status|policy|whoami|init|draft|skip|post');
     process.exitCode = 1;
   } else {
     Promise.resolve(run()).catch((error) => {

@@ -12805,6 +12805,29 @@ body:has(.update-banner) .team-toast-stack {
   box-sizing: border-box;
 }
 
+/* A drafted post: the exact text that would reach X, set apart from the card copy. */
+.needs-you-post {
+  gap: 10px;
+}
+
+.needs-you-post-text {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.needs-you-post .needs-you-decisions {
+  max-width: 320px;
+}
+
 .needs-you-sent {
   margin: 4px 0 0;
   color: var(--muted);

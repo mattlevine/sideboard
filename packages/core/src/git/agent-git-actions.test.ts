@@ -125,9 +125,27 @@ describe('expandCanonicalGitRequest', () => {
         hasAnnounceSkill: announceSkillPresent(root),
       });
       expect(out).toMatch(/announce-on-x/);
-      expect(out).toMatch(/each pull request that merge landed/);
       expect(out).toMatch(/Do not schedule a catch-up/);
       expect(out).not.toMatch(/Post once/);
+      // Default is ask: draft, show it on Needs you, post only after Post.
+      expect(out).toMatch(/Posting is set to Ask/);
+      expect(out).toMatch(/post\.mjs draft/);
+      expect(out).toMatch(/Do not post until they tap Post/);
+      const allow = expandCanonicalGitRequest('Merge PR.', {
+        worktreePath: root,
+        hasAnnounceSkill: true,
+        postPolicy: 'allow',
+      });
+      expect(allow).toMatch(/Posting is set to Allow/);
+      expect(allow).toMatch(/each pull request that merge landed/);
+      const never = expandCanonicalGitRequest('Merge PR.', {
+        worktreePath: root,
+        hasAnnounceSkill: true,
+        postPolicy: 'never',
+      });
+      expect(never).toMatch(/set to Never/);
+      expect(never).toMatch(/post\.mjs skip/);
+      expect(never).not.toMatch(/follow `\.claude\/skills\/announce-on-x/);
       expect(expandCanonicalGitRequest('Merge PR into matt/parent.', {
         worktreePath: root,
         hasAnnounceSkill: announceSkillPresent(root),

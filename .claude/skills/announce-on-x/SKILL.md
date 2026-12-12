@@ -9,7 +9,13 @@ description: >-
 
 # Announce a merged PR on X
 
-Post to [@sideboard_build](https://x.com/sideboard_build) when a pull request merges to the default branch of `mattlevine/sideboard`. One post per pull request, or a recorded skip. Do not ask first. Do not announce any other repo.
+Post to [@sideboard_build](https://x.com/sideboard_build) when a pull request merges to the default branch of `mattlevine/sideboard`. One post per pull request, or a recorded skip. Do not announce any other repo.
+
+The project's post setting decides whether you ask first (Settings → Projects → Posting to X, the autonomy dial). It is **Ask first** unless the person changed it. `post.mjs` reads the same setting and refuses to post under Ask until the person tapped Post on that exact draft. Check it with `node .claude/skills/announce-on-x/post.mjs policy`.
+
+- **Ask first** (default): write the post, run `draft`, and call `ask_user` with the `askUser` payload it prints, unchanged. The person sees the exact text (and image) on Needs you with **Post** and **Don't post**. Stop there. When the answer is Post, run `post` with the same `--pr`, `--text`, and `--image`. When it is Don't post, run `skip`. A merge turn ends with the draft waiting; that is not a missed announce.
+- **Allow**: post without asking.
+- **Never**: do not write a post. Run `skip --reason "posting set to never"` for each pull request.
 
 The account keys `X_API_KEY`, `X_API_KEY_SECRET`, `X_ACCESS_TOKEN`, and `X_ACCESS_TOKEN_SECRET` are already in the environment (Settings → Environment, account scope). Do not print them, pass them on a command line, or copy them into the repo.
 
@@ -52,12 +58,16 @@ If you cannot capture it and a still would carry the same sentence, generate one
 
 ## Send
 
-From the repo root. The script checks the token is `@sideboard_build`, refuses a second post for the same PR, and writes `~/.sideboard/x-announced.json`. Exit code 3 means another announce holds the lock. Retry this PR in this turn after it clears. Do not schedule a later job.
+From the repo root. The script checks the token is `@sideboard_build`, refuses a second post for the same PR, and writes `~/.sideboard/x-announced.json`. Exit code 3 means another announce holds the lock. Retry this PR in this turn after it clears. Do not schedule a later job. Exit code 5 means the draft is still waiting on Post (or was never drafted): do not retry in a loop and do not work around it.
 
 ```sh
-node .claude/skills/announce-on-x/post.mjs post --pr <n> --text "<text>"
-node .claude/skills/announce-on-x/post.mjs post --pr <n> --text "<text>" --image .context/cli/<file>.png
+# Ask first: draft, then ask_user with the printed askUser payload
+node .claude/skills/announce-on-x/post.mjs draft --pr <n> --text "<text>" [--image .context/cli/<file>.png]
+# After Post (or under Allow)
+node .claude/skills/announce-on-x/post.mjs post --pr <n> --text "<text>" [--image .context/cli/<file>.png]
 ```
+
+Changing the text or the image after the person tapped Post makes a new draft; ask again. `--dry-run` applies the gate and prints what would post without touching X. Use it when testing this skill.
 
 A skip is for a merge a reader would not notice: dependency-only bumps, CI, formatting, review nits, or a release PR whose user-visible notes were already posted with their own pull requests. Say why in a few words.
 
@@ -65,4 +75,4 @@ A skip is for a merge a reader would not notice: dependency-only bumps, CI, form
 node .claude/skills/announce-on-x/post.mjs skip --pr <n> --reason "ci only"
 ```
 
-Do not skip a change to what a developer can do, see, or trust.
+Do not skip a change to what a developer can do, see, or trust, unless the person tapped Don't post or the setting is Never.

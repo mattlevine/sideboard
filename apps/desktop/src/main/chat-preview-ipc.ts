@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { ipcMain } from 'electron';
 import {
   chatPreviewFields,
+  findPendingPostDraft,
   latestTurnImagePath,
   slimThreadForUiList,
   type Orchestrator,
@@ -30,5 +31,20 @@ export function registerChatPreviewIpc(orch: Orchestrator): void {
     const path = thread && root ? latestTurnImagePath(thread.messages, root) : null;
     if (!root || !path) return null;
     return existsSync(join(root, path)) ? { path } : { path, missing: true };
+  });
+  // The draft behind a "Post to X" ask: its PR and image. The image is a path in this
+  // chat's worktree, read through `readFile`; an image outside it is not shown.
+  ipcMain.handle('getPostDraft', (_e, id: string, text: string) => {
+    const thread = typeof id === 'string' && id.trim() ? orch.getThread(id.trim()) : null;
+    if (!thread || typeof text !== 'string') return null;
+    const draft = findPendingPostDraft(text);
+    if (!draft) return null;
+    const root = (draft.worktreePath || thread.worktreePath || '').trim();
+    const image = draft.image?.trim();
+    if (!image || !root) return { pr: draft.pr };
+    const abs = isAbsolute(image) ? image : join(root, image);
+    const rel = relative(root, abs);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return { pr: draft.pr };
+    return { pr: draft.pr, image: existsSync(abs) ? { path: rel } : { path: rel, missing: true } };
   });
 }

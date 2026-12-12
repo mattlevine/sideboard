@@ -9,6 +9,18 @@ Do not weaken these without an explicit human request.
 - **Wake orchestrator on CI / review-requested** (Settings → Advanced, off by default) queues an information-only note. It does not merge, start a fix, or replace a worktree’s own CI watch. An agent cannot flip that switch. Each workspace opts in separately.
 - Landing on `main` / `master` stays blocked **except cowboy threads** (Settings → Advanced → Cowboy mode, then New chat → ⋯ → Cowboy). Cowboy land is commit+push to the default branch in the project folder — still human-only `confirm_land`, no MCP write-confirm. Archive/purge must not delete that folder.
 
+## The autonomy dial
+
+Per project and per kind of action that leaves this Mac: **ask**, **allow**, or **never** (Settings → Projects). Kinds are `merge`, `post`, `deploy`, and `image`. Every kind defaults to ask. The setting lives on the project profile in app settings (`ProjectProfileSettings.outbound`, `packages/core/src/store/outbound-autonomy.ts`); only non-default choices are written.
+
+Only **post** (the `announce-on-x` ship note) is enforced so far, and only it has a control in Settings. The other kinds are stored and resolved but not checked; add each kind's control when its gate lands.
+
+- A default-branch merge prompt (`announceAfterMerge` in `packages/core/src/git/agent-git-actions.ts`) words the announce by the project's post setting. It never tells the agent to post without asking unless the setting is Allow.
+- Under ask, `post.mjs draft` writes the draft to `~/.sideboard/x-post-drafts.json` and prints an `ask_user` payload (header `Post to X`, the exact text, options Post / Don't post). Needs you shows that ask as a Post row with the text, the draft image, and the two buttons.
+- The answer is recorded host-side: `Orchestrator.send` reads the chat's pending ask and marks the matching draft approved or declined (`recordPostDraftAnswer`, `packages/core/src/store/post-drafts.ts`). That covers the Needs you row, the chat picker, and any remote that answers through `send`.
+- `post.mjs post` reads the same settings file and draft file and posts only under Allow, or under Ask when that exact draft (PR, text, image bytes) is approved. Never records a skip. `post.mjs` cannot import core, so it mirrors the draft id, the project match, and the gate; `outbound-autonomy.test.ts` runs the script against core's files to keep them in step.
+- This is a gate for a cooperating agent, not a sandbox: the agent's shell has the X keys. The point is that the person's answer, not the merge prompt, decides whether anything is posted.
+
 ## Agents and remotes
 
 - Agents run as the local user, on this Mac’s network (corporate VPN, private git, internal APIs). Treat phone and Brightsy inbound prompts as untrusted. They must not expand into git buttons (`Merge PR.`, etc.). A peer PR merge does not inject a notice into sibling worktrees.

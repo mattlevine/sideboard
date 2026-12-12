@@ -9,6 +9,7 @@ import type {
   Autonomy,
   BrightsySession,
   CliAgentKind,
+  ProjectProfilePatch,
   PublicAppSettings,
   ThinkingEffort,
   Thread,
@@ -23,6 +24,11 @@ import {
   planHistoryAgePurge,
 } from '@sideboard/history-retention';
 import { ORCHESTRATOR_AGENT_KINDS } from '@sideboard/orchestrator-capable';
+import {
+  normalizeOutboundPolicy,
+  outboundPolicyFor,
+  type OutboundPolicy,
+} from '@sideboard/outbound-autonomy';
 import {
   AGENT_DONE_SOUND_OPTIONS,
   isAgentDoneSound,
@@ -161,11 +167,15 @@ function ProjectProfileCard({
   onReviewLabelChange,
   onReviewLabelFocus,
   onReviewLabelBlur,
+  postPolicy,
+  onPostPolicyChange,
 }: {
   workspace: Workspace;
   notesDraft: string;
   reviewLabelDraft: string;
   busy?: boolean;
+  postPolicy: OutboundPolicy;
+  onPostPolicyChange: (policy: OutboundPolicy) => void;
   onNotesChange: (notes: string) => void;
   onNotesFocus: () => void;
   onNotesBlur: () => void;
@@ -195,6 +205,29 @@ function ProjectProfileCard({
       <p className="settings-hint">
         GitHub label that marks a PR ready for coworkers (sidebar shows this tag). Leave
         empty if this repo does not use a ready-for-review label.
+      </p>
+      <label className="settings-field" style={{ marginTop: '0.85rem' }}>
+        Posting to X
+        <select
+          className="settings-post-policy"
+          value={postPolicy}
+          disabled={busy}
+          onChange={(e) => {
+            const next = normalizeOutboundPolicy(e.target.value);
+            if (next) onPostPolicyChange(next);
+          }}
+        >
+          <option value="ask">Ask first</option>
+          <option value="allow">Allow</option>
+          <option value="never">Never</option>
+        </select>
+      </label>
+      <p className="settings-hint">
+        {postPolicy === 'allow'
+          ? 'Agents post a ship note after a merge without asking.'
+          : postPolicy === 'never'
+            ? 'Agents record a skip and never post.'
+            : 'The exact post waits on Needs you with Post and Don’t post. Nothing reaches X until you tap Post.'}
       </p>
       <label className="settings-field" style={{ marginTop: '0.85rem' }}>
         Project context
@@ -657,7 +690,7 @@ export function SettingsModal({
 
   async function saveProjectPatch(
     repoPath: string,
-    patch: { notes?: string | null; reviewLabel?: string | null },
+    patch: ProjectProfilePatch,
   ) {
     setBusy(true);
     setError(null);
@@ -933,6 +966,12 @@ export function SettingsModal({
                         }
                         void saveProjectPatch(ws.path, { reviewLabel: next || null });
                       }}
+                      postPolicy={outboundPolicyFor(settings.projects?.[ws.path]?.outbound, 'post')}
+                      onPostPolicyChange={(policy) =>
+                        void saveProjectPatch(ws.path, {
+                          outbound: { post: policy === 'ask' ? null : policy },
+                        })
+                      }
                     />
                   ))
                 )}

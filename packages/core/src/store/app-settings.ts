@@ -5,6 +5,14 @@ import { isAbsolute, join } from 'node:path';
 import { isOrchestratorCapableAgent } from '../agents/orchestrator-capable.js';
 import { isAcpHarnessId, type AgentKind, type Autonomy, type AcpHarnessId } from '../types/thread.js';
 import { getDefaultAgent, normalizeAutonomy } from './thread-option-defaults.js';
+import {
+  normalizeOutboundPolicies,
+  outboundPolicyFor,
+  patchOutboundPolicies,
+  type OutboundKind,
+  type OutboundPolicies,
+  type OutboundPolicy,
+} from './outbound-autonomy.js';
 import { normalizeThinkingEffort, type ThinkingEffort } from '../types/thinking-effort.js';
 import { stripNestedElectronEnv } from '../hook/nested-electron-env.js';
 import {
@@ -133,6 +141,11 @@ export interface ProjectProfileSettings {
    * (e.g. `eng-review`). Empty = no special ready-for-review tag.
    */
   reviewLabel?: string;
+  /**
+   * The autonomy dial: ask, allow, or never per kind of action that leaves
+   * this Mac. Omitted kinds ask. Only `post` is enforced so far.
+   */
+  outbound?: OutboundPolicies;
   /** @deprecated Folded into {@link ProjectProfileSettings.notes} on read. */
   roles?: string[];
   /** @deprecated Folded into {@link ProjectProfileSettings.notes} on read. */
@@ -973,7 +986,7 @@ export function normalizeReviewLabel(value?: string | null): string {
 }
 
 function projectProfileHasFields(profile: ProjectProfileSettings): boolean {
-  return Boolean(profile.notes || profile.reviewLabel);
+  return Boolean(profile.notes || profile.reviewLabel || profile.outbound);
 }
 
 function normalizeProjectProfile(raw: unknown): ProjectProfileSettings | undefined {
@@ -986,6 +999,8 @@ function normalizeProjectProfile(raw: unknown): ProjectProfileSettings | undefin
     typeof source.reviewLabel === 'string' ? source.reviewLabel : null,
   );
   if (reviewLabel) out.reviewLabel = reviewLabel;
+  const outbound = normalizeOutboundPolicies(source.outbound);
+  if (outbound) out.outbound = outbound;
   return projectProfileHasFields(out) ? out : undefined;
 }
 
@@ -1837,9 +1852,17 @@ export function updateDefaultsSettings(patch: DefaultsSettingsPatch): AppSetting
   return saveAppSettings({ ...current, defaults });
 }
 
+/** Settings → Projects edit. Omitted fields are left as they are. */
+export interface ProjectProfilePatch {
+  notes?: string | null;
+  reviewLabel?: string | null;
+  /** A policy sets that kind; `null` returns it to Ask. */
+  outbound?: Partial<Record<OutboundKind, OutboundPolicy | null>>;
+}
+
 export function updateProjectProfileSettings(
   repoPath: string,
-  patch: { notes?: string | null; reviewLabel?: string | null },
+  patch: ProjectProfilePatch,
 ): AppSettings {
   const current = loadAppSettings();
   const key = profileRepoKey(repoPath);
@@ -1857,11 +1880,29 @@ export function updateProjectProfileSettings(
     if (!reviewLabel) delete next.reviewLabel;
     else next.reviewLabel = reviewLabel;
   }
+  if (patch.outbound) {
+    const outbound = patchOutboundPolicies(next.outbound, patch.outbound);
+    if (!outbound) delete next.outbound;
+    else next.outbound = outbound;
+  }
   delete next.roles;
   delete next.role;
   if (!projectProfileHasFields(next)) delete projects[key];
   else projects[key] = next;
   return saveAppSettings({ ...current, projects });
+}
+
+/**
+ * The project's policy for one kind of outbound action (Settings → Projects).
+ * Ask when the project has no profile or never set that kind.
+ */
+export function resolveProjectOutboundPolicy(
+  kind: OutboundKind,
+  repoPath?: string | null,
+  settings: Pick<AppSettings, 'projects'> = loadAppSettings(),
+): OutboundPolicy {
+  const key = findProjectProfileKey(settings.projects, repoPath);
+  return outboundPolicyFor(key ? settings.projects[key]?.outbound : undefined, kind);
 }
 
 /** Ready-for-review GitHub label from Settings → Projects (empty if unset). */

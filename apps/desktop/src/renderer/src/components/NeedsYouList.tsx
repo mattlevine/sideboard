@@ -5,7 +5,9 @@ import { threadDisplayTitle } from '../lib/global-workspace';
 import type { NeedsYouChat, NeedsYouReviewPr } from '../lib/home-board';
 import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from '../lib/composer-send';
 import { loadThreadDefaults } from '../lib/thread-defaults';
+import { isPostDraftAsk } from '@sideboard/outbound-autonomy';
 import { NeedsYouAsk } from './NeedsYouAsk';
+import { NeedsYouPost } from './NeedsYouPost';
 import { NeedsYouDecision } from './NeedsYouDecision';
 import { NeedsYouReviewRow } from './NeedsYouReviewRow';
 import { ChatTurnImage } from './ToolImageThumbs';
@@ -43,6 +45,15 @@ function needsYouKindLabel(source: NeedsYouChat<Thread>['source']): string {
     case 'error':
       return 'Error';
   }
+}
+
+/** A "Post to X" draft waiting on Post / Don't post (the autonomy dial). */
+function isPostRow(row: NeedsYouChat<Thread>): boolean {
+  return row.answer?.kind === 'ask' && isPostDraftAsk(row.answer.questions);
+}
+
+function rowKindLabel(row: NeedsYouChat<Thread>): string {
+  return isPostRow(row) ? 'Post' : needsYouKindLabel(row.source);
 }
 
 /** Checkout and chat, as two different names. A placeholder branch is named after the chat, so fall back to the folder or project. */
@@ -222,7 +233,7 @@ export function NeedsYouList({
                 return (
                   <NeedsYouIndexItem
                     key={row.thread.id}
-                    kind={needsYouKindLabel(row.source)}
+                    kind={rowKindLabel(row)}
                     title={place.worktree}
                     subtitle={needsYouSubject(row) || place.chat}
                     time={relativeTime(row.at)}
@@ -351,11 +362,13 @@ function NeedsYouRow({
     setBusy(false);
     setError('');
   }, [answerKey]);
-  const subject = needsYouSubject(row);
+  const post = isPostRow(row);
+  // A post row shows the exact text in its own block, under a plain title.
+  const subject = post ? 'Post to X' : needsYouSubject(row);
   const showSubject = Boolean(subject) && subject !== chatName && subject !== worktreeName;
   const open = () => onOpenThread(row.thread.id);
   const previewProps = useChatPreview().trigger(row.thread.id);
-  const showReason = reasonWorthShowing(showSubject ? subject : chatName, row.reason)
+  const showReason = !post && reasonWorthShowing(showSubject ? subject : chatName, row.reason)
     && row.reason.trim() !== worktreeName
     && !(answer?.kind === 'decision' && decisionReasonEchoesTitle(row.reason, answer.decision));
 
@@ -414,7 +427,7 @@ function NeedsYouRow({
     <article className={`board-card needs-you-card is-blocked${row.orchestrator ? ' is-orchestrator' : ''}${row.source === 'error' ? ' is-error' : ''}`}>
       <div className="needs-you-kicker">
         {row.orchestrator ? <span className="needs-you-orchestrator">Orchestrator</span> : null}
-        <span className={`needs-you-kind${row.source === 'error' ? ' is-error' : ''}`}>{needsYouKindLabel(row.source)}</span>
+        <span className={`needs-you-kind${row.source === 'error' ? ' is-error' : ''}`}>{rowKindLabel(row)}</span>
         <span className="needs-you-sep" aria-hidden>·</span>
         <span>{relativeTime(row.at)}</span>
         <button type="button" className="needs-you-open" {...previewProps} onClick={open}>
@@ -444,7 +457,9 @@ function NeedsYouRow({
       {showReason ? <p className="needs-you-reason">{row.reason}</p> : null}
       {permissionDetail ? <p className="needs-you-detail">{permissionDetail}</p> : null}
       {permissionPath ? <p className="needs-you-detail">{permissionPath}</p> : null}
-      <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />
+      {post ? null : (
+        <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />
+      )}
       {sent ? (
         <p className="needs-you-sent">Sent</p>
       ) : answer?.kind === 'permission' ? (
@@ -462,6 +477,13 @@ function NeedsYouRow({
             Approve
           </button>
         </div>
+      ) : answer?.kind === 'ask' && post ? (
+        <NeedsYouPost
+          threadId={row.thread.id}
+          questions={answer.questions}
+          busy={busy}
+          onSend={(text) => void send(text)}
+        />
       ) : answer?.kind === 'ask' ? (
         <NeedsYouAsk questions={answer.questions} reason={row.reason} busy={busy} onSend={(text) => void send(text)} />
       ) : answer?.kind === 'decision' ? (

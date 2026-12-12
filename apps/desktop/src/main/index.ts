@@ -220,6 +220,7 @@ import {
   type CliAgentKind,
   type CloudConnectStatus,
   type DefaultsSettingsPatch,
+  type ProjectProfilePatch,
   type IntegrationsSettings,
   type IssueSource,
   type ThinkingEffort,
@@ -1120,7 +1121,7 @@ function registerIpc(): void {
     (
       _e,
       repoPath: string,
-      patch: { notes?: string | null; reviewLabel?: string | null },
+      patch: ProjectProfilePatch,
     ) => toPublicAppSettings(updateProjectProfileSettings(repoPath, patch)),
   );
   ipcMain.handle('getGitHubStatus', () => getGitHubStatus());
