@@ -35,6 +35,7 @@ import { workspaceAgentChatSummaries } from '../threads/chat-tabs.js';
 import { applyWorkspaceTags, workspaceTagTargetRef } from '../threads/workspace-tags.js';
 import { applyWakeOnGithubEdges, wakeOnGithubEdgesTargetRef } from '../threads/wake-on-github-edges.js';
 import { createOrchChildThread } from './create-orch-child.js';
+import { callerIsLeadAgent, registerLeadMemoryTool } from './lead-memory-tool.js';
 import { agentBlockFields, chatBlockedSuffix, stampAskUserBlock, stampNotifyBlock, stampPlanBlock } from '../orchestrator/agent-block.js';
 import {
   getOrchestratorPayload,
@@ -897,6 +898,9 @@ export async function startMcpServer(): Promise<void> {
       };
     },
   );
+
+  // The lead agent's memory. Only the lead's own MCP child gets it.
+  if (callerIsLeadAgent(callerOrchestratorId())) registerLeadMemoryTool(server);
 
   // Fleet read, peer notes, and sub-orchestrators. Worktree agents never get these.
   registerOrgTools(server, {

@@ -36,6 +36,22 @@ import { WorktreeSidebarRow } from './WorktreeSidebarRow';
 import { OrgRollupBadge } from './OrgChart';
 import { buildOrgTree, findOrgNode, nestOrgSidebarChats, orgChainTipOf } from '../lib/org-chart';
 
+/**
+ * `LEAD_AGENT_SOURCE_REF` in `packages/core/src/store/lead-agent.ts` (the
+ * renderer does not bundle core runtime code). A quota continuation copies it.
+ */
+const LEAD_AGENT_SOURCE_REF = 'Lead agent';
+
+function isLeadAgentChat(t: Pick<Thread, 'sourceRef' | 'repoPath'>): boolean {
+  return t.repoPath === GLOBAL_WORKSPACE_ID && t.sourceRef === LEAD_AGENT_SOURCE_REF;
+}
+
+/** The lead agent is pinned first under Orchestration, ahead of the person's tab order. */
+function leadAgentFirst<T extends Pick<Thread, 'sourceRef' | 'repoPath'>>(ordered: T[]): T[] {
+  const i = ordered.findIndex(isLeadAgentChat);
+  return i <= 0 ? ordered : [ordered[i]!, ...ordered.slice(0, i), ...ordered.slice(i + 1)];
+}
+
 interface Props {
   threads: Thread[];
   /** Org tree + Needs you parent lookups: a quota chain's earlier links are archived. */
@@ -178,7 +194,12 @@ export function Sidebar({
         const hay = `${t.title} ${t.agent} global orchestration orchestrator`.toLowerCase();
         return hay.includes(q);
       })
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      .sort(
+        (a, b) =>
+          Number(isLeadAgentChat(b)) - Number(isLeadAgentChat(a)) ||
+          a.createdAt.localeCompare(b.createdAt) ||
+          a.id.localeCompare(b.id),
+      );
   }, [threads, q, chainTipOf]);
 
   const byRepo = useMemo(() => {
@@ -463,7 +484,7 @@ export function Sidebar({
                   }
                   groupKey={GLOBAL_WORKSPACE_ID}
                   nestedChatBadge={(chat) => <OrgRollupBadge node={findOrgNode(orgRoots, chat.id)} />}
-                  arrangeNestedChats={(ordered) => nestOrgSidebarChats(ordered, orgRoots)}
+                  arrangeNestedChats={(ordered) => nestOrgSidebarChats(leadAgentFirst(ordered), orgRoots)}
                   githubLogin={githubLogin}
                   active={orchActive}
                   selected={orchSelected}

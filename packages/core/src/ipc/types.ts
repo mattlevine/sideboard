@@ -73,6 +73,15 @@ import type { SlackWorkspaceInfo } from '../slack/workspaces.js';
 import type { ListIssuesOptions, ListIssuesResult } from '../integrations/issues.js';
 import type { RelayAccountProvider } from '../relay/account-oauth.js';
 import type { RemoteAccountIpc } from './remote-account-api.js';
+/** Settings → Agents → Lead agent. */
+export interface LeadAgentInfo {
+  threadId: string | null;
+  role: string;
+  memoryChars: number;
+  maxMemoryChars: number;
+  maxRoleChars: number;
+}
+
 /** Live status of the Brightsy cloud connect daemon in the desktop app. */
 export interface CloudConnectStatus {
   enabled: boolean;
@@ -379,6 +388,12 @@ export interface IpcApi
     attachments?: ThreadAttachment[];
   }): Promise<Thread>;
   ensureCloudCoordinator(agent: AgentKind): Promise<Thread>;
+  /** The lead agent (Settings → Agents): its live chat id (null until created), role, and memory size. */
+  getLeadAgent(): Promise<LeadAgentInfo>;
+  /** Find or create the lead agent's chat. */
+  ensureLeadAgent(): Promise<Thread>;
+  /** Save the lead's role (trimmed, capped). Returns what was stored. */
+  setLeadRole(role: string): Promise<string>;
   stopThread(threadRef: string): Promise<Thread>;
   getDiff(
     threadRef: string,

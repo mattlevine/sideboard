@@ -127,6 +127,15 @@ User-facing words: an orchestration chat is an **orchestrator** ("<title> orches
 - **Example data** — `node scripts/seed-dev-org.mjs` (after `pnpm --filter @sideboard-ai/core build`) seeds a dev data dir (default `<worktree>/.sideboard/dev-app-data`; refuses the production dir) with an org chart that covers every state. Seeded `running` chats get a detached `sleep` keeper as `agentPid` so reconcile does not reclaim them and wake an orchestrator. `--reset` removes only what it seeded.
 - **Not built** — a chat above every orchestrator (a "Chief of Staff" front desk was tried and dropped: one more chat to pay for and keep current), role briefs beyond the goal on `sourceRef` (task briefs are built: `.context/brief.md`, above), a Settings control for the caps.
 
+## Lead agent (shipped: role and memory)
+
+One standing orchestration chat per person (roadmap Next 5, slice 1). It is a Global orchestration chat with `sourceRef` `"Lead agent"` and title `Lead`, created once from **Settings → Agents → Lead agent → Create** (`ensureLeadAgent`, `packages/core/src/store/lead-agent.ts`). `findLeadAgent` returns the newest live chat with that `sourceRef`. A quota continuation copies `sourceRef`, so the continuation is the lead and `orchestrator.ts` needs no lead-specific code. Archiving the lead and creating it again opens a new chat with the same role and memory. The sidebar pins it first under Orchestration, ahead of the person's tab order.
+
+- **Role**: one text in Settings (`lead-agent.json` in app data, capped at `LEAD_ROLE_MAX_CHARS`).
+- **Memory**: `lead-memory.md` in app data, capped at `LEAD_MEMORY_MAX_CHARS`. The lead edits it only through the `lead_memory` MCP tool (`read`, `add` one line, `tidy` to replace the whole memory). `add` past the cap is refused and tells the agent to tidy. The tool is registered only when the MCP child's orchestrator id is the lead, so other orchestrators' tool lists do not change.
+- **Prompt**: `coordinatorTurnReminderFor` adds the lead block (`leadTurnBlockFor`). Role and memory go in full on a fresh session (which covers compaction and session resets), in a different chat (a continuation), or after either changed; otherwise two lines say they are unchanged. `lead-agent.json` records which session last got the full copy. The full block at the memory cap is budgeted as `lead.turn-block` in `prompt-budget.ts`.
+- Inbound routing (phone, Slack, email), the lead's schedules and triggers, and the daily briefing are later slices.
+
 ## Callers with no Sideboard chat (shipped)
 
 A Sideboard MCP server started from another app's own config (Claude desktop's Code tab or chat, Claude Code, Codex, Cursor) has no `SIDEBOARD_MCP_PROFILE`, so `sideboardMcpProfile()` gives it the orchestration tools, and no `SIDEBOARD_THREAD_ID` / `SIDEBOARD_ORCHESTRATOR_THREAD_ID` (`outsideSideboardChat` in `packages/core/src/mcp/cards/index.ts`). That chat has two modes.

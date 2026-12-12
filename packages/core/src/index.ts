@@ -83,6 +83,7 @@ export {
 } from './store/desktop-host.js';
 export * from './store/workspaces.js';
 export * from './store/global-workspace.js';
+export * from './store/lead-agent.js';
 export * from './orchestrator/fleet.js';
 export * from './orchestrator/org-tree.js';
 export * from './git/run.js';
@@ -275,6 +276,7 @@ export type { SideboardMcpProfile } from './mcp/profile.js';
 export type {
   IpcApi,
   CloudConnectStatus,
+  LeadAgentInfo,
   SlackListenStatus,
   RemoteHostStatus,
   WorktreeOpener,

@@ -12,6 +12,7 @@ import {
   resolveViewerProfile,
   resolveViewerProfileForRepo,
 } from '../store/app-settings.js';
+import { isLeadAgentThread, leadTurnBlockFor } from '../store/lead-agent.js';
 import { globalAgentCwd, sideboardReposDir } from '../store/paths.js';
 import { listWorkspaces, type Workspace } from '../store/workspaces.js';
 import { orgReportsToName, type OrgThread } from './org-tree.js';
@@ -200,6 +201,8 @@ export function coordinatorTurnReminder(opts: {
   reportsTo?: string | null;
   /** Pending peer notes block (`takePeerNotesForTurn`), delivered with this turn. */
   peerNotes?: string | null;
+  /** The lead agent's role + memory block (`formatLeadTurnBlock`); only the lead gets one. */
+  lead?: string | null;
 }): string {
   const goal = opts.goal?.trim();
   const role = opts.reportsTo ? `- You are a sub-orchestrator reporting to ${opts.reportsTo}.` : null;
@@ -210,24 +213,40 @@ export function coordinatorTurnReminder(opts: {
     goal ? `- Goal / title: ${goal}` : null,
     accountDefaultsLine(),
     accountContextReminderLine() || null,
+    opts.lead?.trim() || null,
     opts.peerNotes?.trim() || null,
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-/** Turn reminder for one orchestration chat: its id, goal, who it reports to, and any peer notes delivered with this turn. */
+/**
+ * Turn reminder for one orchestration chat: its id, goal, who it reports to,
+ * and any peer notes delivered with this turn. The lead agent also gets its
+ * role and memory (`leadTurnBlockFor`).
+ */
 export function coordinatorTurnReminderFor(
-  thread: OrgThread,
+  thread: OrgThread & { sessionId?: string | null },
   find: (id: string) => OrgThread | null | undefined,
   peerNotes?: string | null,
 ): string {
+  const lead = isLeadAgentThread(thread) ? safeLeadTurnBlock(thread) : null;
   return coordinatorTurnReminder({
     parentId: thread.id,
-    goal: thread.sourceRef || thread.title,
+    // The lead's goal is its role, which the lead block carries.
+    goal: lead ? undefined : thread.sourceRef || thread.title,
     reportsTo: orgReportsToName(thread, find),
     peerNotes,
+    lead,
   });
+}
+
+function safeLeadTurnBlock(thread: { id: string; sessionId?: string | null }): string | null {
+  try {
+    return leadTurnBlockFor(thread);
+  } catch {
+    return null;
+  }
 }
 
 /**
