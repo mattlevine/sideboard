@@ -9,9 +9,10 @@ async function killReclaimable(
   worktreePath: string | undefined,
   signal: NodeJS.Signals,
 ): Promise<void> {
-  const { killListenersOnPorts, killStaleWorktreeListeners } = await import('./conductor.js');
-  if (worktreePath) killStaleWorktreeListeners(ports, worktreePath, signal);
-  else killListenersOnPorts(ports);
+  // Only listeners whose cwd is inside this worktree; with no worktree path the
+  // guard kills nothing (the port is just not reused).
+  const { reapWorktreeListeners } = await import('./listener-reap.js');
+  reapWorktreeListeners(ports, worktreePath, signal);
 }
 
 export type PortReservation = {
@@ -230,12 +231,15 @@ async function reclaimPreferredPorts(
 
   let held = await takePrimary();
   if (held) return held;
+  // Without a worktree there is no cwd to prove the listener is ours: leave it
+  // and allocate a fresh range.
+  if (!worktreePath?.trim()) return null;
   await killReclaimable(reclaimable, worktreePath, 'SIGTERM');
   for (let i = 0; i < RECLAIM_TRIES; i++) {
     await delay(RECLAIM_RETRY_DELAY_MS);
     held = await takePrimary();
     if (held) return held;
-    if (i === 2 && worktreePath) {
+    if (i === 2) {
       await killReclaimable(reclaimable, worktreePath, 'SIGKILL');
     }
   }

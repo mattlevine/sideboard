@@ -2279,7 +2279,7 @@ export class Orchestrator {
       if (typeof active.pid === 'number') {
         killDetachedRunTree(active.pid, thread.worktreePath);
       }
-      killListenersOnPorts(collectActiveRunPorts([active]));
+      killListenersOnPorts(collectActiveRunPorts([active]), thread.worktreePath);
       this.syncWorktreeRuns(
         thread.worktreePath,
         shared.activeRuns.filter((r) => r.scriptName !== resolvedName),
@@ -2552,7 +2552,7 @@ export class Orchestrator {
         if (typeof run.pid === 'number') {
           killDetachedRunTree(run.pid, thread.worktreePath);
         }
-        killListenersOnPorts(collectActiveRunPorts([run]));
+        killListenersOnPorts(collectActiveRunPorts([run]), thread.worktreePath);
       }
       const remaining = shared.activeRuns.filter((r) => r.scriptName !== scriptName);
       const isPrimary =
@@ -2583,7 +2583,7 @@ export class Orchestrator {
           killDetachedRunTree(run.pid, thread.worktreePath);
         }
       }
-      killListenersOnPorts(collectActiveRunPorts(shared.activeRuns));
+      killListenersOnPorts(collectActiveRunPorts(shared.activeRuns), thread.worktreePath);
     }
     this.syncWorktreeRuns(thread.worktreePath, [], null);
     this.emit({ type: 'dev_server_stopped', threadId: thread.id });
@@ -2637,9 +2637,9 @@ export class Orchestrator {
           killDetachedRunTree(run.pid, thread.worktreePath);
         }
       }
-      killListenersOnPorts(collectActiveRunPorts(shared.activeRuns));
+      killListenersOnPorts(collectActiveRunPorts(shared.activeRuns), thread.worktreePath);
       if (shared.devPort != null) {
-        killListenersOnPorts([shared.devPort]);
+        killListenersOnPorts([shared.devPort], thread.worktreePath);
       }
       this.syncWorktreeRuns(thread.worktreePath, [], null);
       for (const sibling of siblings) {
