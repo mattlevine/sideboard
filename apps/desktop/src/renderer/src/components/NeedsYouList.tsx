@@ -47,7 +47,7 @@ function needsYouKindLabel(source: NeedsYouChat<Thread>['source']): string {
   }
 }
 
-/** A draft waiting on the autonomy dial ("Post to X", "Upload image"): its text in a block, under a plain title. */
+/** A draft waiting on the autonomy dial ("Post to X", "Upload image", "Merge PR", "Post comment"): its text in a block, under a plain title. */
 function draftKind(row: NeedsYouChat<Thread>): OutboundDraftKind | null {
   return row.answer?.kind === 'ask' ? outboundDraftAskKind(row.answer.questions) : null;
 }

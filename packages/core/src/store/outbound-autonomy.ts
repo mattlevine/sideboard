@@ -6,8 +6,11 @@ import { pickedAnswerLines } from '../plan/ask-user.js';
  *
  * `post` and `image` are enforced, by `.claude/skills/announce-on-x/post.mjs`
  * and `.claude/skills/pr-images/upload.mjs`, which read the same settings
- * file and draft files. `merge` is enforced by the worktree `merge_gate` tool
- * (`merge-gate.ts`). See `docs/system/safety.md`, "The autonomy dial".
+ * file and draft files. `post` also covers PR and issue comments from the
+ * `github_comment`, `linear_comment`, and `abletime_comment` tools
+ * (`commentGate` in `outbound-drafts.ts`). `merge` is enforced by the worktree
+ * `merge_gate` tool (`merge-gate.ts`). See `docs/system/safety.md`, "The
+ * autonomy dial".
  *
  * Pure: the renderer imports this through `@sideboard/outbound-autonomy`.
  * Draft file IO is in `outbound-drafts.ts`.
@@ -63,6 +66,13 @@ export function patchOutboundPolicies(
   return normalizeOutboundPolicies(next);
 }
 
+/** The strictest of several settings (never, then ask, then allow); ask when there are none. */
+export function strictestOutboundPolicy(policies: readonly OutboundPolicy[]): OutboundPolicy {
+  if (policies.includes('never')) return 'never';
+  if (!policies.length || policies.includes('ask')) return 'ask';
+  return 'allow';
+}
+
 export function outboundPolicyFor(
   policies: OutboundPolicies | undefined,
   kind: OutboundKind,
@@ -75,14 +85,17 @@ export function outboundPolicyFor(
 /**
  * The ask_user wording that marks a draft for each enforced kind. The skill
  * scripts print the same payloads: `announce-on-x/post.mjs` (post) and
- * `pr-images/upload.mjs` (image); the `merge_gate` tool prints merge's. The
- * question is the exact text (the post, the image caption, or the merge
- * line), so the answer can find its draft. `label` is the Needs you row's kind.
+ * `pr-images/upload.mjs` (image); the `merge_gate` tool prints merge's, and the
+ * comment tools print comment's. The question is the exact text (the post,
+ * the image caption, the merge line, or the comment), so the answer can find
+ * its draft. `label` is the Needs you row's kind. A comment is a `post` under
+ * the dial; its own header keeps its row apart from a post to X.
  */
 export const OUTBOUND_DRAFT_ASKS = {
   post: { label: 'Post', header: 'Post to X', approve: 'Post', decline: "Don't post" },
   image: { label: 'Image', header: 'Upload image', approve: 'Upload', decline: "Don't upload" },
   merge: { label: 'Merge', header: 'Merge PR', approve: 'Merge', decline: "Don't merge" },
+  comment: { label: 'Comment', header: 'Post comment', approve: 'Post', decline: "Don't post" },
 } as const;
 
 export type OutboundDraftKind = keyof typeof OUTBOUND_DRAFT_ASKS;
@@ -101,21 +114,51 @@ export type MergeDraftFacts = {
   checks: MergeChecks | null;
 };
 
+/** Where a comment draft goes. */
+export const COMMENT_SERVICES = { github: 'GitHub', linear: 'Linear', abletime: 'AbleTime' } as const;
+export type CommentService = keyof typeof COMMENT_SERVICES;
+
+/** A comment's destination: the service, and `owner/repo#12` or a ticket (`ENG-123`). */
+export type CommentTarget = { service: CommentService; target: string };
+
+/** "owner/repo#12 on GitHub", "ENG-123 on Linear". */
+export function commentWhere(comment: CommentTarget): string {
+  return `${comment.target} on ${COMMENT_SERVICES[comment.service]}`;
+}
+
+/**
+ * The Post option's description on a comment ask. It names the draft id, so
+ * the answer binds to the draft the person saw (`outboundDraftLookup`).
+ */
+export function commentPostDescription(where: string, id: string): string {
+  return `Posts this comment on ${where} as you (draft ${id}).`;
+}
+
 /**
  * What a Needs you row shows for a pending draft: the PR, the repo, and each
  * image as a worktree path (`outside` when it is not under the draft's
  * worktree, so it is not read; `missing` when the file is gone). A merge
- * draft has no images and carries `merge`.
+ * draft has no images and carries `merge`; a comment draft carries `comment`
+ * (`pr` is the GitHub issue or PR number, 0 for a ticket).
  */
 export type OutboundDraftView = {
   pr: number;
   repo: string;
   images: Array<{ path: string; missing?: boolean; outside?: boolean }>;
   merge?: MergeDraftFacts;
+  comment?: CommentTarget;
 };
 
 /** `posted` and `uploaded` are written by the skill scripts once the draft went out. */
-export type OutboundDraftStatus = 'pending' | 'approved' | 'declined' | 'posted' | 'uploaded' | 'skipped';
+export type OutboundDraftStatus =
+  | 'pending'
+  | 'approved'
+  | 'declined'
+  /** A comment claimed by the one call sending it (`commentGate`). */
+  | 'sending'
+  | 'posted'
+  | 'uploaded'
+  | 'skipped';
 
 export type PostDraftAskQuestion = {
   question: string;
@@ -164,4 +207,19 @@ export function outboundDraftAnswer(
   if (picked === ask.approve) return { kind, answer: 'approved' };
   if (picked === ask.decline) return { kind, answer: 'declined' };
   return null;
+}
+
+/**
+ * The key that finds an ask's draft (`findPendingOutboundDraft`): a comment's
+ * draft id from its Post option, or for the other kinds the ask's exact text.
+ * '' when a comment ask names no draft, so nothing matches.
+ */
+export function outboundDraftLookup(
+  kind: OutboundDraftKind,
+  questions: readonly PostDraftAskQuestion[] | undefined | null,
+): string {
+  const ask = questions?.[0];
+  if (kind !== 'comment') return ask?.question ?? '';
+  const post = ask?.options.find((o) => plainLabel(o.label) === OUTBOUND_DRAFT_ASKS.comment.approve);
+  return /\(draft ([0-9a-f]{16})\)\.$/.exec(post?.description ?? '')?.[1] ?? '';
 }

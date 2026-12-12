@@ -8,6 +8,8 @@ import {
   getGitHubIssue,
   listGitHubIssueCommentsSince,
   listGitHubProjects,
+  parseGitHubIssueNumber,
+  resolveGitHubIssueRepo,
   updateGitHubIssue,
 } from '../integrations/github-issues.js';
 import { cursorIssuesUnavailableReason, listGitHubIssues } from '../integrations/issues.js';
@@ -20,6 +22,18 @@ import {
 } from './issue-list.js';
 import { formatGitHubIssuePayload, mcpIssueIncludeSchema } from './issue-payload.js';
 import { REVIEW_WRITE_RULE } from './review-write-rule.js';
+import { resolveNotifyCallerThread } from '../orchestrator/notify-orchestrator.js';
+import { basename, dirname } from 'node:path';
+import { git } from '../git/run.js';
+import { loadAppSettings, resolveProjectOutboundPolicy, type AppSettings } from '../store/app-settings.js';
+import { strictestOutboundPolicy } from '../store/outbound-autonomy.js';
+import {
+  commentGate,
+  finishCommentSend,
+  type CommentGateResult,
+  type CommentInput,
+} from '../store/outbound-drafts.js';
+import type { Thread } from '../types/thread.js';
 
 function text(payload: unknown, isError = false) {
   return mcpJson(payload, isError);
@@ -36,6 +50,67 @@ function fail(err: unknown) {
 async function cursorIssueBlock(repoPath: string | undefined): Promise<string | null> {
   const cwd = await resolveRepoRoot((repoPath ?? '').trim() || process.cwd());
   return cursorIssuesUnavailableReason(cwd);
+}
+
+const COMMENT_NEXT: Record<Exclude<CommentGateResult['action'], 'send'>, string> = {
+  refuse: 'Nothing was posted. Do what the reason says, in one short message.',
+  ask: 'Nothing was posted. Call ask_user with askUser exactly as returned, then stop. When the person answers, call this tool again with the same id and body.',
+};
+
+/** The calling Sideboard chat, or null outside one (an app outside Sideboard). */
+function callerThread(): Thread | null {
+  try {
+    return resolveNotifyCallerThread();
+  } catch {
+    return null;
+  }
+}
+
+/** The project a checkout belongs to: the main checkout behind a worktree, so its Settings → Projects entry matches. */
+async function projectOf(path: string): Promise<string> {
+  const common = await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], path, {
+    reject: false,
+    timeoutMs: 5_000,
+  });
+  const dir = common.exitCode === 0 ? common.stdout.trim() : '';
+  return dir && basename(dir) === '.git' ? dirname(dir) : resolveRepoRoot(path);
+}
+
+/**
+ * Post a PR or issue comment through the autonomy dial (the `post` setting;
+ * `commentGate` in `outbound-drafts.ts`). The setting is the strictest of the
+ * calling chat's project and, when `repoPath` names one, the destination's
+ * project, so Never on the destination wins over the caller's Allow. Allow
+ * and an approved draft call `send` and return its result unchanged;
+ * otherwise nothing is sent and the result says why (and, under ask, what to ask).
+ */
+export async function postCommentThroughGate(
+  comment: CommentInput,
+  send: () => Promise<unknown>,
+  opts: {
+    repoPath?: string;
+    thread?: Thread | null;
+    settings?: Pick<AppSettings, 'projects'>;
+    home?: string;
+  } = {},
+) {
+  const thread = opts.thread === undefined ? callerThread() : opts.thread;
+  const projects = thread?.repoPath?.trim() ? [thread.repoPath.trim()] : [];
+  const destination = opts.repoPath?.trim() || (projects.length ? '' : process.cwd());
+  if (destination) projects.push(await projectOf(destination));
+  const settings = opts.settings ?? loadAppSettings();
+  const policy = strictestOutboundPolicy(projects.map((project) => resolveProjectOutboundPolicy('post', project, settings)));
+  const gate = commentGate({ policy, comment, worktreePath: thread?.worktreePath, home: opts.home });
+  if (gate.action !== 'send') return text({ posted: false, ...gate, next: COMMENT_NEXT[gate.action] });
+  let sent: unknown;
+  try {
+    sent = await send();
+  } catch (err) {
+    if (gate.draft) finishCommentSend(gate.draft, false, opts.home);
+    throw err;
+  }
+  if (gate.draft) finishCommentSend(gate.draft, true, opts.home);
+  return text(sent);
 }
 
 const repoPathSchema = z
@@ -179,7 +254,13 @@ export function registerGithubIssueTools(server: McpServer): void {
       try {
         const blocked = await cursorIssueBlock(repoPath);
         if (blocked) throw new Error(blocked);
-        return text(await commentGitHubIssue({ id, body }, { repoPath }));
+        const number = parseGitHubIssueNumber(id);
+        const { slug } = await resolveGitHubIssueRepo(repoPath);
+        return await postCommentThroughGate(
+          { service: 'github', target: `${slug ?? ''}#${number}`, pr: number, repo: slug ?? '', body },
+          () => commentGitHubIssue({ id, body }, { repoPath }),
+          { repoPath },
+        );
       } catch (err) {
         return fail(err);
       }

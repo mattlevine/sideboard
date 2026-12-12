@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { formatPlanQuestionAnswers, type PlanQuestion } from '@sideboard/plan-ask-user';
 import {
+  COMMENT_SERVICES,
   OUTBOUND_DRAFT_ASKS,
+  outboundDraftLookup,
   type MergeDraftFacts,
   type OutboundDraftKind,
   type OutboundDraftView,
@@ -22,12 +24,16 @@ const DRAFT_DETAIL: Record<OutboundDraftKind, (draft: OutboundDraftView) => stri
     const into = draft.merge?.base ? ` into ${draft.merge.base}` : '';
     return `An agent wants to merge PR #${draft.pr}${into} in ${draft.repo}. Nothing merges until you tap Merge.`;
   },
+  // outboundDraftView always sets `comment` for a comment draft.
+  comment: (draft) =>
+    `A comment on ${draft.comment!.target}, posted as you. Nothing reaches ${COMMENT_SERVICES[draft.comment!.service]} until you tap Post.`,
 };
 
 const NO_DRAFT: Record<OutboundDraftKind, string> = {
   post: 'No draft on file for this text, so Post cannot reach X yet. Open the chat to ask for a new draft.',
   image: 'No draft on file for this caption, so Upload cannot reach GitHub yet. Open the chat to ask for a new draft.',
   merge: 'No merge on file for this pull request (it may have new commits), so Merge cannot go through yet. Open the chat to ask again.',
+  comment: 'No draft on file for this comment, so Post cannot send it yet. Open the chat to ask for a new draft.',
 };
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -55,10 +61,11 @@ function MergeFacts({ facts }: { facts: MergeDraftFacts }) {
 }
 
 /**
- * A draft waiting on the autonomy dial: the exact text (a post, or an image
- * caption) and images an agent drafted, or the pull request an agent wants to
- * merge (title, diff stat, checks), with the kind's two buttons (Post / Don't
- * post, Upload / Don't upload, Merge / Don't merge). The answer goes back as
+ * A draft waiting on the autonomy dial: the exact text (a post, an image
+ * caption, or a PR or issue comment and where it goes) and images an agent
+ * drafted, or the pull request an agent wants to merge (title, diff stat,
+ * checks), with the kind's two buttons (Post / Don't post, Upload / Don't
+ * upload, Merge / Don't merge). The answer goes back as
  * the ask_user reply; the host records it on the draft so the skill script or
  * merge_gate goes ahead or stops.
  */
@@ -77,12 +84,14 @@ export function NeedsYouDraft({
 }) {
   const ask = OUTBOUND_DRAFT_ASKS[kind];
   const text = questions[0]?.question ?? '';
+  // A comment ask names its draft id; the other kinds find their draft by text.
+  const lookup = outboundDraftLookup(kind, questions);
   const [draft, setDraft] = useState<OutboundDraftView | null | undefined>(undefined);
   useEffect(() => {
     let cancelled = false;
     setDraft(undefined);
     void window.sideboard
-      .getOutboundDraft(threadId, kind, text)
+      .getOutboundDraft(threadId, kind, lookup)
       .then((next) => {
         if (!cancelled) setDraft(next);
       })
@@ -92,7 +101,7 @@ export function NeedsYouDraft({
     return () => {
       cancelled = true;
     };
-  }, [threadId, kind, text]);
+  }, [threadId, kind, lookup]);
 
   function answer(label: string) {
     onSend(formatPlanQuestionAnswers(questions, [{ questionIndex: 0, selected: [label] }]));

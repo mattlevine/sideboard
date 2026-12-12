@@ -25,6 +25,7 @@ import {
   mcpJson,
 } from './issue-list.js';
 import { formatAbleTimeTaskPayload, mcpIssueIncludeSchema } from './issue-payload.js';
+import { postCommentThroughGate } from './github-tools.js';
 import { REVIEW_WRITE_RULE } from './review-write-rule.js';
 
 function text(payload: unknown, isError = false) {
@@ -184,7 +185,10 @@ export function registerAbleTimeTools(server: McpServer): void {
     { id: z.string(), body: z.string() },
     async (args) => {
       try {
-        return text(await commentAbleTimeTask(args));
+        return await postCommentThroughGate(
+          { service: 'abletime', target: args.id.trim(), body: args.body },
+          () => commentAbleTimeTask(args),
+        );
       } catch (err) {
         return fail(err);
       }
