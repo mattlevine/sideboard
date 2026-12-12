@@ -1,22 +1,19 @@
-import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { worktreeImagePath } from '../agents/tool-images.js';
 import {
   OUTBOUND_DRAFT_ASKS,
   outboundDraftAskKind,
   type OutboundDraftKind,
+  type OutboundDraftView,
   type PostDraftAskQuestion,
 } from '../store/outbound-autonomy.js';
-import { findPendingOutboundDraft, outboundDraftImages, outboundDraftsPath } from '../store/outbound-drafts.js';
+import { outboundDraftsPath, outboundDraftView } from '../store/outbound-drafts.js';
 import type { RemoteAskQuestion } from './protocol.js';
 
 /**
  * A "Post to X" or "Upload image" ask on a phone Needs you row: the two
- * button labels, and the pending draft behind the ask (its PR, repo, and
- * images as worktree paths the phone fetches over E2E `media`). `pr` is
- * absent when no pending draft in this chat's worktree has this text, so
- * the row says the button cannot send yet.
+ * button labels, and the pending draft behind the ask. `pr` is absent when
+ * no pending draft in this chat's worktree has this text, so the row says
+ * the button cannot send yet.
  */
 export interface PhoneListDraft {
   kind: OutboundDraftKind;
@@ -24,13 +21,14 @@ export interface PhoneListDraft {
   decline: string;
   pr?: number;
   repo?: string;
-  /** `outside`: not under the chat's worktree, so never read. `missing`: no longer on this Mac. */
-  images: Array<{ path: string; missing?: true; outside?: true }>;
+  /** Worktree paths the phone fetches over E2E `media`. */
+  images: string[];
+  /** Images the row cannot show: gone from this Mac, or outside the checkout (never sent). */
+  unseen?: number;
 }
 
 /**
- * Same lookup as the desktop's `getOutboundDraft`: scoped to the chat's
- * worktree, since the same caption in another chat is another draft.
+ * The desktop row's lookup (`outboundDraftView`), cut to what the phone shows.
  * Null when the ask is not a draft ask. `home` points at a test home.
  */
 export function phoneListDraft(
@@ -41,20 +39,16 @@ export function phoneListDraft(
   const kind = outboundDraftAskKind(questions);
   if (!kind) return null;
   const { approve, decline } = OUTBOUND_DRAFT_ASKS[kind];
-  const root = worktreePath?.trim() ?? '';
-  let draft = null;
+  let view: OutboundDraftView | null = null;
   try {
-    draft = findPendingOutboundDraft(kind, questions![0]!.question, root, outboundDraftsPath(kind, home));
+    view = outboundDraftView(kind, questions![0]!.question, worktreePath, outboundDraftsPath(kind, home));
   } catch {
-    // An unreadable drafts file is "no draft on file", never a broken list.
+    // A malformed draft entry is "no draft on file" for this row, never a broken phone list.
   }
-  if (!draft) return { kind, approve, decline, images: [] };
-  const images = outboundDraftImages(draft).map((file) => {
-    const rel = root ? worktreeImagePath(file, root) : null;
-    if (!rel) return { path: file.split('/').pop() || file, outside: true as const };
-    return existsSync(join(root, rel)) ? { path: rel } : { path: rel, missing: true as const };
-  });
-  return { kind, approve, decline, pr: draft.pr, repo: draft.repo, images };
+  if (!view) return { kind, approve, decline, images: [] };
+  const images = view.images.filter((image) => !image.missing && !image.outside).map((image) => image.path);
+  const unseen = view.images.length - images.length;
+  return { kind, approve, decline, pr: view.pr, repo: view.repo, images, ...(unseen ? { unseen } : {}) };
 }
 
 /** Options the open chat and the Needs you list both send as a prompt. */

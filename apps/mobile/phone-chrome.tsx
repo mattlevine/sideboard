@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ActionSheetIOS, Alert, Animated, Easing, Platform,
+  ActionSheetIOS,
+  Alert,
+  Animated,
+  Easing,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -11,7 +15,7 @@ import {
 import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
 import { agentStatus } from './labels';
 import { ToolImage } from './markdown';
-import { needsYouRowReason } from './phone-display';
+import { canAnswerInline, needsYouRowReason } from './phone-display';
 import { OrgRollupBadge, type PhoneOrgRollup } from './phone-org-badge';
 import {
   PhoneListNeedsYou,
@@ -223,13 +227,6 @@ export function confirmArchive(title: string, onArchive: () => void) {
     { text: 'Cancel', style: 'cancel' },
     { text: 'Archive', style: 'destructive', onPress: onArchive },
   ]);
-}
-
-function canAnswerInline(chat: PhoneChat): boolean {
-  if (chat.permission?.id) return true;
-  if (chat.plan?.text) return true;
-  if (chat.decision && (chat.decision.text || chat.decision.fields?.length)) return true;
-  return Boolean(chat.ask?.questions.some((question) => question.options.length > 0));
 }
 
 export function ChatRow({
