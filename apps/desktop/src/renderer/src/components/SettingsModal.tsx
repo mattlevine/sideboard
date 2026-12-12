@@ -160,6 +160,12 @@ function normalizeSettings(next: PublicAppSettings): PublicAppSettings {
 
 /** The autonomy dial for each enforced kind: label, then a hint for each choice. */
 const OUTBOUND_FIELDS: Record<OutboundDraftKind, { label: string } & Record<OutboundPolicy, string>> = {
+  merge: {
+    label: 'Merges',
+    allow: 'Agents merge pull requests without asking, including when an orchestrator tells them to.',
+    never: 'Agents never merge, even when you ask. Merge on GitHub yourself.',
+    ask: 'A merge you ask for (the Merge button, or typing “merge” in the chat or its orchestrator) goes straight through. A merge an agent starts waits on Needs you with Merge and Don’t merge.',
+  },
   post: {
     label: 'Posting to X',
     allow: 'Agents post a ship note after a merge without asking.',

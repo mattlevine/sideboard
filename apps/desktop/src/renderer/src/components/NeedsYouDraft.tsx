@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { formatPlanQuestionAnswers, type PlanQuestion } from '@sideboard/plan-ask-user';
-import { OUTBOUND_DRAFT_ASKS, type OutboundDraftKind, type OutboundDraftView } from '@sideboard/outbound-autonomy';
+import {
+  OUTBOUND_DRAFT_ASKS,
+  type MergeDraftFacts,
+  type OutboundDraftKind,
+  type OutboundDraftView,
+} from '@sideboard/outbound-autonomy';
 import { ToolImageThumbs } from './ToolImageThumbs';
 
 /** What the row says about a draft, per kind. */
@@ -9,6 +14,10 @@ function draftDetail(kind: OutboundDraftKind, draft: OutboundDraftView): string 
     const image = draft.images.length ? ' with the image above' : '';
     return `Ship note for PR #${draft.pr}${image}. Nothing reaches X until you tap Post.`;
   }
+  if (kind === 'merge') {
+    const into = draft.merge?.base ? ` into ${draft.merge.base}` : '';
+    return `An agent wants to merge PR #${draft.pr}${into} in ${draft.repo}. Nothing merges until you tap Merge.`;
+  }
   const n = draft.images.length;
   return `${n === 1 ? 'This image' : `These ${n} images`} and caption, as a comment on PR #${draft.pr} in ${draft.repo}. Nothing reaches GitHub until you tap Upload.`;
 }
@@ -16,13 +25,40 @@ function draftDetail(kind: OutboundDraftKind, draft: OutboundDraftView): string 
 const NO_DRAFT: Record<OutboundDraftKind, string> = {
   post: 'No draft on file for this text, so Post cannot reach X yet. Open the chat to ask for a new draft.',
   image: 'No draft on file for this caption, so Upload cannot reach GitHub yet. Open the chat to ask for a new draft.',
+  merge: 'No merge on file for this pull request (it may have new commits), so Merge cannot go through yet. Open the chat to ask again.',
 };
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** "+120 −30 in 8 files" and the checks on the head the person is answering for. */
+function MergeFacts({ facts }: { facts: MergeDraftFacts }) {
+  const { checks } = facts;
+  return (
+    <div className="needs-you-merge-facts">
+      <span>
+        <span className="needs-you-merge-add">+{facts.additions}</span>{' '}
+        <span className="needs-you-merge-del">−{facts.deletions}</span> in {plural(facts.changedFiles, 'file')}
+      </span>
+      {checks ? (
+        <span>
+          {checks.passed} passed
+          {checks.failed ? <span className="needs-you-merge-failing"> · {checks.failed} failing</span> : null}
+          {checks.pending ? ` · ${checks.pending} pending` : null}
+        </span>
+      ) : (
+        <span>No checks reported</span>
+      )}
+    </div>
+  );
+}
 
 /**
  * A draft waiting on the autonomy dial: the exact text (a post, or an image
- * caption) and images an agent drafted, with the kind's two buttons (Post /
- * Don't post, Upload / Don't upload). The answer goes back as the ask_user
- * reply; the host records it on the draft so the skill script sends or skips.
+ * caption) and images an agent drafted, or the pull request an agent wants to
+ * merge (title, diff stat, checks), with the kind's two buttons (Post / Don't
+ * post, Upload / Don't upload, Merge / Don't merge). The answer goes back as
+ * the ask_user reply; the host records it on the draft so the skill script or
+ * merge_gate goes ahead or stops.
  */
 export function NeedsYouDraft({
   kind,
@@ -65,7 +101,10 @@ export function NeedsYouDraft({
 
   return (
     <div className="needs-you-actions needs-you-draft">
-      <blockquote className="needs-you-draft-text">{text}</blockquote>
+      <blockquote className="needs-you-draft-text">
+        {kind === 'merge' && draft?.merge ? `#${draft.pr} ${draft.merge.title}` : text}
+      </blockquote>
+      {kind === 'merge' && draft?.merge ? <MergeFacts facts={draft.merge} /> : null}
       {shown.length ? <ToolImageThumbs paths={shown} threadId={threadId} /> : null}
       {unseen ? (
         <p className="needs-you-detail">

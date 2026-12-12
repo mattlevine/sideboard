@@ -14,6 +14,8 @@ export * from './store/paths.js';
 export * from './store/app-settings.js';
 export * from './store/outbound-autonomy.js';
 export * from './store/outbound-drafts.js';
+export * from './store/merge-gate.js';
+export * from './store/person-send.js';
 export * from './store/read-aloud-settings.js';
 export * from './store/device-identity.js';
 export * from './store/managed-accounts.js';

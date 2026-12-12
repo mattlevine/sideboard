@@ -4,7 +4,8 @@
  *
  * `post` and `image` are enforced, by `.claude/skills/announce-on-x/post.mjs`
  * and `.claude/skills/pr-images/upload.mjs`, which read the same settings
- * file and draft files (see `docs/system/safety.md`, "The autonomy dial").
+ * file and draft files. `merge` is enforced by the worktree `merge_gate` tool
+ * (`merge-gate.ts`). See `docs/system/safety.md`, "The autonomy dial".
  *
  * Pure: the renderer imports this through `@sideboard/outbound-autonomy`.
  * Draft file IO is in `outbound-drafts.ts`.
@@ -72,26 +73,43 @@ export function outboundPolicyFor(
 /**
  * The ask_user wording that marks a draft for each enforced kind. The skill
  * scripts print the same payloads: `announce-on-x/post.mjs` (post) and
- * `pr-images/upload.mjs` (image). The question is the exact text (the post,
- * or the image caption), so the answer can find its draft. `label` is the
- * Needs you row's kind.
+ * `pr-images/upload.mjs` (image); the `merge_gate` tool prints merge's. The
+ * question is the exact text (the post, the image caption, or the merge
+ * line), so the answer can find its draft. `label` is the Needs you row's kind.
  */
 export const OUTBOUND_DRAFT_ASKS = {
   post: { label: 'Post', header: 'Post to X', approve: 'Post', decline: "Don't post" },
   image: { label: 'Image', header: 'Upload image', approve: 'Upload', decline: "Don't upload" },
+  merge: { label: 'Merge', header: 'Merge PR', approve: 'Merge', decline: "Don't merge" },
 } as const;
 
 export type OutboundDraftKind = keyof typeof OUTBOUND_DRAFT_ASKS;
 
+/** CI on a pull request's head when the merge was drafted. */
+export type MergeChecks = { passed: number; failed: number; pending: number };
+
+/** What a merge row shows besides the PR: its title, base, diff stat, and checks. */
+export type MergeDraftFacts = {
+  title: string;
+  base: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  /** Null when the forge reports no checks to Sideboard. */
+  checks: MergeChecks | null;
+};
+
 /**
  * What a Needs you row shows for a pending draft: the PR, the repo, and each
  * image as a worktree path (`outside` when it is not under the draft's
- * worktree, so it is not read; `missing` when the file is gone).
+ * worktree, so it is not read; `missing` when the file is gone). A merge
+ * draft has no images and carries `merge`.
  */
 export type OutboundDraftView = {
   pr: number;
   repo: string;
   images: Array<{ path: string; missing?: boolean; outside?: boolean }>;
+  merge?: MergeDraftFacts;
 };
 
 /** `posted` and `uploaded` are written by the skill scripts once the draft went out. */

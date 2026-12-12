@@ -43,6 +43,7 @@ describe('injected-mcp', () => {
       'mcp__sideboard__run_dev_script',
       'mcp__sideboard__stop_dev_script',
       'mcp__sideboard__get_run_log',
+      'mcp__sideboard__merge_gate',
       'mcp__sideboard__get_orchestrator',
       'mcp__sideboard__notify_orchestrator',
       'mcp__sideboard__list_peers',

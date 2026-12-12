@@ -5,7 +5,7 @@ Do not weaken these without an explicit human request.
 ## Human-only
 
 - Ready-for-review **land** (`confirm_land`) and **purge** are human-only. Not MCP write-confirm tools. No `--yes` on `land` in v1.
-- Orchestrators may tell a **worktree** agent to merge (`ask_git` / “Merge PR.”) **only when the user explicitly asked**. They never call host `mergePr` from the coordinator cwd, and they do not merge just because a PR looks ready.
+- Orchestrators may tell a **worktree** agent to merge (`ask_git` / “Merge PR.”) **only when the user explicitly asked**. They never call host `mergePr` from the coordinator cwd, and they do not merge just because a PR looks ready. The worker's `merge_gate` enforces this under the project's merge setting (the autonomy dial, below).
 - **Wake orchestrator on CI / review-requested** (Settings → Advanced, off by default) queues an information-only note. It does not merge, start a fix, or replace a worktree’s own CI watch. An agent cannot flip that switch. Each workspace opts in separately.
 - Landing on `main` / `master` stays blocked **except cowboy threads** (Settings → Advanced → Cowboy mode, then New chat → ⋯ → Cowboy). Cowboy land is commit+push to the default branch in the project folder — still human-only `confirm_land`, no MCP write-confirm. Archive/purge must not delete that folder.
 
@@ -13,7 +13,14 @@ Do not weaken these without an explicit human request.
 
 Per project and per kind of action that leaves this Mac: **ask**, **allow**, or **never** (Settings → Projects). Kinds are `merge`, `post`, `deploy`, and `image`. Every kind defaults to ask. The setting lives on the project profile in app settings (`ProjectProfileSettings.outbound`, `packages/core/src/store/outbound-autonomy.ts`); only non-default choices are written.
 
-**post** (the `announce-on-x` ship note) and **image** (images on a pull request, the `pr-images` skill) are enforced, and only they have a control in Settings (Posting to X, Image uploads). Merge and deploy are stored and resolved but not checked; add each kind's control when its gate lands.
+**merge**, **post** (the `announce-on-x` ship note), and **image** (images on a pull request, the `pr-images` skill) are enforced, and only they have a control in Settings (Merges, Posting to X, Image uploads). Deploy is stored and resolved but not checked; add its control when its gate lands.
+
+Merge (`packages/core/src/store/merge-gate.ts`):
+
+- Every worktree merge calls the worktree MCP tool `merge_gate` first (`packages/core/src/mcp/merge-gate-tool.ts`). The "Merge PR." expansion (`MERGE_GATE_STEP` in `agent-git-actions.ts`) and the worktree directive both say so, for every forge (`gh pr merge`, `gh stack merge`, `origin pr merge`, `entire trail merge`). Allow merges; Never refuses, even when the person asked (they merge on the forge).
+- Under ask, the gate merges when the **person** asked for it, and otherwise writes a draft to `~/.sideboard/merge-drafts.json` (repo, PR, head sha, title, base, diff stat, check counts) and returns an `ask_user` payload (header `Merge PR`, options Merge / Don't merge). Needs you shows it as a Merge row with the title, `+adds −dels in N files`, and the checks. Merge approves that head only: a new push is a new draft. Don't merge refuses until the person asks again. The phone shows the ask as a plain choice for now; its answer records the same way.
+- A person's request is a **grant** in `~/.sideboard/merge-grants.json`, written only by the person's own sends (`recordPersonSend`, `packages/core/src/store/person-send.ts`, which also records draft answers): desktop `sendToThread` and the git buttons' `askGit` (`apps/desktop/src/main/person-send-ipc.ts`; the Merge button grants that chat), and the phone's `runPhonePrompt`. `Orchestrator.send` and `Orchestrator.askGit` grant nothing, so an orchestrator's `ask_git merge`, a `send_to_chat` that says "merge", or a schedule asks the person. A message asks to merge when it says "merge" outside a negation ("don't merge"), a branch merge ("merge main into", "merge conflicts"), or a question about the past ("did you merge?"); in an `ask_user` answer only the picked labels count. Numbers in that clause, `#n`, and `/pull/n` URLs are the PRs it names.
+- A grant lasts an hour (long enough to wait out CI). It covers the chat it was typed in (its PR, or the PRs it names); the chats under it (an orchestrator's workers, by `parentThreadId`): the named PRs, or with no number each worker's PR that is not a draft and has no failing check; and any chat in the same project for a PR named by number. So "merge" or "merge 547" in an orchestration chat merges in one step, and an orchestrator that decides on its own gets a Needs you row.
 
 - A default-branch merge prompt (`announceAfterMerge` in `packages/core/src/git/agent-git-actions.ts`) words the announce by the project's post setting. It never tells the agent to post without asking unless the setting is Allow.
 - Under ask, `post.mjs draft` writes the draft to `~/.sideboard/x-post-drafts.json` and prints an `ask_user` payload (header `Post to X`, the exact text, options Post / Don't post). Needs you shows that ask as a Post row with the text, the draft image, and the two buttons.
@@ -23,7 +30,8 @@ Per project and per kind of action that leaves this Mac: **ask**, **allow**, or 
 - The worktree directive (`formatWorktreeDirective`) and the merge prompt word the announce by the post setting through the same `announceAfterMerge`.
 - The merge prompt reads the setting lazily, only for a default-branch merge, so other turns do not load settings for it.
 - The per-project settings (notes, review label, `outbound`) live in `packages/core/src/store/project-profile.ts`; `app-settings.ts` loads, saves, and re-exports them.
-- This is a gate for a cooperating agent, not a sandbox: the agent's shell has the X keys and `gh`. The point is that the person's answer, not the merge prompt, decides whether anything is posted or uploaded.
+- This is a gate for a cooperating agent, not a sandbox: the agent's shell has the X keys and `gh`. The point is that the person's answer, not the merge prompt, decides whether anything is merged, posted, or uploaded.
+- `merge_gate` is an MCP tool, not an Agent RPC method: it reads files and `gh`, needs no live desktop, and pairs with `ask_user`, which is still MCP on every harness. Move both together.
 
 ## Agents and remotes
 

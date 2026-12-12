@@ -258,6 +258,7 @@ export function expandCanonicalGitRequest(
           : 'Investigate that failing check (`gh pr checks`, `gh run view --log-failed`), fix it, commit, and push. Loop only if a goal to keep going until it passes was given.';
   }
   if (!expansion) return prompt;
+  if (action === 'merge') expansion = `${MERGE_GATE_STEP} ${expansion}`;
   if (
     action === 'merge' &&
     (!base || isMainishPrBase(base)) &&
@@ -271,6 +272,13 @@ export function expandCanonicalGitRequest(
 }
 
 const FIX_CI_RE = /^Fix CI: .+\.$/;
+
+/**
+ * Every merge goes through the project's merge setting first
+ * (`store/merge-gate.ts`). A person's own request passes; an agent's asks.
+ */
+export const MERGE_GATE_STEP =
+  'First call `merge_gate` (the project\'s merge setting). Merge only when it returns action merge. On ask, call ask_user with its askUser exactly and stop. On refuse, do not merge.';
 
 /**
  * Every expansion that pushes. A plain push does not start a watch. If this

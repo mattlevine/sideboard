@@ -30,6 +30,7 @@ import {
 } from '../plan/plan-present.js';
 import { resolveRunScriptThreadRef } from './run-script-ref.js';
 import { registerComputerUseTool } from './computer-use-tool.js';
+import { registerMergeGateTool } from './merge-gate-tool.js';
 import { workspaceAgentChatSummaries } from '../threads/chat-tabs.js';
 import { applyWorkspaceTags, workspaceTagTargetRef } from '../threads/workspace-tags.js';
 import { applyWakeOnGithubEdges, wakeOnGithubEdgesTargetRef } from '../threads/wake-on-github-edges.js';
@@ -651,6 +652,7 @@ export async function startMcpServer(): Promise<void> {
   registerComputerUseTool(server, mcpCatalog);
 
   if (worktreeProfile) {
+    if (mcpCatalog.has('merge_gate')) registerMergeGateTool(server);
     server.tool(
       'get_orchestrator',
       'The orchestration chat this agent is connected to — the parent that lists this workspace among its agents. Returns id, title, status, agent, and a sideboard://chat link. connected is false when this chat was not opened by an orchestrator. notify_orchestrator wakes that chat. You cannot list or steer its other agents from here.',

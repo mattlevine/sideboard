@@ -3,8 +3,9 @@
  * kind, shared with the skill script that sends it:
  * - post: `~/.sideboard/x-post-drafts.json`, `.claude/skills/announce-on-x/post.mjs`
  * - image: `~/.sideboard/image-drafts.json`, `.claude/skills/pr-images/upload.mjs`
+ * - merge: `~/.sideboard/merge-drafts.json`, the `merge_gate` tool (`merge-gate.ts`)
  *
- * The script writes the draft and refuses to send under `ask` until the
+ * The script (or the gate) writes the draft and refuses under `ask` until the
  * person's answer is recorded here. Only the person's send path records it
  * (`recordOutboundDraftAnswer`), never `Orchestrator.send`.
  */
@@ -15,6 +16,7 @@ import { worktreeImagePath } from '../agents/tool-images.js';
 import { canonicalizeRepoPath } from '../git/worktree.js';
 import {
   outboundDraftAnswer,
+  type MergeDraftFacts,
   type OutboundDraftKind,
   type OutboundDraftStatus,
   type OutboundDraftView,
@@ -47,7 +49,16 @@ export interface ImageDraft extends DraftBase {
   images: Array<{ path: string; sha256: string }>;
 }
 
-type DraftOf<K extends OutboundDraftKind> = K extends 'post' ? PostDraft : ImageDraft;
+export interface MergeDraft extends DraftBase, MergeDraftFacts {
+  /** The ask's question: `mergeAskQuestion` in `merge-gate.ts`. */
+  question: string;
+  /** The head the person saw. A new push is a new draft. */
+  headSha: string;
+}
+
+export type OutboundDraft = PostDraft | ImageDraft | MergeDraft;
+
+type DraftOf<K extends OutboundDraftKind> = K extends 'post' ? PostDraft : K extends 'image' ? ImageDraft : MergeDraft;
 
 export interface OutboundDraftFile<K extends OutboundDraftKind = OutboundDraftKind> {
   drafts: Record<string, DraftOf<K>>;
@@ -56,21 +67,25 @@ export interface OutboundDraftFile<K extends OutboundDraftKind = OutboundDraftKi
 const DRAFT_FILES: Record<OutboundDraftKind, string> = {
   post: 'x-post-drafts.json',
   image: 'image-drafts.json',
+  merge: 'merge-drafts.json',
 };
 
 export function outboundDraftsPath(kind: OutboundDraftKind, home = homedir()): string {
   return join(home, '.sideboard', DRAFT_FILES[kind]);
 }
 
-/** The text the ask showed for this draft: the post, or the image caption. */
-function draftQuestion(draft: PostDraft | ImageDraft): string {
-  return ('text' in draft ? draft.text : draft.caption) ?? '';
+/** The text the ask showed for this draft: the post, the image caption, or the merge line. */
+function draftQuestion(draft: OutboundDraft): string {
+  if ('text' in draft) return draft.text ?? '';
+  if ('caption' in draft) return draft.caption ?? '';
+  return draft.question ?? '';
 }
 
-/** Every image a draft would send, in order. A post has at most one. */
-export function outboundDraftImages(draft: PostDraft | ImageDraft): string[] {
+/** Every image a draft would send, in order. A post has at most one; a merge has none. */
+export function outboundDraftImages(draft: OutboundDraft): string[] {
   if ('images' in draft) return draft.images.map((i) => i.path);
-  return draft.image ? [draft.image] : [];
+  if ('image' in draft) return draft.image ? [draft.image] : [];
+  return [];
 }
 
 export function readOutboundDrafts<K extends OutboundDraftKind>(
@@ -88,7 +103,7 @@ export function readOutboundDrafts<K extends OutboundDraftKind>(
   return { drafts: {} };
 }
 
-function writeOutboundDrafts(file: OutboundDraftFile, path: string): void {
+export function writeOutboundDrafts(file: OutboundDraftFile, path: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
@@ -139,7 +154,14 @@ export function outboundDraftView(
     if (!rel) return { path: file, outside: true };
     return existsSync(join(root, rel)) ? { path: rel } : { path: rel, missing: true };
   });
-  return { pr: draft.pr, repo: draft.repo, images };
+  if (!('question' in draft)) return { pr: draft.pr, repo: draft.repo, images };
+  const { title, base, additions, deletions, changedFiles, checks } = draft;
+  return {
+    pr: draft.pr,
+    repo: draft.repo,
+    images,
+    merge: { title, base, additions, deletions, changedFiles, checks: checks ?? null },
+  };
 }
 
 /**
@@ -157,7 +179,7 @@ export function recordOutboundDraftAnswer(
   message: string,
   worktreePath: string | null | undefined,
   opts: { home?: string; now?: Date } = {},
-): PostDraft | ImageDraft | null {
+): OutboundDraft | null {
   const got = outboundDraftAnswer(questions, message);
   if (!got) return null;
   const path = outboundDraftsPath(got.kind, opts.home);
