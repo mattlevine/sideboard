@@ -8,7 +8,9 @@
  * ("Sideboard's own cards outside Sideboard").
  */
 import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { SIDEBOARD_THREAD_ID_ENV } from '../profile.js';
+import { outsideSideboardChat } from '../profile.js';
+
+export { outsideSideboardChat };
 import { sideboardCardHtml, type SideboardCardKind } from './card-html.js';
 
 export type { SideboardCardKind } from './card-html.js';
@@ -50,15 +52,6 @@ function cardUiMeta(kind: SideboardCardKind): Record<string, unknown> {
     prefersBorder: true,
     csp: kind === 'artifact' ? { resourceDomains: ARTIFACT_RESOURCE_DOMAINS } : {},
   };
-}
-
-/**
- * True when no Sideboard chat called this server — another app (Claude desktop,
- * Claude Code, Codex, Cursor) started it from its own MCP config. Sideboard
- * always sets the calling chat (or orchestrator) id when it injects the server.
- */
-export function outsideSideboardChat(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !env[SIDEBOARD_THREAD_ID_ENV]?.trim() && !env.SIDEBOARD_ORCHESTRATOR_THREAD_ID?.trim();
 }
 
 /** Serve the four card documents as `ui://sideboard/*` resources. */

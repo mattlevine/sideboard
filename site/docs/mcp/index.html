@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-WHGVCBFR');</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect any MCP client — Sideboard</title>
+<meta name="description" content="Copy-paste config for Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, and the MCP Inspector.">
+<link rel="canonical" href="https://www.sideboard.build/docs/mcp/">
+<meta property="og:title" content="Connect any MCP client — Sideboard">
+<meta property="og:description" content="Copy-paste config for Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, and the MCP Inspector.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Sideboard">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://www.sideboard.build/docs/mcp/">
+<meta property="og:image" content="https://www.sideboard.build/board.png">
+<meta property="og:image:alt" content="Sideboard board — workspaces across New, Draft, Review, Approved, and Merged">
+<meta property="og:image:width" content="2718">
+<meta property="og:image:height" content="1676">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Connect any MCP client — Sideboard">
+<meta name="twitter:description" content="Copy-paste config for Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, and the MCP Inspector.">
+<meta name="twitter:image" content="https://www.sideboard.build/board.png">
+<meta name="theme-color" content="#09090b">
+<link rel="icon" href="/favicon.png">
+<link rel="apple-touch-icon" href="/favicon.png">
+<link rel="stylesheet" href="/styles.css?v=20261106-1">
+</head>
+<body>
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-WHGVCBFR" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<header class="nav">
+<div class="nav-inner">
+<a class="brand" href="/"><span class="mark" aria-hidden="true"><i></i><i></i></span>Sideboard</a>
+<button class="nav-burger" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu"><span class="nav-burger-bars" aria-hidden="true"></span></button>
+<nav class="nav-links" id="site-nav">
+<a href="/docs/">Docs</a>
+<a href="/docs/remote/">Phone</a>
+<a href="https://github.com/mattlevine/sideboard" target="_blank" rel="noopener">GitHub</a>
+</nav>
+<a class="nav-x" href="https://x.com/sideboard_build" target="_blank" rel="noopener noreferrer" aria-label="Sideboard on X"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M18.244 2H21l-6.52 7.455L22.152 22h-6.01l-4.707-6.17L6.04 22H3.28l6.973-7.97L2 2h6.163l4.255 5.593zM17.276 20.346h1.527L7.334 3.567H5.695z"/></svg></a>
+<a class="btn btn-primary btn-sm" href="https://download.sideboard.build/Sideboard-latest-arm64.dmg">Download for Mac</a>
+</div>
+</header>
+<div class="page">
+<p style="margin:0 0 8px"><a class="back" href="/docs/">← Docs</a></p>
+<h1>Connect any MCP client</h1>
+<article>
+<p>Sideboard&#x27;s MCP server is a local stdio server. Any app that speaks MCP (Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, the MCP Inspector) can start it and drive your Sideboard workspaces from its own chat: see the board, start a workspace, send it a prompt, wait for the turn, and read the diff and checks.</p>
+<h2 id="before-you-start">Before you start</h2>
+<ul>
+<li><strong>Sideboard.app is running</strong> (or <code>sideboard serve</code>). Without it, a turn you start runs inside the MCP process and stops when the app closes the server.</li>
+<li><strong>The agent you delegate to is installed and signed in</strong> (Claude Code by default). Sideboard runs that CLI in the new workspace.</li>
+<li><strong>Node.js is on PATH</strong>, for the <code>npx</code> command below.</li>
+</ul>
+<h2 id="the-command">The command</h2>
+<pre><code>npx -y -p @sideboard-ai/core sideboard-mcp</code></pre>
+<p>Or use the copy bundled with Sideboard.app. It starts faster, needs no network, and always matches the app&#x27;s version:</p>
+<pre><code>/Applications/Sideboard.app/Contents/Resources/node/bin/node \
+  /Applications/Sideboard.app/Contents/Resources/sideboard-mcp/core-dist/mcp/run-stdio.js</code></pre>
+<p>Sideboard.app already writes the bundled command into <code>~/.cursor/mcp.json</code>, and into <code>~/.claude.json</code> when that file exists.</p>
+<p><strong>There is no <code>sideboard-mcp</code> package on npm.</strong> <code>npx sideboard-mcp</code> without <code>-p @sideboard-ai/core</code> fails, and it would run someone else&#x27;s code if anyone published that name. <code>npm i -g @sideboard-ai/cli</code> does not install in current releases (a <code>workspace:*</code> dependency); use the command above until a fixed release ships.</p>
+<h2 id="claude-desktop">Claude Desktop</h2>
+<p><code>~/Library/Application Support/Claude/claude_desktop_config.json</code>, then restart Claude Desktop:</p>
+<pre><code>{
+  &quot;mcpServers&quot;: {
+    &quot;sideboard&quot;: {
+      &quot;command&quot;: &quot;npx&quot;,
+      &quot;args&quot;: [&quot;-y&quot;, &quot;-p&quot;, &quot;@sideboard-ai/core&quot;, &quot;sideboard-mcp&quot;]
+    }
+  }
+}</code></pre>
+<h2 id="claude-code">Claude Code</h2>
+<pre><code>claude mcp add --scope user sideboard -- npx -y -p @sideboard-ai/core sideboard-mcp
+claude mcp list</code></pre>
+<p>Drop <code>--scope user</code> to add it to one project only.</p>
+<h2 id="cursor">Cursor</h2>
+<p><code>~/.cursor/mcp.json</code> (all projects) or <code>.cursor/mcp.json</code> (one project):</p>
+<pre><code>{
+  &quot;mcpServers&quot;: {
+    &quot;sideboard&quot;: {
+      &quot;command&quot;: &quot;npx&quot;,
+      &quot;args&quot;: [&quot;-y&quot;, &quot;-p&quot;, &quot;@sideboard-ai/core&quot;, &quot;sideboard-mcp&quot;]
+    }
+  }
+}</code></pre>
+<h2 id="codex">Codex</h2>
+<p><code>~/.codex/config.toml</code>. The first <code>npx</code> run downloads the package, so give it more than Codex&#x27;s default 10-second start:</p>
+<pre><code>[mcp_servers.sideboard]
+command = &quot;npx&quot;
+args = [&quot;-y&quot;, &quot;-p&quot;, &quot;@sideboard-ai/core&quot;, &quot;sideboard-mcp&quot;]
+startup_timeout_sec = 30</code></pre>
+<h2 id="opencode">OpenCode</h2>
+<p><code>~/.config/opencode/opencode.json</code> (or a project <code>opencode.json</code>):</p>
+<pre><code>{
+  &quot;mcp&quot;: {
+    &quot;sideboard&quot;: {
+      &quot;type&quot;: &quot;local&quot;,
+      &quot;command&quot;: [&quot;npx&quot;, &quot;-y&quot;, &quot;-p&quot;, &quot;@sideboard-ai/core&quot;, &quot;sideboard-mcp&quot;],
+      &quot;enabled&quot;: true
+    }
+  }
+}</code></pre>
+<h2 id="gemini-cli">Gemini CLI</h2>
+<p><code>~/.gemini/settings.json</code>:</p>
+<pre><code>{
+  &quot;mcpServers&quot;: {
+    &quot;sideboard&quot;: {
+      &quot;command&quot;: &quot;npx&quot;,
+      &quot;args&quot;: [&quot;-y&quot;, &quot;-p&quot;, &quot;@sideboard-ai/core&quot;, &quot;sideboard-mcp&quot;]
+    }
+  }
+}</code></pre>
+<h2 id="vs-code">VS Code</h2>
+<p><code>.vscode/mcp.json</code> in a workspace (or <strong>MCP: Open User Configuration</strong>):</p>
+<pre><code>{
+  &quot;servers&quot;: {
+    &quot;sideboard&quot;: {
+      &quot;type&quot;: &quot;stdio&quot;,
+      &quot;command&quot;: &quot;npx&quot;,
+      &quot;args&quot;: [&quot;-y&quot;, &quot;-p&quot;, &quot;@sideboard-ai/core&quot;, &quot;sideboard-mcp&quot;]
+    }
+  }
+}</code></pre>
+<h2 id="mcp-inspector">MCP Inspector</h2>
+<pre><code># Browser UI
+npx @modelcontextprotocol/inspector npx -y -p @sideboard-ai/core sideboard-mcp
+
+# One call from the terminal
+npx @modelcontextprotocol/inspector --cli npx -y -p @sideboard-ai/core sideboard-mcp --method tools/list</code></pre>
+<h2 id="what-the-app-gets">What the app gets</h2>
+<p><strong>In releases after 0.1.387</strong>, an app that starts the server itself gets about 26 tools and a short <code>instructions</code> note, and every tool has a title and read-only / destructive hints so the app can auto-approve reads. <strong>0.1.387 and earlier</strong> (the current npm package and Sideboard.app build) give every app the full set of about 80 tools, with no titles, hints, or <code>instructions</code>. The loop below works the same in both.</p>
+<ul>
+<li><strong>See the work:</strong> <code>list_projects</code>, <code>list_board</code>, <code>list_chats</code>, <code>get_chat</code>, <code>search_chats</code>, <code>list_archive</code>, <code>list_org</code>, <code>list_branches</code>, <code>list_prs</code>, <code>list_issues</code>, <code>list_models</code></li>
+<li><strong>Delegate:</strong> <code>add_project</code>, <code>create_workspace</code>, <code>send_to_chat</code>, <code>wait_for_turn</code>, <code>get_turn_result</code>, <code>fork_chat</code>, <code>stop_chat</code>, <code>archive_chat</code>, <code>restore_chat</code></li>
+<li><strong>Review and ship:</strong> <code>get_diff</code>, <code>get_pr_checks</code>, <code>request_review</code>, <code>ask_git</code> (the worktree agent commits, pushes, or opens a PR; merging stays with you in Sideboard)</li>
+<li><strong>Run a goal across workspaces:</strong> <code>run_as_orchestrator</code> and <code>hand_off_orchestrator</code>. Once the chat runs an orchestrator, its plan tools appear (<code>set_plan</code>, <code>set_dependency</code>, <code>execute_plan</code>, …).</li>
+<li><strong>Cards:</strong> in apps that render MCP Apps (Claude Desktop, Codex desktop), <code>present_artifact</code> and <code>ask_user</code> also appear and show inline.</li>
+</ul>
+<p>The loop is <code>list_projects</code> → <code>create_workspace</code> → <code>send_to_chat</code> → <code>wait_for_turn</code>. <code>wait_for_turn</code> returns within 45 seconds; while <code>stillRunning</code> is true, call it again.</p>
+<p>Once you run a release after 0.1.387, set <code>SIDEBOARD_MCP_PROFILE=full</code> in the server&#x27;s <code>env</code> to get every tool Sideboard&#x27;s own agents have (schedules, env, run scripts, GitHub / Linear / AbleTime issue tools, computer use). On 0.1.387 and earlier that variable does nothing, because every app already gets the full set. Landing and purging a workspace are never available over MCP.</p>
+<p>The server uses the same store as Sideboard.app (<code>~/Library/Application Support/sideboard</code>). Set <code>SIDEBOARD_APP_DATA</code> in <code>env</code> only to point it at another store.</p>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<table><thead><tr>
+<th>What you see</th>
+<th>Fix</th>
+</tr></thead><tbody>
+<tr>
+<td><code>Failed to connect</code> or <code>CONNECTION_CLOSED</code> with <code>npx sideboard-mcp</code></td>
+<td>Add <code>-p @sideboard-ai/core</code>: <code>npx -y -p @sideboard-ai/core sideboard-mcp</code>.</td>
+</tr>
+<tr>
+<td>The server times out on first start (Codex: <code>startup_timeout_sec</code>)</td>
+<td>The first <code>npx</code> run downloads the package. Raise the start timeout to 30 seconds, or use the bundled command.</td>
+</tr>
+<tr>
+<td><code>create_workspace failed: claude CLI not found on PATH</code></td>
+<td>Apps start MCP servers with a short PATH. Add <code>&quot;env&quot;: { &quot;PATH&quot;: &quot;&lt;the folder from which claude&gt;:/usr/bin:/bin&quot; }</code> to the server entry.</td>
+</tr>
+<tr>
+<td><code>claude auth status failed — run claude auth login</code></td>
+<td>Sign in to that agent&#x27;s CLI in a terminal.</td>
+</tr>
+<tr>
+<td><code>No folder at …</code>, <code>… is not a git repo</code>, or <code>… is not a Sideboard project</code> (releases after 0.1.387)</td>
+<td>Call <code>list_projects</code> and pass one of its paths as <code>repoPath</code>, or <code>add_project</code> a git repo first. On 0.1.387 and earlier a wrong <code>repoPath</code> is not reported: the tool uses the folder the server started in, so copy paths from <code>list_projects</code> exactly.</td>
+</tr>
+<tr>
+<td><code>list_projects</code> says <code>(no projects)</code></td>
+<td>Add a project in Sideboard.app, or call <code>add_project</code> with a repo path.</td>
+</tr>
+<tr>
+<td><code>wait_for_turn</code> comes back with <code>stillRunning: true</code></td>
+<td>Expected. It returns within 45 seconds so the app&#x27;s tool timeout never hits; call it again.</td>
+</tr>
+<tr>
+<td>A turn stopped when the app closed</td>
+<td>Sideboard.app was not running, so the turn ran inside the MCP process. Open Sideboard.app (or <code>sideboard serve</code>) first.</td>
+</tr>
+<tr>
+<td>A tool you expected is missing (releases after 0.1.387)</td>
+<td>It is on the full profile: set <code>SIDEBOARD_MCP_PROFILE=full</code>.</td>
+</tr>
+</tbody></table>
+</article>
+</div>
+<footer class="foot">
+<div class="foot-inner">
+<a class="brand" href="/"><span class="mark mark-sm" aria-hidden="true"><i></i><i></i></span>sideboard.build</a>
+<nav>
+<a href="/docs/">Docs</a>
+<a href="/docs/remote/">Phone</a>
+<a href="/privacy/">Privacy</a>
+<a href="/support/">Support</a>
+<a href="https://www.npmjs.com/package/@sideboard-ai/cli">npm</a>
+</nav>
+<span class="muted">Apache-2.0</span>
+</div>
+</footer>
+<script src="/nav.js?v=20261025-3" defer></script>
+</body>
+</html>

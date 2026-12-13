@@ -22,6 +22,12 @@ PAGES = {
         "description": "Install Claude Code, Codex, OpenCode, and Cursor for Sideboard.",
         "h1": "Agents",
     },
+    "mcp.md": {
+        "out": "mcp/index.html",
+        "title": "Connect any MCP client — Sideboard",
+        "description": "Copy-paste config for Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, and the MCP Inspector.",
+        "h1": "Connect any MCP client",
+    },
     "remote.md": {
         "out": "remote/index.html",
         "title": "Remote integrations — Sideboard",

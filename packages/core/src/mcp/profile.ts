@@ -1,8 +1,12 @@
 import { AGENT_RPC_NATIVE_ENV } from '../agent-rpc/protocol.js';
 import { appDataDir } from '../store/paths.js';
 
-/** Injected Sideboard MCP: worktree turns list UI + schedules + Account issue tools; orchestration gets the fleet. */
-export type SideboardMcpProfile = 'worktree' | 'orchestration';
+/**
+ * Injected Sideboard MCP: worktree turns list UI + schedules + Account issue tools; orchestration gets the fleet.
+ * external: another app started the server (no Sideboard chat id, no explicit profile) and gets
+ * {@link EXTERNAL_MCP_TOOLS} only. `SIDEBOARD_MCP_PROFILE=full` (or `orchestration`) opts back into everything.
+ */
+export type SideboardMcpProfile = 'worktree' | 'orchestration' | 'external';
 
 export const SIDEBOARD_MCP_PROFILE_ENV = 'SIDEBOARD_MCP_PROFILE';
 
@@ -151,10 +155,77 @@ export const WORKTREE_ABLETIME_MCP_TOOLS = [
   'abletime_ensure_task',
 ] as const;
 
+/**
+ * An explicit profile wins (Sideboard's own turns always set one). Without one,
+ * a process with no calling Sideboard chat was started by another app: external.
+ */
 export function sideboardMcpProfile(
   env: NodeJS.ProcessEnv = process.env,
 ): SideboardMcpProfile {
-  return env[SIDEBOARD_MCP_PROFILE_ENV]?.trim().toLowerCase() === 'worktree'
-    ? 'worktree'
-    : 'orchestration';
+  const raw = env[SIDEBOARD_MCP_PROFILE_ENV]?.trim().toLowerCase();
+  if (raw === 'worktree') return 'worktree';
+  if (raw === 'orchestration' || raw === 'full') return 'orchestration';
+  return outsideSideboardChat(env) ? 'external' : 'orchestration';
 }
+
+/**
+ * True when no Sideboard chat called this server — another app (Claude desktop,
+ * Claude Code, Codex, Cursor) started it from its own MCP config. Sideboard
+ * always sets the calling chat (or orchestrator) id when it injects the server.
+ */
+export function outsideSideboardChat(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !env[SIDEBOARD_THREAD_ID_ENV]?.trim() && !env.SIDEBOARD_ORCHESTRATOR_THREAD_ID?.trim();
+}
+
+/**
+ * What an outside app (Claude Desktop, Claude Code, Codex, Cursor, the Inspector)
+ * sees: fleet reads, create / send / wait, diff and checks, review, and git
+ * through the worktree agent (ask_git without merge). Host-only panes, account
+ * tools, env writes, computer use, fanout, and remove_project stay on `full`.
+ */
+export const EXTERNAL_MCP_TOOLS = [
+  'list_projects',
+  'list_board',
+  'list_chats',
+  'get_chat',
+  'search_chats',
+  'list_archive',
+  'list_branches',
+  'list_prs',
+  'list_issues',
+  'get_diff',
+  'get_pr_checks',
+  'get_turn_result',
+  'wait_for_turn',
+  'list_models',
+  'list_org',
+  'add_project',
+  'create_workspace',
+  'send_to_chat',
+  'fork_chat',
+  'stop_chat',
+  'request_review',
+  'ask_git',
+  'archive_chat',
+  'restore_chat',
+  'run_as_orchestrator',
+  'hand_off_orchestrator',
+] as const;
+
+/** Plan and peer-note tools: listed only once this outside chat runs an orchestrator (run_as_orchestrator). */
+export const EXTERNAL_ORCHESTRATOR_MCP_TOOLS = [
+  'note_orchestrator',
+  'list_order',
+  'set_plan',
+  'set_dependency',
+  'clear_dependency',
+  'satisfy_dependency',
+  'execute_plan',
+  'show_plan',
+] as const;
+
+/** MCP App card tools: listed only when the connected app renders MCP Apps (otherwise nobody would see them). */
+export const EXTERNAL_CARD_MCP_TOOLS = ['present_artifact', 'ask_user'] as const;
+
+/** ask_git actions an outside app may send. Merge ships to everyone, so it stays on the Sideboard desktop button. */
+export const EXTERNAL_BLOCKED_GIT_ACTIONS = ['merge'] as const;

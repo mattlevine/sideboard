@@ -75,6 +75,8 @@ npm i -g @sideboard-ai/cli
 sideboard detect
 ```
 
+Known issue: current `@sideboard-ai/cli` releases do not install from npm (`Unsupported URL Type "workspace:"`). A fix is pending. For the MCP server, use `npx -y -p @sideboard-ai/core sideboard-mcp`.
+
 ### Desktop
 
 Download the latest **Apple Silicon** Mac build:
@@ -99,7 +101,7 @@ pnpm release patch all never # dry-run / local artifacts
 
 Pushing a `v*` tag to origin runs the Mac Electron release and CLI checks in [`.github/workflows/release.yml`](.github/workflows/release.yml). For a full release including npm, annotate the tag with `Sideboard vX.Y.Z [publish npm]` to enable trusted publishing. Worktree agents bump, commit, and merge the release, then push the tag for the landed commit. Watch **Actions → Release** with `/long-running` and `scripts/watch-gha-run.cjs`. A person at a terminal can also run `pnpm release patch mac`.
 
-After `npm i -g @sideboard-ai/cli`, MCP is `sideboard mcp` (or `npx sideboard-mcp`).
+The MCP stdio server is `npx -y -p @sideboard-ai/core sideboard-mcp` (see [MCP](#mcp--agents-that-can-see-the-fleet)); there is no separate `sideboard-mcp` package on npm.
 
 ### Agent CLIs
 
@@ -229,25 +231,26 @@ New datasources implement list/get/save (and optional publish). They do not fork
 
 ## MCP — agents that can see the fleet
 
-Install the CLI (ships the stdio server), then register it with your MCP client:
+The stdio MCP server ships in `@sideboard-ai/core` and inside Sideboard.app. **[Connect any MCP client](https://www.sideboard.build/docs/mcp/)** ([source](site/docs/_src/mcp.md)) has copy-paste config for Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, and the MCP Inspector, plus troubleshooting.
 
 ```bash
-npm i -g @sideboard-ai/cli
-sideboard mcp          # same as: npx sideboard-mcp
+npx -y -p @sideboard-ai/core sideboard-mcp
 ```
 
-Sideboard desktop **auto-injects** this MCP into Claude / Cursor / Codex / OpenCode turns (orchestration and worktree). The packaged Mac app also merges a `sideboard` entry into `~/.cursor/mcp.json` (and `~/.claude.json` if it already exists) so Cursor IDE / Claude Code see the same fleet and store as Sideboard.app (`SIDEBOARD_APP_DATA` → `~/Library/Application Support/sideboard`). Use the steps below when you want to register MCP yourself — Claude Code in a project, Cursor IDE Agent, Codex CLI, etc.
+There is no `sideboard-mcp` package on npm: always pass `-p @sideboard-ai/core`. `npm i -g @sideboard-ai/cli` (which adds `sideboard mcp`) does not install in current releases because of a `workspace:*` dependency; use the `npx` command until a fixed release ships.
 
-Pin `SIDEBOARD_APP_DATA` if a `sideboard` binary on PATH should still hit this Mac’s Sideboard store.
+Sideboard desktop **auto-injects** this MCP into Claude / Cursor / Codex / OpenCode turns (orchestration and worktree). The packaged Mac app also merges a `sideboard` entry into `~/.cursor/mcp.json` (and `~/.claude.json` if it already exists) with the absolute bundled path (`/Applications/Sideboard.app/Contents/Resources/node/bin/node …/sideboard-mcp/core-dist/mcp/run-stdio.js`), so Cursor IDE / Claude Code see the same fleet and store as Sideboard.app (`SIDEBOARD_APP_DATA` → `~/Library/Application Support/sideboard`).
+
+**From the release after 0.1.387**, an app that starts the server itself (no Sideboard chat id in its env) gets the **external profile**: about 26 tools to read the board, create workspaces, send and wait, read diffs and checks, request review, and `ask_git` without merge, plus a short `instructions` note, and every tool carries a title and read-only / destructive hints. Plan tools appear once that chat runs an orchestrator, and the card tools appear in apps that render MCP Apps. Set `SIDEBOARD_MCP_PROFILE=full` in the server's env for every tool. 0.1.387 and earlier (the current npm package and app build) still give every app the full set without titles or hints, and ignore that variable. See [docs/system/architecture.md](docs/system/architecture.md).
 
 ### Connect Claude Code
 
 ```bash
 # All projects (user scope)
-claude mcp add --scope user sideboard -- sideboard mcp
+claude mcp add --scope user sideboard -- npx -y -p @sideboard-ai/core sideboard-mcp
 
 # Or one project only (omit --scope, or use --scope project)
-claude mcp add sideboard -- sideboard mcp
+claude mcp add sideboard -- npx -y -p @sideboard-ai/core sideboard-mcp
 ```
 
 Confirm with `/mcp` inside a Claude session, or `claude mcp list`.
@@ -256,38 +259,31 @@ A Claude worktree turn also loads MCP servers from plugins that are enabled for 
 
 ### Connect Cursor
 
-Add a project or global MCP entry (Cursor → Settings → MCP, or `.cursor/mcp.json`):
+Add a project or global MCP entry (Cursor → Settings → MCP, or `.cursor/mcp.json`). Packaged Sideboard.app writes the absolute bundled `node` + `run-stdio.js` path here on launch (merge, does not clobber other servers):
 
 ```json
 {
   "mcpServers": {
     "sideboard": {
-      "command": "sideboard",
-      "args": ["mcp"],
-      "env": {
-        "SIDEBOARD_APP_DATA": "/Users/you/Library/Application Support/sideboard"
-      }
+      "command": "npx",
+      "args": ["-y", "-p", "@sideboard-ai/core", "sideboard-mcp"]
     }
   }
 }
 ```
 
-Prefer `npx -y sideboard-mcp` for `command` / `args` if `sideboard` is not on Cursor’s PATH. Packaged Sideboard.app writes the absolute `node` + extraResources path here on launch (merge, does not clobber other servers).
-
 ### Connect Codex
 
-Add to `~/.codex/config.toml` (or pass equivalent `-c` overrides):
+Add to `~/.codex/config.toml` (or pass equivalent `-c` overrides). The first `npx` run downloads the package, so raise Codex's 10-second start timeout:
 
 ```toml
 [mcp_servers.sideboard]
-command = "sideboard"
-args = ["mcp"]
-
-[mcp_servers.sideboard.env]
-SIDEBOARD_APP_DATA = "/Users/you/Library/Application Support/sideboard"
+command = "npx"
+args = ["-y", "-p", "@sideboard-ai/core", "sideboard-mcp"]
+startup_timeout_sec = 30
 ```
 
-Sideboard does not rewrite `~/.codex/config.toml`; add the block above (or equivalent `-c` overrides) so Codex CLI shares the packaged store.
+Sideboard does not rewrite `~/.codex/config.toml`.
 
 ### Connect OpenCode
 
@@ -298,7 +294,7 @@ Add to `~/.config/opencode/opencode.jsonc` (or a project `opencode.jsonc`) under
   "mcp": {
     "sideboard": {
       "type": "local",
-      "command": ["sideboard", "mcp"],
+      "command": ["npx", "-y", "-p", "@sideboard-ai/core", "sideboard-mcp"],
       "enabled": true
     }
   }

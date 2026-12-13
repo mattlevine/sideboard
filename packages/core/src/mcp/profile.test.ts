@@ -61,14 +61,18 @@ describe('agentRpcOwnsPilotTools / injectedSideboardMcpEnv', () => {
 });
 
 describe('sideboardMcpProfile', () => {
-  it('defaults to orchestration (CLI / Cursor MCP keep the fleet)', () => {
-    expect(sideboardMcpProfile({})).toBe('orchestration');
-    expect(sideboardMcpProfile({ [SIDEBOARD_MCP_PROFILE_ENV]: '' })).toBe(
-      'orchestration',
-    );
+  it('is external when another app starts it (no profile, no Sideboard chat id)', () => {
+    expect(sideboardMcpProfile({})).toBe('external');
+    expect(sideboardMcpProfile({ [SIDEBOARD_MCP_PROFILE_ENV]: '' })).toBe('external');
+  });
+
+  it('keeps the full fleet for a Sideboard chat, an explicit orchestration profile, or full', () => {
     expect(sideboardMcpProfile({ [SIDEBOARD_MCP_PROFILE_ENV]: 'orchestration' })).toBe(
       'orchestration',
     );
+    expect(sideboardMcpProfile({ [SIDEBOARD_MCP_PROFILE_ENV]: 'full' })).toBe('orchestration');
+    expect(sideboardMcpProfile({ [SIDEBOARD_THREAD_ID_ENV]: 'chat-1' })).toBe('orchestration');
+    expect(sideboardMcpProfile({ SIDEBOARD_ORCHESTRATOR_THREAD_ID: 'orch-1' })).toBe('orchestration');
   });
 
   it('selects worktree when injected env says so', () => {
