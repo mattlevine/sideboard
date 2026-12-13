@@ -23,6 +23,19 @@ import {
   type MergeDraft,
 } from './outbound-drafts.js';
 
+/** Runs inside `mergePatchId` before it reads git: lets a test record an answer mid-comparison. */
+const patchHook = vi.hoisted(() => ({ current: null as null | (() => void) }));
+vi.mock('./merge-patch.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./merge-patch.js')>();
+  return {
+    ...real,
+    mergePatchId: (...args: Parameters<typeof real.mergePatchId>) => {
+      patchHook.current?.();
+      return real.mergePatchId(...args);
+    },
+  };
+});
+
 describe('personMergeRequest', () => {
   it.each([
     ['merge', []],
@@ -206,8 +219,9 @@ describe('mergeGate across a rebase', () => {
   const now = new Date('2026-12-12T12:00:00Z');
   const chat: MergeGateChat = { id: 'worker', repoPath: '/repo/app', ancestors: [], ownPr: 7 };
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  const gitIn = (cwd: string, ...args: string[]) =>
+    execFileSync('git', args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  const git = (...args: string[]) => gitIn(repo, ...args);
   const lines = (edit: Record<number, string> = {}) =>
     Array.from({ length: 40 }, (_, i) => edit[i + 1] ?? String(i + 1)).join('\n') + '\n';
   const commit = (file: string, body: string, msg: string) => {
@@ -223,40 +237,60 @@ describe('mergeGate across a rebase', () => {
     Object.values(readOutboundDrafts('merge', outboundDraftsPath('merge', home)).drafts).find(
       (d) => (d as { headSha?: string }).headSha === headSha,
     ) as (MergeDraft & { headSha: string; carriedFrom?: string; patchId?: string }) | undefined;
-  /** Commit `edit` on main, rebase f onto it, and return f's new head. */
+  /** Commit `edit` on main, push it to the forge, rebase f onto it, and return f's new head. */
   const moveMainAndRebase = (edit: Record<number, string>, msg = 'main moves') => {
     git('checkout', '-q', 'main');
     commit('a.txt', lines(edit), msg);
+    git('push', '-q', 'origin', 'main');
     git('checkout', '-q', 'f');
     git('rebase', '-q', 'main');
     return git('rev-parse', 'HEAD');
   };
-  /** The person taps Merge on the ask for this head. */
-  const approve = (headSha: string, answer = 'Merge') => {
-    const asked = gate(headSha);
+  /** The asks the gate showed, by head, so a test can answer one later. */
+  const asks = new Map<string, Extract<ReturnType<typeof mergeGate>, { action: 'ask' }>['askUser']['questions']>();
+  const ask = (headSha: string, at = now) => {
+    const asked = gate(headSha, at);
     if (asked.action !== 'ask') throw new Error(`expected ask, got ${asked.action}`);
-    const q = asked.askUser.questions;
-    const text = formatPlanQuestionAnswers(q, [{ questionIndex: 0, selected: [answer] }]);
-    expect(recordOutboundDraftAnswer(q, text, repo, { home, now })?.status).toBe(answer === 'Merge' ? 'approved' : 'declined');
+    asks.set(headSha, asked.askUser.questions);
   };
+  /** The person answers the pending ask for this head (Merge or Don't merge) at `at`. */
+  const answer = (headSha: string, label: 'Merge' | "Don't merge", at = now) => {
+    const q = asks.get(headSha)!;
+    const text = formatPlanQuestionAnswers(q, [{ questionIndex: 0, selected: [label] }]);
+    expect(recordOutboundDraftAnswer(q, text, repo, { home, now: at })?.status).toBe(label === 'Merge' ? 'approved' : 'declined');
+  };
+  /** The person taps Merge (or Don't merge) on the ask for this head. */
+  const approve = (headSha: string, label: 'Merge' | "Don't merge" = 'Merge', at = now) => {
+    ask(headSha, at);
+    answer(headSha, label, at);
+  };
+  const minutes = (n: number) => new Date(now.getTime() + n * 60_000);
 
-  /** main: a.txt; branch f edits line 30 (the approved head); then main moves. */
+  /** The forge is a bare `origin`. main: a.txt; branch f edits line 30 (the approved head). */
   let approved: string;
+  let origin: string;
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'sideboard-merge-rebase-'));
     repo = join(home, 'repo');
+    origin = join(home, 'origin.git');
     mkdirSync(repo);
+    gitIn(home, 'init', '-q', '--bare', '-b', 'main', origin);
     git('init', '-q', '-b', 'main');
     git('config', 'user.name', 'Test');
     git('config', 'user.email', 'test@example.com');
     git('config', 'commit.gpgsign', 'false');
+    git('remote', 'add', 'origin', origin);
     commit('a.txt', lines(), 'init');
+    git('push', '-q', '-u', 'origin', 'main');
     git('checkout', '-q', '-b', 'f');
     approved = commit('a.txt', lines({ 30: 'thirty' }), 'feat: thirty');
     approve(approved);
     git('checkout', '-q', 'main');
   });
-  afterEach(() => rmSync(home, { recursive: true, force: true }));
+  afterEach(() => {
+    patchHook.current = null;
+    rmSync(home, { recursive: true, force: true });
+  });
 
   it('a clean rebase onto a moved main carries the Merge answer, and records the head it came from', () => {
     const rebased = moveMainAndRebase({ 2: 'two' });
@@ -305,10 +339,96 @@ describe('mergeGate across a rebase', () => {
   it("a Don't merge on a later head of the PR stops an earlier Merge from carrying", () => {
     git('checkout', '-q', 'f');
     const later = commit('a.txt', lines({ 30: 'thirty', 31: 'thirty-one' }), 'one more');
-    approve(later, "Don't merge");
+    approve(later, "Don't merge", minutes(1));
     // Back to the approved patch, rebased onto a moved main.
     git('reset', '-q', '--hard', approved);
-    expect(gate(moveMainAndRebase({ 2: 'two' }), new Date(now.getTime() + 60_000)).action).toBe('ask');
+    expect(gate(moveMainAndRebase({ 2: 'two' }), minutes(2)).action).toBe('ask');
+  });
+
+  it('a whitespace-only change to the patch asks again (a re-indent can change what code does)', () => {
+    git('checkout', '-q', '-b', 'g');
+    const reindented = commit('a.txt', lines({ 30: '    thirty' }), 'feat: thirty, indented');
+    expect(gate(reindented).action).toBe('ask');
+  });
+
+  it('compares against the forge’s base tip, not a stale local origin/main', () => {
+    // The forge's main adds line 2; this clone's origin/main still points at init.
+    const init = git('rev-parse', 'main');
+    git('checkout', '-q', '--detach', 'main');
+    const moved = commit('a.txt', lines({ 2: 'two' }), 'main moves');
+    git('push', '-q', 'origin', `${moved}:refs/heads/main`);
+    git('update-ref', 'refs/remotes/origin/main', init);
+    // f rebases onto the forge's main, then reverts its line 2: against init that is the approved patch.
+    git('checkout', '-q', 'f');
+    git('rebase', '-q', moved);
+    const reverts = commit('a.txt', lines({ 30: 'thirty' }), 'revert line 2');
+    expect(gate(reverts).action).toBe('ask');
+  });
+
+  it('fetches a base tip the clone does not have yet; asks when the forge cannot be read', () => {
+    const rebased = moveMainAndRebase({ 2: 'two' });
+    // Another clone moves the forge's main past what this clone has.
+    const other = join(home, 'other');
+    gitIn(home, 'clone', '-q', origin, other);
+    writeFileSync(join(other, 'b.txt'), 'b\n');
+    gitIn(other, 'add', 'b.txt');
+    gitIn(other, '-c', 'user.name=O', '-c', 'user.email=o@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'b');
+    gitIn(other, 'push', '-q', 'origin', 'main');
+    const forgeTip = gitIn(other, 'rev-parse', 'HEAD');
+    expect(() => git('cat-file', '-e', `${forgeTip}^{commit}`)).toThrow();
+    expect(gate(rebased).action).toBe('merge');
+    git('cat-file', '-e', `${forgeTip}^{commit}`);
+
+    // Another clean rebase, but the forge is gone: its base tip cannot be read.
+    git('checkout', '-q', 'main');
+    commit('a.txt', lines({ 2: 'two', 5: 'five' }), 'main moves again');
+    git('checkout', '-q', 'f');
+    git('rebase', '-q', 'main');
+    git('remote', 'remove', 'origin');
+    expect(gate(git('rev-parse', 'HEAD')).action).toBe('ask');
+  });
+
+  it("a Don't merge after a carry stops the carried head from merging", () => {
+    const rebased = moveMainAndRebase({ 2: 'two' });
+    expect(gate(rebased, minutes(1)).action).toBe('merge');
+    // A later push on the PR, and the person declines it.
+    const extra = commit('a.txt', lines({ 2: 'two', 30: 'thirty', 31: 'thirty-one' }), 'one more');
+    approve(extra, "Don't merge", minutes(2));
+    // The agent force-pushes back to the carried head.
+    expect(gate(rebased, minutes(3)).action).toBe('ask');
+    expect(draftFor(rebased)?.status).toBe('pending');
+  });
+
+  it("a Don't merge recorded while the gate compares patches wins", () => {
+    git('checkout', '-q', 'f');
+    const extra = commit('a.txt', lines({ 30: 'thirty', 31: 'thirty-one' }), 'one more');
+    ask(extra, minutes(1));
+    git('reset', '-q', '--hard', approved);
+    const rebased = moveMainAndRebase({ 2: 'two' });
+    patchHook.current = () => {
+      patchHook.current = null;
+      answer(extra, "Don't merge", minutes(2));
+    };
+    expect(gate(rebased, minutes(3)).action).toBe('ask');
+    expect(draftFor(extra)?.status).toBe('declined');
+    expect(draftFor(rebased)?.status).toBe('pending');
+  });
+
+  it('a submodule pointer change asks again, even with diff.ignoreSubmodules=all', () => {
+    git('config', 'diff.ignoreSubmodules', 'all');
+    const init = git('rev-parse', 'main');
+    const link = (sha: string, msg: string) => {
+      git('checkout', '-q', '--detach', init);
+      writeFileSync(join(repo, 'a.txt'), lines({ 30: 'thirty' }));
+      git('add', 'a.txt');
+      git('update-index', '--add', '--cacheinfo', `160000,${sha},vendor`);
+      git('commit', '-q', '-m', msg);
+      return git('rev-parse', 'HEAD');
+    };
+    const pinned = link(init, 'pin vendor');
+    approve(pinned);
+    const bumped = link(approved, 'bump vendor');
+    expect(gate(bumped).action).toBe('ask');
   });
 });
 

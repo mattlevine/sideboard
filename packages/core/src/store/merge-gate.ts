@@ -254,28 +254,63 @@ type HeadDraft = StoredMergeDraft & { headSha: string };
 /** How many earlier Merge answers on one PR the gate compares with a new head. */
 const MAX_CARRY_CANDIDATES = 4;
 
+const time = (iso: string | undefined): number => Date.parse(iso ?? '') || 0;
+
+/** When the person last tapped Don't merge on any head of this PR, or -1. */
+function lastDeclineAt(drafts: Record<string, StoredMergeDraft>, pr: MergePr): number {
+  let at = -1;
+  for (const d of Object.values(drafts)) {
+    if (d.status === 'declined' && d.repo === pr.repo && d.pr === pr.number) at = Math.max(at, time(d.answeredAt));
+  }
+  return at;
+}
+
 /**
- * Carry a Merge answer to a head that only moved by a clean rebase: an approved
- * draft for the same repo, PR, and base, whose head's patch (`mergePatchId`)
- * equals this head's. Any change to the content, an old head that can no longer
- * be read, or a Don't merge on this PR after that answer asks again. Returns
- * the approved draft it carries from, or null.
+ * The person's standing answer for this head, if any: Merge (a carried one only
+ * while no Don't merge on this PR is newer than the carry), or Don't merge.
+ */
+function answerForHead(drafts: Record<string, StoredMergeDraft>, pr: MergePr, id: string): MergeGateResult | null {
+  const here = drafts[id];
+  if (here?.status === 'declined') {
+    return { action: 'refuse', reason: "The person tapped Don't merge. Do not merge unless they ask again." };
+  }
+  if (here?.status !== 'approved') return null;
+  if (!here.carriedFrom) return { action: 'merge', reason: 'The person tapped Merge on this head.' };
+  if (lastDeclineAt(drafts, pr) > time(here.carriedAt)) return null;
+  return { action: 'merge', reason: `The person tapped Merge on ${here.carriedFrom.slice(0, 7)}. This head has the same patch (a clean rebase).` };
+}
+
+/** Approved drafts on other heads of this PR and base, newer than any Don't merge on it, newest first. */
+function carryCandidates(drafts: Record<string, StoredMergeDraft>, pr: MergePr): HeadDraft[] {
+  const declined = lastDeclineAt(drafts, pr);
+  return Object.values(drafts)
+    .filter(
+      (d): d is HeadDraft =>
+        d.status === 'approved' &&
+        d.repo === pr.repo &&
+        d.pr === pr.number &&
+        d.base === pr.base &&
+        Boolean(d.headSha) &&
+        d.headSha !== pr.headSha &&
+        time(d.answeredAt) > declined,
+    )
+    .sort((a, b) => time(b.answeredAt) - time(a.answeredAt) || time(b.carriedAt) - time(a.carriedAt))
+    .slice(0, MAX_CARRY_CANDIDATES);
+}
+
+/**
+ * Carry a Merge answer to a head that only moved by a clean rebase: a
+ * candidate (`carryCandidates`) whose head's patch (`mergePatchId`, against
+ * the forge's base tip) equals this head's. Any change to the content, an old
+ * head or a base tip that can no longer be read asks again. Returns the
+ * approved draft it carries from, or null.
  */
 function carriedMergeApproval(
   drafts: Record<string, StoredMergeDraft>,
   pr: MergePr,
   worktreePath: string,
 ): { from: HeadDraft; patchId: string } | null {
-  const same = Object.values(drafts).filter(
-    (d): d is HeadDraft =>
-      d.repo === pr.repo && d.pr === pr.number && d.base === pr.base && Boolean(d.headSha) && d.headSha !== pr.headSha,
-  );
-  const answered = (d: StoredMergeDraft) => Date.parse(d.answeredAt ?? '') || 0;
-  const lastDecline = Math.max(-1, ...same.filter((d) => d.status === 'declined').map(answered));
-  const candidates = same
-    .filter((d) => d.status === 'approved' && answered(d) > lastDecline)
-    .sort((a, b) => answered(b) - answered(a) || (Date.parse(b.carriedAt ?? '') || 0) - (Date.parse(a.carriedAt ?? '') || 0))
-    .slice(0, MAX_CARRY_CANDIDATES);
+  const candidates = carryCandidates(drafts, pr);
   if (!candidates.length) return null;
   const tip = mergeBaseTip(worktreePath, pr.base);
   const head = mergePatchId(worktreePath, tip, pr.headSha);
@@ -342,14 +377,20 @@ export function mergeGate(input: {
     return { action: 'merge', reason: `The person asked to merge ${where}.` };
   }
   const path = outboundDraftsPath('merge', input.home);
+  const id = mergeDraftId(pr.repo, pr.number, pr.headSha);
+  const before = readOutboundDrafts('merge', path).drafts as Record<string, StoredMergeDraft>;
+  const answered = answerForHead(before, pr, id);
+  if (answered) return answered;
+  // The head moved since a Merge answer: carry it only when the patch is the same (a clean rebase).
+  const carried = carriedMergeApproval(before, pr, input.worktreePath);
+  // The git work above can take seconds. Re-read, so an answer recorded meanwhile wins
+  // (answers have no lock; this compares and writes right away).
   const file = readOutboundDrafts('merge', path);
   const drafts = file.drafts as Record<string, StoredMergeDraft>;
-  const id = mergeDraftId(pr.repo, pr.number, pr.headSha);
+  const answeredMeanwhile = answerForHead(drafts, pr, id);
+  if (answeredMeanwhile) return answeredMeanwhile;
+  const carry = carried && carryCandidates(drafts, pr).some((d) => d.id === carried.from.id) ? carried : null;
   const existing = drafts[id];
-  if (existing?.status === 'approved') return { action: 'merge', reason: 'The person tapped Merge on this head.' };
-  if (existing?.status === 'declined') {
-    return { action: 'refuse', reason: "The person tapped Don't merge. Do not merge unless they ask again." };
-  }
   const { number, isDraft: _isDraft, ...facts } = pr;
   const draft: StoredMergeDraft = {
     ...facts,
@@ -360,15 +401,13 @@ export function mergeGate(input: {
     createdAt: existing?.createdAt ?? now.toISOString(),
     question: mergeAskQuestion(pr),
   };
-  // The head moved since a Merge answer: carry it only when the patch is the same (a clean rebase).
-  const carried = carriedMergeApproval(drafts, pr, input.worktreePath);
-  const next: StoredMergeDraft = carried
+  const next: StoredMergeDraft = carry
     ? {
         ...draft,
         status: 'approved',
-        answeredAt: carried.from.answeredAt,
-        carriedFrom: carried.from.headSha,
-        patchId: carried.patchId,
+        answeredAt: carry.from.answeredAt,
+        carriedFrom: carry.from.headSha,
+        patchId: carry.patchId,
         carriedAt: now.toISOString(),
       }
     : draft;
@@ -377,10 +416,10 @@ export function mergeGate(input: {
     drafts[id] = next;
     writeOutboundDrafts(file, path);
   }
-  if (carried) {
+  if (carry) {
     return {
       action: 'merge',
-      reason: `The person tapped Merge on ${carried.from.headSha.slice(0, 7)}. This head has the same patch (a clean rebase).`,
+      reason: `The person tapped Merge on ${carry.from.headSha.slice(0, 7)}. This head has the same patch (a clean rebase).`,
     };
   }
   return {
