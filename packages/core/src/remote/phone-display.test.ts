@@ -140,7 +140,7 @@ describe('Comment draft rows', () => {
 
   it('reads the destination from the ask only for an older Mac', () => {
     expect(draftDetail(rowDraft(older, ask('o/r#12 on GitHub')))).toBe(
-      'Comment on o/r#12, posted as you. Nothing reaches GitHub until you tap Post.',
+      'Comment on o/r#12 — may already be answered. Nothing reaches GitHub until you tap Post.',
     );
     expect(rowDraft(older, ask('Ship it on Friday on AbleTime')).comment).toEqual({
       service: 'abletime',

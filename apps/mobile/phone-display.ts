@@ -106,7 +106,9 @@ export type PhoneListDraft = {
  * The draft a row shows. An older Mac looked comment drafts up by text, found
  * none, and sent no destination, though its answer still approves the draft
  * the ask names. For that Mac only, read the destination from the ask's Post
- * option ("Posts this comment on o/r#12 on GitHub as you (draft …).").
+ * option ("Posts this comment on o/r#12 on GitHub as you (draft …)."). The
+ * row cannot tell whether that draft is still waiting, so `draftDetail` says
+ * it may already be answered.
  */
 export function rowDraft(
   draft: PhoneListDraft,
@@ -131,7 +133,12 @@ export function draftDetail(draft: PhoneListDraft): string {
     if (!draft.comment) {
       return `No draft on file for this comment, so ${draft.approve} cannot send it yet. Open the chat to ask for a new draft.`;
     }
-    return `Comment on ${draft.comment.target}, posted as you. Nothing reaches ${COMMENT_SERVICES[draft.comment.service]} until you tap ${draft.approve}.`;
+    const service = COMMENT_SERVICES[draft.comment.service];
+    // No id: an older Mac, whose destination `rowDraft` read from the ask, so the draft may be gone.
+    if (!draft.draftId) {
+      return `Comment on ${draft.comment.target} — may already be answered. Nothing reaches ${service} until you tap ${draft.approve}.`;
+    }
+    return `Comment on ${draft.comment.target}, posted as you. Nothing reaches ${service} until you tap ${draft.approve}.`;
   }
   if (draft.pr == null) {
     return draft.kind === 'post'
