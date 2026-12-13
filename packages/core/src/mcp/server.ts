@@ -76,7 +76,6 @@ import { isInternalAgentStatusText } from '../agents/message-parts.js';
 import { readTurnLive } from '../store/turn-live.js';
 import { childThreadRefs, lastMessagePreview } from './thread-visibility.js';
 import { registerConnectedIssueVendorTools } from './issue-vendor-tools.js';
-import { registerPosthogTools } from './posthog-tools.js';
 import { registerViewerContextTools } from './viewer-context-tools.js';
 import {
   applyIssueListWindow,
@@ -100,6 +99,7 @@ import { registerFollowUpTools } from './follow-up-tools.js';
 import { classifyTurnFailure } from '../agents/turn-failure-class.js';
 import { registerOrderTools } from './order-tools.js';
 import { registerPeerTools } from './peer-tools.js';
+import { registerMcpServersTool } from './mcp-servers-tool.js';
 import { registerAskUserTool, registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
 import {
   attachSideboardCard,
@@ -236,7 +236,6 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
     }
   };
   registerViewerContextTools(server);
-  registerPosthogTools(server);
   if (worktreeProfile) {
     registerConnectedIssueVendorTools(server);
   }
@@ -757,6 +756,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
   registerFollowUpTools(server);
   registerOrderTools(server);
   registerPeerTools(server);
+  if (!worktreeProfile) registerMcpServersTool(server);
 
   server.tool(
     'set_workspace_tags',

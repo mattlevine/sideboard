@@ -19,7 +19,7 @@ describe('optional connector CLI install', () => {
     runMock.mockReset();
   });
 
-  it('detects vercel on PATH and leaves PostHog without a CLI', async () => {
+  it('detects vercel on PATH', async () => {
     runMock.mockImplementation(async (file: string, args: string[]) => {
       if (file === 'which' && args[0] === 'vercel') {
         return { stdout: '/opt/homebrew/bin/vercel\n', stderr: '', exitCode: 0 };
@@ -34,25 +34,8 @@ describe('optional connector CLI install', () => {
       installed: true,
       path: '/opt/homebrew/bin/vercel',
     });
-    expect(statuses.find((s) => s.id === 'posthog')).toEqual({
-      id: 'posthog',
-      cli: null,
-      installed: false,
-      path: null,
-    });
+    expect(statuses.map((s) => s.id)).toEqual(['vercel', 'supabase']);
     expect(statuses.find((s) => s.id === 'supabase')?.installed).toBe(false);
-  });
-
-  it('refuses to install PostHog', async () => {
-    const { installOptionalServiceCli } = await import('./optional-cli.js');
-    const result = await installOptionalServiceCli('posthog');
-    expect(result.ok).toBe(false);
-    expect(result.message).toMatch(/no CLI to install/);
-    expect(runMock).not.toHaveBeenCalledWith(
-      'npm',
-      expect.anything(),
-      expect.anything(),
-    );
   });
 
   it('skips npm when vercel is already on PATH', async () => {
@@ -73,27 +56,27 @@ describe('optional connector CLI install', () => {
     );
   });
 
-  it('installs sentry-cli via npm when missing', async () => {
+  it('installs supabase via npm when missing', async () => {
     let installed = false;
     runMock.mockImplementation(async (file: string, args: string[]) => {
       if (file === 'npm') {
         installed = true;
         return { stdout: 'ok', stderr: '', exitCode: 0 };
       }
-      if (file === 'which' && args[0] === 'sentry-cli') {
+      if (file === 'which' && args[0] === 'supabase') {
         return installed
-          ? { stdout: '/opt/homebrew/bin/sentry-cli\n', stderr: '', exitCode: 0 }
+          ? { stdout: '/opt/homebrew/bin/supabase\n', stderr: '', exitCode: 0 }
           : { stdout: '', stderr: '', exitCode: 1 };
       }
       return { stdout: '', stderr: '', exitCode: 0 };
     });
     const { installOptionalServiceCli } = await import('./optional-cli.js');
-    const result = await installOptionalServiceCli('sentry');
+    const result = await installOptionalServiceCli('supabase');
     expect(result.ok).toBe(true);
-    expect(result.message).toContain('/opt/homebrew/bin/sentry-cli');
+    expect(result.message).toContain('/opt/homebrew/bin/supabase');
     expect(runMock).toHaveBeenCalledWith(
       'npm',
-      ['install', '-g', '@sentry/cli'],
+      ['install', '-g', 'supabase'],
       expect.objectContaining({ reject: false }),
     );
   });
@@ -112,7 +95,7 @@ describe('optional connector CLI install', () => {
     clearOptionalCliPresenceCache();
     vi.mocked(pathMod.enrichPathWithNpmGlobalBin).mockClear();
     runMock.mockClear();
-    const first = await optionalCliPresence(['vercel', 'posthog']);
+    const first = await optionalCliPresence(['vercel']);
     expect(first).toEqual({ vercel: true });
     expect(pathMod.enrichPathWithNpmGlobalBin).not.toHaveBeenCalled();
     expect(runMock).toHaveBeenCalledTimes(1);

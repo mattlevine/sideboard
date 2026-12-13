@@ -3,11 +3,9 @@ import { mcpStatusThinkingFromClaudeInit } from './claude-mcp-status.js';
 
 const settings = {
   linearConnected: false,
-  posthogConnected: false,
   githubPat: '',
   vercelToken: '',
   supabaseAccessToken: '',
-  sentryAuthToken: '',
 };
 const githubAuth = { ready: true };
 
@@ -17,24 +15,20 @@ vi.mock('../git/github-agent-auth.js', () => ({
 
 vi.mock('../store/app-settings.js', () => ({
   isLinearConnected: () => settings.linearConnected,
-  isPosthogConnected: () => settings.posthogConnected,
   loadAppSettings: () => ({
     integrations: {
       githubPat: settings.githubPat,
       vercelToken: settings.vercelToken,
       supabaseAccessToken: settings.supabaseAccessToken,
-      sentryAuthToken: settings.sentryAuthToken,
     },
   }),
 }));
 
 beforeEach(() => {
   settings.linearConnected = false;
-  settings.posthogConnected = false;
   settings.githubPat = '';
   settings.vercelToken = '';
   settings.supabaseAccessToken = '';
-  settings.sentryAuthToken = '';
   githubAuth.ready = true;
 });
 
@@ -94,18 +88,18 @@ describe('mcpStatusThinkingFromClaudeInit', () => {
     expect(
       note([
         { name: 'sideboard', status: 'connected' },
-        { name: 'claude.ai PostHog', status: 'failed' },
+        { name: 'claude.ai Vercel', status: 'failed' },
         { name: 'mcp__claude_ai_Linear', status: 'failed' },
         { name: 'claude.ai Slack', status: 'failed' },
         { name: 'claude.ai Linear', status: 'needsAuth' },
       ]),
-    ).toBe('MCP: claude.ai PostHog failed, mcp__claude_ai_Linear failed');
-    settings.posthogConnected = true;
+    ).toBe('MCP: claude.ai Vercel failed, mcp__claude_ai_Linear failed');
+    settings.vercelToken = 'v';
     settings.linearConnected = true;
     expect(
       note([
         { name: 'sideboard', status: 'connected' },
-        { name: 'claude.ai PostHog', status: 'failed' },
+        { name: 'claude.ai Vercel', status: 'failed' },
         { name: 'mcp__claude_ai_Linear', status: 'failed' },
         { name: 'claude.ai Slack', status: 'failed' },
       ]),

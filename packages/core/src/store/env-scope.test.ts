@@ -201,11 +201,11 @@ describe('saved env per project', () => {
     });
   });
 
-  it('never fills PostHog credentials from saved keys', () => {
+  it('fills PostHog keys like any other saved key (posthog_api is gone)', () => {
     const alpha = register('alpha');
     saveEnvironmentPatch({ POSTHOG_HOST: 'https://posthog.example' });
-    expect(applySavedEnvironment({}, alpha).POSTHOG_HOST).toBeUndefined();
-    expect(projectChildEnv(alpha).POSTHOG_HOST).toBeUndefined();
+    expect(applySavedEnvironment({}, alpha).POSTHOG_HOST).toBe('https://posthog.example');
+    expect(projectChildEnv(alpha).POSTHOG_HOST).toBe('https://posthog.example');
   });
 
   it('keeps project keys out of the app env and takes back fills that are no longer shared', () => {

@@ -4,11 +4,10 @@
  * in-process MCP (`createSdkMcpServer`) and prints Claude stream-json lines.
  */
 import { createInterface } from 'node:readline';
-import { AGENT_RPC_CLAUDE_SDK_SERVER } from '../agent-rpc/protocol.js';
 import { dropNestedElectronEnvFromProcess } from '../hook/nested-electron-env.js';
 import { createClaudePilotSdkServer } from './claude-sdk-tools.js';
 import { claudePermissionResult } from './claude-permission.js';
-import { buildClaudeSdkQueryOptions } from './claude-query-options.js';
+import { buildClaudeSdkQueryOptions, withSideboardSdkServer } from './claude-query-options.js';
 import type { ClaudeTurnRequest } from './claude-turn-request.js';
 
 dropNestedElectronEnvFromProcess();
@@ -64,12 +63,7 @@ async function main(): Promise<void> {
       threadId: process.env.SIDEBOARD_THREAD_ID?.trim() || undefined,
     },
   );
-  const mcpServers: Record<string, unknown> = {
-    [AGENT_RPC_CLAUDE_SDK_SERVER]: server,
-  };
-  for (const [name, spec] of Object.entries(req.mcpServers ?? {})) {
-    mcpServers[name] = spec;
-  }
+  const mcpServers = withSideboardSdkServer(req.mcpServers, server);
 
   const abortController = new AbortController();
   let stopped = false;

@@ -33,4 +33,23 @@ When another app starts the Sideboard MCP server (Claude desktop’s Code tab or
 
 That chat can also run a goal as a Sideboard orchestrator when you ask it to. It shows in the org chart as run from Claude or Codex and owns the workspaces it opens. Sideboard never runs its turns: wakes from its workspaces wait until that chat next uses a Sideboard tool. If the chat goes away, hand its workspaces to one of your Sideboard orchestrators.
 
+## Connectors: MCP servers for every agent
+
+Register an MCP server once in **Settings → Connectors → MCP servers**, and every agent Sideboard starts in a workspace gets it: Claude Code, Codex, Cursor and OpenCode. Gemini CLI and Copilot CLI get local servers only. You don't have to repeat it in each harness's own config, and Sideboard never edits `~/.claude.json`, `~/.codex` or `~/.cursor`.
+
+- **Local (stdio):** a command, arguments and environment variables. Example: `npx` with `-y @modelcontextprotocol/server-everything`.
+- **Remote (Streamable HTTP):** a URL plus optional headers, such as `Authorization: Bearer …`.
+- **Scope:** **All projects**, or **This project only** for one registered project. A project's server never reaches another project's agents. If you remove that project, the server reaches nobody.
+- **Enabled:** turn a server off without deleting it.
+- **Test:** starts the server (or connects to it), lists its tools, and shows **Connected · N tools**, **Needs sign-in**, or **Failed** with the error.
+
+Environment and header values are encrypted on your Mac. They are never written to settings, never shown again, and never put on a command line. Agents get them when a turn starts. Your servers run alongside Sideboard's own MCP and never replace it, and the names `sideboard` and `brightsy` are reserved. Orchestrator chats don't load these servers. They can see the list, but never a value, with `list_mcp_servers`.
+
+Remote servers that need an OAuth sign-in aren't supported yet. For now, use a header token.
+
+**PostHog and Sentry** are registered MCP servers now (they used to be built-in connectors):
+
+- **PostHog:** Remote (HTTP), URL `https://mcp.posthog.com/mcp`, header `Authorization: Bearer phx_…` (a personal API key with the MCP Server preset).
+- **Sentry:** Local (stdio), command `npx`, arguments `-y @sentry/mcp-server`, env `SENTRY_ACCESS_TOKEN` (and `SENTRY_HOST` for self-hosted).
+
 See [Remote integrations](/docs/remote/) for Settings → Agents vs Git / Issues / Remote / Connectors.

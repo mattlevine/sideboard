@@ -641,7 +641,7 @@ describe('humanizeAgentFailDetail / formatTurnExitError', () => {
     ).toBe(true);
     expect(
       humanizeAgentFailDetail('PostHog MCP OAuth AuthRequired'),
-    ).toMatch(/posthog_api/);
+    ).toMatch(/MCP servers/);
     expect(
       shouldRetryCodexPluginIsolate(
         'Error loading config.toml: invalid transport in mcp_servers.posthog',

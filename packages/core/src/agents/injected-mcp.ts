@@ -45,7 +45,7 @@ export const SIDEBOARD_MCP_ALLOWED_TOOLS = [
  * Worktree Claude turns: auto-approve the UI + schedule tools that the
  * worktree MCP profile always registers (present_* / ask_user / wait_for_job /
  * stop_job / run_dev_script / stop_dev_script / get_run_log /
- * notify_orchestrator / set_workspace_tags / schedules / posthog_api). Slack / list_* stay
+ * notify_orchestrator / set_workspace_tags / schedules). Slack / list_* stay
  * orchestration-only so they stay out of the cached tools prefix.
  */
 export const SIDEBOARD_ARTIFACT_MCP_ALLOWED_TOOLS = [
@@ -70,7 +70,6 @@ export const SIDEBOARD_ARTIFACT_MCP_ALLOWED_TOOLS = [
   'mcp__sideboard__delete_schedule',
   'mcp__sideboard__run_schedule', 'mcp__sideboard__list_follow_ups', 'mcp__sideboard__create_follow_up', 'mcp__sideboard__delete_follow_up', 'mcp__sideboard__list_order', 'mcp__sideboard__show_plan',
   'mcp__sideboard__set_dependency', 'mcp__sideboard__clear_dependency', 'mcp__sideboard__satisfy_dependency',
-  'mcp__sideboard__posthog_api',
 ] as const;
 
 /** Account issue tools on the worktree MCP profile. */
@@ -83,13 +82,12 @@ export function sideboardWorktreeAllowedTools(opts?: {
   github?: boolean;
   linear?: boolean;
   abletime?: boolean;
-  /** present_plan is Plan-mode-only; posthog_api only when a key is stored. */
-  planMode?: boolean; posthog?: boolean;
+  /** present_plan is Plan-mode-only. */
+  planMode?: boolean;
 }): string[] {
   const out: string[] = SIDEBOARD_ARTIFACT_MCP_ALLOWED_TOOLS.filter(
     (tool) =>
-      (opts?.planMode || tool !== 'mcp__sideboard__present_plan') &&
-      (opts?.posthog || tool !== 'mcp__sideboard__posthog_api'),
+      opts?.planMode || tool !== 'mcp__sideboard__present_plan',
   );
   if (opts?.github !== false) out.push(...SIDEBOARD_GITHUB_MCP_ALLOWED_TOOLS);
   if (opts?.linear) out.push(...SIDEBOARD_LINEAR_MCP_ALLOWED_TOOLS);

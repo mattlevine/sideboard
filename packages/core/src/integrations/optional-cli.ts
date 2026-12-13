@@ -14,7 +14,7 @@ import {
 
 export interface OptionalServiceCliStatus {
   id: OptionalServiceId;
-  /** Binary name, or null when the service has no CLI (PostHog). */
+  /** Binary name, or null when the service has no CLI. */
   cli: string | null;
   installed: boolean;
   path: string | null;
@@ -49,7 +49,7 @@ export function clearOptionalCliPresenceCache(): void {
 /**
  * `which` for connector CLIs. Does not call `detectOptionalServiceClis` or
  * `npm prefix -g`, and does not mutate `process.env`.
- * Pass only connected CLI ids — PostHog has no binary and is ignored.
+ * Pass only connected CLI ids.
  */
 export async function optionalCliPresence(
   ids: readonly OptionalServiceId[],
@@ -82,12 +82,6 @@ export async function installOptionalServiceCli(
     return { ok: false, message: 'Unknown optional service' };
   }
   const spec = optionalServiceSpec(id);
-  if (!spec.cli || !spec.npmPackage) {
-    return {
-      ok: false,
-      message: `${spec.label} has no CLI to install. Agents call posthog_api.`,
-    };
-  }
   // Connector CLIs stay skip-if-present. Agent Install is the path that
   // always re-runs npm / vendor update.
   enrichPathWithNpmGlobalBin();

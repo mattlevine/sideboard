@@ -10,6 +10,7 @@ import {
   userMcpNamesToDisable,
 } from '../agents/orch-mcp-isolation.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
+import { opencodeRegisteredMcp, registeredMcpServersForThread } from '../agents/registered-mcp.js';
 import { writeOpencodeRpcPlugin } from './opencode-hook.js';
 import { agentRpcChildEnv, worktreeAgentRpc } from './rpc-env.js';
 
@@ -40,6 +41,11 @@ export async function buildOpencodeHostEnv(
           unknown
         >)
       : {};
+  // Settings → Connectors → MCP servers this project allows; injected names win.
+  const registered = opencodeRegisteredMcp(registeredMcpServersForThread(thread));
+  if (Object.keys(registered).length > 0) {
+    config.mcp = { ...registered, ...((config.mcp as Record<string, unknown> | undefined) ?? {}) };
+  }
   const env: Record<string, string> = {};
   if (rpc) {
     // OPENCODE_CONFIG_DIR replaces ~/.config/opencode (user providers, plugins,

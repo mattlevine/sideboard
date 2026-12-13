@@ -139,8 +139,6 @@ import {
   isLinearOAuthCancelled,
   startAbleTimeOAuth,
   isAbleTimeOAuthCancelled,
-  startPosthogOAuth,
-  isPosthogOAuthCancelled,
   disconnectLinear,
   disconnectAbleTimeConnection,
   verifyAbleTimeConnection,
@@ -1190,29 +1188,6 @@ function registerIpc(): void {
   ipcMain.handle('cancelAbleTimeOAuth', () => {
     abletimeOauthAbort?.abort();
   });
-  let posthogOauthAbort: AbortController | null = null;
-  ipcMain.handle('startPosthogOAuth', async () => {
-    posthogOauthAbort?.abort();
-    const ac = new AbortController();
-    posthogOauthAbort = ac;
-    try {
-      const saved = await startPosthogOAuth({
-        openUrl: (url) => shell.openExternal(url),
-        signal: ac.signal,
-      });
-      return toPublicAppSettings(saved);
-    } catch (err) {
-      if (isPosthogOAuthCancelled(err)) {
-        throw new Error('PostHog sign-in cancelled');
-      }
-      throw err;
-    } finally {
-      if (posthogOauthAbort === ac) posthogOauthAbort = null;
-    }
-  });
-  ipcMain.handle('cancelPosthogOAuth', () => {
-    posthogOauthAbort?.abort();
-  });
   ipcMain.handle('disconnectAbleTime', () =>
     toPublicAppSettings(disconnectAbleTimeConnection()),
   );
@@ -1220,7 +1195,7 @@ function registerIpc(): void {
     'connectOptionalService',
     async (
       _e,
-      input: { id: OptionalServiceId; token: string; host?: string | null },
+      input: { id: OptionalServiceId; token: string },
     ) => {
       const saved = await connectOptionalService(input);
       return toPublicAppSettings(saved);

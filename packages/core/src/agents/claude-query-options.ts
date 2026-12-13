@@ -1,4 +1,16 @@
+import { AGENT_RPC_CLAUDE_SDK_SERVER } from '../agent-rpc/protocol.js';
 import type { ClaudeTurnRequest } from './claude-turn-request.js';
+
+/**
+ * `mcpServers` for the SDK query: every passed entry (user, registered), then
+ * Sideboard's own SDK server last, so no passed entry can replace it.
+ */
+export function withSideboardSdkServer(
+  passed: Record<string, unknown> | undefined,
+  sideboardServer: unknown,
+): Record<string, unknown> {
+  return { ...(passed ?? {}), [AGENT_RPC_CLAUDE_SDK_SERVER]: sideboardServer };
+}
 
 /**
  * Options passed to `query()` from `@anthropic-ai/claude-agent-sdk`.
@@ -22,6 +34,7 @@ export function buildClaudeSdkQueryOptions(
     | 'systemPrompt'
     | 'effort'
     | 'chrome'
+    | 'mcpConfigFile'
   >,
   mcpServers: Record<string, unknown>,
   abortController: AbortController,
@@ -47,6 +60,10 @@ export function buildClaudeSdkQueryOptions(
   if (req.sessionId) options.resume = req.sessionId;
   if (req.model) options.model = req.model;
   if (req.effort) options.effort = req.effort;
-  if (req.chrome) options.extraArgs = { chrome: null };
+  const extraArgs: Record<string, string | null> = {};
+  if (req.chrome) extraArgs.chrome = null;
+  // A second `--mcp-config` (by path) next to the SDK's own; the CLI merges both.
+  if (req.mcpConfigFile) extraArgs['mcp-config'] = req.mcpConfigFile;
+  if (Object.keys(extraArgs).length > 0) options.extraArgs = extraArgs;
   return options;
 }

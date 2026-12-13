@@ -28,6 +28,7 @@ import type {
   AcpHarnessId,
 } from '../types/thread.js';
 import type { WorktreeFilesIpc } from './worktree-files-api.js';
+import type { McpServersIpc } from './mcp-servers-api.js';
 import type { McpUiIpc } from './mcp-ui-api.js';
 import type { WindowDragIpc } from './window-drag-api.js';
 import type { ThinkingEffort } from '../types/thinking-effort.js';
@@ -92,7 +93,7 @@ import type { WorktreeOpener, WorktreeOpenerId } from './worktree-opener.js';
 export type { WorktreeOpener, WorktreeOpenerId };
 export interface IpcApi
   extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc, ConnectorIpc, HistorySearchIpc,
-    ListenersIpc, WindowDragIpc, WorktreeFilesIpc {
+    ListenersIpc, WindowDragIpc, WorktreeFilesIpc, McpServersIpc {
   detectAgents(): Promise<AgentStatus[]>;
   /** Install recipe + docs for Settings → Agents. */
   getAgentSetupInfo(agent: AgentKind): Promise<AgentSetupInfo>;
@@ -203,10 +204,6 @@ export interface IpcApi
     abletimeHost?: string | null;
     vercelToken?: string | null;
     supabaseAccessToken?: string | null;
-    posthogPersonalApiKey?: string | null;
-    posthogHost?: string | null;
-    sentryAuthToken?: string | null;
-    sentryHost?: string | null;
   }): Promise<PublicAppSettings>;
   updateDefaultsSettings(patch: DefaultsSettingsPatch): Promise<PublicAppSettings>;
   updateProjectProfileSettings(
@@ -235,19 +232,16 @@ export interface IpcApi
   }): Promise<PublicAppSettings>;
   startAbleTimeOAuth(host?: string | null): Promise<PublicAppSettings>;
   cancelAbleTimeOAuth(): Promise<void>;
-  startPosthogOAuth(): Promise<PublicAppSettings>;
-  cancelPosthogOAuth(): Promise<void>;
   /** Clear the stored AbleTime token. */
   disconnectAbleTime(): Promise<PublicAppSettings>;
-  /** Verify and store a Vercel / Supabase / PostHog / Sentry token. */
+  /** Verify and store a Vercel / Supabase token. */
   connectOptionalService(input: {
     id: OptionalServiceId;
     token: string;
-    host?: string | null;
   }): Promise<PublicAppSettings>;
   /** Clear a stored optional-service token. */
   disconnectOptionalService(id: OptionalServiceId): Promise<PublicAppSettings>;
-  /** PATH status for connector CLIs (`vercel`, `supabase`, `sentry-cli`). */
+  /** PATH status for connector CLIs (`vercel`, `supabase`). */
   detectOptionalServiceClis(): Promise<OptionalServiceCliStatus[]>;
   /** `npm i -g` a missing connector CLI (same helper as Settings → Agents). */
   installOptionalServiceCli(id: OptionalServiceId): Promise<AgentSetupActionResult>;

@@ -20,10 +20,6 @@ export interface SettingsSecretVault {
   abletimeRefreshToken?: string;
   vercelToken?: string;
   supabaseAccessToken?: string;
-  posthogPersonalApiKey?: string;
-  posthogAccessToken?: string;
-  posthogRefreshToken?: string;
-  sentryAuthToken?: string;
   environment?: Record<string, string>;
 }
 
@@ -31,10 +27,20 @@ export function secretVaultPath(): string {
   return join(appDataDir(), 'secrets.json');
 }
 
+/** Keys of removed connectors (PostHog, Sentry: 2026-12-13). Purged from disk on the next load. */
+const REMOVED_VAULT_KEYS = [
+  'posthogPersonalApiKey',
+  'posthogAccessToken',
+  'posthogRefreshToken',
+  'sentryAuthToken',
+] as const;
+
 export function loadSecretVault(): SettingsSecretVault {
   const parsed = readSecureJson<SettingsSecretVault>(secretVaultPath());
   if (!parsed || typeof parsed !== 'object') return {};
-  return normalizeVault(parsed);
+  const vault = normalizeVault(parsed);
+  if (REMOVED_VAULT_KEYS.some((key) => key in parsed)) saveSecretVault(vault);
+  return vault;
 }
 
 export function saveSecretVault(vault: SettingsSecretVault): void {
@@ -87,18 +93,6 @@ function normalizeVault(raw: SettingsSecretVault): SettingsSecretVault {
   }
   if (typeof raw.supabaseAccessToken === 'string' && raw.supabaseAccessToken.trim()) {
     out.supabaseAccessToken = raw.supabaseAccessToken.trim();
-  }
-  if (typeof raw.posthogPersonalApiKey === 'string' && raw.posthogPersonalApiKey.trim()) {
-    out.posthogPersonalApiKey = raw.posthogPersonalApiKey.trim();
-  }
-  if (typeof raw.posthogAccessToken === 'string' && raw.posthogAccessToken.trim()) {
-    out.posthogAccessToken = raw.posthogAccessToken.trim();
-  }
-  if (typeof raw.posthogRefreshToken === 'string' && raw.posthogRefreshToken.trim()) {
-    out.posthogRefreshToken = raw.posthogRefreshToken.trim();
-  }
-  if (typeof raw.sentryAuthToken === 'string' && raw.sentryAuthToken.trim()) {
-    out.sentryAuthToken = raw.sentryAuthToken.trim();
   }
   if (raw.environment && typeof raw.environment === 'object') {
     const environment: Record<string, string> = {};

@@ -1,12 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { SlackListenStatus, SlackWorkspaceInfo } from '@sideboard-ai/core';
+import { errorText } from '../lib/ipc-error';
 
-function errorText(err: unknown): string {
-  let msg = err instanceof Error ? err.message : String(err);
-  msg = msg.replace(/^Error invoking remote method '[^']+':\s*/i, '');
-  msg = msg.replace(/^(?:TypeError|Error):\s*/, '');
-  return msg;
-}
 
 function isOauthCancelled(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);

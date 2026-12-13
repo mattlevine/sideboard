@@ -18,7 +18,6 @@ import type { Thread } from '../types/thread.js';
 import {
   applyAppEnvironment,
   childEnvWithAppSettings,
-  isAgentScrubbedEnvKey,
   loadAppSettings,
   saveAppSettings,
   type AppSettings,
@@ -200,8 +199,7 @@ function stripSavedValues(env: NodeJS.ProcessEnv, scope: SavedEnvScope): NodeJS.
 /**
  * Saved keys for a process whose repo or worktree is `path`, on an env built
  * from the host or a login shell: strip what it may not have, then fill shared
- * keys and its project's keys into gaps (a shell value wins). PostHog
- * credentials are never filled. Same result in Sideboard.app and the CLI.
+ * keys and its project's keys into gaps (a shell value wins). Same result in Sideboard.app and the CLI.
  * Launch the child with exactly this env (execa: `extendEnv: false`).
  */
 export function applySavedEnvironment(
@@ -213,7 +211,7 @@ export function applySavedEnvironment(
   const scope = savedEnvScope(path, settings, workspaces);
   stripSavedValues(env, scope);
   for (const [key, value] of Object.entries(scope.settings.environment)) {
-    if (value && scope.allows(key) && !env[key] && !isAgentScrubbedEnvKey(key)) env[key] = value;
+    if (value && scope.allows(key) && !env[key]) env[key] = value;
   }
   return env;
 }

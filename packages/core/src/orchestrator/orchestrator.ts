@@ -1891,7 +1891,7 @@ export class Orchestrator {
           // Best-effort — a real git repo check will surface any remaining lock.
         }
         const retryNote = isolateCodexPluginRetry
-          ? 'Codex plugin/MCP failed — continuing without that vendor plugin (PostHog: Settings → Connectors and posthog_api)'
+          ? 'Codex plugin/MCP failed — continuing without that vendor plugin (register its server under Settings → Connectors → MCP servers)'
           : looksLikeInvalidAgentSession(detail)
             ? 'Agent session missing — starting a fresh session'
             : looksLikeV8Oom(detail)

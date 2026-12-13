@@ -6,7 +6,12 @@ import {
   type IntegrationsSettings,
 } from '../store/app-settings.js';
 
-export const OPTIONAL_SERVICE_IDS = ['vercel', 'supabase', 'posthog', 'sentry'] as const;
+/**
+ * Settings → Connectors CLI tokens. PostHog and Sentry were removed
+ * (2026-12-13): register their official MCP under Settings → Connectors →
+ * MCP servers instead (docs/system/architecture.md, Registered MCP servers).
+ */
+export const OPTIONAL_SERVICE_IDS = ['vercel', 'supabase'] as const;
 
 export type OptionalServiceId = (typeof OPTIONAL_SERVICE_IDS)[number];
 
@@ -19,14 +24,10 @@ export interface OptionalServiceSpec {
   tokenDocs: string;
   /** Env key injected into worktree agent runs when connected. */
   envKey: string;
-  /** Official CLI to prefer (`vercel`, `supabase`, `sentry-cli`). Omit when there is none. */
-  cli?: string;
+  /** Official CLI agents use (`vercel`, `supabase`). */
+  cli: string;
   /** npm package for Settings → Connectors **Install CLI** (`npm i -g`). */
-  npmPackage?: string;
-  /** Optional host env key (PostHog / Sentry self-host). */
-  hostEnvKey?: string;
-  defaultHost?: string;
-  hostPlaceholder?: string;
+  npmPackage: string;
 }
 
 export const OPTIONAL_SERVICES: readonly OptionalServiceSpec[] = [
@@ -50,29 +51,6 @@ export const OPTIONAL_SERVICES: readonly OptionalServiceSpec[] = [
     cli: 'supabase',
     npmPackage: 'supabase',
   },
-  {
-    id: 'posthog',
-    label: 'PostHog',
-    hint: 'Product analytics. Sign in with your browser. Agents call `posthog_api`.',
-    tokenPlaceholder: 'phx_…',
-    tokenDocs: 'https://posthog.com/docs/api/oauth',
-    envKey: 'POSTHOG_PERSONAL_API_KEY',
-    hostEnvKey: 'POSTHOG_HOST',
-    defaultHost: 'https://us.posthog.com',
-  },
-  {
-    id: 'sentry',
-    label: 'Sentry',
-    hint: 'Error tracking. Agents use `sentry-cli` (`SENTRY_AUTH_TOKEN`).',
-    tokenPlaceholder: 'sntrys_… or auth token',
-    tokenDocs: 'https://sentry.io/settings/account/api/auth-tokens/',
-    envKey: 'SENTRY_AUTH_TOKEN',
-    cli: 'sentry-cli',
-    npmPackage: '@sentry/cli',
-    hostEnvKey: 'SENTRY_URL',
-    defaultHost: 'https://sentry.io',
-    hostPlaceholder: 'https://sentry.io',
-  },
 ];
 
 export function optionalServiceSpec(id: OptionalServiceId): OptionalServiceSpec {
@@ -86,21 +64,6 @@ export function isOptionalServiceId(value: unknown): value is OptionalServiceId 
     typeof value === 'string' &&
     (OPTIONAL_SERVICE_IDS as readonly string[]).includes(value)
   );
-}
-
-/** Origin only (`https://host`). Falls back when empty or invalid. */
-export function normalizeServiceOrigin(
-  raw: string | null | undefined,
-  fallback: string,
-): string {
-  const trimmed = raw?.trim() || fallback;
-  try {
-    const url = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return fallback;
-    return `${url.protocol}//${url.host}`;
-  } catch {
-    return fallback;
-  }
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -158,8 +121,7 @@ async function authorizedGet(url: string, token: string): Promise<unknown> {
 export async function verifyOptionalService(input: {
   id: OptionalServiceId;
   token: string;
-  host?: string | null;
-}): Promise<{ viewerName: string; host?: string }> {
+}): Promise<{ viewerName: string }> {
   const token = input.token.trim();
   if (!token) throw new Error('A token is required');
   const spec = optionalServiceSpec(input.id);
@@ -173,32 +135,11 @@ export async function verifyOptionalService(input: {
       return { viewerName: name };
     }
 
-    if (input.id === 'supabase') {
-      const body = await authorizedGet('https://api.supabase.com/v1/organizations', token);
-      const list = Array.isArray(body) ? body : [];
-      const first = asRecord(list[0]);
-      const name = firstString(first, ['name', 'slug']) || 'Supabase';
-      return { viewerName: list.length > 1 ? `${name} +${list.length - 1}` : name };
-    }
-
-    if (input.id === 'posthog') {
-      const host = normalizeServiceOrigin(input.host, spec.defaultHost ?? 'https://us.posthog.com');
-      const body = asRecord(await authorizedGet(`${host}/api/users/@me/`, token));
-      const name =
-        firstString(body, ['email', 'distinct_id']) ||
-        [firstString(body, ['first_name']), firstString(body, ['last_name'])]
-          .filter(Boolean)
-          .join(' ') ||
-        'PostHog user';
-      return { viewerName: name, host };
-    }
-
-    const host = normalizeServiceOrigin(input.host, spec.defaultHost ?? 'https://sentry.io');
-    const body = await authorizedGet(`${host}/api/0/organizations/`, token);
+    const body = await authorizedGet('https://api.supabase.com/v1/organizations', token);
     const list = Array.isArray(body) ? body : [];
     const first = asRecord(list[0]);
-    const name = firstString(first, ['slug', 'name']) || 'Sentry';
-    return { viewerName: list.length > 1 ? `${name} +${list.length - 1}` : name, host };
+    const name = firstString(first, ['name', 'slug']) || 'Supabase';
+    return { viewerName: list.length > 1 ? `${name} +${list.length - 1}` : name };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     throw new Error(
@@ -210,27 +151,15 @@ export async function verifyOptionalService(input: {
 function applyConnection(
   integrations: IntegrationsSettings,
   id: OptionalServiceId,
-  input: { token: string; host?: string; viewerName?: string },
+  input: { token: string; viewerName?: string },
 ): void {
   if (id === 'vercel') {
     integrations.vercelToken = input.token;
     if (input.viewerName) integrations.vercelViewerName = input.viewerName.slice(0, 120);
     return;
   }
-  if (id === 'supabase') {
-    integrations.supabaseAccessToken = input.token;
-    if (input.viewerName) integrations.supabaseViewerName = input.viewerName.slice(0, 120);
-    return;
-  }
-  if (id === 'posthog') {
-    integrations.posthogPersonalApiKey = input.token;
-    if (input.host) integrations.posthogHost = input.host;
-    if (input.viewerName) integrations.posthogViewerName = input.viewerName.slice(0, 120);
-    return;
-  }
-  integrations.sentryAuthToken = input.token;
-  if (input.host) integrations.sentryHost = input.host;
-  if (input.viewerName) integrations.sentryViewerName = input.viewerName.slice(0, 120);
+  integrations.supabaseAccessToken = input.token;
+  if (input.viewerName) integrations.supabaseViewerName = input.viewerName.slice(0, 120);
 }
 
 function clearConnection(integrations: IntegrationsSettings, id: OptionalServiceId): void {
@@ -239,43 +168,23 @@ function clearConnection(integrations: IntegrationsSettings, id: OptionalService
     delete integrations.vercelViewerName;
     return;
   }
-  if (id === 'supabase') {
-    delete integrations.supabaseAccessToken;
-    delete integrations.supabaseViewerName;
-    return;
-  }
-  if (id === 'posthog') {
-    delete integrations.posthogPersonalApiKey;
-    delete integrations.posthogAccessToken;
-    delete integrations.posthogRefreshToken;
-    delete integrations.posthogTokenExpiresAt;
-    delete integrations.posthogViewerName;
-    delete integrations.posthogHost;
-    return;
-  }
-  delete integrations.sentryAuthToken;
-  delete integrations.sentryViewerName;
-  delete integrations.sentryHost;
+  delete integrations.supabaseAccessToken;
+  delete integrations.supabaseViewerName;
 }
 
 /** Verify a token and persist it (vaulted). */
 export async function connectOptionalService(input: {
   id: OptionalServiceId;
   token: string;
-  host?: string | null;
 }): Promise<AppSettings> {
   if (!isOptionalServiceId(input.id)) {
     throw new Error('Unknown optional service');
-  }
-  if (input.id === 'posthog') {
-    throw new Error('PostHog connects with Sign in, not an API key.');
   }
   const verified = await verifyOptionalService(input);
   const current = loadAppSettings();
   const integrations: IntegrationsSettings = { ...current.integrations };
   applyConnection(integrations, input.id, {
     token: input.token.trim(),
-    host: verified.host,
     viewerName: verified.viewerName,
   });
   return saveAppSettings({ ...current, integrations });
@@ -297,15 +206,7 @@ export function optionalServiceConnected(
   integrations: IntegrationsSettings,
 ): boolean {
   if (id === 'vercel') return Boolean(integrations.vercelToken?.trim());
-  if (id === 'supabase') return Boolean(integrations.supabaseAccessToken?.trim());
-  if (id === 'posthog') {
-    return Boolean(
-      integrations.posthogAccessToken?.trim() ||
-        integrations.posthogRefreshToken?.trim() ||
-        integrations.posthogPersonalApiKey?.trim(),
-    );
-  }
-  return Boolean(integrations.sentryAuthToken?.trim());
+  return Boolean(integrations.supabaseAccessToken?.trim());
 }
 
 export function connectedOptionalServices(
@@ -318,37 +219,17 @@ export function connectedOptionalServices(
 export type OptionalCliPresence = Partial<Record<OptionalServiceId, boolean>>;
 
 function cliPresencePhrase(spec: OptionalServiceSpec, cli?: OptionalCliPresence): string {
-  if (!spec.cli || !cli || !(spec.id in cli)) return '';
+  if (!cli || !(spec.id in cli)) return '';
   return cli[spec.id]
     ? ' (installed)'
     : ' (not installed — ask the user to press Install CLI in Settings → Connectors)';
 }
 
-function connectorDirectiveLine(spec: OptionalServiceSpec, cli?: OptionalCliPresence): string {
-  const extras = spec.hostEnvKey ? ` / \`${spec.hostEnvKey}\`` : '';
-  if (spec.cli) {
-    return `- ${spec.label}: use \`${spec.cli}\` (\`${spec.envKey}\`${extras})${cliPresencePhrase(spec, cli)}. Do not add a ${spec.label} MCP.`;
-  }
-  return `- ${spec.label}: call \`posthog_api\`. Path must start with \`/api/\`. GET is the default. POST \`/api/projects/:id/query/\` or \`/api/environments/:id/query/\` is a read and does not need \`write=true\`. Other POST and PATCH require \`write=true\` only when the user asked to change data. Do not read the token from the environment. Do not add a ${spec.label} MCP.`;
-}
-
-function connectorAuthCaution(posthog: boolean, cliConnected: boolean): string {
-  const signIn = posthog
-    ? 'If a connector MCP is listed but needsAuth or returns unauthorized, do not sign in to that MCP.'
-    : 'If a Vercel, Supabase, or Sentry MCP is listed but needsAuth or returns unauthorized, do not sign in to that MCP.';
-  const token = cliConnected ? ' CLI tokens are already in this process.' : '';
-  const key = posthog ? ' Do not read a PostHog token from the environment.' : '';
-  return `${signIn}${token}${key} When this Sideboard connection works, ignore a Claude connector that failed to start. Use the Claude connector only when this connection is not set or the CLI call fails.`;
-}
-
-function connectorReminderBit(spec: OptionalServiceSpec, cli?: OptionalCliPresence): string {
-  if (!spec.cli) return `${spec.label}: \`posthog_api\``;
-  const presence = cliPresencePhrase(spec, cli);
-  return `${spec.label}: \`${spec.cli}\`${presence}`;
-}
+const AUTH_CAUTION =
+  'If a Vercel or Supabase MCP is listed but needsAuth or returns unauthorized, do not sign in to that MCP. CLI tokens are already in this process. When this Sideboard connection works, ignore a Claude connector that failed to start. Use the Claude connector only when this connection is not set or the CLI call fails.';
 
 /**
- * Fresh-session playbook: official CLI, or `posthog_api` when there is no CLI.
+ * Fresh-session playbook: use the official CLI with the injected token.
  * Do not add vendor MCPs for these optional services.
  */
 export function formatOptionalServicesDirective(
@@ -357,14 +238,13 @@ export function formatOptionalServicesDirective(
 ): string | null {
   const connected = connectedOptionalServices(integrations);
   if (connected.length === 0) return null;
-  const cliConnected = connected.some((spec) => spec.cli);
-  const posthog = connected.some((spec) => spec.id === 'posthog');
   const lines = [
-    cliConnected
-      ? 'Optional connectors (connected — CLI tokens are already in this process env):'
-      : 'Optional connectors (connected):',
-    ...connected.map((spec) => connectorDirectiveLine(spec, cli)),
-    connectorAuthCaution(posthog, cliConnected),
+    'Optional connectors (connected — CLI tokens are already in this process env):',
+    ...connected.map(
+      (spec) =>
+        `- ${spec.label}: use \`${spec.cli}\` (\`${spec.envKey}\`)${cliPresencePhrase(spec, cli)}. Do not add a ${spec.label} MCP.`,
+    ),
+    AUTH_CAUTION,
     'Do not add a vendor MCP. When a binary is missing, ask the user to press Install CLI in Settings → Connectors.',
     'When you shell a connector CLI, write bulky output to `.context/cli/` and read a slice.',
   ];
@@ -378,24 +258,17 @@ export function formatOptionalServicesReminder(
 ): string | null {
   const connected = connectedOptionalServices(integrations);
   if (connected.length === 0) return null;
-  const bits = connected.map((spec) => connectorReminderBit(spec, cli)).join('. ');
-  const tokenBit = connected.some((spec) => spec.cli)
-    ? 'CLI tokens are already in this process. '
-    : '';
-  const posthog = connected.some((spec) => spec.id === 'posthog');
-  const auth = posthog
-    ? 'If a connector MCP needsAuth or is unauthorized, ignore it and use the CLI or `posthog_api` while this Sideboard connection works. Use the Claude connector only when it is not set or the call fails. Do not read a PostHog token from the environment.'
-    : 'If a Vercel, Supabase, or Sentry MCP needsAuth or is unauthorized, ignore it and use the CLI while this Sideboard connection works. Use the Claude connector only when it is not set or the CLI call fails.';
-  return `Settings → Connectors: ${tokenBit}${bits}. ${auth} Do not add vendor MCPs. Shell dumps from those CLIs go in \`.context/cli/\` — read a slice.`;
+  const bits = connected
+    .map((spec) => `${spec.label}: \`${spec.cli}\`${cliPresencePhrase(spec, cli)}`)
+    .join('. ');
+  return `Settings → Connectors: CLI tokens are already in this process. ${bits}. If a Vercel or Supabase MCP needsAuth or is unauthorized, ignore it and use the CLI while this Sideboard connection works. Use the Claude connector only when it is not set or the CLI call fails. Do not add vendor MCPs. Shell dumps from those CLIs go in \`.context/cli/\` — read a slice.`;
 }
 
-/** `which` for connected CLI connectors. Skips `npm prefix -g`. PostHog is omitted. */
+/** `which` for connected CLI connectors. Skips `npm prefix -g`. */
 async function connectedCliPresence(
   integrations: IntegrationsSettings,
 ): Promise<OptionalCliPresence | undefined> {
-  const ids = connectedOptionalServices(integrations)
-    .filter((spec) => spec.cli)
-    .map((spec) => spec.id);
+  const ids = connectedOptionalServices(integrations).map((spec) => spec.id);
   if (ids.length === 0) return undefined;
   try {
     const { optionalCliPresence } = await import('./optional-cli.js');

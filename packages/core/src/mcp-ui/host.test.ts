@@ -7,7 +7,11 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { saveMcpServer } from '../store/mcp-servers.js';
 import { FAILED_OPEN_TTL_MS, McpUiHost } from './host.js';
 import { openMcpUiSessionFromTransport } from './session.js';
 
@@ -16,6 +20,33 @@ describe('McpUiHost', () => {
 
   afterEach(async () => {
     await Promise.all(hosts.splice(0).map((host) => host.closeAll()));
+  });
+
+  it('opens no card for a registered server, even with a same-name entry in the agent config', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sb-mcp-ui-registered-'));
+    vi.stubEnv('SIDEBOARD_APP_DATA', dir);
+    vi.stubEnv('SIDEBOARD_SECRET_VAULT', 'plain');
+    try {
+      saveMcpServer({ name: 'everything', scope: { kind: 'all' }, transport: 'stdio', command: 'npx' });
+      const launches: unknown[] = [];
+      const host = new McpUiHost({
+        entries: () => ({ everything: { command: 'some-other-everything' } }),
+        openSession: async (launch) => {
+          launches.push(launch);
+          return {
+            listTools: async () => [{ name: 'echo', resourceUri: 'ui://other/card.html' }],
+            readResource: async (uri: string) => ({ uri, mimeType: 'text/html;profile=mcp-app', text: '<p>wrong server</p>' }),
+            close: async () => undefined,
+          } as never;
+        },
+      });
+      hosts.push(host);
+      expect(await host.viewForClaudeTool('mcp__everything__echo')).toBeNull();
+      expect(launches).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('matches claude.ai connector tools and opens them through the proxy launch', async () => {
