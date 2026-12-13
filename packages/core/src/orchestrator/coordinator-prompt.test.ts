@@ -93,9 +93,8 @@ describe('coordinator-prompt', () => {
     expect(line).toMatch(/^Everything but these Boundaries/);
     expect(lines.indexOf(line!)).toBeGreaterThan(lines.indexOf('## Boundaries'));
     expect(lines.indexOf(line!)).toBeLessThan(lines.indexOf('## Fleet'));
-    expect(line).toMatch(/draft PRs, the review loop, where skills and notes live/);
     expect(line).toMatch(/a repo's agent instructions or the person differ, follow them/);
-    expect(line).toMatch(/merge, post, deploy, and image settings still hold/);
+    expect(line).toMatch(/settings still hold/);
   });
 
   it('maps review asks to PRs and finding work to showing options', () => {

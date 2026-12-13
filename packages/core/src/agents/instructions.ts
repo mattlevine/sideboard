@@ -52,7 +52,7 @@ export function formatRenameBranchDirective(
   const lines = [
     'Branch naming (do this early in the turn):',
     `- Current branch \`${thread.branchName}\` is a temporary placeholder. The worktree folder \`${dir}\` is a stable nickname — do not rename or leave that directory.`,
-    `- Rename the git branch to ${shape}, e.g. \`${example}\`:`,
+    `- Rename the git branch to ${shape} (or this repo's own scheme), e.g. \`${example}\`:`,
     '  `git branch -m <new-name>`',
     ...(ticket
       ? [
@@ -141,7 +141,7 @@ export function formatWorktreeDirective(
   const forge =
     originForge === 'cursor'
       ? {
-          shared: 'a draft PR',
+          shared: 'a PR',
           merge: '`origin pr merge` / `origin stack merge`',
           host: formatCursorGitDirective(opts?.originSlug),
           create: `- Default: a draft, \`origin pr create --draft --push -R ${slug}\` (update via \`origin pr edit -R ${slug}\`), marked ready only when asked (\`origin pr ready\`). Take the URL from \`--json url\` — do not build it.${resolve} If the body is too long, retry with a short \`--body-file\`.`,
@@ -155,7 +155,7 @@ export function formatWorktreeDirective(
               '- Create a Trail: `entire trail create --title "<title>" --body "<short>"`. Take the URL from `--json`. If this branch already has a trail, `entire trail update` instead of creating another. Trails have no draft state.',
           }
         : {
-            shared: 'a draft PR',
+            shared: 'a PR',
             merge: '`gh pr merge` / `gh stack merge`',
             host: formatGitAuthModeDirective(opts?.gitAuthMode ?? 'auto'),
             create: `- Default: a draft assigned to you, \`gh pr create --draft --assignee @me -R ${slug}\` (update via \`gh pr edit -R ${slug}\`), marked ready only when asked. Always pass \`-R\`: bare \`gh pr create\` may target upstream on dual-remote checkouts.${resolve} If GitHub rejects the body as too long, retry with a short \`--body-file\`.`,
@@ -183,7 +183,7 @@ export function formatWorktreeDirective(
     '- When a test fails, say what it asserts and why. Change or delete its expectation only after a person confirms the new behavior; it may be the only record of the intent.',
     '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options instead of working around it.',
     '',
-    "Everything else here is Sideboard's default: where this repo's agent instructions or the person differ (PR shape, branching, review, where skills and notes live), follow them. Boundaries, the merge, post, deploy, and image settings, and keeping full-display screenshots on the Mac still hold.",
+    "Everything else in these instructions is Sideboard's default: where this repo's agent instructions or the person differ (PR shape, branch names, review, where skills and notes live), follow them. The Boundaries, the merge/post/deploy/image settings, and keeping full-display screenshots on the Mac still hold.",
     '',
     'Sharing the work:',
     forge.host,
