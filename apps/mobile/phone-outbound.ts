@@ -184,7 +184,8 @@ export function usePhoneOutbound<T extends SendTranscript>(input: {
     );
   };
 
-  const answerFromList = (chatId: string, text: string, opts?: { planMode: false }) => {
+  /** `sendId` asks the Mac for a `received` ack (Proof's Sending… state). */
+  const answerFromList = (chatId: string, text: string, opts?: { planMode?: false; sendId?: string }) => {
     const body = text.trim();
     if (!chatId || !body) return;
     clearListBlock(chatId, input.patchChat);
@@ -194,6 +195,7 @@ export function usePhoneOutbound<T extends SendTranscript>(input: {
         chatId,
         text: body,
         ...(opts?.planMode === false ? { planMode: false } : {}),
+        ...(opts?.sendId ? { sendId: opts.sendId } : {}),
       }),
     );
   };

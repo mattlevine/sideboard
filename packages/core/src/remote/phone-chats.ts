@@ -47,6 +47,7 @@ import {
 import { phoneAccountDefaults, type PhoneAccountDefaults } from './phone-defaults.js';
 import { phonePrPill } from './phone-header.js';
 import { phoneReviewPrFields, type PhoneReviewPr } from './phone-review-prs.js';
+import type { PhoneProofReply } from './phone-proof.js';
 import { phoneViewerLogin } from './phone-viewer-login.js';
 import { permissionViewFromBlock, type PhonePermissionView } from './phone-permission.js';
 import { lastErrorField, phonePreviewText, previewOf } from './phone-preview.js';
@@ -229,9 +230,11 @@ export type PhoneControlRequest =
   | { op: 'open'; chatId: string }
   | { op: 'archive'; chatId: string }
   | { op: 'restore'; chatId: string }
-  | ({ op: 'prompt'; chatId: string; text: string } & PhoneDraft)
+  /** `sendId`: the phone wants a `received` ack once this Mac has the prompt (Proof's Sending… state). */
+  | ({ op: 'prompt'; chatId: string; text: string; sendId?: string } & PhoneDraft)
   | { op: 'stop'; chatId: string }
   | { op: 'review'; chatId: string }
+  | { op: 'proof'; chatId: string }
   | { op: 'header'; chatId: string }
   | { op: 'git'; chatId: string; action: PhoneHeaderGitAction }
   | PhonePaneRequest
@@ -296,9 +299,11 @@ export type PhoneControlReply =
   | { op: 'ask'; chatId: string; text: string; questions: RemoteAskQuestion[] }
   | { op: 'permission'; chatId: string; prompt: PhonePermissionView | null }
   | { op: 'stopped'; chatId: string }
+  | { op: 'received'; chatId: string; sendId: string }
   | { op: 'media'; chatId: string; path: string; dataUrl?: string; missing?: boolean }
   | PhoneShownReply
   | PhonePaneReply
+  | PhoneProofReply
   | ({ op: 'header'; chatId: string } & PhoneHeader)
   | { op: 'error'; message: string; chatId?: string };
 
@@ -349,7 +354,7 @@ function parsePhoneControl(value: unknown): PhoneControlRequest | 'invalid' {
     ? (value as { chatId: string }).chatId.trim()
     : '';
   if (!chatId) return 'invalid';
-  if (op === 'open' || op === 'archive' || op === 'restore' || op === 'stop' || op === 'review' || op === 'header') {
+  if (op === 'open' || op === 'archive' || op === 'restore' || op === 'stop' || op === 'review' || op === 'header' || op === 'proof') {
     return { op, chatId };
   }
   if (op === 'git') {
@@ -388,7 +393,8 @@ function parsePhoneControl(value: unknown): PhoneControlRequest | 'invalid' {
       : '';
     const hasPayload = Boolean(text || draft.files?.length || draft.links?.length || draft.refs?.length);
     if (!hasPayload) return 'invalid';
-    return { op: 'prompt', chatId, text, ...draft };
+    const sendId = textField(value, 'sendId').slice(0, 100);
+    return { op: 'prompt', chatId, text, ...(sendId ? { sendId } : {}), ...draft };
   }
   return 'invalid';
 }

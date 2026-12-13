@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Image, Linking, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import Markdown, { hasParents, type RenderRules } from 'react-native-markdown-display';
 import { parseChatLink } from './chat-link';
@@ -14,7 +14,7 @@ import {
   parseSideboardFileLink,
   type FilePathLink,
 } from './file-link';
-import { imageCacheKey, isImageMissing, peekImage, watchImage } from './media-cache';
+import { useMacImage } from './media-cache';
 import { toolImageAutoLoads } from './transcript';
 import { MermaidView } from './mermaid-view';
 import {
@@ -101,16 +101,9 @@ function ChatImage({
   onRequest?: (src: string) => void;
 }) {
   const remote = isRemoteImage(src);
-  const key = imageCacheKey(chatId, src);
-  const [local, setLocal] = useState<string | null | undefined>(() => (remote ? src : peekImage(key)));
-  useEffect(() => {
-    if (remote) return;
-    return watchImage(key, setLocal);
-  }, [remote, key]);
-  useEffect(() => {
-    if (remote || peekImage(key) !== undefined) return;
-    onRequest?.(src);
-  }, [remote, key, src, onRequest]);
+  const { url, stalled } = useMacImage(chatId, remote ? undefined : src, true, onRequest);
+  // Stalled (no answer, or the link dropped): the file chip, like an image that could not be shown.
+  const local = stalled ? null : url;
   const uri = remote ? src : local;
   if (!remote && local === undefined) {
     return <Text style={imageWait}>{alt.trim() || 'Image'}</Text>;
@@ -164,27 +157,17 @@ export function ToolImage({
   onRequest?: (src: string) => void;
   small?: boolean;
 }) {
-  const key = imageCacheKey(chatId, path);
-  const [url, setUrl] = useState<string | null | undefined>(() => peekImage(key));
   const [asked, setAsked] = useState(autoLoad);
-  useEffect(() => watchImage(key, setUrl), [key]);
-  useEffect(() => {
-    if (!asked || peekImage(key) !== undefined) return;
-    onRequest?.(path);
-  }, [asked, key, path, onRequest]);
+  const { url, missing, stalled, retry } = useMacImage(chatId, path, asked, onRequest);
   const name = path.split('/').pop() || path;
   if (url) return <ImageThumb uri={url} alt={name} small={small} />;
   if (url === null) {
-    return (
-      <Text style={imageWait}>
-        {isImageMissing(key) ? 'Image no longer on this Mac' : `${name} could not be shown`}
-      </Text>
-    );
+    return <Text style={imageWait}>{missing ? 'Image no longer on this Mac' : `${name} could not be shown`}</Text>;
   }
-  if (asked) return <Text style={imageWait}>Loading {name}…</Text>;
+  if (asked && !stalled) return <Text style={imageWait}>Loading {name}…</Text>;
   return (
     <Pressable
-      onPress={() => setAsked(true)}
+      onPress={() => (asked ? retry() : setAsked(true))}
       style={toolImageLoad}
       accessibilityRole="button"
       accessibilityLabel={`Show ${name}`}

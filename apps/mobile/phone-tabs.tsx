@@ -7,19 +7,23 @@ import { PhoneOpenFiles } from './phone-open-files';
 import type { PhoneCodeSelection } from './phone-code-ref';
 import type { PhoneOpenDoc } from './phone-open-docs';
 import { changeFilterFromReply } from './phone-change-scope';
-import { keepPaneOnOpenedChat, staleChangeReply, type PhoneChangeScope, type PhonePaneId, type PhonePaneRow, type PhoneSide } from './phone-pane-types';
+import { keepPaneOnOpenedChat, macErrorNote, PHONE_OP_UNSUPPORTED, staleChangeReply, type PhoneChangeScope, type PhonePaneId, type PhonePaneRow, type PhoneSide } from './phone-pane-types';
 import { PhoneRightTop, type PhoneRightHeader } from './phone-right-header';
+import { PhoneProofPane } from './phone-proof';
+import { usePhoneProof, type PhoneProofTab } from './phone-proof-state';
+import { proofEvidenceKey } from './phone-proof-types';
 import { palette } from './styles';
 
 export { keepPaneOnOpenedChat };
 export type { PhoneRightHeader };
 
-export type PhoneTab = 'chat' | 'doc' | PhonePaneId;
+export type PhoneTab = 'chat' | 'doc' | 'proof' | PhonePaneId;
 
-const TABS: Array<{ id: PhonePaneId; label: string }> = [
+const TABS: Array<{ id: PhonePaneId | 'proof'; label: string }> = [
   { id: 'files', label: 'All files' },
   { id: 'changes', label: 'Changes' },
   { id: 'checks', label: 'Checks' },
+  { id: 'proof', label: 'Proof' },
 ];
 
 export function usePhonePanes(send: (payload: object) => void, chatId: () => string | null) {
@@ -45,8 +49,10 @@ export function usePhonePanes(send: (payload: object) => void, chatId: () => str
   const paneRef = useRef<PhoneTab>('chat');
   const queryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   paneRef.current = pane;
+  const proof = usePhoneProof(send, chatId);
 
   function takeControl(control: object): boolean {
+    if (proof.takeControl(control)) return true;
     const record = control as { op?: unknown; chatId?: unknown; message?: unknown; query?: unknown };
     const replyChat = typeof record.chatId === 'string' ? record.chatId : '';
     const wanted = requestedRef.current;
@@ -63,13 +69,10 @@ export function usePhonePanes(send: (payload: object) => void, chatId: () => str
     if (record.op !== 'error' || !sideRef.current?.loading || !wanted) return false;
     if (replyChat && replyChat !== wanted.chatId) return false;
     const raw = typeof record.message === 'string' ? record.message : '';
-    if (raw !== 'invalid phone command' && raw !== 'That agent is not on this Mac.') return false;
+    if (raw !== PHONE_OP_UNSUPPORTED && raw !== 'That agent is not on this Mac.') return false;
     requestedRef.current = null;
-    const message =
-      raw === 'invalid phone command'
-        ? 'This Mac’s Sideboard app doesn’t have these tabs yet. Update Sideboard on the Mac.'
-        : raw;
-    setSide({ ...sideRef.current, loading: false, rows: [], note: message });
+    const note = macErrorNote(raw, 'This Mac’s Sideboard app doesn’t have these tabs yet. Update Sideboard on the Mac.');
+    setSide({ ...sideRef.current, loading: false, rows: [], note });
     return true;
   }
 
@@ -88,6 +91,7 @@ export function usePhonePanes(send: (payload: object) => void, chatId: () => str
       clearTimeout(queryTimer.current);
       queryTimer.current = null;
     }
+    if (next === 'proof') proof.request();
     if (next !== 'files' && next !== 'changes' && next !== 'checks') {
       requestedRef.current = null;
       return;
@@ -165,6 +169,7 @@ export function usePhonePanes(send: (payload: object) => void, chatId: () => str
     pane,
     paneNow: () => paneRef.current,
     side,
+    proof,
     fileQuery,
     changeScope,
     commitSha,
@@ -181,6 +186,8 @@ export function PhoneWorkspace({
   docs,
   activeDocId,
   side,
+  proof,
+  onProofAnswer,
   header,
   onSelect,
   onReview,
@@ -203,6 +210,9 @@ export function PhoneWorkspace({
   docs: PhoneOpenDoc[];
   activeDocId: string | null;
   side: PhoneSide | null;
+  proof: PhoneProofTab;
+  /** Approve / Send back on the Proof tab: a prompt to that chat, acked by the Mac for `sendId`. */
+  onProofAnswer: (chatId: string, text: string, opts: { sendId: string }) => void;
   header: PhoneRightHeader | null;
   onSelect: (tab: PhoneTab, scope?: PhoneChangeScope, commitSha?: string | null) => void;
   onReview: () => void;
@@ -215,7 +225,7 @@ export function PhoneWorkspace({
   onOpenPath: (link: FilePathLink) => void;
   onAddCodeRef?: (ref: PhoneCodeSelection) => void;
   chatId?: string;
-  onLocalImage?: (src: string) => void;
+  onLocalImage?: (src: string, chatId?: string) => void;
   onHeaderAction: () => void;
   /** False for an orchestration chat: no worktree, so no files, changes, checks, or review. */
   workspace?: boolean;
@@ -253,6 +263,13 @@ export function PhoneWorkspace({
             chatId={chatId}
             onLocalImage={onLocalImage}
           />
+        ) : pane === 'proof' ? (
+          <PhoneProofPane
+            key={proofEvidenceKey(proof.proof)}
+            tab={proof}
+            onRequestImage={onLocalImage ?? ignoreImage}
+            onAnswer={onProofAnswer}
+          />
         ) : (
           <PhonePaneBody
             side={side}
@@ -275,6 +292,8 @@ export function PhoneWorkspace({
     </View>
   );
 }
+
+const ignoreImage = () => undefined;
 
 export function sideFromPhoneReply(control: object): PhoneSide | undefined {
   const record = control as Record<string, unknown>;
@@ -309,7 +328,7 @@ function paneRow(value: unknown): PhonePaneRow[] {
   ];
 }
 
-/** Chat sits with All files, Changes, Checks, and Review, under the workspace header. */
+/** Chat sits with All files, Changes, Checks, Proof, and Review, under the workspace header. */
 export function PhoneTabBar({
   tab,
   onSelect,
