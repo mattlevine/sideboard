@@ -332,15 +332,12 @@ export function App() {
   const [settingsInitialNav, setSettingsInitialNav] = useState<SettingsNavId>('agents');
   const [settingsInitialProject, setSettingsInitialProject] = useState<string | null>(null);
   /** Every Settings entry point. A no-op while open: the modal reads its start page once. */
-  const openSettings = useCallback(
-    (nav: SettingsNavId = 'agents', project: string | null = null) => {
-      if (settingsOpenRef.current) return;
-      setSettingsInitialNav(nav);
-      setSettingsInitialProject(project);
-      setSettingsOpen(true);
-    },
-    [],
-  );
+  const openSettings = useCallback((nav: SettingsNavId = 'agents', project: string | null = null) => {
+    if (settingsOpenRef.current) return;
+    setSettingsInitialNav(nav);
+    setSettingsInitialProject(project);
+    setSettingsOpen(true);
+  }, []);
   const settingsPaths = useMemo(() => settingsProjectPaths(threads.map((t) => t.repoPath)), [threads]);
   /** Settings → Advanced → Show cost (when available) (default off). */
   const [showCost, setShowCost] = useState(false);
@@ -794,8 +791,7 @@ export function App() {
     if (cached) return cached;
     return threads.find((t) => t.id === selectedId) ?? archived.find((t) => t.id === selectedId) ?? null;
   }, [threads, archived, selectedId, selectedRev]);
-  /** ⌘, opens Settings on this project (the menu listener mounts once, so read it via a ref). */
-  const settingsFocusProjectRef = useRef<string | null>(null);
+  const settingsFocusProjectRef = useRef<string | null>(null); // ⌘, project; the menu listener mounts once
   settingsFocusProjectRef.current = settingsFocusProject(view, selected);
 
   const holdCreateOverlay = shouldHoldCreateOverlay({
@@ -1655,9 +1651,7 @@ export function App() {
             setWakeOnGithubEdgesAllowed(Boolean(s.advanced?.wakeOrchestratorOnGithubEdges)); readAloud.applyFromSettings(s);
             setProjectReviewLabels(projectReviewLabelsFromSettings(s.projects));
           }}
-          onClose={() => {
-            setSettingsOpen(false);
-          }}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 
