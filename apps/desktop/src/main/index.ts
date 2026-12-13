@@ -64,6 +64,7 @@ import {
   forgetSignedInRemoteMac,
   startRemoteHost,
 } from './remote-host-daemon';
+import { registerConnectorIpc, stopConnectorHost, syncConnectorHost } from './connector-host';
 import { initDesktopSecretVault } from './secret-vault';
 import {
   caffeinateIndicatorReasons,
@@ -1104,6 +1105,7 @@ function registerIpc(): void {
         stopSlackListenDaemon();
         syncSlackListenDaemon();
       }
+      if ('mcpHttpEnabled' in next || 'mcpHttpPort' in next) syncConnectorHost();
       if ('slackDeviceId' in next || 'remoteRelayUrl' in next) {
         restartRemoteHost();
       } else if ('slackDeviceLabel' in next) {
@@ -1254,6 +1256,7 @@ function registerIpc(): void {
   ipcMain.handle('listRemoteAccountMacs', () => listSignedInRemoteMacs());
   ipcMain.handle('forgetRemoteAccountMac', (_e, deviceId: string) => forgetSignedInRemoteMac(deviceId));
   ipcMain.handle('getCaffeinateHold', () => caffeinateUiState());
+  registerConnectorIpc(() => mainWindow);
   ipcMain.handle('listIssues', async (_e, path: string, opts?: ListIssuesOptions) =>
     listIssues(await resolveRepoRoot(path), opts),
   );
@@ -2000,6 +2003,7 @@ app.whenReady().then(async () => {
   bindPhoneOpenArtifact((request) => showPhoneArtifact(mainWindow, request));
   syncSlackListenDaemon();
   startRemoteHost();
+  syncConnectorHost();
 
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && showMainWindow());
 });
@@ -2020,6 +2024,7 @@ app.on('will-quit', () => {
   destroyUrlPreview();
   stopCloudConnectDaemon();
   stopSlackListenDaemon();
+  stopConnectorHost();
   stopCaffeinate();
   destroyCaffeinateTray();
     try {

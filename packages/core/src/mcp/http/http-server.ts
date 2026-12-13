@@ -15,15 +15,15 @@ import {
 } from './connector-auth.js';
 
 /**
- * SPIKE (not wired into the app): Sideboard's MCP over Streamable HTTP for a
- * cloud assistant, with the OAuth authorization server in the same process.
+ * Sideboard's MCP over Streamable HTTP for an outside assistant, with the
+ * OAuth authorization server in the same process.
  *
- * One origin serves both roles so a relay in front of it can be a dumb TLS
- * pipe: protected resource metadata (RFC 9728), AS metadata (RFC 8414), DCR,
- * a consent page that waits for the person to approve on the Mac, `/token`,
- * `/revoke`, and `/mcp`. `/mcp` only ever serves the external profile
- * (`createSideboardMcpServer({ profile: 'external' })` in `run-http.ts`); the
- * caller passes the factory so tests can count sessions.
+ * One origin serves both roles so a tunnel in front of it can be a dumb TLS
+ * pipe: protected resource metadata (RFC 9728), AS metadata (RFC 8414), DCR
+ * and CIMD, a consent page that waits for the person to approve on the Mac,
+ * `/token`, `/revoke`, and `/mcp`. `/mcp` only ever serves the external
+ * profile (`createSideboardMcpServer({ profile: 'external' })` in
+ * `run-http.ts`); the caller passes the factory so tests can count sessions.
  */
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -37,11 +37,23 @@ export type McpHttpOptions = {
   /** A fresh MCP server per session, already narrowed to the external profile. */
   createMcpServer: () => Promise<McpServer>;
   redirectAllow?: ConnectorAuthOptions['redirectAllow'];
+  cimdHosts?: ConnectorAuthOptions['cimdHosts'];
+  fetchImpl?: ConnectorAuthOptions['fetchImpl'];
+  /** Persist clients, grants, and token hashes (the host passes the app-data file). */
+  store?: ConnectorAuthOptions['store'];
   onPending?: (pending: PendingAuthorization) => void;
+  onPendingResolved?: ConnectorAuthOptions['onPendingResolved'];
+  onGrantsChanged?: ConnectorAuthOptions['onGrantsChanged'];
   /** Browser origins allowed to call /mcp directly (the Inspector's UI). Server-to-server clients send no Origin. */
   allowedOrigins?: readonly string[];
   /** Requests per minute per connector grant (token bucket). */
   ratePerMinute?: number;
+  /** Close a session nobody used for this long (clients often never DELETE). Default 30 min. */
+  sessionIdleMs?: number;
+  /** Open sessions one connector may hold; the least recently used closes first. Default 8. */
+  maxSessionsPerGrant?: number;
+  /** Workspaces one connector may create in 24 h (default: Settings → Advanced → Max orchestration threads). */
+  createWorkspaceCap?: () => number;
   log?: (line: string) => void;
 };
 
@@ -53,7 +65,9 @@ export type McpHttpHandle = {
   close(): Promise<void>;
 };
 
-type Session = { transport: StreamableHTTPServerTransport; server: McpServer; grantId: string };
+type Session = { transport: StreamableHTTPServerTransport; server: McpServer; grantId: string; lastSeen: number };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
@@ -79,8 +93,8 @@ function consentPage(p: PendingAuthorization, waitUrl: string): string {
 <title>Approve in Sideboard</title>
 <body style="font:16px -apple-system,system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#123">
 <h1 style="font-size:1.3rem">Approve on your Mac</h1>
-<p><b>${esc(p.clientName)}</b> (sends you back to <b>${esc(p.redirectHost)}</b>) wants to use Sideboard on this Mac: ${esc(p.scopes.join(', '))}.</p>
-<p>Sideboard shows the same code under <b>Needs you</b>. Approve it there if it matches:</p>
+<p><b>${esc(p.clientName)}</b>${p.verified ? '' : ' (name not verified)'} wants to use Sideboard on this Mac and will send you back to <b>${esc(p.redirectHost)}</b>. Access: ${esc(p.scopes.map((s) => (s === 'sideboard:write' ? 'start and steer agents' : 'see the board and chats')).join(', '))}.</p>
+<p>Open Sideboard on this Mac. It shows the same code under <b>Needs you</b>. Approve it there if it matches:</p>
 <p style="font:600 2rem ui-monospace,monospace;letter-spacing:.1em">${esc(p.code)}</p>
 <p style="color:#567">This page continues by itself once you decide.</p>`;
 }
@@ -113,18 +127,22 @@ function cookie(req: IncomingMessage, name: string): string | undefined {
   return undefined;
 }
 
-/** Tool calls in a JSON-RPC body that change something (not readOnlyHint). */
-export function writeToolCalls(body: unknown): string[] {
+/** Tool names called in a JSON-RPC body (single message or batch). */
+export function toolCalls(body: unknown): string[] {
   const msgs = Array.isArray(body) ? body : [body];
   const out: string[] = [];
   for (const m of msgs) {
     if (!m || typeof m !== 'object') continue;
     const { method, params } = m as { method?: unknown; params?: { name?: unknown } };
     if (method !== 'tools/call') continue;
-    const name = typeof params?.name === 'string' ? params.name : '';
-    if (!SIDEBOARD_TOOL_ANNOTATIONS[name]?.readOnlyHint) out.push(name || '(unnamed)');
+    out.push(typeof params?.name === 'string' && params.name ? params.name : '(unnamed)');
   }
   return out;
+}
+
+/** Tool calls in a JSON-RPC body that change something (not readOnlyHint). */
+export function writeToolCalls(body: unknown): string[] {
+  return toolCalls(body).filter((name) => !SIDEBOARD_TOOL_ANNOTATIONS[name]?.readOnlyHint);
 }
 
 class Buckets {
@@ -148,18 +166,29 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
   const sessions = new Map<string, Session>();
   const waitCookies = new Map<string, string>();
   const buckets = new Buckets(opts.ratePerMinute ?? 120);
+  const creates = new Map<string, number[]>();
+  const idleMs = opts.sessionIdleMs ?? 30 * 60 * 1000;
+  const maxPerGrant = opts.maxSessionsPerGrant ?? 8;
   let origin = '';
   let auth: ConnectorAuth | null = null;
   let allowedHosts: Set<string> = new Set();
 
-  const closeGrantSessions = (grantId: string) => {
-    for (const [id, s] of sessions) {
-      if (s.grantId !== grantId) continue;
-      sessions.delete(id);
-      void s.transport.close();
-      void s.server.close();
-    }
+  const closeSession = (id: string) => {
+    const s = sessions.get(id);
+    if (!s) return;
+    sessions.delete(id);
+    void s.transport.close().catch(() => {});
+    void s.server.close().catch(() => {});
   };
+  const closeGrantSessions = (grantId: string) => {
+    for (const [id, s] of sessions) if (s.grantId === grantId) closeSession(id);
+    creates.delete(grantId);
+  };
+  const reaper = setInterval(() => {
+    const cutoff = Date.now() - idleMs;
+    for (const [id, s] of sessions) if (s.lastSeen < cutoff) closeSession(id);
+  }, Math.min(60_000, idleMs));
+  reaper.unref();
 
   const prmUrl = () => `${origin}/.well-known/oauth-protected-resource/mcp`;
   const challenge = (extra = '') =>
@@ -167,6 +196,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
 
   const asMetadata = () => ({
     issuer: origin,
+    client_id_metadata_document_supported: true,
     authorization_endpoint: `${origin}/authorize`,
     token_endpoint: `${origin}/token`,
     registration_endpoint: `${origin}/register`,
@@ -224,6 +254,20 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
         });
         return;
       }
+      const createCount = toolCalls(body).filter((n) => n === 'create_workspace').length;
+      if (createCount > 0) {
+        const cap = Math.max(1, opts.createWorkspaceCap?.() ?? 5);
+        const recent = (creates.get(verified.grant.id) ?? []).filter((t) => t > Date.now() - DAY_MS);
+        if (recent.length + createCount > cap) {
+          const text = `This assistant already created ${recent.length} workspaces in the last 24 hours (limit ${cap}, Settings → Advanced → Max orchestration threads). Send work to an existing workspace with send_to_chat, or ask the person to raise the limit.`;
+          const id = !Array.isArray(body) && body && typeof body === 'object' ? (body as { id?: unknown }).id ?? null : null;
+          if (Array.isArray(body)) json(res, 429, { error: 'workspace_cap', error_description: text });
+          else json(res, 200, { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }], isError: true } });
+          return;
+        }
+        for (let i = 0; i < createCount; i += 1) recent.push(Date.now());
+        creates.set(verified.grant.id, recent);
+      }
     }
     const sid = req.headers['mcp-session-id'];
     const sessionId = Array.isArray(sid) ? sid[0] : sid;
@@ -234,6 +278,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
         json(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null });
         return;
       }
+      s.lastSeen = Date.now();
       await s.transport.handleRequest(req, res, body);
       return;
     }
@@ -246,7 +291,9 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id) => {
-        sessions.set(id, { transport, server, grantId });
+        const mine = [...sessions].filter(([, s]) => s.grantId === grantId).sort(([, a], [, b]) => a.lastSeen - b.lastSeen);
+        for (const [old] of mine.slice(0, Math.max(0, mine.length - maxPerGrant + 1))) closeSession(old);
+        sessions.set(id, { transport, server, grantId, lastSeen: Date.now() });
         log(`session ${id.slice(0, 8)} opened for ${verified.grant.clientName}`);
       },
     });
@@ -282,7 +329,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
         return;
       }
       if (req.method === 'GET' && path === '/authorize') {
-        const pending = a.beginAuthorization(url.searchParams);
+        const pending = await a.beginAuthorization(url.searchParams);
         const nonce = randomBytes(16).toString('base64url');
         waitCookies.set(pending.code, nonce);
         const waitUrl = `/authorize/wait?code=${encodeURIComponent(pending.code)}`;
@@ -302,6 +349,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
         }
         if (pending.redirectTo) {
           waitCookies.delete(code);
+          a.forgetPending(code);
           res.writeHead(302, { location: pending.redirectTo, 'cache-control': 'no-store' });
           res.end();
           return;
@@ -310,7 +358,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
         return;
       }
       if (req.method === 'POST' && path === '/token') {
-        json(res, 200, a.exchange(await readForm(req)));
+        json(res, 200, await a.exchange(await readForm(req)));
         return;
       }
       if (req.method === 'POST' && path === '/revoke') {
@@ -352,7 +400,16 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
   auth = new ConnectorAuth({
     resource: `${origin}/mcp`,
     redirectAllow: opts.redirectAllow,
+    cimdHosts: opts.cimdHosts,
+    fetchImpl: opts.fetchImpl,
+    store: opts.store,
     onPending: opts.onPending,
+    onPendingResolved: (code) => {
+      // An expired request's browser page never comes back for its cookie.
+      if (!auth?.pendingAuthorization(code)?.redirectTo) waitCookies.delete(code);
+      opts.onPendingResolved?.(code);
+    },
+    onGrantsChanged: opts.onGrantsChanged,
     onRevoked: closeGrantSessions,
   });
 
@@ -362,6 +419,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     auth,
     sessionCount: () => sessions.size,
     close: async () => {
+      clearInterval(reaper);
       for (const s of sessions.values()) {
         await s.transport.close().catch(() => {});
         await s.server.close().catch(() => {});

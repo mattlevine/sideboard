@@ -7,10 +7,10 @@ import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotoc
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { EXTERNAL_MCP_TOOLS } from '../profile.js';
 import { redirectAllowed, DEFAULT_REDIRECT_ALLOW } from './connector-auth.js';
-import { startMcpHttpServer, writeToolCalls, type McpHttpHandle } from './http-server.js';
+import { startMcpHttpServer, writeToolCalls, type McpHttpHandle, type McpHttpOptions } from './http-server.js';
 
 /**
- * SPIKE: the official MCP SDK client (what hosted assistants implement) finds
+ * The official MCP SDK client (what hosted assistants implement) finds
  * the auth server from a 401, registers, runs PKCE, waits for the person's
  * approval, and then sees only the external profile.
  */
@@ -66,10 +66,10 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-async function start(): Promise<McpHttpHandle> {
+async function start(extra: Partial<McpHttpOptions> = {}): Promise<McpHttpHandle> {
   vi.resetModules();
   const { createSideboardMcpServer } = await import('../server.js');
-  handle = await startMcpHttpServer({ createMcpServer: () => createSideboardMcpServer({ profile: 'external' }) });
+  handle = await startMcpHttpServer({ createMcpServer: () => createSideboardMcpServer({ profile: 'external' }), ...extra });
   return handle;
 }
 
@@ -112,7 +112,7 @@ function rawPost(url: string, headers: Record<string, string>, body: string): Pr
   });
 }
 
-describe('Sideboard MCP over HTTP (spike)', () => {
+describe('Sideboard MCP over HTTP', () => {
   it('publishes resource and auth server metadata and answers 401 with a pointer to it', async () => {
     const h = await start();
     const res = await fetch(h.mcpUrl, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
@@ -174,13 +174,13 @@ describe('Sideboard MCP over HTTP (spike)', () => {
     const reg = h.auth.registerClient({ client_name: 'Reader', redirect_uris: [REDIRECT] });
     const verifier = randomBytes(32).toString('base64url');
     const challenge = createHash('sha256').update(verifier).digest('base64url');
-    const pending = h.auth.beginAuthorization(new URLSearchParams({
+    const pending = await h.auth.beginAuthorization(new URLSearchParams({
       client_id: reg.client_id, redirect_uri: REDIRECT, response_type: 'code',
       code_challenge: challenge, code_challenge_method: 'S256', scope: 'sideboard:read', resource: h.mcpUrl,
     }));
     h.auth.approve(pending.code, h.origin);
     const code = new URL(h.auth.pendingAuthorization(pending.code)!.redirectTo!).searchParams.get('code')!;
-    const tokens = h.auth.exchange(new URLSearchParams({
+    const tokens = await h.auth.exchange(new URLSearchParams({
       grant_type: 'authorization_code', client_id: reg.client_id, code, code_verifier: verifier, redirect_uri: REDIRECT,
     }));
     expect(tokens.scope).toBe('sideboard:read');
@@ -209,6 +209,40 @@ describe('Sideboard MCP over HTTP (spike)', () => {
     });
     expect(reg.status).toBe(400);
   });
+});
+
+describe('Sideboard MCP over HTTP: session hygiene and caps', () => {
+  it('closes a session nobody used for the idle window', async () => {
+    const h = await start({ sessionIdleMs: 50 });
+    const client = await signIn(h);
+    expect(h.sessionCount()).toBe(1);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(h.sessionCount()).toBe(0);
+    await client.close().catch(() => {});
+  }, 60_000);
+
+  it('keeps at most the per-connector session cap, closing the oldest', async () => {
+    const h = await start({ maxSessionsPerGrant: 1 });
+    const provider = new MemoryProvider();
+    const first = await signIn(h, provider);
+    const second = new Client({ name: 't', version: '0' });
+    await second.connect(new StreamableHTTPClientTransport(new URL(h.mcpUrl), { authProvider: provider }));
+    expect(h.sessionCount()).toBe(1);
+    expect((await second.listTools()).tools.length).toBe(EXTERNAL_MCP_TOOLS.length);
+    await second.close();
+    await first.close().catch(() => {});
+  }, 60_000);
+
+  it('stops one connector from creating more workspaces than the cap in a day', async () => {
+    const h = await start({ createWorkspaceCap: () => 1 });
+    const client = await signIn(h);
+    // The first call counts even though its arguments are wrong; the second is refused by the cap.
+    await client.callTool({ name: 'create_workspace', arguments: {} }).catch(() => null);
+    const capped = await client.callTool({ name: 'create_workspace', arguments: {} });
+    expect(capped.isError).toBe(true);
+    expect(JSON.stringify(capped.content)).toContain('limit 1');
+    await client.close();
+  }, 60_000);
 });
 
 describe('connector policy', () => {

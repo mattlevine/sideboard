@@ -7,6 +7,8 @@ const { version } = JSON.parse(readFileSync(new URL('./package.json', import.met
 export default defineConfig({
   entry: {
     'mcp/run-stdio': 'src/mcp/run-stdio.ts',
+    // Settings → Remote → Assistants: MCP over HTTP with on-Mac OAuth (mcp/http/connector-host.ts spawns it).
+    'mcp/run-http': 'src/mcp/run-http.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

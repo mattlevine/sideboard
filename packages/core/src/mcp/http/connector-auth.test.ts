@@ -1,0 +1,132 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { cimdUrl, ConnectorAuth, DEFAULT_CIMD_HOSTS, fileConnectorStateStore, OAuthError } from './connector-auth.js';
+
+const RESOURCE = 'http://127.0.0.1:8790/mcp';
+const ISSUER = 'http://127.0.0.1:8790';
+const REDIRECT = 'https://claude.ai/api/mcp/auth_callback';
+
+function pkce() {
+  const verifier = randomBytes(32).toString('base64url');
+  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
+}
+
+async function signIn(auth: ConnectorAuth, clientId: string, scope?: string) {
+  const { verifier, challenge } = pkce();
+  const pending = await auth.beginAuthorization(new URLSearchParams({
+    client_id: clientId, redirect_uri: REDIRECT, response_type: 'code', code_challenge: challenge,
+    code_challenge_method: 'S256', resource: RESOURCE, ...(scope ? { scope } : {}),
+  }));
+  const grant = auth.approve(pending.code, ISSUER);
+  const code = new URL(auth.pendingAuthorization(pending.code)!.redirectTo!).searchParams.get('code')!;
+  const tokens = await auth.exchange(new URLSearchParams({
+    grant_type: 'authorization_code', client_id: clientId, code, code_verifier: verifier, redirect_uri: REDIRECT,
+  }));
+  return { grant, tokens, pending };
+}
+
+function tempStore() {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-connectors-'));
+  const path = join(dir, 'remote-connectors.json');
+  return { path, store: fileConnectorStateStore(path) };
+}
+
+describe('ConnectorAuth', () => {
+  it('keeps grants across a restart, stores only token hashes, and writes the file 0600', async () => {
+    const { path, store } = tempStore();
+    const first = new ConnectorAuth({ resource: RESOURCE, store });
+    const client = first.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    const { tokens } = await signIn(first, client.client_id);
+    const raw = readFileSync(path, 'utf8');
+    expect(raw).not.toContain(tokens.access_token);
+    expect(raw).not.toContain(tokens.refresh_token);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+
+    const second = new ConnectorAuth({ resource: RESOURCE, store });
+    expect(second.verify(tokens.access_token)?.grant.clientName).toBe('Claude');
+    expect(second.listGrants()).toHaveLength(1);
+  });
+
+  it('voids saved grants for another resource (the port changed)', async () => {
+    const { store } = tempStore();
+    const first = new ConnectorAuth({ resource: RESOURCE, store });
+    const client = first.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    const { tokens } = await signIn(first, client.client_id);
+    const moved = new ConnectorAuth({ resource: 'http://127.0.0.1:9999/mcp', store });
+    expect(moved.listGrants()).toHaveLength(0);
+    expect(moved.verify(tokens.access_token)).toBeNull();
+  });
+
+  it('rotates refresh tokens and refuses a reused one', async () => {
+    const auth = new ConnectorAuth({ resource: RESOURCE });
+    const client = auth.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    const { tokens } = await signIn(auth, client.client_id);
+    const next = await auth.exchange(new URLSearchParams({ grant_type: 'refresh_token', client_id: client.client_id, refresh_token: tokens.refresh_token }));
+    expect(auth.verify(next.access_token)).not.toBeNull();
+    await expect(auth.exchange(new URLSearchParams({ grant_type: 'refresh_token', client_id: client.client_id, refresh_token: tokens.refresh_token })))
+      .rejects.toMatchObject({ error: 'invalid_grant' });
+  });
+
+  it('refuses a wrong PKCE verifier and a reused code', async () => {
+    const auth = new ConnectorAuth({ resource: RESOURCE });
+    const client = auth.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    const { challenge } = pkce();
+    const pending = await auth.beginAuthorization(new URLSearchParams({
+      client_id: client.client_id, redirect_uri: REDIRECT, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256',
+    }));
+    auth.approve(pending.code, ISSUER);
+    const code = new URL(auth.pendingAuthorization(pending.code)!.redirectTo!).searchParams.get('code')!;
+    const form = { grant_type: 'authorization_code', client_id: client.client_id, code, redirect_uri: REDIRECT };
+    await expect(auth.exchange(new URLSearchParams({ ...form, code_verifier: 'wrong' }))).rejects.toBeInstanceOf(OAuthError);
+    await expect(auth.exchange(new URLSearchParams({ ...form, code_verifier: 'wrong' }))).rejects.toMatchObject({ error: 'invalid_grant' });
+  });
+
+  it('requires PKCE S256 and the right resource', async () => {
+    const auth = new ConnectorAuth({ resource: RESOURCE });
+    const client = auth.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    const base = { client_id: client.client_id, redirect_uri: REDIRECT, response_type: 'code', code_challenge: 'x' };
+    await expect(auth.beginAuthorization(new URLSearchParams({ ...base, code_challenge_method: 'plain' }))).rejects.toMatchObject({ error: 'invalid_request' });
+    await expect(auth.beginAuthorization(new URLSearchParams({ ...base, code_challenge_method: 'S256', resource: 'http://other/mcp' })))
+      .rejects.toMatchObject({ error: 'invalid_target' });
+  });
+
+  it('reads a Client ID Metadata Document from a known assistant host and marks the name verified', async () => {
+    const clientId = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
+    const fetchImpl = (async (url: string | URL) => {
+      expect(String(url)).toBe(clientId);
+      return new Response(JSON.stringify({ client_id: clientId, client_name: 'Claude', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' }));
+    }) as typeof fetch;
+    const auth = new ConnectorAuth({ resource: RESOURCE, fetchImpl });
+    const { grant, tokens } = await signIn(auth, clientId);
+    expect(grant.verified).toBe(true);
+    expect(auth.verify(tokens.access_token)?.grant.clientName).toBe('Claude');
+  });
+
+  it('never fetches metadata from other hosts, and rejects a document that names another client', async () => {
+    expect(cimdUrl('https://evil.example/client.json', DEFAULT_CIMD_HOSTS)).toBeNull();
+    expect(cimdUrl('https://claude.ai.evil.example/x', DEFAULT_CIMD_HOSTS)).toBeNull();
+    expect(cimdUrl('https://claude.ai/', DEFAULT_CIMD_HOSTS)).toBeNull();
+    const clientId = 'https://chatgpt.com/oauth/client.json';
+    const fetchImpl = (async () => new Response(JSON.stringify({ client_id: 'https://chatgpt.com/other', redirect_uris: [REDIRECT] }))) as unknown as typeof fetch;
+    const auth = new ConnectorAuth({ resource: RESOURCE, fetchImpl });
+    await expect(auth.resolveClient(clientId)).rejects.toMatchObject({ error: 'invalid_client' });
+    expect(await auth.resolveClient('https://evil.example/client.json')).toBeUndefined();
+  });
+
+  it('expires a request nobody decided and tells the host', async () => {
+    let now = 1_000_000;
+    const resolved: string[] = [];
+    const auth = new ConnectorAuth({ resource: RESOURCE, now: () => now, onPendingResolved: (c) => resolved.push(c) });
+    const client = auth.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    const pending = await auth.beginAuthorization(new URLSearchParams({
+      client_id: client.client_id, redirect_uri: REDIRECT, response_type: 'code', code_challenge: 'x', code_challenge_method: 'S256',
+    }));
+    now += 11 * 60 * 1000;
+    expect(auth.listPending()).toEqual([]);
+    expect(resolved).toEqual([pending.code]);
+    expect(() => auth.approve(pending.code, ISSUER)).toThrow();
+  });
+});

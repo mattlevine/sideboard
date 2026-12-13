@@ -256,6 +256,14 @@ export interface IntegrationsSettings {
    */
   remoteRelayUrl?: string;
   /**
+   * Serve Sideboard's MCP (external profile) over HTTP on 127.0.0.1 with
+   * on-Mac OAuth, for assistants that connect over HTTP (Settings → Remote →
+   * Assistants). Default off.
+   */
+  mcpHttpEnabled?: boolean;
+  /** Loopback port for {@link mcpHttpEnabled}. Omitted = {@link DEFAULT_MCP_HTTP_PORT}. */
+  mcpHttpPort?: number;
+  /**
    * How agents and Sideboard git helpers authenticate GitHub.
    * Omitted = {@link getGithubGitAuthMode} default (`auto`).
    */
@@ -792,6 +800,9 @@ function normalizeIntegrations(raw: unknown): IntegrationsSettings {
     const token = source.slackAppToken.trim();
     if (token) out.slackAppToken = token;
   }
+  if (typeof source.mcpHttpEnabled === 'boolean') out.mcpHttpEnabled = source.mcpHttpEnabled;
+  const mcpPort = clampMcpHttpPort(source.mcpHttpPort);
+  if (mcpPort !== null) out.mcpHttpPort = mcpPort;
   if (typeof source.slackListenEnabled === 'boolean') {
     out.slackListenEnabled = source.slackListenEnabled;
   }
@@ -1382,6 +1393,8 @@ export function updateIntegrationsSettings(
     slackClientSecret?: string | null;
     slackAppToken?: string | null;
     slackListenEnabled?: boolean | null;
+    mcpHttpEnabled?: boolean | null;
+    mcpHttpPort?: number | null;
     slackDeviceId?: string | null;
     slackDeviceLabel?: string | null;
     remoteHostSecret?: string | null;
@@ -1460,6 +1473,15 @@ export function updateIntegrationsSettings(
     } else {
       integrations.slackAppToken = patch.slackAppToken.trim();
     }
+  }
+  if ('mcpHttpEnabled' in patch) {
+    if (patch.mcpHttpEnabled == null) delete integrations.mcpHttpEnabled;
+    else integrations.mcpHttpEnabled = Boolean(patch.mcpHttpEnabled);
+  }
+  if ('mcpHttpPort' in patch) {
+    const port = clampMcpHttpPort(patch.mcpHttpPort);
+    if (port === null) delete integrations.mcpHttpPort;
+    else integrations.mcpHttpPort = port;
   }
   if ('slackListenEnabled' in patch) {
     if (patch.slackListenEnabled == null) {
@@ -2122,6 +2144,22 @@ export function brightsyCloudConnectEnabled(
   settings: AppSettings = loadAppSettings(),
 ): boolean {
   return Boolean(settings.brightsy.cloudConnectEnabled);
+}
+
+export const DEFAULT_MCP_HTTP_PORT = 8790;
+
+/** A usable unprivileged TCP port, or null. */
+export function clampMcpHttpPort(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+  return value >= 1024 && value <= 65535 ? value : null;
+}
+
+/** Settings → Remote → Assistants: serve MCP over HTTP on loopback. Default off. */
+export function mcpHttpSettings(settings: AppSettings = loadAppSettings()): { enabled: boolean; port: number } {
+  return {
+    enabled: settings.integrations.mcpHttpEnabled === true,
+    port: settings.integrations.mcpHttpPort ?? DEFAULT_MCP_HTTP_PORT,
+  };
 }
 
 /** Slack Socket Mode inbound (Settings → Collaboration). Default off. */
