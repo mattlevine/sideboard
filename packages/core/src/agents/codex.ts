@@ -15,6 +15,7 @@ import {
 } from '../git/git-auth-mode.js';
 import { listAssignedLinearIssues } from './linear-list.js';
 import { writeCodexMcpSecretProfile } from './codex-mcp-profile.js';
+import { codexRegisteredMcpForThread } from './registered-mcp.js';
 import {
   buildInjectedMcpServers,
   shouldInjectBrightsyMcp,
@@ -253,13 +254,14 @@ export const codexAdapter: AgentAdapter = {
         ? await resolveCodexGitWritableRoots(thread.worktreePath)
         : [];
     const secretProfile = writeCodexMcpSecretProfile(injected);
+    const registered = codexRegisteredMcpForThread(thread, isOrchestrator, injected);
     const effort = thread.effort?.trim() ?? '';
     const mcpOverrides = [
-      // Worktree first try keeps plugins (Claude connectors). Coordinators
-      // isolate. After a fatal plugin MCP, the orchestrator retries with
-      // isolateCodexPlugins so the turn continues. Never invent mcp_servers.posthog.
+      // Worktree first try keeps plugins (Claude connectors); coordinators isolate. After a fatal
+      // plugin MCP the orchestrator retries with isolateCodexPlugins. Never invent mcp_servers.posthog.
       ...(isolatePlugins ? toCodexUnattendedAppsArgs() : []),
       ...toCodexMcpConfigArgs(injected),
+      ...registered.args,
       ...(isOrchestrator
         ? toCodexDisableUserMcpArgs(
             userMcpNamesToDisable({
@@ -272,8 +274,7 @@ export const codexAdapter: AgentAdapter = {
     // Options must come before the prompt / `resume` subcommand. `codex exec resume`
     // does not accept `--cd` / `--sandbox` after SESSION_ID PROMPT (Codex ≥0.147).
     const execOpts = [
-      // Global orchestration cwd is not a git repo; without this Codex ≥0.147
-      // refuses to start ("Not inside a trusted directory").
+      // Global orchestration cwd is not a git repo; Codex ≥0.147 refuses to start without this.
       ...(secretProfile ? (['-p', secretProfile.profile] as const) : []),
       '--skip-git-repo-check',
       '--cd',
@@ -306,6 +307,7 @@ export const codexAdapter: AgentAdapter = {
       cwd: thread.worktreePath,
       stdin: useStdin ? `${prompt}\n` : undefined,
       ...(secretProfile ? { cleanupDirs: [secretProfile.file] } : {}),
+      env: registered.env, // Settings → Connectors MCP values (never argv)
     };
   },
 

@@ -100,6 +100,7 @@ import { registerFollowUpTools } from './follow-up-tools.js';
 import { classifyTurnFailure } from '../agents/turn-failure-class.js';
 import { registerOrderTools } from './order-tools.js';
 import { registerPeerTools } from './peer-tools.js';
+import { registerMcpServersTool } from './mcp-servers-tool.js';
 import { registerAskUserTool, registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
 import {
   attachSideboardCard,
@@ -751,6 +752,7 @@ export async function createSideboardMcpServer(): Promise<McpServer> {
   registerFollowUpTools(server);
   registerOrderTools(server);
   registerPeerTools(server);
+  if (!worktreeProfile) registerMcpServersTool(server);
 
   server.tool(
     'set_workspace_tags',

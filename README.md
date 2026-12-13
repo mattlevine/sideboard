@@ -460,7 +460,7 @@ The community workspace at [sideboard-ai.slack.com](https://sideboard-ai.slack.c
 
 ## Connectors
 
-**Settings → Connectors.** Optional tokens for project services. Agents use official CLIs with those tokens injected into the worktree. PostHog is `posthog_api`; that key stays in the vault and is not copied onto the agent. Not vendor MCPs.
+**Settings → Connectors.** Optional tokens for project services. Agents use official CLIs with those tokens injected into the worktree. PostHog is `posthog_api`; that key stays in the vault and is not copied onto the agent. These four services are not vendor MCPs.
 
 | Service | Env | Agent path |
 |---------|-----|------------|
@@ -470,6 +470,8 @@ The community workspace at [sideboard-ai.slack.com](https://sideboard-ai.slack.c
 | Sentry | `SENTRY_AUTH_TOKEN`, optional `SENTRY_URL` | `sentry-cli` |
 
 Tokens stay in the Mac vault. Disconnect from the same panel. If `vercel`, `supabase`, or `sentry-cli` is missing, **Install CLI** runs `npm i -g` (opens Terminal if npm needs sudo). Sideboard does not auto-install on Connect. Agents write CLI/HTTP dumps to `.context/cli/` (local scratch; not composer drops in `.context/attachments/`) and read a slice — never raw `--json` / `--expand` into the tool result. The phone remote is **Settings → Remote**, not here.
+
+**MCP servers.** Register any MCP server (local stdio, or remote Streamable HTTP with headers) once under **Settings → Connectors → MCP servers**, scoped to All projects or to one project. Every workspace agent of an allowed project gets it next to Sideboard's own MCP: Claude Code, Codex, Cursor and OpenCode, plus local servers on Gemini CLI and Copilot CLI. Env and header values are encrypted on this Mac and never put on a command line. **Test** lists the server's tools. See [Agents — Connectors](https://www.sideboard.build/docs/agents/#connectors-mcp-servers).
 
 <a id="scheduled-orchestration"></a>
 

@@ -137,6 +137,11 @@ const api: IpcApi = {
   listRepoListeners: () => ipcRenderer.invoke('listRepoListeners'),
   setRepoListenerEnabled: (repoPath, id, enabled) =>
     ipcRenderer.invoke('setRepoListenerEnabled', repoPath, id, enabled),
+  listMcpServers: () => ipcRenderer.invoke('listMcpServers'),
+  saveMcpServer: (input) => ipcRenderer.invoke('saveMcpServer', input),
+  setMcpServerEnabled: (id, enabled) => ipcRenderer.invoke('setMcpServerEnabled', id, enabled),
+  removeMcpServer: (id) => ipcRenderer.invoke('removeMcpServer', id),
+  testMcpServer: (id) => ipcRenderer.invoke('testMcpServer', id),
   needsManualWindowDrag: () => ipcRenderer.invoke('needsManualWindowDrag'),
   windowDragStart: (point) => ipcRenderer.invoke('windowDragStart', point),
   windowDragMove: (point) => ipcRenderer.invoke('windowDragMove', point),

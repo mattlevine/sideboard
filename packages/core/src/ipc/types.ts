@@ -28,6 +28,7 @@ import type {
   AcpHarnessId,
 } from '../types/thread.js';
 import type { WorktreeFilesIpc } from './worktree-files-api.js';
+import type { McpServersIpc } from './mcp-servers-api.js';
 import type { McpUiIpc } from './mcp-ui-api.js';
 import type { WindowDragIpc } from './window-drag-api.js';
 import type { ThinkingEffort } from '../types/thinking-effort.js';
@@ -91,7 +92,7 @@ import type { WorktreeOpener, WorktreeOpenerId } from './worktree-opener.js';
 export type { WorktreeOpener, WorktreeOpenerId };
 export interface IpcApi
   extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc, HistorySearchIpc,
-    ListenersIpc, WindowDragIpc, WorktreeFilesIpc {
+    ListenersIpc, WindowDragIpc, WorktreeFilesIpc, McpServersIpc {
   detectAgents(): Promise<AgentStatus[]>;
   /** Install recipe + docs for Settings → Agents. */
   getAgentSetupInfo(agent: AgentKind): Promise<AgentSetupInfo>;

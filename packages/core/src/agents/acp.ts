@@ -24,6 +24,7 @@ import {
   buildInjectedMcpServers,
   shouldInjectBrightsyMcp,
 } from './injected-mcp.js';
+import { claudeRegisteredMcpEntries, registeredMcpServersForThread } from './registered-mcp.js';
 import { applyNodeLaunch, resolveNodeLaunch } from './node-launch.js';
 import { packagedCursorRuntimeDir } from './packaged-runtime.js';
 import { dropCachedPrefixOnResume, flattenTurnInput } from './turn-input.js';
@@ -97,7 +98,11 @@ export const acpAdapter: AgentAdapter = {
     const userMcp = isOrchestrator
       ? []
       : acpUserStdioServers(
-          listUserClaudeMcpServerEntries(homedir(), [thread.repoPath, thread.worktreePath]),
+          {
+            ...listUserClaudeMcpServerEntries(homedir(), [thread.repoPath, thread.worktreePath]),
+            // Settings → Connectors → MCP servers (stdio; ACP http is per-harness).
+            ...claudeRegisteredMcpEntries(registeredMcpServersForThread(thread)),
+          },
           new Set(injectedAcp.map((server) => server.name)),
         );
     const req: AcpTurnRequest = {

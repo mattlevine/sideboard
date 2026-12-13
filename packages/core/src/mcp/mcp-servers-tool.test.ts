@@ -1,0 +1,78 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { saveMcpServer } from '../store/mcp-servers.js';
+import { registerMcpServersTool } from './mcp-servers-tool.js';
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'sb-mcp-list-'));
+  vi.stubEnv('SIDEBOARD_APP_DATA', dir);
+  vi.stubEnv('SIDEBOARD_SECRET_VAULT', 'plain');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function call(args: Record<string, unknown>): Promise<string> {
+  const server = new McpServer({ name: 't', version: '0' });
+  registerMcpServersTool(server);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  const client = new Client({ name: 'c', version: '0' });
+  await client.connect(b);
+  const result = await client.callTool({ name: 'list_mcp_servers', arguments: args });
+  await client.close();
+  return (result.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('\n');
+}
+
+describe('list_mcp_servers', () => {
+  it('lists names, scope, and reach for a project, never values, commands, or URLs', async () => {
+    const alpha = join(dir, 'alpha');
+    const beta = join(dir, 'beta');
+    mkdirSync(join(alpha, '.git'), { recursive: true });
+    mkdirSync(join(beta, '.git'), { recursive: true });
+    writeFileSync(
+      join(dir, 'workspaces.json'),
+      JSON.stringify([
+        { path: alpha, name: 'alpha', addedAt: '2026-12-01T00:00:00.000Z' },
+        { path: beta, name: 'beta', addedAt: '2026-12-01T00:00:00.000Z' },
+      ]),
+    );
+    saveMcpServer({
+      name: 'everything',
+      scope: { kind: 'all' },
+      transport: 'stdio',
+      command: 'npx',
+      args: ['--api-key=argv-secret'],
+      env: [{ key: 'TOKEN', value: 'env-secret' }],
+    });
+    saveMcpServer({
+      name: 'alpha-docs',
+      scope: { kind: 'project', repo: alpha },
+      transport: 'http',
+      url: 'https://mcp.example.com/mcp?key=url-secret',
+      headers: [{ key: 'Authorization', value: 'Bearer header-secret' }],
+    });
+    const text = await call({ repoPath: beta });
+    for (const secret of ['argv-secret', 'env-secret', 'url-secret', 'header-secret', 'npx']) {
+      expect(text).not.toContain(secret);
+    }
+    const { servers } = JSON.parse(text) as {
+      servers: Array<{ name: string; scope: unknown; reaches: boolean; status: unknown }>;
+    };
+    expect(servers).toEqual([
+      expect.objectContaining({ name: 'everything', scope: 'All projects', reaches: true, status: 'not tested' }),
+      expect.objectContaining({
+        name: 'alpha-docs',
+        scope: { project: 'alpha', repoPath: alpha },
+        reaches: false,
+      }),
+    ]);
+  });
+});

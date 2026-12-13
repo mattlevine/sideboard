@@ -1,0 +1,108 @@
+import { createServer, type Server } from 'node:http';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listMcpServers, saveMcpServer } from '../store/mcp-servers.js';
+import { testMcpServer } from './mcp-server-test.js';
+
+const require = createRequire(import.meta.url);
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'sb-mcp-probe-'));
+  vi.stubEnv('SIDEBOARD_APP_DATA', dir);
+  vi.stubEnv('SIDEBOARD_SECRET_VAULT', 'plain');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function fixtureServer(): string {
+  const file = join(dir, 'fixture.cjs');
+  const mcp = require.resolve('@modelcontextprotocol/sdk/server/mcp.js');
+  const stdio = require.resolve('@modelcontextprotocol/sdk/server/stdio.js');
+  writeFileSync(
+    file,
+    `const { McpServer } = require(${JSON.stringify(mcp)});
+const { StdioServerTransport } = require(${JSON.stringify(stdio)});
+const s = new McpServer({ name: 'fixture', version: '1' });
+if (process.env.FIXTURE_TOKEN !== 'tok-probe') { console.error('bad token'); process.exit(2); }
+s.tool('one', 'first', async () => ({ content: [] }));
+s.tool('two', 'second', async () => ({ content: [] }));
+s.connect(new StdioServerTransport());
+`,
+  );
+  return file;
+}
+
+function add(input: Parameters<typeof saveMcpServer>[0]): string {
+  return saveMcpServer(input).find((s) => s.name === input.name)!.id;
+}
+
+describe('testMcpServer', () => {
+  it('starts a stdio server with its vault env and counts its tools', async () => {
+    const id = add({
+      name: 'fixture',
+      scope: { kind: 'all' },
+      transport: 'stdio',
+      command: process.execPath,
+      args: [fixtureServer()],
+      env: [{ key: 'FIXTURE_TOKEN', value: 'tok-probe' }],
+    });
+    const [server] = await testMcpServer(id);
+    expect(server!.status).toMatchObject({ state: 'connected', tools: 2 });
+    expect(listMcpServers()[0]!.status?.state).toBe('connected');
+  }, 30_000);
+
+  it('reports a missing command as failed', async () => {
+    const id = add({
+      name: 'missing',
+      scope: { kind: 'all' },
+      transport: 'stdio',
+      command: join(dir, 'no-such-binary'),
+    });
+    const [server] = await testMcpServer(id);
+    expect(server!.status?.state).toBe('failed');
+    expect(server!.status?.error).toBeTruthy();
+  }, 30_000);
+
+  it('never stores a vault value that the server printed', async () => {
+    const id = add({
+      name: 'leaky',
+      scope: { kind: 'all' },
+      transport: 'stdio',
+      command: process.execPath,
+      args: ['-e', 'console.error("token=" + process.env.LEAKY_TOKEN); process.exit(1)'],
+      env: [{ key: 'LEAKY_TOKEN', value: 'leak-me-789' }],
+    });
+    const [server] = await testMcpServer(id);
+    expect(server!.status?.state).toBe('failed');
+    expect(JSON.stringify(listMcpServers())).not.toContain('leak-me-789');
+  }, 30_000);
+
+  it('reports a 401 from a remote server as needs sign-in', async () => {
+    const http: Server = createServer((_req, res) => {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end('{"error":"invalid_token"}');
+    });
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
+    const port = (http.address() as { port: number }).port;
+    try {
+      const id = add({
+        name: 'remote',
+        scope: { kind: 'all' },
+        transport: 'http',
+        url: `http://127.0.0.1:${port}/mcp`,
+        headers: [{ key: 'Authorization', value: 'Bearer wrong-000' }],
+      });
+      const [server] = await testMcpServer(id);
+      expect(server!.status?.state).toBe('needs-auth');
+      expect(server!.status?.error ?? '').not.toContain('wrong-000');
+    } finally {
+      http.close();
+    }
+  }, 30_000);
+});

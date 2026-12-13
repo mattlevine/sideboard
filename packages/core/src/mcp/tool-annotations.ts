@@ -124,6 +124,7 @@ export const SIDEBOARD_TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = {
   get_viewer_context: read('Get user context'),
   update_viewer_context: write('Update user context', replaces),
   list_env: read('List environment variables'),
+  list_mcp_servers: read('List registered MCP servers'),
   set_env: write('Set environment variable', replaces),
   delete_env: write('Delete environment variable', replaces),
   // GitHub Issues

@@ -18,6 +18,7 @@ import {
   sanitizeMcpServerName,
 } from './claude-mcp.js';
 import { proxyClaudeUserMcp } from '../mcp-ui/host.js';
+import { claudeRegisteredMcpEntries, registeredMcpServersForThread } from './registered-mcp.js';
 import { claudeAiConnectorNameForId, listClaudeAiConnectors } from '../mcp-ui/claude-connectors.js';
 import {
   CLAUDE_POSTHOG_CONNECTOR_SERVER,
@@ -589,10 +590,13 @@ export const claudeAdapter: AgentAdapter = {
     // servers (not sideboard/brightsy) into it so Gmail/etc. still work, and
     // only auto-approve names we actually wrote. Coordinators stay injected-only
     // so HTTP connectors cannot hang the first find-work turn.
-    const { entries: userMcpEntries, connectorServers } = await proxyClaudeUserMcp(isOrchestrator, [
+    const { entries: proxiedMcp, connectorServers } = await proxyClaudeUserMcp(isOrchestrator, [
       thread.repoPath,
       thread.worktreePath,
     ]);
+    // Settings → Connectors → MCP servers this project allows (coordinators stay
+    // injected-only). Sideboard / Brightsy still win a name in mcpServersRecord.
+    const userMcpEntries = isOrchestrator ? proxiedMcp : { ...proxiedMcp, ...claudeRegisteredMcpEntries(registeredMcpServersForThread(thread)) };
     // claude.ai connectors from the account list ride the same loopback, but
     // their claude.ai tool policy ("Ask each time") does not reach a loopback
     // server. Leave them out of `--allowedTools` so each tool goes through the
