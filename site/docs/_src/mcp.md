@@ -134,7 +134,7 @@ npx @modelcontextprotocol/inspector --cli npx -y -p @sideboard-ai/core sideboard
 
 ## What the app gets
 
-An app that starts the server itself gets about 26 tools and a short `instructions` note. Every tool has a title and read-only / destructive hints, so the app can auto-approve reads.
+**In releases after 0.1.387**, an app that starts the server itself gets about 26 tools and a short `instructions` note, and every tool has a title and read-only / destructive hints so the app can auto-approve reads. **0.1.387 and earlier** (the current npm package and Sideboard.app build) give every app the full set of about 80 tools, with no titles, hints, or `instructions`. The loop below works the same in both.
 
 - **See the work:** `list_projects`, `list_board`, `list_chats`, `get_chat`, `search_chats`, `list_archive`, `list_org`, `list_branches`, `list_prs`, `list_issues`, `list_models`
 - **Delegate:** `add_project`, `create_workspace`, `send_to_chat`, `wait_for_turn`, `get_turn_result`, `fork_chat`, `stop_chat`, `archive_chat`, `restore_chat`
@@ -144,7 +144,7 @@ An app that starts the server itself gets about 26 tools and a short `instructio
 
 The loop is `list_projects` → `create_workspace` → `send_to_chat` → `wait_for_turn`. `wait_for_turn` returns within 45 seconds; while `stillRunning` is true, call it again.
 
-To get every tool Sideboard's own agents have (schedules, env, run scripts, GitHub / Linear / AbleTime issue tools, computer use), set `SIDEBOARD_MCP_PROFILE=full` in the server's `env`. Landing and purging a workspace are never available over MCP.
+Once you run a release after 0.1.387, set `SIDEBOARD_MCP_PROFILE=full` in the server's `env` to get every tool Sideboard's own agents have (schedules, env, run scripts, GitHub / Linear / AbleTime issue tools, computer use). On 0.1.387 and earlier that variable does nothing, because every app already gets the full set. Landing and purging a workspace are never available over MCP.
 
 The server uses the same store as Sideboard.app (`~/Library/Application Support/sideboard`). Set `SIDEBOARD_APP_DATA` in `env` only to point it at another store.
 
@@ -156,8 +156,8 @@ The server uses the same store as Sideboard.app (`~/Library/Application Support/
 | The server times out on first start (Codex: `startup_timeout_sec`) | The first `npx` run downloads the package. Raise the start timeout to 30 seconds, or use the bundled command. |
 | `create_workspace failed: claude CLI not found on PATH` | Apps start MCP servers with a short PATH. Add `"env": { "PATH": "<the folder from which claude>:/usr/bin:/bin" }` to the server entry. |
 | `claude auth status failed — run claude auth login` | Sign in to that agent's CLI in a terminal. |
-| `No folder at …`, `… is not a git repo`, or `… is not a Sideboard project` | Call `list_projects` and pass one of its paths as `repoPath`, or `add_project` a git repo first. |
+| `No folder at …`, `… is not a git repo`, or `… is not a Sideboard project` (releases after 0.1.387) | Call `list_projects` and pass one of its paths as `repoPath`, or `add_project` a git repo first. On 0.1.387 and earlier a wrong `repoPath` is not reported: the tool uses the folder the server started in, so copy paths from `list_projects` exactly. |
 | `list_projects` says `(no projects)` | Add a project in Sideboard.app, or call `add_project` with a repo path. |
 | `wait_for_turn` comes back with `stillRunning: true` | Expected. It returns within 45 seconds so the app's tool timeout never hits; call it again. |
 | A turn stopped when the app closed | Sideboard.app was not running, so the turn ran inside the MCP process. Open Sideboard.app (or `sideboard serve`) first. |
-| A tool you expected is missing | It is on the full profile: set `SIDEBOARD_MCP_PROFILE=full`. |
+| A tool you expected is missing (releases after 0.1.387) | It is on the full profile: set `SIDEBOARD_MCP_PROFILE=full`. |

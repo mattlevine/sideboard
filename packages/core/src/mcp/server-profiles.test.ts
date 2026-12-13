@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +15,7 @@ import {
 } from './profile.js';
 import { EXTERNAL_MCP_INSTRUCTIONS } from './instructions.js';
 import { SIDEBOARD_TOOL_ANNOTATIONS } from './tool-annotations.js';
+import { EXTERNAL_ASK_GIT_DESCRIPTION } from './external-profile.js';
 
 /**
  * The tool names Sideboard's own turns got before the external profile
@@ -117,9 +118,11 @@ describe('Sideboard MCP profiles', () => {
     // The context every outside turn pays for: was ~80 KB for 81 tools.
     expect(JSON.stringify(tools).length).toBeLessThan(40_000);
     const askGit = tools.find((t) => t.name === 'ask_git');
+    expect(askGit?.description).toBe(EXTERNAL_ASK_GIT_DESCRIPTION);
     const actions = (askGit?.inputSchema.properties?.action as { enum?: string[] }).enum;
-    expect(actions).not.toContain('merge');
-    expect(actions).toContain('commit-push');
+    expect(actions).toEqual(['commit-push', 'create-draft', 'create-web', 'resolve-conflicts', 'ready-for-review']);
+    const merge = await client.callTool({ name: 'ask_git', arguments: { ref: 'any', action: 'merge' } });
+    expect(merge.isError).toBe(true);
     await client.close();
   }, 60_000);
 
@@ -157,6 +160,22 @@ describe('Sideboard MCP profiles', () => {
     }
   }, 60_000);
 
+  it('keeps ask_git, with merge, unchanged for Sideboard turns', async () => {
+    const orch = await connect(ORCH_ENV);
+    const askGit = (await orch.listTools()).tools.find((t) => t.name === 'ask_git');
+    expect(askGit?.description).toMatch(/^Commit & push, open a draft PR, mark ready for review, resolve conflicts, or merge — /);
+    expect((askGit?.inputSchema.properties?.action as { enum?: string[] }).enum).toContain('merge');
+    await orch.close();
+  }, 60_000);
+
+  it('does not mark a tool read-only when it fetches or writes', () => {
+    // get_pr_checks git-fetches the PR base and records checks on the chat; get_pr_stack
+    // records the stack on the chat; merge_gate writes a pending approval.
+    for (const name of ['get_pr_checks', 'get_pr_stack', 'merge_gate']) {
+      expect(SIDEBOARD_TOOL_ANNOTATIONS[name]?.readOnlyHint, name).toBe(false);
+    }
+  });
+
   it('has annotations for the tools that only register with a connected account', () => {
     for (const name of [...WORKTREE_LINEAR_MCP_TOOLS, ...WORKTREE_ABLETIME_MCP_TOOLS, 'posthog_api', 'lead_memory']) {
       expect(SIDEBOARD_TOOL_ANNOTATIONS[name], name).toBeDefined();
@@ -169,6 +188,8 @@ describe('repoPath checks', () => {
     const root = mkdtempSync(join(tmpdir(), 'sb-repo-path-'));
     const plain = join(root, 'plain');
     mkdirSync(plain);
+    const file = join(root, 'notes.txt');
+    writeFileSync(file, 'not a repo\n');
     const repo = join(root, 'repo');
     mkdirSync(repo);
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
@@ -181,6 +202,10 @@ describe('repoPath checks', () => {
     expect(missing.isError).toBe(true);
     expect(callText(missing)).toMatch(/^No folder at .*typo\. Call list_projects/);
 
+    const aFile = await client.callTool({ name: 'add_project', arguments: { repoPath: file } });
+    expect(aFile.isError).toBe(true);
+    expect(callText(aFile)).toMatch(/^No folder at .*notes\.txt\./);
+
     const notGit = await client.callTool({ name: 'add_project', arguments: { repoPath: plain } });
     expect(notGit.isError).toBe(true);
     expect(callText(notGit)).toContain('is not a git repo');
@@ -190,8 +215,19 @@ describe('repoPath checks', () => {
     expect(unregistered.isError).toBe(true);
     expect(callText(unregistered)).toContain('is not a Sideboard project. Call list_projects');
 
-    const added = await client.callTool({ name: 'add_project', arguments: { repoPath: repo } });
+    const createUnregistered = await client.callTool({
+      name: 'create_workspace',
+      arguments: { repoPath: repo, sourceType: 'branch', sourceRef: 'main' },
+    });
+    expect(createUnregistered.isError).toBe(true);
+    expect(callText(createUnregistered)).toContain('is not a Sideboard project. Call list_projects');
+
+    // A trailing space registers the repo itself, not the server's cwd.
+    const added = await client.callTool({ name: 'add_project', arguments: { repoPath: `${repo} ` } });
     expect(added.isError).toBeFalsy();
+    const projects = callText(await client.callTool({ name: 'list_projects', arguments: {} }));
+    expect(projects.split('\n')).toHaveLength(1);
+    expect(projects).toContain(`${realpathSync(repo)}`);
     const branches = await client.callTool({ name: 'list_branches', arguments: { repoPath: repo, unmergedOnly: false } });
     expect(branches.isError).toBeFalsy();
     expect(callText(branches)).toContain('main');

@@ -6,7 +6,10 @@ import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
  * auto-approve reads and to flag what changes things; without them the spec
  * defaults make every tool destructive and open-world. `openWorldHint` is true
  * when the tool reaches GitHub / Linear / AbleTime / PostHog or starts an agent
- * that can. `server-profiles.test.ts` fails when a registered tool has no row.
+ * that can. `read` means the call changes nothing a person would notice: a
+ * cache file (list_board) or a log read cursor (wait_for_job) is fine; a git
+ * fetch or a thread write is not. `server-profiles.test.ts` fails when a
+ * registered tool has no row.
  */
 const remote = { openWorld: true } as const;
 const replaces = { destructive: true, idempotent: true } as const;
@@ -44,8 +47,10 @@ export const SIDEBOARD_TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = {
   list_prs: read('List pull requests', remote),
   list_issues: read('List issues', remote),
   get_diff: read('Get diff'),
-  get_pr_checks: read('Get PR checks', remote),
-  get_pr_stack: read('Get PR stack', remote),
+  // Not read-only: fetches the PR base into the local repo and records check state on the chat.
+  get_pr_checks: write('Get PR checks', { idempotent: true, openWorld: true }),
+  // Not read-only: records the stack id and layer on the chat.
+  get_pr_stack: write('Get PR stack', { idempotent: true, openWorld: true }),
   get_turn_result: read('Get turn result'),
   wait_for_turn: read('Wait for turn'),
   list_models: read('List models'),
@@ -104,7 +109,8 @@ export const SIDEBOARD_TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = {
   wait_for_job: read('Wait for job'),
   stop_job: write('Stop job', replaces),
   computer_use: write('Use this Mac', { destructive: true, openWorld: true }),
-  merge_gate: read('Merge gate', remote),
+  // Not read-only: under ask it writes the pending approval the Needs you row shows.
+  merge_gate: write('Merge gate', { idempotent: true, openWorld: true }),
   // Schedules and follow-ups
   list_schedules: read('List automations'),
   create_schedule: write('Create automation'),

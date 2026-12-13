@@ -25,7 +25,6 @@ import { OutsideOrchestrator, registerOutsideOrchestratorTools, type OutsideOrch
 import { chatOwnedByOrchestrator, registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import {
-  EXTERNAL_BLOCKED_GIT_ACTIONS,
   sideboardMcpProfile,
   SIDEBOARD_THREAD_ID_ENV,
   shouldRegisterMcpWaitForTurn,
@@ -328,9 +327,11 @@ export async function createSideboardMcpServer(): Promise<McpServer> {
         .describe('Max cards per column (default 40). hidden counts the remainder.'),
     },
     async ({ query, repoPath, kind, ownership, column, limit }) => {
+      let projectFilter: string | undefined;
       if (repoPath?.trim()) {
         const checked = await checkRepoPath(repoPath, { registered: true });
         if (!checked.ok) return checked.result;
+        projectFilter = checked.root;
       }
       const workspaces = orch.listWorkspaces();
       const all = orch.getThreads(true);
@@ -339,7 +340,7 @@ export async function createSideboardMcpServer(): Promise<McpServer> {
       const snap = assembleHomeBoard({
         threads: all.filter((t) => t.status !== 'archived'),
         query,
-        repoPath,
+        repoPath: projectFilter,
         kind: (kind ?? 'all') as BoardKindFilter,
         ownership: (ownership ?? 'all') as BoardOwnershipFilter,
         viewerLogin: github.login ?? '',
@@ -924,9 +925,14 @@ export async function createSideboardMcpServer(): Promise<McpServer> {
         ),
     },
     async (args) => {
-      const checked = await checkRepoPath(args.repoPath, { registered: false });
+      const checked = await checkRepoPath(args.repoPath, { registered: true });
       if (!checked.ok) return checked.result;
-      const result = await createOrchChildThread(orch, args, resolveNewThreadOptions, callerOrchestratorId());
+      const result = await createOrchChildThread(
+        orch,
+        { ...args, repoPath: checked.root },
+        resolveNewThreadOptions,
+        callerOrchestratorId(),
+      );
       return {
         content: [{ type: 'text', text: result.text }],
         ...(result.ok ? {} : { isError: true }),
@@ -986,7 +992,7 @@ export async function createSideboardMcpServer(): Promise<McpServer> {
         ),
     },
     async ({ kind, ref, repoPath, title, tags }) => {
-      const checked = await checkRepoPath(repoPath, { registered: false });
+      const checked = await checkRepoPath(repoPath, { registered: true });
       if (!checked.ok) return checked.result;
       const root = checked.root;
       const existing = findLiveThreadForCreate(
@@ -1277,21 +1283,16 @@ export async function createSideboardMcpServer(): Promise<McpServer> {
     },
   );
 
-  // An outside app cannot merge: that ships to everyone, so it stays on the
-  // person's desktop button (EXTERNAL_BLOCKED_GIT_ACTIONS).
-  const askGitAction = externalProfile
-    ? z.enum(AGENT_GIT_ACTIONS).exclude([...EXTERNAL_BLOCKED_GIT_ACTIONS])
-    : z.enum(AGENT_GIT_ACTIONS);
   server.tool(
     'ask_git',
-    `Commit & push, open a draft PR, mark ready for review, resolve conflicts${externalProfile ? '' : ', or merge'} — same prompts as the desktop git buttons (including Resolve). Always steers the worktree agent; does not push or open the PR locally. Then wait_for_turn (loop while stillRunning). Do not start a checks loop on a plain push — only if the user gave a goal (CI green, a review score, until checks pass). A push can wake a third-party PR review; the worktree agent acknowledges it only inside that goal. Pass a worktree thread ref (not the orchestrator). action=ready-for-review only when the person asked.${
-      externalProfile
-        ? ' Merging stays in Sideboard.'
-        : ' action=merge only when the person explicitly asked to merge that PR (or clicked the desktop button): a finished turn or green CI is not that ask, and a merge ships to everyone on the default branch.'
-    }`,
+    'Commit & push, open a draft PR, mark ready for review, resolve conflicts, or merge — same prompts as the desktop git buttons (including Resolve). Always steers the worktree agent; does not push or open the PR locally. Then wait_for_turn (loop while stillRunning). Do not start a checks loop on a plain push — only if the user gave a goal (CI green, a review score, until checks pass). A push can wake a third-party PR review; the worktree agent acknowledges it only inside that goal. Pass a worktree thread ref (not the orchestrator). action=ready-for-review only when the person asked. action=merge only when the person explicitly asked to merge that PR (or clicked the desktop button): a finished turn or green CI is not that ask, and a merge ships to everyone on the default branch.',
     {
       ref: z.string().describe('Worktree thread id/ref'),
-      action: askGitAction.describe('The desktop git button to run'),
+      action: z
+        .enum(AGENT_GIT_ACTIONS)
+        .describe(
+          'commit-push | create-draft | create-web | resolve-conflicts | ready-for-review | merge',
+        ),
     },
     async ({ ref, action }) => {
       try {
@@ -1464,7 +1465,7 @@ export async function createSideboardMcpServer(): Promise<McpServer> {
     async ({ repoPath }) => {
       const checked = await checkRepoPath(repoPath, { registered: false });
       if (!checked.ok) return checked.result;
-      const ws = await orch.addWorkspace(repoPath);
+      const ws = await orch.addWorkspace(checked.root);
       return mcpJson(ws);
     },
   );
@@ -1491,9 +1492,9 @@ export async function createSideboardMcpServer(): Promise<McpServer> {
       title: z.string().optional(),
     },
     async (args) => {
-      const checked = await checkRepoPath(args.repoPath, { registered: false });
+      const checked = await checkRepoPath(args.repoPath, { registered: true });
       if (!checked.ok) return checked.result;
-      const threads = await orch.bestOfN(args);
+      const threads = await orch.bestOfN({ ...args, repoPath: checked.root });
       return mcpJson(
         threads.map((t) => ({
           id: t.id,
@@ -1664,10 +1665,10 @@ export async function createSideboardMcpServer(): Promise<McpServer> {
       title: z.string().optional(),
     },
     async (args) => {
-      const checked = await checkRepoPath(args.repoPath, { registered: false });
+      const checked = await checkRepoPath(args.repoPath, { registered: true });
       if (!checked.ok) return checked.result;
       const result = await orch.createPrStack({
-        repoPath: args.repoPath,
+        repoPath: checked.root,
         branches: args.branches,
         agent: args.agent,
         base: args.base,

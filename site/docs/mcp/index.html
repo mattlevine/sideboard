@@ -132,7 +132,7 @@ npx @modelcontextprotocol/inspector npx -y -p @sideboard-ai/core sideboard-mcp
 # One call from the terminal
 npx @modelcontextprotocol/inspector --cli npx -y -p @sideboard-ai/core sideboard-mcp --method tools/list</code></pre>
 <h2 id="what-the-app-gets">What the app gets</h2>
-<p>An app that starts the server itself gets about 26 tools and a short <code>instructions</code> note. Every tool has a title and read-only / destructive hints, so the app can auto-approve reads.</p>
+<p><strong>In releases after 0.1.387</strong>, an app that starts the server itself gets about 26 tools and a short <code>instructions</code> note, and every tool has a title and read-only / destructive hints so the app can auto-approve reads. <strong>0.1.387 and earlier</strong> (the current npm package and Sideboard.app build) give every app the full set of about 80 tools, with no titles, hints, or <code>instructions</code>. The loop below works the same in both.</p>
 <ul>
 <li><strong>See the work:</strong> <code>list_projects</code>, <code>list_board</code>, <code>list_chats</code>, <code>get_chat</code>, <code>search_chats</code>, <code>list_archive</code>, <code>list_org</code>, <code>list_branches</code>, <code>list_prs</code>, <code>list_issues</code>, <code>list_models</code></li>
 <li><strong>Delegate:</strong> <code>add_project</code>, <code>create_workspace</code>, <code>send_to_chat</code>, <code>wait_for_turn</code>, <code>get_turn_result</code>, <code>fork_chat</code>, <code>stop_chat</code>, <code>archive_chat</code>, <code>restore_chat</code></li>
@@ -141,7 +141,7 @@ npx @modelcontextprotocol/inspector --cli npx -y -p @sideboard-ai/core sideboard
 <li><strong>Cards:</strong> in apps that render MCP Apps (Claude Desktop, Codex desktop), <code>present_artifact</code> and <code>ask_user</code> also appear and show inline.</li>
 </ul>
 <p>The loop is <code>list_projects</code> → <code>create_workspace</code> → <code>send_to_chat</code> → <code>wait_for_turn</code>. <code>wait_for_turn</code> returns within 45 seconds; while <code>stillRunning</code> is true, call it again.</p>
-<p>To get every tool Sideboard&#x27;s own agents have (schedules, env, run scripts, GitHub / Linear / AbleTime issue tools, computer use), set <code>SIDEBOARD_MCP_PROFILE=full</code> in the server&#x27;s <code>env</code>. Landing and purging a workspace are never available over MCP.</p>
+<p>Once you run a release after 0.1.387, set <code>SIDEBOARD_MCP_PROFILE=full</code> in the server&#x27;s <code>env</code> to get every tool Sideboard&#x27;s own agents have (schedules, env, run scripts, GitHub / Linear / AbleTime issue tools, computer use). On 0.1.387 and earlier that variable does nothing, because every app already gets the full set. Landing and purging a workspace are never available over MCP.</p>
 <p>The server uses the same store as Sideboard.app (<code>~/Library/Application Support/sideboard</code>). Set <code>SIDEBOARD_APP_DATA</code> in <code>env</code> only to point it at another store.</p>
 <h2 id="troubleshooting">Troubleshooting</h2>
 <table><thead><tr>
@@ -165,8 +165,8 @@ npx @modelcontextprotocol/inspector --cli npx -y -p @sideboard-ai/core sideboard
 <td>Sign in to that agent&#x27;s CLI in a terminal.</td>
 </tr>
 <tr>
-<td><code>No folder at …</code>, <code>… is not a git repo</code>, or <code>… is not a Sideboard project</code></td>
-<td>Call <code>list_projects</code> and pass one of its paths as <code>repoPath</code>, or <code>add_project</code> a git repo first.</td>
+<td><code>No folder at …</code>, <code>… is not a git repo</code>, or <code>… is not a Sideboard project</code> (releases after 0.1.387)</td>
+<td>Call <code>list_projects</code> and pass one of its paths as <code>repoPath</code>, or <code>add_project</code> a git repo first. On 0.1.387 and earlier a wrong <code>repoPath</code> is not reported: the tool uses the folder the server started in, so copy paths from <code>list_projects</code> exactly.</td>
 </tr>
 <tr>
 <td><code>list_projects</code> says <code>(no projects)</code></td>
@@ -181,7 +181,7 @@ npx @modelcontextprotocol/inspector --cli npx -y -p @sideboard-ai/core sideboard
 <td>Sideboard.app was not running, so the turn ran inside the MCP process. Open Sideboard.app (or <code>sideboard serve</code>) first.</td>
 </tr>
 <tr>
-<td>A tool you expected is missing</td>
+<td>A tool you expected is missing (releases after 0.1.387)</td>
 <td>It is on the full profile: set <code>SIDEBOARD_MCP_PROFILE=full</code>.</td>
 </tr>
 </tbody></table>
