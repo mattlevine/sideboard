@@ -6,8 +6,13 @@ import {
 } from '../../../../../../packages/core/src/store/project-profile';
 import { resolveOutboundPolicy } from '../../../../../../packages/core/src/store/outbound-autonomy';
 import {
+  FOLLOW,
   allProjectsDial,
   allProjectsReset,
+  choicePatch,
+  dialChoice,
+  followLabel,
+  withDialPatch,
   dialAfter,
   envKeyOwners,
   isProjectPath,
@@ -76,23 +81,58 @@ describe('projectDial', () => {
     const parent = { '/r/mono': { outbound: { merge: 'allow' } } } as Record<string, ProjectProfileSettings>;
     const child = '/r/mono/apps/web';
 
-    it('follows the parent for each kind it does not set', () => {
+    it('follows the parent until it has a profile of its own (as before the all-projects default)', () => {
       const merge = projectDial(parent, child)[0];
       expect(merge).toEqual({ kind: 'merge', policy: 'allow', source: 'parent', from: '/r/mono' });
       expect(projectDialSummary(projectDial(parent, child), name)).toBe('Merges: Allow (from mono)');
       const withNotes = { ...parent, [child]: { notes: 'x' } };
-      expect(projectDial(withNotes, child)[0]).toMatchObject({ policy: 'allow', source: 'parent' });
+      expect(projectDial(withNotes, child)[0]).toMatchObject({ policy: 'ask', source: 'default', from: null });
       const withPost = { ...parent, [child]: { outbound: { post: 'never' } } } as typeof parent;
-      expect(projectDial(withPost, child).map((r) => r.source)).toEqual(['parent', 'own', 'default']);
+      expect(projectDial(withPost, child).map((r) => r.source)).toEqual(['default', 'own', 'default']);
+      // Unset kinds then follow all projects, never the parent.
+      expect(projectDial(withNotes, child, { merge: 'never' })[0]).toMatchObject({ policy: 'never', source: 'all' });
     });
 
-    it('resets to the parent\'s value', () => {
-      const own = { ...parent, [child]: { notes: 'x', outbound: { merge: 'never' } } } as typeof parent;
+    it('resets to the parent\'s value only when nothing else is stored here', () => {
+      const own = { ...parent, [child]: { outbound: { merge: 'never' } } } as typeof parent;
       expect(dialAfter(own, child, { merge: null }, 'merge')).toMatchObject({ policy: 'allow', from: '/r/mono' });
+      const ownWithNotes = { ...parent, [child]: { notes: 'x', outbound: { merge: 'never' } } } as typeof parent;
+      expect(dialAfter(ownWithNotes, child, { merge: null }, 'merge')).toMatchObject({ policy: 'ask', source: 'default' });
     });
 
     it('can stay Ask over the parent', () => {
       expect(dialAfter(parent, child, { merge: 'ask' }, 'merge')).toMatchObject({ policy: 'ask', source: 'own' });
+    });
+  });
+
+  describe('the select', () => {
+    it('shows Follow while a project inherits, so picking the inherited value stores it', () => {
+      const inherited = projectDial({}, '/r/app')[2]!;
+      expect(dialChoice(inherited, 'own')).toBe(FOLLOW);
+      expect(followLabel(inherited, name)).toBe('Follow all projects (Ask first)');
+      // Picking Ask first while it already shows the inherited Ask first saves an explicit Ask ...
+      const patch = choicePatch('image', 'ask');
+      expect(patch).toEqual({ image: 'ask' });
+      const stored = withDialPatch({}, '/r/app', patch);
+      expect(stored['/r/app']).toEqual({ outbound: { image: 'ask' } });
+      // ... so an all-projects Allow added later does not flip it.
+      const row = dialAfter(stored, '/r/app', {}, 'image', { image: 'allow' });
+      expect(row).toMatchObject({ policy: 'ask', source: 'own' });
+      expect(dialChoice(row, 'own')).toBe('ask');
+      // Follow clears the choice again.
+      expect(choicePatch('image', FOLLOW)).toEqual({ image: null });
+      expect(dialAfter(stored, '/r/app', choicePatch('image', FOLLOW), 'image', { image: 'allow' })).toMatchObject({
+        policy: 'allow',
+        source: 'all',
+      });
+    });
+
+    it('names the parent or all projects in Follow, and has no Follow for all projects', () => {
+      const parentRow = projectDial({ '/r/mono': { outbound: { merge: 'allow' } } }, '/r/mono/web')[0]!;
+      expect(followLabel(parentRow, name)).toBe('Follow mono (Allow)');
+      expect(followLabel(projectDial({}, '/r/app', { post: 'never' })[1]!, name)).toBe('Follow all projects (Never)');
+      const global = allProjectsDial({ image: 'allow' });
+      expect(global.map((r) => dialChoice(r, 'all'))).toEqual(['ask', 'ask', 'allow']);
     });
   });
 
@@ -126,6 +166,7 @@ describe('projectDial', () => {
 
     it('names each origin when kinds come from different places', () => {
       const rows = projectDial({ '/r/mono': { outbound: { merge: 'allow' } } }, '/r/mono/web', defaults);
+      // /r/mono/web has no profile, so merge comes from mono and image from all projects.
       expect(projectDialSummary(rows, name)).toBe('Merges: Allow (from mono) · Image uploads: Allow (from all projects)');
     });
   });

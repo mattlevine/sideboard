@@ -6,10 +6,16 @@
 import type { ReactNode } from 'react';
 import { normalizeOutboundPolicy, type OutboundPoliciesPatch, type OutboundPolicy } from '@sideboard/outbound-autonomy';
 import {
+  FOLLOW,
   OUTBOUND_DIAL_LABELS,
   OUTBOUND_POLICY_LABELS,
+  choicePatch,
+  dialChoice,
   dialOrigin,
+  followLabel,
+  type DialChoice,
   type DialKind,
+  type DialLevel,
   type DialRow,
 } from './project-settings-scope';
 
@@ -55,9 +61,6 @@ function DialSourceTag({ row, level, nameOf }: { row: DialRow; level: DialLevel;
   );
 }
 
-/** The page a dial card edits: one project (`own`) or all projects (`all`). */
-type DialLevel = Extract<DialRow['source'], 'own' | 'all'>;
-
 /**
  * One dial row, showing what core enforces: a choice made on this page
  * (Changed), a parent project's or all projects' (From …), or Ask. Reset
@@ -73,15 +76,15 @@ function OutboundPolicyField({
 }: {
   row: DialRow;
   level: DialLevel;
-  /** What a reset resolves to. */
+  /** What clearing this page's choice resolves to. */
   resetTo: () => DialRow;
   nameOf: (key: string) => string;
   busy?: boolean;
-  /** A policy sets this kind; `null` clears this page's choice. */
-  onChange: (policy: OutboundPolicy | null) => void;
+  onChange: (choice: DialChoice) => void;
 }) {
   const { kind, policy } = row;
-  const reset = row.source === level ? resetTo() : null;
+  const inherited = level === 'own' || row.source === level ? resetTo() : null;
+  const reset = row.source === level ? inherited : null;
   const resetOrigin = reset ? dialOrigin(reset, nameOf) : '';
   return (
     <div className="settings-dial-field">
@@ -92,13 +95,14 @@ function OutboundPolicyField({
         </span>
         <select
           className="settings-post-policy"
-          value={policy}
+          value={dialChoice(row, level)}
           disabled={busy}
           onChange={(e) => {
-            const next = normalizeOutboundPolicy(e.target.value);
+            const next = e.target.value === FOLLOW ? FOLLOW : normalizeOutboundPolicy(e.target.value);
             if (next) onChange(next);
           }}
         >
+          {level === 'own' && inherited ? <option value={FOLLOW}>{followLabel(inherited, nameOf)}</option> : null}
           {POLICIES.map((value) => (
             <option key={value} value={value}>
               {OUTBOUND_POLICY_LABELS[value]}
@@ -111,7 +115,7 @@ function OutboundPolicyField({
         {reset ? (
           <>
             {' '}
-            <button type="button" className="settings-link" disabled={busy} onClick={() => onChange(null)}>
+            <button type="button" className="settings-link" disabled={busy} onClick={() => onChange(FOLLOW)}>
               Reset to {OUTBOUND_POLICY_LABELS[reset.policy]}
               {resetOrigin ? ` (${resetOrigin})` : ''}
             </button>
@@ -173,7 +177,7 @@ export function AutonomyCard({
           resetTo={() => resetTo(row.kind)}
           nameOf={nameOf}
           busy={busy}
-          onChange={(policy) => onSave({ [row.kind]: policy })}
+          onChange={(choice) => onSave(choicePatch(row.kind, choice))}
         />
       ))}
     </div>

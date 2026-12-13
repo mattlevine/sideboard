@@ -89,9 +89,15 @@ function ProjectPage({
       <AutonomyCard
         lead={
           <>
-            What agents in this project may do without asking. A kind not changed here follows{' '}
-            {parent ? <>{nameOf(parent)}, which this repo is inside, then </> : null}
-            All projects.
+            What agents in this project may do without asking.{' '}
+            {parent ? (
+              <>
+                This repo is inside {nameOf(parent)} and follows its choices until you change a setting
+                here; then a kind not set here follows All projects.
+              </>
+            ) : (
+              <>A kind not set here follows All projects.</>
+            )}
           </>
         }
         rows={rows}

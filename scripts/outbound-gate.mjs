@@ -8,7 +8,8 @@
  *   `packages/core/src/store/outbound-autonomy.ts`
  * - the ask wording: `OUTBOUND_DRAFT_ASKS` in `packages/core/src/store/outbound-autonomy.ts`
  * - the draft files: `packages/core/src/store/outbound-drafts.ts`
- * `outbound-autonomy.test.ts` runs both scripts against core's files to keep them in step.
+ * `outbound-autonomy.test.ts` runs both scripts against core's files, and
+ * `outbound-dial.test.ts` checks `outboundPolicyFrom` against core's resolver.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -67,24 +68,24 @@ const trimSlash = (path) => String(path ?? '').trim().replace(/\/+$/, '');
 
 /**
  * The setting for one kind, as core `resolveOutboundPolicy` resolves it: the
- * project's own, else the nearest stored parent's that sets the kind, else the
- * all-projects default (`defaults.outbound`), else ask.
+ * governing profile (the project's own, else the nearest stored parent's),
+ * else the all-projects default (`defaults.outbound`), else ask. A project
+ * with a profile of its own does not take an unset kind from its parent.
  */
 export function outboundPolicyFrom(settings, projectPath, kind) {
   const projects = settings?.projects && typeof settings.projects === 'object' ? settings.projects : {};
   const want = trimSlash(projectPath);
-  const matches = want
-    ? Object.keys(projects)
-        .filter((key) => {
-          const stored = trimSlash(key);
-          return stored && (stored === want || want.startsWith(`${stored}/`));
-        })
-        .sort((a, b) => trimSlash(b).length - trimSlash(a).length)
-    : [];
-  for (const key of matches) {
-    const policy = projects[key]?.outbound?.[kind];
-    if (POLICIES.has(policy)) return policy;
+  let best = null;
+  let bestLen = 0;
+  for (const key of want ? Object.keys(projects) : []) {
+    const stored = trimSlash(key);
+    if (stored && (stored === want || want.startsWith(`${stored}/`)) && stored.length > bestLen) {
+      best = key;
+      bestLen = stored.length;
+    }
   }
+  const own = best ? projects[best]?.outbound?.[kind] : null;
+  if (POLICIES.has(own)) return own;
   const global = settings?.defaults?.outbound?.[kind];
   return POLICIES.has(global) ? global : 'ask';
 }

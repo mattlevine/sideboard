@@ -103,7 +103,7 @@ export function matchingProfileKeys(projects: Record<string, unknown> | undefine
 
 /**
  * Where one kind's policy comes from: a stored project (`key`, this repo's own
- * profile or the nearest parent's that sets the kind), all projects, or the
+ * profile or, when it has none, the nearest parent's), all projects, or the
  * default (Ask).
  */
 export type ResolvedOutboundPolicy = {
@@ -114,10 +114,15 @@ export type ResolvedOutboundPolicy = {
 };
 
 /**
- * The dial as every gate enforces it, for one kind: this repo's own choice,
- * else the nearest parent project's (`matchingProfileKeys`), else the
- * all-projects default, else Ask. `scripts/outbound-gate.mjs`
- * (`outboundPolicyFrom`) mirrors this rule.
+ * The dial as every gate enforces it, for one kind: the governing profile's
+ * choice (this repo's own profile, or the nearest parent's when this repo has
+ * none: `matchingProfileKeys`), else the all-projects default, else Ask.
+ *
+ * A repo with a profile of its own never takes an unset kind from its parent:
+ * before the all-projects default existed, such a kind asked, and it still
+ * falls to all projects (Ask unless the person changes it there), so nothing
+ * becomes more permissive without the person choosing it.
+ * `scripts/outbound-gate.mjs` (`outboundPolicyFrom`) mirrors this rule.
  */
 export function resolveOutboundPolicy(
   projects: Record<string, { outbound?: OutboundPolicies }> | undefined,
@@ -125,10 +130,9 @@ export function resolveOutboundPolicy(
   repoPath: string | null | undefined,
   kind: OutboundKind,
 ): ResolvedOutboundPolicy {
-  for (const key of matchingProfileKeys(projects, repoPath)) {
-    const policy = normalizeOutboundPolicy(projects?.[key]?.outbound?.[kind]);
-    if (policy) return { policy, source: 'project', key };
-  }
+  const [key] = matchingProfileKeys(projects, repoPath);
+  const policy = key ? normalizeOutboundPolicy(projects?.[key]?.outbound?.[kind]) : null;
+  if (key && policy) return { policy, source: 'project', key };
   const global = normalizeOutboundPolicy(defaults?.[kind]);
   if (global) return { policy: global, source: 'all', key: null };
   return { policy: DEFAULT_OUTBOUND_POLICY, source: 'default', key: null };

@@ -172,6 +172,33 @@ export function projectSetsDial(rows: DialRow[]): boolean {
   return rows.some((r) => r.source === 'own' || r.source === 'parent');
 }
 
+/** The page a dial card edits: one project (`own`) or all projects (`all`). */
+export type DialLevel = Extract<DialSource, 'own' | 'all'>;
+
+/** The select value that follows the level above (a parent project, or all projects). */
+export const FOLLOW = 'follow';
+export type DialChoice = OutboundPolicy | typeof FOLLOW;
+
+/**
+ * What a row's select shows. A project row that inherits shows Follow, so
+ * picking Ask first (or the inherited value) stores a choice of its own. The
+ * all-projects card has no Follow: Ask first is its floor.
+ */
+export function dialChoice(row: DialRow, level: DialLevel): DialChoice {
+  return level === 'own' && row.source !== 'own' ? FOLLOW : row.policy;
+}
+
+/** The save for a select change: Follow clears this page's choice; a policy stores it, Ask included. */
+export function choicePatch(kind: DialKind, choice: DialChoice): DialPatch {
+  return { [kind]: choice === FOLLOW ? null : choice };
+}
+
+/** The Follow option: what clearing this project's choice resolves to ("Follow mono (Allow)"). */
+export function followLabel(inherited: DialRow, nameOf: (key: string) => string): string {
+  const from = inherited.source === 'parent' && inherited.from ? nameOf(inherited.from) : 'all projects';
+  return `Follow ${from} (${OUTBOUND_POLICY_LABELS[inherited.policy]})`;
+}
+
 /** "from all projects", "from mono", or '' for this project's own value or the default. */
 export function dialOrigin(row: DialRow, nameOf: (key: string) => string): string {
   if (row.source === 'all') return 'from all projects';
