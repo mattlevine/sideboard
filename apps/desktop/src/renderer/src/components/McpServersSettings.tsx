@@ -114,7 +114,7 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
                   {[
                     s.transport === 'stdio' ? 'Local (stdio)' : 'Remote (HTTP)',
                     scopeLabel(s),
-                    s.enabled ? null : 'Off — agents do not get it',
+                    s.enabled ? null : 'Off',
                   ]
                     .filter(Boolean)
                     .join(' · ')}
