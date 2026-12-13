@@ -3,18 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listEvidencePairs } from '../computer-use/evidence.js';
 import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
 import {
-  DEFAULT_OUTBOUND_POLICY,
   OUTBOUND_DRAFT_ASKS,
-  OUTBOUND_KINDS,
   outboundDraftAnswer,
   outboundDraftAskKind,
-  normalizeOutboundPolicies,
   outboundDraftLookup,
-  strictestOutboundPolicy,
   type PostDraftAskQuestion,
 } from './outbound-autonomy.js';
 import {
@@ -59,68 +55,6 @@ function answer(text: string, label: string): string {
   return formatPlanQuestionAnswers(askFor(text), [{ questionIndex: 0, selected: [label] }]);
 }
 
-describe('outbound autonomy setting', () => {
-  const prevHome = process.env.HOME;
-  const prevAppData = process.env.SIDEBOARD_APP_DATA;
-  let home = '';
-
-  beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'sb-outbound-'));
-    process.env.HOME = home;
-    process.env.SIDEBOARD_APP_DATA = join(home, 'app');
-  });
-
-  afterEach(() => {
-    process.env.HOME = prevHome;
-    if (prevAppData == null) delete process.env.SIDEBOARD_APP_DATA;
-    else process.env.SIDEBOARD_APP_DATA = prevAppData;
-    rmSync(home, { recursive: true, force: true });
-    vi.resetModules();
-  });
-
-  it('asks for every kind by default', async () => {
-    const mod = await import('./app-settings.js');
-    expect(DEFAULT_OUTBOUND_POLICY).toBe('ask');
-    for (const kind of OUTBOUND_KINDS) {
-      expect(mod.resolveProjectOutboundPolicy(kind, '/repo/app')).toBe('ask');
-      expect(mod.resolveProjectOutboundPolicy(kind, null)).toBe('ask');
-    }
-  });
-
-  it('stores a project choice, matches worktrees under it, and resets with null', async () => {
-    const mod = await import('./app-settings.js');
-    const saved = mod.updateProjectProfileSettings('/repo/app', { outbound: { post: 'never' } });
-    expect(saved.projects['/repo/app']).toEqual({ outbound: { post: 'never' } });
-    expect(mod.resolveProjectOutboundPolicy('post', '/repo/app')).toBe('never');
-    expect(mod.resolveProjectOutboundPolicy('post', '/repo/app/sub')).toBe('never');
-    expect(mod.resolveProjectOutboundPolicy('merge', '/repo/app')).toBe('ask');
-    expect(mod.resolveProjectOutboundPolicy('post', '/repo/other')).toBe('ask');
-
-    mod.updateProjectProfileSettings('/repo/app', { outbound: { post: 'allow' } });
-    expect(mod.resolveProjectOutboundPolicy('post', '/repo/app')).toBe('allow');
-
-    const reset = mod.updateProjectProfileSettings('/repo/app', { outbound: { post: null } });
-    expect(reset.projects['/repo/app']).toBeUndefined();
-    expect(mod.resolveProjectOutboundPolicy('post', '/repo/app')).toBe('ask');
-
-    // Ask is the default, so it is not written; unknown kinds and values are dropped.
-    expect(normalizeOutboundPolicies({ post: 'ask', merge: 'allow', ship: 'allow', deploy: 'sometimes' })).toEqual({
-      merge: 'allow',
-    });
-    expect(normalizeOutboundPolicies({ post: 'ask' })).toBeUndefined();
-  });
-
-  it('keeps notes and review label when the post setting changes', async () => {
-    const mod = await import('./app-settings.js');
-    mod.updateProjectProfileSettings('/repo/app', { notes: 'team context', reviewLabel: 'eng-review' });
-    mod.updateProjectProfileSettings('/repo/app', { outbound: { post: 'allow' } });
-    expect(mod.loadAppSettings().projects['/repo/app']).toEqual({
-      notes: 'team context',
-      reviewLabel: 'eng-review',
-      outbound: { post: 'allow' },
-    });
-  });
-});
 
 describe('post answers', () => {
   it('reads the answer line, not an arrow inside the post text', () => {
@@ -400,9 +334,10 @@ describe('upload.mjs follows the setting', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  function setPolicy(policy: string | null) {
+  function setPolicy(policy: string | null, allProjects?: string) {
     const projects = policy ? { [project]: { outbound: { image: policy } } } : {};
-    writeFileSync(join(home, 'app', 'settings.json'), JSON.stringify({ projects }));
+    const defaults = allProjects ? { outbound: { image: allProjects } } : {};
+    writeFileSync(join(home, 'app', 'settings.json'), JSON.stringify({ projects, defaults }));
   }
 
   function run(...args: string[]) {
@@ -476,6 +411,16 @@ describe('upload.mjs follows the setting', () => {
     const out = run('upload', '--pr', '53', '--caption', 'Allowed.', '--image', shot, '--dry-run');
     expect(out.code).toBe(0);
     expect(out.json).toMatchObject({ dryRun: true, policy: 'allow', wouldUpload: [join(project, shot)] });
+  });
+
+  it('follows an all-projects Allow, and a project Ask holds under it', () => {
+    setPolicy(null, 'allow');
+    const allowed = run('upload', '--pr', '56', '--caption', 'All projects.', '--image', shot, '--dry-run');
+    expect(allowed.code).toBe(0);
+    expect(allowed.json).toMatchObject({ dryRun: true, policy: 'allow' });
+    setPolicy('ask', 'allow');
+    const waiting = run('upload', '--pr', '56', '--caption', 'All projects.', '--image', shot, '--dry-run');
+    expect(waiting.code).toBe(5);
   });
 
   it('never skips and does not draft', () => {
@@ -758,14 +703,5 @@ describe('PR and issue comments follow the post setting', () => {
   it('a quoted span the person typed does not post anything', () => {
     // There is no typed-comment shortcut: under ask every comment waits for Post.
     expect(gate('ask', { ...gh, body: 'X' }).action).toBe('ask');
-  });
-});
-
-describe('strictestOutboundPolicy', () => {
-  it('never wins, then ask; allow only when every setting allows', () => {
-    expect(strictestOutboundPolicy(['allow', 'never'])).toBe('never');
-    expect(strictestOutboundPolicy(['allow', 'ask'])).toBe('ask');
-    expect(strictestOutboundPolicy(['allow', 'allow'])).toBe('allow');
-    expect(strictestOutboundPolicy([])).toBe('ask');
   });
 });

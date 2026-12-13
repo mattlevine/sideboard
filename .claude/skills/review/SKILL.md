@@ -22,7 +22,7 @@ In 1–3 sentences, say **why** — grounded in correctness, risk, test coverage
 
 People running this review are asking “can we ship this?” Treat that as the question you answer first.
 
-A red `scripts/check-max-lines.mjs` ratchet (`core-and-cli` Ratchets) is a merge blocker — split/shrink the over-cap file (do not raise an allowlist just to land the PR).
+A red `scripts/check-max-lines.mjs` ratchet (`core-and-cli` Ratchets) is a merge blocker — split/shrink the over-cap file (do not raise an allowlist just to land the PR). Before each push that grows a file (and after a rebase that brings in another PR's lines to a shared test file), run `node scripts/check-max-lines.mjs` locally; it takes a second and saves a red CI round.
 
 ## Visual design
 

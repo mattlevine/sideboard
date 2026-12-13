@@ -2,129 +2,32 @@
  * Settings → Projects: the project list, one page per project, and its sub-nav.
  * Everything here applies to one repo; every other Settings page applies to all.
  * Overrides of the default show Changed with a reset (docs/system/conventions.md).
+ * The list page also holds the autonomy dial for all projects; a project row
+ * names where each value comes from (Changed, From a parent, From all projects).
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectProfilePatch, PublicAppSettings, Workspace } from '@sideboard-ai/core';
+import { DEFAULT_OUTBOUND_POLICY, type OutboundPoliciesPatch } from '@sideboard/outbound-autonomy';
+import { AutonomyCard } from './AutonomyDial';
 import {
-  DEFAULT_OUTBOUND_POLICY,
-  normalizeOutboundPolicy,
-  type OutboundPolicy,
-} from '@sideboard/outbound-autonomy';
-import {
-  OUTBOUND_DIAL_KINDS,
-  OUTBOUND_DIAL_LABELS,
   OUTBOUND_POLICY_LABELS,
+  allProjectsDial,
+  allProjectsReset,
   dialAfter,
   ownProfile,
   projectDial,
   projectDialSummary,
   projectEnvPrefix,
+  projectSetsDial,
   samePath,
-  type DialKind,
-  type DialRow,
 } from './project-settings-scope';
 import { repoBasename } from '../lib/workspace-chrome';
 
-/** The autonomy dial: a hint for each choice of each enforced kind. */
-const OUTBOUND_HINTS: Record<DialKind, Record<OutboundPolicy, string>> = {
-  merge: {
-    allow: 'Agents merge pull requests without asking, including when an orchestrator tells them to.',
-    never: 'Agents never merge, even when you ask. Merge on GitHub yourself.',
-    ask: 'A merge you ask for (the Merge button, or typing “merge” in the chat or its orchestrator) goes straight through. A merge an agent starts waits on Needs you with Merge and Don’t merge.',
-  },
-  post: {
-    allow: 'Agents post a ship note to X after a merge, and PR and issue comments, without asking.',
-    never: 'Agents never post to X or comment on PRs and issues; they give you the text in chat instead.',
-    ask: 'The exact post or comment waits on Needs you. Nothing reaches X, GitHub, Linear, or AbleTime until you answer.',
-  },
-  image: {
-    allow: 'Agents add screenshots to pull requests without asking.',
-    never: 'Agents never upload an image. Pull requests go out with text only.',
-    ask: 'The exact images and caption wait on Needs you with Upload and Don’t upload. Nothing reaches GitHub until you tap Upload.',
-  },
-};
-
 const DEFAULT_LABEL = OUTBOUND_POLICY_LABELS[DEFAULT_OUTBOUND_POLICY];
-
-const POLICIES = Object.keys(OUTBOUND_POLICY_LABELS) as OutboundPolicy[];
 
 /** A project or parent repo's display name from its profile key. */
 function projectNamer(projects: Workspace[]) {
   return (key: string) => projects.find((ws) => samePath(ws.path, key))?.name ?? repoBasename(key);
-}
-
-/**
- * One dial row, showing what core enforces: this project's own choice (Changed),
- * a parent repo's (From …), or the default. A choice a save could not make take
- * effect (Ask over a parent's Allow; core does not store Ask) is disabled.
- */
-function OutboundPolicyField({
-  row,
-  canPick,
-  resetTo,
-  nameOf,
-  busy,
-  onChange,
-}: {
-  row: DialRow;
-  canPick: (policy: OutboundPolicy) => boolean;
-  /** What a reset resolves to; null when this project has no choice of its own here. */
-  resetTo: DialRow | null;
-  nameOf: (key: string) => string;
-  busy?: boolean;
-  /** A policy sets this kind; `null` clears this project's choice. */
-  onChange: (policy: OutboundPolicy | null) => void;
-}) {
-  const { kind, policy, own, from } = row;
-  return (
-    <div className="settings-dial-field">
-      <label className="settings-field">
-        <span className="settings-dial-label">
-          {OUTBOUND_DIAL_LABELS[kind]}
-          {own ? (
-            <span className="settings-override-tag" title="This project's own choice">
-              Changed
-            </span>
-          ) : from && policy !== DEFAULT_OUTBOUND_POLICY ? (
-            <span className="settings-override-tag" title={`Set on ${from}`}>
-              From {nameOf(from)}
-            </span>
-          ) : null}
-        </span>
-        <select
-          className="settings-post-policy"
-          value={policy}
-          disabled={busy}
-          onChange={(e) => {
-            const next = normalizeOutboundPolicy(e.target.value);
-            if (next) onChange(next);
-          }}
-        >
-          {POLICIES.map((value) => {
-            const blocked = value !== policy && !canPick(value);
-            return (
-              <option key={value} value={value} disabled={blocked}>
-                {OUTBOUND_POLICY_LABELS[value]}
-                {blocked && from ? ` (follows ${nameOf(from)})` : ''}
-              </option>
-            );
-          })}
-        </select>
-      </label>
-      <p className="settings-hint">
-        {OUTBOUND_HINTS[kind][policy]}
-        {resetTo ? (
-          <>
-            {' '}
-            <button type="button" className="settings-link" disabled={busy} onClick={() => onChange(null)}>
-              Reset to {OUTBOUND_POLICY_LABELS[resetTo.policy]}
-              {resetTo.from ? ` (from ${nameOf(resetTo.from)})` : ''}
-            </button>
-          </>
-        ) : null}
-      </p>
-    </div>
-  );
 }
 
 /** A text field that saves on blur and follows the stored value while not being edited. */
@@ -170,10 +73,9 @@ function ProjectPage({
   const profiles = settings.projects ?? {};
   const path = workspace.path;
   const profile = ownProfile(profiles, path);
-  const rows = projectDial(profiles, path);
-  const ownKinds = rows.filter((r) => r.own).map((r) => r.kind);
-  const clearAll = Object.fromEntries(ownKinds.map((kind) => [kind, null]));
-  const inheritedFrom = rows[0]?.from ?? null;
+  const defaults = settings.defaults?.outbound;
+  const rows = projectDial(profiles, path, defaults);
+  const parent = rows.find((r) => r.from)?.from ?? null;
   const accountNotes = settings.defaults?.notes ?? '';
   const notes = useBlurDraft(profile?.notes ?? '', (next) => onSave({ notes: next || null }));
   const reviewLabel = useBlurDraft(profile?.reviewLabel ?? '', (next) =>
@@ -184,42 +86,27 @@ function ProjectPage({
       <p className="settings-lead settings-project-path" title={workspace.path}>
         {workspace.path}
       </p>
-      <div className="settings-section settings-section-card">
-        <div className="settings-section-title">Autonomy</div>
-        <p className="settings-hint">
-          What agents in this project may do without asking. Every project starts at {DEFAULT_LABEL}.
-          {inheritedFrom ? (
-            <>
-              {' '}This repo is inside {nameOf(inheritedFrom)} and follows its choices until you
-              change a setting here; then a kind not set here asks first.
-            </>
-          ) : null}
-          {ownKinds.length > 1 ? (
-            <>
-              {' '}
-              <button
-                type="button"
-                className="settings-link"
-                disabled={busy}
-                onClick={() => onSave({ outbound: clearAll })}
-              >
-                Reset all
-              </button>
-            </>
-          ) : null}
-        </p>
-        {rows.map((row) => (
-          <OutboundPolicyField
-            key={row.kind}
-            row={row}
-            canPick={(policy) => dialAfter(profiles, path, { [row.kind]: policy }, row.kind).policy === policy}
-            resetTo={row.own ? dialAfter(profiles, path, { [row.kind]: null }, row.kind) : null}
-            nameOf={nameOf}
-            busy={busy}
-            onChange={(policy) => onSave({ outbound: { [row.kind]: policy } })}
-          />
-        ))}
-      </div>
+      <AutonomyCard
+        lead={
+          <>
+            What agents in this project may do without asking.{' '}
+            {parent ? (
+              <>
+                This repo is inside {nameOf(parent)} and follows its choices until you change a setting
+                here; then a kind not set here follows All projects.
+              </>
+            ) : (
+              <>A kind not set here follows All projects.</>
+            )}
+          </>
+        }
+        rows={rows}
+        level="own"
+        resetTo={(kind) => dialAfter(profiles, path, { [kind]: null }, kind, defaults)}
+        nameOf={nameOf}
+        busy={busy}
+        onSave={(outbound) => onSave({ outbound })}
+      />
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">Project context</div>
         <p className="settings-hint">
@@ -305,6 +192,7 @@ export function ProjectsSettings({
   busy,
   onOpenProject,
   onSave,
+  onSaveDefaults,
   onOpenNav,
 }: {
   settings: PublicAppSettings;
@@ -318,9 +206,12 @@ export function ProjectsSettings({
   busy?: boolean;
   onOpenProject: (path: string) => void;
   onSave: (repoPath: string, patch: ProjectProfilePatch) => void;
+  /** Save the autonomy dial for all projects (`defaults.outbound`). */
+  onSaveDefaults: (outbound: OutboundPoliciesPatch) => void;
   onOpenNav: (nav: 'agents' | 'environment') => void;
 }) {
   const nameOf = projectNamer(projects);
+  const defaults = settings.defaults?.outbound;
   if (!loaded) {
     return (
       <div className="settings-body">
@@ -344,7 +235,23 @@ export function ProjectsSettings({
   }
   return (
     <div className="settings-body">
-      <p className="settings-lead">
+      <AutonomyCard
+        title="Autonomy for all projects"
+        lead={
+          <>
+            What agents may do without asking, in every project. A project’s own choice wins. Every
+            kind starts at {DEFAULT_LABEL}; Allow here lets agents in all projects act without asking.
+          </>
+        }
+        rows={allProjectsDial(defaults)}
+        level="all"
+        resetTo={(kind) => allProjectsReset(defaults, kind)}
+        nameOf={nameOf}
+        busy={busy}
+        onSave={onSaveDefaults}
+      />
+      <div className="settings-section-title settings-project-list-title">Projects</div>
+      <p className="settings-hint settings-project-list-hint">
         Each project can change its autonomy, context, and review label, and names its own env
         keys. Every other page in Settings applies to all projects.
       </p>
@@ -353,7 +260,7 @@ export function ProjectsSettings({
       ) : (
         <div className="settings-project-list">
           {projects.map((ws) => {
-            const rows = projectDial(settings.projects ?? {}, ws.path);
+            const rows = projectDial(settings.projects ?? {}, ws.path, defaults);
             const changed = rows.some((r) => r.policy !== DEFAULT_OUTBOUND_POLICY);
             return (
               <button
@@ -380,7 +287,7 @@ export function ProjectsSettings({
   );
 }
 
-/** Settings nav: Projects, then one row per project (a dot when its autonomy differs). */
+/** Settings nav: Projects, then one row per project (a dot when it or a parent sets its autonomy). */
 export function ProjectsSettingsNav({
   open,
   settings,
@@ -416,10 +323,8 @@ export function ProjectsSettingsNav({
               onClick={() => onOpenProject(ws.path)}
             >
               <span className="settings-nav-sub-label">{ws.name}</span>
-              {projectDial(settings.projects ?? {}, ws.path).some(
-                (r) => r.policy !== DEFAULT_OUTBOUND_POLICY,
-              ) ? (
-                <span className="settings-dot changed" title="Autonomy differs from the default" />
+              {projectSetsDial(projectDial(settings.projects ?? {}, ws.path)) ? (
+                <span className="settings-dot changed" title="Autonomy set for this project or a parent project" />
               ) : null}
             </button>
           ))}

@@ -4,10 +4,12 @@
  * `.claude/skills/pr-images/upload.mjs` (image).
  *
  * Mirrors core, which these scripts cannot import:
- * - the settings path and project match: `packages/core/src/store/project-profile.ts`
+ * - the settings path and the dial's resolution: `resolveOutboundPolicy` in
+ *   `packages/core/src/store/outbound-autonomy.ts`
  * - the ask wording: `OUTBOUND_DRAFT_ASKS` in `packages/core/src/store/outbound-autonomy.ts`
  * - the draft files: `packages/core/src/store/outbound-drafts.ts`
- * `outbound-autonomy.test.ts` runs both scripts against core's files to keep them in step.
+ * `outbound-autonomy.test.ts` runs both scripts against core's files, and
+ * `outbound-dial.test.ts` checks `outboundPolicyFrom` against core's resolver.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -64,23 +66,28 @@ function appDataDir() {
 
 const trimSlash = (path) => String(path ?? '').trim().replace(/\/+$/, '');
 
-/** The project's setting for one kind. Same match as core `findProjectProfileKey`; unset = ask. */
+/**
+ * The setting for one kind, as core `resolveOutboundPolicy` resolves it: the
+ * governing profile (the project's own, else the nearest stored parent's),
+ * else the all-projects default (`defaults.outbound`), else ask. A project
+ * with a profile of its own does not take an unset kind from its parent.
+ */
 export function outboundPolicyFrom(settings, projectPath, kind) {
-  const projects = settings?.projects;
+  const projects = settings?.projects && typeof settings.projects === 'object' ? settings.projects : {};
   const want = trimSlash(projectPath);
-  if (!want || !projects || typeof projects !== 'object') return 'ask';
   let best = null;
   let bestLen = 0;
-  for (const key of Object.keys(projects)) {
+  for (const key of want ? Object.keys(projects) : []) {
     const stored = trimSlash(key);
-    if (!stored) continue;
-    if ((stored === want || want.startsWith(`${stored}/`)) && stored.length > bestLen) {
+    if (stored && (stored === want || want.startsWith(`${stored}/`)) && stored.length > bestLen) {
       best = key;
       bestLen = stored.length;
     }
   }
-  const policy = best ? projects[best]?.outbound?.[kind] : null;
-  return POLICIES.has(policy) ? policy : 'ask';
+  const own = best ? projects[best]?.outbound?.[kind] : null;
+  if (POLICIES.has(own)) return own;
+  const global = settings?.defaults?.outbound?.[kind];
+  return POLICIES.has(global) ? global : 'ask';
 }
 
 let gitPathsCache = null;

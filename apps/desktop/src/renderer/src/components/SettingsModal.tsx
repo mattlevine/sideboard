@@ -16,6 +16,7 @@ import type {
   Workspace,
 } from '@sideboard-ai/core';
 import { isUsageOnLimit, resolveUsageOnLimit } from '@sideboard/usage-on-limit';
+import type { OutboundPoliciesPatch } from '@sideboard/outbound-autonomy';
 import {
   HISTORY_MAX_COUNT_DEFAULT,
   HISTORY_MAX_COUNT_MAX,
@@ -577,6 +578,7 @@ export function SettingsModal({
   }
 
   async function saveDefaultsPatch(patch: {
+    outbound?: OutboundPoliciesPatch;
     agent?: AgentKind | null;
     acpHarness?: AcpHarnessId | null;
     model?: string | null;
@@ -716,7 +718,8 @@ export function SettingsModal({
       : onProjects && activeProject
         ? activeProject.name
         : SETTINGS_NAV_TITLES[nav];
-  const scopeLabel = !onProjects ? 'All projects' : activeProject ? 'This project only' : 'Per project';
+  const oneProject = onProjects && activeProject != null;
+  const scopeLabel = oneProject ? 'This project only' : 'All projects';
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -823,8 +826,8 @@ export function SettingsModal({
               <div className="settings-main-title">
                 <h3>{pageTitle}</h3>
                 <span
-                  className={`settings-scope${onProjects ? ' project' : ''}`}
-                  title={`These settings apply to ${onProjects ? 'one project each' : 'every project'}`}
+                  className={`settings-scope${oneProject ? ' project' : ''}`}
+                  title={`These settings apply to ${oneProject ? 'this project' : 'every project'}`}
                 >
                   {scopeLabel}
                 </span>
@@ -846,6 +849,7 @@ export function SettingsModal({
                 busy={busy}
                 onOpenProject={setProjectPath}
                 onSave={(repoPath, patch) => void saveProjectPatch(repoPath, patch)}
+                onSaveDefaults={(outbound) => void saveDefaultsPatch({ outbound })}
                 onOpenNav={(id) => {
                   setNav(id);
                   setAgentPanel(null);
