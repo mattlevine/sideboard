@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.388] - 2026-12-12
+
+### Added
+
+- **Lead first on the phone.** The phone lists your Lead at the top of Orchestration, labeled **Lead** with its role under the title, and keeps the orchestrators that report to it under it. The **+** there is now "Ask the Lead": no agent or model pickers, because the Lead keeps its own. With no Lead yet, the list says your first goal starts one. Role edits on the Mac reach a connected phone. This needs the new phone build.
+- **Proof on the phone.** A Proof tab next to Checks shows each before/after capture pair side by side. Tap a pair to see it full screen and flip between Before and After. Approve and Send back unlock once you have seen both sides of a pair, and send a note to that workspace's chat. Approve does not merge. The phone shows "Sending…" until the Mac confirms it has the note, and keeps your text if it doesn't arrive. This needs the new phone build.
+
 ### Changed
 
 - **Apps that connect to Sideboard's MCP get a surface made for them.** Claude Desktop, Claude Code, Codex, Cursor, and other apps that start the server themselves now see 26 tools instead of 81 (about 32 KB of tool definitions instead of 80 KB, on every turn): the board and chats, create / send / wait, diff and checks, review, and `ask_git` without merge. Plan tools appear once that chat runs an orchestrator, and card tools appear in apps that render MCP Apps. `SIDEBOARD_MCP_PROFILE=full` brings back every tool. Sideboard's own agents keep exactly the tools they had.
@@ -15,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Sideboard no longer stops processes it didn't start when it reclaims a Dev port.** A stale port is reaped only when the process holding it runs inside the worktree being reclaimed. Sideboard.app, test runners, and other checkouts that happen to reuse the port are left alone and logged. This was behind several unexplained app restarts.
+- Phone images that stall no longer stay on Loading… forever. They show "Tap to retry", and reopening the screen asks again.
 - **The MCP setup docs no longer point at a package that does not exist.** `npx sideboard-mcp` is a 404 on npm (and anyone could claim the name). The README and site now use `npx -y -p @sideboard-ai/core sideboard-mcp` or the path Sideboard.app writes, and a new [Connect any MCP client](https://www.sideboard.build/docs/mcp/) page has config for Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, and the MCP Inspector. The docs also say `npm i -g @sideboard-ai/cli` does not install in current releases until its publish fix ships.
 
 ## [0.1.387] - 2026-12-12
