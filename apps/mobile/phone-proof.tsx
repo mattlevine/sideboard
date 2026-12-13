@@ -206,7 +206,7 @@ export function PhoneProofPane({
   const sendBackOff = !sendBack || sending || gated;
   const answerWith = (kind: 'approve' | 'send-back', text: string) => {
     if (!text || gate || sending) return;
-    onAnswer(chatId, text, { sendId: tab.beginAnswer(kind, chatId) });
+    onAnswer(chatId, text, { sendId: tab.beginAnswer(kind, chatId, text) });
   };
 
   let bar;

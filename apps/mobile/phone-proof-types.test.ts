@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   proofAge,
+  proofAnswerSendId,
   proofApproveText,
   proofEvidenceKey,
   proofFromPhoneReply,
@@ -72,5 +73,22 @@ describe('proofAge', () => {
     expect(proofAge(1_000, 30_000)).toBe('just now');
     expect(proofAge(1, 1 + 5 * 60_000)).toBe('5m ago');
     expect(proofAge(1, 1 + 3 * 3_600_000)).toBe('3h ago');
+  });
+});
+
+describe('proofAnswerSendId', () => {
+  const failed = { kind: 'approve' as const, sendId: 's1', text: 'Approved.', status: 'failed' as const, chatId: 'c1' };
+  const fresh = () => 's2';
+
+  it('keeps the id when a failed answer is retried with the same text, so the Mac can drop a repeat', () => {
+    expect(proofAnswerSendId(failed, { kind: 'approve', chatId: 'c1', text: 'Approved.' }, fresh)).toBe('s1');
+  });
+
+  it('takes a new id for a first answer, a changed note, another kind or chat, or after a sent answer', () => {
+    expect(proofAnswerSendId(null, { kind: 'approve', chatId: 'c1', text: 'Approved.' }, fresh)).toBe('s2');
+    expect(proofAnswerSendId(failed, { kind: 'approve', chatId: 'c1', text: 'Approved, with a change.' }, fresh)).toBe('s2');
+    expect(proofAnswerSendId(failed, { kind: 'send-back', chatId: 'c1', text: 'Approved.' }, fresh)).toBe('s2');
+    expect(proofAnswerSendId(failed, { kind: 'approve', chatId: 'c2', text: 'Approved.' }, fresh)).toBe('s2');
+    expect(proofAnswerSendId({ ...failed, status: 'sent' }, { kind: 'approve', chatId: 'c1', text: 'Approved.' }, fresh)).toBe('s2');
   });
 });

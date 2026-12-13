@@ -188,4 +188,35 @@ describe('received ack', () => {
     await vi.waitFor(() => expect(replies.some((r) => r.op === 'error' && r.chatId === 'gone')).toBe(true));
     expect(replies.some((r) => r.op === 'received' && r.sendId === 's2')).toBe(false);
   });
+
+  it('acks a retried sendId again but runs that prompt only once', async () => {
+    const thread = createEmptyThread({
+      title: 'retry',
+      sourceType: 'branch',
+      sourceRef: 'retry',
+      branchName: 'thread/retry',
+      worktreePath: worktree([]),
+      repoPath: '/tmp/sideboard-retry-repo',
+      agent: 'claude',
+    });
+    writeThread(thread);
+    const send = vi.spyOn(Orchestrator.prototype, 'send').mockImplementation(async (id) => readThread(String(id))!);
+    vi.spyOn(Orchestrator.prototype, 'waitForTurn').mockImplementation(async (id) => {
+      updateThread(String(id), { status: 'idle' });
+      return readThread(String(id))!;
+    });
+    const acks: string[] = [];
+    const onOutbound = (msg: { type: string; text?: string }) => {
+      if (msg.type !== 'assistant' || !msg.text?.startsWith(PHONE_CONTROL_PREFIX)) return;
+      const reply = JSON.parse(msg.text.slice(PHONE_CONTROL_PREFIX.length)) as { op?: string; sendId?: string };
+      if (reply.op === 'received' && reply.sendId) acks.push(reply.sendId);
+    };
+    const prompt = encodePhoneControl({ op: 'prompt', chatId: thread.id, text: 'Approved.', sendId: 'retry-1' });
+    handleRemoteInbound(prompt, { deviceId: 'phone-1', onOutbound });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    handleRemoteInbound(prompt, { deviceId: 'phone-1', onOutbound });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(acks).toEqual(['retry-1', 'retry-1']);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 });

@@ -41,6 +41,7 @@ import {
   type PhoneDraft,
   type PhoneOpened,
 } from './phone-chats.js';
+import { takePhoneSendId } from './phone-send-ids.js';
 import { republishPendingAsk } from './phone-pending-ask.js';
 import { listPhoneSources } from './phone-sources.js';
 import {
@@ -450,6 +451,7 @@ function handlePhoneControl(
   const existing = readPhoneThread(chatId);
   // The prompt reached this Mac. A missing chat answers with an error for it instead.
   if (existing && cmd.sendId) emitControl(opts, { op: 'received', chatId, sendId: cmd.sendId });
+  if (existing && cmd.sendId && !takePhoneSendId(chatId, cmd.sendId)) return; // a retry after a lost ack: acked, not run twice
   // Queue keeps the in-flight waiter. This prompt starts after that reply.
   if (phoneFollowUpQueues(existing?.status)) {
     deliverPhoneTurn(opts, chatId);

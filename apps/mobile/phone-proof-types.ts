@@ -21,9 +21,28 @@ export type PhoneProof = {
 export type PhoneProofAnswer = {
   kind: 'approve' | 'send-back';
   sendId: string;
+  /** The prompt sent, so a retry of the same text can keep `sendId`. */
+  text: string;
   status: 'sending' | 'sent' | 'failed';
   error?: string;
 };
+
+/**
+ * The id for an Approve or Send back. A retry of a failed answer with the same text keeps its id:
+ * the first try may have reached the Mac with only the ack lost, and the Mac drops a repeated id.
+ */
+export function proofAnswerSendId(
+  previous: (PhoneProofAnswer & { chatId: string }) | null,
+  next: { kind: PhoneProofAnswer['kind']; chatId: string; text: string },
+  fresh: () => string,
+): string {
+  const retry =
+    previous?.status === 'failed' &&
+    previous.kind === next.kind &&
+    previous.chatId === next.chatId &&
+    previous.text === next.text;
+  return retry ? previous.sendId : fresh();
+}
 
 export const PROOF_SIDES = [
   ['Before', 'before'],
@@ -37,7 +56,9 @@ export const PROOF_UNSUPPORTED = 'This Mac’s Sideboard app doesn’t send proo
 
 /** How long Approve / Send back wait for the Mac's `received` before they say it did not arrive. */
 export const PROOF_ANSWER_WAIT_MS = 20_000;
-export const PROOF_ANSWER_LOST = 'The Mac did not confirm it got this. Check the connection, then try again.';
+export const PROOF_ANSWER_LOST = 'The Mac did not confirm it got this. It may already be in the chat. Trying again will not send it twice.';
+export const PROOF_ANSWER_DROPPED =
+  'The connection to the Mac dropped, so this may not have reached it. Try again once it reconnects. It will not send twice.';
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';

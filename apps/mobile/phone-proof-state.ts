@@ -2,16 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { watchLinkDrop } from './media-cache';
 import { macErrorNote, PHONE_OP_UNSUPPORTED } from './phone-pane-types';
 import {
+  PROOF_ANSWER_DROPPED,
   PROOF_ANSWER_LOST,
   PROOF_ANSWER_WAIT_MS,
   PROOF_UNSUPPORTED,
+  proofAnswerSendId,
   proofEvidenceKey,
   proofFromPhoneReply,
   type PhoneProof,
   type PhoneProofAnswer,
 } from './phone-proof-types';
-
-const LINK_DROPPED = 'The connection to the Mac dropped before it got this. Try again once it reconnects.';
 
 /**
  * Proof tab state, kept while the person switches tabs: the open chat's pairs, the Send back draft,
@@ -54,7 +54,7 @@ export function usePhoneProof(send: (payload: object) => void, chatId: () => str
   useEffect(() => {
     if (!sendingId) return;
     const timer = setTimeout(() => fail(sendingId, PROOF_ANSWER_LOST), PROOF_ANSWER_WAIT_MS);
-    const unwatch = watchLinkDrop(() => fail(sendingId, LINK_DROPPED));
+    const unwatch = watchLinkDrop(() => fail(sendingId, PROOF_ANSWER_DROPPED));
     return () => {
       clearTimeout(timer);
       unwatch();
@@ -71,10 +71,10 @@ export function usePhoneProof(send: (payload: object) => void, chatId: () => str
     send({ op: 'proof', chatId: id });
   }
 
-  /** Marks an answer as sending and returns the id the prompt carries for its ack. */
-  function beginAnswer(kind: PhoneProofAnswer['kind'], forChat: string): string {
-    const sendId = `proof-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    setAnswer({ kind, sendId, status: 'sending', chatId: forChat });
+  /** Marks an answer as sending and returns the id the prompt carries for its ack (kept on a retry). */
+  function beginAnswer(kind: PhoneProofAnswer['kind'], forChat: string, text: string): string {
+    const sendId = proofAnswerSendId(answerRef.current, { kind, chatId: forChat, text }, newSendId);
+    setAnswer({ kind, sendId, text, status: 'sending', chatId: forChat });
     return sendId;
   }
 
@@ -106,6 +106,10 @@ export function usePhoneProof(send: (payload: object) => void, chatId: () => str
   }
 
   return { proof, answer, draftRef, request, beginAnswer, takeControl };
+}
+
+function newSendId(): string {
+  return `proof-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export type PhoneProofTab = ReturnType<typeof usePhoneProof>;
