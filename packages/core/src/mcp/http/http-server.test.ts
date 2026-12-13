@@ -1,0 +1,231 @@
+import { request } from 'node:http';
+import { createHash, randomBytes } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { EXTERNAL_MCP_TOOLS } from '../profile.js';
+import { redirectAllowed, DEFAULT_REDIRECT_ALLOW } from './connector-auth.js';
+import { startMcpHttpServer, writeToolCalls, type McpHttpHandle } from './http-server.js';
+
+/**
+ * SPIKE: the official MCP SDK client (what hosted assistants implement) finds
+ * the auth server from a 401, registers, runs PKCE, waits for the person's
+ * approval, and then sees only the external profile.
+ */
+
+const REDIRECT = 'http://127.0.0.1:9/callback';
+
+class MemoryProvider implements OAuthClientProvider {
+  info?: OAuthClientInformationMixed;
+  saved?: OAuthTokens;
+  verifier = '';
+  authUrl?: URL;
+  constructor(private readonly scope?: string) {}
+  get redirectUrl() {
+    return REDIRECT;
+  }
+  get clientMetadata() {
+    return {
+      client_name: 'Test assistant',
+      redirect_uris: [REDIRECT],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+      ...(this.scope ? { scope: this.scope } : {}),
+    };
+  }
+  clientInformation() {
+    return this.info;
+  }
+  saveClientInformation(info: OAuthClientInformationMixed) {
+    this.info = info;
+  }
+  tokens() {
+    return this.saved;
+  }
+  saveTokens(tokens: OAuthTokens) {
+    this.saved = tokens;
+  }
+  redirectToAuthorization(url: URL) {
+    this.authUrl = url;
+  }
+  saveCodeVerifier(v: string) {
+    this.verifier = v;
+  }
+  codeVerifier() {
+    return this.verifier;
+  }
+}
+
+let handle: McpHttpHandle | null = null;
+afterEach(async () => {
+  await handle?.close();
+  handle = null;
+  vi.unstubAllEnvs();
+});
+
+async function start(): Promise<McpHttpHandle> {
+  vi.resetModules();
+  const { createSideboardMcpServer } = await import('../server.js');
+  handle = await startMcpHttpServer({ createMcpServer: () => createSideboardMcpServer({ profile: 'external' }) });
+  return handle;
+}
+
+/** The person's browser: open /authorize, the Mac approves, follow the wait page to the redirect. */
+async function browserApproves(h: McpHttpHandle, authUrl: URL, approve = true): Promise<URL> {
+  const page = await fetch(authUrl, { redirect: 'manual' });
+  expect(page.status).toBe(200);
+  const cookie = (page.headers.get('set-cookie') ?? '').split(';')[0]!;
+  const [pending] = h.auth.listPending();
+  expect(await page.text()).toContain(pending!.code);
+  if (approve) h.auth.approve(pending!.code, h.origin);
+  else h.auth.deny(pending!.code, h.origin);
+  const wait = await fetch(`${h.origin}/authorize/wait?code=${pending!.code}`, { headers: { cookie }, redirect: 'manual' });
+  expect(wait.status).toBe(302);
+  return new URL(wait.headers.get('location')!);
+}
+
+async function signIn(h: McpHttpHandle, provider = new MemoryProvider()): Promise<Client> {
+  const first = new StreamableHTTPClientTransport(new URL(h.mcpUrl), { authProvider: provider });
+  await expect(new Client({ name: 't', version: '0' }).connect(first)).rejects.toBeInstanceOf(UnauthorizedError);
+  expect(provider.authUrl?.searchParams.get('code_challenge_method')).toBe('S256');
+  expect(provider.authUrl?.searchParams.get('resource')).toBe(h.mcpUrl);
+  const back = await browserApproves(h, provider.authUrl!);
+  expect(back.searchParams.get('iss')).toBe(h.origin);
+  await first.finishAuth(back.searchParams.get('code')!);
+  const client = new Client({ name: 't', version: '0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(h.mcpUrl), { authProvider: provider }));
+  return client;
+}
+
+/** Raw HTTP for the headers fetch may not set (Host). */
+function rawPost(url: string, headers: Record<string, string>, body: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method: 'POST', headers }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+describe('Sideboard MCP over HTTP (spike)', () => {
+  it('publishes resource and auth server metadata and answers 401 with a pointer to it', async () => {
+    const h = await start();
+    const res = await fetch(h.mcpUrl, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toContain(`resource_metadata="${h.origin}/.well-known/oauth-protected-resource/mcp"`);
+    const prm = (await (await fetch(`${h.origin}/.well-known/oauth-protected-resource/mcp`)).json()) as Record<string, unknown>;
+    expect(prm).toMatchObject({ resource: h.mcpUrl, authorization_servers: [h.origin] });
+    const as = (await (await fetch(`${h.origin}/.well-known/oauth-authorization-server`)).json()) as Record<string, unknown>;
+    expect(as).toMatchObject({
+      issuer: h.origin,
+      code_challenge_methods_supported: ['S256'],
+      authorization_response_iss_parameter_supported: true,
+    });
+  });
+
+  it('lets the SDK client sign in after the person approves, and serves the external profile only', async () => {
+    const h = await start();
+    const client = await signIn(h);
+    const names = (await client.listTools()).tools.map((t) => t.name).sort();
+    expect(names).toEqual([...EXTERNAL_MCP_TOOLS].sort());
+    expect(names).not.toContain('computer_use');
+    expect(names).not.toContain('set_env');
+    const projects = await client.callTool({ name: 'list_projects', arguments: {} });
+    expect(projects.isError).toBeFalsy();
+    expect(h.sessionCount()).toBe(1);
+    await client.close();
+  }, 60_000);
+
+  it('issues nothing when the person denies', async () => {
+    const h = await start();
+    const provider = new MemoryProvider();
+    const first = new StreamableHTTPClientTransport(new URL(h.mcpUrl), { authProvider: provider });
+    await expect(new Client({ name: 't', version: '0' }).connect(first)).rejects.toBeInstanceOf(UnauthorizedError);
+    const back = await browserApproves(h, provider.authUrl!, false);
+    expect(back.searchParams.get('error')).toBe('access_denied');
+    expect(back.searchParams.get('code')).toBeNull();
+    expect(h.auth.listGrants()).toHaveLength(0);
+  }, 60_000);
+
+  it('revoking a connector closes its sessions and rejects its token at once', async () => {
+    const h = await start();
+    const provider = new MemoryProvider();
+    const client = await signIn(h, provider);
+    const [grant] = h.auth.listGrants();
+    expect(h.auth.revokeGrant(grant!.id)).toBe(true);
+    expect(h.sessionCount()).toBe(0);
+    const res = await fetch(h.mcpUrl, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${provider.saved!.access_token}`, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toContain('error="invalid_token"');
+    await client.close().catch(() => {});
+  }, 60_000);
+
+  it('refuses write tools to a read-only token', async () => {
+    const h = await start();
+    const reg = h.auth.registerClient({ client_name: 'Reader', redirect_uris: [REDIRECT] });
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const pending = h.auth.beginAuthorization(new URLSearchParams({
+      client_id: reg.client_id, redirect_uri: REDIRECT, response_type: 'code',
+      code_challenge: challenge, code_challenge_method: 'S256', scope: 'sideboard:read', resource: h.mcpUrl,
+    }));
+    h.auth.approve(pending.code, h.origin);
+    const code = new URL(h.auth.pendingAuthorization(pending.code)!.redirectTo!).searchParams.get('code')!;
+    const tokens = h.auth.exchange(new URLSearchParams({
+      grant_type: 'authorization_code', client_id: reg.client_id, code, code_verifier: verifier, redirect_uri: REDIRECT,
+    }));
+    expect(tokens.scope).toBe('sideboard:read');
+    const call = await fetch(h.mcpUrl, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tokens.access_token}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_to_chat', arguments: {} } }),
+    });
+    expect(call.status).toBe(403);
+    expect(call.headers.get('www-authenticate')).toContain('insufficient_scope');
+  });
+
+  it('rejects a browser Origin, a rebinding Host, and an off-list redirect', async () => {
+    const h = await start();
+    const res = await fetch(h.mcpUrl, { method: 'POST', headers: { origin: 'https://evil.example' }, body: '{}' });
+    expect(res.status).toBe(403);
+    expect(await rawPost(h.mcpUrl, { host: 'evil.example', 'content-type': 'application/json' }, '{}')).toBe(421);
+    const reg = await fetch(`${h.origin}/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: 'Claude', redirect_uris: ['https://evil.example/cb'] }),
+    });
+    expect(reg.status).toBe(400);
+  });
+});
+
+describe('connector policy', () => {
+  it('allows hosted assistant callbacks and loopback only', () => {
+    expect(redirectAllowed('https://claude.ai/api/mcp/auth_callback', DEFAULT_REDIRECT_ALLOW)).toBe(true);
+    expect(redirectAllowed('https://chatgpt.com/connector/oauth/abc123', DEFAULT_REDIRECT_ALLOW)).toBe(true);
+    expect(redirectAllowed('http://localhost:6274/oauth/callback', DEFAULT_REDIRECT_ALLOW)).toBe(true);
+    expect(redirectAllowed('http://claude.ai/api/mcp/auth_callback', DEFAULT_REDIRECT_ALLOW)).toBe(false);
+    expect(redirectAllowed('https://claude.ai.evil.example/api/mcp/auth_callback', DEFAULT_REDIRECT_ALLOW)).toBe(false);
+  });
+
+  it('counts every tool call that is not read-only as a write', () => {
+    expect(writeToolCalls({ method: 'tools/call', params: { name: 'list_board' } })).toEqual([]);
+    expect(writeToolCalls({ method: 'tools/call', params: { name: 'wait_for_turn' } })).toEqual([]);
+    expect(writeToolCalls([
+      { method: 'tools/call', params: { name: 'send_to_chat' } },
+      { method: 'tools/call', params: { name: 'not_a_tool' } },
+    ])).toEqual(['send_to_chat', 'not_a_tool']);
+  });
+});

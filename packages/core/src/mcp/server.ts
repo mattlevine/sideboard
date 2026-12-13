@@ -146,8 +146,11 @@ export async function startMcpServer(): Promise<void> {
   await server.connect(new StdioServerTransport());
 }
 
-/** Build the server with every tool for this process's profile, not yet connected (tests use an in-memory transport). */
-export async function createSideboardMcpServer(): Promise<McpServer> {
+/**
+ * Build the server with every tool for this process's profile, not yet connected (tests use an in-memory transport).
+ * `profile: 'external'` pins the outside-app profile whatever the env says (the HTTP connector never serves more).
+ */
+export async function createSideboardMcpServer(opts: { profile?: 'external' } = {}): Promise<McpServer> {
   const orch = getOrchestrator();
   try {
     await warmGithubAgentAuth();
@@ -186,8 +189,8 @@ export async function createSideboardMcpServer(): Promise<McpServer> {
   // Another app started this server (no calling Sideboard chat): serve
   // Sideboard's MCP App cards so hosts that render them show UI inline, and
   // let that chat take on an orchestrator (run_as_orchestrator) if asked.
-  const outside = outsideSideboardChat();
-  const profile = sideboardMcpProfile();
+  const outside = opts.profile === 'external' || outsideSideboardChat();
+  const profile = opts.profile ?? sideboardMcpProfile();
   // Another app started this server without asking for `full`: it gets the
   // external profile (mcp/external-profile.ts), applied after registration.
   const externalProfile = profile === 'external';
