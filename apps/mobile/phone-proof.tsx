@@ -48,8 +48,7 @@ function ProofShot({
   onSeen: (path: string) => void;
 }) {
   const path = pair[side];
-  const request = useMemo(() => (src: string) => onRequest(src, chatId), [onRequest, chatId]);
-  const { url, missing, stalled, retry } = useMacImage(chatId, path, load, request);
+  const { url, missing, stalled, retry } = useMacImage(chatId, path, load, (src) => onRequest(src, chatId));
   const source = useMemo(() => (url ? { uri: url } : null), [url]);
   const name = `${pair.title}, ${label.toLowerCase()}`;
   return (
@@ -99,8 +98,7 @@ function ProofCompare({
   onRequest: (path: string, chatId: string) => void;
   onSeen: (path: string) => void;
 }) {
-  const request = useMemo(() => (src: string) => onRequest(src, chatId), [onRequest, chatId]);
-  const { url, missing, stalled, retry } = useMacImage(chatId, pair[side], true, request);
+  const { url, missing, stalled, retry } = useMacImage(chatId, pair[side], true, (src) => onRequest(src, chatId));
   const source = useMemo(() => (url ? { uri: url } : null), [url]);
   const other: PhoneProofSide = side === 'before' ? 'after' : 'before';
   const canFlip = Boolean(pair[other]);
@@ -171,11 +169,16 @@ export function PhoneProofPane({
   /** Sends a prompt to the proof's chat. `sendId` asks the Mac to ack it. */
   onAnswer: (chatId: string, text: string, opts: { sendId: string }) => void;
 }) {
-  const { proof, answer, draft, setDraft } = tab;
+  const { proof, answer, draftRef } = tab;
   const [comparing, setComparing] = useState<{ pair: PhoneProofPair; side: PhoneProofSide } | null>(null);
   const [loaded, setLoaded] = useState<Set<string>>(() => new Set());
   const [seen, setSeen] = useState<Set<string>>(() => new Set());
-  const [writing, setWriting] = useState(() => Boolean(draft));
+  const [draft, setDraftState] = useState(() => draftRef.current);
+  const setDraft = (text: string) => {
+    draftRef.current = text;
+    setDraftState(text);
+  };
+  const [writing, setWriting] = useState(() => Boolean(draftRef.current));
   const onSeen = (path: string) => setSeen((prev) => (prev.has(path) ? prev : new Set(prev).add(path)));
 
   if (!proof || (proof.loading && proof.pairs.length === 0)) {
@@ -197,8 +200,10 @@ export function PhoneProofPane({
   const chatId = proof.chatId;
   const seenPairs = seenProofPairs(proof.pairs, seen);
   const gate = proofGateReason(proof.pairs, seen);
+  const gated = Boolean(gate);
   const sending = answer?.status === 'sending';
   const sendBack = proofSendBackText(seenPairs, draft);
+  const sendBackOff = !sendBack || sending || gated;
   const answerWith = (kind: 'approve' | 'send-back', text: string) => {
     if (!text || gate || sending) return;
     onAnswer(chatId, text, { sendId: tab.beginAnswer(kind, chatId) });
@@ -233,12 +238,12 @@ export function PhoneProofPane({
             <Text style={[shared.optionLabel, shared.decisionDenyText]}>Cancel</Text>
           </Pressable>
           <Pressable
-            style={[shared.decision, shared.decisionAllow, (!sendBack || sending || gate) && styles.off]}
-            disabled={!sendBack || sending || Boolean(gate)}
+            style={[shared.decision, shared.decisionAllow, sendBackOff && styles.off]}
+            disabled={sendBackOff}
             onPress={() => answerWith('send-back', sendBack)}
             accessibilityRole="button"
             accessibilityLabel="Send back"
-            accessibilityState={{ disabled: !sendBack || sending || Boolean(gate), busy: sending }}
+            accessibilityState={{ disabled: sendBackOff, busy: sending }}
           >
             <Text style={[shared.optionLabel, shared.decisionAllowLabel]}>{sending ? 'Sending…' : 'Send back'}</Text>
           </Pressable>
@@ -249,22 +254,22 @@ export function PhoneProofPane({
     bar = (
       <View style={shared.decisionRow}>
         <Pressable
-          style={[shared.decision, gate && styles.off]}
-          disabled={Boolean(gate)}
+          style={[shared.decision, gated && styles.off]}
+          disabled={gated}
           onPress={() => setWriting(true)}
           accessibilityRole="button"
           accessibilityLabel="Send back with a note"
-          accessibilityState={{ disabled: Boolean(gate) }}
+          accessibilityState={{ disabled: gated }}
         >
           <Text style={[shared.optionLabel, shared.decisionDenyText]}>Send back</Text>
         </Pressable>
         <Pressable
-          style={[shared.decision, shared.decisionAllow, gate && styles.off]}
-          disabled={Boolean(gate)}
+          style={[shared.decision, shared.decisionAllow, gated && styles.off]}
+          disabled={gated}
           onPress={() => answerWith('approve', proofApproveText(seenPairs))}
           accessibilityRole="button"
           accessibilityLabel="Approve the UI change"
-          accessibilityState={{ disabled: Boolean(gate) }}
+          accessibilityState={{ disabled: gated }}
         >
           <Text style={[shared.optionLabel, shared.decisionAllowLabel]}>Approve</Text>
         </Pressable>

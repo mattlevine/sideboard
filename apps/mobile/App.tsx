@@ -286,7 +286,7 @@ export default function App() {
       onMessage: (raw) => onMessageRef.current(raw),
       onError: (message) => (checkingHostsRef.current = false, setError(message, message === RELAY_UNREACHABLE)),
       onOpen: () => (errorRef.current === RELAY_UNREACHABLE ? setError(null) : undefined),
-      onClose: () => (attachedRef.current = false, dropPendingImages(), pairingCodeRef.current = null, setPairing(false)),
+      onClose: () => (detach(), pairingCodeRef.current = null, setPairing(false)),
       onNeedsRetry: () => {
         const tokens = screenRef.current === 'desktops' ? desktopsRef.current.map((row) => row.sessionToken) : [];
         if (tokens.length === 0) return;
@@ -779,7 +779,7 @@ export default function App() {
       return;
     }
     if (msg.type === 'host_offline') {
-      attachedRef.current = false; dropPendingImages();
+      detach();
       pairingCodeRef.current = null; setPairing(false);
       if (screenRef.current === 'desktops' && checkingHostsRef.current) return;
       const token = pendingTokenRef.current;
@@ -804,7 +804,7 @@ export default function App() {
       const token = pendingTokenRef.current;
       if (token && /pair again/i.test(msg.message)) {
         patchDesktop(token, { online: false, expired: true });
-        attachedRef.current = false; dropPendingImages();
+        detach();
         pendingSendRef.current = null;
         link.cancelResume();
       }
@@ -828,6 +828,8 @@ export default function App() {
     }
     return true;
   }
+
+  const detach = () => ((attachedRef.current = false), dropPendingImages()); // image waits end now, not after IMAGE_WAIT_MS
 
   function showDesktops() {
     link.cancelResume();

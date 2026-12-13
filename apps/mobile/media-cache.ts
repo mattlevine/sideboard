@@ -103,7 +103,7 @@ export function useMacImage(
     setUrl(peekImage(key));
     return watchImage(key, setUrl);
   }, [key]);
-  const waiting = Boolean(key && path && load && url === undefined && !stalled);
+  const waiting = Boolean(path && load && url === undefined && !stalled);
   useEffect(() => {
     if (!waiting || !path || peekImage(key) !== undefined) return;
     requestRef.current?.(path);

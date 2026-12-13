@@ -21,7 +21,8 @@ const LINK_DROPPED = 'The connection to the Mac dropped before it got this. Try 
 export function usePhoneProof(send: (payload: object) => void, chatId: () => string | null) {
   const [proof, setProof] = useState<PhoneProof | null>(null);
   const [answer, setAnswerState] = useState<(PhoneProofAnswer & { chatId: string }) | null>(null);
-  const [draft, setDraft] = useState('');
+  /** The pane owns the typed text; this keeps it across a tab switch without re-rendering App per keystroke. */
+  const draftRef = useRef('');
   const proofRef = useRef(proof);
   const answerRef = useRef(answer);
   proofRef.current = proof;
@@ -36,7 +37,7 @@ export function usePhoneProof(send: (payload: object) => void, chatId: () => str
     if (!next.loading && proofEvidenceKey(next) !== proofEvidenceKey(proofRef.current)) {
       // A different capture set: the last decision was about other images.
       setAnswer(null);
-      setDraft('');
+      draftRef.current = '';
     }
     proofRef.current = next;
     setProof(next);
@@ -88,7 +89,7 @@ export function usePhoneProof(send: (payload: object) => void, chatId: () => str
     if (record.op === 'received' && current && record.sendId === current.sendId) {
       // Also a late ack after a timeout: the note did arrive.
       setAnswer({ ...current, status: 'sent', error: undefined });
-      if (current.kind === 'send-back') setDraft('');
+      if (current.kind === 'send-back') draftRef.current = '';
       return true;
     }
     if (record.op !== 'error') return false;
@@ -104,7 +105,7 @@ export function usePhoneProof(send: (payload: object) => void, chatId: () => str
     return true;
   }
 
-  return { proof, answer, draft, setDraft, request, beginAnswer, takeControl };
+  return { proof, answer, draftRef, request, beginAnswer, takeControl };
 }
 
 export type PhoneProofTab = ReturnType<typeof usePhoneProof>;

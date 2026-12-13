@@ -13,7 +13,7 @@ import { EVIDENCE_DIR, EVIDENCE_PAIR_LIMIT, evidenceTitle } from '../computer-us
 import { readThread, updateThread } from '../store/thread-store.js';
 import { createEmptyThread, writeThread } from '../store/thread-store.js';
 import { handleRemoteInbound } from './listen.js';
-import { encodePhoneControl, takePhoneControl } from './phone-chats.js';
+import { encodePhoneControl, PHONE_CONTROL_PREFIX, takePhoneControl } from './phone-chats.js';
 import { phoneMediaReply } from './phone-media.js';
 import { phoneProofReply } from './phone-proof.js';
 
@@ -142,8 +142,7 @@ describe('proof over the phone link', () => {
     writeThread(thread);
     const replies: unknown[] = [];
     const onOutbound = (msg: { type: string; text?: string }) => {
-      const prefix = encodePhoneControl({ op: 'list' }).slice(0, -JSON.stringify({ op: 'list' }).length);
-      if (msg.type === 'assistant' && msg.text?.startsWith(prefix)) replies.push(JSON.parse(msg.text.slice(prefix.length)));
+      if (msg.type === 'assistant' && msg.text?.startsWith(PHONE_CONTROL_PREFIX)) replies.push(JSON.parse(msg.text.slice(PHONE_CONTROL_PREFIX.length)));
     };
     handleRemoteInbound(encodePhoneControl({ op: 'proof', chatId: thread.id }), { deviceId: 'phone-1', onOutbound });
     await vi.waitFor(() => expect(replies).toHaveLength(1));
@@ -173,9 +172,8 @@ describe('received ack', () => {
       return readThread(String(id))!;
     });
     const replies: Array<{ op?: string; sendId?: string; chatId?: string }> = [];
-    const prefix = encodePhoneControl({ op: 'list' }).slice(0, -JSON.stringify({ op: 'list' }).length);
     const onOutbound = (msg: { type: string; text?: string }) => {
-      if (msg.type === 'assistant' && msg.text?.startsWith(prefix)) replies.push(JSON.parse(msg.text.slice(prefix.length)));
+      if (msg.type === 'assistant' && msg.text?.startsWith(PHONE_CONTROL_PREFIX)) replies.push(JSON.parse(msg.text.slice(PHONE_CONTROL_PREFIX.length)));
     };
     handleRemoteInbound(encodePhoneControl({ op: 'prompt', chatId: thread.id, text: 'Approved.', sendId: 's1' }), {
       deviceId: 'phone-1',
