@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Apps that connect to Sideboard's MCP get a surface made for them.** Claude Desktop, Claude Code, Codex, Cursor, and other apps that start the server themselves now see 26 tools instead of 81 (about 32 KB of tool definitions instead of 80 KB, on every turn): the board and chats, create / send / wait, diff and checks, review, and `ask_git` without merge. Plan tools appear once that chat runs an orchestrator, and card tools appear in apps that render MCP Apps. `SIDEBOARD_MCP_PROFILE=full` brings back every tool. Sideboard's own agents keep exactly the tools they had.
+- **Every MCP tool has a title and read-only / destructive hints**, so apps can auto-approve reads. The server reports its real version and, to outside apps, a short note on how to use it.
+- **A wrong `repoPath` is an error, not someone else's repo.** A missing folder used to resolve to the server's own folder, so `list_branches` listed another repo and `add_project` registered the wrong one. Now the tool names `list_projects` / `add_project`.
+
+### Fixed
+
+- **The MCP setup docs no longer point at a package that does not exist.** `npx sideboard-mcp` is a 404 on npm (and anyone could claim the name). The README and site now use `npx -y -p @sideboard-ai/core sideboard-mcp` or the path Sideboard.app writes, and a new [Connect any MCP client](https://www.sideboard.build/docs/mcp/) page has config for Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, and the MCP Inspector. The docs also say `npm i -g @sideboard-ai/cli` does not install in current releases until its publish fix ships.
+
 ## [0.1.387] - 2026-12-12
 
 ### Added

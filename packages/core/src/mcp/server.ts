@@ -1,5 +1,9 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { createClippedMcpServer } from './wrap-mcp-tools.js';
+import { createClippedMcpServer, registeredMcpTools } from './wrap-mcp-tools.js';
+import { applyToolAnnotations } from './tool-annotations.js';
+import { applyExternalProfile, type ExternalToolGates } from './external-profile.js';
+import { EXTERNAL_MCP_INSTRUCTIONS } from './instructions.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
@@ -10,7 +14,6 @@ import {
   listPrs,
   resolveProjectRemoteTag,
   canonicalizeRepoPath,
-  resolveRepoRoot,
 } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
 import { createGlobalChat, GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
@@ -21,7 +24,13 @@ import { maxOrchThreads } from '../store/app-settings.js';
 import { OutsideOrchestrator, registerOutsideOrchestratorTools, type OutsideOrchestratorDeps } from './outside-orchestrator.js';
 import { chatOwnedByOrchestrator, registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
-import { sideboardMcpProfile, SIDEBOARD_THREAD_ID_ENV, shouldRegisterMcpWaitForTurn, worktreeMcpToolNames } from './profile.js';
+import {
+  EXTERNAL_BLOCKED_GIT_ACTIONS,
+  sideboardMcpProfile,
+  SIDEBOARD_THREAD_ID_ENV,
+  shouldRegisterMcpWaitForTurn,
+  worktreeMcpToolNames,
+} from './profile.js';
 import {
   PRESENT_PLAN_REQUIRES_PLAN_MODE,
   PRESENT_PLAN_TOOL_DESCRIPTION,
@@ -29,6 +38,7 @@ import {
   threadMayPresentPlan,
 } from '../plan/plan-present.js';
 import { resolveRunScriptThreadRef } from './run-script-ref.js';
+import { checkRepoPath } from './repo-path.js';
 import { registerComputerUseTool } from './computer-use-tool.js';
 import { registerMergeGateTool } from './merge-gate-tool.js';
 import { workspaceAgentChatSummaries } from '../threads/chat-tabs.js';
@@ -94,6 +104,7 @@ import { registerPeerTools } from './peer-tools.js';
 import { registerAskUserTool, registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
 import {
   attachSideboardCard,
+  clientRendersCards,
   OUTSIDE_SIDEBOARD_TEXT,
   outsideSideboardChat,
   registerSideboardCardResources,
@@ -132,6 +143,12 @@ function previewHint(preview: DevPreview): string {
  * user explicitly asked.
  */
 export async function startMcpServer(): Promise<void> {
+  const server = await createSideboardMcpServer();
+  await server.connect(new StdioServerTransport());
+}
+
+/** Build the server with every tool for this process's profile, not yet connected (tests use an in-memory transport). */
+export async function createSideboardMcpServer(): Promise<McpServer> {
   const orch = getOrchestrator();
   try {
     await warmGithubAgentAuth();
@@ -171,9 +188,21 @@ export async function startMcpServer(): Promise<void> {
   // Sideboard's MCP App cards so hosts that render them show UI inline, and
   // let that chat take on an orchestrator (run_as_orchestrator) if asked.
   const outside = outsideSideboardChat();
+  const profile = sideboardMcpProfile();
+  // Another app started this server without asking for `full`: it gets the
+  // external profile (mcp/external-profile.ts), applied after registration.
+  const externalProfile = profile === 'external';
   let outsideOrch: OutsideOrchestrator | null = null;
+  let externalGates: ExternalToolGates | null = null;
   // An orchestrator this chat runs gets its held wakes on every tool result.
-  const server = createClippedMcpServer(async () => (outsideOrch ? outsideOrch.takeInbox() : null));
+  // The external profile lists the plan tools once that orchestrator exists.
+  const server = createClippedMcpServer(
+    async () => {
+      externalGates?.setOrchestrator(Boolean(outsideOrch?.currentId()));
+      return outsideOrch ? outsideOrch.takeInbox() : null;
+    },
+    { instructions: externalProfile ? EXTERNAL_MCP_INSTRUCTIONS : undefined },
+  );
   if (outside) registerSideboardCardResources(server);
   /** The orchestrator this caller acts as: its Sideboard chat's env id, or the one an outside chat runs. */
   const callerOrchestratorId = (): string | undefined =>
@@ -183,7 +212,7 @@ export async function startMcpServer(): Promise<void> {
   // notify_orchestrator / viewer context + Account issue tools
   // (GitHub / Linear / AbleTime) + local schedules. Fleet list_*, Slack,
   // and create/send stay on orchestration (tools are the cached prefix).
-  const worktreeProfile = sideboardMcpProfile() === 'worktree';
+  const worktreeProfile = profile === 'worktree';
   const notifyParent = async (input: {
     reason: 'input-required' | 'blocked';
     message: string;
@@ -299,6 +328,10 @@ export async function startMcpServer(): Promise<void> {
         .describe('Max cards per column (default 40). hidden counts the remainder.'),
     },
     async ({ query, repoPath, kind, ownership, column, limit }) => {
+      if (repoPath?.trim()) {
+        const checked = await checkRepoPath(repoPath, { registered: true });
+        if (!checked.ok) return checked.result;
+      }
       const workspaces = orch.listWorkspaces();
       const all = orch.getThreads(true);
       const names = new Map(workspaces.map((w) => [w.path, w.name]));
@@ -891,6 +924,8 @@ export async function startMcpServer(): Promise<void> {
         ),
     },
     async (args) => {
+      const checked = await checkRepoPath(args.repoPath, { registered: false });
+      if (!checked.ok) return checked.result;
       const result = await createOrchChildThread(orch, args, resolveNewThreadOptions, callerOrchestratorId());
       return {
         content: [{ type: 'text', text: result.text }],
@@ -951,7 +986,9 @@ export async function startMcpServer(): Promise<void> {
         ),
     },
     async ({ kind, ref, repoPath, title, tags }) => {
-      const root = await resolveRepoRoot(repoPath);
+      const checked = await checkRepoPath(repoPath, { registered: false });
+      if (!checked.ok) return checked.result;
+      const root = checked.root;
       const existing = findLiveThreadForCreate(
         {
           sourceType: kind,
@@ -1240,16 +1277,21 @@ export async function startMcpServer(): Promise<void> {
     },
   );
 
+  // An outside app cannot merge: that ships to everyone, so it stays on the
+  // person's desktop button (EXTERNAL_BLOCKED_GIT_ACTIONS).
+  const askGitAction = externalProfile
+    ? z.enum(AGENT_GIT_ACTIONS).exclude([...EXTERNAL_BLOCKED_GIT_ACTIONS])
+    : z.enum(AGENT_GIT_ACTIONS);
   server.tool(
     'ask_git',
-    'Commit & push, open a draft PR, mark ready for review, resolve conflicts, or merge — same prompts as the desktop git buttons (including Resolve). Always steers the worktree agent; does not push or open the PR locally. Then wait_for_turn (loop while stillRunning). Do not start a checks loop on a plain push — only if the user gave a goal (CI green, a review score, until checks pass). A push can wake a third-party PR review; the worktree agent acknowledges it only inside that goal. Pass a worktree thread ref (not the orchestrator). action=ready-for-review only when the person asked. action=merge only when the person explicitly asked to merge that PR (or clicked the desktop button): a finished turn or green CI is not that ask, and a merge ships to everyone on the default branch.',
+    `Commit & push, open a draft PR, mark ready for review, resolve conflicts${externalProfile ? '' : ', or merge'} — same prompts as the desktop git buttons (including Resolve). Always steers the worktree agent; does not push or open the PR locally. Then wait_for_turn (loop while stillRunning). Do not start a checks loop on a plain push — only if the user gave a goal (CI green, a review score, until checks pass). A push can wake a third-party PR review; the worktree agent acknowledges it only inside that goal. Pass a worktree thread ref (not the orchestrator). action=ready-for-review only when the person asked.${
+      externalProfile
+        ? ' Merging stays in Sideboard.'
+        : ' action=merge only when the person explicitly asked to merge that PR (or clicked the desktop button): a finished turn or green CI is not that ask, and a merge ships to everyone on the default branch.'
+    }`,
     {
       ref: z.string().describe('Worktree thread id/ref'),
-      action: z
-        .enum(AGENT_GIT_ACTIONS)
-        .describe(
-          'commit-push | create-draft | create-web | resolve-conflicts | ready-for-review | merge',
-        ),
+      action: askGitAction.describe('The desktop git button to run'),
     },
     async ({ ref, action }) => {
       try {
@@ -1420,6 +1462,8 @@ export async function startMcpServer(): Promise<void> {
     'Register a git repo as a Sideboard workspace',
     { repoPath: z.string() },
     async ({ repoPath }) => {
+      const checked = await checkRepoPath(repoPath, { registered: false });
+      if (!checked.ok) return checked.result;
       const ws = await orch.addWorkspace(repoPath);
       return mcpJson(ws);
     },
@@ -1447,6 +1491,8 @@ export async function startMcpServer(): Promise<void> {
       title: z.string().optional(),
     },
     async (args) => {
+      const checked = await checkRepoPath(args.repoPath, { registered: false });
+      if (!checked.ok) return checked.result;
       const threads = await orch.bestOfN(args);
       return mcpJson(
         threads.map((t) => ({
@@ -1467,7 +1513,9 @@ export async function startMcpServer(): Promise<void> {
       unmergedOnly: z.boolean().optional(),
     },
     async ({ repoPath, unmergedOnly }) => {
-      const root = await resolveRepoRoot(repoPath);
+      const checked = await checkRepoPath(repoPath, { registered: true });
+      if (!checked.ok) return checked.result;
+      const root = checked.root;
       const branches = await listBranches(root, {
         unmergedOnly: unmergedOnly !== false,
       });
@@ -1519,7 +1567,9 @@ export async function startMcpServer(): Promise<void> {
         .describe('Page size (default 40, max 250). Raise when truncated is true.'),
     },
     async ({ repoPath, query, queue, state, label, reviewer, limit }) => {
-      const root = await resolveRepoRoot(repoPath);
+      const checked = await checkRepoPath(repoPath, { registered: true });
+      if (!checked.ok) return checked.result;
+      const root = checked.root;
       const page = clampMcpIssueLimit(limit);
       const resolved = resolveListPrsOptions({
         query,
@@ -1614,6 +1664,8 @@ export async function startMcpServer(): Promise<void> {
       title: z.string().optional(),
     },
     async (args) => {
+      const checked = await checkRepoPath(args.repoPath, { registered: false });
+      if (!checked.ok) return checked.result;
       const result = await orch.createPrStack({
         repoPath: args.repoPath,
         branches: args.branches,
@@ -1656,7 +1708,9 @@ export async function startMcpServer(): Promise<void> {
       updatedSince: mcpIssueUpdatedSinceSchema,
     },
     async ({ repoPath, query, assignee, limit, updatedSince }) => {
-      const root = await resolveRepoRoot(repoPath);
+      const checked = await checkRepoPath(repoPath, { registered: true });
+      if (!checked.ok) return checked.result;
+      const root = checked.root;
       const page = clampMcpIssueLimit(limit);
       const result = await listIssues(root, {
         query,
@@ -1669,6 +1723,16 @@ export async function startMcpServer(): Promise<void> {
   );
   }
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  const tools = registeredMcpTools(server);
+  applyToolAnnotations(tools);
+  if (externalProfile) {
+    externalGates = applyExternalProfile(tools);
+    // Card tools only for an app that draws MCP Apps; plan tools when a resumed chat already runs an orchestrator.
+    server.server.oninitialized = () => {
+      externalGates?.setCards(clientRendersCards(server));
+      externalGates?.setOrchestrator(Boolean(outsideOrch?.currentId()));
+    };
+  }
+
+  return server;
 }

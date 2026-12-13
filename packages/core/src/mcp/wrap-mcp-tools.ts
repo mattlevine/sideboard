@@ -2,9 +2,10 @@
  * Clip every Sideboard MCP tool result before it is returned to Claude / Cursor /
  * Codex / OpenCode. One wrap at registration — tools do not opt out.
  */
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { cursorToolErrorText } from '../agents/cursor-tool-guard.js';
 import { clipMcpToolResult } from '../agents/tool-result-clip.js';
+import { sideboardMcpVersion } from './version.js';
 
 type ToolFn = (...args: unknown[]) => unknown;
 
@@ -47,13 +48,27 @@ function wrapToolCallback(fn: ToolFn, cwd: () => string | undefined, append?: Ap
   };
 }
 
-function wrapRegistrar<T extends ToolFn>(orig: T, cwd: () => string | undefined, append?: AppendToResults): T {
+const registries = new WeakMap<McpServer, Map<string, RegisteredTool>>();
+
+/** Every tool registered on a server built by {@link wrapMcpToolResults}, by name (profiles, annotations). */
+export function registeredMcpTools(server: McpServer): ReadonlyMap<string, RegisteredTool> {
+  return registries.get(server) ?? new Map();
+}
+
+function wrapRegistrar<T extends ToolFn>(
+  orig: T,
+  cwd: () => string | undefined,
+  append: AppendToResults | undefined,
+  registry: Map<string, RegisteredTool>,
+): T {
   return ((...args: unknown[]) => {
     const last = args.length - 1;
     if (typeof args[last] === 'function') {
       args[last] = wrapToolCallback(args[last] as ToolFn, cwd, append);
     }
-    return orig(...args);
+    const tool = orig(...args) as RegisteredTool;
+    if (typeof args[0] === 'string') registry.set(args[0], tool);
+    return tool;
   }) as T;
 }
 
@@ -64,19 +79,28 @@ export function wrapMcpToolResults(
   append?: AppendToResults,
 ): McpServer {
   const rec = server as McpServer & { tool: ToolFn; registerTool?: ToolFn };
-  rec.tool = wrapRegistrar(rec.tool.bind(server), cwd, append);
+  const registry = new Map<string, RegisteredTool>();
+  registries.set(server, registry);
+  rec.tool = wrapRegistrar(rec.tool.bind(server), cwd, append, registry);
   if (typeof rec.registerTool === 'function') {
-    rec.registerTool = wrapRegistrar(rec.registerTool.bind(server), cwd, append);
+    rec.registerTool = wrapRegistrar(rec.registerTool.bind(server), cwd, append, registry);
   }
   return server;
 }
 
-export function createClippedMcpServer(append?: AppendToResults): McpServer {
+export function createClippedMcpServer(
+  append?: AppendToResults,
+  opts: { instructions?: string } = {},
+): McpServer {
   return wrapMcpToolResults(
-    new McpServer({
-      name: 'sideboard',
-      version: '0.1.0',
-    }),
+    new McpServer(
+      { name: 'sideboard', version: sideboardMcpVersion() },
+      {
+        ...(opts.instructions ? { instructions: opts.instructions } : {}),
+        // Gating several tools at once (external profile) sends one list_changed, not one per tool.
+        debouncedNotificationMethods: ['notifications/tools/list_changed'],
+      },
+    ),
     undefined,
     append,
   );
