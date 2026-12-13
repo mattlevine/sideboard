@@ -46,6 +46,13 @@ export interface McpServerRecord {
   url?: string;
   envKeys?: string[];
   headerKeys?: string[];
+  /**
+   * Which vault entry holds this server's values (`<id>@<version>`). A save
+   * with new values writes a new entry first, then flips this in one
+   * `mcp-servers.json` write, then prunes the old entry: scope and values
+   * change together or not at all.
+   */
+  secretsVersion?: string;
   status?: McpServerTestStatus;
 }
 
@@ -153,7 +160,15 @@ function normalizeRecord(raw: unknown): McpServerRecord | null {
   if (!NAME_RE.test(r.name) || isReservedMcpServerName(r.name)) return null;
   const scope = normalizeScope(r.scope);
   if (!scope || (r.transport !== 'stdio' && r.transport !== 'http')) return null;
-  const base = { id: r.id, name: r.name, enabled: r.enabled !== false, scope };
+  const base = {
+    id: r.id,
+    name: r.name,
+    enabled: r.enabled !== false,
+    scope,
+    ...(typeof r.secretsVersion === 'string' && /^[a-f0-9]{1,32}$/.test(r.secretsVersion)
+      ? { secretsVersion: r.secretsVersion }
+      : {}),
+  };
   const status = normalizeStatus(r.status);
   const extra = status ? { status } : {};
   if (r.transport === 'http') {
@@ -215,6 +230,24 @@ function readVault(): Vault {
 
 const hasKeys = (s: McpServerRecord) => Boolean(s.envKeys || s.headerKeys);
 
+/** The vault entry a record points at. */
+const vaultKey = (s: Pick<McpServerRecord, 'id' | 'secretsVersion'>) =>
+  s.secretsVersion ? `${s.id}@${s.secretsVersion}` : s.id;
+
+/** Drop vault entries no current record points at (old versions, removed servers, failed saves). */
+function pruneVault(servers: McpServerRecord[]): void {
+  try {
+    const vault = readVault();
+    const live = new Set(servers.filter(hasKeys).map(vaultKey));
+    const stale = Object.keys(vault).filter((key) => !live.has(key));
+    if (stale.length === 0) return;
+    for (const key of stale) delete vault[key];
+    writeSecureJson(mcpServerSecretsPath(), vault);
+  } catch {
+    /* best-effort: an unreferenced entry is never resolved */
+  }
+}
+
 function mergeSecrets(
   rows: McpServerSecretInput[] | undefined,
   stored: Record<string, string> | undefined,
@@ -269,14 +302,16 @@ export function saveMcpServer(input: McpServerInput): McpServerRecord[] {
   if (!scope) throw new Error('Choose All projects or a project.');
 
   const vault = readVault();
-  const stored = vault[id];
-  const base = { id, name, enabled: input.enabled !== false, scope };
+  const stored = previous ? vault[vaultKey(previous)] : undefined;
+  // An edit that does not name `enabled` keeps the persisted switch.
+  const base = { id, name, enabled: input.enabled ?? previous?.enabled ?? true, scope };
   let record: McpServerRecord;
   let secrets: VaultEntry;
   if (input.transport === 'stdio') {
     const command = input.command?.trim();
     if (!command) throw new Error('Command is required.');
-    const args = (input.args ?? []).map((a) => a.trim()).filter(Boolean);
+    // Exactly as given: empty and space-padded arguments are meaningful.
+    const args = (input.args ?? []).filter((a): a is string => typeof a === 'string');
     const env = mergeSecrets(input.env, stored?.env, ENV_KEY_RE, 'env');
     secrets = env ? { env } : {};
     record = {
@@ -296,20 +331,28 @@ export function saveMcpServer(input: McpServerInput): McpServerRecord[] {
       ...(headers ? { headerKeys: Object.keys(headers) } : {}),
     };
   }
+  const hasSecrets = Boolean(secrets.env || secrets.headers);
   const sameSecrets = JSON.stringify(stored ?? {}) === JSON.stringify(secrets);
+  if (hasSecrets && sameSecrets && previous?.secretsVersion) {
+    record.secretsVersion = previous.secretsVersion;
+  } else if (hasSecrets) {
+    // New values go to a new entry first; the old record keeps pointing at
+    // its own entry until the single list write below flips it.
+    record.secretsVersion = randomBytes(8).toString('hex');
+    vault[vaultKey(record)] = secrets;
+    writeSecureJson(mcpServerSecretsPath(), vault);
+  }
   // Keep the last test result only when nothing that changes the launch moved.
-  const launch = (r: McpServerRecord) => JSON.stringify({ ...r, status: undefined, enabled: true });
+  const launch = (r: McpServerRecord) =>
+    JSON.stringify({ ...r, status: undefined, enabled: true, secretsVersion: undefined });
   if (previous?.status && sameSecrets && launch(previous) === launch(record)) {
     record.status = previous.status;
   }
-  if (!sameSecrets) {
-    if (secrets.env || secrets.headers) vault[id] = secrets;
-    else delete vault[id];
-    writeSecureJson(mcpServerSecretsPath(), vault);
-  }
-  return writeMcpServers(
+  const next = writeMcpServers(
     previous ? servers.map((s) => (s.id === id ? record : s)) : [...servers, record],
   );
+  pruneVault(next);
+  return next;
 }
 
 export function setMcpServerEnabled(id: string, enabled: boolean): McpServerRecord[] {
@@ -322,7 +365,7 @@ export function setMcpServerEnabled(id: string, enabled: boolean): McpServerReco
  */
 export function mcpServerFingerprint(server: McpServerRecord, vault?: Vault): string {
   const { status: _status, enabled: _enabled, ...launch } = server;
-  const secrets = hasKeys(server) ? (vault ?? readVault())[server.id] ?? {} : {};
+  const secrets = hasKeys(server) ? (vault ?? readVault())[vaultKey(server)] ?? {} : {};
   return createHash('sha256').update(JSON.stringify([launch, secrets])).digest('hex');
 }
 
@@ -342,15 +385,16 @@ export function recordMcpServerStatus(
   return writeMcpServers(servers.map((s) => (s.id === id ? { ...s, status } : s)));
 }
 
+/** List first, then the vault: a failed prune leaves only an unreferenced entry. */
 export function removeMcpServer(id: string): McpServerRecord[] {
-  const servers = listMcpServers();
-  const removed = servers.find((s) => s.id === id);
-  if (removed && hasKeys(removed)) {
-    const vault = readVault();
-    delete vault[id];
-    writeSecureJson(mcpServerSecretsPath(), vault);
-  }
-  return writeMcpServers(servers.filter((s) => s.id !== id));
+  const next = writeMcpServers(listMcpServers().filter((s) => s.id !== id));
+  pruneVault(next);
+  return next;
+}
+
+/** Every registered name, lowercased (any scope, enabled or not). */
+export function registeredMcpServerNames(): Set<string> {
+  return new Set(listMcpServers().map((s) => s.name.toLowerCase()));
 }
 
 /** May an agent of `repoRoot` (null: unregistered path) get this server? */
@@ -362,7 +406,7 @@ export function mcpServerAllowedFor(server: McpServerRecord, repoRoot: string | 
 
 /** Fill one record's values from the vault (read only when it has key names). */
 export function resolveMcpServer(server: McpServerRecord, vault?: Vault): ResolvedMcpServer {
-  const secrets = hasKeys(server) ? (vault ?? readVault())[server.id] ?? {} : {};
+  const secrets = hasKeys(server) ? (vault ?? readVault())[vaultKey(server)] ?? {} : {};
   return {
     id: server.id,
     name: server.name,

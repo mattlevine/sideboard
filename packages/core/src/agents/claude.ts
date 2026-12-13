@@ -16,7 +16,7 @@ import {
   mcpAllowToolsFromNames,
 } from './claude-mcp.js';
 import { proxyClaudeUserMcp } from '../mcp-ui/host.js';
-import { mcpJsonEntries, registeredMcpServersForThread } from './registered-mcp.js';
+import { claudeRegisteredMcpLaunch, registeredMcpServersForThread } from './registered-mcp.js';
 import { looksLikeAgentFailureMessage } from './error-detail.js';
 import {
   looksLikeConversationSummary,
@@ -588,15 +588,20 @@ export const claudeAdapter: AgentAdapter = {
       thread.worktreePath,
     ]);
     // Settings → Connectors → MCP servers this project allows (coordinators stay
-    // injected-only). Sideboard / Brightsy still win a name in mcpServersRecord.
-    const userMcpEntries = { ...proxiedMcp, ...mcpJsonEntries(registeredMcpServersForThread(thread)) };
+    // injected-only), in their own `--mcp-config` file of `${VAR}` references so
+    // no value reaches argv. A registered name replaces a user server's.
+    const registered = claudeRegisteredMcpLaunch(registeredMcpServersForThread(thread), thread.worktreePath);
+    const userMcpEntries = Object.fromEntries(
+      Object.entries(proxiedMcp).filter(([name]) => !registered.names.includes(name)),
+    );
     // claude.ai connectors from the account list ride the same loopback, but
     // their claude.ai tool policy ("Ask each time") does not reach a loopback
     // server. Leave them out of `--allowedTools` so each tool goes through the
     // normal permission ask (or the chat's `approvedMcpServers`).
-    const autoApprovedMcp = new Set(
-      Object.keys(userMcpEntries).filter((name) => !connectorServers.includes(name)),
-    );
+    const autoApprovedMcp = new Set([
+      ...Object.keys(userMcpEntries).filter((name) => !connectorServers.includes(name)),
+      ...registered.names,
+    ]);
     // The env also blocks an explicit claudeai-proxy. Orchestrators always set
     // it; local dev sets it so a dev build never loads the account's connectors.
     const isolateClaudeAiMcp = isOrchestrator || isLocalDevAppDataDir();
@@ -624,7 +629,7 @@ export const claudeAdapter: AgentAdapter = {
       allowedTools = [...allowedTools, ...CLAUDE_CHROME_ALLOWED_TOOLS];
     }
     if (rpc) {
-      return buildClaudeRpcTurnCommand({
+      const command = await buildClaudeRpcTurnCommand({
         prompt: promptText,
         cwd: thread.worktreePath,
         sessionId,
@@ -638,7 +643,13 @@ export const claudeAdapter: AgentAdapter = {
         allowedTools: withClaudePilotRpcTools(allowedTools),
         agentRpc: rpc,
         isolateClaudeAiMcp,
+        ...(registered.configPath ? { mcpConfigFile: registered.configPath } : {}),
       });
+      return {
+        ...command,
+        env: { ...command.env, ...registered.env },
+        ...(registered.configPath ? { cleanupDirs: [registered.configPath] } : {}),
+      };
     }
     // Plain-text `-p` prompt. stream-json input was merged into the API request and
     // tripped Claude's cache_control limit ("Found 5") after Sideboard stopped adding one.
@@ -667,6 +678,7 @@ export const claudeAdapter: AgentAdapter = {
       // first “find me work” turn.
       args.push('--strict-mcp-config');
     }
+    if (registered.configPath) args.push('--mcp-config', registered.configPath);
     if (chromeOn) {
       args.push('--chrome');
     }
@@ -690,7 +702,10 @@ export const claudeAdapter: AgentAdapter = {
       args,
       cwd: thread.worktreePath,
       stdin: useStdin ? `${promptText}\n` : undefined,
-      ...(mcpConfigPath ? { cleanupDirs: [dirname(mcpConfigPath)] } : {}),
+      cleanupDirs: [
+        ...(mcpConfigPath ? [dirname(mcpConfigPath)] : []),
+        ...(registered.configPath ? [registered.configPath] : []),
+      ],
       // Nested Task/Agent thinking+text in stream-json (Claude Code 2.1.211+).
       // Raise the -p background-agent wait so long TaskOutput polls are not
       // abandoned at Claude Code’s 10-minute default.
@@ -704,6 +719,7 @@ export const claudeAdapter: AgentAdapter = {
         // that still fetched the whole account list, and it also refuses an
         // explicit claudeai-proxy. Orchestrators and local dev always set it.
         ...(isolateClaudeAiMcp ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {}),
+        ...registered.env,
       },
     };
   },

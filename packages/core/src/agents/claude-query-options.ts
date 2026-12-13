@@ -34,6 +34,7 @@ export function buildClaudeSdkQueryOptions(
     | 'systemPrompt'
     | 'effort'
     | 'chrome'
+    | 'mcpConfigFile'
   >,
   mcpServers: Record<string, unknown>,
   abortController: AbortController,
@@ -59,6 +60,10 @@ export function buildClaudeSdkQueryOptions(
   if (req.sessionId) options.resume = req.sessionId;
   if (req.model) options.model = req.model;
   if (req.effort) options.effort = req.effort;
-  if (req.chrome) options.extraArgs = { chrome: null };
+  const extraArgs: Record<string, string | null> = {};
+  if (req.chrome) extraArgs.chrome = null;
+  // A second `--mcp-config` (by path) next to the SDK's own; the CLI merges both.
+  if (req.mcpConfigFile) extraArgs['mcp-config'] = req.mcpConfigFile;
+  if (Object.keys(extraArgs).length > 0) options.extraArgs = extraArgs;
   return options;
 }

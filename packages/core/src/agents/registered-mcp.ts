@@ -6,10 +6,18 @@
  * them from its 0600 temp `--mcp-config`, Codex and OpenCode from the process
  * env, Cursor from the stdin request.
  */
+import { createHash, randomBytes } from 'node:crypto';
+import { join } from 'node:path';
 import { registeredRepoRoot } from '../store/env-scope.js';
-import { resolveMcpServersFor, type ResolvedMcpServer } from '../store/mcp-servers.js';
+import { writePrivateFile } from '../store/private-file.js';
+import {
+  isReservedMcpServerName,
+  resolveMcpServersFor,
+  type ResolvedMcpServer,
+} from '../store/mcp-servers.js';
 import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import type { Thread } from '../types/thread.js';
+import { listUserCodexMcpNames } from './orch-mcp-isolation.js';
 
 /**
  * Enabled registered servers for this chat's project. Orchestration and Global
@@ -20,7 +28,11 @@ export function registeredMcpServersForThread(
 ): ResolvedMcpServer[] {
   if (isOrchestratorThread(thread)) return [];
   try {
-    return resolveMcpServersFor(() => registeredRepoRoot(thread.repoPath || thread.worktreePath));
+    // The store already refuses reserved names; dropping them here too keeps a
+    // registered entry from ever reaching a second config file beside Sideboard's.
+    return resolveMcpServersFor(() => registeredRepoRoot(thread.repoPath || thread.worktreePath)).filter(
+      (s) => !isReservedMcpServerName(s.name),
+    );
   } catch {
     return [];
   }
@@ -45,6 +57,42 @@ export function mcpJsonEntries(
   return out;
 }
 
+/**
+ * Claude Code launch for registered servers: a 0600 `--mcp-config` file under
+ * the worktree's `.context/.sideboard/mcp/`, passed by path, holding only
+ * `${SIDEBOARD_MCP_SECRET_<server>_<n>}` references. Claude Code expands them
+ * from its own env, so no value is on argv (the SDK would otherwise inline
+ * `mcpServers` into `--mcp-config <json>`) or on disk. The caller merges `env`
+ * into the turn and deletes `configPath` after it.
+ */
+export function claudeRegisteredMcpLaunch(
+  servers: ResolvedMcpServer[],
+  cwd: string,
+): { configPath: string | null; env: Record<string, string>; names: string[] } {
+  if (servers.length === 0) return { configPath: null, env: {}, names: [] };
+  const env: Record<string, string> = {};
+  const refs = (values: Record<string, string> | undefined, i: number) => {
+    const out: Record<string, string> = {};
+    Object.entries(values ?? {}).forEach(([key, value], n) => {
+      const name = `SIDEBOARD_MCP_SECRET_${i}_${n}`;
+      env[name] = value;
+      out[key] = `\${${name}}`;
+    });
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+  const mcpServers: Record<string, Record<string, unknown>> = {};
+  servers.forEach((s, i) => {
+    const values = refs(s.transport === 'http' ? s.headers : s.env, i);
+    mcpServers[s.name] =
+      s.transport === 'http'
+        ? { type: 'http', url: s.url, ...(values ? { headers: values } : {}) }
+        : { type: 'stdio', command: s.command, ...(s.args ? { args: s.args } : {}), ...(values ? { env: values } : {}) };
+  });
+  const configPath = join(cwd, '.context', '.sideboard', 'mcp', `registered-${randomBytes(8).toString('hex')}.json`);
+  writePrivateFile(configPath, `${JSON.stringify({ mcpServers }, null, 2)}\n`);
+  return { configPath, env, names: servers.map((s) => s.name) };
+}
+
 /** OpenCode `mcp.<name>` entries for `OPENCODE_CONFIG_CONTENT`. */
 export function opencodeRegisteredMcp(
   servers: ResolvedMcpServer[],
@@ -64,15 +112,29 @@ export function opencodeRegisteredMcp(
   return out;
 }
 
-/** Codex launch name for a registered server (never merges with a native `mcp_servers.<name>`). */
-export function codexRegisteredMcpName(name: string): string {
-  return `sb_${name}`;
+/**
+ * Codex launch name for a registered server: `sb_<name>_<hash of its id>`, so
+ * it never merges with a native `mcp_servers.<name>` (or a native `sb_<name>`).
+ * When the person's own Codex config already uses that name, the hash grows
+ * until it does not.
+ */
+export function codexRegisteredMcpName(
+  server: Pick<ResolvedMcpServer, 'id' | 'name'>,
+  native: ReadonlySet<string> = new Set(),
+): string {
+  const hash = createHash('sha256').update(server.id).digest('hex');
+  const taken = new Set([...native].map((n) => n.toLowerCase()));
+  for (let len = 6; len < hash.length; len += 2) {
+    const name = `sb_${server.name}_${hash.slice(0, len)}`;
+    if (!taken.has(name.toLowerCase())) return name;
+  }
+  return `sb_${server.name}_${hash}`;
 }
 
 const SHELL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
- * Codex `mcp_servers.sb_<name>.*` overrides plus the env that carries values.
+ * Codex `mcp_servers.sb_<name>_<hash>.*` overrides plus the env that carries values.
  * Codex 0.175 deprecates `-c` for unknown keys; `mcp_servers` is a known
  * table. A registered server gets its own launch name, so a same-name entry in
  * the person's `~/.codex/config.toml` never merges into it. Every value rides
@@ -85,11 +147,12 @@ const SHELL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
  */
 export function codexRegisteredMcpLaunch(
   servers: ResolvedMcpServer[],
+  native: ReadonlySet<string> = new Set(listUserCodexMcpNames()),
 ): { args: string[]; env: Record<string, string> } {
   const args: string[] = [];
   const env: Record<string, string> = {};
   servers.forEach((s, i) => {
-    const prefix = `mcp_servers.${codexRegisteredMcpName(s.name)}`;
+    const prefix = `mcp_servers.${codexRegisteredMcpName(s, native)}`;
     const secretName = (n: number) => `SIDEBOARD_MCP_SECRET_${i}_${n}`;
     if (s.transport === 'http') {
       args.push('-c', `${prefix}.url=${JSON.stringify(s.url)}`);

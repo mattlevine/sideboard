@@ -168,6 +168,25 @@ describe('registered MCP servers: secrets', () => {
   });
 });
 
+describe('registered MCP servers: edits', () => {
+  it('an edit that does not name enabled keeps the persisted switch', () => {
+    // The editor opened while the server was on; the person then switched it off.
+    const [saved] = saveMcpServer(everything);
+    setMcpServerEnabled(saved!.id, false);
+    const [edited] = saveMcpServer({ ...everything, id: saved!.id, scope: { kind: 'project', repo: repoA } });
+    expect(edited!.enabled).toBe(false);
+    expect(saveMcpServer({ ...everything, id: saved!.id, enabled: true })[0]!.enabled).toBe(true);
+  });
+
+  it('stores stdio arguments exactly: empty and space-padded ones included', () => {
+    const args = ['-y', '', '  padded  ', ' lead', 'trail ', '{"a": 1}'];
+    const [saved] = saveMcpServer({ ...everything, args });
+    expect(saved!.args).toEqual(args);
+    expect(listMcpServers()[0]!.args).toEqual(args);
+    expect(resolveMcpServersFor(null)[0]!.args).toEqual(args);
+  });
+});
+
 describe('registered MCP servers: validation', () => {
   it('refuses Sideboard\'s own names and duplicates', () => {
     for (const name of ['sideboard', 'sideboard_rpc', 'Sideboard-extra', 'brightsy', 'brightsy_team', 'claude-in-chrome', 'codex_apps']) {

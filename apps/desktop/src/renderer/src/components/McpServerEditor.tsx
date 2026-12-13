@@ -52,7 +52,7 @@ export function McpServerEditor({
     onSave({
       ...(server ? { id: server.id } : {}),
       name: name.trim(),
-      enabled: server?.enabled ?? true,
+      // No `enabled`: the store keeps the persisted switch (a new server starts on).
       scope,
       transport,
       ...(transport === 'stdio'

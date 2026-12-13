@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listMcpServers, saveMcpServer } from '../store/mcp-servers.js';
-import { testMcpServer } from './mcp-server-test.js';
+import { stderrTailForError, testMcpServer } from './mcp-server-test.js';
 
 const require = createRequire(import.meta.url);
 
@@ -41,6 +41,22 @@ s.connect(new StdioServerTransport());
 function add(input: Parameters<typeof saveMcpServer>[0]): string {
   return saveMcpServer(input).find((s) => s.name === input.name)!.id;
 }
+
+describe('stderrTailForError', () => {
+  const server = { id: 'x', name: 'x', transport: 'stdio' as const, command: 'x', env: { TOKEN: 'SECRETVALUE123' } };
+
+  it('redacts before shortening, so a value straddling the cut leaves no fragment', () => {
+    // The 64 KB raw buffer was cut inside the value: only its tail survived at the head.
+    const raw = `VALUE123 still here\n${'x'.repeat(30)}\nfailed: bad thing`;
+    const out = stderrTailForError(raw, true, server);
+    expect(out).not.toMatch(/VALUE123|ALUE|123/);
+    expect(out).toContain('failed: bad thing');
+  });
+
+  it('redacts a whole value anywhere when nothing was cut', () => {
+    expect(stderrTailForError('boom SECRETVALUE123 boom', false, server)).toBe('boom *** boom');
+  });
+});
 
 describe('testMcpServer', () => {
   it('starts a stdio server with its vault env and counts its tools', async () => {

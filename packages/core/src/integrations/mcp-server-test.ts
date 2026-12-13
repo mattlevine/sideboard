@@ -59,15 +59,36 @@ function transportFor(
   return transport;
 }
 
+/** Raw stderr kept for the error; redaction runs on it before anything is cut for display. */
+const STDERR_KEEP = 64_000;
+
+/**
+ * Last lines of a server's stderr, safe to store. Redaction runs before the
+ * text is shortened. When the raw buffer was already cut at its head, the
+ * first `longest value` characters are dropped too: a value straddling that
+ * cut would survive as a fragment the redaction cannot recognize.
+ */
+export function stderrTailForError(raw: string, cut: boolean, server: ResolvedMcpServer): string {
+  const values = [...Object.values(server.env ?? {}), ...Object.values(server.headers ?? {})];
+  const longest = Math.max(0, ...values.map((v) => encodeURIComponent(v).length));
+  const safe = redactMcpSecrets(cut ? raw.slice(longest) : raw, server);
+  return safe.trim().split('\n').slice(-3).join(' ').trim();
+}
+
 /** Connect, list tools, close. Never throws. */
 async function probeMcpServer(record: McpServerRecord): Promise<McpServerTestStatus> {
   const server = resolveMcpServer(record);
   const at = () => new Date().toISOString();
   let stderr = '';
+  let stderrCut = false;
   const client = new Client({ name: 'sideboard-mcp-test', version: '1.0.0' });
   try {
     const transport = transportFor(record, server, (text) => {
-      stderr = (stderr + text).slice(-4000);
+      stderr += text;
+      if (stderr.length > STDERR_KEEP) {
+        stderr = stderr.slice(-STDERR_KEEP);
+        stderrCut = true;
+      }
     });
     const timeoutMs = server.transport === 'http' ? HTTP_TIMEOUT_MS : STDIO_TIMEOUT_MS;
     const tools = await withTimeout(
@@ -89,7 +110,7 @@ async function probeMcpServer(record: McpServerRecord): Promise<McpServerTestSta
     return { state: 'connected', tools, at: at() };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const tail = stderr.trim().split('\n').slice(-3).join(' ').trim();
+    const tail = stderrTailForError(stderr, stderrCut, server);
     const error = redactMcpSecrets([message, tail].filter(Boolean).join(' — '), server).slice(0, 500);
     const needsAuth =
       server.transport === 'http' &&
