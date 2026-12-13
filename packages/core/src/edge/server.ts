@@ -49,6 +49,12 @@ export type EdgeOptions = {
   openTimeoutMs?: number;
   helloTimeoutMs?: number;
   maxStreamsPerHost?: number;
+  /**
+   * Open streams one client address may hold on one Mac. A client that sends a ClientHello and
+   * then stalls holds a stream until the Mac's handshake deadline; this keeps one address from
+   * taking all of `maxStreamsPerHost`.
+   */
+  maxStreamsPerSource?: number;
   newStreamsPerMinute?: number;
   /**
    * Connections start with a PROXY v1 header (Fly `handlers = ['proxy_proto']`) naming the
@@ -68,7 +74,7 @@ export type EdgeHandle = {
 };
 
 /** `onOpened` is set until the Mac answers OPEN. */
-type Stream = { socket: Socket; onOpened?: () => void };
+type Stream = { socket: Socket; source: string; onOpened?: () => void };
 
 type Tunnel = {
   host: string;
@@ -93,6 +99,7 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
   const openTimeoutMs = opts.openTimeoutMs ?? 3000;
   const helloTimeoutMs = opts.helloTimeoutMs ?? 5000;
   const maxStreams = opts.maxStreamsPerHost ?? 16;
+  const maxPerSource = opts.maxStreamsPerSource ?? 8;
   const perMinute = opts.newStreamsPerMinute ?? 120;
   const tunnels = new Map<string, Tunnel>();
   const relayKey = createPublicKey(opts.relayPublicKey);
@@ -116,7 +123,7 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
 
   /** A renewed credential: same name and Mac, later expiry. Anything else ends the tunnel. */
   const renew = (t: Tunnel, token: string) => {
-    const claims = verifyEdgeCredential(relayKey, token);
+    const claims = verifyEdgeCredential(relayKey, token, 'tunnel');
     if (!claims || hostInZone(claims.host, opts.zone) !== t.host || claims.deviceId !== t.deviceId) {
       dropTunnel(t, 'renewed credential rejected');
       return;
@@ -139,7 +146,7 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
       socket.destroy();
       return;
     }
-    const claims = verifyEdgeCredential(relayKey, bearerToken(req.headers.authorization));
+    const claims = verifyEdgeCredential(relayKey, bearerToken(req.headers.authorization), 'tunnel');
     const host = claims ? hostInZone(claims.host, opts.zone) : null;
     if (!claims || !host) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
@@ -221,6 +228,9 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
       const now = Date.now();
       t.starts = t.starts.filter((at) => at > now - 60_000);
       if (t.streams.size >= maxStreams || t.starts.length >= perMinute) return refuse();
+      let fromSource = 0;
+      for (const s of t.streams.values()) if (s.source === source) fromSource += 1;
+      if (source && fromSource >= maxPerSource) return refuse();
       t.starts.push(now);
       clearTimeout(helloTimer);
       const id = t.nextStream;
@@ -237,6 +247,7 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
       };
       t.streams.set(id, {
         socket,
+        source,
         onOpened: () => {
           clearTimeout(openTimer);
           const first = hello;

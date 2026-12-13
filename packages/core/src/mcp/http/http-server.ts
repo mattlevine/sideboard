@@ -312,9 +312,11 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
       json(res, 421, { error: 'misdirected_request' });
       return;
     }
-    const url = new URL(req.url ?? '/', o);
-    const path = url.pathname;
+    let path = '';
     try {
+      // Inside the try: a target like `//` or `http://[` throws, and must be a 400, not a crash.
+      const url = new URL(req.url ?? '/', o);
+      path = url.pathname;
       // Before the body is read or anything is fetched, hashed, or written (see rate-limit.ts for the limits).
       const source = clientAddresses.get(req.socket) ?? req.socket.remoteAddress;
       const wait = OAUTH_RATE_LIMITED_PATHS.has(path) ? oauthLimit.take(path, o === origin ? 'loopback' : 'public', source) : 0;
@@ -377,6 +379,10 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
       }
       json(res, 404, { error: 'not_found' });
     } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ERR_INVALID_URL') {
+        json(res, 400, { error: 'invalid_request', error_description: 'Malformed request target' });
+        return;
+      }
       if (err instanceof OAuthError) {
         const headers: Record<string, string> = err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {};
         if (path === '/authorize') html(res, err.status, `<!doctype html><p>${esc(err.message)}</p>`, headers);
@@ -394,12 +400,19 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
 
   const hostOf = (req: IncomingMessage) => (req.headers.host ?? '').toLowerCase();
   // Loopback clients on this Mac.
+  /** Never let a request's failure escape as an unhandled rejection (that would end the connector). */
+  const serve = (req: IncomingMessage, res: ServerResponse, o: string | null) =>
+    route(req, res, o).catch((err: unknown) => {
+      log(`request failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (!res.headersSent) json(res, 500, { error: 'server_error' });
+      else res.destroy();
+    });
   const httpServer: Server = createServer((req, res) => {
-    void route(req, res, allowedHosts.has(hostOf(req)) ? origin : null);
+    void serve(req, res, allowedHosts.has(hostOf(req)) ? origin : null);
   });
   // Decrypted connections from the edge tunnel: only this Mac's public name.
   const tunnelServer: Server = createServer((req, res) => {
-    void route(req, res, publicHost && hostOf(req) === publicHost ? publicOrigin : null);
+    void serve(req, res, publicHost && hostOf(req) === publicHost ? publicOrigin : null);
   });
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);

@@ -81,6 +81,11 @@ export class ConnectorHost {
     this.status = { state: 'off', mcpUrl: null, error: null, pending: [], grants: this.savedGrants(), edge: EDGE_OFF };
   }
 
+  /** The running HTTP MCP child's pid (tests that suspend it, as a sleeping Mac would be). */
+  childPid(): number | undefined {
+    return this.child?.pid;
+  }
+
   getStatus(): ConnectorHostStatus {
     return this.status;
   }

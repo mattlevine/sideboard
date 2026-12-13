@@ -31,13 +31,17 @@ export type EdgeSessionResponse = {
   mcpUrl: string;
   tunnelUrl: string;
   acmeDirectory: string;
+  /** For the edge (tunnel auth). */
   credential: string;
+  /** For this relay's ACME TXT route only; never sent to the edge. */
+  dnsCredential: string;
   expiresAt: number;
 };
 
 const SESSION_PATH = '/mcp-edge/session';
 const TXT_PATH = '/mcp-edge/acme-txt';
-const TXT_PER_HOUR = 20;
+/** DNS writes per Mac per hour: 20 certificates, each one PUT and one DELETE. */
+export const TXT_PER_HOUR = 40;
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown> | null> {
   const chunks: Buffer[] = [];
@@ -83,12 +87,8 @@ export function relayEdgeHttp(
     if (path === SESSION_PATH && req.method === 'POST') {
       const body = await readJson(req);
       const deviceId = str(body?.deviceId);
-      const auth = store.authorizeHost({
-        accountToken: str(body?.accountToken),
-        deviceId,
-        deviceLabel: str(body?.deviceLabel),
-        hostSecret: str(body?.hostSecret),
-      });
+      // Verify, never enroll: enrolling is the phone/desktop sign-in (host_register), so a forgotten Mac stays forgotten.
+      const auth = store.verifyHost({ accountToken: str(body?.accountToken), deviceId, hostSecret: str(body?.hostSecret) });
       if (!auth.ok) {
         send(res, 401, { error: auth.message });
         return true;
@@ -100,39 +100,38 @@ export function relayEdgeHttp(
         mcpUrl: `https://${host}${cfg.publicPort && cfg.publicPort !== 443 ? `:${cfg.publicPort}` : ''}/mcp`,
         tunnelUrl: cfg.tunnelUrl,
         acmeDirectory: cfg.acmeDirectory,
-        credential: signEdgeCredential(privateKey, { host, deviceId, exp: expiresAt }),
+        credential: signEdgeCredential(privateKey, { host, deviceId, exp: expiresAt }, 'tunnel'),
+        dnsCredential: signEdgeCredential(privateKey, { host, deviceId, exp: expiresAt }, 'dns'),
         expiresAt,
       };
       send(res, 200, out);
       return true;
     }
     if (path === TXT_PATH && (req.method === 'PUT' || req.method === 'DELETE')) {
-      const claims = verifyEdgeCredential(publicKey, bearerToken(req.headers.authorization));
+      // DNS credentials only: the edge holds tunnel credentials and must never be able to get a certificate.
+      const claims = verifyEdgeCredential(publicKey, bearerToken(req.headers.authorization), 'dns');
       if (!claims || !hostInZone(claims.host, zone)) {
         send(res, 401, { error: 'credential rejected' });
         return true;
       }
       const name = `_acme-challenge.${claims.host}`;
       try {
-        if (req.method === 'DELETE') {
-          await cfg.dns.clearTxt(name);
-          send(res, 204);
+        const value = req.method === 'PUT' ? str((await readJson(req))?.value) : '';
+        if (req.method === 'PUT' && !/^[A-Za-z0-9_-]{20,100}$/.test(value)) {
+          send(res, 400, { error: 'value must be an ACME DNS-01 digest' });
           return true;
         }
+        // Reserve before any await on the provider, so concurrent requests cannot all pass the check. Both writes count.
         const now = Date.now();
         const recent = (txtWrites.get(claims.host) ?? []).filter((t) => t > now - 60 * 60 * 1000);
         if (recent.length >= TXT_PER_HOUR) {
           send(res, 429, { error: 'Too many certificate requests for this Mac. Try again in an hour.' });
           return true;
         }
-        const value = str((await readJson(req))?.value);
-        if (!/^[A-Za-z0-9_-]{20,100}$/.test(value)) {
-          send(res, 400, { error: 'value must be an ACME DNS-01 digest' });
-          return true;
-        }
         recent.push(now);
         txtWrites.set(claims.host, recent);
-        await cfg.dns.setTxt(name, value);
+        if (req.method === 'DELETE') await cfg.dns.clearTxt(name);
+        else await cfg.dns.setTxt(name, value);
         send(res, 204);
       } catch (err) {
         log(`mcp-edge TXT ${req.method} ${name} failed: ${err instanceof Error ? err.message : String(err)}`);

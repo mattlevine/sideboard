@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { connect as tcpConnect, createServer, type AddressInfo } from 'node:net';
+import { connect as tcpConnect } from 'node:net';
 import { connect, createSecureContext, TLSSocket } from 'node:tls';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
@@ -8,7 +8,7 @@ import { hostInZone, signEdgeCredential, verifyEdgeCredential, decodeFrame, enco
 import { startEdgeServer, type EdgeHandle } from './server.js';
 import { parseProxyV1, parseSni } from './sni.js';
 import { connectEdgeTunnel, type TunnelHandle } from './tunnel-client.js';
-import { hasOpenssl, selfSignedCert, until } from './test-support.js';
+import { clientHello, hasOpenssl, selfSignedCert, until } from './test-support.js';
 
 const ZONE = 'mcp.localhost';
 const HOST = `m-abcdefghjkmn.${ZONE}`;
@@ -24,22 +24,6 @@ beforeAll(() => {
   // The Mac's certificate for this test (the real one comes from ACME). The edge never gets it.
   if (hasOpenssl) ({ key, cert } = selfSignedCert(HOST));
 });
-
-/** The first bytes a TLS client sends for `servername`. */
-async function clientHello(servername: string): Promise<Buffer> {
-  return new Promise((resolve) => {
-    const server = createServer((sock) => {
-      sock.once('data', (data) => {
-        resolve(data);
-        sock.destroy();
-        server.close();
-      });
-    }).listen(0, '127.0.0.1', () => {
-      const c = connect({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, servername, rejectUnauthorized: false });
-      c.on('error', () => {});
-    });
-  });
-}
 
 /** One HTTPS request through the edge: raw TLS to the edge's port, trusting only the Mac's certificate. */
 async function httpsVia(port: number, path: string, init: { method?: string; body?: string; host?: string } = {}) {
@@ -266,9 +250,34 @@ describe.skipIf(!hasOpenssl)('edge → tunnel → Mac', () => {
     }
   }, 20_000);
 
+  it('caps open streams per client address, so one stalled client cannot fill a Mac', async () => {
+    edge = await startEdgeServer({ zone: ZONE, relayPublicKey: relayPublic, host: '::1', proxyProtocol: true, maxStreamsPerSource: 2 });
+    const held: Array<string | undefined> = [];
+    // The Mac side holds each stream open, as a stalled handshake would.
+    tunnel = connectEdgeTunnel({ url: `ws://[::1]:${edge.tunnelPort}/tunnel`, credential: () => credential(), onStream: (_raw, address) => void held.push(address) });
+    const e = edge;
+    await until(() => e.tunnelHosts().includes(HOST));
+    const hello = await clientHello(HOST);
+    const open = (source: string) => {
+      const c = tcpConnect({ host: '::1', port: e.tlsPort });
+      c.on('error', () => {});
+      c.write(Buffer.concat([Buffer.from(`PROXY TCP4 ${source} 10.0.0.1 51234 443\r\n`), hello]));
+      return new Promise<string>((resolve) => {
+        c.once('data', (d) => resolve(d[0] === 0x15 ? 'refused' : 'data'));
+        setTimeout(() => resolve('open'), 400);
+      });
+    };
+    expect(await open('203.0.113.7')).toBe('open');
+    expect(await open('203.0.113.7')).toBe('open');
+    expect(await open('203.0.113.7')).toBe('refused');
+    expect(await open('198.51.100.9')).toBe('open');
+    expect(held).toEqual(['203.0.113.7', '203.0.113.7', '198.51.100.9']);
+  }, 20_000);
+
   it('refuses a tunnel without a valid credential for its zone', async () => {
     edge = await startEdgeServer({ zone: ZONE, relayPublicKey: relayPublic, host: '::1' });
-    for (const token of ['', credential(`m-abcdefghjkmn.other.zone`), credential(HOST, Date.now() - 1)]) {
+    const dnsOnly = signEdgeCredential(relayPrivate, { host: HOST, deviceId: 'd1', exp: Date.now() + 60_000 }, 'dns');
+    for (const token of ['', credential(`m-abcdefghjkmn.other.zone`), credential(HOST, Date.now() - 1), dnsOnly]) {
       const ws = new WebSocket(`ws://[::1]:${edge.tunnelPort}/tunnel`, { headers: { authorization: `Bearer ${token}` } });
       const status = await new Promise<number>((resolve) => {
         ws.once('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));

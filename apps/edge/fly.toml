@@ -1,6 +1,6 @@
 # fly.toml for the Sideboard MCP edge. NOT DEPLOYED: see docs/system/deploy.md
 # ("MCP edge") for the go-live order. Build context is the monorepo root:
-#   fly deploy --config apps/edge/fly.toml --dockerfile apps/edge/Dockerfile .
+#   fly deploy --config apps/edge/fly.toml --dockerfile apps/edge/Dockerfile . --ha=false
 #
 # Public 443 is raw TCP with only Fly's PROXY protocol header in front
 # (handlers = ['proxy_proto'], v1): the edge reads the client's address from it
@@ -10,7 +10,8 @@
 # dedicated IPv4 (fly ips allocate-v4, billed monthly). Mac tunnels connect to
 # wss://<app>.fly.dev:8443/tunnel, where Fly terminates TLS for the edge's own name.
 #
-# One machine only: tunnels live in this process's memory.
+# One machine only: tunnels live in this process's memory. Deploy with --ha=false
+# (the first deploy otherwise creates two), and check `fly machines list` shows one.
 #   fly apps create sideboard-mcp-edge
 #   fly ips allocate-v4 -a sideboard-mcp-edge
 #   fly secrets set SIDEBOARD_EDGE_RELAY_PUBLIC_KEY=<base64 PEM> -a sideboard-mcp-edge

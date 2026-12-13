@@ -340,6 +340,18 @@ export class RelayAccountStore {
     }
   }
 
+  /** {@link authorizeHost} that never enrolls (refreshes: a forgotten Mac stays forgotten). */
+  verifyHost(input: { accountToken: string; deviceId: string; hostSecret: string }): RelayHostAuthorization {
+    const accountId = this.verifyCredential(input.accountToken);
+    const device = this.db
+      .prepare('SELECT account_id, host_secret_hash FROM devices WHERE device_id = ?')
+      .get(input.deviceId.trim()) as Pick<DeviceRow, 'account_id' | 'host_secret_hash'> | undefined;
+    if (!accountId) return { ok: false, message: 'sign in required' };
+    if (!device || device.account_id !== accountId) return { ok: false, message: 'This Mac is not registered to this account. Sign in again under Settings → Remote.' };
+    if (!sameHash(device.host_secret_hash, sha256(input.hostSecret.trim()))) return { ok: false, message: 'host secret rejected' };
+    return { ok: true, accountId };
+  }
+
   /**
    * Macs registered on the account that owns `accountToken`.
    * `null` means the credential is missing or no longer valid.

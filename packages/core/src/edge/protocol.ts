@@ -49,9 +49,17 @@ export function decodeFrame(data: RawData | Buffer): EdgeFrame | null {
 }
 
 /**
- * Short-lived credential the relay signs (Ed25519) for one Mac's hostname.
- * The edge accepts a tunnel with it; the relay accepts the ACME TXT request
- * with it. Format: `base64url(json).base64url(signature)`.
+ * What a credential is for. The edge sees only `tunnel` credentials and
+ * accepts nothing else; the relay's ACME TXT route accepts only `dns` ones,
+ * which go only to the Mac. So the edge can never publish a challenge record
+ * and get a certificate for a Mac's name.
+ */
+export const EDGE_AUD = { tunnel: 'sideboard-mcp-edge', dns: 'sideboard-mcp-dns' } as const;
+export type EdgeAudience = keyof typeof EDGE_AUD;
+
+/**
+ * Short-lived credential the relay signs (Ed25519) for one Mac's hostname and
+ * one audience ({@link EDGE_AUD}). Format: `base64url(json).base64url(signature)`.
  */
 export type EdgeCredentialClaims = {
   /** Full hostname, e.g. `m-abcdefghjkmn.mac.sideboard.build`. */
@@ -59,7 +67,7 @@ export type EdgeCredentialClaims = {
   deviceId: string;
   /** Unix ms. */
   exp: number;
-  aud: 'sideboard-mcp-edge';
+  aud: (typeof EDGE_AUD)[EdgeAudience];
 };
 
 /**
@@ -76,16 +84,17 @@ function asPublicKey(key: string | KeyObject): KeyObject {
   return typeof key === 'string' ? createPublicKey(key) : key;
 }
 
-export function signEdgeCredential(privateKey: string | KeyObject, claims: Omit<EdgeCredentialClaims, 'aud'>): string {
-  const body = Buffer.from(JSON.stringify({ ...claims, aud: 'sideboard-mcp-edge' })).toString('base64url');
+export function signEdgeCredential(privateKey: string | KeyObject, claims: Omit<EdgeCredentialClaims, 'aud'>, audience: EdgeAudience = 'tunnel'): string {
+  const body = Buffer.from(JSON.stringify({ ...claims, aud: EDGE_AUD[audience] })).toString('base64url');
   const sig = sign(null, Buffer.from(body), asPrivateKey(privateKey)).toString('base64url');
   return `${body}.${sig}`;
 }
 
-/** Claims when the signature, audience, and expiry hold; otherwise null. */
+/** Claims when the signature, the `audience`, and expiry hold; otherwise null. */
 export function verifyEdgeCredential(
   publicKey: string | KeyObject,
   token: string,
+  audience: EdgeAudience = 'tunnel',
   now = Date.now(),
 ): EdgeCredentialClaims | null {
   const [body, sig, extra] = token.trim().split('.');
@@ -93,7 +102,7 @@ export function verifyEdgeCredential(
   try {
     if (!verify(null, Buffer.from(body), asPublicKey(publicKey), Buffer.from(sig, 'base64url'))) return null;
     const claims = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Partial<EdgeCredentialClaims>;
-    if (claims.aud !== 'sideboard-mcp-edge' || typeof claims.host !== 'string' || typeof claims.deviceId !== 'string') return null;
+    if (claims.aud !== EDGE_AUD[audience] || typeof claims.host !== 'string' || typeof claims.deviceId !== 'string') return null;
     if (typeof claims.exp !== 'number' || claims.exp <= now) return null;
     return claims as EdgeCredentialClaims;
   } catch {

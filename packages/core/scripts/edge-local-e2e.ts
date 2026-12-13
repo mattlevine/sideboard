@@ -2,7 +2,7 @@
  * Local end-to-end for the MCP edge (run through scripts/mcp-edge-local-e2e.sh,
  * which starts Pebble + challtestsrv and sets NODE_EXTRA_CA_CERTS).
  *
- *   assistant (MCP SDK client, Inspector) ─https://m-….mcp.localhost:8443─▶ edge
+ *   assistant (MCP SDK client, Inspector) ─https://m-….mcp.localhost:<port>─▶ edge (loopback)
  *     ─tunnel─▶ Mac (ConnectorHost → run-http.js), TLS ends here with a Pebble cert
  *   relay: account, hostname, edge credential, ACME DNS-01 TXT via challtestsrv
  *
@@ -24,14 +24,16 @@ import { RelayAccountStore } from '../src/relay/accounts.js';
 import { challTestSrvDns } from '../src/relay/dns-provider.js';
 import { startRelayServer } from '../src/relay/server.js';
 import { updateClaudeSettings, updateIntegrationsSettings } from '../src/store/app-settings.js';
+import { ensureRemoteHostCredentials } from '../src/store/device-identity.js';
+import { createServer, type AddressInfo } from 'node:net';
 import { analyzeCapture, consent, FrameCapture, inspector, openTls, Provider, rawTls, servedCert, timed, until } from './edge-local-e2e-lib.js';
 
 const OUT = process.env.E2E_OUT ?? '/tmp/sb-edge-e2e';
 /** Pebble's certificate lifetime in this run (the wrapper's Pebble config). Renewal is due at two thirds. */
 const CERT_SECONDS = Number(process.env.E2E_CERT_SECONDS ?? 90);
 const ZONE = 'mcp.localhost';
-const TLS_PORT = 8443;
-const MCP_PORT = 8791;
+const ACME_DIRECTORY = process.env.E2E_ACME_DIRECTORY ?? 'https://localhost:14000/dir';
+const DNS_MANAGEMENT = process.env.E2E_DNS_MANAGEMENT ?? 'http://127.0.0.1:8055';
 const FAKE_REPLY = 'Hello from the e2e agent';
 const results: Record<string, unknown> = {};
 const failures: string[] = [];
@@ -58,13 +60,15 @@ async function main(): Promise<void> {
   const edge = await startEdgeServer({
     zone: ZONE,
     relayPublicKey: keys.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
-    host: '::',
-    tlsPort: TLS_PORT,
+    // Loopback only, on ports the system picks: nothing here is reachable from the network, and runs do not collide.
+    host: '::1',
+    tlsPort: 0,
     tunnelPort: 0,
     // What the edge forwards, byte for byte: the packet-capture proof reads this file.
     onBytes: (_host, dir, chunk, stream) => frames.add(dir, stream, chunk),
     log: (l) => log(`[edge] ${l}`),
   });
+  const TLS_PORT = edge.tlsPort;
   const accountsPath = join(OUT, 'relay-accounts.sqlite');
   const store = new RelayAccountStore(accountsPath);
   const account = store.signIn({ issuer: 'github', subject: 'e2e', email: 'e2e@example.test', emailVerified: true });
@@ -79,8 +83,8 @@ async function main(): Promise<void> {
       zone: ZONE,
       tunnelUrl: `ws://[::1]:${edge.tunnelPort}/tunnel`,
       signingKey: keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-      acmeDirectory: 'https://localhost:14000/dir',
-      dns: challTestSrvDns({ managementUrl: 'http://127.0.0.1:8055' }),
+      acmeDirectory: ACME_DIRECTORY,
+      dns: challTestSrvDns({ managementUrl: DNS_MANAGEMENT }),
       publicPort: TLS_PORT,
     },
   });
@@ -97,7 +101,14 @@ async function main(): Promise<void> {
   updateClaudeSettings({ executablePath: fakeClaude });
   // Switching relays always signs out (store/remote-account-settings.test.ts), so the relay goes first.
   updateIntegrationsSettings({ remoteRelayUrl: `ws://127.0.0.1:${relay.port}/remote` });
+  const MCP_PORT = await freePort();
   updateIntegrationsSettings({ remoteAccountToken: account.credential, mcpHttpEnabled: true, mcpHttpPort: MCP_PORT, mcpEdgeEnabled: true });
+  // Signing in registers the Mac with the relay (host_register, which the phone host does); the public-address session only verifies.
+  const enroll = new RelayAccountStore(accountsPath);
+  const creds = ensureRemoteHostCredentials();
+  const enrolled = enroll.authorizeHost({ accountToken: account.credential, deviceId: creds.deviceId, deviceLabel: creds.deviceLabel, hostSecret: creds.hostSecret });
+  enroll.close();
+  if (!enrolled.ok) throw new Error(`could not enroll the Mac: ${enrolled.message}`);
   let status: ConnectorHostStatus | null = null;
   const host = new ConnectorHost({ log: (l) => log(`[mac] ${l}`) });
   host.onChange((s) => {
@@ -113,7 +124,7 @@ async function main(): Promise<void> {
   const connected = await until(() => (status?.edge.state === 'connected' ? status : null), 120_000, 'public address');
   const mcpUrl = connected.edge.url!;
   const hostname = new URL(mcpUrl).hostname;
-  check('public address', /^https:\/\/m-[a-z2-7]{12}\.mcp\.localhost:8443\/mcp$/.test(mcpUrl), { url: mcpUrl, readyInMs: Date.now() - t0 });
+  check('public address', new RegExp(`^https://m-[a-z2-7]{12}\\.mcp\\.localhost:${TLS_PORT}/mcp$`).test(mcpUrl), { url: mcpUrl, readyInMs: Date.now() - t0 });
 
   // --- TLS ends on the Mac, with the certificate Pebble issued to the Mac ---
   const firstCert = await servedCert(TLS_PORT, hostname);
@@ -231,7 +242,9 @@ async function main(): Promise<void> {
   check('revoked connector gets 401', afterRevoke.status === 401, { status: afterRevoke.status, wwwAuthenticate: afterRevoke.headers.get('www-authenticate') });
 
   // --- Asleep Mac (process frozen, tunnel half-open) ---------------------
-  const pid = Number(execFileSync('pgrep', ['-f', `run-http.js --port ${MCP_PORT}`], { encoding: 'utf8' }).trim().split('\n')[0]);
+  // This fixture's own child, never another process that happens to match a name.
+  const pid = host.childPid();
+  if (!pid) throw new Error('the HTTP MCP child is not running');
   // 1) A connection already open when the Mac falls asleep (a long wait_for_turn, say): only the keepalive notices.
   const held = await openTls(TLS_PORT, hostname);
   process.kill(pid, 'SIGSTOP');
@@ -263,6 +276,17 @@ async function main(): Promise<void> {
   await relay.close();
   await edge.close();
   finish();
+}
+
+/** A loopback port nothing is using right now. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = srv.address() as AddressInfo;
+      srv.close(() => resolve(port));
+    });
+    srv.on('error', reject);
+  });
 }
 
 function finish(error?: unknown): never {

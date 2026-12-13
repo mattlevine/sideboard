@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { connect } from 'node:tls';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -32,3 +34,20 @@ export async function until(pred: () => boolean | Promise<boolean>, ms = 5000, w
     await new Promise((r) => setTimeout(r, 20));
   }
 }
+
+/** The first bytes a TLS client sends for `servername`. */
+export async function clientHello(servername: string): Promise<Buffer> {
+  return new Promise((resolve) => {
+    const server = createServer((sock) => {
+      sock.once('data', (data) => {
+        resolve(data);
+        sock.destroy();
+        server.close();
+      });
+    }).listen(0, '127.0.0.1', () => {
+      const c = connect({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, servername, rejectUnauthorized: false });
+      c.on('error', () => {});
+    });
+  });
+}
+

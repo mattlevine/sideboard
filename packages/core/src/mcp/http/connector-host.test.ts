@@ -121,6 +121,7 @@ describe('ConnectorHost', () => {
         tunnelUrl: 'wss://edge.example.test/tunnel',
         acmeDirectory: 'https://acme.example.test/dir',
         credential: `c${calls}`,
+        dnsCredential: `d${calls}`,
         // Expires almost at once, so the host asks again right away (10s floor in production).
         expiresAt: Date.now(),
         relayOrigin: 'https://relay.example.test',
@@ -141,6 +142,7 @@ describe('ConnectorHost', () => {
     tunnelUrl: 'wss://edge.example.test/tunnel',
     acmeDirectory: 'https://acme.example.test/dir',
     credential,
+    dnsCredential: `dns-${credential}`,
     expiresAt: Date.now(),
     relayOrigin: 'https://relay.example.test',
   });

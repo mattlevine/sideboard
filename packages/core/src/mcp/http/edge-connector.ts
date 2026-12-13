@@ -45,6 +45,10 @@ export type EdgeConnectorOptions = {
   log?: (line: string) => void;
   /** Default: ACME DNS-01 through the relay. */
   issue?: IssueEdgeCertificate;
+  /** Waits before each retry of a failed first issuance; then it stays failed until the session changes. */
+  issueRetryMs?: readonly number[];
+  /** Close a connection whose TLS handshake has not finished by then (default 10 s). */
+  handshakeTimeoutMs?: number;
 };
 
 export type EdgeConnectorHandle = {
@@ -57,6 +61,9 @@ export type EdgeConnectorHandle = {
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** Retry a failed renewal after this long (the current certificate still works). */
 const RENEW_RETRY_MS = 60 * 60 * 1000;
+const HANDSHAKE_TIMEOUT_MS = 10_000;
+/** Four retries over about 40 minutes: well inside the relay's 20 certificates an hour. */
+const ISSUE_RETRY_MS = [30_000, 2 * 60_000, 8 * 60_000, 30 * 60_000];
 /** Never renew more often than this, whatever the certificate says. */
 const MIN_RENEW_WAIT_MS = 30_000;
 
@@ -84,7 +91,8 @@ function loadCert(dir: string): CertFiles | null {
 async function relayTxt(session: EdgeSessionView, method: 'PUT' | 'DELETE', value?: string): Promise<void> {
   const res = await httpFetch(`${session.relayOrigin}/mcp-edge/acme-txt`, {
     method,
-    headers: { authorization: `Bearer ${session.credential}`, 'content-type': 'application/json' },
+    // The DNS credential: the edge only ever sees the tunnel one, so it cannot publish a challenge.
+    headers: { authorization: `Bearer ${session.dnsCredential}`, 'content-type': 'application/json' },
     body: value ? JSON.stringify({ value }) : undefined,
     // Route 53 takes up to ~a minute to publish a record everywhere; the relay waits for that.
     signal: AbortSignal.timeout(120_000),
@@ -125,6 +133,7 @@ export const issueEdgeCertificate: IssueEdgeCertificate = async (session, accoun
 export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHandle {
   const log = opts.log ?? (() => {});
   const issue = opts.issue ?? issueEdgeCertificate;
+  const issueRetryMs = opts.issueRetryMs ?? ISSUE_RETRY_MS;
   let session = opts.session;
   /** Bumped on stop and on a new name/CA/edge, so work for the old one stops. */
   let generation = 0;
@@ -160,11 +169,18 @@ export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHan
     renewTimer.unref();
   };
 
-  const run = async (gen: number) => {
+  const run = async (gen: number, attempt = 0) => {
     try {
       await ensureCert(gen);
     } catch (err) {
-      if (gen === generation) opts.onState({ state: 'error', url: session.mcpUrl, error: `Could not get a certificate: ${err instanceof Error ? err.message : String(err)}` });
+      if (gen !== generation) return;
+      // A first issuance can fail on a DNS or CA hiccup: try again a few times, further apart each time.
+      const wait = issueRetryMs[attempt];
+      const why = err instanceof Error ? err.message : String(err);
+      opts.onState({ state: 'error', url: session.mcpUrl, error: `Could not get a certificate: ${why}${wait === undefined ? '' : ` Trying again in ${Math.ceil(wait / 1000)} s.`}` });
+      if (wait === undefined) return;
+      renewTimer = setTimeout(() => void run(gen, attempt + 1), wait);
+      renewTimer.unref();
       return;
     }
     if (gen !== generation) return;
@@ -180,6 +196,10 @@ export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHan
       onStream: (raw, clientAddress) => {
         if (!context) return raw.destroy();
         const tls = new TLSSocket(raw, { isServer: true, secureContext: context, ALPNProtocols: ['http/1.1'] });
+        // A client that never finishes the handshake would hold its edge stream (and an HTTP slot) forever.
+        const deadline = setTimeout(() => tls.destroy(), opts.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS);
+        tls.once('secure', () => clearTimeout(deadline));
+        tls.once('close', () => clearTimeout(deadline));
         tls.on('error', () => raw.destroy());
         opts.accept(tls, clientAddress);
       },

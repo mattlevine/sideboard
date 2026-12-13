@@ -7,7 +7,8 @@ import { connect, type TLSSocket } from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
 import { signEdgeCredential } from '../../edge/protocol.js';
 import { startEdgeServer, type EdgeHandle } from '../../edge/server.js';
-import { hasOpenssl, selfSignedCert, until } from '../../edge/test-support.js';
+import { clientHello, hasOpenssl, selfSignedCert, until } from '../../edge/test-support.js';
+import { connect as tcpConnect } from 'node:net';
 import type { EdgeSessionView } from './connector-ipc.js';
 import { edgeCertDir, startEdgeConnector, type EdgeConnectorHandle, type IssueEdgeCertificate } from './edge-connector.js';
 
@@ -36,6 +37,7 @@ function session(edge: EdgeHandle, acmeDirectory: string): EdgeSessionView {
     tunnelUrl: `ws://[::1]:${edge.tunnelPort}/tunnel`,
     acmeDirectory,
     credential: signEdgeCredential(relayPrivate, { host: HOST, deviceId: 'd1', exp: expiresAt }),
+    dnsCredential: signEdgeCredential(relayPrivate, { host: HOST, deviceId: 'd1', exp: expiresAt }, 'dns'),
     expiresAt,
     relayOrigin: 'http://127.0.0.1:1',
   };
@@ -121,4 +123,72 @@ describe.skipIf(!hasOpenssl)('edge connector certificates', () => {
     await until(async () => e.tunnelHosts().includes(HOST) && (await servedBy(e).catch(() => '')) === 'acme.example.test');
     expect(calls).toEqual([STAGING, PRODUCTION]);
   }, 30_000);
+
+  it('closes a connection whose TLS handshake stalls, freeing its stream', async () => {
+    edge = await startEdgeServer({ zone: ZONE, relayPublicKey: relayPublic, host: '::1' });
+    const e = edge;
+    connector = startEdgeConnector({
+      session: session(e, PRODUCTION),
+      dir: mkdtempSync(join(tmpdir(), 'sb-edge-certs-')),
+      issue: fakeIssuer([]),
+      accept: serveNothing,
+      onState: () => {},
+      handshakeTimeoutMs: 300,
+    });
+    await until(() => e.tunnelHosts().includes(HOST));
+    // A ClientHello and then nothing: the client never finishes the handshake.
+    const c = tcpConnect({ host: '::1', port: e.tlsPort });
+    c.on('error', () => {});
+    c.on('data', () => {});
+    const started = Date.now();
+    const closed = new Promise<number>((resolve) => c.once('close', () => resolve(Date.now() - started)));
+    c.write(await clientHello(HOST));
+    const ms = await closed;
+    expect(ms).toBeGreaterThanOrEqual(250);
+    expect(ms).toBeLessThan(3000);
+  }, 20_000);
+
+  it('retries a failed first issuance with backoff, then serves', async () => {
+    edge = await startEdgeServer({ zone: ZONE, relayPublicKey: relayPublic, host: '::1' });
+    const e = edge;
+    const calls: string[] = [];
+    const states: string[] = [];
+    const real = fakeIssuer(calls);
+    connector = startEdgeConnector({
+      session: session(e, PRODUCTION),
+      dir: mkdtempSync(join(tmpdir(), 'sb-edge-certs-')),
+      issue: async (s, key, log) => {
+        if (calls.length === 0) {
+          calls.push('failed');
+          throw new Error('DNS update failed');
+        }
+        return real(s, key, log);
+      },
+      issueRetryMs: [100],
+      accept: serveNothing,
+      onState: (s) => states.push(s.state === 'error' ? `error: ${s.error}` : s.state),
+    });
+    await until(async () => e.tunnelHosts().includes(HOST) && (await servedBy(e)) === 'acme.example.test');
+    expect(calls).toEqual(['failed', PRODUCTION]);
+    expect(states[1]).toMatch(/^error: Could not get a certificate: DNS update failed Trying again in 1 s\.$/);
+  }, 20_000);
+
+  it('gives up after its retries until the session changes', async () => {
+    edge = await startEdgeServer({ zone: ZONE, relayPublicKey: relayPublic, host: '::1' });
+    let calls = 0;
+    connector = startEdgeConnector({
+      session: session(edge, PRODUCTION),
+      dir: mkdtempSync(join(tmpdir(), 'sb-edge-certs-')),
+      issue: async () => {
+        calls += 1;
+        throw new Error('CA down');
+      },
+      issueRetryMs: [50, 50],
+      accept: serveNothing,
+      onState: () => {},
+    });
+    await until(() => calls === 3);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(calls).toBe(3);
+  }, 20_000);
 });

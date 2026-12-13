@@ -1,4 +1,5 @@
 import { request } from 'node:http';
+import { connect as tcpConnect } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { duplexPair } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -261,6 +262,49 @@ function tunnelPost(h: McpHttpHandle, host: string, path: string, body: string, 
     req.end(body);
   });
 }
+
+/** One raw HTTP/1.1 request line + Host, as an attacker would send it; the status line back. */
+function rawRequest(port: number, target: string, host: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const sock = tcpConnect({ host: '127.0.0.1', port }, () => sock.write(`GET ${target} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`));
+    let got = '';
+    sock.on('data', (d) => (got += d));
+    sock.on('end', () => resolve(got.split('\r\n')[0] ?? ''));
+    sock.on('error', reject);
+  });
+}
+
+describe('Sideboard MCP over HTTP: malformed request targets', () => {
+  it('answers 400 to a target that is not a URL, on loopback and through the tunnel, and keeps serving', async () => {
+    const h = await start();
+    const port = Number(new URL(h.origin).port);
+    const host = 'm-target.mcp.example.test';
+    h.setPublicOrigin(`https://${host}`);
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      for (const target of ['//', '//[', 'http://[']) {
+        expect(await rawRequest(port, target, `127.0.0.1:${port}`)).toContain(' 400 ');
+      }
+      // The same through a tunnel socket.
+      const [client, server] = duplexPair();
+      h.acceptConnection(server, '203.0.113.7');
+      const line = await new Promise<string>((resolve) => {
+        let got = '';
+        client.on('data', (d: Buffer) => {
+          got += d;
+          if (got.includes('\r\n')) resolve(got.split('\r\n')[0]!);
+        });
+        client.write(`GET // HTTP/1.1\r\nHost: ${host}\r\n\r\n`);
+      });
+      expect(line).toContain(' 400 ');
+      expect((await fetch(`${h.origin}/.well-known/oauth-authorization-server`)).status).toBe(200);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+});
 
 describe('Sideboard MCP over HTTP: unauthenticated floods', () => {
   const register = (h: McpHttpHandle) => fetch(`${h.origin}/register`, {
