@@ -13,16 +13,16 @@ function pkce() {
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
 }
 
-async function signIn(auth: ConnectorAuth, clientId: string, scope?: string) {
+async function signIn(auth: ConnectorAuth, clientId: string, scope?: string, redirect = REDIRECT) {
   const { verifier, challenge } = pkce();
   const pending = await auth.beginAuthorization(new URLSearchParams({
-    client_id: clientId, redirect_uri: REDIRECT, response_type: 'code', code_challenge: challenge,
+    client_id: clientId, redirect_uri: redirect, response_type: 'code', code_challenge: challenge,
     code_challenge_method: 'S256', resource: RESOURCE, ...(scope ? { scope } : {}),
   }));
   const grant = auth.approve(pending.code);
   const code = new URL(auth.pendingAuthorization(pending.code)!.redirectTo!).searchParams.get('code')!;
   const tokens = await auth.exchange(new URLSearchParams({
-    grant_type: 'authorization_code', client_id: clientId, code, code_verifier: verifier, redirect_uri: REDIRECT,
+    grant_type: 'authorization_code', client_id: clientId, code, code_verifier: verifier, redirect_uri: redirect,
   }));
   return { grant, tokens, pending };
 }
@@ -124,6 +124,43 @@ describe('ConnectorAuth', () => {
     const { grant, tokens } = await signIn(auth, clientId);
     expect(grant.verified).toBe(true);
     expect(auth.verify(tokens.access_token)?.grant.clientName).toBe('Claude');
+  });
+
+  it("accepts ChatGPT's real metadata document and negotiates a public client with PKCE", async () => {
+    const doc = JSON.parse(readFileSync(new URL('./fixtures/chatgpt-client.json', import.meta.url), 'utf8')) as Record<string, unknown> & { client_id: string; redirect_uris: string[] };
+    // The shape that was rejected: a single field preferring private_key_jwt, with none also supported.
+    expect(doc.token_endpoint_auth_method).toBe('private_key_jwt');
+    expect(doc.token_endpoint_auth_methods_supported).toContain('none');
+    const fetchImpl = (async (url: string | URL) => {
+      expect(String(url)).toBe(doc.client_id);
+      return new Response(JSON.stringify(doc));
+    }) as typeof fetch;
+    const auth = new ConnectorAuth({ resource: RESOURCE, fetchImpl });
+    const client = await auth.resolveClient(doc.client_id);
+    expect(client).toMatchObject({ client_name: 'ChatGPT', token_endpoint_auth_method: 'none', redirect_uris: doc.redirect_uris });
+    // No client assertion at /token: PKCE alone.
+    const { grant, tokens } = await signIn(auth, doc.client_id, undefined, doc.redirect_uris[0]);
+    expect(grant).toMatchObject({ verified: true, clientName: 'ChatGPT', redirectHost: 'chatgpt.com' });
+    expect(auth.verify(tokens.access_token)).not.toBeNull();
+  });
+
+  it('refuses a metadata document that cannot be a public client', async () => {
+    const clientId = 'https://chatgpt.com/oauth/client.json';
+    const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect';
+    const doc = { client_id: clientId, redirect_uris: [redirect], token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_methods_supported: ['private_key_jwt'] };
+    const auth = new ConnectorAuth({ resource: RESOURCE, fetchImpl: (async () => new Response(JSON.stringify(doc))) as unknown as typeof fetch });
+    await expect(auth.resolveClient(clientId)).rejects.toMatchObject({ error: 'invalid_client_metadata' });
+    expect(() => auth.registerClient({ redirect_uris: [redirect], token_endpoint_auth_method: 'client_secret_basic' })).toThrow(OAuthError);
+  });
+
+  it('still lets ChatGPT sign in with Dynamic Client Registration', async () => {
+    const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect';
+    const auth = new ConnectorAuth({ resource: RESOURCE });
+    const client = auth.registerClient({ client_name: 'ChatGPT', redirect_uris: [redirect], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'] });
+    expect(client.token_endpoint_auth_method).toBe('none');
+    const { grant, tokens } = await signIn(auth, client.client_id, undefined, redirect);
+    expect(grant).toMatchObject({ verified: false, redirectHost: 'chatgpt.com' });
+    expect(auth.verify(tokens.access_token)?.grant.clientName).toBe('ChatGPT');
   });
 
   it('never fetches metadata from other hosts, and rejects a document that names another client', async () => {

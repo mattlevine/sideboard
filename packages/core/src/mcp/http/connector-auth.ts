@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
+  acceptsPublicClient,
   cimdUrl,
   CONNECTOR_SCOPES,
   DEFAULT_CIMD_HOSTS,
@@ -234,8 +235,8 @@ export class ConnectorAuth {
     if (uris.length === 0) throw new OAuthError('invalid_redirect_uri', 'redirect_uris is required');
     const bad = uris.find((u) => !redirectAllowed(u, this.redirectAllow));
     if (bad) throw new OAuthError('invalid_redirect_uri', `Redirect not allowed: ${bad}`);
-    const method = body.token_endpoint_auth_method;
-    if (method !== undefined && method !== 'none') {
+    // Negotiated down to `none` when the client supports it (the response says so).
+    if (!acceptsPublicClient(body)) {
       throw new OAuthError('invalid_client_metadata', 'Only public clients (token_endpoint_auth_method "none") are supported');
     }
     const name = typeof body.client_name === 'string' && body.client_name.trim() ? body.client_name.trim().slice(0, 80) : 'Unnamed app';
