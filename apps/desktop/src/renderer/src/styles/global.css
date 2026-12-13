@@ -11657,14 +11657,29 @@ body:has(.update-banner) .team-toast-stack {
   transform: translateX(12px);
 }
 
+/* Reads as a chip beside Brief me: same border, radius, padding, and type. */
 .lead-briefing-time {
-  padding: 2px 6px;
+  padding: 4px 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
+  border-radius: var(--radius-pill);
+  background: var(--bg);
   color: var(--text);
   font: inherit;
   font-size: var(--text-sm);
+  line-height: normal;
+}
+
+.lead-briefing-time:hover {
+  background: var(--bg-hover);
+}
+
+.lead-briefing-time::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+.lead-briefing-time::-webkit-datetime-edit {
+  overflow: visible;
+  padding: 0 2px 0 0;
 }
 
 .lead-strip-error {
