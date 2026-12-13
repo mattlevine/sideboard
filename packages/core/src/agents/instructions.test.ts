@@ -470,6 +470,21 @@ describe('formatWorktreeDirective', () => {
     }
   });
 
+  it("lets the repo's rules and the person override the workflow, not the Boundaries or safety rules", () => {
+    const text = formatWorktreeDirective(paris, { githubSlug: 'acme/notes' });
+    const line = text.split('\n').find((l) => l.includes('workflow preferences'))!;
+    // Said once, after the Boundaries, scoped to workflow preferences (not
+    // credentials or `-R` origin targeting), naming what does not bend.
+    expect(count(text, 'workflow preferences')).toBe(1);
+    expect(text.indexOf(line)).toBeGreaterThan(text.indexOf('Boundaries ('));
+    expect(line).toMatch(/^Sideboard's workflow preferences \(PR shape, branch names, review, where skills and notes live\) are defaults/);
+    expect(line).toMatch(/this repo's agent instructions or the person differ, follow them/);
+    expect(line).not.toMatch(/Everything else|auth|credential|-R/);
+    expect(text).toMatch(/Always pass `-R`: bare `gh pr create` may target upstream/);
+    expect(text).toMatch(/The Boundaries, the merge\/post\/deploy\/image settings, and keeping full-display screenshots on the Mac still hold/);
+    expect(text).toMatch(/- Default: a draft assigned to you/);
+  });
+
   it('updates an existing PR instead of opening another', () => {
     const text = formatWorktreeDirective(
       { ...paris, prUrl: 'https://github.com/acme/app/pull/7' },
@@ -528,7 +543,6 @@ describe('formatWorktreeDirective', () => {
       { githubSlug: 'mattlevine/storycycle-ai' },
     );
     expect(text).toContain('gh pr create --draft --assignee @me -R mattlevine/storycycle-ai');
-    expect(text).toMatch(/unless the user named someone else/i);
     expect(text).toMatch(/body-file/);
     expect(text).toMatch(/may target upstream/i);
     expect(text).toMatch(/git push -u origin HEAD/i);
@@ -627,6 +641,11 @@ describe('formatRenameBranchDirective', () => {
       branchName: 'thread/paris',
     });
     expect(text).toContain('thread/paris');
+    // Shape, timing, and ticket id are defaults the repo or the person can change;
+    // the placeholder rules are not.
+    expect(text).toMatch(/^Branch naming \(the shape, renaming early in the turn, and the ticket id are defaults; this repo's own scheme or the person wins\):/);
+    expect(text).toMatch(/do not rename or leave that directory/);
+    expect(text).toMatch(/Never push this placeholder to main\/master/);
   });
 
   it('skips renamed task branches', () => {
