@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { COMMENT_SERVICES as CORE_COMMENT_SERVICES, commentPostDescription } from '../store/outbound-autonomy.js';
 import {
+  COMMENT_SERVICES,
   canAnswerInline,
   draftDetail,
   draftUnseenNote,
@@ -107,7 +109,7 @@ describe('Comment draft rows', () => {
   };
   const ask = (target: string) => ({
     options: [
-      { label: 'Post', description: `Posts this comment on ${target} as you (draft 0123456789abcdef).` },
+      { label: 'Post', description: commentPostDescription(target, '0123456789abcdef') },
       { label: "Don't post", description: 'Nothing is posted.' },
     ],
   });
@@ -130,6 +132,10 @@ describe('Comment draft rows', () => {
       'No draft on file for this comment, so Post cannot send it yet. Open the chat to ask for a new draft.',
     );
     expect(rowDraft(missing, ask('o/r#12 on GitHub'))).toBe(missing);
+  });
+
+  it('names the services core does', () => {
+    expect(COMMENT_SERVICES).toEqual(CORE_COMMENT_SERVICES);
   });
 
   it('reads the destination from the ask only for an older Mac', () => {

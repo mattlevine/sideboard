@@ -73,9 +73,16 @@ export function withPhoneViewport(html: string): string {
 }
 
 
-/** Where a comment goes, by service. Mirrors `COMMENT_SERVICES` in packages/core/src/store/outbound-autonomy.ts. */
-const COMMENT_SERVICES = { github: 'GitHub', linear: 'Linear', abletime: 'AbleTime' } as const;
+/**
+ * Where a comment goes, by service. Mirrors `COMMENT_SERVICES` in
+ * packages/core/src/store/outbound-autonomy.ts (`phone-display.test.ts` checks).
+ */
+export const COMMENT_SERVICES = { github: 'GitHub', linear: 'Linear', abletime: 'AbleTime' } as const;
 type CommentService = keyof typeof COMMENT_SERVICES;
+const SERVICE_BY_NAME = new Map(Object.entries(COMMENT_SERVICES).map(([key, name]) => [name as string, key as CommentService]));
+const OLDER_MAC_POST = new RegExp(
+  `^Posts this comment on (.+) on (${[...SERVICE_BY_NAME.keys()].join('|')}) as you \\(draft [0-9a-f]{16}\\)\\.$`,
+);
 
 /** A Post, Image, or Comment draft on a Needs you row. Mirrors `PhoneListDraft` in packages/core/src/remote/phone-list-ask.ts. */
 export type PhoneListDraft = {
@@ -107,18 +114,17 @@ export function rowDraft(
 ): PhoneListDraft {
   if (draft.kind !== 'comment' || draft.comment || draft.draftId) return draft;
   const post = question?.options.find((option) => option.label.trim() === draft.approve);
-  const where = /^Posts this comment on (.+) on (GitHub|Linear|AbleTime) as you \(draft [0-9a-f]{16}\)\.$/.exec(
-    post?.description ?? '',
-  );
-  if (!where) return draft;
-  const service = (Object.keys(COMMENT_SERVICES) as CommentService[]).find((key) => COMMENT_SERVICES[key] === where[2])!;
+  // The wording of `commentPostDescription` in packages/core/src/store/outbound-autonomy.ts, fixed for Macs already out.
+  const where = OLDER_MAC_POST.exec(post?.description ?? '');
+  const service = where && SERVICE_BY_NAME.get(where[2]!);
+  if (!service) return draft;
   return { ...draft, comment: { service, target: where[1]! } };
 }
 
 /**
- * What the row says under the draft. Same wording as the desktop row
- * (`NeedsYouDraft.tsx`), with "below" for the phone, where the images sit
- * under the text.
+ * What the row says under the draft: the facts the desktop row
+ * (`NeedsYouDraft.tsx`) gives, with "below" for the phone, where the images
+ * sit under the text.
  */
 export function draftDetail(draft: PhoneListDraft): string {
   if (draft.kind === 'comment') {

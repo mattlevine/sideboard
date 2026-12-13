@@ -55,7 +55,8 @@ export function phoneListDraft(
   const id = kind === 'comment' && key ? { draftId: key } : {};
   let view: OutboundDraftView | null = null;
   try {
-    view = outboundDraftView(kind, key, worktreePath, outboundDraftsPath(kind, home));
+    // A comment ask that names no draft matches none; skip the file read.
+    if (key) view = outboundDraftView(kind, key, worktreePath, outboundDraftsPath(kind, home));
   } catch {
     // A malformed draft entry is "no draft on file" for this row, never a broken phone list.
   }
