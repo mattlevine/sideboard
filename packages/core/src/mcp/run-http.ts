@@ -55,23 +55,18 @@ async function main(): Promise<void> {
   toParent({ type: 'listening', mcpUrl: handle.mcpUrl, grants: handle.auth.listGrants().map(grantView) });
   log(`MCP endpoint ${handle.mcpUrl}`);
 
-  // Public address: the parent hands over a relay session (and fresh credentials before they expire).
-  let session: EdgeSessionView | null = null;
+  // Public address: the parent hands over a relay session (and fresh credentials before they expire), or null to close it.
   let edge: EdgeConnectorHandle | null = null;
   const onEdge = (next: EdgeSessionView | null) => {
     if (!next) {
       edge?.stop();
       edge = null;
-      session = null;
       return;
     }
-    const moved = session && session.host !== next.host;
-    session = next;
     handle.setPublicOrigin(new URL(next.mcpUrl).origin);
-    if (edge && !moved) return;
-    edge?.stop();
+    if (edge) return edge.update(next);
     edge = startEdgeConnector({
-      session: () => session!,
+      session: next,
       dir: join(appDataDir(), 'mcp-edge'),
       accept: (socket) => handle.acceptConnection(socket),
       onState: (s) => toParent({ type: 'edge-state', ...s }),

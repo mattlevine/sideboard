@@ -19,6 +19,7 @@ else {
     if (m.type === 'revoke') process.send({ type: 'grants', grants: [] });
     if (m.type === 'deny' && m.code === 'crash') process.exit(3);
     if (m.type === 'edge' && m.session) process.send({ type: 'edge-state', state: 'connected', url: m.session.mcpUrl });
+    if (m.type === 'edge' && !m.session) process.stderr.write('tunnel closed\\n');
   });
   process.on('disconnect', () => process.exit(0));
 }
@@ -131,6 +132,52 @@ describe('ConnectorHost', () => {
     host.sync({ enabled: true, port: 8790, edge: false });
     expect(host.getStatus().edge).toEqual({ state: 'off', url: null, error: null });
     expect(host.getStatus().state).toBe('listening');
+  });
+
+  const edgeSession = (credential: string): EdgeSessionView => ({
+    host: 'm-abcdefghjkmn.mac.example.test',
+    mcpUrl: 'https://m-abcdefghjkmn.mac.example.test/mcp',
+    tunnelUrl: 'wss://edge.example.test/tunnel',
+    acmeDirectory: 'https://acme.example.test/dir',
+    credential,
+    expiresAt: Date.now(),
+    relayOrigin: 'https://relay.example.test',
+  });
+
+  it('closes the public tunnel at once on sign-out or a relay switch, before asking the relay again', async () => {
+    const entry = fakeEntry();
+    const lines: string[] = [];
+    let signedIn = true;
+    host = new ConnectorHost({
+      entry: () => entry,
+      store: memoryStore(),
+      edgeSession: () => (signedIn ? Promise.resolve(edgeSession('c1')) : Promise.reject(new Error('Sign in under Settings → Remote → Phone sign-in first.'))),
+      log: (line) => lines.push(line),
+    });
+    host.sync({ enabled: true, port: 8790, edge: true, edgeAccount: 'relay-a|account-1' });
+    await until(host, (s) => s.edge.state === 'connected');
+    signedIn = false;
+    host.sync({ enabled: true, port: 8790, edge: true, edgeAccount: 'relay-a|' });
+    const out = await until(host, (s) => s.edge.state === 'error' && lines.includes('tunnel closed'));
+    expect(out.edge.error).toContain('Phone sign-in');
+    expect(out.state).toBe('listening');
+  });
+
+  it('closes the public tunnel when the relay stops renewing its credential', async () => {
+    const entry = fakeEntry();
+    const lines: string[] = [];
+    let calls = 0;
+    host = new ConnectorHost({
+      entry: () => entry,
+      store: memoryStore(),
+      edgeSession: () => (++calls === 1 ? Promise.resolve(edgeSession('c1')) : Promise.reject(new Error('This Mac was removed from your account.'))),
+      edgeRefreshMinMs: 50,
+      log: (line) => lines.push(line),
+    });
+    host.sync({ enabled: true, port: 8790, edge: true, edgeAccount: 'a' });
+    const out = await until(host, (s) => s.edge.state === 'error' && lines.includes('tunnel closed'));
+    expect(out.edge.error).toContain('removed');
+    expect(calls).toBeGreaterThanOrEqual(2);
   });
 
   it('shows why the public address is not available and keeps the loopback server up', async () => {

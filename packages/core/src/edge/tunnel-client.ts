@@ -6,6 +6,7 @@ import {
   EDGE_PING_MS,
   encodeFrame,
   FRAME_CLOSE,
+  FRAME_CREDENTIAL,
   FRAME_DATA,
   FRAME_OPEN,
   FRAME_OPENED,
@@ -32,7 +33,11 @@ export type TunnelOptions = {
   log?: (line: string) => void;
 };
 
-export type TunnelHandle = { close(): void };
+export type TunnelHandle = {
+  /** Show the edge a renewed credential; it drops a tunnel whose credential runs out. */
+  renewCredential(credential: string): void;
+  close(): void;
+};
 
 class TunnelStream extends Duplex {
   private sentClose = false;
@@ -159,6 +164,9 @@ export function connectEdgeTunnel(opts: TunnelOptions): TunnelHandle {
 
   void connect();
   return {
+    renewCredential: (credential) => {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(encodeFrame(FRAME_CREDENTIAL, 0, Buffer.from(credential)));
+    },
     close: () => {
       stopped = true;
       if (retry) clearTimeout(retry);

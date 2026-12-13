@@ -8,7 +8,7 @@ import { connect, createSecureContext, TLSSocket } from 'node:tls';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { startMcpHttpServer, type McpHttpHandle } from '../mcp/http/http-server.js';
-import { hostInZone, signEdgeCredential, verifyEdgeCredential, decodeFrame, encodeFrame, FRAME_DATA } from './protocol.js';
+import { hostInZone, signEdgeCredential, verifyEdgeCredential, decodeFrame, encodeFrame, FRAME_CREDENTIAL, FRAME_DATA } from './protocol.js';
 import { startEdgeServer, type EdgeHandle } from './server.js';
 import { parseSni } from './sni.js';
 import { connectEdgeTunnel, type TunnelHandle } from './tunnel-client.js';
@@ -18,7 +18,7 @@ const HOST = `m-abcdefghjkmn.${ZONE}`;
 const keys = generateKeyPairSync('ed25519');
 const relayPrivate = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 const relayPublic = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-const credential = (host = HOST, exp = Date.now() + 60_000) => signEdgeCredential(relayPrivate, { host, deviceId: 'd1', exp });
+const credential = (host = HOST, exp = Date.now() + 60_000, deviceId = 'd1') => signEdgeCredential(relayPrivate, { host, deviceId, exp });
 
 let cert = '';
 let key = '';
@@ -200,6 +200,59 @@ describe.skipIf(!hasOpenssl)('edge → tunnel → Mac', () => {
     expect(Date.now() - started).toBeLessThan(2000);
     expect(edge.tunnelHosts()).toEqual([]);
     ws.terminate();
+  }, 20_000);
+
+  /** A tunnel the test drives by hand: authenticated, never asked to serve. */
+  async function rawTunnel(token: string): Promise<WebSocket> {
+    const ws = new WebSocket(`ws://[::1]:${edge!.tunnelPort}/tunnel`, { headers: { authorization: `Bearer ${token}` } });
+    await new Promise((r) => ws.once('open', r));
+    await until(() => edge!.tunnelHosts().includes(HOST));
+    return ws;
+  }
+  const renew = (ws: WebSocket, token: string) => ws.send(encodeFrame(FRAME_CREDENTIAL, 0, Buffer.from(token)));
+
+  it('drops a live tunnel when its credential runs out (a signed-out or forgotten Mac gets no new one)', async () => {
+    edge = await startEdgeServer({ zone: ZONE, relayPublicKey: relayPublic, host: '::1' });
+    const ws = await rawTunnel(credential(HOST, Date.now() + 500));
+    const closed = new Promise((r) => ws.once('close', r));
+    await until(() => edge!.tunnelHosts().length === 0, 3000);
+    await closed;
+  }, 10_000);
+
+  it('keeps a tunnel whose Mac renews its credential, and drops one that shows another name or Mac', async () => {
+    edge = await startEdgeServer({ zone: ZONE, relayPublicKey: relayPublic, host: '::1' });
+    const ws = await rawTunnel(credential(HOST, Date.now() + 500));
+    renew(ws, credential(HOST, Date.now() + 60_000));
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(edge.tunnelHosts()).toEqual([HOST]);
+
+    renew(ws, credential(HOST, Date.now() + 60_000, 'd2'));
+    await until(() => edge!.tunnelHosts().length === 0);
+    const other = await rawTunnel(credential());
+    renew(other, credential(`m-zzzzzzzzzzzz.${ZONE}`));
+    await until(() => edge!.tunnelHosts().length === 0);
+    const expired = await rawTunnel(credential());
+    renew(expired, credential(HOST, Date.now() - 1));
+    await until(() => edge!.tunnelHosts().length === 0);
+  }, 10_000);
+
+  it('renews over the tunnel client without dropping open connections', async () => {
+    await stack();
+    // Replace the tunnel with one whose first credential is about to run out.
+    tunnel!.close();
+    await until(() => edge!.tunnelHosts().length === 0);
+    const m = mac!;
+    const context = createSecureContext({ key, cert });
+    tunnel = connectEdgeTunnel({
+      url: `ws://[::1]:${edge!.tunnelPort}/tunnel`,
+      credential: () => credential(HOST, Date.now() + 600),
+      onStream: (raw) => m.acceptConnection(new TLSSocket(raw, { isServer: true, secureContext: context })),
+    });
+    await until(() => edge!.tunnelHosts().includes(HOST));
+    tunnel.renewCredential(credential());
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(edge!.tunnelHosts()).toEqual([HOST]);
+    expect((await httpsVia(edge!.tlsPort, '/.well-known/oauth-protected-resource/mcp')).status).toBe(200);
   }, 20_000);
 
   it('refuses a tunnel without a valid credential for its zone', async () => {

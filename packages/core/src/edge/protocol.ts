@@ -10,12 +10,16 @@ import type { RawData } from 'ws';
  *
  * OPEN (edge → Mac) starts a stream; the Mac answers OPENED, or CLOSE when it
  * cannot serve. DATA carries raw TLS bytes both ways (the edge never decrypts).
- * CLOSE ends a stream from either side. WebSocket ping/pong is the keepalive.
+ * CLOSE ends a stream from either side. CREDENTIAL (Mac → edge, stream 0)
+ * carries the Mac's renewed relay credential: the edge drops a tunnel whose
+ * credential expires, so a signed-out or revoked Mac loses its public address
+ * within one credential lifetime. WebSocket ping/pong is the keepalive.
  */
 export const FRAME_OPEN = 1;
 export const FRAME_OPENED = 2;
 export const FRAME_DATA = 3;
 export const FRAME_CLOSE = 4;
+export const FRAME_CREDENTIAL = 5;
 
 export type EdgeFrame = { type: number; stream: number; payload: Buffer };
 
@@ -39,7 +43,7 @@ export function decodeFrame(data: RawData | Buffer): EdgeFrame | null {
   const raw = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
   if (raw.length < 5) return null;
   const type = raw.readUInt8(0);
-  if (type < FRAME_OPEN || type > FRAME_CLOSE) return null;
+  if (type < FRAME_OPEN || type > FRAME_CREDENTIAL) return null;
   return { type, stream: raw.readUInt32BE(1), payload: raw.subarray(5) };
 }
 
@@ -57,7 +61,11 @@ export type EdgeCredentialClaims = {
   aud: 'sideboard-mcp-edge';
 };
 
-export const EDGE_CREDENTIAL_TTL_MS = 15 * 60 * 1000;
+/**
+ * Also the longest a tunnel lives without a renewed credential, so the longest
+ * a Mac the relay no longer vouches for (signed out, forgotten) stays public.
+ */
+export const EDGE_CREDENTIAL_TTL_MS = 10 * 60 * 1000;
 
 function asPrivateKey(key: string | KeyObject): KeyObject {
   return typeof key === 'string' ? createPrivateKey(key) : key;

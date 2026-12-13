@@ -18,6 +18,7 @@ import {
   type RemoteHostStatus,
 } from '@sideboard-ai/core';
 import type { BrowserWindow } from 'electron';
+import { syncConnectorHost } from './connector-host';
 import { runForgetRemoteMac } from './forget-remote-mac';
 import { transcribeWavFile } from './speech-dictate';
 
@@ -157,6 +158,8 @@ export function startRemoteHost(): void {
 export function restartRemoteHost(): void {
   stopRemoteHost();
   startRemoteHost();
+  // Sign-in, sign-out, and a relay switch all land here: the public MCP address follows the account.
+  syncConnectorHost();
 }
 
 export function refreshRemoteDeviceLabel(): void {

@@ -1,5 +1,5 @@
-import { X509Certificate } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { createHash, X509Certificate } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createSecureContext, TLSSocket, type SecureContext } from 'node:tls';
 import type { Duplex } from 'node:stream';
@@ -17,7 +17,9 @@ import type { EdgeSessionView } from './connector-ipc.js';
  *
  * The certificate comes from ACME DNS-01: the relay publishes the
  * `_acme-challenge` TXT record for this Mac's name when the Mac shows its
- * short-lived edge credential. Renewed when under 30 days remain.
+ * short-lived edge credential. It is cached per name and per CA (a staging
+ * certificate is never served once the relay points at production), and
+ * renewed at two thirds of its lifetime.
  */
 
 export type EdgeConnectorState = {
@@ -26,32 +28,53 @@ export type EdgeConnectorState = {
   error?: string;
 };
 
+/** PEMs for a new certificate. `session()` is the latest session (its credential renews during a slow issuance). */
+export type IssueEdgeCertificate = (
+  session: () => EdgeSessionView,
+  accountKeyPath: string,
+  log: (line: string) => void,
+) => Promise<{ key: string; cert: string }>;
+
 export type EdgeConnectorOptions = {
-  /** The latest session from the parent (refreshed before its credential expires). */
-  session: () => EdgeSessionView;
-  /** Folder for the ACME account key and this host's key and certificate. */
+  session: EdgeSessionView;
+  /** Folder for the ACME account key and each name's key and certificate. */
   dir: string;
   accept: (socket: Duplex) => void;
   onState: (state: EdgeConnectorState) => void;
   log?: (line: string) => void;
+  /** Default: ACME DNS-01 through the relay. */
+  issue?: IssueEdgeCertificate;
 };
 
-const RENEW_BEFORE_MS = 30 * 24 * 60 * 60 * 1000;
+export type EdgeConnectorHandle = {
+  /** A newer relay session: renew the tunnel's credential, or start over for a new name, CA, or edge. */
+  update(next: EdgeSessionView): void;
+  stop(): void;
+};
+
 /** setTimeout's ceiling (~24.8 days); a longer wait re-arms. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** Retry a failed renewal after this long (the current certificate still works). */
 const RENEW_RETRY_MS = 60 * 60 * 1000;
+/** Never renew more often than this, whatever the certificate says. */
+const MIN_RENEW_WAIT_MS = 30_000;
 
-type CertFiles = { key: string; cert: string; notAfter: number };
+type CertFiles = { key: string; cert: string; renewAt: number };
 
-const certFiles = (key: string, cert: string): CertFiles => ({ key, cert, notAfter: Date.parse(new X509Certificate(cert).validTo) });
+function certFiles(key: string, cert: string): CertFiles {
+  const x509 = new X509Certificate(cert);
+  const from = Date.parse(x509.validFrom);
+  return { key, cert, renewAt: from + ((Date.parse(x509.validTo) - from) * 2) / 3 };
+}
+
+/** Where `session.host`'s certificate from `session.acmeDirectory` is kept. */
+export function edgeCertDir(root: string, session: Pick<EdgeSessionView, 'host' | 'acmeDirectory'>): string {
+  return join(root, session.host, createHash('sha256').update(session.acmeDirectory).digest('hex').slice(0, 12));
+}
 
 function loadCert(dir: string): CertFiles | null {
-  const keyPath = join(dir, 'key.pem');
-  const certPath = join(dir, 'cert.pem');
-  if (!existsSync(keyPath) || !existsSync(certPath)) return null;
   try {
-    return certFiles(readFileSync(keyPath, 'utf8'), readFileSync(certPath, 'utf8'));
+    return certFiles(readFileSync(join(dir, 'key.pem'), 'utf8'), readFileSync(join(dir, 'cert.pem'), 'utf8'));
   } catch {
     return null;
   }
@@ -71,82 +94,87 @@ async function relayTxt(session: EdgeSessionView, method: 'PUT' | 'DELETE', valu
   }
 }
 
-/** Issue a certificate for `session.host` with ACME DNS-01 through the relay. */
-async function issueEdgeCertificate(session: EdgeSessionView, dir: string, log: (line: string) => void): Promise<CertFiles> {
+/** Issue a certificate for the session's name with ACME DNS-01 through the relay. */
+export const issueEdgeCertificate: IssueEdgeCertificate = async (session, accountKeyPath, log) => {
   const acme = await import('acme-client');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const accountPath = join(dir, '..', 'acme-account.pem');
-  const hadAccount = existsSync(accountPath);
-  const accountKey = hadAccount ? readFileSync(accountPath) : await acme.crypto.createPrivateEcdsaKey('P-256');
-  if (!hadAccount) writePrivateFile(accountPath, accountKey.toString());
-  const client = new acme.Client({ directoryUrl: session.acmeDirectory, accountKey });
-  const [key, csr] = await acme.crypto.createCsr({ commonName: session.host, altNames: [session.host] }, await acme.crypto.createPrivateEcdsaKey('P-256'));
-  log(`requesting a certificate for ${session.host}`);
+  const first = session();
+  let accountKey: Buffer;
+  if (existsSync(accountKeyPath)) accountKey = readFileSync(accountKeyPath);
+  else {
+    accountKey = await acme.crypto.createPrivateEcdsaKey('P-256');
+    writePrivateFile(accountKeyPath, accountKey.toString());
+  }
+  const client = new acme.Client({ directoryUrl: first.acmeDirectory, accountKey });
+  // A renewal reuses the account this key already has with this CA; only a first issuance registers one.
+  await client.createAccount({ onlyReturnExisting: true }).catch(() => client.createAccount({ termsOfServiceAgreed: true }));
+  const [key, csr] = await acme.crypto.createCsr({ commonName: first.host, altNames: [first.host] }, await acme.crypto.createPrivateEcdsaKey('P-256'));
+  log(`requesting a certificate for ${first.host} from ${first.acmeDirectory}`);
   const cert = await client.auto({
     csr,
-    termsOfServiceAgreed: true,
     challengePriority: ['dns-01'],
     // The relay writes the record; the CA checks it. This Mac's resolver may not see it yet.
     skipChallengeVerification: true,
-    challengeCreateFn: async (_authz, _challenge, keyAuthorization) => relayTxt(session, 'PUT', keyAuthorization),
-    challengeRemoveFn: async () => relayTxt(session, 'DELETE').catch(() => {}),
+    challengeCreateFn: async (_authz, _challenge, keyAuthorization) => relayTxt(session(), 'PUT', keyAuthorization),
+    challengeRemoveFn: async () => relayTxt(session(), 'DELETE').catch(() => {}),
   });
-  writePrivateFile(join(dir, 'key.pem'), key.toString());
-  writePrivateFile(join(dir, 'cert.pem'), cert);
-  log(`certificate issued for ${session.host}`);
-  return certFiles(key.toString(), cert);
-}
-
-export type EdgeConnectorHandle = { stop(): void };
+  log(`certificate issued for ${first.host}`);
+  return { key: key.toString(), cert };
+};
 
 export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHandle {
   const log = opts.log ?? (() => {});
-  let stopped = false;
+  const issue = opts.issue ?? issueEdgeCertificate;
+  let session = opts.session;
+  /** Bumped on stop and on a new name/CA/edge, so work for the old one stops. */
+  let generation = 0;
   let tunnel: TunnelHandle | null = null;
   let context: SecureContext | null = null;
   let renewTimer: NodeJS.Timeout | null = null;
-  const url = () => opts.session().mcpUrl;
-  const hostDir = () => join(opts.dir, opts.session().host);
 
-  /** Use the saved certificate, or issue one when it is missing or due; then wake when the next one is due. */
-  const ensureCert = async (): Promise<void> => {
-    let files = loadCert(hostDir());
-    if (!files || files.notAfter - Date.now() < RENEW_BEFORE_MS) {
-      if (!context) opts.onState({ state: 'certificate', url: url() });
-      files = await issueEdgeCertificate(opts.session(), hostDir(), log);
+  /** Use the saved certificate for this name and CA, or issue one when it is missing or due; then wake when it is due. */
+  const ensureCert = async (gen: number): Promise<void> => {
+    const dir = edgeCertDir(opts.dir, session);
+    let files = loadCert(dir);
+    if (!files || Date.now() >= files.renewAt) {
+      if (!context) opts.onState({ state: 'certificate', url: session.mcpUrl });
+      const issued = await issue(() => session, join(opts.dir, 'acme-account.pem'), log);
+      if (gen !== generation) return;
+      writePrivateFile(join(dir, 'key.pem'), issued.key);
+      writePrivateFile(join(dir, 'cert.pem'), issued.cert);
+      files = certFiles(issued.key, issued.cert);
     }
     context = createSecureContext({ key: files.key, cert: files.cert });
-    scheduleRenewal(files.notAfter - RENEW_BEFORE_MS - Date.now());
+    scheduleRenewal(gen, files.renewAt - Date.now());
   };
 
-  const scheduleRenewal = (inMs: number) => {
-    if (stopped) return;
+  const scheduleRenewal = (gen: number, inMs: number) => {
+    if (gen !== generation) return;
     if (renewTimer) clearTimeout(renewTimer);
     renewTimer = setTimeout(() => {
-      void ensureCert().catch((err) => {
+      void ensureCert(gen).catch((err) => {
         log(`certificate renewal failed: ${err instanceof Error ? err.message : String(err)}`);
-        scheduleRenewal(RENEW_RETRY_MS);
+        scheduleRenewal(gen, RENEW_RETRY_MS);
       });
-    }, Math.min(Math.max(inMs, 0), MAX_TIMER_MS));
+    }, Math.min(Math.max(inMs, MIN_RENEW_WAIT_MS), MAX_TIMER_MS));
     renewTimer.unref();
   };
 
-  const run = async () => {
+  const run = async (gen: number) => {
     try {
-      await ensureCert();
+      await ensureCert(gen);
     } catch (err) {
-      if (!stopped) opts.onState({ state: 'error', url: url(), error: `Could not get a certificate: ${err instanceof Error ? err.message : String(err)}` });
+      if (gen === generation) opts.onState({ state: 'error', url: session.mcpUrl, error: `Could not get a certificate: ${err instanceof Error ? err.message : String(err)}` });
       return;
     }
-    if (stopped) return;
+    if (gen !== generation) return;
     tunnel = connectEdgeTunnel({
-      url: opts.session().tunnelUrl,
-      credential: () => opts.session().credential,
+      url: session.tunnelUrl,
+      credential: () => session.credential,
       log,
       onState: (state, detail) => {
-        if (stopped) return;
-        if (state === 'connected') opts.onState({ state: 'connected', url: url() });
-        else opts.onState({ state: 'connecting', url: url(), ...(detail ? { error: detail } : {}) });
+        if (gen !== generation) return;
+        if (state === 'connected') opts.onState({ state: 'connected', url: session.mcpUrl });
+        else opts.onState({ state: 'connecting', url: session.mcpUrl, ...(detail ? { error: detail } : {}) });
       },
       onStream: (raw) => {
         if (!context) return raw.destroy();
@@ -157,12 +185,28 @@ export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHan
     });
   };
 
-  void run();
+  const stop = () => {
+    generation += 1;
+    if (renewTimer) clearTimeout(renewTimer);
+    renewTimer = null;
+    tunnel?.close();
+    tunnel = null;
+    context = null;
+  };
+
+  void run(generation);
   return {
-    stop: () => {
-      stopped = true;
-      if (renewTimer) clearTimeout(renewTimer);
-      tunnel?.close();
+    update: (next) => {
+      const prev = session;
+      session = next;
+      if (next.host === prev.host && next.acmeDirectory === prev.acmeDirectory && next.tunnelUrl === prev.tunnelUrl) {
+        tunnel?.renewCredential(next.credential);
+        return;
+      }
+      log(`public address changed (${prev.host} → ${next.host}, ${prev.acmeDirectory} → ${next.acmeDirectory}); starting over`);
+      stop();
+      void run(generation);
     },
+    stop,
   };
 }

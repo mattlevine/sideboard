@@ -10,6 +10,7 @@ import {
   EDGE_TUNNEL_PATH,
   encodeFrame,
   FRAME_CLOSE,
+  FRAME_CREDENTIAL,
   FRAME_DATA,
   FRAME_OPEN,
   FRAME_OPENED,
@@ -24,7 +25,10 @@ import { parseSni } from './sni.js';
  * bytes to that Mac's tunnel. It holds no certificate for any Mac, so it never
  * sees tokens, tool calls, or prompts. Each Mac keeps one outbound WebSocket
  * tunnel (`/tunnel`, behind Fly's TLS on the edge's own name), authenticated by
- * a short-lived credential the relay signs (`protocol.ts`).
+ * a short-lived credential the relay signs (`protocol.ts`). The Mac renews it
+ * over the tunnel (CREDENTIAL frame); a tunnel whose credential runs out is
+ * dropped, so a Mac the relay stopped vouching for (signed out, forgotten)
+ * loses its public address within one credential lifetime.
  *
  * A Mac that is offline or asleep cannot answer inside TLS, so the edge fails
  * fast instead: no tunnel → a TLS `unrecognized_name` alert and close; a tunnel
@@ -46,8 +50,6 @@ export type EdgeOptions = {
   helloTimeoutMs?: number;
   maxStreamsPerHost?: number;
   newStreamsPerMinute?: number;
-  /** A tunnel older than this is closed so the Mac reconnects with a fresh credential. */
-  maxTunnelAgeMs?: number;
   /** Every byte the edge forwards, for the "edge sees only TLS" proof. */
   onBytes?: (host: string, direction: 'in' | 'out', chunk: Buffer, stream: number) => void;
   log?: (line: string) => void;
@@ -65,11 +67,13 @@ type Stream = { socket: Socket; onOpened?: () => void };
 
 type Tunnel = {
   host: string;
+  deviceId: string;
   ws: WebSocket;
+  /** Fires when the current credential expires. */
+  expiry?: NodeJS.Timeout;
   streams: Map<number, Stream>;
   nextStream: number;
   lastPong: number;
-  connectedAt: number;
   starts: number[];
 };
 
@@ -85,16 +89,33 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
   const helloTimeoutMs = opts.helloTimeoutMs ?? 5000;
   const maxStreams = opts.maxStreamsPerHost ?? 16;
   const perMinute = opts.newStreamsPerMinute ?? 120;
-  const maxAge = opts.maxTunnelAgeMs ?? 12 * 60 * 60 * 1000;
   const tunnels = new Map<string, Tunnel>();
   const relayKey = createPublicKey(opts.relayPublicKey);
 
   const dropTunnel = (t: Tunnel, why: string) => {
+    clearTimeout(t.expiry);
     if (tunnels.get(t.host) === t) tunnels.delete(t.host);
     for (const s of t.streams.values()) s.socket.destroy();
     t.streams.clear();
     t.ws.terminate();
     log(`tunnel ${t.host} dropped: ${why}`);
+  };
+
+  /** Drop `t` when the credential it last showed runs out. */
+  const expireAt = (t: Tunnel, exp: number) => {
+    clearTimeout(t.expiry);
+    t.expiry = setTimeout(() => dropTunnel(t, 'credential expired'), Math.min(Math.max(exp - Date.now(), 0), 2 ** 31 - 1));
+    t.expiry.unref();
+  };
+
+  /** A renewed credential: same name and Mac, later expiry. Anything else ends the tunnel. */
+  const renew = (t: Tunnel, token: string) => {
+    const claims = verifyEdgeCredential(relayKey, token);
+    if (!claims || hostInZone(claims.host, opts.zone) !== t.host || claims.deviceId !== t.deviceId) {
+      dropTunnel(t, 'renewed credential rejected');
+      return;
+    }
+    expireAt(t, claims.exp);
   };
 
   // --- Tunnel side -------------------------------------------------------
@@ -121,7 +142,8 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
     wss.handleUpgrade(req, socket, head, (ws) => {
       const old = tunnels.get(host);
       if (old) dropTunnel(old, 'replaced by a new tunnel');
-      const t: Tunnel = { host, ws, streams: new Map(), nextStream: 1, lastPong: Date.now(), connectedAt: Date.now(), starts: [] };
+      const t: Tunnel = { host, deviceId: claims.deviceId, ws, streams: new Map(), nextStream: 1, lastPong: Date.now(), starts: [] };
+      expireAt(t, claims.exp);
       tunnels.set(host, t);
       log(`tunnel ${host} connected`);
       ws.on('pong', () => (t.lastPong = Date.now()));
@@ -130,6 +152,7 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
         if (!isBinary) return;
         const frame = decodeFrame(raw);
         if (!frame) return;
+        if (frame.type === FRAME_CREDENTIAL) return renew(t, frame.payload.toString('utf8'));
         const s = t.streams.get(frame.stream);
         if (!s) return;
         if (frame.type === FRAME_OPENED) {
@@ -155,7 +178,6 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
     const now = Date.now();
     for (const t of tunnels.values()) {
       if (now - t.lastPong > EDGE_DEAD_AFTER_MS) dropTunnel(t, 'missed keepalive');
-      else if (now - t.connectedAt > maxAge) dropTunnel(t, 'credential age');
       else t.ws.ping();
     }
   }, EDGE_PING_MS);

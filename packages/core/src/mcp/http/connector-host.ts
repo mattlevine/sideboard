@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { findSideboardMcpJsEntry } from '../../agents/injected-mcp.js';
 import { applyNodeLaunch, resolveNodeLaunch } from '../../agents/node-launch.js';
 import { stripNestedElectronEnv } from '../../hook/nested-electron-env.js';
+import { remoteRelayUrl } from '../../remote/protocol.js';
 import { loadAppSettings } from '../../store/app-settings.js';
 import { mcpHttpSettingsFrom } from '../../store/mcp-http-settings.js';
 import { appDataDir } from '../../store/paths.js';
@@ -49,6 +51,8 @@ export type ConnectorHostOptions = {
   store?: ConnectorStateStore;
   /** This Mac's public-address session from the relay (default: `fetchEdgeSession`). */
   edgeSession?: () => Promise<EdgeSessionView>;
+  /** Shortest wait before asking the relay for a fresh credential (tests shorten it). */
+  edgeRefreshMinMs?: number;
   log?: (line: string) => void;
 };
 
@@ -68,6 +72,8 @@ export class ConnectorHost {
   private status: ConnectorHostStatus;
   private readonly store: ConnectorStateStore;
   private edgeWanted = false;
+  /** Which relay and account the public address belongs to; a change closes the tunnel at once. */
+  private edgeAccount = '';
   private edgeTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly opts: ConnectorHostOptions = {}) {
@@ -93,18 +99,32 @@ export class ConnectorHost {
     return (this.store.load()?.grants ?? []).map(grantView).sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  /** Match Settings → Remote → Assistants as saved now. */
+  /** Match Settings → Remote → Assistants (and the Phone sign-in it rides on) as saved now. */
   syncWithSettings(): void {
-    this.sync(mcpHttpSettingsFrom(loadAppSettings().integrations));
+    const { integrations } = loadAppSettings();
+    const account = `${remoteRelayUrl(integrations.remoteRelayUrl)}\n${integrations.remoteAccountToken?.trim() ?? ''}`;
+    this.sync({ ...mcpHttpSettingsFrom(integrations), edgeAccount: createHash('sha256').update(account).digest('hex') });
   }
 
-  /** Match the setting: start, restart on a port change, or stop; turn the public address on or off. */
-  sync(settings: { enabled: boolean; port: number; edge?: boolean }): void {
+  /**
+   * Match the setting: start, restart on a port change, or stop; turn the public address on or off.
+   * `edgeAccount` names the relay and account (sign-out, sign-in, a relay switch change it).
+   */
+  sync(settings: { enabled: boolean; port: number; edge?: boolean; edgeAccount?: string }): void {
     if (!settings.enabled) {
       this.stop();
       return;
     }
     const running = this.child && (this.status.state === 'starting' || this.status.state === 'listening');
+    const account = settings.edgeAccount ?? '';
+    if (account !== this.edgeAccount) {
+      this.edgeAccount = account;
+      // The tunnel speaks for the old account: close it now, then ask the relay again as the new one.
+      if (this.edgeWanted && settings.edge) {
+        this.closeEdge();
+        void this.refreshEdge();
+      }
+    }
     this.setEdgeWanted(Boolean(settings.edge));
     if (!running || this.port !== settings.port) {
       this.killChild();
@@ -145,9 +165,14 @@ export class ConnectorHost {
       if (this.status.state === 'listening' && this.child) void this.refreshEdge();
       else this.set({ edge: { state: 'starting', url: null, error: null } });
     } else {
-      this.send({ type: 'edge', session: null });
+      this.closeEdge();
       this.set({ edge: EDGE_OFF });
     }
+  }
+
+  /** Close the child's tunnel now. The edge also drops it when its credential runs out. */
+  private closeEdge(): void {
+    this.send({ type: 'edge', session: null });
   }
 
   /** Get (or renew) the relay session and hand it to the child; retry on failure. */
@@ -157,15 +182,19 @@ export class ConnectorHost {
     if (this.status.edge.state === 'off' || this.status.edge.state === 'error') {
       this.set({ edge: { state: 'starting', url: this.status.edge.url, error: null } });
     }
+    const account = this.edgeAccount;
     try {
       const session = await (this.opts.edgeSession ?? fetchEdgeSession)();
-      if (!this.edgeWanted || !this.child?.connected) return;
+      // Signed out or switched relays while asking: that answer is for the old account.
+      if (!this.edgeWanted || !this.child?.connected || account !== this.edgeAccount) return;
       this.send({ type: 'edge', session });
       if (this.status.edge.url !== session.mcpUrl) this.set({ edge: { ...this.status.edge, url: session.mcpUrl } });
-      const wait = Math.max(10_000, session.expiresAt - Date.now() - EDGE_REFRESH_LEAD_MS);
+      const wait = Math.max(this.opts.edgeRefreshMinMs ?? 10_000, session.expiresAt - Date.now() - EDGE_REFRESH_LEAD_MS);
       this.edgeTimer = setTimeout(() => void this.refreshEdge(), wait);
     } catch (err) {
-      if (!this.edgeWanted) return;
+      if (!this.edgeWanted || account !== this.edgeAccount) return;
+      // The relay no longer vouches for this Mac (signed out, forgotten) or cannot be reached: stop serving publicly.
+      this.closeEdge();
       this.set({ edge: { state: 'error', url: this.status.edge.url, error: err instanceof Error ? err.message : String(err) } });
       this.edgeTimer = setTimeout(() => void this.refreshEdge(), EDGE_RETRY_MS);
     }
