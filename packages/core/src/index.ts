@@ -83,6 +83,8 @@ export {
 } from './store/desktop-host.js';
 export * from './store/workspaces.js';
 export * from './store/global-workspace.js';
+export * from './store/lead-agent.js';
+export { sendToLead } from './orchestrator/lead-route.js';
 export * from './orchestrator/fleet.js';
 export * from './orchestrator/org-tree.js';
 export * from './git/run.js';

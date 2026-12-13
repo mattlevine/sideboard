@@ -32,6 +32,7 @@ import {
   disconnectSlackWorkspace,
 } from './workspaces.js';
 import { getSlackReplyTarget, setSlackReplyTarget } from './reply-target.js';
+import { handleLeadSlackDm, isLeadSlackDm } from './lead-inbound.js';
 import { slackRelayUrl } from './baked-app.js';
 import { runSlackRelayClient } from './relay-client.js';
 
@@ -527,10 +528,7 @@ async function relayCoordinatorReplyToSlack(
   }
 }
 
-export async function handleSlackInbound(
-  msg: SlackInboundMessage,
-  opts: SlackListenOptions,
-): Promise<void> {
+export async function handleSlackInbound(msg: SlackInboundMessage, opts: SlackListenOptions): Promise<void> {
   const log = opts.onLog ?? (() => undefined);
   if (!opts.skipAck) {
     await ackSlackInboundSeen(msg, opts);
@@ -539,6 +537,7 @@ export async function handleSlackInbound(
     log(`skip superseded ${msg.kind} ${msg.ts}`);
     return;
   }
+  if (isLeadSlackDm(msg)) return handleLeadSlackDm(msg, { prompt: formatSlackInboundPrompt(msg), post: (t) => postSlackReply(msg, t, opts), log });
   const agent = coerceOrchestratorAgent(opts.agent ?? resolveOrchestratorDefaults().agent);
   const workspaces = refreshWorkspaces();
   for (const ws of workspaces) {
@@ -744,6 +743,7 @@ export async function runSlackListen(opts: SlackListenOptions = {}): Promise<voi
       );
       return;
     }
+    if (isLeadSlackDm(msg)) return void handleSlackInbound(msg, opts).catch((err) => log(`lead dm: ${err}`));
     const generation = ++inboundGeneration;
     void ackSlackInboundSeen(msg, opts);
     // Interrupt immediately so the previous waitForTurn unblocks — do not wait

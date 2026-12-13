@@ -195,6 +195,11 @@ const api: IpcApi = {
   createGlobalChat: (opts) => ipcRenderer.invoke('createGlobalChat', opts),
   ensureCloudCoordinator: (agent) =>
     ipcRenderer.invoke('ensureCloudCoordinator', agent),
+  getLeadAgent: () => ipcRenderer.invoke('getLeadAgent'),
+  ensureLeadAgent: () => ipcRenderer.invoke('ensureLeadAgent'),
+  setLeadRole: (role) => ipcRenderer.invoke('setLeadRole', role),
+  setLeadMemory: (text) => ipcRenderer.invoke('setLeadMemory', text),
+  undoLeadMemory: () => ipcRenderer.invoke('undoLeadMemory'),
   stopThread: (threadRef) => ipcRenderer.invoke('stopThread', threadRef),
   getDiff: (threadRef, opts) => ipcRenderer.invoke('getDiff', threadRef, opts),
   getWorktreeDirtyStat: (threadRef) =>

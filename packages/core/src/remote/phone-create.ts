@@ -1,9 +1,9 @@
 import { defaultAcpHarness } from '../agents/acp-harness.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import { persistPendingFileAttachments } from '../composer/stage-files.js';
-import { startOrchestration } from '../orchestrator/orchestrator.js';
-import { resolveNewThreadOptions, resolveOrchestratorDefaults } from '../store/app-settings.js';
-import { createGlobalChat, isGlobalThread } from '../store/global-workspace.js';
+import { resolveNewThreadOptions } from '../store/app-settings.js';
+import { ensureLead, isGlobalThread } from '../store/global-workspace.js';
+import { sendToLead } from '../orchestrator/lead-route.js';
 import { readThread, updateThread } from '../store/thread-store.js';
 import { createChatTab } from '../threads/chat-tabs.js';
 import { createThread } from '../threads/create.js';
@@ -48,33 +48,21 @@ function draftAgentOptions(draft: PhoneDraft | undefined, defaults: {
   };
 }
 
-export function createPhoneChat(agent?: AgentKind): PhoneOpened {
-  const defaults = resolveOrchestratorDefaults();
-  const thread = createGlobalChat({
-    agent: agent ?? defaults.agent,
-    model: defaults.model,
-    effort: defaults.effort,
-    fast: defaults.fast,
-  });
-  return openedFrom(thread, { kind: 'orchestration' });
+/** A new orchestration chat from the phone opens the lead (Next 5). */
+export function createPhoneChat(_agent?: AgentKind): PhoneOpened {
+  return openedFrom(ensureLead(), { kind: 'orchestration' });
 }
 
-/** Orchestration chat with a goal, the same fields as the desktop create modal. */
+/** A goal from the phone goes to the lead, the same as desktop New orchestration. */
 export async function createPhoneOrchestration(draft?: PhoneDraft & { goal?: string }): Promise<PhoneOpened> {
   const goal = (draft?.goal ?? draft?.prompt ?? '').trim();
   const attachments = phoneTurnAttachments(draft ?? {});
   if (!goal && attachments.length === 0) return createPhoneChat(draft?.agent);
-  const defaults = resolveOrchestratorDefaults();
-  const options = draftAgentOptions(draft, defaults);
-  const thread = await startOrchestration({
-    goal: goal || 'See the attached files.',
-    agent: options.agent,
-    model: options.model,
-    effort: options.effort,
-    fast: options.fast,
-    planMode: options.planMode,
-    autonomy: options.autonomy,
+  const thread = await sendToLead({
+    goal,
     attachments,
+    ...(draft?.planMode !== undefined ? { planMode: Boolean(draft.planMode) } : {}),
+    ...(draft?.autonomy ? { autonomy: draft.autonomy } : {}),
   });
   return openedFrom(thread, { kind: 'orchestration' });
 }

@@ -11635,6 +11635,27 @@ body:has(.update-banner) .team-toast-stack {
   min-width: 0;
 }
 
+.lead-drawer {
+  display: grid;
+  gap: 6px;
+  padding: 10px 16px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.lead-drawer textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.lead-drawer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
 .child-list.is-compact,
 .child-list.is-expanded {
   flex-wrap: nowrap;

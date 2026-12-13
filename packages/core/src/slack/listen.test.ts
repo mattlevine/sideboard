@@ -6,9 +6,11 @@ import { formatOrchestratorDeferredContinuePrompt } from '../mcp/wait-for-job.js
 import { Orchestrator } from '../orchestrator/orchestrator.js';
 import {
   createGlobalChat,
+  ensureLead,
   ensureSlackCoordinator,
   isSlackCoordinatorThread,
 } from '../store/global-workspace.js';
+import { getSlackReplyTarget } from './reply-target.js';
 import { writeTurnLive } from '../store/turn-live.js';
 import {
   deleteThreadRecord,
@@ -33,7 +35,7 @@ import {
 import type { SlackInboundMessage } from './socket-mode.js';
 import { upsertSlackWorkspace } from './workspaces.js';
 
-function msg(partial: Partial<SlackInboundMessage> & { text: string }): SlackInboundMessage {
+function baseMsg(partial: Partial<SlackInboundMessage> & { text: string }): SlackInboundMessage {
   return {
     teamId: 'T1',
     channelId: 'D1',
@@ -42,6 +44,8 @@ function msg(partial: Partial<SlackInboundMessage> & { text: string }): SlackInb
     ...partial,
   };
 }
+
+const msg = baseMsg;
 
 describe('formatSlackInboundPrompt', () => {
   it('stores only the Slack origin and user text — not the coordinator playbook', () => {
@@ -262,6 +266,10 @@ describe('isInboundForThisDesktop', () => {
 });
 
 describe('handleSlackInbound interrupt', () => {
+  // A channel @mention keeps its own Slack coordinator, which interrupts and
+  // replaces a busy turn. DMs go to the lead instead (see 'Slack DMs reach the lead').
+  const msg = (partial: Partial<SlackInboundMessage> & { text: string }) =>
+    baseMsg({ kind: 'mention', ...partial });
   let dataDir: string;
 
   beforeEach(() => {
@@ -335,10 +343,59 @@ describe('handleSlackInbound interrupt', () => {
       onLog: (line) => logs.push(line),
     });
     expect(stop).toHaveBeenCalledWith(coord.id, { clearQueue: true, notifyParent: false });
-    expect(send).toHaveBeenCalledWith(coord.id, 'Slack DM\n\nnever mind, do this');
+    expect(send).toHaveBeenCalledWith(coord.id, 'Slack @mention\n\nnever mind, do this');
     expect(replies.some((r) => /busy/i.test(r))).toBe(false);
     expect(replies.some((r) => r.includes('all done'))).toBe(true);
     expect(logs.some((l) => l.startsWith('interrupt '))).toBe(true);
+  });
+
+  it('answers a DM from the lead with its own turn, queued behind desktop work, without a reply target', async () => {
+    const lead = ensureLead();
+    // The lead is busy with a desktop request when the DM arrives.
+    updateThread(lead.id, {
+      status: 'running',
+      messages: [{ role: 'user', text: 'desktop: refactor the board', ts: '2026-12-12T00:00:00.000Z' }],
+    });
+    const send = vi.spyOn(Orchestrator.prototype, 'send').mockImplementation(async (id) => readThread(id)!);
+    const stop = vi.spyOn(Orchestrator.prototype, 'stop');
+    let waits = 0;
+    vi.spyOn(Orchestrator.prototype, 'waitForTurn').mockImplementation(async (id) => {
+      waits += 1;
+      const t = readThread(id)!;
+      const at = (n: number) => new Date(Date.now() + n).toISOString();
+      if (waits === 1) {
+        // The desktop turn finishes first; the DM is still queued.
+        updateThread(id, {
+          status: 'running',
+          messages: [...t.messages, { role: 'agent', text: 'desktop answer', ts: at(1) }],
+        });
+      } else {
+        updateThread(id, {
+          status: 'idle',
+          messages: [
+            ...t.messages,
+            { role: 'user', text: 'Slack DM\n\nship the fix', ts: at(2) },
+            { role: 'agent', text: 'Shipped the fix.', ts: at(3) },
+          ],
+        });
+      }
+      return readThread(id)!;
+    });
+    const replies: string[] = [];
+    await handleSlackInbound(baseMsg({ text: 'ship the fix', userId: 'Umatt', ts: '3.0' }), {
+      agent: 'claude',
+      postReply: async (_m, text) => {
+        replies.push(text);
+      },
+      addReaction: async () => undefined,
+    });
+    expect(stop).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledWith(lead.id, 'Slack DM\n\nship the fix', { followUp: 'queue' });
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toContain('Shipped the fix.');
+    expect(replies[0]).not.toContain('desktop answer');
+    expect(getSlackReplyTarget(lead.id)).toBeNull();
+    expect(listThreads().some((t) => isSlackCoordinatorThread(t))).toBe(false);
   });
 
   it('does not post an interrupted turn to Slack', async () => {
@@ -555,7 +612,7 @@ describe('handleSlackInbound interrupt', () => {
       usage: null,
     }));
     const replies: string[] = [];
-    await handleSlackInbound(msg({ text: 'approve the open PRs', userId: 'Umatt', ts: '11.0' }), {
+    await handleSlackInbound(msg({ kind: 'mention', text: 'approve the open PRs', userId: 'Umatt', ts: '11.0' }), {
       agent: 'claude',
       progressDelayMs: 60_000,
       postReply: async (_m, text) => {
@@ -621,7 +678,7 @@ describe('handleSlackInbound interrupt', () => {
     });
     const posts: string[] = [];
     const updates: string[] = [];
-    const inbound = handleSlackInbound(msg({ text: 'long job', userId: 'Umatt', ts: '9.0' }), {
+    const inbound = handleSlackInbound(msg({ kind: 'mention', text: 'long job', userId: 'Umatt', ts: '9.0' }), {
       agent: 'claude',
       progressDelayMs: 25,
       progressEditMs: 20,

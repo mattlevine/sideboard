@@ -4,10 +4,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToolDescriptions } from '../agents/prompt-budget.js';
+import { addLeadMemory, ensureLeadAgent, saveLeadRole } from '../store/lead-agent.js';
+import { createGlobalChat } from '../store/global-workspace.js';
+import type { OrgThread } from './org-tree.js';
 import {
   COORDINATOR_TOOL_PLAYBOOK,
   coordinatorSystemPrompt,
   coordinatorTurnReminder,
+  coordinatorTurnReminderFor,
   ensureGlobalCoordinatorCwd,
   formatWorkspaceInventory,
 } from './coordinator-prompt.js';
@@ -123,6 +127,28 @@ describe('coordinator-prompt', () => {
     else process.env.SIDEBOARD_SECRET_VAULT = prevVault;
     rmSync(dataDir, { recursive: true, force: true });
   });
+  it('gives the lead agent its role and memory each turn, and no other orchestrator', () => {
+    const lead = ensureLeadAgent(createGlobalChat) as unknown as OrgThread;
+    // Same goal text a lead once used: identity comes from the record, not from goal or title.
+    const other = createGlobalChat({ agent: 'claude', title: 'Lead', sourceRef: 'Ship it' }) as unknown as OrgThread;
+    saveLeadRole('Engineering lead for the app repo');
+    addLeadMemory('Prefers draft PRs');
+
+    const forLead = coordinatorTurnReminderFor(lead, () => null);
+    expect(forLead).toContain('Engineering lead for the app repo');
+    expect(forLead).toContain('- Prefers draft PRs');
+    expect(forLead).not.toContain('Goal / title');
+
+    // A later write reaches the next turn (read fresh, so a resumed session sees it).
+    addLeadMemory('Ships on Fridays');
+    expect(coordinatorTurnReminderFor(lead, () => null)).toContain('- Ships on Fridays');
+
+    const forOther = coordinatorTurnReminderFor(other, () => null);
+    expect(forOther).not.toContain('lead_memory');
+    expect(forOther).not.toContain('Engineering lead');
+    expect(forOther).toContain('- Goal / title: Ship it');
+  });
+
   it('formats workspace inventory with optional github slug', () => {
     expect(formatWorkspaceInventory([])).toBe('(no registered workspaces)');
     expect(

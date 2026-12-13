@@ -20,6 +20,16 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check npm publish opt-in
+        id: npm-opt-in
+        run: |
+          if [ "$(git for-each-ref --format='%(objecttype)' "$GITHUB_REF")" = tag ] &&
+             [ "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)" ] &&
+             [ "$(git for-each-ref --format='%(contents:subject)' "$GITHUB_REF")" = "Sideboard $GITHUB_REF_NAME [publish npm]" ]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: pnpm/action-setup@v6
         with:
           version: 9.12.3
@@ -38,6 +48,7 @@ jobs:
       # No `if: secrets.*` — GitHub rejects the secrets context in `if`.
       # No NODE_AUTH_TOKEN — a token (and 2FA) would override OIDC.
       - name: Publish CLI + MCP (core) to npm
+        if: steps.npm-opt-in.outputs.enabled == 'true'
         run: node scripts/publish-npm.js
 
   release-desktop-mac:

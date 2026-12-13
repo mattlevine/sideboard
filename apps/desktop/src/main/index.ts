@@ -44,6 +44,7 @@ import { registerHistorySearchIpc } from './history-search-ipc';
 import { registerChatPreviewIpc } from './chat-preview-ipc';
 import { registerPersonSendIpc } from './person-send-ipc';
 import { registerListenersIpc } from './listeners-ipc';
+import { registerLeadIpc, startOrchestrationFromDesktop } from './lead-ipc';
 import { armDesktopHostWatchers } from './host-watchers';
 import { formatUpdaterCheckError } from './updater-error';
 import {
@@ -164,7 +165,6 @@ import {
   saveAppSettings,
   setHttpFetchImpl,
   bootstrapSystemCa,
-  startOrchestration,
   createGlobalChat,
   ensureCloudCoordinator,
   hasConductorHook,
@@ -1497,7 +1497,7 @@ function registerIpc(): void {
         planMode?: boolean;
         attachments?: ThreadAttachment[];
       },
-    ) => startOrchestration(opts),
+    ) => startOrchestrationFromDesktop(opts),
   );
   ipcMain.handle('listSchedules', () => listSchedules());
   ipcMain.handle('listOrder', () => listOrderBoard());
@@ -1693,6 +1693,7 @@ function registerIpc(): void {
   registerHistorySearchIpc(orch);
   registerChatPreviewIpc(orch);
   registerListenersIpc();
+  registerLeadIpc();
   ipcMain.handle(
     'bestOfN',
     (

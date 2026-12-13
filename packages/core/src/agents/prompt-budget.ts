@@ -28,6 +28,7 @@ import {
   coordinatorTurnReminder,
   ensureGlobalCoordinatorCwd,
 } from '../orchestrator/coordinator-prompt.js';
+import { formatLeadTurnBlock, LEAD_MEMORY_MAX_CHARS } from '../store/lead-agent.js';
 import { formatCursorGitDirective, formatEntireGitDirective } from './forge-git-directives.js';
 import {
   formatArtifactDirective,
@@ -51,6 +52,7 @@ export const PROMPT_WORD_BUDGETS = {
   'coordinator.agents-md': 1367,
   'coordinator.system-prompt': 39,
   'coordinator.turn-reminder': 38,
+  'lead.turn-block': 513, // acting rules + full role + memory at its cap; role and memory only when this session has not seen them
   'worktree.directive': 756,
   'worktree.reminder': 30,
   'claude-subagent.reminder': 146,
@@ -65,7 +67,7 @@ export const PROMPT_WORD_BUDGETS = {
   'forge-git.github': 125,
   'forge-git.cursor': 129,
   'forge-git.entire': 111,
-  'tool-descriptions': 10223, // 10187 on main + 36 for merge_gate, the merge setting's gate
+  'tool-descriptions': 10318, // 10223 on main + 95 for lead_memory (with its memory rules), which only the lead agent's MCP registers
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;
@@ -102,6 +104,9 @@ const ORCH_ID = '00000000-0000-4000-8000-000000000001';
  *   a desktop orchestration chat with an id, default settings, no projects.
  * - coordinator.system-prompt: desktop audience, one GitHub workspace.
  * - coordinator.turn-reminder: top-level orchestrator, goal set, no peer notes.
+ * - lead.turn-block: the lead agent's extra lines on that reminder in full
+ *   (fresh session or changed), with a one-line role and a memory filled to
+ *   its cap. Unchanged turns get two lines instead.
  * - worktree.directive: GitHub origin (`acme/app`), git auth `auto`, no PR yet,
  *   no Dev app running, computer use off, and this repo's `.claude/skills`
  *   present (so every skill-gated line counts). Includes process-guide.directive.
@@ -136,6 +141,7 @@ export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
       parentId: ORCH_ID,
       goal: 'Orchestration',
     }),
+    'lead.turn-block': formatLeadTurnBlock(LEAD_ROLE_SAMPLE, leadMemoryAtCap()),
     'worktree.directive': formatWorktreeDirective(
       {
         worktreePath: REPO_ROOT,
@@ -159,6 +165,24 @@ export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
     'forge-git.entire': formatEntireGitDirective('acme/app'),
     'tool-descriptions': renderToolDescriptions().text,
   };
+}
+
+const LEAD_ROLE_SAMPLE =
+  'Engineering lead for my repos. Sort what comes in, hand it to workspaces, and tell me what needs me.';
+
+/** Realistic memory lines repeated up to the cap: what a full memory costs per lead turn. */
+function leadMemoryAtCap(): string {
+  const lines = [
+    '- Prefers one draft PR per slice; never merges without being asked.',
+    '- The phone app and relay are owned by the mobile workspace; leave them alone.',
+    '- Ships on Fridays after CI is green on main.',
+  ];
+  let out = '';
+  for (let i = 0; ; i += 1) {
+    const next = out ? `${out}\n${lines[i % lines.length]}` : lines[0]!;
+    if (next.length > LEAD_MEMORY_MAX_CHARS) return out;
+    out = next;
+  }
 }
 
 export function measurePromptBudget(): PromptBudgetRow[] {

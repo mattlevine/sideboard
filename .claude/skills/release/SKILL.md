@@ -3,7 +3,7 @@ name: release
 description: >-
   Cut a Sideboard version. Default: bump, README/changelog, commit, merge,
   then push/retarget the `v*` tag so `.github/workflows/release.yml` publishes
-  npm (OIDC) and the signed Mac desktop. No workflow_dispatch. Do not pack
+  the signed Mac desktop. npm publishing requires an explicit tag annotation. Do not pack
   Electron in a worktree turn. Use for electron release, desktop release,
   pnpm release, or “I’ll publish npms.”
 ---
@@ -22,12 +22,11 @@ These phrases are the **same default** — do not ask which one they meant:
 
 - create a new release
 - create an electron release / desktop release
-- I’ll publish npms
 
 Do **all** of the following:
 
 1. **Electron** — bump, then let `.github/workflows/release.yml` pack/sign/publish the Apple Silicon dmg+zip (`electron-updater` `latest-mac.yml`) when the `v*` tag is pushed.
-2. **npm** — the same tag job publishes `@sideboard-ai/core` + `@sideboard-ai/cli` via OIDC. It skips versions already on npm. Do not run `node scripts/publish-npm.js` from the worktree unless they explicitly asked.
+2. **CLI** — the same tag runs CLI checks. To publish `@sideboard-ai/core` + `@sideboard-ai/cli` via OIDC when the person explicitly asks, set the tag annotation to `Sideboard vX.Y.Z [publish npm]`. The job skips versions already on npm.
 3. **README** — Desktop download URL for `vX.Y.Z`.
 4. **Marketing** — update `site/` (and `site/docs/`) when the public story changed (install, Slack, features). Homepage download buttons already point at `/releases/latest`; still refresh copy/screenshots if this cut warrants it.
 5. **Changelog** — move `[Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD`.
@@ -134,7 +133,7 @@ Three jobs, all on the same tag push:
 
 | Job | Runner | What it does |
 |---|---|---|
-| `release-cli` | `ubuntu-latest` | Builds/tests, then publishes `@sideboard-ai/core` + `@sideboard-ai/cli` via **npm trusted publishing (OIDC)**. |
+| `release-cli` | `ubuntu-latest` | Builds and tests the CLI. The annotation `Sideboard vX.Y.Z [publish npm]` opts in to **npm trusted publishing (OIDC)**. |
 | `release-desktop-mac` | `macos-latest` | Import Developer ID into a runner keychain, Vite + stage Node/MCP/Cursor runtime and `speech-dictate.app`, then `electron-builder --mac --publish always` without `CSC_LINK` (GitHub Release + `latest-mac.yml`). If the ~250MB zip 500s on `uploads.github.com` (`Error saving asset`), the same step retries that file (and `latest-mac.yml`) with `gh release upload`. Job `timeout-minutes: 50` (signed step 45) so a wedged notarize/dmg does not sit for the 6h default. |
 | `publish-downloads` | `ubuntu-latest` | After the Mac job, copies those assets to the public Tigris bucket (`download.sideboard.cloud`) via `scripts/publish-tigris.sh`. Needs repo secrets `TIGRIS_ACCESS_KEY_ID` and `TIGRIS_SECRET_ACCESS_KEY`. Also writes `Sideboard-latest-arm64.dmg` and removes older versioned objects. New builds check `https://download.sideboard.build` (generic, first `build.publish` entry). GitHub Releases stay in `build.publish` so copies that shipped with the GitHub feed can still update. |
 
@@ -175,7 +174,7 @@ pnpm release          # patch, desktop + npm publish
 pnpm release minor
 ```
 
-Worktree agents push the `v*` tag and watch Actions. Do not run the combined foreground `pnpm release` from a chat turn.
+Worktree agents push the `v*` tag with the annotation `Sideboard vX.Y.Z [publish npm]` and watch Actions. Do not run the combined foreground `pnpm release` from a chat turn.
 
 ## Do not
 

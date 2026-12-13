@@ -274,7 +274,8 @@ describe('handleRemoteInbound interrupt', () => {
         followUp: 'steer',
       }),
     );
-    expect(findRemoteCoordinator('phone-4')).toBeUndefined();
+    // The phone's orchestration chat is the lead (Next 5), not a separate phone coordinator.
+    expect(findRemoteCoordinator('phone-4')?.id).toBe(opened.chat.id);
     await vi.waitFor(() => expect(replies.some((line) => line.includes('"op":"assistant"'))).toBe(true));
   });
 

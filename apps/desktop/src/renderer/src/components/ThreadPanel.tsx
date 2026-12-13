@@ -184,6 +184,8 @@ import {
 import { useSpeechDictation } from '../lib/use-speech-dictation';
 import { ChatJumpBottomButton, useChatStickToBottom } from './ChatJumpBottom';
 import { ModelChipIcon } from './Icons';
+import { LeadHome } from './LeadHome';
+import { useIsLeadChat } from '../lib/lead-agent';
 
 /** Hide lastError when the last agent bubble already shows the same limit/auth failure. */
 function isRedundantLastError(thread: Thread): boolean {
@@ -367,6 +369,7 @@ export function ThreadPanel({
   belowTabs,
   onScheduleThis,
 }: Props) {
+  const isLeadChat = useIsLeadChat(thread.id);
   const live = useLiveThread(thread.id);
   const liveOutput = live.output;
   const liveParts = live.parts;
@@ -2307,6 +2310,7 @@ export function ThreadPanel({
         onFindChat={() => openChatSearch()}
       />
       {belowTabs}
+      <LeadHome thread={thread} />
 
       {forkWorkspaceConfirm && (
         <div
@@ -2441,13 +2445,21 @@ export function ThreadPanel({
                 <div className="chat-empty-mark" aria-hidden>
                   <span className="chat-empty-cube" />
                 </div>
-                {thread.sourceType === 'orchestration' ||
-                isGlobalThread(thread) ? (
+                {isLeadChat ? (
+                  <>
+                    <h3>What should I take off your plate?</h3>
+                    <p>
+                      I act for you: I open workspaces, answer my workers, and come back with what
+                      needs you. Your phone and Slack DMs land here too. Use <kbd>⌘L</kbd> to focus
+                      the composer.
+                    </p>
+                  </>
+                ) : thread.sourceType === 'orchestration' || isGlobalThread(thread) ? (
                   <>
                     <h3>What should we orchestrate?</h3>
                     <p>
                       {isGlobalThread(thread)
-                        ? 'Steer worktree agents across registered repos with Sideboard MCP. Slack DMs and @mentions land here.'
+                        ? 'Steer worktree agents across registered repos with Sideboard MCP.'
                         : 'Coordinate child worktree agents from this orchestration agent.'}{' '}
                       Use <kbd>⌘L</kbd> to focus the composer.
                     </p>

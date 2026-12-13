@@ -9,6 +9,7 @@ Product words follow [Conductor](https://www.conductor.build/docs/concepts/works
 | **Chat** | One conversation (transcript + session) | Nested tabs, `send_to_chat`, `list_chats`, `get_chat` | The checkout or the harness |
 | **Agent** | CLI harness that runs a chat | Settings → Agents, **Add agent**, Claude / Codex / Cursor / OpenCode | The checkout or the conversation |
 | **Orchestrator** | An orchestration chat that owns one goal; a **sub-orchestrator** is one another orchestrator created. Named "<title> orchestrator" in the org chart | Sidebar **Orchestration**, **Org chart**, `create_orchestrator`, `list_org` | A workspace |
+| **Lead** | The person's standing orchestrator and the desktop's home. It acts for them and keeps a role and a memory. One per person on this Mac | Sidebar **Lead**, **Role & memory**, `lead_memory` | Any orchestrator named "Lead"; who the lead is lives in `lead-agent.json` |
 
 ## How they nest
 
