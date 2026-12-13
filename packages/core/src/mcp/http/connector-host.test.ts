@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectorHost } from './connector-host.js';
+import { EdgeSessionRefused } from './edge-session.js';
 import type { ConnectorHostStatus, EdgeSessionView } from './connector-ipc.js';
 import type { ConnectorState, ConnectorStateStore } from './connector-auth.js';
 
@@ -151,7 +152,7 @@ describe('ConnectorHost', () => {
     host = new ConnectorHost({
       entry: () => entry,
       store: memoryStore(),
-      edgeSession: () => (signedIn ? Promise.resolve(edgeSession('c1')) : Promise.reject(new Error('Sign in under Settings → Remote → Phone sign-in first.'))),
+      edgeSession: () => (signedIn ? Promise.resolve(edgeSession('c1')) : Promise.reject(new EdgeSessionRefused('Sign in under Settings → Remote → Phone sign-in first.', true))),
       log: (line) => lines.push(line),
     });
     host.sync({ enabled: true, port: 8790, edge: true, edgeAccount: 'relay-a|account-1' });
@@ -163,14 +164,14 @@ describe('ConnectorHost', () => {
     expect(out.state).toBe('listening');
   });
 
-  it('closes the public tunnel when the relay stops renewing its credential', async () => {
+  it('closes the public tunnel when the relay refuses to renew its credential', async () => {
     const entry = fakeEntry();
     const lines: string[] = [];
     let calls = 0;
     host = new ConnectorHost({
       entry: () => entry,
       store: memoryStore(),
-      edgeSession: () => (++calls === 1 ? Promise.resolve(edgeSession('c1')) : Promise.reject(new Error('This Mac was removed from your account.'))),
+      edgeSession: () => (++calls === 1 ? Promise.resolve({ ...edgeSession('c1'), expiresAt: Date.now() + 60_000 }) : Promise.reject(new EdgeSessionRefused('This Mac was removed from your account.'))),
       edgeRefreshMinMs: 50,
       log: (line) => lines.push(line),
     });
@@ -178,6 +179,23 @@ describe('ConnectorHost', () => {
     const out = await until(host, (s) => s.edge.state === 'error' && lines.includes('tunnel closed'));
     expect(out.edge.error).toContain('removed');
     expect(calls).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps serving through a relay outage until the credential runs out, then closes', async () => {
+    const entry = fakeEntry();
+    const lines: string[] = [];
+    let calls = 0;
+    host = new ConnectorHost({
+      entry: () => entry,
+      store: memoryStore(),
+      edgeSession: () => (++calls === 1 ? Promise.resolve({ ...edgeSession('c1'), expiresAt: Date.now() + 600 }) : Promise.reject(new Error('The relay answered HTTP 503.'))),
+      edgeRefreshMinMs: 50,
+      log: (line) => lines.push(line),
+    });
+    host.sync({ enabled: true, port: 8790, edge: true, edgeAccount: 'a' });
+    await until(host, (s) => s.edge.state === 'error');
+    expect(lines).not.toContain('tunnel closed');
+    await until(host, () => lines.includes('tunnel closed'));
   });
 
   it('shows why the public address is not available and keeps the loopback server up', async () => {

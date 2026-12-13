@@ -20,7 +20,7 @@ import {
 import { parseProxyV1, parseSni } from './sni.js';
 
 /**
- * The MCP edge: a public TCP listener (Fly raw TCP 443, `handlers = []`) that
+ * The MCP edge: a public TCP listener (Fly raw TCP 443, `handlers = ['proxy_proto']`) that
  * reads only the SNI hostname of each TLS connection and pipes the encrypted
  * bytes to that Mac's tunnel. It holds no certificate for any Mac, so it never
  * sees tokens, tool calls, or prompts. Each Mac keeps one outbound WebSocket
@@ -109,7 +109,8 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
   /** Drop `t` when the credential it last showed runs out. */
   const expireAt = (t: Tunnel, exp: number) => {
     clearTimeout(t.expiry);
-    t.expiry = setTimeout(() => dropTunnel(t, 'credential expired'), Math.min(Math.max(exp - Date.now(), 0), 2 ** 31 - 1));
+    // A credential lives minutes (EDGE_CREDENTIAL_TTL_MS), well under setTimeout's ceiling.
+    t.expiry = setTimeout(() => dropTunnel(t, 'credential expired'), Math.max(exp - Date.now(), 0));
     t.expiry.unref();
   };
 
@@ -192,7 +193,8 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
   const onConnection = (socket: Socket) => {
     socket.setNoDelay(true);
     let hello: Buffer = Buffer.alloc(0);
-    let source = opts.proxyProtocol ? null : (socket.remoteAddress ?? '');
+    let awaitingProxy = Boolean(opts.proxyProtocol);
+    let source = socket.remoteAddress ?? '';
     const helloTimer = setTimeout(() => socket.destroy(), helloTimeoutMs);
     const refuse = () => {
       clearTimeout(helloTimer);
@@ -200,10 +202,11 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
     };
     const onHello = (chunk: Buffer) => {
       hello = Buffer.concat([hello, chunk]);
-      if (source === null) {
+      if (awaitingProxy) {
         const proxy = parseProxyV1(hello);
         if (proxy.status === 'need-more') return;
         if (proxy.status === 'invalid') return socket.destroy();
+        awaitingProxy = false;
         source = proxy.source ?? '';
         hello = proxy.rest;
       }
@@ -249,7 +252,7 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
       };
       socket.on('end', end);
       socket.on('close', end);
-      t.ws.send(encodeFrame(FRAME_OPEN, id, Buffer.from(source ?? '')));
+      t.ws.send(encodeFrame(FRAME_OPEN, id, Buffer.from(source)));
     };
     socket.on('data', onHello);
     socket.on('error', () => socket.destroy());

@@ -1,9 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
 import { connect as tcpConnect, createServer, type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { connect, createSecureContext, TLSSocket } from 'node:tls';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
@@ -12,6 +8,7 @@ import { hostInZone, signEdgeCredential, verifyEdgeCredential, decodeFrame, enco
 import { startEdgeServer, type EdgeHandle } from './server.js';
 import { parseProxyV1, parseSni } from './sni.js';
 import { connectEdgeTunnel, type TunnelHandle } from './tunnel-client.js';
+import { hasOpenssl, selfSignedCert, until } from './test-support.js';
 
 const ZONE = 'mcp.localhost';
 const HOST = `m-abcdefghjkmn.${ZONE}`;
@@ -22,26 +19,10 @@ const credential = (host = HOST, exp = Date.now() + 60_000, deviceId = 'd1') => 
 
 let cert = '';
 let key = '';
-const hasOpenssl = (() => {
-  try {
-    execFileSync('openssl', ['version'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-})();
 
 beforeAll(() => {
-  if (!hasOpenssl) return;
   // The Mac's certificate for this test (the real one comes from ACME). The edge never gets it.
-  const dir = mkdtempSync(join(tmpdir(), 'sb-edge-cert-'));
-  execFileSync('openssl', [
-    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '2',
-    '-subj', `/CN=${HOST}`, '-addext', `subjectAltName=DNS:${HOST}`,
-    '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'),
-  ], { stdio: 'ignore' });
-  cert = readFileSync(join(dir, 'cert.pem'), 'utf8');
-  key = readFileSync(join(dir, 'key.pem'), 'utf8');
+  if (hasOpenssl) ({ key, cert } = selfSignedCert(HOST));
 });
 
 /** The first bytes a TLS client sends for `servername`. */
@@ -97,14 +78,6 @@ afterEach(async () => {
   await edge?.close();
   edge = mac = tunnel = null;
 });
-
-async function until(pred: () => boolean, ms = 5000) {
-  const end = Date.now() + ms;
-  while (!pred()) {
-    if (Date.now() > end) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
 
 describe('edge protocol', () => {
   it('reads SNI from a real ClientHello, also when it arrives in pieces', async () => {
@@ -273,8 +246,8 @@ describe.skipIf(!hasOpenssl)('edge → tunnel → Mac', () => {
       tunnel = connectEdgeTunnel({
         url: `ws://[::1]:${edge.tunnelPort}/tunnel`,
         credential: () => credential(),
-        onStream: (raw) => {
-          seen.push(raw.remoteAddress);
+        onStream: (raw, clientAddress) => {
+          seen.push(clientAddress);
           raw.destroy();
         },
       });

@@ -4,6 +4,8 @@ export class OAuthError extends Error {
     readonly error: string,
     description: string,
     readonly status = 400,
+    /** Seconds, sent as `Retry-After` (a 429). */
+    readonly retryAfter?: number,
   ) {
     super(description);
   }

@@ -39,7 +39,8 @@ export type EdgeConnectorOptions = {
   session: EdgeSessionView;
   /** Folder for the ACME account key and each name's key and certificate. */
   dir: string;
-  accept: (socket: Duplex) => void;
+  /** A decrypted connection, and the client's address when the edge passed one. */
+  accept: (socket: Duplex, clientAddress?: string) => void;
   onState: (state: EdgeConnectorState) => void;
   log?: (line: string) => void;
   /** Default: ACME DNS-01 through the relay. */
@@ -98,15 +99,15 @@ async function relayTxt(session: EdgeSessionView, method: 'PUT' | 'DELETE', valu
 export const issueEdgeCertificate: IssueEdgeCertificate = async (session, accountKeyPath, log) => {
   const acme = await import('acme-client');
   const first = session();
-  let accountKey: Buffer;
-  if (existsSync(accountKeyPath)) accountKey = readFileSync(accountKeyPath);
-  else {
-    accountKey = await acme.crypto.createPrivateEcdsaKey('P-256');
-    writePrivateFile(accountKeyPath, accountKey.toString());
-  }
+  const hadKey = existsSync(accountKeyPath);
+  const accountKey = hadKey ? readFileSync(accountKeyPath) : await acme.crypto.createPrivateEcdsaKey('P-256');
+  if (!hadKey) writePrivateFile(accountKeyPath, accountKey.toString());
   const client = new acme.Client({ directoryUrl: first.acmeDirectory, accountKey });
-  // A renewal reuses the account this key already has with this CA; only a first issuance registers one.
-  await client.createAccount({ onlyReturnExisting: true }).catch(() => client.createAccount({ termsOfServiceAgreed: true }));
+  // A renewal finds the account this key already has with this CA (its URL is not saved) instead of
+  // registering again. A new key, or a CA that does not know it (acme-client keeps only the error's
+  // text, so any refusal counts), registers; a network failure fails there with its own error.
+  const existing = hadKey && (await client.createAccount({ onlyReturnExisting: true }).then(() => true, () => false));
+  if (!existing) await client.createAccount({ termsOfServiceAgreed: true });
   const [key, csr] = await acme.crypto.createCsr({ commonName: first.host, altNames: [first.host] }, await acme.crypto.createPrivateEcdsaKey('P-256'));
   log(`requesting a certificate for ${first.host} from ${first.acmeDirectory}`);
   const cert = await client.auto({
@@ -176,13 +177,11 @@ export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHan
         if (state === 'connected') opts.onState({ state: 'connected', url: session.mcpUrl });
         else opts.onState({ state: 'connecting', url: session.mcpUrl, ...(detail ? { error: detail } : {}) });
       },
-      onStream: (raw) => {
+      onStream: (raw, clientAddress) => {
         if (!context) return raw.destroy();
         const tls = new TLSSocket(raw, { isServer: true, secureContext: context, ALPNProtocols: ['http/1.1'] });
-        // The HTTP server's per-source OAuth limits read this; a TLSSocket over a stream has none of its own.
-        Object.defineProperty(tls, 'remoteAddress', { value: raw.remoteAddress, configurable: true });
         tls.on('error', () => raw.destroy());
-        opts.accept(tls);
+        opts.accept(tls, clientAddress);
       },
     });
   };

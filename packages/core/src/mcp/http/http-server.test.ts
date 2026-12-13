@@ -249,10 +249,10 @@ describe('Sideboard MCP over HTTP: session hygiene and caps', () => {
 });
 
 /** A request over an edge-tunnel-like stream: no peer address, this Mac's public Host. */
-function tunnelPost(h: McpHttpHandle, host: string, path: string, body: string): Promise<number> {
+function tunnelPost(h: McpHttpHandle, host: string, path: string, body: string, clientAddress?: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const [client, server] = duplexPair();
-    h.acceptConnection(server);
+    h.acceptConnection(server, clientAddress);
     const req = request({ createConnection: () => client as never, path, method: 'POST', headers: { host, 'content-type': 'application/json' } }, (res) => {
       res.resume();
       resolve(res.statusCode ?? 0);
@@ -328,6 +328,19 @@ describe('Sideboard MCP over HTTP: unauthenticated floods', () => {
     // Other routes, and loopback, keep their own budgets.
     expect(await tunnelPost(h, host, '/token', 'grant_type=refresh_token')).not.toBe(429);
     expect((await register(h)).status).toBe(201);
+  });
+
+  it("limits each client address the edge passes on its own, before the whole public origin", async () => {
+    const h = await start();
+    const host = 'm-flood.mcp.example.test';
+    h.setPublicOrigin(`https://${host}`);
+    const body = JSON.stringify({ client_name: 'Spam', redirect_uris: [REDIRECT] });
+    const flood: number[] = [];
+    for (let i = 0; i < OAUTH_RATE.perSource.burst + 2; i += 1) flood.push(await tunnelPost(h, host, '/register', body, '203.0.113.7'));
+    expect(flood.filter((s) => s === 201)).toHaveLength(OAUTH_RATE.perSource.burst);
+    expect(flood.slice(-2)).toEqual([429, 429]);
+    // Someone else signing in at the same time is not held up by that address.
+    expect(await tunnelPost(h, host, '/register', body, '198.51.100.9')).toBe(201);
   });
 });
 

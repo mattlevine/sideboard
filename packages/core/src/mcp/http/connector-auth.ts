@@ -9,7 +9,7 @@ import {
   type ConnectorScope,
 } from './connector-policy.js';
 import type { ConnectorState, ConnectorStateStore, TokenRow } from './connector-store.js';
-import { clientsToEvict, CONNECTOR_LIMITS, pendingCapError } from './connector-limits.js';
+import { assertPendingRoom, clientsToEvict, CONNECTOR_LIMITS } from './connector-limits.js';
 import { OAuthError } from './oauth-error.js';
 
 export { CONNECTOR_SCOPES, DEFAULT_CIMD_HOSTS, DEFAULT_REDIRECT_ALLOW, cimdUrl, redirectAllowed, type ConnectorScope };
@@ -188,7 +188,6 @@ export class ConnectorAuth {
   }
 
   private persist(): void {
-    this.pruneClients();
     if (!this.opts.store) return;
     const now = this.now();
     const tokens: ConnectorState['tokens'] = [];
@@ -209,10 +208,12 @@ export class ConnectorAuth {
     return this.admit(this.validateMetadata(body, randomUUID()));
   }
 
-  /** Drop unused clients (no grant, pending request, or code): a day old, or the oldest past the cap. */
-  private pruneClients(incoming = 0): void {
+  /** Drop unused clients (no grant, pending request, or code): a day old, or the oldest past the cap. True when any went. */
+  private pruneClients(incoming = 0): boolean {
     const inUse = new Set([...this.grants.values(), ...this.pending.values(), ...this.codes.values()].map((r) => r.clientId));
-    for (const id of clientsToEvict([...this.clients.values()], inUse, this.now(), incoming)) this.clients.delete(id);
+    const evict = clientsToEvict([...this.clients.values()], inUse, this.now(), incoming);
+    for (const id of evict) this.clients.delete(id);
+    return evict.length > 0;
   }
 
   /** Store a client (DCR or CIMD), making room first. Only clients in use left: refuse. */
@@ -228,11 +229,14 @@ export class ConnectorAuth {
 
   /** Expire undecided requests (their Needs you cards go), stale codes, and unused clients. The HTTP server calls this every minute. */
   sweep(): void {
-    for (const code of [...this.pending.keys()]) this.pendingAuthorization(code);
+    this.expirePending();
     for (const [key, row] of this.codes) if (row.expiresAt < this.now()) this.codes.delete(key);
-    const before = this.clients.size;
-    this.pruneClients();
-    if (this.clients.size !== before) this.persist();
+    if (this.pruneClients()) this.persist();
+  }
+
+  /** Drop requests nobody decided in time; their Needs you cards go. */
+  private expirePending(): void {
+    for (const code of [...this.pending.keys()]) this.pendingAuthorization(code);
   }
 
   private validateMetadata(body: Record<string, unknown>, clientId: string): RegisteredClient {
@@ -315,9 +319,7 @@ export class ConnectorAuth {
     const resource = query.get('resource') ?? expected;
     if (resource !== expected || !this.serves(resource)) throw new OAuthError('invalid_target', `resource must be ${expected}`);
     const scopes = parseScopes(query.get('scope'));
-    for (const code of [...this.pending.keys()]) this.pendingAuthorization(code);
-    const refusal = pendingCapError(this.pending.values(), client.client_id);
-    if (refusal) throw refusal;
+    assertPendingRoom(this.listPending(), client.client_id);
     const pending: PendingAuthorization = {
       code: shortCode(),
       clientId: client.client_id,
@@ -349,7 +351,8 @@ export class ConnectorAuth {
   }
 
   listPending(): PendingAuthorization[] {
-    return [...this.pending.values()].filter((p) => p.status === 'pending' && this.pendingAuthorization(p.code));
+    this.expirePending();
+    return [...this.pending.values()].filter((p) => p.status === 'pending');
   }
 
   /** The person approved on the Mac: create the grant and an auth code. */

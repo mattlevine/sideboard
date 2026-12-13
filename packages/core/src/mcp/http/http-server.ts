@@ -67,8 +67,8 @@ export type McpHttpHandle = {
    * the edge tunnel hands to {@link McpHttpHandle.acceptConnection}.
    */
   setPublicOrigin(origin: string): void;
-  /** A decrypted TLS socket from the edge tunnel (TLS ended on this Mac). */
-  acceptConnection(socket: Duplex): void;
+  /** A decrypted TLS socket from the edge tunnel (TLS ended on this Mac), and the client's address when the edge knows it. */
+  acceptConnection(socket: Duplex, clientAddress?: string): void;
   sessionCount(): number;
   close(): Promise<void>;
 };
@@ -159,6 +159,8 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
   const waitCookies = new Map<string, string>();
   const buckets = new TokenBuckets(opts.ratePerMinute ?? 120);
   const oauthLimit = new OAuthRateLimit();
+  /** Tunnel sockets' client addresses (from the edge); a TLS socket over a stream has none of its own. */
+  const clientAddresses = new WeakMap<object, string>();
   const creates = new Map<string, number[]>();
   const idleMs = opts.sessionIdleMs ?? 30 * 60 * 1000;
   const maxPerGrant = opts.maxSessionsPerGrant ?? 8;
@@ -312,15 +314,11 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     }
     const url = new URL(req.url ?? '/', o);
     const path = url.pathname;
-    // Before the body is read or anything is fetched, hashed, or written (see rate-limit.ts for the limits).
-    const wait = OAUTH_RATE_LIMITED_PATHS.has(path) ? oauthLimit.take(path, o === origin ? 'loopback' : 'public', req.socket.remoteAddress) : 0;
-    if (wait > 0) {
-      const err = { error: 'temporarily_unavailable', error_description: `Too many requests. Try again in ${wait} s.` };
-      if (path === '/authorize') html(res, 429, `<!doctype html><p>${esc(err.error_description)}</p>`, { 'retry-after': String(wait) });
-      else json(res, 429, err, { 'retry-after': String(wait) });
-      return;
-    }
     try {
+      // Before the body is read or anything is fetched, hashed, or written (see rate-limit.ts for the limits).
+      const source = clientAddresses.get(req.socket) ?? req.socket.remoteAddress;
+      const wait = OAUTH_RATE_LIMITED_PATHS.has(path) ? oauthLimit.take(path, o === origin ? 'loopback' : 'public', source) : 0;
+      if (wait > 0) throw new OAuthError('temporarily_unavailable', `Too many requests. Try again in ${wait} s.`, 429, wait);
       if (req.method === 'GET' && (path === '/.well-known/oauth-protected-resource' || path === '/.well-known/oauth-protected-resource/mcp')) {
         json(res, 200, prm(o));
         return;
@@ -380,8 +378,9 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
       json(res, 404, { error: 'not_found' });
     } catch (err) {
       if (err instanceof OAuthError) {
-        if (path === '/authorize') html(res, err.status, `<!doctype html><p>${esc(err.message)}</p>`);
-        else json(res, err.status, err.toJSON());
+        const headers: Record<string, string> = err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {};
+        if (path === '/authorize') html(res, err.status, `<!doctype html><p>${esc(err.message)}</p>`, headers);
+        else json(res, err.status, err.toJSON(), headers);
         return;
       }
       if (err instanceof SyntaxError) {
@@ -435,7 +434,10 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
       publicHost = new URL(publicOrigin).host.toLowerCase();
       auth!.setPublicResource(`${publicOrigin}/mcp`);
     },
-    acceptConnection: (socket) => tunnelServer.emit('connection', socket),
+    acceptConnection: (socket, clientAddress) => {
+      if (clientAddress) clientAddresses.set(socket, clientAddress);
+      tunnelServer.emit('connection', socket);
+    },
     close: async () => {
       clearInterval(reaper);
       for (const s of sessions.values()) {

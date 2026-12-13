@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -8,6 +7,7 @@ import { connect, type TLSSocket } from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
 import { signEdgeCredential } from '../../edge/protocol.js';
 import { startEdgeServer, type EdgeHandle } from '../../edge/server.js';
+import { hasOpenssl, selfSignedCert, until } from '../../edge/test-support.js';
 import type { EdgeSessionView } from './connector-ipc.js';
 import { edgeCertDir, startEdgeConnector, type EdgeConnectorHandle, type IssueEdgeCertificate } from './edge-connector.js';
 
@@ -19,27 +19,12 @@ const keys = generateKeyPairSync('ed25519');
 const relayPrivate = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 const relayPublic = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
 
-const hasOpenssl = (() => {
-  try {
-    execFileSync('openssl', ['version'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-})();
-
 /** Stands in for ACME: a self-signed certificate whose O names the CA it came from. */
 function fakeIssuer(calls: string[]): IssueEdgeCertificate {
   return async (session) => {
     const { host, acmeDirectory } = session();
     calls.push(acmeDirectory);
-    const dir = mkdtempSync(join(tmpdir(), 'sb-edge-issue-'));
-    execFileSync('openssl', [
-      'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '30',
-      '-subj', `/CN=${host}/O=${new URL(acmeDirectory).hostname}`, '-addext', `subjectAltName=DNS:${host}`,
-      '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'),
-    ], { stdio: 'ignore' });
-    return { key: readFileSync(join(dir, 'key.pem'), 'utf8'), cert: readFileSync(join(dir, 'cert.pem'), 'utf8') };
+    return selfSignedCert(host, { org: new URL(acmeDirectory).hostname, days: 30 });
   };
 }
 
@@ -69,14 +54,6 @@ function servedBy(edge: EdgeHandle): Promise<string> {
 
 /** The Mac side of a stream: finish the handshake, serve nothing. */
 const serveNothing = (tls: Duplex) => tls.on('error', () => {}).resume();
-
-async function until(pred: () => boolean | Promise<boolean>, ms = 10_000) {
-  const end = Date.now() + ms;
-  while (!(await pred())) {
-    if (Date.now() > end) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, 50));
-  }
-}
 
 let edge: EdgeHandle | null = null;
 let connector: EdgeConnectorHandle | null = null;

@@ -68,7 +68,7 @@ async function main(): Promise<void> {
     edge = startEdgeConnector({
       session: next,
       dir: join(appDataDir(), 'mcp-edge'),
-      accept: (socket) => handle.acceptConnection(socket),
+      accept: (socket, clientAddress) => handle.acceptConnection(socket, clientAddress),
       onState: (s) => toParent({ type: 'edge-state', ...s }),
       log,
     });

@@ -6,7 +6,7 @@ import { pemFromEnv, startEdgeServer } from '@sideboard-ai/core';
  * Env:
  *   SIDEBOARD_EDGE_ZONE              Hostnames routed here: m-<12 base32>.<zone> (e.g. mcp.example.com)
  *   SIDEBOARD_EDGE_RELAY_PUBLIC_KEY  The relay's Ed25519 public key, PEM (or base64 of the PEM)
- *   SIDEBOARD_EDGE_TLS_PORT          Raw TLS passthrough listener (Fly maps public 443 here, handlers = [])
+ *   SIDEBOARD_EDGE_TLS_PORT          Raw TLS passthrough listener (Fly maps public 443 here, handlers = ['proxy_proto'])
  *   SIDEBOARD_EDGE_TUNNEL_PORT       Mac tunnels (WebSocket /tunnel) and /health; Fly terminates TLS in front
  *   SIDEBOARD_EDGE_PROXY_PROTOCOL    1 when a PROXY v1 header precedes each TLS connection (Fly proxy_proto)
  *   HOST                             bind address (default ::)

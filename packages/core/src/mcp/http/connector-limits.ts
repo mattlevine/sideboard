@@ -24,41 +24,24 @@ type ClientAge = { client_id: string; client_id_issued_at: number };
  * until `incoming` more fit under the cap. `inUse` holds clients with a grant,
  * a pending request, or an unredeemed code.
  */
-export function clientsToEvict(
-  clients: readonly ClientAge[],
-  inUse: ReadonlySet<string>,
-  now: number,
-  incoming = 0,
-  limits: Pick<typeof CONNECTOR_LIMITS, 'unusedClientTtlMs' | 'maxClients'> = CONNECTOR_LIMITS,
-): string[] {
+export function clientsToEvict(clients: readonly ClientAge[], inUse: ReadonlySet<string>, now: number, incoming = 0): string[] {
   const unused = clients.filter((c) => !inUse.has(c.client_id)).sort((a, b) => a.client_id_issued_at - b.client_id_issued_at);
   // Oldest first, so the expired ones are a prefix.
-  const expired = unused.filter((c) => now - c.client_id_issued_at * 1000 > limits.unusedClientTtlMs).length;
-  const over = clients.length + incoming - limits.maxClients;
+  const expired = unused.filter((c) => now - c.client_id_issued_at * 1000 > CONNECTOR_LIMITS.unusedClientTtlMs).length;
+  const over = clients.length + incoming - CONNECTOR_LIMITS.maxClients;
   return unused.slice(0, Math.max(expired, over)).map((c) => c.client_id);
 }
 
 /**
  * Refuse a new approval card when the client or the Mac already has its share
- * waiting. Refusing, not evicting: the person may be reading the older card.
+ * waiting (`waiting`: live, undecided requests). Refusing, not evicting: the
+ * person may be reading the older card.
  */
-export function pendingCapError(
-  pending: Iterable<{ clientId: string; status: string }>,
-  clientId: string,
-  limits: Pick<typeof CONNECTOR_LIMITS, 'maxPendingPerClient' | 'maxPendingTotal'> = CONNECTOR_LIMITS,
-): OAuthError | null {
-  let total = 0;
-  let mine = 0;
-  for (const p of pending) {
-    if (p.status !== 'pending') continue;
-    total += 1;
-    if (p.clientId === clientId) mine += 1;
+export function assertPendingRoom(waiting: readonly { clientId: string }[], clientId: string): void {
+  if (waiting.filter((p) => p.clientId === clientId).length >= CONNECTOR_LIMITS.maxPendingPerClient) {
+    throw new OAuthError('temporarily_unavailable', 'This app already has sign-in requests waiting on the Mac. Approve or deny them in Sideboard, or try again in 10 minutes.', 429);
   }
-  if (mine >= limits.maxPendingPerClient) {
-    return new OAuthError('temporarily_unavailable', 'This app already has sign-in requests waiting on the Mac. Approve or deny them in Sideboard, or try again in 10 minutes.', 429);
+  if (waiting.length >= CONNECTOR_LIMITS.maxPendingTotal) {
+    throw new OAuthError('temporarily_unavailable', 'Too many sign-in requests are waiting on the Mac. Approve or deny them in Sideboard, or try again in 10 minutes.', 429);
   }
-  if (total >= limits.maxPendingTotal) {
-    return new OAuthError('temporarily_unavailable', 'Too many sign-in requests are waiting on the Mac. Approve or deny them in Sideboard, or try again in 10 minutes.', 429);
-  }
-  return null;
 }

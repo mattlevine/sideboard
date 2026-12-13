@@ -4,7 +4,7 @@ export class TokenBuckets {
   constructor(
     private readonly perMinute: number,
     private readonly burst = Math.max(1, Math.ceil(perMinute / 2)),
-    /** Keys held at most; the least recently inserted go first past it (memory stays bounded under a spray of keys). */
+    /** Keys held at most; past it the oldest tenth go at once (memory stays bounded under a spray of keys). */
     private readonly maxKeys = 10_000,
   ) {}
 
@@ -12,7 +12,7 @@ export class TokenBuckets {
   take(key: string, now = Date.now()): number {
     let row = this.rows.get(key);
     if (!row) {
-      if (this.rows.size >= this.maxKeys) this.prune(now);
+      if (this.rows.size >= this.maxKeys) this.prune();
       row = { tokens: this.burst, at: now };
       this.rows.set(key, row);
     }
@@ -23,13 +23,10 @@ export class TokenBuckets {
     return 0;
   }
 
-  private prune(now: number): void {
-    // A bucket that has refilled is the same as no bucket.
-    for (const [key, row] of this.rows) {
-      if (row.tokens + ((now - row.at) / 60_000) * this.perMinute >= this.burst) this.rows.delete(key);
-    }
+  /** Oldest-inserted first, down to 90%: one pass per thousand new keys, not one per key. */
+  private prune(): void {
     for (const key of this.rows.keys()) {
-      if (this.rows.size < this.maxKeys) break;
+      if (this.rows.size < this.maxKeys * 0.9) break;
       this.rows.delete(key);
     }
   }
@@ -62,9 +59,9 @@ export const OAUTH_RATE = {
 export class OAuthRateLimit {
   private readonly bySource: TokenBuckets;
   private readonly byOrigin: TokenBuckets;
-  constructor(limits: typeof OAUTH_RATE = OAUTH_RATE) {
-    this.bySource = new TokenBuckets(limits.perSource.perMinute, limits.perSource.burst);
-    this.byOrigin = new TokenBuckets(limits.perOrigin.perMinute, limits.perOrigin.burst);
+  constructor() {
+    this.bySource = new TokenBuckets(OAUTH_RATE.perSource.perMinute, OAUTH_RATE.perSource.burst);
+    this.byOrigin = new TokenBuckets(OAUTH_RATE.perOrigin.perMinute, OAUTH_RATE.perOrigin.burst);
   }
 
   /** Seconds to wait (0 = go). `source` is the peer address; tunnel streams have none. */

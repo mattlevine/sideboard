@@ -1,10 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { findSideboardMcpJsEntry } from '../../agents/injected-mcp.js';
 import { applyNodeLaunch, resolveNodeLaunch } from '../../agents/node-launch.js';
 import { stripNestedElectronEnv } from '../../hook/nested-electron-env.js';
-import { remoteRelayUrl } from '../../remote/protocol.js';
 import { loadAppSettings } from '../../store/app-settings.js';
 import { mcpHttpSettingsFrom } from '../../store/mcp-http-settings.js';
 import { appDataDir } from '../../store/paths.js';
@@ -17,7 +15,7 @@ import {
   type ConnectorParentMessage,
   type EdgeSessionView,
 } from './connector-ipc.js';
-import { fetchEdgeSession } from './edge-session.js';
+import { EdgeSessionRefused, edgeSessionKey, fetchEdgeSession } from './edge-session.js';
 
 export type { ConnectorEdgeStatus, ConnectorGrantView, ConnectorHostStatus, ConnectorPendingView } from './connector-ipc.js';
 
@@ -72,8 +70,10 @@ export class ConnectorHost {
   private status: ConnectorHostStatus;
   private readonly store: ConnectorStateStore;
   private edgeWanted = false;
-  /** Which relay and account the public address belongs to; a change closes the tunnel at once. */
+  /** Who the public address speaks for (`edgeSessionKey`); a change closes the tunnel at once. */
   private edgeAccount = '';
+  /** When the credential the child holds runs out. */
+  private edgeExpiresAt = 0;
   private edgeTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly opts: ConnectorHostOptions = {}) {
@@ -102,13 +102,12 @@ export class ConnectorHost {
   /** Match Settings → Remote → Assistants (and the Phone sign-in it rides on) as saved now. */
   syncWithSettings(): void {
     const { integrations } = loadAppSettings();
-    const account = `${remoteRelayUrl(integrations.remoteRelayUrl)}\n${integrations.remoteAccountToken?.trim() ?? ''}`;
-    this.sync({ ...mcpHttpSettingsFrom(integrations), edgeAccount: createHash('sha256').update(account).digest('hex') });
+    this.sync({ ...mcpHttpSettingsFrom(integrations), edgeAccount: edgeSessionKey(integrations) });
   }
 
   /**
    * Match the setting: start, restart on a port change, or stop; turn the public address on or off.
-   * `edgeAccount` names the relay and account (sign-out, sign-in, a relay switch change it).
+   * `edgeAccount` is `edgeSessionKey` (sign-out, sign-in, a relay switch change it).
    */
   sync(settings: { enabled: boolean; port: number; edge?: boolean; edgeAccount?: string }): void {
     if (!settings.enabled) {
@@ -172,6 +171,7 @@ export class ConnectorHost {
 
   /** Close the child's tunnel now. The edge also drops it when its credential runs out. */
   private closeEdge(): void {
+    this.edgeExpiresAt = 0;
     this.send({ type: 'edge', session: null });
   }
 
@@ -188,15 +188,21 @@ export class ConnectorHost {
       // Signed out or switched relays while asking: that answer is for the old account.
       if (!this.edgeWanted || !this.child?.connected || account !== this.edgeAccount) return;
       this.send({ type: 'edge', session });
+      this.edgeExpiresAt = session.expiresAt;
       if (this.status.edge.url !== session.mcpUrl) this.set({ edge: { ...this.status.edge, url: session.mcpUrl } });
       const wait = Math.max(this.opts.edgeRefreshMinMs ?? 10_000, session.expiresAt - Date.now() - EDGE_REFRESH_LEAD_MS);
       this.edgeTimer = setTimeout(() => void this.refreshEdge(), wait);
     } catch (err) {
       if (!this.edgeWanted || account !== this.edgeAccount) return;
-      // The relay no longer vouches for this Mac (signed out, forgotten) or cannot be reached: stop serving publicly.
-      this.closeEdge();
+      // Refused (signed out, Mac forgotten): stop serving now. Relay unreachable: the credential the
+      // child holds still counts until it runs out (when the edge drops the tunnel too); then close.
+      const refused = err instanceof EdgeSessionRefused;
+      if (refused || Date.now() >= this.edgeExpiresAt) this.closeEdge();
       this.set({ edge: { state: 'error', url: this.status.edge.url, error: err instanceof Error ? err.message : String(err) } });
-      this.edgeTimer = setTimeout(() => void this.refreshEdge(), EDGE_RETRY_MS);
+      // Still serving: try again before the credential runs out, so the tunnel closes on time if the relay stays down.
+      const left = this.edgeExpiresAt - Date.now();
+      const retryIn = left > 0 ? Math.min(EDGE_RETRY_MS, left) : EDGE_RETRY_MS;
+      if (!(refused && err.signedOut)) this.edgeTimer = setTimeout(() => void this.refreshEdge(), retryIn);
     }
     this.edgeTimer?.unref?.();
   }
