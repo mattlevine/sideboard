@@ -30,6 +30,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalizeRepoPath, getPrCiChecks, getPrDetails } from '../git/worktree.js';
 import { isPlanQuestionAnswersMessage, pickedAnswerLines } from '../plan/ask-user.js';
+import { mergePatchId } from './merge-patch.js';
 import { GLOBAL_WORKSPACE_ID } from './orchestrator-thread.js';
 import type { PrCheckRun } from '../types/thread.js';
 import {
@@ -241,6 +242,48 @@ function findMergeGrant(
   return null;
 }
 
+/**
+ * A merge draft as the gate stores it. `headSha` is the head the ask was for.
+ * On a draft approved by carrying an earlier Merge forward, `carriedFrom` is
+ * the approved head it came from, `patchId` the patch both heads share, and
+ * `carriedAt` when the gate carried it; `answeredAt` stays the person's answer.
+ */
+type StoredMergeDraft = MergeDraft & { headSha?: string; carriedFrom?: string; patchId?: string; carriedAt?: string };
+
+/** How many earlier Merge answers on one PR the gate compares with a new head. */
+const MAX_CARRY_CANDIDATES = 4;
+
+/**
+ * Carry a Merge answer to a head that only moved by a clean rebase: an approved
+ * draft for the same repo, PR, and base, whose head's patch (`mergePatchId`)
+ * equals this head's. Any change to the content, an old head that can no longer
+ * be read, or a Don't merge on this PR after that answer asks again. Returns
+ * the approved draft for this head, or null.
+ */
+function carriedMergeApproval(
+  drafts: Record<string, StoredMergeDraft>,
+  pr: MergePr,
+  worktreePath: string,
+  patchId: (cwd: string, head: string, base: string) => string | null,
+): { from: StoredMergeDraft; patchId: string } | null {
+  const same = Object.values(drafts).filter(
+    (d) => d.repo === pr.repo && d.pr === pr.number && d.base === pr.base && d.headSha && d.headSha !== pr.headSha,
+  );
+  const answered = (d: StoredMergeDraft) => Date.parse(d.answeredAt ?? '') || 0;
+  const lastDecline = Math.max(-1, ...same.filter((d) => d.status === 'declined').map(answered));
+  const candidates = same
+    .filter((d) => d.status === 'approved' && answered(d) > lastDecline)
+    .sort((a, b) => answered(b) - answered(a) || (Date.parse(b.carriedAt ?? '') || 0) - (Date.parse(a.carriedAt ?? '') || 0))
+    .slice(0, MAX_CARRY_CANDIDATES);
+  if (!candidates.length) return null;
+  const head = patchId(worktreePath, pr.headSha, pr.base);
+  if (!head) return null;
+  for (const from of candidates) {
+    if (patchId(worktreePath, from.headSha!, pr.base) === head) return { from, patchId: head };
+  }
+  return null;
+}
+
 /** Same id for the same repo, PR, and head. A new push is a new draft, so the person sees what merges. */
 function mergeDraftId(repo: string, pr: number, headSha: string): string {
   return createHash('sha256').update(`${repo}\n${pr}\n${headSha}`).digest('hex').slice(0, 16);
@@ -273,7 +316,8 @@ function mergeAskPayload(pr: MergePr): MergeAskUser {
 
 /**
  * Decide one merge, and under ask write the pending draft the Needs you row
- * reads. Pure apart from the grants and drafts files under `home`.
+ * reads. Reads the grants and drafts files under `home`, and, when the head
+ * moved since a Merge answer on this PR, git in `worktreePath`.
  */
 export function mergeGate(input: {
   policy: OutboundPolicy;
@@ -282,6 +326,8 @@ export function mergeGate(input: {
   worktreePath: string;
   home?: string;
   now?: Date;
+  /** Test seam: the patch a head would merge (`mergePatchId`). */
+  patchId?: (cwd: string, head: string, base: string) => string | null;
 }): MergeGateResult {
   const { policy, chat, pr } = input;
   if (policy === 'allow') return { action: 'merge', reason: 'Merges are set to Allow for this project.' };
@@ -299,14 +345,15 @@ export function mergeGate(input: {
   }
   const path = outboundDraftsPath('merge', input.home);
   const file = readOutboundDrafts('merge', path);
+  const drafts = file.drafts as Record<string, StoredMergeDraft>;
   const id = mergeDraftId(pr.repo, pr.number, pr.headSha);
-  const existing = file.drafts[id];
+  const existing = drafts[id];
   if (existing?.status === 'approved') return { action: 'merge', reason: 'The person tapped Merge on this head.' };
   if (existing?.status === 'declined') {
     return { action: 'refuse', reason: "The person tapped Don't merge. Do not merge unless they ask again." };
   }
-  const { number, isDraft: _isDraft, headSha: _headSha, ...facts } = pr;
-  const draft: MergeDraft = {
+  const { number, isDraft: _isDraft, ...facts } = pr;
+  const draft: StoredMergeDraft = {
     ...facts,
     id,
     pr: number,
@@ -315,9 +362,26 @@ export function mergeGate(input: {
     createdAt: existing?.createdAt ?? now.toISOString(),
     question: mergeAskQuestion(pr),
   };
+  // The head moved since a Merge answer: carry it only when the patch is the same (a clean rebase).
+  const carried = carriedMergeApproval(drafts, pr, input.worktreePath, input.patchId ?? mergePatchId);
+  if (carried) {
+    drafts[id] = {
+      ...draft,
+      status: 'approved',
+      answeredAt: carried.from.answeredAt,
+      carriedFrom: carried.from.headSha,
+      patchId: carried.patchId,
+      carriedAt: now.toISOString(),
+    };
+    writeOutboundDrafts(file, path);
+    return {
+      action: 'merge',
+      reason: `The person tapped Merge on ${carried.from.headSha!.slice(0, 7)}. This head has the same patch (a clean rebase).`,
+    };
+  }
   // A retry on the same head with the same facts leaves the file alone.
   if (JSON.stringify(existing) !== JSON.stringify(draft)) {
-    file.drafts[id] = draft;
+    drafts[id] = draft;
     writeOutboundDrafts(file, path);
   }
   return {

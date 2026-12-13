@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -189,6 +190,125 @@ describe('mergeGate', () => {
     const wait = formatPlanQuestionAnswers(other, [{ questionIndex: 0, selected: ['Wait'] }]);
     expect(person({ id: 'worker', agentBlock: { questions: other } }, wait)).toBeNull();
     expect(readMergeGrants(mergeGrantsPath(home))).toEqual([]);
+  });
+});
+
+/** A clean rebase keeps the Merge answer; any change to the patch asks again. Real git, no seams. */
+describe('mergeGate across a rebase', () => {
+  let home: string;
+  let repo: string;
+  const now = new Date('2026-12-12T12:00:00Z');
+  const chat: MergeGateChat = { id: 'worker', repoPath: '/repo/app', ancestors: [], ownPr: 7 };
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  const lines = (edit: Record<number, string> = {}) =>
+    Array.from({ length: 40 }, (_, i) => edit[i + 1] ?? String(i + 1)).join('\n') + '\n';
+  const commit = (file: string, body: string, msg: string) => {
+    writeFileSync(join(repo, file), body);
+    git('add', file);
+    git('commit', '-q', '-m', msg);
+    return git('rev-parse', 'HEAD');
+  };
+  const gate = (headSha: string, at = now) =>
+    mergeGate({ policy: 'ask', chat, pr: { ...PR, headSha }, worktreePath: repo, home, now: at });
+  const drafts = () => Object.values(readOutboundDrafts('merge', outboundDraftsPath('merge', home)).drafts);
+  /** The person taps Merge on the ask for this head. */
+  const approve = (headSha: string, answer = 'Merge') => {
+    const asked = gate(headSha);
+    if (asked.action !== 'ask') throw new Error(`expected ask, got ${asked.action}`);
+    const q = asked.askUser.questions;
+    const text = formatPlanQuestionAnswers(q, [{ questionIndex: 0, selected: [answer] }]);
+    expect(recordOutboundDraftAnswer(q, text, repo, { home, now })?.status).toBe(answer === 'Merge' ? 'approved' : 'declined');
+  };
+
+  /** main: a.txt; branch f edits line 30 (the approved head); then main moves. */
+  let approved: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'sideboard-merge-rebase-'));
+    repo = join(home, 'repo');
+    mkdirSync(repo);
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'commit.gpgsign', 'false');
+    commit('a.txt', lines(), 'init');
+    git('checkout', '-q', '-b', 'f');
+    approved = commit('a.txt', lines({ 30: 'thirty' }), 'feat: thirty');
+    approve(approved);
+    git('checkout', '-q', 'main');
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  it('a clean rebase onto a moved main carries the Merge answer, and records the head it came from', () => {
+    commit('a.txt', lines({ 2: 'two' }), 'main moves');
+    git('checkout', '-q', 'f');
+    git('rebase', '-q', 'main');
+    const rebased = git('rev-parse', 'HEAD');
+    expect(rebased).not.toBe(approved);
+
+    expect(gate(rebased)).toEqual({
+      action: 'merge',
+      reason: `The person tapped Merge on ${approved.slice(0, 7)}. This head has the same patch (a clean rebase).`,
+    });
+    const carried = drafts().find((d) => (d as { headSha?: string }).headSha === rebased);
+    expect(carried).toMatchObject({ status: 'approved', carriedFrom: approved, answeredAt: now.toISOString() });
+    expect((carried as { patchId?: string }).patchId).toMatch(/^[0-9a-f]{40}$/);
+    // A second rebase carries from the carried draft.
+    git('checkout', '-q', 'main');
+    commit('a.txt', lines({ 2: 'two', 5: 'five' }), 'main moves again');
+    git('checkout', '-q', 'f');
+    git('rebase', '-q', 'main');
+    expect(gate(git('rev-parse', 'HEAD')).action).toBe('merge');
+  });
+
+  it('an extra commit after the approval asks again', () => {
+    git('checkout', '-q', 'f');
+    const extra = commit('a.txt', lines({ 30: 'thirty', 31: 'thirty-one' }), 'one more');
+    expect(gate(extra).action).toBe('ask');
+    // Rebasing that onto a moved main still asks: the patch is not the approved one.
+    git('checkout', '-q', 'main');
+    commit('a.txt', lines({ 2: 'two' }), 'main moves');
+    git('checkout', '-q', 'f');
+    git('rebase', '-q', 'main');
+    expect(gate(git('rev-parse', 'HEAD')).action).toBe('ask');
+  });
+
+  it('a conflict resolution that changes the diff asks again', () => {
+    commit('a.txt', lines({ 30: 'THIRTY' }), 'main edits the same line');
+    git('checkout', '-q', 'f');
+    expect(() => git('rebase', '-q', 'main')).toThrow();
+    writeFileSync(join(repo, 'a.txt'), lines({ 30: 'thirty, THIRTY' }));
+    git('add', 'a.txt');
+    execFileSync('git', ['rebase', '--continue'], { cwd: repo, env: { ...env, GIT_EDITOR: 'true' }, stdio: 'ignore' });
+    const resolved = git('rev-parse', 'HEAD');
+    expect(gate(resolved).action).toBe('ask');
+    expect(drafts().find((d) => (d as { headSha?: string }).headSha === resolved)?.status).toBe('pending');
+  });
+
+  it('asks again when the approved head can no longer be read', () => {
+    commit('a.txt', lines({ 2: 'two' }), 'main moves');
+    git('checkout', '-q', 'f');
+    git('rebase', '-q', 'main');
+    const rebased = git('rev-parse', 'HEAD');
+    rmSync(join(repo, '.git', 'ORIG_HEAD'), { force: true });
+    git('reflog', 'expire', '--expire=now', '--all');
+    git('gc', '-q', '--prune=now');
+    expect(() => git('cat-file', '-e', `${approved}^{commit}`)).toThrow();
+    expect(gate(rebased).action).toBe('ask');
+  });
+
+  it("a Don't merge on a later head of the PR stops an earlier Merge from carrying", () => {
+    git('checkout', '-q', 'f');
+    const later = commit('a.txt', lines({ 30: 'thirty', 31: 'thirty-one' }), 'one more');
+    approve(later, "Don't merge");
+    // Back to the approved patch, rebased onto a moved main.
+    git('reset', '-q', '--hard', approved);
+    git('checkout', '-q', 'main');
+    commit('a.txt', lines({ 2: 'two' }), 'main moves');
+    git('checkout', '-q', 'f');
+    git('rebase', '-q', 'main');
+    expect(gate(git('rev-parse', 'HEAD'), new Date(now.getTime() + 60_000)).action).toBe('ask');
   });
 });
 
