@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cimdUrl, ConnectorAuth, DEFAULT_CIMD_HOSTS, fileConnectorStateStore, OAuthError } from './connector-auth.js';
+import { cimdUrl, ConnectorAuth, DEFAULT_CIMD_HOSTS, fileConnectorStateStore, OAuthError, type ConnectorState } from './connector-auth.js';
+import { CONNECTOR_LIMITS } from './connector-limits.js';
 
 const RESOURCE = 'http://127.0.0.1:8790/mcp';
 const REDIRECT = 'https://claude.ai/api/mcp/auth_callback';
@@ -186,5 +187,72 @@ describe('ConnectorAuth', () => {
     expect(auth.listPending()).toEqual([]);
     expect(resolved).toEqual([pending.code]);
     expect(() => auth.approve(pending.code)).toThrow();
+  });
+});
+
+describe('ConnectorAuth: bounds on unauthenticated work', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const begin = (auth: ConnectorAuth, clientId: string) => auth.beginAuthorization(new URLSearchParams({
+    client_id: clientId, redirect_uri: REDIRECT, response_type: 'code', code_challenge: 'x', code_challenge_method: 'S256',
+  }));
+
+  it('keeps at most the client cap, dropping the oldest unused first and never a client with a grant', async () => {
+    let now = 1_000_000_000;
+    let saved: ConnectorState | null = null;
+    const auth = new ConnectorAuth({ resource: RESOURCE, now: () => now, store: { load: () => null, save: (s) => { saved = s; } } });
+    const granted = auth.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    await signIn(auth, granted.client_id);
+    now += 1000;
+    const oldestUnused = auth.registerClient({ client_name: 'Old', redirect_uris: [REDIRECT] }).client_id;
+    for (let i = 0; i < CONNECTOR_LIMITS.maxClients + 50; i += 1) {
+      now += 1000;
+      auth.registerClient({ client_name: `Spam ${i}`, redirect_uris: [REDIRECT] });
+    }
+    expect(saved!.clients).toHaveLength(CONNECTOR_LIMITS.maxClients);
+    expect(auth.getClient(granted.client_id)).toBeDefined();
+    expect(auth.getClient(oldestUnused)).toBeUndefined();
+  });
+
+  it('caps approval cards per client and in all, refusing new ones instead of dropping a card', async () => {
+    const shown: string[] = [];
+    const auth = new ConnectorAuth({ resource: RESOURCE, onPending: (p) => shown.push(p.code) });
+    const one = auth.registerClient({ client_name: 'One', redirect_uris: [REDIRECT] }).client_id;
+    for (let i = 0; i < CONNECTOR_LIMITS.maxPendingPerClient; i += 1) await begin(auth, one);
+    await expect(begin(auth, one)).rejects.toMatchObject({ error: 'temporarily_unavailable', status: 429 });
+    for (let i = 0; i < 10; i += 1) {
+      const other = auth.registerClient({ client_name: `App ${i}`, redirect_uris: [REDIRECT] }).client_id;
+      await begin(auth, other).catch((err: unknown) => expect(err).toMatchObject({ error: 'temporarily_unavailable' }));
+    }
+    expect(auth.listPending()).toHaveLength(CONNECTOR_LIMITS.maxPendingTotal);
+    expect(shown).toHaveLength(CONNECTOR_LIMITS.maxPendingTotal);
+    // Deciding a card frees its slot.
+    auth.deny(shown[0]!);
+    await expect(begin(auth, one)).resolves.toMatchObject({ status: 'pending' });
+  });
+
+  it('sweeps expired approval cards and unused clients without anyone listing them', async () => {
+    let now = 1_000_000_000;
+    const resolved: string[] = [];
+    let saved: ConnectorState | null = null;
+    const auth = new ConnectorAuth({
+      resource: RESOURCE, now: () => now, onPendingResolved: (c) => resolved.push(c),
+      store: { load: () => null, save: (s) => { saved = s; } },
+    });
+    const granted = auth.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    await signIn(auth, granted.client_id);
+    resolved.length = 0; // the approval above
+    const unused = auth.registerClient({ client_name: 'Unused', redirect_uris: [REDIRECT] }).client_id;
+    const waiting = auth.registerClient({ client_name: 'Waiting', redirect_uris: [REDIRECT] }).client_id;
+    const card = await begin(auth, waiting);
+    now += 11 * 60 * 1000;
+    auth.sweep();
+    expect(resolved).toEqual([card.code]);
+    expect(auth.getClient(waiting)).toBeDefined(); // younger than a day
+    now += DAY;
+    auth.sweep();
+    expect(auth.getClient(unused)).toBeUndefined();
+    expect(auth.getClient(waiting)).toBeUndefined();
+    expect(auth.getClient(granted.client_id)).toBeDefined();
+    expect(saved!.clients.map((c) => c.client_id)).toEqual([granted.client_id]);
   });
 });

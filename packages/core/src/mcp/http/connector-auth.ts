@@ -9,8 +9,11 @@ import {
   type ConnectorScope,
 } from './connector-policy.js';
 import type { ConnectorState, ConnectorStateStore, TokenRow } from './connector-store.js';
+import { clientsToEvict, CONNECTOR_LIMITS, pendingCapError } from './connector-limits.js';
+import { OAuthError } from './oauth-error.js';
 
 export { CONNECTOR_SCOPES, DEFAULT_CIMD_HOSTS, DEFAULT_REDIRECT_ALLOW, cimdUrl, redirectAllowed, type ConnectorScope };
+export { OAuthError };
 export { connectorStatePath, fileConnectorStateStore, type ConnectorState, type ConnectorStateStore } from './connector-store.js';
 
 /**
@@ -29,14 +32,12 @@ export { connectorStatePath, fileConnectorStateStore, type ConnectorState, type 
  * (mode 0600); pending requests and auth codes stay in memory.
  */
 
-
 const ACCESS_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CODE_TTL_MS = 60 * 1000;
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const CIMD_TTL_MS = 24 * 60 * 60 * 1000;
 const CIMD_MAX_BYTES = 64 * 1024;
-
 
 export type RegisteredClient = {
   client_id: string;
@@ -94,21 +95,7 @@ export type TokenResponse = {
   scope: string;
 };
 
-export class OAuthError extends Error {
-  constructor(
-    readonly error: string,
-    description: string,
-    readonly status = 400,
-  ) {
-    super(description);
-  }
-  toJSON(): { error: string; error_description: string } {
-    return { error: this.error, error_description: this.message };
-  }
-}
-
 type CodeRow = { grantId: string; clientId: string; redirectUri: string; challenge: string; resource: string; expiresAt: number };
-
 
 const isLoopbackResource = (resource: string): boolean => /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(resource);
 
@@ -133,7 +120,6 @@ function safeEqual(a: string, b: string): boolean {
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
-
 
 function parseScopes(raw: string | undefined | null): ConnectorScope[] {
   if (!raw?.trim()) return [...CONNECTOR_SCOPES];
@@ -202,17 +188,13 @@ export class ConnectorAuth {
   }
 
   private persist(): void {
+    this.pruneClients();
     if (!this.opts.store) return;
     const now = this.now();
     const tokens: ConnectorState['tokens'] = [];
     for (const [key, row] of this.tokens) {
       if (row.expiresAt > now) tokens.push({ hash: key, ...row });
       else this.tokens.delete(key);
-    }
-    // Drop DCR clients nobody holds a grant for once they are a day old, so registration spam does not pile up.
-    const granted = new Set([...this.grants.values()].map((g) => g.clientId));
-    for (const [id, c] of this.clients) {
-      if (!granted.has(id) && now - c.client_id_issued_at * 1000 > CIMD_TTL_MS) this.clients.delete(id);
     }
     this.opts.store.save({ v: 1, clients: [...this.clients.values()], grants: [...this.grants.values()], tokens });
   }
@@ -224,10 +206,33 @@ export class ConnectorAuth {
 
   /** RFC 7591. Public clients only; every redirect must be on the allowlist. */
   registerClient(body: Record<string, unknown>): RegisteredClient {
-    const client = this.validateMetadata(body, randomUUID());
+    return this.admit(this.validateMetadata(body, randomUUID()));
+  }
+
+  /** Drop unused clients (no grant, pending request, or code): a day old, or the oldest past the cap. */
+  private pruneClients(incoming = 0): void {
+    const inUse = new Set([...this.grants.values(), ...this.pending.values(), ...this.codes.values()].map((r) => r.clientId));
+    for (const id of clientsToEvict([...this.clients.values()], inUse, this.now(), incoming)) this.clients.delete(id);
+  }
+
+  /** Store a client (DCR or CIMD), making room first. Only clients in use left: refuse. */
+  private admit(client: RegisteredClient): RegisteredClient {
+    if (!this.clients.has(client.client_id)) {
+      this.pruneClients(1);
+      if (this.clients.size >= CONNECTOR_LIMITS.maxClients) throw new OAuthError('temporarily_unavailable', 'Too many apps are registered on this Mac', 503);
+    }
     this.clients.set(client.client_id, client);
     this.persist();
     return client;
+  }
+
+  /** Expire undecided requests (their Needs you cards go), stale codes, and unused clients. The HTTP server calls this every minute. */
+  sweep(): void {
+    for (const code of [...this.pending.keys()]) this.pendingAuthorization(code);
+    for (const [key, row] of this.codes) if (row.expiresAt < this.now()) this.codes.delete(key);
+    const before = this.clients.size;
+    this.pruneClients();
+    if (this.clients.size !== before) this.persist();
   }
 
   private validateMetadata(body: Record<string, unknown>, clientId: string): RegisteredClient {
@@ -269,20 +274,13 @@ export class ConnectorAuth {
       throw new OAuthError('invalid_client', `Could not read client metadata: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (doc.client_id !== clientId) throw new OAuthError('invalid_client', 'Client metadata client_id does not match its URL');
-    const client = { ...this.validateMetadata(doc, clientId), metadataFetchedAt: this.now() };
-    this.clients.set(clientId, client);
-    this.persist();
-    return client;
+    return this.admit({ ...this.validateMetadata(doc, clientId), metadataFetchedAt: this.now() });
   }
 
   getClient(clientId: string): RegisteredClient | undefined {
     return this.clients.get(clientId);
   }
 
-  /**
-   * Validate `/authorize` and park it until the person decides. Every error
-   * throws (the page shows it); nothing is redirected before the person acts.
-   */
   /**
    * Also serve this Mac's public `https://m-…/mcp`. Grants for any other public
    * address (the Mac got a new name) can never verify again, so they go.
@@ -298,7 +296,11 @@ export class ConnectorAuth {
     return resource === this.resource || resource === this.publicResource;
   }
 
-  /** `origin` is where the request arrived; its `/mcp` is the default resource and the issuer. */
+  /**
+   * Validate `/authorize` and park it until the person decides. Every error
+   * throws (the page shows it); nothing is redirected before the person acts.
+   * `origin` is where the request arrived; its `/mcp` is the default resource and the issuer.
+   */
   async beginAuthorization(query: URLSearchParams, origin = this.resource.replace(/\/mcp$/, '')): Promise<PendingAuthorization> {
     const client = await this.resolveClient(query.get('client_id') ?? '');
     if (!client) throw new OAuthError('invalid_client', 'Unknown client_id');
@@ -312,6 +314,10 @@ export class ConnectorAuth {
     const expected = `${origin}/mcp`;
     const resource = query.get('resource') ?? expected;
     if (resource !== expected || !this.serves(resource)) throw new OAuthError('invalid_target', `resource must be ${expected}`);
+    const scopes = parseScopes(query.get('scope'));
+    for (const code of [...this.pending.keys()]) this.pendingAuthorization(code);
+    const refusal = pendingCapError(this.pending.values(), client.client_id);
+    if (refusal) throw refusal;
     const pending: PendingAuthorization = {
       code: shortCode(),
       clientId: client.client_id,
@@ -320,7 +326,7 @@ export class ConnectorAuth {
       redirectUri,
       redirectHost: new URL(redirectUri).host,
       state: query.get('state') ?? undefined,
-      scopes: parseScopes(query.get('scope')),
+      scopes,
       codeChallenge: challenge,
       resource,
       issuer: origin,
