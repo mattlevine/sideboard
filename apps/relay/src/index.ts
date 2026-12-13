@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { homedir } from 'node:os';
-import { challTestSrvDns, cloudflareDns, pemFromEnv, startRelayServer, type RelayEdgeConfig } from '@sideboard-ai/core';
+import { challTestSrvDns, cloudflareDns, pemFromEnv, route53Dns, startRelayServer, type RelayEdgeConfig } from '@sideboard-ai/core';
 
 /**
  * Hosted Sideboard relay.
@@ -29,7 +29,9 @@ import { challTestSrvDns, cloudflareDns, pemFromEnv, startRelayServer, type Rela
  *   SIDEBOARD_RELAY_EDGE_TUNNEL_URL  wss://<edge>/tunnel given to Macs
  *   SIDEBOARD_RELAY_EDGE_SIGNING_KEY Ed25519 private key, PEM or base64 PEM (the edge gets the public half)
  *   SIDEBOARD_RELAY_EDGE_ACME_DIRECTORY  default Let's Encrypt production
- *   SIDEBOARD_RELAY_DNS_CLOUDFLARE_TOKEN / SIDEBOARD_RELAY_DNS_CLOUDFLARE_ZONE_ID  DNS-01 TXT writes (zone-scoped token)
+ *   SIDEBOARD_RELAY_DNS_ROUTE53_ZONE_ID / _ACCESS_KEY_ID / _SECRET_ACCESS_KEY  DNS-01 TXT writes in a delegated
+ *                                  Route 53 zone (Sideboard's relay: mac.sideboard.build; IAM allows only _acme-challenge TXT)
+ *   SIDEBOARD_RELAY_DNS_CLOUDFLARE_TOKEN / SIDEBOARD_RELAY_DNS_CLOUDFLARE_ZONE_ID  or Cloudflare (a zone-scoped token)
  *   SIDEBOARD_RELAY_DNS_CHALLTESTSRV  Pebble challtestsrv management URL (local testing only)
  *   SIDEBOARD_RELAY_EDGE_PUBLIC_PORT  public TLS port when not 443 (local testing only)
  *
@@ -53,7 +55,15 @@ function edgeConfigFromEnv(): RelayEdgeConfig | undefined {
   const challtestsrv = process.env.SIDEBOARD_RELAY_DNS_CHALLTESTSRV?.trim();
   const dns = challtestsrv
     ? challTestSrvDns({ managementUrl: challtestsrv })
-    : cloudflareDns({ apiToken: need('SIDEBOARD_RELAY_DNS_CLOUDFLARE_TOKEN'), zoneId: need('SIDEBOARD_RELAY_DNS_CLOUDFLARE_ZONE_ID') });
+    : process.env.SIDEBOARD_RELAY_DNS_ROUTE53_ZONE_ID?.trim()
+      ? route53Dns({
+          hostedZoneId: need('SIDEBOARD_RELAY_DNS_ROUTE53_ZONE_ID'),
+          credentials: {
+            accessKeyId: need('SIDEBOARD_RELAY_DNS_ROUTE53_ACCESS_KEY_ID'),
+            secretAccessKey: need('SIDEBOARD_RELAY_DNS_ROUTE53_SECRET_ACCESS_KEY'),
+          },
+        })
+      : cloudflareDns({ apiToken: need('SIDEBOARD_RELAY_DNS_CLOUDFLARE_TOKEN'), zoneId: need('SIDEBOARD_RELAY_DNS_CLOUDFLARE_ZONE_ID') });
   const publicPort = Number(process.env.SIDEBOARD_RELAY_EDGE_PUBLIC_PORT || 0) || undefined;
   return {
     zone,

@@ -49,7 +49,7 @@ export function decodeFrame(data: RawData | Buffer): EdgeFrame | null {
  * with it. Format: `base64url(json).base64url(signature)`.
  */
 export type EdgeCredentialClaims = {
-  /** Full hostname, e.g. `m-abcdefghjkmn.mcp.sideboard.build`. */
+  /** Full hostname, e.g. `m-abcdefghjkmn.mac.sideboard.build`. */
   host: string;
   deviceId: string;
   /** Unix ms. */

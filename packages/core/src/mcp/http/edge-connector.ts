@@ -62,7 +62,8 @@ async function relayTxt(session: EdgeSessionView, method: 'PUT' | 'DELETE', valu
     method,
     headers: { authorization: `Bearer ${session.credential}`, 'content-type': 'application/json' },
     body: value ? JSON.stringify({ value }) : undefined,
-    signal: AbortSignal.timeout(20_000),
+    // Route 53 takes up to ~a minute to publish a record everywhere; the relay waits for that.
+    signal: AbortSignal.timeout(120_000),
   });
   if (!res.ok && method === 'PUT') {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;

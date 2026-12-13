@@ -13,7 +13,7 @@ import type { DnsProvider } from './dns-provider.js';
  * credential, and a Mac can only touch its own name.
  */
 export type RelayEdgeConfig = {
-  /** e.g. `mcp.sideboard.build`. */
+  /** e.g. `mac.sideboard.build`. */
   zone: string;
   /** `wss://<edge>/tunnel`, given to Macs. */
   tunnelUrl: string;

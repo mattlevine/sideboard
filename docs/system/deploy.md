@@ -60,14 +60,26 @@ Comments in `apps/relay/fly.toml`: create the app, set `SIDEBOARD_SLACK_APP_TOKE
 
 ## MCP edge (not deployed yet)
 
-The public address for outside assistants (Settings → Remote → Assistants → Public address) needs three things live: a DNS zone, the edge app, and the relay's edge config. Order matters: the relay must not hand out hostnames before the edge and DNS answer for them.
+The public address for outside assistants (Settings → Remote → Assistants → Public address) is `https://m-<12 base32>.mac.sideboard.build/mcp`. `mac.sideboard.build` is a separate Route 53 zone delegated from GoDaddy, so the relay's DNS credential reaches nothing else in `sideboard.build` (site, relay, email). Cloud workspaces will get their own sibling zone later (`ws.sideboard.build`), and its wildcard certificate cannot cover Mac names. Order matters: the relay must not hand out hostnames before the edge and DNS answer for them.
 
-1. **Zone.** A zone the relay can write TXT records in through an API. `sideboard.build` is on GoDaddy, whose DNS API is closed to small accounts, so use a dedicated domain on Cloudflare (Free plan), for example `sbmcp.net`. That also keeps Let's Encrypt's 50-new-certificates-per-week limit off `sideboard.build`. Create a token scoped to that zone with Zone → DNS → Edit.
-2. **Edge app.** `fly apps create sideboard-mcp-edge`, `fly ips allocate-v4 -a sideboard-mcp-edge` (raw TCP needs a dedicated IPv4), set `SIDEBOARD_EDGE_ZONE` in `apps/edge/fly.toml`, then `fly secrets set SIDEBOARD_EDGE_RELAY_PUBLIC_KEY=<base64 PEM> -a sideboard-mcp-edge` and `fly deploy --config apps/edge/fly.toml --dockerfile apps/edge/Dockerfile .`. One machine (tunnels are in memory).
-3. **DNS.** `*.<zone>` A → the edge's dedicated IPv4, and AAAA → its IPv6. No other records: TXT records are written per Mac during issuance.
-4. **Relay.** `fly secrets set -a sideboard-slack-relay SIDEBOARD_RELAY_EDGE_ZONE=<zone> SIDEBOARD_RELAY_EDGE_TUNNEL_URL=wss://sideboard-mcp-edge.fly.dev:8443/tunnel SIDEBOARD_RELAY_EDGE_SIGNING_KEY=<base64 PEM> SIDEBOARD_RELAY_DNS_CLOUDFLARE_TOKEN=… SIDEBOARD_RELAY_DNS_CLOUDFLARE_ZONE_ID=…`, then the usual relay deploy. For a dry run, set `SIDEBOARD_RELAY_EDGE_ACME_DIRECTORY=https://acme-staging-v02.api.letsencrypt.org/directory` first (staging certificates are not trusted by clients, so remove it before the live test).
+1. **Merge** #566, then #578, and deploy the relay as usual. Nothing turns on until `SIDEBOARD_RELAY_EDGE_ZONE` is set.
+2. **Route 53 zone:** create a public hosted zone `mac.sideboard.build` ($0.50/month) and note its zone ID and four name servers.
+3. **GoDaddy, sideboard.build:** add four NS records, host `mac`, one per Route 53 name server. No other record changes.
+4. **Records in `mac.sideboard.build`:** CAA `0 issue "letsencrypt.org"` and `0 issuewild ";"` (no wildcard certificate can ever cover a Mac); MX `0 .` and TXT `"v=spf1 -all"` (nothing sends mail as it).
+5. **IAM user** `sideboard-relay-acme` with only this policy, then create its access key:
+   ```json
+   {"Version":"2012-10-17","Statement":[
+     {"Effect":"Allow","Action":"route53:ChangeResourceRecordSets","Resource":"arn:aws:route53:::hostedzone/<ZONE_ID>",
+      "Condition":{"ForAllValues:StringEquals":{"route53:ChangeResourceRecordSetsRecordTypes":["TXT"]},
+                   "ForAllValues:StringLike":{"route53:ChangeResourceRecordSetsNormalizedRecordNames":["_acme-challenge.m-*.mac.sideboard.build"]}}},
+     {"Effect":"Allow","Action":"route53:ListResourceRecordSets","Resource":"arn:aws:route53:::hostedzone/<ZONE_ID>"},
+     {"Effect":"Allow","Action":"route53:GetChange","Resource":"arn:aws:route53:::change/*"}]}
+   ```
+6. **Signing key**, once: `openssl genpkey -algorithm ed25519 -out edge.pem` and `openssl pkey -in edge.pem -pubout -out edge.pub.pem`. The private half goes to the relay only, the public half to the edge only.
+7. **Edge app:** `fly apps create sideboard-mcp-edge`, `fly ips allocate-v4 -a sideboard-mcp-edge` (raw TCP needs a dedicated IPv4, $2/month), `fly ips allocate-v6 -a sideboard-mcp-edge`, `fly secrets set SIDEBOARD_EDGE_RELAY_PUBLIC_KEY="$(base64 < edge.pub.pem)" -a sideboard-mcp-edge`, `fly deploy --config apps/edge/fly.toml --dockerfile apps/edge/Dockerfile .`. One machine (tunnels are in memory). Check `curl https://sideboard-mcp-edge.fly.dev:8443/health`; Fly's docs do not state that their TLS handler covers `*.fly.dev` on 8443, so confirm it here.
+8. **Wildcard records** in the Route 53 zone: `*.mac.sideboard.build` A → the edge's IPv4, AAAA → its IPv6.
+9. **Relay secrets**, staging certificates first: `fly secrets set -a sideboard-slack-relay SIDEBOARD_RELAY_EDGE_ZONE=mac.sideboard.build SIDEBOARD_RELAY_EDGE_TUNNEL_URL=wss://sideboard-mcp-edge.fly.dev:8443/tunnel SIDEBOARD_RELAY_EDGE_SIGNING_KEY="$(base64 < edge.pem)" SIDEBOARD_RELAY_DNS_ROUTE53_ZONE_ID=<ZONE_ID> SIDEBOARD_RELAY_DNS_ROUTE53_ACCESS_KEY_ID=… SIDEBOARD_RELAY_DNS_ROUTE53_SECRET_ACCESS_KEY=… SIDEBOARD_RELAY_EDGE_ACME_DIRECTORY=https://acme-staging-v02.api.letsencrypt.org/directory`.
+10. **Dry run:** a dev build with Public address on reaches "Reachable at this address", and `openssl s_client -connect m-….mac.sideboard.build:443 -servername m-….mac.sideboard.build` shows a staging certificate served by the Mac. Then `fly secrets unset SIDEBOARD_RELAY_EDGE_ACME_DIRECTORY -a sideboard-slack-relay` for real certificates.
+11. **Public Suffix List:** list `mac.sideboard.build` (private section, with a `_psl.mac.sideboard.build` TXT pointing at the pull request). Browsers, Safe Browsing, and Let's Encrypt then treat each Mac name as its own site: no shared cookies with `sideboard.build`, no shared reputation, and no 50-certificates-per-week cap across Macs. The list asks for two or more years of registration left on `sideboard.build`, so renew it first. Land this before cloud workspaces, which serve user content.
 
-Generate the signing key once: `openssl genpkey -algorithm ed25519 -out edge.pem` and `openssl pkey -in edge.pem -pubout -out edge.pub.pem`. The private half goes to the relay only, the public half to the edge only.
-
-Check: `curl https://sideboard-mcp-edge.fly.dev:8443/health` reports `tunnels`; after a Mac turns on Public address, `openssl s_client -connect m-….<zone>:443 -servername m-….<zone>` shows a Let's Encrypt certificate for that name, served from the Mac.
-
+Rollback: Revoke in Settings, `fly secrets unset SIDEBOARD_RELAY_EDGE_ZONE -a sideboard-slack-relay`, `fly apps destroy sideboard-mcp-edge` (releases the IP), delete the GoDaddy NS records and the Route 53 zone.

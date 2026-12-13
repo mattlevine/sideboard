@@ -1,9 +1,10 @@
 /**
  * Where the relay publishes ACME DNS-01 TXT records for Macs' MCP hostnames.
  * Only the relay holds the DNS credential; a Mac asks for its own name only
- * (`edge-http.ts`). Cloudflare is the hosted path (a dedicated zone, token
- * scoped to DNS edit on that zone); `challtestsrv` is Pebble's test DNS for the
- * local end-to-end.
+ * (`edge-http.ts`). Sideboard's relay uses Route 53 (`route53-dns.ts`) for the
+ * delegated zone `mac.sideboard.build`, so its credential reaches nothing else in
+ * sideboard.build. Cloudflare suits a self-hosted relay with a zone of its own;
+ * `challtestsrv` is Pebble's test DNS for the local end-to-end.
  */
 export interface DnsProvider {
   setTxt(name: string, value: string): Promise<void>;

@@ -19,8 +19,8 @@ primary_region = 'sjc'
 
 [env]
   HOST = '::'
-  # The zone chosen at go-live; must match the relay's SIDEBOARD_RELAY_EDGE_ZONE.
-  SIDEBOARD_EDGE_ZONE = 'mcp.sideboard.build'
+  # Delegated to Route 53 from GoDaddy; must match the relay's SIDEBOARD_RELAY_EDGE_ZONE.
+  SIDEBOARD_EDGE_ZONE = 'mac.sideboard.build'
   SIDEBOARD_EDGE_TLS_PORT = '4443'
   SIDEBOARD_EDGE_TUNNEL_PORT = '8080'
 
