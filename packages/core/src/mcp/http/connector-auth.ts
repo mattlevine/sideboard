@@ -145,7 +145,7 @@ function parseScopes(raw: string | undefined | null): ConnectorScope[] {
 export type ConnectorAuthOptions = {
   /**
    * Loopback MCP resource URL (RFC 8707). A public one joins with
-   * {@link ConnectorAuth.addResource}; a token is valid only for the resource it was issued for.
+   * {@link ConnectorAuth.setPublicResource}; a token is valid only for the resource it was issued for.
    */
   resource: string;
   redirectAllow?: readonly string[];
@@ -167,7 +167,8 @@ export type ConnectorAuthOptions = {
 
 export class ConnectorAuth {
   readonly resource: string;
-  private readonly resources = new Set<string>();
+  /** This Mac's public `https://m-…/mcp`, once the edge connector knows it. */
+  private publicResource: string | null = null;
   private readonly redirectAllow: readonly string[];
   private readonly cimdHosts: readonly string[];
   private readonly now: () => number;
@@ -179,7 +180,6 @@ export class ConnectorAuth {
 
   constructor(private readonly opts: ConnectorAuthOptions) {
     this.resource = opts.resource;
-    this.resources.add(opts.resource);
     this.redirectAllow = opts.redirectAllow ?? DEFAULT_REDIRECT_ALLOW;
     this.cimdHosts = opts.cimdHosts ?? DEFAULT_CIMD_HOSTS;
     this.now = opts.now ?? Date.now;
@@ -282,9 +282,19 @@ export class ConnectorAuth {
    * Validate `/authorize` and park it until the person decides. Every error
    * throws (the page shows it); nothing is redirected before the person acts.
    */
-  /** Serve another canonical resource (this Mac's public `https://m-…/mcp`). */
-  addResource(resource: string): void {
-    this.resources.add(resource);
+  /**
+   * Also serve this Mac's public `https://m-…/mcp`. Grants for any other public
+   * address (the Mac got a new name) can never verify again, so they go.
+   */
+  setPublicResource(resource: string): void {
+    this.publicResource = resource;
+    for (const g of this.listGrants()) {
+      if (!isLoopbackResource(g.resource) && g.resource !== resource) this.revokeGrant(g.id);
+    }
+  }
+
+  private serves(resource: string): boolean {
+    return resource === this.resource || resource === this.publicResource;
   }
 
   /** `origin` is where the request arrived; its `/mcp` is the default resource and the issuer. */
@@ -300,7 +310,7 @@ export class ConnectorAuth {
     }
     const expected = `${origin}/mcp`;
     const resource = query.get('resource') ?? expected;
-    if (resource !== expected || !this.resources.has(resource)) throw new OAuthError('invalid_target', `resource must be ${expected}`);
+    if (resource !== expected || !this.serves(resource)) throw new OAuthError('invalid_target', `resource must be ${expected}`);
     const pending: PendingAuthorization = {
       code: shortCode(),
       clientId: client.client_id,
@@ -445,7 +455,7 @@ export class ConnectorAuth {
     const row = this.tokens.get(hash(token));
     if (!row || row.kind !== 'access' || row.expiresAt < this.now()) return null;
     const grant = this.grants.get(row.grantId);
-    if (!grant || grant.resource !== resource || !this.resources.has(resource)) return null;
+    if (!grant || grant.resource !== resource || !this.serves(resource)) return null;
     // "Last used" is minute-grained: one write per minute per connector, not per request.
     const now = this.now();
     if (!grant.lastUsedAt || now - grant.lastUsedAt > 60_000) {

@@ -18,8 +18,7 @@ else {
     if (m.type === 'approve') { process.send({ type: 'pending_resolved', code: m.code }); process.send({ type: 'grants', grants: [grant] }); }
     if (m.type === 'revoke') process.send({ type: 'grants', grants: [] });
     if (m.type === 'deny' && m.code === 'crash') process.exit(3);
-    if (m.type === 'edge') process.send({ type: 'edge-state', state: 'connected', url: m.session.mcpUrl });
-    if (m.type === 'edge-off') process.send({ type: 'grants', grants: [] });
+    if (m.type === 'edge' && m.session) process.send({ type: 'edge-state', state: 'connected', url: m.session.mcpUrl });
   });
   process.on('disconnect', () => process.exit(0));
 }

@@ -59,6 +59,28 @@ describe('ConnectorAuth', () => {
     expect(moved.verify(tokens.access_token)).toBeNull();
   });
 
+  it('serves one public address and drops grants for an address this Mac no longer has', async () => {
+    const { store } = tempStore();
+    const first = new ConnectorAuth({ resource: RESOURCE, store });
+    first.setPublicResource('https://m-aaaaaaaaaaaa.mcp.example.test/mcp');
+    const client = first.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    const { challenge, verifier } = pkce();
+    const pending = await first.beginAuthorization(new URLSearchParams({
+      client_id: client.client_id, redirect_uri: REDIRECT, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256',
+    }), 'https://m-aaaaaaaaaaaa.mcp.example.test');
+    first.approve(pending.code);
+    const code = new URL(first.pendingAuthorization(pending.code)!.redirectTo!).searchParams.get('code')!;
+    const tokens = await first.exchange(new URLSearchParams({ grant_type: 'authorization_code', client_id: client.client_id, code, code_verifier: verifier, redirect_uri: REDIRECT }));
+    expect(first.verify(tokens.access_token, 'https://m-aaaaaaaaaaaa.mcp.example.test/mcp')).not.toBeNull();
+    // A token for the public address is not valid on loopback, and vice versa.
+    expect(first.verify(tokens.access_token)).toBeNull();
+    // Restart: the public grant waits for its address; a new address drops it.
+    const second = new ConnectorAuth({ resource: RESOURCE, store });
+    expect(second.listGrants()).toHaveLength(1);
+    second.setPublicResource('https://m-bbbbbbbbbbbb.mcp.example.test/mcp');
+    expect(second.listGrants()).toHaveLength(0);
+  });
+
   it('rotates refresh tokens and refuses a reused one', async () => {
     const auth = new ConnectorAuth({ resource: RESOURCE });
     const client = auth.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });

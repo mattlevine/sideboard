@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
-import type { TLSSocket } from 'node:tls';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
@@ -183,13 +182,6 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
   let auth: ConnectorAuth | null = null;
   let allowedHosts: Set<string> = new Set();
 
-  /** The origin a request arrived on: the public name only over TLS from the tunnel, else loopback. */
-  const originOf = (req: IncomingMessage): string | null => {
-    const host = (req.headers.host ?? '').toLowerCase();
-    if ((req.socket as TLSSocket).encrypted) return publicHost && host === publicHost ? publicOrigin : null;
-    return allowedHosts.has(host) ? origin : null;
-  };
-
   const closeSession = (id: string) => {
     const s = sessions.get(id);
     if (!s) return;
@@ -323,9 +315,9 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     await transport.handleRequest(req, res, body);
   }
 
-  async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  /** `o` is the origin this request belongs to, decided by which server took the connection. */
+  async function route(req: IncomingMessage, res: ServerResponse, o: string | null): Promise<void> {
     const a = auth!;
-    const o = originOf(req);
     if (!o) {
       // DNS rebinding: a web page that resolves its own name to 127.0.0.1 sends its own Host.
       json(res, 421, { error: 'misdirected_request' });
@@ -406,8 +398,14 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     }
   }
 
+  const hostOf = (req: IncomingMessage) => (req.headers.host ?? '').toLowerCase();
+  // Loopback clients on this Mac.
   const httpServer: Server = createServer((req, res) => {
-    void route(req, res);
+    void route(req, res, allowedHosts.has(hostOf(req)) ? origin : null);
+  });
+  // Decrypted connections from the edge tunnel: only this Mac's public name.
+  const tunnelServer: Server = createServer((req, res) => {
+    void route(req, res, publicHost && hostOf(req) === publicHost ? publicOrigin : null);
   });
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);
@@ -440,9 +438,9 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     setPublicOrigin: (o) => {
       publicOrigin = o.replace(/\/$/, '');
       publicHost = new URL(publicOrigin).host.toLowerCase();
-      auth!.addResource(`${publicOrigin}/mcp`);
+      auth!.setPublicResource(`${publicOrigin}/mcp`);
     },
-    acceptConnection: (socket) => httpServer.emit('connection', socket),
+    acceptConnection: (socket) => tunnelServer.emit('connection', socket),
     close: async () => {
       clearInterval(reaper);
       for (const s of sessions.values()) {
@@ -450,6 +448,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
         await s.server.close().catch(() => {});
       }
       sessions.clear();
+      tunnelServer.closeAllConnections();
       httpServer.closeAllConnections();
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     },

@@ -33,13 +33,10 @@ export function patchMcpHttpSettings(
   patch: { mcpHttpEnabled?: boolean | null; mcpHttpPort?: number | null; mcpEdgeEnabled?: boolean | null },
   integrations: McpHttpSettingsFields,
 ): void {
-  if ('mcpHttpEnabled' in patch) {
-    if (patch.mcpHttpEnabled == null) delete integrations.mcpHttpEnabled;
-    else integrations.mcpHttpEnabled = Boolean(patch.mcpHttpEnabled);
-  }
-  if ('mcpEdgeEnabled' in patch) {
-    if (patch.mcpEdgeEnabled == null) delete integrations.mcpEdgeEnabled;
-    else integrations.mcpEdgeEnabled = Boolean(patch.mcpEdgeEnabled);
+  for (const key of ['mcpHttpEnabled', 'mcpEdgeEnabled'] as const) {
+    if (!(key in patch)) continue;
+    if (patch[key] == null) delete integrations[key];
+    else integrations[key] = Boolean(patch[key]);
   }
   if ('mcpHttpPort' in patch) {
     const port = clampMcpHttpPort(patch.mcpHttpPort);

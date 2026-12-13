@@ -174,6 +174,7 @@ export async function startRelayServer(
   const accountsPath = opts.accountsPath?.trim() ?? '';
   if (accountsPath) assertRelayAccountsDurable(accountsPath);
   const accountStore = accountsPath ? new RelayAccountStore(accountsPath) : null;
+  const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log) : null;
   const slackTokenKey = (opts.slackTokenKey ?? process.env.SIDEBOARD_SLACK_TOKEN_KEY ?? '').trim();
   const slackApps =
     accountsPath && slackTokenKey
@@ -227,7 +228,6 @@ export async function startRelayServer(
     opts.relayPublicOrigin?.trim() ||
     process.env.SIDEBOARD_RELAY_PUBLIC_ORIGIN?.trim() ||
     `http://127.0.0.1:${boundPort}`;
-
   const healthBody = () => ({
     ok: true as const,
     service: 'sideboard-relay' as const,
@@ -245,7 +245,7 @@ export async function startRelayServer(
   const httpServer: Server = createServer((req, res) => {
     void (async () => {
       const reqUrl = req.url || '/';
-      if (opts.edge && (await relayEdgeHttp(opts.edge, accountStore, log)(req, res))) return;
+      if (await edgeHttp?.(req, res)) return;
       if (
         accountStore &&
         (await handleRelayAccountHttp({

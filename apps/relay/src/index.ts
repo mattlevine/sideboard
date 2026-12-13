@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { homedir } from 'node:os';
-import { challTestSrvDns, cloudflareDns, startRelayServer, type RelayEdgeConfig } from '@sideboard-ai/core';
+import { challTestSrvDns, cloudflareDns, pemFromEnv, startRelayServer, type RelayEdgeConfig } from '@sideboard-ai/core';
 
 /**
  * Hosted Sideboard relay.
@@ -50,7 +50,6 @@ function edgeConfigFromEnv(): RelayEdgeConfig | undefined {
     if (!v) throw new Error(`${key} is required when SIDEBOARD_RELAY_EDGE_ZONE is set`);
     return v;
   };
-  const rawKey = need('SIDEBOARD_RELAY_EDGE_SIGNING_KEY');
   const challtestsrv = process.env.SIDEBOARD_RELAY_DNS_CHALLTESTSRV?.trim();
   const dns = challtestsrv
     ? challTestSrvDns({ managementUrl: challtestsrv })
@@ -59,7 +58,7 @@ function edgeConfigFromEnv(): RelayEdgeConfig | undefined {
   return {
     zone,
     tunnelUrl: need('SIDEBOARD_RELAY_EDGE_TUNNEL_URL'),
-    signingKey: rawKey.startsWith('-----BEGIN') ? rawKey : Buffer.from(rawKey, 'base64').toString('utf8'),
+    signingKey: pemFromEnv(need('SIDEBOARD_RELAY_EDGE_SIGNING_KEY')),
     acmeDirectory: process.env.SIDEBOARD_RELAY_EDGE_ACME_DIRECTORY?.trim() || 'https://acme-v02.api.letsencrypt.org/directory',
     dns,
     ...(publicPort ? { publicPort } : {}),

@@ -1,4 +1,5 @@
 import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'node:crypto';
+import type { RawData } from 'ws';
 
 /**
  * The MCP edge (`edge/server.ts`) and a Mac's tunnel (`edge/tunnel-client.ts`)
@@ -34,7 +35,8 @@ export function encodeFrame(type: number, stream: number, payload: Buffer = Buff
   return payload.length ? Buffer.concat([head, payload]) : head;
 }
 
-export function decodeFrame(raw: Buffer): EdgeFrame | null {
+export function decodeFrame(data: RawData | Buffer): EdgeFrame | null {
+  const raw = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
   if (raw.length < 5) return null;
   const type = raw.readUInt8(0);
   if (type < FRAME_OPEN || type > FRAME_CLOSE) return null;
@@ -88,6 +90,17 @@ export function verifyEdgeCredential(
   } catch {
     return null;
   }
+}
+
+/** The token from an `Authorization: Bearer …` header, or ''. */
+export function bearerToken(header: string | undefined): string {
+  return /^Bearer\s+(\S+)/i.exec(header?.trim() ?? '')?.[1] ?? '';
+}
+
+/** A key from env: PEM as is, or base64 of the PEM (Fly secrets keep one line). */
+export function pemFromEnv(raw: string): string {
+  const v = raw.trim();
+  return v.startsWith('-----BEGIN') ? v : Buffer.from(v, 'base64').toString('utf8');
 }
 
 /** Lowercased hostname that is `<one label>.<zone>`, or null. */

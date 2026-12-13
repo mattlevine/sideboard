@@ -32,7 +32,7 @@ export type TunnelOptions = {
   log?: (line: string) => void;
 };
 
-export type TunnelHandle = { close(): void; connected(): boolean };
+export type TunnelHandle = { close(): void };
 
 class TunnelStream extends Duplex {
   private sentClose = false;
@@ -113,7 +113,7 @@ export function connectEdgeTunnel(opts: TunnelOptions): TunnelHandle {
     sock.on('ping', () => (lastPong = Date.now()));
     sock.on('message', (raw, isBinary) => {
       if (!isBinary) return;
-      const frame = decodeFrame(Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer));
+      const frame = decodeFrame(raw);
       if (!frame) return;
       if (frame.type === FRAME_OPEN) {
         const stream = new TunnelStream(sock, frame.stream, (id) => streams.delete(id));
@@ -159,7 +159,6 @@ export function connectEdgeTunnel(opts: TunnelOptions): TunnelHandle {
 
   void connect();
   return {
-    connected: () => isUp,
     close: () => {
       stopped = true;
       if (retry) clearTimeout(retry);

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createSecureContext, TLSSocket, type SecureContext } from 'node:tls';
 import type { Duplex } from 'node:stream';
 import { connectEdgeTunnel, type TunnelHandle } from '../../edge/tunnel-client.js';
+import { httpFetch } from '../../http/fetch.js';
 import { writePrivateFile } from '../../store/private-file.js';
 import type { EdgeSessionView } from './connector-ipc.js';
 
@@ -36,24 +37,28 @@ export type EdgeConnectorOptions = {
 };
 
 const RENEW_BEFORE_MS = 30 * 24 * 60 * 60 * 1000;
-const RENEW_CHECK_MS = 12 * 60 * 60 * 1000;
+/** setTimeout's ceiling (~24.8 days); a longer wait re-arms. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+/** Retry a failed renewal after this long (the current certificate still works). */
+const RENEW_RETRY_MS = 60 * 60 * 1000;
 
 type CertFiles = { key: string; cert: string; notAfter: number };
+
+const certFiles = (key: string, cert: string): CertFiles => ({ key, cert, notAfter: Date.parse(new X509Certificate(cert).validTo) });
 
 function loadCert(dir: string): CertFiles | null {
   const keyPath = join(dir, 'key.pem');
   const certPath = join(dir, 'cert.pem');
   if (!existsSync(keyPath) || !existsSync(certPath)) return null;
   try {
-    const cert = readFileSync(certPath, 'utf8');
-    return { key: readFileSync(keyPath, 'utf8'), cert, notAfter: Date.parse(new X509Certificate(cert).validTo) };
+    return certFiles(readFileSync(keyPath, 'utf8'), readFileSync(certPath, 'utf8'));
   } catch {
     return null;
   }
 }
 
 async function relayTxt(session: EdgeSessionView, method: 'PUT' | 'DELETE', value?: string): Promise<void> {
-  const res = await fetch(`${session.relayOrigin}/mcp-edge/acme-txt`, {
+  const res = await httpFetch(`${session.relayOrigin}/mcp-edge/acme-txt`, {
     method,
     headers: { authorization: `Bearer ${session.credential}`, 'content-type': 'application/json' },
     body: value ? JSON.stringify({ value }) : undefined,
@@ -66,14 +71,13 @@ async function relayTxt(session: EdgeSessionView, method: 'PUT' | 'DELETE', valu
 }
 
 /** Issue a certificate for `session.host` with ACME DNS-01 through the relay. */
-export async function issueEdgeCertificate(session: EdgeSessionView, dir: string, log: (line: string) => void): Promise<CertFiles> {
+async function issueEdgeCertificate(session: EdgeSessionView, dir: string, log: (line: string) => void): Promise<CertFiles> {
   const acme = await import('acme-client');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const accountPath = join(dir, '..', 'acme-account.pem');
-  const accountKey = existsSync(accountPath)
-    ? readFileSync(accountPath)
-    : await acme.crypto.createPrivateEcdsaKey('P-256');
-  if (!existsSync(accountPath)) writePrivateFile(accountPath, accountKey.toString());
+  const hadAccount = existsSync(accountPath);
+  const accountKey = hadAccount ? readFileSync(accountPath) : await acme.crypto.createPrivateEcdsaKey('P-256');
+  if (!hadAccount) writePrivateFile(accountPath, accountKey.toString());
   const client = new acme.Client({ directoryUrl: session.acmeDirectory, accountKey });
   const [key, csr] = await acme.crypto.createCsr({ commonName: session.host, altNames: [session.host] }, await acme.crypto.createPrivateEcdsaKey('P-256'));
   log(`requesting a certificate for ${session.host}`);
@@ -89,7 +93,7 @@ export async function issueEdgeCertificate(session: EdgeSessionView, dir: string
   writePrivateFile(join(dir, 'key.pem'), key.toString());
   writePrivateFile(join(dir, 'cert.pem'), cert);
   log(`certificate issued for ${session.host}`);
-  return { key: key.toString(), cert, notAfter: Date.parse(new X509Certificate(cert).validTo) };
+  return certFiles(key.toString(), cert);
 }
 
 export type EdgeConnectorHandle = { stop(): void };
@@ -103,6 +107,7 @@ export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHan
   const url = () => opts.session().mcpUrl;
   const hostDir = () => join(opts.dir, opts.session().host);
 
+  /** Use the saved certificate, or issue one when it is missing or due; then wake when the next one is due. */
   const ensureCert = async (): Promise<void> => {
     let files = loadCert(hostDir());
     if (!files || files.notAfter - Date.now() < RENEW_BEFORE_MS) {
@@ -110,6 +115,19 @@ export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHan
       files = await issueEdgeCertificate(opts.session(), hostDir(), log);
     }
     context = createSecureContext({ key: files.key, cert: files.cert });
+    scheduleRenewal(files.notAfter - RENEW_BEFORE_MS - Date.now());
+  };
+
+  const scheduleRenewal = (inMs: number) => {
+    if (stopped) return;
+    if (renewTimer) clearTimeout(renewTimer);
+    renewTimer = setTimeout(() => {
+      void ensureCert().catch((err) => {
+        log(`certificate renewal failed: ${err instanceof Error ? err.message : String(err)}`);
+        scheduleRenewal(RENEW_RETRY_MS);
+      });
+    }, Math.min(Math.max(inMs, 0), MAX_TIMER_MS));
+    renewTimer.unref();
   };
 
   const run = async () => {
@@ -120,10 +138,6 @@ export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHan
       return;
     }
     if (stopped) return;
-    renewTimer = setInterval(() => {
-      void ensureCert().catch((err) => log(`certificate renewal failed: ${err instanceof Error ? err.message : String(err)}`));
-    }, RENEW_CHECK_MS);
-    renewTimer.unref();
     tunnel = connectEdgeTunnel({
       url: opts.session().tunnelUrl,
       credential: () => opts.session().credential,
@@ -146,7 +160,7 @@ export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHan
   return {
     stop: () => {
       stopped = true;
-      if (renewTimer) clearInterval(renewTimer);
+      if (renewTimer) clearTimeout(renewTimer);
       tunnel?.close();
     },
   };

@@ -105,26 +105,31 @@ export class ConnectorHost {
       return;
     }
     const running = this.child && (this.status.state === 'starting' || this.status.state === 'listening');
+    this.setEdgeWanted(Boolean(settings.edge));
     if (!running || this.port !== settings.port) {
-      this.stop();
+      this.killChild();
       this.wanted = true;
       this.fatal = false;
       this.restarts = [];
       this.port = settings.port;
       void this.spawnChild();
     }
-    // After any restart: stop() turns the public address off with the child.
-    this.setEdgeWanted(Boolean(settings.edge));
   }
 
   stop(): void {
     this.wanted = false;
-    this.edgeWanted = false;
+    this.setEdgeWanted(false);
+    this.killChild();
+  }
+
+  /** End the child; a wanted public address waits for the next `listening`. */
+  private killChild(): void {
     this.clearEdgeTimer();
     const child = this.child;
     this.child = null;
     if (child && child.exitCode === null) child.kill('SIGTERM');
-    this.set({ state: 'off', mcpUrl: null, error: null, pending: [], grants: this.savedGrants(), edge: EDGE_OFF });
+    const edge = this.edgeWanted ? { state: 'starting' as const, url: this.status.edge.url, error: null } : EDGE_OFF;
+    this.set({ state: 'off', mcpUrl: null, error: null, pending: [], grants: this.savedGrants(), edge });
   }
 
   private clearEdgeTimer(): void {
@@ -137,10 +142,10 @@ export class ConnectorHost {
     this.edgeWanted = on;
     this.clearEdgeTimer();
     if (on) {
-      if (this.status.state === 'listening') void this.refreshEdge();
+      if (this.status.state === 'listening' && this.child) void this.refreshEdge();
       else this.set({ edge: { state: 'starting', url: null, error: null } });
     } else {
-      this.send({ type: 'edge-off' });
+      this.send({ type: 'edge', session: null });
       this.set({ edge: EDGE_OFF });
     }
   }

@@ -1,4 +1,4 @@
-import { startEdgeServer } from '@sideboard-ai/core';
+import { pemFromEnv, startEdgeServer } from '@sideboard-ai/core';
 
 /**
  * Sideboard MCP edge (Fly app `sideboard-mcp-edge`, see fly.toml).
@@ -13,18 +13,13 @@ import { startEdgeServer } from '@sideboard-ai/core';
  * The edge holds no certificate for any Mac and never decrypts their traffic.
  * One machine: tunnels live in this process's memory.
  */
-function pem(raw: string): string {
-  const v = raw.trim();
-  return v.startsWith('-----BEGIN') ? v : Buffer.from(v, 'base64').toString('utf8');
-}
-
 async function main(): Promise<void> {
   const zone = process.env.SIDEBOARD_EDGE_ZONE?.trim();
   const key = process.env.SIDEBOARD_EDGE_RELAY_PUBLIC_KEY?.trim();
   if (!zone || !key) throw new Error('SIDEBOARD_EDGE_ZONE and SIDEBOARD_EDGE_RELAY_PUBLIC_KEY are required');
   const handle = await startEdgeServer({
     zone,
-    relayPublicKey: pem(key),
+    relayPublicKey: pemFromEnv(key),
     host: process.env.HOST?.trim() || '::',
     tlsPort: Number(process.env.SIDEBOARD_EDGE_TLS_PORT || 4443),
     tunnelPort: Number(process.env.SIDEBOARD_EDGE_TUNNEL_PORT || 8080),

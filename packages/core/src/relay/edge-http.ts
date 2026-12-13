@@ -1,6 +1,6 @@
 import { createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { EDGE_CREDENTIAL_TTL_MS, signEdgeCredential, verifyEdgeCredential } from '../edge/protocol.js';
+import { bearerToken, EDGE_CREDENTIAL_TTL_MS, hostInZone, signEdgeCredential, verifyEdgeCredential } from '../edge/protocol.js';
 import type { RelayAccountStore } from './accounts.js';
 import type { DnsProvider } from './dns-provider.js';
 
@@ -40,13 +40,15 @@ const TXT_PATH = '/mcp-edge/acme-txt';
 const TXT_PER_HOUR = 20;
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown> | null> {
-  let raw = '';
+  const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > 16 * 1024) return null;
+    size += (chunk as Buffer).length;
+    if (size > 16 * 1024) return null;
+    chunks.push(chunk as Buffer);
   }
   try {
-    const parsed = JSON.parse(raw || '{}') as unknown;
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as unknown;
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;
@@ -60,25 +62,12 @@ function send(res: ServerResponse, status: number, body?: unknown): void {
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
-type EdgeHttpHandler = (req: IncomingMessage, res: ServerResponse) => Promise<boolean>;
-const handlers = new WeakMap<RelayEdgeConfig, EdgeHttpHandler>();
-
-/** The `/mcp-edge/*` handler for this config (one per config, so its rate limits persist). */
+/** The `/mcp-edge/*` handler. Build it once per relay: it holds the per-Mac TXT rate limits. */
 export function relayEdgeHttp(
   cfg: RelayEdgeConfig,
   store: RelayAccountStore | null,
   log: (line: string) => void = () => {},
-): EdgeHttpHandler {
-  let handler = handlers.get(cfg);
-  if (!handler) handlers.set(cfg, (handler = createRelayEdgeHttp(cfg, store, log)));
-  return handler;
-}
-
-function createRelayEdgeHttp(
-  cfg: RelayEdgeConfig,
-  store: RelayAccountStore | null,
-  log: (line: string) => void,
-): EdgeHttpHandler {
+): (req: IncomingMessage, res: ServerResponse) => Promise<boolean> {
   const privateKey: KeyObject = createPrivateKey(cfg.signingKey);
   const publicKey: KeyObject = createPublicKey(privateKey);
   const zone = cfg.zone.toLowerCase().replace(/^\.|\.$/g, '');
@@ -118,9 +107,8 @@ function createRelayEdgeHttp(
       return true;
     }
     if (path === TXT_PATH && (req.method === 'PUT' || req.method === 'DELETE')) {
-      const raw = req.headers.authorization ?? '';
-      const claims = verifyEdgeCredential(publicKey, raw.toLowerCase().startsWith('bearer ') ? raw.slice(7) : '');
-      if (!claims || !claims.host.endsWith(`.${zone}`)) {
+      const claims = verifyEdgeCredential(publicKey, bearerToken(req.headers.authorization));
+      if (!claims || !hostInZone(claims.host, zone)) {
         send(res, 401, { error: 'credential rejected' });
         return true;
       }

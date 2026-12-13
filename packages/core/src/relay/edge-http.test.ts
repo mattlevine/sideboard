@@ -32,7 +32,8 @@ async function relay() {
   };
   const cfg: RelayEdgeConfig = { zone: 'mcp.example.test', tunnelUrl: 'wss://edge.example.test/tunnel', signingKey, acmeDirectory: 'https://acme.example.test/dir', dns };
   const s = store;
-  server = createServer((req, res) => void relayEdgeHttp(cfg, s, () => {})(req, res).then((handled) => handled || res.writeHead(404).end()));
+  const handle = relayEdgeHttp(cfg, s, () => {});
+  server = createServer((req, res) => void handle(req, res).then((handled) => handled || res.writeHead(404).end()));
   await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const account = store.signIn({ issuer: 'github', subject: 'u1', email: 'a@example.test', emailVerified: true });

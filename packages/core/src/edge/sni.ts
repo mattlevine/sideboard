@@ -5,7 +5,7 @@
 export type SniResult = { status: 'need-more' } | { status: 'invalid' } | { status: 'ok'; host: string };
 
 /** A ClientHello larger than this is refused (real ones are a few KB). */
-export const MAX_CLIENT_HELLO_BYTES = 16 * 1024;
+const MAX_CLIENT_HELLO_BYTES = 16 * 1024;
 
 export function parseSni(buf: Buffer): SniResult {
   // Reassemble handshake bytes from consecutive TLS records.

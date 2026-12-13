@@ -85,7 +85,6 @@ async function main(): Promise<void> {
       else if (msg.type === 'deny') handle.auth.deny(msg.code);
       else if (msg.type === 'revoke') handle.auth.revokeGrant(msg.grantId);
       else if (msg.type === 'edge') onEdge(msg.session);
-      else if (msg.type === 'edge-off') onEdge(null);
     } catch (err) {
       log(err instanceof Error ? err.message : String(err));
     }

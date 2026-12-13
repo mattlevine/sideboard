@@ -1,7 +1,9 @@
-import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer } from 'node:http';
+import { createPublicKey } from 'node:crypto';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer as createNetServer, type AddressInfo, type Server as NetServer, type Socket } from 'node:net';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
+  bearerToken,
   decodeFrame,
   EDGE_DEAD_AFTER_MS,
   EDGE_PING_MS,
@@ -14,7 +16,7 @@ import {
   hostInZone,
   verifyEdgeCredential,
 } from './protocol.js';
-import { MAX_CLIENT_HELLO_BYTES, parseSni } from './sni.js';
+import { parseSni } from './sni.js';
 
 /**
  * The MCP edge: a public TCP listener (Fly raw TCP 443, `handlers = []`) that
@@ -58,7 +60,8 @@ export type EdgeHandle = {
   close(): Promise<void>;
 };
 
-type Stream = { socket: Socket; opened: boolean };
+/** `onOpened` is set until the Mac answers OPEN. */
+type Stream = { socket: Socket; onOpened?: () => void };
 
 type Tunnel = {
   host: string;
@@ -73,10 +76,8 @@ type Tunnel = {
 /** TLS fatal alert `unrecognized_name` (112): "no Mac is connected for this name". */
 const UNRECOGNIZED_NAME_ALERT = Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x70]);
 
-function bearer(req: IncomingMessage): string {
-  const raw = req.headers.authorization ?? '';
-  return raw.toLowerCase().startsWith('bearer ') ? raw.slice(7).trim() : '';
-}
+/** Pause a public socket while the tunnel holds this much unsent data. */
+const TUNNEL_HIGH_WATER = 1024 * 1024;
 
 export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
   const log = opts.log ?? (() => {});
@@ -86,6 +87,7 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
   const perMinute = opts.newStreamsPerMinute ?? 120;
   const maxAge = opts.maxTunnelAgeMs ?? 12 * 60 * 60 * 1000;
   const tunnels = new Map<string, Tunnel>();
+  const relayKey = createPublicKey(opts.relayPublicKey);
 
   const dropTunnel = (t: Tunnel, why: string) => {
     if (tunnels.get(t.host) === t) tunnels.delete(t.host);
@@ -110,7 +112,7 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
       socket.destroy();
       return;
     }
-    const claims = verifyEdgeCredential(opts.relayPublicKey, bearer(req));
+    const claims = verifyEdgeCredential(relayKey, bearerToken(req.headers.authorization));
     const host = claims ? hostInZone(claims.host, opts.zone) : null;
     if (!claims || !host) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
@@ -126,13 +128,14 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
       ws.on('ping', () => (t.lastPong = Date.now()));
       ws.on('message', (raw, isBinary) => {
         if (!isBinary) return;
-        const frame = decodeFrame(Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer));
+        const frame = decodeFrame(raw);
         if (!frame) return;
         const s = t.streams.get(frame.stream);
         if (!s) return;
         if (frame.type === FRAME_OPENED) {
-          s.opened = true;
-          s.socket.emit('sideboard-opened');
+          const opened = s.onOpened;
+          s.onOpened = undefined;
+          opened?.();
         } else if (frame.type === FRAME_DATA) {
           opts.onBytes?.(host, 'out', frame.payload, frame.stream);
           s.socket.write(frame.payload);
@@ -161,17 +164,15 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
   // --- Public TLS side ---------------------------------------------------
   const onConnection = (socket: Socket) => {
     socket.setNoDelay(true);
-    let buf = Buffer.alloc(0);
+    let hello = Buffer.alloc(0);
     const helloTimer = setTimeout(() => socket.destroy(), helloTimeoutMs);
     const refuse = () => {
       clearTimeout(helloTimer);
       socket.end(UNRECOGNIZED_NAME_ALERT);
-      socket.destroySoon?.();
     };
     const onHello = (chunk: Buffer) => {
-      buf = Buffer.concat([buf, chunk]);
-      if (buf.length > MAX_CLIENT_HELLO_BYTES) return refuse();
-      const sni = parseSni(buf);
+      hello = Buffer.concat([hello, chunk]);
+      const sni = parseSni(hello);
       if (sni.status === 'need-more') return;
       socket.off('data', onHello);
       socket.pause();
@@ -186,31 +187,26 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
       clearTimeout(helloTimer);
       const id = t.nextStream;
       t.nextStream = (t.nextStream % 0xfffffffe) + 1;
-      const stream: Stream = { socket, opened: false };
-      t.streams.set(id, stream);
-      const first = buf;
-      const openTimer = setTimeout(() => {
-        // An asleep Mac leaves a half-open tunnel: fail this one and the tunnel.
-        if (!stream.opened) dropTunnel(t, `no answer to OPEN within ${openTimeoutMs}ms`);
-      }, openTimeoutMs);
-      socket.once('sideboard-opened', () => {
-        clearTimeout(openTimer);
-        opts.onBytes?.(t.host, 'in', first, id);
-        t.ws.send(encodeFrame(FRAME_DATA, id, first));
-        socket.on('data', (data: Buffer) => {
-          opts.onBytes?.(t.host, 'in', data, id);
-          t.ws.send(encodeFrame(FRAME_DATA, id, data));
-          if (t.ws.bufferedAmount > 1024 * 1024) {
-            socket.pause();
-            const wait = setInterval(() => {
-              if (t.ws.bufferedAmount < 256 * 1024 || t.ws.readyState !== t.ws.OPEN) {
-                clearInterval(wait);
-                socket.resume();
-              }
-            }, 20);
-          }
-        });
-        socket.resume();
+      // An asleep Mac leaves a half-open tunnel: fail this one and the tunnel.
+      const openTimer = setTimeout(() => dropTunnel(t, `no answer to OPEN within ${openTimeoutMs}ms`), openTimeoutMs);
+      const forward = (data: Buffer) => {
+        opts.onBytes?.(t.host, 'in', data, id);
+        const frame = encodeFrame(FRAME_DATA, id, data);
+        if (t.ws.bufferedAmount < TUNNEL_HIGH_WATER) return t.ws.send(frame);
+        // Backpressure: hold this client until the tunnel has written the frame.
+        socket.pause();
+        t.ws.send(frame, () => socket.resume());
+      };
+      t.streams.set(id, {
+        socket,
+        onOpened: () => {
+          clearTimeout(openTimer);
+          const first = hello;
+          hello = Buffer.alloc(0); // the stream outlives the ClientHello
+          forward(first);
+          socket.on('data', forward);
+          socket.resume();
+        },
       });
       const end = () => {
         clearTimeout(openTimer);
@@ -224,7 +220,7 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
     socket.on('error', () => socket.destroy());
     socket.on('close', () => clearTimeout(helloTimer));
   };
-  const tlsServer: NetServer = createNetServer({ pauseOnConnect: false }, onConnection);
+  const tlsServer: NetServer = createNetServer(onConnection);
 
   const listen = (server: NetServer | HttpServer, port: number) =>
     new Promise<number>((resolve, reject) => {

@@ -1,3 +1,4 @@
+import type { EdgeSessionResponse } from '../../relay/edge-http.js';
 import type { ConnectorGrant, ConnectorScope, PendingAuthorization } from './connector-auth.js';
 
 /**
@@ -28,18 +29,8 @@ export type ConnectorGrantView = {
   lastUsedAt?: number;
 };
 
-/** What the parent got from the relay (`/mcp-edge/session`), passed to the child. */
-export type EdgeSessionView = {
-  host: string;
-  mcpUrl: string;
-  tunnelUrl: string;
-  acmeDirectory: string;
-  /** Short-lived; the parent sends a fresh one before it expires. */
-  credential: string;
-  expiresAt: number;
-  /** `https://relay…` for the ACME TXT request. */
-  relayOrigin: string;
-};
+/** What the parent got from the relay (`/mcp-edge/session`), plus where to reach it, passed to the child. */
+export type EdgeSessionView = EdgeSessionResponse & { relayOrigin: string };
 
 /** Settings → Remote → Assistants → Public address. */
 export type ConnectorEdgeStatus = {
@@ -58,8 +49,8 @@ export type ConnectorChildMessage =
   | { type: 'error'; message: string };
 
 export type ConnectorParentMessage =
-  | { type: 'edge'; session: EdgeSessionView }
-  | { type: 'edge-off' }
+  /** The public address's relay session, or null to turn it off. */
+  | { type: 'edge'; session: EdgeSessionView | null }
   | { type: 'approve'; code: string }
   | { type: 'deny'; code: string }
   | { type: 'revoke'; grantId: string };
