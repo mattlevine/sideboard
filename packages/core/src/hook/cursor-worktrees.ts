@@ -64,10 +64,12 @@ export async function runCursorWorktreeSetup(
     ? '.cursor/worktrees.json (worktree)'
     : '.cursor/worktrees.json (main repo)';
 
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    ROOT_WORKTREE_PATH: repoPath,
-  };
+  // Lazy: env-vars → workspaces → hook/settings imports this module.
+  const { applyProjectEnvironment } = await import('../store/env-vars.js');
+  const env = applyProjectEnvironment(
+    { ...process.env, ROOT_WORKTREE_PATH: repoPath },
+    repoPath,
+  );
   // Windows PowerShell form used in Cursor docs
   if (process.platform === 'win32') {
     env.ROOT_WORKTREE_PATH = repoPath;

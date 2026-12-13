@@ -144,6 +144,7 @@ describe('project env vars', () => {
       Object.fromEntries(TEST_KEYS.filter((k) => env[k] != null).map((k) => [k, env[k]]));
 
     it("gives a project's worktree its own keys and shared keys, not another project's", () => {
+      expect(projectNameForRepoPath(alphaWorktree)).toBe('alpha');
       expect(testKeys(projectChildEnv(alphaWorktree))).toEqual({
         SHARED_TEST: 'shared',
         ALPHA_TEST: 'a',

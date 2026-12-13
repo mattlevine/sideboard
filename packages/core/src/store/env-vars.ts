@@ -48,45 +48,51 @@ export function qualifyProjectEnvKey(prefix: string, key: string): string {
   return prefix + k;
 }
 
-export function projectNameForRepoPath(repoPath?: string | null): string | null {
-  const matched = matchRegisteredWorkspace(repoPath);
+type Workspaces = ReturnType<typeof listWorkspaces>;
+
+function registeredProjectName(workspaces: Workspaces, path?: string | null): string | null {
+  const matched = matchRegisteredWorkspace(path, workspaces);
   if (!matched) return null;
-  const found = listWorkspaces().find((w) => w.path.replace(/\/+$/, '') === matched);
+  const found = workspaces.find((w) => w.path.replace(/\/+$/, '') === matched);
   return found?.name?.trim() || null;
 }
 
-/** Project for a registered repo path, or for a linked worktree of one. */
-export function projectNameForPath(path?: string | null): string | null {
-  if (!path) return null;
+/** Project for a registered repo path, a path inside one, or a linked worktree of one. */
+export function projectNameForRepoPath(
+  repoPath?: string | null,
+  workspaces: Workspaces = listWorkspaces(),
+): string | null {
+  if (!repoPath) return null;
   return (
-    projectNameForRepoPath(path) ??
-    projectNameForRepoPath(primaryCheckoutFromLinkedWorktree(path))
+    registeredProjectName(workspaces, repoPath) ??
+    registeredProjectName(workspaces, primaryCheckoutFromLinkedWorktree(repoPath))
   );
 }
 
-function projectPrefixes(): Array<{ name: string; prefix: string }> {
-  return listWorkspaces()
+type ProjectPrefix = { name: string; prefix: string };
+
+function projectPrefixes(workspaces: Workspaces = listWorkspaces()): ProjectPrefix[] {
+  return workspaces
     .map((w) => ({ name: w.name.trim(), prefix: projectEnvPrefix(w.name) }))
     .filter((p) => p.name && p.prefix !== 'PROJECT_')
     .sort((a, b) => b.prefix.length - a.prefix.length);
 }
 
+/** The project whose prefix `key` carries (longest prefix wins); undefined for a shared key. */
+function envKeyOwner(prefixes: ProjectPrefix[], key: string): ProjectPrefix | undefined {
+  return prefixes.find((p) => key.startsWith(p.prefix));
+}
+
 export function classifyEnvKey(key: string): Omit<EnvKeyInfo, 'key'> {
-  const hit = projectPrefixes().find((p) => key.startsWith(p.prefix));
+  const hit = envKeyOwner(projectPrefixes(), key);
   if (!hit) return { scope: 'account' };
   return { scope: 'project', project: hit.name, prefix: hit.prefix };
 }
 
-/**
- * True for a saved key prefixed for a registered project other than
- * `projectName`. `null` (the app itself, Global chats) omits every project's keys.
- */
-export function otherProjectKeyFilter(projectName: string | null): (key: string) => boolean {
-  const prefixes = projectPrefixes();
-  return (key) => {
-    const hit = prefixes.find((p) => key.startsWith(p.prefix));
-    return Boolean(hit && hit.name !== projectName);
-  };
+/** True for a key prefixed for any registered project. */
+function projectKeyFilter(workspaces?: Workspaces): (key: string) => boolean {
+  const prefixes = projectPrefixes(workspaces);
+  return (key) => Boolean(envKeyOwner(prefixes, key));
 }
 
 /** Keys `applySharedAppEnvironment` filled per target, so a later call can take them back. */
@@ -94,9 +100,9 @@ const sharedFills = new WeakMap<NodeJS.ProcessEnv, Map<string, string>>();
 
 /**
  * Sideboard.app's own env: shared Settings → Environment keys only. Project
- * keys are added per spawn (`projectChildEnv`), so a child that inherits the
- * app env does not get them. A key this call filled earlier and that is now
- * deleted or project-scoped is removed (unless something else changed it).
+ * keys are added per spawn, so a child that inherits the app env does not get
+ * them. A key this call filled earlier and that is now deleted or
+ * project-scoped is removed (unless something else changed it).
  */
 export function applySharedAppEnvironment(
   target: NodeJS.ProcessEnv = process.env,
@@ -105,50 +111,49 @@ export function applySharedAppEnvironment(
   for (const [key, value] of sharedFills.get(target) ?? []) {
     if (target[key] === value) delete target[key];
   }
-  const omit = otherProjectKeyFilter(null);
-  const gaps = Object.keys(settings.environment).filter(
-    (key) => !omit(key) && !target[key],
+  const isProjectKey = projectKeyFilter();
+  const filled = new Map(
+    Object.entries(settings.environment).filter(
+      ([key, value]) => value && !isProjectKey(key) && !target[key],
+    ),
   );
-  applyAppEnvironment(target, settings, omit);
-  const filled = new Map<string, string>();
-  for (const key of gaps) {
-    const value = target[key];
-    if (value) filled.set(key, value);
-  }
+  applyAppEnvironment(target, settings, isProjectKey);
   sharedFills.set(target, filled);
   return target;
 }
 
 /**
- * Env for an agent, run script, or terminal whose worktree is `path`: host env,
- * shared keys, and the keys prefixed for that path's project. Other projects'
- * keys are left out. An unregistered path or a Global chat gets shared keys only.
- */
-export function projectChildEnv(
-  path: string | null | undefined,
-  extra?: Record<string, string | undefined>,
-): NodeJS.ProcessEnv {
-  return childEnvWithAppSettings(extra, otherProjectKeyFilter(projectNameForPath(path)));
-}
-
-/**
- * Fill the keys prefixed for `path`'s project into an env built from the app
- * env (which already has the shared keys). Gaps only: a shell value wins.
+ * Fill the keys prefixed for `path`'s project (a repo path, or a linked
+ * worktree of one) into an env that already has the shared keys. Gaps only:
+ * a shell value wins. Other projects' keys are never added.
  */
 export function applyProjectEnvironment(
   target: NodeJS.ProcessEnv,
   path: string | null | undefined,
   settings: AppSettings = loadAppSettings(),
+  workspaces: Workspaces = listWorkspaces(),
 ): NodeJS.ProcessEnv {
-  const name = projectNameForPath(path);
+  const name = projectNameForRepoPath(path, workspaces);
   if (!name) return target;
-  const prefix = projectEnvPrefix(name);
-  const omit = otherProjectKeyFilter(name);
+  const prefixes = projectPrefixes(workspaces);
   for (const [key, value] of Object.entries(settings.environment)) {
-    if (!value || !key.startsWith(prefix) || omit(key)) continue;
-    if (!target[key]) target[key] = value;
+    if (!value || envKeyOwner(prefixes, key)?.name !== name || target[key]) continue;
+    target[key] = value;
   }
   return target;
+}
+
+/**
+ * Env for an agent whose worktree is `path`: host env, shared keys, and that
+ * path's project keys. A Global chat or an unregistered path gets shared keys only.
+ */
+export function projectChildEnv(
+  path: string | null | undefined,
+  extra?: Record<string, string | undefined>,
+): NodeJS.ProcessEnv {
+  const workspaces = listWorkspaces();
+  const env = childEnvWithAppSettings(extra, projectKeyFilter(workspaces));
+  return applyProjectEnvironment(env, path, loadAppSettings(), workspaces);
 }
 
 export function listEnvKeys(): EnvKeyInfo[] {

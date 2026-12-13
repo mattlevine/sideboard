@@ -318,6 +318,8 @@ export function buildWorkspaceScriptEnv(
   }
 
   applyWorktreePkgCacheEnv(env, opts.worktreePath);
+  // The app env holds shared Settings → Environment keys; add this project's.
+  applyProjectEnvironment(env, opts.repoPath);
   return env;
 }
 
@@ -435,8 +437,6 @@ async function spawnWorkspaceScript(
     },
     loginEnv,
   );
-  // The app env holds shared Settings → Environment keys; add this project's.
-  applyProjectEnvironment(env, opts.repoPath);
   // Setup / run scripts often git fetch; they must not pop Keychain on Slack turns.
   try {
     mergeAgentGitAuthEnv(

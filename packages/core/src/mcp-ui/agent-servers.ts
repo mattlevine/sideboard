@@ -21,7 +21,8 @@ import type { McpAppAgent } from './app-agents.js';
  *
  * `${env:…}` / `{env:…}` / `bearer_token_env_var` resolve against the env an
  * agent turn spawns with (`projectChildEnv`: host env + Settings →
- * Environment for that worktree's project), so a card authenticates the way the agent's own call did.
+ * Environment for that worktree's project), so a card authenticates the way
+ * the agent's own call did.
  */
 
 type Entry = Record<string, unknown>;

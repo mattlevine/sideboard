@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { lastAssistantMessageText } from '../agents/message-parts.js';
 import { getPrCiChecks } from '../git/worktree.js';
 import { REVIEW_TAB_TITLE } from '../review/review-write-gate.js';
+import { applyProjectEnvironment } from '../store/env-vars.js';
 import { readThread } from '../store/thread-store.js';
 import type { PrCheckRun, ThreadMessage } from '../types/thread.js';
 import {
@@ -391,18 +392,15 @@ function pickDifferentHarnessReview(
   return sameHarness ?? failing;
 }
 
-/** Run `command` with /bin/sh in `cwd`. Exit 0 is ok. */
-export function runOrderCommandCheck(input: {
-  command: string;
-  cwd: string;
-}): OrderCheckResult {
+/** Run `command` with /bin/sh in `cwd`, with that worktree's project env keys. Exit 0 is ok. */
+export function runOrderCommandCheck(input: { command: string; cwd: string }): OrderCheckResult {
   const command = input.command.trim();
   if (!command) return { ok: true };
   const result = spawnSync('/bin/sh', ['-c', command], {
     cwd: input.cwd,
     encoding: 'utf8',
     timeout: 120_000,
-    env: process.env,
+    env: applyProjectEnvironment({ ...process.env }, input.cwd),
   });
   if (result.error) return { ok: false, reason: result.error.message };
   if (result.status === 0) return { ok: true };
