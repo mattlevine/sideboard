@@ -8,11 +8,11 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 })(window,document,'script','dataLayer','GTM-WHGVCBFR');</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sideboard — every coding agent on your Mac, on one board</title>
-<meta name="description" content="Run Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor) side by side on your Mac, each task in its own git worktree. One board for every agent, an agent that manages the others, and a phone app to check in. Your code stays on your Mac. Open source.">
+<title>Sideboard — oversee more coding agents with less of your attention</title>
+<meta name="description" content="For the coding agents on your Mac: Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor). A lead agent reads, checks, and triages the whole fleet, so you see only the decisions, with proof attached. Open source.">
 <link rel="canonical" href="https://www.sideboard.build/">
-<meta property="og:title" content="Sideboard — every coding agent on your Mac, on one board">
-<meta property="og:description" content="Conductor started moving agent orchestration into a paid cloud, so we built a local one. Every coding agent on your Mac, on one board. Open source.">
+<meta property="og:title" content="Sideboard — oversee more coding agents with less of your attention">
+<meta property="og:description" content="A lead agent reads, checks, and triages your Claude Code, Codex, OpenCode, and Grok Build agents, so you see only the decisions, with proof attached. Open source.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Sideboard">
 <meta property="og:locale" content="en_US">
@@ -22,13 +22,13 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta property="og:image:width" content="2718">
 <meta property="og:image:height" content="1676">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Sideboard — every coding agent on your Mac, on one board">
-<meta name="twitter:description" content="Conductor started moving agent orchestration into a paid cloud, so we built a local one. Every coding agent on your Mac, on one board. Open source.">
+<meta name="twitter:title" content="Sideboard — oversee more coding agents with less of your attention">
+<meta name="twitter:description" content="A lead agent reads, checks, and triages your Claude Code, Codex, OpenCode, and Grok Build agents, so you see only the decisions, with proof attached. Open source.">
 <meta name="twitter:image" content="https://www.sideboard.build/board.png">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="/favicon.png">
 <link rel="apple-touch-icon" href="/favicon.png">
-<link rel="stylesheet" href="/styles.css?v=20261106-1">
+<link rel="stylesheet" href="/styles.css?v=20261212-1">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -58,7 +58,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       "url": "https://www.sideboard.build/",
       "downloadUrl": "https://download.sideboard.build/Sideboard-latest-arm64.dmg",
       "image": "https://www.sideboard.build/board.png",
-      "description": "An agent development environment (ADE) for your Mac. Run Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor) side by side, each task in its own git worktree. One board for every agent, an agent that manages the others, and a phone app to check in. Your code stays on your Mac.",
+      "description": "An agent development environment (ADE) designed for cognitive ergonomics. For the coding agents on your Mac: Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor). A lead agent reads each worker's diff, checks its claims against CI and the code, and triages the fleet, so you see only the decisions, with before and after captures attached. An autonomy dial sets what it does alone and where it asks first.",
       "license": "https://www.apache.org/licenses/LICENSE-2.0",
       "offers": {
         "@type": "Offer",
@@ -74,7 +74,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           "name": "How is this different from Conductor?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Conductor is joining Meta (announced November 4, 2026). The Mac app is a board around local worktrees. The iOS app can drive those local workspaces: it is experimental, and both devices sign in to the same Conductor account. Conductor Cloud is the sandbox product. A shutdown of Cloud was announced with the acquisition and withdrawn on November 13. Sideboard keeps orchestration on this machine: MCP, a kanban, a phone app to the Mac, and a CLI."
+            "text": "Conductor is joining Meta (announced November 4, 2026). The Mac app is a board around local worktrees. The iOS app can drive those local workspaces: it is experimental, and both devices sign in to the same Conductor account. Conductor Cloud is the sandbox product. A shutdown of Cloud was announced with the acquisition and withdrawn on November 13. Sideboard puts a lead agent over every harness on the Mac: it reads diffs, checks workers' claims against CI and the code, and brings you only the decisions, on the desktop or the phone."
           }
         },
         {
@@ -82,7 +82,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           "name": "How is this different from Orca?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Grok Build. attach drops you back into the same agent session in your terminal."
+            "text": "Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac, without design mode or an embedded browser. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Grok Build. attach drops you back into the same agent session in your terminal."
           }
         },
         {
@@ -150,9 +150,10 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 </header>
 
 <section class="hero wrap">
-  <span class="eyebrow">Local-first · Apache-2.0 · Bring your own subscriptions</span>
-  <h1>Every coding agent on your Mac, on one board.</h1>
-  <p class="lede">When Conductor started moving agent orchestration into a paid cloud, we built a local one. Run Claude Code, Codex, OpenCode, and Grok Build side by side, each task in its own git worktree. Watch them all on one board, let an agent manage the rest, and check in from your phone. Your code stays on your Mac.</p>
+  <span class="eyebrow">Open source · Apache-2.0 · Bring your own subscriptions</span>
+  <h1>Oversee more coding agents with less of your attention.</h1>
+  <p class="lede">For the coding agents on your Mac: Claude Code, Codex, OpenCode and Grok Build. A lead agent reads, checks, and triages the whole fleet, so you see only the decisions, with proof attached.</p>
+  <!-- TODO(person): number from real use — how many agents one person oversees this way before it stops being calm. Leave out until a real figure exists. -->
   <div class="cta-row">
     <a class="btn btn-primary btn-lg" href="https://download.sideboard.build/Sideboard-latest-arm64.dmg">
       <svg class="btn-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -163,6 +164,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       GitHub
     </a>
   </div>
+  <p class="category">An agent development environment designed for cognitive ergonomics.</p>
   <p class="fine">Apple Silicon · auto-updating · CLI and MCP run without the app</p>
 </section>
 
@@ -183,7 +185,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 
 <section class="section phone-features wrap">
   <h2>Your phone, to your Mac.</h2>
-  <p class="sub">Install the iPhone app, pair it from Settings → Remote, then pick a desktop. The phone reaches the agents already running there: the thread, the diff, and the question when one needs you.</p>
+  <p class="sub">Install the iPhone app, pair it from Settings → Remote, then pick a desktop. The phone reaches the agents already running there: the thread, the diff, the before and after captures, and the question when one needs you.</p>
   <div class="cta-row">
     <a class="btn btn-primary" href="https://testflight.apple.com/join/6z5pHbqc">Install on iPhone</a>
   </div>
@@ -224,16 +226,34 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 </section>
 
 <section id="product" class="section wrap">
-  <h2>Your fleet, agentified.</h2>
-  <p class="sub">Worktrees are the shared primitive. Sideboard is the layer above them: a board you can see, an orchestrator an agent can drive, and remotes so you are not trapped in one window.</p>
+  <h2>The lead reads. You decide.</h2>
+  <p class="sub">Every agent you add is more to read: diffs, CI runs, review comments, and a worker saying it is done. The lead agent does that reading and checking across every harness. What reaches you is a decision with its evidence.</p>
   <div class="tabs" role="tablist" aria-label="Product surfaces">
-    <button type="button" class="is-on" data-tab="board" role="tab" aria-selected="true">Board</button>
+    <button type="button" class="is-on" data-tab="lead" role="tab" aria-selected="true">Lead agent</button>
+    <button type="button" data-tab="board" role="tab" aria-selected="false">Board</button>
     <button type="button" data-tab="orchestrate" role="tab" aria-selected="false">Orchestration</button>
     <button type="button" data-tab="phone" role="tab" aria-selected="false">Phone</button>
     <button type="button" data-tab="anywhere" role="tab" aria-selected="false">CLI &amp; MCP</button>
     <button type="button" data-tab="worktree" role="tab" aria-selected="false">Worktree</button>
   </div>
-  <div class="panel" data-panel="board">
+  <div class="panel" data-panel="lead">
+    <div class="panel-grid">
+      <div>
+        <span class="kicker">Oversight</span>
+        <h3>A lead agent that does the checking</h3>
+        <p>The lead reads each worker's diff and checks its "done" against CI and the code. A different agent reviews the change, and the lead sends back only the findings that hold up. What is left reaches you in Needs you, with before and after captures in Proof, on the desktop and the phone.</p>
+        <p>The autonomy dial sets how much it settles alone. Per project, merges, posts, deploys, and image uploads are ask, allow, or never. Every kind starts at ask.</p>
+      </div>
+      <div class="mock mock-chat" aria-hidden="true">
+        <div class="mock-row"><b>lead</b> api-auth says done</div>
+        <div class="mock-row dim">read_diff · +182 −9 · CI green</div>
+        <div class="mock-row dim">review · 2 findings, 1 holds → sent back</div>
+        <div class="mock-row">Proof · before / after · settings pane</div>
+        <div class="mock-row ok">→ Needs you: merge api-auth? (dial: ask)</div>
+      </div>
+    </div>
+  </div>
+  <div class="panel" data-panel="board" hidden>
     <div class="panel-grid">
       <div>
         <span class="kicker">Kanban</span>
@@ -266,7 +286,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       <div>
         <span class="kicker">Remote</span>
         <h3>Your phone, to your Mac</h3>
-        <p>Install the <a href="https://testflight.apple.com/join/6z5pHbqc">iPhone app from TestFlight</a>, then pair it from Settings → Remote. It lists every Mac you have paired and you choose which desktop to open. Quit the window and leave <code>sideboard serve</code> running if you still want the phone and automations. Agents, repos, and secrets stay on that machine. A chat that is waiting on you shows Needs you.</p>
+        <p>Install the <a href="https://testflight.apple.com/join/6z5pHbqc">iPhone app from TestFlight</a>, then pair it from Settings → Remote. It lists every Mac you have paired and you choose which desktop to open. Quit the window and leave <code>sideboard serve</code> running if you still want the phone and automations. Needs you and Proof are there, so you can approve or send back a change without the laptop.</p>
       </div>
       <div class="phone-pair">
         <img src="phone/chat.png?v=8" width="1206" height="2622" alt="Phone chat on api-auth, with the reconnect patch in the thread">
@@ -309,9 +329,9 @@ sideboard land &lt;thread&gt;</pre>
   <div class="wrap origin-grid">
     <div>
       <span class="kicker">Why it exists</span>
-      <h2>Started as a local port. Kept the rest on this machine.</h2>
-      <p class="sub">When Conductor started moving the interesting part of a worktree board into a paid cloud, Sideboard began as an open port of the local loop. Then came the pieces that still belong on this Mac: an orchestration tier, a kanban of the fleet, a phone app so you can reach it from somewhere else, and CLI / MCP so other systems can drive it — without moving the repo off the network you already sit on.</p>
-      <p class="sub"><a href="https://www.conductor.build/">Conductor</a>, now part of Meta, is the Mac board. Its iOS app can drive local workspaces (experimental, same Conductor account). <a href="https://www.onorca.dev/">Orca</a> is an agent development environment (an ADE) with an embedded terminal, browser, and design mode, and it has an orchestration CLI. <a href="https://paradev.com">Paradev</a> (formerly Superset) is the same worktree shape, with a hosted MCP that signs in to an org. The Codex app, Claude Code Remote Control, and Claude Duet each drive one vendor's harness. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share a checkout, and <code>attach</code> returns to the harness session.</p>
+      <h2>Started as a local port. Became a way to oversee the fleet.</h2>
+      <p class="sub">When Conductor started moving agent orchestration into a paid cloud, we built a local one. Running more agents at once showed the real limit: not where they run, but how much of their work one person can follow. So Sideboard put a lead agent between the fleet and you, and built the rest around what should reach you and what should not.</p>
+      <p class="sub"><a href="https://www.conductor.build/">Conductor</a>, now part of Meta, is the Mac board. Its iOS app can drive local workspaces (experimental, same Conductor account). <a href="https://www.onorca.dev/">Orca</a> is an agent development environment (an ADE) with an embedded terminal, browser, and design mode, and it has an orchestration CLI. <a href="https://paradev.com">Paradev</a> (formerly Superset) is the same worktree shape, with a hosted MCP that signs in to an org. The Codex app, Claude Code Remote Control, and Claude Duet each drive one vendor's harness. Boards are common now. Sideboard's difference is the lead agent that does the reading and checking across every harness, the autonomy dial that says what it settles alone, and proof on the decisions that reach you. Several chats share a checkout, and <code>attach</code> returns to the harness session.</p>
     </div>
     <table class="compare">
       <thead>
@@ -323,39 +343,39 @@ sideboard land &lt;thread&gt;</pre>
       </thead>
       <tbody>
         <tr>
-          <td>Run N agents in isolated worktrees</td>
-          <td>Conductor, Orca, Paradev</td>
-          <td>Yes — on this Mac</td>
+          <td>What reaches you</td>
+          <td>Every agent's chat, terminal, and notification</td>
+          <td>Needs you: only the decisions, each with its reason</td>
         </tr>
         <tr>
-          <td>Orchestrate the fleet, agent-visible</td>
-          <td>Orca’s CLI, or a hosted MCP</td>
-          <td>MCP + global board, local</td>
+          <td>Who checks a worker's "done"</td>
+          <td>You, reading the diff and the CI run</td>
+          <td>The lead, against CI and the code, before it reaches you</td>
         </tr>
         <tr>
-          <td>Reach it from other systems</td>
-          <td>Product app, or cloud MCP</td>
-          <td>CLI, MCP, phone to this Mac</td>
+          <td>Review findings</td>
+          <td>Paste a bot's comments back to the agent</td>
+          <td>The lead checks each one. Only the ones that hold go back</td>
         </tr>
         <tr>
-          <td>Reach it from your phone</td>
-          <td>Conductor iOS, Codex app, or Claude Code Remote Control</td>
-          <td>Pair the phone, pick the Mac</td>
+          <td>Evidence for a UI change</td>
+          <td>Check out the branch and run it</td>
+          <td>Before and after captures in Proof, desktop and phone</td>
         </tr>
         <tr>
-          <td>Keep going when you step away</td>
-          <td>Always-on sandbox</td>
-          <td>A connected phone keeps this Mac awake</td>
+          <td>How much you hand over</td>
+          <td>A permission mode per tool, per harness</td>
+          <td>The autonomy dial: ask, allow, or never for merge, post, deploy</td>
+        </tr>
+        <tr>
+          <td>Across harnesses</td>
+          <td>One vendor's agents per app</td>
+          <td>One lead over Claude Code, Codex, OpenCode, Grok Build</td>
         </tr>
         <tr>
           <td>Drop into the native CLI</td>
           <td>Weak, or one-way</td>
           <td><code>attach</code> keeps the session</td>
-        </tr>
-        <tr>
-          <td>Bring existing worktrees in</td>
-          <td>Stuck, or start over</td>
-          <td><code>adopt</code> + Conductor import</td>
         </tr>
       </tbody>
     </table>
@@ -376,7 +396,7 @@ sideboard land &lt;thread&gt;</pre>
     </div>
     <div class="card">
       <h3>Phone</h3>
-      <p><a href="https://testflight.apple.com/join/6z5pHbqc">Install from TestFlight</a>, pair from Settings → Remote, then pick Work or Personal. Agents never leave that Mac.</p>
+      <p><a href="https://testflight.apple.com/join/6z5pHbqc">Install from TestFlight</a>, pair from Settings → Remote, then pick Work or Personal. Needs you, Proof, and the diff are on the phone.</p>
     </div>
     <div class="card">
       <h3>Slack</h3>
@@ -398,11 +418,11 @@ sideboard land &lt;thread&gt;</pre>
   <div class="faq-list">
     <details open>
       <summary>How is this different from Conductor?</summary>
-      <p>Conductor is joining Meta (announced November 4, 2026). The Mac app is a board around local worktrees. The iOS app can drive those local workspaces: it is experimental, and both devices sign in to the same Conductor account. Conductor Cloud is the sandbox product. A shutdown of Cloud was announced with the acquisition and withdrawn on November 13. Sideboard keeps orchestration on this machine: MCP, a kanban, a phone app to the Mac, and a CLI.</p>
+      <p>Conductor is joining Meta (announced November 4, 2026). The Mac app is a board around local worktrees. The iOS app can drive those local workspaces: it is experimental, and both devices sign in to the same Conductor account. Conductor Cloud is the sandbox product. A shutdown of Cloud was announced with the acquisition and withdrawn on November 13. Sideboard puts a lead agent over every harness on the Mac: it reads diffs, checks workers' claims against CI and the code, and brings you only the decisions, on the desktop or the phone.</p>
     </details>
     <details>
       <summary>How is this different from Orca?</summary>
-      <p>Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Grok Build. <code>attach</code> drops you back into the same agent session in your terminal.</p>
+      <p>Orca is an agent development environment — terminals, embedded browser, design mode, many CLI agents, a mobile companion, and Windows and Linux. It also has an orchestration CLI. Sideboard is an ADE whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac, without design mode or an embedded browser. Several chats share one checkout, and one board covers Claude Code, Codex, OpenCode, and Grok Build. <code>attach</code> drops you back into the same agent session in your terminal.</p>
     </details>
     <details>
       <summary>How is this different from Paradev?</summary>
@@ -434,13 +454,13 @@ sideboard land &lt;thread&gt;</pre>
 <section class="wrap split-fit">
   <div class="card">
     <h3>It fits if…</h3>
-    <p>You already run several local CLI agents on a Mac and you want an orchestrator you can see, an agent can drive, and a phone app, MCP, or the CLI can reach. Extra fit when the agent produces structured content or HTML that should sit next to the diff.</p>
+    <p>You run several coding agents at once and the bottleneck is you: reading their output, checking their claims, and deciding what ships. Sideboard takes the reading and the checking and leaves you the deciding. Apple Silicon Macs only. If you run one agent at a time and read every diff yourself, the harness on its own is simpler.</p>
   </div>
 </section>
 
 <section class="wrap">
   <div class="end-cta">
-    <h2>Put the orchestration tier on your own machine.</h2>
+    <h2>Spend your attention on the decisions.</h2>
     <div class="cta-row">
       <a class="btn btn-primary btn-lg" href="https://download.sideboard.build/Sideboard-latest-arm64.dmg">Download for Mac</a>
       <a class="btn btn-ghost btn-lg" href="/docs/">Read the docs</a>

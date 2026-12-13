@@ -1,6 +1,8 @@
 # Sideboard content brand guide for rewriting sideboard.build
 
-**Audience of this guide:** an AI agent that rewrites the whole site. **Audience of the site:** Local Fleet Developers and Engineering Leads. The security lead is a second reader on the Boundary page.
+**Audience of this guide:** an AI agent that rewrites the whole site. **Audience of the site:** developers and engineering leads who run several coding agents at once and have become the bottleneck: reading the output, checking the claims, deciding what ships. The security lead is a second reader on the Boundary page.
+
+**Repositioned 2026-12-12 by the owner.** The pitch is oversight, not location. Sideboard is "my tool that I use to allow my brain to have the most cognitive oversight of what's going on as possible, without overwhelming me." Section 2's positioning, line, and category, and the rules in "Positioning rules" below, replace the earlier local-first pitch. Where an older line in this guide still sells "local", the Positioning rules win.
 
 ## 1. Read this first
 - The reader is the hero on every page. Sideboard is the guide and enters as the mentor from the board section onward.
@@ -9,23 +11,33 @@
 - Where a rule below clashes with your instinct, follow the rule.
 - Every claim must appear in the Claims ledger (section 5) as allowed. If it is not there, leave it out and list it in your Missing note.
 
+## Positioning rules (2026-12-12)
+1. **Lead with oversight.** The differentiator is the lead agent taking over the oversight work: it reads the diffs, checks workers' claims against CI and the code, triages, and shows the person only verified decisions with proof (before and after captures). It works across every harness. The autonomy dial is how the person chooses what it does alone and where it asks first (merges, posts, deploys, image uploads). Needs you, Proof (desktop and phone), and checked review findings are the supporting features.
+2. **"Local" is a descriptor, never a benefit.** "Your code stays on your Mac", "compute stays here", "always this Mac", "without leaving your machine" and similar lines are not selling points: every local tool (Conductor, Orca, Cursor, Claude Code, the Codex app) can say them. Keep "on your Mac" only where it says what the product is ("for the coding agents on your Mac"). Put where-it-runs facts in setup, privacy, the Boundary page, and a plain "Where it runs" line in comparisons, never in a headline, a lede, or a comparison row of their own.
+3. **"One board for every agent" is a feature, not the pitch.** GitHub Agent HQ calls its view "mission control", Antigravity 2.0 calls its desktop app a "command center", and Cursor has an Agents window. Mention the board as a feature after the lead agent.
+4. **Cognitive ergonomics is the design principle, not a headline.** Use it only in the category line ("An agent development environment designed for cognitive ergonomics.") and in prose that explains a design choice. Never put it in an `<h1>`, a page title, or a social card title.
+5. **No invented numbers.** A figure such as how many agents one person can oversee before overload appears only once it comes from real use. Until then, leave a marked `TODO(person): number from real use` in the draft, never a guess.
+6. **The origin is history.** Conductor moving orchestration into a paid cloud is why Sideboard started. It goes below the hero (README "Why it exists", the Home origin section), not in the hero or the lede.
+
 ## 2. Story
-**Theme:** Control. This is a recommendation from the saved Brand Story, and the owner may challenge it.
+**Theme:** Oversight without overload. Set by the owner on 2026-12-12 (it replaces Control).
 
-**Master ABT, held word for word. Do not reword it.**
-> You run several coding agents on your Mac, often inside a corporate network, and want to see and steer all of them at a glance, and if your whole fleet showed up on one board that never left your network, then you could steer every task without hopping between terminals or uploading a thing.
+**Master ABT, held word for word. Do not reword it.** (Rewritten 2026-12-12 for the oversight positioning.)
+> You run several coding agents at once (Claude Code, Codex, OpenCode, Grok Build) and want them to do more of the work, and if one place told you only what needs a decision, with the evidence, then you could run more of them without losing track.
 >
-> But you feel scattered and shut out, because each agent lives in its own terminal with nothing showing which ones are working, stuck or waiting on you, and cloud agent workspaces ask your code and secrets to leave your network before they will work.
+> But every agent you add is more to read, because each one hands you its diffs, its CI runs, its review comments, and a "done" you have to check yourself, so your attention runs out before the agents do.
 >
-> Imagine the calm you'll feel watching every agent move from New to Merged on one board, because Sideboard gives each its own git worktree and keeps your agents, repos and secrets on your own Mac, where you can steer the fleet from your desk, your phone or the CLI.
+> Imagine running more agents with less of your attention, because Sideboard's lead agent reads, checks, and triages the whole fleet and brings you only the decisions, with proof attached, while the autonomy dial says what it may settle alone.
 
-**Positioning (quote exactly):** "For developers and engineering leads who run coding agents on their own Mac, Sideboard is the only local-first, open-source fleet orchestrator that keeps your agents, repos and secrets on your own network, unlike cloud sandboxes that ask you to rent the control room."
+**Positioning (quote exactly):** "For developers and engineering leads who run several coding agents at once, Sideboard is an agent development environment designed for cognitive ergonomics: a lead agent reads, checks, and triages the whole fleet across every harness, so you see only the decisions, with proof attached, and you choose what it settles alone."
 
-**Category:** Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP), without design mode, an embedded browser, or moving compute off this machine. Prefer ADE or agent development environment when naming what Sideboard is; do not use "agent IDE" as the primary category name. Do not write that Sideboard is not an ADE, and do not say it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview. The category is for positioning and for readers past the first screen. It is not opening copy: see Plain words first in section 4.
+**Category:** Sideboard is an ADE (agent development environment) designed for cognitive ergonomics. The category line, word for word, is "An agent development environment designed for cognitive ergonomics." Its parts: a lead agent that does the oversight, Needs you, Proof, checked review findings, and the autonomy dial, over a file editor, a terminal, and a URL preview on the desktop, a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Prefer ADE or agent development environment when naming what Sideboard is; do not use "agent IDE" as the primary category name. Do not write that Sideboard is not an ADE, and do not say it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview. The category line sits lower on the first screen, under the lede and the call to action, never in the headline. Other uses of ADE follow Plain words first in section 4.
 
-**Line:** "Orchestrate your coding agents without leaving your machine."
+**Line (the headline):** "Oversee more coding agents with less of your attention."
 
-**Purpose:** Sideboard exists to help developers who work beside AI agents feel in command of their own desk.
+**Subhead:** "For the coding agents on your Mac: Claude Code, Codex, OpenCode and Grok Build. A lead agent reads, checks, and triages the whole fleet, so you see only the decisions, with proof attached."
+
+**Purpose:** Sideboard exists to give a developer the most oversight of a fleet of coding agents that one mind can hold, without overwhelming it.
 
 **Emotional promise:** Composed. Supporting feelings are Sheltered and Unhurried.
 
@@ -33,15 +45,15 @@
 
 | Step | What it says | Lands on |
 |---|---|---|
-| 1 Backstory | The Cloud Move: the board that began to order the fleet started moving into a paid cloud. Sideboard began as the open, local answer. | Home hero lede, one line (claim 11). README top. Why local (opening). |
-| 2 Heroes | You run several agents on your own Mac and are accountable for where your code goes. | Home hero. "You" voice on every page. |
-| 3 Stakes | You want calm. You fear a stuck agent going unnoticed, and not being able to tell your security lead what leaves the machine. | Home. Boundary. |
-| 4 Disruption | Agents multiplied faster than any way to see them, then the board started moving to a paid cloud. | Home (one beat). Why local. |
-| 5 Antagonist | The Rented Control Plane. Its forms are terminal sprawl and the upload wall. | Why local (named). Boundary (upload wall). Home (terminal sprawl, one beat). |
-| 6 Mentor | Sideboard sets the order, keeps what is sensitive home, and names its enemy calmly. | Home. How it works. |
-| 7 Journey | From hopping between terminals to a Board running New, Draft, Review, Approved, Merged. | How it works. Get started. |
-| 8 Victory | You see the whole fleet and can say what leaves the machine. Write it as the reader's outcome, not a feature list. | Boundary (close). Home (close). |
-| 9 Moral | Closing line of each page, one per page: "A fleet you can see is a fleet you can command." "A boundary anyone can read is a boundary you can trust." "The control room should live where the work does." | Last line of Home or How it works, Boundary, and Why local. |
+| 1 Backstory | The Cloud Move: the board that began to order the fleet started moving into a paid cloud. Sideboard began as the open, local answer, then became a way to oversee the fleet. History, not the pitch. | Home origin section, below the hero (claim 11). README "Why it exists". Why local (opening). |
+| 2 Heroes | You run several coding agents at once and you are the one who decides what ships. | Home hero. "You" voice on every page. |
+| 3 Stakes | You want calm. You fear a "done" that was not done, a stuck agent going unnoticed, and a day spent reading output instead of deciding. | Home. Boundary (what leaves the machine). |
+| 4 Disruption | Agents multiplied faster than one person can read their work. | Home (one beat). |
+| 5 Antagonist | On Home: every agent's output landing on you, unread and unchecked. Describe it plainly; do not name it. The Rented Control Plane stays the named enemy only on Why local, and the upload wall only on Boundary. | Home (one beat). Why local (named). Boundary (upload wall). |
+| 6 Mentor | Sideboard's lead agent reads and checks for you, shows its evidence, and asks before what you reserved. | Home. How it works. |
+| 7 Journey | From reading every chat to answering Needs you: the lead checks, Proof shows the change, you approve or send back, and the dial grows as trust does. | How it works. Get started. |
+| 8 Victory | You run more agents and spend your attention only on decisions. Write it as the reader's outcome, not a feature list. | Home (close). Boundary (close). |
+| 9 Moral | Closing line of each page, one per page: "Spend your attention on the decisions." (Home) "A boundary anyone can read is a boundary you can trust." "The control room should live where the work does." | Last line of Home or How it works, Boundary, and Why local. |
 | 10 Ritual | Open the Board, review the diff, approve, merge. Run the fit test, then install. | Fit test. Get started call to action on every page. |
 
 ## 3. Voice
@@ -75,19 +87,23 @@
 - **Board:** capitalised when it names the Sideboard board.
 - **Grok Build:** the agent formerly called Cursor (renamed 2026-11-30). Use Grok Build in copy. Add "(formerly Cursor)" once per page where a reader may still know the old name, such as a meta description or an FAQ. Code identifiers (`@cursor/sdk`, `CURSOR_API_KEY`, the `cursor` agent kind) keep their names, and Cursor stays the name of the sign-in and git host (Origin).
 - **The Rented Control Plane:** always capitalised. Name it once per page.
-- **ADE** (agent development environment; also agentic development environment): the category. Sideboard is one. Its wedge is the orchestration tier. Prefer ADE or agent development environment when naming what Sideboard is. Do not use "agent IDE" as the primary category name.
-- **orchestration wedge:** the shape inside that category. A file editor, a terminal, and a URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Each task gets its own git worktree, and several agents can share it. Compute stays on this Mac. The desktop has a file editor, a terminal, and a URL preview. `attach` drops you back into the same agent session in your terminal.
+- **ADE** (agent development environment; also agentic development environment): the category. Sideboard is one, designed for cognitive ergonomics. Prefer ADE or agent development environment when naming what Sideboard is. Do not use "agent IDE" as the primary category name.
+- **cognitive ergonomics:** the design principle: as much oversight of the fleet as one mind can hold, without overwhelming it. It appears in the category line and in prose that explains a design choice, never in a headline (Positioning rules, rule 4).
+- **lead agent** (or "the lead"): the one standing agent per person that reads, checks, triages, and reports. Lowercase, as in the app's docs. Name it before any other feature.
+- **Needs you, Proof:** capitalised as in the app. Needs you is the list of decisions waiting on the person. Proof is the before and after captures of the window under test, on the desktop and the phone, with Approve and Send back.
+- **autonomy dial:** lowercase. Per project and per kind (merge, post, deploy, image upload): ask, allow, or never. Every kind starts at ask.
+- **orchestration wedge:** the older name for the shape inside the category. Use it only in docs that already carry it. A file editor, a terminal, and a URL preview on the desktop, a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Each task gets its own git worktree, and several agents can share it. Agents run on this Mac (a descriptor, not a benefit). `attach` drops you back into the same agent session in your terminal.
 
-**Plain words first.** These terms are accurate but insider. Keep them out of the first screen, page titles, social cards, and the top of the README. Use them in comparisons, the FAQ, and docs.
+**Plain words first.** These terms are accurate but insider. Keep them out of the headline, the lede, page titles, and social card titles. The one exception is the category line, word for word, lower on the first screen and at the top of the README. Use the rest in comparisons, the FAQ, and docs.
 
 | Insider | Plain |
 |---|---|
-| ADE, agent development environment | leave it off the first screen; name the category lower down |
+| ADE, agent development environment | only in the category line on the first screen; name it freely lower down |
 | orchestration tier, orchestration wedge | an agent that manages your other agents |
 | harness | name the tools: Claude Code, Codex, OpenCode, Grok Build |
 | the checkout is the unit | each task gets its own git worktree |
 | `attach` returns to the harness session | jump back into the same Claude Code session in your terminal |
-| fleet orchestrator | one board for every agent |
+| fleet orchestrator | a lead agent that oversees the rest (one board for every agent is a feature, not the pitch) |
 
 **Prohibited**
 - Reassurance language: "rest easy", "totally safe", "don't worry".
@@ -96,27 +112,34 @@
 - Using "agent IDE" as the standing category name for Sideboard (ADE is primary).
 - A sentence that says Sideboard has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview.
 - Hype words, exclamation marks and emoji.
+- "Local" as a selling point: "your code stays on your Mac", "compute stays here", "always this Mac", "without leaving your machine" in a headline, lede, call to action, or comparison row (Positioning rules, rule 2).
+- "Cognitive ergonomics" in a headline or title.
 
 ## 5. Claims ledger
 
 **Allowed. Carry as written and add nothing.**
-1. The positioning statement and the line in section 2.
+1. The positioning statement, the headline, the subhead, and the category line in section 2.
 2. "Only a routing token and ciphertext leave the machine." Carried unchanged, with no independent attestation behind it, so state the boundary beside it.
-3. Agents, repos and secrets stay on your own Mac and network. Nothing is uploaded.
+3. Agents, repos and secrets stay on your own Mac and network. Nothing is uploaded. A where-it-runs fact: setup, privacy, Boundary, and "Where it runs" lines only (Positioning rules, rule 2).
 4. Each agent gets its own git worktree.
 5. The Board runs New, Draft, Review, Approved, Merged.
 6. The CLI handles mechanical control at no token cost. The phone, MCP and Slack reach the same Mac.
 7. Sideboard is open source (Apache-2.0).
 8. Apple Silicon Macs only. State this wherever platform fit matters.
-9. What only Sideboard does: a local global board, plus an orchestrator other agents can drive over MCP.
-10. Sideboard is an ADE (agent development environment) built around orchestration: one board for every agent, an agent that manages the others over MCP, a phone app, and a CLI, with a file editor, a terminal, and a URL preview on the desktop. Compute stays on this Mac. This is a positioning fact, not required wording. Say it in plain words (section 4), and name the category below the first screen.
-11. Origin: when Conductor started moving agent orchestration into a paid cloud, we built a local one. Use "started moving", not "moved": the Conductor Mac app still runs on local worktrees, and a Cloud shutdown was announced and withdrawn in November 2026. This is the strongest hook. Put it on the first screen of Home and at the top of the README.
+9. What Sideboard leads with: a lead agent that reads each worker's diff, checks its claims against CI and the code, triages, and brings the person only the decisions, with proof, across Claude Code, Codex, OpenCode, and Grok Build. Do not call it the only one.
+10. Sideboard is an ADE (agent development environment) designed for cognitive ergonomics: a lead agent, Needs you, Proof, checked review findings, and the autonomy dial, over a board of every agent, an orchestrator MCP, a phone app, and a CLI, with a file editor, a terminal, and a URL preview on the desktop. Agents run on this Mac (a descriptor).
+11. Origin: when Conductor started moving agent orchestration into a paid cloud, we built a local one. Use "started moving", not "moved": the Conductor Mac app still runs on local worktrees, and a Cloud shutdown was announced and withdrawn in November 2026. History, not the pitch: put it below the Home hero and in the README's "Why it exists", not in a headline or a lede.
 12. Sideboard uses the agent subscriptions you already pay for (bring your own subscription). Never the lead (see No-go below).
+13. Needs you shows the decisions waiting on the person across every agent, with the reason, on the desktop and the phone.
+14. Proof shows before and after captures of the window under test, on the desktop and the phone, with Approve and Send back. Approve is a note to that chat, not a merge.
+15. Checked review findings: a different agent reviews, the lead checks each blocking finding against the code, and only the findings that hold up go back to the worker.
+16. The autonomy dial: per project, ask, allow, or never for merge, post, deploy, and image upload. Every kind starts at ask.
 
 **Needs proof that does not exist yet. Leave out until it does.**
 - Who uses Sideboard, usage numbers, customer outcomes or testimonials.
 - Any security certification, audit or review.
 - Time saved, speed or cost figures.
+- How many agents one person can oversee before overload. Leave `TODO(person): number from real use` until a real figure exists.
 - "Safe to trust because open source."
 - Independent confirmation of "the only" or of what leaves the machine.
 
@@ -125,18 +148,18 @@
 - Comparative claims beyond what only Sideboard does.
 - Guarantees or offers.
 - Support for any platform other than Apple Silicon Macs.
-- Table-stakes features as the lead: parallel worktrees, bring-your-own-subscription, a mobile companion, bots.
+- Table-stakes features as the lead: parallel worktrees, bring-your-own-subscription, a mobile companion, bots, one board for every agent, and running locally.
 - Running against a VPN-only API. Every rival already does that.
 
 ## 6. Page-by-page beat sheet
 Each page carries one ABT beat, one Moral line and one next action. None repeats another page's Backstory, and the call to action always follows the resolution.
 
 **Home** (Ruler/Manager). Steps 1 (one line) to 7 and 9.
-1. Open on the Board: every agent, its task, its state.
-2. Follow the headline with the origin line (claim 11) in the lede, then the local-only fact as the Guardian proof.
-3. Write one factual "But" on terminals, with its cause.
-4. The "Why it exists" section may expand the origin. Leave the full Cloud Move and The Rented Control Plane to Why local.
-5. Close on what the reader controls, then the Get started call to action.
+1. Open on the headline and the subhead in section 2, then the call to action, then the category line.
+2. Write one factual "But": every agent you add is more to read, with its cause.
+3. Show the lead agent first (reads, checks, triages), then Needs you, Proof, checked review findings, and the autonomy dial. The board comes after them, as a feature.
+4. The "Why it exists" section carries the origin (claim 11). Leave the full Cloud Move and The Rented Control Plane to Why local.
+5. Close on the reader's attention ("Spend your attention on the decisions."), then the Get started call to action.
 
 **How it works** (Ruler/Manager). Step 6.
 - Walk the journey: worktree per agent, the Board states, the CLI, then phone, MCP and Slack reaching the same Mac.
@@ -169,7 +192,9 @@ Illustrations, not approved copy. Never reuse their wording as a claim you have 
 
 | Where | On-brand | Off-brand | Why |
 |---|---|---|---|
-| Home hero | Every agent, its task, its state, on one board on your own Mac. | Take control of your AI chaos and supercharge your whole team! | State first, no hype. |
+| Home hero | Oversee more coding agents with less of your attention. | Take control of your AI chaos and supercharge your whole team! | The reader's situation first, no hype. |
+| Home hero | A lead agent checks each worker's "done" against CI before it reaches you. | Your code never leaves your Mac. | Every local tool can say the second. Lead with oversight. |
+| Comparison | Where it runs: Sideboard runs on the Mac. | Compute: Always this Mac | Where it runs is a plain fact line, not a selling row. |
 | Boundary | Your repos and secrets stay on your Mac. A routing token and ciphertext are the only things that leave. | Don't worry, your code is totally safe with us. | Protective, not reassuring. |
 | Why local | Your control room shouldn't come with a subscription and an upload wall. | Cloud agent tools are a scam and their users are being fleeced. | Defiant, not ranting. |
 | Launch note | Each agent now gets its own git worktree. Open the Board to see them. | Huge news! Sideboard just changed everything! | Candid and Grounded. |
@@ -178,7 +203,7 @@ Illustrations, not approved copy. Never reuse their wording as a claim you have 
 1. **Inputs you need.** The current sideboard.build page list and copy, the real setup steps and commands, and the licence text. If any is missing, write around it and list it under Missing. Never invent commands, URLs, numbers or contact routes.
 2. **Order of work.** Home. Then How it works and Get started. Then Boundary, Why local and the Fit test. Then a consistency pass across all pages.
 3. **Page rules.**
-   - The headline on the first screen of every page shows the reader's situation or the Board's state before any Sideboard claim. On Home, the origin line (claim 11) follows it in the lede.
+   - The headline on the first screen of every page shows the reader's situation before any Sideboard claim. On Home, the subhead in section 2 follows it in the lede, and the origin (claim 11) sits below the hero.
    - The first screen of every page, and the top of the README, must read cleanly to someone who has never heard "ADE" or "harness". Apply the Plain words first table in section 4.
    - Each page has one ABT beat, one Moral line and one call to action, placed after the resolution.
    - The Rented Control Plane appears at most once per page.

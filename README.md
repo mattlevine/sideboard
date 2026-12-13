@@ -1,20 +1,30 @@
 # Sideboard
 
-**Run a fleet of coding agents on your Mac, and see them all on one board.**
+**Oversee more coding agents with less of your attention.**
 
-When Conductor started moving agent orchestration into a paid cloud, I built a local one. Sideboard runs Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor) in parallel, each task in its own git worktree. One board shows what every agent is doing. An agent can manage the others for you. A phone app lets you check in from anywhere. Your code stays on your Mac and your network.
+For the coding agents on your Mac: Claude Code, Codex, OpenCode and Grok Build (formerly Cursor). A lead agent reads, checks, and triages the whole fleet, so you see only the decisions, with proof attached.
+
+An agent development environment designed for cognitive ergonomics.
+
+Every agent you add is more to read: diffs, CI runs, review comments, and a worker saying it is done. Sideboard's lead agent does that reading and checking, so what reaches you is a decision with its evidence, not a stream of chats. You choose how much it settles alone.
+
+`TODO(person): number from real use` — how many agents one person oversees this way before it stops being calm.
 
 It is open source (Apache-2.0), runs on Apple Silicon, and uses the agent subscriptions you already pay for.
 
 ## What you get
 
-1. **One board for you** — every agent's status and live output, from New to Merged
-2. **An orchestrator agent** — an agent that can list, message, and wait on your other agents over MCP, read their diffs, and open documents, tables, and files beside the chat
-3. **Reach it from anywhere** — pair the phone app from Settings → Remote, script it from the `sideboard` CLI, or connect any agent over MCP
+1. **A lead agent that does the oversight** — it reads each worker's diff, checks a worker's "done" against CI and the code, triages what comes in, and brings you only what needs a decision
+2. **Needs you** — one list of what is waiting on you across every agent and workspace, with the reason, on the desktop and the phone
+3. **Proof** — before and after captures of the window under test, beside the change on the desktop and on the phone. Approve or Send back from either
+4. **Checked review findings** — a different agent reviews the change, the lead checks each blocking finding against the code, and only the ones that hold up go back to the worker
+5. **An autonomy dial** — per project, choose ask, allow, or never for merges, posts, deploys, and image uploads. Every kind starts at ask
+6. **Every harness, one fleet** — Claude Code, Codex, OpenCode, and Grok Build under the same lead, each task in its own git worktree, on one board from New to Merged
+7. **Reach it from anywhere** — pair the phone app from Settings → Remote, script it from the `sideboard` CLI, or connect any agent over MCP
 
 `attach` drops you back into the same Claude Code (or Codex, OpenCode, Grok Build) session in your terminal, and `adopt` brings an existing worktree in — move in and out of Sideboard as you choose.
 
-Under the hood: Sideboard is an agent development environment (an ADE) built around orchestration. The desktop also has a file editor, a terminal, and a URL preview.
+The desktop also has a file editor, a terminal, and a URL preview for when you want to dive in yourself.
 
 Run agents in isolated `thread/*` worktrees from the CLI, desktop, or MCP. A connected phone keeps the Mac awake so the lid can close on power (battery may still sleep). Automations opt in from Settings → Advanced.
 
@@ -24,28 +34,34 @@ Run agents in isolated `thread/*` worktrees from the CLI, desktop, or MCP. A con
 
 ## Who it's for
 
-Fits if you already run several local CLI agents on a Mac and want an orchestrator you can see, an agent can drive, and a phone app, the CLI, or MCP can reach. Extra fit when the agent produces structured content or HTML that should sit next to the diff.
+Fits if you run several coding agents at once and the bottleneck is you: reading their output, checking their claims, and deciding what ships. Sideboard takes the reading and the checking and leaves you the deciding, across whichever harnesses you use. Extra fit when the agent produces structured content or HTML that should sit next to the diff.
+
+Use something else if you run one agent at a time and read every diff yourself (the harness on its own is simpler), or if you are not on an Apple Silicon Mac.
 
 Peer-by-peer notes: [Compare](docs/COMPARE.md).
 
 ## Why it exists
 
-Spawning worktrees is the shared primitive. When Conductor started moving fleet orchestration into a **paid cloud**, Sideboard started as a local port, then kept the rest on this Mac: an orchestrator, a kanban, a phone app, and CLI / MCP so other systems can drive it:
+When Conductor started moving agent orchestration into a paid cloud, I built a local one. That was the start. Running more agents at once showed the real limit: not where they run, but how much of their work one person can follow before it stops being oversight. So Sideboard put a lead agent between the fleet and you, and built the rest around what should reach you and what should not.
 
 | Job | Typical tools | Sideboard |
 |-----|---------------|-----------|
-| Run N agents in isolated worktrees | Yes | Yes |
-| Orchestrate the fleet (agent-visible) | Human board, or a cloud API | MCP + Global board, on this Mac |
-| Away from the desk | Product cloud / shared sandbox | Phone app paired to this Mac; pick which desktop to open |
-| Keep going when you step away | Cloud sandbox keeps running | A connected phone keeps this Mac awake (lid can close on power; compute stays here) |
-| Run work on a schedule | Cloud cron / always-on sandbox | Local automations on this Mac; opt-in caffeinate so due jobs can fire |
-| See the whole fleet as one board | App-locked or thin | First-class global board |
+| What reaches you | Every agent's chat, terminal, and notification | Needs you: the decisions waiting on you, each with its reason |
+| Who checks a worker's "done" | You, by reading the diff and the CI run | The lead reads the diff and checks the claim against CI and the code before it reaches you |
+| Review findings | Paste a bot's comments back to the agent | A different agent reviews. The lead checks each blocking finding against the code, and only the ones that hold go back |
+| Evidence for a UI change | Check out the branch and run it | Before and after captures in Proof, on the desktop and the phone. Approve or Send back |
+| How much you hand over | A permission mode per tool, per harness | The autonomy dial: ask, allow, or never, per project, for merge, post, deploy, and image upload |
+| Oversight across harnesses | One vendor's agents per app | One lead and one board across Claude Code, Codex, OpenCode, and Grok Build |
+| Away from the desk | Check back at the laptop | The phone shows Needs you, Proof, and the diff, and you answer there |
+| Run work on a schedule | Cloud cron / always-on sandbox | Automations, opt in from Settings → Advanced |
 | Drop into the native CLI mid-session | Weak or one-way | `attach` keeps the same session |
 | Recurring process guides | Locked in the product, or chat memory | Committed `.claude/skills` — Claude Code and `attach` load them |
 | Bring existing worktrees / Conductor workspaces in | Stuck or start over | `adopt` + Conductor import |
 | Review HTML / docs the agent built | Copy out, or locked chat UI | `present_artifact` → side column |
 | Collect / edit structured data the agent needs | Spreadsheet, separate CMS, or markdown forever | `present_schema` → form/table from a schema the agent can create |
 | Files for that data + the git worktree | Two other windows | File manager tabs + far-right repo Files / Changes / CI |
+
+Where it runs: agents, worktrees, and automations run on this Mac, Sideboard.app or `sideboard serve` is the host, and a connected phone keeps it awake (the lid can close on power; battery may still sleep). The phone reaches it through a relay that carries a routing token and ciphertext.
 
 Agents write code **and** invent data shapes (content, configs, feedback, ops rows). Sideboard is where those meet — **code in the worktree, data in schema UI** — without a CMS product.
 
@@ -59,7 +75,7 @@ Also true, and useful on the way:
 - **Schema-agnostic / CMS-optional** — render any JSON Schema + `schemaUi`. CMS is a use case, not the category
 - **Surface-agnostic** — CLI (`sideboard` / `side`), Electron desktop, MCP, or native interactive via `attach`
 - **Origin-agnostic** — create from branch/PR/ticket, adopt any worktree, import Conductor workspaces with chat history
-- **Local-first / phone-remote** — agents stay on this Mac; the phone app is how you reach them ([pair it](#phone))
+- **Phone remote** — the phone app reaches the Mac where the agents run ([pair it](#phone))
 - **Portable process skills** — recurring guides are Claude Code project skills (`.claude/skills/<name>/SKILL.md`). Sideboard `/name`, Claude Code, and `attach` all load that path ([Process skills](#process-skills))
 
 Docs: [www.sideboard.build/docs](https://www.sideboard.build/docs/) · [Settings](#settings) · [Phone](#phone) · [Automations](#automations)

@@ -2,11 +2,15 @@
 
 Short positioning for contributors and evaluators. Not a feature-complete matrix. Sources were read on 2026-11-22 unless a page itself carries an earlier date this quarter. Undated product docs are cited as read that day.
 
-Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor's Agents window, Claude Code, Emdash). Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the **orchestration tier**: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop, with compute staying on this Mac. README [Who it's for](../README.md#who-its-for) is the ICP cut.
+Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor's Agents window, Claude Code, Emdash). One view of every agent is common too: GitHub calls Agent HQ's view "mission control", and Antigravity 2.0 calls its desktop app a "command center" for agents. Running agents locally is common as well: Conductor, Orca, Cursor, Claude Code, and the Codex app all do. None of those is the split.
 
-Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit, and `attach` returns to the harness session.
+The comparison that matters is **oversight**: how much of the fleet's work reaches you, who checks a worker's "done", and how much you choose to hand over. In Sideboard a lead agent reads each worker's diff, checks its claims against CI and the code, sends back the review findings that hold up, and brings you only the decisions, in Needs you, with before and after captures in Proof on the desktop and the phone. The autonomy dial sets what it does alone (per project: ask, allow, or never for merge, post, deploy, and image upload). It does this across Claude Code, Codex, OpenCode, and Grok Build. README [Who it's for](../README.md#who-its-for) is the ICP cut.
 
-Sideboard began as a local port when Conductor started moving the rest of that loop into a paid cloud. The kanban, the orchestrator, and remotes (phone, CLI, MCP) are what stayed on this machine. The phone app is the remote. Slack is not. One phone covers Claude Code, Codex, OpenCode, and Grok Build. The Codex app, Claude Code Remote Control, and Claude Duet each cover one vendor's harness.
+Sideboard is an ADE (agent development environment) designed for cognitive ergonomics. Its desktop has a file editor, a terminal, and a URL preview beside a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). The checkout is the unit, and `attach` returns to the harness session.
+
+Sideboard began as a local port when Conductor started moving agent orchestration into a paid cloud. That is history, not the pitch.
+
+Where it runs: Sideboard's agents run on this Mac (Sideboard.app or `sideboard serve` is the host). The phone reaches it through a relay that carries a routing token and ciphertext.
 
 ## vs Conductor (Melty)
 
@@ -18,47 +22,55 @@ The iOS app is not only the cloud product. [Remote control](https://www.conducto
 
 | | Conductor | Sideboard |
 |-|-----------|-----------|
-| Where agents run | Local workspaces on the Mac, and Conductor Cloud | Always this Mac |
-| Phone | iOS remote control of local workspaces. Experimental. Same Conductor account. Conductor open on an awake Mac | Phone app paired to this Mac. No vendor account between the phone and the fleet |
-| Orchestration | Human board. Programmatic control of cloud workspaces is the Cloud API | MCP + Global board, on this Mac |
+| Who checks a worker's "done" | You, on the board | The lead reads the diff and checks it against CI and the code |
+| What reaches you | Every workspace on the board | Needs you: the decisions, with Proof attached |
+| Orchestration | Human board. Programmatic control of cloud workspaces is the Cloud API | A lead agent and an orchestrator MCP, plus the board |
+| Phone | iOS remote control of local workspaces. Experimental. Same Conductor account. Conductor open on an awake Mac | Phone app paired to the Mac: Needs you, Proof (Approve / Send back), the diff. No vendor account between the phone and the fleet |
 | Away from the laptop | Cloud workspaces, where Cloud is available. Remote control keeps the Mac awake while the iPhone is connected and the Mac is plugged in (0.92.0) | A connected phone keeps this Mac awake while Sideboard.app or `sideboard serve` is the host (lid can close on power; battery may still sleep). Automations still opt in |
 | Work on `main` in the project folder | Always a sidecar worktree | Opt-in cowboy (Settings → Advanced; off by default) |
 | Lock-in | Sessions live in the app | `attach` / `adopt` — move in and out of native CLIs |
 
-Sideboard keeps the fleet on this machine. The phone app, CLI, and MCP are how you enter the loop.
+Where it runs: Conductor runs local workspaces on the Mac and Conductor Cloud. Sideboard runs on the Mac.
+
+Use Conductor when you want to watch each workspace yourself. Use Sideboard when you want a lead agent to do that reading and bring you the decisions.
 
 ## vs Orca
 
 [Orca](https://www.onorca.dev/) is an **agent development environment**: parallel worktrees, terminals, an embedded browser, design mode, a mobile companion, and Windows and Linux, with many CLI harnesses. It also has an [orchestration CLI](https://orca.dev/docs/cli/orchestration): a Run, tasks, supervised workers, and decision gates. The CLI talks to a running Orca app. The docs mark orchestration experimental (`Settings → Experimental`). A worker can be Claude, Codex, Cursor, OpenCode, or another harness Orca launches, often in its own worktree.
 
-Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is not the split. Both are ADEs. Sideboard's wedge is the orchestration tier. Orca's ADE centers a terminal, an embedded browser, and design mode. The split is the checkout, the board, and where the editor lives:
+Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is not the split. Both are ADEs. Orca's ADE centers a terminal, an embedded browser, and design mode, and its decision gates are where a Run stops for you. Sideboard centers oversight: what reaches you and with what evidence.
 
+- Sideboard's lead checks a worker's claim against CI and the code, and sends back only the review findings that hold up, before a decision reaches you. The autonomy dial sets which merges, posts, deploys, and image uploads it does alone.
 - Several Sideboard chats share one checkout (`fork_chat`). Orca's supervised workers are started on a worktree, including a new child worktree.
-- One Sideboard board covers every harness. Orca's orchestration runs inside the Orca app.
+- One Sideboard lead and board cover every harness. Orca's orchestration runs inside the Orca app.
 - The desktop has a file editor, a terminal, and a URL preview. `attach` returns to the harness session. Orca's workspace is the embedded terminal, browser, and design mode.
 
 | | Orca | Sideboard |
 |-|------|-----------|
-| Category | ADE with a terminal, embedded browser, and design mode | ADE with an orchestration wedge |
+| Category | ADE with a terminal, embedded browser, and design mode | ADE designed for cognitive ergonomics |
+| What reaches you | Decision gates in a Run | Needs you, with Proof and checked review findings |
 | Checkout | A worker can take the current worktree or a new child | Several chats share one checkout |
 | Board | Inside the Orca app | One board across Claude Code, Codex, OpenCode, and Grok Build |
 | Other systems | `orca` CLI against a running Orca app; mobile companion | `sideboard` CLI, stdio MCP, phone paired to this Mac |
 | Desktop OS | macOS, Windows, Linux | macOS (Apple Silicon) |
-| Compute | Local by default; SSH / your VPS | Always this Mac |
 
-Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when you want an ADE whose wedge is the orchestration tier, without design mode, an embedded browser, or moving compute off this machine.
+Where it runs: Orca is local by default, with SSH or your own VPS. Sideboard runs on the Mac.
+
+Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when the limit is your attention and you want a lead agent to read and check the fleet's work before it reaches you.
 
 ## vs Paradev (formerly Superset)
 
 [Paradev](https://paradev.com) is the product formerly called Superset ([superset-sh/superset](https://github.com/superset-sh/superset)). It is the same shape as Sideboard: a task gets its own git worktree, and many CLI harnesses run there. The hosted MCP is still `https://api.superset.sh/mcp` ([Paradev MCP server](https://docs.paradev.com/mcp-server)).
 
-That MCP is not a local stdio server. OAuth 2.1 scopes the token to the active organization. A headless client uses an API key created in the app (`Settings → API Keys`), and that key also grants the organization. Sideboard's MCP is stdio on this Mac and needs no org sign-in.
+That MCP is not a local stdio server. OAuth 2.1 scopes the token to the active organization. A headless client uses an API key created in the app (`Settings → API Keys`), and that key also grants the organization. Sideboard's MCP is a stdio server and needs no org sign-in.
 
 | | Paradev | Sideboard |
 |-|----------|-----------|
 | Shape | Task, git worktree, many CLIs | Workspace, git worktree, many chats |
-| MCP | Hosted at `api.superset.sh`. Org OAuth, or an org API key | Local stdio. No account |
-| Where agents run | A registered host, or a Paradev-managed cloud workspace | Always this Mac |
+| Oversight | You review each task | A lead agent checks each worker before a decision reaches you |
+| MCP | Hosted at `api.superset.sh`. Org OAuth, or an org API key | Stdio. No account |
+
+Where it runs: Paradev runs on a registered host or a Paradev-managed cloud workspace. Sideboard runs on the Mac.
 
 ## vs the Codex app, Claude Code Remote Control, and Claude Duet
 
@@ -70,18 +82,17 @@ The [Codex remote connection](https://learn.chatgpt.com/docs/remote-connections)
 
 [Claude Duet](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet) left research preview on December 10, 2026. It runs on iOS, Android, Mac, and the web for Pro, Max, Ultra, and Team plans (Team from December 17, 2026), and is not yet available in the EEA, the UK, or Switzerland. It can start a Claude Code session and message one running on your computer, and it asks before it messages a session. It is Claude Code only, through a Claude account.
 
-Sideboard's phone is one client for every harness on this Mac, and the board shows all of them.
+Sideboard's lead oversees every harness on the Mac, and its phone app is one client for all of them: Needs you, Proof, and the diff, whichever agent did the work.
 
 ## vs “open Conductor” clones
 
-Several OSS projects aim to recreate Conductor’s local board (worktrees + terminals + diffs). Sideboard’s wedge is different:
+Several OSS projects aim to recreate Conductor’s local board (worktrees + terminals + diffs). A board is where Sideboard starts, not what it is for:
 
-1. **Local orchestration** — MCP so an agent can drive the fleet, and a board so you can see it, without a cloud workspace
-2. **Phone to this Mac** — pair from Settings → Remote and pick which desktop to open. Message text only, not a rented sandbox
-3. **Handoff** — attach/adopt/Conductor import, not a closed session cage
-4. **Surface split** — CLI (zero tokens) vs MCP (judgment) vs desktop (board)
-
-Sideboard is the orchestration those agents can drive.
+1. **A lead agent that does the oversight** — it reads diffs, checks claims against CI and the code, and brings you only the decisions, with Proof attached
+2. **An autonomy dial** — per project, what the lead does alone and where it asks first (merge, post, deploy, image upload)
+3. **Phone to the Mac** — pair from Settings → Remote and pick which desktop to open. Needs you, Proof, and the diff are there
+4. **Handoff** — attach/adopt/Conductor import, not a closed session cage
+5. **Surface split** — CLI (zero tokens) vs MCP (judgment) vs desktop (board)
 
 ## vs YAML workflow runners (e.g. Microsoft Conductor)
 
@@ -92,6 +103,9 @@ Recurring *method* still belongs on disk — as a committed Claude Code skill (`
 ## Sources
 
 Read 2026-11-22 unless noted.
+
+- GitHub Agent HQ and mission control, October 28, 2025 (read 2026-12-12): [Introducing Agent HQ](https://github.blog/news-insights/product-news/welcome-home-agents/).
+- Antigravity 2.0 desktop app (read 2026-12-12): [Antigravity overview](https://antigravity.google/docs/overview).
 
 - Conductor joining Meta, November 4, 2026: [announcement](https://www.conductor.build/announcement), [TechCrunch](https://techcrunch.com/2026/11/04/meta-acquires-ai-coding-startup-conductor/).
 - Conductor Cloud shutdown withdrawn, November 13, 2026: [changelog 0.94.2](https://www.conductor.build/changelog/0.94.2-conductor-is-back).

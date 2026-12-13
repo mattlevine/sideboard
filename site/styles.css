@@ -261,6 +261,13 @@ h1, h2, h3, h4, p { text-wrap: pretty }
   font-size: 13.5px;
 }
 .fine { font-size: 13px; color: var(--faint); margin-top: 14px }
+.hero .category {
+  position: relative;
+  margin-top: 28px;
+  font-size: 15px;
+  color: #9ccaf3;
+  letter-spacing: 0.01em;
+}
 
 .shot {
   margin: 56px auto 0;

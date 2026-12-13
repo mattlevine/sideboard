@@ -9,10 +9,10 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compare — Sideboard</title>
-<meta name="description" content="Sideboard vs Conductor, Orca, Paradev, the Codex app, Claude Code Remote Control, and Claude Duet.">
+<meta name="description" content="Oversight, compared: Sideboard vs Conductor, Orca, Paradev, the Codex app, Claude Code Remote Control, and Claude Duet.">
 <link rel="canonical" href="https://www.sideboard.build/docs/compare/">
 <meta property="og:title" content="Compare — Sideboard">
-<meta property="og:description" content="Sideboard vs Conductor, Orca, Paradev, the Codex app, Claude Code Remote Control, and Claude Duet.">
+<meta property="og:description" content="Oversight, compared: Sideboard vs Conductor, Orca, Paradev, the Codex app, Claude Code Remote Control, and Claude Duet.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Sideboard">
 <meta property="og:locale" content="en_US">
@@ -23,7 +23,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta property="og:image:height" content="1676">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Compare — Sideboard">
-<meta name="twitter:description" content="Sideboard vs Conductor, Orca, Paradev, the Codex app, Claude Code Remote Control, and Claude Duet.">
+<meta name="twitter:description" content="Oversight, compared: Sideboard vs Conductor, Orca, Paradev, the Codex app, Claude Code Remote Control, and Claude Duet.">
 <meta name="twitter:image" content="https://www.sideboard.build/board.png">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="/favicon.png">
@@ -50,9 +50,11 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <h1>Compare</h1>
 <article>
 <p>Short positioning for contributors and evaluators. Not a feature-complete matrix. Sources were read on 2026-11-22 unless a page itself carries an earlier date this quarter. Undated product docs are cited as read that day.</p>
-<p>Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor&#x27;s Agents window, Claude Code, Emdash). Sideboard isolates the checkout and runs many agents on it. The comparison that matters is the <strong>orchestration tier</strong>: an agent that can reason about those chats, a board where you can see that, and a phone app, CLI, and MCP so other systems can enter the loop, with compute staying on this Mac. The README section Who it&#x27;s for is the ICP cut.</p>
-<p>Sideboard is an ADE (agent development environment) whose wedge is the orchestration tier: a file editor, terminal, and URL preview on the desktop, a kanban of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP) so other systems can reach this Mac — without design mode, an embedded browser, or moving compute off this machine. The checkout is the unit, and <code>attach</code> returns to the harness session.</p>
-<p>Sideboard began as a local port when Conductor started moving the rest of that loop into a paid cloud. The kanban, the orchestrator, and remotes (phone, CLI, MCP) are what stayed on this machine. The phone app is the remote. Slack is not. One phone covers Claude Code, Codex, OpenCode, and Grok Build. The Codex app, Claude Code Remote Control, and Claude Duet each cover one vendor&#x27;s harness.</p>
+<p>Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor&#x27;s Agents window, Claude Code, Emdash). One view of every agent is common too: GitHub calls Agent HQ&#x27;s view &quot;mission control&quot;, and Antigravity 2.0 calls its desktop app a &quot;command center&quot; for agents. Running agents locally is common as well: Conductor, Orca, Cursor, Claude Code, and the Codex app all do. None of those is the split.</p>
+<p>The comparison that matters is <strong>oversight</strong>: how much of the fleet&#x27;s work reaches you, who checks a worker&#x27;s &quot;done&quot;, and how much you choose to hand over. In Sideboard a lead agent reads each worker&#x27;s diff, checks its claims against CI and the code, sends back the review findings that hold up, and brings you only the decisions, in Needs you, with before and after captures in Proof on the desktop and the phone. The autonomy dial sets what it does alone (per project: ask, allow, or never for merge, post, deploy, and image upload). It does this across Claude Code, Codex, OpenCode, and Grok Build. The README section Who it&#x27;s for is the ICP cut.</p>
+<p>Sideboard is an ADE (agent development environment) designed for cognitive ergonomics. Its desktop has a file editor, a terminal, and a URL preview beside a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). The checkout is the unit, and <code>attach</code> returns to the harness session.</p>
+<p>Sideboard began as a local port when Conductor started moving agent orchestration into a paid cloud. That is history, not the pitch.</p>
+<p>Where it runs: Sideboard&#x27;s agents run on this Mac (Sideboard.app or <code>sideboard serve</code> is the host). The phone reaches it through a relay that carries a routing token and ciphertext.</p>
 <h2 id="vs-conductor-melty">vs Conductor (Melty)</h2>
 <p>Conductor is joining Meta. The founder&#x27;s announcement is <a href="https://www.conductor.build/announcement">Conductor is joining Meta</a> (November 4, 2026). <a href="https://techcrunch.com/2026/11/04/meta-acquires-ai-coding-startup-conductor/">TechCrunch</a> reported the acquisition the same day.</p>
 <p>The Mac app is a board around local worktrees. Conductor Cloud is the sandbox product. A Cloud shutdown was announced with the acquisition and withdrawn on November 13, 2026 (<a href="https://www.conductor.build/changelog/0.94.2-conductor-is-back">changelog 0.94.2</a>, &quot;Conductor is back&quot;). The announcement page still contains both the earlier Cloud wind-down and the later &quot;plans have changed.&quot;</p>
@@ -63,19 +65,24 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <th>Sideboard</th>
 </tr></thead><tbody>
 <tr>
-<td>Where agents run</td>
-<td>Local workspaces on the Mac, and Conductor Cloud</td>
-<td>Always this Mac</td>
+<td>Who checks a worker&#x27;s &quot;done&quot;</td>
+<td>You, on the board</td>
+<td>The lead reads the diff and checks it against CI and the code</td>
 </tr>
 <tr>
-<td>Phone</td>
-<td>iOS remote control of local workspaces. Experimental. Same Conductor account. Conductor open on an awake Mac</td>
-<td>Phone app paired to this Mac. No vendor account between the phone and the fleet</td>
+<td>What reaches you</td>
+<td>Every workspace on the board</td>
+<td>Needs you: the decisions, with Proof attached</td>
 </tr>
 <tr>
 <td>Orchestration</td>
 <td>Human board. Programmatic control of cloud workspaces is the Cloud API</td>
-<td>MCP + Global board, on this Mac</td>
+<td>A lead agent and an orchestrator MCP, plus the board</td>
+</tr>
+<tr>
+<td>Phone</td>
+<td>iOS remote control of local workspaces. Experimental. Same Conductor account. Conductor open on an awake Mac</td>
+<td>Phone app paired to the Mac: Needs you, Proof (Approve / Send back), the diff. No vendor account between the phone and the fleet</td>
 </tr>
 <tr>
 <td>Away from the laptop</td>
@@ -93,13 +100,15 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <td><code>attach</code> / <code>adopt</code> — move in and out of native CLIs</td>
 </tr>
 </tbody></table>
-<p>Sideboard keeps the fleet on this machine. The phone app, CLI, and MCP are how you enter the loop.</p>
+<p>Where it runs: Conductor runs local workspaces on the Mac and Conductor Cloud. Sideboard runs on the Mac.</p>
+<p>Use Conductor when you want to watch each workspace yourself. Use Sideboard when you want a lead agent to do that reading and bring you the decisions.</p>
 <h2 id="vs-orca">vs Orca</h2>
 <p><a href="https://www.onorca.dev/">Orca</a> is an <strong>agent development environment</strong>: parallel worktrees, terminals, an embedded browser, design mode, a mobile companion, and Windows and Linux, with many CLI harnesses. It also has an <a href="https://orca.dev/docs/cli/orchestration">orchestration CLI</a>: a Run, tasks, supervised workers, and decision gates. The CLI talks to a running Orca app. The docs mark orchestration experimental (<code>Settings → Experimental</code>). A worker can be Claude, Codex, Cursor, OpenCode, or another harness Orca launches, often in its own worktree.</p>
-<p>Orca having that CLI means &quot;Sideboard has an orchestrator and Orca does not&quot; is not the split. Both are ADEs. Sideboard&#x27;s wedge is the orchestration tier. Orca&#x27;s ADE centers a terminal, an embedded browser, and design mode. The split is the checkout, the board, and where the editor lives:</p>
+<p>Orca having that CLI means &quot;Sideboard has an orchestrator and Orca does not&quot; is not the split. Both are ADEs. Orca&#x27;s ADE centers a terminal, an embedded browser, and design mode, and its decision gates are where a Run stops for you. Sideboard centers oversight: what reaches you and with what evidence.</p>
 <ul>
+<li>Sideboard&#x27;s lead checks a worker&#x27;s claim against CI and the code, and sends back only the review findings that hold up, before a decision reaches you. The autonomy dial sets which merges, posts, deploys, and image uploads it does alone.</li>
 <li>Several Sideboard chats share one checkout (<code>fork_chat</code>). Orca&#x27;s supervised workers are started on a worktree, including a new child worktree.</li>
-<li>One Sideboard board covers every harness. Orca&#x27;s orchestration runs inside the Orca app.</li>
+<li>One Sideboard lead and board cover every harness. Orca&#x27;s orchestration runs inside the Orca app.</li>
 <li>The desktop has a file editor, a terminal, and a URL preview. <code>attach</code> returns to the harness session. Orca&#x27;s workspace is the embedded terminal, browser, and design mode.</li>
 </ul>
 <table><thead><tr>
@@ -110,7 +119,12 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <tr>
 <td>Category</td>
 <td>ADE with a terminal, embedded browser, and design mode</td>
-<td>ADE with an orchestration wedge</td>
+<td>ADE designed for cognitive ergonomics</td>
+</tr>
+<tr>
+<td>What reaches you</td>
+<td>Decision gates in a Run</td>
+<td>Needs you, with Proof and checked review findings</td>
 </tr>
 <tr>
 <td>Checkout</td>
@@ -132,16 +146,12 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <td>macOS, Windows, Linux</td>
 <td>macOS (Apple Silicon)</td>
 </tr>
-<tr>
-<td>Compute</td>
-<td>Local by default; SSH / your VPS</td>
-<td>Always this Mac</td>
-</tr>
 </tbody></table>
-<p>Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when you want an ADE whose wedge is the orchestration tier, without design mode, an embedded browser, or moving compute off this machine.</p>
+<p>Where it runs: Orca is local by default, with SSH or your own VPS. Sideboard runs on the Mac.</p>
+<p>Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when the limit is your attention and you want a lead agent to read and check the fleet&#x27;s work before it reaches you.</p>
 <h2 id="vs-superset">vs Paradev (formerly Superset)</h2>
 <p><a href="https://paradev.com">Paradev</a> is the product formerly called Superset (<a href="https://github.com/superset-sh/superset">superset-sh/superset</a>). It is the same shape as Sideboard: a task gets its own git worktree, and many CLI harnesses run there. The hosted MCP is still <code>https://api.superset.sh/mcp</code> (<a href="https://docs.paradev.com/mcp-server">Paradev MCP server</a>).</p>
-<p>That MCP is not a local stdio server. OAuth 2.1 scopes the token to the active organization. A headless client uses an API key created in the app (<code>Settings → API Keys</code>), and that key also grants the organization. Sideboard&#x27;s MCP is stdio on this Mac and needs no org sign-in.</p>
+<p>That MCP is not a local stdio server. OAuth 2.1 scopes the token to the active organization. A headless client uses an API key created in the app (<code>Settings → API Keys</code>), and that key also grants the organization. Sideboard&#x27;s MCP is a stdio server and needs no org sign-in.</p>
 <table><thead><tr>
 <th>&nbsp;</th>
 <th>Paradev</th>
@@ -153,36 +163,41 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <td>Workspace, git worktree, many chats</td>
 </tr>
 <tr>
-<td>MCP</td>
-<td>Hosted at <code>api.superset.sh</code>. Org OAuth, or an org API key</td>
-<td>Local stdio. No account</td>
+<td>Oversight</td>
+<td>You review each task</td>
+<td>A lead agent checks each worker before a decision reaches you</td>
 </tr>
 <tr>
-<td>Where agents run</td>
-<td>A registered host, or a Paradev-managed cloud workspace</td>
-<td>Always this Mac</td>
+<td>MCP</td>
+<td>Hosted at <code>api.superset.sh</code>. Org OAuth, or an org API key</td>
+<td>Stdio. No account</td>
 </tr>
 </tbody></table>
+<p>Where it runs: Paradev runs on a registered host or a Paradev-managed cloud workspace. Sideboard runs on the Mac.</p>
 <h2 id="vs-the-codex-app-claude-code-remote-control-and-claude-duet">vs the Codex app, Claude Code Remote Control, and Claude Duet</h2>
 <p>Each of these reaches one vendor&#x27;s harness.</p>
 <p>The <a href="https://learn.chatgpt.com/docs/remote-connections">Codex remote connection</a> is the ChatGPT mobile app driving Codex on a Mac or Windows PC that is running the ChatGPT desktop app, or on an SSH host. Setup starts in the desktop app (<code>Settings → Connections → Control this Mac or PC</code>), not in the Codex CLI. Files, credentials, and tools stay on that host.</p>
 <p><a href="https://code.claude.com/docs/en/remote-control">Claude Code Remote Control</a> connects the Claude app (iOS and Android) or claude.ai/code to one Claude Code session. The session keeps running on the machine, so the filesystem and MCP servers stay there. The computer has to stay on, and the <code>claude</code> process has to keep running. It is Claude Code only.</p>
 <p><a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet">Claude Duet</a> left research preview on December 10, 2026. It runs on iOS, Android, Mac, and the web for Pro, Max, Ultra, and Team plans (Team from December 17, 2026), and is not yet available in the EEA, the UK, or Switzerland. It can start a Claude Code session and message one running on your computer, and it asks before it messages a session. It is Claude Code only, through a Claude account.</p>
-<p>Sideboard&#x27;s phone is one client for every harness on this Mac, and the board shows all of them.</p>
+<p>Sideboard&#x27;s lead oversees every harness on the Mac, and its phone app is one client for all of them: Needs you, Proof, and the diff, whichever agent did the work.</p>
 <h2 id="vs-open-conductor-clones">vs “open Conductor” clones</h2>
-<p>Several OSS projects aim to recreate Conductor’s local board (worktrees + terminals + diffs). Sideboard’s wedge is different:</p>
+<p>Several OSS projects aim to recreate Conductor’s local board (worktrees + terminals + diffs). A board is where Sideboard starts, not what it is for:</p>
 <ol>
-<li><strong>Local orchestration</strong> — MCP so an agent can drive the fleet, and a board so you can see it, without a cloud workspace</li>
-<li><strong>Phone to this Mac</strong> — pair from Settings → Remote and pick which desktop to open. Message text only, not a rented sandbox</li>
+<li><strong>A lead agent that does the oversight</strong> — it reads diffs, checks claims against CI and the code, and brings you only the decisions, with Proof attached</li>
+<li><strong>An autonomy dial</strong> — per project, what the lead does alone and where it asks first (merge, post, deploy, image upload)</li>
+<li><strong>Phone to the Mac</strong> — pair from Settings → Remote and pick which desktop to open. Needs you, Proof, and the diff are there</li>
 <li><strong>Handoff</strong> — attach/adopt/Conductor import, not a closed session cage</li>
 <li><strong>Surface split</strong> — CLI (zero tokens) vs MCP (judgment) vs desktop (board)</li>
 </ol>
-<p>Sideboard is the orchestration those agents can drive.</p>
 <h2 id="vs-yaml-workflow-runners-eg-microsoft-conductor">vs YAML workflow runners (e.g. Microsoft Conductor)</h2>
 <p>Those tools version <strong>deterministic multi-agent pipelines</strong> in YAML. Sideboard orchestrates <strong>live coding sessions</strong> in git worktrees. Related category name; different job.</p>
 <p>Recurring <em>method</em> still belongs on disk — as a committed Claude Code skill (<code>.claude/skills/&lt;name&gt;/SKILL.md</code>), not a locked DAG. Sideboard <code>/name</code>, Claude Code, and <code>attach</code> load the same file. Exploratory fleet work stays a loop; fan-out that will repeat earns a skill. This repo’s method skill is <code>/graph-engineering</code>. Sideboard also ships <code>/long-running</code> to every worktree agent (product skill). See <a href="/docs/skills/">Process skills</a>.</p>
 <h2 id="sources">Sources</h2>
 <p>Read 2026-11-22 unless noted.</p>
+<ul>
+<li>GitHub Agent HQ and mission control, October 28, 2025 (read 2026-12-12): <a href="https://github.blog/news-insights/product-news/welcome-home-agents/">Introducing Agent HQ</a>.</li>
+<li>Antigravity 2.0 desktop app (read 2026-12-12): <a href="https://antigravity.google/docs/overview">Antigravity overview</a>.</li>
+</ul>
 <ul>
 <li>Conductor joining Meta, November 4, 2026: <a href="https://www.conductor.build/announcement">announcement</a>, <a href="https://techcrunch.com/2026/11/04/meta-acquires-ai-coding-startup-conductor/">TechCrunch</a>.</li>
 <li>Conductor Cloud shutdown withdrawn, November 13, 2026: <a href="https://www.conductor.build/changelog/0.94.2-conductor-is-back">changelog 0.94.2</a>.</li>
