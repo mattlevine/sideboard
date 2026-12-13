@@ -470,6 +470,24 @@ describe('formatWorktreeDirective', () => {
     }
   });
 
+  it("lets the repo's rules and the person override the workflow, not the Boundaries or safety rules", () => {
+    for (const originForge of [null, 'cursor', 'entire'] as const) {
+      const text = formatWorktreeDirective(paris, { originForge, originSlug: 'acme/notes', githubSlug: 'acme/notes' });
+      const line = text.split('\n').find((l) => l.includes("Sideboard's default"));
+      // Said once, after the Boundaries, naming what bends and what does not.
+      expect(count(text, "Sideboard's default")).toBe(1);
+      expect(text.indexOf(line!)).toBeGreaterThan(text.indexOf('Boundaries ('));
+      expect(line).toMatch(/this repo's agent instructions or the person/);
+      expect(line).toMatch(/PR shape, branching, review, where skills and notes live/);
+      expect(line).toMatch(/Boundaries, the merge, post, deploy, and image settings/);
+      expect(line).toMatch(/full-display screenshots on the Mac/);
+    }
+    // Draft + assignee is the stated default; -R stays a fact about gh.
+    const gh = formatWorktreeDirective(paris, { githubSlug: 'acme/notes' });
+    expect(gh).toMatch(/- Default: a draft assigned to you, `gh pr create --draft --assignee @me -R acme\/notes`/);
+    expect(gh).toMatch(/Always pass `-R`: bare `gh pr create` may target upstream/);
+  });
+
   it('updates an existing PR instead of opening another', () => {
     const text = formatWorktreeDirective(
       { ...paris, prUrl: 'https://github.com/acme/app/pull/7' },
@@ -528,7 +546,9 @@ describe('formatWorktreeDirective', () => {
       { githubSlug: 'mattlevine/storycycle-ai' },
     );
     expect(text).toContain('gh pr create --draft --assignee @me -R mattlevine/storycycle-ai');
-    expect(text).toMatch(/unless the user named someone else/i);
+    // The assignee is a default: the person (or the repo) can name someone else.
+    expect(text).toMatch(/Default: a draft assigned to you/);
+    expect(text).toMatch(/this repo's agent instructions or the person differ \(PR shape/);
     expect(text).toMatch(/body-file/);
     expect(text).toMatch(/may target upstream/i);
     expect(text).toMatch(/git push -u origin HEAD/i);

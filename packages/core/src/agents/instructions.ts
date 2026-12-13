@@ -144,7 +144,7 @@ export function formatWorktreeDirective(
           shared: 'a draft PR',
           merge: '`origin pr merge` / `origin stack merge`',
           host: formatCursorGitDirective(opts?.originSlug),
-          create: `- Open it as a draft: \`origin pr create --draft --push -R ${slug}\` (update via \`origin pr edit -R ${slug}\`). Take the URL from \`--json url\` — do not build it.${resolve} Mark ready only when asked (\`origin pr ready\`). If the body is too long, retry with a short \`--body-file\`.`,
+          create: `- Default: a draft, \`origin pr create --draft --push -R ${slug}\` (update via \`origin pr edit -R ${slug}\`), marked ready only when asked (\`origin pr ready\`). Take the URL from \`--json url\` — do not build it.${resolve} If the body is too long, retry with a short \`--body-file\`.`,
         }
       : originForge === 'entire'
         ? {
@@ -158,7 +158,7 @@ export function formatWorktreeDirective(
             shared: 'a draft PR',
             merge: '`gh pr merge` / `gh stack merge`',
             host: formatGitAuthModeDirective(opts?.gitAuthMode ?? 'auto'),
-            create: `- Open it as a draft: \`gh pr create --draft --assignee @me -R ${slug}\` (update via \`gh pr edit -R ${slug}\`). Always pass \`-R\` — bare \`gh pr create\` may target upstream on dual-remote checkouts.${resolve} Assign to the GitHub-connected user (\`--assignee @me\`) unless the user named someone else. Mark ready for review only when asked. If GitHub rejects the body as too long, retry with a short \`--body-file\` — do not paste a changelog or diff into \`--body\`.`,
+            create: `- Default: a draft assigned to you, \`gh pr create --draft --assignee @me -R ${slug}\` (update via \`gh pr edit -R ${slug}\`), marked ready only when asked. Always pass \`-R\`: bare \`gh pr create\` may target upstream on dual-remote checkouts.${resolve} If GitHub rejects the body as too long, retry with a short \`--body-file\`.`,
           };
 
   const lines = [
@@ -183,9 +183,11 @@ export function formatWorktreeDirective(
     '- When a test fails, say what it asserts and why. Change or delete its expectation only after a person confirms the new behavior; it may be the only record of the intent.',
     '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options instead of working around it.',
     '',
+    "Everything else here is Sideboard's default: where this repo's agent instructions or the person differ (PR shape, branching, review, where skills and notes live), follow them. Boundaries, the merge, post, deploy, and image settings, and keeping full-display screenshots on the Mac still hold.",
+    '',
     'Sharing the work:',
     forge.host,
-    '- PR title/body and commit messages state what the change does and why (inspect the diff/commits and the user request) — never the worktree nickname or placeholder branch. Concise imperative title (Conventional Commits when it fits: feat:/fix:/chore:/docs:); body = intent, key changes, test notes.',
+    '- PR title/body and commit messages say what the change does and why, never the worktree nickname or placeholder branch: an imperative title (Conventional Commits when it fits); body = intent, key changes, test notes.',
     thread.prUrl
       ? `- A PR already exists (${thread.prUrl}). Update it (push + edit title/body if the purpose drifted) instead of opening a duplicate.`
       : forge.create,
@@ -433,12 +435,12 @@ export function formatProcessGuideDirective(opts?: { worktreePath?: string | nul
       ? '- Migrations, ports, batch fixes, and other fan-out: follow `.claude/skills/graph-engineering/SKILL.md` (`/graph-engineering`). Judge first; state on disk; grow the rulebook; do not patch around it.'
       : null,
     hasInstallSkill
-      ? '- After merge-from-main / lockfile change, or a hung `pnpm install`: follow `.claude/skills/worktree-install/SKILL.md` (`/worktree-install`). Use the worktree-local store Sideboard already set; do not share `~/.pnpm-store` across concurrent worktrees.'
+      ? '- After merge-from-main / lockfile change, or a hung `pnpm install`: follow `.claude/skills/worktree-install/SKILL.md` (`/worktree-install`). Use the worktree-local store, not a shared `~/.pnpm-store`.'
       : null,
-    '- If this same shape of work will happen again, write `.claude/skills/<kebab-name>/SKILL.md` in this worktree (Claude Code project skill; Sideboard `/name`, Claude Code, and `attach` all load it). Not under `.sideboard/skills/`. Point Codex/OpenCode at it from `AGENTS.md`.',
+    '- For work that will recur, write a skill, by default `.claude/skills/<kebab-name>/SKILL.md` (Sideboard `/name`, Claude Code, and `attach` all load it). Not under `.sideboard/skills/`. Point Codex/OpenCode at it from `AGENTS.md`.',
     hasReviewSkill
       ? '- Merge-readiness notes go in `.claude/skills/review/SKILL.md` (edit it; do not create another review skill).'
-      : '- Merge-readiness notes go in `.context/review.md` (copied from `.sideboard/review.md` when that file exists). Do not create a review skill.',
+      : '- Merge-readiness notes go in `.context/review.md` by default (copied from `.sideboard/review.md` when that file exists). Do not create a review skill.',
     !!worktree && existsSync(join(worktree, '.claude/skills/skill-improver/SKILL.md'))
       ? '- Skip a guide for a one-off. If a matching skill exists, follow it. A miss that will recur (you made it twice, or a person told you the rule) → follow `.claude/skills/skill-improver/SKILL.md` (`/skill-improver`): one sentence in the skill that owns it, in this change. Do not patch around it.'
       : '- Skip a guide for a one-off. If a matching skill exists, follow it. Same miss twice → edit the skill, do not patch around it.',

@@ -86,6 +86,18 @@ describe('coordinator-prompt', () => {
     );
   });
 
+  it("treats the workflow as a default the repo or the person can override, but not the Boundaries", () => {
+    const lines = COORDINATOR_TOOL_PLAYBOOK.split('\n');
+    const line = lines.find((l) => l.includes("Sideboard's default"));
+    expect(count(COORDINATOR_TOOL_PLAYBOOK, "Sideboard's default")).toBe(1);
+    expect(line).toMatch(/^Everything but these Boundaries/);
+    expect(lines.indexOf(line!)).toBeGreaterThan(lines.indexOf('## Boundaries'));
+    expect(lines.indexOf(line!)).toBeLessThan(lines.indexOf('## Fleet'));
+    expect(line).toMatch(/draft PRs, the review loop, where skills and notes live/);
+    expect(line).toMatch(/a repo's agent instructions or the person differ, follow them/);
+    expect(line).toMatch(/merge, post, deploy, and image settings still hold/);
+  });
+
   it('maps review asks to PRs and finding work to showing options', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/"tickets to review" means PRs \(list_prs\)/);
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Show the options and stop');

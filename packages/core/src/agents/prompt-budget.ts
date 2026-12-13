@@ -61,7 +61,7 @@ export const PROMPT_WORD_BUDGETS = {
   'issue-tools.directive': 167,
   'issue-tools.reminder': 37,
   'pr-gate.directive': 153,
-  'process-guide.directive': 166,
+  'process-guide.directive': 152,
   'long-running.directive': 121,
   'long-running.reminder': 27,
   'forge-git.github': 125,
