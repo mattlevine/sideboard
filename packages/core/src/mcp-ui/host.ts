@@ -10,6 +10,7 @@ import {
 } from './meta.js';
 import { claudeAiConnectorEntries, listClaudeAiConnectors } from './claude-connectors.js';
 import { agentMcpServerEntries } from './agent-servers.js';
+import { registeredMcpServerNames } from '../store/mcp-servers.js';
 import { matchAgentMcpTool, pickMatchedTool, type AgentMcpToolMatch, type McpAppAgent } from './app-agents.js';
 import { listenMcpUiProxy, type McpUiProxyListen } from './proxy-http.js';
 import { openMcpUiSession, type McpUiSession, type McpUiToolInfo } from './session.js';
@@ -254,8 +255,13 @@ export class McpUiHost {
         ? await this.opts.connectorEntries().catch(() => ({}))
         : {};
     const out: Record<string, Record<string, unknown>> = {};
+    // A registered server (Settings → Connectors → MCP servers) is launched by
+    // Sideboard per turn, not from this agent's config: a same-name config
+    // entry is a different server. No card for those names until this host
+    // opens registered servers itself.
+    const registered = registeredMcpServerNames();
     for (const [name, entry] of Object.entries({ ...connectors, ...this.opts.entries(projectDirs, agent) })) {
-      if (!name.trim() || isInjectedOrchMcpName(name) || !entry) continue;
+      if (!name.trim() || isInjectedOrchMcpName(name) || registered.has(name.toLowerCase()) || !entry) continue;
       out[name] = entry;
     }
     return out;

@@ -22,29 +22,6 @@ export const OPTIONAL_SERVICES: readonly OptionalServiceSpec[] = [
     cli: 'supabase',
     npmPackage: 'supabase',
   },
-  {
-    id: 'posthog',
-    label: 'PostHog',
-    hint: 'Product analytics. Sign in with your browser. Agents call `posthog_api`.',
-    tokenPlaceholder: 'phx_…',
-    tokenDocs: 'https://posthog.com/docs/api/oauth',
-    envKey: 'POSTHOG_PERSONAL_API_KEY',
-    hostEnvKey: 'POSTHOG_HOST',
-    defaultHost: 'https://us.posthog.com',
-  },
-  {
-    id: 'sentry',
-    label: 'Sentry',
-    hint: 'Error tracking. Agents use `sentry-cli` (`SENTRY_AUTH_TOKEN`).',
-    tokenPlaceholder: 'sntrys_… or auth token',
-    tokenDocs: 'https://sentry.io/settings/account/api/auth-tokens/',
-    envKey: 'SENTRY_AUTH_TOKEN',
-    cli: 'sentry-cli',
-    npmPackage: '@sentry/cli',
-    hostEnvKey: 'SENTRY_URL',
-    defaultHost: 'https://sentry.io',
-    hostPlaceholder: 'https://sentry.io',
-  },
 ];
 
 export function emptyPublicIntegrations(): PublicAppSettings['integrations'] {
@@ -58,8 +35,6 @@ export function emptyPublicIntegrations(): PublicAppSettings['integrations'] {
     hasAbleTimeOAuth: false,
     hasVercelToken: false,
     hasSupabaseToken: false,
-    hasPosthogToken: false,
-    hasSentryToken: false,
     hasRemoteAccount: false,
   };
 }
@@ -69,9 +44,7 @@ export function optionalConnected(
   integrations: PublicAppSettings['integrations'],
 ): boolean {
   if (id === 'vercel') return Boolean(integrations.hasVercelToken);
-  if (id === 'supabase') return Boolean(integrations.hasSupabaseToken);
-  if (id === 'posthog') return Boolean(integrations.hasPosthogToken);
-  return Boolean(integrations.hasSentryToken);
+  return Boolean(integrations.hasSupabaseToken);
 }
 
 export function optionalViewerName(
@@ -79,16 +52,5 @@ export function optionalViewerName(
   integrations: PublicAppSettings['integrations'],
 ): string {
   if (id === 'vercel') return integrations.vercelViewerName?.trim() || '';
-  if (id === 'supabase') return integrations.supabaseViewerName?.trim() || '';
-  if (id === 'posthog') return integrations.posthogViewerName?.trim() || '';
-  return integrations.sentryViewerName?.trim() || '';
-}
-
-export function optionalHost(
-  id: OptionalServiceId,
-  integrations: PublicAppSettings['integrations'],
-): string {
-  if (id === 'posthog') return integrations.posthogHost?.trim() || '';
-  if (id === 'sentry') return integrations.sentryHost?.trim() || '';
-  return '';
+  return integrations.supabaseViewerName?.trim() || '';
 }

@@ -298,21 +298,6 @@ export interface IntegrationsSettings {
   supabaseAccessToken?: string;
   /** Display name of the connected Supabase org (non-secret). */
   supabaseViewerName?: string;
-  /** Legacy API key, or vaulted OAuth access/refresh. `posthogTokenExpiresAt` is epoch ms. */
-  posthogPersonalApiKey?: string;
-  posthogAccessToken?: string;
-  posthogRefreshToken?: string;
-  posthogTokenExpiresAt?: number;
-  /** PostHog API host (default https://us.posthog.com). Not copied onto the agent. */
-  posthogHost?: string;
-  /** Display name of the connected PostHog user (non-secret). */
-  posthogViewerName?: string;
-  /** Sentry auth token (vaulted). Injected as SENTRY_AUTH_TOKEN. */
-  sentryAuthToken?: string;
-  /** Sentry API host (default https://sentry.io). */
-  sentryHost?: string;
-  /** Display name of the connected Sentry org (non-secret). */
-  sentryViewerName?: string;
 }
 
 /**
@@ -568,10 +553,6 @@ export type PublicIntegrationsSettings = Omit<
   | 'abletimeRefreshToken'
   | 'vercelToken'
   | 'supabaseAccessToken'
-  | 'posthogPersonalApiKey'
-  | 'posthogAccessToken'
-  | 'posthogRefreshToken'
-  | 'sentryAuthToken'
 > & {
   /** True when Linear is connected (OAuth or API key). */
   hasLinearApiKey: boolean;
@@ -585,8 +566,6 @@ export type PublicIntegrationsSettings = Omit<
   hasAbleTimeOAuth: boolean;
   hasVercelToken: boolean;
   hasSupabaseToken: boolean;
-  hasPosthogToken: boolean;
-  hasSentryToken: boolean;
   /** True when this Mac has a Sideboard relay account credential. */
   hasRemoteAccount: boolean;
 };
@@ -603,8 +582,6 @@ export function emptyPublicIntegrations(): PublicIntegrationsSettings {
     hasAbleTimeOAuth: false,
     hasVercelToken: false,
     hasSupabaseToken: false,
-    hasPosthogToken: false,
-    hasSentryToken: false,
     hasRemoteAccount: false,
   };
 }
@@ -624,10 +601,6 @@ const INTEGRATION_VAULT_KEYS = [
   'abletimeRefreshToken',
   'vercelToken',
   'supabaseAccessToken',
-  'posthogPersonalApiKey',
-  'posthogAccessToken',
-  'posthogRefreshToken',
-  'sentryAuthToken',
 ] as const;
 
 /** Settings payload for the desktop UI. Secret values are omitted. */
@@ -669,8 +642,6 @@ export function toPublicAppSettings(settings: AppSettings): PublicAppSettings {
       hasAbleTimeOAuth: Boolean(settings.integrations.abletimeRefreshToken?.trim()),
       hasVercelToken: Boolean(settings.integrations.vercelToken?.trim()),
       hasSupabaseToken: Boolean(settings.integrations.supabaseAccessToken?.trim()),
-      hasPosthogToken: hasPosthogCredentials(settings.integrations),
-      hasSentryToken: Boolean(settings.integrations.sentryAuthToken?.trim()),
       hasRemoteAccount: Boolean(settings.integrations.remoteAccountToken?.trim()),
     },
   };
@@ -887,36 +858,6 @@ function normalizeIntegrations(raw: unknown): IntegrationsSettings {
   if (typeof source.supabaseViewerName === 'string') {
     const name = source.supabaseViewerName.trim().slice(0, 120);
     if (name) out.supabaseViewerName = name;
-  }
-  if (typeof source.posthogPersonalApiKey === 'string') {
-    const key = source.posthogPersonalApiKey.trim();
-    if (key) out.posthogPersonalApiKey = key;
-  }
-  for (const key of ['posthogAccessToken', 'posthogRefreshToken'] as const) {
-    const token = typeof source[key] === 'string' ? source[key].trim() : '';
-    if (token) out[key] = token;
-  }
-  const posthogExp = Number(source.posthogTokenExpiresAt);
-  if (Number.isFinite(posthogExp)) out.posthogTokenExpiresAt = posthogExp;
-  if (typeof source.posthogHost === 'string') {
-    const host = source.posthogHost.trim();
-    if (host) out.posthogHost = host;
-  }
-  if (typeof source.posthogViewerName === 'string') {
-    const name = source.posthogViewerName.trim().slice(0, 120);
-    if (name) out.posthogViewerName = name;
-  }
-  if (typeof source.sentryAuthToken === 'string') {
-    const token = source.sentryAuthToken.trim();
-    if (token) out.sentryAuthToken = token;
-  }
-  if (typeof source.sentryHost === 'string') {
-    const host = source.sentryHost.trim();
-    if (host) out.sentryHost = host;
-  }
-  if (typeof source.sentryViewerName === 'string') {
-    const name = source.sentryViewerName.trim().slice(0, 120);
-    if (name) out.sentryViewerName = name;
   }
   return out;
 }
@@ -1439,12 +1380,6 @@ export function updateIntegrationsSettings(
     vercelViewerName?: string | null;
     supabaseAccessToken?: string | null;
     supabaseViewerName?: string | null;
-    posthogPersonalApiKey?: string | null;
-    posthogHost?: string | null;
-    posthogViewerName?: string | null;
-    sentryAuthToken?: string | null;
-    sentryHost?: string | null;
-    sentryViewerName?: string | null;
   },
 ): AppSettings {
   const current = loadAppSettings();
@@ -1630,50 +1565,6 @@ export function updateIntegrationsSettings(
       delete integrations.supabaseViewerName;
     } else {
       integrations.supabaseViewerName = patch.supabaseViewerName.trim().slice(0, 120);
-    }
-  }
-  if ('posthogPersonalApiKey' in patch) {
-    if (patch.posthogPersonalApiKey == null || patch.posthogPersonalApiKey.trim() === '') {
-      delete integrations.posthogPersonalApiKey;
-      delete integrations.posthogViewerName;
-    } else {
-      integrations.posthogPersonalApiKey = patch.posthogPersonalApiKey.trim();
-    }
-  }
-  if ('posthogHost' in patch) {
-    if (patch.posthogHost == null || patch.posthogHost.trim() === '') {
-      delete integrations.posthogHost;
-    } else {
-      integrations.posthogHost = patch.posthogHost.trim();
-    }
-  }
-  if ('posthogViewerName' in patch) {
-    if (patch.posthogViewerName == null || patch.posthogViewerName.trim() === '') {
-      delete integrations.posthogViewerName;
-    } else {
-      integrations.posthogViewerName = patch.posthogViewerName.trim().slice(0, 120);
-    }
-  }
-  if ('sentryAuthToken' in patch) {
-    if (patch.sentryAuthToken == null || patch.sentryAuthToken.trim() === '') {
-      delete integrations.sentryAuthToken;
-      delete integrations.sentryViewerName;
-    } else {
-      integrations.sentryAuthToken = patch.sentryAuthToken.trim();
-    }
-  }
-  if ('sentryHost' in patch) {
-    if (patch.sentryHost == null || patch.sentryHost.trim() === '') {
-      delete integrations.sentryHost;
-    } else {
-      integrations.sentryHost = patch.sentryHost.trim();
-    }
-  }
-  if ('sentryViewerName' in patch) {
-    if (patch.sentryViewerName == null || patch.sentryViewerName.trim() === '') {
-      delete integrations.sentryViewerName;
-    } else {
-      integrations.sentryViewerName = patch.sentryViewerName.trim().slice(0, 120);
     }
   }
   return saveAppSettings({ ...current, integrations });
@@ -2015,40 +1906,6 @@ export function disconnectLinearConnection(): AppSettings {
   delete integrations.linearTokenExpiresAt;
   delete integrations.linearViewerName;
   delete integrations.linearOrganizationName;
-  return saveAppSettings({ ...current, integrations });
-}
-
-function hasPosthogCredentials(integrations: IntegrationsSettings): boolean {
-  return Boolean(
-    integrations.posthogAccessToken?.trim() ||
-      integrations.posthogRefreshToken?.trim() ||
-      integrations.posthogPersonalApiKey?.trim(),
-  );
-}
-
-/** True when Settings → Connectors has PostHog OAuth or a legacy personal API key. */
-export function isPosthogConnected(settings: AppSettings = loadAppSettings()): boolean {
-  return hasPosthogCredentials(settings.integrations);
-}
-
-/** Persist PostHog OAuth tokens after authorize or refresh. Drops a legacy API key. */
-export function savePosthogOAuth(input: {
-  accessToken: string;
-  refreshToken?: string;
-  expiresIn?: number;
-  host?: string;
-  viewerName?: string;
-}): AppSettings {
-  const current = loadAppSettings();
-  const integrations: IntegrationsSettings = { ...current.integrations };
-  integrations.posthogAccessToken = input.accessToken.trim();
-  if (input.refreshToken?.trim()) integrations.posthogRefreshToken = input.refreshToken.trim();
-  if (typeof input.expiresIn === 'number' && Number.isFinite(input.expiresIn)) {
-    integrations.posthogTokenExpiresAt = Date.now() + Math.max(0, input.expiresIn) * 1000;
-  }
-  if (input.host?.trim()) integrations.posthogHost = input.host.trim();
-  if (input.viewerName?.trim()) integrations.posthogViewerName = input.viewerName.trim().slice(0, 120);
-  delete integrations.posthogPersonalApiKey;
   return saveAppSettings({ ...current, integrations });
 }
 
@@ -2617,8 +2474,7 @@ export function claudeChromeEnabled(settings: AppSettings = loadAppSettings()): 
  * Apply Sideboard-managed environment onto a process env object.
  * Settings → Environment fills gaps only (shell wins). Connected connector
  * tokens overwrite those keys: Settings → Connectors is the source for
- * Vercel, Supabase, and Sentry. PostHog stays in the vault for `posthog_api`;
- * `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_HOST` are removed from the child env.
+ * Vercel and Supabase.
  *
  * `omitKey` leaves saved keys out (another project's prefixed keys). Process
  * envs go through `env-scope.ts`, which passes it.
@@ -2649,18 +2505,6 @@ function assignEnv(
   target[key] = v;
 }
 
-const POSTHOG_AGENT_ENV_KEYS = ['POSTHOG_PERSONAL_API_KEY', 'POSTHOG_HOST'];
-
-/** PostHog credentials stay in the vault for `posthog_api`; no child env carries them. */
-export function isAgentScrubbedEnvKey(key: string): boolean {
-  return POSTHOG_AGENT_ENV_KEYS.includes(key);
-}
-
-/** Drop PostHog credentials so a shell export cannot bypass `posthog_api`. */
-function scrubPosthogAgentEnv(target: NodeJS.ProcessEnv): void {
-  for (const key of POSTHOG_AGENT_ENV_KEYS) delete target[key];
-}
-
 /** Connected optional-service tokens overwrite inherited env for those keys. */
 function applyOptionalServiceTokens(
   target: NodeJS.ProcessEnv,
@@ -2668,15 +2512,6 @@ function applyOptionalServiceTokens(
 ): void {
   assignEnv(target, 'VERCEL_TOKEN', integrations.vercelToken);
   assignEnv(target, 'SUPABASE_ACCESS_TOKEN', integrations.supabaseAccessToken);
-  scrubPosthogAgentEnv(target);
-  assignEnv(target, 'SENTRY_AUTH_TOKEN', integrations.sentryAuthToken);
-  assignEnv(
-    target,
-    'SENTRY_URL',
-    integrations.sentryAuthToken
-      ? integrations.sentryHost || 'https://sentry.io'
-      : undefined,
-  );
 }
 
 /**
@@ -2700,7 +2535,6 @@ export function childEnvWithAppSettings(
       if (v != null) env[k] = v;
     }
   }
-  scrubPosthogAgentEnv(env);
   return env;
 }
 

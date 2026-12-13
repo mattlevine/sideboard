@@ -37,16 +37,17 @@ export type CursorTurnRequest = {
    */
   rpcWaitForTurn?: boolean;
   /**
-   * Inline MCP servers for this turn (Sideboard / Brightsy).
-   * Must be passed on create and resume — Cursor does not persist them.
+   * Inline MCP servers for this turn (Sideboard / Brightsy / Settings →
+   * Connectors). Must be passed on create and resume — Cursor does not persist them.
    */
   mcpServers?: Record<
     string,
-    {
-      type?: 'stdio';
-      command: string;
-      args?: string[];
-      env?: Record<string, string>;
-    }
+    | {
+        type?: 'stdio';
+        command: string;
+        args?: string[];
+        env?: Record<string, string>;
+      }
+    | { type: 'http'; url: string; headers?: Record<string, string> }
   >;
 };

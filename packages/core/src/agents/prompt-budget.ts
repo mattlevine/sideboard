@@ -67,7 +67,7 @@ export const PROMPT_WORD_BUDGETS = {
   'forge-git.github': 125,
   'forge-git.cursor': 129,
   'forge-git.entire': 111,
-  'tool-descriptions': 10318, // 10223 on main + 95 for lead_memory (with its memory rules), which only the lead agent's MCP registers
+  'tool-descriptions': 10353, // 10223 on main + 95 for lead_memory (with its memory rules), which only the lead agent's MCP registers, + 35 for list_mcp_servers (orchestration only; the Lead's view of Settings → Connectors → MCP servers)
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;

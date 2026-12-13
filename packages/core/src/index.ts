@@ -15,6 +15,7 @@ export * from './store/app-settings.js';
 export { applySavedEnvironment, applySharedAppEnvironment, threadChildEnv } from './store/env-scope.js';
 export { saveEnvironmentPatch } from './store/env-vars.js';
 export * from './store/outbound-autonomy.js';
+export * from './integrations/mcp-servers.js';
 export * from './store/outbound-drafts.js';
 export { recordPersonMergeButton, recordPersonSend } from './store/person-send.js';
 export * from './store/read-aloud-settings.js';
@@ -118,7 +119,6 @@ export * from './integrations/abletime-mcp.js';
 export * from './integrations/abletime-oauth.js';
 export * from './integrations/issues.js';
 export * from './integrations/optional-services.js';
-export * from './integrations/posthog-oauth.js';
 export * from './integrations/optional-cli.js';
 export { setHttpFetchImpl, formatFetchError, httpFetch } from './http/fetch.js';
 export {

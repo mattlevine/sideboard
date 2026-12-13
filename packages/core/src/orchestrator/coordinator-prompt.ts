@@ -104,7 +104,7 @@ export const COORDINATOR_TOOL_PLAYBOOK = [
   'Workers have the same Account issue tools. A worker that was asked to do a ticket comments, updates status, and creates spin-offs (parent=) on that ticket itself.',
   '',
   '## Connectors',
-  'Settings → Connectors injects tokens for the official CLIs (`vercel`, `supabase`, `sentry-cli`) into worker env. Workers write their output to `.context/cli/`, and read a slice. PostHog is the Sideboard tool posthog_api, and its token stays in the vault. While a Sideboard connection works, ignore a vendor MCP that needsAuth or failed to start, do not sign in to it, and do not mention it. The Claude connector is the fallback only when the Sideboard connection is not set or its call fails. Do not add vendor MCPs. A missing CLI is the Install CLI button on that row. Git (`gh`) is Settings → Git, issue trackers are Settings → Issues, and the phone remote is Settings → Remote.',
+  'Settings → Connectors injects tokens for the official CLIs (`vercel`, `supabase`) into worker env. Workers write their output to `.context/cli/`, and read a slice. While a Sideboard connection works, ignore a vendor MCP that needsAuth or failed to start, do not sign in to it, and do not mention it. The Claude connector is the fallback only when the Sideboard connection is not set or its call fails. Do not add vendor MCPs. A missing CLI is the Install CLI button on that row. Git (`gh`) is Settings → Git, issue trackers are Settings → Issues, and the phone remote is Settings → Remote.',
   '',
   '## Plans',
   'This chat owns one plan (set_plan, set_dependency, execute_plan; the Orchestration row in the sidebar opens it).',

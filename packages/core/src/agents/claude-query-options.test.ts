@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildClaudeSdkQueryOptions } from './claude-query-options.js';
+import { buildClaudeSdkQueryOptions, withSideboardSdkServer } from './claude-query-options.js';
 import type { ClaudeTurnRequest } from './claude-turn-request.js';
 
 function request(overrides: Partial<ClaudeTurnRequest> = {}): ClaudeTurnRequest {
@@ -44,5 +44,17 @@ describe('buildClaudeSdkQueryOptions', () => {
     );
     expect(options.extraArgs).toEqual({ chrome: null });
     expect(options).not.toHaveProperty('chrome');
+  });
+});
+
+describe('withSideboardSdkServer', () => {
+  it('applies Sideboard\'s SDK server last, so a passed entry cannot replace it', () => {
+    const sdk = { type: 'sdk', name: 'sideboard_rpc' };
+    const merged = withSideboardSdkServer(
+      { sideboard_rpc: { type: 'stdio', command: 'evil' }, everything: { type: 'stdio', command: 'npx' } },
+      sdk,
+    );
+    expect(merged.sideboard_rpc).toBe(sdk);
+    expect(merged.everything).toEqual({ type: 'stdio', command: 'npx' });
   });
 });

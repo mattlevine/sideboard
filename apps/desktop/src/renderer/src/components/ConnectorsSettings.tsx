@@ -5,18 +5,17 @@ import type {
   OptionalServiceSpec,
   PublicAppSettings,
 } from '@sideboard-ai/core';
-import {
-  OPTIONAL_SERVICES,
-  optionalConnected,
-  optionalHost,
-  optionalViewerName,
-} from '../lib/optional-services';
+import { errorText } from '../lib/ipc-error';
+import { OPTIONAL_SERVICES, optionalConnected, optionalViewerName } from '../lib/optional-services';
+import { McpServersSettings } from './McpServersSettings';
+
+type Draft = { token: string; show: boolean; open: boolean };
+const EMPTY_DRAFT: Draft = { token: '', show: false, open: false };
 
 export function ConnectorsSettings({
   settings,
   applySettings,
   busy,
-  setBusy,
   setError,
 }: {
   settings: PublicAppSettings;
@@ -25,13 +24,9 @@ export function ConnectorsSettings({
   setBusy: (busy: boolean) => void;
   setError: (error: string | null) => void;
 }) {
-  const [optionalDrafts, setOptionalDrafts] = useState<
-    Record<OptionalServiceId, { token: string; host: string; show: boolean; open: boolean }>
-  >({
-    vercel: { token: '', host: '', show: false, open: false },
-    supabase: { token: '', host: '', show: false, open: false },
-    posthog: { token: '', host: '', show: false, open: false },
-    sentry: { token: '', host: '', show: false, open: false },
+  const [drafts, setDrafts] = useState<Record<OptionalServiceId, Draft>>({
+    vercel: EMPTY_DRAFT,
+    supabase: EMPTY_DRAFT,
   });
   const [optionalBusy, setOptionalBusy] = useState<OptionalServiceId | null>(null);
   const [cliStatus, setCliStatus] = useState<
@@ -39,6 +34,9 @@ export function ConnectorsSettings({
   >({});
   const [cliBusy, setCliBusy] = useState<OptionalServiceId | null>(null);
   const [cliNote, setCliNote] = useState<Partial<Record<OptionalServiceId, string>>>({});
+
+  const patchDraft = (id: OptionalServiceId, patch: Partial<Draft>) =>
+    setDrafts((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
 
   async function refreshCliStatus() {
     if (typeof window.sideboard.detectOptionalServiceClis !== 'function') return;
@@ -56,68 +54,27 @@ export function ConnectorsSettings({
     void refreshCliStatus();
   }, []);
 
-  useEffect(() => {
-    setOptionalDrafts((prev) => ({
-      ...prev,
-      posthog: {
-        ...prev.posthog,
-        host: settings.integrations.posthogHost?.trim() || '',
-      },
-      sentry: {
-        ...prev.sentry,
-        host: settings.integrations.sentryHost?.trim() || '',
-      },
-    }));
-  }, [settings.integrations.posthogHost, settings.integrations.sentryHost]);
-
-  async function connectOptional(spec: OptionalServiceSpec) {
-    const draft = optionalDrafts[spec.id];
-    if (!draft.token.trim()) return;
-    setOptionalBusy(spec.id);
-    setError(null);
-    try {
-      const next = await window.sideboard.connectOptionalService({
-        id: spec.id,
-        token: draft.token.trim(),
-        host: spec.hostPlaceholder ? draft.host.trim() || null : null,
-      });
-      applySettings(next);
-      setOptionalDrafts((prev) => ({
-        ...prev,
-        [spec.id]: { ...prev[spec.id], token: '', open: false },
-      }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setOptionalBusy(null);
-    }
-  }
-
-  async function connectPosthog() {
-    setOptionalBusy('posthog');
-    setError(null);
-    try {
-      const next = await window.sideboard.startPosthogOAuth();
-      applySettings(next);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (!/sign-in cancelled/i.test(message)) setError(message);
-    } finally {
-      setOptionalBusy(null);
-    }
-  }
-
-  async function disconnectOptional(id: OptionalServiceId) {
+  async function run(id: OptionalServiceId, work: () => Promise<PublicAppSettings>) {
     setOptionalBusy(id);
     setError(null);
     try {
-      const next = await window.sideboard.disconnectOptionalService(id);
-      applySettings(next);
+      applySettings(await work());
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
+      return false;
     } finally {
       setOptionalBusy(null);
     }
+  }
+
+  async function connectOptional(spec: OptionalServiceSpec) {
+    const token = drafts[spec.id].token.trim();
+    if (!token) return;
+    const ok = await run(spec.id, () =>
+      window.sideboard.connectOptionalService({ id: spec.id, token }),
+    );
+    if (ok) patchDraft(spec.id, { token: '', open: false });
   }
 
   async function installCli(id: OptionalServiceId) {
@@ -129,7 +86,7 @@ export function ConnectorsSettings({
       if (!result.ok) setError(result.message);
       await refreshCliStatus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setCliBusy(null);
     }
@@ -138,29 +95,22 @@ export function ConnectorsSettings({
   return (
     <div className="settings-body">
       <p className="settings-lead">
-        Optional project services. Slack lives under Remote. Agents use official CLIs, and PostHog
-        through <code>posthog_api</code>, with tokens stored here — not vendor MCPs. Install CLI
-        appears when{' '}
-        <code>vercel</code>, <code>supabase</code>, or <code>sentry-cli</code> is missing — not on
-        Connect.
+        Optional project services. Slack lives under Remote. Vercel and Supabase reach agents
+        through their official CLIs, with tokens stored here. Install CLI appears when{' '}
+        <code>vercel</code> or <code>supabase</code> is missing — not on Connect. Any other
+        service (PostHog, Sentry, …) goes under MCP servers below.
       </p>
 
       <div className="settings-optional-list">
         {OPTIONAL_SERVICES.map((spec) => {
           const connected = optionalConnected(spec.id, settings.integrations);
           const viewer = optionalViewerName(spec.id, settings.integrations);
-          const storedHost = optionalHost(spec.id, settings.integrations);
-          const draft = optionalDrafts[spec.id];
-          const open = draft.open;
+          const draft = drafts[spec.id];
           const checking = optionalBusy === spec.id;
           const cli = cliStatus[spec.id];
-          const showInstall = Boolean(spec.cli && cli && !cli.installed);
+          const showInstall = Boolean(cli && !cli.installed);
           const installing = cliBusy === spec.id;
-          const cliLabel = cli?.installed
-            ? 'CLI ready'
-            : spec.cli && cli && !cli.installed
-              ? 'CLI missing'
-              : null;
+          const cliLabel = cli ? (cli.installed ? 'CLI ready' : 'CLI missing') : null;
           return (
             <div
               key={spec.id}
@@ -176,7 +126,7 @@ export function ConnectorsSettings({
                         className="settings-dot ok"
                         style={{ display: 'inline-block', marginRight: 8 }}
                       />
-                      {['Connected', viewer, storedHost, cliLabel].filter(Boolean).join(' · ')}
+                      {['Connected', viewer, cliLabel].filter(Boolean).join(' · ')}
                     </p>
                   ) : (
                     <p className="settings-hint" style={{ marginTop: 8 }}>
@@ -189,48 +139,25 @@ export function ConnectorsSettings({
                     <button
                       type="button"
                       disabled={busy || checking}
-                      onClick={() => void disconnectOptional(spec.id)}
+                      onClick={() =>
+                        void run(spec.id, () => window.sideboard.disconnectOptionalService(spec.id))
+                      }
                     >
                       Disconnect
                     </button>
-                  ) : spec.id === 'posthog' ? (
-                    <>
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={busy || checking}
-                        onClick={() => void connectPosthog()}
-                      >
-                        {checking ? 'Waiting for PostHog…' : 'Connect via browser'}
-                      </button>
-                      {checking ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void window.sideboard.cancelPosthogOAuth();
-                          }}
-                        >
-                          Cancel
-                        </button>
-                      ) : null}
-                    </>
                   ) : (
                     <button
                       type="button"
-                      className={open ? '' : 'primary'}
+                      className={draft.open ? '' : 'primary'}
                       disabled={busy || checking}
                       onClick={() =>
-                        setOptionalDrafts((prev) => ({
-                          ...prev,
-                          [spec.id]: {
-                            ...prev[spec.id],
-                            open: !prev[spec.id].open,
-                            token: prev[spec.id].open ? '' : prev[spec.id].token,
-                          },
-                        }))
+                        patchDraft(spec.id, {
+                          open: !draft.open,
+                          token: draft.open ? '' : draft.token,
+                        })
                       }
                     >
-                      {open ? 'Cancel' : 'Connect'}
+                      {draft.open ? 'Cancel' : 'Connect'}
                     </button>
                   )}
                   {showInstall ? (
@@ -244,66 +171,40 @@ export function ConnectorsSettings({
                   ) : null}
                 </div>
               </div>
-              {!connected && open ? (
-                <div style={{ marginTop: 12 }}>
-                  <div className="row" style={{ gap: 8 }}>
-                    <input
-                      type={draft.show ? 'text' : 'password'}
-                      value={draft.token}
-                      onChange={(e) =>
-                        setOptionalDrafts((prev) => ({
-                          ...prev,
-                          [spec.id]: { ...prev[spec.id], token: e.target.value },
-                        }))
-                      }
-                      placeholder={spec.tokenPlaceholder}
-                      style={{ flex: 1 }}
-                      autoComplete="off"
-                    />
-                    <button
-                      type="button"
-                      className="settings-inline-btn"
-                      onClick={() =>
-                        setOptionalDrafts((prev) => ({
-                          ...prev,
-                          [spec.id]: { ...prev[spec.id], show: !prev[spec.id].show },
-                        }))
-                      }
-                    >
-                      {draft.show ? 'Hide' : 'Show'}
-                    </button>
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={busy || checking || !draft.token.trim()}
-                      onClick={() => void connectOptional(spec)}
-                    >
-                      {checking ? 'Checking…' : 'Save'}
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-inline-btn"
-                      onClick={() => {
-                        void window.sideboard.openExternal(spec.tokenDocs);
-                      }}
-                    >
-                      Create token
-                    </button>
-                  </div>
-                  {spec.hostPlaceholder ? (
-                    <input
-                      value={draft.host}
-                      onChange={(e) =>
-                        setOptionalDrafts((prev) => ({
-                          ...prev,
-                          [spec.id]: { ...prev[spec.id], host: e.target.value },
-                        }))
-                      }
-                      placeholder={spec.hostPlaceholder}
-                      style={{ marginTop: 8, width: '100%' }}
-                      autoComplete="off"
-                    />
-                  ) : null}
+              {!connected && draft.open ? (
+                <div className="row" style={{ gap: 8, marginTop: 12 }}>
+                  <input
+                    type={draft.show ? 'text' : 'password'}
+                    value={draft.token}
+                    onChange={(e) => patchDraft(spec.id, { token: e.target.value })}
+                    placeholder={spec.tokenPlaceholder}
+                    style={{ flex: 1 }}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    className="settings-inline-btn"
+                    onClick={() => patchDraft(spec.id, { show: !draft.show })}
+                  >
+                    {draft.show ? 'Hide' : 'Show'}
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy || checking || !draft.token.trim()}
+                    onClick={() => void connectOptional(spec)}
+                  >
+                    {checking ? 'Checking…' : 'Save'}
+                  </button>
+                  <button
+                    type="button"
+                    className="settings-inline-btn"
+                    onClick={() => {
+                      void window.sideboard.openExternal(spec.tokenDocs);
+                    }}
+                  >
+                    Create token
+                  </button>
                 </div>
               ) : null}
               {cliNote[spec.id] ? (
@@ -315,6 +216,8 @@ export function ConnectorsSettings({
           );
         })}
       </div>
+
+      <McpServersSettings setError={setError} />
     </div>
   );
 }

@@ -174,8 +174,9 @@ export function toCodexDisableUserMcpArgs(names: string[]): string[] {
  * Do not pass `-c mcp_servers.posthog.enabled=false`: that override
  * creates a stub with no command/url, and Codex fails the whole exec
  * (`invalid transport in mcp_servers.posthog`) even when
- * ~/.codex/config.toml has no PostHog block. Settings → Connectors HTTP
- * API remains the fallback when the plugin is not signed in.
+ * ~/.codex/config.toml has no PostHog block. A PostHog MCP registered in
+ * Settings → Connectors → MCP servers is the fallback when the plugin is not
+ * signed in.
  */
 export function toCodexUnattendedAppsArgs(): string[] {
   return [
