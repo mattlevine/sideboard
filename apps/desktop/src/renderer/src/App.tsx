@@ -792,7 +792,7 @@ export function App() {
     return threads.find((t) => t.id === selectedId) ?? archived.find((t) => t.id === selectedId) ?? null;
   }, [threads, archived, selectedId, selectedRev]);
   const settingsFocusProjectRef = useRef<string | null>(null); // ⌘, project; the menu listener mounts once
-  settingsFocusProjectRef.current = settingsFocusProject(view, selected);
+  settingsFocusProjectRef.current = settingsFocusProject(view, selected, workspaces);
 
   const holdCreateOverlay = shouldHoldCreateOverlay({
     paneProgress,
