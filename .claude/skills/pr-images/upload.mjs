@@ -57,11 +57,13 @@ import {
   EVIDENCE_ROOTS,
   evidenceCaption,
   evidenceCommentBody,
+  evidenceMarker,
   evidenceSlug,
   latestPairs,
   matchesDisplay,
   pairShots,
   parseEvidenceName,
+  pickEvidenceComment,
   pngSize,
   visibleChange,
 } from './evidence.mjs';
@@ -324,6 +326,16 @@ function evidenceImage(dir, shot, displays) {
   return { path: real, sha256: createHash('sha256').update(bytes).digest('hex'), bytes };
 }
 
+/** One comment per label: edit this person's earlier evidence comment for it in place, or post the first. */
+function postEvidenceComment(repo, pr, label, body) {
+  const login = gh(['api', 'user', '--jq', '.login']).trim();
+  const lines = gh(['api', '--paginate', `repos/${repo}/issues/${pr}/comments`, '--jq', '.[] | {id, user: .user.login, body}']);
+  const comments = lines.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const existing = pickEvidenceComment(comments, evidenceMarker(label), login);
+  if (existing) return ghApi('PATCH', `repos/${repo}/issues/comments/${existing.id}`, { body }).html_url;
+  return gh(['pr', 'comment', String(pr), '-R', repo, '--body-file', '-'], body).trim();
+}
+
 /** Each label's newest before/after pair onto the PR, one comment per pair, through the image gate. */
 function evidence() {
   const pr = arg('--pr');
@@ -389,8 +401,8 @@ function evidence() {
       sent.push({ label: pair.label, caption, draft: id, wouldUpload: shown, paths: images.map((i) => branchPath(pr, i.sha256, i.path)) });
     } else {
       const pushed = pushImages(repo, pr, images);
-      const body = evidenceCommentBody(repo, pushed.commit, caption, pushed.paths);
-      const url = gh(['pr', 'comment', String(pr), '-R', repo, '--body-file', '-'], body).trim();
+      const body = evidenceCommentBody(repo, pushed.commit, caption, pushed.paths, pair.label);
+      const url = postEvidenceComment(repo, pr, pair.label, body);
       if (record) markDrafts('image', (_, key) => key === id, 'uploaded', { answered: true });
       sent.push({ label: pair.label, caption, draft: id, commit: pushed.commit, comment: url });
     }

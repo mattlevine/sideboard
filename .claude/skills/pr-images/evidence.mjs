@@ -191,8 +191,19 @@ export function visibleChange(beforeBytes, afterBytes) {
   return { changed: !caret, pixels, box };
 }
 
-/** The comment: the caption, then before and after side by side. */
-export function evidenceCommentBody(repo, commit, caption, [beforePath, afterPath]) {
+/** Hidden line that marks a label's evidence comment, so a later pair edits it instead of adding another. */
+export function evidenceMarker(label) {
+  return `<!-- sideboard-evidence:${evidenceSlug(label)} -->`;
+}
+
+/** The comment: the caption, then before and after side by side, then the label's marker. */
+export function evidenceCommentBody(repo, commit, caption, [beforePath, afterPath], label) {
   const url = (path) => `https://github.com/${repo}/blob/${commit}/${path}?raw=true`;
-  return `**${caption}**\n\n| Before | After |\n| --- | --- |\n| ![Before](${url(beforePath)}) | ![After](${url(afterPath)}) |\n`;
+  return `**${caption}**\n\n| Before | After |\n| --- | --- |\n| ![Before](${url(beforePath)}) | ![After](${url(afterPath)}) |\n\n${evidenceMarker(label)}\n`;
+}
+
+/** This person's newest comment carrying `marker` (`{ id, user, body }` from the issue comments API), or null. */
+export function pickEvidenceComment(comments, marker, login) {
+  const mine = comments.filter((c) => c?.user === login && String(c?.body ?? '').includes(marker));
+  return mine.length ? mine.reduce((a, b) => (Number(b.id) > Number(a.id) ? b : a)) : null;
 }

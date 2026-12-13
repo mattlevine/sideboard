@@ -82,7 +82,8 @@ test('evidence refuses a whole-display image by its PNG size', async () => {
 test('the evidence comment puts before and after side by side under the caption', async () => {
   const { evidenceCaption, evidenceCommentBody } = await import('./evidence.mjs');
   assert.equal(evidenceCaption('review-tab'), 'Review tab: before and after');
-  const body = evidenceCommentBody('acme/app', 'c0ffee', 'Review tab: before and after', ['pr-4/a.png', 'pr-4/b.png']);
+  const body = evidenceCommentBody('acme/app', 'c0ffee', 'Review tab: before and after', ['pr-4/a.png', 'pr-4/b.png'], 'review-tab');
+  assert.match(body, /\n\n<!-- sideboard-evidence:review-tab -->\n$/);
   assert.match(body, /^\*\*Review tab: before and after\*\*\n\n\| Before \| After \|\n\| --- \| --- \|\n/);
   assert.match(body, /\| !\[Before\]\(https:\/\/github\.com\/acme\/app\/blob\/c0ffee\/pr-4\/a\.png\?raw=true\) \| !\[After\]\(.*pr-4\/b\.png\?raw=true\) \|/);
 });
@@ -122,4 +123,18 @@ test('a pair is a UI change only when more than a blinking caret differs', async
   assert.equal(visibleChange(before, encodePng(200, 120, (x, y) => (y === 50 ? [90, 90, 90] : grey()))).changed, true);
   assert.equal(visibleChange(before, encodePng(210, 120, grey)).changed, true);
   assert.equal(visibleChange(Buffer.from('a'), Buffer.from('b')), null);
+});
+
+test('a new pair for a label edits that label\'s comment: one comment per label', async () => {
+  const { evidenceMarker, pickEvidenceComment } = await import('./evidence.mjs');
+  const marker = evidenceMarker('Review Tab');
+  assert.equal(marker, '<!-- sideboard-evidence:review-tab -->');
+  const comments = [
+    { id: 10, user: 'me', body: `old\n${marker}` },
+    { id: 12, user: 'me', body: `newer\n${marker}` },
+    { id: 13, user: 'someone', body: `quoted\n${marker}` },
+    { id: 14, user: 'me', body: `other\n${evidenceMarker('proof-tab')}` },
+  ];
+  assert.equal(pickEvidenceComment(comments, marker, 'me')?.id, 12);
+  assert.equal(pickEvidenceComment(comments, evidenceMarker('card'), 'me'), null);
 });
