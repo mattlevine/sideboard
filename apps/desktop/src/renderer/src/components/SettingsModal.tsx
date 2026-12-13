@@ -141,6 +141,7 @@ function storedExecutablePath(settings: PublicAppSettings, agent: CliAgentKind):
 function normalizeSettings(next: PublicAppSettings): PublicAppSettings {
   return {
     environment: next.environment ?? {},
+    environmentOwners: next.environmentOwners ?? {},
     claude: next.claude ?? {},
     codex: next.codex ?? {},
     opencode: next.opencode ?? {},
