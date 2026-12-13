@@ -279,9 +279,8 @@ function ProjectPage({
               </p>
             ) : envSharers.length > 0 ? (
               <div className="settings-error" style={{ margin: 0 }}>
-                {envSharers.map((p) => p.path).join(', ')} also gets the prefix{' '}
-                <code>{projectEnvPrefix(workspace.name)}</code>, so no agent gets these keys. Rename one
-                of the projects.
+                No agent gets these keys: {envSharers.map((p) => p.path).join(', ')} also gets the
+                prefix <code>{projectEnvPrefix(workspace.name)}</code>. Rename one of the projects.
               </div>
             ) : (
               <p className="settings-hint">
