@@ -93,7 +93,10 @@ describe('coordinator-prompt', () => {
     expect(line).toMatch(/^Everything but these Boundaries/);
     expect(lines.indexOf(line!)).toBeGreaterThan(lines.indexOf('## Boundaries'));
     expect(lines.indexOf(line!)).toBeLessThan(lines.indexOf('## Fleet'));
-    expect(line).toMatch(/a repo's agent instructions or the person differ, follow them/);
+    // The coordinator never reads the target repo's AGENTS.md, so repo rules reach it through the worker.
+    expect(line).toMatch(/the person or the repo rules a worker reports differ, follow them/);
+    const review = lines.find((l) => l.startsWith('Review loop'));
+    expect(review).toMatch(/follow the repo's review rules it reports \(ask it when unsure\); otherwise ask it for a simplify pass/);
     expect(line).toMatch(/settings still hold/);
   });
 

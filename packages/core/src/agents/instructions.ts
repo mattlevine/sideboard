@@ -50,9 +50,9 @@ export function formatRenameBranchDirective(
     ? `\`${prefix}/<ticket-or-task>-<short-kebab-description>\``
     : '`<ticket-or-task>-<short-kebab-description>`';
   const lines = [
-    'Branch naming (do this early in the turn):',
+    "Branch naming (the shape, renaming early in the turn, and the ticket id are defaults; this repo's own scheme or the person wins):",
     `- Current branch \`${thread.branchName}\` is a temporary placeholder. The worktree folder \`${dir}\` is a stable nickname — do not rename or leave that directory.`,
-    `- Rename the git branch to ${shape} (or this repo's own scheme), e.g. \`${example}\`:`,
+    `- Rename the git branch to ${shape}, e.g. \`${example}\`:`,
     '  `git branch -m <new-name>`',
     ...(ticket
       ? [
@@ -183,7 +183,7 @@ export function formatWorktreeDirective(
     '- When a test fails, say what it asserts and why. Change or delete its expectation only after a person confirms the new behavior; it may be the only record of the intent.',
     '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options instead of working around it.',
     '',
-    "Everything else in these instructions is Sideboard's default: where this repo's agent instructions or the person differ (PR shape, branch names, review, where skills and notes live), follow them. The Boundaries, the merge/post/deploy/image settings, and keeping full-display screenshots on the Mac still hold.",
+    "Sideboard's workflow preferences (PR shape, branch names, review, where skills and notes live) are defaults: where this repo's agent instructions or the person differ, follow them. The Boundaries, the merge/post/deploy/image settings, and keeping full-display screenshots on the Mac still hold.",
     '',
     'Sharing the work:',
     forge.host,
