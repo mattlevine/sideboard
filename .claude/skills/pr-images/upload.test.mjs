@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { deflateSync } from 'node:zlib';
 import {
   branchPath,
   commentBody,
@@ -86,13 +87,39 @@ test('the evidence comment puts before and after side by side under the caption'
   assert.match(body, /\| !\[Before\]\(https:\/\/github\.com\/acme\/app\/blob\/c0ffee\/pr-4\/a\.png\?raw=true\) \| !\[After\]\(.*pr-4\/b\.png\?raw=true\) \|/);
 });
 
-test('only a non-test file under the renderer, the phone, or the site is a UI change', async () => {
-  const { isUiPath } = await import('./evidence.mjs');
-  assert.equal(isUiPath('apps/desktop/src/renderer/src/components/Card.tsx'), true);
-  assert.equal(isUiPath('apps/mobile/app/proof.tsx'), true);
-  assert.equal(isUiPath('site/index.html'), true);
-  assert.equal(isUiPath('apps/desktop/src/renderer/src/components/Card.test.tsx'), false);
-  assert.equal(isUiPath('site/README.md'), false);
-  assert.equal(isUiPath('.claude/skills/pr-images/upload.mjs'), false);
-  assert.equal(isUiPath('apps/desktop/src/main/index.ts'), false);
+/** A real RGBA PNG: `paint(x, y)` → [r, g, b]. */
+function encodePng(width, height, paint) {
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = paint(x, y);
+      raw.set([r, g, b, 255], y * (width * 4 + 1) + 1 + x * 4);
+    }
+  }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    return Buffer.concat([len, Buffer.from(type, 'ascii'), data, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('a pair is a UI change only when more than a blinking caret differs', async () => {
+  const { visibleChange } = await import('./evidence.mjs');
+  const grey = () => [30, 30, 30];
+  const before = encodePng(200, 120, grey);
+  assert.equal(visibleChange(before, encodePng(200, 120, grey)).changed, false);
+  // A 2×37 caret, like the one in the composer.
+  const caret = visibleChange(before, encodePng(200, 120, (x, y) => (x >= 60 && x < 62 && y >= 40 && y < 77 ? [220, 220, 220] : grey())));
+  assert.deepEqual([caret.changed, caret.pixels, caret.box], [false, 74, { x: 60, y: 40, width: 2, height: 37 }]);
+  // A new 40×12 badge, and a 1px border along a row.
+  assert.equal(visibleChange(before, encodePng(200, 120, (x, y) => (x < 40 && y < 12 ? [0, 120, 255] : grey()))).changed, true);
+  assert.equal(visibleChange(before, encodePng(200, 120, (x, y) => (y === 50 ? [90, 90, 90] : grey()))).changed, true);
+  assert.equal(visibleChange(before, encodePng(210, 120, grey)).changed, true);
+  assert.equal(visibleChange(Buffer.from('a'), Buffer.from('b')), null);
 });

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listEvidencePairs } from '../computer-use/evidence.js';
 import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
@@ -496,40 +497,43 @@ describe('upload.mjs follows the setting', () => {
   });
 });
 
-/** A PNG header of this size: enough for the size check. Too small to be any display. */
-function png(width: number, height: number, salt = ''): Buffer {
-  const head = Buffer.alloc(24);
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(head);
-  head.writeUInt32BE(13, 8);
-  head.write('IHDR', 12, 'ascii');
-  head.writeUInt32BE(width, 16);
-  head.writeUInt32BE(height, 20);
-  return Buffer.concat([head, Buffer.from(salt)]);
+/** A real RGBA PNG, one color, with an optional `w×h` block of another at the top left. */
+function png(width: number, height: number, rgb: number[], block?: { w: number; h: number; rgb: number[] }): Buffer {
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const c = block && x < block.w && y < block.h ? block.rgb : rgb;
+      raw.set([...c, 255], y * (width * 4 + 1) + 1 + x * 4);
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    return Buffer.concat([len, Buffer.from(type, 'ascii'), data, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
 /** `upload.mjs evidence`: each computer_use pair through the image gate. Never uploads: --dry-run, no `gh`. */
 describe('upload.mjs evidence follows the setting', () => {
   let home = '';
   let project = '';
-  const shot = (name: string, salt = name) => writeFileSync(join(project, '.context', 'evidence', name), png(400, 300, salt));
-  const git = (...args: string[]) =>
-    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: project, encoding: 'utf8' });
+  const grey = [30, 30, 30];
+  const badge = { w: 40, h: 12, rgb: [0, 120, 255] };
+  /** An after shows a new badge unless `same`; a before never does. */
+  const shot = (name: string, same = false) =>
+    writeFileSync(join(project, '.context', 'evidence', name), png(400, 300, grey, name.endsWith('after.png') && !same ? badge : undefined));
 
   beforeEach(() => {
     home = realpathSync(mkdtempSync(join(tmpdir(), 'sb-evidence-mjs-')));
     project = join(home, 'project');
     mkdirSync(join(home, 'app'), { recursive: true });
     mkdirSync(join(project, '.context', 'evidence'), { recursive: true });
-    // A branch off main that changed a renderer file: a UI change.
-    git('init', '-q', '-b', 'main');
-    writeFileSync(join(project, '.gitignore'), '.context/\n');
-    git('add', '.');
-    git('commit', '-q', '-m', 'base');
-    git('checkout', '-q', '-b', 'feature');
-    mkdirSync(join(project, 'apps/desktop/src/renderer'), { recursive: true });
-    writeFileSync(join(project, 'apps/desktop/src/renderer/Card.tsx'), 'export {};\n');
-    git('add', '.');
-    git('commit', '-q', '-m', 'card');
     shot('1765400000000-review-tab-before.png');
     shot('1765400001000-review-tab-after.png');
     shot('1765400002000-proof-tab-before.png');
@@ -545,7 +549,7 @@ describe('upload.mjs evidence follows the setting', () => {
   }
 
   function run(...args: string[]) {
-    const argv = [UPLOAD_MJS, 'evidence', '--pr', '61', '--base', 'main', ...args, '--repo', 'acme/app', '--project', project];
+    const argv = [UPLOAD_MJS, 'evidence', '--pr', '61', ...args, '--repo', 'acme/app', '--project', project];
     const out = spawnSync(process.execPath, argv, {
       cwd: project,
       encoding: 'utf8',
@@ -587,7 +591,7 @@ describe('upload.mjs evidence follows the setting', () => {
     ]);
 
     // A retaken after is a new draft: it asks again.
-    shot('1765400003000-review-tab-after.png', 'retake');
+    writeFileSync(join(project, '.context/evidence/1765400003000-review-tab-after.png'), png(400, 300, grey, { ...badge, w: 60 }));
     const retaken = run('--dry-run', '--label', 'review-tab');
     expect(retaken.json.asks[0].draft).not.toBe(ask.draft);
   });
@@ -608,24 +612,12 @@ describe('upload.mjs evidence follows the setting', () => {
     expect(Object.keys(readOutboundDrafts('image', imagesPath()).drafts)).toHaveLength(0);
   });
 
-  it('posts nothing when the branch changed no UI file', () => {
+  it('skips a pair whose after looks the same as its before: no UI change', () => {
     setPolicy('allow');
-    git('checkout', '-q', '-b', 'docs-only', 'main');
-    writeFileSync(join(project, 'notes.md'), 'docs\n');
-    mkdirSync(join(project, 'apps/mobile'), { recursive: true });
-    writeFileSync(join(project, 'apps/mobile/card.test.tsx'), 'test\n');
-    const out = run('--dry-run');
-    expect(out.code).toBe(0);
-    expect(out.json).toMatchObject({ action: 'skipped', reason: expect.stringMatching(/No UI change against main/) });
-    expect(out.json.wouldUpload).toBeUndefined();
-  });
-
-  it('skips a pair whose before and after are the same image', () => {
-    setPolicy('allow');
-    shot('1765400004000-proof-tab-after.png', '1765400002000-proof-tab-before.png');
+    shot('1765400004000-proof-tab-after.png', true);
     const out = run('--dry-run', '--label', 'proof-tab');
     expect(out.json.wouldUpload).toEqual([]);
-    expect(out.json.skipped).toEqual([{ label: 'proof-tab', reason: expect.stringMatching(/same image: nothing changed/) }]);
+    expect(out.json.skipped).toEqual([{ label: 'proof-tab', reason: expect.stringMatching(/looks the same as its before: no UI change/) }]);
   });
 
   it('never does nothing and says so', () => {
