@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, writeFileSync, existsSync, lstatSync, readFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -8,9 +8,6 @@ import {
   copyConfiguredFiles,
   linkSharedDirectories,
   getRunMode,
-  isOtherWorktreeListenerCwd,
-  isThisWorktreeListenerCwd,
-  killableListenerPids,
   killDetachedRunTree,
   killListenersOnPorts,
   listRunScripts,
@@ -23,6 +20,14 @@ import {
   stripNestedElectronEnv,
 } from './conductor.js';
 import { loadWorktreeRunPorts } from './worktree-run-ports.js';
+import {
+  classifyListener,
+  isUnderWorktree,
+  parseLsofFields,
+  reapWorktreeListeners,
+  usableWorktreePath,
+  type ListenerProbe,
+} from './listener-reap.js';
 import { CONTEXT_REVIEW_PATH, REPO_REVIEW_PATH, REVIEW_SKILL_PATH } from '../review/request-review.js';
 
 describe('resolveFilesToCopy', () => {
@@ -237,12 +242,16 @@ describe('runConventionSetup / runWorkspaceSetup', () => {
 
 describe('killListenersOnPorts', () => {
   it('is a no-op for invalid ports', () => {
-    expect(() => killListenersOnPorts([0, -1, Number.NaN])).not.toThrow();
+    expect(() => killListenersOnPorts([0, -1, Number.NaN], tmpdir())).not.toThrow();
   });
 
-  it('does not include this process in the pids to signal', () => {
-    expect(killableListenerPids(`12\n${process.pid}\n34\n`, process.pid)).toEqual([12, 34]);
-    expect(killableListenerPids(String(process.pid), process.pid)).toEqual([]);
+  it('parses batched lsof -F pn output per pid', () => {
+    const raw = 'p34331\nf50\nn127.0.0.1:64286\nf52\nn127.0.0.1:64287\np12\nfcwd\nn/tmp/wt\n';
+    expect([...parseLsofFields(raw)]).toEqual([
+      [34331, ['127.0.0.1:64286', '127.0.0.1:64287']],
+      [12, ['/tmp/wt']],
+    ]);
+    expect(parseLsofFields('')).toEqual(new Map());
   });
 
   it('does not SIGTERM this process when it owns the listener', async () => {
@@ -255,7 +264,8 @@ describe('killListenersOnPorts', () => {
         else resolve(addr.port);
       });
     });
-    expect(() => killListenersOnPorts([port])).not.toThrow();
+    // Even with this process's own cwd as the worktree, self is never signalled.
+    expect(() => killListenersOnPorts([port], process.cwd())).not.toThrow();
     const stillListening = await new Promise<boolean>((resolve) => {
       const probe = createServer();
       probe.once('error', () => resolve(true));
@@ -265,6 +275,160 @@ describe('killListenersOnPorts', () => {
     });
     expect(stillListening).toBe(true);
     await new Promise<void>((res) => server.close(() => res()));
+  });
+});
+
+/** In-memory lsof/kill layer: no real process is ever signalled. */
+function fakeProbe(listeners: Record<number, { pid: number; cwd: string | null }[]>) {
+  const signalled: { pid: number; signal: NodeJS.Signals }[] = [];
+  const logs: string[] = [];
+  let listCalls = 0;
+  const probe: ListenerProbe = {
+    listListeners: (ports) => {
+      listCalls++;
+      const out = new Map<number, number[]>();
+      for (const port of ports) {
+        const list = listeners[port];
+        if (list) out.set(port, list.map((l) => l.pid));
+      }
+      return out;
+    },
+    cwdsOf: (pids) => {
+      const out = new Map<number, string>();
+      for (const list of Object.values(listeners)) {
+        for (const l of list) if (pids.includes(l.pid) && l.cwd) out.set(l.pid, l.cwd);
+      }
+      return out;
+    },
+    signal: (pid, signal) => {
+      signalled.push({ pid, signal });
+    },
+    log: (m) => {
+      logs.push(m);
+    },
+  };
+  return { probe, signalled, logs, listCalls: () => listCalls };
+}
+
+describe('reapWorktreeListeners guard', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'sideboard-guard-'));
+  const here = join(parent, 'nycfc');
+  const sibling = join(parent, 'ajax');
+  const unrelated = mkdtempSync(join(tmpdir(), 'sideboard-guard-other-'));
+  mkdirSync(join(here, 'apps', 'desktop'), { recursive: true });
+  mkdirSync(sibling);
+  const SELF = 999_001;
+
+  it('signals a listener whose cwd is this worktree or a nested dir', () => {
+    const { probe, signalled } = fakeProbe({
+      5001: [{ pid: 101, cwd: here }],
+      5002: [{ pid: 102, cwd: join(here, 'apps', 'desktop') }],
+    });
+    const r = reapWorktreeListeners([5001, 5002], here, 'SIGTERM', probe, SELF);
+    expect(signalled).toEqual([
+      { pid: 101, signal: 'SIGTERM' },
+      { pid: 102, signal: 'SIGTERM' },
+    ]);
+    expect(r).toEqual([101, 102]);
+  });
+
+  it('signals a pid once even when it holds several ports in the range', () => {
+    const { probe, signalled } = fakeProbe({
+      5001: [{ pid: 101, cwd: here }],
+      5002: [{ pid: 101, cwd: here }],
+    });
+    reapWorktreeListeners([5001, 5002], here, 'SIGTERM', probe, SELF);
+    expect(signalled).toEqual([{ pid: 101, signal: 'SIGTERM' }]);
+  });
+
+  it('passes the requested signal through (reclaim escalates to SIGKILL)', () => {
+    const { probe, signalled } = fakeProbe({ 5001: [{ pid: 101, cwd: here }] });
+    reapWorktreeListeners([5001], here, 'SIGKILL', probe, SELF);
+    expect(signalled).toEqual([{ pid: 101, signal: 'SIGKILL' }]);
+  });
+
+  it('skips a listener with unknown cwd and logs it', () => {
+    const { probe, signalled, logs } = fakeProbe({ 5001: [{ pid: 101, cwd: null }] });
+    const r = reapWorktreeListeners([5001], here, 'SIGTERM', probe, SELF);
+    expect(signalled).toEqual([]);
+    expect(r).toEqual([]);
+    expect(logs.join('\n')).toMatch(/pid 101 on port 5001 \(unknown-cwd/);
+  });
+
+  it('skips Sideboard.app and logs it', () => {
+    const appCwd = '/Applications/Sideboard.app/Contents/Resources';
+    const { probe, signalled, logs } = fakeProbe({ 64286: [{ pid: 201, cwd: appCwd }] });
+    reapWorktreeListeners([64286], here, 'SIGTERM', probe, SELF);
+    expect(signalled).toEqual([]);
+    expect(logs.join('\n')).toMatch(/pid 201 on port 64286 \(sideboard-app/);
+  });
+
+  it('skips a sibling worktree, an unrelated checkout, and a root-cwd app', () => {
+    const { probe, signalled, logs } = fakeProbe({
+      5001: [{ pid: 301, cwd: sibling }],
+      5002: [{ pid: 302, cwd: unrelated }],
+      5003: [{ pid: 303, cwd: process.cwd() }],
+      5004: [{ pid: 304, cwd: '/' }],
+    });
+    reapWorktreeListeners([5001, 5002, 5003, 5004], here, 'SIGTERM', probe, SELF);
+    expect(signalled).toEqual([]);
+    expect(logs).toHaveLength(4);
+    for (const line of logs) expect(line).toMatch(/\(other-checkout;/);
+  });
+
+  it('does not treat a same-prefix sibling (nycfc-2) as this worktree', () => {
+    const lookalike = join(parent, 'nycfc-2');
+    mkdirSync(lookalike, { recursive: true });
+    const { probe, signalled } = fakeProbe({ 5001: [{ pid: 401, cwd: lookalike }] });
+    reapWorktreeListeners([5001], here, 'SIGTERM', probe, SELF);
+    expect(signalled).toEqual([]);
+  });
+
+  it('kills nothing without a worktree path, and logs it', () => {
+    for (const wt of [undefined, null, '', '   ']) {
+      const { probe, signalled, logs } = fakeProbe({ 5001: [{ pid: 101, cwd: here }] });
+      reapWorktreeListeners([5001], wt, 'SIGTERM', probe, SELF);
+      expect(signalled).toEqual([]);
+      expect(logs.join('\n')).toMatch(/no usable worktree path/);
+    }
+  });
+
+  it('refuses a filesystem root or home dir as the worktree', () => {
+    for (const wt of ['/', homedir()]) {
+      const { probe, signalled } = fakeProbe({ 5001: [{ pid: 101, cwd: here }] });
+      reapWorktreeListeners([5001], wt, 'SIGTERM', probe, SELF);
+      expect(signalled).toEqual([]);
+    }
+  });
+
+  it('never signals this process or pid 1, even inside the worktree', () => {
+    const { probe, signalled } = fakeProbe({
+      5001: [
+        { pid: SELF, cwd: here },
+        { pid: 1, cwd: here },
+      ],
+    });
+    reapWorktreeListeners([5001], here, 'SIGTERM', probe, SELF);
+    expect(signalled).toEqual([]);
+  });
+
+  it('ignores invalid ports without probing', () => {
+    const { probe, signalled, listCalls } = fakeProbe({});
+    reapWorktreeListeners([0, -1, Number.NaN, 70_000], here, 'SIGTERM', probe, SELF);
+    expect(listCalls()).toBe(0);
+    expect(signalled).toEqual([]);
+  });
+
+  it('classifyListener matches the reap verdicts', () => {
+    const wt = usableWorktreePath(here)!;
+    expect(classifyListener(here, wt)).toEqual({ kill: true });
+    expect(classifyListener(null, wt)).toEqual({ kill: false, reason: 'unknown-cwd' });
+    expect(classifyListener(sibling, wt)).toEqual({ kill: false, reason: 'other-checkout' });
+    expect(usableWorktreePath(undefined)).toBeNull();
+    expect(classifyListener('/Applications/Sideboard.app/Contents/MacOS', wt)).toEqual({
+      kill: false,
+      reason: 'sideboard-app',
+    });
   });
 });
 
@@ -292,22 +456,7 @@ describe('reservePort', () => {
   });
 });
 
-describe('isOtherWorktreeListenerCwd', () => {
-  it('treats sibling worktree dirs as foreign and this tree as ours', () => {
-    const parent = mkdtempSync(join(tmpdir(), 'sideboard-cwd-'));
-    const here = join(parent, 'nycfc');
-    const other = join(parent, 'ajax');
-    mkdirSync(here);
-    mkdirSync(other);
-    mkdirSync(join(here, 'apps'));
-    expect(isOtherWorktreeListenerCwd(other, here)).toBe(true);
-    expect(isOtherWorktreeListenerCwd(here, here)).toBe(false);
-    expect(isOtherWorktreeListenerCwd(join(here, 'apps'), here)).toBe(false);
-    expect(isOtherWorktreeListenerCwd(join(tmpdir(), 'unrelated'), here)).toBe(false);
-  });
-});
-
-describe('isThisWorktreeListenerCwd', () => {
+describe('isUnderWorktree', () => {
   it('accepts this worktree and nested dirs, not siblings or unrelated', () => {
     const parent = mkdtempSync(join(tmpdir(), 'sideboard-this-cwd-'));
     const here = join(parent, 'godoy-cruz');
@@ -315,10 +464,10 @@ describe('isThisWorktreeListenerCwd', () => {
     mkdirSync(here);
     mkdirSync(other);
     mkdirSync(join(here, 'apps'));
-    expect(isThisWorktreeListenerCwd(here, here)).toBe(true);
-    expect(isThisWorktreeListenerCwd(join(here, 'apps'), here)).toBe(true);
-    expect(isThisWorktreeListenerCwd(other, here)).toBe(false);
-    expect(isThisWorktreeListenerCwd(join(tmpdir(), 'unrelated'), here)).toBe(false);
+    expect(isUnderWorktree(here, here)).toBe(true);
+    expect(isUnderWorktree(join(here, 'apps'), here)).toBe(true);
+    expect(isUnderWorktree(other, here)).toBe(false);
+    expect(isUnderWorktree(join(tmpdir(), 'unrelated'), here)).toBe(false);
   });
 });
 
@@ -394,22 +543,27 @@ describe('killDetachedRunTree', () => {
   });
 });
 
-async function occupyPort(port: number, cwd: string) {
+/**
+ * Spawn a listener in `cwd` on a port the child picks itself (`listen(0)`) and
+ * holds for the whole test — never a port this test released back to the OS,
+ * which anything on the Mac could have taken by the time the reap runs.
+ */
+async function occupyPort(cwd: string) {
   const child = spawn(
     process.execPath,
     [
       '-e',
-      `require('net').createServer().listen(${port}, '127.0.0.1', () => process.stdout.write('ready'));`,
+      `const s = require('net').createServer().listen(0, '127.0.0.1', () => process.stdout.write(String(s.address().port) + '\\n'));`,
     ],
     { cwd, stdio: ['ignore', 'pipe', 'ignore'] },
   );
   let ready = false;
-  await new Promise<void>((resolve, reject) => {
+  const port = await new Promise<number>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('child did not listen')), 4000);
-    child.stdout?.once('data', () => {
+    child.stdout?.once('data', (buf: Buffer) => {
       ready = true;
       clearTimeout(timer);
-      resolve();
+      resolve(Number.parseInt(String(buf).trim(), 10));
     });
     child.once('error', (err) => {
       clearTimeout(timer);
@@ -421,8 +575,52 @@ async function occupyPort(port: number, cwd: string) {
       reject(new Error(`child exited ${code}`));
     });
   });
-  return child;
+  return { child, port };
 }
+
+async function stillAlive(child: ReturnType<typeof spawn>): Promise<boolean> {
+  await new Promise((r) => setTimeout(r, 150));
+  return child.exitCode === null && child.signalCode === null;
+}
+
+describe('killListenersOnPorts with real listeners', () => {
+  it('leaves a listener in an unrelated checkout alone', async () => {
+    const here = mkdtempSync(join(tmpdir(), 'sideboard-reap-here-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'sideboard-reap-elsewhere-'));
+    const { child, port } = await occupyPort(elsewhere);
+    try {
+      killListenersOnPorts([port], here);
+      expect(await stillAlive(child)).toBe(true);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+
+  it('kills nothing when no worktree path is given', async () => {
+    const wt = mkdtempSync(join(tmpdir(), 'sideboard-reap-nowt-'));
+    const { child, port } = await occupyPort(wt);
+    try {
+      killListenersOnPorts([port], '');
+      killListenersOnPorts([port], '   ');
+      expect(await stillAlive(child)).toBe(true);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+
+  it('SIGTERMs a listener whose cwd is inside the worktree', async () => {
+    const wt = mkdtempSync(join(tmpdir(), 'sideboard-reap-own-'));
+    const { child, port } = await occupyPort(wt);
+    try {
+      const exited = new Promise((r) => child.once('exit', r));
+      killListenersOnPorts([port], wt);
+      await exited;
+      expect(child.signalCode).toBe('SIGTERM');
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+});
 
 describe('reservePortRange sticky ports', () => {
   it('reuses preferred ports when they are free', async () => {
@@ -436,10 +634,7 @@ describe('reservePortRange sticky ports', () => {
 
   it('kills a leftover listener in this worktree and reuses the port', async () => {
     const wt = mkdtempSync(join(tmpdir(), 'sideboard-reclaim-'));
-    const probe = await reservePort();
-    const port = probe.port;
-    await probe.release();
-    const child = await occupyPort(port, wt);
+    const { child, port } = await occupyPort(wt);
     try {
       const held = await reservePortRange(1, { preferred: [port], worktreePath: wt });
       expect(held[0]!.port).toBe(port);
@@ -455,16 +650,39 @@ describe('reservePortRange sticky ports', () => {
     const other = join(parent, 'ajax');
     mkdirSync(here);
     mkdirSync(other);
-    const probe = await reservePort();
-    const port = probe.port;
-    await probe.release();
-    const child = await occupyPort(port, other);
+    const { child, port } = await occupyPort(other);
     try {
       const held = await reservePortRange(1, { preferred: [port], worktreePath: here });
       expect(held[0]!.port).not.toBe(port);
       await held[0]!.release();
-      expect(child.exitCode).toBeNull();
-      expect(child.killed).toBe(false);
+      expect(await stillAlive(child)).toBe(true);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+
+  it('does not steal a listener from an unrelated checkout (not a sibling)', async () => {
+    const here = mkdtempSync(join(tmpdir(), 'sideboard-unrel-here-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'sideboard-unrel-other-'));
+    const { child, port } = await occupyPort(elsewhere);
+    try {
+      const held = await reservePortRange(1, { preferred: [port], worktreePath: here });
+      expect(held[0]!.port).not.toBe(port);
+      await held[0]!.release();
+      expect(await stillAlive(child)).toBe(true);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+
+  it('does not reclaim a held preferred port without a worktree path', async () => {
+    const wt = mkdtempSync(join(tmpdir(), 'sideboard-reclaim-nowt-'));
+    const { child, port } = await occupyPort(wt);
+    try {
+      const held = await reservePortRange(1, { preferred: [port] });
+      expect(held[0]!.port).not.toBe(port);
+      await held[0]!.release();
+      expect(await stillAlive(child)).toBe(true);
     } finally {
       child.kill('SIGKILL');
     }
@@ -476,17 +694,18 @@ describe('reservePortRange sticky ports', () => {
     const other = join(parent, 'ajax');
     mkdirSync(here);
     mkdirSync(other);
-    const first = await reservePortRange(2);
-    const ports = first.map((h) => h.port);
-    await Promise.all(first.map((h) => h.release()));
-    const child = await occupyPort(ports[1]!, other);
+    const { child, port: siblingPort } = await occupyPort(other);
+    // SIDEBOARD_PORT is free (we only just released our own hold on it); the
+    // later slot is the sibling's live listener.
+    const first = await reservePort();
+    const ports = [first.port, siblingPort];
+    await first.release();
     try {
       const held = await reservePortRange(2, { preferred: ports, worktreePath: here });
       expect(held[0]!.port).toBe(ports[0]);
       expect(held).toHaveLength(2);
       await Promise.all(held.map((h) => h.release()));
-      expect(child.exitCode).toBeNull();
-      expect(child.killed).toBe(false);
+      expect(await stillAlive(child)).toBe(true);
     } finally {
       child.kill('SIGKILL');
     }
@@ -506,10 +725,7 @@ describe('reservePortRange sticky ports', () => {
 
   it('does not kill another script when its port is reserved', async () => {
     const wt = mkdtempSync(join(tmpdir(), 'sideboard-avoid-kill-'));
-    const probe = await reservePort();
-    const port = probe.port;
-    await probe.release();
-    const child = await occupyPort(port, wt);
+    const { child, port } = await occupyPort(wt);
     try {
       const held = await reservePortRange(1, {
         preferred: [port],
@@ -518,8 +734,7 @@ describe('reservePortRange sticky ports', () => {
       });
       expect(held[0]!.port).not.toBe(port);
       await held[0]!.release();
-      expect(child.exitCode).toBeNull();
-      expect(child.killed).toBe(false);
+      expect(await stillAlive(child)).toBe(true);
     } finally {
       child.kill('SIGKILL');
     }

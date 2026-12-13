@@ -8,7 +8,22 @@ import {
   writeThread,
 } from '../store/thread-store.js';
 import type { RunScriptRequest } from '../types/thread.js';
+import * as conductorModule from '../hook/conductor.js';
 import { Orchestrator } from './orchestrator.js';
+
+// These tests seed fixed ports (41xxx). Never hand them to the real lsof/kill
+// reap: on a dev Mac those ports can belong to Sideboard.app, another vitest
+// worker, or another checkout. Assert what the orchestrator asks to reap.
+vi.mock('../hook/conductor.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../hook/conductor.js')>();
+  return {
+    ...actual,
+    killListenersOnPorts: vi.fn(),
+    killDetachedRunTree: vi.fn(),
+  };
+});
+
+const reapSpy = vi.mocked(conductorModule.killListenersOnPorts);
 
 describe('Orchestrator run-script orphan reclaim', () => {
   let dataDir: string;
@@ -20,6 +35,7 @@ describe('Orchestrator run-script orphan reclaim', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    reapSpy.mockClear();
     rmSync(dataDir, { recursive: true, force: true });
   });
 
@@ -57,6 +73,11 @@ describe('Orchestrator run-script orphan reclaim', () => {
     const next = readThread(thread.id)!;
     expect(next.activeRuns).toEqual([]);
     expect(next.devPort).toBeNull();
+    // Every reap is scoped to the worktree that recorded the ports.
+    // devPort (41234) is already in the run's range, so one reap covers both.
+    expect(reapSpy).toHaveBeenCalledTimes(1);
+    expect(reapSpy).toHaveBeenCalledWith([41234, 41235], thread.worktreePath);
+    for (const call of reapSpy.mock.calls) expect(call[1]).toBe(thread.worktreePath);
   });
 
   it('stopDev clears persisted runs when no in-memory process handle exists', async () => {
@@ -67,6 +88,16 @@ describe('Orchestrator run-script orphan reclaim', () => {
     const next = readThread(thread.id)!;
     expect(next.activeRuns).toEqual([]);
     expect(next.devPort).toBeNull();
+    expect(reapSpy).toHaveBeenCalledWith([41235, 41236], thread.worktreePath);
+  });
+
+  it('stopDev without a script name reaps only inside that worktree', async () => {
+    const thread = seedThreadWithRun(41240);
+    const orch = new Orchestrator();
+    await orch.stopDev(thread.id);
+
+    expect(readThread(thread.id)?.activeRuns).toEqual([]);
+    expect(reapSpy).toHaveBeenCalledWith([41240, 41241], thread.worktreePath);
   });
 
   it('skips non-force reap when a live handle still owns the run', () => {
@@ -348,7 +379,7 @@ describe('Orchestrator startDev coalescing', () => {
 
     const orch = new Orchestrator();
     const result = await orch.startDev(thread.id, 'dev');
-    expect(killSpy).toHaveBeenCalledWith([41888]);
+    expect(killSpy).toHaveBeenCalledWith([41888], worktreePath);
     expect(spawn).toHaveBeenCalledWith(
       repoPath,
       worktreePath,

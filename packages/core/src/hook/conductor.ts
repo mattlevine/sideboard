@@ -9,7 +9,7 @@ import {
   symlinkSync,
 } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { execa, type ResultPromise } from 'execa';
 import { createInterface } from 'node:readline';
 import {
@@ -37,6 +37,14 @@ import {
   saveWorktreeRunPorts,
 } from './worktree-run-ports.js';
 import { processGroupAlive } from '../mcp/wait-for-job.js';
+import {
+  classifyListener,
+  listenerCwd,
+  reapWorktreeListeners,
+  signalPid,
+  systemListenerProbe,
+  usableWorktreePath,
+} from './listener-reap.js';
 import {
   PORT_RANGE_SIZE,
   allocatePort,
@@ -328,109 +336,28 @@ export interface ScriptHandle {
   child: ResultPromise;
 }
 
-/** Parse `lsof -ti` output, skipping this process (port reservations listen here). */
-export function killableListenerPids(raw: string, selfPid = process.pid): number[] {
-  const pids: number[] = [];
-  for (const token of raw.trim().split(/\s+/)) {
-    const pid = Number(token);
-    if (!Number.isFinite(pid) || pid <= 0 || pid === selfPid) continue;
-    pids.push(pid);
-  }
-  return pids;
-}
-
-function listUnixListenerPids(port: number, selfPid: number): number[] {
-  try {
-    const raw = execFileSync('lsof', [`-tiTCP:${port}`, '-sTCP:LISTEN'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2_000,
-    });
-    return killableListenerPids(raw, selfPid);
-  } catch {
-    return [];
-  }
-}
-
-/** Cwd of a pid via lsof (`-d cwd`). Null when unknown / unavailable. */
-export function listenerCwd(pid: number): string | null {
-  if (!Number.isFinite(pid) || pid <= 0) return null;
-  try {
-    const raw = execFileSync('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2_000,
-    });
-    for (const line of raw.split('\n')) {
-      if (line.startsWith('n') && line.length > 1) return line.slice(1);
-    }
-  } catch {
-    // lsof missing, pid exited, or cwd not readable
-  }
-  return null;
-}
-
-function realpathOrResolve(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return resolve(path);
-  }
-}
-
-/**
- * True when `cwd` is a sibling Sideboard worktree (same parent dir, other
- * nickname) — do not steal that worktree's live Dev server.
- */
-export function isOtherWorktreeListenerCwd(
-  cwd: string,
-  worktreePath: string,
-): boolean {
-  const wt = realpathOrResolve(worktreePath);
-  const c = realpathOrResolve(cwd);
-  if (c === wt || c.startsWith(wt + sep)) return false;
-  const parent = dirname(wt);
-  const thisName = basename(wt);
-  if (!thisName || c === parent) return false;
-  if (!c.startsWith(parent + sep)) return false;
-  const first = c.slice(parent.length + 1).split(sep)[0];
-  return Boolean(first) && first !== thisName;
-}
-
-function signalPid(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(pid, signal);
-  } catch {
-    // already exited
-  }
-}
-
-/**
- * True when `cwd` is this worktree (or a nested package dir). Used to refuse
- * killing a reused pid that now belongs to some other process.
- */
-export function isThisWorktreeListenerCwd(
-  cwd: string,
-  worktreePath: string,
-): boolean {
-  const wt = realpathOrResolve(worktreePath);
-  const c = realpathOrResolve(cwd);
-  return c === wt || c.startsWith(wt + sep);
-}
-
 /**
  * Tear down a detached Dev/setup process group after Electron restart.
  * `execa(..., { detached: true })` reparents to launchd; port-only reap
  * misses turbo/`pnpm dev` children that are not listening on SIDEBOARD_PORT.
- * Never `kill(-1)`. Skip when wrap cwd is another worktree (pid reuse).
- * If wrap cwd is missing (zsh already exited), still `kill(-pid)` when
- * `processGroupAlive` — leftover turbo/pnpm children keep that group.
+ * Never `kill(-1)`. Same guard as the port reap (`listener-reap.ts`): the
+ * recorded pid's cwd must be inside the worktree. One exception: when that
+ * cwd is gone (zsh already exited) but `processGroupAlive`, still `kill(-pid)`
+ * — the group is the one we created, and its turbo/pnpm children remain.
  */
 export function killDetachedRunTree(pid: number, worktreePath: string): void {
-  if (!Number.isFinite(pid) || pid <= 1 || pid === process.pid) return;
+  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return;
+  const wt = usableWorktreePath(worktreePath);
+  if (!wt) return;
   const cwd = listenerCwd(pid);
   if (cwd) {
-    if (!isThisWorktreeListenerCwd(cwd, worktreePath)) return;
+    const verdict = classifyListener(cwd, wt);
+    if (!verdict.kill) {
+      systemListenerProbe.log(
+        `skipped run group ${pid} (${verdict.reason}; cwd ${cwd}; worktree ${wt})`,
+      );
+      return;
+    }
   } else if (!processGroupAlive(pid)) {
     return;
   }
@@ -442,70 +369,19 @@ export function killDetachedRunTree(pid: number, worktreePath: string): void {
 }
 
 /**
- * Free TCP listeners on ports we allocated for a run script.
- * Used when the in-memory process handle is gone (app restart) or as a
- * backstop when process-group kill leaves grandchildren bound.
- * Uses `lsof`/`process.kill` directly (no login shell) so Stop / quit stay
- * responsive on the Electron main thread.
- * Never signals `process.pid` — reservations listen in this process, and a
- * stale-port reap must not SIGTERM Sideboard (or steal another worktree's hold).
+ * Free TCP listeners on ports a run script in `worktreePath` held — only
+ * those whose cwd is inside that worktree. See `listener-reap.ts`.
  */
-export function killListenersOnPorts(ports: number[]): void {
-  const selfPid = process.pid;
-  for (const port of ports) {
-    if (!Number.isFinite(port) || port <= 0) continue;
-    try {
-      if (process.platform === 'win32') {
-        execFileSync(
-          'powershell',
-          [
-            '-NoProfile',
-            '-Command',
-            `Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -ne ${selfPid} } | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }`,
-          ],
-          { stdio: 'ignore', timeout: 3_000 },
-        );
-        continue;
-      }
-      for (const pid of listUnixListenerPids(port, selfPid)) {
-        signalPid(pid, 'SIGTERM');
-      }
-    } catch {
-      // Port already free or tooling unavailable — ignore.
-    }
-  }
-}
-
-/**
- * Reclaim this worktree's assigned ports: kill leftovers from a previous Dev
- * instance, but never another worktree's live server (cwd under a sibling).
- */
-export function killStaleWorktreeListeners(
-  ports: number[],
-  worktreePath: string,
-  signal: NodeJS.Signals = 'SIGTERM',
-): void {
-  if (!worktreePath.trim()) {
-    killListenersOnPorts(ports);
-    return;
-  }
-  if (process.platform === 'win32') {
-    killListenersOnPorts(ports);
-    return;
-  }
-  const selfPid = process.pid;
-  for (const port of ports) {
-    if (!Number.isFinite(port) || port <= 0) continue;
-    for (const pid of listUnixListenerPids(port, selfPid)) {
-      const cwd = listenerCwd(pid);
-      if (cwd && isOtherWorktreeListenerCwd(cwd, worktreePath)) continue;
-      signalPid(pid, signal);
-    }
-  }
+export function killListenersOnPorts(ports: readonly number[], worktreePath: string): void {
+  reapWorktreeListeners(ports, worktreePath);
 }
 
 /** Kill a workspace script and its descendants (pnpm → electron-vite → Electron, etc.). */
-function killScriptTree(child: ResultPromise, ports: number[] = []): void {
+function killScriptTree(
+  child: ResultPromise,
+  worktreePath: string,
+  ports: number[] = [],
+): void {
   const pid = child.pid;
   if (pid) {
     try {
@@ -531,8 +407,8 @@ function killScriptTree(child: ResultPromise, ports: number[] = []): void {
     }
   }
   // Backstop: Electron sometimes leaves the shell's process group; free listeners
-  // on the ports we allocated for this run.
-  killListenersOnPorts(ports);
+  // on the ports we allocated for this run (only listeners in this worktree).
+  killListenersOnPorts(ports, worktreePath);
 }
 
 async function spawnWorkspaceScript(
@@ -590,7 +466,7 @@ async function spawnWorkspaceScript(
   const ports = opts.ports ?? [];
   return {
     pid: child.pid,
-    kill: () => killScriptTree(child, ports),
+    kill: () => killScriptTree(child, opts.worktreePath, ports),
     done: child.then((r) => r.exitCode ?? null),
     child,
   };
