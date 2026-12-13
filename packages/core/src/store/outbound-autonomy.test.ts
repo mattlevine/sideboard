@@ -1,18 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deflateSync } from 'node:zlib';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { listEvidencePairs } from '../computer-use/evidence.js';
 import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
 import {
-  DEFAULT_OUTBOUND_POLICY,
   OUTBOUND_DRAFT_ASKS,
-  OUTBOUND_KINDS,
   outboundDraftAnswer,
   outboundDraftAskKind,
-  normalizeOutboundPolicies,
   outboundDraftLookup,
-  strictestOutboundPolicy,
   type PostDraftAskQuestion,
 } from './outbound-autonomy.js';
 import {
@@ -57,68 +55,6 @@ function answer(text: string, label: string): string {
   return formatPlanQuestionAnswers(askFor(text), [{ questionIndex: 0, selected: [label] }]);
 }
 
-describe('outbound autonomy setting', () => {
-  const prevHome = process.env.HOME;
-  const prevAppData = process.env.SIDEBOARD_APP_DATA;
-  let home = '';
-
-  beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'sb-outbound-'));
-    process.env.HOME = home;
-    process.env.SIDEBOARD_APP_DATA = join(home, 'app');
-  });
-
-  afterEach(() => {
-    process.env.HOME = prevHome;
-    if (prevAppData == null) delete process.env.SIDEBOARD_APP_DATA;
-    else process.env.SIDEBOARD_APP_DATA = prevAppData;
-    rmSync(home, { recursive: true, force: true });
-    vi.resetModules();
-  });
-
-  it('asks for every kind by default', async () => {
-    const mod = await import('./app-settings.js');
-    expect(DEFAULT_OUTBOUND_POLICY).toBe('ask');
-    for (const kind of OUTBOUND_KINDS) {
-      expect(mod.resolveProjectOutboundPolicy(kind, '/repo/app')).toBe('ask');
-      expect(mod.resolveProjectOutboundPolicy(kind, null)).toBe('ask');
-    }
-  });
-
-  it('stores a project choice, matches worktrees under it, and resets with null', async () => {
-    const mod = await import('./app-settings.js');
-    const saved = mod.updateProjectProfileSettings('/repo/app', { outbound: { post: 'never' } });
-    expect(saved.projects['/repo/app']).toEqual({ outbound: { post: 'never' } });
-    expect(mod.resolveProjectOutboundPolicy('post', '/repo/app')).toBe('never');
-    expect(mod.resolveProjectOutboundPolicy('post', '/repo/app/sub')).toBe('never');
-    expect(mod.resolveProjectOutboundPolicy('merge', '/repo/app')).toBe('ask');
-    expect(mod.resolveProjectOutboundPolicy('post', '/repo/other')).toBe('ask');
-
-    mod.updateProjectProfileSettings('/repo/app', { outbound: { post: 'allow' } });
-    expect(mod.resolveProjectOutboundPolicy('post', '/repo/app')).toBe('allow');
-
-    const reset = mod.updateProjectProfileSettings('/repo/app', { outbound: { post: null } });
-    expect(reset.projects['/repo/app']).toBeUndefined();
-    expect(mod.resolveProjectOutboundPolicy('post', '/repo/app')).toBe('ask');
-
-    // Ask is the default, so it is not written; unknown kinds and values are dropped.
-    expect(normalizeOutboundPolicies({ post: 'ask', merge: 'allow', ship: 'allow', deploy: 'sometimes' })).toEqual({
-      merge: 'allow',
-    });
-    expect(normalizeOutboundPolicies({ post: 'ask' })).toBeUndefined();
-  });
-
-  it('keeps notes and review label when the post setting changes', async () => {
-    const mod = await import('./app-settings.js');
-    mod.updateProjectProfileSettings('/repo/app', { notes: 'team context', reviewLabel: 'eng-review' });
-    mod.updateProjectProfileSettings('/repo/app', { outbound: { post: 'allow' } });
-    expect(mod.loadAppSettings().projects['/repo/app']).toEqual({
-      notes: 'team context',
-      reviewLabel: 'eng-review',
-      outbound: { post: 'allow' },
-    });
-  });
-});
 
 describe('post answers', () => {
   it('reads the answer line, not an arrow inside the post text', () => {
@@ -398,9 +334,10 @@ describe('upload.mjs follows the setting', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  function setPolicy(policy: string | null) {
+  function setPolicy(policy: string | null, allProjects?: string) {
     const projects = policy ? { [project]: { outbound: { image: policy } } } : {};
-    writeFileSync(join(home, 'app', 'settings.json'), JSON.stringify({ projects }));
+    const defaults = allProjects ? { outbound: { image: allProjects } } : {};
+    writeFileSync(join(home, 'app', 'settings.json'), JSON.stringify({ projects, defaults }));
   }
 
   function run(...args: string[]) {
@@ -476,6 +413,16 @@ describe('upload.mjs follows the setting', () => {
     expect(out.json).toMatchObject({ dryRun: true, policy: 'allow', wouldUpload: [join(project, shot)] });
   });
 
+  it('follows an all-projects Allow, and a project Ask holds under it', () => {
+    setPolicy(null, 'allow');
+    const allowed = run('upload', '--pr', '56', '--caption', 'All projects.', '--image', shot, '--dry-run');
+    expect(allowed.code).toBe(0);
+    expect(allowed.json).toMatchObject({ dryRun: true, policy: 'allow' });
+    setPolicy('ask', 'allow');
+    const waiting = run('upload', '--pr', '56', '--caption', 'All projects.', '--image', shot, '--dry-run');
+    expect(waiting.code).toBe(5);
+  });
+
   it('never skips and does not draft', () => {
     setPolicy('never');
     expect(run('draft', '--pr', '54', '--caption', 'Never.', '--image', shot).json).toMatchObject({
@@ -492,6 +439,148 @@ describe('upload.mjs follows the setting', () => {
     const out = run('upload', '--pr', '55', '--caption', 'Outside.', '--image', join(home, 'outside.png'), '--dry-run');
     expect(out.code).toBe(1);
     expect(out.stderr).toMatch(/outside this checkout/);
+  });
+});
+
+/** A real RGBA PNG, one color, with an optional `w×h` block of another at the top left. */
+function png(width: number, height: number, rgb: number[], block?: { w: number; h: number; rgb: number[] }): Buffer {
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const c = block && x < block.w && y < block.h ? block.rgb : rgb;
+      raw.set([...c, 255], y * (width * 4 + 1) + 1 + x * 4);
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    return Buffer.concat([len, Buffer.from(type, 'ascii'), data, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** `upload.mjs evidence`: each computer_use pair through the image gate. Never uploads: --dry-run, no `gh`. */
+describe('upload.mjs evidence follows the setting', () => {
+  let home = '';
+  let project = '';
+  const grey = [30, 30, 30];
+  const badge = { w: 40, h: 12, rgb: [0, 120, 255] };
+  /** An after shows a new badge unless `same`; a before never does. */
+  const shot = (name: string, same = false) =>
+    writeFileSync(join(project, '.context', 'evidence', name), png(400, 300, grey, name.endsWith('after.png') && !same ? badge : undefined));
+
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'sb-evidence-mjs-')));
+    project = join(home, 'project');
+    mkdirSync(join(home, 'app'), { recursive: true });
+    mkdirSync(join(project, '.context', 'evidence'), { recursive: true });
+    shot('1765400000000-review-tab-before.png');
+    shot('1765400001000-review-tab-after.png');
+    shot('1765400002000-proof-tab-before.png');
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  function setPolicy(policy: string | null) {
+    const projects = policy ? { [project]: { outbound: { image: policy } } } : {};
+    writeFileSync(join(home, 'app', 'settings.json'), JSON.stringify({ projects }));
+  }
+
+  function run(...args: string[]) {
+    const argv = [UPLOAD_MJS, 'evidence', '--pr', '61', ...args, '--repo', 'acme/app', '--project', project];
+    const out = spawnSync(process.execPath, argv, {
+      cwd: project,
+      encoding: 'utf8',
+      env: { PATH: '/usr/bin:/bin', HOME: home, SIDEBOARD_APP_DATA: join(home, 'app') },
+    });
+    const line = out.stdout.trim().split('\n').pop() ?? '';
+    return { code: out.status, json: line ? JSON.parse(line) : null, stderr: out.stderr };
+  }
+
+  const imagesPath = () => outboundDraftsPath('image', home);
+
+  it('ask: drafts each complete pair with both images, uploads nothing, and skips a pair missing a side', async () => {
+    setPolicy(null);
+    const out = run('--dry-run');
+    expect(out.code).toBe(0);
+    expect(out.json.policy).toBe('ask');
+    expect(out.json.wouldUpload).toEqual([]);
+    // Same pairs as the Proof tab: one complete, one with only a before.
+    const core = await listEvidencePairs(project, Infinity);
+    expect(core.filter((p) => p.before && p.after).map((p) => p.label)).toEqual(['review-tab']);
+    expect(out.json.skipped).toEqual([{ label: 'proof-tab', reason: expect.stringMatching(/No after\. Capture evidence after with label proof-tab/) }]);
+
+    const [ask] = out.json.asks;
+    expect(ask).toMatchObject({ label: 'review-tab', caption: 'Review tab: before and after', status: 'pending' });
+    expect(isImageDraftAsk(ask.askUser.questions)).toBe(true);
+    expect(ask.askUser.questions[0].question).toBe(ask.caption);
+    // The Needs you row reads both files from the worktree, before then after.
+    expect(outboundDraftView('image', ask.caption, project, imagesPath())?.images).toEqual([
+      { path: '.context/evidence/1765400000000-review-tab-before.png' },
+      { path: '.context/evidence/1765400001000-review-tab-after.png' },
+    ]);
+
+    // Upload approves that pair only; a run after it would upload both images.
+    expect(recordOutboundDraftAnswer(ask.askUser.questions, imageAnswer(ask.caption, 'Upload'), project, { home })?.status).toBe('approved');
+    const approved = run('--dry-run', '--label', 'Review tab');
+    expect(approved.json.asks).toBeUndefined();
+    expect(approved.json.wouldUpload).toEqual([
+      expect.objectContaining({ label: 'review-tab', draft: ask.draft, wouldUpload: ask.images }),
+    ]);
+
+    // A retaken after is a new draft: it asks again.
+    writeFileSync(join(project, '.context/evidence/1765400003000-review-tab-after.png'), png(400, 300, grey, { ...badge, w: 60 }));
+    const retaken = run('--dry-run', '--label', 'review-tab');
+    expect(retaken.json.asks[0].draft).not.toBe(ask.draft);
+  });
+
+  it("ask: Don't upload skips that pair", () => {
+    setPolicy(null);
+    const [ask] = run().json.asks;
+    recordOutboundDraftAnswer(ask.askUser.questions, imageAnswer(ask.caption, "Don't upload"), project, { home });
+    const out = run('--label', 'review-tab');
+    expect(out.json.skipped).toEqual([expect.objectContaining({ label: 'review-tab', reason: expect.stringMatching(/Don't upload/) })]);
+    expect(readOutboundDrafts('image', imagesPath()).drafts[ask.draft]?.status).toBe('skipped');
+  });
+
+  it('allow uploads each complete pair without a draft', () => {
+    setPolicy('allow');
+    const out = run('--dry-run');
+    expect(out.json.wouldUpload.map((p: { label: string }) => p.label)).toEqual(['review-tab']);
+    expect(Object.keys(readOutboundDrafts('image', imagesPath()).drafts)).toHaveLength(0);
+  });
+
+  it('skips a pair whose after looks the same as its before: no UI change', () => {
+    setPolicy('allow');
+    shot('1765400004000-proof-tab-after.png', true);
+    const out = run('--dry-run', '--label', 'proof-tab');
+    expect(out.json.wouldUpload).toEqual([]);
+    expect(out.json.skipped).toEqual([{ label: 'proof-tab', reason: expect.stringMatching(/looks the same as its before: no UI change/) }]);
+  });
+
+  it('never does nothing and says so', () => {
+    setPolicy('never');
+    const out = run('--dry-run');
+    expect(out.code).toBe(0);
+    expect(out.json).toMatchObject({ policy: 'never', action: 'skipped', reason: expect.stringMatching(/Never/) });
+    expect(Object.keys(readOutboundDrafts('image', imagesPath()).drafts)).toHaveLength(0);
+  });
+
+  it('refuses a folder outside .context/evidence and .context/cli, and a link out of it', () => {
+    setPolicy('allow');
+    mkdirSync(join(project, 'shots'), { recursive: true });
+    expect(run('--dir', 'shots', '--dry-run')).toMatchObject({ code: 1, stderr: expect.stringMatching(/not under \.context\/evidence/) });
+    expect(run('--dir', join(home, 'project', '..'), '--dry-run').code).toBe(1);
+    mkdirSync(join(project, '.context', 'cli'), { recursive: true });
+    symlinkSync(join(project, 'shots'), join(project, '.context', 'cli', 'linked'));
+    expect(run('--dir', '.context/cli/linked', '--dry-run')).toMatchObject({ code: 1, stderr: expect.stringMatching(/points outside/) });
   });
 });
 
@@ -614,14 +703,5 @@ describe('PR and issue comments follow the post setting', () => {
   it('a quoted span the person typed does not post anything', () => {
     // There is no typed-comment shortcut: under ask every comment waits for Post.
     expect(gate('ask', { ...gh, body: 'X' }).action).toBe('ask');
-  });
-});
-
-describe('strictestOutboundPolicy', () => {
-  it('never wins, then ask; allow only when every setting allows', () => {
-    expect(strictestOutboundPolicy(['allow', 'never'])).toBe('never');
-    expect(strictestOutboundPolicy(['allow', 'ask'])).toBe('ask');
-    expect(strictestOutboundPolicy(['allow', 'allow'])).toBe('allow');
-    expect(strictestOutboundPolicy([])).toBe('ask');
   });
 });

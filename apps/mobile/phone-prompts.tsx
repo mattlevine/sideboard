@@ -2,7 +2,7 @@ import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MarkdownText } from './markdown';
 import { DecisionFields } from './phone-decision';
-import type { PhoneListDraft } from './phone-display';
+import { rowDraft, type PhoneListDraft } from './phone-display';
 import { DraftAnswer } from './phone-draft';
 import { palette, styles } from './styles';
 
@@ -27,7 +27,7 @@ export type PhoneListAsk = {
     header?: string;
     options: Array<{ label: string; description?: string }>;
   }>;
-  /** A Post or Image draft: the row shows its text, images, and two buttons. */
+  /** A Post, Image, or Comment draft: the row shows its text, images, and two buttons. */
   draft?: PhoneListDraft;
 };
 
@@ -323,7 +323,7 @@ export function PhoneListNeedsYou({
       <DraftAnswer
         chatId={chat.id}
         text={chat.ask.questions[0].question}
-        draft={chat.ask.draft}
+        draft={rowDraft(chat.ask.draft, chat.ask.questions[0])}
         busy={busy}
         onAnswer={(text) => onAnswer(chat.id, text)}
         onImage={onImage}

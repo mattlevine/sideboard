@@ -90,7 +90,7 @@ export async function postCommentThroughGate(
   opts: {
     repoPath?: string;
     thread?: Thread | null;
-    settings?: Pick<AppSettings, 'projects'>;
+    settings?: Pick<AppSettings, 'projects' | 'defaults'>;
     home?: string;
   } = {},
 ) {

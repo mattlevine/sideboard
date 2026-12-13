@@ -1,8 +1,9 @@
 import { pickedAnswerLines } from '../plan/ask-user.js';
 
 /**
- * The autonomy dial: per project and per kind of action that leaves this Mac,
- * ask, allow, or never. Stored on the project profile (Settings → Projects).
+ * The autonomy dial: per kind of action that leaves this Mac, ask, allow, or
+ * never. Set for all projects (`defaults.outbound` in app settings) and per
+ * project on its profile (Settings → Projects); see `resolveOutboundPolicy`.
  *
  * `post` and `image` are enforced, by `.claude/skills/announce-on-x/post.mjs`
  * and `.claude/skills/pr-images/upload.mjs`, which read the same settings
@@ -38,24 +39,31 @@ export function normalizeOutboundPolicy(value: unknown): OutboundPolicy | null {
 }
 
 /**
- * Keep only known kinds with a non-default policy. `ask` is the default, so it
- * is not written; an empty result means "every kind asks".
+ * Keep only known kinds with a known policy. A project stores Ask too, so it
+ * can stay Ask under a parent's or all projects' Allow. Pass `dropAsk` for the
+ * all-projects defaults, where Ask is the fallback and is not written.
  */
-export function normalizeOutboundPolicies(raw: unknown): OutboundPolicies | undefined {
+export function normalizeOutboundPolicies(
+  raw: unknown,
+  { dropAsk = false }: { dropAsk?: boolean } = {},
+): OutboundPolicies | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const out: OutboundPolicies = {};
   for (const [kind, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!isOutboundKind(kind)) continue;
     const policy = normalizeOutboundPolicy(value);
-    if (policy && policy !== DEFAULT_OUTBOUND_POLICY) out[kind] = policy;
+    if (policy && !(dropAsk && policy === DEFAULT_OUTBOUND_POLICY)) out[kind] = policy;
   }
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Apply a patch: a policy sets that kind, `null` returns it to the default. */
+/** A dial edit: a policy sets that kind, `null` clears it (it follows the next level again). */
+export type OutboundPoliciesPatch = Partial<Record<OutboundKind, OutboundPolicy | null>>;
+
 export function patchOutboundPolicies(
   current: OutboundPolicies | undefined,
-  patch: Partial<Record<OutboundKind, OutboundPolicy | null>>,
+  patch: OutboundPoliciesPatch,
+  options?: { dropAsk?: boolean },
 ): OutboundPolicies | undefined {
   const next: Record<string, unknown> = { ...(current ?? {}) };
   // Unknown kinds fall out in normalizeOutboundPolicies.
@@ -63,7 +71,7 @@ export function patchOutboundPolicies(
     if (value == null) delete next[kind];
     else if (normalizeOutboundPolicy(value)) next[kind] = value;
   }
-  return normalizeOutboundPolicies(next);
+  return normalizeOutboundPolicies(next, options);
 }
 
 /** The strictest of several settings (never, then ask, then allow); ask when there are none. */
@@ -73,11 +81,61 @@ export function strictestOutboundPolicy(policies: readonly OutboundPolicy[]): Ou
   return 'allow';
 }
 
-export function outboundPolicyFor(
-  policies: OutboundPolicies | undefined,
+/** The key project profiles are stored under: the repo path without a trailing slash. */
+export function profileRepoKey(path: string | null | undefined): string {
+  return (path ?? '').trim().replace(/\/+$/, '');
+}
+
+/**
+ * The stored project keys that govern a repo path, nearest first: its own and
+ * every stored ancestor (a worktree or a nested repo). A stored path below the
+ * repo never matches, or `/Users/me` would take the first project's settings.
+ */
+export function matchingProfileKeys(projects: Record<string, unknown> | undefined, repoPath: string | null | undefined): string[] {
+  const want = profileRepoKey(repoPath);
+  if (!want || !projects) return [];
+  return Object.keys(projects)
+    .map((key) => ({ key, stored: profileRepoKey(key) }))
+    .filter(({ stored }) => stored && (stored === want || want.startsWith(`${stored}/`)))
+    .sort((a, b) => b.stored.length - a.stored.length)
+    .map(({ key }) => key);
+}
+
+/**
+ * Where one kind's policy comes from: a stored project (`key`, this repo's own
+ * profile or, when it has none, the nearest parent's), all projects, or the
+ * default (Ask).
+ */
+export type ResolvedOutboundPolicy = {
+  policy: OutboundPolicy;
+  source: 'project' | 'all' | 'default';
+  /** The project profile key that set it, when `source` is `project`. */
+  key: string | null;
+};
+
+/**
+ * The dial as every gate enforces it, for one kind: the governing profile's
+ * choice (this repo's own profile, or the nearest parent's when this repo has
+ * none: `matchingProfileKeys`), else the all-projects default, else Ask.
+ *
+ * A repo with a profile of its own never takes an unset kind from its parent:
+ * before the all-projects default existed, such a kind asked, and it still
+ * falls to all projects (Ask unless the person changes it there), so nothing
+ * becomes more permissive without the person choosing it.
+ * `scripts/outbound-gate.mjs` (`outboundPolicyFrom`) mirrors this rule.
+ */
+export function resolveOutboundPolicy(
+  projects: Record<string, { outbound?: OutboundPolicies }> | undefined,
+  defaults: OutboundPolicies | undefined,
+  repoPath: string | null | undefined,
   kind: OutboundKind,
-): OutboundPolicy {
-  return policies?.[kind] ?? DEFAULT_OUTBOUND_POLICY;
+): ResolvedOutboundPolicy {
+  const [key] = matchingProfileKeys(projects, repoPath);
+  const policy = key ? normalizeOutboundPolicy(projects?.[key]?.outbound?.[kind]) : null;
+  if (key && policy) return { policy, source: 'project', key };
+  const global = normalizeOutboundPolicy(defaults?.[kind]);
+  if (global) return { policy: global, source: 'all', key: null };
+  return { policy: DEFAULT_OUTBOUND_POLICY, source: 'default', key: null };
 }
 
 // ── Drafts waiting on the person ───────────────────────────────────────────

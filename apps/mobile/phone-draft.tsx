@@ -4,10 +4,11 @@ import { draftDetail, draftUnseenNote, type PhoneListDraft } from './phone-displ
 import { palette, styles } from './styles';
 
 /**
- * A Post or Image draft on a Needs you row: the exact text (the post, or the
- * image caption), its images, and the kind's two buttons. A tap sends the
- * button label as the ask_user answer; the Mac records it on the draft in
- * this chat's checkout, so the skill script posts, uploads, or skips.
+ * A Post, Image, or Comment draft on a Needs you row: the exact text (the
+ * post, the image caption, or the comment), its images, and the kind's two
+ * buttons. A tap sends the button label as the ask_user answer; the Mac
+ * records it on the draft in this chat's checkout, so the skill script or
+ * comment tool posts, uploads, or skips.
  */
 export function DraftAnswer({
   chatId,

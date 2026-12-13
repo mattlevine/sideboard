@@ -5,13 +5,20 @@ import { isAbsolute, join } from 'node:path';
 import { isOrchestratorCapableAgent } from '../agents/orchestrator-capable.js';
 import { isAcpHarnessId, type AgentKind, type Autonomy, type AcpHarnessId } from '../types/thread.js';
 import { getDefaultAgent, normalizeAutonomy } from './thread-option-defaults.js';
-import type { OutboundKind, OutboundPolicy } from './outbound-autonomy.js';
+import {
+  normalizeOutboundPolicies,
+  patchOutboundPolicies,
+  resolveOutboundPolicy,
+  type OutboundKind,
+  type OutboundPolicies,
+  type OutboundPoliciesPatch,
+  type OutboundPolicy,
+} from './outbound-autonomy.js';
 import {
   applyProjectProfilePatch,
   findProjectProfileKey,
   normalizeProjects,
   profileRepoKey,
-  projectOutboundPolicy,
   type ProjectProfilePatch,
   type ProjectProfileSettings,
 } from './project-profile.js';
@@ -26,6 +33,9 @@ import {
 import { normalizeRemoteRelayUrl, remoteRelayUrl } from '../remote/protocol.js';
 import { mergeSlackClientIds } from '../slack/client-ids.js';
 import { appDataDir } from './paths.js';
+import { normalizeEnvOwners, type EnvKeyOwner } from './env-owners.js';
+
+export type { EnvKeyOwner };
 import { chmodOwnerOnly, writePrivateFile } from './private-file.js';
 import { markTicketAssignNeedsBaseline } from './ticket-assign-snapshot.js';
 import { loadSecretVault, saveSecretVault, type SettingsSecretVault } from './secret-vault.js';
@@ -125,6 +135,11 @@ export interface DefaultsAppSettings {
    * Project context (Settings → Projects) adds for that repo.
    */
   notes?: string;
+  /**
+   * The autonomy dial for all projects (Settings → Projects): a project's own
+   * or parent's choice wins. Ask is the fallback, so it is not written.
+   */
+  outbound?: OutboundPolicies;
   /** @deprecated Folded into {@link DefaultsAppSettings.notes} on read. */
   roles?: string[];
   /** @deprecated Folded into {@link DefaultsAppSettings.notes} on read. */
@@ -504,9 +519,6 @@ export interface AdvancedAppSettings {
   readAloudRate?: number;
   readAloudVoiceURI?: string;
 }
-
-/** Who a saved env key belongs to, recorded when it is saved. */
-export type EnvKeyOwner = { repo: string } | { ambiguous: string[] };
 
 export interface AppSettings {
   /** Environment variables injected into agent / hook processes (and process.env). */
@@ -963,6 +975,8 @@ function normalizeDefaults(raw: unknown): DefaultsAppSettings {
   if (notes) out.notes = notes;
   const orchestrator = normalizeOrchestratorDefaults(source.orchestrator);
   if (orchestrator) out.orchestrator = orchestrator;
+  const outbound = normalizeOutboundPolicies(source.outbound, { dropAsk: true });
+  if (outbound) out.outbound = outbound;
   return out;
 }
 
@@ -1159,19 +1173,6 @@ function normalizeSettings(raw: unknown): AppSettings {
     advanced,
     accounts,
   };
-}
-
-function normalizeEnvOwners(raw: unknown): Record<string, EnvKeyOwner> {
-  const out: Record<string, EnvKeyOwner> = {};
-  if (!raw || typeof raw !== 'object') return out;
-  for (const [key, v] of Object.entries(raw as Record<string, unknown>)) {
-    const o = v as { repo?: unknown; ambiguous?: unknown } | null;
-    if (typeof o?.repo === 'string' && o.repo) out[key] = { repo: o.repo };
-    else if (Array.isArray(o?.ambiguous)) {
-      out[key] = { ambiguous: o.ambiguous.filter((p): p is string => typeof p === 'string') };
-    }
-  }
-  return out;
 }
 
 const EMPTY_SETTINGS: AppSettings = {
@@ -1688,6 +1689,8 @@ export type DefaultsSettingsPatch = {
   /** `null` clears the override (new chats use full autonomy). */
   autonomy?: Autonomy | null;
   notes?: string | null;
+  /** All-projects autonomy dial: a policy sets that kind, `null` (or Ask) returns it to Ask. */
+  outbound?: OutboundPoliciesPatch;
   /**
    * Orchestrator defaults. `null` clears the override (inherit account defaults).
    * Nested nulls clear that field only.
@@ -1793,6 +1796,11 @@ export function updateDefaultsSettings(patch: DefaultsSettingsPatch): AppSetting
     if (!notes) delete defaults.notes;
     else defaults.notes = notes;
   }
+  if (patch.outbound) {
+    const outbound = patchOutboundPolicies(defaults.outbound, patch.outbound, { dropAsk: true });
+    if (outbound) defaults.outbound = outbound;
+    else delete defaults.outbound;
+  }
   if ('orchestrator' in patch) {
     if (patch.orchestrator == null) {
       delete defaults.orchestrator;
@@ -1825,15 +1833,15 @@ export function updateProjectProfileSettings(
 }
 
 /**
- * The project's policy for one kind of outbound action (Settings → Projects).
- * Ask when the project has no profile or never set that kind.
+ * The policy for one kind of outbound action (Settings → Projects): the
+ * project's own, a parent project's, the all-projects default, or Ask.
  */
 export function resolveProjectOutboundPolicy(
   kind: OutboundKind,
   repoPath?: string | null,
-  settings: Pick<AppSettings, 'projects'> = loadAppSettings(),
+  settings: Pick<AppSettings, 'projects' | 'defaults'> = loadAppSettings(),
 ): OutboundPolicy {
-  return projectOutboundPolicy(settings.projects, repoPath, kind);
+  return resolveOutboundPolicy(settings.projects, settings.defaults?.outbound, repoPath, kind).policy;
 }
 
 

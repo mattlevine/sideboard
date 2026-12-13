@@ -505,4 +505,30 @@ describe('runMergeGate', () => {
     updateProjectProfileSettings(repo, { outbound: { merge: 'never' } });
     expect(await runMergeGate(worker, { fetchPr })).toMatchObject({ action: 'refuse' });
   });
+
+  it('follows the all-projects merge setting unless the project sets its own', async () => {
+    const { createEmptyThread, writeThread } = await import('./thread-store.js');
+    const { runMergeGate } = await import('../mcp/merge-gate-tool.js');
+    const { updateDefaultsSettings, updateProjectProfileSettings } = await import('./app-settings.js');
+    const repo = join(dir, 'repo');
+    const worker = createEmptyThread({
+      title: 'Worker',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'thread/w',
+      worktreePath: join(dir, 'wt'),
+      repoPath: repo,
+      agent: 'claude',
+    });
+    worker.prUrl = 'https://github.com/o/r/pull/7';
+    writeThread(worker);
+    const fetchPr = vi.fn(async () => PR);
+
+    updateDefaultsSettings({ outbound: { merge: 'never' } });
+    expect(await runMergeGate(worker, { fetchPr })).toMatchObject({ action: 'refuse' });
+    updateDefaultsSettings({ outbound: { merge: 'allow' } });
+    expect(await runMergeGate(worker, { fetchPr })).toMatchObject({ action: 'merge' });
+    updateProjectProfileSettings(repo, { outbound: { merge: 'ask' } });
+    expect(await runMergeGate(worker, { fetchPr })).toMatchObject({ action: 'ask' });
+  });
 });
