@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { outboundDraftsPath, outboundDraftView, recordOutboundDraftAnswer } from '../store/outbound-drafts.js';
+import { commentGate, outboundDraftsPath, outboundDraftView, recordOutboundDraftAnswer } from '../store/outbound-drafts.js';
 import { phoneListAsk, phoneListDraft } from './phone-list-ask.js';
 
 const POST = 'Sideboard now shows drafts on the phone → Needs you.';
@@ -113,6 +113,58 @@ describe('phoneListDraft', () => {
     expect(phoneListDraft(postAsk(), tree, home)?.pr).toBeUndefined();
     writeDrafts('image-drafts.json', pending({ caption: 'Bad', worktreePath: 42, images: [] }));
     expect(phoneListDraft(imageAsk('Bad'), tree, home)?.pr).toBeUndefined();
+  });
+});
+
+describe('phoneListDraft for a comment', () => {
+  const COMMENT = 'Fixed in 3717431: the rebase carry keeps the Merge answer.';
+  /** The ask the comment tool prints, after writing its pending draft in `tree`. */
+  function commentAsk(target = 'o/r#12', body = COMMENT) {
+    const gate = commentGate({
+      policy: 'ask',
+      comment: { service: 'github', target, body, pr: 12, repo: 'o/r' },
+      worktreePath: tree,
+      home,
+    });
+    if (gate.action !== 'ask') throw new Error(gate.reason);
+    return { id: gate.draft, questions: gate.askUser.questions };
+  }
+
+  it('finds the draft by the id its ask names, with where it goes', () => {
+    const { id, questions } = commentAsk();
+    expect(phoneListDraft(questions, tree, home)).toEqual({
+      kind: 'comment',
+      approve: 'Post',
+      decline: "Don't post",
+      pr: 12,
+      repo: 'o/r',
+      images: [],
+      comment: { service: 'github', target: 'o/r#12' },
+      draftId: id,
+    });
+  });
+
+  it('shows the destination the ask names when the same text goes to two places', () => {
+    commentAsk('o/r#12');
+    const { questions } = commentAsk('o/r#13');
+    expect(phoneListDraft(questions, tree, home)?.comment).toEqual({ service: 'github', target: 'o/r#13' });
+  });
+
+  it('sends the id but no destination when the draft is not on file here', () => {
+    const { id, questions } = commentAsk();
+    expect(phoneListDraft(questions, other, home)).toEqual({
+      kind: 'comment',
+      approve: 'Post',
+      decline: "Don't post",
+      images: [],
+      draftId: id,
+    });
+  });
+
+  it('the label the phone sends approves the draft the row showed', () => {
+    const { id, questions } = commentAsk();
+    const row = phoneListAsk(questions, tree, home).draft!;
+    expect(recordOutboundDraftAnswer(questions, row.approve, tree, { home })).toMatchObject({ id, status: 'approved' });
   });
 });
 
