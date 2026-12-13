@@ -3,7 +3,8 @@ import { createInterface } from 'node:readline';
 import { execa } from 'execa';
 import { resolveGithubRepoSlug } from '../git/worktree.js';
 import { mergeAgentGitAuthEnv, resolveAgentGitAuthEnv } from '../git/git-auth-mode.js';
-import { childEnvWithAppSettings, loadAppSettings } from '../store/app-settings.js';
+import { loadAppSettings } from '../store/app-settings.js';
+import { projectChildEnv } from '../store/env-vars.js';
 import {
   accountIdToPin,
   applyManagedAccountEnv,
@@ -131,7 +132,8 @@ export async function spawnAgentTurn(
 
   // Pin bare `gh` to this worktree's origin (not upstream) for dual-remote repos.
   // GitHub auth is a warmed credential store + GH_CONFIG_DIR — not GH_TOKEN in env.
-  const env = childEnvWithAppSettings(cmd.env);
+  // Settings → Environment: shared keys + this project's prefixed keys only.
+  const env = projectChildEnv(thread.repoPath || thread.worktreePath, cmd.env);
   const accounts = loadAppSettings().accounts;
   const pin = accountIdToPin(thread, accounts);
   if (pin !== undefined && thread.accountId !== pin) {

@@ -1,5 +1,11 @@
-import { listWorkspaces } from './workspaces.js';
-import { loadAppSettings, updateAppEnvironment } from './app-settings.js';
+import { listWorkspaces, primaryCheckoutFromLinkedWorktree } from './workspaces.js';
+import {
+  applyAppEnvironment,
+  childEnvWithAppSettings,
+  loadAppSettings,
+  updateAppEnvironment,
+  type AppSettings,
+} from './app-settings.js';
 import { matchRegisteredWorkspace } from '../mcp/viewer-context-tools.js';
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -49,6 +55,15 @@ export function projectNameForRepoPath(repoPath?: string | null): string | null 
   return found?.name?.trim() || null;
 }
 
+/** Project for a registered repo path, or for a linked worktree of one. */
+export function projectNameForPath(path?: string | null): string | null {
+  if (!path) return null;
+  return (
+    projectNameForRepoPath(path) ??
+    projectNameForRepoPath(primaryCheckoutFromLinkedWorktree(path))
+  );
+}
+
 function projectPrefixes(): Array<{ name: string; prefix: string }> {
   return listWorkspaces()
     .map((w) => ({ name: w.name.trim(), prefix: projectEnvPrefix(w.name) }))
@@ -60,6 +75,80 @@ export function classifyEnvKey(key: string): Omit<EnvKeyInfo, 'key'> {
   const hit = projectPrefixes().find((p) => key.startsWith(p.prefix));
   if (!hit) return { scope: 'account' };
   return { scope: 'project', project: hit.name, prefix: hit.prefix };
+}
+
+/**
+ * True for a saved key prefixed for a registered project other than
+ * `projectName`. `null` (the app itself, Global chats) omits every project's keys.
+ */
+export function otherProjectKeyFilter(projectName: string | null): (key: string) => boolean {
+  const prefixes = projectPrefixes();
+  return (key) => {
+    const hit = prefixes.find((p) => key.startsWith(p.prefix));
+    return Boolean(hit && hit.name !== projectName);
+  };
+}
+
+/** Keys `applySharedAppEnvironment` filled per target, so a later call can take them back. */
+const sharedFills = new WeakMap<NodeJS.ProcessEnv, Map<string, string>>();
+
+/**
+ * Sideboard.app's own env: shared Settings → Environment keys only. Project
+ * keys are added per spawn (`projectChildEnv`), so a child that inherits the
+ * app env does not get them. A key this call filled earlier and that is now
+ * deleted or project-scoped is removed (unless something else changed it).
+ */
+export function applySharedAppEnvironment(
+  target: NodeJS.ProcessEnv = process.env,
+  settings: AppSettings = loadAppSettings(),
+): NodeJS.ProcessEnv {
+  for (const [key, value] of sharedFills.get(target) ?? []) {
+    if (target[key] === value) delete target[key];
+  }
+  const omit = otherProjectKeyFilter(null);
+  const gaps = Object.keys(settings.environment).filter(
+    (key) => !omit(key) && !target[key],
+  );
+  applyAppEnvironment(target, settings, omit);
+  const filled = new Map<string, string>();
+  for (const key of gaps) {
+    const value = target[key];
+    if (value) filled.set(key, value);
+  }
+  sharedFills.set(target, filled);
+  return target;
+}
+
+/**
+ * Env for an agent, run script, or terminal whose worktree is `path`: host env,
+ * shared keys, and the keys prefixed for that path's project. Other projects'
+ * keys are left out. An unregistered path or a Global chat gets shared keys only.
+ */
+export function projectChildEnv(
+  path: string | null | undefined,
+  extra?: Record<string, string | undefined>,
+): NodeJS.ProcessEnv {
+  return childEnvWithAppSettings(extra, otherProjectKeyFilter(projectNameForPath(path)));
+}
+
+/**
+ * Fill the keys prefixed for `path`'s project into an env built from the app
+ * env (which already has the shared keys). Gaps only: a shell value wins.
+ */
+export function applyProjectEnvironment(
+  target: NodeJS.ProcessEnv,
+  path: string | null | undefined,
+  settings: AppSettings = loadAppSettings(),
+): NodeJS.ProcessEnv {
+  const name = projectNameForPath(path);
+  if (!name) return target;
+  const prefix = projectEnvPrefix(name);
+  const omit = otherProjectKeyFilter(name);
+  for (const [key, value] of Object.entries(settings.environment)) {
+    if (!value || !key.startsWith(prefix) || omit(key)) continue;
+    if (!target[key]) target[key] = value;
+  }
+  return target;
 }
 
 export function listEnvKeys(): EnvKeyInfo[] {

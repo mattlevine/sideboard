@@ -1992,7 +1992,9 @@ export function SettingsModal({
               <div className="settings-body">
                 <p className="settings-lead">
                   Environment variables injected into agent runs and hooks (for example{' '}
-                  <code>CURSOR_API_KEY</code>). Keys added under Agents show up here too.
+                  <code>CURSOR_API_KEY</code>). Keys added under Agents show up here too. A key
+                  tagged with a project goes only to that project's agents; the rest go to every
+                  agent.
                 </p>
 
                 <div className="settings-env-table">
@@ -2044,7 +2046,7 @@ export function SettingsModal({
                               <>
                                 <span
                                   className="settings-scope project"
-                                  title="Named for this project; every agent still receives it"
+                                  title="Only this project's agents get this key"
                                 >
                                   {envKeyOwner.get(key)?.name}
                                 </span>{' '}

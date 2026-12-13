@@ -2570,13 +2570,19 @@ export function claudeChromeEnabled(settings: AppSettings = loadAppSettings()): 
  * tokens overwrite those keys: Settings → Connectors is the source for
  * Vercel, Supabase, and Sentry. PostHog stays in the vault for `posthog_api`;
  * `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_HOST` are removed from the child env.
+ *
+ * `omitKey` leaves saved keys out (another project's prefixed keys). Process
+ * envs go through `env-vars.ts` (`applySharedAppEnvironment`,
+ * `projectChildEnv`), which pass it.
  */
 export function applyAppEnvironment(
   target: NodeJS.ProcessEnv = process.env,
   settings: AppSettings = loadAppSettings(),
+  omitKey?: (key: string) => boolean,
 ): NodeJS.ProcessEnv {
   for (const [key, value] of Object.entries(settings.environment)) {
     if (!key || value == null || value === '') continue;
+    if (omitKey?.(key)) continue;
     if (target[key] == null || target[key] === '') {
       target[key] = value;
     }
@@ -2619,16 +2625,21 @@ function applyOptionalServiceTokens(
   );
 }
 
-/** Env for a child process: host env + Sideboard settings (settings fill gaps). */
+/**
+ * Env for a child process: host env + Sideboard settings (settings fill gaps).
+ * Agent spawns call `projectChildEnv` (env-vars.ts), which passes `omitKey`
+ * so other projects' keys stay out.
+ */
 export function childEnvWithAppSettings(
   extra?: Record<string, string | undefined>,
+  omitKey?: (key: string) => boolean,
 ): NodeJS.ProcessEnv {
   const settings = loadAppSettings();
   // Strip host Electron/Chromium keys so Claude Code / Cursor / nested
   // electron-vite do not attach to Sideboard.app's GPU/crashpad.
   // Intentional extras (e.g. ELECTRON_RUN_AS_NODE for asar scripts) re-apply after.
   const env = stripNestedElectronEnv({ ...process.env });
-  applyAppEnvironment(env, settings);
+  applyAppEnvironment(env, settings, omitKey);
   if (extra) {
     for (const [k, v] of Object.entries(extra)) {
       if (v != null) env[k] = v;

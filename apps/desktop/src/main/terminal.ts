@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { BrowserWindow } from 'electron';
 import {
+  applyProjectEnvironment,
   normalizeWorktreePath,
   stripNestedElectronEnv,
   threadsSharingWorktree,
@@ -265,6 +266,8 @@ async function startNewTerminalSession(
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
   };
+  // The app env holds shared Settings → Environment keys; add this project's.
+  applyProjectEnvironment(env, thread.worktreePath);
 
   // 1) Prefer node-pty (real PTY). Catch spawn failures (ABI / posix_spawnp).
   const ptyMod = await loadNodePty();

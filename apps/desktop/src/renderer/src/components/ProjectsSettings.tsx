@@ -269,9 +269,9 @@ function ProjectPage({
         ) : (
           <>
             <p className="settings-hint">
-              Keys named <code>{projectEnvPrefix(workspace.name)}…</code> are named for this project
-              (<code>set_env scope=project</code>). The prefix keeps names apart; every agent on
-              this Mac still receives every saved key.{' '}
+              Only this project's agents, run scripts, and terminals get keys named{' '}
+              <code>{projectEnvPrefix(workspace.name)}…</code> (<code>set_env scope=project</code>).
+              Other projects and Global chats do not.{' '}
               <button type="button" className="settings-link" onClick={() => onOpenNav('environment')}>
                 Manage in Environment
               </button>

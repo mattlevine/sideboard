@@ -25,6 +25,7 @@ import {
   type RunScript,
 } from './settings.js';
 import { stripNestedElectronEnv } from './nested-electron-env.js';
+import { applyProjectEnvironment } from '../store/env-vars.js';
 import { applyWorktreePkgCacheEnv } from './worktree-pkg-cache.js';
 import { findConventionSetup } from './convention-setup.js';
 import { runCursorWorktreeSetup } from './cursor-worktrees.js';
@@ -434,6 +435,8 @@ async function spawnWorkspaceScript(
     },
     loginEnv,
   );
+  // The app env holds shared Settings → Environment keys; add this project's.
+  applyProjectEnvironment(env, opts.repoPath);
   // Setup / run scripts often git fetch; they must not pop Keychain on Slack turns.
   try {
     mergeAgentGitAuthEnv(
