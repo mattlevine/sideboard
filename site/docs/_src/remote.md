@@ -15,7 +15,7 @@ Connections are owned by Sideboard, not per-agent MCP. Vercel, Supabase, and Sen
 
 ## Phone
 
-Use **New orchestration** on the phone to send a goal to your desktop’s lead agent. The lead keeps its role and memory on the Mac.
+Your lead agent is first in the phone’s Orchestration list, with its role under it. Tap **+** (Ask the Lead) to send it a goal; the first goal creates the lead if you don’t have one yet. The lead keeps its role and memory on the Mac.
 
 The phone app is remote control for the **local** orchestrator. Agents, worktrees, and repos stay on this Mac. Message text is encrypted between the phone and this Mac; the relay at `/remote` forwards ciphertext. The default is `relay.sideboard.build`. To run your own, see [Run your own relay](/docs/relay/) — that service is the relay only, not this website. Push messages are not supported on a custom relay. A connected phone keeps the Mac awake (`caffeinate -dimsu`; the lid can close on power, and may still sleep on battery). **Settings → Advanced → Caffeinate while the phone remote is armed** also holds that wake while the remote is running and no phone has joined. `set_caffeinate` from the orchestration chat is a separate hold. Quit the window and leave `sideboard serve` running to keep the relay (it exits if the app is already the host). `sideboard serve --lan` prints `ws://<lan-ip>:<port>/remote` for the phone’s Relay field. A blocked chat shows **Needs you** and the reason.
 

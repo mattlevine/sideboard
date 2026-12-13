@@ -16,6 +16,8 @@ import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
 import { agentStatus } from './labels';
 import { ToolImage } from './markdown';
 import { canAnswerInline, needsYouRowReason } from './phone-display';
+import { phoneChatTitle } from './phone-lead';
+import { LeadRoleLine } from './phone-lead-row';
 import { OrgRollupBadge, type PhoneOrgRollup } from './phone-org-badge';
 import {
   PhoneListNeedsYou,
@@ -57,6 +59,9 @@ export type PhoneChat = {
   earlierIds?: string[];
   /** Orchestrator subtree counts and its most urgent state. */
   org?: PhoneOrgRollup;
+  /** The person's Lead (`phone-lead.ts`): listed first, labeled "Lead", with its role on one line. */
+  lead?: boolean;
+  role?: string;
 };
 
 export type PhonePrBadgeId = 'new' | 'draft' | 'pending' | 'review' | 'approved' | 'merged';
@@ -277,7 +282,7 @@ export function ChatRow({
     <Pressable
       style={styles.rowMain}
       onPress={onOpen}
-      onLongPress={() => confirmArchive(chat.title, onArchive)}
+      onLongPress={() => confirmArchive(phoneChatTitle(chat), onArchive)}
       delayLongPress={400}
       accessibilityRole="button"
       accessibilityHint="Opens the chat. Long press to archive."
@@ -289,14 +294,15 @@ export function ChatRow({
       <View style={styles.titleRow}>
         {indent > 0 ? <Text style={rowStyle.nested} accessibilityLabel="Reports to the orchestrator above">↳</Text> : null}
         <AgentKindIcon agent={chat.agent || ''} acpHarness={chat.acpHarness} />
-        <Text style={[styles.rowTitle, styles.titleFlex]} numberOfLines={1}>{chat.title}</Text>
+        <Text style={[styles.rowTitle, styles.titleFlex]} numberOfLines={1}>{phoneChatTitle(chat)}</Text>
         {showOrg && chat.org ? <OrgRollupBadge org={chat.org} /> : null}
-        {needsYou && chat.orchestrator ? (
+        {needsYou && chat.orchestrator && !chat.lead ? (
           <View style={styles.tag}>
             <Text style={styles.tagText}>Orchestrator</Text>
           </View>
         ) : null}
       </View>
+      <LeadRoleLine chat={chat} />
       {needsYou && reason ? (
         <Text style={[styles.preview, styles.previewNeed]} numberOfLines={2}>
           {reason}
