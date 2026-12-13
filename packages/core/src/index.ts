@@ -257,8 +257,7 @@ export type {
 } from './store/history-signals.js';
 export * from './replay/index.js';
 export { startMcpServer } from './mcp/server.js';
-export { ConnectorHost, findMcpHttpEntry } from './mcp/http/connector-host.js';
-export type { ConnectorGrantView, ConnectorHostStatus, ConnectorPendingView } from './mcp/http/connector-ipc.js';
+export * from './mcp/http/connector-host.js';
 export {
   AGENT_RPC_PROTOCOL_VERSION,
   AGENT_RPC_NATIVE_ENV,

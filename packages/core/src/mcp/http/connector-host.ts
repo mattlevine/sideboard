@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import { findSideboardMcpJsEntry } from '../../agents/injected-mcp.js';
 import { applyNodeLaunch, resolveNodeLaunch } from '../../agents/node-launch.js';
 import { stripNestedElectronEnv } from '../../hook/nested-electron-env.js';
+import { loadAppSettings } from '../../store/app-settings.js';
+import { mcpHttpSettingsFrom } from '../../store/mcp-http-settings.js';
 import { appDataDir } from '../../store/paths.js';
 import { fileConnectorStateStore, type ConnectorStateStore } from './connector-auth.js';
 import {
@@ -11,6 +13,8 @@ import {
   type ConnectorHostStatus,
   type ConnectorParentMessage,
 } from './connector-ipc.js';
+
+export type { ConnectorGrantView, ConnectorHostStatus, ConnectorPendingView } from './connector-ipc.js';
 
 /**
  * Parent side of the HTTP MCP connector: the desktop main process (or
@@ -75,6 +79,11 @@ export class ConnectorHost {
 
   private savedGrants(): ConnectorHostStatus['grants'] {
     return (this.store.load()?.grants ?? []).map(grantView).sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /** Match Settings → Remote → Assistants as saved now. */
+  syncWithSettings(): void {
+    this.sync(mcpHttpSettingsFrom(loadAppSettings().integrations));
   }
 
   /** Match the setting: start, restart on a port change, or stop. */

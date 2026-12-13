@@ -2,7 +2,7 @@ import { ConnectorHost } from '../mcp/http/connector-host.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { bootstrapSystemCa } from '../http/system-ca.js';
-import { caffeinateWhileRunningEnabled, caffeinateWhileSchedulesEnabled, caffeinateWhileSlackListenEnabled, loadAppSettings, mcpHttpSettings } from '../store/app-settings.js';
+import { caffeinateWhileRunningEnabled, caffeinateWhileSchedulesEnabled, caffeinateWhileSlackListenEnabled, loadAppSettings } from '../store/app-settings.js';
 import { hostKeepsMacAwake } from './awake.js';
 import {
   claimDesktopHost,
@@ -64,7 +64,7 @@ export async function startHeadlessHost(opts?: {
   armGithubEdgeWatch();
   armListenerWatch();
   const connector = new ConnectorHost();
-  connector.sync(mcpHttpSettings());
+  connector.syncWithSettings();
 
   const ac = new AbortController();
   let stopped = false;
@@ -155,7 +155,7 @@ export async function startHeadlessHost(opts?: {
     armSchedules();
     armGithubEdgeWatch();
     armListenerWatch();
-    connector.sync(mcpHttpSettings());
+    connector.syncWithSettings();
     void refreshRunning().then(() => refreshAwake());
   }, REARM_MS);
   timer.unref?.();

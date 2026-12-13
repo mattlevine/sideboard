@@ -1,5 +1,5 @@
 import { ipcMain, Notification, type BrowserWindow } from 'electron';
-import { ConnectorHost, mcpHttpSettings, type ConnectorHostStatus } from '@sideboard-ai/core';
+import { ConnectorHost, type ConnectorHostStatus } from '@sideboard-ai/core';
 
 /**
  * Settings → Remote → Assistants: the desktop owns the HTTP MCP child
@@ -30,7 +30,7 @@ export function registerConnectorIpc(getWindow: () => BrowserWindow | null): voi
 
 /** Start, restart (port change), or stop the child to match the setting. */
 export function syncConnectorHost(): void {
-  host.sync(mcpHttpSettings());
+  host.syncWithSettings();
 }
 
 export function stopConnectorHost(): void {
