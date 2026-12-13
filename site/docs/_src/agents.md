@@ -25,7 +25,7 @@ Then `sideboard detect` (or Settings → Agents) shows which harnesses are insta
 
 Mechanical control (list, send, diff, land) stays on the Sideboard CLI — zero tokens. Use MCP when an agent needs judgment across threads or needs to open a pane in the desktop.
 
-Connect the Sideboard MCP from each harness so an agent can drive the board. Typical stdio command: `sideboard mcp` (or `npx -y sideboard-mcp`). Packaged Sideboard.app writes the absolute Node + bundled MCP path on launch.
+Connect the Sideboard MCP from each harness so an agent can drive the board. Stdio command: `npx -y -p @sideboard-ai/core sideboard-mcp`. Packaged Sideboard.app writes the absolute Node + bundled MCP path on launch. [Connect any MCP client](/docs/mcp/) has config for each app and troubleshooting.
 
 A Claude worktree turn also loads MCP servers from plugins enabled for that checkout (`enabledPlugins` in `~/.claude/settings.json`, then the project’s `.claude/settings.json`, then `.claude/settings.local.json`). A server already in `~/.claude.json` wins on the same name. Orchestration turns stay on the injected Sideboard server. Plugin UIs render in the MCP App frame on the desktop and the phone.
 

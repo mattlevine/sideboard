@@ -58,7 +58,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
 <div style="padding:30px;border-radius:26px;background:#202226;border:1px solid #2c3036">
 <h3 style="font-weight:700;font-size:22px;margin:0 0 10px">CLI</h3>
-<p style="margin:0 0 16px;font-size:15.5px;line-height:1.6;color:#b3bcc4">Ships the stdio MCP server too. Aliases: <code style="font-size:14px;color:#8cc8f5">side</code> → <code style="font-size:14px;color:#8cc8f5">sideboard</code>.</p>
+<p style="margin:0 0 16px;font-size:15.5px;line-height:1.6;color:#b3bcc4">Aliases: <code style="font-size:14px;color:#8cc8f5">side</code> → <code style="font-size:14px;color:#8cc8f5">sideboard</code>. Current releases do not install from npm (a <code style="font-size:14px;color:#8cc8f5">workspace:*</code> dependency); a fix is pending. For the MCP server, see <a href="/docs/mcp/">Connect any MCP client</a>.</p>
 <pre style="margin:0;padding:20px;border-radius:18px;background:#0e0f11;border:1px solid #2c3036;color:#dfe5ea;font-size:14px;line-height:1.8;overflow-x:auto">npm i -g @sideboard-ai/cli
 sideboard detect</pre>
 </div>
@@ -95,30 +95,33 @@ sideboard adopt --from-conductor <span style="color:#6f777e"># import Conductor 
 
 <section style="max-width:1180px;margin:0 auto;padding:80px 40px 0">
 <h2 style="font-weight:700;font-size:36px;letter-spacing:-.02em;margin:0 0 8px">Connect the MCP</h2>
-<p style="font-size:17px;line-height:1.6;color:#b3bcc4;max-width:660px;margin:0 0 24px">The desktop auto-injects the MCP into its own turns. Register it yourself when you want fleet tools from an agent running <em>outside</em> Sideboard.</p>
+<p style="font-size:17px;line-height:1.6;color:#b3bcc4;max-width:660px;margin:0 0 24px">The desktop auto-injects the MCP into its own turns. Register it yourself when you want fleet tools from an agent running <em>outside</em> Sideboard. <a href="/docs/mcp/">Connect any MCP client</a> has config for Claude Desktop, Gemini CLI, VS Code, and the Inspector too, plus troubleshooting.</p>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px">
 <div style="padding:26px;border-radius:24px;background:#202226;border:1px solid #2c3036">
 <h4 style="font-weight:700;font-size:19px;margin:0 0 12px">Claude Code</h4>
-<pre style="margin:0;padding:18px;border-radius:16px;background:#0e0f11;color:#dfe5ea;font-size:13.5px;line-height:1.75;overflow-x:auto">claude mcp add --scope user \
-  sideboard -- sideboard mcp</pre>
+<pre style="margin:0;padding:18px;border-radius:16px;background:#0e0f11;color:#dfe5ea;font-size:13.5px;line-height:1.75;overflow-x:auto">claude mcp add --scope user sideboard \
+  -- npx -y -p @sideboard-ai/core sideboard-mcp</pre>
 </div>
 <div style="padding:26px;border-radius:24px;background:#202226;border:1px solid #2c3036">
 <h4 style="font-weight:700;font-size:19px;margin:0 0 12px">Cursor</h4>
 <pre style="margin:0;padding:18px;border-radius:16px;background:#0e0f11;color:#dfe5ea;font-size:13.5px;line-height:1.75;overflow-x:auto">{ "mcpServers": { "sideboard": {
-  "command": "sideboard",
-  "args": ["mcp"] } } }</pre>
+  "command": "npx",
+  "args": ["-y", "-p", "@sideboard-ai/core",
+           "sideboard-mcp"] } } }</pre>
 </div>
 <div style="padding:26px;border-radius:24px;background:#202226;border:1px solid #2c3036">
 <h4 style="font-weight:700;font-size:19px;margin:0 0 12px">Codex</h4>
 <pre style="margin:0;padding:18px;border-radius:16px;background:#0e0f11;color:#dfe5ea;font-size:13.5px;line-height:1.75;overflow-x:auto">[mcp_servers.sideboard]
-command = "sideboard"
-args = ["mcp"]</pre>
+command = "npx"
+args = ["-y", "-p", "@sideboard-ai/core", "sideboard-mcp"]
+startup_timeout_sec = 30</pre>
 </div>
 <div style="padding:26px;border-radius:24px;background:#202226;border:1px solid #2c3036">
 <h4 style="font-weight:700;font-size:19px;margin:0 0 12px">OpenCode</h4>
 <pre style="margin:0;padding:18px;border-radius:16px;background:#0e0f11;color:#dfe5ea;font-size:13.5px;line-height:1.75;overflow-x:auto">{ "mcp": { "sideboard": {
   "type": "local",
-  "command": ["sideboard","mcp"] } } }</pre>
+  "command": ["npx", "-y", "-p", "@sideboard-ai/core",
+              "sideboard-mcp"] } } }</pre>
 </div>
 </div>
 <p style="font-size:15px;line-height:1.65;color:#8b949c;margin-top:20px;max-width:760px">Agents then get discovery (<code style="color:#8cc8f5">list_projects</code>, <code style="color:#8cc8f5">list_chats</code>), worktree chats (<code style="color:#8cc8f5">create_workspace</code>, <code style="color:#8cc8f5">send_to_chat</code>, <code style="color:#8cc8f5">wait_for_turn</code>, <code style="color:#8cc8f5">fork_workspace</code>), automations (<code style="color:#8cc8f5">create_schedule</code>), structure panes, setup/run scripts, diffs, review and <code style="color:#8cc8f5">ask_git</code>. <code style="color:#8cc8f5">create_workspace cowboy=true</code> (and CLI <code style="color:#8cc8f5">--cowboy</code>) needs Settings → Advanced → Cowboy mode first — then the child works in the project folder on the default branch. <code style="color:#8cc8f5">send_to_chat</code> steers (Settings → Follow-up, default interrupt now). <code style="color:#8cc8f5">wait_for_turn</code> returns within ~45s with <code style="color:#8cc8f5">stillRunning</code> and <code style="color:#8cc8f5">taskState</code> while the child is still working — call it again; do not assume a hang. Ready-for-review land and purge stay human-only. Orchestrators may tell a worktree agent to merge (<code style="color:#8cc8f5">ask_git</code>) only when the user explicitly asked. One orchestration chat can create at most <strong>Settings → Advanced → Max orchestration threads</strong> child workspaces (1–32, default 5). Extra chats on a checkout do not count. <code style="color:#8cc8f5">show_plan</code> opens that chat’s diagram and keeps it current. <code style="color:#8cc8f5">set_wake_on_github_edges</code> opts a workspace into CI and review-request wakes after <strong>Wake orchestrator on CI / review-requested</strong> is on. Those notes do not merge or start a fix.</p>
@@ -215,6 +218,10 @@ sideboard schedule run &lt;id&gt;</pre>
 <a href="/docs/compare/" style="display:block;padding:26px;border-radius:24px;background:#202226;border:1px solid #2c3036;text-decoration:none;color:#edf0f3" class="card-link">
 <h4 style="font-weight:700;font-size:19px;margin:0 0 8px">Compare</h4>
 <p style="margin:0;font-size:15px;line-height:1.55;color:#8b949c">Conductor, Orca, Paradev, and the single-harness phone remotes. Sources are dated this quarter.</p>
+</a>
+<a href="/docs/mcp/" style="display:block;padding:26px;border-radius:24px;background:#202226;border:1px solid #2c3036;text-decoration:none;color:#edf0f3" class="card-link">
+<h4 style="font-weight:700;font-size:19px;margin:0 0 8px">Connect any MCP client</h4>
+<p style="margin:0;font-size:15px;line-height:1.55;color:#8b949c">Copy-paste config for Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, and the Inspector, plus troubleshooting.</p>
 </a>
 <a href="/docs/agents/" style="display:block;padding:26px;border-radius:24px;background:#202226;border:1px solid #2c3036;text-decoration:none;color:#edf0f3" class="card-link">
 <h4 style="font-weight:700;font-size:19px;margin:0 0 8px">Agents</h4>

@@ -122,7 +122,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           "name": "Can I use it without the desktop app?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes. npm i -g @sideboard-ai/cli ships the CLI and the stdio MCP server. The desktop is the board. The phone app talks to that desktop."
+            "text": "Yes. The stdio MCP server runs with npx -y -p @sideboard-ai/core sideboard-mcp, and the sideboard CLI drives the same workspaces. The desktop is the board. The phone app talks to that desktop."
           }
         }
       ]
@@ -372,7 +372,7 @@ sideboard land &lt;thread&gt;</pre>
     </div>
     <div class="card">
       <h3>MCP</h3>
-      <p><code>claude mcp add --scope user sideboard -- sideboard mcp</code> — then that agent can orchestrate from outside the app.</p>
+      <p><code>claude mcp add --scope user sideboard -- npx -y -p @sideboard-ai/core sideboard-mcp</code> — then that agent can orchestrate from outside the app. <a href="/docs/mcp/">Other clients →</a></p>
     </div>
     <div class="card">
       <h3>Phone</h3>
@@ -426,7 +426,7 @@ sideboard land &lt;thread&gt;</pre>
     </details>
     <details>
       <summary>Can I use it without the desktop app?</summary>
-      <p>Yes. <code>npm i -g @sideboard-ai/cli</code> ships the CLI and the stdio MCP server. The desktop is the board. The phone app talks to that desktop.</p>
+      <p>Yes. The stdio MCP server runs with <code>npx -y -p @sideboard-ai/core sideboard-mcp</code> (<a href="/docs/mcp/">connect any MCP client</a>), and the <code>sideboard</code> CLI drives the same workspaces. The desktop is the board. The phone app talks to that desktop.</p>
     </details>
   </div>
 </section>
