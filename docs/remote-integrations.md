@@ -1,6 +1,6 @@
 # Remote integrations
 
-Desktop Settings splits connections by job. The phone app is remote control. Linear, AbleTime, and GitHub Issues are issue tracking. Cursor Origin and Entire are git hosts, not GitHub issue sources. Entire’s tickets are Trails. Vercel, Supabase, PostHog, and Sentry are optional project services. Git hosts (GitHub, Cursor, and Entire) are their own panels under Settings → Git, the same way each agent has its own options.
+Desktop Settings splits connections by job. The phone app is remote control. Linear, AbleTime, and GitHub Issues are issue tracking. Cursor Origin and Entire are git hosts, not GitHub issue sources. Entire’s tickets are Trails. Vercel and Supabase are optional project services; other services (PostHog, Sentry, …) are registered MCP servers. Git hosts (GitHub, Cursor, and Entire) are their own panels under Settings → Git, the same way each agent has its own options.
 
 | Panel | What |
 |-------|------|
@@ -9,9 +9,9 @@ Desktop Settings splits connections by job. The phone app is remote control. Lin
 | **Settings → Issues** | Issue source, Linear, AbleTime |
 | **Settings → Remote** | This Mac’s name, phone relay, phone sign-in, pairing code. Slack uses the Mac name. Slack sign-in and Listen stay on Sideboard’s Slack relay. |
 | **Settings → Collaboration** | Slack. Add via browser once per team so agents can post as @Sideboard and read the reply. |
-| **Settings → Connectors** | Vercel, Supabase, PostHog, Sentry tokens; **Install CLI** when `vercel` / `supabase` / `sentry-cli` is missing; **MCP servers** registered once for every workspace agent (All projects or one project) |
+| **Settings → Connectors** | Vercel and Supabase tokens; **Install CLI** when `vercel` / `supabase` is missing; **MCP servers** registered once for every workspace agent (All projects or one project) |
 
-Connections are owned by Sideboard, not per-agent MCP. Vercel, Supabase, and Sentry tokens inject env into worktree agents; prefer official CLIs (`vercel`, `supabase`, `sentry-cli`). PostHog is the `posthog_api` tool (the key is not copied onto the agent). Write CLI dumps to `.context/cli/` (not `.context/attachments/`) and read a slice. Do not add vendor MCPs.
+Connections are owned by Sideboard, not per-agent MCP. Vercel and Supabase tokens inject env into worktree agents; prefer official CLIs (`vercel`, `supabase`). PostHog and Sentry are registered MCP servers (their official MCP, with a header token or env). Write CLI dumps to `.context/cli/` (not `.context/attachments/`) and read a slice. Do not add vendor MCPs.
 
 Same phone steps as the [README](../README.md#phone). Linear / AbleTime: [README — Linear](../README.md#linear) and [AbleTime](../README.md#abletime). Connectors: [README — Connectors](../README.md#connectors).
 

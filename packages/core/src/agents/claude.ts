@@ -4,7 +4,7 @@ import { run } from '../git/run.js';
 import {
   claudeChromeEnabled,
   isAbleTimeConnected,
-  isLinearConnected, isPosthogConnected,
+  isLinearConnected,
   resolveClaudeExecutable,
 } from '../store/app-settings.js';
 import { mcpStatusThinkingFromClaudeInit } from './claude-mcp-status.js';
@@ -12,18 +12,11 @@ import type { AgentEvent, AgentStatus, IssueInfo, TokenUsage } from '../types/th
 import {
   BASE_ALLOWED_TOOLS,
   CLAUDE_CHROME_ALLOWED_TOOLS,
-  CLAUDE_POSTHOG_CONNECTOR_ALLOWED_TOOLS,
   CLAUDE_PRINT_BG_WAIT_CEILING_MS,
   mcpAllowToolsFromNames,
-  sanitizeMcpServerName,
 } from './claude-mcp.js';
 import { proxyClaudeUserMcp } from '../mcp-ui/host.js';
 import { mcpJsonEntries, registeredMcpServersForThread } from './registered-mcp.js';
-import { claudeAiConnectorNameForId, listClaudeAiConnectors } from '../mcp-ui/claude-connectors.js';
-import {
-  CLAUDE_POSTHOG_CONNECTOR_SERVER,
-  claudePosthogConnectorForTurn,
-} from './claude-posthog-connector.js';
 import { looksLikeAgentFailureMessage } from './error-detail.js';
 import {
   looksLikeConversationSummary,
@@ -604,34 +597,9 @@ export const claudeAdapter: AgentAdapter = {
     const autoApprovedMcp = new Set(
       Object.keys(userMcpEntries).filter((name) => !connectorServers.includes(name)),
     );
-    // `--strict-mcp-config` does not fetch claude.ai connectors itself (Claude
-    // Code 2.1.322+). When Sideboard PostHog is not signed in, the PostHog
-    // connector stays auto-approved like before: from the list when it is
-    // there, otherwise as a dynamic `claudeai-proxy` entry.
-    const posthogConnector =
-      !isOrchestrator && !isPosthogConnected() ? await claudePosthogConnectorForTurn() : null;
-    if (posthogConnector) {
-      // The connector list may already carry PostHog under its own display
-      // name (`claude_ai_PostHog_EU`). Load it once, and name the server that
-      // actually loaded in the hint.
-      const has = (name: string) => Object.prototype.hasOwnProperty.call(userMcpEntries, name);
-      const listed = claudeAiConnectorNameForId(
-        await listClaudeAiConnectors().catch(() => []),
-        posthogConnector.id,
-      );
-      let server = CLAUDE_POSTHOG_CONNECTOR_SERVER;
-      if (listed && has(listed)) server = listed;
-      else if (!has(CLAUDE_POSTHOG_CONNECTOR_SERVER)) {
-        userMcpEntries[CLAUDE_POSTHOG_CONNECTOR_SERVER] = { ...posthogConnector };
-      }
-      autoApprovedMcp.add(server);
-      const tools = `mcp__${sanitizeMcpServerName(server)}__*`;
-      const hint = `PostHog: Settings → Connectors is not signed in. This turn loads the claude.ai PostHog connector (\`${server}\`, tools \`${tools}\`). Use those tools. Do not say PostHog is unavailable.`;
-      systemPrompt = systemPrompt ? `${systemPrompt}\n\n${hint}` : hint;
-    }
-    // The env blocks an explicit claudeai-proxy too. Keep it for orchestrators,
-    // and for local dev only when this turn did not pass the PostHog connector.
-    const isolateClaudeAiMcp = isOrchestrator || (isLocalDevAppDataDir() && !posthogConnector);
+    // The env also blocks an explicit claudeai-proxy. Orchestrators always set
+    // it; local dev sets it so a dev build never loads the account's connectors.
+    const isolateClaudeAiMcp = isOrchestrator || isLocalDevAppDataDir();
     let allowedTools: string[];
     if (isOrchestrator) {
       allowedTools = [
@@ -648,10 +616,8 @@ export const claudeAdapter: AgentAdapter = {
           linear: isLinearConnected(),
           abletime: isAbleTimeConnected(),
           planMode: thread.planMode,
-          posthog: isPosthogConnected(),
         }),
         ...brightsyMcpAllowedTools(injectedBrightsyNames),
-        ...(isPosthogConnected() ? [] : CLAUDE_POSTHOG_CONNECTOR_ALLOWED_TOOLS),
       ];
     }
     if (chromeOn) {
@@ -736,8 +702,7 @@ export const claudeAdapter: AgentAdapter = {
         // Current Claude Code does not fetch claude.ai connectors under
         // `--strict-mcp-config`. The env is the off switch for older builds
         // that still fetched the whole account list, and it also refuses an
-        // explicit claudeai-proxy. Orchestrators always set it. Local dev sets
-        // it only when this turn is not passing the PostHog connector.
+        // explicit claudeai-proxy. Orchestrators and local dev always set it.
         ...(isolateClaudeAiMcp ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {}),
       },
     };

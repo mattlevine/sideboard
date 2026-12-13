@@ -358,7 +358,7 @@ Desktop Settings opens on **Agents**. Connections are owned by Sideboard, not pe
 | **Git** | How this Mac and worktree agents authenticate git (`gh`, SSH, or a PAT) |
 | **Issues** | Preferred tracker plus Linear and AbleTime |
 | **Remote** | Phone app — sign in with GitHub, Cursor, or Entire, then pair this Mac |
-| **Connectors** | Optional project services: Vercel, Supabase, PostHog, Sentry |
+| **Connectors** | Optional project services (Vercel, Supabase) and MCP servers registered once for every agent |
 | **Environment** | Extra env vars injected into agent runs |
 | **Advanced** | Cowboy mode, max orchestration threads (child workspaces one orchestration chat can create; 1–32, default 5), wake orchestrator on CI / review-requested (off by default; each workspace then opts in from Checks), caffeinate (including while automations are enabled), show cost, on usage/session limit (keep going, confirm, switch agent, or wait for reset), Brightsy MCP inject |
 | **History** | Archived chats |
@@ -460,18 +460,16 @@ The community workspace at [sideboard-ai.slack.com](https://sideboard-ai.slack.c
 
 ## Connectors
 
-**Settings → Connectors.** Optional tokens for project services. Agents use official CLIs with those tokens injected into the worktree. PostHog is `posthog_api`; that key stays in the vault and is not copied onto the agent. These four services are not vendor MCPs.
+**Settings → Connectors.** Optional tokens for project services. Agents use official CLIs with those tokens injected into the worktree. These two services are not vendor MCPs. PostHog, Sentry, and anything else with an MCP server go under **MCP servers** below.
 
 | Service | Env | Agent path |
 |---------|-----|------------|
 | Vercel | `VERCEL_TOKEN` | `vercel` CLI |
 | Supabase | `SUPABASE_ACCESS_TOKEN` | `supabase` CLI |
-| PostHog | vault only (`POSTHOG_PERSONAL_API_KEY`, optional `POSTHOG_HOST`) | `posthog_api` (no first-class CLI) |
-| Sentry | `SENTRY_AUTH_TOKEN`, optional `SENTRY_URL` | `sentry-cli` |
 
-Tokens stay in the Mac vault. Disconnect from the same panel. If `vercel`, `supabase`, or `sentry-cli` is missing, **Install CLI** runs `npm i -g` (opens Terminal if npm needs sudo). Sideboard does not auto-install on Connect. Agents write CLI/HTTP dumps to `.context/cli/` (local scratch; not composer drops in `.context/attachments/`) and read a slice — never raw `--json` / `--expand` into the tool result. The phone remote is **Settings → Remote**, not here.
+Tokens stay in the Mac vault. Disconnect from the same panel. If `vercel` or `supabase` is missing, **Install CLI** runs `npm i -g` (opens Terminal if npm needs sudo). Sideboard does not auto-install on Connect. Agents write CLI/HTTP dumps to `.context/cli/` (local scratch; not composer drops in `.context/attachments/`) and read a slice — never raw `--json` / `--expand` into the tool result. The phone remote is **Settings → Remote**, not here.
 
-**MCP servers.** Register any MCP server (local stdio, or remote Streamable HTTP with headers) once under **Settings → Connectors → MCP servers**, scoped to All projects or to one project. Every workspace agent of an allowed project gets it next to Sideboard's own MCP: Claude Code, Codex, Cursor and OpenCode, plus local servers on Gemini CLI and Copilot CLI. Env and header values are encrypted on this Mac and never put on a command line. **Test** lists the server's tools. See [Agents — Connectors](https://www.sideboard.build/docs/agents/#connectors-mcp-servers).
+**MCP servers.** Register any MCP server (local stdio, or remote Streamable HTTP with headers) once under **Settings → Connectors → MCP servers**, scoped to All projects or to one project. Every workspace agent of an allowed project gets it next to Sideboard's own MCP: Claude Code, Codex, Cursor and OpenCode, plus local servers on Gemini CLI and Copilot CLI. Env and header values are encrypted on this Mac and never put on a command line. **Test** lists the server's tools. PostHog (`https://mcp.posthog.com/mcp` with `Authorization: Bearer phx_…`) and Sentry (`npx -y @sentry/mcp-server` with `SENTRY_ACCESS_TOKEN`) go here; they are no longer built-in connectors. See [Agents — Connectors](https://www.sideboard.build/docs/agents/#connectors-mcp-servers).
 
 <a id="scheduled-orchestration"></a>
 

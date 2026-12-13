@@ -5,8 +5,8 @@ import { httpFetch } from '../http/fetch.js';
  * claude.ai connectors (Settings → Connectors on claude.ai / Claude Desktop).
  * Claude Code loads them as `claude.ai <display name>` and names their tools
  * `mcp__claude_ai_<display_name>__<tool>`. They never appear in
- * `~/.claude.json`, so Sideboard lists them here (MCP Apps host and the
- * PostHog connector share this one client and cache) and talks to each one
+ * `~/.claude.json`, so Sideboard lists them here (the MCP Apps host uses this
+ * client and cache) and talks to each one
  * through Anthropic's MCP proxy with the same Claude login Claude Code uses.
  * Never log the token.
  */

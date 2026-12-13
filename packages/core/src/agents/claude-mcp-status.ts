@@ -1,34 +1,25 @@
 import { githubAgentAuthReady } from '../git/github-agent-auth.js';
-import { isLinearConnected, isPosthogConnected, loadAppSettings } from '../store/app-settings.js';
+import { isLinearConnected, loadAppSettings } from '../store/app-settings.js';
 
 type ClaudeMcpServerStatus = {
   name: string;
   status: string;
 };
 
-type SideboardConnectorService =
-  | 'github'
-  | 'linear'
-  | 'posthog'
-  | 'vercel'
-  | 'supabase'
-  | 'sentry';
+type SideboardConnectorService = 'github' | 'linear' | 'vercel' | 'supabase';
 
 const SIDEBOARD_CONNECTOR_SERVICES: readonly SideboardConnectorService[] = [
   'github',
   'linear',
-  'posthog',
   'vercel',
   'supabase',
-  'sentry',
 ];
 
 /**
  * Claude Code `system/init` lists user + claude.ai MCP servers as `mcp_servers`
  * (array or map). Paint a thinking line for Sideboard not connected, or a user
  * stdio MCP that failed. A Claude connector that duplicates a working Sideboard
- * connection is noise. Mention that connector, including `claude.ai PostHog`,
- * when that Sideboard connection is unset or the Sideboard server failed.
+ * connection is noise. Mention that connector when that Sideboard connection is unset or the Sideboard server failed.
  * Unrelated `claude.ai` servers (Slack, Gmail) stay off the line.
  */
 export function mcpStatusThinkingFromClaudeInit(
@@ -133,22 +124,18 @@ function claudeConnectorCoverage(): Record<SideboardConnectorService, boolean> {
     github = false;
   }
   let linear = false;
-  let posthog = false;
   let vercel = false;
   let supabase = false;
-  let sentry = false;
   try {
     linear = isLinearConnected();
-    posthog = isPosthogConnected();
     const integrations = loadAppSettings().integrations ?? {};
     if (integrations.githubPat?.trim()) github = true;
     vercel = Boolean(integrations.vercelToken?.trim());
     supabase = Boolean(integrations.supabaseAccessToken?.trim());
-    sentry = Boolean(integrations.sentryAuthToken?.trim());
   } catch {
     /* settings unavailable — treat Sideboard connectors as unset */
   }
-  return { github, linear, posthog, vercel, supabase, sentry };
+  return { github, linear, vercel, supabase };
 }
 
 function isNotableMcpInitStatus(

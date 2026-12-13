@@ -5,7 +5,7 @@ import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
  * Title and behavior hints for every Sideboard MCP tool. Apps use them to
  * auto-approve reads and to flag what changes things; without them the spec
  * defaults make every tool destructive and open-world. `openWorldHint` is true
- * when the tool reaches GitHub / Linear / AbleTime / PostHog or starts an agent
+ * when the tool reaches GitHub / Linear / AbleTime or starts an agent
  * that can. `read` means the call changes nothing a person would notice: a
  * cache file (list_board) or a log read cursor (wait_for_job) is fine; a git
  * fetch or a thread write is not. `server-profiles.test.ts` fails when a
@@ -159,8 +159,6 @@ export const SIDEBOARD_TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = {
   abletime_update_task: write('Update AbleTime task', { ...replaces, openWorld: true }),
   abletime_create_task: write('Create AbleTime task', remote),
   abletime_ensure_task: write('Find or create AbleTime task', { idempotent: true, openWorld: true }),
-  // PostHog (GET reads; other methods write when the person asked)
-  posthog_api: write('PostHog API', { destructive: true, openWorld: true }),
 };
 
 /** Stamp title + annotations on every registered tool that has a row (the test requires one for each). */

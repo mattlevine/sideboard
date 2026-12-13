@@ -47,4 +47,9 @@ Environment and header values are encrypted on your Mac. They are never written 
 
 Remote servers that need an OAuth sign-in aren't supported yet. For now, use a header token.
 
+**PostHog and Sentry** are registered MCP servers now (they used to be built-in connectors):
+
+- **PostHog:** Remote (HTTP), URL `https://mcp.posthog.com/mcp`, header `Authorization: Bearer phx_…` (a personal API key with the MCP Server preset).
+- **Sentry:** Local (stdio), command `npx`, arguments `-y @sentry/mcp-server`, env `SENTRY_ACCESS_TOKEN` (and `SENTRY_HOST` for self-hosted).
+
 See [Remote integrations](/docs/remote/) for Settings → Agents vs Git / Issues / Remote / Connectors.

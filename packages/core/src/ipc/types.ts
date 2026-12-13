@@ -200,10 +200,6 @@ export interface IpcApi
     abletimeHost?: string | null;
     vercelToken?: string | null;
     supabaseAccessToken?: string | null;
-    posthogPersonalApiKey?: string | null;
-    posthogHost?: string | null;
-    sentryAuthToken?: string | null;
-    sentryHost?: string | null;
   }): Promise<PublicAppSettings>;
   updateDefaultsSettings(patch: DefaultsSettingsPatch): Promise<PublicAppSettings>;
   updateProjectProfileSettings(
@@ -232,19 +228,16 @@ export interface IpcApi
   }): Promise<PublicAppSettings>;
   startAbleTimeOAuth(host?: string | null): Promise<PublicAppSettings>;
   cancelAbleTimeOAuth(): Promise<void>;
-  startPosthogOAuth(): Promise<PublicAppSettings>;
-  cancelPosthogOAuth(): Promise<void>;
   /** Clear the stored AbleTime token. */
   disconnectAbleTime(): Promise<PublicAppSettings>;
-  /** Verify and store a Vercel / Supabase / PostHog / Sentry token. */
+  /** Verify and store a Vercel / Supabase token. */
   connectOptionalService(input: {
     id: OptionalServiceId;
     token: string;
-    host?: string | null;
   }): Promise<PublicAppSettings>;
   /** Clear a stored optional-service token. */
   disconnectOptionalService(id: OptionalServiceId): Promise<PublicAppSettings>;
-  /** PATH status for connector CLIs (`vercel`, `supabase`, `sentry-cli`). */
+  /** PATH status for connector CLIs (`vercel`, `supabase`). */
   detectOptionalServiceClis(): Promise<OptionalServiceCliStatus[]>;
   /** `npm i -g` a missing connector CLI (same helper as Settings → Agents). */
   installOptionalServiceCli(id: OptionalServiceId): Promise<AgentSetupActionResult>;

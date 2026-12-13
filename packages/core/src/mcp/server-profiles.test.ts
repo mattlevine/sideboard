@@ -177,7 +177,7 @@ describe('Sideboard MCP profiles', () => {
   });
 
   it('has annotations for the tools that only register with a connected account', () => {
-    for (const name of [...WORKTREE_LINEAR_MCP_TOOLS, ...WORKTREE_ABLETIME_MCP_TOOLS, 'posthog_api', 'lead_memory']) {
+    for (const name of [...WORKTREE_LINEAR_MCP_TOOLS, ...WORKTREE_ABLETIME_MCP_TOOLS, 'lead_memory']) {
       expect(SIDEBOARD_TOOL_ANNOTATIONS[name], name).toBeDefined();
     }
   });
