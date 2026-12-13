@@ -111,13 +111,19 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
                   <code>{s.name}</code>
                 </div>
                 <p className="settings-hint">
-                  {[s.transport === 'stdio' ? 'Local (stdio)' : 'Remote (HTTP)', scopeLabel(s)].join(' · ')}
+                  {[
+                    s.transport === 'stdio' ? 'Local (stdio)' : 'Remote (HTTP)',
+                    scopeLabel(s),
+                    s.enabled ? null : 'Off — agents do not get it',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </p>
                 <p className="settings-status-text" style={{ marginTop: 8 }}>
                   {state === 'connected' ? (
                     <span className="settings-dot ok" style={{ display: 'inline-block', marginRight: 8 }} />
                   ) : null}
-                  {isTesting ? 'Testing…' : s.enabled ? mcpStatusLabel(s.status) : 'Off'}
+                  {isTesting ? 'Testing…' : s.status ? `Last test: ${mcpStatusLabel(s.status)}` : 'Not tested'}
                 </p>
                 {!isTesting && s.status?.error && state !== 'connected' ? (
                   <p className="settings-error" style={{ marginTop: 4 }}>

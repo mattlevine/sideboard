@@ -13,6 +13,7 @@ import { withTimeout } from '../agents/turn-trace.js';
 import { projectChildEnv } from '../store/env-scope.js';
 import {
   listMcpServers,
+  mcpServerFingerprint,
   recordMcpServerStatus,
   redactMcpSecrets,
   resolveMcpServer,
@@ -72,7 +73,15 @@ async function probeMcpServer(record: McpServerRecord): Promise<McpServerTestSta
     const tools = await withTimeout(
       (async () => {
         await client.connect(transport);
-        return (await client.listTools()).tools.length;
+        let count = 0;
+        let cursor: string | undefined;
+        for (let page = 0; page < 100; page++) {
+          const res = await client.listTools(cursor ? { cursor } : undefined);
+          count += res.tools.length;
+          cursor = res.nextCursor;
+          if (!cursor) break;
+        }
+        return count;
       })(),
       timeoutMs,
       'MCP server',
@@ -95,5 +104,7 @@ async function probeMcpServer(record: McpServerRecord): Promise<McpServerTestSta
 export async function testMcpServer(id: string): Promise<McpServerRecord[]> {
   const record = listMcpServers().find((s) => s.id === id);
   if (!record) throw new Error('That server no longer exists.');
-  return recordMcpServerStatus(id, await probeMcpServer(record));
+  // Edited while the test ran: the result is dropped (recordMcpServerStatus).
+  const fingerprint = mcpServerFingerprint(record);
+  return recordMcpServerStatus(id, await probeMcpServer(record), fingerprint);
 }

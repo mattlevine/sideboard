@@ -6,7 +6,7 @@
  * them from its 0600 temp `--mcp-config`, Codex and OpenCode from the process
  * env, Cursor from the stdin request.
  */
-import { projectEnvSlug, registeredRepoRoot } from '../store/env-scope.js';
+import { registeredRepoRoot } from '../store/env-scope.js';
 import { resolveMcpServersFor, type ResolvedMcpServer } from '../store/mcp-servers.js';
 import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import type { Thread } from '../types/thread.js';
@@ -64,64 +64,63 @@ export function opencodeRegisteredMcp(
   return out;
 }
 
-/**
- * Keys Codex itself must keep from its own env. A server value for one of
- * these rides `-c` instead of the forwarded env (it is not a secret).
- */
-const CODEX_PROCESS_ENV = new Set([
-  'PATH',
-  'HOME',
-  'USER',
-  'SHELL',
-  'TMPDIR',
-  'LANG',
-  'NODE_OPTIONS',
-  'CODEX_HOME',
-]);
+/** Codex launch name for a registered server (never merges with a native `mcp_servers.<name>`). */
+export function codexRegisteredMcpName(name: string): string {
+  return `sb_${name}`;
+}
+
+const SHELL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
- * Codex `mcp_servers.<name>.*` overrides plus the env that carries values.
+ * Codex `mcp_servers.sb_<name>.*` overrides plus the env that carries values.
  * Codex 0.175 deprecates `-c` for unknown keys; `mcp_servers` is a known
- * table. Stdio values are forwarded by name (`env_vars`), header values by
- * env name (`env_http_headers`), so no secret is on argv and nothing is
- * written under `~/.codex`.
+ * table. A registered server gets its own launch name, so a same-name entry in
+ * the person's `~/.codex/config.toml` never merges into it. Every value rides
+ * a unique env name (`SIDEBOARD_MCP_SECRET_<server>_<n>`): headers through
+ * `env_http_headers`; stdio env through `env_vars` plus a `/bin/sh` wrapper
+ * that exports each value under the key the server expects. Argv carries only
+ * variable references, nothing is written under `~/.codex`, and the
+ * `*SECRET*` names match Codex's default shell-environment excludes, so the
+ * agent's own shell commands do not inherit them.
  */
 export function codexRegisteredMcpLaunch(
   servers: ResolvedMcpServer[],
 ): { args: string[]; env: Record<string, string> } {
   const args: string[] = [];
   const env: Record<string, string> = {};
-  for (const s of servers) {
-    const prefix = `mcp_servers.${s.name}`;
+  servers.forEach((s, i) => {
+    const prefix = `mcp_servers.${codexRegisteredMcpName(s.name)}`;
+    const secretName = (n: number) => `SIDEBOARD_MCP_SECRET_${i}_${n}`;
     if (s.transport === 'http') {
       args.push('-c', `${prefix}.url=${JSON.stringify(s.url)}`);
       const headers = Object.entries(s.headers ?? {});
       if (headers.length > 0) {
-        const pairs = headers.map(([header, value], i) => {
-          const name = `SIDEBOARD_MCP_${projectEnvSlug(s.name)}_H${i}`;
-          env[name] = value;
-          return `${JSON.stringify(header)} = ${JSON.stringify(name)}`;
+        const pairs = headers.map(([header, value], n) => {
+          env[secretName(n)] = value;
+          return `${JSON.stringify(header)} = ${JSON.stringify(secretName(n))}`;
         });
         args.push('-c', `${prefix}.env_http_headers={ ${pairs.join(', ')} }`);
       }
     } else {
-      args.push('-c', `${prefix}.command=${JSON.stringify(s.command)}`);
-      if (s.args?.length) args.push('-c', `${prefix}.args=${JSON.stringify(s.args)}`);
-      const forward: string[] = [];
-      for (const [key, value] of Object.entries(s.env ?? {})) {
-        if (CODEX_PROCESS_ENV.has(key)) {
-          args.push('-c', `${prefix}.env.${key}=${JSON.stringify(value)}`);
-        } else {
-          env[key] = value;
-          forward.push(key);
-        }
+      const values = Object.entries(s.env ?? {}).filter(([key]) => SHELL_NAME.test(key));
+      if (values.length === 0) {
+        args.push('-c', `${prefix}.command=${JSON.stringify(s.command)}`);
+        if (s.args?.length) args.push('-c', `${prefix}.args=${JSON.stringify(s.args)}`);
+      } else {
+        const exports = values.map(([key, value], n) => {
+          env[secretName(n)] = value;
+          return `export ${key}="$${secretName(n)}"; `;
+        });
+        const wrapped = ['-c', `${exports.join('')}exec "$@"`, 'sideboard-mcp', s.command!, ...(s.args ?? [])];
+        args.push('-c', `${prefix}.command="/bin/sh"`);
+        args.push('-c', `${prefix}.args=${JSON.stringify(wrapped)}`);
+        args.push('-c', `${prefix}.env_vars=${JSON.stringify(values.map((_, n) => secretName(n)))}`);
       }
-      if (forward.length > 0) args.push('-c', `${prefix}.env_vars=${JSON.stringify(forward)}`);
     }
     // The person registered this server: approve its tools like Sideboard's own
     // (headless exec otherwise cancels MCP calls as "user cancelled").
     args.push('-c', `${prefix}.default_tools_approval_mode="approve"`);
     args.push('-c', `${prefix}.startup_timeout_sec=60`);
-  }
+  });
   return { args, env };
 }

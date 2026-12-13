@@ -1,4 +1,16 @@
+import { AGENT_RPC_CLAUDE_SDK_SERVER } from '../agent-rpc/protocol.js';
 import type { ClaudeTurnRequest } from './claude-turn-request.js';
+
+/**
+ * `mcpServers` for the SDK query: every passed entry (user, registered), then
+ * Sideboard's own SDK server last, so no passed entry can replace it.
+ */
+export function withSideboardSdkServer(
+  passed: Record<string, unknown> | undefined,
+  sideboardServer: unknown,
+): Record<string, unknown> {
+  return { ...(passed ?? {}), [AGENT_RPC_CLAUDE_SDK_SERVER]: sideboardServer };
+}
 
 /**
  * Options passed to `query()` from `@anthropic-ai/claude-agent-sdk`.

@@ -6,7 +6,7 @@ import type {
   McpServerTransport,
   Workspace,
 } from '@sideboard-ai/core';
-import { joinMcpArgs, repoKey, splitMcpArgs } from '../lib/mcp-server-args';
+import { argsForSave, joinMcpArgs, repoKey } from '../lib/mcp-server-args';
 
 type Row = { key: string; value: string; saved: boolean };
 
@@ -32,6 +32,8 @@ export function McpServerEditor({
   const [transport, setTransport] = useState<McpServerTransport>(server?.transport ?? 'stdio');
   const [command, setCommand] = useState(server?.command ?? '');
   const [args, setArgs] = useState(joinMcpArgs(server?.args));
+  // Untouched Arguments field: save the stored array, never a re-split of its text.
+  const [argsEdited, setArgsEdited] = useState(false);
   const [url, setUrl] = useState(server?.url ?? '');
   const [scope, setScope] = useState<McpServerScope>(server?.scope ?? { kind: 'all' });
   const [env, setEnv] = useState<Row[]>(rowsFor(server?.envKeys));
@@ -54,7 +56,7 @@ export function McpServerEditor({
       scope,
       transport,
       ...(transport === 'stdio'
-        ? { command: command.trim(), args: splitMcpArgs(args), env: toInput(env) }
+        ? { command: command.trim(), args: argsForSave(server?.args, args, argsEdited), env: toInput(env) }
         : { url: url.trim(), headers: toInput(headers) }),
     });
   }
@@ -110,7 +112,10 @@ export function McpServerEditor({
             <span className="settings-label">Arguments</span>
             <input
               value={args}
-              onChange={(e) => setArgs(e.target.value)}
+              onChange={(e) => {
+                setArgs(e.target.value);
+                setArgsEdited(true);
+              }}
               placeholder="-y @modelcontextprotocol/server-everything"
               autoComplete="off"
               spellCheck={false}

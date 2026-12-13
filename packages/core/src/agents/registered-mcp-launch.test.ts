@@ -145,12 +145,13 @@ describe('Codex launch', () => {
     const cmd = await codexAdapter.buildTurn({ ...thread, agent: 'codex' }, { prompt: 'hi' });
     const argv = cmd.args.join('\n');
     expect(argv).toContain('mcp_servers.sideboard.command=');
-    expect(argv).toContain('mcp_servers.everything.command="npx"');
-    expect(argv).toContain('mcp_servers.everything.env_vars=["EVERYTHING_TOKEN"]');
-    expect(argv).toContain('mcp_servers.docs.url="https://mcp.example.com/mcp"');
+    expect(argv).toContain('mcp_servers.sb_everything.command="/bin/sh"');
+    expect(argv).toContain('mcp_servers.sb_everything.env_vars=["SIDEBOARD_MCP_SECRET_0_0"]');
+    expect(argv).toContain('mcp_servers.sb_docs.url="https://mcp.example.com/mcp"');
     expect(argv).not.toContain('tok-launch-123');
     expect(argv).not.toContain('sec-launch-456');
-    expect(cmd.env?.EVERYTHING_TOKEN).toBe('tok-launch-123');
-    expect(cmd.env?.SIDEBOARD_MCP_DOCS_H0).toBe('Bearer sec-launch-456');
+    expect(cmd.env?.SIDEBOARD_MCP_SECRET_0_0).toBe('tok-launch-123');
+    expect(cmd.env?.SIDEBOARD_MCP_SECRET_1_0).toBe('Bearer sec-launch-456');
+    expect(cmd.env?.EVERYTHING_TOKEN).toBeUndefined();
   });
 });

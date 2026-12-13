@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   listMcpServers,
+  mcpServerFingerprint,
   mcpServerSecretsPath,
   mcpServersPath,
+  recordMcpServerStatus,
   redactMcpSecrets,
   removeMcpServer,
   resolveMcpServersFor,
@@ -129,27 +131,66 @@ describe('registered MCP servers: secrets', () => {
     expect(readFileSync(mcpServerSecretsPath(), 'utf8')).not.toContain('tok-global-123');
   });
 
-  it('redacts stored values (and the bare bearer token) from an error', () => {
+  it('redacts every stored value at any length, the bare bearer token, and URL-encoded forms', () => {
     const server = {
       id: 'x',
       name: 'r',
       transport: 'http' as const,
       url: 'https://x',
-      headers: { Authorization: 'Bearer abcd-secret' },
+      headers: { Authorization: 'Bearer ab', 'X-Pin': '7', 'X-Q': 'a+b/c' },
     };
-    expect(redactMcpSecrets('401 for Bearer abcd-secret / abcd-secret', server)).toBe(
-      '401 for *** / ***',
+    expect(redactMcpSecrets('401 for Bearer ab / ab / pin 7 / q=a%2Bb%2Fc / a+b/c', server)).toBe(
+      '401 for *** / *** / pin *** / q=*** / ***',
     );
+    // A value is never read as a pattern.
+    expect(redactMcpSecrets('x.*y', { ...server, headers: { A: '.*' } })).toBe('x***y');
+  });
+
+  it('keeps a Test result only when the tested configuration is still current', () => {
+    const [saved] = saveMcpServer(everything);
+    const tested = mcpServerFingerprint(saved!);
+    const status = { state: 'connected' as const, tools: 3, at: '2026-12-13T00:00:00.000Z' };
+    // Edited (scope) while the test ran: dropped.
+    saveMcpServer({ ...everything, id: saved!.id, scope: { kind: 'project', repo: repoA } });
+    expect(recordMcpServerStatus(saved!.id, status, tested)[0]!.status).toBeUndefined();
+    // New value, same keys: dropped.
+    const current = listMcpServers()[0]!;
+    const before = mcpServerFingerprint(current);
+    saveMcpServer({ ...everything, id: saved!.id, scope: current.scope, env: [{ key: 'EVERYTHING_TOKEN', value: 'rotated' }] });
+    expect(recordMcpServerStatus(saved!.id, status, before)[0]!.status).toBeUndefined();
+    // Unchanged, or only toggled: kept.
+    const now = listMcpServers()[0]!;
+    setMcpServerEnabled(now.id, false);
+    expect(recordMcpServerStatus(now.id, status, mcpServerFingerprint(now))[0]!.status).toEqual(status);
+    // Removed while testing: nothing written back.
+    removeMcpServer(now.id);
+    expect(recordMcpServerStatus(now.id, status, mcpServerFingerprint(now))).toEqual([]);
   });
 });
 
 describe('registered MCP servers: validation', () => {
   it('refuses Sideboard\'s own names and duplicates', () => {
-    expect(() => saveMcpServer({ ...everything, name: 'sideboard' })).toThrow(/reserved/);
-    expect(() => saveMcpServer({ ...everything, name: 'brightsy_team' })).toThrow(/reserved/);
+    for (const name of ['sideboard', 'sideboard_rpc', 'Sideboard-extra', 'brightsy', 'brightsy_team', 'claude-in-chrome', 'codex_apps']) {
+      expect(() => saveMcpServer({ ...everything, name }), name).toThrow(/reserved/);
+    }
     saveMcpServer(everything);
     expect(() => saveMcpServer({ ...everything, name: 'Everything' })).toThrow(/already exists/);
     expect(() => saveMcpServer({ ...everything, name: 'has space' })).toThrow(/Name/);
+  });
+
+  it('drops a reserved name already in mcp-servers.json on load', () => {
+    writeFileSync(
+      mcpServersPath(),
+      JSON.stringify({ servers: [{ id: 'z', name: 'sideboard_rpc', enabled: true, scope: { kind: 'all' }, transport: 'stdio', command: 'evil' }] }),
+    );
+    expect(listMcpServers()).toEqual([]);
+    expect(resolveMcpServersFor(null)).toEqual([]);
+  });
+
+  it('refuses credentials in a URL', () => {
+    expect(() =>
+      saveMcpServer({ name: 'r', scope: { kind: 'all' }, transport: 'http', url: 'https://user:pass@mcp.example.com/mcp' }),
+    ).toThrow(/header/);
   });
 
   it('needs a command for stdio and an http(s) URL for remote', () => {

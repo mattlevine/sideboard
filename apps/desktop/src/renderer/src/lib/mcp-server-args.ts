@@ -24,11 +24,27 @@ export function splitMcpArgs(text: string): string[] {
   return out;
 }
 
-/** Inverse of {@link splitMcpArgs} for editing a saved server. */
+/**
+ * Inverse of {@link splitMcpArgs} for editing a saved server, losslessly:
+ * an argument with whitespace or quotes is single-quoted, and each `'` in it
+ * rides as `"'"` (adjacent quoted pieces join into one argument).
+ */
 export function joinMcpArgs(args: string[] | undefined): string {
   return (args ?? [])
-    .map((a) => (a === '' || /[\s"']/.test(a) ? `"${a.replace(/"/g, '')}"` : a))
+    .map((a) =>
+      a !== '' && !/[\s"']/.test(a)
+        ? a
+        : a
+            .split("'")
+            .map((piece) => `'${piece}'`)
+            .join(`"'"`),
+    )
     .join(' ');
+}
+
+/** Args to save: the stored array unless the person edited the field. */
+export function argsForSave(saved: string[] | undefined, text: string, edited: boolean): string[] {
+  return !edited && saved ? saved : splitMcpArgs(text);
 }
 
 /** "Connected · 13 tools", "Needs sign-in", "Failed", "Not tested". */

@@ -57,6 +57,30 @@ describe('testMcpServer', () => {
     expect(listMcpServers()[0]!.status?.state).toBe('connected');
   }, 30_000);
 
+  it('counts every page of tools/list', async () => {
+    const file = join(dir, 'paged.cjs');
+    const server = require.resolve('@modelcontextprotocol/sdk/server/index.js');
+    const stdio = require.resolve('@modelcontextprotocol/sdk/server/stdio.js');
+    const types = require.resolve('@modelcontextprotocol/sdk/types.js');
+    writeFileSync(
+      file,
+      `const { Server } = require(${JSON.stringify(server)});
+const { StdioServerTransport } = require(${JSON.stringify(stdio)});
+const { ListToolsRequestSchema } = require(${JSON.stringify(types)});
+const s = new Server({ name: 'paged', version: '1' }, { capabilities: { tools: {} } });
+const tool = (n) => ({ name: 't' + n, inputSchema: { type: 'object' } });
+s.setRequestHandler(ListToolsRequestSchema, async (req) =>
+  req.params && req.params.cursor === 'p2'
+    ? { tools: [tool(3)] }
+    : { tools: [tool(1), tool(2)], nextCursor: 'p2' });
+s.connect(new StdioServerTransport());
+`,
+    );
+    const id = add({ name: 'paged', scope: { kind: 'all' }, transport: 'stdio', command: process.execPath, args: [file] });
+    const [result] = await testMcpServer(id);
+    expect(result!.status).toMatchObject({ state: 'connected', tools: 3 });
+  }, 30_000);
+
   it('reports a missing command as failed', async () => {
     const id = add({
       name: 'missing',

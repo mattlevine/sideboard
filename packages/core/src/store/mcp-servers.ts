@@ -10,7 +10,7 @@
  * Settings → Environment uses (env-scope.ts): only that repo's agents get it,
  * and an orphaned owner reaches nobody.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isInjectedOrchMcpName } from '../agents/orch-mcp-isolation.js';
@@ -95,8 +95,21 @@ export function mcpServerSecretsPath(): string {
   return join(appDataDir(), 'mcp-server-secrets.json');
 }
 
-/** Names Sideboard injects itself. A registered server never takes them. */
-export const isReservedMcpServerName = isInjectedOrchMcpName;
+/**
+ * Names Sideboard or a harness injects itself (`sideboard`, `sideboard_rpc`,
+ * any `sideboard*`, `brightsy` / `brightsy_*`, `claude-in-chrome`,
+ * `codex_apps`). A registered server never takes them: refused on save and
+ * dropped on load.
+ */
+export function isReservedMcpServerName(name: string): boolean {
+  const n = name.trim().toLowerCase();
+  return (
+    isInjectedOrchMcpName(n) ||
+    n.startsWith('sideboard') ||
+    n === 'claude-in-chrome' ||
+    n === 'codex_apps'
+  );
+}
 
 function stringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -221,13 +234,20 @@ function mergeSecrets(
 
 function httpUrl(raw: string | undefined): string {
   const url = raw?.trim() ?? '';
+  let parsed: URL;
   try {
-    const { protocol } = new URL(url);
-    if (protocol === 'https:' || protocol === 'http:') return url;
+    parsed = new URL(url);
   } catch {
-    /* refused below */
+    throw new Error('URL must be http:// or https://.');
   }
-  throw new Error('URL must be http:// or https://.');
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('URL must be http:// or https://.');
+  }
+  // The URL is stored in plain settings JSON and shown in lists: no credentials in it.
+  if (parsed.username || parsed.password) {
+    throw new Error('Put credentials in a header, not in the URL (user:pass@).');
+  }
+  return url;
 }
 
 /**
@@ -292,16 +312,34 @@ export function saveMcpServer(input: McpServerInput): McpServerRecord[] {
   );
 }
 
-function updateMcpServer(id: string, patch: Partial<McpServerRecord>): McpServerRecord[] {
-  return writeMcpServers(listMcpServers().map((s) => (s.id === id ? { ...s, ...patch } : s)));
-}
-
 export function setMcpServerEnabled(id: string, enabled: boolean): McpServerRecord[] {
-  return updateMcpServer(id, { enabled });
+  return writeMcpServers(listMcpServers().map((s) => (s.id === id ? { ...s, enabled } : s)));
 }
 
-export function recordMcpServerStatus(id: string, status: McpServerTestStatus): McpServerRecord[] {
-  return updateMcpServer(id, { status });
+/**
+ * What a Test exercised: every launch field and vault value, not `enabled` or
+ * the last status. A hash, so the vault values never leave this function.
+ */
+export function mcpServerFingerprint(server: McpServerRecord, vault?: Vault): string {
+  const { status: _status, enabled: _enabled, ...launch } = server;
+  const secrets = hasKeys(server) ? (vault ?? readVault())[server.id] ?? {} : {};
+  return createHash('sha256').update(JSON.stringify([launch, secrets])).digest('hex');
+}
+
+/**
+ * Store a Test result, unless the server changed (edited, re-scoped, new
+ * values) or was removed while the test ran: then the result is stale and the
+ * list is returned unchanged.
+ */
+export function recordMcpServerStatus(
+  id: string,
+  status: McpServerTestStatus,
+  testedFingerprint: string,
+): McpServerRecord[] {
+  const servers = listMcpServers();
+  const current = servers.find((s) => s.id === id);
+  if (!current || mcpServerFingerprint(current) !== testedFingerprint) return servers;
+  return writeMcpServers(servers.map((s) => (s.id === id ? { ...s, status } : s)));
 }
 
 export function removeMcpServer(id: string): McpServerRecord[] {
@@ -358,12 +396,22 @@ export function resolveMcpServersFor(
 }
 
 /** Replace every stored value in `text` with `***` (test errors, logs). */
+/**
+ * Replace every stored value in `text` with `***` (test errors, logs), at any
+ * length. Also the bare token of a `Bearer …` header and URL-encoded forms.
+ * Longest first, so a value that contains another is replaced whole; plain
+ * `split` / `join`, so no value is ever read as a pattern.
+ */
 export function redactMcpSecrets(text: string, server: ResolvedMcpServer): string {
-  let out = text;
+  const values = new Set<string>();
   for (const value of [...Object.values(server.env ?? {}), ...Object.values(server.headers ?? {})]) {
-    if (value.length >= 4) out = out.split(value).join('***');
-    const bare = value.replace(/^Bearer\s+/i, '');
-    if (bare !== value && bare.length >= 4) out = out.split(bare).join('***');
+    for (const v of [value, value.replace(/^Bearer\s+/i, '')]) {
+      if (!v) continue;
+      values.add(v);
+      values.add(encodeURIComponent(v));
+    }
   }
+  let out = text;
+  for (const v of [...values].sort((a, b) => b.length - a.length)) out = out.split(v).join('***');
   return out;
 }
