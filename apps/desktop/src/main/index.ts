@@ -195,7 +195,7 @@ import {
   answerToolPermission,
   hasEnabledSchedules,
   updateAdvancedSettings,
-  updateAppEnvironment,
+  saveEnvironmentPatch,
   updateBrightsySettings,
   updateClaudeSettings,
   updateAgentExecutable,
@@ -973,6 +973,7 @@ function registerIpc(): void {
     const saved = saveAppSettings({
       ...settings,
       environment: current.environment,
+      environmentOwners: current.environmentOwners,
       accounts: settings.accounts ?? current.accounts,
       integrations: {
         ...current.integrations,
@@ -989,7 +990,8 @@ function registerIpc(): void {
   ipcMain.handle(
     'updateAppEnvironment',
     (_e, patch: Record<string, string | null | undefined>) => {
-      const saved = updateAppEnvironment(patch);
+      // Records a new key's owner (project prefix) at save time.
+      const saved = saveEnvironmentPatch(patch);
       applySharedAppEnvironment(process.env, saved);
       return toPublicAppSettings(saved);
     },

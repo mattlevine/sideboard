@@ -505,9 +505,18 @@ export interface AdvancedAppSettings {
   readAloudVoiceURI?: string;
 }
 
+/** Who a saved env key belongs to, recorded when it is saved. */
+export type EnvKeyOwner = { repo: string } | { ambiguous: string[] };
+
 export interface AppSettings {
   /** Environment variables injected into agent / hook processes (and process.env). */
   environment: Record<string, string>;
+  /**
+   * Owner of each project env key (a registered repo path), recorded at save
+   * time and kept across project changes. No entry: shared. Undefined until
+   * the one-time migration in `env-scope.ts` records existing keys.
+   */
+  environmentOwners?: Record<string, EnvKeyOwner>;
   /** Claude Code–specific harness settings. */
   claude: ClaudeHarnessSettings;
   /** Codex CLI executable override. */
@@ -1092,7 +1101,11 @@ function normalizeSettings(raw: unknown): AppSettings {
   let projects: Record<string, ProjectProfileSettings> = {};
   let advanced: AdvancedAppSettings = {};
   let accounts: ManagedAccountsState = { ...EMPTY_MANAGED_ACCOUNTS };
+  let environmentOwners: Record<string, EnvKeyOwner> | undefined;
   if (raw && typeof raw === 'object') {
+    if ('environmentOwners' in raw) {
+      environmentOwners = normalizeEnvOwners((raw as { environmentOwners?: unknown }).environmentOwners);
+    }
     if ('environment' in raw) {
       const source = (raw as { environment?: unknown }).environment;
       if (source && typeof source === 'object') {
@@ -1135,6 +1148,7 @@ function normalizeSettings(raw: unknown): AppSettings {
   }
   return {
     environment: env,
+    ...(environmentOwners ? { environmentOwners } : {}),
     claude,
     codex,
     opencode,
@@ -1145,6 +1159,19 @@ function normalizeSettings(raw: unknown): AppSettings {
     advanced,
     accounts,
   };
+}
+
+function normalizeEnvOwners(raw: unknown): Record<string, EnvKeyOwner> {
+  const out: Record<string, EnvKeyOwner> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [key, v] of Object.entries(raw as Record<string, unknown>)) {
+    const o = v as { repo?: unknown; ambiguous?: unknown } | null;
+    if (typeof o?.repo === 'string' && o.repo) out[key] = { repo: o.repo };
+    else if (Array.isArray(o?.ambiguous)) {
+      out[key] = { ambiguous: o.ambiguous.filter((p): p is string => typeof p === 'string') };
+    }
+  }
+  return out;
 }
 
 const EMPTY_SETTINGS: AppSettings = {
@@ -1270,21 +1297,35 @@ export function renameManagedAccount(id: string, label: string): AppSettings {
   });
 }
 
+/**
+ * Set or delete saved env keys. `owners` records who a set key belongs to
+ * (null: shared); a key not named there keeps its record. A deleted key loses it.
+ */
 export function updateAppEnvironment(
   patch: Record<string, string | null | undefined>,
+  owners?: Record<string, EnvKeyOwner | null>,
 ): AppSettings {
   const current = loadAppSettings();
   const environment = { ...current.environment };
+  const environmentOwners = { ...(current.environmentOwners ?? {}) };
   for (const [key, value] of Object.entries(patch)) {
     const k = key.trim();
     if (!k) continue;
     if (value == null || value === '') {
       delete environment[k];
+      delete environmentOwners[k];
     } else {
       environment[k] = value;
+      const owner = owners?.[k];
+      if (owner) environmentOwners[k] = owner;
+      else if (owner === null) delete environmentOwners[k];
     }
   }
-  return saveAppSettings({ ...current, environment });
+  return saveAppSettings({
+    ...current,
+    environment,
+    ...(current.environmentOwners || owners ? { environmentOwners } : {}),
+  });
 }
 
 export function updateClaudeSettings(

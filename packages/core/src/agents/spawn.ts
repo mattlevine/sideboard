@@ -4,7 +4,7 @@ import { execa } from 'execa';
 import { resolveGithubRepoSlug } from '../git/worktree.js';
 import { mergeAgentGitAuthEnv, resolveAgentGitAuthEnv } from '../git/git-auth-mode.js';
 import { loadAppSettings } from '../store/app-settings.js';
-import { projectChildEnv } from '../store/env-scope.js';
+import { threadChildEnv } from '../store/env-scope.js';
 import {
   accountIdToPin,
   applyManagedAccountEnv,
@@ -81,6 +81,30 @@ export function applyPromptCacheTtlEnv(
   }
 }
 
+/** Start the agent CLI with exactly `env` (complete and filtered: no process.env merge). */
+export function launchAgentProcess(
+  cmd: { file: string; args: string[]; cwd: string; stdin?: string | null },
+  env: NodeJS.ProcessEnv,
+) {
+  return execa(cmd.file, cmd.args, {
+    cwd: cmd.cwd,
+    env,
+    // execa would otherwise merge process.env back in and restore filtered keys.
+    extendEnv: false,
+    reject: false,
+    // readline consumes both streams. The default buffer (100 MB) keeps a
+    // second copy and SIGTERMs the agent when a long stream-json turn exceeds it.
+    buffer: false,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    // Own process group so Stop can signal MCP servers and shells the CLI spawned.
+    detached: process.platform !== 'win32',
+    // Claude stream-json turns write a user message to stdin; otherwise ignore
+    // so Claude doesn't wait ~3s for an empty pipe.
+    stdin: cmd.stdin != null ? 'pipe' : 'ignore',
+  });
+}
+
 export async function spawnAgentTurn(
   thread: Thread,
   input: string | AgentTurnInput,
@@ -133,7 +157,7 @@ export async function spawnAgentTurn(
   // Pin bare `gh` to this worktree's origin (not upstream) for dual-remote repos.
   // GitHub auth is a warmed credential store + GH_CONFIG_DIR — not GH_TOKEN in env.
   // Settings → Environment: shared keys + this project's prefixed keys only.
-  const env = projectChildEnv(thread.repoPath || thread.worktreePath, cmd.env);
+  const env = threadChildEnv(thread, cmd.env);
   const accounts = loadAppSettings().accounts;
   const pin = accountIdToPin(thread, accounts);
   if (pin !== undefined && thread.accountId !== pin) {
@@ -184,21 +208,7 @@ export async function spawnAgentTurn(
     console.warn(`[sideboard] git auth env failed (${thread.worktreePath}): ${detail}`);
   }
 
-  const child = execa(cmd.file, cmd.args, {
-    cwd: cmd.cwd,
-    env,
-    reject: false,
-    // readline consumes both streams. The default buffer (100 MB) keeps a
-    // second copy and SIGTERMs the agent when a long stream-json turn exceeds it.
-    buffer: false,
-    stdout: 'pipe',
-    stderr: 'pipe',
-    // Own process group so Stop can signal MCP servers and shells the CLI spawned.
-    detached: process.platform !== 'win32',
-    // Claude stream-json turns write a user message to stdin; otherwise ignore
-    // so Claude doesn't wait ~3s for an empty pipe.
-    stdin: cmd.stdin != null ? 'pipe' : 'ignore',
-  });
+  const child = launchAgentProcess(cmd, env);
   traceTurn('spawn.execa', { pid: child.pid ?? null, file: cmd.file });
 
   if (cmd.stdin != null && child.stdin) {

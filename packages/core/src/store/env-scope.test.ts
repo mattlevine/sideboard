@@ -2,13 +2,16 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { updateAppEnvironment } from './app-settings.js';
+import { loadAppSettings, updateAppEnvironment } from './app-settings.js';
 import {
   applySavedEnvironment,
   applySharedAppEnvironment,
   projectChildEnv,
+  registeredRepoRoot,
+  threadChildEnv,
   withoutSavedValues,
 } from './env-scope.js';
+import { saveEnvironmentPatch } from './env-vars.js';
 import { GLOBAL_WORKSPACE_ID } from './orchestrator-thread.js';
 
 // Dummy values only.
@@ -17,6 +20,7 @@ const TEST_KEYS = [
   'ALPHA_TEST',
   'BETA_TEST',
   'ALPHA_BETA_TEST',
+  'ALPHA_API_TEST',
   'GAMMA_TEST',
   'APP_TEST',
   'POSTHOG_HOST',
@@ -32,20 +36,28 @@ describe('saved env per project', () => {
   let root: string;
   let registered: Array<{ path: string; name: string; addedAt: string }>;
 
-  /** Register a repo named `name` at `<root>/<dir>`; returns its path. */
+  function writeRegistry(): void {
+    writeFileSync(join(dataDir, 'workspaces.json'), JSON.stringify(registered));
+  }
+
+  /** Register a repo named `name` at `<root>/<dir>` (a real checkout dir); returns its path. */
   function register(name: string, dir = name.replace(/ /g, '-')): string {
     const path = join(root, dir);
-    mkdirSync(path, { recursive: true });
+    mkdirSync(join(path, '.git'), { recursive: true });
     registered.push({ path, name, addedAt: '2026-01-01T00:00:00.000Z' });
-    writeFileSync(join(dataDir, 'workspaces.json'), JSON.stringify(registered));
+    writeRegistry();
     return path;
   }
 
-  /** A linked worktree outside the repo, as Sideboard creates them. */
-  function linkedWorktree(repo: string, name: string): string {
-    const path = join(root, 'worktrees', name);
+  function unregister(path: string): void {
+    registered = registered.filter((w) => w.path !== path);
+    writeRegistry();
+  }
+
+  /** A linked worktree of `repo` at `path`, as `git worktree add` writes it. */
+  function linkedWorktree(repo: string, path: string): string {
     mkdirSync(path, { recursive: true });
-    writeFileSync(join(path, '.git'), `gitdir: ${repo}/.git/worktrees/${name}\n`);
+    writeFileSync(join(path, '.git'), `gitdir: ${repo}/.git/worktrees/wt\n`);
     return path;
   }
 
@@ -57,11 +69,6 @@ describe('saved env per project', () => {
     process.env.SIDEBOARD_APP_DATA = dataDir;
     process.env.SIDEBOARD_SECRET_VAULT = 'plain';
     for (const key of TEST_KEYS) delete process.env[key];
-    updateAppEnvironment({
-      SHARED_TEST: 'shared',
-      ALPHA_TEST: 'a',
-      BETA_TEST: 'b',
-    });
   });
 
   afterEach(() => {
@@ -73,34 +80,38 @@ describe('saved env per project', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  it("gives a project's worktree its keys and shared keys, not another project's", () => {
+  /** alpha, beta, and "alpha beta" registered; one key each plus a shared one, saved as Settings does. */
+  function threeProjects() {
     const alpha = register('alpha');
     const beta = register('beta');
     const alphaBeta = register('alpha beta');
-    updateAppEnvironment({ ALPHA_BETA_TEST: 'ab' });
-    expect(testKeys(projectChildEnv(linkedWorktree(alpha, 'aarhus')))).toEqual({
+    saveEnvironmentPatch({ SHARED_TEST: 'shared', ALPHA_TEST: 'a', BETA_TEST: 'b', ALPHA_BETA_TEST: 'ab' });
+    return { alpha, beta, alphaBeta };
+  }
+
+  it("gives a project's worktree its keys and shared keys, not another project's", () => {
+    const { alpha, beta, alphaBeta } = threeProjects();
+    expect(testKeys(projectChildEnv(linkedWorktree(alpha, join(root, 'worktrees', 'aarhus'))))).toEqual({
       SHARED_TEST: 'shared',
       ALPHA_TEST: 'a',
     });
     expect(testKeys(projectChildEnv(beta))).toEqual({ SHARED_TEST: 'shared', BETA_TEST: 'b' });
-    // `ALPHA_BETA_` is the longer prefix, so that key is "alpha beta"'s, not alpha's.
-    expect(testKeys(projectChildEnv(alphaBeta))).toEqual({
-      SHARED_TEST: 'shared',
-      ALPHA_BETA_TEST: 'ab',
-    });
+    // `ALPHA_BETA_` was the longer prefix when it was saved, so the key is "alpha beta"'s.
+    expect(testKeys(projectChildEnv(alphaBeta))).toEqual({ SHARED_TEST: 'shared', ALPHA_BETA_TEST: 'ab' });
   });
 
   it('gives a Global chat and an unregistered path shared keys only', () => {
-    register('alpha');
-    register('beta');
+    threeProjects();
     expect(testKeys(projectChildEnv(GLOBAL_WORKSPACE_ID))).toEqual({ SHARED_TEST: 'shared' });
+    expect(testKeys(threadChildEnv({ repoPath: GLOBAL_WORKSPACE_ID, worktreePath: '' }))).toEqual({
+      SHARED_TEST: 'shared',
+    });
     expect(testKeys(projectChildEnv(join(root, 'elsewhere')))).toEqual({ SHARED_TEST: 'shared' });
     expect(testKeys(projectChildEnv(null))).toEqual({ SHARED_TEST: 'shared' });
   });
 
   it('keeps a shell value, even one named for another project', () => {
-    const alpha = register('alpha');
-    register('beta');
+    const { alpha } = threeProjects();
     process.env.ALPHA_TEST = 'from-shell';
     process.env.BETA_TEST = 'beta-shell';
     expect(testKeys(projectChildEnv(alpha))).toEqual({
@@ -110,31 +121,81 @@ describe('saved env per project', () => {
     });
   });
 
-  it('builds a terminal env with its extras and the same keys', () => {
-    const alpha = register('alpha');
-    register('beta');
-    const env = projectChildEnv(alpha, { TERM: 'xterm-256color' });
-    expect(env.TERM).toBe('xterm-256color');
-    expect(testKeys(env)).toEqual({ SHARED_TEST: 'shared', ALPHA_TEST: 'a' });
+  it("removes a filtered saved value the parent env holds (it would otherwise reach the child)", () => {
+    const { alpha } = threeProjects();
+    process.env.BETA_TEST = 'b'; // beta's saved value, as an inherited copy
+    expect(testKeys(projectChildEnv(alpha))).not.toHaveProperty('BETA_TEST');
+    expect(testKeys(applySavedEnvironment({ ...process.env }, alpha))).not.toHaveProperty('BETA_TEST');
   });
 
-  it('gives keys of a prefix two repos share (same name, different paths) to neither', () => {
+  it('builds a terminal env from the thread: its repo path first, with extras', () => {
+    const { alpha, beta } = threeProjects();
+    // A beta worktree whose folder sits inside alpha's checkout.
+    const nested = linkedWorktree(beta, join(alpha, '.worktrees', 'beta-wt'));
+    const env = threadChildEnv({ repoPath: beta, worktreePath: nested }, { TERM: 'xterm-256color' });
+    expect(env.TERM).toBe('xterm-256color');
+    expect(testKeys(env)).toEqual({ SHARED_TEST: 'shared', BETA_TEST: 'b' });
+  });
+
+  it("resolves a nested linked worktree by its .git file, not the folder that contains it", () => {
+    const { alpha, beta } = threeProjects();
+    const nested = linkedWorktree(beta, join(alpha, '.worktrees', 'beta-wt'));
+    expect(registeredRepoRoot(nested)).toBe(beta);
+    expect(testKeys(projectChildEnv(nested))).toEqual({ SHARED_TEST: 'shared', BETA_TEST: 'b' });
+    // Another repo's checkout inside alpha's folder is not alpha's.
+    const vendored = join(alpha, 'vendor', 'other');
+    mkdirSync(join(vendored, '.git'), { recursive: true });
+    expect(registeredRepoRoot(vendored)).toBeNull();
+    expect(testKeys(projectChildEnv(vendored))).toEqual({ SHARED_TEST: 'shared' });
+    // A plain folder inside alpha's checkout is alpha's (containment, the last fallback).
+    mkdirSync(join(alpha, 'src'));
+    expect(registeredRepoRoot(join(alpha, 'src'))).toBe(alpha);
+  });
+
+  it('withholds a key saved while two repos shared its prefix (same name, different paths)', () => {
     const one = register('app', 'app-one');
     const two = register('app', 'app-two');
-    updateAppEnvironment({ APP_TEST: 'dup' });
+    saveEnvironmentPatch({ APP_TEST: 'dup' });
     expect(testKeys(projectChildEnv(one))).not.toHaveProperty('APP_TEST');
     expect(testKeys(projectChildEnv(two))).not.toHaveProperty('APP_TEST');
     expect(testKeys(projectChildEnv(GLOBAL_WORKSPACE_ID))).not.toHaveProperty('APP_TEST');
-    expect(testKeys(applySavedEnvironment({}, one))).not.toHaveProperty('APP_TEST');
+  });
+
+  it('never moves a key when the project list changes', () => {
+    const alpha = register('alpha');
+    const beta = register('beta');
+    saveEnvironmentPatch({ SHARED_TEST: 'shared', ALPHA_API_TEST: 'api', BETA_TEST: 'b' });
+
+    // Registering alpha-api later does not hand it alpha's ALPHA_API_TEST.
+    const alphaApi = register('alpha-api');
+    expect(testKeys(projectChildEnv(alpha))).toEqual({ SHARED_TEST: 'shared', ALPHA_API_TEST: 'api' });
+    expect(testKeys(projectChildEnv(alphaApi))).toEqual({ SHARED_TEST: 'shared' });
+
+    // Removing beta orphans BETA_TEST: it reaches no one, Global included.
+    unregister(beta);
+    for (const path of [GLOBAL_WORKSPACE_ID, alpha, alphaApi, beta]) {
+      expect(testKeys(projectChildEnv(path))).not.toHaveProperty('BETA_TEST');
+    }
+    // Registering a project later does not take over a shared key either.
+    register('shared');
+    expect(testKeys(projectChildEnv(alpha)).SHARED_TEST).toBe('shared');
+  });
+
+  it('records the owners of keys saved before this change once, from their names then', () => {
+    const alpha = register('alpha');
+    updateAppEnvironment({ SHARED_TEST: 'shared', ALPHA_API_TEST: 'api' }); // no owners recorded
+    expect(loadAppSettings().environmentOwners).toBeUndefined();
+    expect(testKeys(projectChildEnv(alpha))).toEqual({ SHARED_TEST: 'shared', ALPHA_API_TEST: 'api' });
+    expect(loadAppSettings().environmentOwners).toEqual({ ALPHA_API_TEST: { repo: alpha } });
+    const alphaApi = register('alpha-api');
+    expect(testKeys(projectChildEnv(alphaApi))).toEqual({ SHARED_TEST: 'shared' });
   });
 
   it('resolves shared and project keys on a bare env, as the CLI spawns scripts', () => {
-    const alpha = register('alpha');
-    register('beta');
+    const { alpha } = threeProjects();
     expect(testKeys(applySavedEnvironment({}, alpha))).toEqual({ SHARED_TEST: 'shared', ALPHA_TEST: 'a' });
-    // A login-shell copy: its own SHARED_TEST wins; a stale copy of beta's saved value goes.
-    const login: NodeJS.ProcessEnv = { SHARED_TEST: 'shell', BETA_TEST: 'b' };
-    expect(testKeys(applySavedEnvironment(login, alpha))).toEqual({
+    // A login-shell copy: its own SHARED_TEST wins; a copy of beta's saved value goes.
+    expect(testKeys(applySavedEnvironment({ SHARED_TEST: 'shell', BETA_TEST: 'b' }, alpha))).toEqual({
       SHARED_TEST: 'shell',
       ALPHA_TEST: 'a',
     });
@@ -142,14 +203,13 @@ describe('saved env per project', () => {
 
   it('never fills PostHog credentials from saved keys', () => {
     const alpha = register('alpha');
-    updateAppEnvironment({ POSTHOG_HOST: 'https://posthog.example' });
+    saveEnvironmentPatch({ POSTHOG_HOST: 'https://posthog.example' });
     expect(applySavedEnvironment({}, alpha).POSTHOG_HOST).toBeUndefined();
     expect(projectChildEnv(alpha).POSTHOG_HOST).toBeUndefined();
   });
 
   it('keeps project keys out of the app env and takes back fills that are no longer shared', () => {
-    register('alpha');
-    register('beta');
+    threeProjects();
     const appEnv: NodeJS.ProcessEnv = { ALPHA_TEST: 'from-shell' };
     applySharedAppEnvironment(appEnv);
     expect(testKeys(appEnv)).toEqual({ SHARED_TEST: 'shared', ALPHA_TEST: 'from-shell' });
@@ -160,23 +220,9 @@ describe('saved env per project', () => {
     expect(testKeys(appEnv)).toEqual({ ALPHA_TEST: 'from-shell' });
   });
 
-  // Last: this one puts fills into process.env, as Sideboard.app does at launch.
-  it('stops a key loaded before its project was registered, in the app env and its copies', () => {
-    const alpha = register('alpha');
-    updateAppEnvironment({ GAMMA_TEST: 'g' });
-    applySharedAppEnvironment(process.env);
-    expect(process.env.GAMMA_TEST).toBe('g'); // shared while gamma is unregistered
-    const loginCache: NodeJS.ProcessEnv = { ...process.env }; // a copy taken back then
-
-    const gamma = register('gamma');
-    expect(testKeys(projectChildEnv(GLOBAL_WORKSPACE_ID))).not.toHaveProperty('GAMMA_TEST');
-    expect(testKeys(projectChildEnv(alpha))).not.toHaveProperty('GAMMA_TEST');
-    expect(process.env.GAMMA_TEST).toBeUndefined(); // the spawn refreshed the app env
-    expect(testKeys(applySavedEnvironment({ ...loginCache }, alpha))).not.toHaveProperty('GAMMA_TEST');
-    expect(withoutSavedValues(loginCache).GAMMA_TEST).toBeUndefined();
-    expect(projectChildEnv(gamma).GAMMA_TEST).toBe('g');
-
-    updateAppEnvironment({ SHARED_TEST: null, ALPHA_TEST: null, BETA_TEST: null, ALPHA_BETA_TEST: null, GAMMA_TEST: null });
-    applySharedAppEnvironment(process.env);
+  it('keeps saved values out of a login-shell base', () => {
+    threeProjects();
+    const base = withoutSavedValues({ SHARED_TEST: 'shared', ALPHA_TEST: 'a', OTHER: 'x' });
+    expect(base).toEqual({ OTHER: 'x' });
   });
 });

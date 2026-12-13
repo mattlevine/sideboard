@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { BrowserWindow } from 'electron';
 import {
   normalizeWorktreePath,
-  projectChildEnv,
+  threadChildEnv,
   threadsSharingWorktree,
   type Orchestrator,
 } from '@sideboard-ai/core';
@@ -237,7 +237,7 @@ export async function startTerminalSession(
 }
 
 async function startNewTerminalSession(
-  thread: { worktreePath: string },
+  thread: { repoPath: string; worktreePath: string },
   threadRef: string,
   worktreeKey: string,
   reuseKey: string,
@@ -260,8 +260,8 @@ async function startNewTerminalSession(
   const args =
     opts?.args ??
     (file === shell && process.platform === 'darwin' ? ['-l'] : []);
-  // Host env + shared Settings → Environment keys + this worktree's project keys.
-  const env = projectChildEnv(thread.worktreePath, {
+  // Host env + shared Settings → Environment keys + this thread's project keys.
+  const env = threadChildEnv(thread, {
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
   });

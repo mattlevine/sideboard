@@ -463,6 +463,7 @@ async function spawnWorkspaceScript(
     cwd: opts.worktreePath,
     reject: false,
     env,
+    extendEnv: false, // `env` is complete and filtered
     // Own process group so Stop can tear down the whole tree (not just the shell).
     // There is no settings.toml `stop=` / teardown hook for run scripts.
     ...(process.platform === 'win32' ? {} : { detached: true }),

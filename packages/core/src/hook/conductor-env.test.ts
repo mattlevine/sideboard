@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { updateAppEnvironment } from '../store/app-settings.js';
-import { buildWorkspaceScriptEnv, captureLoginEnv } from './conductor.js';
+import { buildWorkspaceScriptEnv, captureLoginEnv, runWorkspaceSetup } from './conductor.js';
 import { runCursorWorktreeSetup } from './cursor-worktrees.js';
 
 describe('saved env keys in setup and run scripts', () => {
@@ -61,6 +61,24 @@ describe('saved env keys in setup and run scripts', () => {
     }
   });
 
+  it("runs a setup script without a filtered key the parent's process.env holds", async () => {
+    mkdirSync(join(alpha, '.sideboard'));
+    writeFileSync(
+      join(alpha, '.sideboard', 'settings.toml'),
+      '[scripts]\nsetup = "echo keys=$SHARED_TEST$ALPHA_TEST$BETA_TEST"\n',
+    );
+    const wt = join(root, 'wt-setup');
+    mkdirSync(wt);
+    process.env.BETA_TEST = 'b'; // beta's saved value, inherited by the launcher
+    try {
+      const lines: string[] = [];
+      await runWorkspaceSetup(alpha, wt, (line) => lines.push(line));
+      expect(lines).toContain('keys=sa');
+    } finally {
+      delete process.env.BETA_TEST;
+    }
+  });
+
   it('runs Cursor worktrees.json setup with the same keys', async () => {
     mkdirSync(join(alpha, '.cursor'));
     writeFileSync(
@@ -70,8 +88,13 @@ describe('saved env keys in setup and run scripts', () => {
     const wt = join(root, 'wt');
     mkdirSync(wt);
     const lines: string[] = [];
-    const result = await runCursorWorktreeSetup(alpha, wt, (line) => lines.push(line));
-    expect(result.exitCode).toBe(0);
+    process.env.BETA_TEST = 'b'; // filtered for alpha; must not come back from the parent
+    try {
+      const result = await runCursorWorktreeSetup(alpha, wt, (line) => lines.push(line));
+      expect(result.exitCode).toBe(0);
+    } finally {
+      delete process.env.BETA_TEST;
+    }
     expect(lines).toContain('keys=sa');
   });
 });

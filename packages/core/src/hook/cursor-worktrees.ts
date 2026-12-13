@@ -105,6 +105,7 @@ export async function runCursorWorktreeSetup(
       cwd: worktreePath,
       reject: false,
       env,
+      extendEnv: false, // `env` is complete and filtered
     });
     if (child.stdout && onLine) {
       const rl = createInterface({ input: child.stdout });

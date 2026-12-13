@@ -12,6 +12,7 @@ import {
   projectEnvPrefix,
   projectNameForRepoPath,
   qualifyProjectEnvKey,
+  saveEnvironmentPatch,
   setEnvVar,
 } from './env-vars.js';
 
@@ -72,6 +73,7 @@ describe('project env vars', () => {
         scope: 'project',
         project: 'sideboard',
         prefix: 'SIDEBOARD_',
+        repoPath: repo,
       },
     ]);
     expect(classifyEnvKey('CURSOR_API_KEY')).toEqual({ scope: 'account' });
@@ -128,6 +130,7 @@ describe('project env vars', () => {
         scope: 'project',
         project: 'project',
         prefix: 'PROJECT_',
+        repoPath: join(dataDir, 'project'),
       });
     });
 
@@ -144,13 +147,34 @@ describe('project env vars', () => {
       expect(() =>
         setEnvVar({ key: 'X', value: 'dummy', scope: 'project', projectName: 'app' }),
       ).toThrow(/APP_X would reach no agent: 2 registered projects share the prefix APP_/);
-      updateAppEnvironment({ APP_X: 'dummy' });
+      saveEnvironmentPatch({ APP_X: 'dummy' }); // Settings → Environment saves it, withheld
       expect(classifyEnvKey('APP_X')).toEqual({
         scope: 'project',
-        prefix: 'APP_',
         ambiguous: true,
         projects: ['app', 'app'],
       });
+    });
+
+    it('records the owner, and lists the key as orphaned once that project is removed', () => {
+      register(['alpha', 'alpha'], ['beta', 'beta']);
+      setEnvVar({ key: 'X', value: 'dummy', scope: 'project', projectName: 'beta' });
+      expect(classifyEnvKey('BETA_X')).toMatchObject({ scope: 'project', project: 'beta' });
+      register(['alpha', 'alpha']);
+      expect(classifyEnvKey('BETA_X')).toEqual({
+        scope: 'project',
+        orphaned: true,
+        repoPath: join(dataDir, 'beta'),
+      });
+    });
+
+    it('refuses scope=account for a name with a project prefix, naming the prefix', () => {
+      register(['sideboard', 'sideboard']);
+      expect(() =>
+        setEnvVar({ key: 'SIDEBOARD_TEST', value: 'dummy', scope: 'account' }),
+      ).toThrow(/SIDEBOARD_TEST starts with SIDEBOARD_, the env prefix of project "sideboard"/);
+      expect(listEnvKeys()).toEqual([]);
+      setEnvVar({ key: 'OTHER_TEST', value: 'dummy', scope: 'account' });
+      expect(classifyEnvKey('OTHER_TEST')).toEqual({ scope: 'account' });
     });
 
     it('still deletes a key whatever it resolves to', () => {

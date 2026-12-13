@@ -51,7 +51,13 @@ import { RemoteSettings } from './RemoteSettings';
 import { AgentOptionsPicker } from './AgentOptionsPicker';
 import { SettingsHistorySearch } from './SettingsHistorySearch';
 import { parseThinkingEffort, thinkingEffortLabel } from './ThinkingEffortChip';
-import { envKeyOwners, envPrefixSharers, samePath, withProjectPaths } from './project-settings-scope';
+import {
+  envKeyStates,
+  envPrefixSharers,
+  samePath,
+  withProjectPaths,
+  type EnvKeyState,
+} from './project-settings-scope';
 import { ProjectsSettings, ProjectsSettingsNav } from './ProjectsSettings';
 import { createSettingsReadGuard } from './settings-read-guard';
 
@@ -407,13 +413,19 @@ export function SettingsModal({
   const activeProject = projectPath
     ? (projectList.find((ws) => samePath(ws.path, projectPath)) ?? null)
     : null;
-  /** Environment rows: the registered project(s) whose `PREFIX_` each key carries. */
-  const envKeyOwner = useMemo(() => envKeyOwners(envKeys, workspaces), [envKeys, workspaces]);
+  /** Environment rows: each project key's recorded owner (project, orphaned, or ambiguous). */
+  const envKeyState = useMemo(
+    () => envKeyStates(envKeys, settings.environmentOwners, workspaces),
+    [envKeys, settings.environmentOwners, workspaces],
+  );
   const activeRegistered = activeProject
     ? workspaces.find((ws) => samePath(ws.path, activeProject.path))
     : undefined;
   const activeEnvKeys = activeRegistered
-    ? envKeys.filter((key) => envKeyOwner.get(key)?.includes(activeRegistered))
+    ? envKeys.filter((key) => {
+        const state = envKeyState.get(key);
+        return state?.kind === 'project' && state.project === activeRegistered;
+      })
     : null;
   const activeEnvSharers = activeRegistered ? envPrefixSharers(activeRegistered, workspaces) : [];
 
@@ -1994,8 +2006,8 @@ export function SettingsModal({
                 <p className="settings-lead">
                   Environment variables injected into agent runs and hooks (for example{' '}
                   <code>CURSOR_API_KEY</code>). Keys added under Agents show up here too. A key
-                  tagged with a project goes only to that project's agents; the rest go to every
-                  agent.
+                  tagged with a project goes only to that project's agents. Keys tagged Ambiguous or
+                  Orphaned are withheld from every agent. The rest go to every agent.
                 </p>
 
                 <div className="settings-env-table">
@@ -2043,28 +2055,7 @@ export function SettingsModal({
                         <>
                           <code className="settings-env-key">{key}</code>
                           <span className="settings-env-value">
-                            {envKeyOwner.get(key)?.length === 1 ? (
-                              <>
-                                <span
-                                  className="settings-scope project"
-                                  title="Only this project's agents get this key"
-                                >
-                                  {envKeyOwner.get(key)?.[0]?.name}
-                                </span>{' '}
-                              </>
-                            ) : envKeyOwner.has(key) ? (
-                              <>
-                                <span
-                                  className="settings-scope"
-                                  title={`${envKeyOwner.get(key)?.length} projects (${envKeyOwner
-                                    .get(key)
-                                    ?.map((p) => p.path)
-                                    .join(', ')}) give this prefix, so no agent gets this key. Rename one of them.`}
-                                >
-                                  Ambiguous
-                                </span>{' '}
-                              </>
-                            ) : null}
+                            <EnvKeyTag state={envKeyState.get(key)} />
                             Saved on this Mac
                           </span>
                           <button
@@ -2335,3 +2326,29 @@ export function SettingsModal({
     </div>
   );
 }
+
+/** The scope pill on an Environment row (nothing for a shared key). */
+function EnvKeyTag({ state }: { state: EnvKeyState<Workspace> | undefined }) {
+  if (!state) return null;
+  if (state.kind === 'project') {
+    return (
+      <>
+        <span className="settings-scope project" title="Only this project's agents get this key">
+          {state.project.name}
+        </span>{' '}
+      </>
+    );
+  }
+  const title =
+    state.kind === 'orphaned'
+      ? `Saved for ${state.repo}, which is no longer a registered project. No agent gets it. Delete it, or set it again with set_env from the project that should own it.`
+      : `Saved while ${state.repos.join(', ')} shared its prefix. No agent gets it. Delete it, or set it again with set_env from the project that should own it.`;
+  return (
+    <>
+      <span className="settings-scope" title={title}>
+        {state.kind === 'orphaned' ? 'Orphaned' : 'Ambiguous'}
+      </span>{' '}
+    </>
+  );
+}
+

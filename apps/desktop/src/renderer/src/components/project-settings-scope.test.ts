@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  envKeyOwner as coreEnvKeyOwner,
-  envPrefixOwners as coreEnvPrefixOwners,
-  projectEnvPrefix as coreProjectEnvPrefix,
-} from '../../../../../../packages/core/src/store/env-scope';
+import { projectEnvPrefix as coreProjectEnvPrefix } from '../../../../../../packages/core/src/store/env-scope';
 import {
   applyProjectProfilePatch,
   projectOutboundPolicy,
@@ -11,7 +7,7 @@ import {
 } from '../../../../../../packages/core/src/store/project-profile';
 import {
   dialAfter,
-  envKeyOwners,
+  envKeyStates,
   envPrefixSharers,
   isProjectPath,
   OUTBOUND_DIAL_KINDS,
@@ -36,43 +32,41 @@ describe('projectEnvPrefix', () => {
   });
 });
 
-describe('envKeyOwners', () => {
-  const keys = ['CURSOR_API_KEY', 'SIDEBOARD_APPLE_ID', 'SIDEBOARD_SITE_TOKEN', 'PROJECT_X'];
+describe('envKeyStates', () => {
+  const keys = ['CURSOR_API_KEY', 'SIDEBOARD_APPLE_ID', 'SIDEBOARD_SITE_TOKEN', 'BETA_X', 'APP_X'];
+  const owners = {
+    SIDEBOARD_APPLE_ID: { repo: '/r/sideboard/' },
+    SIDEBOARD_SITE_TOKEN: { repo: '/r/site' },
+    BETA_X: { repo: '/r/beta' },
+    APP_X: { ambiguous: ['/r/one', '/r/two'] },
+  };
 
-  it('tags a key with the project whose prefix it carries, longest prefix first', () => {
-    const owners = envKeyOwners(keys, projects);
-    expect(owners.get('SIDEBOARD_APPLE_ID')).toEqual([sideboard]);
-    expect(owners.get('SIDEBOARD_SITE_TOKEN')).toEqual([sideboardSite]);
+  it("tags a key with its recorded owner's project, not by prefix", () => {
+    const states = envKeyStates(keys, owners, projects);
+    expect(states.get('SIDEBOARD_APPLE_ID')).toEqual({ kind: 'project', project: sideboard });
+    expect(states.get('SIDEBOARD_SITE_TOKEN')).toEqual({ kind: 'project', project: sideboardSite });
   });
 
-  it('leaves account keys and unnamed projects untagged', () => {
-    const owners = envKeyOwners(keys, projects);
-    expect(owners.has('CURSOR_API_KEY')).toBe(false);
-    expect(owners.has('PROJECT_X')).toBe(false);
-    expect(envKeyOwners(keys, [{ name: '--', path: '/r/dashes', addedAt: '' }]).size).toBe(0);
-    expect(envKeyOwners(keys, []).size).toBe(0);
+  it('marks keys whose project is gone as orphaned, and ambiguous ones as ambiguous', () => {
+    const states = envKeyStates(keys, owners, projects);
+    expect(states.get('BETA_X')).toEqual({ kind: 'orphaned', repo: '/r/beta' });
+    expect(states.get('APP_X')).toEqual({ kind: 'ambiguous', repos: ['/r/one', '/r/two'] });
   });
 
-  it('gives PROJECT_ keys to a repo actually named "project"', () => {
-    const project = { name: 'project', path: '/r/project', addedAt: '' };
-    expect(envKeyOwners(keys, [project]).get('PROJECT_X')).toEqual([project]);
+  it('leaves shared keys (no recorded owner) untagged', () => {
+    expect(envKeyStates(keys, owners, projects).has('CURSOR_API_KEY')).toBe(false);
+    expect(envKeyStates(keys, undefined, projects).size).toBe(0);
   });
+});
 
-  it('lists every project when two share a prefix (ambiguous: no agent gets the key)', () => {
+describe('envPrefixSharers', () => {
+  it('lists other projects whose name gives the same env prefix', () => {
     const one = { name: 'app', path: '/r/one', addedAt: '' };
     const two = { name: 'App', path: '/r/two', addedAt: '' };
-    expect(envKeyOwners(['APP_TOKEN'], [one, two]).get('APP_TOKEN')).toEqual([one, two]);
     expect(envPrefixSharers(one, [one, two, sideboard])).toEqual([two]);
     expect(envPrefixSharers(sideboard, [one, two, sideboard])).toEqual([]);
-  });
-
-  it('agrees with core on every key', () => {
-    const all = [...projects, { name: 'app', path: '/r/one', addedAt: '' }, { name: 'APP', path: '/r/two', addedAt: '' }];
-    const coreOwners = coreEnvPrefixOwners(all);
-    for (const key of [...keys, 'APP_TOKEN', 'OTHER']) {
-      const core = coreEnvKeyOwner(coreOwners, key)?.repos.map((r) => r.path) ?? [];
-      expect(envKeyOwners([key], all).get(key)?.map((p) => p.path) ?? []).toEqual(core);
-    }
+    const dashes = { name: '--', path: '/r/dashes', addedAt: '' };
+    expect(envPrefixSharers(dashes, [dashes, { ...dashes, path: '/r/x' }])).toEqual([]);
   });
 });
 

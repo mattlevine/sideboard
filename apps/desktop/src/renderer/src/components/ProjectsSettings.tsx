@@ -279,8 +279,9 @@ function ProjectPage({
               </p>
             ) : envSharers.length > 0 ? (
               <div className="settings-error" style={{ margin: 0 }}>
-                No agent gets these keys: {envSharers.map((p) => p.path).join(', ')} also gets the
-                prefix <code>{projectEnvPrefix(workspace.name)}</code>. Rename one of the projects.
+                {envSharers.map((p) => p.path).join(', ')} also gets the prefix{' '}
+                <code>{projectEnvPrefix(workspace.name)}</code>, so new keys can't be named for this
+                project, and Settings saves them as Ambiguous. Rename one of the projects.
               </div>
             ) : (
               <p className="settings-hint">
