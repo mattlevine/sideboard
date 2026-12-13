@@ -1,22 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import type { LeadAgentInfo, Thread } from '@sideboard-ai/core';
-
-const BRIEF_PROMPT =
-  'Brief me: what shipped, what is running, and what needs me. Act on what you can first; list only what is left for me.';
+import type { LeadAgentInfo, LeadBriefingInfo, Thread } from '@sideboard-ai/core';
 
 /**
- * The lead's home strip, shown above its chat: who it is, Brief me, and its
- * role and memory (the person sees and edits what the lead keeps about them,
- * with Undo). Renders nothing for any other chat.
+ * The lead's home strip, shown above its chat: who it is, Brief me (now, or
+ * every morning on the lead's own automation), and its role and memory (the
+ * person sees and edits what the lead keeps about them, with Undo). Renders
+ * nothing for any other chat.
  */
 export function LeadHome({ thread }: { thread: Thread }) {
   const [info, setInfo] = useState<LeadAgentInfo | null>(null);
+  const [briefing, setBriefing] = useState<LeadBriefingInfo | null>(null);
+  const [briefTime, setBriefTime] = useState('');
   const [open, setOpen] = useState(false);
   const [role, setRole] = useState('');
   const [memory, setMemory] = useState('');
   const [error, setError] = useState<string | null>(null);
   // Fields the person is editing: a refresh after a lead turn must not replace them.
-  const dirty = useRef({ role: false, memory: false });
+  const dirty = useRef({ role: false, memory: false, time: false });
   const turns = thread.messages.length;
 
   useEffect(() => {
@@ -26,6 +26,8 @@ export function LeadHome({ thread }: { thread: Thread }) {
       .then((next) => {
         if (!live) return;
         setInfo(next);
+        setBriefing(next.briefing);
+        if (!dirty.current.time) setBriefTime(next.briefing.time);
         if (!dirty.current.role) setRole(next.role);
         if (!dirty.current.memory) setMemory(next.memory);
       })
@@ -76,6 +78,18 @@ export function LeadHome({ thread }: { thread: Thread }) {
     }
   }
 
+  async function saveBriefing(enabled: boolean, time: string) {
+    setError(null);
+    try {
+      const next = await window.sideboard.setLeadBriefing({ enabled, time });
+      dirty.current.time = false;
+      setBriefing(next);
+      setBriefTime(next.time);
+    } catch (err) {
+      fail(err);
+    }
+  }
+
   async function undo() {
     setError(null);
     try {
@@ -96,10 +110,42 @@ export function LeadHome({ thread }: { thread: Thread }) {
           type="button"
           className="child-chip"
           disabled={thread.status === 'running' || thread.status === 'queued'}
-          onClick={() => void window.sideboard.sendToThread(thread.id, BRIEF_PROMPT).catch(fail)}
+          onClick={() => {
+            if (briefing) void window.sideboard.sendToThread(thread.id, briefing.prompt).catch(fail);
+          }}
         >
           Brief me
         </button>
+        {briefing ? (
+          <span className="lead-briefing">
+            <button
+              type="button"
+              className={`settings-switch is-small${briefing.enabled ? ' on' : ''}`}
+              role="switch"
+              aria-checked={briefing.enabled}
+              aria-label="Brief me every morning"
+              title="A daily automation on this chat. It also shows in Automations."
+              onClick={() => void saveBriefing(!briefing.enabled, briefTime || briefing.time)}
+            >
+              <span className="settings-switch-knob" />
+            </button>
+            <span className="thread-meta">Every morning at</span>
+            <input
+              type="time"
+              className="lead-briefing-time"
+              aria-label="Briefing time"
+              value={briefTime}
+              onChange={(e) => {
+                dirty.current.time = true;
+                setBriefTime(e.target.value);
+              }}
+              onBlur={() => {
+                // Off: the time waits for the switch. On: moving it moves the automation.
+                if (briefing.enabled && briefTime && briefTime !== briefing.time) void saveBriefing(true, briefTime);
+              }}
+            />
+          </span>
+        ) : null}
         <button
           type="button"
           className={`child-chip${open ? ' active' : ''}`}
@@ -109,6 +155,7 @@ export function LeadHome({ thread }: { thread: Thread }) {
           Role &amp; memory
         </button>
       </div>
+      {error && !open ? <div className="settings-error lead-strip-error">{error}</div> : null}
       {open ? (
         <div className="lead-drawer">
           <label className="settings-hint" htmlFor="lead-role">

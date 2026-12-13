@@ -3,10 +3,13 @@ import {
   ensureLead,
   isGlobalRepoPath,
   leadAgentInfo,
+  leadHomeInfo,
   replaceLeadMemory,
   saveLeadRole,
   sendToLead,
+  setLeadBriefing,
   startOrchestration,
+  syncLeadBriefing,
   undoLeadMemory,
 } from '@sideboard-ai/core';
 
@@ -33,7 +36,20 @@ export function registerLeadIpc(): void {
   } catch {
     // No orchestrator-capable agent yet; the first send creates it.
   }
-  ipcMain.handle('getLeadAgent', () => leadAgentInfo());
+  try {
+    // The daily briefing follows the lead if it moved while the app was closed.
+    syncLeadBriefing();
+  } catch {
+    // Retried on every getLeadAgent.
+  }
+  // Also re-run whenever orchestration chats change (useLeadAgentId), which keeps the briefing on the live lead.
+  ipcMain.handle('getLeadAgent', () => leadHomeInfo());
+  ipcMain.handle('setLeadBriefing', (_e, input: { enabled?: unknown; time?: unknown }) =>
+    setLeadBriefing({
+      enabled: input?.enabled === true,
+      ...(typeof input?.time === 'string' ? { time: input.time } : {}),
+    }),
+  );
   ipcMain.handle('ensureLeadAgent', () => ensureLead());
   ipcMain.handle('setLeadRole', (_e, role: string) => saveLeadRole(String(role ?? '')));
   ipcMain.handle('setLeadMemory', (_e, text: string) => replaceLeadMemory(String(text ?? '')));

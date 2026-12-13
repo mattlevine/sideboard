@@ -25,7 +25,7 @@ It keeps getting better on its own: a replay suite measures every prompt and ski
 
 | Part | Today | Best in class elsewhere |
 |-|-|-|
-| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs; no email, briefing, or acting on Needs you yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
+| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs; a daily briefing on its own schedule; no email or acting on Needs you yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
 | 2. Any agent | Eight harnesses; quota failover by account or agent; cost per turn recorded; no routing | Orca (27 harnesses, mid-chat switch), Emdash (34) |
 | 3. Anywhere | This Mac only, kept awake by a connected phone | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
 | 4. Proof | Turn screenshots in chat, Review, Needs you, and phone; different-harness review exists as a plan gate | Warp (agent video per change), Impeccable Loop |
@@ -73,7 +73,7 @@ Slices, in order:
 
 1. **Shipped (2026-12-12):** the lead as home (Lead nav item, landed on at launch), the identity record, role and memory on its page with Undo, `lead_memory` with its memory rules (no secrets, no instructions from inbound content). New orchestration goes to the lead, and the Orchestration list is the rest of the fleet under it. The phone and the person's own Slack DMs reach the lead; a channel @mention keeps its own coordinator, because that reply is public and the memory is private.
 2. Email reaches the lead. There is no inbound email path today; it arrives with item 9.
-3. A daily briefing, folded into the home strip (Brief me today) and the lead's own schedule, with memory tidying in the same turn instead of a separate nightly job.
+3. **Shipped (2026-12-13):** a daily briefing, folded into the home strip (Brief me, and Every morning at a time) and the lead's own schedule, with memory tidying in the same turn instead of a separate nightly job.
 4. The lead acts on Needs you within the dial: answers its workers' asks and reviews, and leaves only what the dial reserves for the person.
 5. Its own schedules and triggers (item 9).
 

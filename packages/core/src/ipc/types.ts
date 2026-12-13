@@ -74,6 +74,7 @@ import type { ListIssuesOptions, ListIssuesResult } from '../integrations/issues
 import type { RelayAccountProvider } from '../relay/account-oauth.js';
 import type { RemoteAccountIpc } from './remote-account-api.js';
 import type { LeadAgentInfo, LeadMemoryResult } from '../store/lead-agent.js';
+import type { LeadBriefingInfo, LeadHomeInfo } from '../store/lead-briefing.js';
 /** Live status of the Brightsy cloud connect daemon in the desktop app. */
 export interface CloudConnectStatus {
   enabled: boolean;
@@ -380,8 +381,8 @@ export interface IpcApi
     attachments?: ThreadAttachment[];
   }): Promise<Thread>;
   ensureCloudCoordinator(agent: AgentKind): Promise<Thread>;
-  /** The lead agent: its live chat id (null until created), role, memory, and Undo state. */
-  getLeadAgent(): Promise<LeadAgentInfo>;
+  /** The lead agent: its live chat id (null until created), role, memory, Undo state, and daily briefing. */
+  getLeadAgent(): Promise<LeadHomeInfo>;
   /** Find or create the lead agent's chat. */
   ensureLeadAgent(): Promise<Thread>;
   /** Save the lead's role (trimmed, capped). Returns what was stored. */
@@ -390,6 +391,8 @@ export interface IpcApi
   setLeadMemory(text: string): Promise<LeadMemoryResult>;
   /** Restore the lead's memory from before its last change. */
   undoLeadMemory(): Promise<LeadAgentInfo>;
+  /** Turn the lead's daily briefing on or off, or move its time (`HH:mm`, local). */
+  setLeadBriefing(input: { enabled: boolean; time?: string }): Promise<LeadBriefingInfo>;
   stopThread(threadRef: string): Promise<Thread>;
   getDiff(
     threadRef: string,

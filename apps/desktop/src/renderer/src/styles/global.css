@@ -11635,6 +11635,42 @@ body:has(.update-banner) .team-toast-stack {
   min-width: 0;
 }
 
+.lead-briefing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.settings-switch.is-small {
+  width: 28px;
+  height: 16px;
+  margin-top: 0;
+}
+
+.settings-switch.is-small .settings-switch-knob {
+  width: 12px;
+  height: 12px;
+}
+
+.settings-switch.is-small.on .settings-switch-knob {
+  transform: translateX(12px);
+}
+
+.lead-briefing-time {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.lead-strip-error {
+  padding: 4px 16px;
+}
+
 .lead-drawer {
   display: grid;
   gap: 6px;

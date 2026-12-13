@@ -200,6 +200,7 @@ const api: IpcApi = {
   setLeadRole: (role) => ipcRenderer.invoke('setLeadRole', role),
   setLeadMemory: (text) => ipcRenderer.invoke('setLeadMemory', text),
   undoLeadMemory: () => ipcRenderer.invoke('undoLeadMemory'),
+  setLeadBriefing: (input) => ipcRenderer.invoke('setLeadBriefing', input),
   stopThread: (threadRef) => ipcRenderer.invoke('stopThread', threadRef),
   getDiff: (threadRef, opts) => ipcRenderer.invoke('getDiff', threadRef, opts),
   getWorktreeDirtyStat: (threadRef) =>

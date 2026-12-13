@@ -53,6 +53,16 @@ interface LeadEntry {
   role?: string;
   /** Which session last received role + memory in full (`leadTurnBlockFor`). */
   delivered?: { threadId: string; sessionId: string | null; hash: string };
+  /** The daily briefing automation (`lead-briefing.ts`) and the chat it was bound to. */
+  briefing?: LeadBriefingRecord | null;
+}
+
+/** Which automation is the lead's daily briefing. Found by id, never by its prompt or name. */
+export interface LeadBriefingRecord {
+  scheduleId: string;
+  threadId: string;
+  /** `HH:mm`. Kept so the briefing can be made again on a new lead chat. */
+  time?: string;
 }
 
 interface LeadRecordFile {
@@ -80,6 +90,18 @@ function writeLeadEntry(patch: Partial<LeadEntry>, leadId: string = DEFAULT_LEAD
   const leads = { ...(file.leads ?? {}) };
   leads[leadId] = { ...(leads[leadId] ?? {}), ...patch };
   writePrivateFile(leadRecordPath(), `${JSON.stringify({ ...file, leads }, null, 2)}\n`);
+}
+
+export function readLeadBriefingRecord(leadId: string = DEFAULT_LEAD_ID): LeadBriefingRecord | null {
+  const b = readLeadEntry(leadId).briefing;
+  return b && typeof b.scheduleId === 'string' && typeof b.threadId === 'string' ? b : null;
+}
+
+export function writeLeadBriefingRecord(
+  briefing: LeadBriefingRecord | null,
+  leadId: string = DEFAULT_LEAD_ID,
+): void {
+  writeLeadEntry({ briefing }, leadId);
 }
 
 // --- Which chat is the lead ------------------------------------------------
