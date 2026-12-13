@@ -121,7 +121,6 @@ Read 2026-11-22 unless noted.
 
 - GitHub Agent HQ and mission control, October 28, 2025 (read 2026-12-12): [Introducing Agent HQ](https://github.blog/news-insights/product-news/welcome-home-agents/).
 - Antigravity 2.0 desktop app (read 2026-12-12): [Antigravity overview](https://antigravity.google/docs/overview).
-
 - Conductor joining Meta, November 4, 2026: [announcement](https://www.conductor.build/announcement), [TechCrunch](https://techcrunch.com/2026/11/04/meta-acquires-ai-coding-startup-conductor/).
 - Conductor Cloud shutdown withdrawn, November 13, 2026: [changelog 0.94.2](https://www.conductor.build/changelog/0.94.2-conductor-is-back).
 - Conductor iOS remote control of local workspaces, October 23, 2026: [changelog 0.92.0](https://www.conductor.build/changelog/0.92.0-remote-control), [Remote control](https://www.conductor.build/docs/reference/remote-control).
