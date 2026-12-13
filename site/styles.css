@@ -226,9 +226,9 @@ h1, h2, h3, h4, p { text-wrap: pretty }
 }
 .hero h1 {
   position: relative;
-  max-width: 13.5em;
+  max-width: 18em;
   margin: 22px auto 0;
-  font-size: clamp(40px, 7.2vw, 76px);
+  font-size: clamp(38px, 5.6vw, 64px);
   line-height: 1.02;
   letter-spacing: -0.045em;
   font-weight: 700;
@@ -261,6 +261,7 @@ h1, h2, h3, h4, p { text-wrap: pretty }
   font-size: 13.5px;
 }
 .fine { font-size: 13px; color: var(--faint); margin-top: 14px }
+.hero h1 .h1-line { display: inline-block; text-wrap: balance }
 .hero .category {
   position: relative;
   margin-top: 28px;

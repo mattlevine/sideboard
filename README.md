@@ -1,12 +1,12 @@
 # Sideboard
 
-**Oversee more coding agents with less of your attention.**
+**Your agents orchestrate the work. You keep oversight without the overload.**
 
-For the coding agents on your Mac: Claude Code, Codex, OpenCode and Grok Build (formerly Cursor). A lead agent reads, checks, and triages the whole fleet, so you see only the decisions, with proof attached.
+Sideboard orchestrates the coding agents on your Mac: Claude Code, Codex, OpenCode and Grok Build (formerly Cursor). A lead agent plans the work, assigns it across the fleet, and checks every result, and you see the decisions, with proof attached.
 
-An agent development environment designed for cognitive ergonomics.
+An agent development environment built for orchestration and designed for cognitive ergonomics.
 
-Every agent you add is more to read: diffs, CI runs, review comments, and a worker saying it is done. Sideboard's lead agent does that reading and checking, so what reaches you is a decision with its evidence, not a stream of chats. You choose how much it settles alone.
+Orchestration multiplies what there is to follow: plans, sub-orchestrators, workspaces, diffs, CI runs, review comments, and workers saying they are done. Sideboard pairs every piece of the orchestration with the way you keep the whole effort in view, so you hold a clear picture of what the fleet is doing and only the decisions reach you.
 
 `TODO(person): number from real use` — how many agents one person oversees this way before it stops being calm.
 
@@ -14,13 +14,20 @@ It is open source (Apache-2.0), runs on Apple Silicon, and uses the agent subscr
 
 ## What you get
 
-1. **A lead agent that does the oversight** — it reads each worker's diff, checks a worker's "done" against CI and the code, triages what comes in, and brings you only what needs a decision
-2. **Needs you** — one list of what is waiting on you across every agent and workspace, with the reason, on the desktop and the phone
-3. **Proof** — before and after captures of the window under test, beside the change on the desktop and on the phone. Approve or Send back from either
-4. **Checked review findings** — a different agent reviews the change, the lead checks each blocking finding against the code, and only the ones that hold up go back to the worker
-5. **An autonomy dial** — per project, choose ask, allow, or never for merges, posts, deploys, and image uploads. Every kind starts at ask
-6. **Every harness, one fleet** — Claude Code, Codex, OpenCode, and Grok Build under the same lead, each task in its own git worktree, on one board from New to Merged
-7. **Reach it from anywhere** — pair the phone app from Settings → Remote, script it from the `sideboard` CLI, or connect any agent over MCP
+Each part of the orchestration comes with the way you keep oversight of it.
+
+| Your agents orchestrate | You keep the picture |
+|-|-|
+| **A lead agent** plans the work, assigns it across Claude Code, Codex, OpenCode, and Grok Build, follows up, and checks every result: the diff, and a worker's "done" against CI and the code | **Needs you**: one list of the decisions waiting on you, across the whole fleet, each with its reason |
+| **Sub-orchestrators** split a large goal, each with its own workspaces, reporting to the one that started it | **The board and the org chart** are the map of the orchestration: every orchestrator, its workspaces and agents, and where each one stands |
+| **Workspaces**, one per task in its own git worktree, with several agents on one checkout when that helps | **The board** runs New, Draft, Review, Approved, Merged, so the state of the whole effort is one glance |
+| **Plans** set the steps, the order, and the gates (a check command, CI green, an approving review), and run only after you agree | **The plan diagram** stays current as gates clear and steps start, so you approve the plan, not every step |
+| **Reviews** by a different agent than the one that wrote the change | **Verified review findings**: the lead checks each blocking finding against the code, and only the ones that hold up go back to the worker |
+| **Changes** to a UI, built and run by the worker | **Proof**: before and after captures of the window under test. Approve or Send back without running it |
+| **Schedules and triggers** (automations, follow-ups, GitHub, Slack, repo listeners) start work while you are away | **The phone**: Needs you, Proof, and the diff, so you follow the orchestration and answer from anywhere |
+| **Merges, posts, deploys, and image uploads** the orchestration could do on its own | **The autonomy dial**: per project, ask, allow, or never for each kind. Every kind starts at ask |
+
+You can also script it from the `sideboard` CLI, or connect any agent over MCP.
 
 `attach` drops you back into the same Claude Code (or Codex, OpenCode, Grok Build) session in your terminal, and `adopt` brings an existing worktree in — move in and out of Sideboard as you choose.
 
@@ -34,7 +41,7 @@ Run agents in isolated `thread/*` worktrees from the CLI, desktop, or MCP. A con
 
 ## Who it's for
 
-Fits if you run several coding agents at once and the bottleneck is you: reading their output, checking their claims, and deciding what ships. Sideboard takes the reading and the checking and leaves you the deciding, across whichever harnesses you use. Extra fit when the agent produces structured content or HTML that should sit next to the diff.
+Fits if you want your agents to orchestrate more of the work and the bottleneck is you: keeping track of the whole effort, checking their claims, and deciding what ships. Sideboard's agents plan, assign, and check across whichever harnesses you use, and you keep a clear picture of it and make the decisions. Extra fit when the agent produces structured content or HTML that should sit next to the diff.
 
 Use something else if you run one agent at a time and read every diff yourself (the harness on its own is simpler), or if you are not on an Apple Silicon Mac.
 
@@ -42,10 +49,11 @@ Peer-by-peer notes: [Compare](docs/COMPARE.md).
 
 ## Why it exists
 
-When Conductor started moving agent orchestration into a paid cloud, I built a local one. That was the start. Running more agents at once showed the real limit: not where they run, but how much of their work one person can follow before it stops being oversight. So Sideboard put a lead agent between the fleet and you, and built the rest around what should reach you and what should not.
+When Conductor started moving agent orchestration into a paid cloud, I built a local one. That was the start. Running more agents at once showed the real limit: not where they run, but how much of their work one person can follow before it stops being oversight. So Sideboard lets the agents orchestrate the work, a lead agent above them, and builds the rest around keeping your picture of that orchestration clear: what should reach you, and what should not.
 
 | Job | Typical tools | Sideboard |
 |-----|---------------|-----------|
+| Following an orchestrated effort | Open each agent's chat and piece it together | The board and the org chart: every orchestrator, workspace, and agent, and where each stands |
 | What reaches you | Every agent's chat, terminal, and notification | Needs you: the decisions waiting on you, each with its reason |
 | Who checks a worker's "done" | You, by reading the diff and the CI run | The lead reads the diff and checks the claim against CI and the code before it reaches you |
 | Review findings | Paste a bot's comments back to the agent | A different agent reviews. The lead checks each blocking finding against the code, and only the ones that hold go back |
