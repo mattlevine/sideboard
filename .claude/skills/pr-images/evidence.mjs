@@ -2,7 +2,8 @@
  * Before/after pairs from `computer_use capture`, for `upload.mjs evidence`.
  *
  * Mirrors core, which this plain node script cannot import:
- * the file name and pairing in `packages/core/src/computer-use/evidence.ts`.
+ * the file name and pairing in `packages/core/src/computer-use/evidence.ts`,
+ * and the pixel check (`visibleChange`) in `packages/core/src/computer-use/png.ts`.
  * `outbound-autonomy.test.ts` runs `upload.mjs evidence` against core's
  * `listEvidencePairs` to keep the two in step.
  */

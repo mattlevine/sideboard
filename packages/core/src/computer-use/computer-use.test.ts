@@ -1,8 +1,10 @@
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { listEvidencePairs } from './evidence.js';
+import { visibleChange } from './png.js';
 import {
   appleScriptString,
   COMPUTER_USE_DESCRIPTION,
@@ -44,6 +46,38 @@ function png(opts: { width: number; height: number; ppm?: number }): Buffer {
   }
   parts.push(chunk('IEND', Buffer.alloc(0)));
   return Buffer.concat(parts);
+}
+
+type Block = { x: number; y: number; w: number; h: number };
+
+/** A real 2× RGBA PNG: dark grey, with `block` painted blue. Decodable, so captures can be compared. */
+function pixelPng(width: number, height: number, ppm: number, block: Block | null): Buffer {
+  const row = (y: number) => {
+    const line = Buffer.alloc(width * 4 + 1);
+    for (let x = 0; x < width; x++) {
+      const inBlock = block && x >= block.x && x < block.x + block.w && y >= block.y && y < block.y + block.h;
+      line.set(inBlock ? [0, 120, 255, 255] : [30, 30, 30, 255], 1 + x * 4);
+    }
+    return line;
+  };
+  const plain = row(-1);
+  const rows: Buffer[] = [];
+  for (let y = 0; y < height; y++) rows.push(block && y >= block.y && y < block.y + block.h ? row(y) : plain);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  const phys = Buffer.alloc(9);
+  phys.writeUInt32BE(ppm, 0);
+  phys.writeUInt32BE(ppm, 4);
+  phys[8] = 1;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('pHYs', phys),
+    chunk('IDAT', deflateSync(Buffer.concat(rows))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
 function runner(): ComputerUseRunner & {
@@ -535,21 +569,23 @@ describe('capture (before/after evidence)', () => {
     const owners: string[] = [];
     const captured: Array<[number, string]> = [];
     const size = { width: 1200, height: 800 };
+    /** What the window shows: set `block` to change the UI between before and after. */
+    const look: { block: Block | null } = { block: null };
     fake.findWindow = vi.fn(async (owner: string) => {
       owners.push(owner);
       return found;
     });
     fake.captureWindow = vi.fn(async (w, file) => {
       captured.push([w.id, file]);
-      writeFileSync(file, png({ width: size.width * 2, height: size.height * 2, ppm: PPM_2X }));
+      writeFileSync(file, pixelPng(size.width * 2, size.height * 2, PPM_2X, look.block));
       return { pixelWidth: size.width * 2, pixelHeight: size.height * 2, scale: 2 };
     });
-    return { fake, owners, captured, size };
+    return { fake, owners, captured, size, look };
   }
 
   it('saves only the window, tagged, under .context/evidence, and pairs before with after', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'computer-use-'));
-    const { fake, owners, captured } = captureRunner();
+    const { fake, owners, captured, look } = captureRunner();
     const before = await performComputerUse({
       enabled: true,
       cwd,
@@ -567,6 +603,7 @@ describe('capture (before/after evidence)', () => {
       height: 800,
     });
     if (before.ok) expect(before.message).toMatch(/capture evidence after with label review-tab/);
+    look.block = { x: 100, y: 100, w: 240, h: 60 };
     const after = await performComputerUse({
       enabled: true,
       cwd,
@@ -588,7 +625,7 @@ describe('capture (before/after evidence)', () => {
 
   it('names the window and flags an after whose size differs from its before', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'computer-use-'));
-    const { fake, size } = captureRunner();
+    const { fake, size, look } = captureRunner();
     const capture = (evidence: string, now: number) =>
       performComputerUse({
         enabled: true,
@@ -603,6 +640,7 @@ describe('capture (before/after evidence)', () => {
       expect(before.message).toMatch(/^Saved only the Electron window "Sideboard" \(1200×800 pt\)/);
       expect(before.beforeSize).toBeUndefined();
     }
+    look.block = { x: 0, y: 0, w: 80, h: 24 };
     const same = await capture('after', 1765400001000);
     expect(same.ok && same.beforeSize).toBeUndefined();
     if (same.ok) expect(same.message).not.toMatch(/its before was/);
@@ -612,6 +650,42 @@ describe('capture (before/after evidence)', () => {
     if (resized.ok) {
       expect(resized.message).toMatch(/This after is 1000×800 pt but its before was 1200×800 pt/);
     }
+  });
+
+  it('does not save an after with no UI change: identical, or only a blinking caret', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'computer-use-'));
+    const { fake, look } = captureRunner();
+    const capture = (evidence: string, now: number) =>
+      performComputerUse({ enabled: true, cwd, input: { action: 'capture', evidence, label: 'card' }, runner: fake, now });
+    expect((await capture('before', 1765400000000)).ok).toBe(true);
+    const identical = await capture('after', 1765400001000);
+    expect(identical.ok).toBe(false);
+    if (!identical.ok) expect(identical.error).toMatch(/^No UI change: this after looks the same as the before of card/);
+    // A 2×37 px caret in the composer.
+    look.block = { x: 666, y: 1403, w: 2, h: 37 };
+    expect((await capture('after', 1765400002000)).ok).toBe(false);
+    const pairs = await listEvidencePairs(cwd);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]).toMatchObject({ label: 'card', after: null });
+    expect(existsSync(join(cwd, '.context/evidence/1765400002000-card-after.png'))).toBe(false);
+    // The change shows: now it is a pair.
+    look.block = { x: 40, y: 40, w: 300, h: 80 };
+    expect(await capture('after', 1765400003000)).toMatchObject({ ok: true, path: '.context/evidence/1765400003000-card-after.png' });
+    expect((await listEvidencePairs(cwd))[0]?.after?.at).toBe(1765400003000);
+  });
+
+  it('compares pixels: a caret is not a change, a badge, a 1px row, and a resize are', () => {
+    const base = pixelPng(200, 120, 1, null);
+    expect(visibleChange(base, pixelPng(200, 120, 1, null))?.changed).toBe(false);
+    expect(visibleChange(base, pixelPng(200, 120, 1, { x: 60, y: 40, w: 2, h: 37 }))).toEqual({
+      changed: false,
+      pixels: 74,
+      box: { x: 60, y: 40, width: 2, height: 37 },
+    });
+    expect(visibleChange(base, pixelPng(200, 120, 1, { x: 0, y: 0, w: 40, h: 12 }))?.changed).toBe(true);
+    expect(visibleChange(base, pixelPng(200, 120, 1, { x: 0, y: 50, w: 200, h: 1 }))?.changed).toBe(true);
+    expect(visibleChange(base, pixelPng(210, 120, 1, null))?.changed).toBe(true);
+    expect(visibleChange(png({ width: 10, height: 10 }), png({ width: 10, height: 11 }))).toBeNull();
   });
 
   it('flags an Electron window that runs from another worktree', async () => {
