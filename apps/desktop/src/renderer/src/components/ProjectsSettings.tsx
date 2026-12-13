@@ -2,23 +2,29 @@
  * Settings → Projects: the project list, one page per project, and its sub-nav.
  * Everything here applies to one repo; every other Settings page applies to all.
  * Overrides of the default show Changed with a reset (docs/system/conventions.md).
+ * The list page also holds the autonomy dial for all projects; a project row
+ * names where each value comes from (Changed, From a parent, From all projects).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProjectProfilePatch, PublicAppSettings, Workspace } from '@sideboard-ai/core';
 import {
   DEFAULT_OUTBOUND_POLICY,
   normalizeOutboundPolicy,
+  type OutboundPoliciesPatch,
   type OutboundPolicy,
 } from '@sideboard/outbound-autonomy';
 import {
-  OUTBOUND_DIAL_KINDS,
   OUTBOUND_DIAL_LABELS,
   OUTBOUND_POLICY_LABELS,
+  allProjectsDial,
+  allProjectsReset,
   dialAfter,
+  dialOrigin,
   ownProfile,
   projectDial,
   projectDialSummary,
   projectEnvPrefix,
+  projectSetsDial,
   samePath,
   type DialKind,
   type DialRow,
@@ -54,42 +60,60 @@ function projectNamer(projects: Workspace[]) {
 }
 
 /**
- * One dial row, showing what core enforces: this project's own choice (Changed),
- * a parent repo's (From …), or the default. A choice a save could not make take
- * effect (Ask over a parent's Allow; core does not store Ask) is disabled.
+ * The tag beside a dial row's label: Changed for a choice made on this page
+ * (`level`), or From … for a value inherited from a parent or all projects.
+ */
+function DialSourceTag({ row, level, nameOf }: { row: DialRow; level: DialLevel; nameOf: (key: string) => string }) {
+  if (row.source === level) {
+    return (
+      <span className="settings-override-tag" title="Changed from the default on this page">
+        Changed
+      </span>
+    );
+  }
+  const origin = dialOrigin(row, nameOf);
+  if (!origin) return null;
+  return (
+    <span className="settings-override-tag inherited" title={`Set ${origin.replace(/^from /, 'in ')}`}>
+      {origin.charAt(0).toUpperCase() + origin.slice(1)}
+    </span>
+  );
+}
+
+/** The page a dial card edits: one project (`own`) or all projects (`all`). */
+type DialLevel = Extract<DialRow['source'], 'own' | 'all'>;
+
+/**
+ * One dial row, showing what core enforces: a choice made on this page
+ * (Changed), a parent project's or all projects' (From …), or Ask. Reset
+ * clears this page's choice and names what then applies.
  */
 function OutboundPolicyField({
   row,
-  canPick,
+  level,
   resetTo,
   nameOf,
   busy,
   onChange,
 }: {
   row: DialRow;
-  canPick: (policy: OutboundPolicy) => boolean;
-  /** What a reset resolves to; null when this project has no choice of its own here. */
-  resetTo: DialRow | null;
+  level: DialLevel;
+  /** What a reset resolves to. */
+  resetTo: () => DialRow;
   nameOf: (key: string) => string;
   busy?: boolean;
-  /** A policy sets this kind; `null` clears this project's choice. */
+  /** A policy sets this kind; `null` clears this page's choice. */
   onChange: (policy: OutboundPolicy | null) => void;
 }) {
-  const { kind, policy, own, from } = row;
+  const { kind, policy } = row;
+  const reset = row.source === level ? resetTo() : null;
+  const resetOrigin = reset ? dialOrigin(reset, nameOf) : '';
   return (
     <div className="settings-dial-field">
       <label className="settings-field">
         <span className="settings-dial-label">
           {OUTBOUND_DIAL_LABELS[kind]}
-          {own ? (
-            <span className="settings-override-tag" title="This project's own choice">
-              Changed
-            </span>
-          ) : from && policy !== DEFAULT_OUTBOUND_POLICY ? (
-            <span className="settings-override-tag" title={`Set on ${from}`}>
-              From {nameOf(from)}
-            </span>
-          ) : null}
+          <DialSourceTag row={row} level={level} nameOf={nameOf} />
         </span>
         <select
           className="settings-post-policy"
@@ -100,29 +124,83 @@ function OutboundPolicyField({
             if (next) onChange(next);
           }}
         >
-          {POLICIES.map((value) => {
-            const blocked = value !== policy && !canPick(value);
-            return (
-              <option key={value} value={value} disabled={blocked}>
-                {OUTBOUND_POLICY_LABELS[value]}
-                {blocked && from ? ` (follows ${nameOf(from)})` : ''}
-              </option>
-            );
-          })}
+          {POLICIES.map((value) => (
+            <option key={value} value={value}>
+              {OUTBOUND_POLICY_LABELS[value]}
+            </option>
+          ))}
         </select>
       </label>
       <p className="settings-hint">
         {OUTBOUND_HINTS[kind][policy]}
-        {resetTo ? (
+        {reset ? (
           <>
             {' '}
             <button type="button" className="settings-link" disabled={busy} onClick={() => onChange(null)}>
-              Reset to {OUTBOUND_POLICY_LABELS[resetTo.policy]}
-              {resetTo.from ? ` (from ${nameOf(resetTo.from)})` : ''}
+              Reset to {OUTBOUND_POLICY_LABELS[reset.policy]}
+              {resetOrigin ? ` (${resetOrigin})` : ''}
             </button>
           </>
         ) : null}
       </p>
+    </div>
+  );
+}
+
+/**
+ * The autonomy dial card: a lead, Reset all when more than one kind is set on
+ * this page, and one row per kind.
+ */
+function AutonomyCard({
+  title = 'Autonomy',
+  lead,
+  rows,
+  level,
+  resetTo,
+  nameOf,
+  busy,
+  onSave,
+}: {
+  title?: string;
+  lead: ReactNode;
+  rows: DialRow[];
+  level: DialLevel;
+  resetTo: (kind: DialKind) => DialRow;
+  nameOf: (key: string) => string;
+  busy?: boolean;
+  onSave: (patch: OutboundPoliciesPatch) => void;
+}) {
+  const setHere = rows.filter((r) => r.source === level);
+  return (
+    <div className="settings-section settings-section-card">
+      <div className="settings-section-title">{title}</div>
+      <p className="settings-hint">
+        {lead}
+        {setHere.length > 1 ? (
+          <>
+            {' '}
+            <button
+              type="button"
+              className="settings-link"
+              disabled={busy}
+              onClick={() => onSave(Object.fromEntries(setHere.map((r) => [r.kind, null])))}
+            >
+              Reset all
+            </button>
+          </>
+        ) : null}
+      </p>
+      {rows.map((row) => (
+        <OutboundPolicyField
+          key={row.kind}
+          row={row}
+          level={level}
+          resetTo={() => resetTo(row.kind)}
+          nameOf={nameOf}
+          busy={busy}
+          onChange={(policy) => onSave({ [row.kind]: policy })}
+        />
+      ))}
     </div>
   );
 }
@@ -170,10 +248,9 @@ function ProjectPage({
   const profiles = settings.projects ?? {};
   const path = workspace.path;
   const profile = ownProfile(profiles, path);
-  const rows = projectDial(profiles, path);
-  const ownKinds = rows.filter((r) => r.own).map((r) => r.kind);
-  const clearAll = Object.fromEntries(ownKinds.map((kind) => [kind, null]));
-  const inheritedFrom = rows[0]?.from ?? null;
+  const defaults = settings.defaults?.outbound;
+  const rows = projectDial(profiles, path, defaults);
+  const parent = rows.find((r) => r.from)?.from ?? null;
   const accountNotes = settings.defaults?.notes ?? '';
   const notes = useBlurDraft(profile?.notes ?? '', (next) => onSave({ notes: next || null }));
   const reviewLabel = useBlurDraft(profile?.reviewLabel ?? '', (next) =>
@@ -184,42 +261,21 @@ function ProjectPage({
       <p className="settings-lead settings-project-path" title={workspace.path}>
         {workspace.path}
       </p>
-      <div className="settings-section settings-section-card">
-        <div className="settings-section-title">Autonomy</div>
-        <p className="settings-hint">
-          What agents in this project may do without asking. Every project starts at {DEFAULT_LABEL}.
-          {inheritedFrom ? (
-            <>
-              {' '}This repo is inside {nameOf(inheritedFrom)} and follows its choices until you
-              change a setting here; then a kind not set here asks first.
-            </>
-          ) : null}
-          {ownKinds.length > 1 ? (
-            <>
-              {' '}
-              <button
-                type="button"
-                className="settings-link"
-                disabled={busy}
-                onClick={() => onSave({ outbound: clearAll })}
-              >
-                Reset all
-              </button>
-            </>
-          ) : null}
-        </p>
-        {rows.map((row) => (
-          <OutboundPolicyField
-            key={row.kind}
-            row={row}
-            canPick={(policy) => dialAfter(profiles, path, { [row.kind]: policy }, row.kind).policy === policy}
-            resetTo={row.own ? dialAfter(profiles, path, { [row.kind]: null }, row.kind) : null}
-            nameOf={nameOf}
-            busy={busy}
-            onChange={(policy) => onSave({ outbound: { [row.kind]: policy } })}
-          />
-        ))}
-      </div>
+      <AutonomyCard
+        lead={
+          <>
+            What agents in this project may do without asking. A kind not changed here follows{' '}
+            {parent ? <>{nameOf(parent)}, which this repo is inside, then </> : null}
+            All projects.
+          </>
+        }
+        rows={rows}
+        level="own"
+        resetTo={(kind) => dialAfter(profiles, path, { [kind]: null }, kind, defaults)}
+        nameOf={nameOf}
+        busy={busy}
+        onSave={(outbound) => onSave({ outbound })}
+      />
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">Project context</div>
         <p className="settings-hint">
@@ -305,6 +361,7 @@ export function ProjectsSettings({
   busy,
   onOpenProject,
   onSave,
+  onSaveDefaults,
   onOpenNav,
 }: {
   settings: PublicAppSettings;
@@ -318,9 +375,12 @@ export function ProjectsSettings({
   busy?: boolean;
   onOpenProject: (path: string) => void;
   onSave: (repoPath: string, patch: ProjectProfilePatch) => void;
+  /** Save the autonomy dial for all projects (`defaults.outbound`). */
+  onSaveDefaults: (outbound: OutboundPoliciesPatch) => void;
   onOpenNav: (nav: 'agents' | 'environment') => void;
 }) {
   const nameOf = projectNamer(projects);
+  const defaults = settings.defaults?.outbound;
   if (!loaded) {
     return (
       <div className="settings-body">
@@ -344,7 +404,23 @@ export function ProjectsSettings({
   }
   return (
     <div className="settings-body">
-      <p className="settings-lead">
+      <AutonomyCard
+        title="Autonomy for all projects"
+        lead={
+          <>
+            What agents may do without asking, in every project. A project’s own choice wins. Every
+            kind starts at {DEFAULT_LABEL}; Allow here lets agents in all projects act without asking.
+          </>
+        }
+        rows={allProjectsDial(defaults)}
+        level="all"
+        resetTo={(kind) => allProjectsReset(defaults, kind)}
+        nameOf={nameOf}
+        busy={busy}
+        onSave={onSaveDefaults}
+      />
+      <div className="settings-section-title settings-project-list-title">Projects</div>
+      <p className="settings-hint settings-project-list-hint">
         Each project can change its autonomy, context, and review label, and names its own env
         keys. Every other page in Settings applies to all projects.
       </p>
@@ -353,7 +429,7 @@ export function ProjectsSettings({
       ) : (
         <div className="settings-project-list">
           {projects.map((ws) => {
-            const rows = projectDial(settings.projects ?? {}, ws.path);
+            const rows = projectDial(settings.projects ?? {}, ws.path, defaults);
             const changed = rows.some((r) => r.policy !== DEFAULT_OUTBOUND_POLICY);
             return (
               <button
@@ -380,7 +456,7 @@ export function ProjectsSettings({
   );
 }
 
-/** Settings nav: Projects, then one row per project (a dot when its autonomy differs). */
+/** Settings nav: Projects, then one row per project (a dot when it or a parent sets its autonomy). */
 export function ProjectsSettingsNav({
   open,
   settings,
@@ -416,10 +492,8 @@ export function ProjectsSettingsNav({
               onClick={() => onOpenProject(ws.path)}
             >
               <span className="settings-nav-sub-label">{ws.name}</span>
-              {projectDial(settings.projects ?? {}, ws.path).some(
-                (r) => r.policy !== DEFAULT_OUTBOUND_POLICY,
-              ) ? (
-                <span className="settings-dot changed" title="Autonomy differs from the default" />
+              {projectSetsDial(projectDial(settings.projects ?? {}, ws.path)) ? (
+                <span className="settings-dot changed" title="Autonomy set for this project or a parent project" />
               ) : null}
             </button>
           ))}

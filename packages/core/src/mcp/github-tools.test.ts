@@ -21,7 +21,8 @@ describe('comment tools post through the post setting', () => {
   const settings = (posts: Record<string, OutboundPolicy>) =>
     ({
       projects: Object.fromEntries(Object.entries(posts).map(([path, post]) => [path, { outbound: { post } }])),
-    }) as Pick<AppSettings, 'projects'>;
+      defaults: {},
+    }) as Pick<AppSettings, 'projects' | 'defaults'>;
   const call = (send: () => Promise<unknown>, posts: Record<string, OutboundPolicy> = {}, repoPath?: string) =>
     postCommentThroughGate(comment, send, { thread, settings: settings(posts), home, repoPath }).then(json);
 

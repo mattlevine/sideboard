@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listEvidencePairs } from '../computer-use/evidence.js';
@@ -14,7 +15,9 @@ import {
   outboundDraftAskKind,
   normalizeOutboundPolicies,
   outboundDraftLookup,
+  resolveOutboundPolicy,
   strictestOutboundPolicy,
+  type OutboundPolicies,
   type PostDraftAskQuestion,
 } from './outbound-autonomy.js';
 import {
@@ -30,6 +33,7 @@ import {
 
 const POST_MJS = resolve(__dirname, '../../../../.claude/skills/announce-on-x/post.mjs');
 const UPLOAD_MJS = resolve(__dirname, '../../../../.claude/skills/pr-images/upload.mjs');
+const GATE_MJS = resolve(__dirname, '../../../../scripts/outbound-gate.mjs');
 
 const postDraftsPath = (home?: string) => outboundDraftsPath('post', home);
 const readPostDrafts = (path: string) => readOutboundDrafts('post', path);
@@ -103,11 +107,45 @@ describe('outbound autonomy setting', () => {
     expect(reset.projects['/repo/app']).toBeUndefined();
     expect(mod.resolveProjectOutboundPolicy('post', '/repo/app')).toBe('ask');
 
-    // Ask is the default, so it is not written; unknown kinds and values are dropped.
+    // A project stores Ask (it can hold under an Allow above); all projects drop it.
+    // Unknown kinds and values are dropped.
     expect(normalizeOutboundPolicies({ post: 'ask', merge: 'allow', ship: 'allow', deploy: 'sometimes' })).toEqual({
+      post: 'ask',
       merge: 'allow',
     });
-    expect(normalizeOutboundPolicies({ post: 'ask' })).toBeUndefined();
+    expect(normalizeOutboundPolicies({ post: 'ask' }, { dropAsk: true })).toBeUndefined();
+  });
+
+  it('applies the all-projects default where no project sets the kind', async () => {
+    const mod = await import('./app-settings.js');
+    const saved = mod.updateDefaultsSettings({ outbound: { image: 'allow' } });
+    expect(saved.defaults.outbound).toEqual({ image: 'allow' });
+    expect(mod.resolveProjectOutboundPolicy('image', '/repo/app')).toBe('allow');
+    expect(mod.resolveProjectOutboundPolicy('image', null)).toBe('allow');
+    expect(mod.resolveProjectOutboundPolicy('merge', '/repo/app')).toBe('ask');
+
+    // A project's own Ask holds under the global Allow; a reset returns to it.
+    mod.updateProjectProfileSettings('/repo/app', { outbound: { image: 'ask' } });
+    expect(mod.loadAppSettings().projects['/repo/app']).toEqual({ outbound: { image: 'ask' } });
+    expect(mod.resolveProjectOutboundPolicy('image', '/repo/app')).toBe('ask');
+    expect(mod.resolveProjectOutboundPolicy('image', '/repo/other')).toBe('allow');
+    mod.updateProjectProfileSettings('/repo/app', { outbound: { image: null } });
+    expect(mod.resolveProjectOutboundPolicy('image', '/repo/app')).toBe('allow');
+
+    // Ask for all projects is the fallback: not written, same as a reset.
+    expect(mod.updateDefaultsSettings({ outbound: { image: 'ask' } }).defaults.outbound).toBeUndefined();
+    expect(mod.resolveProjectOutboundPolicy('image', '/repo/app')).toBe('ask');
+  });
+
+  it('a nested repo follows its parent for each kind it does not set', async () => {
+    const mod = await import('./app-settings.js');
+    mod.updateDefaultsSettings({ outbound: { post: 'allow' } });
+    mod.updateProjectProfileSettings('/repo/mono', { outbound: { merge: 'allow', post: 'never' } });
+    mod.updateProjectProfileSettings('/repo/mono/web', { notes: 'web', outbound: { image: 'never' } });
+    expect(mod.resolveProjectOutboundPolicy('image', '/repo/mono/web')).toBe('never');
+    expect(mod.resolveProjectOutboundPolicy('merge', '/repo/mono/web')).toBe('allow');
+    expect(mod.resolveProjectOutboundPolicy('post', '/repo/mono/web')).toBe('never');
+    expect(mod.resolveProjectOutboundPolicy('post', '/repo/solo')).toBe('allow');
   });
 
   it('keeps notes and review label when the post setting changes', async () => {
@@ -400,9 +438,10 @@ describe('upload.mjs follows the setting', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  function setPolicy(policy: string | null) {
+  function setPolicy(policy: string | null, allProjects?: string) {
     const projects = policy ? { [project]: { outbound: { image: policy } } } : {};
-    writeFileSync(join(home, 'app', 'settings.json'), JSON.stringify({ projects }));
+    const defaults = allProjects ? { outbound: { image: allProjects } } : {};
+    writeFileSync(join(home, 'app', 'settings.json'), JSON.stringify({ projects, defaults }));
   }
 
   function run(...args: string[]) {
@@ -476,6 +515,16 @@ describe('upload.mjs follows the setting', () => {
     const out = run('upload', '--pr', '53', '--caption', 'Allowed.', '--image', shot, '--dry-run');
     expect(out.code).toBe(0);
     expect(out.json).toMatchObject({ dryRun: true, policy: 'allow', wouldUpload: [join(project, shot)] });
+  });
+
+  it('follows an all-projects Allow, and a project Ask holds under it', () => {
+    setPolicy(null, 'allow');
+    const allowed = run('upload', '--pr', '56', '--caption', 'All projects.', '--image', shot, '--dry-run');
+    expect(allowed.code).toBe(0);
+    expect(allowed.json).toMatchObject({ dryRun: true, policy: 'allow' });
+    setPolicy('ask', 'allow');
+    const waiting = run('upload', '--pr', '56', '--caption', 'All projects.', '--image', shot, '--dry-run');
+    expect(waiting.code).toBe(5);
   });
 
   it('never skips and does not draft', () => {
@@ -758,6 +807,40 @@ describe('PR and issue comments follow the post setting', () => {
   it('a quoted span the person typed does not post anything', () => {
     // There is no typed-comment shortcut: under ask every comment waits for Post.
     expect(gate('ask', { ...gh, body: 'X' }).action).toBe('ask');
+  });
+});
+
+describe('outbound-gate.mjs resolves the dial like core', () => {
+  it('matches resolveOutboundPolicy for every project, parent, and all-projects mix', async () => {
+    const gate = (await import(pathToFileURL(GATE_MJS).href)) as {
+      outboundPolicyFrom: (settings: unknown, projectPath: string, kind: string) => string;
+    };
+    const projectFixtures: Array<Record<string, { notes?: string; outbound?: Record<string, string> }>> = [
+      {},
+      { '/r/mono': { outbound: { merge: 'allow', post: 'never' } } },
+      { '/r/mono': { outbound: { image: 'allow' } }, '/r/mono/web': { outbound: { image: 'ask' } } },
+      { '/r/mono': { outbound: { post: 'allow' } }, '/r/mono/web': { notes: 'x' } },
+      { '/r/mono': { outbound: { deploy: 'never' } }, '/r/mono/web': { outbound: { merge: 'never' } }, '/r/mono/web/app': {} },
+      { '/r/mono/': { outbound: { image: 'bogus' } } },
+    ];
+    const defaultFixtures = [undefined, { image: 'allow' }, { merge: 'never', post: 'allow', deploy: 'allow' }];
+    const paths = ['/r/mono', '/r/mono/', '/r/mono/web', '/r/mono/web/app', '/r/monorepo', '/r/other', ''];
+    for (const projects of projectFixtures) {
+      for (const outbound of defaultFixtures) {
+        for (const path of paths) {
+          for (const kind of OUTBOUND_KINDS) {
+            const settings = { projects, defaults: outbound ? { outbound } : {} };
+            const core = resolveOutboundPolicy(
+              projects as Record<string, { outbound?: OutboundPolicies }>,
+              outbound as OutboundPolicies | undefined,
+              path,
+              kind,
+            ).policy;
+            expect(gate.outboundPolicyFrom(settings, path, kind), `${JSON.stringify(settings)} ${path} ${kind}`).toBe(core);
+          }
+        }
+      }
+    }
   });
 });
 
