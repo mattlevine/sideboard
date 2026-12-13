@@ -76,6 +76,9 @@ function chatKey(row: PhoneChatSummary): string {
     row.depth ?? '',
     (row.earlierIds ?? []).join(','),
     row.org ? `${row.org.workspaces}/${row.org.orchestrators}/${row.org.urgency}` : '',
+    // The Lead row: its label and the role line (a Settings role edit changes only this).
+    row.lead ? '1' : '0',
+    row.role ?? '',
   ].join('\t');
 }
 
@@ -133,6 +136,13 @@ function isRunningChat(
   );
 }
 
+/** App-data files the phone list reads: workspaces, settings, and the Lead record (who the Lead is, its role). */
+const PHONE_BOARD_DATA_FILES = new Set(['workspaces.json', 'removed-workspaces.json', 'settings.json', 'lead-agent.json']);
+
+export function isPhoneBoardDataFile(path: string): boolean {
+  return PHONE_BOARD_DATA_FILES.has(basename(path));
+}
+
 /** Thread records and the workspace list. Live/setup sidecars are not records. */
 export function subscribePhoneBoard(notify: () => void): () => void {
   const threads = watch(threadsDir(), { ignoreInitial: true, depth: 0 });
@@ -147,9 +157,7 @@ export function subscribePhoneBoard(notify: () => void): () => void {
 
   const data = watch(appDataDir(), { ignoreInitial: true, depth: 0 });
   const onData = (changed: string) => {
-    const name = basename(changed);
-    if (name !== 'workspaces.json' && name !== 'removed-workspaces.json' && name !== 'settings.json') return;
-    notify();
+    if (isPhoneBoardDataFile(changed)) notify();
   };
   data.on('add', onData);
   data.on('change', onData);

@@ -19,8 +19,8 @@ import type { RemoteAskQuestion } from './protocol.js';
 import { phoneListAsk, type PhoneListAsk } from './phone-list-ask.js';
 import { loadAppSettings, resolveProjectReviewLabel } from '../store/app-settings.js';
 import { isGlobalThread } from '../store/global-workspace.js';
-import { phoneChainTip, phoneOrgRows, type PhoneOrgFields } from './phone-org-rows.js';
-import { phoneLeadFieldsFor, phoneLeadFirst, type PhoneLeadFields } from './phone-lead.js';
+import { phoneChainTip, type PhoneOrgFields } from './phone-org-rows.js';
+import { phoneLeadOrgRows, type PhoneLeadFields } from './phone-lead.js';
 import { findThreadByRef, listThreads, readThread } from '../store/thread-store.js';
 import { isRemovedWorkspace, listWorkspaces } from '../store/workspaces.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
@@ -276,6 +276,8 @@ export interface PhoneSidebar {
   reviews?: PhoneReviewPr[];
   reviewsError?: string;
   reviewsReady?: boolean;
+  /** This Mac marks the Lead row (`phone-lead.ts`), so a list without one means no Lead yet. */
+  leadSupported?: true;
 }
 
 export type PhoneControlReply =
@@ -617,7 +619,7 @@ function isProjectPath(path: string): boolean {
 
 /** Global orchestration chats in org-tree order (`phone-org-rows.ts`), the Lead first (`phone-lead.ts`). */
 export function listPhoneChats(threads: readonly Thread[] = listThreads({ includeArchived: true })): PhoneChatSummary[] {
-  return phoneLeadFirst(phoneOrgRows(threads), threads).map(({ thread, ...org }) => ({ ...summarize(thread), ...org }));
+  return phoneLeadOrgRows(threads).map(({ thread, ...org }) => ({ ...summarize(thread), ...org }));
 }
 
 /** Same two sections as the desktop sidebar. */
@@ -657,6 +659,7 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
   return {
     orchestration: listPhoneChats(everything),
     projects,
+    leadSupported: true,
     defaults: phoneAccountDefaults(),
     ...phoneReviewPrFields(),
   };
@@ -738,7 +741,8 @@ export function phoneTurnAttachments(draft: {
 export function openedFrom(thread: Thread, place: PhonePlace): PhoneOpened {
   const fresh = readThread(thread.id) ?? thread;
   return {
-    chat: { ...summarize(fresh), ...(isGlobalThread(fresh) ? phoneLeadFieldsFor(fresh) : {}) },
+    // An orchestration chat opens as its list row (org nesting, Lead mark), so the phone has nothing to carry over.
+    chat: (isGlobalThread(fresh) && listPhoneChats().find((row) => row.id === fresh.id)) || summarize(fresh),
     messages: listPhoneMessages(fresh),
     place,
     options: phoneComposerOptions(fresh),

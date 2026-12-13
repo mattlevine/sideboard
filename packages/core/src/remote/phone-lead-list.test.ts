@@ -30,17 +30,44 @@ describe('phone Lead list (apps/mobile)', () => {
     expect(phoneUpsertOrchestration(rows, row('b')).map((r) => r.id)).toEqual(['lead', 'b', 'a']);
   });
 
-  it('keeps the Lead label and role when a reply for its chat leaves them out', () => {
+  it('takes the opened row as the Mac sent it, so a cleared role clears', () => {
     const rows = [row('lead', { lead: true, role: 'Ship it' }), row('a')];
-    const [first] = phoneUpsertOrchestration(rows, row('lead', { title: 'Lead' }));
-    expect(first).toMatchObject({ id: 'lead', lead: true, role: 'Ship it' });
+    const [first] = phoneUpsertOrchestration(rows, row('lead', { lead: true }));
+    expect(first).toEqual(row('lead', { lead: true }));
   });
 
-  it('says there is no Lead yet only on the unfiltered list', () => {
-    expect(phoneNoLeadYet([], '')).toBe(true);
-    expect(phoneNoLeadYet([row('a')], '')).toBe(true);
-    expect(phoneNoLeadYet([row('lead', { lead: true })], '')).toBe(false);
-    expect(phoneNoLeadYet([], 'docs')).toBe(false);
+  it('says there is no Lead yet only when a new Mac lists none and the list is unfiltered', () => {
+    expect(phoneNoLeadYet([], '', true)).toBe(true);
+    expect(phoneNoLeadYet([row('a')], '', true)).toBe(true);
+    expect(phoneNoLeadYet([row('lead', { lead: true })], '', true)).toBe(false);
+    expect(phoneNoLeadYet([], 'docs', true)).toBe(false);
+  });
+
+  it('never says there is no Lead on an older Mac, which does not mark the Lead row', () => {
+    // A v0.1.387 Mac has a Lead but sends no `lead` / `role` / `leadSupported`.
+    expect(phoneNoLeadYet([row('the-lead', { title: 'Lead' }), row('a')], '', false)).toBe(false);
+    expect(phoneNoLeadYet([], '', false)).toBe(false);
+  });
+
+  it('keeps a report under its own orchestrator when that orchestrator is opened above the Lead', () => {
+    // After opening Other: [Other, Lead, Report→Other] must not become [Lead, Report, Other].
+    const rows = [row('other'), row('lead', { lead: true }), row('report', { reportsTo: 'other' })];
+    expect(phoneLeadFirst(rows).map((r) => r.id)).toEqual(['lead', 'other', 'report']);
+    const listed = [row('lead', { lead: true }), row('sub', { reportsTo: 'lead' }), row('x'), row('other'), row('report', { reportsTo: 'other' })];
+    const opened = phoneUpsertOrchestration(listed, row('other'));
+    expect(opened.map((r) => r.id)).toEqual(['lead', 'sub', 'other', 'report', 'x']);
+  });
+
+  it('takes the Lead block by reportsTo ancestry, not by position', () => {
+    const rows = [row('lead', { lead: true }), row('a'), row('deep', { reportsTo: 'sub' }), row('sub', { reportsTo: 'lead' })];
+    expect(phoneLeadFirst(rows).map((r) => r.id)).toEqual(['lead', 'deep', 'sub', 'a']);
+  });
+
+  it('moves an opened sub-orchestrator with the tree it belongs to, keeping its nesting', () => {
+    const listed = [row('lead', { lead: true }), row('x'), row('top'), row('mid', { reportsTo: 'top' })];
+    const opened = phoneUpsertOrchestration(listed, row('mid', { reportsTo: 'top' }));
+    expect(opened.map((r) => r.id)).toEqual(['lead', 'top', 'mid', 'x']);
+    expect(opened.find((r) => r.id === 'mid')?.reportsTo).toBe('top');
   });
 
   it('finds the Lead by "lead" and by its role', () => {

@@ -54,13 +54,13 @@ import {
   type PhoneChat,
   type PhoneHistoryChat,
   confirmArchive,
-  phonePrBadge,
   StreamStatus,
 } from './phone-chrome';
 import { ChatFindBar, MessageTextTool } from './chat-find';
 import { currentLocalIndex, findBubbleSearchHits, nextChatSearchIndex, seedChatSearchQuery } from './chat-search';
 import { filterPhoneOrchestration, filterPhoneProjects, phoneOrchestrationVisible, phoneSidebarChatIds, phoneTagChoices, togglePhoneTagFilter } from './sidebar-filter';
 import { phoneChatTitle, phoneUpsertOrchestration } from './phone-lead';
+import { phoneSidebarPayload } from './phone-sidebar-payload';
 import { palette, styles } from './styles';
 import { hostedPushRelay, usePhonePush } from './push';
 import { parseServer } from './server-message';
@@ -86,7 +86,7 @@ type PhonePlace =
   | { kind: 'orchestration' }
   | { kind: 'project'; repoPath: string; worktree: string };
 type PhoneControl =
-  | { op: 'sidebar'; orchestration: PhoneChat[]; projects: PhoneProject[]; defaults?: PhoneAccountDefaults; reviews?: PhoneReviewPr[]; reviewsError?: string; reviewsReady?: boolean }
+  | { op: 'sidebar'; orchestration: PhoneChat[]; projects: PhoneProject[]; defaults?: PhoneAccountDefaults; reviews?: PhoneReviewPr[]; reviewsError?: string; reviewsReady?: boolean; leadSupported?: boolean }
   | {
       op: 'history';
       chats: PhoneHistoryChat[];
@@ -167,6 +167,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('loading');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [orchestration, setOrchestration] = useState<PhoneChat[]>([]);
+  const [leadSupported, setLeadSupported] = useState(false);
   const [projects, setProjects] = useState<PhoneProject[]>([]);
   const [reviewInbox, setReviewInbox] = useState<{ reviews: PhoneReviewPr[]; error: string | null; ready: boolean }>({ reviews: [], error: null, ready: false });
   const [pendingReview, setPendingReview] = useState<string | null>(null);
@@ -422,22 +423,10 @@ export default function App() {
       return;
     }
     if (control.op === 'sidebar') {
-      const nextOrchestration = Array.isArray(control.orchestration)
-        ? control.orchestration.filter((row) => row?.id && row.title)
-        : [];
-      const nextProjects = Array.isArray(control.projects)
-        ? control.projects
-            .filter((project) => project?.name && Array.isArray(project.worktrees))
-            .map((project) => ({
-              ...project,
-              worktrees: project.worktrees.map((worktree) => ({
-                ...worktree,
-                badge: phonePrBadge(worktree?.badge),
-              })),
-            }))
-        : [];
+      const { orchestration: nextOrchestration, projects: nextProjects, leadSupported: hasLead } = phoneSidebarPayload(control);
       setOrchestration(nextOrchestration);
       setProjects(nextProjects);
+      setLeadSupported(hasLead);
       const inbox = parsePhoneReviews(control);
       if (inbox) setReviewInbox(inbox);
       if (control.defaults?.orchestration && control.defaults.worktree) {
@@ -1353,6 +1342,7 @@ export default function App() {
         error={error}
         showOrchestration={showOrchestration}
         orchestration={visibleOrchestration}
+        leadSupported={leadSupported}
         pendingAdd={pendingAdd}
         filterOpen={filterOpen}
         onToggleFilter={() => setFilterOpen((open) => !open)}

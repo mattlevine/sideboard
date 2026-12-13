@@ -74,12 +74,16 @@ describe('phone Lead row', () => {
     expect(first && 'role' in first).toBe(false);
   });
 
-  it('marks the Lead when the phone opens it, and only the Lead', () => {
+  it('opens an orchestration chat as its list row: Lead mark, role, and nesting', () => {
     const lead = ensureLeadAgent(createGlobalChat);
     saveLeadRole('Triage first.');
     const other = orch('Release');
+    const sub = orch('Notes', { parentThreadId: other.id, subOrchestrator: true });
     expect(openPhoneChat(lead.id)?.chat).toMatchObject({ lead: true, role: 'Triage first.' });
     expect(openPhoneChat(other.id)?.chat.lead).toBeUndefined();
+    expect(openPhoneChat(sub.id)?.chat).toMatchObject({ reportsTo: other.id, depth: 1 });
+    saveLeadRole('');
+    expect(openPhoneChat(lead.id)?.chat.role).toBeUndefined();
   });
 
   it('keeps the role to one short line', () => {

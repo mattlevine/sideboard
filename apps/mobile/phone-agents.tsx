@@ -62,6 +62,7 @@ export function PhoneAgentsScreen({
   error,
   showOrchestration,
   orchestration,
+  leadSupported,
   pendingAdd,
   filterOpen,
   onToggleFilter,
@@ -93,6 +94,8 @@ export function PhoneAgentsScreen({
   error: string | null;
   showOrchestration: boolean;
   orchestration: PhoneChat[];
+  /** The Mac sends Lead rows (an older Mac does not), so "No Lead yet" can be true. */
+  leadSupported: boolean;
   pendingAdd: string | null;
   filterOpen: boolean;
   onToggleFilter: () => void;
@@ -197,7 +200,7 @@ export function PhoneAgentsScreen({
                 onPress={() => onOpenCreate({ kind: 'orchestration' })}
               />
             </View>
-            {phoneNoLeadYet(orchestration, query) ? (
+            {phoneNoLeadYet(orchestration, query, leadSupported) ? (
               <Text style={styles.meta}>No Lead yet. Tap + and your first goal starts it.</Text>
             ) : null}
             {orchestration.map((chat) => (

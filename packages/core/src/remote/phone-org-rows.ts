@@ -39,9 +39,13 @@ function orgRollupField(node: OrgTreeNode): Pick<PhoneOrgFields, 'org'> {
 
 /**
  * Live Global chats in list order with their org fields. Top-level rows and
- * siblings: newest activity first.
+ * siblings: newest activity first, except `firstId` (the Lead), which leads
+ * the top level with its subtree under it.
  */
-export function phoneOrgRows(threads: readonly Thread[] = allThreads()): Array<{ thread: Thread } & PhoneOrgFields> {
+export function phoneOrgRows(
+  threads: readonly Thread[] = allThreads(),
+  firstId?: string,
+): Array<{ thread: Thread } & PhoneOrgFields> {
   const nodeOf = new Map<string, OrgTreeNode>();
   for (const node of flattenOrgTree(buildOrgTree(threads))) nodeOf.set(node.id, node);
   const hidden = new Set<string>();
@@ -53,6 +57,7 @@ export function phoneOrgRows(threads: readonly Thread[] = allThreads()): Array<{
     return parent && listed.has(parent) ? parent : null;
   };
   const newest = (a: Thread, b: Thread) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0);
+  const order = (a: Thread, b: Thread) => Number(b.id === firstId) - Number(a.id === firstId) || newest(a, b);
   const children = new Map<string | null, Thread[]>();
   for (const t of rows) {
     const key = parentOf(t);
@@ -60,7 +65,7 @@ export function phoneOrgRows(threads: readonly Thread[] = allThreads()): Array<{
   }
   const out: Array<{ thread: Thread } & PhoneOrgFields> = [];
   const walk = (parent: string | null, depth: number) => {
-    for (const t of (children.get(parent) ?? []).sort(newest)) {
+    for (const t of (children.get(parent) ?? []).sort(order)) {
       const node = nodeOf.get(t.id);
       const earlier = node ? node.chainIds.filter((id) => id !== t.id) : [];
       out.push({
