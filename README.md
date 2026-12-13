@@ -1,12 +1,12 @@
 # Sideboard
 
-**Your agents orchestrate the work. You keep oversight without the overload.**
+**Oversee more coding agents with less of your attention.**
 
-Sideboard orchestrates the coding agents on your Mac: Claude Code, Codex, OpenCode and Grok Build (formerly Cursor). A lead agent plans the work, assigns it across the fleet, and checks every result, and you see the decisions, with proof attached.
+A lead agent orchestrates the coding agents on your Mac (Claude Code, Codex, OpenCode and Grok Build, formerly Cursor) and checks every result, so you see only the decisions, with proof attached.
 
-An agent development environment built for orchestration and designed for cognitive ergonomics.
+An agent development environment designed for cognitive ergonomics.
 
-Orchestration multiplies what there is to follow: plans, sub-orchestrators, workspaces, diffs, CI runs, review comments, and workers saying they are done. Sideboard pairs every piece of the orchestration with the way you keep the whole effort in view, so you hold a clear picture of what the fleet is doing and only the decisions reach you.
+Orchestration multiplies what there is to follow: plans, sub-orchestrators, workspaces, diffs, CI runs, review comments, and workers saying they are done. Sideboard pairs each piece of it with a way to keep the whole effort in view, so only the decisions reach you.
 
 `TODO(person): number from real use` — how many agents one person oversees this way before it stops being calm.
 

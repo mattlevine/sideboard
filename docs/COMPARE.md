@@ -4,7 +4,7 @@ Short positioning for contributors and evaluators. Not a feature-complete matrix
 
 Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor's Agents window, Claude Code, Emdash). One view of every agent is common too: GitHub calls Agent HQ's view "mission control", and Antigravity 2.0 calls its desktop app a "command center" for agents. Running agents locally is common as well: Conductor, Orca, Cursor, Claude Code, and the Codex app all do. None of those is the split.
 
-The comparison that matters is **orchestration you can keep oversight of**: your agents orchestrate the work, and you keep a clear picture of the whole effort without being overwhelmed by it. In Sideboard each orchestration capability comes paired with how you keep that picture:
+The comparison that matters is **oversight of the orchestration**: your agents orchestrate the work, and you keep a clear picture of the whole effort. In Sideboard each orchestration capability comes paired with how you keep that picture:
 
 | Your agents orchestrate | You keep the picture |
 |-|-|
@@ -46,7 +46,7 @@ The iOS app is not only the cloud product. [Remote control](https://www.conducto
 
 Where it runs: Conductor runs local workspaces on the Mac and Conductor Cloud. Sideboard runs on the Mac.
 
-Use Conductor when you want to run and watch each workspace yourself. Use Sideboard when you want agents to orchestrate the work and you want to keep the picture of it, with a lead agent bringing you the decisions.
+Use Conductor when you want to run and watch each workspace yourself. Use Sideboard when you want a lead agent to orchestrate the work and bring you the decisions.
 
 ## vs Orca
 
@@ -71,7 +71,7 @@ Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is 
 
 Where it runs: Orca is local by default, with SSH or your own VPS. Sideboard runs on the Mac.
 
-Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when you want agents to orchestrate across every harness and the limit is your attention: a lead agent checks the fleet's work, and you keep the picture.
+Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when a lead agent should orchestrate every harness and the limit is your attention.
 
 ## vs Paradev (formerly Superset)
 

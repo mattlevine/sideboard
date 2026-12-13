@@ -2,7 +2,7 @@
 
 **Audience of this guide:** an AI agent that rewrites the whole site. **Audience of the site:** developers and engineering leads who run several coding agents at once and have become the bottleneck: reading the output, checking the claims, deciding what ships. The security lead is a second reader on the Boundary page.
 
-**Repositioned 2026-12-12 by the owner.** The pitch is oversight, not location. Sideboard is "my tool that I use to allow my brain to have the most cognitive oversight of what's going on as possible, without overwhelming me." Amended the same day: orchestration has to be in the message. Your agents orchestrate the work, and Sideboard gives you cognitive oversight of that orchestration: a clear picture of the whole orchestrated effort, not only a check on each change. Section 2's positioning, line, and category, and the rules in "Positioning rules" below, replace the earlier local-first pitch. Where an older line in this guide still sells "local", the Positioning rules win.
+**Repositioned 2026-12-12 by the owner.** The pitch is oversight, not location. Sideboard is "my tool that I use to allow my brain to have the most cognitive oversight of what's going on as possible, without overwhelming me." Amended the same day: orchestration has to be in the message, in the subhead and the body, not the headline. Your agents orchestrate the work, and Sideboard gives you cognitive oversight of that orchestration: a clear picture of the whole orchestrated effort, not only a check on each change. Section 2's positioning, line, and category, and the rules in "Positioning rules" below, replace the earlier local-first pitch. Where an older line in this guide still sells "local", the Positioning rules win.
 
 ## 1. Read this first
 - The reader is the hero on every page. Sideboard is the guide and enters as the mentor from the board section onward.
@@ -12,7 +12,7 @@
 - Every claim must appear in the Claims ledger (section 5) as allowed. If it is not there, leave it out and list it in your Missing note.
 
 ## Positioning rules (2026-12-12)
-1. **Lead with orchestration you can keep oversight of.** Your agents orchestrate the work; the person keeps a clear picture of the whole effort without the overload. Pair every orchestration capability with how it keeps that picture clear, and never name one without the other:
+1. **Lead with orchestration you can keep oversight of.** Your agents orchestrate the work; the person keeps a clear picture of the whole effort without being overwhelmed. Orchestration lives in the subhead and the body, never in the headline. Pair every orchestration capability with how it keeps that picture clear, and never name one without the other:
 
    | The agents orchestrate | The person keeps the picture |
    |-|-|
@@ -33,22 +33,22 @@
 6. **The origin is history.** Conductor moving orchestration into a paid cloud is why Sideboard started. It goes below the hero (README "Why it exists", the Home origin section), not in the hero or the lede.
 
 ## 2. Story
-**Theme:** Orchestration you can keep oversight of, without the overload. Set by the owner on 2026-12-12 (it replaces Control).
+**Theme:** Oversight of orchestrated agents, with less of your attention. Set by the owner on 2026-12-12 (it replaces Control).
 
 **Master ABT, held word for word. Do not reword it.** (Rewritten 2026-12-12 for the oversight positioning.)
 > You run several coding agents at once (Claude Code, Codex, OpenCode, Grok Build) and want them to orchestrate more of the work themselves, and if you could keep a clear picture of that whole effort and see only the decisions, with the evidence, then you could hand over more without losing track.
 >
 > But orchestration multiplies what there is to follow, because plans, sub-orchestrators, workspaces, diffs, CI runs, and review comments pile up across separate chats, and each "done" is one more thing you have to check yourself, so your attention runs out before the agents do.
 >
-> Imagine your agents orchestrating the work while you keep oversight without the overload, because Sideboard's lead agent plans, assigns, and checks every result, the board and org chart map the whole effort, and only the decisions reach you, with proof attached, while the autonomy dial says what the orchestration may settle alone.
+> Imagine overseeing more coding agents with less of your attention, because Sideboard's lead agent plans, assigns, and checks every result, the board and org chart map the whole effort, and only the decisions reach you, with proof attached, while the autonomy dial says what the orchestration may settle alone.
 
 **Positioning (quote exactly):** "For developers and engineering leads who run several coding agents at once, Sideboard is an agent development environment built for orchestration and designed for cognitive ergonomics: your agents orchestrate the work across every harness, a lead agent plans, assigns, and checks every result, and you keep a clear picture of the whole effort and see only the decisions, with proof attached."
 
-**Category:** Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics. The category line, word for word, is "An agent development environment built for orchestration and designed for cognitive ergonomics." ADE stays the established term (the owner offered "agent orchestration environment" and asked to keep ADE if it was established, with orchestration worked in). Its parts: the orchestration (a lead agent, sub-orchestrators, workspaces, plans, schedules) paired with the oversight (Needs you, Proof, verified review findings, the board and org chart as the map, the autonomy dial, the phone), over a file editor, a terminal, and a URL preview on the desktop, a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Prefer ADE or agent development environment when naming what Sideboard is; do not use "agent IDE" as the primary category name. Do not write that Sideboard is not an ADE, and do not say it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview. The category line sits lower on the first screen, under the lede and the call to action, never in the headline. Other uses of ADE follow Plain words first in section 4.
+**Category:** Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics. The category line, word for word, is "An agent development environment designed for cognitive ergonomics." ADE stays the established term. Orchestration is not repeated in the category line because the subhead already leads with it ("A lead agent orchestrates…"); body prose may say "an ADE built for orchestration". Its parts: the orchestration (a lead agent, sub-orchestrators, workspaces, plans, schedules) paired with the oversight (Needs you, Proof, verified review findings, the board and org chart as the map, the autonomy dial, the phone), over a file editor, a terminal, and a URL preview on the desktop, a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Prefer ADE or agent development environment when naming what Sideboard is; do not use "agent IDE" as the primary category name. Do not write that Sideboard is not an ADE, and do not say it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview. The category line sits lower on the first screen, under the lede and the call to action, never in the headline. Other uses of ADE follow Plain words first in section 4.
 
-**Line (the headline):** "Your agents orchestrate the work. You keep oversight without the overload."
+**Line (the headline):** "Oversee more coding agents with less of your attention." It never mentions orchestration (owner, 2026-12-12: a longer orchestration headline read clunky).
 
-**Subhead:** "Sideboard orchestrates the coding agents on your Mac: Claude Code, Codex, OpenCode and Grok Build. A lead agent plans the work, assigns it across the fleet, and checks every result, and you see the decisions, with proof attached."
+**Subhead:** "A lead agent orchestrates the coding agents on your Mac (Claude Code, Codex, OpenCode and Grok Build) and checks every result, so you see only the decisions, with proof attached." Orchestration lives here and in the body.
 
 **Purpose:** Sideboard exists to let coding agents orchestrate the work while giving a developer the most oversight of that orchestration that one mind can hold, without overwhelming it.
 
@@ -211,7 +211,7 @@ Illustrations, not approved copy. Never reuse their wording as a claim you have 
 
 | Where | On-brand | Off-brand | Why |
 |---|---|---|---|
-| Home hero | Your agents orchestrate the work. You keep oversight without the overload. | Take control of your AI chaos and supercharge your whole team! | The reader's situation first, no hype. |
+| Home hero | Oversee more coding agents with less of your attention. | Take control of your AI chaos and supercharge your whole team! | The reader's situation first, no hype. |
 | Home hero | A lead agent plans and assigns the work, and checks each worker's "done" against CI before it reaches you. | Your code never leaves your Mac. | Every local tool can say the second. Lead with orchestration paired with oversight. |
 | Feature list | Sub-orchestrators split the goal; the board and org chart map it. | Sub-orchestrators, plans, and schedules. | Every orchestration capability comes with how the person keeps the picture. |
 | Comparison | Where it runs: Sideboard runs on the Mac. | Compute: Always this Mac | Where it runs is a plain fact line, not a selling row. |
