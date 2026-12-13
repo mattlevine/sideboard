@@ -331,6 +331,16 @@ export function App() {
   settingsOpenRef.current = settingsOpen;
   const [settingsInitialNav, setSettingsInitialNav] = useState<SettingsNavId>('agents');
   const [settingsInitialProject, setSettingsInitialProject] = useState<string | null>(null);
+  /** Every Settings entry point. A no-op while open: the modal reads its start page once. */
+  const openSettings = useCallback(
+    (nav: SettingsNavId = 'agents', project: string | null = null) => {
+      if (settingsOpenRef.current) return;
+      setSettingsInitialNav(nav);
+      setSettingsInitialProject(project);
+      setSettingsOpen(true);
+    },
+    [],
+  );
   const settingsPaths = useMemo(() => settingsProjectPaths(threads.map((t) => t.repoPath)), [threads]);
   /** Settings → Advanced → Show cost (when available) (default off). */
   const [showCost, setShowCost] = useState(false);
@@ -692,10 +702,7 @@ export function App() {
       setAppUpdate((prev) => (prev?.phase === 'available' ? null : prev));
     });
     const offOpenSettings = window.sideboardUpdate.onOpenSettings(() => {
-      if (settingsOpenRef.current) return;
-      setSettingsInitialNav('agents');
-      setSettingsInitialProject(settingsFocusProjectRef.current);
-      setSettingsOpen(true);
+      openSettings('agents', settingsFocusProjectRef.current);
     });
     const offQuoteSelection = window.sideboardUpdate.onQuoteSelection?.((text) => {
       if (!text.trim()) return;
@@ -1268,11 +1275,8 @@ export function App() {
                 });
             }}
             onToggleSidebar={toggleLeftSidebar}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onOpenProjectSettings={(repoPath) => {
-              setSettingsInitialProject(repoPath);
-              setSettingsOpen(true);
-            }}
+            onOpenSettings={() => openSettings()}
+            onOpenProjectSettings={(repoPath) => openSettings('agents', repoPath)}
             historyNav={chatNav.buttons}
           />
           <PanelResizeHandle
@@ -1541,8 +1545,7 @@ export function App() {
           }}
           onOpenIssues={() => {
             setCreateState(null);
-            setSettingsOpen(true);
-            setSettingsInitialNav('issues');
+            openSettings('issues');
           }}
           onCreateStart={(info) => {
             if (createState.stayOnBoard) return;
@@ -1640,8 +1643,6 @@ export function App() {
           }}
           onOpenArchived={(id) => {
             setSettingsOpen(false);
-            setSettingsInitialNav('agents');
-            setSettingsInitialProject(null);
             openThread(id);
           }}
           onSettingsChange={(s) => {
@@ -1656,8 +1657,6 @@ export function App() {
           }}
           onClose={() => {
             setSettingsOpen(false);
-            setSettingsInitialNav('agents');
-            setSettingsInitialProject(null);
           }}
         />
       )}

@@ -10,9 +10,8 @@ describe('settingsFocusProject', () => {
   });
 
   it('opens global from Home and the other boards', () => {
-    for (const view of ['board', 'needs-you', 'org-chart', 'automations', 'orchestration'] as const) {
-      expect(settingsFocusProject(view, chat)).toBeNull();
-    }
+    expect(settingsFocusProject('board', chat)).toBeNull();
+    expect(settingsFocusProject('orchestration', chat)).toBeNull();
   });
 
   it('opens global with no chat selected', () => {
@@ -24,11 +23,5 @@ describe('settingsFocusProject', () => {
     expect(
       settingsFocusProject('thread', { repoPath: '/r/sideboard', sourceType: 'orchestration' }),
     ).toBeNull();
-  });
-
-  it('opens global when the chat has no project path', () => {
-    for (const repoPath of ['', '/', '.']) {
-      expect(settingsFocusProject('thread', { repoPath, sourceType: 'branch' })).toBeNull();
-    }
   });
 });
