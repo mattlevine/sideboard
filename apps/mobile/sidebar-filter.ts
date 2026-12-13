@@ -9,6 +9,9 @@ export type SidebarChat = {
   agent?: string;
   acpHarness?: string;
   preview?: string;
+  /** The person's Lead (`phone-lead.ts`): found by "lead" and by its role. */
+  lead?: boolean;
+  role?: string;
 };
 
 export type SidebarWorktree<C extends SidebarChat = SidebarChat> = {
@@ -81,7 +84,7 @@ export function filterPhoneOrchestration<T extends SidebarChat>(
   const q = query.trim().toLowerCase();
   if (!q) return [...chats];
   return chats.filter((chat) =>
-    `${chat.title} ${chat.agent ?? ''} ${chat.acpHarness ?? ''} ${chat.preview ?? ''} global orchestration`.toLowerCase().includes(q),
+    `${chat.title} ${chat.agent ?? ''} ${chat.acpHarness ?? ''} ${chat.preview ?? ''} ${chat.lead ? `lead ${chat.role ?? ''}` : ''} global orchestration`.toLowerCase().includes(q),
   );
 }
 

@@ -20,6 +20,7 @@ import { phoneListAsk, type PhoneListAsk } from './phone-list-ask.js';
 import { loadAppSettings, resolveProjectReviewLabel } from '../store/app-settings.js';
 import { isGlobalThread } from '../store/global-workspace.js';
 import { phoneChainTip, phoneOrgRows, type PhoneOrgFields } from './phone-org-rows.js';
+import { phoneLeadFieldsFor, phoneLeadFirst, type PhoneLeadFields } from './phone-lead.js';
 import { findThreadByRef, listThreads, readThread } from '../store/thread-store.js';
 import { isRemovedWorkspace, listWorkspaces } from '../store/workspaces.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
@@ -68,7 +69,7 @@ export interface PhoneListPlan {
   text: string;
 }
 
-export interface PhoneChatSummary extends PhoneOrgFields {
+export interface PhoneChatSummary extends PhoneOrgFields, PhoneLeadFields {
   id: string;
   title: string;
   status: ThreadStatus;
@@ -614,9 +615,9 @@ function isProjectPath(path: string): boolean {
   return !isGlobalThread({ repoPath: path });
 }
 
-/** Global orchestration chats, same rows and order as the desktop sidebar (`phone-org-rows.ts`). */
+/** Global orchestration chats in org-tree order (`phone-org-rows.ts`), the Lead first (`phone-lead.ts`). */
 export function listPhoneChats(threads: readonly Thread[] = listThreads({ includeArchived: true })): PhoneChatSummary[] {
-  return phoneOrgRows(threads).map(({ thread, ...org }) => ({ ...summarize(thread), ...org }));
+  return phoneLeadFirst(phoneOrgRows(threads), threads).map(({ thread, ...org }) => ({ ...summarize(thread), ...org }));
 }
 
 /** Same two sections as the desktop sidebar. */
@@ -737,7 +738,7 @@ export function phoneTurnAttachments(draft: {
 export function openedFrom(thread: Thread, place: PhonePlace): PhoneOpened {
   const fresh = readThread(thread.id) ?? thread;
   return {
-    chat: summarize(fresh),
+    chat: { ...summarize(fresh), ...(isGlobalThread(fresh) ? phoneLeadFieldsFor(fresh) : {}) },
     messages: listPhoneMessages(fresh),
     place,
     options: phoneComposerOptions(fresh),

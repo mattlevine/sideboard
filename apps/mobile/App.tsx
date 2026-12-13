@@ -59,14 +59,8 @@ import {
 } from './phone-chrome';
 import { ChatFindBar, MessageTextTool } from './chat-find';
 import { currentLocalIndex, findBubbleSearchHits, nextChatSearchIndex, seedChatSearchQuery } from './chat-search';
-import {
-  filterPhoneOrchestration,
-  phoneSidebarChatIds,
-  filterPhoneProjects,
-  phoneOrchestrationVisible,
-  phoneTagChoices,
-  togglePhoneTagFilter,
-} from './sidebar-filter';
+import { filterPhoneOrchestration, filterPhoneProjects, phoneOrchestrationVisible, phoneSidebarChatIds, phoneTagChoices, togglePhoneTagFilter } from './sidebar-filter';
+import { phoneChatTitle, phoneUpsertOrchestration } from './phone-lead';
 import { palette, styles } from './styles';
 import { hostedPushRelay, usePhonePush } from './push';
 import { parseServer } from './server-message';
@@ -418,7 +412,7 @@ export default function App() {
       patchChat(chat.id, chat);
       return;
     }
-    setOrchestration((prev) => [chat, ...prev.filter((row) => row.id !== chat.id)]);
+    setOrchestration((prev) => phoneUpsertOrchestration(prev, chat));
   }
 
   function applyControl(control: PhoneControl) {
@@ -1085,7 +1079,7 @@ export default function App() {
     const mode = createMode;
     if (!mode) return;
     if (mode.kind === 'orchestration' && !body.text && body.files.length === 0 && body.links.length === 0) {
-      setError('Describe the orchestration goal.');
+      setError('Tell the Lead what to take on.');
       return;
     }
     setError(null);
@@ -1500,7 +1494,7 @@ export default function App() {
           <View style={[styles.titleRow, styles.titleFlex]}>
             <AgentKindIcon agent={activeChat?.agent || chatOptions[activeChatId ?? '']?.agent || ''} acpHarness={activeChat?.acpHarness || chatOptions[activeChatId ?? '']?.acpHarness} />
             <Text style={styles.chromeTitle} numberOfLines={1}>
-              {activeChat?.title || 'Agent'}
+              {activeChat ? phoneChatTitle(activeChat) : 'Agent'}
             </Text>
           </View>
           <View style={styles.chromeActions}>

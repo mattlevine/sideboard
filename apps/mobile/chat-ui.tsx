@@ -17,6 +17,7 @@ import { createAllowEmpty } from './account-defaults';
 import type { PickedFile } from './media';
 import { AgentKindIcon, agentKindLabel, MicIcon, type AcpHarness } from './agent-icons';
 import { EmptyChat } from './empty-chat';
+import { AGENTS, EFFORTS, effortLabel, modelLabel } from './composer-choices';
 
 const palette = {
   bg: '#121212',
@@ -60,34 +61,6 @@ export type PhoneSources = {
   warnings?: string[];
 };
 
-const AGENTS: Array<{ key: string; id: AgentId; label: string; acpHarness?: AcpHarness }> = [
-  { key: 'claude', id: 'claude', label: 'Claude' },
-  { key: 'codex', id: 'codex', label: 'Codex' },
-  { key: 'opencode', id: 'opencode', label: 'OpenCode' },
-  { key: 'cursor', id: 'cursor', label: 'Grok Build' },
-  { key: 'brightsy', id: 'brightsy', label: 'Brightsy' },
-  { key: 'gemini', id: 'acp', label: 'Gemini CLI', acpHarness: 'gemini' },
-  { key: 'copilot', id: 'acp', label: 'Copilot CLI', acpHarness: 'copilot' },
-  { key: 'antigravity', id: 'acp', label: 'Antigravity CLI', acpHarness: 'antigravity' },
-];
-
-const EFFORTS: Array<{ id: Effort; label: string }> = [
-  { id: 'low', label: 'Low' },
-  { id: 'medium', label: 'Medium' },
-  { id: 'high', label: 'High' },
-  { id: 'xhigh', label: 'Extra' },
-  { id: 'max', label: 'Max' },
-];
-
-function effortLabel(effort: Effort): string {
-  return EFFORTS.find((row) => row.id === effort)?.label ?? effort;
-}
-
-function modelLabel(options: ComposerOptions, models: Array<{ id: string; label: string }>): string {
-  if (!options.model || options.model === 'default') return 'Auto';
-  return models.find((row) => row.id === options.model)?.label ?? options.model;
-}
-
 export function ComposerDock(props: {
   draft: string;
   placeholder: string;
@@ -109,7 +82,10 @@ export function ComposerDock(props: {
   onFiles: () => void;
   onLinkIssue?: () => void;
   allowEmpty?: boolean;
+  /** False when the Mac picks the agent (a goal for the Lead keeps the Lead's own agent, model, and effort). */
+  agentChips?: boolean;
 }) {
+  const agentChips = props.agentChips !== false;
   const [menu, setMenu] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const canSend = Boolean(props.allowEmpty || props.draft.trim() || props.files.length || props.links.length);
@@ -127,36 +103,40 @@ export function ComposerDock(props: {
         />
         <View style={styles.actions}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chips}>
-            <Pressable
-              style={[styles.chip, { flexShrink: 1, maxWidth: 130 }]}
-              accessibilityRole="button"
-              accessibilityLabel={`${agentKindLabel(props.options.agent, props.options.acpHarness)} · ${modelLabel(props.options, props.models)}`}
-              onPress={() => {
-                setMenu(false);
-                props.onNeedModels(props.options.agent);
-                setAgentOpen(true);
-              }}
-            >
-              <AgentKindIcon agent={props.options.agent} acpHarness={props.options.acpHarness} />
-              <Text style={[styles.chipText, { flexShrink: 1 }]} numberOfLines={1}>{modelLabel(props.options, props.models)}</Text>
-            </Pressable>
-            <Pressable
-              style={styles.chip}
-              onPress={() => {
-                const index = EFFORTS.findIndex((row) => row.id === props.options.effort);
-                const next = EFFORTS[(index + 1) % EFFORTS.length]!;
-                props.onChangeOptions({ ...props.options, effort: next.id });
-              }}
-            >
-              <Text style={styles.chipText}>{effortLabel(props.options.effort)}</Text>
-            </Pressable>
+            {agentChips ? (
+              <>
+                <Pressable
+                  style={[styles.chip, { flexShrink: 1, maxWidth: 130 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${agentKindLabel(props.options.agent, props.options.acpHarness)} · ${modelLabel(props.options, props.models)}`}
+                  onPress={() => {
+                    setMenu(false);
+                    props.onNeedModels(props.options.agent);
+                    setAgentOpen(true);
+                  }}
+                >
+                  <AgentKindIcon agent={props.options.agent} acpHarness={props.options.acpHarness} />
+                  <Text style={[styles.chipText, { flexShrink: 1 }]} numberOfLines={1}>{modelLabel(props.options, props.models)}</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.chip}
+                  onPress={() => {
+                    const index = EFFORTS.findIndex((row) => row.id === props.options.effort);
+                    const next = EFFORTS[(index + 1) % EFFORTS.length]!;
+                    props.onChangeOptions({ ...props.options, effort: next.id });
+                  }}
+                >
+                  <Text style={styles.chipText}>{effortLabel(props.options.effort)}</Text>
+                </Pressable>
+              </>
+            ) : null}
             <Pressable
               style={[styles.chip, props.options.planMode && styles.chipOn]}
               onPress={() => props.onChangeOptions({ ...props.options, planMode: !props.options.planMode })}
             >
               <Text style={styles.chipText}>Plan</Text>
             </Pressable>
-            {props.options.agent === 'cursor' ? (
+            {agentChips && props.options.agent === 'cursor' ? (
               <Pressable
                 style={[styles.chip, props.options.fast && styles.chipOn]}
                 onPress={() => props.onChangeOptions({ ...props.options, fast: !props.options.fast })}
@@ -413,7 +393,7 @@ export function CreateChatSheet(props: {
   const project = props.mode.kind === 'project';
   const title =
     props.mode.kind === 'orchestration'
-      ? 'New orchestration'
+      ? 'Ask the Lead'
       : props.mode.kind === 'project'
         ? props.mode.name
         : 'Add agent';
@@ -511,14 +491,14 @@ export function CreateChatSheet(props: {
           </View>
         ) : (
           <View style={styles.sourceBlock}>
-            <Text style={styles.banner}>Coordinates agents across workspaces.</Text>
+            <Text style={styles.banner}>Your Lead takes it from here: it opens workspaces, answers its agents, and comes back with what needs you.</Text>
           </View>
         )}
         <ComposerDock
           draft={props.draft}
           placeholder={
             props.mode.kind === 'orchestration'
-              ? 'Coordination goal across threads…'
+              ? 'What should the Lead take on?'
               : props.mode.kind === 'worktree'
                 ? 'Ask to make changes, @mention files, run /commands'
                 : selection.kind === 'ticket'
@@ -546,6 +526,7 @@ export function CreateChatSheet(props: {
           models={props.models}
           onNeedModels={props.onNeedModels}
           allowBrightsy={props.mode.kind !== 'orchestration'}
+          agentChips={props.mode.kind !== 'orchestration'}
           listening={props.listening}
           onMic={props.onMic}
           onCamera={props.onCamera}

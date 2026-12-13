@@ -7,6 +7,7 @@ import {
 } from './chat-ui';
 import { FilterGlyph, ProjectGlyph, WorktreeStatusIcon, worktreeStatusKind } from './sidebar-icons';
 import { phoneOrgIndent } from './sidebar-filter';
+import { phoneNoLeadYet } from './phone-lead';
 import {
   AddButton,
   BrandMark,
@@ -190,12 +191,15 @@ export function PhoneAgentsScreen({
               <Text style={styles.sectionLabel}>Orchestration</Text>
               <AddButton
                 compact
-                label="New orchestration"
-                hint="New orchestration"
+                label="Ask the Lead"
+                hint="Send your Lead a new goal"
                 busy={pendingAdd === 'orchestration'}
                 onPress={() => onOpenCreate({ kind: 'orchestration' })}
               />
             </View>
+            {phoneNoLeadYet(orchestration, query) ? (
+              <Text style={styles.meta}>No Lead yet. Tap + and your first goal starts it.</Text>
+            ) : null}
             {orchestration.map((chat) => (
               <ChatRow
                 key={chat.id}
