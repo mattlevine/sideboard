@@ -15,9 +15,7 @@ const TIMEOUT_MS = 20_000;
 
 /** The repo's own git, never an inherited GIT_DIR / GIT_INDEX_FILE from a hook. */
 function gitEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
-  return env;
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 }
 
 function git(cwd: string, args: string[], input?: Buffer): Buffer | null {
@@ -37,10 +35,13 @@ function git(cwd: string, args: string[], input?: Buffer): Buffer | null {
 
 const text = (out: Buffer | null): string => out?.toString('utf8').trim() ?? '';
 
-/** The base branch as this clone knows it: the remote's copy first (what the PR merges into), then a local branch. */
-function baseCommit(cwd: string, base: string): string {
+/**
+ * The base branch's commit as the clone at `cwd` knows it: the remote's copy
+ * first (what the PR merges into), then a local branch. '' when neither exists.
+ */
+export function mergeBaseTip(cwd: string, base: string): string {
   const name = base.trim();
-  if (!name || name.startsWith('-') || /\s|\.\./.test(name)) return '';
+  if (!cwd.trim() || !name) return '';
   for (const ref of [`refs/remotes/origin/${name}`, `refs/heads/${name}`]) {
     const sha = text(git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]));
     if (sha) return sha;
@@ -49,21 +50,16 @@ function baseCommit(cwd: string, base: string): string {
 }
 
 /**
- * The stable patch id of `head` against its merge base with `base`, read in
- * the clone at `cwd`. Null when it cannot be read: the head is not in this
- * clone (gc'd or force-pushed away), the base branch is unknown, the diff is
+ * The stable patch id of `head` against its merge base with `tip`
+ * (`mergeBaseTip`), read in the clone at `cwd`. Null when it cannot be read:
+ * the head is not in this clone (gc'd or force-pushed away), the diff is
  * empty, or git fails. Null always means "ask again".
  */
-export function mergePatchId(cwd: string, head: string, base: string): string | null {
-  if (!cwd.trim() || !SHA.test(head)) return null;
-  const commit = text(git(cwd, ['rev-parse', '--verify', '--quiet', `${head}^{commit}`]));
-  if (!commit) return null;
-  const tip = baseCommit(cwd, base);
-  if (!tip) return null;
-  const mergeBase = text(git(cwd, ['merge-base', commit, tip]));
-  if (!SHA.test(mergeBase)) return null;
-  // --binary so two different binary edits never hash the same; no user diff drivers.
-  const diff = git(cwd, ['diff', '--binary', '--no-color', '--no-ext-diff', '--no-textconv', mergeBase, commit]);
+export function mergePatchId(cwd: string, tip: string, head: string): string | null {
+  // SHA.test also keeps a value like `-x` from reading as an option.
+  if (!SHA.test(tip) || !SHA.test(head)) return null;
+  // tip...head diffs from their merge base. --binary so two different binary edits never hash the same.
+  const diff = git(cwd, ['diff', '--binary', '--no-color', '--no-ext-diff', '--no-textconv', `${tip}...${head}`]);
   if (!diff?.length) return null;
   const id = text(git(cwd, ['patch-id', '--stable'], diff)).split(/\s+/)[0] ?? '';
   return SHA.test(id) ? id : null;
