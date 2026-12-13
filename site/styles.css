@@ -302,49 +302,61 @@ h1, h2, h3, h4, p { text-wrap: pretty }
   height: 100%;
   object-fit: contain;
 }
-/* Three slides, 5s each (15s cycle). A slide holds, then cross-fades over 1s. */
-.shot-a { animation: shot-show-a 15s ease-in-out infinite; }
-.shot-b { animation: shot-show-b 15s ease-in-out infinite; }
-.shot-c { animation: shot-show-c 15s ease-in-out infinite; }
+/* Four slides, 5s each (20s cycle). A slide holds, then cross-fades over 1s. */
+.shot-a { animation: shot-show-a 20s ease-in-out infinite; }
+.shot-b { animation: shot-show-b 20s ease-in-out infinite; }
+.shot-c { animation: shot-show-c 20s ease-in-out infinite; }
+.shot-d { animation: shot-show-d 20s ease-in-out infinite; }
 .shot-swap-caps { display: grid; }
 .shot-swap-caps span { grid-area: 1 / 1; }
-.shot-swap-caps span:nth-child(1) { animation: shot-cap-a 15s linear infinite; }
-.shot-swap-caps span:nth-child(2) { animation: shot-cap-b 15s linear infinite; }
-.shot-swap-caps span:nth-child(3) { animation: shot-cap-c 15s linear infinite; }
+.shot-swap-caps span:nth-child(1) { animation: shot-cap-a 20s linear infinite; }
+.shot-swap-caps span:nth-child(2) { animation: shot-cap-b 20s linear infinite; }
+.shot-swap-caps span:nth-child(3) { animation: shot-cap-c 20s linear infinite; }
+.shot-swap-caps span:nth-child(4) { animation: shot-cap-d 20s linear infinite; }
 @keyframes shot-show-a {
-  0%, 26.67% { opacity: 1; visibility: visible; }
-  33.33%, 93.33% { opacity: 0; visibility: hidden; }
+  0%, 20% { opacity: 1; visibility: visible; }
+  25%, 95% { opacity: 0; visibility: hidden; }
   100% { opacity: 1; visibility: visible; }
 }
 @keyframes shot-show-b {
-  0%, 26.67% { opacity: 0; visibility: hidden; }
-  33.33%, 60% { opacity: 1; visibility: visible; }
-  66.67%, 100% { opacity: 0; visibility: hidden; }
+  0%, 20% { opacity: 0; visibility: hidden; }
+  25%, 45% { opacity: 1; visibility: visible; }
+  50%, 100% { opacity: 0; visibility: hidden; }
 }
 @keyframes shot-show-c {
-  0%, 60% { opacity: 0; visibility: hidden; }
-  66.67%, 93.33% { opacity: 1; visibility: visible; }
+  0%, 45% { opacity: 0; visibility: hidden; }
+  50%, 70% { opacity: 1; visibility: visible; }
+  75%, 100% { opacity: 0; visibility: hidden; }
+}
+@keyframes shot-show-d {
+  0%, 70% { opacity: 0; visibility: hidden; }
+  75%, 95% { opacity: 1; visibility: visible; }
   100% { opacity: 0; visibility: hidden; }
 }
 @keyframes shot-cap-a {
-  0%, 29.99% { opacity: 1; visibility: visible; }
-  30%, 96.66% { opacity: 0; visibility: hidden; }
-  96.67%, 100% { opacity: 1; visibility: visible; }
+  0%, 22.49% { opacity: 1; visibility: visible; }
+  22.5%, 97.49% { opacity: 0; visibility: hidden; }
+  97.5%, 100% { opacity: 1; visibility: visible; }
 }
 @keyframes shot-cap-b {
-  0%, 29.99% { opacity: 0; visibility: hidden; }
-  30%, 63.32% { opacity: 1; visibility: visible; }
-  63.33%, 100% { opacity: 0; visibility: hidden; }
+  0%, 22.49% { opacity: 0; visibility: hidden; }
+  22.5%, 47.49% { opacity: 1; visibility: visible; }
+  47.5%, 100% { opacity: 0; visibility: hidden; }
 }
 @keyframes shot-cap-c {
-  0%, 63.32% { opacity: 0; visibility: hidden; }
-  63.33%, 96.66% { opacity: 1; visibility: visible; }
-  96.67%, 100% { opacity: 0; visibility: hidden; }
+  0%, 47.49% { opacity: 0; visibility: hidden; }
+  47.5%, 72.49% { opacity: 1; visibility: visible; }
+  72.5%, 100% { opacity: 0; visibility: hidden; }
+}
+@keyframes shot-cap-d {
+  0%, 72.49% { opacity: 0; visibility: hidden; }
+  72.5%, 97.49% { opacity: 1; visibility: visible; }
+  97.5%, 100% { opacity: 0; visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .shot-swap, .shot-a, .shot-b, .shot-c, .shot-swap-caps span { animation: none; }
+  .shot-swap, .shot-a, .shot-b, .shot-c, .shot-d, .shot-swap-caps span { animation: none; }
   .shot-swap { aspect-ratio: 2706 / 1781; }
-  .shot-b, .shot-c, .shot-swap-caps span:nth-child(n + 2) { opacity: 0; visibility: hidden; }
+  .shot-b, .shot-c, .shot-d, .shot-swap-caps span:nth-child(n + 2) { opacity: 0; visibility: hidden; }
 }
 
 .agents {
@@ -652,8 +664,8 @@ h1, h2, h3, h4, p { text-wrap: pretty }
 .phone-features .cta-row { margin-top: 22px }
 .phone-row {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
   margin-top: 32px;
 }
 .phone-row figure { margin: 0 }

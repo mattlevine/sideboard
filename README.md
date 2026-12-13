@@ -35,7 +35,7 @@ The desktop also has a file editor, a terminal, and a URL preview for when you w
 
 Run agents in isolated `thread/*` worktrees from the CLI, desktop, or MCP. A connected phone keeps the Mac awake so the lid can close on power (battery may still sleep). Automations opt in from Settings → Advanced.
 
-![Sideboard desktop — an agent chat with an HTML timeline beside it, the workspace changes, and the run panel](site/desktop.png)
+![Sideboard desktop — an agent chat with the HTML timeline it opened beside it, and the pull request and its checks in the header](site/desktop.png)
 
 **Agents and backends are plugs, not the product.** CLI, MCP, and the desktop board work with Claude Code, Codex, OpenCode, and Grok Build alone. Schema UI is **JSON Schema → table/form**, not a CMS shell. The agent can invent a schema for whatever data it needs; wire inline JSON or another datasource later. CLI and MCP also run without the desktop app. The phone app is the remote ([pair it](#phone)).
 
