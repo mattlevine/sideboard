@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import {
   normalizeOrderCheck,
   orderHarnessKey,
   parseReviewTabOutcome,
+  runOrderCommandCheck,
   subjectPrSelector,
   subjectReviewThreads,
   subjectWritingHarness,
@@ -647,3 +648,37 @@ describe('execute_plan review-tab', () => {
     rmSync(wt, { recursive: true, force: true });
   });
 });
+
+describe('runOrderCommandCheck env', () => {
+  const prev = { data: process.env.SIDEBOARD_APP_DATA, vault: process.env.SIDEBOARD_SECRET_VAULT };
+  let root: string;
+
+  afterEach(() => {
+    process.env.SIDEBOARD_APP_DATA = prev.data;
+    process.env.SIDEBOARD_SECRET_VAULT = prev.vault;
+    if (prev.data === undefined) delete process.env.SIDEBOARD_APP_DATA;
+    if (prev.vault === undefined) delete process.env.SIDEBOARD_SECRET_VAULT;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("runs with shared keys and the subject worktree's project keys, not another project's", async () => {
+    root = mkdtempSync(join(tmpdir(), 'sb-order-env-'));
+    process.env.SIDEBOARD_APP_DATA = join(root, 'data');
+    process.env.SIDEBOARD_SECRET_VAULT = 'plain';
+    const [alpha, beta] = ['alpha', 'beta'].map((name) => join(root, name));
+    for (const dir of [alpha!, beta!, join(root, 'data')]) mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(root, 'data', 'workspaces.json'),
+      JSON.stringify([
+        { path: alpha, name: 'alpha', addedAt: 'x' },
+        { path: beta, name: 'beta', addedAt: 'x' },
+      ]),
+    );
+    const { updateAppEnvironment } = await import('../store/app-settings.js');
+    updateAppEnvironment({ SHARED_TEST: 's', ALPHA_TEST: 'a', BETA_TEST: 'b' });
+    const command = '[ "$SHARED_TEST" = s ] && [ "$ALPHA_TEST" = a ] && [ -z "$BETA_TEST" ]';
+    expect(runOrderCommandCheck({ command, cwd: alpha! })).toEqual({ ok: true });
+    expect(runOrderCommandCheck({ command, cwd: beta! }).ok).toBe(false);
+  });
+});
+

@@ -33,6 +33,9 @@ import {
 import { normalizeRemoteRelayUrl, remoteRelayUrl } from '../remote/protocol.js';
 import { mergeSlackClientIds } from '../slack/client-ids.js';
 import { appDataDir } from './paths.js';
+import { normalizeEnvOwners, type EnvKeyOwner } from './env-owners.js';
+
+export type { EnvKeyOwner };
 import { chmodOwnerOnly, writePrivateFile } from './private-file.js';
 import { markTicketAssignNeedsBaseline } from './ticket-assign-snapshot.js';
 import { loadSecretVault, saveSecretVault, type SettingsSecretVault } from './secret-vault.js';
@@ -520,6 +523,12 @@ export interface AdvancedAppSettings {
 export interface AppSettings {
   /** Environment variables injected into agent / hook processes (and process.env). */
   environment: Record<string, string>;
+  /**
+   * Owner of each project env key (a registered repo path), recorded at save
+   * time and kept across project changes. No entry: shared. Undefined until
+   * the one-time migration in `env-scope.ts` records existing keys.
+   */
+  environmentOwners?: Record<string, EnvKeyOwner>;
   /** Claude Code–specific harness settings. */
   claude: ClaudeHarnessSettings;
   /** Codex CLI executable override. */
@@ -1106,7 +1115,11 @@ function normalizeSettings(raw: unknown): AppSettings {
   let projects: Record<string, ProjectProfileSettings> = {};
   let advanced: AdvancedAppSettings = {};
   let accounts: ManagedAccountsState = { ...EMPTY_MANAGED_ACCOUNTS };
+  let environmentOwners: Record<string, EnvKeyOwner> | undefined;
   if (raw && typeof raw === 'object') {
+    if ('environmentOwners' in raw) {
+      environmentOwners = normalizeEnvOwners((raw as { environmentOwners?: unknown }).environmentOwners);
+    }
     if ('environment' in raw) {
       const source = (raw as { environment?: unknown }).environment;
       if (source && typeof source === 'object') {
@@ -1149,6 +1162,7 @@ function normalizeSettings(raw: unknown): AppSettings {
   }
   return {
     environment: env,
+    ...(environmentOwners ? { environmentOwners } : {}),
     claude,
     codex,
     opencode,
@@ -1284,21 +1298,35 @@ export function renameManagedAccount(id: string, label: string): AppSettings {
   });
 }
 
+/**
+ * Set or delete saved env keys. `owners` records who a set key belongs to
+ * (null: shared); a key not named there keeps its record. A deleted key loses it.
+ */
 export function updateAppEnvironment(
   patch: Record<string, string | null | undefined>,
+  owners?: Record<string, EnvKeyOwner | null>,
 ): AppSettings {
   const current = loadAppSettings();
   const environment = { ...current.environment };
+  const environmentOwners = { ...(current.environmentOwners ?? {}) };
   for (const [key, value] of Object.entries(patch)) {
     const k = key.trim();
     if (!k) continue;
     if (value == null || value === '') {
       delete environment[k];
+      delete environmentOwners[k];
     } else {
       environment[k] = value;
+      const owner = owners?.[k];
+      if (owner) environmentOwners[k] = owner;
+      else if (owner === null) delete environmentOwners[k];
     }
   }
-  return saveAppSettings({ ...current, environment });
+  return saveAppSettings({
+    ...current,
+    environment,
+    ...(current.environmentOwners || owners ? { environmentOwners } : {}),
+  });
 }
 
 export function updateClaudeSettings(
@@ -2591,13 +2619,18 @@ export function claudeChromeEnabled(settings: AppSettings = loadAppSettings()): 
  * tokens overwrite those keys: Settings → Connectors is the source for
  * Vercel, Supabase, and Sentry. PostHog stays in the vault for `posthog_api`;
  * `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_HOST` are removed from the child env.
+ *
+ * `omitKey` leaves saved keys out (another project's prefixed keys). Process
+ * envs go through `env-scope.ts`, which passes it.
  */
 export function applyAppEnvironment(
   target: NodeJS.ProcessEnv = process.env,
   settings: AppSettings = loadAppSettings(),
+  omitKey?: (key: string) => boolean,
 ): NodeJS.ProcessEnv {
   for (const [key, value] of Object.entries(settings.environment)) {
     if (!key || value == null || value === '') continue;
+    if (omitKey?.(key)) continue;
     if (target[key] == null || target[key] === '') {
       target[key] = value;
     }
@@ -2616,10 +2649,16 @@ function assignEnv(
   target[key] = v;
 }
 
+const POSTHOG_AGENT_ENV_KEYS = ['POSTHOG_PERSONAL_API_KEY', 'POSTHOG_HOST'];
+
+/** PostHog credentials stay in the vault for `posthog_api`; no child env carries them. */
+export function isAgentScrubbedEnvKey(key: string): boolean {
+  return POSTHOG_AGENT_ENV_KEYS.includes(key);
+}
+
 /** Drop PostHog credentials so a shell export cannot bypass `posthog_api`. */
 function scrubPosthogAgentEnv(target: NodeJS.ProcessEnv): void {
-  delete target.POSTHOG_PERSONAL_API_KEY;
-  delete target.POSTHOG_HOST;
+  for (const key of POSTHOG_AGENT_ENV_KEYS) delete target[key];
 }
 
 /** Connected optional-service tokens overwrite inherited env for those keys. */
@@ -2640,16 +2679,22 @@ function applyOptionalServiceTokens(
   );
 }
 
-/** Env for a child process: host env + Sideboard settings (settings fill gaps). */
+/**
+ * Env for a child process: host env (or `base`) + Sideboard settings (settings
+ * fill gaps). Agent spawns call `projectChildEnv` (env-scope.ts), which passes
+ * `omitKey` and a `base` without other projects' keys.
+ */
 export function childEnvWithAppSettings(
   extra?: Record<string, string | undefined>,
+  omitKey?: (key: string) => boolean,
+  base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
   const settings = loadAppSettings();
   // Strip host Electron/Chromium keys so Claude Code / Cursor / nested
   // electron-vite do not attach to Sideboard.app's GPU/crashpad.
   // Intentional extras (e.g. ELECTRON_RUN_AS_NODE for asar scripts) re-apply after.
-  const env = stripNestedElectronEnv({ ...process.env });
-  applyAppEnvironment(env, settings);
+  const env = stripNestedElectronEnv({ ...base });
+  applyAppEnvironment(env, settings, omitKey);
   if (extra) {
     for (const [k, v] of Object.entries(extra)) {
       if (v != null) env[k] = v;

@@ -1,8 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { saveEnvironmentPatch } from '../store/env-vars.js';
+import { threadChildEnv } from '../store/env-scope.js';
 import {
   applyAgentRunnerHeapEnv,
   applyPromptCacheTtlEnv,
   AGENT_RUNNER_MAX_OLD_SPACE_MB,
+  launchAgentProcess,
   withMaxOldSpaceSize,
 } from './spawn.js';
 import type { AgentKind } from '../types/thread.js';
@@ -96,3 +102,45 @@ describe('applyAgentRunnerHeapEnv', () => {
     }
   });
 });
+
+describe('launchAgentProcess env', () => {
+  const prev = { data: process.env.SIDEBOARD_APP_DATA, vault: process.env.SIDEBOARD_SECRET_VAULT };
+  let root: string;
+
+  afterEach(() => {
+    delete process.env.BETA_TEST;
+    process.env.SIDEBOARD_APP_DATA = prev.data;
+    process.env.SIDEBOARD_SECRET_VAULT = prev.vault;
+    if (prev.data === undefined) delete process.env.SIDEBOARD_APP_DATA;
+    if (prev.vault === undefined) delete process.env.SIDEBOARD_SECRET_VAULT;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('does not let a key filtered from the env reach the agent from the parent process.env', async () => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'sb-agent-env-')));
+    process.env.SIDEBOARD_APP_DATA = join(root, 'data');
+    process.env.SIDEBOARD_SECRET_VAULT = 'plain';
+    const [alpha, beta] = ['alpha', 'beta'].map((name) => join(root, name));
+    for (const dir of [join(alpha!, '.git'), join(beta!, '.git'), join(root, 'data')]) mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(root, 'data', 'workspaces.json'),
+      JSON.stringify([
+        { path: alpha, name: 'alpha', addedAt: 'x' },
+        { path: beta, name: 'beta', addedAt: 'x' },
+      ]),
+    );
+    saveEnvironmentPatch({ ALPHA_TEST: 'dummy-a', BETA_TEST: 'dummy-b' });
+    process.env.BETA_TEST = 'dummy-b'; // in the parent, as if inherited
+    const env = threadChildEnv({ repoPath: alpha!, worktreePath: alpha! });
+    expect(env.BETA_TEST).toBeUndefined();
+    const child = launchAgentProcess(
+      { file: '/bin/sh', args: ['-c', 'printf "%s|%s" "$ALPHA_TEST" "$BETA_TEST"'], cwd: alpha! },
+      env,
+    );
+    let out = '';
+    child.stdout?.on('data', (chunk: Buffer) => (out += chunk.toString()));
+    await child;
+    expect(out).toBe('dummy-a|');
+  });
+});
+

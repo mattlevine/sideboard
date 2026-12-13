@@ -3,7 +3,7 @@
  * the autonomy dial as core enforces it (own value, a parent's, all projects', or Ask).
  * Pure, so the Settings modal and the sidebar can share it.
  */
-import type { ProjectProfileSettings, Workspace } from '@sideboard-ai/core';
+import type { EnvKeyOwner, ProjectProfileSettings, Workspace } from '@sideboard-ai/core';
 import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
 import { repoBasename } from '../lib/workspace-chrome';
 import {
@@ -16,19 +16,23 @@ import {
   type OutboundPolicy,
 } from '@sideboard/outbound-autonomy';
 
-/**
- * Same rule as core `projectEnvPrefix` (`packages/core/src/store/env-vars.ts`):
- * `set_env scope=project` stores `APPLE_ID` for project `sideboard` as `SIDEBOARD_APPLE_ID`.
- */
-export function projectEnvPrefix(projectName: string): string {
-  const slug = projectName
+/** Same rule as core `projectEnvSlug` (`packages/core/src/store/env-scope.ts`); empty when the name has no letters or digits. */
+export function projectEnvSlug(projectName: string): string {
+  return projectName
     .normalize('NFKD')
     .replace(/[^A-Za-z0-9]+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '')
     .toUpperCase()
     .slice(0, 40);
-  return `${slug || 'PROJECT'}_`;
+}
+
+/**
+ * Same rule as core `projectEnvPrefix`: `set_env scope=project` stores
+ * `APPLE_ID` for project `sideboard` as `SIDEBOARD_APPLE_ID`.
+ */
+export function projectEnvPrefix(projectName: string): string {
+  return `${projectEnvSlug(projectName) || 'PROJECT'}_`;
 }
 
 export function samePath(a: string, b: string): boolean {
@@ -64,23 +68,42 @@ export function withProjectPaths(
   return out.length === projects.length ? projects : out;
 }
 
+/** What Settings shows for a saved key, from its recorded owner (core `env-scope.ts`). */
+export type EnvKeyState<T> =
+  | { kind: 'project'; project: T }
+  | { kind: 'orphaned'; repo: string }
+  | { kind: 'ambiguous'; repos: string[] };
+
 /**
- * Each env key's project, by name prefix (longest prefix wins, as in core
- * `classifyEnvKey`). Pass registered projects only: core stores `PREFIX_` keys
- * for those alone. Keys every project shares are absent from the map.
+ * Each project key's state. `project`: only that registered project's agents
+ * get it. `orphaned` (its project is no longer registered) and `ambiguous`
+ * (saved while two projects shared its prefix): withheld from every agent.
+ * Shared keys (no recorded owner) are absent.
  */
-export function envKeyOwners<T extends { name: string }>(keys: string[], projects: T[]): Map<string, T> {
-  const prefixes = projects
-    .filter((p) => p.name.trim())
-    .map((project) => ({ project, prefix: projectEnvPrefix(project.name.trim()) }))
-    .filter((p) => p.prefix !== 'PROJECT_')
-    .sort((x, y) => y.prefix.length - x.prefix.length);
-  const owners = new Map<string, T>();
+export function envKeyStates<T extends { path: string }>(
+  keys: string[],
+  owners: Record<string, EnvKeyOwner> | undefined,
+  projects: T[],
+): Map<string, EnvKeyState<T>> {
+  const states = new Map<string, EnvKeyState<T>>();
   for (const key of keys) {
-    const hit = prefixes.find((p) => key.startsWith(p.prefix));
-    if (hit) owners.set(key, hit.project);
+    const owner = owners?.[key];
+    if (!owner) continue;
+    if ('ambiguous' in owner) {
+      states.set(key, { kind: 'ambiguous', repos: owner.ambiguous });
+      continue;
+    }
+    const project = projects.find((p) => samePath(p.path, owner.repo));
+    states.set(key, project ? { kind: 'project', project } : { kind: 'orphaned', repo: owner.repo });
   }
-  return owners;
+  return states;
+}
+
+/** Other registered projects whose name gives `project`'s env prefix (then no agent gets those keys). */
+export function envPrefixSharers<T extends { name: string }>(project: T, projects: T[]): T[] {
+  const slug = projectEnvSlug(project.name.trim());
+  if (!slug) return [];
+  return projects.filter((p) => p !== project && projectEnvSlug(p.name.trim()) === slug);
 }
 
 /** The kinds with a control in Settings (deploy is stored but not enforced yet; comments follow post). */

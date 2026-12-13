@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { BrowserWindow } from 'electron';
 import {
   normalizeWorktreePath,
-  stripNestedElectronEnv,
+  threadChildEnv,
   threadsSharingWorktree,
   type Orchestrator,
 } from '@sideboard-ai/core';
@@ -237,7 +237,7 @@ export async function startTerminalSession(
 }
 
 async function startNewTerminalSession(
-  thread: { worktreePath: string },
+  thread: { repoPath: string; worktreePath: string },
   threadRef: string,
   worktreeKey: string,
   reuseKey: string,
@@ -260,11 +260,11 @@ async function startNewTerminalSession(
   const args =
     opts?.args ??
     (file === shell && process.platform === 'darwin' ? ['-l'] : []);
-  const env: NodeJS.ProcessEnv = {
-    ...stripNestedElectronEnv(process.env),
+  // Host env + shared Settings → Environment keys + this thread's project keys.
+  const env = threadChildEnv(thread, {
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
-  };
+  });
 
   // 1) Prefer node-pty (real PTY). Catch spawn failures (ABI / posix_spawnp).
   const ptyMod = await loadNodePty();

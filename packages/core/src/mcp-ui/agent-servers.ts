@@ -9,7 +9,7 @@ import {
   userOpencodeConfigPaths,
 } from '../agents/orch-mcp-isolation.js';
 import { userCursorMcpConfigPath } from '../agents/user-mcp-config.js';
-import { childEnvWithAppSettings } from '../store/app-settings.js';
+import { projectChildEnv } from '../store/env-scope.js';
 import type { McpAppAgent } from './app-agents.js';
 
 /**
@@ -20,8 +20,9 @@ import type { McpAppAgent } from './app-agents.js';
  * injected per turn and never carry a card, so they are left out.
  *
  * `${env:…}` / `{env:…}` / `bearer_token_env_var` resolve against the env an
- * agent turn spawns with (`childEnvWithAppSettings`: host env + Settings →
- * Environment), so a card authenticates the way the agent's own call did.
+ * agent turn spawns with (`projectChildEnv`: host env + Settings →
+ * Environment for that worktree's project), so a card authenticates the way
+ * the agent's own call did.
  */
 
 type Entry = Record<string, unknown>;
@@ -252,7 +253,7 @@ export function agentMcpServerEntries(
   agent: Exclude<McpAppAgent, 'claude'>,
   projectDirs?: string[],
   home = homedir(),
-  env: NodeJS.ProcessEnv = childEnvWithAppSettings(),
+  env: NodeJS.ProcessEnv = projectChildEnv(projectDirs?.[0]),
 ): Entries {
   if (agent === 'codex') return codexEntries(home, env, projectDirs);
   if (agent === 'cursor') return cursorEntries(home, env, projectDirs);

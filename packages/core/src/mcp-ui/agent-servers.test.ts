@@ -134,3 +134,43 @@ describe('agentMcpServerEntries', () => {
     expect(entries.keep?.command).toBe('k');
   });
 });
+
+describe("an MCP card's env follows its worktree's project", () => {
+  const prev = { data: process.env.SIDEBOARD_APP_DATA, vault: process.env.SIDEBOARD_SECRET_VAULT };
+  let root: string;
+
+  afterEach(() => {
+    process.env.SIDEBOARD_APP_DATA = prev.data;
+    process.env.SIDEBOARD_SECRET_VAULT = prev.vault;
+    if (prev.data === undefined) delete process.env.SIDEBOARD_APP_DATA;
+    if (prev.vault === undefined) delete process.env.SIDEBOARD_SECRET_VAULT;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("resolves bearer_token_env_var from that project's saved keys only", async () => {
+    root = mkdtempSync(join(tmpdir(), 'sideboard-card-env-'));
+    process.env.SIDEBOARD_APP_DATA = join(root, 'data');
+    process.env.SIDEBOARD_SECRET_VAULT = 'plain';
+    const [alpha, beta] = ['alpha', 'beta'].map((name) => join(root, name));
+    for (const dir of [alpha!, beta!, join(root, 'data'), join(root, '.codex')]) mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(root, 'data', 'workspaces.json'),
+      JSON.stringify([
+        { path: alpha, name: 'alpha', addedAt: 'x' },
+        { path: beta, name: 'beta', addedAt: 'x' },
+      ]),
+    );
+    const { updateAppEnvironment } = await import('../store/app-settings.js');
+    updateAppEnvironment({ ALPHA_TEST: 'dummy-a' });
+    writeFileSync(
+      join(root, '.codex', 'config.toml'),
+      '[mcp_servers.remote]\nurl = "https://mcp.example.com/mcp"\nbearer_token_env_var = "ALPHA_TEST"\n',
+    );
+    const auth = (dir: string) =>
+      (agentMcpServerEntries('codex', [dir], root).remote?.headers as Record<string, string> | undefined)
+        ?.Authorization;
+    expect(auth(alpha!)).toBe('Bearer dummy-a');
+    expect(auth(beta!)).toBeUndefined();
+  });
+});
+
