@@ -2,6 +2,8 @@ import { homedir } from 'node:os';
 import {
   OUTBOUND_DRAFT_ASKS,
   outboundDraftAskKind,
+  outboundDraftLookup,
+  type CommentTarget,
   type OutboundDraftKind,
   type OutboundDraftView,
   type PostDraftAskQuestion,
@@ -10,10 +12,10 @@ import { outboundDraftsPath, outboundDraftView } from '../store/outbound-drafts.
 import type { RemoteAskQuestion } from './protocol.js';
 
 /**
- * A "Post to X" or "Upload image" ask on a phone Needs you row: the two
- * button labels, and the pending draft behind the ask. `pr` is absent when
- * no pending draft in this chat's worktree has this text, so the row says
- * the button cannot send yet.
+ * A "Post to X", "Upload image", or "Post comment" ask on a phone Needs you
+ * row: the two button labels, and the pending draft behind the ask. `pr` is
+ * absent when no pending draft in this chat's worktree matches the ask, so
+ * the row says the button cannot send yet.
  */
 export interface PhoneListDraft {
   kind: OutboundDraftKind;
@@ -25,6 +27,14 @@ export interface PhoneListDraft {
   images: string[];
   /** Images the row cannot show: gone from this Mac, or outside the checkout (never sent). */
   unseen?: number;
+  /** A comment draft's destination (`pr` is 0 for a ticket). */
+  comment?: CommentTarget;
+  /**
+   * The draft id a comment ask names, whether or not its draft is on file.
+   * A phone reads its absence as an older Mac, which found comment drafts by
+   * text and so never sent `comment`.
+   */
+  draftId?: string;
 }
 
 /**
@@ -40,16 +50,29 @@ export function phoneListDraft(
   // The phone has no merge row yet: a merge ask shows as a plain choice, and the answer still records.
   if (!kind || kind === 'merge') return null;
   const { approve, decline } = OUTBOUND_DRAFT_ASKS[kind];
+  // The desktop row's key: a comment's draft id from its Post option, or the ask's exact text.
+  const key = outboundDraftLookup(kind, questions);
+  const id = kind === 'comment' && key ? { draftId: key } : {};
   let view: OutboundDraftView | null = null;
   try {
-    view = outboundDraftView(kind, questions![0]!.question, worktreePath, outboundDraftsPath(kind, home));
+    view = outboundDraftView(kind, key, worktreePath, outboundDraftsPath(kind, home));
   } catch {
     // A malformed draft entry is "no draft on file" for this row, never a broken phone list.
   }
-  if (!view) return { kind, approve, decline, images: [] };
+  if (!view) return { kind, approve, decline, images: [], ...id };
   const images = view.images.filter((image) => !image.missing && !image.outside).map((image) => image.path);
   const unseen = view.images.length - images.length;
-  return { kind, approve, decline, pr: view.pr, repo: view.repo, images, ...(unseen ? { unseen } : {}) };
+  return {
+    kind,
+    approve,
+    decline,
+    pr: view.pr,
+    repo: view.repo,
+    images,
+    ...(unseen ? { unseen } : {}),
+    ...(view.comment ? { comment: view.comment } : {}),
+    ...id,
+  };
 }
 
 /** Options the open chat and the Needs you list both send as a prompt. */
@@ -68,7 +91,7 @@ export interface PhoneListAskQuestion extends RemoteAskQuestion {
 
 export interface PhoneListAsk {
   questions: PhoneListAskQuestion[];
-  /** Set when the ask is a Post or Image draft; the row shows the draft instead of a plain choice list. */
+  /** Set when the ask is a Post, Image, or Comment draft; the row shows the draft instead of a plain choice list. */
   draft?: PhoneListDraft;
 }
 

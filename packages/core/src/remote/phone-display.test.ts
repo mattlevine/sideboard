@@ -5,6 +5,7 @@ import {
   draftUnseenNote,
   headerHasWork,
   needsYouRowReason,
+  rowDraft,
   rowReason,
   withPhoneViewport,
   type PhoneListDraft,
@@ -90,6 +91,57 @@ describe('Post and Image draft rows', () => {
       '2 images can’t be shown here (no longer on this Mac, or outside the checkout). Open the chat before you answer.',
     );
     expect(draftUnseenNote(post)).toBe('');
+  });
+});
+
+describe('Comment draft rows', () => {
+  const comment: PhoneListDraft = {
+    kind: 'comment',
+    approve: 'Post',
+    decline: "Don't post",
+    pr: 12,
+    repo: 'o/r',
+    images: [],
+    comment: { service: 'github', target: 'o/r#12' },
+    draftId: '0123456789abcdef',
+  };
+  const ask = (target: string) => ({
+    options: [
+      { label: 'Post', description: `Posts this comment on ${target} as you (draft 0123456789abcdef).` },
+      { label: "Don't post", description: 'Nothing is posted.' },
+    ],
+  });
+  /** What an older Mac sent for a comment ask: no destination, no id. */
+  const older: PhoneListDraft = { kind: 'comment', approve: 'Post', decline: "Don't post", images: [] };
+
+  it('says where the comment goes, like the desktop row', () => {
+    expect(draftDetail(comment)).toBe('Comment on o/r#12, posted as you. Nothing reaches GitHub until you tap Post.');
+    expect(draftDetail({ ...comment, pr: 0, repo: '', comment: { service: 'linear', target: 'ENG-123' } })).toBe(
+      'Comment on ENG-123, posted as you. Nothing reaches Linear until you tap Post.',
+    );
+    expect(needsYouRowReason({ title: 'Fix', ask: { questions: [{ header: 'Post comment' }], draft: comment } })).toBe(
+      'Post comment',
+    );
+  });
+
+  it('says when no draft is on file, so Post cannot send', () => {
+    const missing: PhoneListDraft = { ...older, draftId: '0123456789abcdef' };
+    expect(draftDetail(missing)).toBe(
+      'No draft on file for this comment, so Post cannot send it yet. Open the chat to ask for a new draft.',
+    );
+    expect(rowDraft(missing, ask('o/r#12 on GitHub'))).toBe(missing);
+  });
+
+  it('reads the destination from the ask only for an older Mac', () => {
+    expect(draftDetail(rowDraft(older, ask('o/r#12 on GitHub')))).toBe(
+      'Comment on o/r#12, posted as you. Nothing reaches GitHub until you tap Post.',
+    );
+    expect(rowDraft(older, ask('Ship it on Friday on AbleTime')).comment).toEqual({
+      service: 'abletime',
+      target: 'Ship it on Friday',
+    });
+    expect(rowDraft(older, { options: [{ label: 'Post' }] })).toBe(older);
+    expect(rowDraft(comment, ask('o/r#99 on GitHub'))).toBe(comment);
   });
 });
 
