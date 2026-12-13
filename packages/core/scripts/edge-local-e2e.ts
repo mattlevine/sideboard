@@ -109,8 +109,9 @@ async function main(): Promise<void> {
   step('stack', { edgeTls: TLS_PORT, edgeTunnel: edge.tunnelPort, relay: relay.port });
 
   // --- The Mac: signed in to the relay, Assistants + Public address on ----
+  // Switching relays always signs out (store/remote-account-settings.test.ts), so the relay goes first.
+  updateIntegrationsSettings({ remoteRelayUrl: `ws://127.0.0.1:${relay.port}/remote` });
   updateIntegrationsSettings({
-    remoteRelayUrl: `ws://127.0.0.1:${relay.port}/remote`,
     remoteAccountToken: account.credential,
     mcpHttpEnabled: true,
     mcpHttpPort: MCP_PORT,

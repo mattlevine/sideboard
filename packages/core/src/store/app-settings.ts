@@ -1563,8 +1563,7 @@ export function updateIntegrationsSettings(
       integrations.remoteRelayUrl = url;
     }
     const next = remoteRelayUrl(integrations.remoteRelayUrl);
-    // A new relay signs out of the old one, unless this same patch signs in to the new one.
-    if (new URL(previous).origin !== new URL(next).origin && !('remoteAccountToken' in patch)) {
+    if (new URL(previous).origin !== new URL(next).origin) {
       delete integrations.remoteAccountToken;
       delete integrations.remoteAccountEmail;
     }
