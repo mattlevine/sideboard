@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.387] - 2026-12-12
+
+### Added
+
+- **Lead is the desktop home.** One standing lead chat keeps your role and memory across restarts and quota continuations. Edit both from Role & memory, undo the last memory change, or ask for a briefing on demand.
+- **Phone goals and your Slack DMs can reach the same lead.** The lead queues Slack DMs behind work already underway and replies to each request in Slack. Channel mentions keep their own coordinator.
+
 ## [0.1.386] - 2026-12-11
 
 ### Added
