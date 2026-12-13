@@ -15,6 +15,7 @@ import {
   startMcpServer,
   startHeadlessHost,
   startOrchestration,
+  threadChildEnv,
   hasRepoHook,
   settingsSourceLabel,
   runCloudConnect,
@@ -335,10 +336,11 @@ async function main(): Promise<void> {
     .argument('<thread>', 'thread id/ref')
     .action(async (thread) => {
       const cmd = await orch.attachCommand(thread);
+      const target = orch.getThread(thread) ?? { repoPath: '', worktreePath: cmd.cwd };
       console.log(chalk.dim(`Attaching: ${cmd.file} ${cmd.args.join(' ')}`));
       const child = spawn(cmd.file, cmd.args, {
         cwd: cmd.cwd,
-        env: { ...process.env, ...cmd.env },
+        env: threadChildEnv(target, cmd.env), // shared keys + this thread's project keys
         stdio: 'inherit',
       });
       await new Promise<void>((resolve, reject) => {
@@ -655,25 +657,23 @@ async function main(): Promise<void> {
       const cfgPath = join(dir, 'mcp.json');
       writeFileSync(cfgPath, JSON.stringify(mcpConfig, null, 2));
 
+      const env = threadChildEnv(thread); // Global: shared Settings → Environment keys only
       let child;
       if (agent === 'claude') {
         child = spawn(
           'claude',
           ['-p', systemHint, '--mcp-config', cfgPath, '--permission-mode', 'plan'],
-          { cwd: agentCwd, stdio: 'inherit' },
+          { cwd: agentCwd, stdio: 'inherit', env },
         );
       } else if (agent === 'codex') {
-        child = spawn('codex', ['exec', systemHint, '--cd', agentCwd], {
-          cwd: agentCwd,
-          stdio: 'inherit',
-        });
+        child = spawn('codex', ['exec', systemHint, '--cd', agentCwd], { cwd: agentCwd, stdio: 'inherit', env });
       } else if (agent === 'cursor') {
         // Cursor SDK agents are driven via Sideboard MCP from another agent;
         // spawn `cursor-agent` CLI when available for interactive coordination.
         child = spawn(
           'cursor-agent',
           ['--workspace', agentCwd, systemHint],
-          { cwd: agentCwd, stdio: 'inherit', env: process.env },
+          { cwd: agentCwd, stdio: 'inherit', env },
         );
         child.on('error', () => {
           console.error(
@@ -683,10 +683,7 @@ async function main(): Promise<void> {
           );
         });
       } else {
-        child = spawn('opencode', ['run', systemHint, '--dir', agentCwd], {
-          cwd: agentCwd,
-          stdio: 'inherit',
-        });
+        child = spawn('opencode', ['run', systemHint, '--dir', agentCwd], { cwd: agentCwd, stdio: 'inherit', env });
       }
       await new Promise<void>((resolve) => child.on('exit', () => resolve()));
     });

@@ -14216,6 +14216,13 @@ body:has(.update-banner) .team-toast-stack {
   color: var(--text);
 }
 
+/* An inherited dial value (From a parent, From all projects): outlined, not filled like Changed. */
+.settings-override-tag.inherited {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--muted);
+}
+
 .settings-dial-field {
   margin-top: 0.85rem;
 }
@@ -14232,6 +14239,14 @@ body:has(.update-banner) .team-toast-stack {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.settings-project-list-title {
+  margin-top: 1.25rem;
+}
+
+.settings-project-list-hint {
+  margin-bottom: 0.65rem;
 }
 
 .settings-project-list {

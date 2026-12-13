@@ -1,7 +1,8 @@
 """Seed the per-worktree dev store with the marketing-site story (site/board.png,
-site/desktop.png, site/org-chart.png, site/phone/*.png): nine sideboard workspaces
-across every Board column, owned by two orchestrators and a sub-orchestrator; the
-Phone orchestrator waits on a question.
+site/desktop.png, site/org-chart.png, site/lead.png, site/phone/*.png): the Lead
+(role, memory, a brief) at the top, two orchestrators under it and a sub-orchestrator,
+and nine sideboard workspaces across every Board column; the Phone orchestrator
+waits on a question.
 
 Every chat is idle or blocked, except one `running` chat whose agentPid is a
 detached `sleep` (printed as `keeper`), so the dev app starts no agent.
@@ -24,7 +25,8 @@ REPO = os.path.dirname(subprocess.run(['git', 'rev-parse', '--path-format=absolu
                                       cwd=W, check=True, capture_output=True, text=True).stdout.strip())
 GLOBAL_DIR = os.path.join(DATA, 'global')
 PR_BASE = 'https://github.com/sideboard-demo/sideboard/pull/'
-ME = os.environ.get('MKT_LOGIN') or subprocess.run(['gh', 'api', 'user', '-q', '.login'], capture_output=True, text=True).stdout.strip() or 'me'
+# Demo names only: never the person's GitHub login or branch prefix in a public image.
+ME = os.environ.get('MKT_LOGIN') or 'alex-dev'
 
 now = datetime.now(timezone.utc)
 def ts(m): return (now - timedelta(minutes=m)).isoformat().replace('+00:00', 'Z')
@@ -34,7 +36,7 @@ def ms(m): return int((now - timedelta(minutes=m)).timestamp() * 1000)
 stamp = now.strftime('%Y%m%d-%H%M%S')
 backup = os.path.join(SEED, f'backup-{stamp}')
 os.makedirs(backup, exist_ok=True)
-for name in ('threads', 'order.json'):
+for name in ('threads', 'order.json', 'lead-agent.json', 'lead-memory'):
     src = os.path.join(DATA, name)
     if os.path.exists(src):
         shutil.move(src, os.path.join(backup, name))
@@ -168,23 +170,23 @@ def simple(key, title, wt, branch, m, ag, ask, reply, **kw):
 threads = []
 
 # --- New ---------------------------------------------------------------
-wt = make_worktree('command-palette', 'matt/command-palette')
-threads.append(simple('palette', 'Command palette', wt, 'matt/command-palette', 250, 'claude',
+wt = make_worktree('command-palette', 'alex/command-palette')
+threads.append(simple('palette', 'Command palette', wt, 'alex/command-palette', 250, 'claude',
     'Add a ⌘K palette that jumps to any workspace or chat.',
     'Open workspaces come first, then recent chats, then commands. ⌘K opens it from any view.',
     tags=['desktop'], userSetTitle=True))
-threads.append(simple('recents', 'Rank recents', wt, 'matt/command-palette', 190, 'codex',
+threads.append(simple('recents', 'Rank recents', wt, 'alex/command-palette', 190, 'codex',
     'Rank the recent chats in the palette by when you last opened them.',
     'A merged workspace drops below open ones even if you opened it more recently.',
     tags=['desktop']))
 
-wt = make_worktree('board-filter', 'matt/board-filter')
-threads.append(simple('filter', 'Mine versus Reviewing', wt, 'matt/board-filter', 420, 'cursor',
+wt = make_worktree('board-filter', 'alex/board-filter')
+threads.append(simple('filter', 'Mine versus Reviewing', wt, 'alex/board-filter', 420, 'cursor',
     'Let me filter the sidebar to my own pull requests or the ones I am reviewing.',
     'No pull request yet. The filter lives in the sidebar View menu next to Sort.', userSetTitle=True))
 
 # --- Draft -------------------------------------------------------------
-wt = make_worktree('phone-pairing', 'matt/phone-pairing')
+wt = make_worktree('phone-pairing', 'alex/phone-pairing')
 p = pr(479, 'Pair a phone from Settings → Remote', draft=True)
 QR_ASK = [{
     'header': 'Fallback',
@@ -195,7 +197,7 @@ QR_ASK = [{
         {'label': 'Hide it', 'description': 'QR only; the line is behind a Copy button.'},
     ],
 }]
-qr = simple('qr', 'Pairing QR', wt, 'matt/phone-pairing', 300, 'codex',
+qr = simple('qr', 'Pairing QR', wt, 'alex/phone-pairing', 300, 'codex',
     'Show a QR code in Settings → Remote that the phone scans to pair.',
     'The QR is the pairing line. The relay never sees the Mac key. Draft is up for a look before review.',
     tags=['phone'], **p)
@@ -206,19 +208,19 @@ if not os.environ.get('MKT_PHONE'):
   qr['messages'][-1]['parts'].append(tool('mcp__sideboard__ask_user', 'sideboard · ask_user', {'questions': QR_ASK},
     detail='{"questions":[{"header":"Fallback"…', result={'ok': True, 'questions': QR_ASK}, minutes_ago=12))
 threads.append(qr)
-threads.append(simple('pairing_copy', 'Settings copy', wt, 'matt/phone-pairing', 260, 'claude',
+threads.append(simple('pairing_copy', 'Settings copy', wt, 'alex/phone-pairing', 260, 'claude',
     'Tighten the Remote settings copy.',
     'Under the code: paste the line if the camera cannot scan it. One sentence, no jargon.',
     tags=['phone'], **p))
 
-wt = make_worktree('remote-docs', 'matt/remote-docs')
-threads.append(simple('remote_docs', 'Remote docs', wt, 'matt/remote-docs', 560, 'opencode',
+wt = make_worktree('remote-docs', 'alex/remote-docs')
+threads.append(simple('remote_docs', 'Remote docs', wt, 'alex/remote-docs', 560, 'opencode',
     'Document the phone remote for the docs site.',
     'Draft is up. It covers the QR, the relay, and what stays on the Mac.',
     **pr(477, 'Document the phone remote', draft=True)))
 
 # --- Review ------------------------------------------------------------
-wt = make_worktree('api-auth', 'matt/api-auth', dirty=True)
+wt = make_worktree('api-auth', 'alex/api-auth', dirty=True)
 api_pr = pr(482, 'Reconnect the phone after the Mac sleeps', decision='REVIEW_REQUIRED',
             prChecksFailed=True, prMergeStateStatus='UNSTABLE')
 TIMELINE_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
@@ -236,7 +238,7 @@ code{font:12px ui-monospace,Menlo,monospace;background:#1f1f21;border-radius:4px
 <div class="step bad"><span class="t">06:12</span><div><div class="b">Message is lost</div><div class="d">The socket is half-open: no error, no delivery.</div></div></div>
 <div class="step good"><span class="t">fix</span><div><div class="b">Reconnect first</div><div class="d">Check <code>readyState</code> and reconnect before sending.</div></div></div>
 </body></html>"""
-socket = base('socket', 'Reconnect the socket', wt, 'matt/api-auth', 35, tags=['phone'], **api_pr)
+socket = base('socket', 'Reconnect the socket', wt, 'alex/api-auth', 35, tags=['phone'], **api_pr)
 socket['messages'] = [
     user('Check the failing CI on api-auth. The phone dropped while the Mac slept.', 70),
     agent([
@@ -268,11 +270,11 @@ The new test sleeps the relay for six minutes and sends once. It passes locally 
     ], 35, dur=95000, tokens=(21000, 1200)),
 ]
 threads.append(socket)
-threads.append(simple('replay', 'Replay a dropped send', wt, 'matt/api-auth', 240, 'codex',
+threads.append(simple('replay', 'Replay a dropped send', wt, 'alex/api-auth', 240, 'codex',
     'If a send is lost anyway, replay it once the socket is back.',
     'That frame lands once. A second replay is dropped by its sequence number.',
     tags=['phone'], **api_pr))
-half = simple('half_open', 'Half-open socket', wt, 'matt/api-auth', 30, 'cursor',
+half = simple('half_open', 'Half-open socket', wt, 'alex/api-auth', 30, 'cursor',
     'Find out why the relay check is still red on CI.',
     'Local is green. The check on the runner times out before the reconnect fires.',
     tags=['phone'], **api_pr)
@@ -287,20 +289,20 @@ threads.append(simple('diff_scroll', 'Keep the diff on screen', wt, 'jordan/diff
          prReviewerLogins=[ME], decision='REVIEW_REQUIRED')))
 
 # --- Approved ----------------------------------------------------------
-wt = make_worktree('keyboard', 'matt/keyboard-shortcuts')
-threads.append(simple('keys', 'Keyboard shortcuts', wt, 'matt/keyboard-shortcuts', 360, 'claude',
+wt = make_worktree('keyboard', 'alex/keyboard-shortcuts')
+threads.append(simple('keys', 'Keyboard shortcuts', wt, 'alex/keyboard-shortcuts', 360, 'claude',
     'Add j and k to move between chats in a workspace.',
     'Approved. j and k move on the Board and in the sidebar; Enter opens.',
     **pr(471, 'j/k navigation for chats', decision='APPROVED')))
 
 # --- Merged ------------------------------------------------------------
-wt = make_worktree('fleet-status', 'matt/fleet-status')
-threads.append(simple('fleet', 'Needs you', wt, 'matt/fleet-status', 1380, 'claude',
+wt = make_worktree('fleet-status', 'alex/fleet-status')
+threads.append(simple('fleet', 'Needs you', wt, 'alex/fleet-status', 1380, 'claude',
     'Put chats that are waiting on me at the top of the list.',
     'Merged. A chat waiting on you now sits at the top of the desktop list, with a count in the sidebar.',
     **pr(468, 'Show Needs you in the sidebar', state='MERGED')))
-wt = make_worktree('quiet-hours', 'matt/quiet-hours')
-threads.append(simple('quiet', 'Quiet hours', wt, 'matt/quiet-hours', 2900, 'cursor',
+wt = make_worktree('quiet-hours', 'alex/quiet-hours')
+threads.append(simple('quiet', 'Quiet hours', wt, 'alex/quiet-hours', 2900, 'cursor',
     'Hold phone alerts overnight.',
     'Merged. A schedule can hold alerts until morning; Needs you still collects them.',
     **pr(465, 'Quiet hours for phone alerts', state='MERGED')))
@@ -351,6 +353,53 @@ desk['messages'] = [
     agent([text('Three workspaces: the palette is ranking recents now, the filter has no PR yet, and j/k is approved.')], 20, dur=42000),
 ]
 threads.append(desk)
+# --- The Lead ----------------------------------------------------------
+# The person's standing lead (lead-agent.json names its chat). Phone and Desktop
+# are its sub-orchestrators, so the org chart starts at the Lead.
+LEAD_ROLE = ('Run my Sideboard work. Plan it, split it across orchestrators, and check every '
+             'result against CI and the code before it reaches me. Bring me only the decisions, '
+             'with proof. Ask before any merge, post, or deploy.')
+LEAD_MEMORY = ('- Phone fixes ship only after CI is green.\n'
+               '- UI changes: approve from Proof on the phone.\n'
+               '- Desktop shortcuts are this week\'s priority.\n')
+lead = base('lead', 'Lead', GLOBAL_DIR, 'global', 3, sourceType='orchestration',
+            sourceRef='Lead', repoPath='__global__', createdAt=ts(900), userSetTitle=True)
+lead['messages'] = [
+    user('Keep the phone connected through sleep, and get the desktop shortcuts in this week.', 480),
+    agent([
+        tool('mcp__sideboard__set_plan', 'sideboard · set_plan', {'title': 'Phone through sleep, desktop shortcuts'},
+             detail='Phone through sleep, desktop shortcuts', result={'ok': True, 'steps': 5}, minutes_ago=478),
+        tool('mcp__sideboard__create_orchestrator', 'sideboard · create_orchestrator', {'title': 'Phone'},
+             detail='Phone', result={'ok': True, 'title': 'Phone'}, minutes_ago=477),
+        tool('mcp__sideboard__create_orchestrator', 'sideboard · create_orchestrator', {'title': 'Desktop'},
+             detail='Desktop', result={'ok': True, 'title': 'Desktop'}, minutes_ago=476),
+        text('Two orchestrators under me. Phone takes the reconnect fix and pairing. Desktop takes the palette, '
+             'the sidebar filter, and j/k. I check each result before it reaches you.'),
+    ], 476, dur=52000),
+    user('Brief me: what shipped, what is running, and what needs me.', 6),
+    agent([
+        tool('mcp__sideboard__list_org', 'sideboard · list_org', {}, detail='3 orchestrators · 9 workspaces',
+             result={'orchestrators': 3, 'workspaces': 9}, minutes_ago=5),
+        tool('mcp__sideboard__get_turn_result', 'sideboard · get_turn_result', {'id': tid('socket')},
+             detail='Reconnect the socket', result={'status': 'idle'}, minutes_ago=5),
+        tool('mcp__sideboard__request_review', 'sideboard · request_review', {'id': tid('socket')},
+             detail='Reconnect the socket · Codex reviews', result={'ok': True}, minutes_ago=4),
+        text('**Checked**\n\n'
+             '- **j/k shortcuts**: CI green, review approved. The merge waits on you (dial: ask).\n'
+             '- **Reconnect the socket**: the new test passes. Codex raised 2 findings; 1 held up against '
+             'the code and went back to the worker.\n'
+             '- **Quiet hours**: merged.\n\n'
+             '**Running**\n\n'
+             '- **Rank recents**, under Desktop.\n\n'
+             '**Needs you**\n\n'
+             '- Phone asks whether to ship the reconnect fix tonight.'),
+    ], 3, dur=61000, tokens=(24000, 1400)),
+]
+threads.append(lead)
+for t in (orch, desk):
+    t['parentThreadId'] = tid('lead')
+    t['subOrchestrator'] = True
+
 OWNER = {
     'socket': 'orch', 'replay': 'orch', 'half_open': 'orch', 'qr': 'orch', 'pairing_copy': 'orch',
     'remote_docs': 'orch_docs', 'quiet': 'orch_docs',
@@ -375,4 +424,9 @@ for t in threads:
         json.dump(t, f, indent=2)
 with open(os.path.join(DATA, 'order.json'), 'w') as f:
     json.dump({'plans': [], 'edges': [], 'marks': []}, f, indent=2)
-print(json.dumps({'threads': len(threads), 'backup': backup, 'socket': tid('socket'), 'orch': tid('orch'), 'keeper': keeper.pid}))
+with open(os.path.join(DATA, 'lead-agent.json'), 'w') as f:
+    json.dump({'leads': {'default': {'threadId': tid('lead'), 'role': LEAD_ROLE}}}, f, indent=2)
+os.makedirs(os.path.join(DATA, 'lead-memory'), exist_ok=True)
+with open(os.path.join(DATA, 'lead-memory', 'default.md'), 'w') as f:
+    f.write(LEAD_MEMORY)
+print(json.dumps({'threads': len(threads), 'backup': backup, 'socket': tid('socket'), 'orch': tid('orch'), 'lead': tid('lead'), 'keeper': keeper.pid}))

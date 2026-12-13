@@ -30,8 +30,9 @@ export function canAnswerInline(chat: {
 }
 
 /**
- * The secondary line under a Needs you row's title. A Post or Image draft is
- * named by its kind ("Post to X"), like the desktop row; its text is below.
+ * The secondary line under a Needs you row's title. A Post, Image, or Comment
+ * draft is named by its kind ("Post to X", "Post comment"), like the desktop
+ * row; its text is below.
  */
 export function needsYouRowReason(chat: {
   title: string;
@@ -72,26 +73,73 @@ export function withPhoneViewport(html: string): string {
 }
 
 
-/** A Post or Image draft on a Needs you row. Mirrors `PhoneListDraft` in packages/core/src/remote/phone-list-ask.ts. */
+/**
+ * Where a comment goes, by service. Mirrors `COMMENT_SERVICES` in
+ * packages/core/src/store/outbound-autonomy.ts (`phone-display.test.ts` checks).
+ */
+export const COMMENT_SERVICES = { github: 'GitHub', linear: 'Linear', abletime: 'AbleTime' } as const;
+type CommentService = keyof typeof COMMENT_SERVICES;
+const SERVICE_BY_NAME = new Map(Object.entries(COMMENT_SERVICES).map(([key, name]) => [name as string, key as CommentService]));
+const OLDER_MAC_POST = new RegExp(
+  `^Posts this comment on (.+) on (${[...SERVICE_BY_NAME.keys()].join('|')}) as you \\(draft [0-9a-f]{16}\\)\\.$`,
+);
+
+/** A Post, Image, or Comment draft on a Needs you row. Mirrors `PhoneListDraft` in packages/core/src/remote/phone-list-ask.ts. */
 export type PhoneListDraft = {
-  kind: 'post' | 'image';
+  kind: 'post' | 'image' | 'comment';
   approve: string;
   decline: string;
-  /** Absent when no pending draft in this chat's checkout has this text. */
+  /** Absent when no pending draft in this chat's checkout matches the ask. */
   pr?: number;
   repo?: string;
   /** Worktree paths, fetched over `media`. */
   images: string[];
   /** Images the row cannot show (gone, or outside the checkout). */
   unseen?: number;
+  /** A comment draft's destination: set when its draft is on file. */
+  comment?: { service: CommentService; target: string };
+  /** The draft id a comment ask names. Absent from an older Mac, which never sends `comment`. */
+  draftId?: string;
 };
 
 /**
- * What the row says under the draft. Same wording as the desktop row
- * (`NeedsYouDraft.tsx`), with "below" for the phone, where the images sit
- * under the text.
+ * The draft a row shows. An older Mac looked comment drafts up by text, found
+ * none, and sent no destination, though its answer still approves the draft
+ * the ask names. For that Mac only, read the destination from the ask's Post
+ * option ("Posts this comment on o/r#12 on GitHub as you (draft …)."). The
+ * row cannot tell whether that draft is still waiting, so `draftDetail` says
+ * it may already be answered.
+ */
+export function rowDraft(
+  draft: PhoneListDraft,
+  question: { options: Array<{ label: string; description?: string }> } | undefined,
+): PhoneListDraft {
+  if (draft.kind !== 'comment' || draft.comment || draft.draftId) return draft;
+  const post = question?.options.find((option) => option.label.trim() === draft.approve);
+  // The wording of `commentPostDescription` in packages/core/src/store/outbound-autonomy.ts, fixed for Macs already out.
+  const where = OLDER_MAC_POST.exec(post?.description ?? '');
+  const service = where && SERVICE_BY_NAME.get(where[2]!);
+  if (!service) return draft;
+  return { ...draft, comment: { service, target: where[1]! } };
+}
+
+/**
+ * What the row says under the draft: the facts the desktop row
+ * (`NeedsYouDraft.tsx`) gives, with "below" for the phone, where the images
+ * sit under the text.
  */
 export function draftDetail(draft: PhoneListDraft): string {
+  if (draft.kind === 'comment') {
+    if (!draft.comment) {
+      return `No draft on file for this comment, so ${draft.approve} cannot send it yet. Open the chat to ask for a new draft.`;
+    }
+    const service = COMMENT_SERVICES[draft.comment.service];
+    // No id: an older Mac, whose destination `rowDraft` read from the ask, so the draft may be gone.
+    if (!draft.draftId) {
+      return `Comment on ${draft.comment.target} — may already be answered. Nothing reaches ${service} until you tap ${draft.approve}.`;
+    }
+    return `Comment on ${draft.comment.target}, posted as you. Nothing reaches ${service} until you tap ${draft.approve}.`;
+  }
   if (draft.pr == null) {
     return draft.kind === 'post'
       ? `No draft on file for this text, so ${draft.approve} cannot reach X yet. Open the chat to ask for a new draft.`

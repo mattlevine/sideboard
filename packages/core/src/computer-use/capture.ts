@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
@@ -12,7 +12,7 @@ import {
   latestPairBefore,
   type EvidenceSide,
 } from './evidence.js';
-import { pngPointSize, pointGeometry } from './png.js';
+import { pngPointSize, pointGeometry, visibleChange } from './png.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -91,6 +91,16 @@ function captureMessage(side: EvidenceSide, label: string): string {
   return `${next} Read the PNG to check it shows the surface. It stays under .context/ and is never committed.`;
 }
 
+/** False only when the after has no change from the before beyond a caret. Unreadable files count as a change. */
+function afterShowsChange(beforeFile: string, afterFile: string): boolean {
+  try {
+    const change = visibleChange(readFileSync(beforeFile), readFileSync(afterFile));
+    return change ? change.changed : true;
+  } catch {
+    return true;
+  }
+}
+
 /** Point size of a capture already on disk, or null when it cannot be read. */
 function pngGeometryOf(file: string): { width: number; height: number } | null {
   try {
@@ -119,6 +129,14 @@ export async function performCapture(opts: {
   const geo = pointGeometry(await opts.runner.captureWindow(win, file.absolute));
   const before =
     rec.evidence === 'after' ? await latestPairBefore(opts.cwd, file.label) : null;
+  // Before/after is proof of a UI change: an after that looks like its before is not saved.
+  if (before && !afterShowsChange(join(opts.cwd, before.path), file.absolute)) {
+    rmSync(file.absolute, { force: true });
+    return {
+      ok: false,
+      error: `No UI change: this after looks the same as the before of ${file.label} (nothing beyond a blinking caret differs), so it was not saved. Capture after once the change shows in the window. With no visible change, there is no before/after.`,
+    };
+  }
   const beforeGeo = before ? pngGeometryOf(join(opts.cwd, before.path)) : null;
   const beforeSize =
     beforeGeo && (beforeGeo.width !== geo.width || beforeGeo.height !== geo.height)

@@ -25,6 +25,7 @@ import {
   type RunScript,
 } from './settings.js';
 import { stripNestedElectronEnv } from './nested-electron-env.js';
+import { applySavedEnvironment, withoutSavedValues } from '../store/env-scope.js';
 import { applyWorktreePkgCacheEnv } from './worktree-pkg-cache.js';
 import { findConventionSetup } from './convention-setup.js';
 import { runCursorWorktreeSetup } from './cursor-worktrees.js';
@@ -239,22 +240,27 @@ function isGitignored(repoPath: string, rel: string): boolean {
 
 /**
  * Capture a login-shell environment (Conductor-style) so non-interactive
- * scripts see PATH / nvm / asdf / etc. Falls back to `process.env`.
+ * scripts see PATH / nvm / asdf / etc. Falls back to `process.env`. Saved
+ * Settings → Environment values are kept out of the shell and the cache;
+ * `buildWorkspaceScriptEnv` resolves them per spawn.
  */
 let cachedLoginEnv: NodeJS.ProcessEnv | null = null;
 
 export async function captureLoginEnv(): Promise<NodeJS.ProcessEnv> {
   if (cachedLoginEnv) return { ...cachedLoginEnv };
+  const base = withoutSavedValues(process.env);
   const shell =
     process.env.SHELL?.trim() ||
     (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
   try {
     const result = await execa(shell, ['-l', '-c', 'env -0'], {
+      env: base,
+      extendEnv: false,
       reject: false,
       timeout: 5_000,
     });
     if (result.exitCode === 0 && result.stdout) {
-      const env: NodeJS.ProcessEnv = { ...process.env };
+      const env: NodeJS.ProcessEnv = { ...base };
       for (const entry of result.stdout.split('\0')) {
         if (!entry) continue;
         const eq = entry.indexOf('=');
@@ -269,7 +275,7 @@ export async function captureLoginEnv(): Promise<NodeJS.ProcessEnv> {
   } catch {
     // fall through
   }
-  cachedLoginEnv = { ...process.env };
+  cachedLoginEnv = base;
   return { ...cachedLoginEnv };
 }
 
@@ -317,6 +323,8 @@ export function buildWorkspaceScriptEnv(
   }
 
   applyWorktreePkgCacheEnv(env, opts.worktreePath);
+  // Settings → Environment: shared keys + this project's, resolved now (shell wins).
+  applySavedEnvironment(env, opts.repoPath);
   return env;
 }
 
@@ -455,6 +463,7 @@ async function spawnWorkspaceScript(
     cwd: opts.worktreePath,
     reject: false,
     env,
+    extendEnv: false, // `env` is complete and filtered
     // Own process group so Stop can tear down the whole tree (not just the shell).
     // There is no settings.toml `stop=` / teardown hook for run scripts.
     ...(process.platform === 'win32' ? {} : { detached: true }),

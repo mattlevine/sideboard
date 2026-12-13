@@ -15,6 +15,14 @@
  *   node .claude/skills/pr-images/upload.mjs upload --pr 12 --caption "..." --image .context/cli/a.png [--dry-run]
  *   node .claude/skills/pr-images/upload.mjs check  --pr 12 --caption "..." --image .context/cli/a.png
  *   node .claude/skills/pr-images/upload.mjs skip   --pr 12 --reason "..."
+ *   node .claude/skills/pr-images/upload.mjs evidence --pr 12 [--label review-tab] [--dir .context/evidence] [--dry-run]
+ *
+ * Evidence is only for a UI change: a pair whose after looks the same as its
+ * before (no pixel change beyond a blinking caret) is skipped. It posts each
+ * `computer_use capture` before/after pair from
+ * `.context/evidence/` as one comment, side by side, through the same gate:
+ * under ask it drafts each pair and prints its ask; run it again after the
+ * answers to upload the approved pairs and skip the declined ones.
  *
  * Upload writes the images to the `sideboard-pr-images` branch of the repo
  * (one commit, `pr-<n>/<sha>.<ext>`) through the GitHub API, then comments on
@@ -27,8 +35,8 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
-import { extname, relative, resolve, sep } from 'node:path';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { extname, join, relative, resolve, sep } from 'node:path';
 import {
   arg,
   args,
@@ -43,6 +51,22 @@ import {
   runCli,
   upsertPendingDraft,
 } from '../../../scripts/outbound-gate.mjs';
+import {
+  displaySizes,
+  EVIDENCE_DIR,
+  EVIDENCE_ROOTS,
+  evidenceCaption,
+  evidenceCommentBody,
+  evidenceMarker,
+  evidenceSlug,
+  latestPairs,
+  matchesDisplay,
+  pairShots,
+  parseEvidenceName,
+  pickEvidenceComment,
+  pngSize,
+  visibleChange,
+} from './evidence.mjs';
 
 export const IMAGES_BRANCH = 'sideboard-pr-images';
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -255,6 +279,140 @@ function skip() {
   print({ pr: Number(pr), repo, action: 'skipped', reason: reason.trim() });
 }
 
-const COMMANDS = { policy: () => print(readPolicy('image')), draft, check, upload, skip };
+/** True when `path` is `dir` or inside it. */
+const within = (dir, path) => {
+  const rel = relative(dir, path);
+  return rel === '' || (!rel.startsWith('..') && !rel.split(sep).includes('..'));
+};
+
+/** The evidence folder, refused unless it is under `.context/evidence/` or `.context/cli/` of this checkout. */
+function evidenceDir(root) {
+  const given = arg('--dir') || EVIDENCE_DIR;
+  const want = resolve(given);
+  const roots = EVIDENCE_ROOTS.map((r) => join(root, r));
+  if (!roots.some((r) => within(r, want))) {
+    throw new Error(`${given} is not under ${EVIDENCE_ROOTS.join('/ or ')}/ of this checkout. Evidence comes from computer_use capture.`);
+  }
+  let real;
+  try {
+    real = realpathSync(want);
+  } catch {
+    throw new Error(`No evidence in ${given}. Capture it with computer_use capture (evidence before, then after).`);
+  }
+  // A symlinked folder must still land in one of the roots.
+  const realRoots = roots.map((r) => {
+    try {
+      return realpathSync(r);
+    } catch {
+      return r;
+    }
+  });
+  if (!realRoots.some((r) => within(r, real))) throw new Error(`${given} points outside ${EVIDENCE_ROOTS.join(' and ')}.`);
+  return real;
+}
+
+/** One capture's bytes, refused when it is a link out of the folder, too big, not a PNG, or a whole display. */
+function evidenceImage(dir, shot, displays) {
+  const path = join(dir, shot.name);
+  const real = realpathSync(path);
+  if (!within(dir, real)) throw new Error(`${shot.name} points outside ${dir}.`);
+  if (statSync(real).size > MAX_BYTES) throw new Error(`${shot.name} is over 10MB.`);
+  const bytes = readFileSync(real);
+  const size = pngSize(bytes);
+  if (!size) throw new Error(`${shot.name} is not a PNG.`);
+  if (matchesDisplay(size, displays())) {
+    throw new Error(`${shot.name} is ${size.width}×${size.height}, the size of a whole display. Only window captures go on a pull request: retake it with computer_use capture.`);
+  }
+  return { path: real, sha256: createHash('sha256').update(bytes).digest('hex'), bytes };
+}
+
+/** One comment per label: edit this person's earlier evidence comment for it in place, or post the first. */
+function postEvidenceComment(repo, pr, label, body) {
+  const login = gh(['api', 'user', '--jq', '.login']).trim();
+  const lines = gh(['api', '--paginate', `repos/${repo}/issues/${pr}/comments`, '--jq', '.[] | {id, user: .user.login, body}']);
+  const comments = lines.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const existing = pickEvidenceComment(comments, evidenceMarker(label), login);
+  if (existing) return ghApi('PATCH', `repos/${repo}/issues/comments/${existing.id}`, { body }).html_url;
+  return gh(['pr', 'comment', String(pr), '-R', repo, '--body-file', '-'], body).trim();
+}
+
+/** Each label's newest before/after pair onto the PR, one comment per pair, through the image gate. */
+function evidence() {
+  const pr = arg('--pr');
+  const repo = arg('--repo') || originRepo();
+  const label = arg('--label') ? evidenceSlug(arg('--label')) : null;
+  const dryRun = process.argv.includes('--dry-run');
+  if (!pr || !/^\d+$/.test(pr)) throw new Error('evidence requires --pr <number>');
+  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('No GitHub repo. Pass --repo owner/name.');
+  const worktreePath = gitPaths().top || process.cwd();
+  const dir = evidenceDir(realpathSync(worktreePath));
+  const { policy, project } = readPolicy('image');
+  const base = { pr: Number(pr), repo, policy, project, ...(dryRun ? { dryRun: true } : {}) };
+  if (policy === 'never') return print({ ...base, action: 'skipped', reason: imageGate(policy, null).reason });
+
+  const shots = readdirSync(dir).flatMap((name) => {
+    const parsed = parseEvidenceName(name);
+    return parsed ? [{ ...parsed, name, path: name }] : [];
+  });
+  const pairs = latestPairs(pairShots(shots)).filter((p) => !label || p.label === label);
+  if (!pairs.length) throw new Error(label ? `No evidence labeled ${label} in ${dir}.` : `No evidence in ${dir}.`);
+
+  let screens = null;
+  const displays = () => (screens ??= displaySizes());
+  const asks = [];
+  const sent = [];
+  const skipped = [];
+  for (const pair of pairs) {
+    const missing = ['before', 'after'].find((side) => !pair[side]);
+    if (missing) {
+      skipped.push({ label: pair.label, reason: `No ${missing}. Capture evidence ${missing} with label ${pair.label}, then run evidence again.` });
+      continue;
+    }
+    const images = [evidenceImage(dir, pair.before, displays), evidenceImage(dir, pair.after, displays)];
+    // Before/after is proof of a UI change: an after that looks like its before is not one.
+    const change = visibleChange(images[0].bytes, images[1].bytes);
+    if (change ? !change.changed : images[0].sha256 === images[1].sha256) {
+      skipped.push({
+        label: pair.label,
+        reason: `The after of ${pair.label} looks the same as its before${change?.pixels ? ' (only a caret-sized spot differs)' : ''}: no UI change, so no before/after. Capture after again once the change shows.`,
+      });
+      continue;
+    }
+    const caption = evidenceCaption(pair.label);
+    const id = imageDraftId(repo, pr, caption, images.map((i) => i.sha256));
+    const shown = images.map((i) => relative(worktreePath, i.path));
+    const record = readDrafts('image').drafts[id] ?? null;
+    if (policy === 'ask' && (!record || record.status === 'pending')) {
+      const status = upsertPendingDraft('image', id, {
+        pr: Number(pr),
+        repo,
+        caption,
+        images: images.map(({ path, sha256 }) => ({ path, sha256 })),
+        worktreePath,
+      });
+      asks.push({ label: pair.label, caption, draft: id, status, images: shown, askUser: imageAskPayload(repo, pr, caption, 2) });
+      continue;
+    }
+    const gate = imageGate(policy, record);
+    if (gate.action === 'skip') {
+      if (!dryRun && record?.status === 'declined') markDrafts('image', (_, key) => key === id, 'skipped', { answered: true });
+      skipped.push({ label: pair.label, draft: id, reason: gate.reason });
+    } else if (dryRun) {
+      sent.push({ label: pair.label, caption, draft: id, wouldUpload: shown, paths: images.map((i) => branchPath(pr, i.sha256, i.path)) });
+    } else {
+      const pushed = pushImages(repo, pr, images);
+      const body = evidenceCommentBody(repo, pushed.commit, caption, pushed.paths, pair.label);
+      const url = postEvidenceComment(repo, pr, pair.label, body);
+      if (record) markDrafts('image', (_, key) => key === id, 'uploaded', { answered: true });
+      sent.push({ label: pair.label, caption, draft: id, commit: pushed.commit, comment: url });
+    }
+  }
+  const next = asks.length
+    ? "Call ask_user once per entry in asks, with its askUser exactly as printed. After the answers, run evidence again with the same --pr: it uploads each pair the person approved and skips each one they declined."
+    : undefined;
+  print({ ...base, ...(asks.length ? { asks } : {}), [dryRun ? 'wouldUpload' : 'uploaded']: sent, skipped, ...(next ? { next } : {}) });
+}
+
+const COMMANDS = { policy: () => print(readPolicy('image')), draft, check, upload, skip, evidence };
 
 runCli(import.meta.url, 'upload.mjs', COMMANDS);

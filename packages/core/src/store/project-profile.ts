@@ -4,13 +4,15 @@
  */
 import { foldLegacyRolesIntoNotes, normalizeProfileNotes } from './account-profile.js';
 import {
+  matchingProfileKeys,
   normalizeOutboundPolicies,
-  outboundPolicyFor,
   patchOutboundPolicies,
-  type OutboundKind,
+  profileRepoKey,
+  type OutboundPoliciesPatch,
   type OutboundPolicies,
-  type OutboundPolicy,
 } from './outbound-autonomy.js';
+
+export { profileRepoKey };
 
 /** Per-repo context (Settings → Projects). Adds to account context. */
 export interface ProjectProfileSettings {
@@ -22,7 +24,8 @@ export interface ProjectProfileSettings {
   reviewLabel?: string;
   /**
    * The autonomy dial: ask, allow, or never per kind of action that leaves
-   * this Mac. Omitted kinds ask. Only `post` is enforced so far.
+   * this Mac. An omitted kind follows a parent project, then all projects
+   * (`resolveOutboundPolicy`). Ask is stored, so it holds under an Allow above.
    */
   outbound?: OutboundPolicies;
   /** @deprecated Folded into {@link ProjectProfileSettings.notes} on read. */
@@ -35,12 +38,8 @@ export interface ProjectProfileSettings {
 export interface ProjectProfilePatch {
   notes?: string | null;
   reviewLabel?: string | null;
-  /** A policy sets that kind; `null` returns it to Ask. */
-  outbound?: Partial<Record<OutboundKind, OutboundPolicy | null>>;
-}
-
-export function profileRepoKey(path: string): string {
-  return path.trim().replace(/\/+$/, '');
+  /** A policy sets that kind; `null` clears it (it follows a parent or all projects again). */
+  outbound?: OutboundPoliciesPatch;
 }
 
 /** GitHub label max length. */
@@ -84,29 +83,12 @@ export function normalizeProjects(raw: unknown): Record<string, ProjectProfileSe
   return out;
 }
 
-/** Match a repo or worktree path to a stored project profile key. */
+/** Match a repo or worktree path to its stored project profile key (its own, else the nearest parent's). */
 export function findProjectProfileKey(
   projects: Record<string, ProjectProfileSettings>,
   repoPath?: string | null,
 ): string | undefined {
-  const want = profileRepoKey(repoPath ?? '');
-  if (!want) return undefined;
-  if (projects[want]) return want;
-  let best: string | undefined;
-  let bestLen = 0;
-  for (const key of Object.keys(projects)) {
-    const stored = profileRepoKey(key);
-    if (!stored) continue;
-    // Exact or descendant (worktree). A parent of a stored key must not match —
-    // `/Users/me` would otherwise overwrite the first project's context.
-    if (stored === want || want.startsWith(`${stored}/`)) {
-      if (stored.length > bestLen) {
-        best = key;
-        bestLen = stored.length;
-      }
-    }
-  }
-  return best;
+  return matchingProfileKeys(projects, repoPath)[0];
 }
 
 /** Apply a Settings → Projects edit. Undefined when nothing is left to store. */
@@ -133,16 +115,6 @@ export function applyProjectProfilePatch(
   delete next.roles;
   delete next.role;
   return projectProfileHasFields(next) ? next : undefined;
-}
-
-/** The project's policy for one outbound kind. Ask when unset. */
-export function projectOutboundPolicy(
-  projects: Record<string, ProjectProfileSettings>,
-  repoPath: string | null | undefined,
-  kind: OutboundKind,
-): OutboundPolicy {
-  const key = findProjectProfileKey(projects, repoPath);
-  return outboundPolicyFor(key ? projects[key]?.outbound : undefined, kind);
 }
 
 /** Ready-for-review GitHub label from Settings → Projects (empty if unset). */

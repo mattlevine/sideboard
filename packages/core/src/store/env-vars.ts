@@ -1,6 +1,16 @@
-import { listWorkspaces } from './workspaces.js';
-import { loadAppSettings, updateAppEnvironment } from './app-settings.js';
-import { matchRegisteredWorkspace } from '../mcp/viewer-context-tools.js';
+import { listWorkspaces, type Workspace } from './workspaces.js';
+import { loadAppSettings, updateAppEnvironment, type AppSettings, type EnvKeyOwner } from './app-settings.js';
+import {
+  envKeyOwner,
+  envPrefixOwners,
+  ownerFromKeyName,
+  projectEnvPrefix,
+  registeredRepoRoot,
+  withRecordedOwners,
+  type EnvPrefixOwner,
+} from './env-scope.js';
+
+export { projectEnvPrefix };
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -11,18 +21,12 @@ export interface EnvKeyInfo {
   scope: EnvScope;
   project?: string;
   prefix?: string;
-}
-
-/** Uppercase project name plus `_`, used so project secrets do not clobber account env. */
-export function projectEnvPrefix(projectName: string): string {
-  const slug = projectName
-    .normalize('NFKD')
-    .replace(/[^A-Za-z0-9]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_|_$/g, '')
-    .toUpperCase()
-    .slice(0, 40);
-  return `${slug || 'PROJECT'}_`;
+  /** Saved while several registered projects shared its prefix: no process gets it. */
+  ambiguous?: boolean;
+  projects?: string[];
+  /** Its owner is no longer a registered project: no process gets it. */
+  orphaned?: boolean;
+  repoPath?: string;
 }
 
 export function assertEnvKey(key: string): string {
@@ -42,30 +46,81 @@ export function qualifyProjectEnvKey(prefix: string, key: string): string {
   return prefix + k;
 }
 
-export function projectNameForRepoPath(repoPath?: string | null): string | null {
-  const matched = matchRegisteredWorkspace(repoPath);
-  if (!matched) return null;
-  const found = listWorkspaces().find((w) => w.path.replace(/\/+$/, '') === matched);
+/** Project for a registered repo path, a path inside one, or a linked worktree of one. */
+export function projectNameForRepoPath(
+  repoPath?: string | null,
+  workspaces = listWorkspaces(),
+): string | null {
+  const root = registeredRepoRoot(repoPath, workspaces);
+  if (!root) return null;
+  const found = workspaces.find((w) => w.path.replace(/\/+$/, '') === root);
   return found?.name?.trim() || null;
 }
 
-function projectPrefixes(): Array<{ name: string; prefix: string }> {
-  return listWorkspaces()
-    .map((w) => ({ name: w.name.trim(), prefix: projectEnvPrefix(w.name) }))
-    .filter((p) => p.name && p.prefix !== 'PROJECT_')
-    .sort((a, b) => b.prefix.length - a.prefix.length);
+function describeOwner(owner: EnvKeyOwner | undefined, workspaces: Workspace[]): Omit<EnvKeyInfo, 'key'> {
+  if (!owner) return { scope: 'account' };
+  const nameOf = (path: string) =>
+    workspaces.find((w) => w.path.replace(/\/+$/, '') === path.replace(/\/+$/, ''))?.name.trim();
+  if ('ambiguous' in owner) {
+    return { scope: 'project', ambiguous: true, projects: owner.ambiguous.map((p) => nameOf(p) ?? p) };
+  }
+  const project = nameOf(owner.repo);
+  if (!project) return { scope: 'project', orphaned: true, repoPath: owner.repo };
+  return { scope: 'project', project, prefix: projectEnvPrefix(project), repoPath: owner.repo };
 }
 
+/** A saved key's recorded owner: shared (account), a project, ambiguous, or orphaned. */
 export function classifyEnvKey(key: string): Omit<EnvKeyInfo, 'key'> {
-  const hit = projectPrefixes().find((p) => key.startsWith(p.prefix));
-  if (!hit) return { scope: 'account' };
-  return { scope: 'project', project: hit.name, prefix: hit.prefix };
+  const workspaces = listWorkspaces();
+  return describeOwner(withRecordedOwners(undefined, workspaces).environmentOwners[key], workspaces);
+}
+
+/** Refuse a project key whose name does not resolve back to `project`; returns its repo path. */
+function assertKeyResolvesTo(key: string, project: string, owners: EnvPrefixOwner[]): string {
+  const owner = envKeyOwner(owners, key);
+  if (!owner) {
+    throw new Error(
+      `${key} would be shared by every project: "${project}" is not a registered project with a usable env prefix (its name needs a letter or digit). Use scope=account, or rename the project.`,
+    );
+  }
+  if (owner.repos.length > 1) {
+    const paths = owner.repos.map((r) => r.path).join(', ');
+    throw new Error(
+      `${key} would reach no agent: ${owner.repos.length} registered projects share the prefix ${owner.prefix} (${paths}). Rename one of them, then set the key again.`,
+    );
+  }
+  const repo = owner.repos[0]!;
+  if (repo.name !== project) {
+    const ours = projectEnvPrefix(project);
+    const avoid = owner.prefix.startsWith(ours) ? ` Pick a name that does not begin with ${owner.prefix.slice(ours.length)}.` : '';
+    throw new Error(
+      `${key} would belong to project "${repo.name}" (prefix ${owner.prefix}), not "${project}".${avoid}`,
+    );
+  }
+  return repo.path;
 }
 
 export function listEnvKeys(): EnvKeyInfo[] {
-  return Object.keys(loadAppSettings().environment)
+  const workspaces = listWorkspaces();
+  const settings = withRecordedOwners(undefined, workspaces);
+  return Object.keys(settings.environment)
     .sort((a, b) => a.localeCompare(b))
-    .map((key) => ({ key, ...classifyEnvKey(key) }));
+    .map((key) => ({ key, ...describeOwner(settings.environmentOwners[key], workspaces) }));
+}
+
+/**
+ * Settings → Environment edits. A new key's owner is recorded from its name
+ * now (a registered project's prefix, or ambiguous when several share it);
+ * a replaced value keeps its owner.
+ */
+export function saveEnvironmentPatch(patch: Record<string, string | null | undefined>): AppSettings {
+  const workspaces = listWorkspaces();
+  const current = withRecordedOwners(undefined, workspaces);
+  const owners: Record<string, EnvKeyOwner | null> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value && !(key in current.environment)) owners[key] = ownerFromKeyName(key, workspaces);
+  }
+  return updateAppEnvironment(patch, owners);
 }
 
 export function setEnvVar(input: {
@@ -75,13 +130,22 @@ export function setEnvVar(input: {
   projectName?: string | null;
 }): { key: string; scope: EnvScope; prefix?: string; project?: string } {
   const value = input.value;
+  const workspaces = listWorkspaces();
+  withRecordedOwners(undefined, workspaces);
   if (input.scope === 'account') {
     const key = assertEnvKey(input.key);
     if (value.trim() === '') {
       updateAppEnvironment({ [key]: null });
       return { key, scope: 'account' };
     }
-    updateAppEnvironment({ [key]: value });
+    const hit = envKeyOwner(envPrefixOwners(workspaces), key);
+    if (hit) {
+      const names = [...new Set(hit.repos.map((r) => `"${r.name}"`))].join(', ');
+      throw new Error(
+        `${key} starts with ${hit.prefix}, the env prefix of project ${names}. Use scope=project for that project, or a name that does not start with ${hit.prefix}.`,
+      );
+    }
+    updateAppEnvironment({ [key]: value }, { [key]: null });
     return { key, scope: 'account' };
   }
   const project = input.projectName?.trim();
@@ -91,7 +155,8 @@ export function setEnvVar(input: {
   if (value.trim() === '') {
     updateAppEnvironment({ [key]: null });
   } else {
-    updateAppEnvironment({ [key]: value });
+    const repo = assertKeyResolvesTo(key, project, envPrefixOwners(workspaces));
+    updateAppEnvironment({ [key]: value }, { [key]: { repo } });
   }
   return { key, scope: 'project', prefix, project };
 }

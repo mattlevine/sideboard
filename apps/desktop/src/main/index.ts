@@ -95,7 +95,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { watch, type FSWatcher } from 'chokidar';
 import { autoUpdater } from 'electron-updater';
 import {
-  applyAppEnvironment,
+  applySharedAppEnvironment,
   attachmentFromAbsolutePath,
   attachmentsFromBuffers,
   brightsyCloudConnectAgent,
@@ -196,7 +196,7 @@ import {
   answerToolPermission,
   hasEnabledSchedules,
   updateAdvancedSettings,
-  updateAppEnvironment,
+  saveEnvironmentPatch,
   updateBrightsySettings,
   updateClaudeSettings,
   updateAgentExecutable,
@@ -928,18 +928,18 @@ function setupNotifications(): void {
 
 function registerIpc(): void {
   ipcMain.handle('detectAgents', () => {
-    applyAppEnvironment(process.env);
+    applySharedAppEnvironment(process.env);
     return detectAgents();
   });
   ipcMain.handle('getAgentSetupInfo', (_e, agent: AgentKind) => getAgentSetupInfo(agent));
   ipcMain.handle('installAgent', async (_e, agent: Parameters<typeof installAgent>[0]) => {
     ensureAgentPath();
-    applyAppEnvironment(process.env);
+    applySharedAppEnvironment(process.env);
     return installAgent(agent);
   });
   ipcMain.handle('loginAgent', async (_e, agent: Parameters<typeof loginAgent>[0]) => {
     ensureAgentPath();
-    applyAppEnvironment(process.env);
+    applySharedAppEnvironment(process.env);
     return loginAgent(agent);
   });
   ipcMain.handle(
@@ -960,7 +960,7 @@ function registerIpc(): void {
   );
   ipcMain.handle('loginManagedAccount', async (_e, id: string) => {
     ensureAgentPath();
-    applyAppEnvironment(process.env);
+    applySharedAppEnvironment(process.env);
     return loginManagedAccount(id);
   });
   ipcMain.handle('setDockBadge', (_e, count: number, threadId?: string | null) => {
@@ -974,6 +974,7 @@ function registerIpc(): void {
     const saved = saveAppSettings({
       ...settings,
       environment: current.environment,
+      environmentOwners: current.environmentOwners,
       accounts: settings.accounts ?? current.accounts,
       integrations: {
         ...current.integrations,
@@ -983,15 +984,16 @@ function registerIpc(): void {
           settings.integrations?.slackListenEnabled ?? current.integrations.slackListenEnabled,
       },
     });
-    applyAppEnvironment(process.env, saved);
+    applySharedAppEnvironment(process.env, saved);
     syncComputerUseBridge({ accessibility: false, screen: false });
     return toPublicAppSettings(saved);
   });
   ipcMain.handle(
     'updateAppEnvironment',
     (_e, patch: Record<string, string | null | undefined>) => {
-      const saved = updateAppEnvironment(patch);
-      applyAppEnvironment(process.env, saved);
+      // Records a new key's owner (project prefix) at save time.
+      const saved = saveEnvironmentPatch(patch);
+      applySharedAppEnvironment(process.env, saved);
       return toPublicAppSettings(saved);
     },
   );
@@ -1002,7 +1004,7 @@ function registerIpc(): void {
       patch: Partial<ClaudeHarnessSettings> & { executablePath?: string | null },
     ) => {
       const saved = updateClaudeSettings(patch);
-      applyAppEnvironment(process.env, saved);
+      applySharedAppEnvironment(process.env, saved);
       return toPublicAppSettings(saved);
     },
   );
@@ -1010,7 +1012,7 @@ function registerIpc(): void {
     'updateAgentExecutable',
     (_e, agent: CliAgentKind, executablePath: string | null) => {
       const saved = updateAgentExecutable(agent, executablePath);
-      applyAppEnvironment(process.env, saved);
+      applySharedAppEnvironment(process.env, saved);
       return toPublicAppSettings(saved);
     },
   );
@@ -1229,12 +1231,12 @@ function registerIpc(): void {
   );
   ipcMain.handle('detectOptionalServiceClis', () => {
     ensureAgentPath();
-    applyAppEnvironment(process.env);
+    applySharedAppEnvironment(process.env);
     return detectOptionalServiceClis();
   });
   ipcMain.handle('installOptionalServiceCli', async (_e, id: OptionalServiceId) => {
     ensureAgentPath();
-    applyAppEnvironment(process.env);
+    applySharedAppEnvironment(process.env);
     return installOptionalServiceCli(id);
   });
   ipcMain.handle(
@@ -1330,21 +1332,21 @@ function registerIpc(): void {
   });
   ipcMain.handle('listBrightsyChatTargets', () => listBrightsyChatTargets());
   ipcMain.handle('listCursorModels', () => {
-    applyAppEnvironment(process.env);
+    applySharedAppEnvironment(process.env);
     return listCursorModels();
   });
   ipcMain.handle('listCodexModels', () => {
     ensureAgentPath();
-    applyAppEnvironment(process.env);
+    applySharedAppEnvironment(process.env);
     return listCodexModels();
   });
   ipcMain.handle('listOpencodeModels', () => {
     ensureAgentPath();
-    applyAppEnvironment(process.env);
+    applySharedAppEnvironment(process.env);
     return listOpencodeModels();
   });
   ipcMain.handle('getClaudeUsage', (_e, refresh?: boolean) => {
-    applyAppEnvironment(process.env);
+    applySharedAppEnvironment(process.env);
     const settings = loadAppSettings();
     const active = settings.accounts.accounts.find(
       (a) => a.id === settings.accounts.activeClaudeAccountId && a.kind === 'claude',
@@ -1936,8 +1938,9 @@ app.whenReady().then(async () => {
       err instanceof Error ? err.message : err,
     );
   });
-  // Conductor-style Settings → Environment (e.g. CURSOR_API_KEY).
-  applyAppEnvironment(process.env);
+  // Conductor-style Settings → Environment (e.g. CURSOR_API_KEY). Shared keys
+  // only: a project's prefixed keys are added when its agents/scripts spawn.
+  applySharedAppEnvironment(process.env);
   if (process.platform === 'darwin') {
     app.setName('Sideboard');
   }

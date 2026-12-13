@@ -14,11 +14,14 @@ function text(payload: unknown, isError = false) {
 }
 
 /** Map a repo / worktree path (or cwd) to a registered workspace root. */
-export function matchRegisteredWorkspace(repoPath?: string | null): string | null {
+export function matchRegisteredWorkspace(
+  repoPath?: string | null,
+  workspaces: ReturnType<typeof listWorkspaces> = listWorkspaces(),
+): string | null {
   const hint = (repoPath ?? '').trim().replace(/\/+$/, '');
   if (!hint) return null;
   let best: string | null = null;
-  for (const w of listWorkspaces()) {
+  for (const w of workspaces) {
     const stored = w.path.replace(/\/+$/, '');
     // Exact or descendant (worktree). Do not match a parent of a registered repo —
     // `/Users/me` must not pick the first workspace under it.
