@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,10 +34,12 @@ async function call(args: Record<string, unknown>): Promise<string> {
 
 describe('list_mcp_servers', () => {
   it('lists names, scope, and reach for a project, never values, commands, or URLs', async () => {
-    const alpha = join(dir, 'alpha');
-    const beta = join(dir, 'beta');
-    mkdirSync(join(alpha, '.git'), { recursive: true });
-    mkdirSync(join(beta, '.git'), { recursive: true });
+    const alpha = join(realpathSync(dir), 'alpha');
+    const beta = join(realpathSync(dir), 'beta');
+    for (const repo of [alpha, beta]) {
+      mkdirSync(repo, { recursive: true });
+      execFileSync('git', ['init', '-q', repo]);
+    }
     writeFileSync(
       join(dir, 'workspaces.json'),
       JSON.stringify([
@@ -74,5 +77,10 @@ describe('list_mcp_servers', () => {
         reaches: false,
       }),
     ]);
+  });
+
+  it('refuses a repoPath that is not a Sideboard project', async () => {
+    const text = await call({ repoPath: join(dir, 'nowhere') });
+    expect(text).toMatch(/No folder at/);
   });
 });

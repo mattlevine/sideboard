@@ -1,33 +1,33 @@
 /**
  * Launch shapes for Settings → Connectors → MCP servers (store/mcp-servers.ts).
- * Each harness gets the servers its project allows, alongside Sideboard's own
- * MCP: a registered server never takes the `sideboard` / Brightsy names, and
- * every merge here lets an injected entry win. Values stay off argv — Claude
- * reads them from its 0600 temp `--mcp-config`, Codex and OpenCode from the
- * process env, Cursor from the stdin request.
+ * Each workspace agent gets the servers its project allows, alongside
+ * Sideboard's own MCP: the store refuses the `sideboard` / Brightsy names, and
+ * every merge lets an injected entry win. Values stay off argv — Claude reads
+ * them from its 0600 temp `--mcp-config`, Codex and OpenCode from the process
+ * env, Cursor from the stdin request.
  */
-import { registeredRepoRoot } from '../store/env-scope.js';
-import {
-  isReservedMcpServerName,
-  resolveMcpServersFor,
-  type ResolvedMcpServer,
-} from '../store/mcp-servers.js';
+import { projectEnvSlug, registeredRepoRoot } from '../store/env-scope.js';
+import { resolveMcpServersFor, type ResolvedMcpServer } from '../store/mcp-servers.js';
+import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import type { Thread } from '../types/thread.js';
 
-/** Enabled registered servers for this chat's project (Global chats: All projects only). */
+/**
+ * Enabled registered servers for this chat's project. Orchestration and Global
+ * chats get none (they stay injected-only and read `list_mcp_servers`).
+ */
 export function registeredMcpServersForThread(
-  thread: Pick<Thread, 'repoPath' | 'worktreePath'>,
+  thread: Pick<Thread, 'sourceType' | 'repoPath' | 'worktreePath'>,
 ): ResolvedMcpServer[] {
+  if (isOrchestratorThread(thread)) return [];
   try {
-    const root = registeredRepoRoot(thread.repoPath || thread.worktreePath);
-    return resolveMcpServersFor(root).filter((s) => !isReservedMcpServerName(s.name));
+    return resolveMcpServersFor(() => registeredRepoRoot(thread.repoPath || thread.worktreePath));
   } catch {
     return [];
   }
 }
 
-/** Claude Code `mcpServers` entries (`--mcp-config` file and the SDK record). */
-export function claudeRegisteredMcpEntries(
+/** `mcpServers` entries in the mcp.json shape Claude Code, Cursor's SDK, and ACP read. */
+export function mcpJsonEntries(
   servers: ResolvedMcpServer[],
 ): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {};
@@ -43,13 +43,6 @@ export function claudeRegisteredMcpEntries(
           };
   }
   return out;
-}
-
-/** Cursor SDK `mcpServers` (stdio and http both supported by `@cursor/sdk`). */
-export function cursorRegisteredMcpServers(
-  servers: ResolvedMcpServer[],
-): Record<string, Record<string, unknown>> {
-  return claudeRegisteredMcpEntries(servers);
 }
 
 /** OpenCode `mcp.<name>` entries for `OPENCODE_CONFIG_CONTENT`. */
@@ -86,10 +79,6 @@ const CODEX_PROCESS_ENV = new Set([
   'CODEX_HOME',
 ]);
 
-function codexEnvSlug(text: string): string {
-  return text.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').toUpperCase();
-}
-
 /**
  * Codex `mcp_servers.<name>.*` overrides plus the env that carries values.
  * Codex 0.175 deprecates `-c` for unknown keys; `mcp_servers` is a known
@@ -99,19 +88,17 @@ function codexEnvSlug(text: string): string {
  */
 export function codexRegisteredMcpLaunch(
   servers: ResolvedMcpServer[],
-  taken: ReadonlySet<string> = new Set(),
 ): { args: string[]; env: Record<string, string> } {
   const args: string[] = [];
   const env: Record<string, string> = {};
   for (const s of servers) {
-    if (taken.has(s.name) || !/^[A-Za-z0-9_-]+$/.test(s.name)) continue;
     const prefix = `mcp_servers.${s.name}`;
     if (s.transport === 'http') {
       args.push('-c', `${prefix}.url=${JSON.stringify(s.url)}`);
       const headers = Object.entries(s.headers ?? {});
       if (headers.length > 0) {
         const pairs = headers.map(([header, value], i) => {
-          const name = `SIDEBOARD_MCP_${codexEnvSlug(s.name)}_H${i}`;
+          const name = `SIDEBOARD_MCP_${projectEnvSlug(s.name)}_H${i}`;
           env[name] = value;
           return `${JSON.stringify(header)} = ${JSON.stringify(name)}`;
         });
@@ -137,26 +124,4 @@ export function codexRegisteredMcpLaunch(
     args.push('-c', `${prefix}.startup_timeout_sec=60`);
   }
   return { args, env };
-}
-
-/** Server names for allow lists, minus any an injected server already took. */
-export function registeredMcpNames(
-  servers: ResolvedMcpServer[],
-  taken: Iterable<string> = [],
-): string[] {
-  const skip = new Set(taken);
-  return servers.map((s) => s.name).filter((n) => !skip.has(n));
-}
-
-/** Codex launch for one chat: nothing for coordinators, injected names kept. */
-export function codexRegisteredMcpForThread(
-  thread: Pick<Thread, 'repoPath' | 'worktreePath'>,
-  isOrchestrator: boolean,
-  injected: Array<{ name: string }>,
-): { args: string[]; env: Record<string, string> } {
-  if (isOrchestrator) return { args: [], env: {} };
-  return codexRegisteredMcpLaunch(
-    registeredMcpServersForThread(thread),
-    new Set(injected.map((s) => s.name)),
-  );
 }

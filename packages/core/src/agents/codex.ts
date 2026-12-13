@@ -15,7 +15,7 @@ import {
 } from '../git/git-auth-mode.js';
 import { listAssignedLinearIssues } from './linear-list.js';
 import { writeCodexMcpSecretProfile } from './codex-mcp-profile.js';
-import { codexRegisteredMcpForThread } from './registered-mcp.js';
+import { codexRegisteredMcpLaunch, registeredMcpServersForThread } from './registered-mcp.js';
 import {
   buildInjectedMcpServers,
   shouldInjectBrightsyMcp,
@@ -254,7 +254,7 @@ export const codexAdapter: AgentAdapter = {
         ? await resolveCodexGitWritableRoots(thread.worktreePath)
         : [];
     const secretProfile = writeCodexMcpSecretProfile(injected);
-    const registered = codexRegisteredMcpForThread(thread, isOrchestrator, injected);
+    const registered = codexRegisteredMcpLaunch(registeredMcpServersForThread(thread));
     const effort = thread.effort?.trim() ?? '';
     const mcpOverrides = [
       // Worktree first try keeps plugins (Claude connectors); coordinators isolate. After a fatal

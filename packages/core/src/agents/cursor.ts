@@ -20,7 +20,7 @@ import {
   shouldInjectBrightsyMcp,
   toCursorMcpServers,
 } from './injected-mcp.js';
-import { cursorRegisteredMcpServers, registeredMcpServersForThread } from './registered-mcp.js';
+import { mcpJsonEntries, registeredMcpServersForThread } from './registered-mcp.js';
 import { agentRpcConnectFromMetadata } from '../agent-rpc/metadata.js';
 import type { AgentModelInfo } from './model-info.js';
 import { cursorRipgrepEnv } from './cursor-ripgrep.js';
@@ -203,7 +203,7 @@ export const cursorAdapter: AgentAdapter = {
     });
     // Settings → Connectors → MCP servers this project allows; injected names win.
     const mcpServers = {
-      ...(isOrchestrator ? {} : cursorRegisteredMcpServers(registeredMcpServersForThread(thread))),
+      ...mcpJsonEntries(registeredMcpServersForThread(thread)),
       ...toCursorMcpServers(injected),
     } as NonNullable<CursorTurnRequest['mcpServers']>;
     const req: CursorTurnRequest = {

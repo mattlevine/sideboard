@@ -42,3 +42,8 @@ export function mcpStatusLabel(
   }
   return status.state === 'needs-auth' ? 'Needs sign-in' : 'Failed';
 }
+
+/** A registered project path as core stores a server scope (no trailing slash). */
+export function repoKey(path: string): string {
+  return path.trim().replace(/\/+$/, '');
+}

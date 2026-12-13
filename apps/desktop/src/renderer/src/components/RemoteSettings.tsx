@@ -2,16 +2,10 @@ import { useEffect, useState } from 'react';
 import type { PublicAppSettings, RelayAccountProvider, RemoteAccountMac, RemoteHostStatus } from '@sideboard-ai/core';
 import { CursorMark, EntireMark, GitHubMark } from './GitHostMarks';
 import { PairingQr } from './PairingQr';
+import { errorText } from '../lib/ipc-error';
 
 const TESTFLIGHT_URL = 'https://testflight.apple.com/join/6z5pHbqc';
 
-/** Electron IPC prefixes the main-process message and drops `error.cause`. */
-function errorText(err: unknown): string {
-  let msg = err instanceof Error ? err.message : String(err);
-  msg = msg.replace(/^Error invoking remote method '[^']+':\s*/i, '');
-  msg = msg.replace(/^(?:TypeError|Error):\s*/, '');
-  return msg;
-}
 
 const hostButtonStyle = { display: 'inline-flex', alignItems: 'center', gap: 8 } as const;
 

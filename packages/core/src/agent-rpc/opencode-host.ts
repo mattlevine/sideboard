@@ -42,7 +42,7 @@ export async function buildOpencodeHostEnv(
         >)
       : {};
   // Settings → Connectors → MCP servers this project allows; injected names win.
-  const registered = isOrchestrator ? {} : opencodeRegisteredMcp(registeredMcpServersForThread(thread));
+  const registered = opencodeRegisteredMcp(registeredMcpServersForThread(thread));
   if (Object.keys(registered).length > 0) {
     config.mcp = { ...registered, ...((config.mcp as Record<string, unknown> | undefined) ?? {}) };
   }

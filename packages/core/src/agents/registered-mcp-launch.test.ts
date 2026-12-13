@@ -33,7 +33,8 @@ vi.mock('../store/mcp-servers.js', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../store/mcp-servers.js')>();
   return {
     ...orig,
-    resolveMcpServersFor: (root: string | null) => (root === '/tmp/repo-alpha' ? [...registered] : []),
+    resolveMcpServersFor: (rootOf: string | null | (() => string | null)) =>
+      (typeof rootOf === 'function' ? rootOf() : rootOf) === '/tmp/repo-alpha' ? [...registered] : [],
   };
 });
 

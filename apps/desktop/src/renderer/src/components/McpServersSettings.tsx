@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { McpServerInput, McpServerPublic, Workspace } from '@sideboard-ai/core';
-import { mcpStatusLabel } from '../lib/mcp-server-args';
+import type { McpServerInput, McpServerRecord, Workspace } from '@sideboard-ai/core';
+import { errorText } from '../lib/ipc-error';
+import { mcpStatusLabel, repoKey } from '../lib/mcp-server-args';
 import { McpServerEditor } from './McpServerEditor';
 
 /**
@@ -8,9 +9,9 @@ import { McpServerEditor } from './McpServerEditor';
  * of an allowed project gets it next to Sideboard's own MCP.
  */
 export function McpServersSettings({ setError }: { setError: (error: string | null) => void }) {
-  const [servers, setServers] = useState<McpServerPublic[]>([]);
+  const [servers, setServers] = useState<McpServerRecord[]>([]);
   const [projects, setProjects] = useState<Workspace[]>([]);
-  const [editing, setEditing] = useState<McpServerPublic | 'new' | null>(null);
+  const [editing, setEditing] = useState<McpServerRecord | 'new' | null>(null);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState<Set<string>>(new Set());
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
@@ -20,14 +21,14 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
     void window.sideboard.listWorkspaces().then(setProjects).catch(() => {});
   }, []);
 
-  async function act(work: () => Promise<McpServerPublic[]>): Promise<boolean> {
+  async function act(work: () => Promise<McpServerRecord[]>): Promise<boolean> {
     setBusy(true);
     setError(null);
     try {
       setServers(await work());
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err));
+      setError(errorText(err));
       return false;
     } finally {
       setBusy(false);
@@ -44,7 +45,7 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
     try {
       setServers(await window.sideboard.testMcpServer(id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setTesting((prev) => {
         const next = new Set(prev);
@@ -54,9 +55,9 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
     }
   }
 
-  const scopeLabel = ({ scope }: McpServerPublic) => {
+  const scopeLabel = ({ scope }: McpServerRecord) => {
     if (scope.kind === 'all') return 'All projects';
-    const project = projects.find((p) => p.path.replace(/\/+$/, '') === scope.repo);
+    const project = projects.find((p) => repoKey(p.path) === scope.repo);
     return `This project only · ${project?.name ?? 'not registered'}`;
   };
 

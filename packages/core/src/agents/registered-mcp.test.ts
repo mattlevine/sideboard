@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ResolvedMcpServer } from '../store/mcp-servers.js';
 import {
-  claudeRegisteredMcpEntries,
+  mcpJsonEntries,
   codexRegisteredMcpLaunch,
   opencodeRegisteredMcp,
 } from './registered-mcp.js';
@@ -22,9 +22,9 @@ const http: ResolvedMcpServer = {
   headers: { Authorization: 'Bearer sec-456', 'X-Team': 'core' },
 };
 
-describe('claudeRegisteredMcpEntries', () => {
+describe('mcpJsonEntries', () => {
   it('writes stdio and http entries in Claude Code mcp.json shape', () => {
-    expect(claudeRegisteredMcpEntries([stdio, http])).toEqual({
+    expect(mcpJsonEntries([stdio, http])).toEqual({
       everything: {
         type: 'stdio',
         command: 'npx',
@@ -63,10 +63,6 @@ describe('codexRegisteredMcpLaunch', () => {
     expect(args).toContain('mcp_servers.everything.default_tools_approval_mode="approve"');
   });
 
-  it('never overrides a name an injected server already took', () => {
-    const { args } = codexRegisteredMcpLaunch([{ ...stdio, name: 'sideboard' }], new Set(['sideboard']));
-    expect(args).toEqual([]);
-  });
 });
 
 describe('opencodeRegisteredMcp', () => {

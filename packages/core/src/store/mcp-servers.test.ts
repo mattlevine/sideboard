@@ -74,8 +74,15 @@ describe('registered MCP servers: scope', () => {
     expect(t(repoA)).toEqual(['everything', 'alpha-only']);
     expect(t(repoB)).toEqual(['everything']);
     expect(t('', join(repoA, 'packages'))).toEqual(['everything', 'alpha-only']);
-    // An unregistered folder is a Global-style chat: All projects only.
+    // An unregistered folder: All projects only.
     expect(t(join(dataDir, 'elsewhere'))).toEqual(['everything']);
+  });
+
+  it('gives orchestration and Global chats none (they read list_mcp_servers)', () => {
+    const t = (thread: { sourceType?: string; repoPath: string; worktreePath: string }) =>
+      registeredMcpServersForThread(thread as Parameters<typeof registeredMcpServersForThread>[0]);
+    expect(t({ sourceType: 'orchestration', repoPath: repoA, worktreePath: repoA })).toEqual([]);
+    expect(t({ repoPath: '__global__', worktreePath: dataDir })).toEqual([]);
   });
 
   it('reaches nobody once the owning project is removed (orphaned)', () => {

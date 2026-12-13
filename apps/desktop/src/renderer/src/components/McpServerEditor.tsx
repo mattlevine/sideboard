@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import type {
   McpServerInput,
-  McpServerPublic,
+  McpServerRecord,
   McpServerScope,
   McpServerTransport,
   Workspace,
 } from '@sideboard-ai/core';
-import { joinMcpArgs, splitMcpArgs } from '../lib/mcp-server-args';
+import { joinMcpArgs, repoKey, splitMcpArgs } from '../lib/mcp-server-args';
 
 type Row = { key: string; value: string; saved: boolean };
 
@@ -22,7 +22,7 @@ export function McpServerEditor({
   onSave,
   onCancel,
 }: {
-  server: McpServerPublic | null;
+  server: McpServerRecord | null;
   projects: Workspace[];
   busy: boolean;
   onSave: (input: McpServerInput) => void;
@@ -188,11 +188,11 @@ export function McpServerEditor({
           <option value="">All projects</option>
           <optgroup label="This project only">
             {projects.map((p) => (
-              <option key={p.path} value={p.path}>
+              <option key={p.path} value={repoKey(p.path)}>
                 {p.name}
               </option>
             ))}
-            {scope.kind === 'project' && !projects.some((p) => p.path === scope.repo) ? (
+            {scope.kind === 'project' && !projects.some((p) => repoKey(p.path) === scope.repo) ? (
               <option value={scope.repo}>{scope.repo} (not registered)</option>
             ) : null}
           </optgroup>

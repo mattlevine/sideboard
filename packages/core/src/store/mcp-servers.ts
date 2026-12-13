@@ -1,23 +1,26 @@
 /**
  * Settings → Connectors → MCP servers: servers the person registers once, for
- * every agent Sideboard launches (docs/system/architecture.md, Registered MCP
- * servers). The list lives in `mcp-servers.json` and never holds a value:
- * stdio env values and HTTP header values go to `mcp-server-secrets.json`,
- * encrypted with the vault key (secure-file.ts, same as `secrets.json`), keyed
- * by server id. A separate file because `saveAppSettings` rewrites
- * `secrets.json` from the settings it holds. A project server is owned by one registered
- * repo path, the same owner rule Settings → Environment uses (env-scope.ts):
- * only that repo's agents get it, and an orphaned owner reaches nobody.
+ * every workspace agent Sideboard launches (docs/system/architecture.md,
+ * Registered MCP servers). The list lives in `mcp-servers.json` and never holds
+ * a value: stdio env values and HTTP header values go to
+ * `mcp-server-secrets.json`, encrypted with the vault key (secure-file.ts, same
+ * as `secrets.json`), keyed by server id. A separate file because
+ * `saveAppSettings` rewrites `secrets.json` from the settings it holds. A
+ * project server is owned by one registered repo path, the same owner rule
+ * Settings → Environment uses (env-scope.ts): only that repo's agents get it,
+ * and an orphaned owner reaches nobody.
  */
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isInjectedOrchMcpName } from '../agents/orch-mcp-isolation.js';
+import { profileRepoKey as repoKey } from './outbound-autonomy.js';
 import { appDataDir } from './paths.js';
 import { writePrivateFile } from './private-file.js';
 import { readSecureJson, writeSecureJson } from './secure-file.js';
 
 export type McpServerTransport = 'stdio' | 'http';
-/** `all`: every project (and Global chats). `project`: agents of that registered repo only. */
+/** `all`: every project's workspace agents. `project`: agents of that registered repo only. */
 export type McpServerScope = { kind: 'all' } | { kind: 'project'; repo: string };
 
 export interface McpServerTestStatus {
@@ -28,7 +31,10 @@ export interface McpServerTestStatus {
   at: string;
 }
 
-/** What `mcp-servers.json` stores. Env / header values are in the vault. */
+/**
+ * What `mcp-servers.json` stores, and all the renderer, logs, and
+ * `list_mcp_servers` ever see: env / header key names, never values.
+ */
 export interface McpServerRecord {
   id: string;
   name: string;
@@ -42,9 +48,6 @@ export interface McpServerRecord {
   headerKeys?: string[];
   status?: McpServerTestStatus;
 }
-
-/** Safe for the renderer, logs, and `list_mcp_servers`: key names only. */
-export type McpServerPublic = McpServerRecord;
 
 /** A server ready to launch: values filled from the vault. */
 export interface ResolvedMcpServer {
@@ -78,6 +81,7 @@ export interface McpServerInput {
 }
 
 type VaultEntry = { env?: Record<string, string>; headers?: Record<string, string> };
+type Vault = Record<string, VaultEntry>;
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,48}$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -87,12 +91,26 @@ export function mcpServersPath(): string {
   return join(appDataDir(), 'mcp-servers.json');
 }
 
-const repoKey = (path: string) => path.trim().replace(/\/+$/, '');
+export function mcpServerSecretsPath(): string {
+  return join(appDataDir(), 'mcp-server-secrets.json');
+}
+
+/** Names Sideboard injects itself. A registered server never takes them. */
+export const isReservedMcpServerName = isInjectedOrchMcpName;
 
 function stringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out = value.filter((v): v is string => typeof v === 'string');
   return out.length > 0 ? out : undefined;
+}
+
+function stringRecord(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key.trim() && typeof value === 'string' && value) out[key.trim()] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function normalizeScope(raw: unknown): McpServerScope | null {
@@ -115,37 +133,47 @@ function normalizeStatus(raw: unknown): McpServerTestStatus | undefined {
   };
 }
 
+/** One stored row, or null. The only gate on names and transports: callers trust its output. */
 function normalizeRecord(raw: unknown): McpServerRecord | null {
   const r = raw as Partial<McpServerRecord> | null;
   if (!r || typeof r.id !== 'string' || typeof r.name !== 'string') return null;
+  if (!NAME_RE.test(r.name) || isReservedMcpServerName(r.name)) return null;
   const scope = normalizeScope(r.scope);
-  const transport = r.transport === 'http' ? 'http' : r.transport === 'stdio' ? 'stdio' : null;
-  if (!scope || !transport || !NAME_RE.test(r.name)) return null;
+  if (!scope || (r.transport !== 'stdio' && r.transport !== 'http')) return null;
+  const base = { id: r.id, name: r.name, enabled: r.enabled !== false, scope };
   const status = normalizeStatus(r.status);
+  const extra = status ? { status } : {};
+  if (r.transport === 'http') {
+    const headerKeys = stringList(r.headerKeys);
+    return {
+      ...base,
+      transport: 'http',
+      ...(typeof r.url === 'string' ? { url: r.url } : {}),
+      ...(headerKeys ? { headerKeys } : {}),
+      ...extra,
+    };
+  }
+  const args = stringList(r.args);
+  const envKeys = stringList(r.envKeys);
   return {
-    id: r.id,
-    name: r.name,
-    enabled: r.enabled !== false,
-    scope,
-    transport,
-    ...(transport === 'stdio' && typeof r.command === 'string' ? { command: r.command } : {}),
-    ...(transport === 'stdio' && stringList(r.args) ? { args: stringList(r.args) } : {}),
-    ...(transport === 'http' && typeof r.url === 'string' ? { url: r.url } : {}),
-    ...(stringList(r.envKeys) && transport === 'stdio' ? { envKeys: stringList(r.envKeys) } : {}),
-    ...(stringList(r.headerKeys) && transport === 'http'
-      ? { headerKeys: stringList(r.headerKeys) }
-      : {}),
-    ...(status ? { status } : {}),
+    ...base,
+    transport: 'stdio',
+    ...(typeof r.command === 'string' ? { command: r.command } : {}),
+    ...(args ? { args } : {}),
+    ...(envKeys ? { envKeys } : {}),
+    ...extra,
   };
 }
 
 /** Registered servers, in the order the person added them. No values. */
-export function listMcpServers(): McpServerPublic[] {
+export function listMcpServers(): McpServerRecord[] {
+  const path = mcpServersPath();
+  if (!existsSync(path)) return [];
   let raw: { servers?: unknown[] } | null = null;
   try {
-    raw = JSON.parse(readFileSync(mcpServersPath(), 'utf8')) as { servers?: unknown[] };
+    raw = JSON.parse(readFileSync(path, 'utf8')) as { servers?: unknown[] };
   } catch {
-    raw = null;
+    return [];
   }
   const out: McpServerRecord[] = [];
   for (const entry of raw?.servers ?? []) {
@@ -155,26 +183,14 @@ export function listMcpServers(): McpServerPublic[] {
   return out;
 }
 
-function writeMcpServers(servers: McpServerRecord[]): void {
+function writeMcpServers(servers: McpServerRecord[]): McpServerRecord[] {
   writePrivateFile(mcpServersPath(), `${JSON.stringify({ servers }, null, 2)}\n`);
+  return servers;
 }
 
-export function mcpServerSecretsPath(): string {
-  return join(appDataDir(), 'mcp-server-secrets.json');
-}
-
-function stringRecord(raw: unknown): Record<string, string> | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (key.trim() && typeof value === 'string' && value) out[key.trim()] = value;
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
-}
-
-function vaultEntries(): Record<string, VaultEntry> {
+function readVault(): Vault {
   const raw = readSecureJson<Record<string, unknown>>(mcpServerSecretsPath());
-  const out: Record<string, VaultEntry> = {};
+  const out: Vault = {};
   for (const [id, entry] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
     const e = (entry ?? {}) as { env?: unknown; headers?: unknown };
     const env = stringRecord(e.env);
@@ -184,18 +200,7 @@ function vaultEntries(): Record<string, VaultEntry> {
   return out;
 }
 
-function saveVaultEntry(id: string, entry: VaultEntry | null): void {
-  const next = vaultEntries();
-  if (entry && (entry.env || entry.headers)) next[id] = entry;
-  else delete next[id];
-  writeSecureJson(mcpServerSecretsPath(), next);
-}
-
-/** Names Sideboard injects itself. A registered server never takes them. */
-export function isReservedMcpServerName(name: string): boolean {
-  const n = name.trim().toLowerCase();
-  return n === 'sideboard' || n === 'brightsy' || n.startsWith('brightsy_');
-}
+const hasKeys = (s: McpServerRecord) => Boolean(s.envKeys || s.headerKeys);
 
 function mergeSecrets(
   rows: McpServerSecretInput[] | undefined,
@@ -203,28 +208,36 @@ function mergeSecrets(
   keyRe: RegExp,
   label: string,
 ): Record<string, string> | undefined {
-  if (!rows) return undefined;
   const out: Record<string, string> = {};
-  for (const row of rows) {
+  for (const row of rows ?? []) {
     const key = row.key.trim();
     if (!key) continue;
     if (!keyRe.test(key)) throw new Error(`Invalid ${label} name: ${key}`);
     const value = row.value ?? stored?.[key];
-    if (value != null && value !== '') out[key] = value;
+    if (value) out[key] = value;
   }
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function httpUrl(raw: string | undefined): string {
+  const url = raw?.trim() ?? '';
+  try {
+    const { protocol } = new URL(url);
+    if (protocol === 'https:' || protocol === 'http:') return url;
+  } catch {
+    /* refused below */
+  }
+  throw new Error('URL must be http:// or https://.');
 }
 
 /**
  * Add (no id) or edit a server. Env / header rows replace the stored set;
  * a row without a value keeps the value already in the vault.
  */
-export function saveMcpServer(input: McpServerInput): McpServerPublic[] {
+export function saveMcpServer(input: McpServerInput): McpServerRecord[] {
   const servers = listMcpServers();
   const name = input.name.trim();
-  if (!NAME_RE.test(name)) {
-    throw new Error('Name: letters, digits, - and _ only (up to 48).');
-  }
+  if (!NAME_RE.test(name)) throw new Error('Name: letters, digits, - and _ only (up to 48).');
   if (isReservedMcpServerName(name)) throw new Error(`"${name}" is reserved for Sideboard.`);
   const id = input.id?.trim() || randomBytes(8).toString('hex');
   const previous = servers.find((s) => s.id === id);
@@ -235,90 +248,83 @@ export function saveMcpServer(input: McpServerInput): McpServerPublic[] {
   const scope = normalizeScope(input.scope);
   if (!scope) throw new Error('Choose All projects or a project.');
 
-  const stored = vaultEntries()[id];
+  const vault = readVault();
+  const stored = vault[id];
+  const base = { id, name, enabled: input.enabled !== false, scope };
   let record: McpServerRecord;
   let secrets: VaultEntry;
   if (input.transport === 'stdio') {
-    const command = input.command?.trim() ?? '';
+    const command = input.command?.trim();
     if (!command) throw new Error('Command is required.');
     const args = (input.args ?? []).map((a) => a.trim()).filter(Boolean);
     const env = mergeSecrets(input.env, stored?.env, ENV_KEY_RE, 'env');
     secrets = env ? { env } : {};
     record = {
-      id,
-      name,
-      enabled: input.enabled !== false,
-      scope,
+      ...base,
       transport: 'stdio',
       command,
       ...(args.length > 0 ? { args } : {}),
       ...(env ? { envKeys: Object.keys(env) } : {}),
     };
   } else {
-    const url = input.url?.trim() ?? '';
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new Error('URL must be http:// or https://.');
-    }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new Error('URL must be http:// or https://.');
-    }
     const headers = mergeSecrets(input.headers, stored?.headers, HEADER_KEY_RE, 'header');
     secrets = headers ? { headers } : {};
     record = {
-      id,
-      name,
-      enabled: input.enabled !== false,
-      scope,
+      ...base,
       transport: 'http',
-      url,
+      url: httpUrl(input.url),
       ...(headers ? { headerKeys: Object.keys(headers) } : {}),
     };
   }
+  const sameSecrets = JSON.stringify(stored ?? {}) === JSON.stringify(secrets);
   // Keep the last test result only when nothing that changes the launch moved.
-  const sameLaunch =
-    previous &&
-    JSON.stringify({ ...previous, status: undefined, enabled: true }) ===
-      JSON.stringify({ ...record, enabled: true }) &&
-    JSON.stringify(stored ?? {}) === JSON.stringify(secrets);
-  if (sameLaunch && previous?.status) record.status = previous.status;
-
-  saveVaultEntry(id, secrets);
-  writeMcpServers(previous ? servers.map((s) => (s.id === id ? record : s)) : [...servers, record]);
-  return listMcpServers();
+  const launch = (r: McpServerRecord) => JSON.stringify({ ...r, status: undefined, enabled: true });
+  if (previous?.status && sameSecrets && launch(previous) === launch(record)) {
+    record.status = previous.status;
+  }
+  if (!sameSecrets) {
+    if (secrets.env || secrets.headers) vault[id] = secrets;
+    else delete vault[id];
+    writeSecureJson(mcpServerSecretsPath(), vault);
+  }
+  return writeMcpServers(
+    previous ? servers.map((s) => (s.id === id ? record : s)) : [...servers, record],
+  );
 }
 
-export function setMcpServerEnabled(id: string, enabled: boolean): McpServerPublic[] {
-  writeMcpServers(listMcpServers().map((s) => (s.id === id ? { ...s, enabled } : s)));
-  return listMcpServers();
+function updateMcpServer(id: string, patch: Partial<McpServerRecord>): McpServerRecord[] {
+  return writeMcpServers(listMcpServers().map((s) => (s.id === id ? { ...s, ...patch } : s)));
 }
 
-export function removeMcpServer(id: string): McpServerPublic[] {
-  writeMcpServers(listMcpServers().filter((s) => s.id !== id));
-  saveVaultEntry(id, null);
-  return listMcpServers();
+export function setMcpServerEnabled(id: string, enabled: boolean): McpServerRecord[] {
+  return updateMcpServer(id, { enabled });
 }
 
-export function recordMcpServerStatus(id: string, status: McpServerTestStatus): McpServerPublic[] {
-  writeMcpServers(listMcpServers().map((s) => (s.id === id ? { ...s, status } : s)));
-  return listMcpServers();
+export function recordMcpServerStatus(id: string, status: McpServerTestStatus): McpServerRecord[] {
+  return updateMcpServer(id, { status });
 }
 
-/** May an agent of `repoRoot` (null: Global chat or unregistered path) get this server? */
+export function removeMcpServer(id: string): McpServerRecord[] {
+  const servers = listMcpServers();
+  const removed = servers.find((s) => s.id === id);
+  if (removed && hasKeys(removed)) {
+    const vault = readVault();
+    delete vault[id];
+    writeSecureJson(mcpServerSecretsPath(), vault);
+  }
+  return writeMcpServers(servers.filter((s) => s.id !== id));
+}
+
+/** May an agent of `repoRoot` (null: unregistered path) get this server? */
 export function mcpServerAllowedFor(server: McpServerRecord, repoRoot: string | null): boolean {
   if (!server.enabled) return false;
   if (server.scope.kind === 'all') return true;
-  return repoRoot != null && repoKey(server.scope.repo) === repoKey(repoRoot);
+  return repoRoot != null && server.scope.repo === repoKey(repoRoot);
 }
 
-/** Fill one record's values from the vault. */
-export function resolveMcpServer(
-  server: McpServerRecord,
-  vault: Record<string, VaultEntry> = vaultEntries(),
-): ResolvedMcpServer {
-  const secrets = vault[server.id] ?? {};
+/** Fill one record's values from the vault (read only when it has key names). */
+export function resolveMcpServer(server: McpServerRecord, vault?: Vault): ResolvedMcpServer {
+  const secrets = hasKeys(server) ? (vault ?? readVault())[server.id] ?? {} : {};
   return {
     id: server.id,
     name: server.name,
@@ -326,16 +332,28 @@ export function resolveMcpServer(
     ...(server.command ? { command: server.command } : {}),
     ...(server.args ? { args: server.args } : {}),
     ...(server.url ? { url: server.url } : {}),
-    ...(secrets.env && server.transport === 'stdio' ? { env: { ...secrets.env } } : {}),
-    ...(secrets.headers && server.transport === 'http' ? { headers: { ...secrets.headers } } : {}),
+    ...(secrets.env ? { env: { ...secrets.env } } : {}),
+    ...(secrets.headers ? { headers: { ...secrets.headers } } : {}),
   };
 }
 
-/** Enabled servers an agent of `repoRoot` gets, with values. */
-export function resolveMcpServersFor(repoRoot: string | null): ResolvedMcpServer[] {
-  const allowed = listMcpServers().filter((s) => mcpServerAllowedFor(s, repoRoot));
-  if (allowed.length === 0) return [];
-  const vault = vaultEntries();
+/**
+ * Enabled servers an agent of a path gets, with values. `repoRootOf` runs only
+ * when a project-scoped server is enabled; the vault is read only when an
+ * allowed server has keys. No registered servers: one `existsSync`.
+ */
+export function resolveMcpServersFor(
+  repoRootOf: string | null | (() => string | null),
+): ResolvedMcpServer[] {
+  const enabled = listMcpServers().filter((s) => s.enabled);
+  if (enabled.length === 0) return [];
+  const root = enabled.some((s) => s.scope.kind === 'project')
+    ? typeof repoRootOf === 'function'
+      ? repoRootOf()
+      : repoRootOf
+    : null;
+  const allowed = enabled.filter((s) => mcpServerAllowedFor(s, root));
+  const vault = allowed.some(hasKeys) ? readVault() : {};
   return allowed.map((s) => resolveMcpServer(s, vault));
 }
 

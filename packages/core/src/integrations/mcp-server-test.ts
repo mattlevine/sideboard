@@ -9,13 +9,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { withTimeout } from '../agents/turn-trace.js';
 import { projectChildEnv } from '../store/env-scope.js';
 import {
   listMcpServers,
   recordMcpServerStatus,
   redactMcpSecrets,
   resolveMcpServer,
-  type McpServerPublic,
   type McpServerRecord,
   type McpServerTestStatus,
   type ResolvedMcpServer,
@@ -40,7 +40,7 @@ function stdioEnv(record: McpServerRecord, server: ResolvedMcpServer): Record<st
 function transportFor(
   record: McpServerRecord,
   server: ResolvedMcpServer,
-  stderr: string[],
+  onStderr: (text: string) => void,
 ): Transport {
   if (server.transport === 'http') {
     return new StreamableHTTPClientTransport(new URL(server.url!), {
@@ -54,53 +54,45 @@ function transportFor(
     cwd: record.scope.kind === 'project' ? record.scope.repo : homedir(),
     stderr: 'pipe',
   });
-  transport.stderr?.on('data', (chunk: Buffer) => {
-    stderr.push(chunk.toString('utf8'));
-    while (stderr.join('').length > 4000) stderr.shift();
-  });
+  transport.stderr?.on('data', (chunk: Buffer) => onStderr(chunk.toString('utf8')));
   return transport;
 }
 
 /** Connect, list tools, close. Never throws. */
-export async function probeMcpServer(
-  record: McpServerRecord,
-  server: ResolvedMcpServer = resolveMcpServer(record),
-  timeoutMs = server.transport === 'http' ? HTTP_TIMEOUT_MS : STDIO_TIMEOUT_MS,
-): Promise<McpServerTestStatus> {
+async function probeMcpServer(record: McpServerRecord): Promise<McpServerTestStatus> {
+  const server = resolveMcpServer(record);
   const at = () => new Date().toISOString();
-  const stderr: string[] = [];
+  let stderr = '';
   const client = new Client({ name: 'sideboard-mcp-test', version: '1.0.0' });
-  let timer: NodeJS.Timeout | undefined;
   try {
-    const transport = transportFor(record, server, stderr);
-    const work = (async () => {
-      await client.connect(transport);
-      return (await client.listTools()).tools.length;
-    })();
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`No answer in ${Math.round(timeoutMs / 1000)}s`)),
-        timeoutMs,
-      );
+    const transport = transportFor(record, server, (text) => {
+      stderr = (stderr + text).slice(-4000);
     });
-    const tools = await Promise.race([work, timeout]);
+    const timeoutMs = server.transport === 'http' ? HTTP_TIMEOUT_MS : STDIO_TIMEOUT_MS;
+    const tools = await withTimeout(
+      (async () => {
+        await client.connect(transport);
+        return (await client.listTools()).tools.length;
+      })(),
+      timeoutMs,
+      'MCP server',
+    );
     return { state: 'connected', tools, at: at() };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const tail = stderr.join('').trim().split('\n').slice(-3).join(' ').trim();
+    const tail = stderr.trim().split('\n').slice(-3).join(' ').trim();
     const error = redactMcpSecrets([message, tail].filter(Boolean).join(' — '), server).slice(0, 500);
     const needsAuth =
       server.transport === 'http' &&
       (err?.constructor?.name === 'UnauthorizedError' || NEEDS_AUTH.test(message));
     return { state: needsAuth ? 'needs-auth' : 'failed', error, at: at() };
   } finally {
-    if (timer) clearTimeout(timer);
     await client.close().catch(() => {});
   }
 }
 
 /** Settings → Test. Returns the list with this server's new status. */
-export async function testMcpServer(id: string): Promise<McpServerPublic[]> {
+export async function testMcpServer(id: string): Promise<McpServerRecord[]> {
   const record = listMcpServers().find((s) => s.id === id);
   if (!record) throw new Error('That server no longer exists.');
   return recordMcpServerStatus(id, await probeMcpServer(record));
