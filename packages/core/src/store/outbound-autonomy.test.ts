@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listEvidencePairs } from '../computer-use/evidence.js';
 import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
 import {
   DEFAULT_OUTBOUND_POLICY,
@@ -492,6 +493,124 @@ describe('upload.mjs follows the setting', () => {
     const out = run('upload', '--pr', '55', '--caption', 'Outside.', '--image', join(home, 'outside.png'), '--dry-run');
     expect(out.code).toBe(1);
     expect(out.stderr).toMatch(/outside this checkout/);
+  });
+});
+
+/** A PNG header of this size: enough for the size check. Too small to be any display. */
+function png(width: number, height: number, salt = ''): Buffer {
+  const head = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(head);
+  head.writeUInt32BE(13, 8);
+  head.write('IHDR', 12, 'ascii');
+  head.writeUInt32BE(width, 16);
+  head.writeUInt32BE(height, 20);
+  return Buffer.concat([head, Buffer.from(salt)]);
+}
+
+/** `upload.mjs evidence`: each computer_use pair through the image gate. Never uploads: --dry-run, no `gh`. */
+describe('upload.mjs evidence follows the setting', () => {
+  let home = '';
+  let project = '';
+  const shot = (name: string, salt = name) => writeFileSync(join(project, '.context', 'evidence', name), png(400, 300, salt));
+
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'sb-evidence-mjs-')));
+    project = join(home, 'project');
+    mkdirSync(join(home, 'app'), { recursive: true });
+    mkdirSync(join(project, '.context', 'evidence'), { recursive: true });
+    shot('1765400000000-review-tab-before.png');
+    shot('1765400001000-review-tab-after.png');
+    shot('1765400002000-proof-tab-before.png');
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  function setPolicy(policy: string | null) {
+    const projects = policy ? { [project]: { outbound: { image: policy } } } : {};
+    writeFileSync(join(home, 'app', 'settings.json'), JSON.stringify({ projects }));
+  }
+
+  function run(...args: string[]) {
+    const out = spawnSync(process.execPath, [UPLOAD_MJS, 'evidence', '--pr', '61', ...args, '--repo', 'acme/app', '--project', project], {
+      cwd: project,
+      encoding: 'utf8',
+      env: { PATH: '/usr/bin:/bin', HOME: home, SIDEBOARD_APP_DATA: join(home, 'app') },
+    });
+    const line = out.stdout.trim().split('\n').pop() ?? '';
+    return { code: out.status, json: line ? JSON.parse(line) : null, stderr: out.stderr };
+  }
+
+  const imagesPath = () => outboundDraftsPath('image', home);
+
+  it('ask: drafts each complete pair with both images, uploads nothing, and skips a pair missing a side', async () => {
+    setPolicy(null);
+    const out = run('--dry-run');
+    expect(out.code).toBe(0);
+    expect(out.json.policy).toBe('ask');
+    expect(out.json.wouldUpload).toEqual([]);
+    // Same pairs as the Proof tab: one complete, one with only a before.
+    const core = await listEvidencePairs(project, Infinity);
+    expect(core.filter((p) => p.before && p.after).map((p) => p.label)).toEqual(['review-tab']);
+    expect(out.json.skipped).toEqual([{ label: 'proof-tab', reason: expect.stringMatching(/No after\. Capture evidence after with label proof-tab/) }]);
+
+    const [ask] = out.json.asks;
+    expect(ask).toMatchObject({ label: 'review-tab', caption: 'Review tab: before and after', status: 'pending' });
+    expect(isImageDraftAsk(ask.askUser.questions)).toBe(true);
+    expect(ask.askUser.questions[0].question).toBe(ask.caption);
+    // The Needs you row reads both files from the worktree, before then after.
+    expect(outboundDraftView('image', ask.caption, project, imagesPath())?.images).toEqual([
+      { path: '.context/evidence/1765400000000-review-tab-before.png' },
+      { path: '.context/evidence/1765400001000-review-tab-after.png' },
+    ]);
+
+    // Upload approves that pair only; a run after it would upload both images.
+    expect(recordOutboundDraftAnswer(ask.askUser.questions, imageAnswer(ask.caption, 'Upload'), project, { home })?.status).toBe('approved');
+    const approved = run('--dry-run', '--label', 'Review tab');
+    expect(approved.json.asks).toBeUndefined();
+    expect(approved.json.wouldUpload).toEqual([
+      expect.objectContaining({ label: 'review-tab', draft: ask.draft, wouldUpload: ask.images }),
+    ]);
+
+    // A retaken after is a new draft: it asks again.
+    shot('1765400003000-review-tab-after.png', 'retake');
+    const retaken = run('--dry-run', '--label', 'review-tab');
+    expect(retaken.json.asks[0].draft).not.toBe(ask.draft);
+  });
+
+  it("ask: Don't upload skips that pair", () => {
+    setPolicy(null);
+    const [ask] = run().json.asks;
+    recordOutboundDraftAnswer(ask.askUser.questions, imageAnswer(ask.caption, "Don't upload"), project, { home });
+    const out = run('--label', 'review-tab');
+    expect(out.json.skipped).toEqual([expect.objectContaining({ label: 'review-tab', reason: expect.stringMatching(/Don't upload/) })]);
+    expect(readOutboundDrafts('image', imagesPath()).drafts[ask.draft]?.status).toBe('skipped');
+  });
+
+  it('allow uploads each complete pair without a draft', () => {
+    setPolicy('allow');
+    const out = run('--dry-run');
+    expect(out.json.wouldUpload.map((p: { label: string }) => p.label)).toEqual(['review-tab']);
+    expect(Object.keys(readOutboundDrafts('image', imagesPath()).drafts)).toHaveLength(0);
+  });
+
+  it('never does nothing and says so', () => {
+    setPolicy('never');
+    const out = run('--dry-run');
+    expect(out.code).toBe(0);
+    expect(out.json).toMatchObject({ policy: 'never', action: 'skipped', reason: expect.stringMatching(/Never/) });
+    expect(Object.keys(readOutboundDrafts('image', imagesPath()).drafts)).toHaveLength(0);
+  });
+
+  it('refuses a folder outside .context/evidence and .context/cli, and a link out of it', () => {
+    setPolicy('allow');
+    mkdirSync(join(project, 'shots'), { recursive: true });
+    expect(run('--dir', 'shots', '--dry-run')).toMatchObject({ code: 1, stderr: expect.stringMatching(/not under \.context\/evidence/) });
+    expect(run('--dir', join(home, 'project', '..'), '--dry-run').code).toBe(1);
+    mkdirSync(join(project, '.context', 'cli'), { recursive: true });
+    symlinkSync(join(project, 'shots'), join(project, '.context', 'cli', 'linked'));
+    expect(run('--dir', '.context/cli/linked', '--dry-run')).toMatchObject({ code: 1, stderr: expect.stringMatching(/points outside/) });
   });
 });
 

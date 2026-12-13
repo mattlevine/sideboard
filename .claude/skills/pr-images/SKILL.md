@@ -16,12 +16,14 @@ A screen capture can show private windows behind the app, and this repo is publi
    - **Allow**: run `upload` without asking.
    - **Never**: do not upload. The pull request goes out with text only.
 3. A changed image, a re-crop, or a new caption is a new draft. Ask again. An earlier Upload does not cover it.
-4. To commit an image to the repo, draft and ask the same way, then `git add` it only when `check` prints `"action":"send"`.
+4. On a UI change with `computer_use capture` evidence, run `evidence` before the pull request is marked ready. It puts each label's newest before/after pair in one comment, side by side, through the same setting: under Ask it drafts each pair and prints one `askUser` per pair (call `ask_user` with each, unchanged), and running it again uploads the pairs the person approved. A pair missing a side is skipped with a message. It reads only `.context/evidence/` (or `--dir` under `.context/cli/`) and refuses a whole-display image.
+5. To commit an image to the repo, draft and ask the same way, then `git add` it only when `check` prints `"action":"send"`.
 
 ```sh
 node .claude/skills/pr-images/upload.mjs draft  --pr <n> --caption "<what it shows>" --image .context/cli/<file>.png [--image ...]
 node .claude/skills/pr-images/upload.mjs upload --pr <n> --caption "<same>" --image .context/cli/<file>.png [--image ...]
 node .claude/skills/pr-images/upload.mjs skip   --pr <n> --reason "person declined"
+node .claude/skills/pr-images/upload.mjs evidence --pr <n> [--label <label>] [--dry-run]
 ```
 
 Images must be inside this checkout (`.context/cli/` is ignored by git), so Needs you can show the exact file. Exit code 5 means the draft is still waiting on Upload (or was never drafted): do not retry in a loop and do not work around it. `--dry-run` applies the gate and prints what would be uploaded without touching GitHub. Use it when testing this skill.

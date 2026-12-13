@@ -50,3 +50,38 @@ test('the comment links each image from the commit that holds it', () => {
   assert.match(body, /^The \[new\] card\n\n/);
   assert.match(body, /!\[The  new  card\]\(https:\/\/github\.com\/acme\/app\/blob\/c0ffee\/pr-4\/abcdef012345\.png\?raw=true\)/);
 });
+
+test('evidence pairs: the newest pair per label, the same pairing as core', async () => {
+  const { latestPairs, pairShots, parseEvidenceName } = await import('./evidence.mjs');
+  assert.deepEqual(parseEvidenceName('1765400000000-review-tab-after.png'), { at: 1765400000000, label: 'review-tab', side: 'after' });
+  assert.equal(parseEvidenceName('shot.png'), null);
+  const shot = (at, label, side) => ({ at, label, side, path: `${at}-${label}-${side}.png` });
+  const pairs = latestPairs(
+    pairShots([shot(1, 'card', 'before'), shot(2, 'card', 'after'), shot(3, 'card', 'before'), shot(4, 'tab', 'after')]),
+  );
+  assert.deepEqual(pairs.map((p) => [p.label, p.before?.at ?? null, p.after?.at ?? null]), [
+    ['tab', null, 4],
+    ['card', 3, null],
+  ]);
+});
+
+test('evidence refuses a whole-display image by its PNG size', async () => {
+  const { matchesDisplay, pngSize } = await import('./evidence.mjs');
+  const png = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+  png.write('IHDR', 12, 'ascii');
+  png.writeUInt32BE(3024, 16);
+  png.writeUInt32BE(1964, 20);
+  assert.deepEqual(pngSize(png), { width: 3024, height: 1964 });
+  assert.equal(pngSize(Buffer.from('not a png')), null);
+  assert.equal(matchesDisplay({ width: 3024, height: 1964 }, [{ width: 3024, height: 1964 }]), true);
+  assert.equal(matchesDisplay({ width: 1600, height: 1000 }, [{ width: 3024, height: 1964 }]), false);
+});
+
+test('the evidence comment puts before and after side by side under the caption', async () => {
+  const { evidenceCaption, evidenceCommentBody } = await import('./evidence.mjs');
+  assert.equal(evidenceCaption('review-tab'), 'Review tab: before and after');
+  const body = evidenceCommentBody('acme/app', 'c0ffee', 'Review tab: before and after', ['pr-4/a.png', 'pr-4/b.png']);
+  assert.match(body, /^\*\*Review tab: before and after\*\*\n\n\| Before \| After \|\n\| --- \| --- \|\n/);
+  assert.match(body, /\| !\[Before\]\(https:\/\/github\.com\/acme\/app\/blob\/c0ffee\/pr-4\/a\.png\?raw=true\) \| !\[After\]\(.*pr-4\/b\.png\?raw=true\) \|/);
+});
