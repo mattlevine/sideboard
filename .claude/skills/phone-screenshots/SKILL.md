@@ -40,7 +40,9 @@ xcrun simctl openurl booted "exp://127.0.0.1:<port>"
 - Phone shots: `site/phone/*.png`, 1206×2622, from the simulator. Not an HTML mock.
 - Marketing kanban: `site/board.png`. Crop the window only. Do not resize the pixels.
 - Marketing desktop: `site/desktop.png`, the same window size as the board. The root `README.md` embeds this file too, so do not keep a separate README copy.
-- Marketing org chart: `site/org-chart.png`, the same window size. The org chart icon after the sidebar's Orchestration label, then **Expand all**. It is the third home page slide (`.shot-c`).
+- Marketing Lead: `site/lead.png`, the same window size. The Lead chat with Role & memory closed, so the brief shows under the sub-orchestrator header. It is the first home page slide (`.shot-a`) and the Lead agent tab's image.
+- Marketing org chart: `site/org-chart.png`, the same window size. The org chart icon after the sidebar's Orchestration label, then **Expand all**. It is the fourth home page slide (`.shot-d`); desktop and board are `.shot-b` and `.shot-c`.
+- Phone row: `desktops`, `fleet` (the Lead first), `lead`, `proof`, `diff`, `ask`; `chat.png` is the Phone tab's image beside `ask.png`.
 
 ## Reshooting the marketing set
 
@@ -51,7 +53,8 @@ xcrun simctl openurl booted "exp://127.0.0.1:<port>"
    Put them back when you are done. Every seeded chat is idle or blocked except one `running` chat held by a
    `sleep` keeper (the printed `keeper` pid; kill it when done), so no agent starts.
    Leftover demo projects in the Dev app's `workspaces.json` show in the sidebar:
-   back the file up and keep only `sideboard` for the shots.
+   back the file up and keep only `sideboard` for the shots (a fresh worktree has no file: write one entry for the main checkout).
+   The seed also writes the Lead (`lead-agent.json`, its memory) with Phone and Desktop under it, and uses demo names only (`alex/` branches, `alex-dev` as PR author), never the person's login. For a Proof shot, put a `<epoch ms>-<label>-before.png` / `-after.png` pair of this session's seeded Dev captures in a seeded worktree's `.context/evidence/`; an older site image can carry the person's real branch names, even as a thumbnail.
 2. The window opens at 1280×840 and the agent cannot resize it. For the shots,
    set `width: 1360, height: 860` in `createWindow` (`apps/desktop/src/main/index.ts`),
    start Dev, and revert before commit.
@@ -60,7 +63,7 @@ xcrun simctl openurl booted "exp://127.0.0.1:<port>"
    `osascript -l JavaScript .claude/skills/phone-screenshots/window-id.js Electron`
    (columns: id, width, height, x, y, pid). Clicks use x and y plus the point in the window.
    Bring that pid to the front first (`osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is <pid>) to true'`): `screencapture -l` shows the window even when Sideboard.app covers it, so a click can land in the person's real Sideboard.
-4. Phone: the seeded Dev app has to be signed in under Settings → Remote (GitHub, Cursor, or Entire) before **Show pairing code** works. That sign-in is the person's account. With their OK, copy only `remoteAccountToken` from the main app's vault into `.sideboard/dev-app-data/secrets.json` (both use the `ai.sideboard.app` Keychain key; never print it). The account holds 3 Macs, so a slot may need forgetting first. When the shots are done, forget the Dev Mac and put the Dev vault back. Simulator.app may be missing, so the sim is headless and cannot be tapped. Paste the pairing line with a temporary, never-committed `?pair=` hook in `App.tsx` (`Linking.getInitialURL` → `submitPairing`), and check `sideboard.relay-url` in Expo Go's `RCTAsyncLocalStorage/manifest.json`. A dead local relay there shows "Could not reach the relay." Back that file up and restore it afterward. Rerun the seed with `MKT_PHONE=1`, so the list shot has one Needs you
+4. Phone: the seeded Dev app has to be signed in under Settings → Remote (GitHub, Cursor, or Entire) before **Show pairing code** works. That sign-in is the person's account. With their OK, copy only `remoteAccountToken` from the main app's vault into `.sideboard/dev-app-data/secrets.json` (both use the `ai.sideboard.app` Keychain key; never print it). The account holds 3 Macs, so a slot may need forgetting first. When the shots are done, forget the Dev Mac and put the Dev vault back. Simulator.app may be missing, so the sim is headless and cannot be tapped. Paste the pairing line with a temporary, never-committed `?pair=` hook in `App.tsx` (`Linking.getInitialURL` → `submitPairing`), and check `sideboard.relay-url` in Expo Go's `RCTAsyncLocalStorage/manifest.json`. A dead local relay there shows "Could not reach the relay." Back that file up and restore it afterward. With no Simulator.app the sim cannot be tapped: grow the same temporary hook to read `desk=` (choose the first desktop), `open=<chatId>`, `pane=` (`panes.selectPane`, which loads the pane; `setPane` only switches it), and `file=<path>` (a diff), and send each with `xcrun simctl openurl booted "exp://127.0.0.1:<port>/--/?…"`; a Metro hot reload re-runs the initial URL, so step through again after an edit. A dead relay in Expo Go's storage also keeps stale paired desktops: clear both keys for the shots and restore the backup after. Rerun the seed with `MKT_PHONE=1`, so the list shot has one Needs you
    card. Use `xcrun simctl status_bar booted override --time 9:41 …`, take full-size shots with
    `xcrun simctl io booted screenshot` (not a resized copy), then clear the override and show the Expo button again.
 5. Bump the `?v=` on each image in `site/index.html`, and fix `width`/`height` and the alt text to match.
