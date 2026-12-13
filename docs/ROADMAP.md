@@ -33,7 +33,7 @@ It keeps getting better on its own: a replay suite measures every prompt and ski
 | 6. Attention | Needs you on desktop Home and phone, push alerts, dictation | Impeccable Loop (cards, draw, Touch ID), Orca Activity inbox |
 | 7. Triggers | Schedules, ticket-assigned, GitHub wakes, Slack, repo listeners; six separate systems | Orca Bots (Gmail, Calendar, webhooks, cloud-held) |
 | 8. Workbench | Editor, terminal, URL preview, Review tab, `attach` | Orca (embedded browser, annotations), Conductor / Kepler (multi-repo) |
-| Improves itself | Self-improvement loop, repo skills, history signals; no evals | Anthropic's prompt evals ([Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)) |
+| Improves itself | Self-improvement loop, repo skills, history signals; a replay suite of 4 tasks, and prompt and skill PRs must carry its compare table; nothing routes from it yet | Anthropic's prompt evals ([Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)) |
 
 Friction on this Mac (2026-11-11 → 2026-12-11, 206 chats): two of three pushbacks were about actions that left the Mac ("don't merge it", "don't post on X about this"); `wait_for_job` timed out at 180 s twice; Cursor turns ended early four times; the digest counts a person's interrupt as a tool error (22×); agents tripped on tool rules seven times.
 
@@ -44,6 +44,8 @@ Friction on this Mac (2026-11-11 → 2026-12-11, 206 chats): two of three pushba
 A replay suite of real tasks from this repo (bug fix, UI slice, docs change, orchestration plan), each with a pass check, run against any harness, recording pass, cost, turns, and time. A word budget on injected prompts, enforced in CI; cut duplicated rules first. Everything after this is judged by it.
 
 **Done when** a prompt or skill change shows its effect on pass rate and cost before it merges.
+
+**Shipped (2026-12-12):** the prompt word budget in CI (#536), the replay runner (#537), duplicated rules cut (#541), each replay in its own store with `--repeat` (#546), the UI-slice and orchestration-plan tasks (#550), `sideboard replay compare` and the review rule that a prompt or skill PR carries its table (#552), and a noise band on compare (#557).
 
 ### 2. The autonomy dial
 
