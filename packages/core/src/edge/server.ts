@@ -17,7 +17,7 @@ import {
   hostInZone,
   verifyEdgeCredential,
 } from './protocol.js';
-import { parseSni } from './sni.js';
+import { parseProxyV1, parseSni } from './sni.js';
 
 /**
  * The MCP edge: a public TCP listener (Fly raw TCP 443, `handlers = []`) that
@@ -50,6 +50,11 @@ export type EdgeOptions = {
   helloTimeoutMs?: number;
   maxStreamsPerHost?: number;
   newStreamsPerMinute?: number;
+  /**
+   * Connections start with a PROXY v1 header (Fly `handlers = ['proxy_proto']`) naming the
+   * client's address. The edge passes that address to the Mac in OPEN, for its per-source limits.
+   */
+  proxyProtocol?: boolean;
   /** Every byte the edge forwards, for the "edge sees only TLS" proof. */
   onBytes?: (host: string, direction: 'in' | 'out', chunk: Buffer, stream: number) => void;
   log?: (line: string) => void;
@@ -186,7 +191,8 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
   // --- Public TLS side ---------------------------------------------------
   const onConnection = (socket: Socket) => {
     socket.setNoDelay(true);
-    let hello = Buffer.alloc(0);
+    let hello: Buffer = Buffer.alloc(0);
+    let source = opts.proxyProtocol ? null : (socket.remoteAddress ?? '');
     const helloTimer = setTimeout(() => socket.destroy(), helloTimeoutMs);
     const refuse = () => {
       clearTimeout(helloTimer);
@@ -194,6 +200,13 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
     };
     const onHello = (chunk: Buffer) => {
       hello = Buffer.concat([hello, chunk]);
+      if (source === null) {
+        const proxy = parseProxyV1(hello);
+        if (proxy.status === 'need-more') return;
+        if (proxy.status === 'invalid') return socket.destroy();
+        source = proxy.source ?? '';
+        hello = proxy.rest;
+      }
       const sni = parseSni(hello);
       if (sni.status === 'need-more') return;
       socket.off('data', onHello);
@@ -236,7 +249,7 @@ export async function startEdgeServer(opts: EdgeOptions): Promise<EdgeHandle> {
       };
       socket.on('end', end);
       socket.on('close', end);
-      t.ws.send(encodeFrame(FRAME_OPEN, id));
+      t.ws.send(encodeFrame(FRAME_OPEN, id, Buffer.from(source ?? '')));
     };
     socket.on('data', onHello);
     socket.on('error', () => socket.destroy());

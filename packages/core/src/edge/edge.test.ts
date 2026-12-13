@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
+import { connect as tcpConnect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect, createSecureContext, TLSSocket } from 'node:tls';
@@ -10,7 +10,7 @@ import { WebSocket } from 'ws';
 import { startMcpHttpServer, type McpHttpHandle } from '../mcp/http/http-server.js';
 import { hostInZone, signEdgeCredential, verifyEdgeCredential, decodeFrame, encodeFrame, FRAME_CREDENTIAL, FRAME_DATA } from './protocol.js';
 import { startEdgeServer, type EdgeHandle } from './server.js';
-import { parseSni } from './sni.js';
+import { parseProxyV1, parseSni } from './sni.js';
 import { connectEdgeTunnel, type TunnelHandle } from './tunnel-client.js';
 
 const ZONE = 'mcp.localhost';
@@ -112,6 +112,17 @@ describe('edge protocol', () => {
     expect(parseSni(hello)).toEqual({ status: 'ok', host: HOST });
     expect(parseSni(hello.subarray(0, 20))).toEqual({ status: 'need-more' });
     expect(parseSni(Buffer.from('GET / HTTP/1.1\r\n')).status).toBe('invalid');
+  });
+
+  it('reads a PROXY v1 header for the client address and keeps the bytes after it', () => {
+    const hello = Buffer.from([0x16, 0x03, 0x01]);
+    const ok = parseProxyV1(Buffer.concat([Buffer.from('PROXY TCP4 203.0.113.7 10.0.0.1 51234 443\r\n'), hello]));
+    expect(ok).toMatchObject({ status: 'ok', source: '203.0.113.7' });
+    expect(ok.status === 'ok' && ok.rest.equals(hello)).toBe(true);
+    expect(parseProxyV1(Buffer.from('PROXY UNKNOWN\r\n'))).toMatchObject({ status: 'ok', source: undefined });
+    expect(parseProxyV1(Buffer.from('PROXY TCP6 2001:db8::1'))).toEqual({ status: 'need-more' });
+    expect(parseProxyV1(Buffer.from([0x16, 0x03, 0x01, 0x00]))).toEqual({ status: 'invalid' });
+    expect(parseProxyV1(Buffer.from(`PROXY ${'x'.repeat(120)}`))).toEqual({ status: 'invalid' });
   });
 
   it('accepts only its own zone and the m-<12 base32> shape', () => {
@@ -253,6 +264,33 @@ describe.skipIf(!hasOpenssl)('edge → tunnel → Mac', () => {
     await new Promise((r) => setTimeout(r, 1000));
     expect(edge!.tunnelHosts()).toEqual([HOST]);
     expect((await httpsVia(edge!.tlsPort, '/.well-known/oauth-protected-resource/mcp')).status).toBe(200);
+  }, 20_000);
+
+  it("hands the Mac the client's address (from PROXY v1 on Fly, or the socket's own)", async () => {
+    for (const proxyProtocol of [true, false]) {
+      edge = await startEdgeServer({ zone: ZONE, relayPublicKey: relayPublic, host: '::1', proxyProtocol });
+      const seen: Array<string | undefined> = [];
+      tunnel = connectEdgeTunnel({
+        url: `ws://[::1]:${edge.tunnelPort}/tunnel`,
+        credential: () => credential(),
+        onStream: (raw) => {
+          seen.push(raw.remoteAddress);
+          raw.destroy();
+        },
+      });
+      const e = edge;
+      await until(() => e.tunnelHosts().includes(HOST));
+      const hello = await clientHello(HOST);
+      const c = tcpConnect({ host: '::1', port: edge.tlsPort });
+      c.on('error', () => {});
+      c.write(Buffer.concat([proxyProtocol ? Buffer.from('PROXY TCP4 203.0.113.7 10.0.0.1 51234 443\r\n') : Buffer.alloc(0), hello]));
+      await until(() => seen.length === 1);
+      expect(seen[0]).toBe(proxyProtocol ? '203.0.113.7' : '::1');
+      c.destroy();
+      tunnel.close();
+      await edge.close();
+      edge = tunnel = null;
+    }
   }, 20_000);
 
   it('refuses a tunnel without a valid credential for its zone', async () => {

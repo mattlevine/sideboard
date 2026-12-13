@@ -192,7 +192,7 @@ export function AssistantsSettings({
             <div>
               <div className="settings-section-title">Public address</div>
               <p className="settings-hint">
-                For claude.ai, Claude Duet, ChatGPT, and other cloud assistants. Sideboard’s relay passes the encrypted
+                For claude.ai, Claude Duet, ChatGPT, and other cloud assistants. Sideboard’s edge passes the encrypted
                 connection to this Mac and cannot read it: the certificate’s key stays here. Works while this Mac is
                 awake. Uses the account under Phone sign-in.
               </p>

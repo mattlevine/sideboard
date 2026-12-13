@@ -65,3 +65,17 @@ export function parseSni(buf: Buffer): SniResult {
     return { status: 'invalid' };
   }
 }
+
+/**
+ * A PROXY protocol v1 header (`PROXY TCP4 <src> <dst> <sport> <dport>\r\n`),
+ * which Fly's `proxy_proto` handler puts before the client's bytes so the edge
+ * learns the client's address. `rest` is what follows it (the ClientHello).
+ */
+export function parseProxyV1(buf: Buffer): { status: 'ok'; source: string | undefined; rest: Buffer } | { status: 'need-more' } | { status: 'invalid' } {
+  const end = buf.indexOf('\r\n');
+  if (end < 0) return buf.length < 108 && 'PROXY '.startsWith(buf.toString('latin1', 0, 6).slice(0, buf.length)) ? { status: 'need-more' } : { status: 'invalid' };
+  const parts = buf.toString('latin1', 0, end).split(' ');
+  if (parts[0] !== 'PROXY' || end > 107) return { status: 'invalid' };
+  const source = parts[1] === 'TCP4' || parts[1] === 'TCP6' ? parts[2] : undefined;
+  return { status: 'ok', source, rest: buf.subarray(end + 2) };
+}

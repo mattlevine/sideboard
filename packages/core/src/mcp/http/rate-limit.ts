@@ -52,11 +52,12 @@ export const OAUTH_RATE = {
 } as const;
 
 /**
- * Runs before any body is read or any credential checked. Edge tunnel sockets
- * carry no peer address (TLS ends on this Mac over a relayed stream), so all
- * public traffic shares its origin's bucket: one flood cannot fill the store,
- * though it can slow other public sign-ins until it stops. Per-route buckets
- * keep a `/register` flood from blocking connected assistants' `/token` refreshes.
+ * Runs before any body is read or any credential checked. Edge tunnel streams
+ * carry the client's address the edge saw (PROXY v1 on Fly, `edge/server.ts`),
+ * so a flooding address is stopped on its own; when no address is known, all
+ * public traffic shares its origin's bucket. Either way one flood cannot fill
+ * the store. Per-route buckets keep a `/register` flood from blocking connected
+ * assistants' `/token` refreshes.
  */
 export class OAuthRateLimit {
   private readonly bySource: TokenBuckets;

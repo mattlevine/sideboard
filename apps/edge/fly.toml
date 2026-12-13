@@ -2,8 +2,11 @@
 # ("MCP edge") for the go-live order. Build context is the monorepo root:
 #   fly deploy --config apps/edge/fly.toml --dockerfile apps/edge/Dockerfile .
 #
-# Public 443 is raw TCP (handlers = []): the edge reads only the SNI name and
-# pipes TLS bytes to that Mac's tunnel; TLS ends on the Mac. Raw TCP needs a
+# Public 443 is raw TCP with only Fly's PROXY protocol header in front
+# (handlers = ['proxy_proto'], v1): the edge reads the client's address from it
+# and the SNI name from the ClientHello, and pipes TLS bytes to that Mac's
+# tunnel; TLS ends on the Mac. The address goes to the Mac for its per-source
+# sign-in rate limits. Raw TCP needs a
 # dedicated IPv4 (fly ips allocate-v4, billed monthly). Mac tunnels connect to
 # wss://<app>.fly.dev:8443/tunnel, where Fly terminates TLS for the edge's own name.
 #
@@ -23,6 +26,8 @@ primary_region = 'sjc'
   SIDEBOARD_EDGE_ZONE = 'mac.sideboard.build'
   SIDEBOARD_EDGE_TLS_PORT = '4443'
   SIDEBOARD_EDGE_TUNNEL_PORT = '8080'
+  # Fly's proxy_proto handler on public 443 (below) puts a PROXY v1 line before each connection.
+  SIDEBOARD_EDGE_PROXY_PROTOCOL = '1'
 
 # Assistants (claude.ai, ChatGPT): raw TLS passthrough.
 [[services]]
@@ -33,7 +38,7 @@ primary_region = 'sjc'
   min_machines_running = 1
   [[services.ports]]
     port = 443
-    handlers = []
+    handlers = ['proxy_proto']
 
 # Mac tunnels and health, behind Fly's TLS for <app>.fly.dev.
 [[services]]

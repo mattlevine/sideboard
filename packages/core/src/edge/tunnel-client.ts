@@ -27,8 +27,8 @@ export type TunnelOptions = {
   url: string;
   /** Current relay-signed credential; called on every (re)connect. */
   credential: () => string | Promise<string>;
-  /** A new public connection. Pipe it into a TLS server socket. */
-  onStream: (stream: Duplex) => void;
+  /** A new public connection (`remoteAddress`: the client's, when the edge knows it). Pipe it into a TLS server socket. */
+  onStream: (stream: Duplex & { remoteAddress?: string }) => void;
   onState?: (state: TunnelState, detail?: string) => void;
   log?: (line: string) => void;
 };
@@ -45,6 +45,8 @@ class TunnelStream extends Duplex {
     private readonly ws: WebSocket,
     readonly id: number,
     private readonly forget: (id: number) => void,
+    /** The assistant's address as the edge saw it, or undefined. */
+    readonly remoteAddress: string | undefined,
   ) {
     super();
   }
@@ -121,7 +123,7 @@ export function connectEdgeTunnel(opts: TunnelOptions): TunnelHandle {
       const frame = decodeFrame(raw);
       if (!frame) return;
       if (frame.type === FRAME_OPEN) {
-        const stream = new TunnelStream(sock, frame.stream, (id) => streams.delete(id));
+        const stream = new TunnelStream(sock, frame.stream, (id) => streams.delete(id), frame.payload.toString('utf8') || undefined);
         streams.set(frame.stream, stream);
         sock.send(encodeFrame(FRAME_OPENED, frame.stream));
         opts.onStream(stream);

@@ -179,6 +179,8 @@ export function startEdgeConnector(opts: EdgeConnectorOptions): EdgeConnectorHan
       onStream: (raw) => {
         if (!context) return raw.destroy();
         const tls = new TLSSocket(raw, { isServer: true, secureContext: context, ALPNProtocols: ['http/1.1'] });
+        // The HTTP server's per-source OAuth limits read this; a TLSSocket over a stream has none of its own.
+        Object.defineProperty(tls, 'remoteAddress', { value: raw.remoteAddress, configurable: true });
         tls.on('error', () => raw.destroy());
         opts.accept(tls);
       },

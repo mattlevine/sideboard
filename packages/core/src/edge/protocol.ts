@@ -8,8 +8,9 @@ import type { RawData } from 'ws';
  *
  *   [type u8][stream id u32 BE][payload]
  *
- * OPEN (edge → Mac) starts a stream; the Mac answers OPENED, or CLOSE when it
- * cannot serve. DATA carries raw TLS bytes both ways (the edge never decrypts).
+ * OPEN (edge → Mac) starts a stream, its payload the client's address (for
+ * the Mac's per-source limits; may be empty); the Mac answers OPENED, or CLOSE
+ * when it cannot serve. DATA carries raw TLS bytes both ways (the edge never decrypts).
  * CLOSE ends a stream from either side. CREDENTIAL (Mac → edge, stream 0)
  * carries the Mac's renewed relay credential: the edge drops a tunnel whose
  * credential expires, so a signed-out or revoked Mac loses its public address

@@ -8,6 +8,7 @@ import { pemFromEnv, startEdgeServer } from '@sideboard-ai/core';
  *   SIDEBOARD_EDGE_RELAY_PUBLIC_KEY  The relay's Ed25519 public key, PEM (or base64 of the PEM)
  *   SIDEBOARD_EDGE_TLS_PORT          Raw TLS passthrough listener (Fly maps public 443 here, handlers = [])
  *   SIDEBOARD_EDGE_TUNNEL_PORT       Mac tunnels (WebSocket /tunnel) and /health; Fly terminates TLS in front
+ *   SIDEBOARD_EDGE_PROXY_PROTOCOL    1 when a PROXY v1 header precedes each TLS connection (Fly proxy_proto)
  *   HOST                             bind address (default ::)
  *
  * The edge holds no certificate for any Mac and never decrypts their traffic.
@@ -23,6 +24,7 @@ async function main(): Promise<void> {
     host: process.env.HOST?.trim() || '::',
     tlsPort: Number(process.env.SIDEBOARD_EDGE_TLS_PORT || 4443),
     tunnelPort: Number(process.env.SIDEBOARD_EDGE_TUNNEL_PORT || 8080),
+    proxyProtocol: process.env.SIDEBOARD_EDGE_PROXY_PROTOCOL === '1',
     log: (line) => console.log(line),
   });
   const stop = () => void handle.close().then(() => process.exit(0));
