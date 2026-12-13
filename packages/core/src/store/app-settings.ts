@@ -2572,8 +2572,7 @@ export function claudeChromeEnabled(settings: AppSettings = loadAppSettings()): 
  * `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_HOST` are removed from the child env.
  *
  * `omitKey` leaves saved keys out (another project's prefixed keys). Process
- * envs go through `env-vars.ts` (`applySharedAppEnvironment`,
- * `projectChildEnv`), which pass it.
+ * envs go through `env-scope.ts`, which passes it.
  */
 export function applyAppEnvironment(
   target: NodeJS.ProcessEnv = process.env,
@@ -2601,10 +2600,16 @@ function assignEnv(
   target[key] = v;
 }
 
+const POSTHOG_AGENT_ENV_KEYS = ['POSTHOG_PERSONAL_API_KEY', 'POSTHOG_HOST'];
+
+/** PostHog credentials stay in the vault for `posthog_api`; no child env carries them. */
+export function isAgentScrubbedEnvKey(key: string): boolean {
+  return POSTHOG_AGENT_ENV_KEYS.includes(key);
+}
+
 /** Drop PostHog credentials so a shell export cannot bypass `posthog_api`. */
 function scrubPosthogAgentEnv(target: NodeJS.ProcessEnv): void {
-  delete target.POSTHOG_PERSONAL_API_KEY;
-  delete target.POSTHOG_HOST;
+  for (const key of POSTHOG_AGENT_ENV_KEYS) delete target[key];
 }
 
 /** Connected optional-service tokens overwrite inherited env for those keys. */
@@ -2626,19 +2631,20 @@ function applyOptionalServiceTokens(
 }
 
 /**
- * Env for a child process: host env + Sideboard settings (settings fill gaps).
- * Agent spawns call `projectChildEnv` (env-vars.ts), which passes `omitKey`
- * so other projects' keys stay out.
+ * Env for a child process: host env (or `base`) + Sideboard settings (settings
+ * fill gaps). Agent spawns call `projectChildEnv` (env-scope.ts), which passes
+ * `omitKey` and a `base` without other projects' keys.
  */
 export function childEnvWithAppSettings(
   extra?: Record<string, string | undefined>,
   omitKey?: (key: string) => boolean,
+  base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
   const settings = loadAppSettings();
   // Strip host Electron/Chromium keys so Claude Code / Cursor / nested
   // electron-vite do not attach to Sideboard.app's GPU/crashpad.
   // Intentional extras (e.g. ELECTRON_RUN_AS_NODE for asar scripts) re-apply after.
-  const env = stripNestedElectronEnv({ ...process.env });
+  const env = stripNestedElectronEnv({ ...base });
   applyAppEnvironment(env, settings, omitKey);
   if (extra) {
     for (const [k, v] of Object.entries(extra)) {

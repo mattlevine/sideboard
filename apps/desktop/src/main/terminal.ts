@@ -2,9 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { BrowserWindow } from 'electron';
 import {
-  applyProjectEnvironment,
   normalizeWorktreePath,
-  stripNestedElectronEnv,
+  projectChildEnv,
   threadsSharingWorktree,
   type Orchestrator,
 } from '@sideboard-ai/core';
@@ -261,13 +260,11 @@ async function startNewTerminalSession(
   const args =
     opts?.args ??
     (file === shell && process.platform === 'darwin' ? ['-l'] : []);
-  const env: NodeJS.ProcessEnv = {
-    ...stripNestedElectronEnv(process.env),
+  // Host env + shared Settings → Environment keys + this worktree's project keys.
+  const env = projectChildEnv(thread.worktreePath, {
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
-  };
-  // The app env holds shared Settings → Environment keys; add this project's.
-  applyProjectEnvironment(env, thread.worktreePath);
+  });
 
   // 1) Prefer node-pty (real PTY). Catch spawn failures (ABI / posix_spawnp).
   const ptyMod = await loadNodePty();

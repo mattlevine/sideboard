@@ -64,9 +64,9 @@ export async function runCursorWorktreeSetup(
     ? '.cursor/worktrees.json (worktree)'
     : '.cursor/worktrees.json (main repo)';
 
-  // Lazy: env-vars → workspaces → hook/settings imports this module.
-  const { applyProjectEnvironment } = await import('../store/env-vars.js');
-  const env = applyProjectEnvironment(
+  // Lazy: env-scope → workspaces → hook/settings imports this module.
+  const { applySavedEnvironment } = await import('../store/env-scope.js');
+  const env = applySavedEnvironment(
     { ...process.env, ROOT_WORKTREE_PATH: repoPath },
     repoPath,
   );

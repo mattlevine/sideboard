@@ -13,19 +13,23 @@ import {
   type OutboundPolicy,
 } from '@sideboard/outbound-autonomy';
 
-/**
- * Same rule as core `projectEnvPrefix` (`packages/core/src/store/env-vars.ts`):
- * `set_env scope=project` stores `APPLE_ID` for project `sideboard` as `SIDEBOARD_APPLE_ID`.
- */
-export function projectEnvPrefix(projectName: string): string {
-  const slug = projectName
+/** Same rule as core `projectEnvSlug` (`packages/core/src/store/env-scope.ts`); empty when the name has no letters or digits. */
+export function projectEnvSlug(projectName: string): string {
+  return projectName
     .normalize('NFKD')
     .replace(/[^A-Za-z0-9]+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '')
     .toUpperCase()
     .slice(0, 40);
-  return `${slug || 'PROJECT'}_`;
+}
+
+/**
+ * Same rule as core `projectEnvPrefix`: `set_env scope=project` stores
+ * `APPLE_ID` for project `sideboard` as `SIDEBOARD_APPLE_ID`.
+ */
+export function projectEnvPrefix(projectName: string): string {
+  return `${projectEnvSlug(projectName) || 'PROJECT'}_`;
 }
 
 /** Same key core `profileRepoKey` stores project profiles under (no trailing slash). */
@@ -67,22 +71,31 @@ export function withProjectPaths(
 }
 
 /**
- * Each env key's project, by name prefix (longest prefix wins, as in core
- * `classifyEnvKey`). Pass registered projects only: core stores `PREFIX_` keys
- * for those alone. Keys every project shares are absent from the map.
+ * Each env key's projects, by name prefix (longest prefix wins), as core
+ * `envKeyOwner` resolves them. One project: only its agents get the key. Two or
+ * more (same name, or names that slug the same): ambiguous, no agent gets it.
+ * Pass registered projects only. Keys every project shares are absent.
  */
-export function envKeyOwners<T extends { name: string }>(keys: string[], projects: T[]): Map<string, T> {
-  const prefixes = projects
-    .filter((p) => p.name.trim())
-    .map((project) => ({ project, prefix: projectEnvPrefix(project.name.trim()) }))
-    .filter((p) => p.prefix !== 'PROJECT_')
-    .sort((x, y) => y.prefix.length - x.prefix.length);
-  const owners = new Map<string, T>();
+export function envKeyOwners<T extends { name: string }>(keys: string[], projects: T[]): Map<string, T[]> {
+  const byPrefix = new Map<string, T[]>();
+  for (const project of projects) {
+    const slug = projectEnvSlug(project.name.trim());
+    if (slug) byPrefix.set(`${slug}_`, [...(byPrefix.get(`${slug}_`) ?? []), project]);
+  }
+  const prefixes = [...byPrefix.keys()].sort((x, y) => y.length - x.length);
+  const owners = new Map<string, T[]>();
   for (const key of keys) {
-    const hit = prefixes.find((p) => key.startsWith(p.prefix));
-    if (hit) owners.set(key, hit.project);
+    const hit = prefixes.find((prefix) => key.startsWith(prefix));
+    if (hit) owners.set(key, byPrefix.get(hit)!);
   }
   return owners;
+}
+
+/** Other registered projects whose name gives `project`'s env prefix (then no agent gets those keys). */
+export function envPrefixSharers<T extends { name: string }>(project: T, projects: T[]): T[] {
+  const slug = projectEnvSlug(project.name.trim());
+  if (!slug) return [];
+  return projects.filter((p) => p !== project && projectEnvSlug(p.name.trim()) === slug);
 }
 
 /** The kinds with a control in Settings (deploy is stored but not enforced yet; comments follow post). */

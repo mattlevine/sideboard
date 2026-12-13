@@ -51,7 +51,7 @@ import { RemoteSettings } from './RemoteSettings';
 import { AgentOptionsPicker } from './AgentOptionsPicker';
 import { SettingsHistorySearch } from './SettingsHistorySearch';
 import { parseThinkingEffort, thinkingEffortLabel } from './ThinkingEffortChip';
-import { envKeyOwners, samePath, withProjectPaths } from './project-settings-scope';
+import { envKeyOwners, envPrefixSharers, samePath, withProjectPaths } from './project-settings-scope';
 import { ProjectsSettings, ProjectsSettingsNav } from './ProjectsSettings';
 import { createSettingsReadGuard } from './settings-read-guard';
 
@@ -407,15 +407,15 @@ export function SettingsModal({
   const activeProject = projectPath
     ? (projectList.find((ws) => samePath(ws.path, projectPath)) ?? null)
     : null;
-  /** Environment rows: the project each `PREFIX_` key was stored for. */
-  /** Registered projects only: core stores `PREFIX_` env keys for those alone. */
+  /** Environment rows: the registered project(s) whose `PREFIX_` each key carries. */
   const envKeyOwner = useMemo(() => envKeyOwners(envKeys, workspaces), [envKeys, workspaces]);
   const activeRegistered = activeProject
     ? workspaces.find((ws) => samePath(ws.path, activeProject.path))
     : undefined;
   const activeEnvKeys = activeRegistered
-    ? envKeys.filter((key) => envKeyOwner.get(key) === activeRegistered)
+    ? envKeys.filter((key) => envKeyOwner.get(key)?.includes(activeRegistered))
     : null;
+  const activeEnvSharers = activeRegistered ? envPrefixSharers(activeRegistered, workspaces) : [];
 
   const activeAgent = agentPanel
     ? AGENT_PANELS.find((a) => a.id === agentPanel) ?? null
@@ -843,6 +843,7 @@ export function SettingsModal({
                 projects={projectList}
                 active={activeProject}
                 activeEnvKeys={activeEnvKeys}
+                activeEnvSharers={activeEnvSharers}
                 busy={busy}
                 onOpenProject={setProjectPath}
                 onSave={(repoPath, patch) => void saveProjectPatch(repoPath, patch)}
@@ -2042,13 +2043,25 @@ export function SettingsModal({
                         <>
                           <code className="settings-env-key">{key}</code>
                           <span className="settings-env-value">
-                            {envKeyOwner.has(key) ? (
+                            {envKeyOwner.get(key)?.length === 1 ? (
                               <>
                                 <span
                                   className="settings-scope project"
                                   title="Only this project's agents get this key"
                                 >
-                                  {envKeyOwner.get(key)?.name}
+                                  {envKeyOwner.get(key)?.[0]?.name}
+                                </span>{' '}
+                              </>
+                            ) : envKeyOwner.has(key) ? (
+                              <>
+                                <span
+                                  className="settings-scope"
+                                  title={`${envKeyOwner.get(key)?.length} projects (${envKeyOwner
+                                    .get(key)
+                                    ?.map((p) => p.path)
+                                    .join(', ')}) give this prefix, so no agent gets this key. Rename one of them.`}
+                                >
+                                  Ambiguous
                                 </span>{' '}
                               </>
                             ) : null}

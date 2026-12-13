@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { lastAssistantMessageText } from '../agents/message-parts.js';
 import { getPrCiChecks } from '../git/worktree.js';
 import { REVIEW_TAB_TITLE } from '../review/review-write-gate.js';
-import { applyProjectEnvironment } from '../store/env-vars.js';
+import { applySavedEnvironment } from '../store/env-scope.js';
 import { readThread } from '../store/thread-store.js';
 import type { PrCheckRun, ThreadMessage } from '../types/thread.js';
 import {
@@ -400,7 +400,7 @@ export function runOrderCommandCheck(input: { command: string; cwd: string }): O
     cwd: input.cwd,
     encoding: 'utf8',
     timeout: 120_000,
-    env: applyProjectEnvironment({ ...process.env }, input.cwd),
+    env: applySavedEnvironment({ ...process.env }, input.cwd),
   });
   if (result.error) return { ok: false, reason: result.error.message };
   if (result.status === 0) return { ok: true };

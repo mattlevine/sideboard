@@ -19,6 +19,7 @@ import {
   projectDial,
   projectDialSummary,
   projectEnvPrefix,
+  projectEnvSlug,
   samePath,
   type DialKind,
   type DialRow,
@@ -154,6 +155,7 @@ function ProjectPage({
   settings,
   nameOf,
   envKeys,
+  envSharers,
   busy,
   onSave,
   onOpenNav,
@@ -163,6 +165,8 @@ function ProjectPage({
   nameOf: (key: string) => string;
   /** This project's `PREFIX_` keys; null when it is not registered (no project env). */
   envKeys: string[] | null;
+  /** Other registered projects with the same env prefix: then no agent gets these keys. */
+  envSharers: Workspace[];
   busy?: boolean;
   onSave: (patch: ProjectProfilePatch) => void;
   onOpenNav: (nav: 'agents' | 'environment') => void;
@@ -268,14 +272,27 @@ function ProjectPage({
           </p>
         ) : (
           <>
-            <p className="settings-hint">
-              Only this project's agents, run scripts, and terminals get keys named{' '}
-              <code>{projectEnvPrefix(workspace.name)}…</code> (<code>set_env scope=project</code>).
-              Other projects and Global chats do not.{' '}
-              <button type="button" className="settings-link" onClick={() => onOpenNav('environment')}>
-                Manage in Environment
-              </button>
-            </p>
+            {!projectEnvSlug(workspace.name.trim()) ? (
+              <p className="settings-hint">
+                This project's name has no letters or digits, so it has no env prefix. Rename it to
+                give it keys of its own; shared keys still reach its agents.
+              </p>
+            ) : envSharers.length > 0 ? (
+              <div className="settings-error" style={{ margin: 0 }}>
+                {envSharers.map((p) => p.path).join(', ')} also gets the prefix{' '}
+                <code>{projectEnvPrefix(workspace.name)}</code>, so no agent gets these keys. Rename one
+                of the projects.
+              </div>
+            ) : (
+              <p className="settings-hint">
+                Only this project's agents, run scripts, and terminals get keys named{' '}
+                <code>{projectEnvPrefix(workspace.name)}…</code> (<code>set_env scope=project</code>).
+                Other projects and Global chats do not.{' '}
+                <button type="button" className="settings-link" onClick={() => onOpenNav('environment')}>
+                  Manage in Environment
+                </button>
+              </p>
+            )}
             {envKeys.length === 0 ? (
               <p className="settings-hint" style={{ marginTop: '0.5rem' }}>
                 None yet.
@@ -302,6 +319,7 @@ export function ProjectsSettings({
   projects,
   active,
   activeEnvKeys,
+  activeEnvSharers,
   busy,
   onOpenProject,
   onSave,
@@ -315,6 +333,8 @@ export function ProjectsSettings({
   active: Workspace | null;
   /** The open project's `PREFIX_` env keys; null when it is not registered. */
   activeEnvKeys: string[] | null;
+  /** Other registered projects with the open project's env prefix. */
+  activeEnvSharers: Workspace[];
   busy?: boolean;
   onOpenProject: (path: string) => void;
   onSave: (repoPath: string, patch: ProjectProfilePatch) => void;
@@ -336,6 +356,7 @@ export function ProjectsSettings({
         settings={settings}
         nameOf={nameOf}
         envKeys={activeEnvKeys}
+        envSharers={activeEnvSharers}
         busy={busy}
         onSave={(patch) => onSave(active.path, patch)}
         onOpenNav={onOpenNav}

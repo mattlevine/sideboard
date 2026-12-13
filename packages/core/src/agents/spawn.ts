@@ -4,7 +4,7 @@ import { execa } from 'execa';
 import { resolveGithubRepoSlug } from '../git/worktree.js';
 import { mergeAgentGitAuthEnv, resolveAgentGitAuthEnv } from '../git/git-auth-mode.js';
 import { loadAppSettings } from '../store/app-settings.js';
-import { projectChildEnv } from '../store/env-vars.js';
+import { projectChildEnv } from '../store/env-scope.js';
 import {
   accountIdToPin,
   applyManagedAccountEnv,

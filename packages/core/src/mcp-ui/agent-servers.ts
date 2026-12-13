@@ -9,7 +9,7 @@ import {
   userOpencodeConfigPaths,
 } from '../agents/orch-mcp-isolation.js';
 import { userCursorMcpConfigPath } from '../agents/user-mcp-config.js';
-import { projectChildEnv } from '../store/env-vars.js';
+import { projectChildEnv } from '../store/env-scope.js';
 import type { McpAppAgent } from './app-agents.js';
 
 /**
