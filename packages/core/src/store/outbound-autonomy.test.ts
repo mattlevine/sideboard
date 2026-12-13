@@ -512,12 +512,24 @@ describe('upload.mjs evidence follows the setting', () => {
   let home = '';
   let project = '';
   const shot = (name: string, salt = name) => writeFileSync(join(project, '.context', 'evidence', name), png(400, 300, salt));
+  const git = (...args: string[]) =>
+    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: project, encoding: 'utf8' });
 
   beforeEach(() => {
     home = realpathSync(mkdtempSync(join(tmpdir(), 'sb-evidence-mjs-')));
     project = join(home, 'project');
     mkdirSync(join(home, 'app'), { recursive: true });
     mkdirSync(join(project, '.context', 'evidence'), { recursive: true });
+    // A branch off main that changed a renderer file: a UI change.
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(project, '.gitignore'), '.context/\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'base');
+    git('checkout', '-q', '-b', 'feature');
+    mkdirSync(join(project, 'apps/desktop/src/renderer'), { recursive: true });
+    writeFileSync(join(project, 'apps/desktop/src/renderer/Card.tsx'), 'export {};\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'card');
     shot('1765400000000-review-tab-before.png');
     shot('1765400001000-review-tab-after.png');
     shot('1765400002000-proof-tab-before.png');
@@ -533,7 +545,8 @@ describe('upload.mjs evidence follows the setting', () => {
   }
 
   function run(...args: string[]) {
-    const out = spawnSync(process.execPath, [UPLOAD_MJS, 'evidence', '--pr', '61', ...args, '--repo', 'acme/app', '--project', project], {
+    const argv = [UPLOAD_MJS, 'evidence', '--pr', '61', '--base', 'main', ...args, '--repo', 'acme/app', '--project', project];
+    const out = spawnSync(process.execPath, argv, {
       cwd: project,
       encoding: 'utf8',
       env: { PATH: '/usr/bin:/bin', HOME: home, SIDEBOARD_APP_DATA: join(home, 'app') },
@@ -593,6 +606,26 @@ describe('upload.mjs evidence follows the setting', () => {
     const out = run('--dry-run');
     expect(out.json.wouldUpload.map((p: { label: string }) => p.label)).toEqual(['review-tab']);
     expect(Object.keys(readOutboundDrafts('image', imagesPath()).drafts)).toHaveLength(0);
+  });
+
+  it('posts nothing when the branch changed no UI file', () => {
+    setPolicy('allow');
+    git('checkout', '-q', '-b', 'docs-only', 'main');
+    writeFileSync(join(project, 'notes.md'), 'docs\n');
+    mkdirSync(join(project, 'apps/mobile'), { recursive: true });
+    writeFileSync(join(project, 'apps/mobile/card.test.tsx'), 'test\n');
+    const out = run('--dry-run');
+    expect(out.code).toBe(0);
+    expect(out.json).toMatchObject({ action: 'skipped', reason: expect.stringMatching(/No UI change against main/) });
+    expect(out.json.wouldUpload).toBeUndefined();
+  });
+
+  it('skips a pair whose before and after are the same image', () => {
+    setPolicy('allow');
+    shot('1765400004000-proof-tab-after.png', '1765400002000-proof-tab-before.png');
+    const out = run('--dry-run', '--label', 'proof-tab');
+    expect(out.json.wouldUpload).toEqual([]);
+    expect(out.json.skipped).toEqual([{ label: 'proof-tab', reason: expect.stringMatching(/same image: nothing changed/) }]);
   });
 
   it('never does nothing and says so', () => {

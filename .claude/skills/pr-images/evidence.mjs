@@ -100,6 +100,31 @@ export function displaySizes() {
   }
 }
 
+/** Where a visible change lives: the desktop renderer, the phone, the marketing site. */
+export const UI_ROOTS = ['apps/desktop/src/renderer/', 'apps/mobile/', 'site/'];
+
+/** A repo path whose change can show on screen (tests and docs never do). */
+export function isUiPath(path) {
+  const p = String(path).replace(/\\/g, '/');
+  return UI_ROOTS.some((root) => p.startsWith(root)) && !/\.(test|spec)\.[cm]?[jt]sx?$/.test(p) && !p.endsWith('.md');
+}
+
+/**
+ * Files this branch changed against `base` (committed, staged, unstaged, and
+ * untracked), or null when the base cannot be resolved.
+ */
+export function changedFiles(cwd, base) {
+  const run = (argv) => execFileSync('git', argv, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    const mergeBase = run(['merge-base', base, 'HEAD']).trim();
+    const tracked = run(['diff', '--name-only', mergeBase]);
+    const untracked = run(['ls-files', '--others', '--exclude-standard']);
+    return `${tracked}\n${untracked}`.split('\n').map((l) => l.trim()).filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
 /** The comment: the caption, then before and after side by side. */
 export function evidenceCommentBody(repo, commit, caption, [beforePath, afterPath]) {
   const url = (path) => `https://github.com/${repo}/blob/${commit}/${path}?raw=true`;

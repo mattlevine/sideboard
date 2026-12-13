@@ -85,3 +85,14 @@ test('the evidence comment puts before and after side by side under the caption'
   assert.match(body, /^\*\*Review tab: before and after\*\*\n\n\| Before \| After \|\n\| --- \| --- \|\n/);
   assert.match(body, /\| !\[Before\]\(https:\/\/github\.com\/acme\/app\/blob\/c0ffee\/pr-4\/a\.png\?raw=true\) \| !\[After\]\(.*pr-4\/b\.png\?raw=true\) \|/);
 });
+
+test('only a non-test file under the renderer, the phone, or the site is a UI change', async () => {
+  const { isUiPath } = await import('./evidence.mjs');
+  assert.equal(isUiPath('apps/desktop/src/renderer/src/components/Card.tsx'), true);
+  assert.equal(isUiPath('apps/mobile/app/proof.tsx'), true);
+  assert.equal(isUiPath('site/index.html'), true);
+  assert.equal(isUiPath('apps/desktop/src/renderer/src/components/Card.test.tsx'), false);
+  assert.equal(isUiPath('site/README.md'), false);
+  assert.equal(isUiPath('.claude/skills/pr-images/upload.mjs'), false);
+  assert.equal(isUiPath('apps/desktop/src/main/index.ts'), false);
+});

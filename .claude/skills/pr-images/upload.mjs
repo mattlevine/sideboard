@@ -15,9 +15,11 @@
  *   node .claude/skills/pr-images/upload.mjs upload --pr 12 --caption "..." --image .context/cli/a.png [--dry-run]
  *   node .claude/skills/pr-images/upload.mjs check  --pr 12 --caption "..." --image .context/cli/a.png
  *   node .claude/skills/pr-images/upload.mjs skip   --pr 12 --reason "..."
- *   node .claude/skills/pr-images/upload.mjs evidence --pr 12 [--label review-tab] [--dir .context/evidence] [--dry-run]
+ *   node .claude/skills/pr-images/upload.mjs evidence --pr 12 [--label review-tab] [--dir .context/evidence] [--base origin/main] [--dry-run]
  *
- * Evidence posts each `computer_use capture` before/after pair from
+ * Evidence is only for a UI change: it posts nothing unless this branch
+ * changed a file under the UI roots against --base. It posts each
+ * `computer_use capture` before/after pair from
  * `.context/evidence/` as one comment, side by side, through the same gate:
  * under ask it drafts each pair and prints its ask; run it again after the
  * answers to upload the approved pairs and skip the declined ones.
@@ -50,17 +52,20 @@ import {
   upsertPendingDraft,
 } from '../../../scripts/outbound-gate.mjs';
 import {
+  changedFiles,
   displaySizes,
   EVIDENCE_DIR,
   EVIDENCE_ROOTS,
   evidenceCaption,
   evidenceCommentBody,
   evidenceSlug,
+  isUiPath,
   latestPairs,
   matchesDisplay,
   pairShots,
   parseEvidenceName,
   pngSize,
+  UI_ROOTS,
 } from './evidence.mjs';
 
 export const IMAGES_BRANCH = 'sideboard-pr-images';
@@ -334,6 +339,17 @@ function evidence() {
   const { policy, project } = readPolicy('image');
   const base = { pr: Number(pr), repo, policy, project, ...(dryRun ? { dryRun: true } : {}) };
   if (policy === 'never') return print({ ...base, action: 'skipped', reason: imageGate(policy, null).reason });
+  // Before/after is proof of a visible change. No UI file changed: there is nothing to show.
+  const baseRef = arg('--base') || 'origin/main';
+  const changed = changedFiles(worktreePath, baseRef);
+  if (changed === null) throw new Error(`Cannot diff against ${baseRef}. Pass --base <ref> (the branch this pull request merges into).`);
+  if (!changed.some(isUiPath)) {
+    return print({
+      ...base,
+      action: 'skipped',
+      reason: `No UI change against ${baseRef} (nothing under ${UI_ROOTS.join(', ')}). Before/after is only for a change you can see: nothing posted.`,
+    });
+  }
 
   const shots = readdirSync(dir).flatMap((name) => {
     const parsed = parseEvidenceName(name);
@@ -354,6 +370,10 @@ function evidence() {
       continue;
     }
     const images = [evidenceImage(dir, pair.before, displays), evidenceImage(dir, pair.after, displays)];
+    if (images[0].sha256 === images[1].sha256) {
+      skipped.push({ label: pair.label, reason: `The before and after of ${pair.label} are the same image: nothing changed. Make the change, then capture evidence after again.` });
+      continue;
+    }
     const caption = evidenceCaption(pair.label);
     const id = imageDraftId(repo, pr, caption, images.map((i) => i.sha256));
     const shown = images.map((i) => relative(worktreePath, i.path));
