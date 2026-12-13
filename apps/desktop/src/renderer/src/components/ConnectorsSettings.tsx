@@ -201,7 +201,7 @@ export function ConnectorsSettings({
                         disabled={busy || checking}
                         onClick={() => void connectPosthog()}
                       >
-                        {checking ? 'Waiting for PostHog…' : 'Connect via browser'}
+                        {checking ? 'Waiting for PostHog…' : 'Connect'}
                       </button>
                       {checking ? (
                         <button
