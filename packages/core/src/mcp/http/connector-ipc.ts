@@ -28,14 +28,38 @@ export type ConnectorGrantView = {
   lastUsedAt?: number;
 };
 
+/** What the parent got from the relay (`/mcp-edge/session`), passed to the child. */
+export type EdgeSessionView = {
+  host: string;
+  mcpUrl: string;
+  tunnelUrl: string;
+  acmeDirectory: string;
+  /** Short-lived; the parent sends a fresh one before it expires. */
+  credential: string;
+  expiresAt: number;
+  /** `https://relay…` for the ACME TXT request. */
+  relayOrigin: string;
+};
+
+/** Settings → Remote → Assistants → Public address. */
+export type ConnectorEdgeStatus = {
+  state: 'off' | 'starting' | 'certificate' | 'connecting' | 'connected' | 'error';
+  /** `https://m-….<zone>/mcp` once known. */
+  url: string | null;
+  error: string | null;
+};
+
 export type ConnectorChildMessage =
   | { type: 'listening'; mcpUrl: string; grants: ConnectorGrantView[] }
+  | { type: 'edge-state'; state: ConnectorEdgeStatus['state']; url: string; error?: string }
   | { type: 'pending'; pending: ConnectorPendingView }
   | { type: 'pending_resolved'; code: string }
   | { type: 'grants'; grants: ConnectorGrantView[] }
   | { type: 'error'; message: string };
 
 export type ConnectorParentMessage =
+  | { type: 'edge'; session: EdgeSessionView }
+  | { type: 'edge-off' }
   | { type: 'approve'; code: string }
   | { type: 'deny'; code: string }
   | { type: 'revoke'; grantId: string };
@@ -47,6 +71,7 @@ export type ConnectorHostStatus = {
   error: string | null;
   pending: ConnectorPendingView[];
   grants: ConnectorGrantView[];
+  edge: ConnectorEdgeStatus;
 };
 
 export function pendingView(p: PendingAuthorization): ConnectorPendingView {

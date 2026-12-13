@@ -8,14 +8,17 @@
  * IPC channel (`http/connector-ipc.ts`). Run by hand (no IPC channel), it reads
  * `approve <CODE> | deny <CODE> | grants | revoke <GRANT_ID>` from stdin.
  */
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { dropNestedElectronEnvFromProcess } from '../hook/nested-electron-env.js';
 import { bootstrapSystemCa } from '../http/system-ca.js';
 import { maxOrchThreads } from '../store/app-settings.js';
+import { appDataDir } from '../store/paths.js';
 import { outsideSideboardChat, SIDEBOARD_MCP_PROFILE_ENV } from './profile.js';
 import { createSideboardMcpServer } from './server.js';
 import { fileConnectorStateStore } from './http/connector-auth.js';
-import { grantView, pendingView, type ConnectorChildMessage, type ConnectorParentMessage } from './http/connector-ipc.js';
+import { grantView, pendingView, type ConnectorChildMessage, type ConnectorParentMessage, type EdgeSessionView } from './http/connector-ipc.js';
+import { startEdgeConnector, type EdgeConnectorHandle } from './http/edge-connector.js';
 import { startMcpHttpServer } from './http/http-server.js';
 
 dropNestedElectronEnvFromProcess();
@@ -52,11 +55,37 @@ async function main(): Promise<void> {
   toParent({ type: 'listening', mcpUrl: handle.mcpUrl, grants: handle.auth.listGrants().map(grantView) });
   log(`MCP endpoint ${handle.mcpUrl}`);
 
+  // Public address: the parent hands over a relay session (and fresh credentials before they expire).
+  let session: EdgeSessionView | null = null;
+  let edge: EdgeConnectorHandle | null = null;
+  const onEdge = (next: EdgeSessionView | null) => {
+    if (!next) {
+      edge?.stop();
+      edge = null;
+      session = null;
+      return;
+    }
+    const moved = session && session.host !== next.host;
+    session = next;
+    handle.setPublicOrigin(new URL(next.mcpUrl).origin);
+    if (edge && !moved) return;
+    edge?.stop();
+    edge = startEdgeConnector({
+      session: () => session!,
+      dir: join(appDataDir(), 'mcp-edge'),
+      accept: (socket) => handle.acceptConnection(socket),
+      onState: (s) => toParent({ type: 'edge-state', ...s }),
+      log,
+    });
+  };
+
   const act = (msg: ConnectorParentMessage) => {
     try {
-      if (msg.type === 'approve') handle.auth.approve(msg.code, handle.origin);
-      else if (msg.type === 'deny') handle.auth.deny(msg.code, handle.origin);
+      if (msg.type === 'approve') handle.auth.approve(msg.code);
+      else if (msg.type === 'deny') handle.auth.deny(msg.code);
       else if (msg.type === 'revoke') handle.auth.revokeGrant(msg.grantId);
+      else if (msg.type === 'edge') onEdge(msg.session);
+      else if (msg.type === 'edge-off') onEdge(null);
     } catch (err) {
       log(err instanceof Error ? err.message : String(err));
     }

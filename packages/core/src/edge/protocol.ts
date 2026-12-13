@@ -1,0 +1,100 @@
+import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'node:crypto';
+
+/**
+ * The MCP edge (`edge/server.ts`) and a Mac's tunnel (`edge/tunnel-client.ts`)
+ * share one outbound WebSocket. Every TLS connection the edge accepts for that
+ * Mac's hostname is a stream on it. Frames are binary:
+ *
+ *   [type u8][stream id u32 BE][payload]
+ *
+ * OPEN (edge → Mac) starts a stream; the Mac answers OPENED, or CLOSE when it
+ * cannot serve. DATA carries raw TLS bytes both ways (the edge never decrypts).
+ * CLOSE ends a stream from either side. WebSocket ping/pong is the keepalive.
+ */
+export const FRAME_OPEN = 1;
+export const FRAME_OPENED = 2;
+export const FRAME_DATA = 3;
+export const FRAME_CLOSE = 4;
+
+export type EdgeFrame = { type: number; stream: number; payload: Buffer };
+
+export const EDGE_TUNNEL_PATH = '/tunnel';
+/**
+ * Keepalive both ways. A tunnel silent for two intervals plus slack is dead
+ * (a Mac asleep with a half-open socket), so open connections through it fail
+ * within ~15s instead of hanging until TCP gives up.
+ */
+export const EDGE_PING_MS = 5_000;
+export const EDGE_DEAD_AFTER_MS = EDGE_PING_MS * 2 + 3_000;
+
+export function encodeFrame(type: number, stream: number, payload: Buffer = Buffer.alloc(0)): Buffer {
+  const head = Buffer.alloc(5);
+  head.writeUInt8(type, 0);
+  head.writeUInt32BE(stream >>> 0, 1);
+  return payload.length ? Buffer.concat([head, payload]) : head;
+}
+
+export function decodeFrame(raw: Buffer): EdgeFrame | null {
+  if (raw.length < 5) return null;
+  const type = raw.readUInt8(0);
+  if (type < FRAME_OPEN || type > FRAME_CLOSE) return null;
+  return { type, stream: raw.readUInt32BE(1), payload: raw.subarray(5) };
+}
+
+/**
+ * Short-lived credential the relay signs (Ed25519) for one Mac's hostname.
+ * The edge accepts a tunnel with it; the relay accepts the ACME TXT request
+ * with it. Format: `base64url(json).base64url(signature)`.
+ */
+export type EdgeCredentialClaims = {
+  /** Full hostname, e.g. `m-abcdefghjkmn.mcp.sideboard.build`. */
+  host: string;
+  deviceId: string;
+  /** Unix ms. */
+  exp: number;
+  aud: 'sideboard-mcp-edge';
+};
+
+export const EDGE_CREDENTIAL_TTL_MS = 15 * 60 * 1000;
+
+function asPrivateKey(key: string | KeyObject): KeyObject {
+  return typeof key === 'string' ? createPrivateKey(key) : key;
+}
+
+function asPublicKey(key: string | KeyObject): KeyObject {
+  return typeof key === 'string' ? createPublicKey(key) : key;
+}
+
+export function signEdgeCredential(privateKey: string | KeyObject, claims: Omit<EdgeCredentialClaims, 'aud'>): string {
+  const body = Buffer.from(JSON.stringify({ ...claims, aud: 'sideboard-mcp-edge' })).toString('base64url');
+  const sig = sign(null, Buffer.from(body), asPrivateKey(privateKey)).toString('base64url');
+  return `${body}.${sig}`;
+}
+
+/** Claims when the signature, audience, and expiry hold; otherwise null. */
+export function verifyEdgeCredential(
+  publicKey: string | KeyObject,
+  token: string,
+  now = Date.now(),
+): EdgeCredentialClaims | null {
+  const [body, sig, extra] = token.trim().split('.');
+  if (!body || !sig || extra !== undefined) return null;
+  try {
+    if (!verify(null, Buffer.from(body), asPublicKey(publicKey), Buffer.from(sig, 'base64url'))) return null;
+    const claims = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Partial<EdgeCredentialClaims>;
+    if (claims.aud !== 'sideboard-mcp-edge' || typeof claims.host !== 'string' || typeof claims.deviceId !== 'string') return null;
+    if (typeof claims.exp !== 'number' || claims.exp <= now) return null;
+    return claims as EdgeCredentialClaims;
+  } catch {
+    return null;
+  }
+}
+
+/** Lowercased hostname that is `<one label>.<zone>`, or null. */
+export function hostInZone(host: string, zone: string): string | null {
+  const h = host.trim().toLowerCase().replace(/\.$/, '');
+  const z = zone.trim().toLowerCase().replace(/^\./, '').replace(/\.$/, '');
+  if (!h.endsWith(`.${z}`)) return null;
+  const label = h.slice(0, -(z.length + 1));
+  return /^m-[a-z2-7]{12}$/.test(label) ? h : null;
+}

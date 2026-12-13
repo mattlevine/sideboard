@@ -1,0 +1,218 @@
+import { execFileSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { connect, createSecureContext, TLSSocket } from 'node:tls';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { startMcpHttpServer, type McpHttpHandle } from '../mcp/http/http-server.js';
+import { hostInZone, signEdgeCredential, verifyEdgeCredential, decodeFrame, encodeFrame, FRAME_DATA } from './protocol.js';
+import { startEdgeServer, type EdgeHandle } from './server.js';
+import { parseSni } from './sni.js';
+import { connectEdgeTunnel, type TunnelHandle } from './tunnel-client.js';
+
+const ZONE = 'mcp.localhost';
+const HOST = `m-abcdefghjkmn.${ZONE}`;
+const keys = generateKeyPairSync('ed25519');
+const relayPrivate = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+const relayPublic = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+const credential = (host = HOST, exp = Date.now() + 60_000) => signEdgeCredential(relayPrivate, { host, deviceId: 'd1', exp });
+
+let cert = '';
+let key = '';
+const hasOpenssl = (() => {
+  try {
+    execFileSync('openssl', ['version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+beforeAll(() => {
+  if (!hasOpenssl) return;
+  // The Mac's certificate for this test (the real one comes from ACME). The edge never gets it.
+  const dir = mkdtempSync(join(tmpdir(), 'sb-edge-cert-'));
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '2',
+    '-subj', `/CN=${HOST}`, '-addext', `subjectAltName=DNS:${HOST}`,
+    '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'),
+  ], { stdio: 'ignore' });
+  cert = readFileSync(join(dir, 'cert.pem'), 'utf8');
+  key = readFileSync(join(dir, 'key.pem'), 'utf8');
+});
+
+/** The first bytes a TLS client sends for `servername`. */
+async function clientHello(servername: string): Promise<Buffer> {
+  return new Promise((resolve) => {
+    const server = createServer((sock) => {
+      sock.once('data', (data) => {
+        resolve(data);
+        sock.destroy();
+        server.close();
+      });
+    }).listen(0, '127.0.0.1', () => {
+      const c = connect({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, servername, rejectUnauthorized: false });
+      c.on('error', () => {});
+    });
+  });
+}
+
+/** One HTTPS request through the edge: raw TLS to the edge's port, trusting only the Mac's certificate. */
+async function httpsVia(port: number, path: string, init: { method?: string; body?: string; host?: string } = {}) {
+  return new Promise<{ status: number; headers: string; body: string; peerCertCN: string }>((resolve, reject) => {
+    const sock = connect({ host: '::1', port, servername: init.host ?? HOST, ca: cert });
+    let raw = '';
+    let peerCertCN = '';
+    sock.on('secureConnect', () => {
+      peerCertCN = String((sock.getPeerCertificate() as { subject?: { CN?: string } }).subject?.CN ?? '');
+      const body = init.body ?? '';
+      sock.write(
+        `${init.method ?? 'GET'} ${path} HTTP/1.0\r\nHost: ${HOST}:${port}\r\nContent-Type: application/json\r\n` +
+          `Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+      );
+    });
+    sock.on('data', (d) => (raw += d.toString()));
+    sock.on('end', () => {
+      const [head, ...rest] = raw.split('\r\n\r\n');
+      resolve({
+        status: Number(head!.split(' ')[1]),
+        headers: head!,
+        body: rest.join('\r\n\r\n'),
+        peerCertCN,
+      });
+    });
+    sock.on('error', reject);
+  });
+}
+
+let edge: EdgeHandle | null = null;
+let mac: McpHttpHandle | null = null;
+let tunnel: TunnelHandle | null = null;
+afterEach(async () => {
+  tunnel?.close();
+  await mac?.close();
+  await edge?.close();
+  edge = mac = tunnel = null;
+});
+
+async function until(pred: () => boolean, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!pred()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+describe('edge protocol', () => {
+  it('reads SNI from a real ClientHello, also when it arrives in pieces', async () => {
+    const hello = await clientHello(HOST);
+    expect(parseSni(hello)).toEqual({ status: 'ok', host: HOST });
+    expect(parseSni(hello.subarray(0, 20))).toEqual({ status: 'need-more' });
+    expect(parseSni(Buffer.from('GET / HTTP/1.1\r\n')).status).toBe('invalid');
+  });
+
+  it('accepts only its own zone and the m-<12 base32> shape', () => {
+    expect(hostInZone(HOST.toUpperCase(), ZONE)).toBe(HOST);
+    expect(hostInZone(`x.${HOST}`, ZONE)).toBeNull();
+    expect(hostInZone(`m-abc.${ZONE}`, ZONE)).toBeNull();
+    expect(hostInZone(`m-abcdefghjkmn.evil.localhost`, ZONE)).toBeNull();
+  });
+
+  it('signs credentials the edge can check, and refuses expired, tampered, or foreign ones', () => {
+    const token = credential();
+    expect(verifyEdgeCredential(relayPublic, token)?.host).toBe(HOST);
+    expect(verifyEdgeCredential(relayPublic, credential(HOST, Date.now() - 1))).toBeNull();
+    const [body, sig] = token.split('.');
+    const forged = Buffer.from(JSON.stringify({ host: `m-zzzzzzzzzzzz.${ZONE}`, deviceId: 'd1', exp: Date.now() + 60_000, aud: 'sideboard-mcp-edge' })).toString('base64url');
+    expect(verifyEdgeCredential(relayPublic, `${forged}.${sig}`)).toBeNull();
+    const other = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    expect(verifyEdgeCredential(other, `${body}.${sig}`)).toBeNull();
+    expect(decodeFrame(encodeFrame(FRAME_DATA, 7, Buffer.from('x')))).toMatchObject({ type: FRAME_DATA, stream: 7 });
+  });
+});
+
+describe.skipIf(!hasOpenssl)('edge → tunnel → Mac', () => {
+  async function stack(opts: { openTimeoutMs?: number } = {}) {
+    const seen: Buffer[] = [];
+    edge = await startEdgeServer({
+      zone: ZONE,
+      relayPublicKey: relayPublic,
+      host: '::1',
+      openTimeoutMs: opts.openTimeoutMs ?? 1000,
+      onBytes: (_host, _dir, chunk) => seen.push(Buffer.from(chunk)),
+    });
+    // A minimal MCP server stand-in: the routes before /mcp's tools are the real ones.
+    mac = await startMcpHttpServer({ createMcpServer: async () => { throw new Error('not used'); } });
+    mac.setPublicOrigin(`https://${HOST}:${edge.tlsPort}`);
+    const context = createSecureContext({ key, cert });
+    const m = mac;
+    tunnel = connectEdgeTunnel({
+      url: `ws://[::1]:${edge.tunnelPort}/tunnel`,
+      credential: () => credential(),
+      onStream: (raw) => m.acceptConnection(new TLSSocket(raw, { isServer: true, secureContext: context })),
+    });
+    const e = edge;
+    await until(() => e.tunnelHosts().includes(HOST));
+    return { seen };
+  }
+
+  it('serves the public origin with TLS ending on the Mac, and the edge sees only TLS records', async () => {
+    const { seen } = await stack();
+    const prm = await httpsVia(edge!.tlsPort, '/.well-known/oauth-protected-resource/mcp');
+    expect(prm.status).toBe(200);
+    expect(prm.peerCertCN).toBe(HOST);
+    expect(JSON.parse(prm.body)).toMatchObject({ resource: `https://${HOST}:${edge!.tlsPort}/mcp` });
+    const unauth = await httpsVia(edge!.tlsPort, '/mcp', { method: 'POST', body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers).toContain(`resource_metadata="https://${HOST}:${edge!.tlsPort}/.well-known/oauth-protected-resource/mcp"`);
+
+    const all = Buffer.concat(seen);
+    for (const plain of ['HTTP/1.', 'tools/list', 'resource_metadata', 'oauth-protected-resource', 'jsonrpc']) {
+      expect(all.includes(Buffer.from(plain))).toBe(false);
+    }
+    // Every forwarded chunk stream is TLS records: content types 20–23 with a 0x03 version byte.
+    for (const chunk of seen) expect([0x14, 0x15, 0x16, 0x17]).toContain(chunk[0]);
+  }, 20_000);
+
+  it('fails fast with a TLS alert when the Mac is offline', async () => {
+    await stack();
+    tunnel!.close();
+    await until(() => edge!.tunnelHosts().length === 0);
+    const started = Date.now();
+    await expect(httpsVia(edge!.tlsPort, '/mcp')).rejects.toThrow(/unrecognized name|alert|ECONNRESET|socket hang up/i);
+    expect(Date.now() - started).toBeLessThan(1000);
+  }, 20_000);
+
+  it('drops a tunnel that stops answering (an asleep Mac) after the open timeout', async () => {
+    edge = await startEdgeServer({ zone: ZONE, relayPublicKey: relayPublic, host: '::1', openTimeoutMs: 300 });
+    // A tunnel that authenticates and then never answers OPEN: what a sleeping Mac's half-open socket looks like.
+    const ws = new WebSocket(`ws://[::1]:${edge.tunnelPort}/tunnel`, { headers: { authorization: `Bearer ${credential()}` } });
+    await new Promise((r) => ws.once('open', r));
+    const e = edge;
+    await until(() => e.tunnelHosts().includes(HOST));
+    const started = Date.now();
+    // The edge closes before any TLS session exists: an error or an empty close, never a response.
+    const got = await httpsVia(edge.tlsPort, '/mcp').catch((err: Error) => err);
+    expect(got instanceof Error || Number.isNaN(got.status)).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(edge.tunnelHosts()).toEqual([]);
+    ws.terminate();
+  }, 20_000);
+
+  it('refuses a tunnel without a valid credential for its zone', async () => {
+    edge = await startEdgeServer({ zone: ZONE, relayPublicKey: relayPublic, host: '::1' });
+    for (const token of ['', credential(`m-abcdefghjkmn.other.zone`), credential(HOST, Date.now() - 1)]) {
+      const ws = new WebSocket(`ws://[::1]:${edge.tunnelPort}/tunnel`, { headers: { authorization: `Bearer ${token}` } });
+      const status = await new Promise<number>((resolve) => {
+        ws.once('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+        ws.once('open', () => resolve(101));
+        ws.once('error', () => {});
+      });
+      expect(status).toBe(401);
+    }
+    expect(edge.tunnelHosts()).toEqual([]);
+  });
+});

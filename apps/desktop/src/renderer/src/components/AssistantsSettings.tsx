@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ConnectorPendingView, PublicAppSettings } from '@sideboard-ai/core';
+import type { ConnectorEdgeStatus, ConnectorPendingView, PublicAppSettings } from '@sideboard-ai/core';
 import { relativeAge } from '../lib/chat-preview-model';
 import { connectorAccessLabel, useConnectorStatus } from '../lib/connector-status';
 import '../styles/connectors.css';
@@ -52,6 +52,36 @@ export function NeedsYouConnectors({ pending }: { pending: ConnectorPendingView[
   );
 }
 
+const EDGE_STATE_TEXT: Record<ConnectorEdgeStatus['state'], string> = {
+  off: 'Off',
+  starting: 'Starting…',
+  certificate: 'Getting a certificate for this Mac…',
+  connecting: 'Connecting to the relay…',
+  connected: 'Reachable at this address',
+  error: 'Not reachable',
+};
+
+/** A read-only address with Copy. */
+function AddressField({ url, label }: { url: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="settings-key-row" style={{ marginTop: 8 }}>
+      <input readOnly value={url} aria-label={label} onFocus={(event) => event.currentTarget.select()} style={{ flex: 1 }} />
+      <button
+        type="button"
+        onClick={() => {
+          void navigator.clipboard.writeText(url).then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          });
+        }}
+      >
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+    </div>
+  );
+}
+
 export function AssistantsSettings({
   settings,
   applySettings,
@@ -69,12 +99,13 @@ export function AssistantsSettings({
   const enabled = settings.integrations.mcpHttpEnabled === true;
   const port = settings.integrations.mcpHttpPort ?? DEFAULT_PORT;
   const [portDraft, setPortDraft] = useState(String(port));
-  const [copied, setCopied] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
 
   useEffect(() => setPortDraft(String(port)), [port]);
 
-  const save = async (patch: { mcpHttpEnabled?: boolean; mcpHttpPort?: number | null }) => {
+  const edgeOn = settings.integrations.mcpEdgeEnabled === true;
+
+  const save = async (patch: { mcpHttpEnabled?: boolean; mcpHttpPort?: number | null; mcpEdgeEnabled?: boolean }) => {
     setBusy(true);
     setError(null);
     try {
@@ -132,29 +163,9 @@ export function AssistantsSettings({
             {statusText}
           </p>
           {status.error ? <p className="settings-hint">{status.error}</p> : null}
-          <div className="settings-key-row" style={{ marginTop: 8 }}>
-            <input
-              readOnly
-              value={url}
-              aria-label="MCP address"
-              onFocus={(event) => event.currentTarget.select()}
-              style={{ flex: 1 }}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard.writeText(url).then(() => {
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1500);
-                });
-              }}
-            >
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-          </div>
+          <AddressField url={url} label="MCP address on this Mac" />
           <p className="settings-hint">
             Only apps on this Mac can reach this address. Claude Code: <code>claude mcp add --transport http sideboard {url}</code>.
-            claude.ai and ChatGPT need a public address, which Sideboard does not offer yet.
           </p>
           <div className="settings-key-row" style={{ marginTop: 8 }}>
             <label className="settings-hint" htmlFor="mcp-http-port">
@@ -176,6 +187,48 @@ export function AssistantsSettings({
             </button>
             {portDraft && !portValid ? <span className="settings-hint">1024–65535</span> : null}
           </div>
+
+          <div className="settings-toggle-row" style={{ marginTop: 16 }}>
+            <div>
+              <div className="settings-section-title">Public address</div>
+              <p className="settings-hint">
+                For claude.ai, Claude Duet, ChatGPT, and other cloud assistants. Sideboard’s relay passes the encrypted
+                connection to this Mac and cannot read it: the certificate’s key stays here. Works while this Mac is
+                awake. Uses the account under Phone sign-in.
+              </p>
+            </div>
+            <button
+              type="button"
+              className={`settings-switch${edgeOn ? ' on' : ''}`}
+              role="switch"
+              aria-checked={edgeOn}
+              aria-label="Public address"
+              disabled={busy}
+              onClick={() => void save({ mcpEdgeEnabled: !edgeOn })}
+            >
+              <span className="settings-switch-knob" />
+            </button>
+          </div>
+          {edgeOn ? (
+            <>
+              <p className="settings-status-text" style={{ marginTop: 8 }}>
+                <span
+                  className={`settings-dot ${status.edge.state === 'connected' ? 'ok' : ''}`}
+                  style={{ display: 'inline-block', marginRight: 8 }}
+                />
+                {EDGE_STATE_TEXT[status.edge.state]}
+              </p>
+              {status.edge.error ? <p className="settings-hint">{status.edge.error}</p> : null}
+              {status.edge.url ? (
+                <>
+                  <AddressField url={status.edge.url} label="Public MCP address" />
+                  <p className="settings-hint">
+                    In claude.ai: Settings → Connectors → Add custom connector, then paste this address. ChatGPT: add it as a custom MCP server.
+                  </p>
+                </>
+              ) : null}
+            </>
+          ) : null}
         </>
       ) : null}
 

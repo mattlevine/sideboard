@@ -57,3 +57,17 @@ Comments in `apps/relay/fly.toml`: create the app, set `SIDEBOARD_SLACK_APP_TOKE
 
 - Don’t `cd apps/relay` and deploy from there — `COPY site` and workspace packages need the repo root as context.
 - Don’t treat `relay.sideboard.build` as a place to browse the marketing site.
+
+## MCP edge (not deployed yet)
+
+The public address for outside assistants (Settings → Remote → Assistants → Public address) needs three things live: a DNS zone, the edge app, and the relay's edge config. Order matters: the relay must not hand out hostnames before the edge and DNS answer for them.
+
+1. **Zone.** A zone the relay can write TXT records in through an API. `sideboard.build` is on GoDaddy, whose DNS API is closed to small accounts, so use a dedicated domain on Cloudflare (Free plan), for example `sbmcp.net`. That also keeps Let's Encrypt's 50-new-certificates-per-week limit off `sideboard.build`. Create a token scoped to that zone with Zone → DNS → Edit.
+2. **Edge app.** `fly apps create sideboard-mcp-edge`, `fly ips allocate-v4 -a sideboard-mcp-edge` (raw TCP needs a dedicated IPv4), set `SIDEBOARD_EDGE_ZONE` in `apps/edge/fly.toml`, then `fly secrets set SIDEBOARD_EDGE_RELAY_PUBLIC_KEY=<base64 PEM> -a sideboard-mcp-edge` and `fly deploy --config apps/edge/fly.toml --dockerfile apps/edge/Dockerfile .`. One machine (tunnels are in memory).
+3. **DNS.** `*.<zone>` A → the edge's dedicated IPv4, and AAAA → its IPv6. No other records: TXT records are written per Mac during issuance.
+4. **Relay.** `fly secrets set -a sideboard-slack-relay SIDEBOARD_RELAY_EDGE_ZONE=<zone> SIDEBOARD_RELAY_EDGE_TUNNEL_URL=wss://sideboard-mcp-edge.fly.dev:8443/tunnel SIDEBOARD_RELAY_EDGE_SIGNING_KEY=<base64 PEM> SIDEBOARD_RELAY_DNS_CLOUDFLARE_TOKEN=… SIDEBOARD_RELAY_DNS_CLOUDFLARE_ZONE_ID=…`, then the usual relay deploy. For a dry run, set `SIDEBOARD_RELAY_EDGE_ACME_DIRECTORY=https://acme-staging-v02.api.letsencrypt.org/directory` first (staging certificates are not trusted by clients, so remove it before the live test).
+
+Generate the signing key once: `openssl genpkey -algorithm ed25519 -out edge.pem` and `openssl pkey -in edge.pem -pubout -out edge.pub.pem`. The private half goes to the relay only, the public half to the edge only.
+
+Check: `curl https://sideboard-mcp-edge.fly.dev:8443/health` reports `tunnels`; after a Mac turns on Public address, `openssl s_client -connect m-….<zone>:443 -servername m-….<zone>` shows a Let's Encrypt certificate for that name, served from the Mac.
+

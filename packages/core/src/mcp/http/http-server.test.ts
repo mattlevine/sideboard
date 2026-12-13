@@ -80,8 +80,8 @@ async function browserApproves(h: McpHttpHandle, authUrl: URL, approve = true): 
   const cookie = (page.headers.get('set-cookie') ?? '').split(';')[0]!;
   const [pending] = h.auth.listPending();
   expect(await page.text()).toContain(pending!.code);
-  if (approve) h.auth.approve(pending!.code, h.origin);
-  else h.auth.deny(pending!.code, h.origin);
+  if (approve) h.auth.approve(pending!.code);
+  else h.auth.deny(pending!.code);
   const wait = await fetch(`${h.origin}/authorize/wait?code=${pending!.code}`, { headers: { cookie }, redirect: 'manual' });
   expect(wait.status).toBe(302);
   return new URL(wait.headers.get('location')!);
@@ -178,7 +178,7 @@ describe('Sideboard MCP over HTTP', () => {
       client_id: reg.client_id, redirect_uri: REDIRECT, response_type: 'code',
       code_challenge: challenge, code_challenge_method: 'S256', scope: 'sideboard:read', resource: h.mcpUrl,
     }));
-    h.auth.approve(pending.code, h.origin);
+    h.auth.approve(pending.code);
     const code = new URL(h.auth.pendingAuthorization(pending.code)!.redirectTo!).searchParams.get('code')!;
     const tokens = await h.auth.exchange(new URLSearchParams({
       grant_type: 'authorization_code', client_id: reg.client_id, code, code_verifier: verifier, redirect_uri: REDIRECT,

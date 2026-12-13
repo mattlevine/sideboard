@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectorHost } from './connector-host.js';
-import type { ConnectorHostStatus } from './connector-ipc.js';
+import type { ConnectorHostStatus, EdgeSessionView } from './connector-ipc.js';
 import type { ConnectorState, ConnectorStateStore } from './connector-auth.js';
 
 /** A stand-in for run-http.js that speaks the IPC protocol and records what it was told. */
@@ -18,6 +18,8 @@ else {
     if (m.type === 'approve') { process.send({ type: 'pending_resolved', code: m.code }); process.send({ type: 'grants', grants: [grant] }); }
     if (m.type === 'revoke') process.send({ type: 'grants', grants: [] });
     if (m.type === 'deny' && m.code === 'crash') process.exit(3);
+    if (m.type === 'edge') process.send({ type: 'edge-state', state: 'connected', url: m.session.mcpUrl });
+    if (m.type === 'edge-off') process.send({ type: 'grants', grants: [] });
   });
   process.on('disconnect', () => process.exit(0));
 }
@@ -106,6 +108,44 @@ describe('ConnectorHost', () => {
     await until(host, (s) => s.state === 'starting');
     await until(host, (s) => s.state === 'listening');
   }, 15_000);
+
+  it('hands the relay session to the child for the public address, refreshes it, and turns it off', async () => {
+    const entry = fakeEntry();
+    let calls = 0;
+    const session = (): Promise<EdgeSessionView> => {
+      calls += 1;
+      return Promise.resolve({
+        host: 'm-abcdefghjkmn.mcp.example.test',
+        mcpUrl: 'https://m-abcdefghjkmn.mcp.example.test/mcp',
+        tunnelUrl: 'wss://edge.example.test/tunnel',
+        acmeDirectory: 'https://acme.example.test/dir',
+        credential: `c${calls}`,
+        // Expires almost at once, so the host asks again right away (10s floor in production).
+        expiresAt: Date.now(),
+        relayOrigin: 'https://relay.example.test',
+      });
+    };
+    host = new ConnectorHost({ entry: () => entry, store: memoryStore(), edgeSession: session });
+    host.sync({ enabled: true, port: 8790, edge: true });
+    const on = await until(host, (s) => s.edge.state === 'connected');
+    expect(on.edge.url).toBe('https://m-abcdefghjkmn.mcp.example.test/mcp');
+    host.sync({ enabled: true, port: 8790, edge: false });
+    expect(host.getStatus().edge).toEqual({ state: 'off', url: null, error: null });
+    expect(host.getStatus().state).toBe('listening');
+  });
+
+  it('shows why the public address is not available and keeps the loopback server up', async () => {
+    const entry = fakeEntry();
+    host = new ConnectorHost({
+      entry: () => entry,
+      store: memoryStore(),
+      edgeSession: () => Promise.reject(new Error('Sign in under Settings → Remote → Phone sign-in first.')),
+    });
+    host.sync({ enabled: true, port: 8790, edge: true });
+    const failed = await until(host, (s) => s.edge.state === 'error');
+    expect(failed.edge.error).toContain('Phone sign-in');
+    expect(failed.state).toBe('listening');
+  });
 
   it('says so when the install has no HTTP entry', () => {
     host = new ConnectorHost({ entry: () => null, store: memoryStore() });

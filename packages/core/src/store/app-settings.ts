@@ -1426,7 +1426,7 @@ export function updateIntegrationsSettings(
     slackClientSecret?: string | null;
     slackAppToken?: string | null;
     slackListenEnabled?: boolean | null;
-    mcpHttpEnabled?: boolean | null; mcpHttpPort?: number | null;
+    mcpHttpEnabled?: boolean | null; mcpHttpPort?: number | null; mcpEdgeEnabled?: boolean | null;
     slackDeviceId?: string | null;
     slackDeviceLabel?: string | null;
     remoteHostSecret?: string | null;

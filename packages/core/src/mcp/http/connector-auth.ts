@@ -63,6 +63,8 @@ export type PendingAuthorization = {
   scopes: ConnectorScope[];
   codeChallenge: string;
   resource: string;
+  /** The origin the request came in on (`iss` on the redirect). */
+  issuer: string;
   createdAt: number;
   status: 'pending' | 'approved' | 'denied';
   /** Set once decided: the URL the waiting browser page continues to. */
@@ -107,6 +109,8 @@ export class OAuthError extends Error {
 type CodeRow = { grantId: string; clientId: string; redirectUri: string; challenge: string; resource: string; expiresAt: number };
 
 
+const isLoopbackResource = (resource: string): boolean => /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(resource);
+
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
 const opaque = (): string => randomBytes(32).toString('base64url');
 
@@ -139,7 +143,10 @@ function parseScopes(raw: string | undefined | null): ConnectorScope[] {
 }
 
 export type ConnectorAuthOptions = {
-  /** Canonical MCP resource URL (RFC 8707); tokens are only valid for it. */
+  /**
+   * Loopback MCP resource URL (RFC 8707). A public one joins with
+   * {@link ConnectorAuth.addResource}; a token is valid only for the resource it was issued for.
+   */
   resource: string;
   redirectAllow?: readonly string[];
   cimdHosts?: readonly string[];
@@ -160,6 +167,7 @@ export type ConnectorAuthOptions = {
 
 export class ConnectorAuth {
   readonly resource: string;
+  private readonly resources = new Set<string>();
   private readonly redirectAllow: readonly string[];
   private readonly cimdHosts: readonly string[];
   private readonly now: () => number;
@@ -171,6 +179,7 @@ export class ConnectorAuth {
 
   constructor(private readonly opts: ConnectorAuthOptions) {
     this.resource = opts.resource;
+    this.resources.add(opts.resource);
     this.redirectAllow = opts.redirectAllow ?? DEFAULT_REDIRECT_ALLOW;
     this.cimdHosts = opts.cimdHosts ?? DEFAULT_CIMD_HOSTS;
     this.now = opts.now ?? Date.now;
@@ -178,8 +187,11 @@ export class ConnectorAuth {
     if (saved) {
       const now = this.now();
       for (const c of saved.clients) this.clients.set(c.client_id, c);
-      // A grant for another resource (the port or public origin changed) is void: its tokens name the old audience.
-      for (const g of saved.grants) if (g.resource === this.resource) this.grants.set(g.id, g);
+      // A loopback grant for another port is void: its tokens name an audience nothing serves.
+      // Public-address grants stay; they apply once that address is added again.
+      for (const g of saved.grants) {
+        if (g.resource === this.resource || !isLoopbackResource(g.resource)) this.grants.set(g.id, g);
+      }
       for (const t of saved.tokens) {
         if (t.expiresAt > now && this.grants.has(t.grantId)) {
           this.tokens.set(t.hash, { grantId: t.grantId, scopes: t.scopes, expiresAt: t.expiresAt, kind: t.kind });
@@ -270,7 +282,13 @@ export class ConnectorAuth {
    * Validate `/authorize` and park it until the person decides. Every error
    * throws (the page shows it); nothing is redirected before the person acts.
    */
-  async beginAuthorization(query: URLSearchParams): Promise<PendingAuthorization> {
+  /** Serve another canonical resource (this Mac's public `https://m-…/mcp`). */
+  addResource(resource: string): void {
+    this.resources.add(resource);
+  }
+
+  /** `origin` is where the request arrived; its `/mcp` is the default resource and the issuer. */
+  async beginAuthorization(query: URLSearchParams, origin = this.resource.replace(/\/mcp$/, '')): Promise<PendingAuthorization> {
     const client = await this.resolveClient(query.get('client_id') ?? '');
     if (!client) throw new OAuthError('invalid_client', 'Unknown client_id');
     const redirectUri = query.get('redirect_uri') ?? (client.redirect_uris.length === 1 ? client.redirect_uris[0]! : '');
@@ -280,8 +298,9 @@ export class ConnectorAuth {
     if (!challenge || query.get('code_challenge_method') !== 'S256') {
       throw new OAuthError('invalid_request', 'PKCE with code_challenge_method=S256 is required');
     }
-    const resource = query.get('resource') ?? this.resource;
-    if (resource !== this.resource) throw new OAuthError('invalid_target', `resource must be ${this.resource}`);
+    const expected = `${origin}/mcp`;
+    const resource = query.get('resource') ?? expected;
+    if (resource !== expected || !this.resources.has(resource)) throw new OAuthError('invalid_target', `resource must be ${expected}`);
     const pending: PendingAuthorization = {
       code: shortCode(),
       clientId: client.client_id,
@@ -293,6 +312,7 @@ export class ConnectorAuth {
       scopes: parseScopes(query.get('scope')),
       codeChallenge: challenge,
       resource,
+      issuer: origin,
       createdAt: this.now(),
       status: 'pending',
     };
@@ -316,7 +336,7 @@ export class ConnectorAuth {
   }
 
   /** The person approved on the Mac: create the grant and an auth code. */
-  approve(code: string, issuer: string): ConnectorGrant {
+  approve(code: string): ConnectorGrant {
     const row = this.pendingAuthorization(code);
     if (!row || row.status !== 'pending') throw new Error(`No pending request ${code}`);
     const grant: ConnectorGrant = {
@@ -342,7 +362,7 @@ export class ConnectorAuth {
     const back = new URL(row.redirectUri);
     back.searchParams.set('code', authCode);
     if (row.state) back.searchParams.set('state', row.state);
-    back.searchParams.set('iss', issuer);
+    back.searchParams.set('iss', row.issuer);
     row.status = 'approved';
     row.redirectTo = back.toString();
     this.grantsChanged();
@@ -350,13 +370,13 @@ export class ConnectorAuth {
     return grant;
   }
 
-  deny(code: string, issuer: string): void {
+  deny(code: string): void {
     const row = this.pendingAuthorization(code);
     if (!row || row.status !== 'pending') return;
     const back = new URL(row.redirectUri);
     back.searchParams.set('error', 'access_denied');
     if (row.state) back.searchParams.set('state', row.state);
-    back.searchParams.set('iss', issuer);
+    back.searchParams.set('iss', row.issuer);
     row.status = 'denied';
     row.redirectTo = back.toString();
     this.opts.onPendingResolved?.(code);
@@ -373,7 +393,6 @@ export class ConnectorAuth {
     const client = await this.resolveClient(form.get('client_id') ?? '');
     if (!client) throw new OAuthError('invalid_client', 'Unknown client_id', 401);
     const resource = form.get('resource');
-    if (resource && resource !== this.resource) throw new OAuthError('invalid_target', `resource must be ${this.resource}`);
     if (grantType === 'authorization_code') {
       const key = hash(form.get('code') ?? '');
       const row = this.codes.get(key);
@@ -382,6 +401,7 @@ export class ConnectorAuth {
         throw new OAuthError('invalid_grant', 'Code is invalid, expired, or for another client');
       }
       if ((form.get('redirect_uri') ?? row.redirectUri) !== row.redirectUri) throw new OAuthError('invalid_grant', 'redirect_uri mismatch');
+      if (resource && resource !== row.resource) throw new OAuthError('invalid_target', `resource must be ${row.resource}`);
       const verifier = form.get('code_verifier') ?? '';
       if (!verifier || !safeEqual(s256(verifier), row.challenge)) throw new OAuthError('invalid_grant', 'PKCE verification failed');
       const grant = this.grants.get(row.grantId);
@@ -397,6 +417,7 @@ export class ConnectorAuth {
         this.persist();
         throw new OAuthError('invalid_grant', 'Refresh token is invalid, expired, or revoked');
       }
+      if (resource && resource !== grant.resource) throw new OAuthError('invalid_target', `resource must be ${grant.resource}`);
       const scopes = form.get('scope') ? parseScopes(form.get('scope')).filter((s) => row.scopes.includes(s)) : row.scopes;
       return this.issue(grant, scopes);
     }
@@ -419,12 +440,12 @@ export class ConnectorAuth {
     };
   }
 
-  /** Bearer check on every MCP request. Null = 401. */
-  verify(token: string): VerifiedToken | null {
+  /** Bearer check on every MCP request to `resource`. Null = 401. */
+  verify(token: string, resource = this.resource): VerifiedToken | null {
     const row = this.tokens.get(hash(token));
     if (!row || row.kind !== 'access' || row.expiresAt < this.now()) return null;
     const grant = this.grants.get(row.grantId);
-    if (!grant || grant.resource !== this.resource) return null;
+    if (!grant || grant.resource !== resource || !this.resources.has(resource)) return null;
     // "Last used" is minute-grained: one write per minute per connector, not per request.
     const now = this.now();
     if (!grant.lastUsedAt || now - grant.lastUsedAt > 60_000) {

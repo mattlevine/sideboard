@@ -6,7 +6,7 @@ import type { ConnectorHostStatus, ConnectorPendingView } from '@sideboard-ai/co
  * pending sign-ins for Needs you, connected assistants, and errors. One
  * app-lifetime subscription to `connector:changed`, read by every view.
  */
-const OFF: ConnectorHostStatus = { state: 'off', mcpUrl: null, error: null, pending: [], grants: [] };
+const OFF: ConnectorHostStatus = { state: 'off', mcpUrl: null, error: null, pending: [], grants: [], edge: { state: 'off', url: null, error: null } };
 
 let current: ConnectorHostStatus = OFF;
 let started = false;

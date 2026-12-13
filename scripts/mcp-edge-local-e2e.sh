@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Local end-to-end for the MCP edge: Pebble (ACME) + challtestsrv (DNS) in Docker,
+# then relay + edge + a Mac connector in a throwaway store, driven by the MCP SDK
+# client and the MCP Inspector. Nothing public: every name is *.mcp.localhost.
+#   scripts/mcp-edge-local-e2e.sh            (needs Docker and a built core: pnpm --filter @sideboard-ai/core build)
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT="${E2E_OUT:-$(mktemp -d /tmp/sb-edge-e2e.XXXX)}"
+NET=sb-edge-e2e
+cleanup() { docker rm -f sb-edge-pebble sb-edge-dns >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; rm -rf "$ROOT/packages/core/.e2e-dist"; }
+trap cleanup EXIT
+cleanup
+docker network create "$NET" >/dev/null
+docker run -d --name sb-edge-dns --network "$NET" -p 8055:8055 ghcr.io/letsencrypt/pebble-challtestsrv:latest \
+  -management :8055 -dnsserver :8053 -http01 "" -https01 "" -tlsalpn01 "" -doh "" >/dev/null
+docker run -d --name sb-edge-pebble --network "$NET" -p 14000:14000 -p 15000:15000 \
+  -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_WFE_NONCEREJECT=0 ghcr.io/letsencrypt/pebble:latest -dnsserver sb-edge-dns:8053 >/dev/null
+docker cp sb-edge-pebble:/test/certs/pebble.minica.pem "$OUT/pebble-api.pem" 2>/dev/null || \
+  curl -fsSL https://raw.githubusercontent.com/letsencrypt/pebble/main/test/certs/pebble.minica.pem -o "$OUT/pebble-api.pem"
+for _ in $(seq 1 60); do curl -fs --cacert "$OUT/pebble-api.pem" https://localhost:14000/dir >/dev/null 2>&1 && break; sleep 1; done
+curl -fsS --cacert "$OUT/pebble-api.pem" https://localhost:15000/roots/0 > "$OUT/pebble-root.pem"
+curl -fsS --cacert "$OUT/pebble-api.pem" https://localhost:15000/intermediates/0 > "$OUT/pebble-intermediate.pem"
+cat "$OUT/pebble-api.pem" "$OUT/pebble-root.pem" > "$OUT/trust.pem"
+
+( cd "$ROOT/packages/core" && pnpm exec tsup scripts/edge-local-e2e.ts --format esm -d .e2e-dist --target es2022 \
+    --define.__SIDEBOARD_CORE_VERSION__='"e2e"' --silent )
+mkdir -p "$OUT/home" "$OUT/appdata"
+# Isolated store, no Sideboard chat env, plain vault: nothing touches this Mac's real Sideboard.
+env -i PATH="$PATH" HOME="$OUT/home" SIDEBOARD_APP_DATA="$OUT/appdata" SIDEBOARD_SECRET_VAULT=plain \
+  NODE_EXTRA_CA_CERTS="$OUT/trust.pem" E2E_OUT="$OUT" \
+  SIDEBOARD_MCP_HTTP_ENTRY="$ROOT/packages/core/dist/mcp/run-http.js" \
+  node "$ROOT/packages/core/.e2e-dist/edge-local-e2e.js"
+echo "result: $OUT/result.json"

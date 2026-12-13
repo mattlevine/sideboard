@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
+import type { TLSSocket } from 'node:tls';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
@@ -32,8 +34,6 @@ export type McpHttpOptions = {
   /** Bind address. Loopback unless a tunnel terminates TLS on this Mac. */
   host?: string;
   port?: number;
-  /** Public origin clients see (e.g. https://m-abc.mcp.sideboard.build). Default: the bound loopback origin. */
-  publicOrigin?: string;
   /** A fresh MCP server per session, already narrowed to the external profile. */
   createMcpServer: () => Promise<McpServer>;
   redirectAllow?: ConnectorAuthOptions['redirectAllow'];
@@ -58,9 +58,17 @@ export type McpHttpOptions = {
 };
 
 export type McpHttpHandle = {
+  /** Loopback origin (`http://127.0.0.1:<port>`). */
   origin: string;
   mcpUrl: string;
   auth: ConnectorAuth;
+  /**
+   * Also answer as this Mac's public `https://m-…` origin, for TLS connections
+   * the edge tunnel hands to {@link McpHttpHandle.acceptConnection}.
+   */
+  setPublicOrigin(origin: string): void;
+  /** A decrypted TLS socket from the edge tunnel (TLS ended on this Mac). */
+  acceptConnection(socket: Duplex): void;
   sessionCount(): number;
   close(): Promise<void>;
 };
@@ -170,8 +178,17 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
   const idleMs = opts.sessionIdleMs ?? 30 * 60 * 1000;
   const maxPerGrant = opts.maxSessionsPerGrant ?? 8;
   let origin = '';
+  let publicOrigin = '';
+  let publicHost = '';
   let auth: ConnectorAuth | null = null;
   let allowedHosts: Set<string> = new Set();
+
+  /** The origin a request arrived on: the public name only over TLS from the tunnel, else loopback. */
+  const originOf = (req: IncomingMessage): string | null => {
+    const host = (req.headers.host ?? '').toLowerCase();
+    if ((req.socket as TLSSocket).encrypted) return publicHost && host === publicHost ? publicOrigin : null;
+    return allowedHosts.has(host) ? origin : null;
+  };
 
   const closeSession = (id: string) => {
     const s = sessions.get(id);
@@ -190,11 +207,11 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
   }, Math.min(60_000, idleMs));
   reaper.unref();
 
-  const prmUrl = () => `${origin}/.well-known/oauth-protected-resource/mcp`;
-  const challenge = (extra = '') =>
-    `Bearer resource_metadata="${prmUrl()}", scope="${CONNECTOR_SCOPES.join(' ')}"${extra}`;
+  const prmUrl = (o: string) => `${o}/.well-known/oauth-protected-resource/mcp`;
+  const challenge = (o: string, extra = '') =>
+    `Bearer resource_metadata="${prmUrl(o)}", scope="${CONNECTOR_SCOPES.join(' ')}"${extra}`;
 
-  const asMetadata = () => ({
+  const asMetadata = (origin: string) => ({
     issuer: origin,
     client_id_metadata_document_supported: true,
     authorization_endpoint: `${origin}/authorize`,
@@ -210,7 +227,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     authorization_response_iss_parameter_supported: true,
   });
 
-  const prm = () => ({
+  const prm = (origin: string) => ({
     resource: `${origin}/mcp`,
     authorization_servers: [origin],
     scopes_supported: [...CONNECTOR_SCOPES],
@@ -218,7 +235,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     resource_name: 'Sideboard',
   });
 
-  async function handleMcp(req: IncomingMessage, res: ServerResponse, a: ConnectorAuth): Promise<void> {
+  async function handleMcp(req: IncomingMessage, res: ServerResponse, a: ConnectorAuth, o: string): Promise<void> {
     const reqOrigin = req.headers.origin;
     if (reqOrigin && !(opts.allowedOrigins ?? []).includes(reqOrigin)) {
       json(res, 403, { error: 'origin_not_allowed' });
@@ -226,10 +243,10 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     }
     const header = req.headers.authorization ?? '';
     const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
-    const verified: VerifiedToken | null = token ? a.verify(token) : null;
+    const verified: VerifiedToken | null = token ? a.verify(token, `${o}/mcp`) : null;
     if (!verified) {
       json(res, 401, { error: 'invalid_token' }, {
-        'www-authenticate': challenge(token ? ', error="invalid_token"' : ''),
+        'www-authenticate': challenge(o, token ? ', error="invalid_token"' : ''),
       });
       return;
     }
@@ -250,7 +267,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
       const writes = writeToolCalls(body);
       if (writes.length > 0 && !verified.scopes.includes('sideboard:write')) {
         json(res, 403, { error: 'insufficient_scope', tools: writes }, {
-          'www-authenticate': `Bearer error="insufficient_scope", scope="sideboard:read sideboard:write", resource_metadata="${prmUrl()}"`,
+          'www-authenticate': `Bearer error="insufficient_scope", scope="sideboard:read sideboard:write", resource_metadata="${prmUrl(o)}"`,
         });
         return;
       }
@@ -298,7 +315,9 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
       },
     });
     transport.onclose = () => {
+      // The per-session server goes with its session (it holds tool state and timers).
       if (transport.sessionId) sessions.delete(transport.sessionId);
+      void server.close().catch(() => {});
     };
     await server.connect(transport);
     await transport.handleRequest(req, res, body);
@@ -306,21 +325,21 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const a = auth!;
-    const host = (req.headers.host ?? '').toLowerCase();
-    if (!allowedHosts.has(host)) {
+    const o = originOf(req);
+    if (!o) {
       // DNS rebinding: a web page that resolves its own name to 127.0.0.1 sends its own Host.
       json(res, 421, { error: 'misdirected_request' });
       return;
     }
-    const url = new URL(req.url ?? '/', origin);
+    const url = new URL(req.url ?? '/', o);
     const path = url.pathname;
     try {
       if (req.method === 'GET' && (path === '/.well-known/oauth-protected-resource' || path === '/.well-known/oauth-protected-resource/mcp')) {
-        json(res, 200, prm());
+        json(res, 200, prm(o));
         return;
       }
       if (req.method === 'GET' && path === '/.well-known/oauth-authorization-server') {
-        json(res, 200, asMetadata());
+        json(res, 200, asMetadata(o));
         return;
       }
       if (req.method === 'POST' && path === '/register') {
@@ -329,13 +348,13 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
         return;
       }
       if (req.method === 'GET' && path === '/authorize') {
-        const pending = await a.beginAuthorization(url.searchParams);
+        const pending = await a.beginAuthorization(url.searchParams, o);
         const nonce = randomBytes(16).toString('base64url');
         waitCookies.set(pending.code, nonce);
         const waitUrl = `/authorize/wait?code=${encodeURIComponent(pending.code)}`;
         log(`connector "${pending.clientName}" (${pending.redirectHost}) asks for ${pending.scopes.join(' ')} — code ${pending.code}`);
         html(res, 200, consentPage(pending, waitUrl), {
-          'set-cookie': `sb_wait=${nonce}; Path=/authorize; HttpOnly; SameSite=Lax${origin.startsWith('https:') ? '; Secure' : ''}`,
+          'set-cookie': `sb_wait=${nonce}; Path=/authorize; HttpOnly; SameSite=Lax${o.startsWith('https:') ? '; Secure' : ''}`,
         });
         return;
       }
@@ -368,7 +387,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
         return;
       }
       if (path === '/mcp') {
-        await handleMcp(req, res, a);
+        await handleMcp(req, res, a, o);
         return;
       }
       json(res, 404, { error: 'not_found' });
@@ -395,8 +414,8 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     httpServer.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', () => resolve());
   });
   const { port } = httpServer.address() as AddressInfo;
-  origin = (opts.publicOrigin ?? `http://127.0.0.1:${port}`).replace(/\/$/, '');
-  allowedHosts = new Set([new URL(origin).host, `127.0.0.1:${port}`, `localhost:${port}`]);
+  origin = `http://127.0.0.1:${port}`;
+  allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   auth = new ConnectorAuth({
     resource: `${origin}/mcp`,
     redirectAllow: opts.redirectAllow,
@@ -418,6 +437,12 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     mcpUrl: `${origin}/mcp`,
     auth,
     sessionCount: () => sessions.size,
+    setPublicOrigin: (o) => {
+      publicOrigin = o.replace(/\/$/, '');
+      publicHost = new URL(publicOrigin).host.toLowerCase();
+      auth!.addResource(`${publicOrigin}/mcp`);
+    },
+    acceptConnection: (socket) => httpServer.emit('connection', socket),
     close: async () => {
       clearInterval(reaper);
       for (const s of sessions.values()) {

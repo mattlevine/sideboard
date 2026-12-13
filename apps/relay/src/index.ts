@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { homedir } from 'node:os';
-import { startRelayServer } from '@sideboard-ai/core';
+import { challTestSrvDns, cloudflareDns, startRelayServer, type RelayEdgeConfig } from '@sideboard-ai/core';
 
 /**
  * Hosted Sideboard relay.
@@ -25,6 +25,13 @@ import { startRelayServer } from '@sideboard-ai/core';
  *                                  Non-canonical names 301, except `/oauth/`.
  *   SIDEBOARD_SITE_REDIRECT_HOSTS  extra hosts that 301 to the canonical site
  *   SIDEBOARD_SITE_CANONICAL       canonical site host (default: www.sideboard.build)
+ *   SIDEBOARD_RELAY_EDGE_ZONE      MCP edge zone (e.g. mcp.example.com). Unset = no public MCP addresses.
+ *   SIDEBOARD_RELAY_EDGE_TUNNEL_URL  wss://<edge>/tunnel given to Macs
+ *   SIDEBOARD_RELAY_EDGE_SIGNING_KEY Ed25519 private key, PEM or base64 PEM (the edge gets the public half)
+ *   SIDEBOARD_RELAY_EDGE_ACME_DIRECTORY  default Let's Encrypt production
+ *   SIDEBOARD_RELAY_DNS_CLOUDFLARE_TOKEN / SIDEBOARD_RELAY_DNS_CLOUDFLARE_ZONE_ID  DNS-01 TXT writes (zone-scoped token)
+ *   SIDEBOARD_RELAY_DNS_CHALLTESTSRV  Pebble challtestsrv management URL (local testing only)
+ *   SIDEBOARD_RELAY_EDGE_PUBLIC_PORT  public TLS port when not 443 (local testing only)
  *
  * Phone and Mac connect at wss://<host>/remote. A self-hosted process is that
  * relay only: no marketing site unless SIDEBOARD_SITE_ROOT is set.
@@ -34,6 +41,31 @@ import { startRelayServer } from '@sideboard-ai/core';
  * /oauth/abletime/callback bounces AbleTime OAuth to the desktop listener.
  * GET /health stays JSON for Fly checks.
  */
+/** The MCP edge config from env, or undefined when the zone is unset. */
+function edgeConfigFromEnv(): RelayEdgeConfig | undefined {
+  const zone = process.env.SIDEBOARD_RELAY_EDGE_ZONE?.trim();
+  if (!zone) return undefined;
+  const need = (key: string) => {
+    const v = process.env[key]?.trim();
+    if (!v) throw new Error(`${key} is required when SIDEBOARD_RELAY_EDGE_ZONE is set`);
+    return v;
+  };
+  const rawKey = need('SIDEBOARD_RELAY_EDGE_SIGNING_KEY');
+  const challtestsrv = process.env.SIDEBOARD_RELAY_DNS_CHALLTESTSRV?.trim();
+  const dns = challtestsrv
+    ? challTestSrvDns({ managementUrl: challtestsrv })
+    : cloudflareDns({ apiToken: need('SIDEBOARD_RELAY_DNS_CLOUDFLARE_TOKEN'), zoneId: need('SIDEBOARD_RELAY_DNS_CLOUDFLARE_ZONE_ID') });
+  const publicPort = Number(process.env.SIDEBOARD_RELAY_EDGE_PUBLIC_PORT || 0) || undefined;
+  return {
+    zone,
+    tunnelUrl: need('SIDEBOARD_RELAY_EDGE_TUNNEL_URL'),
+    signingKey: rawKey.startsWith('-----BEGIN') ? rawKey : Buffer.from(rawKey, 'base64').toString('utf8'),
+    acmeDirectory: process.env.SIDEBOARD_RELAY_EDGE_ACME_DIRECTORY?.trim() || 'https://acme-v02.api.letsencrypt.org/directory',
+    dns,
+    ...(publicPort ? { publicPort } : {}),
+  };
+}
+
 async function main(): Promise<void> {
   const appToken = process.env.SIDEBOARD_SLACK_APP_TOKEN?.trim() ?? '';
   const clientSecret = process.env.SIDEBOARD_SLACK_CLIENT_SECRET?.trim() ?? '';
@@ -97,7 +129,10 @@ async function main(): Promise<void> {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
+  const edge = edgeConfigFromEnv();
+  if (!edge) console.log('note: SIDEBOARD_RELAY_EDGE_ZONE is unset; public MCP addresses are off');
   const handle = await startRelayServer({
+    ...(edge ? { edge } : {}),
     appToken,
     clientSecret,
     skipSocketMode,

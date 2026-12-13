@@ -19,6 +19,7 @@ export async function withServeConsent(connector: ConnectorHost, wait: () => Pro
  */
 export function serveConnectorConsent(connector: ConnectorHost): () => void {
   let shownUrl: string | null = null;
+  let shownPublic: string | null = null;
   const seen = new Set<string>();
   const report = (status: ConnectorHostStatus) => {
     if (status.state === 'listening' && status.mcpUrl && status.mcpUrl !== shownUrl) {
@@ -26,6 +27,11 @@ export function serveConnectorConsent(connector: ConnectorHost): () => void {
       console.log(`Assistants (MCP over HTTP): ${status.mcpUrl}`);
     }
     if (status.state === 'error' && status.error) console.error(chalk.yellow(`Assistants: ${status.error}`));
+    if (status.edge.state === 'connected' && status.edge.url && status.edge.url !== shownPublic) {
+      shownPublic = status.edge.url;
+      console.log(`Assistants public address: ${status.edge.url}`);
+    }
+    if (status.edge.state === 'error' && status.edge.error) console.error(chalk.yellow(`Public address: ${status.edge.error}`));
     for (const p of status.pending) {
       if (seen.has(p.code)) continue;
       seen.add(p.code);

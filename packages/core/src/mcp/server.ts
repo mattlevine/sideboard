@@ -146,12 +146,8 @@ export async function startMcpServer(): Promise<void> {
   await server.connect(new StdioServerTransport());
 }
 
-/**
- * Build the server with every tool for this process's profile, not yet connected (tests use an in-memory transport).
- * `profile: 'external'` pins the outside-app profile whatever the env says (the HTTP connector never serves more).
- */
-export async function createSideboardMcpServer(opts: { profile?: 'external' } = {}): Promise<McpServer> {
-  const orch = getOrchestrator();
+let processBoot: Promise<void> | null = null;
+async function bootMcpProcess(orch: ReturnType<typeof getOrchestrator>): Promise<void> {
   try {
     await warmGithubAgentAuth();
   } catch (err) {
@@ -160,8 +156,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
       err instanceof Error ? err.message : err,
     );
   }
-  // Match desktop concurrency — caps are per-process, but using Account settings
-  // avoids MCP defaulting to 3 while desktop runs higher.
+  // Match desktop concurrency (caps are per-process; MCP would otherwise default to 3).
   try {
     const { maxConcurrentAgents } = await import('../store/app-settings.js');
     orch.setMaxConcurrent(maxConcurrentAgents());
@@ -185,6 +180,14 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
       err instanceof Error ? err.message : err,
     );
   }
+}
+/**
+ * Build the server with every tool for this process's profile, not yet connected (tests use an in-memory transport).
+ * `profile: 'external'` pins the outside-app profile whatever the env says (the HTTP connector never serves more).
+ */
+export async function createSideboardMcpServer(opts: { profile?: 'external' } = {}): Promise<McpServer> {
+  const orch = getOrchestrator();
+  await (processBoot ??= bootMcpProcess(orch)); // HTTP builds a server per session; boot once per process.
 
   // Another app started this server (no calling Sideboard chat): serve
   // Sideboard's MCP App cards so hosts that render them show UI inline, and

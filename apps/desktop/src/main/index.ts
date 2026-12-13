@@ -1107,7 +1107,7 @@ function registerIpc(): void {
         stopSlackListenDaemon();
         syncSlackListenDaemon();
       }
-      if ('mcpHttpEnabled' in next || 'mcpHttpPort' in next) syncConnectorHost();
+      if ('mcpHttpEnabled' in next || 'mcpHttpPort' in next || 'mcpEdgeEnabled' in next) syncConnectorHost();
       if ('slackDeviceId' in next || 'remoteRelayUrl' in next) {
         restartRemoteHost();
       } else if ('slackDeviceLabel' in next) {

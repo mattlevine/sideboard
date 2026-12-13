@@ -142,7 +142,7 @@ claude mcp add --transport http sideboard http://127.0.0.1:8790/mcp
 
 The first time an app connects, it opens a Sideboard sign-in page in your browser with a short code. The same code shows under **Needs you** (and as a notification). Approve it there if the codes match. The app gets a token for this Mac only, and Settings → Remote → Assistants lists every app you approved, with **Revoke**. Revoking ends its open sessions at once.
 
-- The address answers only on this Mac (`127.0.0.1`). claude.ai, ChatGPT, and other cloud assistants need a public HTTPS address, which Sideboard does not offer yet.
+- The address answers only on this Mac (`127.0.0.1`). For claude.ai, Claude Duet, ChatGPT, and other cloud assistants, turn on **Public address** under it (once Sideboard's hosted edge is live; it uses the account under Phone sign-in). That gives this Mac an `https://m-….` address. The relay passes the encrypted connection through and cannot read it, because the certificate's key stays on this Mac. It works while the Mac is awake, and a sleeping Mac gives the assistant a fast "can't connect".
 - An app sees the same tools as above. One app can create as many workspaces a day as **Settings → Advanced → Max orchestration threads**.
 - Grants and token hashes are stored in `remote-connectors.json` in the app's data folder. Raw tokens are never written down.
 

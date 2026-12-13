@@ -194,6 +194,7 @@ export interface IpcApi
     slackListenEnabled?: boolean | null;
     mcpHttpEnabled?: boolean | null;
     mcpHttpPort?: number | null;
+    mcpEdgeEnabled?: boolean | null;
     slackDeviceId?: string | null;
     slackDeviceLabel?: string | null; remoteRelayUrl?: string | null;
     githubGitAuthMode?: GithubGitAuthMode | null;

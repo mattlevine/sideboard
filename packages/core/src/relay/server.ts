@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { relayEdgeHttp, type RelayEdgeConfig } from './edge-http.js';
 import { SLACK_RELAY_DESKTOP_PATH } from '../slack/oauth-redirect.js';
 import {
   SlackOAuthPendingStore,
@@ -68,6 +69,7 @@ export interface RelayServerOptions {
   relayPublicOrigin?: string;
   /** AES key for company Slack secrets. Defaults to SIDEBOARD_SLACK_TOKEN_KEY. */
   slackTokenKey?: string;
+  edge?: RelayEdgeConfig; // MCP edge (`edge-http.ts`): Mac hostnames, tunnel credentials, ACME TXT. Off when unset.
 }
 
 export interface RelayServerHandle {
@@ -243,6 +245,7 @@ export async function startRelayServer(
   const httpServer: Server = createServer((req, res) => {
     void (async () => {
       const reqUrl = req.url || '/';
+      if (opts.edge && (await relayEdgeHttp(opts.edge, accountStore, log)(req, res))) return;
       if (
         accountStore &&
         (await handleRelayAccountHttp({

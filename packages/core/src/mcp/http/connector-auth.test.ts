@@ -6,7 +6,6 @@ import { describe, expect, it } from 'vitest';
 import { cimdUrl, ConnectorAuth, DEFAULT_CIMD_HOSTS, fileConnectorStateStore, OAuthError } from './connector-auth.js';
 
 const RESOURCE = 'http://127.0.0.1:8790/mcp';
-const ISSUER = 'http://127.0.0.1:8790';
 const REDIRECT = 'https://claude.ai/api/mcp/auth_callback';
 
 function pkce() {
@@ -20,7 +19,7 @@ async function signIn(auth: ConnectorAuth, clientId: string, scope?: string) {
     client_id: clientId, redirect_uri: REDIRECT, response_type: 'code', code_challenge: challenge,
     code_challenge_method: 'S256', resource: RESOURCE, ...(scope ? { scope } : {}),
   }));
-  const grant = auth.approve(pending.code, ISSUER);
+  const grant = auth.approve(pending.code);
   const code = new URL(auth.pendingAuthorization(pending.code)!.redirectTo!).searchParams.get('code')!;
   const tokens = await auth.exchange(new URLSearchParams({
     grant_type: 'authorization_code', client_id: clientId, code, code_verifier: verifier, redirect_uri: REDIRECT,
@@ -77,7 +76,7 @@ describe('ConnectorAuth', () => {
     const pending = await auth.beginAuthorization(new URLSearchParams({
       client_id: client.client_id, redirect_uri: REDIRECT, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256',
     }));
-    auth.approve(pending.code, ISSUER);
+    auth.approve(pending.code);
     const code = new URL(auth.pendingAuthorization(pending.code)!.redirectTo!).searchParams.get('code')!;
     const form = { grant_type: 'authorization_code', client_id: client.client_id, code, redirect_uri: REDIRECT };
     await expect(auth.exchange(new URLSearchParams({ ...form, code_verifier: 'wrong' }))).rejects.toBeInstanceOf(OAuthError);
@@ -127,6 +126,6 @@ describe('ConnectorAuth', () => {
     now += 11 * 60 * 1000;
     expect(auth.listPending()).toEqual([]);
     expect(resolved).toEqual([pending.code]);
-    expect(() => auth.approve(pending.code, ISSUER)).toThrow();
+    expect(() => auth.approve(pending.code)).toThrow();
   });
 });

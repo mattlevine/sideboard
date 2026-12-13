@@ -10,11 +10,14 @@ import { fileConnectorStateStore, type ConnectorStateStore } from './connector-a
 import {
   grantView,
   type ConnectorChildMessage,
+  type ConnectorEdgeStatus,
   type ConnectorHostStatus,
   type ConnectorParentMessage,
+  type EdgeSessionView,
 } from './connector-ipc.js';
+import { fetchEdgeSession } from './edge-session.js';
 
-export type { ConnectorGrantView, ConnectorHostStatus, ConnectorPendingView } from './connector-ipc.js';
+export type { ConnectorEdgeStatus, ConnectorGrantView, ConnectorHostStatus, ConnectorPendingView } from './connector-ipc.js';
 
 /**
  * Parent side of the HTTP MCP connector: the desktop main process (or
@@ -44,8 +47,15 @@ export function findMcpHttpEntry(): string | null {
 export type ConnectorHostOptions = {
   entry?: () => string | null;
   store?: ConnectorStateStore;
+  /** This Mac's public-address session from the relay (default: `fetchEdgeSession`). */
+  edgeSession?: () => Promise<EdgeSessionView>;
   log?: (line: string) => void;
 };
+
+const EDGE_OFF: ConnectorEdgeStatus = { state: 'off', url: null, error: null };
+/** Ask the relay for a fresh credential this long before the current one expires. */
+const EDGE_REFRESH_LEAD_MS = 3 * 60 * 1000;
+const EDGE_RETRY_MS = 60 * 1000;
 
 export class ConnectorHost {
   private child: ChildProcess | null = null;
@@ -57,10 +67,12 @@ export class ConnectorHost {
   private readonly listeners = new Set<(status: ConnectorHostStatus) => void>();
   private status: ConnectorHostStatus;
   private readonly store: ConnectorStateStore;
+  private edgeWanted = false;
+  private edgeTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly opts: ConnectorHostOptions = {}) {
     this.store = opts.store ?? fileConnectorStateStore();
-    this.status = { state: 'off', mcpUrl: null, error: null, pending: [], grants: this.savedGrants() };
+    this.status = { state: 'off', mcpUrl: null, error: null, pending: [], grants: this.savedGrants(), edge: EDGE_OFF };
   }
 
   getStatus(): ConnectorHostStatus {
@@ -86,28 +98,73 @@ export class ConnectorHost {
     this.sync(mcpHttpSettingsFrom(loadAppSettings().integrations));
   }
 
-  /** Match the setting: start, restart on a port change, or stop. */
-  sync(settings: { enabled: boolean; port: number }): void {
+  /** Match the setting: start, restart on a port change, or stop; turn the public address on or off. */
+  sync(settings: { enabled: boolean; port: number; edge?: boolean }): void {
     if (!settings.enabled) {
       this.stop();
       return;
     }
     const running = this.child && (this.status.state === 'starting' || this.status.state === 'listening');
-    if (running && this.port === settings.port) return;
-    this.stop();
-    this.wanted = true;
-    this.fatal = false;
-    this.restarts = [];
-    this.port = settings.port;
-    void this.spawnChild();
+    if (!running || this.port !== settings.port) {
+      this.stop();
+      this.wanted = true;
+      this.fatal = false;
+      this.restarts = [];
+      this.port = settings.port;
+      void this.spawnChild();
+    }
+    // After any restart: stop() turns the public address off with the child.
+    this.setEdgeWanted(Boolean(settings.edge));
   }
 
   stop(): void {
     this.wanted = false;
+    this.edgeWanted = false;
+    this.clearEdgeTimer();
     const child = this.child;
     this.child = null;
     if (child && child.exitCode === null) child.kill('SIGTERM');
-    this.set({ state: 'off', mcpUrl: null, error: null, pending: [], grants: this.savedGrants() });
+    this.set({ state: 'off', mcpUrl: null, error: null, pending: [], grants: this.savedGrants(), edge: EDGE_OFF });
+  }
+
+  private clearEdgeTimer(): void {
+    if (this.edgeTimer) clearTimeout(this.edgeTimer);
+    this.edgeTimer = null;
+  }
+
+  private setEdgeWanted(on: boolean): void {
+    if (on === this.edgeWanted) return;
+    this.edgeWanted = on;
+    this.clearEdgeTimer();
+    if (on) {
+      if (this.status.state === 'listening') void this.refreshEdge();
+      else this.set({ edge: { state: 'starting', url: null, error: null } });
+    } else {
+      this.send({ type: 'edge-off' });
+      this.set({ edge: EDGE_OFF });
+    }
+  }
+
+  /** Get (or renew) the relay session and hand it to the child; retry on failure. */
+  private async refreshEdge(): Promise<void> {
+    this.clearEdgeTimer();
+    if (!this.edgeWanted || !this.child?.connected) return;
+    if (this.status.edge.state === 'off' || this.status.edge.state === 'error') {
+      this.set({ edge: { state: 'starting', url: this.status.edge.url, error: null } });
+    }
+    try {
+      const session = await (this.opts.edgeSession ?? fetchEdgeSession)();
+      if (!this.edgeWanted || !this.child?.connected) return;
+      this.send({ type: 'edge', session });
+      if (this.status.edge.url !== session.mcpUrl) this.set({ edge: { ...this.status.edge, url: session.mcpUrl } });
+      const wait = Math.max(10_000, session.expiresAt - Date.now() - EDGE_REFRESH_LEAD_MS);
+      this.edgeTimer = setTimeout(() => void this.refreshEdge(), wait);
+    } catch (err) {
+      if (!this.edgeWanted) return;
+      this.set({ edge: { state: 'error', url: this.status.edge.url, error: err instanceof Error ? err.message : String(err) } });
+      this.edgeTimer = setTimeout(() => void this.refreshEdge(), EDGE_RETRY_MS);
+    }
+    this.edgeTimer?.unref?.();
   }
 
   approve(code: string): void {
@@ -174,7 +231,8 @@ export class ConnectorHost {
         return;
       }
       this.restarts.push(now);
-      this.set({ state: 'starting', mcpUrl: null, pending: [] });
+      this.clearEdgeTimer();
+      this.set({ state: 'starting', mcpUrl: null, pending: [], ...(this.edgeWanted ? { edge: { state: 'starting', url: this.status.edge.url, error: null } } : {}) });
       setTimeout(() => {
         if (this.wanted && !this.child) void this.spawnChild();
       }, 2000).unref();
@@ -185,6 +243,10 @@ export class ConnectorHost {
     switch (msg.type) {
       case 'listening':
         this.set({ state: 'listening', mcpUrl: msg.mcpUrl, error: null, grants: msg.grants });
+        if (this.edgeWanted) void this.refreshEdge();
+        return;
+      case 'edge-state':
+        if (this.edgeWanted) this.set({ edge: { state: msg.state, url: msg.url, error: msg.error ?? null } });
         return;
       case 'pending':
         this.set({ pending: [...this.status.pending.filter((p) => p.code !== msg.pending.code), msg.pending] });
