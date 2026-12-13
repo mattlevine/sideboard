@@ -32,6 +32,20 @@ export function redirectAllowed(raw: string, allow: readonly string[]): boolean 
   return allow.some((rule) => (rule.endsWith('/*') ? bare.startsWith(rule.slice(0, -1)) : bare === rule));
 }
 
+/**
+ * This server authenticates clients one way: `none` (public client + PKCE).
+ * A client qualifies when its metadata names `none` in either field. A CIMD
+ * document may prefer another method in the single `token_endpoint_auth_method`
+ * and still list `none` in `token_endpoint_auth_methods_supported` — ChatGPT's
+ * does (`private_key_jwt`, supported `["none", "private_key_jwt"]`).
+ */
+export function acceptsPublicClient(meta: Record<string, unknown>): boolean {
+  const method = meta.token_endpoint_auth_method;
+  const supported = meta.token_endpoint_auth_methods_supported;
+  if (method === 'none' || (Array.isArray(supported) && supported.includes('none'))) return true;
+  return method === undefined && !Array.isArray(supported);
+}
+
 /** A client_id that is a CIMD URL on a known assistant's host (https, with a path). */
 export function cimdUrl(clientId: string, hosts: readonly string[]): URL | null {
   if (!clientId.startsWith('https://')) return null;

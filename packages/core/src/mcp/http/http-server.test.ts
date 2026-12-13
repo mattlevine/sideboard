@@ -1,12 +1,15 @@
 import { request } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
+import { duplexPair } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { EXTERNAL_MCP_TOOLS } from '../profile.js';
-import { redirectAllowed, DEFAULT_REDIRECT_ALLOW } from './connector-auth.js';
+import { redirectAllowed, DEFAULT_REDIRECT_ALLOW, type ConnectorState } from './connector-auth.js';
+import { CONNECTOR_LIMITS } from './connector-limits.js';
+import { OAUTH_RATE } from './rate-limit.js';
 import { startMcpHttpServer, writeToolCalls, type McpHttpHandle, type McpHttpOptions } from './http-server.js';
 
 /**
@@ -243,6 +246,89 @@ describe('Sideboard MCP over HTTP: session hygiene and caps', () => {
     expect(JSON.stringify(capped.content)).toContain('limit 1');
     await client.close();
   }, 60_000);
+});
+
+/** A request over an edge-tunnel-like stream: no peer address, this Mac's public Host. */
+function tunnelPost(h: McpHttpHandle, host: string, path: string, body: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const [client, server] = duplexPair();
+    h.acceptConnection(server);
+    const req = request({ createConnection: () => client as never, path, method: 'POST', headers: { host, 'content-type': 'application/json' } }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+describe('Sideboard MCP over HTTP: unauthenticated floods', () => {
+  const register = (h: McpHttpHandle) => fetch(`${h.origin}/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client_name: 'Spam', redirect_uris: [REDIRECT] }),
+  });
+
+  it('answers a /register flood with 429 and Retry-After, and the store stays bounded', async () => {
+    let saved: ConnectorState | null = null;
+    const h = await start({ store: { load: () => null, save: (s) => { saved = s; } } });
+    const statuses: number[] = [];
+    let retryAfter: string | null = null;
+    for (let i = 0; i < 40; i += 1) {
+      const res = await register(h);
+      statuses.push(res.status);
+      if (res.status === 429) retryAfter = res.headers.get('retry-after');
+    }
+    expect(statuses.filter((s) => s === 201)).toHaveLength(OAUTH_RATE.perSource.burst);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(40 - OAUTH_RATE.perSource.burst);
+    expect(Number(retryAfter)).toBeGreaterThan(0);
+    expect(saved!.clients).toHaveLength(OAUTH_RATE.perSource.burst);
+  });
+
+  it('refuses a /token flood with 429 before verifying anything', async () => {
+    const h = await start();
+    const exchange = vi.spyOn(h.auth, 'exchange');
+    const statuses: number[] = [];
+    for (let i = 0; i < 25; i += 1) {
+      const res = await fetch(`${h.origin}/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'grant_type=refresh_token&client_id=x&refresh_token=y',
+      });
+      statuses.push(res.status);
+    }
+    expect(statuses.filter((s) => s === 429)).toHaveLength(25 - OAUTH_RATE.perSource.burst);
+    expect(exchange).toHaveBeenCalledTimes(OAUTH_RATE.perSource.burst);
+  });
+
+  it('turns an /authorize flood into at most the per-client cap of approval cards', async () => {
+    const cards: string[] = [];
+    const h = await start({ onPending: (p) => cards.push(p.code) });
+    const reg = h.auth.registerClient({ client_name: 'Flood', redirect_uris: [REDIRECT] });
+    const url = new URL(`${h.origin}/authorize`);
+    const query = { client_id: reg.client_id, redirect_uri: REDIRECT, response_type: 'code', code_challenge: 'x', code_challenge_method: 'S256' };
+    for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
+    const statuses: number[] = [];
+    for (let i = 0; i < 15; i += 1) statuses.push((await fetch(url, { redirect: 'manual' })).status);
+    expect(statuses.filter((s) => s === 200)).toHaveLength(CONNECTOR_LIMITS.maxPendingPerClient);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(15 - CONNECTOR_LIMITS.maxPendingPerClient);
+    expect(cards).toHaveLength(CONNECTOR_LIMITS.maxPendingPerClient);
+    expect(h.auth.listPending()).toHaveLength(CONNECTOR_LIMITS.maxPendingPerClient);
+  });
+
+  it('gives tunnel traffic (no peer address) one bucket per route for the whole public origin', async () => {
+    const h = await start();
+    const host = 'm-flood.mcp.example.test';
+    h.setPublicOrigin(`https://${host}`);
+    const body = JSON.stringify({ client_name: 'Spam', redirect_uris: [REDIRECT] });
+    const statuses: number[] = [];
+    for (let i = 0; i < OAUTH_RATE.perOrigin.burst + 5; i += 1) statuses.push(await tunnelPost(h, host, '/register', body));
+    expect(statuses.filter((s) => s === 201)).toHaveLength(OAUTH_RATE.perOrigin.burst);
+    expect(statuses.slice(-5)).toEqual([429, 429, 429, 429, 429]);
+    // Other routes, and loopback, keep their own budgets.
+    expect(await tunnelPost(h, host, '/token', 'grant_type=refresh_token')).not.toBe(429);
+    expect((await register(h)).status).toBe(201);
+  });
 });
 
 describe('connector policy', () => {

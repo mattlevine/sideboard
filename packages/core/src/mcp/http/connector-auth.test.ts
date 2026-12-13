@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cimdUrl, ConnectorAuth, DEFAULT_CIMD_HOSTS, fileConnectorStateStore, OAuthError } from './connector-auth.js';
+import { cimdUrl, ConnectorAuth, DEFAULT_CIMD_HOSTS, fileConnectorStateStore, OAuthError, type ConnectorState } from './connector-auth.js';
+import { CONNECTOR_LIMITS } from './connector-limits.js';
 
 const RESOURCE = 'http://127.0.0.1:8790/mcp';
 const REDIRECT = 'https://claude.ai/api/mcp/auth_callback';
@@ -13,16 +14,16 @@ function pkce() {
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
 }
 
-async function signIn(auth: ConnectorAuth, clientId: string, scope?: string) {
+async function signIn(auth: ConnectorAuth, clientId: string, scope?: string, redirect = REDIRECT) {
   const { verifier, challenge } = pkce();
   const pending = await auth.beginAuthorization(new URLSearchParams({
-    client_id: clientId, redirect_uri: REDIRECT, response_type: 'code', code_challenge: challenge,
+    client_id: clientId, redirect_uri: redirect, response_type: 'code', code_challenge: challenge,
     code_challenge_method: 'S256', resource: RESOURCE, ...(scope ? { scope } : {}),
   }));
   const grant = auth.approve(pending.code);
   const code = new URL(auth.pendingAuthorization(pending.code)!.redirectTo!).searchParams.get('code')!;
   const tokens = await auth.exchange(new URLSearchParams({
-    grant_type: 'authorization_code', client_id: clientId, code, code_verifier: verifier, redirect_uri: REDIRECT,
+    grant_type: 'authorization_code', client_id: clientId, code, code_verifier: verifier, redirect_uri: redirect,
   }));
   return { grant, tokens, pending };
 }
@@ -126,6 +127,43 @@ describe('ConnectorAuth', () => {
     expect(auth.verify(tokens.access_token)?.grant.clientName).toBe('Claude');
   });
 
+  it("accepts ChatGPT's real metadata document and negotiates a public client with PKCE", async () => {
+    const doc = JSON.parse(readFileSync(new URL('./fixtures/chatgpt-client.json', import.meta.url), 'utf8')) as Record<string, unknown> & { client_id: string; redirect_uris: string[] };
+    // The shape that was rejected: a single field preferring private_key_jwt, with none also supported.
+    expect(doc.token_endpoint_auth_method).toBe('private_key_jwt');
+    expect(doc.token_endpoint_auth_methods_supported).toContain('none');
+    const fetchImpl = (async (url: string | URL) => {
+      expect(String(url)).toBe(doc.client_id);
+      return new Response(JSON.stringify(doc));
+    }) as typeof fetch;
+    const auth = new ConnectorAuth({ resource: RESOURCE, fetchImpl });
+    const client = await auth.resolveClient(doc.client_id);
+    expect(client).toMatchObject({ client_name: 'ChatGPT', token_endpoint_auth_method: 'none', redirect_uris: doc.redirect_uris });
+    // No client assertion at /token: PKCE alone.
+    const { grant, tokens } = await signIn(auth, doc.client_id, undefined, doc.redirect_uris[0]);
+    expect(grant).toMatchObject({ verified: true, clientName: 'ChatGPT', redirectHost: 'chatgpt.com' });
+    expect(auth.verify(tokens.access_token)).not.toBeNull();
+  });
+
+  it('refuses a metadata document that cannot be a public client', async () => {
+    const clientId = 'https://chatgpt.com/oauth/client.json';
+    const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect';
+    const doc = { client_id: clientId, redirect_uris: [redirect], token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_methods_supported: ['private_key_jwt'] };
+    const auth = new ConnectorAuth({ resource: RESOURCE, fetchImpl: (async () => new Response(JSON.stringify(doc))) as unknown as typeof fetch });
+    await expect(auth.resolveClient(clientId)).rejects.toMatchObject({ error: 'invalid_client_metadata' });
+    expect(() => auth.registerClient({ redirect_uris: [redirect], token_endpoint_auth_method: 'client_secret_basic' })).toThrow(OAuthError);
+  });
+
+  it('still lets ChatGPT sign in with Dynamic Client Registration', async () => {
+    const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect';
+    const auth = new ConnectorAuth({ resource: RESOURCE });
+    const client = auth.registerClient({ client_name: 'ChatGPT', redirect_uris: [redirect], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'] });
+    expect(client.token_endpoint_auth_method).toBe('none');
+    const { grant, tokens } = await signIn(auth, client.client_id, undefined, redirect);
+    expect(grant).toMatchObject({ verified: false, redirectHost: 'chatgpt.com' });
+    expect(auth.verify(tokens.access_token)?.grant.clientName).toBe('ChatGPT');
+  });
+
   it('never fetches metadata from other hosts, and rejects a document that names another client', async () => {
     expect(cimdUrl('https://evil.example/client.json', DEFAULT_CIMD_HOSTS)).toBeNull();
     expect(cimdUrl('https://claude.ai.evil.example/x', DEFAULT_CIMD_HOSTS)).toBeNull();
@@ -149,5 +187,72 @@ describe('ConnectorAuth', () => {
     expect(auth.listPending()).toEqual([]);
     expect(resolved).toEqual([pending.code]);
     expect(() => auth.approve(pending.code)).toThrow();
+  });
+});
+
+describe('ConnectorAuth: bounds on unauthenticated work', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const begin = (auth: ConnectorAuth, clientId: string) => auth.beginAuthorization(new URLSearchParams({
+    client_id: clientId, redirect_uri: REDIRECT, response_type: 'code', code_challenge: 'x', code_challenge_method: 'S256',
+  }));
+
+  it('keeps at most the client cap, dropping the oldest unused first and never a client with a grant', async () => {
+    let now = 1_000_000_000;
+    let saved: ConnectorState | null = null;
+    const auth = new ConnectorAuth({ resource: RESOURCE, now: () => now, store: { load: () => null, save: (s) => { saved = s; } } });
+    const granted = auth.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    await signIn(auth, granted.client_id);
+    now += 1000;
+    const oldestUnused = auth.registerClient({ client_name: 'Old', redirect_uris: [REDIRECT] }).client_id;
+    for (let i = 0; i < CONNECTOR_LIMITS.maxClients + 50; i += 1) {
+      now += 1000;
+      auth.registerClient({ client_name: `Spam ${i}`, redirect_uris: [REDIRECT] });
+    }
+    expect(saved!.clients).toHaveLength(CONNECTOR_LIMITS.maxClients);
+    expect(auth.getClient(granted.client_id)).toBeDefined();
+    expect(auth.getClient(oldestUnused)).toBeUndefined();
+  });
+
+  it('caps approval cards per client and in all, refusing new ones instead of dropping a card', async () => {
+    const shown: string[] = [];
+    const auth = new ConnectorAuth({ resource: RESOURCE, onPending: (p) => shown.push(p.code) });
+    const one = auth.registerClient({ client_name: 'One', redirect_uris: [REDIRECT] }).client_id;
+    for (let i = 0; i < CONNECTOR_LIMITS.maxPendingPerClient; i += 1) await begin(auth, one);
+    await expect(begin(auth, one)).rejects.toMatchObject({ error: 'temporarily_unavailable', status: 429 });
+    for (let i = 0; i < 10; i += 1) {
+      const other = auth.registerClient({ client_name: `App ${i}`, redirect_uris: [REDIRECT] }).client_id;
+      await begin(auth, other).catch((err: unknown) => expect(err).toMatchObject({ error: 'temporarily_unavailable' }));
+    }
+    expect(auth.listPending()).toHaveLength(CONNECTOR_LIMITS.maxPendingTotal);
+    expect(shown).toHaveLength(CONNECTOR_LIMITS.maxPendingTotal);
+    // Deciding a card frees its slot.
+    auth.deny(shown[0]!);
+    await expect(begin(auth, one)).resolves.toMatchObject({ status: 'pending' });
+  });
+
+  it('sweeps expired approval cards and unused clients without anyone listing them', async () => {
+    let now = 1_000_000_000;
+    const resolved: string[] = [];
+    let saved: ConnectorState | null = null;
+    const auth = new ConnectorAuth({
+      resource: RESOURCE, now: () => now, onPendingResolved: (c) => resolved.push(c),
+      store: { load: () => null, save: (s) => { saved = s; } },
+    });
+    const granted = auth.registerClient({ client_name: 'Claude', redirect_uris: [REDIRECT] });
+    await signIn(auth, granted.client_id);
+    resolved.length = 0; // the approval above
+    const unused = auth.registerClient({ client_name: 'Unused', redirect_uris: [REDIRECT] }).client_id;
+    const waiting = auth.registerClient({ client_name: 'Waiting', redirect_uris: [REDIRECT] }).client_id;
+    const card = await begin(auth, waiting);
+    now += 11 * 60 * 1000;
+    auth.sweep();
+    expect(resolved).toEqual([card.code]);
+    expect(auth.getClient(waiting)).toBeDefined(); // younger than a day
+    now += DAY;
+    auth.sweep();
+    expect(auth.getClient(unused)).toBeUndefined();
+    expect(auth.getClient(waiting)).toBeUndefined();
+    expect(auth.getClient(granted.client_id)).toBeDefined();
+    expect(saved!.clients.map((c) => c.client_id)).toEqual([granted.client_id]);
   });
 });

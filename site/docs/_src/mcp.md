@@ -1,6 +1,6 @@
 # Connect any MCP client
 
-Sideboard's MCP server is a local stdio server. Any app that speaks MCP (Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, the MCP Inspector) can start it and drive your Sideboard workspaces from its own chat: see the board, start a workspace, send it a prompt, wait for the turn, and read the diff and checks.
+Sideboard's MCP server is a local stdio server, and Sideboard.app can also serve it over HTTP (below). Any app that speaks MCP (Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, the MCP Inspector) can start it and drive your Sideboard workspaces from its own chat: see the board, start a workspace, send it a prompt, wait for the turn, and read the diff and checks.
 
 ## Before you start
 
@@ -132,7 +132,7 @@ npx @modelcontextprotocol/inspector npx -y -p @sideboard-ai/core sideboard-mcp
 npx @modelcontextprotocol/inspector --cli npx -y -p @sideboard-ai/core sideboard-mcp --method tools/list
 ```
 
-## Over HTTP (apps on this Mac)
+## Over HTTP
 
 From 0.1.389, Sideboard.app can also serve the same tools over Streamable HTTP, for apps that connect to MCP by URL. Turn it on in **Settings → Remote → Assistants**, then copy the address (default `http://127.0.0.1:8790/mcp`):
 
@@ -142,7 +142,10 @@ claude mcp add --transport http sideboard http://127.0.0.1:8790/mcp
 
 The first time an app connects, it opens a Sideboard sign-in page in your browser with a short code. The same code shows under **Needs you** (and as a notification). Approve it there if the codes match. The app gets a token for this Mac only, and Settings → Remote → Assistants lists every app you approved, with **Revoke**. Revoking ends its open sessions at once.
 
-- The address answers only on this Mac (`127.0.0.1`). For claude.ai, Claude Duet, ChatGPT, and other cloud assistants, turn on **Public address** under it (once Sideboard's hosted edge is live; it uses the account under Phone sign-in). That gives this Mac an `https://m-….` address. The relay passes the encrypted connection through and cannot read it, because the certificate's key stays on this Mac. It works while the Mac is awake, and a sleeping Mac gives the assistant a fast "can't connect".
+The address answers only on this Mac (`127.0.0.1`). For claude.ai, Claude Duet, ChatGPT, and other cloud assistants, turn on **Public address** under it. It needs the account under Phone sign-in and a relay that offers public addresses. If the relay does not, Settings says "This relay does not offer public addresses for assistants."
+
+With it on, this Mac gets its own address, like `https://m-<12 letters and digits>.mac.sideboard.build/mcp`, and a certificate whose key never leaves the Mac. TLS ends on this Mac. Sideboard's edge reads only the name each connection asks for and passes the encrypted bytes through, so it cannot read tokens, tool calls, or prompts. The address works while the Mac is awake. A sleeping Mac gives the assistant a fast "can't connect".
+
 - An app sees the same tools as above. One app can create as many workspaces a day as **Settings → Advanced → Max orchestration threads**.
 - Grants and token hashes are stored in `remote-connectors.json` in the app's data folder. Raw tokens are never written down.
 

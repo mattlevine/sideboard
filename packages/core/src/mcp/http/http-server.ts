@@ -14,6 +14,7 @@ import {
   type PendingAuthorization,
   type VerifiedToken,
 } from './connector-auth.js';
+import { OAUTH_RATE_LIMITED_PATHS, OAuthRateLimit, TokenBuckets } from './rate-limit.js';
 
 /**
  * Sideboard's MCP over Streamable HTTP for an outside assistant, with the
@@ -152,27 +153,12 @@ export function writeToolCalls(body: unknown): string[] {
   return toolCalls(body).filter((name) => !SIDEBOARD_TOOL_ANNOTATIONS[name]?.readOnlyHint);
 }
 
-class Buckets {
-  private readonly rows = new Map<string, { tokens: number; at: number }>();
-  constructor(private readonly perMinute: number) {}
-  /** Seconds to wait, or 0 when this request may pass. */
-  take(key: string, now = Date.now()): number {
-    const cap = Math.max(1, Math.ceil(this.perMinute / 2));
-    const row = this.rows.get(key) ?? { tokens: cap, at: now };
-    row.tokens = Math.min(cap, row.tokens + ((now - row.at) / 60_000) * this.perMinute);
-    row.at = now;
-    this.rows.set(key, row);
-    if (row.tokens < 1) return Math.ceil(((1 - row.tokens) / this.perMinute) * 60);
-    row.tokens -= 1;
-    return 0;
-  }
-}
-
 export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpHandle> {
   const log = opts.log ?? (() => {});
   const sessions = new Map<string, Session>();
   const waitCookies = new Map<string, string>();
-  const buckets = new Buckets(opts.ratePerMinute ?? 120);
+  const buckets = new TokenBuckets(opts.ratePerMinute ?? 120);
+  const oauthLimit = new OAuthRateLimit();
   const creates = new Map<string, number[]>();
   const idleMs = opts.sessionIdleMs ?? 30 * 60 * 1000;
   const maxPerGrant = opts.maxSessionsPerGrant ?? 8;
@@ -196,6 +182,7 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
   const reaper = setInterval(() => {
     const cutoff = Date.now() - idleMs;
     for (const [id, s] of sessions) if (s.lastSeen < cutoff) closeSession(id);
+    auth?.sweep(); // expired approval cards leave Needs you even if nobody looks
   }, Math.min(60_000, idleMs));
   reaper.unref();
 
@@ -325,6 +312,14 @@ export async function startMcpHttpServer(opts: McpHttpOptions): Promise<McpHttpH
     }
     const url = new URL(req.url ?? '/', o);
     const path = url.pathname;
+    // Before the body is read or anything is fetched, hashed, or written (see rate-limit.ts for the limits).
+    const wait = OAUTH_RATE_LIMITED_PATHS.has(path) ? oauthLimit.take(path, o === origin ? 'loopback' : 'public', req.socket.remoteAddress) : 0;
+    if (wait > 0) {
+      const err = { error: 'temporarily_unavailable', error_description: `Too many requests. Try again in ${wait} s.` };
+      if (path === '/authorize') html(res, 429, `<!doctype html><p>${esc(err.error_description)}</p>`, { 'retry-after': String(wait) });
+      else json(res, 429, err, { 'retry-after': String(wait) });
+      return;
+    }
     try {
       if (req.method === 'GET' && (path === '/.well-known/oauth-protected-resource' || path === '/.well-known/oauth-protected-resource/mcp')) {
         json(res, 200, prm(o));
