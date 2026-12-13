@@ -72,7 +72,13 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
           </p>
         </div>
         {editing ? null : (
-          <button type="button" className="primary" disabled={busy} onClick={() => setEditing('new')}>
+          <button
+            type="button"
+            className="primary"
+            style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+            disabled={busy}
+            onClick={() => setEditing('new')}
+          >
             Add server
           </button>
         )}
