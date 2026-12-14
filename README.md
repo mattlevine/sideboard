@@ -25,7 +25,6 @@ Each part of the orchestration comes with the way you keep oversight of it.
 | **Reviews** by a different agent than the one that wrote the change | **Verified review findings**: the lead checks each blocking finding against the code, and only the ones that hold up go back to the worker |
 | **Changes** to a UI, built and run by the worker | **Proof**: before and after captures of the window under test. Approve or Send back without running it |
 | **Schedules and triggers** (automations, follow-ups, GitHub, Slack, repo listeners) start work while you are away | **The phone**: Needs you, Proof, and the diff, so you follow the orchestration and answer from anywhere |
-| **Merges, posts, deploys, and image uploads** the orchestration could do on its own | **The autonomy dial**: per project, ask, allow, or never for each kind. Every kind starts at ask |
 
 You can also script it from the `sideboard` CLI, or connect any agent over MCP.
 
@@ -58,7 +57,6 @@ When Conductor started moving agent orchestration into a paid cloud, I built a l
 | Who checks a worker's "done" | You, by reading the diff and the CI run | The lead reads the diff and checks the claim against CI and the code before it reaches you |
 | Review findings | Paste a bot's comments back to the agent | A different agent reviews. The lead checks each blocking finding against the code, and only the ones that hold go back |
 | Evidence for a UI change | Check out the branch and run it | Before and after captures in Proof, on the desktop and the phone. Approve or Send back |
-| How much you hand over | A permission mode per tool, per harness | The autonomy dial: ask, allow, or never, per project, for merge, post, deploy, and image upload |
 | Oversight across harnesses | One vendor's agents per app | One lead and one board across Claude Code, Codex, OpenCode, and Grok Build |
 | Away from the desk | Check back at the laptop | The phone shows Needs you, Proof, and the diff, and you answer there |
 | Run work on a schedule | Cloud cron / always-on sandbox | Automations, opt in from Settings → Advanced |
@@ -345,7 +343,7 @@ Once connected, agents get tools to:
 - **Inspect / review / PRs** — `get_diff`; `get_pr_checks` (snapshot); `request_review` (opens a Review chat tab on a worktree thread). The review stays in chat so you can read it and type next steps before the PR or ticket author is notified — no immediate Post/Keep picker. `ask_git` (commit & push, draft PR, ready for review, resolve conflicts, merge — same prompts as the desktop git buttons). If a goal is given (Greptile 5/5, CI green), the worktree agent watch-fix-pushes until it lands. Merge only when the user explicitly asked.
 - **Keep the Mac awake** — a connected phone holds `caffeinate -dimsu` (lid can close on power; battery may still sleep). `set_caffeinate` from an orchestration chat (released when that chat closes). Independent Advanced toggles: while agents are running, while the phone remote is armed and no phone has joined, and while automations are enabled.
 
-Ready-for-review land (`confirm_land`) and `purge_chat` stay human-only. Coordinators commit, push, and open PRs by asking the worktree agent. They merge only when the user explicitly asked.
+Ready-for-review land (`confirm_land`) and `purge_chat` stay human-only. Coordinators commit, push, and open PRs by asking the worktree agent. They merge when the goal or the person says to merge.
 
 ## Settings
 

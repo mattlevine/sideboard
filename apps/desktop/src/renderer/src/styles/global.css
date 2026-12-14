@@ -13096,48 +13096,6 @@ body:has(.update-banner) .team-toast-stack {
   box-sizing: border-box;
 }
 
-/* A draft (a post, an image caption, a merge): the exact text or pull request that would leave this Mac, set apart from the card copy. */
-.needs-you-draft {
-  gap: 10px;
-}
-
-.needs-you-draft-text {
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-elevated);
-  color: var(--text);
-  font-size: var(--text-md);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-  user-select: text;
-}
-
-.needs-you-draft .needs-you-decisions {
-  max-width: 320px;
-}
-
-/* A merge draft: diff stat and checks under the PR title. */
-.needs-you-merge-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: var(--text-sm);
-}
-
-.needs-you-merge-add {
-  color: var(--ok);
-}
-
-.needs-you-merge-del,
-.needs-you-merge-failing {
-  color: var(--err);
-}
-
 .needs-you-sent {
   margin: 4px 0 0;
   color: var(--muted);
@@ -14305,8 +14263,7 @@ body:has(.update-banner) .team-toast-stack {
   white-space: nowrap;
 }
 
-.settings-scope,
-.settings-override-tag {
+.settings-scope {
   flex-shrink: 0;
   padding: 1px 8px;
   border: 1px solid var(--border);
@@ -14319,28 +14276,10 @@ body:has(.update-banner) .team-toast-stack {
   white-space: nowrap;
 }
 
-.settings-scope.project,
-.settings-override-tag {
+.settings-scope.project {
   border-color: transparent;
   background: var(--accent-soft);
   color: var(--text);
-}
-
-/* An inherited dial value (From a parent, From all projects): outlined, not filled like Changed. */
-.settings-override-tag.inherited {
-  border-color: var(--border);
-  background: transparent;
-  color: var(--muted);
-}
-
-.settings-dial-field {
-  margin-top: 0.85rem;
-}
-
-.settings-dial-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .settings-project-path {
@@ -14349,10 +14288,6 @@ body:has(.update-banner) .team-toast-stack {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.settings-project-list-title {
-  margin-top: 1.25rem;
 }
 
 .settings-project-list-hint {

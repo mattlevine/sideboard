@@ -16,7 +16,6 @@ import type {
   Workspace,
 } from '@sideboard-ai/core';
 import { isUsageOnLimit, resolveUsageOnLimit } from '@sideboard/usage-on-limit';
-import type { OutboundPoliciesPatch } from '@sideboard/outbound-autonomy';
 import {
   HISTORY_MAX_COUNT_DEFAULT,
   HISTORY_MAX_COUNT_MAX,
@@ -590,7 +589,6 @@ export function SettingsModal({
   }
 
   async function saveDefaultsPatch(patch: {
-    outbound?: OutboundPoliciesPatch;
     agent?: AgentKind | null;
     acpHarness?: AcpHarnessId | null;
     model?: string | null;
@@ -863,7 +861,6 @@ export function SettingsModal({
                 busy={busy}
                 onOpenProject={setProjectPath}
                 onSave={(repoPath, patch) => void saveProjectPatch(repoPath, patch)}
-                onSaveDefaults={(outbound) => void saveDefaultsPatch({ outbound })}
                 onOpenNav={(id) => {
                   setNav(id);
                   setAgentPanel(null);

@@ -2,33 +2,15 @@
  * Settings → Projects: the project list, one page per project, and its sub-nav.
  * Everything here applies to one repo; every other Settings page applies to all.
  * Overrides of the default show Changed with a reset (docs/system/conventions.md).
- * The list page also holds the autonomy dial for all projects; a project row
- * names where each value comes from (Changed, From a parent, From all projects).
  */
 import { useEffect, useRef, useState } from 'react';
-import type { ProjectProfilePatch, PublicAppSettings, Workspace } from '@sideboard-ai/core';
-import { DEFAULT_OUTBOUND_POLICY, type OutboundPoliciesPatch } from '@sideboard/outbound-autonomy';
-import { AutonomyCard } from './AutonomyDial';
-import {
-  OUTBOUND_POLICY_LABELS,
-  allProjectsDial,
-  allProjectsReset,
-  dialAfter,
-  ownProfile,
-  projectDial,
-  projectDialSummary,
-  projectEnvPrefix,
-  projectEnvSlug,
-  projectSetsDial,
-  samePath,
-} from './project-settings-scope';
-import { repoBasename } from '../lib/workspace-chrome';
+import type { ProjectProfilePatch, ProjectProfileSettings, PublicAppSettings, Workspace } from '@sideboard-ai/core';
+import { ownProfile, projectEnvPrefix, projectEnvSlug } from './project-settings-scope';
 
-const DEFAULT_LABEL = OUTBOUND_POLICY_LABELS[DEFAULT_OUTBOUND_POLICY];
-
-/** A project or parent repo's display name from its profile key. */
-function projectNamer(projects: Workspace[]) {
-  return (key: string) => projects.find((ws) => samePath(ws.path, key))?.name ?? repoBasename(key);
+/** One line for the project list: what this project sets for itself, or that it uses the defaults. */
+function projectSummary(profile: ProjectProfileSettings | undefined): string {
+  const parts = [profile?.notes ? 'Context' : '', profile?.reviewLabel ? `Review label: ${profile.reviewLabel}` : ''].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'No project context';
 }
 
 /** A text field that saves on blur and follows the stored value while not being edited. */
@@ -56,7 +38,6 @@ function useBlurDraft(stored: string, save: (next: string) => void) {
 function ProjectPage({
   workspace,
   settings,
-  nameOf,
   envKeys,
   envSharers,
   busy,
@@ -65,7 +46,6 @@ function ProjectPage({
 }: {
   workspace: Workspace;
   settings: PublicAppSettings;
-  nameOf: (key: string) => string;
   /** This project's `PREFIX_` keys; null when it is not registered (no project env). */
   envKeys: string[] | null;
   /** Other registered projects with the same env prefix: then no agent gets these keys. */
@@ -77,9 +57,6 @@ function ProjectPage({
   const profiles = settings.projects ?? {};
   const path = workspace.path;
   const profile = ownProfile(profiles, path);
-  const defaults = settings.defaults?.outbound;
-  const rows = projectDial(profiles, path, defaults);
-  const parent = rows.find((r) => r.from)?.from ?? null;
   const accountNotes = settings.defaults?.notes ?? '';
   const notes = useBlurDraft(profile?.notes ?? '', (next) => onSave({ notes: next || null }));
   const reviewLabel = useBlurDraft(profile?.reviewLabel ?? '', (next) =>
@@ -90,27 +67,6 @@ function ProjectPage({
       <p className="settings-lead settings-project-path" title={workspace.path}>
         {workspace.path}
       </p>
-      <AutonomyCard
-        lead={
-          <>
-            What agents in this project may do without asking.{' '}
-            {parent ? (
-              <>
-                This repo is inside {nameOf(parent)} and follows its choices until you change a setting
-                here; then a kind not set here follows All projects.
-              </>
-            ) : (
-              <>A kind not set here follows All projects.</>
-            )}
-          </>
-        }
-        rows={rows}
-        level="own"
-        resetTo={(kind) => dialAfter(profiles, path, { [kind]: null }, kind, defaults)}
-        nameOf={nameOf}
-        busy={busy}
-        onSave={(outbound) => onSave({ outbound })}
-      />
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">Project context</div>
         <p className="settings-hint">
@@ -210,7 +166,6 @@ export function ProjectsSettings({
   busy,
   onOpenProject,
   onSave,
-  onSaveDefaults,
   onOpenNav,
 }: {
   settings: PublicAppSettings;
@@ -226,12 +181,8 @@ export function ProjectsSettings({
   busy?: boolean;
   onOpenProject: (path: string) => void;
   onSave: (repoPath: string, patch: ProjectProfilePatch) => void;
-  /** Save the autonomy dial for all projects (`defaults.outbound`). */
-  onSaveDefaults: (outbound: OutboundPoliciesPatch) => void;
   onOpenNav: (nav: 'agents' | 'environment') => void;
 }) {
-  const nameOf = projectNamer(projects);
-  const defaults = settings.defaults?.outbound;
   if (!loaded) {
     return (
       <div className="settings-body">
@@ -245,7 +196,6 @@ export function ProjectsSettings({
         key={active.path}
         workspace={active}
         settings={settings}
-        nameOf={nameOf}
         envKeys={activeEnvKeys}
         envSharers={activeEnvSharers}
         busy={busy}
@@ -256,33 +206,16 @@ export function ProjectsSettings({
   }
   return (
     <div className="settings-body">
-      <AutonomyCard
-        title="Autonomy for all projects"
-        lead={
-          <>
-            What agents may do without asking, in every project. A project’s own choice wins. Every
-            kind starts at {DEFAULT_LABEL}; Allow here lets agents in all projects act without asking.
-          </>
-        }
-        rows={allProjectsDial(defaults)}
-        level="all"
-        resetTo={(kind) => allProjectsReset(defaults, kind)}
-        nameOf={nameOf}
-        busy={busy}
-        onSave={onSaveDefaults}
-      />
-      <div className="settings-section-title settings-project-list-title">Projects</div>
-      <p className="settings-hint settings-project-list-hint">
-        Each project can change its autonomy, context, and review label, and names its own env
-        keys. Every other page in Settings applies to all projects.
+      <p className="settings-lead settings-project-list-hint">
+        Each project can change its context and review label, and names its own env keys. Every
+        other page in Settings applies to all projects.
       </p>
       {projects.length === 0 ? (
         <p className="settings-hint">No projects yet. Add one from the sidebar (+ beside Projects).</p>
       ) : (
         <div className="settings-project-list">
           {projects.map((ws) => {
-            const rows = projectDial(settings.projects ?? {}, ws.path, defaults);
-            const changed = rows.some((r) => r.policy !== DEFAULT_OUTBOUND_POLICY);
+            const profile = ownProfile(settings.projects ?? {}, ws.path);
             return (
               <button
                 key={ws.path}
@@ -292,8 +225,8 @@ export function ProjectsSettings({
               >
                 <span className="settings-project-row-text">
                   <span className="settings-project-row-name">{ws.name}</span>
-                  <span className={`settings-project-row-summary${changed ? ' changed' : ''}`}>
-                    {projectDialSummary(rows, nameOf)}
+                  <span className={`settings-project-row-summary${profile ? ' changed' : ''}`}>
+                    {projectSummary(profile)}
                   </span>
                 </span>
                 <span className="settings-project-row-chevron" aria-hidden>
@@ -308,7 +241,7 @@ export function ProjectsSettings({
   );
 }
 
-/** Settings nav: Projects, then one row per project (a dot when it or a parent sets its autonomy). */
+/** Settings nav: Projects, then one row per project (a dot when it sets its own context or review label). */
 export function ProjectsSettingsNav({
   open,
   settings,
@@ -344,8 +277,8 @@ export function ProjectsSettingsNav({
               onClick={() => onOpenProject(ws.path)}
             >
               <span className="settings-nav-sub-label">{ws.name}</span>
-              {projectSetsDial(projectDial(settings.projects ?? {}, ws.path)) ? (
-                <span className="settings-dot changed" title="Autonomy set for this project or a parent project" />
+              {ownProfile(settings.projects ?? {}, ws.path) ? (
+                <span className="settings-dot changed" title="Context or review label set for this project" />
               ) : null}
             </button>
           ))}

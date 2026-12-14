@@ -18,7 +18,7 @@ People running this review are asking “can we ship this?” Treat that as the 
 
 ## Confirm before posting
 
-The report stays in this chat until the user posts it. Do not call \`github_comment\`, \`linear_comment\`, \`abletime_comment\`, \`github_update_issue\`, \`linear_update_issue\`, or \`abletime_update_task\` until they type a next step that asks you to post. Then post a PR comment or review with \`github_comment\` (\`review\`: \`comment\`, \`approve\`, or \`request_changes\`), never shell \`gh pr review\` / \`gh pr comment\`: the tool follows the project's comment setting, and the shell skips it.
+The report stays in this chat until the user posts it. Do not call \`github_comment\`, \`linear_comment\`, \`abletime_comment\`, \`github_update_issue\`, \`linear_update_issue\`, or \`abletime_update_task\` until they type a next step that asks you to post. Then post a PR comment or review with \`github_comment\` (\`review\`: \`comment\`, \`approve\`, or \`request_changes\`), never shell \`gh pr review\` / \`gh pr comment\`.
 
 After the Recommendation is in chat, stop. Do not call ask_user. The user needs time to read the review and will type the next steps. If they already asked you to post a specific comment or update in this turn, that is confirmation.
 

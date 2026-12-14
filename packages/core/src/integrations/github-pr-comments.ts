@@ -19,7 +19,7 @@ export function parseGitHubPullNumber(id: string): number {
   return pull ? Number(pull[1]) : parseGitHubIssueNumber(id);
 }
 
-/** Post a PR comment or review with Account `gh`. Callers gate it (`postCommentThroughGate`). */
+/** Post a PR comment or review with Account `gh`. */
 export async function writeGitHubPullRequest(
   input: { id: string; body: string; review: GitHubPrWrite },
   opts?: { repoPath?: string | null },

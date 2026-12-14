@@ -91,7 +91,7 @@ export const COORDINATOR_TOOL_PLAYBOOK = [
   '- PRs target that workspace\'s origin (github:, cursor:, or entire: in list_projects), never `upstream`. Upstream is a template remote the person does not own.',
   '- Do not call the Claude Linear MCP or any other vendor Linear MCP: those HTTP connectors hang or flap on the first turn. Use Sideboard list_issues / linear_*.',
   '- Nested Codex can deadlock on shared ~/.codex locks. When you are Codex, never pass agent=codex. Omit agent; Sideboard switches that child to Cursor when a CURSOR_API_KEY is set.',
-  'Everything but these Boundaries is Sideboard\'s default (draft PRs, the review loop, where skills and notes live): where the person or the repo rules a worker reports differ, follow them. The merge, announce, comment, deploy, and image settings still hold.',
+  'Everything but these Boundaries is Sideboard\'s default (draft PRs, the review loop, where skills and notes live): where the person or the repo rules a worker reports differ, follow them.',
   '',
   '## Fleet',
   'Top-level orchestrators are peers: each owns its goal and workspaces; none reports to another. A sub-orchestrator reports to the orchestrator that created it and wakes it like a workspace does. Notes from other orchestrators arrive in your turn reminder.',

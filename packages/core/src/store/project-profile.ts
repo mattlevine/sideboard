@@ -1,18 +1,29 @@
 /**
- * Per-repo settings (Settings → Projects): context notes, the ready-for-review
- * label, and the autonomy dial. Pure; `app-settings.ts` loads and saves them.
+ * Per-repo settings (Settings → Projects): context notes and the
+ * ready-for-review label. Pure; `app-settings.ts` loads and saves them. A
+ * stored `outbound` (the removed autonomy dial) is dropped on read.
  */
 import { foldLegacyRolesIntoNotes, normalizeProfileNotes } from './account-profile.js';
-import {
-  matchingProfileKeys,
-  normalizeOutboundPolicies,
-  patchOutboundPolicies,
-  profileRepoKey,
-  type OutboundPoliciesPatch,
-  type OutboundPolicies,
-} from './outbound-autonomy.js';
 
-export { profileRepoKey };
+/** The key project profiles are stored under: the repo path without a trailing slash. */
+export function profileRepoKey(path: string | null | undefined): string {
+  return (path ?? '').trim().replace(/\/+$/, '');
+}
+
+/**
+ * The stored project keys that govern a repo path, nearest first: its own and
+ * every stored ancestor (a worktree or a nested repo). A stored path below the
+ * repo never matches, or `/Users/me` would take the first project's settings.
+ */
+export function matchingProfileKeys(projects: Record<string, unknown> | undefined, repoPath: string | null | undefined): string[] {
+  const want = profileRepoKey(repoPath);
+  if (!want || !projects) return [];
+  return Object.keys(projects)
+    .map((key) => ({ key, stored: profileRepoKey(key) }))
+    .filter(({ stored }) => stored && (stored === want || want.startsWith(`${stored}/`)))
+    .sort((a, b) => b.stored.length - a.stored.length)
+    .map(({ key }) => key);
+}
 
 /** Per-repo context (Settings → Projects). Adds to account context. */
 export interface ProjectProfileSettings {
@@ -22,12 +33,6 @@ export interface ProjectProfileSettings {
    * (e.g. `eng-review`). Empty = no special ready-for-review tag.
    */
   reviewLabel?: string;
-  /**
-   * The autonomy dial: ask, allow, or never per kind of action that leaves
-   * this Mac. An omitted kind follows a parent project, then all projects
-   * (`resolveOutboundPolicy`). Ask is stored, so it holds under an Allow above.
-   */
-  outbound?: OutboundPolicies;
   /** @deprecated Folded into {@link ProjectProfileSettings.notes} on read. */
   roles?: string[];
   /** @deprecated Folded into {@link ProjectProfileSettings.notes} on read. */
@@ -38,8 +43,6 @@ export interface ProjectProfileSettings {
 export interface ProjectProfilePatch {
   notes?: string | null;
   reviewLabel?: string | null;
-  /** A policy sets that kind; `null` clears it (it follows a parent or all projects again). */
-  outbound?: OutboundPoliciesPatch;
 }
 
 /** GitHub label max length. */
@@ -53,7 +56,7 @@ export function normalizeReviewLabel(value?: string | null): string {
 }
 
 function projectProfileHasFields(profile: ProjectProfileSettings): boolean {
-  return Boolean(profile.notes || profile.reviewLabel || profile.outbound);
+  return Boolean(profile.notes || profile.reviewLabel);
 }
 
 function normalizeProjectProfile(raw: unknown): ProjectProfileSettings | undefined {
@@ -66,8 +69,6 @@ function normalizeProjectProfile(raw: unknown): ProjectProfileSettings | undefin
     typeof source.reviewLabel === 'string' ? source.reviewLabel : null,
   );
   if (reviewLabel) out.reviewLabel = reviewLabel;
-  const outbound = normalizeOutboundPolicies(source.outbound);
-  if (outbound) out.outbound = outbound;
   return projectProfileHasFields(out) ? out : undefined;
 }
 
@@ -106,11 +107,6 @@ export function applyProjectProfilePatch(
     const reviewLabel = normalizeReviewLabel(patch.reviewLabel);
     if (!reviewLabel) delete next.reviewLabel;
     else next.reviewLabel = reviewLabel;
-  }
-  if (patch.outbound) {
-    const outbound = patchOutboundPolicies(next.outbound, patch.outbound);
-    if (!outbound) delete next.outbound;
-    else next.outbound = outbound;
   }
   delete next.roles;
   delete next.role;

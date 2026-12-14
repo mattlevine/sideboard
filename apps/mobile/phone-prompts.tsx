@@ -4,8 +4,6 @@ import { showsStopNotice } from './labels';
 import { InlineMarkdownText, inlineMarkdownPlain } from './inline-markdown-text';
 import { MarkdownText } from './markdown';
 import { DecisionFields } from './phone-decision';
-import { rowDraft, type PhoneListDraft } from './phone-display';
-import { DraftAnswer } from './phone-draft';
 import { palette, styles } from './styles';
 
 type AskOption = { label: string; description?: string };
@@ -29,8 +27,6 @@ export type PhoneListAsk = {
     header?: string;
     options: Array<{ label: string; description?: string }>;
   }>;
-  /** A Post, Image, or Comment draft: the row shows its text, images, and two buttons. */
-  draft?: PhoneListDraft;
 };
 
 export type PhoneListPlan = { text: string };
@@ -218,7 +214,6 @@ function shownText(reason: string | undefined, value: string | undefined): strin
  * Approve sends the plan text and the caller turns plan mode off.
  * Allow / Deny uses the same decision PhonePermissionBar sends.
  * An artifact acknowledge or a schema submit sends that prompt too.
- * A Post or Image draft sends its button label, which the Mac records on the draft.
  */
 export function PhoneListNeedsYou({
   chat,
@@ -226,12 +221,9 @@ export function PhoneListNeedsYou({
   onAnswer,
   onDecide,
   onOpen,
-  onImage,
 }: {
   chat: PhoneListAnswer;
   busy?: boolean;
-  /** Draft images, fetched over E2E `media`. */
-  onImage?: (chatId: string, path: string) => void;
   /** Opens the chat. A plan is read there before it is approved. */
   onOpen?: () => void;
   onAnswer: (chatId: string, text: string, opts?: { planMode: false }) => void;
@@ -320,17 +312,6 @@ export function PhoneListNeedsYou({
           <Text style={[styles.optionLabel, styles.decisionAllowLabel]}>Approve</Text>
         </Pressable>
       </View>
-    );
-  } else if (chat.ask?.draft && chat.ask.questions[0]) {
-    body = (
-      <DraftAnswer
-        chatId={chat.id}
-        text={chat.ask.questions[0].question}
-        draft={rowDraft(chat.ask.draft, chat.ask.questions[0])}
-        busy={busy}
-        onAnswer={(text) => onAnswer(chat.id, text)}
-        onImage={onImage}
-      />
     );
   } else if (chat.ask?.questions.some((question) => question.options.length > 0)) {
     body = (

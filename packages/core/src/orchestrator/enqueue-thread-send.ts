@@ -84,7 +84,7 @@ export function promptAfterJoinedSteer(input: {
   agentPrompt: string;
   expandedPrompt: string;
   worktreePath: string;
-  /** Project checkout, for the announce setting a merge expansion follows. */
+  /** Project checkout. */
   repoPath?: string | null;
   gitForge?: GitForge | null;
 }): string {
@@ -198,7 +198,7 @@ export function promptForJoinedSteer(input: {
     expandCanonicalGitRequest(input.latestPrompt, {
       forge: input.gitForge,
       worktreePath: input.worktreePath,
-      ...announceMergeOptions(input.worktreePath, input.repoPath),
+      ...announceMergeOptions(input.worktreePath),
     }),
     { attachments: latestAttachments },
   );

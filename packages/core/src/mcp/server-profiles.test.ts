@@ -15,7 +15,6 @@ import {
 } from './profile.js';
 import { EXTERNAL_MCP_INSTRUCTIONS } from './instructions.js';
 import { SIDEBOARD_TOOL_ANNOTATIONS } from './tool-annotations.js';
-import { EXTERNAL_ASK_GIT_DESCRIPTION } from './external-profile.js';
 
 /**
  * The tool names Sideboard's own turns got before the external profile
@@ -45,7 +44,7 @@ const WORKTREE_TOOLS = [
   'delete_follow_up', 'delete_schedule', 'get_orchestrator', 'get_run_log', 'get_viewer_context',
   'github_comment', 'github_create_issue', 'github_download_attachment', 'github_get_issue',
   'github_list_projects', 'github_search_issues', 'github_update_issue', 'list_env', 'list_follow_ups',
-  'list_order', 'list_peers', 'list_run_scripts', 'list_schedules', 'merge_gate', 'notify_orchestrator',
+  'list_order', 'list_peers', 'list_run_scripts', 'list_schedules', 'notify_orchestrator',
   'present_artifact', 'present_files', 'present_plan', 'present_schema', 'run_dev_script', 'run_schedule',
   'satisfy_dependency', 'send_to_peer', 'set_dependency', 'set_env', 'set_wake_on_github_edges',
   'set_workspace_tags', 'show_plan', 'stop_dev_script', 'stop_job', 'update_schedule',
@@ -117,12 +116,9 @@ describe('Sideboard MCP profiles', () => {
     const { tools } = await client.listTools();
     // The context every outside turn pays for: was ~80 KB for 81 tools.
     expect(JSON.stringify(tools).length).toBeLessThan(40_000);
+    // Same ask_git as Sideboard's own turns: an outside app can ask a workspace agent to merge.
     const askGit = tools.find((t) => t.name === 'ask_git');
-    expect(askGit?.description).toBe(EXTERNAL_ASK_GIT_DESCRIPTION);
-    const actions = (askGit?.inputSchema.properties?.action as { enum?: string[] }).enum;
-    expect(actions).toEqual(['commit-push', 'create-draft', 'create-web', 'resolve-conflicts', 'ready-for-review']);
-    const merge = await client.callTool({ name: 'ask_git', arguments: { ref: 'any', action: 'merge' } });
-    expect(merge.isError).toBe(true);
+    expect((askGit?.inputSchema.properties?.action as { enum?: string[] }).enum).toContain('merge');
     await client.close();
   }, 60_000);
 
@@ -170,8 +166,8 @@ describe('Sideboard MCP profiles', () => {
 
   it('does not mark a tool read-only when it fetches or writes', () => {
     // get_pr_checks git-fetches the PR base and records checks on the chat; get_pr_stack
-    // records the stack on the chat; merge_gate writes a pending approval.
-    for (const name of ['get_pr_checks', 'get_pr_stack', 'merge_gate']) {
+    // records the stack on the chat.
+    for (const name of ['get_pr_checks', 'get_pr_stack']) {
       expect(SIDEBOARD_TOOL_ANNOTATIONS[name]?.readOnlyHint, name).toBe(false);
     }
   });

@@ -110,7 +110,6 @@ export const SIDEBOARD_TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = {
   stop_job: write('Stop job', replaces),
   computer_use: write('Use this Mac', { destructive: true, openWorld: true }),
   // Not read-only: under ask it writes the pending approval the Needs you row shows.
-  merge_gate: write('Merge gate', { idempotent: true, openWorld: true }),
   // Schedules and follow-ups
   list_schedules: read('List automations'),
   create_schedule: write('Create automation'),

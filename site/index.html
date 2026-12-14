@@ -58,7 +58,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       "url": "https://www.sideboard.build/",
       "downloadUrl": "https://download.sideboard.build/Sideboard-latest-arm64.dmg",
       "image": "https://www.sideboard.build/board.png",
-      "description": "An agent development environment (ADE) built for orchestration and designed for cognitive ergonomics. Sideboard orchestrates the coding agents on your Mac: Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor). A lead agent plans the work, assigns it across the fleet, and checks every result against CI and the code. The board and org chart map the orchestration, Needs you lists the decisions with before and after captures attached, and an autonomy dial sets what it does alone and where it asks first.",
+      "description": "An agent development environment (ADE) built for orchestration and designed for cognitive ergonomics. Sideboard orchestrates the coding agents on your Mac: Claude Code, Codex, OpenCode, and Grok Build (formerly Cursor). A lead agent plans the work, assigns it across the fleet, and checks every result against CI and the code. The board and org chart map the orchestration, and Needs you lists the decisions with before and after captures attached.",
       "license": "https://www.apache.org/licenses/LICENSE-2.0",
       "offers": {
         "@type": "Offer",
@@ -248,7 +248,6 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
         <span class="kicker">Lead agent</span>
         <h3>It plans, assigns, and checks. You see the decisions.</h3>
         <p>The lead plans the work, assigns it across the fleet, and opens sub-orchestrators for large goals. It reads each worker's diff and checks its "done" against CI and the code. A different agent reviews the change, and the lead sends back only the findings that hold up. What is left reaches you in Needs you, with before and after captures in Proof, on the desktop and the phone.</p>
-        <p>The autonomy dial sets how much the orchestration settles alone. Per project, merges, posts, deploys, and image uploads are ask, allow, or never. Every kind starts at ask.</p>
       </div>
       <div class="shot-frame">
         <img src="lead.png?v=1" width="2720" height="1720" loading="lazy" alt="The Lead chat in Sideboard: Desktop and Phone orchestrators under it, a brief of what it checked against CI and review, what is running, and the one decision that needs you">
@@ -333,7 +332,7 @@ sideboard land &lt;thread&gt;</pre>
       <span class="kicker">Why it exists</span>
       <h2>Started as a local port. Became a way to oversee the fleet.</h2>
       <p class="sub">When Conductor started moving agent orchestration into a paid cloud, we built a local one. Running more agents at once showed the real limit: not where they run, but how much of their work one person can follow. So Sideboard lets the agents orchestrate the work, a lead agent above them, and builds the rest around keeping your picture of that orchestration clear.</p>
-      <p class="sub"><a href="https://www.conductor.build/">Conductor</a>, now part of Meta, is the Mac board. Its iOS app can drive local workspaces (experimental, same Conductor account). <a href="https://www.onorca.dev/">Orca</a> is an agent development environment (an ADE) with an embedded terminal, browser, and design mode, and it has an orchestration CLI. <a href="https://paradev.com">Paradev</a> (formerly Superset) is the same worktree shape, with a hosted MCP that signs in to an org. The Codex app, Claude Code Remote Control, and Claude Duet each drive one vendor's harness. Boards are common now. Sideboard's difference is orchestration you can keep in view: a lead agent that plans, assigns, and checks across every harness, the board and org chart as its map, the autonomy dial that says what it settles alone, and proof on the decisions that reach you. Several chats share a checkout, and <code>attach</code> returns to the harness session.</p>
+      <p class="sub"><a href="https://www.conductor.build/">Conductor</a>, now part of Meta, is the Mac board. Its iOS app can drive local workspaces (experimental, same Conductor account). <a href="https://www.onorca.dev/">Orca</a> is an agent development environment (an ADE) with an embedded terminal, browser, and design mode, and it has an orchestration CLI. <a href="https://paradev.com">Paradev</a> (formerly Superset) is the same worktree shape, with a hosted MCP that signs in to an org. The Codex app, Claude Code Remote Control, and Claude Duet each drive one vendor's harness. Boards are common now. Sideboard's difference is orchestration you can keep in view: a lead agent that plans, assigns, and checks across every harness, the board and org chart as its map, and proof on the decisions that reach you. Several chats share a checkout, and <code>attach</code> returns to the harness session.</p>
     </div>
     <table class="compare">
       <thead>
@@ -368,11 +367,6 @@ sideboard land &lt;thread&gt;</pre>
           <td>Evidence for a UI change</td>
           <td>Check out the branch and run it</td>
           <td>Before and after captures in Proof, desktop and phone</td>
-        </tr>
-        <tr>
-          <td>How much you hand over</td>
-          <td>A permission mode per tool, per harness</td>
-          <td>The autonomy dial: ask, allow, or never for merge, post, deploy</td>
         </tr>
         <tr>
           <td>Across harnesses</td>

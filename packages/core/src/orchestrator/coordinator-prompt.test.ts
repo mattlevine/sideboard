@@ -99,7 +99,6 @@ describe('coordinator-prompt', () => {
     expect(line).toMatch(/the person or the repo rules a worker reports differ, follow them/);
     const review = lines.find((l) => l.startsWith('Review loop'));
     expect(review).toMatch(/follow the repo's review rules it reports \(ask it when unsure\); otherwise ask it for a simplify pass/);
-    expect(line).toMatch(/settings still hold/);
   });
 
   it('maps review asks to PRs and finding work to showing options', () => {

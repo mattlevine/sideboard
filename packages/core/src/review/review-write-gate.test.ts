@@ -56,7 +56,7 @@ describe('formatReviewWriteGateDirective', () => {
     expect(text).toMatch(/type a next step/);
     expect(text).not.toMatch(/ask_user \(Post this review/);
     expect(text).toMatch(/github_comment/);
-    // Posting goes through the comment setting, never the shell.
+    // Posting goes through github_comment, never the shell.
     expect(text).toMatch(/github_comment \(review: comment, approve, or request_changes\), never shell `gh pr review` \/ `gh pr comment`/);
     expect(text).toMatch(/already asked you to post/);
   });

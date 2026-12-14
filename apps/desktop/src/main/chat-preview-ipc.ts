@@ -3,12 +3,9 @@ import { join } from 'node:path';
 import { ipcMain } from 'electron';
 import {
   chatPreviewFields,
-  OUTBOUND_DRAFT_ASKS,
-  outboundDraftView,
   latestTurnImagePath,
   slimThreadForUiList,
   type Orchestrator,
-  type OutboundDraftKind,
 } from '@sideboard-ai/core';
 
 /**
@@ -33,13 +30,5 @@ export function registerChatPreviewIpc(orch: Orchestrator): void {
     const path = thread && root ? latestTurnImagePath(thread.messages, root) : null;
     if (!root || !path) return null;
     return existsSync(join(root, path)) ? { path } : { path, missing: true };
-  });
-  // The draft behind a "Post to X", "Upload image", or "Merge PR" ask: its PR, images,
-  // and merge facts. Scoped to this chat's worktree: the same text in another chat is
-  // another draft. Images are worktree paths read through `readFile`.
-  ipcMain.handle('getOutboundDraft', (_e, id: string, kind: unknown, text: string) => {
-    if (typeof text !== 'string' || typeof kind !== 'string' || !Object.hasOwn(OUTBOUND_DRAFT_ASKS, kind)) return null;
-    const root = orch.getThread(String(id ?? '').trim())?.worktreePath?.trim() ?? '';
-    return outboundDraftView(kind as OutboundDraftKind, text, root);
   });
 }
