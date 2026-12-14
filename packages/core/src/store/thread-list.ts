@@ -26,6 +26,7 @@ export function slimThreadForUiList(thread: Thread): Thread {
     queueAttachments: [],
     messages: slimMessagesForUiList(messages, thread.updatedAt),
     compactedMessages: undefined,
+    listPreview: true,
   };
 }
 

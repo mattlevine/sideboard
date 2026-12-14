@@ -1,4 +1,4 @@
-import type { RightPaneContent, RightPaneSession } from './right-pane';
+import { focusPane, type RightPaneContent, type RightPaneSession } from './right-pane';
 
 export type { RightPaneSession };
 
@@ -42,6 +42,21 @@ export function rememberClosedRightPane(
   sessionByThread.set(threadId, null);
   if (content) closedByThread.set(threadId, content);
   else closedByThread.delete(threadId);
+}
+
+/**
+ * The person asked for this pane (the header Plan button, a tool chip): open or
+ * focus it and lift an earlier close, so later turns may open the column again.
+ */
+export function reopenRightPane(
+  threadId: string,
+  session: RightPaneSession | null,
+  pane: RightPaneContent,
+): RightPaneSession {
+  setRightPaneSuppressed(threadId, false);
+  const next = focusPane(session, pane);
+  rememberRightPaneSession(threadId, next);
+  return next;
 }
 
 export function getClosedRightPane(threadId: string): RightPaneContent | undefined {

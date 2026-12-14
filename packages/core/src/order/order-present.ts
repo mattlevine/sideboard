@@ -158,7 +158,7 @@ export function formatOrderText(rows: OrderRow[], plan?: OrderPlan | null): stri
       const summary = plan.summary ? ` ${plan.summary}` : '';
       return `Plan “${plan.title}” is ${plan.status}.${goal}${summary} No steps yet. set_dependency records each gate.`.replace(/\s+/g, ' ').trim();
     }
-    return 'No orchestration plan yet. set_dependency records an order — for example PR 1 in prod before PR 2 can merge, or PR 3 in main before issue 4 can start. The Orchestration row in the sidebar opens that chat.';
+    return 'No orchestration plan yet. set_dependency records an order — for example PR 1 in prod before PR 2 can merge, or PR 3 in main before issue 4 can start. The chat that owns a plan shows it in its side column.';
   }
   const lines = [
     plan
