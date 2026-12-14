@@ -122,11 +122,12 @@ To upgrade, back up that volume, update the checkout (`git pull`), then run the 
   "service": "sideboard-relay",
   "phoneSockets": 0,
   "accounts": true,
+  "features": ["device-kinds", "enroll"],
   "providers": { "github": true, "cursor": false, "entire": false }
 }
 ```
 
-`phoneSockets` is open `/remote` connections. `accounts` is true when the account file opened. `providers` names the sign-in clients configured on this process. `sessions` and `oauth` describe Slack Listen, not the phone.
+`phoneSockets` is open `/remote` connections. `accounts` is true when the account file opened. `features` lists what this relay supports for a self-hosted cloud host ([system/self-hosted-cloud.md](system/self-hosted-cloud.md) §5.1); `sideboard cloud deploy` refuses a relay without `device-kinds` and `enroll`, which needs accounts. `providers` names the sign-in clients configured on this process. `sessions` and `oauth` describe Slack Listen, not the phone.
 
 Logs:
 
