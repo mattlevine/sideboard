@@ -185,25 +185,23 @@ export function deleteEnvVar(input: {
 export function formatEnvDirective(projectName: string | null): string {
   if (!projectName) {
     return [
-      'Sideboard environment (Settings → Environment): list_env, set_env, delete_env.',
-      'scope=project prefixes the key with the registered project name (uppercased, then _). APPLE_ID for a project named sideboard is stored as SIDEBOARD_APPLE_ID.',
-      'scope=account is shared by every project and is not prefixed.',
-      'list_env returns names only. A value is injected into later agent turns.',
+      'Sideboard environment (Settings → Environment): list_env (names only), set_env, delete_env.',
+      'scope=project prefixes the key with the project name (APPLE_ID in project sideboard is SIDEBOARD_APPLE_ID); scope=account is shared by every project.',
+      'A value set here reaches later agent turns.',
     ].join(' ');
   }
   const prefix = projectEnvPrefix(projectName);
   return [
-    'Sideboard environment (Settings → Environment): list_env, set_env, delete_env.',
-    `This project's prefix is ${prefix}. Project secrets must use that prefix — set_env scope=project applies it (APPLE_ID becomes ${prefix}APPLE_ID).`,
-    'scope=account is only for variables shared by every project.',
-    'list_env returns names only. A value set here is injected into later agent turns.',
+    'Sideboard environment (Settings → Environment): list_env (names only), set_env, delete_env.',
+    `Project secrets use this project's prefix ${prefix}; set_env scope=project applies it (APPLE_ID becomes ${prefix}APPLE_ID). scope=account is only for variables every project shares.`,
+    'A value set here reaches later agent turns.',
   ].join(' ');
 }
 
 export function formatEnvReminder(projectName: string | null): string {
   if (!projectName) {
-    return 'Sideboard env: list_env / set_env / delete_env. scope=project prefixes the key with the project name (SIDEBOARD_APPLE_ID). scope=account is shared by every project.';
+    return 'Sideboard env: list_env / set_env / delete_env; scope=project prefixes the project name (SIDEBOARD_APPLE_ID), scope=account is shared.';
   }
   const prefix = projectEnvPrefix(projectName);
-  return `Sideboard env: list_env / set_env / delete_env. This project's prefix is ${prefix}. scope=project stores ${prefix}<NAME>. scope=account is shared by every project.`;
+  return `Sideboard env: list_env / set_env / delete_env; scope=project stores ${prefix}<NAME>, scope=account is shared.`;
 }

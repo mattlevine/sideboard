@@ -143,6 +143,7 @@ import {
   turnWatchedDetachedJob,
 } from '../mcp/wait-for-job.js';
 import { agentPurposeStamp } from '../threads/agent-purpose-title.js';
+import { saveTaskBrief } from '../threads/task-brief.js';
 import { createThread } from '../threads/create.js';
 import { applyWorkspaceTags } from '../threads/workspace-tags.js';
 import { resolveCreateFirstPrompt } from '../threads/implied-first-prompt.js';
@@ -1425,6 +1426,7 @@ export class Orchestrator {
         autoContinue: false,
       });
       if (stamp) updateThread(threadId, stamp);
+      saveTaskBrief(this.requireThread(threadId), promptText);
     }
     traceTurn('runTurn.afterUserMessage', {
       threadId,

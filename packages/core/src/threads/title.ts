@@ -1,11 +1,50 @@
 /**
- * Legacy helpers kept for callers that still want a short label from free text
- * (e.g. orchestration goals and the first-prompt workspace name). Workspace
- * UI titles follow Conductor, with that purpose title filling in while the
- * branch is still a soccer-team placeholder (see worktree-labels).
+ * Short labels from free text: a workspace or chat named for its first prompt,
+ * and orchestration goals. Workspace UI titles follow Conductor, with that
+ * purpose title filling in while the branch is still a soccer-team placeholder
+ * (see worktree-labels). A ticket or PR workspace is named for that item
+ * instead (`workspaceTitleForSource`).
  */
+
+/** `# Heading`, `**bold**`, `` `code` `` and `> quote` markup off a line. */
+function plainLine(line: string): string {
+  return line
+    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, '')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * A leading capitalized one-word label (`Goal:`, `**Goal.**`, `Brief:`, `Task —`) says
+ * what kind of text follows, not what the work is. A lowercase Conventional
+ * Commits type (`feat:`) is part of a title and stays.
+ */
+const LEADING_LABEL = /^[A-Z][A-Za-z]{1,19}\s*(?::|\.(?=\s|$)|\s[—–-](?=\s|$))\s*/;
+
+/**
+ * First line with substance: not blank, not a rule, and not only a label. A
+ * one-word line ("Brief:", "## Goal") names what follows; it is the title only
+ * when nothing follows it.
+ */
+function purposeLine(prompt: string): string {
+  let oneWord = '';
+  for (const raw of prompt.split(/\n/)) {
+    const line = plainLine(raw);
+    if (!line || /^[-=_*]{3,}$/.test(line)) continue;
+    const unlabeled = line.replace(LEADING_LABEL, '').trim();
+    const words = (unlabeled || line).split(/\s+/).length;
+    if (!unlabeled || (words < 2 && unlabeled === line.replace(/[:.]$/, ''))) {
+      oneWord ||= line;
+      continue;
+    }
+    return words >= 2 ? unlabeled : line;
+  }
+  return oneWord;
+}
+
 export function titleFromPrompt(prompt: string, max = 60): string {
-  let t = (prompt.trim().split(/\n/)[0] ?? '').trim().replace(/\s+/g, ' ');
+  let t = purposeLine(prompt.trim());
   if (!t) return '';
 
   const sentence = t.match(/^(.+?[.!?])(\s|$)/);
@@ -29,4 +68,45 @@ export function titleFromPrompt(prompt: string, max = 60): string {
   const lastSpace = sliced.lastIndexOf(' ');
   const base = lastSpace > Math.floor(max * 0.4) ? sliced.slice(0, lastSpace) : sliced;
   return `${base.trimEnd()}…`;
+}
+
+/**
+ * The ticket key as people write it: `ENG-12`, `#44` (GitHub number or `#44`),
+ * or null for a uuid or a URL without a number.
+ */
+export function ticketKey(sourceRef: string): string | null {
+  const raw = sourceRef.trim();
+  const keyed = raw.match(/\b([A-Za-z][A-Za-z0-9]{1,9}-\d{1,7})\b/);
+  if (keyed && !/^[0-9a-f]{8}-/i.test(raw)) return keyed[1]!.toUpperCase();
+  const issueUrl = raw.match(/\/issues\/(\d{1,8})\b/);
+  if (issueUrl) return `#${issueUrl[1]}`;
+  const num = raw.match(/^(?:#|gh-)?(\d{1,8})$/i);
+  if (num) return `#${num[1]}`;
+  return null;
+}
+
+/**
+ * Name for a workspace started from a ticket: its key and title (`ENG-12 Fix
+ * login redirect`). A title that already leads with the key is kept. With no
+ * title, the key alone; with neither, null.
+ */
+export function ticketWorkspaceTitle(sourceRef: string, title?: string | null): string | null {
+  const key = ticketKey(sourceRef);
+  const name = title?.trim().replace(/\s+/g, ' ') ?? '';
+  if (!name) return key;
+  if (!key) return name;
+  const bare = key.replace(/^#/, '');
+  const leads = new RegExp(`^#?${bare.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+  return leads.test(name) ? name : `${key} ${name}`;
+}
+
+/**
+ * True for the old brief opener ("Save this message unchanged to
+ * .context/brief.md") that orchestrators were told to lead every brief with.
+ * Sideboard writes the brief itself now, so a title like that names nothing;
+ * existing workspaces with one fall back to their branch or nickname.
+ */
+export function isBriefBoilerplateTitle(title: string | null | undefined): boolean {
+  const t = (title ?? '').trim();
+  return /^(?:brief\s*[:—–-]\s*)?save (?:this|the|it)\b.{0,40}\bunchanged\b/i.test(t);
 }

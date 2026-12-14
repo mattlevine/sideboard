@@ -90,8 +90,8 @@ export function registerOrderTools(server: McpServer): void {
   server.tool(
     'list_order',
     worktree
-      ? 'Read where this checkout sits in its orchestrator\'s plan: what you are waiting on, what is clear, and what you are blocking. Call show_plan when the user should see it. Change your step with set_dependency or clear_dependency.'
-      : 'Read this chat\'s plan. Call show_plan when the user should see it.',
+      ? 'Read where this checkout sits in its orchestrator\'s plan: what it waits on, what is clear, and what it blocks.'
+      : 'Read this chat\'s plan as text.',
     {},
     async () => {
       try {
@@ -119,28 +119,28 @@ export function registerOrderTools(server: McpServer): void {
   server.tool(
     'set_dependency',
     worktree
-      ? 'Change what this checkout waits on. Omit subject to mean this workspace (hold=merge uses this PR; hold=start on a ticket uses this issue). gate=in-main (met when that PR is merged) or in-prod (stays waiting until satisfy_dependency). hold=start means do not begin; hold=merge means do not merge. You cannot set a dependency for a different checkout. show_plan so the user sees the change.'
-      : 'Record a step on this orchestration plan. waitsOn must reach gate before subject can hold. gate=in-main is met when that PR is merged; gate=in-prod stays waiting until satisfy_dependency. hold=start blocks starting the subject; hold=merge blocks merging it. Optional checkKind=command with check (shell exit 0 in the subject worktree), checkKind=ci-green (subject PR CI green), or checkKind=review-tab (Review tab / sibling review chat on the subject must Approve, or match check when it names an outcome); with review-tab, optional checkDifferentHarness requires that approval from a different agent harness than the subject writing agent; execute_plan stops if it fails. Example: PR 1 in prod before PR 2 can merge; PR 3 in main before issue 4 can start. Pass repoPath when the same PR number exists in more than one project. Worktree agents set their own checkout and can omit subject. Then show_plan so the user sees it.',
+      ? 'Add a step this checkout waits on. Omit subject for this checkout: hold=merge holds its PR, hold=start on a ticket holds its issue. A step for another checkout is refused. An existing step is returned with created false.'
+      : 'Add a step to this chat\'s plan: subject is held until waitsOn reaches gate. An existing step is returned with created false.',
     {
-      waitsOnKind: kindSchema.describe('What must happen first: pr, issue, workspace, or orchestration'),
+      waitsOnKind: kindSchema.describe('What must happen first'),
       waitsOnRef: z
         .string()
         .describe('PR number (12), issue id (ENG-4), or workspace chat id / worktree path'),
       waitsOnRepoPath: z
         .string()
         .optional()
-        .describe('Project path when a PR or issue number is not unique'),
-      waitsOnLabel: z.string().optional().describe('Short label on the planner'),
+        .describe('Project path, when the number is in more than one project'),
+      waitsOnLabel: z.string().optional().describe('Planner label'),
       gate: z
         .enum(['in-main', 'in-prod'])
-        .describe('in-main: merged to the default branch. in-prod: deployed; mark with satisfy_dependency'),
+        .describe('in-main: merged to the default branch. in-prod: deployed, marked by satisfy_dependency'),
       hold: z
         .enum(['start', 'merge'])
         .describe('start: subject cannot begin. merge: subject cannot merge'),
       subjectKind: kindSchema
         .optional()
-        .describe('What is held. Required from orchestration. Omit on a worktree to mean this checkout.'),
-      subjectRef: z.string().optional().describe('PR number, issue id, or workspace ref for the subject'),
+        .describe('What is held. Required from orchestration.'),
+      subjectRef: z.string().optional().describe('PR number, issue id, or workspace ref'),
       subjectRepoPath: z.string().optional(),
       subjectLabel: z.string().optional(),
       note: z.string().optional().describe('Why this order matters'),
@@ -148,19 +148,19 @@ export function registerOrderTools(server: McpServer): void {
         .string()
         .optional()
         .describe(
-          'Optional shell command (checkKind=command) that must exit 0 in the subject worktree once the gate is met. For checkKind=review-tab, optional named outcome (Approve, Approve with nits, Request changes, Needs more information). Ignored when checkKind=ci-green.',
+          'command: must exit 0 in the subject worktree. review-tab: optional outcome to match (Approve, Approve with nits, Request changes, Needs more information).',
         ),
       checkKind: z
         .enum(['command', 'ci-green', 'review-tab'])
         .optional()
         .describe(
-          'command: run `check` in the subject worktree. ci-green: subject PR CI must be green (getPrCiChecks). review-tab: Review tab / sibling review chat on the subject must Approve (or match named `check` outcome). execute_plan stops and reports when it fails.',
+          'Runs once the gate is met; execute_plan stops when it fails. command runs check. ci-green: subject PR CI is green. review-tab: the subject\'s review chat approves or matches check.',
         ),
       checkDifferentHarness: z
         .boolean()
         .optional()
         .describe(
-          'Only with checkKind=review-tab. Require the approving Review chat to use a different agent harness than the subject checkout writing agent (e.g. writer=cursor, reviewer=claude). execute_plan stops when only a same-harness or missing approval is present.',
+          'review-tab: the approver must use a different agent harness than the subject\'s writer.',
         ),
     },
     async (args) => {
@@ -232,24 +232,24 @@ export function registerOrderTools(server: McpServer): void {
   if (!worktree) {
     server.tool(
       'set_plan',
-      'Draft or retitle this chat\'s plan. It stays draft until execute_plan. Pass goal for the outcome the steps are trying to reach. Optional spendLimitUsd and/or tokenBudget cap this orchestration chat\'s recorded usage; execute_plan stops when the chat is already at or over that limit. Then set_dependency for each gate. A step may loop back to an earlier one. Call show_plan so the user sees it. Do not start workspaces while it is draft.',
+      'Create or retitle this chat\'s plan. It stays draft, with no step started, until execute_plan. A step may loop back to an earlier one.',
       {
-        title: z.string().describe('Short name for the plan'),
-        summary: z.string().optional().describe('What this order is for, in a sentence or two'),
-        goal: z.string().optional().describe('Outcome the steps are trying to reach'),
+        title: z.string().describe('Plan name'),
+        summary: z.string().optional().describe('One or two sentences'),
+        goal: z.string().optional().describe('Outcome the steps aim for'),
         spendLimitUsd: z
           .number()
           .positive()
           .nullable()
           .optional()
-          .describe('USD cap on this chat\'s recorded spend (costUsd). null clears. execute_plan stops at/over this.'),
+          .describe('USD cap on this chat\'s recorded costUsd. null clears.'),
         tokenBudget: z
           .number()
           .int()
           .positive()
           .nullable()
           .optional()
-          .describe('Token budget for this chat (input+output+cache). null clears. execute_plan stops at/over this.'),
+          .describe('Token cap for this chat (input+output+cache). null clears.'),
       },
       async ({ title, summary, goal, spendLimitUsd, tokenBudget }) => {
         try {
@@ -270,11 +270,11 @@ export function registerOrderTools(server: McpServer): void {
 
     server.tool(
       'execute_plan',
-      'Mark the plan active after the user has seen it and told you to run it. Returns start (open or continue these, including the first step others wait on), waiting (hold=start is still unmet; leave them alone), and mergeHeld (work may proceed; do not merge). When a met gate has a check (command, ci-green, or review-tab, including checkDifferentHarness) that fails, or this chat\'s recorded usage already meets a spendLimitUsd / tokenBudget on the plan, stops here and reports the reason (does not start or continue steps). Does not create workspaces. Pass agreed: true only after they agree.',
+      'Mark the plan active. Returns start (open or continue), waiting (hold=start unmet), and mergeHeld (may proceed, do not merge). Stops and reports without starting anything when a met gate\'s check fails or this chat\'s usage is at its spend or token cap. Does not create workspaces.',
       {
         agreed: z
           .literal(true)
-          .describe('True only after the user has seen the plan and told you to run it'),
+          .describe('True only after the user has seen the plan and said to run it'),
       },
       async () => {
         try {
@@ -306,8 +306,8 @@ export function registerOrderTools(server: McpServer): void {
   server.tool(
     'show_plan',
     worktree
-      ? 'Open the plans for this checkout in the side column. That is the orchestration diagram, with this checkout marked, and this checkout\'s implementation plan (plan.md) when the file exists. Does not write either plan. Change a step with set_dependency or clear_dependency, then show it again. Do not paste the diagram in chat.'
-      : 'Open this chat\'s plan in the side column. Call it after set_plan or set_dependency so the user sees the plan. A worktree show_plan also opens that checkout\'s implementation plan (plan.md) when the file exists. Does not write either plan. Do not paste the diagram in chat.',
+      ? 'Open this checkout\'s plans in the side column: the orchestration diagram with this checkout marked, and its plan.md when the file exists. Read-only.'
+      : 'Open this chat\'s plan diagram in the side column. Read-only.',
     {},
     async () => {
       const caller = callerThread();
@@ -349,8 +349,8 @@ export function registerOrderTools(server: McpServer): void {
   server.tool(
     'clear_dependency',
     worktree
-      ? 'Remove a planner step this checkout is part of. Pass id from list_order. Then show_plan so the user sees it.'
-      : 'Remove one planner step. Pass id from list_order. Then show_plan so the user sees it.',
+      ? 'Remove a planner step this checkout is part of.'
+      : 'Remove one planner step.',
     { id: z.string().describe('Step id from list_order') },
     async ({ id }) => {
       try {
@@ -369,13 +369,10 @@ export function registerOrderTools(server: McpServer): void {
 
   server.tool(
     'satisfy_dependency',
-    'Mark a planner gate met. Use this when a PR is in production — Sideboard cannot see deploys. in-main also clears on its own once that PR is merged. Pass satisfied=false to undo a manual mark. One mark covers every step waiting on that same gate.',
+    'Mark a gate met, for a PR in production (Sideboard cannot see deploys). in-main clears on its own once the PR merges. One mark covers every step on that gate. satisfied=false undoes a manual mark.',
     {
       id: z.string().describe('Step id from list_order'),
-      satisfied: z
-        .boolean()
-        .optional()
-        .describe('false clears the manual mark. Default true.'),
+      satisfied: z.boolean().optional().describe('Default true'),
     },
     async ({ id, satisfied }) => {
       try {

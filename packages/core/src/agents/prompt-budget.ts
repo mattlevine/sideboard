@@ -29,7 +29,14 @@ import {
   ensureGlobalCoordinatorCwd,
 } from '../orchestrator/coordinator-prompt.js';
 import { formatLeadTurnBlock, LEAD_MEMORY_MAX_CHARS } from '../store/lead-agent.js';
+import {
+  formatOptionalServicesDirective,
+  formatOptionalServicesReminder,
+} from '../integrations/optional-services.js';
+import { formatViewerContextDirective, formatViewerContextReminder } from '../store/account-profile.js';
+import { formatEnvDirective, formatEnvReminder } from '../store/env-vars.js';
 import { formatCursorGitDirective, formatEntireGitDirective } from './forge-git-directives.js';
+import { PLAN_MODE_OFF_INSTRUCTION } from './types.js';
 import {
   formatArtifactDirective,
   formatClaudeSubagentReminder,
@@ -45,29 +52,39 @@ import {
 } from './instructions.js';
 
 /**
- * Surface → max words: the last count plus ~5% headroom. Started 2026-12-11;
- * lowered 2026-12-12 after cutting rules stated in more than one surface.
+ * Surface → max words: the last count plus ~3% headroom. Started 2026-12-11;
+ * lowered 2026-12-12 after cutting rules stated in more than one surface, and
+ * 2026-12-14 after cutting procedure, steering, and UI trivia from the prompts
+ * and tool descriptions (Unhobble the harness). lead.turn-block is mostly the
+ * person's memory at its cap.
  */
 export const PROMPT_WORD_BUDGETS = {
-  'coordinator.agents-md': 1367,
+  'coordinator.agents-md': 931,
   'coordinator.system-prompt': 39,
   'coordinator.turn-reminder': 38,
-  'lead.turn-block': 513, // acting rules + full role + memory at its cap; role and memory only when this session has not seen them
-  'worktree.directive': 756,
-  'worktree.reminder': 30,
-  'claude-subagent.reminder': 146,
-  'ui.artifact-directive': 75,
-  'ui.reminder': 38,
-  'issue-tools.directive': 167,
-  'issue-tools.reminder': 37,
-  'pr-gate.directive': 153,
-  'process-guide.directive': 152,
-  'long-running.directive': 121,
+  'lead.turn-block': 500,
+  'worktree.directive': 615,
+  'worktree.reminder': 29,
+  'claude-subagent.reminder': 97,
+  'ui.artifact-directive': 65,
+  'ui.reminder': 30,
+  'issue-tools.directive': 132,
+  'issue-tools.reminder': 29,
+  'pr-gate.directive': 93,
+  'process-guide.directive': 107,
+  'long-running.directive': 101,
   'long-running.reminder': 27,
-  'forge-git.github': 125,
-  'forge-git.cursor': 129,
-  'forge-git.entire': 111,
-  'tool-descriptions': 10353, // 10223 on main + 95 for lead_memory (with its memory rules), which only the lead agent's MCP registers, + 35 for list_mcp_servers (orchestration only; the Lead's view of Settings → Connectors → MCP servers)
+  'forge-git.github': 105,
+  'forge-git.cursor': 126,
+  'forge-git.entire': 109,
+  'connectors.directive': 109,
+  'connectors.reminder': 37,
+  'viewer-context.directive': 59,
+  'viewer-context.reminder': 12,
+  'env.directive': 42,
+  'env.reminder': 15,
+  'plan-mode-off.reminder': 29,
+  'tool-descriptions': 5169,
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;
@@ -114,6 +131,9 @@ const ORCH_ID = '00000000-0000-4000-8000-000000000001';
  * - long-running.*: the packaged detached-job helper path, no Dev app running.
  * - forge-git.github: `formatGitAuthModeDirective('auto')`, the GitHub-origin block
  *   inside worktree.directive. cursor / entire: the other origins, slug set.
+ * - connectors.*: Vercel and Supabase connected, both CLIs installed.
+ * - viewer-context.*: a one-line account context, no project context.
+ * - env.*: project `app`. plan-mode-off.reminder: every turn with Plan off.
  * - tool-descriptions: see {@link renderToolDescriptions}.
  */
 export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
@@ -163,9 +183,25 @@ export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
     'forge-git.github': formatGitAuthModeDirective('auto'),
     'forge-git.cursor': formatCursorGitDirective('acme/app'),
     'forge-git.entire': formatEntireGitDirective('acme/app'),
+    'connectors.directive': formatOptionalServicesDirective(CONNECTORS, CONNECTOR_CLIS) ?? '',
+    'connectors.reminder': formatOptionalServicesReminder(CONNECTORS, CONNECTOR_CLIS) ?? '',
+    'viewer-context.directive': formatViewerContextDirective({
+      notes: VIEWER_NOTES,
+      accountNotes: VIEWER_NOTES,
+      projectNotes: '',
+    }),
+    'viewer-context.reminder': formatViewerContextReminder(),
+    'env.directive': formatEnvDirective('app'),
+    'env.reminder': formatEnvReminder('app'),
+    'plan-mode-off.reminder': PLAN_MODE_OFF_INSTRUCTION,
     'tool-descriptions': renderToolDescriptions().text,
   };
 }
+
+/** Vercel and Supabase connected, both CLIs installed. */
+const CONNECTORS = { vercelToken: 'v', supabaseAccessToken: 's' };
+const CONNECTOR_CLIS = { vercel: true, supabase: true } as const;
+const VIEWER_NOTES = 'The marketing site is https://www.example.com. The support email is support@example.com.';
 
 const LEAD_ROLE_SAMPLE =
   'Engineering lead for my repos. Sort what comes in, hand it to workspaces, and tell me what needs me.';

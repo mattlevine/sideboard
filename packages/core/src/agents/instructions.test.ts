@@ -212,14 +212,9 @@ describe('formatProcessGuideDirective', () => {
     expect(formatProcessGuideDirective({ worktreePath: root })).not.toMatch(/announce-on-x/);
     mkdirSync(join(root, '.claude/skills/announce-on-x'), { recursive: true });
     writeFileSync(join(root, '.claude/skills/announce-on-x/SKILL.md'), '# a');
+    // No autonomy dial: posting follows the task or the repo's own rules, not an injected post setting.
     const text = formatWorktreeDirective(thread);
-    expect(text).toMatch(/\/announce-on-x/);
-    expect(text).toMatch(/before the turn ends/);
-    // No setting: post the ship note or record a skip.
-    expect(text).toMatch(/post the ship note, or record a skip/);
-    expect(text).not.toMatch(/tap Post|Posting to X is set to/);
-    expect(text).toMatch(/Do not schedule a catch-up/);
-    expect(text).not.toMatch(/Post once/);
+    expect(text).not.toMatch(/announce-on-x|Posting to X is set to|tap Post|record a skip/);
     expect(formatProcessGuideDirective({ worktreePath: root })).not.toMatch(/announce-on-x/);
   });
 });
@@ -338,7 +333,6 @@ describe('formatClaudeSubagentReminder', () => {
     const text = formatClaudeSubagentReminder();
     // The one-writer boundary and how other writers are isolated.
     expect(text).toMatch(/one writer/i);
-    expect(text).toMatch(/short plan/i);
     expect(text).toMatch(/isolation "worktree"/);
     expect(text).toMatch(/disjoint file list/);
     expect(text).toMatch(/merge each returned branch/i);
@@ -388,7 +382,8 @@ describe('formatWorktreeReminder', () => {
     expect(text).toMatch(/only in this cwd/i);
     expect(text).toMatch(/origin/);
     expect(text).toMatch(/never upstream/i);
-    expect(text).toMatch(/merge only when the person asks/i);
+    expect(text).toMatch(/merge only when told to/i);
+    expect(text).not.toMatch(/merge_gate/);
     // create_schedule's own description covers automations.
     expect(text).not.toMatch(/create_schedule|chatId=self/);
     expect(text).not.toMatch(/mandatory/i);
@@ -397,8 +392,8 @@ describe('formatWorktreeReminder', () => {
   it('does not restate the directive', () => {
     const text = formatWorktreeReminder();
     const directive = formatWorktreeDirective(paris);
-    // Rules only the directive carries (and the goal playbook, which travels with a goal request).
-    for (const owned of [/template remote/i, /main repo|main checkout/i, /watch-fix-push|If a goal is given/i, /Folder nickname/]) {
+    // Rules only the directive carries. The goal playbook travels with a goal request (formatPrGateDirective).
+    for (const owned of [/template remote/i, /main repo|main checkout/i, /Folder nickname/]) {
       expect(directive).toMatch(owned);
       expect(text).not.toMatch(owned);
     }
@@ -455,9 +450,9 @@ describe('formatWorktreeDirective', () => {
         // Never push the default branch or merge locally.
         expect(count(text, 'main/master')).toBe(1);
         expect(text).toMatch(/merge locally/);
-        // Merge only on a "Merge PR." turn or an explicit ask, with why.
-        expect(count(text, 'Merge only ')).toBe(1);
-        expect(text).toMatch(/explicit ask/);
+        // Merge, post, and deploy when the task or the person says to (no autonomy dial), with why.
+        expect(count(text, 'Merge, post, or deploy only when this task or the person says to')).toBe(1);
+        expect(text).not.toMatch(/merge_gate|explicit ask|merge setting/);
         expect(text).toMatch(/everyone/);
         // A failing test's expectation changes only after a person confirms.
         expect(count(text, 'expectation only after a person confirms')).toBe(1);
@@ -481,6 +476,7 @@ describe('formatWorktreeDirective', () => {
     expect(line).not.toMatch(/Everything else|auth|credential|-R/);
     expect(text).toMatch(/Always pass `-R`: bare `gh pr create` may target upstream/);
     expect(text).toMatch(/The Boundaries and keeping full-display screenshots on the Mac still hold/);
+    expect(text).not.toMatch(/announce, comment, deploy, and image settings/);
     expect(text).toMatch(/- Default: a draft assigned to you/);
   });
 
@@ -553,7 +549,7 @@ describe('formatWorktreeDirective', () => {
     expect(text).toMatch(/Commit and push\./);
     expect(text).toMatch(/Ready for review\./);
     expect(text).toMatch(/Merge PR\./);
-    expect(text).toMatch(/Merge only on a "Merge PR\." turn/);
+    expect(text).toMatch(/Merge with `gh pr merge` \/ `gh stack merge` from this worktree/);
     expect(text).toMatch(/gh pr merge/);
     expect(text).toMatch(/gh stack merge/);
     // Goal playbook and git-phrase expansions travel with the request, not here.

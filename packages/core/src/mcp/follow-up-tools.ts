@@ -35,7 +35,7 @@ async function baselineCi(thread: NonNullable<ReturnType<typeof callerThread>>):
 export function registerFollowUpTools(server: McpServer): void {
   server.tool(
     'list_follow_ups',
-    'List follow-ups on this chat. kind=ci wakes when GitHub checks finish. kind=at wakes at a time. A running turn is not interrupted.',
+    'List this chat\'s follow-ups.',
     {},
     async () => {
       const thread = callerThread();
@@ -46,7 +46,7 @@ export function registerFollowUpTools(server: McpServer): void {
 
   server.tool(
     'create_follow_up',
-    'Register a follow-up on THIS chat. kind=ci sends the prompt when GitHub checks on this chat’s PR finish (pass or fail). Checks that are already finished do not send until a later run finishes. A failed checks read does not count as finished or in progress. A CI follow-up that is still pending at deadline (default 7 days) ends silently. kind=at sends at `30m`, `2h`, `1d`, or an ISO time and waits behind a turn that is already running. Cap 10.',
+    'Add a follow-up to this chat (max 10). kind=ci sends prompt when the next run of GitHub checks on this chat\'s PR finishes, pass or fail; a failed checks read does not count. Still pending at deadline (default 7 days), it ends silently. kind=at sends at `30m`, `2h`, `1d`, or an ISO time. Neither interrupts a running turn.',
     {
       kind: z.enum(['ci', 'at']),
       prompt: z.string(),
@@ -72,7 +72,7 @@ export function registerFollowUpTools(server: McpServer): void {
 
   server.tool(
     'delete_follow_up',
-    'Remove one follow-up from this chat by id.',
+    'Remove a follow-up by id.',
     { id: z.string() },
     async ({ id }) => {
       const thread = callerThread();

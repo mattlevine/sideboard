@@ -255,11 +255,11 @@ export function registerOutsideOrchestratorTools(
 ): void {
   server.tool(
     'run_as_orchestrator',
-    'Make this chat a Sideboard orchestrator — only when the person asks this chat to run a goal across several workspaces. For one task, use create_workspace without this. The org chart and fleet show it as run from this app; it owns the workspaces it creates (the normal workspace cap applies), send_to_chat warns when a chat belongs to another orchestrator, and note_orchestrator works. Sideboard never runs a turn for it: wakes from its workspaces and messages the person types to it in Sideboard wait, and come back attached to this chat’s next Sideboard tool result. While workspaces run, loop wait_for_turn on them. After this app restarts, a resumed Claude chat gets it back by itself; otherwise call again with id. hand_off_orchestrator gives its workspaces to a Sideboard orchestrator.',
+    'Make this chat a Sideboard orchestrator, only when the person asks it to run a goal across several workspaces; for one task, use create_workspace. It owns the workspaces it creates, within Settings → Advanced "Max orchestration threads". Sideboard never runs its turns: wakes and messages for it are held and attached to this chat\'s next Sideboard tool result. A resumed Claude chat gets it back by itself; otherwise pass id.',
     {
-      goal: z.string().optional().describe('The goal this orchestrator owns, one or two sentences. Required unless id is passed.'),
-      title: z.string().optional().describe('Short name (e.g. "Relay"). Shown as "<title> orchestrator".'),
-      id: z.string().optional().describe('Take back an orchestrator this chat ran before (its id from the earlier result).'),
+      goal: z.string().optional().describe('Required unless id is passed.'),
+      title: z.string().optional(),
+      id: z.string().optional().describe('Take back an orchestrator this chat ran before.'),
       takeover: z.boolean().optional().describe('Take it from another chat that still runs it. Only when the person says so.'),
     },
     async (args) => {
@@ -285,10 +285,10 @@ export function registerOutsideOrchestratorTools(
 
   server.tool(
     'hand_off_orchestrator',
-    'Hand an orchestrator that a chat in another app ran (list_org shows runFrom) to a Sideboard orchestrator, or let its workspaces go. to = a Sideboard orchestrator id moves its workspaces (and any sub-orchestrators) there and leaves that orchestrator a note with what was still waiting; omit to to leave them with no orchestrator (they stay on the Board and in list_org unowned). The outside orchestrator is archived. Only when the person asks — for example when the chat that ran it is gone.',
+    'Archive an orchestrator run from another app. With to, its workspaces and sub-orchestrators move to that Sideboard-run orchestrator, which gets a note of what was still waiting. Without to, they become unowned. Only when the person asks.',
     {
-      id: z.string().describe('The orchestrator run from another app (list_org).'),
-      to: z.string().optional().describe('A Sideboard-run orchestrator id to take its workspaces. Omit to leave them unowned.'),
+      id: z.string(),
+      to: z.string().optional().describe('Sideboard-run orchestrator id'),
     },
     async ({ id, to }) => {
       const from = deps.getThread(id.trim());

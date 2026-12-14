@@ -16,6 +16,8 @@ import {
   worktreeSlugForTicket,
 } from '../git/worktree.js';
 import { normalizeWorkspaceTags } from '../git/worktree-labels.js';
+import { withTimeout } from '../agents/turn-trace.js';
+import { ticketWorkspaceTitle } from './title.js';
 import { findLiveThreadForCreate } from '../board/home-board.js';
 import { applyWorkspaceTags } from './workspace-tags.js';
 import { copyConfiguredFiles } from '../hook/conductor.js';
@@ -237,6 +239,8 @@ export async function createThread(
     if (reusedPr) return reusedPr;
     sourceIsFork = pr.isCrossRepository;
     prUrl = pr.url;
+    // Named for the PR from the start, not a nickname until the next PR poll.
+    prTitle = pr.title?.trim() || null;
     prAuthorLogin = pr.author?.login?.trim() || null;
     prLabels = pr.labels ?? [];
     prIsDraft = Boolean(pr.isDraft);
@@ -246,6 +250,12 @@ export async function createThread(
   } else if (sourceType === 'ticket') {
     // Tickets always branch from the repo default (origin tip after fetch).
     sourceRef = await resolveDefaultBranch(repoPath);
+    // Named for the ticket: its key and title, not the first prompt.
+    title =
+      ticketWorkspaceTitle(
+        persistedSourceRef,
+        title?.trim() || (await ticketTitleForCreate(persistedSourceRef, repoPath)),
+      ) ?? title;
   } else if (sourceType === 'branch') {
     // Quick create / "default branch" → repo default (usually main).
     // createThreadWorktree fetches origin/<default> and forks from that tip.
@@ -342,4 +352,38 @@ export async function listLinearIssues(agent: AgentKind, repoPath: string) {
     throw new Error(`${agent} does not support Linear issue listing`);
   }
   return adapter.listLinearIssues(repoPath);
+}
+
+/** A ticket lookup that is slower than this names the workspace by its key alone. */
+const TICKET_TITLE_TIMEOUT_MS = 5_000;
+
+/** The ticket's title for a new workspace's name, or null when it cannot be read quickly. */
+async function ticketTitleForCreate(ref: string, repoPath: string): Promise<string | null> {
+  const { issueTicketFromThread } = await import('../agents/instructions.js');
+  const { resolveEffectiveIssueSource } = await import('../store/app-settings.js');
+  const ticket = issueTicketFromThread(
+    { sourceType: 'ticket', sourceRef: ref },
+    resolveEffectiveIssueSource(),
+  );
+  if (!ticket) return null;
+  const read = async (): Promise<string | null> => {
+    if (ticket.provider === 'github') {
+      const { getGitHubIssue } = await import('../integrations/github-issues.js');
+      return (await getGitHubIssue(ticket.id, { repoPath })).title;
+    }
+    if (ticket.provider === 'linear') {
+      const { getLinearIssue } = await import('../integrations/linear.js');
+      return (await getLinearIssue(ticket.id)).title;
+    }
+    if (ticket.provider === 'abletime') {
+      const { getAbleTimeTask } = await import('../integrations/abletime.js');
+      return (await getAbleTimeTask(ticket.id)).title;
+    }
+    return null;
+  };
+  try {
+    return await withTimeout(read(), TICKET_TITLE_TIMEOUT_MS, 'ticket title');
+  } catch {
+    return null;
+  }
 }

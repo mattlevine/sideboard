@@ -54,13 +54,13 @@ export const VIEWER_CONTEXT_MCP_TOOLS = [
 export function registerViewerContextTools(server: McpServer): void {
   server.tool(
     'get_viewer_context',
-    'Read account and project user context (Settings → Agents / Projects): roles, tickets, and review queues as freeform text. Orchestration must pass repoPath from list_projects for project context. Worktree turns may omit repoPath (uses cwd).',
+    'Read account and project user context (Settings → Agents / Projects): freeform roles, tickets, and review queues.',
     {
       repoPath: z
         .string()
         .optional()
         .describe(
-          'Registered workspace or worktree path. Required from orchestration for a project. Omit on a worktree turn (uses cwd).',
+          'From list_projects. Required from orchestration for project context; default cwd.',
         ),
     },
     async ({ repoPath }) => {
@@ -78,23 +78,22 @@ export function registerViewerContextTools(server: McpServer): void {
 
   server.tool(
     'update_viewer_context',
-    'Replace account or project user context (Settings → Agents / Projects). Never call until the user confirmed. Show the proposed text, ask_user (Save this context / Do not save), wait, then pass confirmed=true. Empty context clears that field.',
+    'Replace account or project user context. Never call until the user confirmed the proposed text through ask_user, then pass confirmed=true.',
     {
       scope: z
-        .enum(['account', 'project'])
-        .describe('account = Settings → Agents; project = Settings → Projects for one repo'),
+        .enum(['account', 'project']),
       context: z
         .string()
-        .describe('Full replacement text (roles, tickets, review queues). Empty clears.'),
+        .describe('Full replacement text. Empty clears.'),
       confirmed: z
         .boolean()
         .optional()
-        .describe('Must be true after the user confirmed via ask_user. False/omit is rejected.'),
+        .describe('Omitted or false is rejected.'),
       repoPath: z
         .string()
         .optional()
         .describe(
-          'Required for scope=project from orchestration (path from list_projects). Worktree turns may omit it (cwd).',
+          'Required for scope=project from orchestration (list_projects); default cwd.',
         ),
     },
     async ({ scope, context, confirmed, repoPath }) => {

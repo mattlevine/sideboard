@@ -11,13 +11,6 @@
  */
 export type AgentBlockSource = 'ask_user' | 'plan' | 'reported' | 'permission' | 'decision';
 
-/**
- * Sentence shared by present_artifact and present_schema so both surfaces
- * describe the Needs you mark the same way.
- */
-export const NEEDS_DECISION_HINT =
-  'Pass needs_decision true only when a person must decide before you continue. An artifact is acknowledged; a schema form is submitted. That joins the Needs you list. Then stop and wait. Omit it to only open the pane.';
-
 /** One field on a schema form the phone can complete from the Needs you list. */
 export interface AgentDecisionField {
   name: string;

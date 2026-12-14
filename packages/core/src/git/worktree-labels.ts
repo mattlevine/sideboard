@@ -1,3 +1,4 @@
+import { isBriefBoilerplateTitle } from '../threads/title.js';
 import { REVIEW_TAB_TITLE } from '../review/review-write-gate.js';
 import { soccerTokenFromTakenSlug, teamNameFromSlug, teamSlugFromName } from './teams.js';
 
@@ -163,6 +164,7 @@ export function branchDisplayLabel(branchName: string, worktreePath: string): st
 export function taskPurposeTitle(title: string | null | undefined): string | null {
   const trimmed = title?.trim() ?? '';
   if (!trimmed || teamSlugFromName(trimmed) || trimmed === REVIEW_TAB_TITLE) return null;
+  if (isBriefBoilerplateTitle(trimmed)) return null;
   return trimmed;
 }
 

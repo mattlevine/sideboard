@@ -226,7 +226,7 @@ function cliPresencePhrase(spec: OptionalServiceSpec, cli?: OptionalCliPresence)
 }
 
 const AUTH_CAUTION =
-  'If a Vercel or Supabase MCP is listed but needsAuth or returns unauthorized, do not sign in to that MCP. CLI tokens are already in this process. When this Sideboard connection works, ignore a Claude connector that failed to start. Use the Claude connector only when this connection is not set or the CLI call fails.';
+  'If a Vercel or Supabase MCP needsAuth, is unauthorized, or failed to start, ignore it and use the CLI; do not sign in to it. Use the Claude connector only when this connection is not set or the CLI call fails.';
 
 /**
  * Fresh-session playbook: use the official CLI with the injected token.
@@ -239,14 +239,13 @@ export function formatOptionalServicesDirective(
   const connected = connectedOptionalServices(integrations);
   if (connected.length === 0) return null;
   const lines = [
-    'Optional connectors (connected — CLI tokens are already in this process env):',
+    'Connectors (CLI tokens are already in this process env):',
     ...connected.map(
       (spec) =>
         `- ${spec.label}: use \`${spec.cli}\` (\`${spec.envKey}\`)${cliPresencePhrase(spec, cli)}. Do not add a ${spec.label} MCP.`,
     ),
     AUTH_CAUTION,
-    'Do not add a vendor MCP. When a binary is missing, ask the user to press Install CLI in Settings → Connectors.',
-    'When you shell a connector CLI, write bulky output to `.context/cli/` and read a slice.',
+    'Do not add a vendor MCP. For a missing binary, ask the user to press Install CLI in Settings → Connectors. Write bulky CLI output to `.context/cli/` and read a slice.',
   ];
   return lines.join('\n');
 }
@@ -261,7 +260,7 @@ export function formatOptionalServicesReminder(
   const bits = connected
     .map((spec) => `${spec.label}: \`${spec.cli}\`${cliPresencePhrase(spec, cli)}`)
     .join('. ');
-  return `Settings → Connectors: CLI tokens are already in this process. ${bits}. If a Vercel or Supabase MCP needsAuth or is unauthorized, ignore it and use the CLI while this Sideboard connection works. Use the Claude connector only when it is not set or the CLI call fails. Do not add vendor MCPs. Shell dumps from those CLIs go in \`.context/cli/\` — read a slice.`;
+  return `Connectors: CLI tokens are in this process. ${bits}. Use the CLI, not a vendor MCP that needsAuth. Do not add vendor MCPs. CLI dumps go in \`.context/cli/\`; read a slice.`;
 }
 
 /** `which` for connected CLI connectors. Skips `npm prefix -g`. */

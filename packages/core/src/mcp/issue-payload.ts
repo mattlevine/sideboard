@@ -11,7 +11,7 @@ export const mcpIssueIncludeSchema = z
   .enum(MCP_ISSUE_INCLUDE_VALUES)
   .optional()
   .describe(
-    'default applies SmartCrusher-style crush (dedup + budget; small unique tickets pass through). full returns the uncompressed vendor payload. Re-call with include=full if crush.truncated.',
+    'default crushes duplicate comments and huge bodies (small tickets pass through). full returns the uncompressed vendor payload; use it when crush.truncated.',
   );
 
 export const MCP_ISSUE_CRUSH_HINT =

@@ -69,7 +69,7 @@ export const LINEAR_MCP_TOOL_NAMES = [
 export function registerLinearTools(server: McpServer): void {
   server.tool(
     'linear_list_teams',
-    'List Linear teams (id, key, name), workflow states, and the active cycle. Use team key on create; state name or type on create/update; cycle name/"current"/"none" on update.',
+    'List Linear teams (id, key, name), workflow states, and the active cycle.',
     {},
     async () => {
       try {
@@ -82,7 +82,7 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_list_projects',
-    'List Linear projects (id, name, slugId). Pass a name or id as project on linear_update_issue / linear_create_milestone. linear_get_issue and search rows also include the project a ticket is on.',
+    'List Linear projects (id, name, slugId).',
     {},
     async () => {
       try {
@@ -95,7 +95,7 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_list_initiatives',
-    'List Linear initiatives (id, name, status). Pass a name or id as initiative on linear_create_project to link the new project.',
+    'List Linear initiatives (id, name, status).',
     {},
     async () => {
       try {
@@ -108,23 +108,23 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_search_issues',
-    'Search or list open Linear issues. Default 40; pass query and/or limit (max 250) when truncated. assignee: me, unassigned, all (default with query), or a user id/name. Pass updatedSince for new/updated tickets and new comments (e.g. “any updates since yesterday?”). A ticket newly assigned to you opens a workspace only when Settings → Advanced → When a ticket is assigned to me is on. This tool only lists.',
+    'Search or list open Linear issues; truncated=true when more exist.',
     {
       query: z
         .string()
         .optional()
-        .describe('Search text (identifier, title, description). Omit to list by assignee only.'),
+        .describe('Matches identifier, title, description. Omit to list by assignee.'),
       assignee: z
         .string()
         .optional()
-        .describe('me, unassigned, all, a Linear user id, or a display name. Default: all when query is set, otherwise me.'),
+        .describe('me, unassigned, all, a user id, or a display name. Default: all with query, else me.'),
       limit: z
         .number()
         .int()
         .positive()
         .max(250)
         .optional()
-        .describe('Page size (default 40, max 250). Raise when truncated is true.'),
+        .describe('Default 40, max 250.'),
       updatedSince: mcpIssueUpdatedSinceSchema,
     },
     async ({ query, assignee, limit, updatedSince }) => {
@@ -168,7 +168,7 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_get_issue',
-    'Get a Linear issue by uuid or identifier (ENG-123): description, comments, relations, parent/children, project, attachments. Default crushes redundant comments and huge pasted bodies (SmartCrusher-style; small unique tickets pass through). Pass include=full for the uncompressed vendor payload. To save a file, call linear_download_attachment with the attachment id or url (writes `.context/attachments/`; do not dump bytes into the tool result).',
+    'Get a Linear issue (uuid or ENG-123): description, comments, relations, parent/children, project, attachments.',
     { id: z.string(), include: mcpIssueIncludeSchema },
     async ({ id, include }) => {
       try {
@@ -181,14 +181,14 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_download_attachment',
-    'Download a Linear file attachment into `.context/attachments/` using Account Linear auth. Pass the attachment uuid or uploads.linear.app URL from linear_get_issue. Returns the worktree-relative path — Read that file; do not dump bytes into chat.',
+    'Download a Linear attachment into `.context/attachments/`. Returns its worktree-relative path.',
     {
-      id: z.string().describe('Attachment uuid or upload URL from linear_get_issue.'),
-      name: z.string().optional().describe('Optional filename override.'),
+      id: z.string().describe('Attachment uuid or uploads.linear.app URL from linear_get_issue.'),
+      name: z.string().optional().describe('Filename override.'),
       repoPath: z
         .string()
         .optional()
-        .describe('Workspace / worktree path. Omit on a worktree turn (uses cwd).'),
+        .describe('Worktree path; default cwd.'),
     },
     async ({ id, name, repoPath }) => {
       try {
@@ -201,7 +201,7 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_create_issue',
-    'Create a Linear issue. Call linear_list_teams first. team is id/key/name; state is name/type/id; assignee is "me" or a user id. Pass parent (ENG-123 or uuid) to nest a spin-off under the current ticket.',
+    'Create a Linear issue. team is id, key, or name; state is name, type, or id; assignee is "me" or a user id.',
     {
       team: z.string(),
       title: z.string(),
@@ -212,7 +212,7 @@ export function registerLinearTools(server: McpServer): void {
       parent: z
         .string()
         .optional()
-        .describe('Parent issue uuid or identifier (ENG-123) for a spin-off / sub-issue.'),
+        .describe('Parent uuid or ENG-123: nests this spin-off as a sub-issue.'),
     },
     async (args) => {
       try {
@@ -225,11 +225,11 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_create_initiative',
-    'Create a Linear initiative (workspace goal that groups projects). Optional status: Proposed, Planned, Active, Completed, Canceled. owner is "me" or a user id. Dates are YYYY-MM-DD.',
+    'Create a Linear initiative. status: Proposed, Planned, Active, Completed, or Canceled. owner is "me" or a user id.',
     {
       name: z.string(),
       description: z.string().optional(),
-      content: z.string().optional().describe('Long-form markdown body.'),
+      content: z.string().optional().describe('Markdown body.'),
       status: z.string().optional(),
       owner: z.string().nullable().optional(),
       targetDate: z.string().optional().describe('YYYY-MM-DD'),
@@ -246,13 +246,13 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_create_project',
-    'Create a Linear project. Call linear_list_teams first. Pass team and/or teams (id/key/name). Optional initiative (id or name from linear_list_initiatives) links after create. Dates are YYYY-MM-DD. lead is "me" or a user id.',
+    'Create a Linear project on team and/or teams (id, key, or name). lead is "me" or a user id.',
     {
       name: z.string(),
-      team: z.string().optional().describe('Team id, key, or name.'),
-      teams: z.array(z.string()).optional().describe('Additional teams (id/key/name).'),
+      team: z.string().optional(),
+      teams: z.array(z.string()).optional(),
       description: z.string().optional(),
-      content: z.string().optional().describe('Long-form markdown body.'),
+      content: z.string().optional().describe('Markdown body.'),
       lead: z.string().nullable().optional(),
       startDate: z.string().optional().describe('YYYY-MM-DD'),
       targetDate: z.string().optional().describe('YYYY-MM-DD'),
@@ -269,7 +269,7 @@ export function registerLinearTools(server: McpServer): void {
 
   server.tool(
     'linear_create_milestone',
-    'Create a milestone on a Linear project. project is name, id, or slug from linear_list_projects. Dates are YYYY-MM-DD.',
+    'Create a milestone on a Linear project (name, id, or slug).',
     {
       project: z.string(),
       name: z.string(),
@@ -288,13 +288,13 @@ export function registerLinearTools(server: McpServer): void {
   const relationInputSchema = z.object({
     type: z
       .string()
-      .describe('blocks, blockedBy, related, duplicate, or duplicateOf (this issue\'s view).'),
-    issue: z.string().describe('Related issue uuid or identifier (ENG-123).'),
+      .describe('blocks, blockedBy, related, duplicate, or duplicateOf, from this issue\'s view.'),
+    issue: z.string().describe('uuid or ENG-123.'),
   });
 
   server.tool(
     'linear_update_issue',
-    'Update a Linear issue (uuid or ENG-123). Pass title, description, state, assignee, priority, cycle, labels, project, parent, and/or relations. Cycle/project/parent: name or id, or "none" to clear. labels replaces all names (pass [] to clear; get the issue first to keep existing). relations adds; removeRelations removes by type + issue. ' + REVIEW_WRITE_RULE,
+    'Update a Linear issue (uuid or ENG-123). ' + REVIEW_WRITE_RULE,
     {
       id: z.string(),
       title: z.string().optional(),
@@ -306,29 +306,27 @@ export function registerLinearTools(server: McpServer): void {
         .string()
         .nullable()
         .optional()
-        .describe('Cycle name, number, "current"/"active", or "none" to unschedule.'),
+        .describe('Name, number, "current", or "none".'),
       labels: z
         .array(z.string())
         .optional()
-        .describe('Replace all labels (names or ids). Empty array clears. Call linear_get_issue first to keep existing.'),
+        .describe('Replaces all labels; [] clears.'),
       project: z
         .string()
         .nullable()
         .optional()
-        .describe('Project name, id, slug, or "none" to unassign.'),
+        .describe('Name, id, slug, or "none".'),
       parent: z
         .string()
         .nullable()
         .optional()
-        .describe('Parent issue uuid or identifier (ENG-123), or "none" to unset.'),
+        .describe('uuid or ENG-123, or "none".'),
       relations: z
         .array(relationInputSchema)
-        .optional()
-        .describe('Add relations from this issue\'s view (blocks, blockedBy, related, duplicate, duplicateOf).'),
+        .optional(),
       removeRelations: z
         .array(relationInputSchema)
-        .optional()
-        .describe('Remove relations by type + related issue (uuid or ENG-123).'),
+        .optional(),
     },
     async (args) => {
       try {
