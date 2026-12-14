@@ -1,6 +1,6 @@
 # Connect any MCP client
 
-Sideboard's MCP server is a local stdio server. Any app that speaks MCP (Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, the MCP Inspector) can start it and drive your Sideboard workspaces from its own chat: see the board, start a workspace, send it a prompt, wait for the turn, and read the diff and checks.
+Sideboard's MCP server is a local stdio server, and Sideboard.app can also serve it over HTTP (below). Any app that speaks MCP (Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, the MCP Inspector) can start it and drive your Sideboard workspaces from its own chat: see the board, start a workspace, send it a prompt, wait for the turn, and read the diff and checks.
 
 ## Before you start
 
@@ -132,6 +132,23 @@ npx @modelcontextprotocol/inspector npx -y -p @sideboard-ai/core sideboard-mcp
 npx @modelcontextprotocol/inspector --cli npx -y -p @sideboard-ai/core sideboard-mcp --method tools/list
 ```
 
+## Over HTTP
+
+From 0.1.389, Sideboard.app can also serve the same tools over Streamable HTTP, for apps that connect to MCP by URL. Turn it on in **Settings → Remote → Assistants**, then copy the address (default `http://127.0.0.1:8790/mcp`):
+
+```bash
+claude mcp add --transport http sideboard http://127.0.0.1:8790/mcp
+```
+
+The first time an app connects, it opens a Sideboard sign-in page in your browser with a short code. The same code shows under **Needs you** (and as a notification). Approve it there if the codes match. The app gets a token for this Mac only, and Settings → Remote → Assistants lists every app you approved, with **Revoke**. Revoking ends its open sessions at once.
+
+The address answers only on this Mac (`127.0.0.1`). For claude.ai, Claude Duet, ChatGPT, and other cloud assistants, turn on **Public address** under it. It needs the account under Phone sign-in and a relay that offers public addresses. If the relay does not, Settings says "This relay does not offer public addresses for assistants."
+
+With it on, this Mac gets its own address, like `https://m-<12 letters and digits>.mac.sideboard.build/mcp`, and a certificate whose key never leaves the Mac. TLS ends on this Mac. Sideboard's edge reads only the name each connection asks for and passes the encrypted bytes through, so it cannot read tokens, tool calls, or prompts. The address works while the Mac is awake. A sleeping Mac gives the assistant a fast "can't connect".
+
+- An app sees the same tools as above. One app can create as many workspaces a day as **Settings → Advanced → Max orchestration threads**.
+- Grants and token hashes are stored in `remote-connectors.json` in the app's data folder. Raw tokens are never written down.
+
 ## What the app gets
 
 **From 0.1.388** (Sideboard.app 0.1.388 or later, using the path it writes), an app that starts the server itself gets about 26 tools and a short `instructions` note, and every tool has a title and read-only / destructive hints so the app can auto-approve reads. **0.1.387 and earlier**, including the `@sideboard-ai/core` that `npx` installs today (0.1.386), give every app the full set of about 80 tools, with no titles, hints, or `instructions`. The loop below works the same in both.
@@ -158,6 +175,8 @@ The server uses the same store as Sideboard.app (`~/Library/Application Support/
 | `claude auth status failed — run claude auth login` | Sign in to that agent's CLI in a terminal. |
 | `No folder at …`, `… is not a git repo`, or `… is not a Sideboard project` (0.1.388 and later) | Call `list_projects` and pass one of its paths as `repoPath`, or `add_project` a git repo first. On 0.1.387 and earlier a wrong `repoPath` is not reported: the tool uses the folder the server started in, so copy paths from `list_projects` exactly. |
 | `list_projects` says `(no projects)` | Add a project in Sideboard.app, or call `add_project` with a repo path. |
+| Over HTTP: `Port 8790 is in use` in Settings → Remote → Assistants | Another program holds that port. Enter another port there and save, then use the new address. |
+| Over HTTP: the sign-in page keeps waiting | Open Sideboard.app and approve the code under Needs you. A request expires after 10 minutes. |
 | `wait_for_turn` comes back with `stillRunning: true` | Expected. It returns within 45 seconds so the app's tool timeout never hits; call it again. |
 | A turn stopped when the app closed | Sideboard.app was not running, so the turn ran inside the MCP process. Open Sideboard.app (or `sideboard serve`) first. |
 | A tool you expected is missing (0.1.388 and later) | It is on the full profile: set `SIDEBOARD_MCP_PROFILE=full`. |

@@ -177,6 +177,7 @@ export class RelayAccountStore {
         PRIMARY KEY (token, device_id)
       );
       CREATE INDEX IF NOT EXISTS push_tokens_device ON push_tokens(device_id);
+      CREATE TABLE IF NOT EXISTS mcp_hosts (device_id TEXT PRIMARY KEY, label TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);
     `);
   }
 
@@ -263,6 +264,7 @@ export class RelayAccountStore {
     if (!id) return;
     this.db.exec('BEGIN');
     try {
+      this.db.prepare('DELETE FROM mcp_hosts WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = ?)').run(id);
       this.db.prepare('DELETE FROM devices WHERE account_id = ?').run(id);
       this.db.prepare('DELETE FROM credentials WHERE account_id = ?').run(id);
       this.db.prepare('DELETE FROM identities WHERE account_id = ?').run(id);
@@ -338,6 +340,18 @@ export class RelayAccountStore {
     }
   }
 
+  /** {@link authorizeHost} that never enrolls (refreshes: a forgotten Mac stays forgotten). */
+  verifyHost(input: { accountToken: string; deviceId: string; hostSecret: string }): RelayHostAuthorization {
+    const accountId = this.verifyCredential(input.accountToken);
+    const device = this.db
+      .prepare('SELECT account_id, host_secret_hash FROM devices WHERE device_id = ?')
+      .get(input.deviceId.trim()) as Pick<DeviceRow, 'account_id' | 'host_secret_hash'> | undefined;
+    if (!accountId) return { ok: false, message: 'sign in required' };
+    if (!device || device.account_id !== accountId) return { ok: false, message: 'This Mac is not registered to this account. Sign in again under Settings → Remote.' };
+    if (!sameHash(device.host_secret_hash, sha256(input.hostSecret.trim()))) return { ok: false, message: 'host secret rejected' };
+    return { ok: true, accountId };
+  }
+
   /**
    * Macs registered on the account that owns `accountToken`.
    * `null` means the credential is missing or no longer valid.
@@ -377,6 +391,7 @@ export class RelayAccountStore {
         return { ok: false, message: 'Mac not found' };
       }
       this.db.prepare('DELETE FROM push_tokens WHERE device_id = ?').run(id);
+      this.db.prepare('DELETE FROM mcp_hosts WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM devices WHERE device_id = ?').run(id);
       this.db.exec('COMMIT');
       return { ok: true };
@@ -384,6 +399,19 @@ export class RelayAccountStore {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  /**
+   * This Mac's public MCP hostname label (`m-` + 12 base32), created on first
+   * use. Forgetting the Mac or the account frees it; a new label is random.
+   */
+  mcpHostLabel(deviceId: string): string {
+    const found = this.db.prepare('SELECT label FROM mcp_hosts WHERE device_id = ?').get(deviceId) as { label: string } | undefined;
+    if (found) return found.label;
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+    const label = `m-${[...randomBytes(12)].map((b) => alphabet[b % 32]).join('')}`;
+    this.db.prepare('INSERT INTO mcp_hosts (device_id, label, created_at) VALUES (?, ?, ?)').run(deviceId, label, Date.now());
+    return label;
   }
 
   /** Store a phone pairing when it is created. A later process looks it up on a memory miss. */

@@ -278,9 +278,10 @@ async function main() {
   assertIsolatedCliRuns(nodeBin, dest);
 
   const mcp = path.join(dest, 'core-dist', 'mcp', 'run-stdio.js');
+  const mcpHttp = path.join(dest, 'core-dist', 'mcp', 'run-http.js');
   const cli = path.join(dest, 'cli-dist', 'index.js');
-  if (!fs.existsSync(mcp) || !fs.existsSync(cli)) {
-    throw new Error(`stage-sideboard-mcp: MCP or CLI entry missing (${mcp}, ${cli})`);
+  if (!fs.existsSync(mcp) || !fs.existsSync(mcpHttp) || !fs.existsSync(cli)) {
+    throw new Error(`stage-sideboard-mcp: MCP or CLI entry missing (${mcp}, ${mcpHttp}, ${cli})`);
   }
 
   console.log(

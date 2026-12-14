@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.389] - 2026-12-13
+
+### Added
+
+- **Use Sideboard from claude.ai, Claude Duet, and ChatGPT.** Settings → Remote → Assistants serves Sideboard's MCP over HTTP with sign-in approved on your Mac: an app asks, Needs you shows its code, you Approve or Deny, and Settings lists connected apps with Revoke. Off by default. Apps on this Mac use `http://127.0.0.1:8790/mcp`. **Public address** (also off by default, needs Phone sign-in) gives this Mac `https://m-….mac.sideboard.build/mcp` for cloud assistants. TLS ends on your Mac with a certificate whose key never leaves it; Sideboard's edge only routes the encrypted connection by name and cannot read it. A sleeping or offline Mac fails fast instead of hanging, and signing out or forgetting the Mac takes the address down. Outside apps see the 26-tool surface, with per-app rate limits and a daily workspace cap.
+- **Register an MCP server once for every agent.** Settings → Connectors → MCP servers adds a server (with its own secrets) to every workspace agent.
+- **An autonomy default for all projects.** Settings → Projects has an "Autonomy for all projects" card for merges, posts and comments, and image uploads; a project can still set its own.
+- **Before/after proof on the pull request.** Evidence pairs are posted on the PR under the image setting, one comment per label, and only when the UI really changed.
+
+### Changed
+
+- **Your repo's rules and your own words win over Sideboard's workflow defaults** (draft PRs, where skills go, the review loop).
+- **A project's environment keys reach only that project's agents.**
+- **⌘, opens Settings on the open chat's project.**
+- **A Merge answer carries across a clean rebase,** so merging several PRs in order asks once each.
+- The PostHog and Sentry connectors are removed; register their MCP servers instead.
+
+### Fixed
+
+- The phone shows a pending comment draft as a comment, and says when an older Mac's comment row may already be answered.
+
 ## [0.1.388] - 2026-12-12
 
 ### Added

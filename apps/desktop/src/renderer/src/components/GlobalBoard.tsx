@@ -24,6 +24,7 @@ import { WorktreeCard } from './BoardWorktreeCard';
 import { RefreshIcon } from './Icons';
 import { ConfirmDialog } from './ConfirmDialog';
 import { pullNeedsYouReviews, useNeedsYouReviews } from '../lib/needs-you-reviews';
+import { useConnectorPending } from '../lib/connector-status';
 
 interface Props {
   threads: Thread[];
@@ -120,7 +121,8 @@ export function GlobalBoard({
       })),
     [reviews.prs, threads],
   );
-  const needsYouCount = needsYouRows.length + reviewRows.length;
+  // Assistant sign-ins sit above the inbox (NeedsYouList) and count here like the sidebar badge.
+  const needsYouCount = needsYouRows.length + reviewRows.length + useConnectorPending().length;
 
   const worktreeCount = worktrees.length;
   const hasBoardContent = allWorktrees.length > 0;

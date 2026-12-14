@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { PublicAppSettings, RelayAccountProvider, RemoteAccountMac, RemoteHostStatus } from '@sideboard-ai/core';
+import { AssistantsSettings } from './AssistantsSettings';
 import { CursorMark, EntireMark, GitHubMark } from './GitHostMarks';
 import { PairingQr } from './PairingQr';
 import { errorText } from '../lib/ipc-error';
@@ -378,6 +379,14 @@ export function RemoteSettings({
           {pairing ? 'Getting code…' : 'Show pairing code'}
         </button>
       </div>
+
+      <AssistantsSettings
+        settings={settings}
+        applySettings={applySettings}
+        busy={busy}
+        setBusy={setBusy}
+        setError={setError}
+      />
       </div>
     </div>
   );

@@ -70,6 +70,8 @@ The desktop sends a JSON ping every 20 seconds. Keep the proxy idle timeout abov
 
 Run one process. A second copy will not see the sockets or the sign-in that is in progress on the first. Do not round-robin a load balancer across replicas.
 
+Leave `SIDEBOARD_RELAY_EDGE_*` unset unless you also run the MCP edge (`apps/edge`, [deploy.md](system/deploy.md) "MCP edge"): without it the relay offers no public MCP addresses, and Macs signed in to this relay keep Assistants on loopback.
+
 Leave `SIDEBOARD_SITE_ROOT` unset. Setting it is how Sideboard’s own app serves the marketing site, and this image does not contain those files.
 
 ## Point Sideboard at it

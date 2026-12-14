@@ -2,10 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import type { AgentDecision, Thread, Workspace } from '@sideboard-ai/core';
 import { workspaceNameLabel, worktreeAnchorLabel } from '@sideboard/worktree-labels';
 import { threadDisplayTitle } from '../lib/global-workspace';
+import { relativeAge } from '../lib/chat-preview-model';
 import type { NeedsYouChat, NeedsYouReviewPr } from '../lib/home-board';
 import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from '../lib/composer-send';
 import { loadThreadDefaults } from '../lib/thread-defaults';
 import { OUTBOUND_DRAFT_ASKS, outboundDraftAskKind, type OutboundDraftKind } from '@sideboard/outbound-autonomy';
+import { useConnectorPending } from '../lib/connector-status';
+import { NeedsYouConnectors } from './AssistantsSettings';
 import { NeedsYouAsk } from './NeedsYouAsk';
 import { NeedsYouDraft } from './NeedsYouDraft';
 import { NeedsYouDecision } from './NeedsYouDecision';
@@ -13,16 +16,6 @@ import { NeedsYouReviewRow } from './NeedsYouReviewRow';
 import { ChatTurnImage } from './ToolImageThumbs';
 import { ToolPermissionBar } from './ToolPermissionBar';
 import { useChatPreview } from '../lib/chat-preview-context';
-
-function relativeTime(iso: string, now = Date.now()): string {
-  const ms = now - new Date(iso).getTime();
-  const mins = Math.floor(ms / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 48) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
 
 function workspaceName(path: string, workspaces: Workspace[]): string {
   return workspaces.find((w) => w.path === path)?.name
@@ -131,6 +124,7 @@ export function NeedsYouList({
   const [busyUrl, setBusyUrl] = useState<string | null>(null);
   const [openError, setOpenError] = useState<{ url: string; message: string } | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const connectorPending = useConnectorPending();
   /** Chats blocked on you first ("Needs you now"), then reviews ("Can wait") — Linear's Priority split. */
   const keys = useMemo(
     () => [...rows.map((row) => row.thread.id), ...reviews.map((pr) => pr.url)],
@@ -165,7 +159,7 @@ export function NeedsYouList({
     return () => document.removeEventListener('keydown', onKey);
   });
   const settledEmpty =
-    reviewsReady && !reviewsError && rows.length === 0 && reviews.length === 0;
+    reviewsReady && !reviewsError && rows.length === 0 && reviews.length === 0 && connectorPending.length === 0;
 
   async function openReview(pr: NeedsYouReviewPr) {
     if (busyUrl) return;
@@ -224,7 +218,8 @@ export function NeedsYouList({
 
   return (
     <div className="board-body needs-you">
-      <div className="needs-you-inbox">
+      <NeedsYouConnectors pending={connectorPending} />
+      <div className="needs-you-inbox" hidden={reviewsReady && !reviewsError && rows.length + reviews.length === 0}>
         <nav className="needs-you-index" aria-label="Waiting on you">
           {rows.length > 0 ? (
             <>
@@ -237,7 +232,7 @@ export function NeedsYouList({
                     kind={rowKindLabel(row)}
                     title={place.worktree}
                     subtitle={needsYouSubject(row) || place.chat}
-                    time={relativeTime(row.at)}
+                    time={relativeAge(row.at, Date.now())}
                     selected={row.thread.id === selectedKey}
                     onSelect={() => setSelectedKey(row.thread.id)}
                     onOpen={() => onOpenThread(row.thread.id)}
@@ -429,7 +424,7 @@ function NeedsYouRow({
         {row.orchestrator ? <span className="needs-you-orchestrator">Orchestrator</span> : null}
         <span className={`needs-you-kind${row.source === 'error' ? ' is-error' : ''}`}>{rowKindLabel(row)}</span>
         <span className="needs-you-sep" aria-hidden>·</span>
-        <span>{relativeTime(row.at)}</span>
+        <span>{relativeAge(row.at, Date.now())}</span>
         <button type="button" className="needs-you-open" {...previewProps} onClick={open}>
           Open
         </button>

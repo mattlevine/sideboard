@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { relayEdgeHttp, type RelayEdgeConfig } from './edge-http.js';
 import { SLACK_RELAY_DESKTOP_PATH } from '../slack/oauth-redirect.js';
 import {
   SlackOAuthPendingStore,
@@ -68,6 +69,7 @@ export interface RelayServerOptions {
   relayPublicOrigin?: string;
   /** AES key for company Slack secrets. Defaults to SIDEBOARD_SLACK_TOKEN_KEY. */
   slackTokenKey?: string;
+  edge?: RelayEdgeConfig; // MCP edge (`edge-http.ts`): Mac hostnames, tunnel credentials, ACME TXT. Off when unset.
 }
 
 export interface RelayServerHandle {
@@ -172,6 +174,7 @@ export async function startRelayServer(
   const accountsPath = opts.accountsPath?.trim() ?? '';
   if (accountsPath) assertRelayAccountsDurable(accountsPath);
   const accountStore = accountsPath ? new RelayAccountStore(accountsPath) : null;
+  const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log) : null;
   const slackTokenKey = (opts.slackTokenKey ?? process.env.SIDEBOARD_SLACK_TOKEN_KEY ?? '').trim();
   const slackApps =
     accountsPath && slackTokenKey
@@ -225,7 +228,6 @@ export async function startRelayServer(
     opts.relayPublicOrigin?.trim() ||
     process.env.SIDEBOARD_RELAY_PUBLIC_ORIGIN?.trim() ||
     `http://127.0.0.1:${boundPort}`;
-
   const healthBody = () => ({
     ok: true as const,
     service: 'sideboard-relay' as const,
@@ -243,6 +245,7 @@ export async function startRelayServer(
   const httpServer: Server = createServer((req, res) => {
     void (async () => {
       const reqUrl = req.url || '/';
+      if (await edgeHttp?.(req, res)) return;
       if (
         accountStore &&
         (await handleRelayAccountHttp({

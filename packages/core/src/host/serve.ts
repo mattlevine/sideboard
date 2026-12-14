@@ -1,3 +1,4 @@
+import { ConnectorHost } from '../mcp/http/connector-host.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { bootstrapSystemCa } from '../http/system-ca.js';
@@ -43,6 +44,8 @@ export function lanRelayUrls(port: number, families: NetworkInterfaceInfo[] = fl
 export type HeadlessHostHandle = {
   ok: true;
   lanUrls: string[];
+  /** Settings → Remote → Assistants (MCP over HTTP); `serve` asks for consent in the terminal. */
+  connector: ConnectorHost;
   stop: () => Promise<void>;
 };
 
@@ -60,6 +63,8 @@ export async function startHeadlessHost(opts?: {
   armSchedules();
   armGithubEdgeWatch();
   armListenerWatch();
+  const connector = new ConnectorHost();
+  connector.syncWithSettings();
 
   const ac = new AbortController();
   let stopped = false;
@@ -150,6 +155,7 @@ export async function startHeadlessHost(opts?: {
     armSchedules();
     armGithubEdgeWatch();
     armListenerWatch();
+    connector.syncWithSettings();
     void refreshRunning().then(() => refreshAwake());
   }, REARM_MS);
   timer.unref?.();
@@ -159,6 +165,7 @@ export async function startHeadlessHost(opts?: {
     stopped = true;
     clearInterval(timer);
     stopListenerWatch();
+    connector.stop();
     stopCaffeinate();
     ac.abort();
     if (relay) await relay.close();
@@ -167,7 +174,7 @@ export async function startHeadlessHost(opts?: {
 
   if (opts?.signal) await bindAbort(opts.signal, stop);
 
-  return { ok: true, lanUrls, stop };
+  return { ok: true, lanUrls, connector, stop };
 }
 
 /** Run stop now when the signal already fired. A late abort listener never replays it. */

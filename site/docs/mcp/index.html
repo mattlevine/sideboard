@@ -49,7 +49,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <p style="margin:0 0 8px"><a class="back" href="/docs/">← Docs</a></p>
 <h1>Connect any MCP client</h1>
 <article>
-<p>Sideboard&#x27;s MCP server is a local stdio server. Any app that speaks MCP (Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, the MCP Inspector) can start it and drive your Sideboard workspaces from its own chat: see the board, start a workspace, send it a prompt, wait for the turn, and read the diff and checks.</p>
+<p>Sideboard&#x27;s MCP server is a local stdio server, and Sideboard.app can also serve it over HTTP (below). Any app that speaks MCP (Claude Desktop, Claude Code, Cursor, Codex, OpenCode, Gemini CLI, VS Code, the MCP Inspector) can start it and drive your Sideboard workspaces from its own chat: see the board, start a workspace, send it a prompt, wait for the turn, and read the diff and checks.</p>
 <h2 id="before-you-start">Before you start</h2>
 <ul>
 <li><strong>Sideboard.app is running</strong> (or <code>sideboard serve</code>). Without it, a turn you start runs inside the MCP process and stops when the app closes the server.</li>
@@ -131,6 +131,16 @@ npx @modelcontextprotocol/inspector npx -y -p @sideboard-ai/core sideboard-mcp
 
 # One call from the terminal
 npx @modelcontextprotocol/inspector --cli npx -y -p @sideboard-ai/core sideboard-mcp --method tools/list</code></pre>
+<h2 id="over-http">Over HTTP</h2>
+<p>From 0.1.389, Sideboard.app can also serve the same tools over Streamable HTTP, for apps that connect to MCP by URL. Turn it on in <strong>Settings → Remote → Assistants</strong>, then copy the address (default <code>http://127.0.0.1:8790/mcp</code>):</p>
+<pre><code>claude mcp add --transport http sideboard http://127.0.0.1:8790/mcp</code></pre>
+<p>The first time an app connects, it opens a Sideboard sign-in page in your browser with a short code. The same code shows under <strong>Needs you</strong> (and as a notification). Approve it there if the codes match. The app gets a token for this Mac only, and Settings → Remote → Assistants lists every app you approved, with <strong>Revoke</strong>. Revoking ends its open sessions at once.</p>
+<p>The address answers only on this Mac (<code>127.0.0.1</code>). For claude.ai, Claude Duet, ChatGPT, and other cloud assistants, turn on <strong>Public address</strong> under it. It needs the account under Phone sign-in and a relay that offers public addresses. If the relay does not, Settings says &quot;This relay does not offer public addresses for assistants.&quot;</p>
+<p>With it on, this Mac gets its own address, like <code>https://m-&lt;12 letters and digits&gt;.mac.sideboard.build/mcp</code>, and a certificate whose key never leaves the Mac. TLS ends on this Mac. Sideboard&#x27;s edge reads only the name each connection asks for and passes the encrypted bytes through, so it cannot read tokens, tool calls, or prompts. The address works while the Mac is awake. A sleeping Mac gives the assistant a fast &quot;can&#x27;t connect&quot;.</p>
+<ul>
+<li>An app sees the same tools as above. One app can create as many workspaces a day as <strong>Settings → Advanced → Max orchestration threads</strong>.</li>
+<li>Grants and token hashes are stored in <code>remote-connectors.json</code> in the app&#x27;s data folder. Raw tokens are never written down.</li>
+</ul>
 <h2 id="what-the-app-gets">What the app gets</h2>
 <p><strong>From 0.1.388</strong> (Sideboard.app 0.1.388 or later, using the path it writes), an app that starts the server itself gets about 26 tools and a short <code>instructions</code> note, and every tool has a title and read-only / destructive hints so the app can auto-approve reads. <strong>0.1.387 and earlier</strong>, including the <code>@sideboard-ai/core</code> that <code>npx</code> installs today (0.1.386), give every app the full set of about 80 tools, with no titles, hints, or <code>instructions</code>. The loop below works the same in both.</p>
 <ul>
@@ -171,6 +181,14 @@ npx @modelcontextprotocol/inspector --cli npx -y -p @sideboard-ai/core sideboard
 <tr>
 <td><code>list_projects</code> says <code>(no projects)</code></td>
 <td>Add a project in Sideboard.app, or call <code>add_project</code> with a repo path.</td>
+</tr>
+<tr>
+<td>Over HTTP: <code>Port 8790 is in use</code> in Settings → Remote → Assistants</td>
+<td>Another program holds that port. Enter another port there and save, then use the new address.</td>
+</tr>
+<tr>
+<td>Over HTTP: the sign-in page keeps waiting</td>
+<td>Open Sideboard.app and approve the code under Needs you. A request expires after 10 minutes.</td>
 </tr>
 <tr>
 <td><code>wait_for_turn</code> comes back with <code>stillRunning: true</code></td>

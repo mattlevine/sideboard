@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
-import type { CaffeinateHoldState, IpcApi, OrchestratorEvent } from '@sideboard-ai/core';
+import type { CaffeinateHoldState, ConnectorHostStatus, IpcApi, OrchestratorEvent } from '@sideboard-ai/core';
 
 const api: IpcApi = {
   getPathForFile: (file) => {
@@ -100,6 +100,17 @@ const api: IpcApi = {
     ipcRenderer.on('caffeinate-hold:changed', handler);
     return () => {
       ipcRenderer.removeListener('caffeinate-hold:changed', handler);
+    };
+  },
+  getConnectorStatus: () => ipcRenderer.invoke('getConnectorStatus'),
+  approveConnector: (code) => ipcRenderer.invoke('approveConnector', code),
+  denyConnector: (code) => ipcRenderer.invoke('denyConnector', code),
+  revokeConnector: (grantId) => ipcRenderer.invoke('revokeConnector', grantId),
+  onConnectorChanged: (listener) => {
+    const handler = (_event: IpcRendererEvent, status: ConnectorHostStatus) => listener(status);
+    ipcRenderer.on('connector:changed', handler);
+    return () => {
+      ipcRenderer.removeListener('connector:changed', handler);
     };
   },
   listIssues: (repoPath, opts) => ipcRenderer.invoke('listIssues', repoPath, opts),

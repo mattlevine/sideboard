@@ -257,6 +257,7 @@ export type {
 } from './store/history-signals.js';
 export * from './replay/index.js';
 export { startMcpServer } from './mcp/server.js';
+export * from './remote-mcp.js';
 export {
   AGENT_RPC_PROTOCOL_VERSION,
   AGENT_RPC_NATIVE_ENV,

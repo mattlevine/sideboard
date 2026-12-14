@@ -47,6 +47,7 @@ import {
   HISTORY_MAX_DAYS_DEFAULT,
 } from './history-retention.js';
 import { copyReadAloudFromUnknown, patchReadAloudSettings } from './read-aloud-settings.js';
+import { copyMcpHttpFromUnknown, patchMcpHttpSettings, type McpHttpSettingsFields } from './mcp-http-settings.js';
 import {
   isUsageOnLimit,
   resolveUsageOnLimit,
@@ -214,7 +215,7 @@ export const GITHUB_GIT_AUTH_MODES = ['auto', 'gh', 'ssh', 'token'] as const;
  * GitHub uses a declared git-auth mode (`gh` / SSH / PAT); Linear uses OAuth
  * (or a stored API key).
  */
-export interface IntegrationsSettings {
+export interface IntegrationsSettings extends McpHttpSettingsFields {
   /** Linear personal API key (https://linear.app/settings/api). Fallback when OAuth is unused. */
   linearApiKey?: string;
   /** Linear OAuth access token (Settings → Issues → Linear → Connect via browser). */
@@ -784,6 +785,7 @@ function normalizeIntegrations(raw: unknown): IntegrationsSettings {
     const token = source.slackAppToken.trim();
     if (token) out.slackAppToken = token;
   }
+  copyMcpHttpFromUnknown(source, out);
   if (typeof source.slackListenEnabled === 'boolean') {
     out.slackListenEnabled = source.slackListenEnabled;
   }
@@ -1365,6 +1367,7 @@ export function updateIntegrationsSettings(
     slackClientSecret?: string | null;
     slackAppToken?: string | null;
     slackListenEnabled?: boolean | null;
+    mcpHttpEnabled?: boolean | null; mcpHttpPort?: number | null; mcpEdgeEnabled?: boolean | null;
     slackDeviceId?: string | null;
     slackDeviceLabel?: string | null;
     remoteHostSecret?: string | null;
@@ -1438,6 +1441,7 @@ export function updateIntegrationsSettings(
       integrations.slackAppToken = patch.slackAppToken.trim();
     }
   }
+  patchMcpHttpSettings(patch, integrations);
   if ('slackListenEnabled' in patch) {
     if (patch.slackListenEnabled == null) {
       delete integrations.slackListenEnabled;

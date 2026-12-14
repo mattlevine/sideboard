@@ -716,7 +716,7 @@ async function main(): Promise<void> {
             console.log('Phone relay (same network):');
             for (const url of host.lanUrls) console.log(`  ${url}`);
           }
-          await untilAborted(ac.signal);
+          await (await import('./serve-connector.js')).withServeConsent(host.connector, () => untilAborted(ac.signal));
           await host.stop();
         }
       } finally {

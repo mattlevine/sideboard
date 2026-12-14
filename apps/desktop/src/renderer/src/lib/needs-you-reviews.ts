@@ -6,6 +6,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import type { Thread } from '@sideboard-ai/core';
 import { listNeedsYouChats, type NeedsYouReviewSnapshot } from './home-board';
+import { useConnectorPending } from './connector-status';
 
 const POLL_MS = 60_000;
 
@@ -61,11 +62,12 @@ export function useNeedsYouReviews(): NeedsYouReviewSnapshot {
   return useSyncExternalStore(subscribe, () => snapshot);
 }
 
-/** Chats waiting on you plus pull requests waiting on your review — the sidebar badge. */
+/** Chats waiting on you, pull requests waiting on your review, and assistant sign-ins — the sidebar badge. */
 const NO_ARCHIVED: Thread[] = [];
 
 export function useNeedsYouCount(threads: Thread[], archived: Thread[] = NO_ARCHIVED): number {
   const reviews = useNeedsYouReviews();
+  const connectors = useConnectorPending().length;
   const chats = useMemo(() => listNeedsYouChats(threads, archived).length, [threads, archived]);
-  return chats + reviews.prs.length;
+  return chats + reviews.prs.length + connectors;
 }

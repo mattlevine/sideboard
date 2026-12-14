@@ -1,0 +1,52 @@
+/* Assistant sign-ins (Settings → Remote → Assistants): the consent row in Needs you and in Settings. */
+.needs-you-connectors {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.connector-request {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.connector-request-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-md);
+  color: var(--text);
+}
+
+.connector-request-actions {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
+.connector-code {
+  font-family: var(--mono);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text);
+}
+
+/* `.needs-you` centers its children; the strip spans the view. */
+.board-body.needs-you > .needs-you-connectors {
+  align-self: stretch;
+}
+
+.needs-you-inbox[hidden] {
+  display: none;
+}
