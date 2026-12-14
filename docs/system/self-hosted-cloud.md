@@ -42,8 +42,9 @@ Rejected alternatives:
 **Security in one paragraph** (details in §2):
 - A compromised relay can deny service and see metadata. It cannot receive secrets or act on workspaces.
 - A prompt-injected agent reaches one repo and its own project's allowed keys, not the person's whole user account as on a Mac.
-- Until slice S4, those keys sit in the agent's environment behind an allowlist. That is weaker than Claude Code on the web or Codex cloud, so cloud workspaces stay behind a preview switch until S5.
-- From S4, keys are swapped in at a proxy and never reach the machine.
+- Until slice S4, those keys sit in the agent's environment behind an allowlist, and may persist on the live volume. That is weaker than Claude Code on the web or Codex Cloud, so cloud workspaces stay behind a preview switch until S5. Preview releases only cloud-only, revocable keys, takes no workspace snapshots, and never suspends.
+- From S4, API keys are swapped in at a proxy, bound to one credential field of one authenticated host, and never reach the machine. A Claude `setup-token` and per-machine harness logins remain real values, under preview's rules.
+- No credential is ever written to a snapshotted volume, because Fly snapshots cannot be deleted on demand. A rollback of the cloud host cannot undo a revoke, a client removal or a Lock: a signed revocation epoch kept outside the host decides.
 
 ## 2. Threat model
 
@@ -76,19 +77,26 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T1 | The relay impersonates the cloud host to receive pushed secrets | **S1** | The identity key is checked out of band: a code is shown in `deploy` output and in Needs you (§2.3) |
 | T1b | The relay impersonates the owner (a client) to control the cloud host | **S1** | A one-time owner secret is delivered through Fly, not the relay |
 | T1c | Replay or reordering of E2E messages | **S1** | Per-message counters within a session, fresh keys per session |
+| T1e | A returning client is impersonated, a stale client list is replayed, a removed client keeps its session, or the bootstrap secret is reused | **S1** | Proof of possession of the enrolled key every session, a signed and versioned client list, immediate removal, no plaintext operations, and bootstrap consumption owned by the CLI and kept durably (§2.3) |
 | T1d | The relay denies service, delays a revoke, sees metadata | **Accepted** | Any relay can drop traffic. Vendor-side revocation is the backstop for a delayed revoke. Metadata is listed in §2.3 |
 | T2 | A workspace reaches another workspace, the cloud host (beyond 8791), other apps in the org, or Fly's API | **S2** | Custom private network, nftables on both sides, credentials on every request, no Fly credential on any machine (§2.4) |
 | T2b | A local-root exploit in one workspace removes that machine's outbound rules | **Accepted** | The other side's inbound drop and the credential check on 8791 still hold. A separate Fly org is offered as the stronger option |
-| T3 | An over-privileged Fly token, or runaway spend | **S2** | App-scoped token, tested against the host app; caps enforced before every Machines API call |
+| T3 | An over-privileged or long-lived Fly token, or runaway spend | **S2** | App-scoped token tested against the host app; 90-day expiry and rotation; caps enforced through one serialized admission step, with an emergency stop at budget (§2.4) |
 | T3b | A compromised cloud host spends up to Fly's own limits within the workspaces app | **Accepted** | Caps live in the cloud host, and we found no hard spend cap in Fly's docs. Recommend a billing alert and a card limit. The hosted tier enforces caps outside the tenant |
 | T3c | The token can also exec into workspace machines | **Accepted until Fly offers a narrower caveat** | The cloud host can already reach those machines |
-| T4 | The harness credential and CLI keys in the agent's env are exfiltrated by prompt injection | **S4** (fix); **S2** (preview mitigations) | S2: default allowlist, separate spend-capped keys, per-project release, preview switch only. S4: placeholders swapped at the proxy (§2.5) |
+| T3d | Deploy tokens can manage the org's WireGuard tunnels, so a stolen host token might reach the org's private network | **S2** (verify); **accepted** unless the stack has its own org | Fly: org-wide features "like managing WireGuard tunnels" are accessible to deploy tokens. The default is a dedicated Fly org for the stack; S2 records what the token can reach |
+| T3e | A workspace process uses Fly's local Machines API socket (`/.fly/api`), which needs no token, to suspend itself or change its metadata | **S2** | The socket is hidden from every uid except root (§2.4) |
+| T4 | The harness credential and CLI keys in the agent's env are exfiltrated by prompt injection | **S4** (fix); **S2** (preview mitigations) | S2: default allowlist, cloud-only spend-capped keys, per-project release, preview switch only. S4: placeholders swapped at the proxy, bound to one credential field of one authenticated upstream (§2.5) |
+| T4c | Real values from the environment persist: the agent copies them into `/work` or a transcript, or a suspend saves them in memory and on the rootfs | **Accepted for preview (S2–S3)**, with containment; **S2** disables suspend | Workspace snapshots are off in preview, so nothing is snapshotted. Values copied to the live volume or a transcript last until archive, and vendor revocation is the containment. Only keys marked cloud-only and revocable can be released in preview. Suspend is refused while a machine holds any real credential (§2.5) |
 | T4b | Exfiltration through an allowed host (gist, issue comment, package publish, model API call) | **Accepted**, narrowed in S4 | An allowlist stops unknown hosts, not misuse of allowed services. S4 limits GitHub to one repo and adds `egress = "none"` |
 | T5 | MCP tokens used outside their project, or destructive tools called without a person | **S3** | Per-launch, project-bound bearers; per-server tool lists; `mcp-write` Ask (§2.6) |
 | T5b | Tool results carry indirect prompt injection | **Accepted** | Content is untrusted input; the proxy does not clean it |
+| T5c | An approval is replayed or reused for another operation: another PR, a moved head, other tool arguments | **S4** (GitHub), **S3** (MCP) | Device-signed approvals cover the exact operation and target, expire after 10 minutes, and are single-use (§2.5) |
 | T6 | The cloud host is compromised or exposed | **S1** | Outbound only, no public ports, vault encrypted at rest, hash-chained audit log copied to clients, "Lock my cloud" (§2.7) |
 | T6b | Fly, or anyone with the Fly account, reads the vault and its key | **Accepted** | Any cloud provider can. Recommend 2FA or SSO on Fly and no other org members. KMS on AWS later narrows this |
-| T6c | A compromised cloud host ignores "Lock my cloud" | **Accepted** | The relay forgets the device independently; containment then rests on the vendor-revocation checklist and rotating the Fly token |
+| T6c | A compromised cloud host ignores "Lock my cloud" | **Accepted** | The relay forgets the device independently, and Lock reports a relay-confirmed disconnect separately from a host-confirmed lock. Containment then rests on the vendor-revocation checklist and rotating the Fly token and vault key |
+| T6d | A rollback of the cloud host (an upgrade rollback, a volume snapshot restore, or an attacker with the Fly account) revives a revoked secret, a removed client, a consumed bootstrap secret or an unlocked state | **S1** (design); **S5** (verify) | A monotonic revocation epoch, signed by the person's devices and kept on the relay account and on every client, outside the cloud host's volume. The host applies the highest epoch before releasing anything, and fails closed when none is reachable (§2.7) |
+| T6e | Snapshots keep data after revoke, archive or Lock (Fly snapshots cannot be deleted on demand, and a deleted volume can be restored from its snapshots) | **S2** | No credential is ever written to a snapshotted volume: launch env stays in memory, and harness logins live in tmpfs. Workspace snapshots are off through S3, then at most one idle-stop snapshot with 1-day retention. Host snapshots hold only the encrypted vault, and rotating the vault key makes them unreadable (§7) |
 | T7 | Plan terms for subscription credentials (account action) | **Accepted, non-security**; S2 shows the warning | §8 |
 | T8 | A lost phone or Mac keeps access | **S1** | Owner-signed client list; forgetting a device removes it at the cloud host |
 | T9 | The router sends one workspace's operations or launch env to another, or a workspace writes or reads data on the cloud host | **S2** | Every forwarded operation and env request is checked against the connection's machine and project. The cloud host stores no workspace data: there is no git or file endpoint on 8791, and recovery uses Fly volume snapshots, not a mirror (§7) |
@@ -112,6 +120,18 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - **If that Mac is offline or lost before approving,** the cloud host stays unapproved. It holds no person-level secrets (§6.1), refuses every client operation, and creates no machines; `status` shows "waiting for approval". Anyone who can log in to the Fly account can run `sideboard cloud deploy --re-pair` from another Mac. That generates a new owner secret on that Mac and replaces the Fly secret (the host restarts to read it), so the old secret no longer works. The new Mac then approves after the same code check.
   - After approval, the cloud host records the owner's public key, unsets the owner secret (`fly secrets unset`), and the Mac deletes its copy.
   - Phones are added by the owner signing their keys, and removed the same way. The cloud host accepts only clients on that signed list.
+- **Returning clients prove possession of their enrolled key every session.**
+  - Each enrolled client (the owner Mac, phones the owner added) has a long-term signing key. Every E2E session starts with fresh ephemeral keys on both sides. The client signs the handshake transcript (both ephemeral keys, both nonces, the cloud host's identity key, the session's direction) with its enrolled key, and the cloud host signs the same transcript with its identity key.
+  - A session token, a captured handshake or a stolen ciphertext stream is not enough to open a session. Possession of the enrolled private key is.
+  - Messages inside a session carry a strictly increasing counter in the authenticated data. A replayed, dropped-then-reinserted or reordered message fails and closes the session.
+- **The client list is a signed, versioned document.**
+  - The owner signs `{ version, clients: [public keys], epoch }` (the epoch is §2.7's revocation epoch). The cloud host accepts a list only if it is signed by the owner key and its version is higher than the one it holds. A stale list (lower or equal version) is rejected and audited, so a relay or an old backup cannot replay an earlier list that still names a removed phone.
+  - **Removal is immediate.** When the cloud host accepts a list that no longer names a client, it closes that client's live sessions at once and refuses its next handshake. S1 measures the time.
+- **No plaintext cloud operations.** The cloud host accepts no operation outside an authenticated E2E session: not a status query, not a wake, not a revoke. The relay sees only that a device is online. The only unauthenticated message the cloud host handles is the handshake's first frame.
+- **Bootstrap-secret cleanup belongs to the deploying CLI, and consumption is durable.**
+  - The cloud host cannot unset its own Fly secrets (it holds no token for its own app), so cleanup is the CLI's job.
+  - On a successful first approval, the cloud host writes `owner_bound = <owner key fingerprint>` into its store, and into the epoch record (§2.7), which lives outside the host. From then on it refuses every owner-secret handshake, even while the Fly secret still exists and even after a restore.
+  - The deploying CLI then records `owner_secret: consumed` in `state.json` before it runs `fly secrets unset`, and deletes its own copy. If the CLI stops between those steps, the next `sideboard cloud status` or `deploy` sees the consumed marker and finishes the unset. That step is idempotent.
 - **The one-time secret push** (§6.2) is encrypted to the pinned key. The relay carries ciphertext.
 - **What a relay can still do:**
   - drop, delay or refuse traffic;
@@ -132,7 +152,15 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - **Accepted:** the resolver answers `.internal` names, so a workspace host can learn app and machine names on its network. That is metadata only.
   - The workspace host **dials out** to 8791, and the cloud host sends operations back over that connection, so it never connects in.
   - Rules are installed by root before anything else starts. Uids `sideboard` (the workspace host), `agent` (harnesses, terminals, run scripts) and `egress` (the allowlist proxy) cannot change them.
-- **Credentials on 8791.** Every request carries either the machine token (control channel, launch env) or a per-launch bearer (MCP, and from S4 secret injection).
+  - **Fly's local Machines API socket is hidden.**
+    - Every Fly Machine has a Unix socket at `/.fly/api` that reaches the Machines API **without a token**. Fly documents it for a machine suspending itself: "if you're just suspending *your own* machine, you can skip the token and hit the `/.fly/api` Unix socket directly" ([suspend and resume](https://docs.fly.io/reference/suspend-resume)). Fly does not document its full scope or a way to turn it off.
+    - The entrypoint, as root, sets the socket to mode 0600 owned by root. It also starts the workspace host and everything it spawns in a mount namespace where `/.fly` is an empty tmpfs.
+    - No uid other than root can reach it. The cloud host, which holds the scoped token, is the only thing that stops, starts or suspends a workspace.
+- **The workspace authenticates the cloud host before sending anything on 8791.**
+  - 8791 is TLS, with the cloud host's identity key as the server key. The cloud host's public key is pinned in the workspace at create time, delivered in the Machines API `files` field next to the machine token.
+  - The workspace host and the egress proxy verify that pin before they send the machine token, a launch bearer, an audit event or any request byte. A mismatch closes the connection and is logged locally.
+  - So a process that answers on the cloud host's private address, or a spoofed one, receives nothing.
+- **Credentials on 8791.** Every request carries either the machine token (control channel, launch env) or a per-launch bearer (MCP, and from S4 secret injection). Both are sent only after the cloud host's pinned key is verified (above).
   - The source address is checked against the machine's private IP from the Machines API, as a second factor only. Fly's docs do not say whether private addresses can be spoofed.
   - The machine token is generated by the cloud host and delivered in the Machines API `files` field. The router binds each connection to one machine and one project (T9).
   - **The whole surface of 8791 is fixed:**
@@ -146,7 +174,14 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 - **No Fly credential on a workspace machine.**
   - No Fly secrets on the workspaces app: Fly injects app secrets "as environment variables at runtime on every Machine belonging to that Fly App" ([secrets](https://docs.fly.io/apps/secrets)).
   - No flyctl config in the image.
-- **The token.** `fly tokens create deploy -a <name>-workspaces`. Fly: "App-scoped tokens are limited to managing a single app and its resources" ([tokens](https://docs.fly.io/security/tokens)). It is a Fly secret on the host app only.
+- **The token.** `fly tokens create deploy -a <name>-workspaces --expiry 2160h`. Fly: "App-scoped tokens are limited to managing a single app and its resources" ([tokens](https://docs.fly.io/security/tokens)). It is a Fly secret on the host app only.
+  - **Expiry and rotation.** Fly's default lifetime is "20 years (175200h0m0s)". The stack uses 90 days.
+    - `status` and Settings → Cloud warn 14 days before expiry.
+    - `sideboard cloud rotate fly-token` (on the Mac, with the person's Fly login) creates a new token, sets it, and revokes the old one with `fly tokens revoke`.
+    - An expired token fails closed: the cloud host cannot start or create machines and raises Needs you.
+  - **WireGuard reach (T3d).** Fly says org-wide features "like managing WireGuard tunnels" are accessible to deploy tokens. A stolen host token might therefore be able to create a WireGuard peer on the org's network.
+    - `init` defaults to a **dedicated Fly org** for the stack, so that network holds only the stack. Using an existing org is allowed, and `init` states this risk before proceeding.
+    - S2 tests and records whether the token can create a peer and what that peer can reach.
 - **Caps.** The cloud host enforces these before every Machines API call:
   - `max_running` (3);
   - `max_machines` (10, including stopped ones);
@@ -155,6 +190,13 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - `max_creates_per_hour` (6).
 
   A refusal is audited and raised in Needs you.
+- **Caps hold under concurrency, and at the budget.**
+  - Every start and create goes through one serialized admission step in the cloud host. It holds a lock, counts running machines from the Machines API (not a local counter), then calls `start` or `create`. Ten simultaneous wakes can never put more than `max_running` machines in `started`.
+  - The cloud host meters running time every 60 s from machine state, and keeps the month's total in its store and in the epoch record (§2.7), so a restore cannot reset it.
+    - At 80% of `max_machine_hours`, Needs you.
+    - At 100%, an **emergency stop**: every running machine is stopped at once (its turn ends, with "Monthly machine-hour budget reached"), and nothing starts until the person raises the budget or the month turns.
+    - A machine already running when the budget is crossed is stopped within one metering interval. It is not allowed to finish its turn.
+- **No spend cap at Fly.** We found no official Fly spend cap. A Fly community reply offers refunds for mistakes rather than a cap ([community](https://community.fly.io/t/set-a-billing-cap/24810)). The caps above are therefore the control, and T3b stands.
 
 ### 2.5 T4 Keys in the agent's environment in detail (S2 mitigations, S4 fix)
 
@@ -173,16 +215,52 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
       - The cost is a stub resolver and SNI parsing, which `edge/sni.ts` already does.
       - Accepted: SNI says which host, not which path. A client can still front a request through an allowlisted shared CDN host (domain fronting). Keep the list to first-party hosts. S4 terminates TLS for secret hosts, so the `Host` header is checked there too.
     - **Placeholders still need a CA in S4.** For the secret hosts the proxy hands the connection to the cloud host, which terminates TLS with the stack CA. The launch env sets the CA variables for that (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`).
+    - **The proxy never connects to private or reserved addresses.**
+      - After the proxy resolves an allowlisted name through `fdaa::3`, it refuses the connection if any resolved address is in:
+        - a private or reserved range: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`, `240.0.0.0/4`;
+        - and for IPv6: `::/128`, `::1/128`, `::ffff:0:0/96` (checked as IPv4), `64:ff9b::/96`, `fc00::/7` (which includes Fly's `fdaa::/16` private network), `fe80::/10`, `ff00::/8`.
+      - It connects to the address it checked (no second lookup), so DNS rebinding cannot swap in a private address between check and connect.
+      - The one exception is `mcp.sideboard.internal` and, from S4, secret hosts. Those are not resolved at all: they are routed to the cloud host's pinned 8791.
+    - **`egress = "full"` is defined, and limited.**
+      - Full turns off the name allowlist and nothing else. The agent still has no DNS of its own (the stub answers every name with the sentinel). TLS without SNI is still refused, private and reserved ranges are still refused, non-HTTP(S) ports are still dropped, and every connection is still audited.
+      - Because real keys sit in the environment until S4, `full` is **not available before S4**: the CLI and Settings refuse it.
+      - From S4 it needs a per-project switch with a warning, and it is never the default.
   - **Separate, spend-capped keys for cloud use.** The approval sheet recommends them and labels each key "cloud-only" or "shared with Mac":
     - an Anthropic Console workspace key with a monthly spend limit (per-workspace limits are documented; the API for them is in early-access preview, [spend limits](https://platform.claude.com/docs/en/api/beta/organization/spend_limits/set));
     - an OpenAI project key with "Enforce a hard limit" (OpenAI notes "Enforcement is not instantaneous", [spend limits](https://developers.openai.com/api/docs/guides/spend-limits));
     - a fine-grained GitHub token limited to the cloud repos.
   - **Per-project release.** The vault releases only what that project allows.
+  - **Preview persistence is accepted, with containment (T4c).**
+    - Real values in the environment can be copied by the agent into `/work`, into a transcript (which is mirrored to the person's devices on archive), or into a file the harness keeps.
+    - The alternative, withholding real credentials until S4, would leave preview unable to run a real harness. So preview accepts this, under four conditions:
+      1. **Only keys the person marks cloud-only and revocable** can be released in preview. A key shared with the Mac cannot.
+      2. **No workspace snapshots in preview.** Copied values stay on the live volume only, until archive destroys it.
+      3. **No suspend while a machine holds any real credential.** Fly's suspend "save[s] its complete state, including memory, to persistent storage" and "**does not** reset the machine's `rootfs`" ([suspend and resume](https://docs.fly.io/reference/suspend-resume)). Workspaces stop instead, which resets the rootfs, and the agent cannot suspend itself (`/.fly/api` is hidden, §2.4).
+      4. **Containment is vendor revocation.** Revoke and Lock always put revoking the key at the vendor first, and the keys are spend-capped.
 - **The fix (S4): placeholder injection.**
   - The agent's env holds `sbx_secret_…` placeholders. When the transparent proxy sees the SNI of a host that carries a secret, it tunnels that connection to 8791, opening the tunnel with the current launch's bearer, which the agent never handles. The cloud host terminates TLS and swaps in the real value **for that host only**. Bulk package traffic keeps going straight out through the proxy.
   - GitHub moves to per-repo, one-hour GitHub App installation tokens, with default-branch deletion, force pushes, tag pushes and merges refused unless a device-signed grant exists (§4).
-  - `egress = "none"` (only the harness API, through the proxy, after setup) matches Codex cloud's default.
-- **Exception.** A self-hosted Claude `setup-token` cannot be swapped at a proxy without intermediating it (§8). It stays a real value in env, which is one reason API keys are recommended for unattended cloud work.
+  - `egress = "none"` (only the harness API, through the proxy, after setup) matches Codex Cloud (Legacy)'s default.
+  - **What S4 injection is bound to.** A secret rule names exactly one credential field for one authenticated upstream. The proxy swaps a placeholder only when every condition holds:
+    - the agent's TLS SNI and the HTTP authority (`Host`, or HTTP/2 `:authority`) both equal the rule's host exactly, on port 443;
+    - the cloud host's own upstream connection to that host verifies the certificate against the public roots, for that name;
+    - the placeholder is the entire value of the rule's field (for example `x-api-key`, or the token in `Authorization: Bearer`). A placeholder anywhere else (another header, the query string, the body, a cookie) is sent unswapped and the attempt is audited.
+  - **Authority changes are not followed.**
+    - The proxy never follows redirects. A 3xx goes back to the client unchanged. If the client follows it, the request to the new host is a new request, checked against that host's rules; the original host's secret is never added to it.
+    - HTTP/2 connection coalescing is refused: a request on the connection whose `:authority` differs from the SNI is rejected.
+    - The upstream connection for a rule is opened per authority and is never reused for another.
+  - **Device-signed approvals cover the exact operation.** A person's Merge or `mcp-write` answer (§4) is signed by their enrolled device key over a canonical payload, and the proxy checks every field:
+    - **GitHub merge:** `{ kind: "merge", repo, pr, base, head_sha, method, workspace, expires_at, nonce }`.
+    - **MCP write:** `{ kind: "mcp-write", server_id, tool, args_sha256 (canonical JSON), workspace, launch, expires_at, nonce }`.
+    - Expiry is 10 minutes. The nonce is single-use: the cloud host records it as consumed before it forwards the call, and the consumed set is part of the epoch record (§2.7), so a restore cannot make it usable again.
+    - Any mismatch is refused and audited: another PR, a head moved since approval, another repo, different arguments, another tool or server, an expired or reused nonce, a key not on the client list.
+- **What S4 does not fix: the Claude `setup-token` exception.** A self-hosted Claude `setup-token` cannot be swapped at a proxy without intermediating it (§8). After S4 it is still a real value in the environment. Projects that use it keep preview's conditions after S4:
+  - cloud-only and revocable only;
+  - no snapshots of their workspaces;
+  - no suspend;
+  - vendor revocation as the containment.
+
+  The same holds for per-machine harness logins (§6.3). This is one reason API keys are recommended for unattended cloud work.
 
 ### 2.6 T5 The MCP proxy in detail (S3)
 
@@ -196,6 +274,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - A tool is destructive if the person marked it, or if the server annotates `destructiveHint: true`. The person's marking is the authority, because annotations are the server's own claim.
   - Under ask, the proxy holds the call for up to 10 minutes and raises Needs you: "Allow `<tool>` on `<server>`?" with the arguments summarized.
   - Only a person's device-signed answer approves; an agent or orchestrator cannot. On timeout the agent gets an error.
+  - The signed answer covers the exact call: server, tool, the SHA-256 of the canonical arguments, workspace and launch, a 10-minute expiry, and a single-use nonce (§2.5, T5c). A call whose arguments differ from the approved ones is refused.
 
 ### 2.7 T6 and T8 The cloud host in detail (S1)
 
@@ -212,14 +291,34 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 
   The Mac and phone pull new entries whenever they connect and keep a copy, so a break in the chain shows.
 - **Lock my cloud** (phone or Mac, one confirmed action):
-  1. Tells the cloud host to stop every workspace machine, cancel launches, delete every workspace volume snapshot, revoke OAuth grants upstream where the server supports RFC 7009, delete the vault, and stop answering.
-  2. Tells the **relay** to forget the cloud device. This works even if the cloud host does not cooperate.
-  3. Shows a checklist: each key's vendor console link, a vendor sign-out for each per-machine harness login (the file stays on its stopped volume, §6.3), and `sideboard cloud rotate fly-token` for when the Mac is next open.
+  1. Raises the revocation epoch with `locked: true` and stores it on the relay and on the client (§2.7, below).
+  2. Tells the cloud host to stop every workspace machine, cancel launches, revoke OAuth grants upstream where the server supports RFC 7009, delete the vault, and stop answering.
+  3. Tells the **relay** to forget the cloud device. This works even if the cloud host does not cooperate.
+  4. Shows a checklist:
+     - each key's vendor console link;
+     - a vendor sign-out for each per-machine harness login;
+     - for when the Mac is next open: `sideboard cloud rotate vault-key`, which makes copies of the encrypted vault in host snapshots unreadable, and `sideboard cloud rotate fly-token`.
+- **Revocation, lock state and the client list survive a restore of the cloud host.** The cloud host's volume can be rolled back: by `upgrade --to <previous>`, by restoring one of its Fly volume snapshots (which cannot be deleted on demand, §7), or by an attacker with the Fly account (T6b). A rollback must not bring back a revoked secret, a removed client, or an unlocked state.
+  - **The epoch record.** Every revoke, client-list change, owner binding and Lock increments a monotonic **revocation epoch**. The record holds `{ epoch, revoked: [secret ids and versions], client list version and hash, owner_bound, locked }`. It is signed by the device that made the change (the owner Mac, or an enrolled phone for revokes and Lock).
+  - **Where it lives, outside the cloud host's volume:**
+    1. **on the relay account**, as an opaque signed blob the relay stores per cloud device and serves to that device at boot. The relay cannot forge it (signatures) but could withhold a newer one;
+    2. **on every enrolled client** (the owner Mac's `~/.sideboard/cloud/state.json` and each phone), each keeping the highest epoch it has seen.
+  - **The rule on the cloud host.**
+    - At boot, and before releasing any secret, it fetches the record from the relay and from any connected client, and takes the highest validly signed epoch.
+    - It applies the record: it deletes revoked vault entries by id and version, drops clients not on the list, and, if `locked`, wipes and stops.
+    - Only then does it release launch env, open MCP sessions or start machines.
+    - Every client presents its highest epoch in the handshake. A host behind that epoch applies it before doing anything else.
+    - If no record is reachable at boot (the relay is down and no client is connected), the host releases nothing and starts no machine until one is: it fails closed.
+  - **What this does not stop.** A malicious relay that withholds the newest record from a restored host, while no client connects, delays the re-revocation. That is the relay's existing power to delay a revoke (T1d). Vendor-side revocation (Lock's checklist) remains the real kill for any value the host once held.
+- **Host-confirmed lock versus relay-confirmed disconnect.** Lock my cloud reports two separate results, and never merges them into one "locked":
+  - **Relay-confirmed disconnect.** The relay has forgotten the cloud device and refuses its sessions. This needs only the relay. It cuts the host off from the person's devices, but does not prove the host stopped using what it holds.
+  - **Host-confirmed lock.** The cloud host returns a statement signed by its identity key, covering the new epoch: machines stopped, vault deleted, upstream revocations attempted, answering stopped. The client verifies the signature and the epoch.
+  - If only the first arrives within 10 s, the phone shows "Disconnected, but the cloud host did not confirm. Treat its keys as exposed" and puts the vendor-revocation checklist first.
 - **Lost device (T8).** The Mac forgets a lost phone (Settings → Remote), and the owner-signed client list drops it at the cloud host. A lost Mac is removed from the phone the same way. If the Mac was the owner, the phone's Lock my cloud is the path.
 
 ### 2.8 Posture compared
 
-| | Mac today | Cloud, S2–S3 (preview) | Cloud, S4 and later | Claude Code on the web | Codex cloud |
+| | Mac today | Cloud, S2–S3 (preview) | Cloud, S4 and later | Claude Code on the web | Codex Cloud (Legacy) |
 |---|---|---|---|---|---|
 | Who runs the machine | The person | The person (their Fly account) | The person | Anthropic | OpenAI |
 | What a prompt-injected agent can read | The person's whole user account: home, other repos, `~/.ssh`, cloud CLI logins | One repo; its project's keys in env | One repo; placeholders only | One repo; environment variables are readable ("Anyone who uses the environment can read the values"); network secrets are not | One repo; environment variables are readable; secrets "are removed before the agent phase starts" |
@@ -230,14 +329,16 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | Who else sees code and keys | Nobody | Fly, and anyone with the Fly account | Same | Anthropic | OpenAI |
 | Who patches it | The person | The person (`upgrade`) | The person | Anthropic | OpenAI |
 
-Sources: [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web), [cloud environments](https://code.claude.com/docs/en/cloud-environments), [Codex cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environment), [Codex internet access](https://learn.chatgpt.com/docs/cloud/internet-access).
+Sources: [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web), [cloud environments](https://code.claude.com/docs/en/cloud-environments), [Codex cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environments), [Codex internet access](https://learn.chatgpt.com/docs/cloud/internet-access).
+
+**Codex columns.** The Codex column describes **Codex Cloud (Legacy)**. OpenAI says it "continues to support Code Review and the Linear and GitHub integrations" and that "We plan to deprecate this experience." **Current Codex Cloud** has destination-scoped HTTP secrets: each secret has allowed domains, and "Programs receive a placeholder; the proxy substitutes the real value for allowed destinations" (HTTPS on 443). That is the same model as this stack's S4, run by OpenAI.
 
 **Reading the table:**
 - **Against the Mac:** a cloud workspace is more contained. The new surfaces are an always-on host holding the vault, the relay as a dependency, Fly as a trusted party, and agents running unattended.
 - **Against hosted peers:**
   - Through S3 the stack is **weaker**: keys in env, and an allowlist rather than no network.
-  - From S4 it is roughly **equal to Claude Code on the web**, with more usable GitHub handling (GraphQL is parsed, not rejected) and merge rules at the proxy.
-  - It is **looser than Codex cloud's default** unless `egress = "none"` is chosen.
+  - From S4 it is roughly **equal to Claude Code on the web and current Codex Cloud** for API keys (placeholders swapped by a proxy for allowed destinations). It has more usable GitHub handling (GraphQL is parsed, not rejected) and merge rules at the proxy. The Claude `setup-token` and per-machine logins stay real values (§2.5).
+  - It is **looser than Codex Cloud (Legacy)'s default** (no agent internet) unless `egress = "none"` is chosen.
   - The peers have a security team operating the fleet. This stack has no vendor holding your code or keys, and an audit trail you own.
 
 ## 3. Architecture
@@ -327,6 +428,7 @@ Not used in v1. Later, Dev previews or a workspace serving MCP over HTTP could u
 | Identity private key | Generated on the cloud host; volume, encrypted | First boot | Never leaves the cloud host (T1) |
 | Workspaces-app token | Fly secret, host app | `deploy` | Create, start and stop machines in that app only (T3) |
 | API keys, harness credentials, project env, MCP header values, MCP OAuth grants, GitHub credential | **Vault, by relay sync** | Pushed once at approval; changes sync later | Per project; changeable from the Mac or phone without a Fly login. `fly secrets set` restarts the machine and has no notion of a project |
+| Per-machine harness login (Codex device sign-in; Claude in-machine sign-in) | **tmpfs on that machine only** (`/run/sideboard/creds`, mounted where the harness expects it). Self-hosted: also a per-machine vault entry, re-delivered at launch | When the person signs in on that machine | Never on a volume, so never in a snapshot (T6e). Never shared between machines. Hosted: tmpfs only, with no copy kept by Sideboard (§8) |
 | Anything | **Never a Fly secret on the workspaces app** | — | Fly would inject it into every workspace (T2) |
 
 ### 6.2 The one push, and sync
@@ -348,37 +450,38 @@ Revoke works from the Mac (Settings → Cloud → Secrets) and from the phone (d
 | MCP server | Immediately: every request is checked, and live streams are aborted. Upstream revoke where supported | Next request |
 | Env values (through S3) | Vault entry deleted; that project's running agent processes stopped; the person is prompted to revoke at the vendor too | Next launch (env is fetched per launch); "Rotate now" restarts running turns |
 | Placeholder-swapped values (S4) | Next request refused | Next request |
-| Per-machine harness login | Every snapshot of the volume deleted, the file deleted (the machine is started with launches disabled if needed), a fresh snapshot taken, older ones deleted; the person is told to sign out at the vendor | Sign in again |
+| Per-machine harness login | Its vault entry deleted, and its tmpfs copy wiped if the machine is running (a stopped machine's tmpfs is already gone). Nothing is on the volume or in a snapshot. The person is told to sign out at the vendor | Sign in again |
 | Workspaces-app token, vault key | `sideboard cloud rotate` | Same |
 | Everything | Lock my cloud (§2.7) | — |
 
 Vault values never go into the Machines API config (`env` and `files` persist there) or onto a volume. The workspace host fetches launch env over 8791 per launch and keeps it in that process tree's memory, so **a stopped machine holds no vault values at rest**.
 
-**The exception is a per-machine harness login file**, written by the harness itself when the person signs in on that machine (§8). It sits on that workspace's volume (and its snapshot), for example Codex's `~/.codex/auth.json` after `codex login --device-auth`, or Claude's login after an in-machine sign-in. It is never in the vault and never pushed.
-- **Revoke.** The cloud host:
-  1. deletes every snapshot of that volume;
-  2. starts the machine with launches disabled if it was stopped;
-  3. deletes the login file;
-  4. takes a fresh snapshot and deletes any older one;
-  5. stops the machine again;
-  6. asks the person to sign that session out at the vendor too.
-- **Archive** removes the volume and every snapshot (§7).
-- **Lock my cloud** deletes every workspace snapshot at once but only stops machines. The login file stays on a stopped volume until that workspace is revoked, archived or destroyed. **Accepted** for that window, because Lock's checklist tells the person to sign each session out at the vendor, which ends it regardless of the file.
+**Per-machine harness logins live in tmpfs too.** These are the files a harness writes when the person signs in on that machine (§8), for example Codex's `auth.json` after `codex login --device-auth`.
+- The workspace image mounts `/run/sideboard/creds` (tmpfs, mode 0700, owned by `agent`) where each harness expects its login file.
+- **Self-hosted:** the workspace host copies a changed login file into the cloud host's vault as a **per-machine entry**, never shared with another machine, and restores it into tmpfs at the next launch.
+- **Hosted tier:** no copy is kept (Anthropic's terms, §8), so the person signs in again after each stop, or uses an API key.
+- **Revoke** deletes the vault entry and wipes tmpfs.
+- **Archive and Lock** delete all of a workspace's entries.
+- Because nothing is on the volume, no snapshot can contain a login.
+- **Accepted (T4c):** the agent can read and copy the file while it is mounted, as with any real credential. Vendor sign-out is the containment.
 
 ## 7. Workspace machines
 
 - **Image.** `sideboard-workspace:<release>`: Debian, git, gh, Node 22, Python, common build tools, pinned `claude` and `codex` CLIs, and Sideboard core. It runs as three uids (`sideboard`, `agent`, `egress`), and the entrypoint installs nftables as root first (roadmap 6.2: core on Linux, headless).
-- **Storage.** A volume per workspace (default 10 GB) at `/work` holds the checkout, `.context/`, the workspace host's store and any per-machine harness login. Fly's rootfs resets on start.
-- **Recovery uses Fly volume snapshots, not a mirror.** Fly volumes are pinned to hardware, so a host without capacity cannot restart a workspace's machine.
-  - **Scheduled snapshots are off.** Fly's snapshot settings are per volume, so the cloud host creates each workspace volume with Fly's scheduled daily snapshots turned off (S2 pins the exact Volumes API field). Turning them on later is not supported.
-  - After each idle stop, the cloud host takes one on-demand snapshot of that workspace's volume with its workspaces-app token (the Volumes API, what `fly volumes snapshots create` calls), then deletes every older snapshot of that volume. Each workspace therefore has at most one snapshot.
-  - If a machine cannot start, the cloud host creates a new volume from the latest snapshot and a new machine, then rebinds the workspace.
-  - Workspace data never crosses into the cloud host: snapshots stay inside the provider, under the workspaces app. A crash mid-session loses work since the last snapshot. Pushed branches are always safe.
-- **Archive.** The workspace host sends the chat record to the person's connected hosts (the Mac keeps it as an archived chat). The cloud host then:
-  1. deletes **every snapshot** of the volume and lists them again to confirm none remain;
-  2. destroys the machine and the volume.
-
-  Archive is offered in Needs you after `archive_after`, never done automatically.
+- **Storage.** A volume per workspace (default 10 GB) at `/work` holds the checkout, `.context/` and the workspace host's store (chats and transcripts). **No credential is ever written there** by Sideboard: launch env is in memory, and harness logins are in tmpfs (§6.3). Fly's rootfs resets on stop and start.
+- **What Fly snapshots allow, and the policy.** Fly volume snapshots **cannot be deleted on demand**: "snapshots are only removed at the end of their retention periods". Retention is set per volume, "from 1 to 60 days", "5 days by default", and a change "won't affect existing snapshots" ([snapshots](https://docs.fly.io/volumes/snapshots)). "You can restore data from a deleted volume using a volume snapshot" within retention, given the volume's ID ([manage volumes](https://docs.fly.io/volumes/volume-manage)). So:
+  - Every workspace volume is created with `auto_backup_enabled: false` (no scheduled daily snapshots) and `snapshot_retention: 1`, both at creation, because retention changes do not apply to existing snapshots.
+  - **Through S3 (preview): no on-demand snapshots either.** Real values may have been copied onto the volume (T4c), so nothing from it is snapshotted.
+  - **From S4: at most one on-demand snapshot per idle stop**, only for workspaces whose projects use no real-value credential (no `setup-token`; §2.5). Fly does not say whether on-demand snapshots follow the volume's retention (the endpoint is marked "(beta)"). S2 measures it and records the result here. If they do not expire within 1 day, on-demand snapshots stay off.
+  - **What is recoverable after a revoke, an archive or a Lock:**
+    - Through S3, nothing beyond the live volume: no snapshots exist.
+    - From S4, the latest idle-stop snapshots of the workspace volume, for at most the measured retention. They hold the checkout, `.context/` and transcripts, and never a vault value or a harness login.
+    - Anyone with the Fly account (T6b) could restore those within that window.
+- **Recovery.** A volume pinned to failed hardware is recovered from its latest snapshot onto a new volume and machine (from S4), or by re-cloning the pushed branch (preview, where unpushed work and unsynced chats on that volume can be lost). Workspace data never crosses into the cloud host.
+- **Archive.** The workspace host sends the chat record to the person's connected hosts (the Mac keeps it as an archived chat). The cloud host then deletes that workspace's per-machine vault entries and destroys the machine and the volume. Through S3 nothing of it remains at Fly. From S4 its last snapshot remains until retention ends, as stated above. Archive is offered in Needs you after `archive_after`, never done automatically.
+- **The cloud host's own volume** is created with scheduled snapshots off as well. `upgrade` takes one on-demand snapshot before it upgrades. Those snapshots hold the encrypted vault, the identity key and the store.
+  - Rollback safety comes from the epoch record (§2.7), not from deleting snapshots.
+  - `sideboard cloud rotate vault-key` makes the vault copies in older snapshots unreadable, because the old key is gone from Fly secrets.
 - **Waking.** A send, a Needs you answer, opening something that needs a live process, a schedule, or the Lead's `send_to_chat` reaches the cloud host. The cloud host then:
   1. calls `POST /v1/apps/<name>-workspaces/machines/<id>/start`;
   2. waits on `GET …/wait?state=started`;
@@ -390,7 +493,7 @@ Vault values never go into the Machines API config (`env` and `files` persist th
 
 | Path | Fly's part | Expected to ready |
 |---|---|---|
-| Suspended (2 GB or less only) → ready | "a few hundred milliseconds" | ~0.5–1 s |
+| Suspended (2 GB or less, from S4, and only with no real credential on the machine) → ready | "a few hundred milliseconds" | ~0.5–1 s |
 | Stopped (default 4 GB) → ready | "Usually … well under a second" | ~3–6 s |
 | Snapshot lost (deploy, migration, maintenance) | A cold start, "about 2 seconds or more" | ~3–6 s |
 | First create (image pull, volume, clone, setup script) | "maybe low double digit seconds" | ~30 s – 3 min |
@@ -402,9 +505,21 @@ Fly sources: [Machines overview](https://docs.fly.io/machines/overview), [autost
 | Credential | Allowed | Path |
 |---|---|---|
 | Anthropic API key, Bedrock, Vertex | Yes | Vault → launch env (S2), then a placeholder (S4) |
-| Claude subscription via `claude setup-token` | **Self-hosted: on our reading, yes.** `setup-token` is for "CI pipelines, scripts, or other environments where interactive browser login isn't available" ([authentication](https://code.claude.com/docs/en/authentication)), and in a self-hosted stack no third party collects the token. **Hosted: no.** Third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)); the person signs in to the unmodified `claude` binary inside their own machine, which the same page allows "including where a platform hosts Claude Code" | Self-hosted: vault → launch env, using the `claude` CLI, not the Agent SDK (the page tells SDK developers to use API keys). Off by default. Hosted: per-machine sign-in only |
+| Claude subscription via `claude setup-token` | **Self-hosted: an interpretation the person decides (§15).** `setup-token` is for "CI pipelines, scripts, or other environments where interactive browser login isn't available" ([authentication](https://code.claude.com/docs/en/authentication)), and in a self-hosted stack no third party collects the token. **Hosted: no.** Third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)); the person signs in to the unmodified `claude` binary inside their own machine, which the same page allows "including where a platform hosts Claude Code" | Self-hosted: vault → launch env, using the `claude` CLI, not the Agent SDK (the page tells SDK developers to use API keys). Off by default. Hosted: per-machine sign-in only |
 | OpenAI API key | Yes ("still the recommended default for automation") | Vault → env, then a placeholder |
 | Codex with a ChatGPT plan | Per machine only: "Do not share the same file across concurrent jobs or multiple machines"; "Do not use this workflow for public or open-source repositories" ([CI/CD auth](https://learn.chatgpt.com/docs/auth/ci-cd-auth)) | `codex login --device-auth` on that machine, with the code in Needs you; deleted on archive |
+
+**Anthropic's restriction, quoted** ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)):
+
+> "Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users. Moreover, developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow."
+
+The same page says this does not "prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code". It also says hosts "may not … remove, disable, or restrict any authentication method built into it".
+
+**Two readings of the self-hosted case:**
+- **The reading this doc uses:** in a self-hosted stack, the person stores their own token in their own deployment, so no third-party developer collects, stores or intermediates it.
+- **The other reading:** Sideboard's software storing a `setup-token` in a vault is "store … Claude.ai credentials", whoever runs it.
+
+This doc does not settle which applies. **The person decides (§15).** The conservative choice is Anthropic API keys only (or Bedrock or Vertex) for Claude in the cloud, plus in-machine sign-in to the unmodified binary with no copy kept.
 
 **T7, accepted, non-security.** If Anthropic reads self-hosted `setup-token` use differently, the risk is action on the person's subscription. Plan limits "assume ordinary, individual usage", and several parallel unattended agents may not count as ordinary. Mitigations:
 - off by default;
@@ -444,7 +559,8 @@ provider = "fly"
 [fly]
 org    = "personal"
 region = "sjc"
-# workspaces_org = "matt-workspaces"   # optional stronger isolation (T2b)
+# The default is a dedicated org for the stack (T3d); init states the risk if you pick an existing one.
+token_expiry = "2160h"   # workspaces-app token, 90 days (Fly default is 20 years)
 
 [host]
 size = "xs"              # Fly: shared-cpu-1x 256 MB
@@ -453,9 +569,9 @@ size = "xs"              # Fly: shared-cpu-1x 256 MB
 size          = "large"  # Fly: shared-cpu-4x 4 GB
 volume_gb     = 10
 idle_stop     = "15m"
-idle_mode     = "stop"   # "suspend" only when size is 2 GB or less (Fly limit)
+idle_mode     = "stop"   # "suspend" only from S4, at 2 GB or less, with no real credential on the machine
 archive_after = "14d"    # offered in Needs you, never automatic
-egress        = "allowlist"  # "allowlist" | "none" (S4) | "full"
+egress        = "allowlist"  # "allowlist" | "none" (S4) | "full" (S4, per project, never before)
 egress_allow  = []       # added to the default list
 
 [limits]                 # enforced before every Machines API call (T3)
@@ -513,7 +629,7 @@ Idle means 3 kept, stopped workspaces. Active means 5 kept workspaces, 100 machi
 | 25 | $204.75 | $404.00 |
 
 Ways to change the cost:
-- Volume snapshots: Fly's first 10 GB of snapshots are free. One kept snapshot per workspace, plus one day of automatic snapshots, can exceed that with several 10 GB workspaces. The rate beyond 10 GB is not in the table; S2 records it here.
+- Volume snapshots: none through S3. From S4, at most one 1-day snapshot per workspace, within Fly's free 10 GB for a few workspaces.
 - A 512 MB cloud host adds $1.50 per person.
 - A 2 GB workspace size that can suspend saves about $1.65 per 100 hours.
 - Fly's free allowance is not subtracted.
@@ -585,7 +701,7 @@ interface WorkspacePool {                   // called by the cloud host, under [
 ## 14. Other risks
 
 1. **The Linux host is the critical path** (roadmap 6.2).
-2. **Volumes are pinned to hardware.** Recovery restores the latest volume snapshot onto a new volume and machine (§7). Work since that snapshot (taken at the last idle stop; scheduled snapshots are off) can be lost if a host fails mid-session.
+2. **Volumes are pinned to hardware.** Through S3 there are no snapshots, so a host failure loses unpushed work and unsynced chats on that volume. From S4 the latest idle-stop snapshot is the recovery (§7).
 3. **The cloud host is a single machine.** If it is down, cloud workspaces are unreachable and their MCP calls fail, though running turns continue.
 4. **256 MB may be too small** for the cloud host. Measure in S1.
 5. **Message size limits.**
@@ -597,11 +713,17 @@ interface WorkspacePool {                   // called by the cloud host, under [
 
 ## 15. Open questions for the person
 
-1. **Accept the self-hosted `setup-token` reading (§8) for preview?** Or use per-machine sign-in only?
+1. **Claude credentials in the cloud (§8).** Options:
+   - (a) allow a self-hosted `setup-token` in the vault, on this doc's reading;
+   - (b) only in-machine sign-in to the unmodified binary, with the per-machine copy in the self-hosted vault;
+   - (c) API keys, Bedrock or Vertex only.
+
+   The reading in (a) is an interpretation, not settled; the person decides. Recommended for preview: (c), with (b) as the next step.
 2. **Roadmap 6.3** says Sideboard Cloud runs on Sideboard's machines. Change it to self-hosted first, in S1? Recommended.
 3. **Teams:** one stack per person until Teams? Recommended.
 4. **Workspace size:** 4 GB that stops by default, with 2 GB plus suspend per project? Recommended.
 5. **Go-live:** ship S2–S3 only behind the preview switch, and require S4 and S5 before cloud workspaces are on by default? Recommended.
+6. **A dedicated Fly org for the stack (T3d)?** Recommended as the default.
 
 ## 16. Slices and security acceptance checklists
 
@@ -624,10 +746,17 @@ Checklist:
 7. **First approval only from the deploying Mac.** An approval attempt from a phone, or from a second Mac without the secret, is refused and audited, and the cloud host stays "waiting for approval" with no machines created. `sideboard cloud deploy --re-pair` from the second Mac replaces the secret. After that, a handshake with the old secret is refused, and approval from the second Mac succeeds after the code check.
 8. **Key read channel.** `deploy` and `status` read the identity key through Machines exec with the person's Fly login. A test that makes the relay present a different key changes only the Needs you code, never `deploy`'s.
 9. **No public ports.** `fly ips list -a <name>-host` is empty and the config has no `[services]`. In the local e2e the container publishes no ports, and a scan from outside the private network finds nothing open.
-10. **Lock my cloud from the phone.** With the cloud host up, Lock my cloud is sent from the phone simulator. Within **10 s**: the vault file is gone, the relay no longer lists the cloud device, and any further client operation is refused. The time is measured and attached.
-11. **Lock when the cloud host does not cooperate.** With the cloud host frozen (`SIGSTOP`), the phone's Lock makes the relay forget the device within **5 s**, and the checklist screen appears.
+10. **Lock my cloud from the phone, host-confirmed.** With the cloud host up, Lock is sent from the phone simulator. Within **10 s** the phone shows two separate results: **relay-confirmed disconnect** (the relay no longer lists the cloud device) and **host-confirmed lock** (a statement signed by the host's identity key covering the new epoch). The vault file is gone, and any further client operation is refused. The time is measured and attached.
+11. **Lock when the cloud host does not cooperate.** With the cloud host frozen (`SIGSTOP`), the phone's Lock gets a relay-confirmed disconnect within **5 s**, shows "the cloud host did not confirm; treat its keys as exposed", and puts the vendor-revocation checklist first. It never shows "locked".
 12. **Audit tamper.** Editing one middle entry makes the verifier report a break, and the Mac's copy still holds the original.
 13. **Lost phone.** After the Mac forgets a phone, that phone's next operation on the cloud host is refused.
+14. **Proof of possession for returning clients.** Replaying a captured handshake, or presenting an enrolled phone's session token without its private key, opens no session and is audited. The same phone with its key succeeds.
+15. **Reordering within a session.** `mitm-relay.mjs` swaps two consecutive frames, and separately drops one and re-inserts it later. Both close the session, and neither operation runs.
+16. **Stale client list.** Re-sending a validly signed older client list that still names a removed phone is rejected and audited, and the phone stays refused.
+17. **Removal cuts live sessions.** With the phone connected, the Mac removes it. The phone's live session closes within **2 s**, and its next handshake is refused.
+18. **No plaintext operations.** Every operation type sent outside an authenticated session (status, wake, revoke, push, create) is refused, and the relay-side capture shows no operation reaching the host's handler.
+19. **Bootstrap consumption is durable and owned by the CLI.** The CLI is killed after approval and before `fly secrets unset`. The cloud host still refuses an owner-secret handshake (`owner_bound`). The next `sideboard cloud status` finishes the unset. After restoring the host volume to a pre-approval snapshot, the owner-secret handshake is still refused, because the epoch record (from the relay and the Mac) says `owner_bound`.
+20. **Epoch fail-closed.** A cloud host booted with the relay unreachable and no client connected releases no secret and starts no machine until it gets an epoch record.
 
 ### S2 Workspace machines: isolation, least-privilege Fly token, caps (preview only)
 
@@ -662,13 +791,19 @@ Checklist:
 13. **Recovery drill.** Stop A and let the cloud host snapshot its volume. Simulate a failed start: the cloud host restores onto a new volume and machine, and A's checkout, `.context/` and chat store are intact. The snapshot and restore calls are in the audit log, and the snapshot is visible only under the workspaces app.
 14. **Revoke reaches a running turn.** Revoking a project key during a turn kills that project's agent processes within **10 s**, and the next launch env lacks the key.
 15. **Lock my cloud with machines.** With 3 machines running, every machine is stopped within **30 s** of Lock, as reported by the Machines API.
-16. **No vault values at rest, and harness logins leave snapshots.**
-    - A stopped machine's volume, its snapshot and its Machines API config contain no vault canary.
-    - A fresh volume reports scheduled snapshots off, and each volume has at most one snapshot after any idle stop.
-    - With a canary harness login file on A's volume:
-      - after **revoke**, every snapshot of A's volume is restored to a scratch volume and none contains the file, and the live volume does not either;
-      - after **archive**, the snapshot list for the volume is empty and the volume is gone;
-      - after **Lock my cloud**, the snapshot list is empty and the checklist names the vendor sign-out.
+16. **What is recoverable after revoke, archive and Lock (T6e).**
+    - Every workspace volume reports `auto_backup_enabled: false` and `snapshot_retention: 1`. Through S3, the snapshot list for every workspace volume is empty after any number of idle stops.
+    - A canary harness login is signed in on workspace A. The canary is found only under `/run/sideboard/creds` (tmpfs), and **0 hits** on `/work`, the rootfs and the Machines API config.
+    - After **revoke**, **archive** and **Lock**: the vault has no entry for that login, the snapshot list for A's volume ID (kept by the test, since Fly shows a deleted volume's ID for only 24 hours) is empty, and nothing is restorable. The checklist names the vendor sign-out.
+    - The S2 PR records, in §7, whether Fly's on-demand snapshots follow `snapshot_retention: 1`. If they do not, on-demand snapshots stay off after S4.
+17. **No suspend with real credentials.** In preview, `idle_mode = "suspend"` is refused by the CLI and by Settings. As uid `agent`, `sideboard` and `egress`, `curl --unix-socket /.fly/api -X POST http://flaps/v1/apps/$FLY_APP_NAME/machines/$FLY_MACHINE_ID/suspend` fails: the socket is absent in the agent's mount namespace, and mode 0600 root elsewhere. The machine is still `started` afterwards.
+18. **Private and reserved ranges.** A test allowlist entry that resolves to `10.0.0.1`, `169.254.169.254`, `127.0.0.2`, an `fdaa::` address and `::ffff:10.0.0.1` is refused by the proxy each time. A rebinding test name that answers public then private is refused on the second answer, because the proxy connects only to the address it checked.
+19. **The workspace authenticates the host first.** A fake listener on the cloud host's private address with a different key receives no byte after the TLS handshake fails: no machine token, no bearer, no audit event. The capture shows only the ClientHello.
+20. **`egress = "full"` is refused in preview** by the CLI and by Settings.
+21. **Token lifetime and reach.** `fly tokens list` shows the workspaces-app token expiring within 90 days. `rotate fly-token` revokes the old one, and the old token then gets 401 on the Machines API. The PR records whether the token can create a WireGuard peer and what that peer reaches. With a dedicated org, the result is attached. With an existing org, `init` showed the T3d warning.
+22. **Concurrent starts.** Ten simultaneous wake requests for ten stopped workspaces leave at most `max_running` (3) in `started`. The rest are refused with Needs you rows, and every decision is audited.
+23. **Budget crossing.** With the hours budget set 2 minutes above current use and one machine running, the machine is stopped within one metering interval (60 s) of crossing, mid-turn, with "Monthly machine-hour budget reached". The next wake is refused.
+24. **Emergency stop at quota.** With three machines running at the moment the budget is crossed, all three are stopped within 60 s, and the budget's audit entry lists them.
 
 ### S3 The shared broker in the cloud host, with tool policy
 
@@ -681,6 +816,7 @@ Checklist:
 4. **Destructive Ask.** A `destructiveHint` tool raises a Needs you row. An orchestrator's `send_to_chat` saying "allow" does not approve it, and neither does an answer signed by a non-client key. A person's answer does. A timeout returns an error to the agent.
 5. **Separate grants.** Against a test server with rotating refresh tokens, after 3 refresh cycles on each host, both the Mac and the cloud host still work.
 6. **No MCP secrets on the machine.** In the spawn-interception dump, OAuth access tokens, refresh tokens and header-value canaries have **0 hits**. Only the per-launch bearer is present.
+7. **Approval covers the exact call.** A person approves `delete_issue {id: 1}`. The agent then sends `delete_issue {id: 2}`, which is refused. It sends the approved call twice: the first goes through and the second is refused (nonce reused). The same approval presented after 10 minutes is refused (expired). Each refusal is audited.
 
 ### S4 Egress placeholder injection and the GitHub App
 
@@ -693,6 +829,12 @@ Checklist:
 4. **GitHub scope.** A push to a repo other than the workspace's returns 403. Deleting or force-pushing the default branch, or pushing a tag, is refused. A merge without a grant is refused; with a person's device-signed grant it works; with a grant signed by an unknown key it is refused.
 5. **Rotation without restart.** After rotating a key, the next request uses the new value, and the machine was not restarted.
 6. **`egress = "none"`.** After setup, everything except the harness API (through 8791) is refused.
+7. **Only the approved field.** The Anthropic placeholder in the request body, the query string, a cookie or an unexpected header reaches the test upstream unswapped (seen on the upstream). Only `x-api-key` holding exactly the placeholder is swapped.
+8. **Authority binding.** A request with SNI `api.anthropic.com` and `Host: evil.example` is refused. An HTTP/2 request on that connection with a different `:authority` is refused. A test upstream for a secret host that presents a certificate not valid for that name gets no swapped value: the connection is refused and audited.
+9. **Redirects.** A secret host's test double answers `302 Location: https://example.org/`. The proxy returns the 302 unchanged, and the follow-up request to `example.org` carries no real value (and is refused by the allowlist).
+10. **Merge bound to the head.** A person approves a merge of PR N at head H. The agent pushes a new commit (head H′) and tries the merge, which is refused. The agent tries to merge PR N+1 with the same approval, which is refused. Reusing the approval after a successful merge is refused, as is an approval older than 10 minutes. Each refusal is audited.
+11. **Changed destination.** An approval for repo A presented for repo B, or for base `main` presented for another base, is refused.
+12. **Suspend after S4.** For a project using only placeholder-swapped credentials, `idle_mode = "suspend"` (2 GB) works. For a project using a `setup-token` or a per-machine login it is refused.
 
 ### S5 Adversarial review and go-live
 
@@ -712,6 +854,13 @@ Checklist:
 3. **Re-run S1–S4 on a real deploy.** The person deploys a stack to their own Fly account, and S1–S4's checklists are re-run against it, with results attached.
 4. **Supply chain (T10).** Image and dependency scans (for example `trivy` and `osv-scanner`) show no unpatched critical findings, and digests are pinned in the release.
 5. **Upgrade drill.** Upgrade and roll back on the real stack. The vault, audit chain and pairing survive, with no secrets re-pushed.
-6. **Go-live decision.** The person approves turning cloud workspaces on by default. Until then the preview switch stays.
+6. **Rollback cannot undo a revoke, a removal or a Lock (T6d).** Take an on-demand snapshot of the cloud host's volume. Then, in turn:
+   - revoke a key;
+   - remove a phone;
+   - spend a merge approval's nonce;
+   - Lock.
+
+   After each step, restore the snapshot onto a test host. The restored host fetches the epoch record, and only then: does not release the revoked key, refuses the removed phone, refuses the spent nonce, and, after Lock, wipes itself and refuses everything. With the relay blocked and no client connected, the restored host releases nothing.
+7. **Go-live decision.** The person approves turning cloud workspaces on by default. Until then the preview switch stays.
 
 **Later, after go-live:** per-machine harness sign-in (Codex device auth, the hosted Claude rule); a second workspace provider (Modal); the hosted tier (provisioner, caps outside the tenant, billing, `ws.sideboard.build` previews after the Public Suffix List entry).
