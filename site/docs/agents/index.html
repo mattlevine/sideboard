@@ -90,17 +90,17 @@ export CURSOR_API_KEY=&quot;cursor_...&quot;</code></pre>
 <p>Register an MCP server once in <strong>Settings → Connectors → MCP servers</strong>, and every agent Sideboard starts in a workspace gets it: Claude Code, Codex, Cursor and OpenCode. Gemini CLI and Copilot CLI get local servers only. You don't have to repeat it in each harness's own config, and Sideboard never edits <code>~/.claude.json</code>, <code>~/.codex</code> or <code>~/.cursor</code>.</p>
 <ul>
 <li><strong>Local (stdio):</strong> a command, arguments and environment variables. Example: <code>npx</code> with <code>-y @modelcontextprotocol/server-everything</code>.</li>
-<li><strong>Remote (Streamable HTTP):</strong> a URL plus optional headers, such as <code>Authorization: Bearer …</code>.</li>
+<li><strong>Remote (Streamable HTTP):</strong> a URL, then <strong>Connect</strong> to sign in in your browser when the server uses OAuth, or optional headers such as <code>Authorization: Bearer …</code>.</li>
 <li><strong>Scope:</strong> <strong>All projects</strong>, or <strong>This project only</strong> for one registered project. A project's server never reaches another project's agents. If you remove that project, the server reaches nobody.</li>
 <li><strong>Enabled:</strong> turn a server off without deleting it.</li>
 <li><strong>Test:</strong> starts the server (or connects to it), lists its tools, and shows <strong>Connected · N tools</strong>, <strong>Needs sign-in</strong>, or <strong>Failed</strong> with the error.</li>
+<li><strong>Connect:</strong> signs Sideboard in to a remote server in your browser (OAuth, with PKCE). Sideboard keeps the token and refreshes it before it expires. If a refresh fails or you revoke access, the server shows <strong>Needs sign-in</strong> and <strong>Needs you</strong> offers <strong>Reconnect</strong>. <strong>Disconnect</strong> signs out.</li>
 </ul>
-<p>Environment and header values are encrypted on your Mac. They are never written to settings, never shown again, and never put on a command line. Agents get them when a turn starts. Your servers run alongside Sideboard's own MCP and never replace it, and the names <code>sideboard</code> and <code>brightsy</code> are reserved. Orchestrator chats don't load these servers. They can see the list, but never a value, with <code>list_mcp_servers</code>.</p>
-<p>Remote servers that need an OAuth sign-in aren't supported yet. For now, use a header token.</p>
+<p>Environment and header values, and sign-in tokens, are encrypted on your Mac. They are never written to settings, never shown again, and never put on a command line. Local servers get their environment when a turn starts. Remote servers never reach an agent directly: the agent talks to Sideboard on your Mac, with a key that works only for that turn and that chat's project, and Sideboard adds the token or header and forwards the call. Turning a server off, removing it, or moving it to another project takes effect on the next call. Your servers run alongside Sideboard's own MCP and never replace it, and the names <code>sideboard</code> and <code>brightsy</code> are reserved. Orchestrator chats don't load these servers. They can see the list, but never a value, with <code>list_mcp_servers</code>.</p>
 <p><strong>PostHog and Sentry</strong> are registered MCP servers now (they used to be built-in connectors):</p>
 <ul>
-<li><strong>PostHog:</strong> Remote (HTTP), URL <code>https://mcp.posthog.com/mcp</code>, header <code>Authorization: Bearer phx_…</code> (a personal API key with the MCP Server preset).</li>
-<li><strong>Sentry:</strong> Local (stdio), command <code>npx</code>, arguments <code>-y @sentry/mcp-server</code>, env <code>SENTRY_ACCESS_TOKEN</code> (and <code>SENTRY_HOST</code> for self-hosted).</li>
+<li><strong>PostHog:</strong> Remote (HTTP), URL <code>https://mcp.posthog.com/mcp</code> (EU: <code>https://mcp-eu.posthog.com/mcp</code>), no headers, then <strong>Connect</strong>. A header <code>Authorization: Bearer phx_…</code> (a personal API key with the MCP Server preset) also works.</li>
+<li><strong>Sentry:</strong> Remote (HTTP), URL <code>https://mcp.sentry.dev/mcp</code>, then <strong>Connect</strong>. For self-hosted Sentry: Local (stdio), command <code>npx</code>, arguments <code>-y @sentry/mcp-server</code>, env <code>SENTRY_ACCESS_TOKEN</code> and <code>SENTRY_HOST</code>.</li>
 </ul>
 <p>See <a href="/docs/remote/">Remote integrations</a> for Settings → Agents vs Git / Issues / Remote / Connectors.</p>
 </article>

@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from 'react';
 import type { ConnectorHostStatus, ConnectorPendingView } from '@sideboard-ai/core';
+import { ipcSnapshotStore } from './ipc-snapshot-store';
 
 /**
  * Live status of the HTTP MCP connector (Settings → Remote → Assistants):
@@ -8,31 +8,14 @@ import type { ConnectorHostStatus, ConnectorPendingView } from '@sideboard-ai/co
  */
 const OFF: ConnectorHostStatus = { state: 'off', mcpUrl: null, error: null, pending: [], grants: [], edge: { state: 'off', url: null, error: null } };
 
-let current: ConnectorHostStatus = OFF;
-let started = false;
-const listeners = new Set<() => void>();
-
-function apply(next: ConnectorHostStatus): void {
-  current = next;
-  for (const fn of listeners) fn();
-}
-
-function start(): void {
-  if (started) return;
-  started = true;
-  const api = window.sideboard;
-  void api.getConnectorStatus?.().then(apply).catch(() => undefined);
-  api.onConnectorChanged?.(apply);
-}
-
-function subscribe(fn: () => void): () => void {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
+const store = ipcSnapshotStore<ConnectorHostStatus>(
+  OFF,
+  () => window.sideboard.getConnectorStatus?.(),
+  (apply) => window.sideboard.onConnectorChanged?.(apply),
+);
 
 export function useConnectorStatus(): ConnectorHostStatus {
-  start();
-  return useSyncExternalStore(subscribe, () => current);
+  return store.use();
 }
 
 /** Sign-ins waiting on the person, oldest first (Needs you and its badge). */

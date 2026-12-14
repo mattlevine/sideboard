@@ -329,6 +329,11 @@ export async function spawnAgentTurn(
         // temp MCP config is best-effort
       }
     }
+    try {
+      cmd.onExit?.();
+    } catch {
+      // best-effort
+    }
   });
 
   return {

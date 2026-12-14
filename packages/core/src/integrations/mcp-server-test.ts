@@ -2,7 +2,8 @@
  * Settings → Connectors → MCP servers → Test: start (stdio) or connect to
  * (Streamable HTTP) one registered server, run `tools/list`, and record
  * connected (N tools), needs sign-in (401/403), or failed. The stored error
- * has every vault value replaced with `***`.
+ * has every vault value replaced with `***`. A signed-in remote server is
+ * tested with its OAuth token, refreshed first when it is about to expire.
  */
 import { homedir } from 'node:os';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -11,6 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { withTimeout } from '../agents/turn-trace.js';
 import { projectChildEnv } from '../store/env-scope.js';
+import { fetchWithSignIn } from './mcp-server-oauth.js';
 import {
   listMcpServers,
   mcpServerFingerprint,
@@ -44,8 +46,9 @@ function transportFor(
   onStderr: (text: string) => void,
 ): Transport {
   if (server.transport === 'http') {
+    // As the proxy calls it: static headers, the sign-in's token, one refresh on a 401.
     return new StreamableHTTPClientTransport(new URL(server.url!), {
-      requestInit: server.headers ? { headers: server.headers } : undefined,
+      fetch: (url, init) => fetchWithSignIn(record, url, init),
     });
   }
   const transport = new StdioClientTransport({
@@ -75,10 +78,14 @@ export function stderrTailForError(raw: string, cut: boolean, server: ResolvedMc
   return safe.trim().split('\n').slice(-3).join(' ').trim();
 }
 
+const at = () => new Date().toISOString();
+
 /** Connect, list tools, close. Never throws. */
 async function probeMcpServer(record: McpServerRecord): Promise<McpServerTestStatus> {
+  if (record.oauth?.state === 'needs-auth') {
+    return { state: 'needs-auth', error: record.oauth.error ?? 'Sign in again (Connect).', at: at() };
+  }
   const server = resolveMcpServer(record);
-  const at = () => new Date().toISOString();
   let stderr = '';
   let stderrCut = false;
   const client = new Client({ name: 'sideboard-mcp-test', version: '1.0.0' });
@@ -114,7 +121,9 @@ async function probeMcpServer(record: McpServerRecord): Promise<McpServerTestSta
     const error = redactMcpSecrets([message, tail].filter(Boolean).join(' — '), server).slice(0, 500);
     const needsAuth =
       server.transport === 'http' &&
-      (err?.constructor?.name === 'UnauthorizedError' || NEEDS_AUTH.test(message));
+      (err?.constructor?.name === 'UnauthorizedError' ||
+        [401, 403].includes((err as { code?: unknown })?.code as number) ||
+        NEEDS_AUTH.test(message));
     return { state: needsAuth ? 'needs-auth' : 'failed', error, at: at() };
   } finally {
     await client.close().catch(() => {});
