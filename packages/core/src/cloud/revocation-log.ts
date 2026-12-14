@@ -183,7 +183,9 @@ function parseTarget(kind: LogKind, raw: unknown): LogTarget | null {
   }
 }
 
-const KINDS = new Set<string>(['owner-bound', 'add-client', 'remove-client', 'revoke-secret', 'revoke-connector', 'lock']);
+/** Kinds this release interprets (§19.1 R6 advertises them in the handshake). */
+export const KNOWN_LOG_KINDS: readonly KnownLogKind[] = ['owner-bound', 'add-client', 'remove-client', 'revoke-secret', 'revoke-connector', 'lock'];
+const KINDS = new Set<string>(KNOWN_LOG_KINDS);
 
 /** True for a kind this release interprets. */
 export function isKnownLogKind(kind: string): kind is KnownLogKind {

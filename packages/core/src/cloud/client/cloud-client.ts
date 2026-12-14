@@ -1,12 +1,13 @@
 import { b64urlBytes, equalBytes } from '../encoding.js';
 import { generateSigningKeyPair, pairingCode, type SigningKeyPair } from '../keys.js';
-import { CloudClientSession, type AppMessage, type ClientMode } from '../channel.js';
-import { mergeLogs, parseLogEntry, signLogEntry, type LogEntry, type LogTarget } from '../revocation-log.js';
-import { advanceLedger, effectiveHashOf } from './client-ledger.js';
-import { pullAuditPages } from './audit-pull.js';
+import { CloudClientSession, type AppMessage, type ClientCaps, type ClientMode, type HostFeatures } from '../channel.js';
+import { KNOWN_LOG_KINDS, mergeLogs, parseLogEntry, signLogEntry, type LogEntry, type LogTarget } from '../revocation-log.js';
+import { APPROVAL_KINDS } from '../approvals.js';
+import { advanceLedger, attestHost, effectiveHashOf, syncLog, takeSynced } from './client-ledger.js';
+import { continueAudit, type AuditResult } from './audit-pull.js';
 import { catchUp, type CatchUpResult } from './client-journal.js';
-import { dropStaleApprovals, flushLogOutbox, HostRefusal, sendQueued } from './client-outbox.js';
-import { signAttestation, verifyHostStatement } from '../statements.js';
+import { flushLogOutbox, HostRefusal, MemorySecretSource, replayOutbox, type SecretSource } from './client-outbox.js';
+import { verifyHostStatement } from '../statements.js';
 import type { CloudClientState } from './client-state.js';
 
 /**
@@ -20,12 +21,15 @@ import type { CloudClientState } from './client-state.js';
  */
 
 export type { CloudClientEvent, CloudClientOptions, WebSocketLike } from './client-types.js';
-import type { CloudClientEvent, CloudClientOptions, WebSocketLike } from './client-types.js';
+import { parseRelayJson, type CloudClientEvent, type CloudClientOptions, type WebSocketLike } from './client-types.js';
 
 type Waiter = { types: string[]; resolve: (msg: AppMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
 type RelayWaiter = { type: string; resolve: (msg: Record<string, unknown>) => void; timer: ReturnType<typeof setTimeout> };
 
 export class CloudClientError extends Error {}
+
+/** §19.1 R6: what this client library speaks. */
+export const CLIENT_CAPS: ClientCaps = { proto: 1, ops: ['push', 'approval'], approvalKinds: [...APPROVAL_KINDS], logKinds: [...KNOWN_LOG_KINDS], journal: 1 };
 
 function sameKey(a: string, b: string | undefined): boolean {
   const left = b64urlBytes(a, 32);
@@ -49,8 +53,12 @@ export class CloudClient {
   lockStatement: Record<string, unknown> | null = null;
   /** What the relay refused in the last outbox flush (empty when it did not answer). */
   lastRefused: { id: string; reason: string }[] = [];
-  /** Set by catch-up while journal pages stream in (client-journal.ts). */
+  /** Set by catch-up while journal frames stream in (client-journal.ts). */
   journalPage: ((message: AppMessage) => void) | null = null;
+  /** What the host said it speaks in its signed `ready` (§19.1 R6); null for an older host. */
+  features: HostFeatures | null = null;
+  readonly secrets: SecretSource;
+  onTransmit?: (opId: string, phase: 'saved' | 'written') => void;
   readonly now: () => number;
 
   constructor(private readonly opts: CloudClientOptions) {
@@ -60,8 +68,31 @@ export class CloudClient {
       this.state.device = generateSigningKeyPair();
       this.save();
     }
-    // An approval that expired while this device was closed is dropped now, with its note (§18.3).
-    dropStaleApprovals(this, null);
+    this.secrets = opts.secrets ?? new MemorySecretSource();
+  }
+
+  /** What this client negotiates (§19.1 R6); null when playing a client from before R6. */
+  get caps(): ClientCaps | null {
+    return this.opts.caps === false ? null : (this.opts.caps ?? CLIENT_CAPS);
+  }
+
+  /** An audit chain break waits for the person's decision: only log sync, attestation, Lock and status run. */
+  get restricted(): boolean {
+    return this.state.auditBreak !== null;
+  }
+
+  /** Send with no reply expected (journal frames answer through {@link journalPage}). */
+  send(message: Record<string, unknown>): void {
+    if (!this.session || !this.role) throw new CloudClientError('no open session');
+    this.sendRelay({ type: 'cloud_frame', frame: this.session.seal(message) });
+  }
+
+  /** Leave this channel after a frame that does not verify. */
+  abandon(reason: string): void {
+    this.note('session-closed', { reason });
+    this.sendRelay({ type: 'cloud_detach' });
+    this.attached = false;
+    this.endSession(reason);
   }
 
   emit(event: CloudClientEvent): void {
@@ -92,7 +123,7 @@ export class CloudClient {
       });
       ws.addEventListener('message', (event) => {
         if (this.ws !== ws) return;
-        const msg = this.parse(event.data);
+        const msg = parseRelayJson(event.data);
         if (!msg) return;
         if (msg.type === 'cloud_attached') {
           clearTimeout(timer);
@@ -124,15 +155,6 @@ export class CloudClient {
     this.ws = null;
     this.attached = false;
     this.endSession('closed');
-  }
-
-  private parse(data: unknown): Record<string, unknown> | null {
-    try {
-      const value = JSON.parse(String(data)) as unknown;
-      return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-    } catch {
-      return null;
-    }
   }
 
   sendRelay(msg: Record<string, unknown>): boolean {
@@ -195,6 +217,7 @@ export class CloudClient {
     this.role = null;
     this.sessionOpen?.reject(new CloudClientError(reason));
     this.sessionOpen = null;
+    this.journalPage?.({ type: 'closed', reason });
     for (const w of this.waiters.splice(0)) {
       clearTimeout(w.timer);
       w.reject(new CloudClientError(reason));
@@ -202,10 +225,7 @@ export class CloudClient {
     this.opts.onEvent?.({ kind: 'session-closed', reason });
   }
 
-  /**
-   * Owner mode is for the first approval only. Once this device's own
-   * `owner-bound` entry is in its log, it is the enrolled owner.
-   */
+  /** Owner mode is for the first approval only; with its own `owner-bound` logged, this device is the enrolled owner. */
   get mode(): ClientMode {
     if (this.opts.mode !== 'owner') return this.opts.mode;
     const me = this.device.publicKey;
@@ -257,6 +277,7 @@ export class CloudClient {
       mode,
       ...(this.opts.ownerSecret ? { ownerSecret: this.opts.ownerSecret } : {}),
       acceptHostKey: (key) => (mode === 'owner' ? sameKey(key, this.opts.execKey) : sameKey(key, this.state.pinnedHostKey ?? undefined)),
+      ...(this.caps ? { caps: this.caps } : {}),
     });
     this.session = session;
     return new Promise((resolve, reject) => {
@@ -297,6 +318,13 @@ export class CloudClient {
       } else if (step.kind === 'open') {
         this.hostKey = step.hostKey;
         this.boot = step.boot;
+        this.features = step.features;
+        // No overlap on proto: only the relay-level Lock works across versions.
+        if (step.features && this.caps && step.features.proto !== this.caps.proto) {
+          this.note('update-needed', { hostProto: step.features.proto });
+          this.abandon('update needed: your cloud host speaks another protocol version');
+          return;
+        }
       } else if (step.kind === 'close') {
         // A dropped or reordered frame: leave this channel, so the next session starts on a new one.
         this.note('session-closed', { reason: step.reason });
@@ -313,7 +341,6 @@ export class CloudClient {
       this.hold = message.hold !== false;
       if (Array.isArray(message.missing)) this.mergeLog(message.missing);
       this.acceptLedgerTail(message.ledgerTail);
-      if (typeof message.boot === 'string') dropStaleApprovals(this, message.boot);
       this.save();
       this.opts.onEvent?.({ kind: 'session-open', role: this.role, hold: this.hold });
       this.sessionOpen?.resolve(message);
@@ -337,8 +364,9 @@ export class CloudClient {
         }
       }
     }
-    if (message.type === 'journal-page') {
-      this.journalPage?.(message);
+    const journalFrame = ['journal-page', 'snapshot-page', 'snapshot-required'].includes(message.type) || (message.type === 'held' && (message.op === 'resume' || message.op === 'snapshot'));
+    if (journalFrame && this.journalPage) {
+      this.journalPage(message);
       return;
     }
     if (message.type === 'synced' && !this.waiters.some((w) => w.types.includes('synced'))) {
@@ -398,39 +426,19 @@ export class CloudClient {
     return flushLogOutbox(this, timeoutMs);
   }
 
-  /** Send the whole log; take what the host has; verify its signed acknowledgement. */
-  async sync(timeoutMs = 10_000): Promise<{ logHash: string; ackIds: string[] }> {
-    const reply = await this.request({ type: 'sync', entries: this.state.log }, ['synced'], timeoutMs);
-    const ackIds = this.takeSynced(reply);
-    return { logHash: String(reply.logHash ?? ''), ackIds };
+  /** Send the whole log; take what the host has; verify its signed acknowledgement (client-ledger.ts). */
+  sync(timeoutMs = 10_000): Promise<{ logHash: string; ackIds: string[] }> {
+    return syncLog(this, timeoutMs);
   }
 
-  /**
-   * A `synced` reply, asked for now or answered late (a host that was frozen
-   * answers after the request timed out): its signed acknowledgement still counts.
-   */
-  private takeSynced(reply: AppMessage): string[] {
-    if (Array.isArray(reply.missing)) this.mergeLog(reply.missing);
-    const ack = this.hostKey ? verifyHostStatement(this.hostKey, reply.ack) : null;
-    const ackIds = ack && ack.kind === 'log-ack' && ack.boot === this.boot ? ack.ids : [];
-    this.state.hostAcked = [...new Set([...this.state.hostAcked, ...ackIds])];
-    this.hold = reply.hold !== false;
-    this.save();
-    return ackIds;
+  /** A `synced` reply, asked for now or answered late: its signed acknowledgement still counts. */
+  takeSynced(reply: AppMessage): string[] {
+    return takeSynced(this, reply);
   }
 
   /** Sync, then attest freshness for this boot (the host leaves hold). */
-  async attest(): Promise<boolean> {
-    const synced = await this.sync();
-    const mine = this.effectiveHash();
-    if (synced.logHash !== mine) return false;
-    const head = this.state.ledgerHead ?? { seq: 0, head: 'genesis' };
-    const body = { host: this.hostKey!, boot: this.boot!, logHash: mine, ledgerSeq: head.seq, ledgerHead: head.head };
-    const reply = await this.request({ type: 'attest', logHash: mine, ledgerSeq: head.seq, ledgerHead: head.head, sig: signAttestation(this.device.secretKey, body) }, ['attested']);
-    this.acceptLedgerTail(reply.ledgerTail);
-    this.hold = false;
-    this.save();
-    return true;
+  attest(): Promise<boolean> {
+    return attestHost(this);
   }
 
   /** Ask the relay to forget the cloud device for a stored `lock` entry (Lock's relay half). */
@@ -441,7 +449,7 @@ export class CloudClient {
   }
 
   /** See client-ledger.ts: the checkpoint only moves forward, along the pinned host's signed chain. */
-  private acceptLedgerTail(tail: unknown): void {
+  acceptLedgerTail(tail: unknown): void {
     if (advanceLedger(this.state, tail, this.hostKey ?? this.state.pinnedHostKey)) this.save();
   }
 
@@ -452,9 +460,8 @@ export class CloudClient {
   private resuming: Promise<void> | null = null;
 
   /**
-   * Attach, store queued log entries on the relay, open a session, catch up
-   * from the journal cursor (the session's first operation, §18.2), sync,
-   * attest if the host is in hold, then send queued operations.
+   * The reconnect order (§19.1 R1): handshake with capabilities; log merge;
+   * attest if in hold; audit; journal; and only then the outbox.
    */
   resume(): Promise<void> {
     this.resuming ??= (async () => {
@@ -462,10 +469,12 @@ export class CloudClient {
         await this.reattach();
         await this.flushOutbox();
         if (!this.role) await this.openSession();
-        await this.catchUp();
         await this.sync();
         if (this.hold) await this.attest();
-        await sendQueued(this);
+        await this.continueAudit();
+        if (this.restricted) return;
+        if (this.features?.journal) await this.catchUp();
+        await replayOutbox(this);
       } finally {
         this.resuming = null;
       }
@@ -473,15 +482,13 @@ export class CloudClient {
     return this.resuming;
   }
 
-  /** §18.2: pages after this device's cursor, or the snapshot. */
-  catchUp(timeoutMs?: number): Promise<CatchUpResult> {
+  /** Step 5: pages after this device's cursor, or the snapshot. */
+  catchUp(timeoutMs?: number): Promise<CatchUpResult | { path: 'held' }> {
     return catchUp(this, timeoutMs);
   }
 
-  /** The paged audit pull: the snapshot path, and a check on demand. */
-  async pullAudit(): Promise<{ ok: boolean; added: number; breakAt?: number }> {
-    const result = await pullAuditPages(this);
-    this.save();
-    return result;
+  /** Step 4: the audit chain from this copy's tip (gap, break, or new entries). */
+  continueAudit(timeoutMs?: number): Promise<AuditResult> {
+    return continueAudit(this, timeoutMs);
   }
 }

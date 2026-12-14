@@ -1,0 +1,61 @@
+import type { AppMessage } from '../channel.js';
+import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { admission, admissionKindOf } from './host-admission.js';
+import { handleAuditOp } from './host-audit-ops.js';
+import { handleJournalOp } from './host-journal-ops.js';
+import { handleOp, handleOpStatus } from './host-op-ops.js';
+import { handleClientOp } from './host-ops.js';
+
+/**
+ * Every message inside a session asks admission first (§19.1 R4), then goes
+ * to its handler. In hold, steps 5–6 of the reconnect order (journal and
+ * operations) get `{type: "held"}`; any other denial is an error naming the
+ * reason. An operation needs a session that negotiated `proto` (R6): the
+ * owner Mac's first session after the commit, too, before any push.
+ */
+export function dispatch(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
+  const kind = admissionKindOf(message.type);
+  const decision = admission(host.hostState, kind);
+  if (!decision.allow) {
+    if (host.hostState === 'hold' && (kind === 'resume' || kind === 'op' || kind === 'op-status')) {
+      host.reply(channel, { type: 'held', op: message.type, ...(message.opId ? { opId: message.opId } : {}), retryAfter: decision.retryAfter ?? 30 });
+      return;
+    }
+    host.audit('op-refused', { op: message.type, client: row.client, reason: decision.reason });
+    host.reply(channel, { type: 'error', op: message.type, message: decision.reason });
+    return;
+  }
+  if (row.role === 'binding' && kind !== 'pairing') {
+    host.reply(channel, { type: 'error', op: message.type, message: 'only the owner binding runs before approval' });
+    return;
+  }
+  const negotiated = row.session.caps?.proto === 1;
+  if ((kind === 'op' || kind === 'resume') && !negotiated) {
+    host.reply(channel, { type: 'error', op: message.type, message: 'update needed: this device did not negotiate the protocol' });
+    return;
+  }
+  const run = () => {
+    switch (kind) {
+      case 'audit':
+        return handleAuditOp(host, channel, row, message);
+      case 'resume':
+        return handleJournalOp(host, channel, row, message);
+      case 'op':
+        return handleOp(host, channel, row, message);
+      case 'op-status':
+        return handleOpStatus(host, channel, message);
+      default:
+        return handleClientOp(host, channel, row, message);
+    }
+  };
+  const fail = (err: unknown) => {
+    host.say(`op ${message.type} failed: ${err instanceof Error ? err.message : String(err)}`);
+    host.reply(channel, { type: 'error', op: message.type, message: 'operation failed' });
+  };
+  try {
+    const done = run() as unknown;
+    if (done instanceof Promise) done.catch(fail);
+  } catch (err) {
+    fail(err);
+  }
+}

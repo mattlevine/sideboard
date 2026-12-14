@@ -2,7 +2,9 @@ import { signOwnerBound, type LogEntry } from '../revocation-log.js';
 import { verifyHostStatement } from '../statements.js';
 import { revokeState, type LockResult, type RevokeState } from './client-state.js';
 import { CloudClient, CloudClientError } from './cloud-client.js';
-import { QueuedError, runOp } from './client-outbox.js';
+import { enqueue, MemorySecretSource, QueuedError, RestrictedError, sendOp } from './client-outbox.js';
+import { makeApproval, signApproval, type ApprovalAsk, type ApprovalDecision } from '../approvals.js';
+import type { OpView, SecretRef } from './client-state.js';
 
 /**
  * The person's actions, built on {@link CloudClient}
@@ -34,12 +36,12 @@ export type ApproveResult =
  *    the CLI unsets the Fly secret only after this);
  * 4. the host confirms the commit on the relay and binds;
  * 5. this Mac attests (the host leaves hold) and pushes the chosen items once.
- *    That push is an approval: queued with this boot and a 10-minute expiry,
- *    and never sent after either (§18.3).
+ *    That push is an operation with a receipt (§19.1 R2), stored as
+ *    references to the Mac's vault, never values.
  */
 export async function approveCloudHost(
   client: CloudClient,
-  input: { ownerSecret: string; items: PushItem[]; onCommitted: (entry: LogEntry) => void },
+  input: { ownerSecret: string; items: PushItem[] | { refs: SecretRef[] }; onCommitted: (entry: LogEntry) => void },
 ): Promise<ApproveResult> {
   if (client.role !== 'binding') throw new CloudClientError('open an owner session first');
   await client.request({ type: 'bind' }, ['bind-provisional']);
@@ -76,8 +78,8 @@ export async function approveCloudHost(
   if (bound.type === 'claimed') return { ok: false, reason: 'claimed', message: 'Your cloud host was claimed by another device' };
   client.role = 'owner';
   await client.attest();
-  if (input.items.length === 0) return { ok: true, ownerBound: entry, stored: [], refused: [] };
-  const pushed = await pushSecrets(client, input.items, { approval: true });
+  if ((Array.isArray(input.items) ? input.items : input.items.refs).length === 0) return { ok: true, ownerBound: entry, stored: [], refused: [] };
+  const pushed = await pushSecrets(client, input.items);
   return { ok: true, ownerBound: entry, ...pushed };
 }
 
@@ -92,27 +94,66 @@ export async function resumeSession(client: CloudClient): Promise<{ hold: boolea
   return { hold: client.hold };
 }
 
+export type PushResult = { stored: string[]; refused: { id: string; reason: string }[]; queued?: string; reason?: string; view?: OpView };
+
 /**
- * Push vault items. The push goes through the outbox with a `sendId`: if no
- * answer comes, it stays queued (`queued` is its send id), is sent again on
- * reconnect, and the host stores it once.
+ * Push vault items as one operation (§19.1 R2). The outbox keeps references
+ * (`refs`, or items held only in memory), never values; the payload is rebuilt
+ * at send time. Without an answer it stays queued (`queued` is its `opId`),
+ * goes again at the next reconnect, and the host's receipt makes it run once.
  */
-export async function pushSecrets(
-  client: CloudClient,
-  items: PushItem[],
-  opts: { approval?: boolean; timeoutMs?: number } = {},
-): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string; reason?: string }> {
-  let reply;
+export async function pushSecrets(client: CloudClient, items: PushItem[] | { refs: SecretRef[] }, opts: { timeoutMs?: number } = {}): Promise<PushResult> {
+  if (client.restricted) throw new RestrictedError();
+  let refs: SecretRef[];
+  if (Array.isArray(items)) {
+    if (!(client.secrets instanceof MemorySecretSource)) throw new CloudClientError('push references from the protected store, not values');
+    refs = items.map((item) => (client.secrets as MemorySecretSource).put(item));
+  } else refs = items.refs;
+  const item = enqueue(client, 'push', { refs });
   try {
-    reply = await runOp(client, { type: 'push', items }, ['pushed'], opts);
+    const done = await sendOp(client, item, opts.timeoutMs);
+    const outcome = done.outcome ?? {};
+    if (done.view !== 'applied') return { stored: [], refused: [], view: done.view, ...(done.note ? { reason: done.note } : {}) };
+    return {
+      stored: Array.isArray(outcome.stored) ? (outcome.stored as string[]) : [],
+      refused: Array.isArray(outcome.refused) ? (outcome.refused as { id: string; reason: string }[]) : [],
+      view: 'applied',
+    };
   } catch (err) {
-    if (err instanceof QueuedError) return { stored: [], refused: [], queued: err.sendId, reason: err.reason };
+    if (err instanceof QueuedError) return { stored: [], refused: [], queued: err.opId, reason: err.reason };
     throw err;
   }
-  return {
-    stored: Array.isArray(reply.stored) ? (reply.stored as string[]) : [],
-    refused: Array.isArray(reply.refused) ? (reply.refused as { id: string; reason: string }[]) : [],
-  };
+}
+
+/**
+ * Answer one of the stack's cards (§19.1 R2, R5): the person's decision,
+ * signed once with this device's key over the exact card, bound to the
+ * host's current boot with a 10-minute expiry. The signed answer is the
+ * operation (its nonce is the `opId`). It may go again only as the same
+ * signature; it is never signed again without the person.
+ */
+export async function answerCard(
+  client: CloudClient,
+  askId: string,
+  decision: ApprovalDecision,
+  opts: { timeoutMs?: number } = {},
+): Promise<{ opId: string; view: OpView | 'queued'; outcome?: Record<string, unknown> }> {
+  if (client.restricted) throw new RestrictedError();
+  const card = client.state.cards.find((c) => c.askId === askId && !c.resolvedBy);
+  if (!card || !client.hostKey || !client.boot) throw new CloudClientError('no open card with that id in this session');
+  // R6: a card of a kind this device cannot sign is information only.
+  if (!client.caps?.approvalKinds.includes(card.kind)) throw new CloudClientError('Answer on a device with the latest app');
+  const ask = { kind: card.kind, askId: card.askId, ...card.fields } as ApprovalAsk;
+  const payload = makeApproval({ ask, host: client.hostKey, boot: client.boot, decision, now: client.now() });
+  const signed = signApproval(client.device.secretKey, payload);
+  const item = enqueue(client, 'approval', signed as unknown as Record<string, unknown>, { opId: payload.nonce });
+  try {
+    const done = await sendOp(client, item, opts.timeoutMs);
+    return { opId: payload.nonce, view: done.view, ...(done.outcome ? { outcome: done.outcome } : {}) };
+  } catch (err) {
+    if (err instanceof QueuedError) return { opId: payload.nonce, view: 'queued' };
+    throw err;
+  }
 }
 
 /**

@@ -1,10 +1,9 @@
 import type { AppMessage } from '../channel.js';
 import { effectiveLogHash, parseLogEntry, type LogEntry, type LogState } from '../revocation-log.js';
-import { auditBreakIndex } from '../audit-log.js';
 import { ledgerHasHead, ledgerTailFrom, type Ledger } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
 import { signHostStatement, verifyAttestation, type LockConfirm } from '../statements.js';
-import type { CloudHostStore, VaultItem } from './host-store.js';
+import type { CloudHostStore } from './host-store.js';
 import type { Binding, HostSessionRow } from './cloud-host.js';
 
 /**
@@ -14,8 +13,10 @@ import type { Binding, HostSessionRow } from './cloud-host.js';
  *
  * - `binding` (owner secret proven, owner not yet committed): `bind`,
  *   `bind-commit`. Nothing else, so a provisional binding serves nothing.
- * - `client` (enrolled): `status`, `sync`, `attest`, `audit`, `lock`; the owner
- *   also `push`. While in hold, nothing that releases or accepts a secret runs.
+ * - `client` (enrolled): `status`, `sync`, `attest`, `lock` here; `audit` in
+ *   host-audit-ops.ts, the journal in host-journal-ops.ts, and operations
+ *   (`push`, answers to cards) in host-op-ops.ts. Admission (host-dispatch.ts)
+ *   decides first what may run in the host's state.
  */
 
 export type HostOpContext = {
@@ -43,25 +44,6 @@ export type HostOpContext = {
   leaveHold(client: string): void;
   lockNow(): Omit<LockConfirm, 'sig'>;
 };
-
-const MAX_PUSH = 500;
-export const AUDIT_PAGE = 500;
-const MAX_VALUE = 64 * 1024;
-const KINDS = new Set<VaultItem['kind']>(['env', 'cli', 'connector', 'mcp', 'harness']);
-
-function parseItem(raw: unknown): VaultItem | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>;
-  const str = (v: unknown, max: number) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : null);
-  const id = str(r.id, 300);
-  const name = str(r.name, 200);
-  const value = str(r.value, MAX_VALUE);
-  const project = typeof r.project === 'string' && r.project.length <= 1024 ? r.project : null;
-  const version = typeof r.version === 'number' && Number.isSafeInteger(r.version) && r.version >= 1 ? r.version : null;
-  if (!id || !name || !value || project === null || version === null) return null;
-  if (typeof r.kind !== 'string' || !KINDS.has(r.kind as VaultItem['kind'])) return null;
-  return { id, name, value, project, version, kind: r.kind as VaultItem['kind'], cloudOnly: r.cloudOnly === true };
-}
 
 function statusOf(ctx: HostOpContext): Record<string, unknown> {
   const vault = ctx.locked ? { items: [] } : ctx.store.vault();
@@ -166,52 +148,6 @@ export async function handleClientOp(ctx: HostOpContext, channel: string, row: H
       if (head.seq > 0 && !ledgerHasHead(ctx.ledger, head)) return refuse('this host is behind your ledger head');
       ctx.leaveHold(row.client!);
       ctx.reply(channel, { type: 'attested', hold: false, ledger: { seq: ctx.ledger.seq, head: ctx.ledger.head }, ledgerTail: ledgerTailFrom(ctx.ledger, row.ledgerHead) });
-      return;
-    }
-    case 'audit': {
-      // Paged. The head and the host's own chain check let a client tell a short page from a cut log.
-      const since = typeof message.since === 'number' ? message.since : 0;
-      const all = ctx.store.audit();
-      const last = all[all.length - 1];
-      ctx.reply(channel, {
-        type: 'audit',
-        entries: all.filter((e) => e.seq > since).slice(0, AUDIT_PAGE),
-        head: last ? { seq: last.seq, hash: last.hash } : null,
-        breakAt: auditBreakIndex(all),
-      });
-      return;
-    }
-    case 'push': {
-      if (row.client !== ctx.state.owner) return refuse('only the owner Mac pushes secrets');
-      if (ctx.hold) return refuse('in hold until a client attests');
-      const raws = Array.isArray(message.items) ? message.items.slice(0, MAX_PUSH) : [];
-      const vault = ctx.store.vault();
-      const stored: string[] = [];
-      const refused: { id: string; reason: string }[] = [];
-      const revoked = new Set(ctx.state.revoked);
-      for (const raw of raws) {
-        const item = parseItem(raw);
-        if (!item) {
-          refused.push({ id: String((raw as { id?: unknown })?.id ?? ''), reason: 'invalid item' });
-          continue;
-        }
-        if (revoked.has(`${item.id}@${item.version}`)) {
-          refused.push({ id: item.id, reason: 'that version is revoked' });
-          continue;
-        }
-        const at = vault.items.findIndex((v) => v.id === item.id);
-        if (at >= 0 && vault.items[at]!.version >= item.version) {
-          refused.push({ id: item.id, reason: 'not newer than the stored version' });
-          continue;
-        }
-        if (at >= 0) vault.items[at] = item;
-        else vault.items.push(item);
-        stored.push(item.id);
-        ctx.audit('secret-pushed', { id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version });
-      }
-      if (stored.length > 0) ctx.store.saveVault(vault);
-      for (const r of refused) ctx.audit('push-refused', { id: r.id, reason: r.reason });
-      ctx.reply(channel, { type: 'pushed', stored, refused });
       return;
     }
     case 'lock': {

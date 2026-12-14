@@ -1,66 +1,90 @@
 import { appendFileSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { canonicalJson, utf8 } from '../encoding.js';
+import { canonicalJson, toB64url, utf8 } from '../encoding.js';
+import { journalHash, type JournalEntry } from '../op-envelope.js';
+import { cloudRandomBytes } from '../keys.js';
 
 /**
  * The cloud host's event journal (docs/system/self-hosted-cloud.md §18.2,
- * §19.1 R1): one append-only feed with a strictly increasing `seq` for this
- * host identity. Clients keep a cursor (the last `seq` they applied) and catch
- * up from it at the start of every session, inside the E2E channel.
+ * §19.1 R1): one append-only, hash-chained feed.
  *
- * S1 writes what S1 has:
- * - `log`: ids of revocation-log entries the host merged (pointers; `sync` carries the entries);
- * - `audit`: an audit entry itself (names and outcomes only, never a value);
- * - `ask` / `ask-resolved`: the stack's own cards (in S1, "Approve your cloud host");
- * - `owner`: ownership changes (the binding).
- * S2 adds workspace events; S3b connector grants.
+ * - `gen`: 128 random bits, drawn when the journal is created. A new host
+ *   identity always means a new journal, so a new generation.
+ * - `seq` ≥ 1 within `gen`; `id` = `host:<gen>:<seq>` (S2's workspace entries
+ *   bring their own source ids).
+ * - `hash = H(canonicalJson({gen, seq, id, kind, at, body, prevHash}))`, with
+ *   `prevHash` "" for the first entry of a generation.
  *
- * Retention: 14 days or 50,000 entries, whichever keeps more. The low-water
- * mark is the oldest `seq` still held; a cursor below it gets `snapshot-required`.
+ * A client's cursor is `(gen, seq, hash)`. The host continues only from an
+ * entry it holds with that exact hash, or from the entry just before the
+ * oldest retained one when the hash equals that entry's `prevHash`. A volume
+ * restored to an earlier point that has since written different entries
+ * therefore never serves a stale cursor.
+ *
+ * S1 kinds: `owner`, `ask`, `ask-resolved` (the stack's own cards), and
+ * pointers: `log` (entry ids) and `audit` (the audit seq). The revocation log
+ * and the audit chain never depend on the journal.
+ *
+ * Retention: 14 days or 50,000 entries, whichever keeps more.
  */
 
-export type JournalKind = 'log' | 'audit' | 'ask' | 'ask-resolved' | 'owner';
+export type JournalKind = 'owner' | 'ask' | 'ask-resolved' | 'log' | 'audit';
 
-export type JournalEntry = {
-  seq: number;
-  time: number;
-  kind: JournalKind;
-  data: Record<string, unknown>;
-};
+export type { JournalEntry } from '../op-envelope.js';
+
+export type Cursor = { gen: string; seq: number; hash: string };
 
 export const JOURNAL_KEEP_ENTRIES = 50_000;
 export const JOURNAL_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
-/** §18.6: a catch-up frame holds at most 500 entries or 256 KB. */
-export const JOURNAL_PAGE_ENTRIES = 500;
-export const JOURNAL_PAGE_BYTES = 256 * 1024;
+/** §18.7: a catch-up or snapshot frame holds at most 500 items or 256 KB. */
+export const PAGE_ITEMS = 500;
+export const PAGE_BYTES = 256 * 1024;
 
 const FILE = 'journal.jsonl';
-/** The low-water mark and each client's acknowledged `seq`. */
 const META = 'journal-meta.json';
 
-export type JournalPage = { entries: JournalEntry[]; to: number };
 type Acks = Record<string, { seq: number; time: number }>;
+type Meta = { gen: string; head: Cursor | null; acks: Acks };
+
+export { journalHash };
+
+/** Split items into pages of at most 500 items and 256 KB (one item always fits, whatever its size). */
+export function pageItems<T>(items: readonly T[]): T[][] {
+  const pages: T[][] = [];
+  let page: T[] = [];
+  let bytes = 0;
+  for (const item of items) {
+    const size = utf8(canonicalJson(item)).length;
+    if (page.length > 0 && (page.length >= PAGE_ITEMS || bytes + size > PAGE_BYTES)) {
+      pages.push(page);
+      page = [];
+      bytes = 0;
+    }
+    page.push(item);
+    bytes += size;
+  }
+  if (page.length > 0) pages.push(page);
+  return pages;
+}
+
+export type ResumeCheck = { ok: true; after: number } | { ok: false; reason: 'unknown-gen' | 'hash-mismatch' | 'below-retention' | 'first-sync' };
 
 export class HostJournal {
   private entries: JournalEntry[];
-  private acks: Acks = {};
-  /** Highest `seq` dropped by retention; kept so `seq` never repeats, even with every entry trimmed. */
-  private trimmedTo = 0;
+  private meta: Meta;
 
   constructor(
     private readonly dir: string,
     private readonly now: () => number,
   ) {
     this.entries = HostJournal.read(join(dir, FILE));
-    if (existsSync(join(dir, META))) {
-      const meta = JSON.parse(readFileSync(join(dir, META), 'utf8')) as { trimmedTo?: number; acks?: Acks };
-      this.trimmedTo = typeof meta.trimmedTo === 'number' ? meta.trimmedTo : 0;
-      this.acks = meta.acks ?? {};
-    }
-  }
-
-  private saveMeta(): void {
-    writeFileSync(join(this.dir, META), `${JSON.stringify({ trimmedTo: this.trimmedTo, acks: this.acks })}\n`, { mode: 0o600 });
+    const saved = existsSync(join(dir, META)) ? (JSON.parse(readFileSync(join(dir, META), 'utf8')) as Partial<Meta>) : null;
+    const gen = this.entries[0]?.gen ?? saved?.gen ?? toB64url(cloudRandomBytes(16));
+    // The head survives a retention that dropped every entry, so `seq` never repeats in a generation.
+    const last = this.entries[this.entries.length - 1];
+    const head = last ? { gen, seq: last.seq, hash: last.hash } : (saved?.head ?? null);
+    this.meta = { gen, head, acks: saved?.acks ?? {} };
+    if (!saved) this.saveMeta();
   }
 
   private static read(path: string): JournalEntry[] {
@@ -70,50 +94,62 @@ export class HostJournal {
       if (!line.trim()) continue;
       try {
         const e = JSON.parse(line) as JournalEntry;
-        // A torn last line after a crash is skipped; seq stays strictly increasing.
-        if (typeof e.seq === 'number' && (out.length === 0 || e.seq > out[out.length - 1]!.seq)) out.push(e);
+        const prev = out[out.length - 1];
+        // A torn last line after a crash, or anything that does not chain, ends the readable journal.
+        if (e.hash !== journalHash(e) || (prev && (e.seq !== prev.seq + 1 || e.prevHash !== prev.hash || e.gen !== prev.gen))) break;
+        out.push(e);
       } catch {
-        // skip
+        break;
       }
     }
     return out;
   }
 
-  /** The newest `seq` (0 when empty). */
-  get head(): number {
-    return this.entries[this.entries.length - 1]?.seq ?? this.low - 1;
+  private saveMeta(): void {
+    writeFileSync(join(this.dir, META), `${JSON.stringify(this.meta)}\n`, { mode: 0o600 });
   }
 
-  /** The oldest `seq` still held. A client whose cursor is below `low - 1` needs a snapshot. */
-  get low(): number {
-    return this.entries[0]?.seq ?? this.trimmedTo + 1;
+  get gen(): string {
+    return this.meta.gen;
   }
 
-  append(kind: JournalKind, data: Record<string, unknown>): JournalEntry {
-    const entry: JournalEntry = { seq: this.head + 1, time: this.now(), kind, data };
-    this.entries.push(entry);
+  /** The newest entry, or null in a journal that never had one. */
+  get head(): Cursor | null {
+    return this.meta.head;
+  }
+
+  /** The oldest retained entry. */
+  get oldest(): JournalEntry | null {
+    return this.entries[0] ?? null;
+  }
+
+  /** Every append happens here, synchronously: this is the append lock a snapshot is taken under. */
+  append(kind: JournalKind, body: Record<string, unknown>): JournalEntry {
+    const prev = this.meta.head;
+    const seq = (prev?.seq ?? 0) + 1;
+    const draft = { gen: this.meta.gen, seq, id: `host:${this.meta.gen}:${seq}`, kind, at: this.now(), body, prevHash: prev?.hash ?? '' };
+    const entry: JournalEntry = { ...draft, hash: journalHash(draft) };
     appendFileSync(join(this.dir, FILE), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    this.entries.push(entry);
+    this.meta.head = { gen: entry.gen, seq: entry.seq, hash: entry.hash };
+    this.saveMeta();
     if (this.entries.length > JOURNAL_KEEP_ENTRIES) this.trim();
     return entry;
   }
 
-  /** Drop entries past both limits (older than 14 days and beyond the newest 50,000). */
   private trim(): void {
     const cutoff = this.now() - JOURNAL_KEEP_MS;
     let drop = 0;
-    while (this.entries.length - drop > JOURNAL_KEEP_ENTRIES && this.entries[drop]!.time < cutoff) drop++;
-    if (drop > 0) this.truncateBefore(this.entries[drop]!.seq);
+    while (this.entries.length - drop > JOURNAL_KEEP_ENTRIES && this.entries[drop]!.at < cutoff) drop++;
+    if (drop > 0) this.dropBefore(this.entries[drop]!.seq);
   }
 
-  /** Move the low-water mark to `seq` (retention, and the tests for the snapshot path). */
-  truncateBefore(seq: number): void {
-    const kept = this.entries.filter((e) => e.seq >= seq);
-    this.trimmedTo = Math.max(this.trimmedTo, seq - 1);
-    this.entries = kept;
-    this.saveMeta();
+  /** Drop entries below `seq` (retention; tests move the boundary directly). */
+  dropBefore(seq: number): void {
+    this.entries = this.entries.filter((e) => e.seq >= seq);
     const path = join(this.dir, FILE);
     const tmp = `${path}.tmp-${process.pid}`;
-    writeFileSync(tmp, kept.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
+    writeFileSync(tmp, this.entries.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
     const fd = openSync(tmp, 'r');
     try {
       fsyncSync(fd);
@@ -123,38 +159,42 @@ export class HostJournal {
     renameSync(tmp, path);
   }
 
-  /** True when entries after `cursor` are all still held. */
-  covers(cursor: number): boolean {
-    return cursor >= this.low - 1 && cursor <= this.head;
+  /** R1's resume rule. */
+  check(cursor: Cursor | null): ResumeCheck {
+    if (!cursor) return { ok: false, reason: 'first-sync' };
+    if (cursor.gen !== this.meta.gen) return { ok: false, reason: 'unknown-gen' };
+    const head = this.meta.head;
+    if (head && cursor.seq === head.seq) return cursor.hash === head.hash ? { ok: true, after: cursor.seq } : { ok: false, reason: 'hash-mismatch' };
+    const held = this.entries.find((e) => e.seq === cursor.seq);
+    if (held) return held.hash === cursor.hash ? { ok: true, after: cursor.seq } : { ok: false, reason: 'hash-mismatch' };
+    const oldest = this.entries[0];
+    if (oldest && cursor.seq === oldest.seq - 1) return cursor.hash === oldest.prevHash ? { ok: true, after: cursor.seq } : { ok: false, reason: 'hash-mismatch' };
+    // Past the head (a host rolled back behind the client) is a mismatch too: never serve a stale position.
+    return { ok: false, reason: head && cursor.seq > head.seq ? 'hash-mismatch' : 'below-retention' };
   }
 
-  /** The page after `cursor`: at most 500 entries and 256 KB (one entry always fits, whatever its size). */
-  page(cursor: number): JournalPage {
-    const out: JournalEntry[] = [];
-    let bytes = 0;
-    for (const e of this.entries) {
-      if (e.seq <= cursor) continue;
-      const size = utf8(canonicalJson(e)).length;
-      if (out.length > 0 && (out.length >= JOURNAL_PAGE_ENTRIES || bytes + size > JOURNAL_PAGE_BYTES)) break;
-      out.push(e);
-      bytes += size;
-    }
-    return { entries: out, to: out[out.length - 1]?.seq ?? cursor };
+  /** Entries after `seq`, one page. */
+  after(seq: number): JournalEntry[] {
+    const rest = this.entries.filter((e) => e.seq > seq);
+    return pageItems(rest)[0] ?? [];
   }
 
-  /** Open cards: `ask` entries with no `ask-resolved` for the same card. */
+  /** Open cards as of now (call it inside the same synchronous step as reading `head`). */
   openAsks(): JournalEntry[] {
-    const resolved = new Set(this.entries.filter((e) => e.kind === 'ask-resolved').map((e) => e.data.card));
-    return this.entries.filter((e) => e.kind === 'ask' && !resolved.has(e.data.card));
+    const resolved = new Map<unknown, number>();
+    for (const e of this.entries) if (e.kind === 'ask-resolved') resolved.set(e.body.askId, e.seq);
+    const latest = new Map<unknown, JournalEntry>();
+    for (const e of this.entries) if (e.kind === 'ask') latest.set(e.body.askId, e);
+    return [...latest.values()].filter((e) => (resolved.get(e.body.askId) ?? 0) < e.seq);
   }
 
   /** Each client's last acknowledged `seq`: for status only ("last synced"); it never trims the journal. */
   ack(client: string, seq: number): void {
-    this.acks[client] = { seq, time: this.now() };
+    this.meta.acks[client] = { seq, time: this.now() };
     this.saveMeta();
   }
 
-  acked(): Record<string, { seq: number; time: number }> {
-    return { ...this.acks };
+  acked(): Acks {
+    return { ...this.meta.acks };
   }
 }

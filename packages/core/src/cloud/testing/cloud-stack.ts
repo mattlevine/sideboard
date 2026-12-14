@@ -1,3 +1,4 @@
+import type { HostFeatures } from '../channel.js';
 import { randomBytes } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -55,7 +56,7 @@ export type CloudStack = {
   host: CloudHost;
   /** What `deploy` reads through Fly exec. */
   execKey(): string;
-  startHost(opts?: { ownerSecret?: string | null; crashAt?: CrashPoint; relayUrl?: string; onCrash?: () => void; journalPageMs?: number }): Promise<CloudHost>;
+  startHost(opts?: { ownerSecret?: string | null; crashAt?: CrashPoint; relayUrl?: string; onCrash?: () => void; journalPageMs?: number; now?: () => number; features?: HostFeatures | null }): Promise<CloudHost>;
   stopHost(): void;
   snapshot(): string;
   restore(snapshotDir: string): void;
@@ -109,6 +110,8 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
         ...(ownerSecret ? { ownerSecret } : {}),
         ...(o.crashAt ? { crashAt: o.crashAt } : {}),
         ...(o.journalPageMs !== undefined ? { journalPageMs: o.journalPageMs } : {}),
+        ...(o.now ? { now: o.now } : {}),
+        ...(o.features !== undefined ? { features: o.features } : {}),
         exit: () => {
           host.stop();
           o.onCrash?.();
@@ -144,6 +147,8 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
         ...(o.onEvent ? { onEvent: o.onEvent } : {}),
         ...(o.autoResume ? { autoResume: true } : {}),
         ...(o.now ? { now: o.now } : {}),
+        ...(o.caps !== undefined ? { caps: o.caps } : {}),
+        ...(o.secrets ? { secrets: o.secrets } : {}),
       });
       clients.push(created);
       return created;

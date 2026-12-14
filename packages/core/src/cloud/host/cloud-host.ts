@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
 import { bootstrapKeyPair, type SigningKeyPair } from '../keys.js';
-import { CloudHostSession, type AppMessage } from '../channel.js';
+import { CloudHostSession } from '../channel.js';
 import { computeLogState, logHash, mergeLogs, parseLogEntry, type LogEntry, type LogState } from '../revocation-log.js';
 import { appendLedger, emptyLedger, ledgerApplied, ledgerFind, mergeLedgers, parseLedgerBlob, type Ledger, type LedgerKind } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
@@ -10,10 +10,14 @@ import { RelayLink } from './relay-link.js';
 import type { CloudHostStore } from './host-store.js';
 import type { HostStatement, LockConfirm } from '../statements.js';
 import { applyEffects, lockNow } from './host-effects.js';
-import { handleClientOp, type HostOpContext } from './host-ops.js';
+import type { HostOpContext } from './host-ops.js';
 import { admitClient } from './host-admit.js';
 import { HostJournal } from './host-journal.js';
-import { handleJournalOp, JOURNAL_OPS, raiseApprovalCard, resolveCards, screenSend, SendLedger } from './host-journal-ops.js';
+import { raiseBootCards, resolveCard } from './host-journal-ops.js';
+import { admission, type Admission, type HostState } from './host-admission.js';
+import { dispatch } from './host-dispatch.js';
+import { KNOWN_LOG_KINDS } from '../revocation-log.js';
+import type { HostFeatures } from '../channel.js';
 
 /**
  * The cloud host (docs/system/self-hosted-cloud.md §2.3, §2.7): a headless
@@ -31,7 +35,7 @@ import { handleJournalOp, JOURNAL_OPS, raiseApprovalCard, resolveCards, screenSe
  *    removals, revocations and a lock first.
  */
 
-export type CrashPoint = 'after-owner-check' | 'after-provisional';
+export type CrashPoint = 'after-owner-check' | 'after-provisional' | 'after-op-commit';
 
 export type CloudHostOptions = {
   store: CloudHostStore;
@@ -47,6 +51,8 @@ export type CloudHostOptions = {
   exit?: (code: number) => void;
   /** Spacing of catch-up pages per session (§18.6: 4 per second). */
   journalPageMs?: number;
+  /** R6 features; `null` plays a host from before R6 (tests). */
+  features?: HostFeatures | null;
 };
 
 export type Binding = 'fresh' | 'provisional' | 'bound';
@@ -85,10 +91,11 @@ export class CloudHost implements HostOpContext {
   private registered = false;
   lockStatement: HostStatement<LockConfirm> | null = null;
   readonly journal: HostJournal;
-  readonly sends: SendLedger;
-  /** The `sendId` of the operation running on each channel; its first reply is recorded. */
-  readonly pendingSends = new Map<string, string>();
   readonly journalPageMs: number;
+  /** R4: `booted` once the relay's copies are first merged; `ending` from drain() and stop(). R6: `features`, in the signed `ready`. */
+  private booted = false;
+  private ending: 'draining' | 'stopped' | null = null;
+  readonly features: HostFeatures | null;
   readonly now: () => number;
   readonly say: (line: string) => void;
 
@@ -98,7 +105,7 @@ export class CloudHost implements HostOpContext {
     const store = opts.store;
     this.journalPageMs = opts.journalPageMs ?? 250;
     this.journal = new HostJournal(store.dir, this.now);
-    this.sends = new SendLedger(store.dir, this.now);
+    this.features = opts.features === undefined ? { proto: 1, journal: 1, logKinds: [...KNOWN_LOG_KINDS], connector: false } : opts.features;
     this.identity = store.identity();
     this.locked = store.locked();
     const audit = store.audit();
@@ -124,22 +131,24 @@ export class CloudHost implements HostOpContext {
     // Re-apply what the saved log says before anything else: a crash after saving the log
     // and before its effects must not leave a revoked secret or an unapplied lock.
     applyEffects(this, computeLogState([], { host: this.identity.publicKey, bootstrapKeys: new Set() }), { boot: true });
-    raiseApprovalCard(this);
+    raiseBootCards(this);
   }
 
-  /**
-   * The hold signal for local services that are not devices (§19.1 R4): a
-   * later connector child answers 503 with Retry-After while this is true.
-   * Held after every boot until a device attests, and for good once locked.
-   */
-  isHeld(): boolean {
-    return this.hold || this.locked;
+  /** §19.1 R4: `booting → hold → serving → (draining) → stopped`, and `locked`, terminal. */
+  get hostState(): HostState {
+    if (this.locked) return 'locked';
+    if (this.ending) return this.ending;
+    if (!this.booted) return 'booting';
+    return this.hold ? 'hold' : 'serving';
   }
 
-  holdResponse(): { status: 503; headers: Record<string, string>; body: string } | null {
-    if (!this.isHeld()) return null;
-    const body = this.locked ? 'Your cloud host is locked.' : 'Your cloud host is waiting for one of your devices.';
-    return { status: 503, headers: { 'Retry-After': this.locked ? '3600' : '30', 'Content-Type': 'text/plain' }, body };
+  /** The admission contract every entry point calls first (host-admission.ts); it fails closed. */
+  admission(kind: string, opts: { admitted?: boolean } = {}): Admission {
+    return admission(this.hostState, kind, opts);
+  }
+
+  crashPoint(point: CrashPoint): void {
+    if (this.opts.crashAt === point) this.crash();
   }
 
   get store(): CloudHostStore {
@@ -178,16 +187,20 @@ export class CloudHost implements HostOpContext {
     this.link.start();
   }
 
-  stop(): void {
+  /** `drain` lets admitted work finish and admits nothing new; `stop` ends it. */
+  stop(mode: 'draining' | 'stopped' = 'stopped'): void {
+    if (mode === 'draining') {
+      this.ending ??= 'draining';
+      return;
+    }
+    this.ending = 'stopped';
     this.link?.stop();
     this.link = null;
   }
 
   compute(entries: LogEntry[] = this.logEntries): LogState {
-    return computeLogState(
-      entries.filter((e) => e.kind !== 'owner-bound' || this.committed.has(e.id)),
-      { host: this.identity.publicKey, bootstrapKeys: this.bootstrap, applied: this.appliedIds() },
-    );
+    const counted = entries.filter((e) => e.kind !== 'owner-bound' || this.committed.has(e.id));
+    return computeLogState(counted, { host: this.identity.publicKey, bootstrapKeys: this.bootstrap, applied: this.appliedIds() });
   }
 
   appliedIds(): Set<string> {
@@ -209,7 +222,7 @@ export class CloudHost implements HostOpContext {
 
   audit(event: string, data: AuditEntry['data']): void {
     this.lastAudit = this.store.appendAudit(this.lastAudit, event, data, this.now());
-    this.journal.append('audit', { entry: this.lastAudit });
+    this.journal.append('audit', { seq: this.lastAudit.seq });
   }
 
   appendLedger(kind: LedgerKind, data: Record<string, string | number | boolean>): void {
@@ -231,13 +244,6 @@ export class CloudHost implements HostOpContext {
   }
 
   reply(channel: string, message: Record<string, unknown>): void {
-    const sendId = this.pendingSends.get(channel);
-    if (sendId) {
-      this.pendingSends.delete(channel);
-      // A refusal is not recorded: the same send may run once the reason is gone (hold, say).
-      if (message.type !== 'error') this.sends.record(sendId, message);
-      message = { ...message, sendId };
-    }
     const row = this.sessions.get(channel);
     if (!row || row.session.closed) return;
     this.sendFrame(channel, row.session.seal(message));
@@ -323,7 +329,7 @@ export class CloudHost implements HostOpContext {
     this.appendLedger('owner-final', { owner: this.state.owner, entryId: entry?.id ?? '' });
     this.audit('owner-bound', { owner: this.state.owner });
     this.journal.append('owner', { event: 'bound', owner: this.state.owner });
-    resolveCards(this, this.state.owner);
+    resolveCard(this, 'approve-host', this.state.owner);
   }
 
   lockNow(): ReturnType<HostOpContext['lockNow']> {
@@ -417,6 +423,7 @@ export class CloudHost implements HostOpContext {
     const missing = this.logEntries.filter((e) => !relayIds.has(e.id) && this.state.valid.has(e.id));
     if (missing.length > 0) this.link?.send({ type: 'cloud_log_append', entries: missing });
     this.relayMerged = true;
+    this.booted = true;
     if (this.pendingApplied.size > 0 && !this.ledgerDiverged) {
       const ids = [...this.pendingApplied].filter((id) => !ledgerApplied(this.ledger).has(id));
       this.pendingApplied.clear();
@@ -439,7 +446,7 @@ export class CloudHost implements HostOpContext {
   private onChannel(msg: Extract<CloudRelayMessage, { type: 'cloud_open' | 'cloud_close' | 'cloud_frame' }>): void {
     if (msg.type === 'cloud_open') {
       this.sessions.set(msg.channel, {
-        session: new CloudHostSession(this.identity.secretKey, this.identity.publicKey, this.boot),
+        session: new CloudHostSession(this.identity.secretKey, this.identity.publicKey, this.boot, this.features ?? undefined),
         role: 'pending',
         client: null,
         ledgerHead: null,
@@ -453,7 +460,7 @@ export class CloudHost implements HostOpContext {
     const channel = msg.channel ?? '';
     let row = this.sessions.get(channel);
     if (!row) {
-      row = { session: new CloudHostSession(this.identity.secretKey, this.identity.publicKey, this.boot), role: 'pending', client: null, ledgerHead: null };
+      row = { session: new CloudHostSession(this.identity.secretKey, this.identity.publicKey, this.boot, this.features ?? undefined), role: 'pending', client: null, ledgerHead: null };
       this.sessions.set(channel, row);
     }
     if (this.locked) {
@@ -468,18 +475,10 @@ export class CloudHost implements HostOpContext {
         this.audit(row.role === 'pending' ? 'handshake-refused' : 'session-closed', { client: row.client, reason: step.reason });
         this.closeChannel(channel, step.reason);
       } else if (step.kind === 'auth') admitClient(this, channel, row, step.auth);
-      else this.onApp(channel, row, step.message);
+      else dispatch(this, channel, row, step.message);
     }
   }
 
-  private onApp(channel: string, row: HostSessionRow, message: AppMessage): void {
-    if (row.role === 'client' && !this.locked && JOURNAL_OPS.has(message.type)) return handleJournalOp(this, channel, row, message);
-    if (screenSend(this, channel, message) !== 'run') return;
-    void handleClientOp(this, channel, row, message).catch((err) => {
-      this.say(`op ${message.type} failed: ${err instanceof Error ? err.message : String(err)}`);
-      this.reply(channel, { type: 'error', op: message.type, message: 'operation failed' });
-    });
-  }
 
   crash(): void {
     (this.opts.exit ?? ((code: number) => process.exit(code)))(86);
@@ -490,7 +489,7 @@ export class CloudHost implements HostOpContext {
       this.appendLedger('owner-provisional', { owner });
       this.audit('owner-provisional', { owner });
     }
-    if (this.opts.crashAt === 'after-provisional') this.crash();
+    this.crashPoint('after-provisional');
   }
 
   leaveHold(client: string): void {

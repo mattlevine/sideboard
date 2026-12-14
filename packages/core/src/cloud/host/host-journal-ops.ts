@@ -1,148 +1,139 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AppMessage } from '../channel.js';
-import { auditBreakIndex } from '../audit-log.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { pageItems, type Cursor } from './host-journal.js';
 
 /**
- * Journal operations and send deduplication on the cloud host
- * (docs/system/self-hosted-cloud.md §18.2–§18.3, §19.1 R1–R2).
+ * Journal operations on the cloud host (docs/system/self-hosted-cloud.md
+ * §18.2, §19.1 R1), step 5 of the reconnect order:
  *
- * - `resume { cursor }`: the first operation of every enrolled session. The
- *   host streams `journal-page` frames after the cursor (paced at 4 per
- *   second, so one device catching up cannot starve another), then
- *   `caught-up` with its audit head and its own chain check. A cursor from
- *   another host identity, or below the low-water mark, gets
- *   `snapshot-required`.
- * - `snapshot`: the log and the open cards, with the `seq` to continue from.
- * - `journal-ack { seq }`: the client applied up to `seq` (status only).
- * - Any operation with a `sendId` runs once: a retransmission gets the first
- *   reply again. An approval also carries the boot it was made for and its
- *   expiry; the host refuses it on another boot or after the expiry.
+ * - `resume { cursor }` → `journal-page { gen, entries, more }` frames, paced
+ *   at 4 per second per session so one device catching up cannot starve
+ *   another; or `snapshot-required { reason }`.
+ * - `snapshot` → `snapshot-page { boundary, part, last, rows, openAsks }`.
+ *   The boundary and its contents are read in one synchronous step, which is
+ *   the journal's append lock; every page carries the same boundary.
+ * - `journal-ack { seq }`: status only ("last synced").
+ *
+ * Also the stack's own cards (`ask` / `ask-resolved`): a persistent registry,
+ * re-raised for each boot because an answer is bound to the boot it was made in.
  */
 
-export const JOURNAL_OPS = new Set(['resume', 'snapshot', 'journal-ack']);
-export const APPROVAL_TTL_MS = 10 * 60 * 1000;
+function paced(host: CloudHost, channel: string, row: HostSessionRow, frames: Record<string, unknown>[]): void {
+  const session = row.session;
+  let i = 0;
+  const next = () => {
+    if (session.closed || !host.sessions.has(channel) || i >= frames.length) return;
+    host.reply(channel, frames[i++]!);
+    if (i < frames.length) setTimeout(next, host.journalPageMs).unref?.();
+  };
+  next();
+}
 
-function auditState(host: CloudHost) {
-  const all = host.store.audit();
-  return { auditHead: host.auditHead, auditBreakAt: auditBreakIndex(all) };
+function parseCursor(raw: unknown): Cursor | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Record<string, unknown>;
+  return typeof c.gen === 'string' && typeof c.seq === 'number' && typeof c.hash === 'string' ? { gen: c.gen, seq: c.seq, hash: c.hash } : null;
 }
 
 export function handleJournalOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
   const journal = host.journal;
   if (message.type === 'journal-ack') {
-    const seq = typeof message.seq === 'number' ? Math.min(message.seq, journal.head) : -1;
+    const head = journal.head?.seq ?? 0;
+    const seq = typeof message.seq === 'number' ? Math.min(message.seq, head) : -1;
     if (seq >= 0) journal.ack(row.client!, seq);
     host.reply(channel, { type: 'journal-acked', seq });
     return;
   }
   if (message.type === 'snapshot') {
-    host.reply(channel, {
-      type: 'snapshot',
-      host: host.identity.publicKey,
-      seq: journal.head,
-      log: host.logEntries,
-      asks: journal.openAsks(),
-      owner: host.state.owner,
-      ...auditState(host),
-    });
+    // One synchronous read: no append can land between the boundary and the rows it describes.
+    const boundary = journal.head ?? { gen: journal.gen, seq: 0, hash: '' };
+    const items = journal.openAsks().map((ask) => ({ t: 'ask' as const, ask }));
+    const pages = pageItems(items);
+    const frames = (pages.length ? pages : [[]]).map((page, part, all) => ({
+      type: 'snapshot-page',
+      boundary,
+      part,
+      last: part === all.length - 1,
+      // S2 adds workspace rows; S1's state is the stack's open cards.
+      rows: [],
+      openAsks: page.map((p) => p.ask),
+    }));
+    paced(host, channel, row, frames);
     return;
   }
   // resume
-  const cursor = message.cursor as { host?: unknown; seq?: unknown } | null | undefined;
-  const seq = cursor && cursor.host === host.identity.publicKey && typeof cursor.seq === 'number' ? cursor.seq : cursor ? -1 : 0;
-  if (seq < 0 || !journal.covers(seq)) {
-    host.reply(channel, { type: 'snapshot-required', low: journal.low, head: journal.head });
+  const raw = message.cursor;
+  const cursor = raw === null || raw === undefined ? null : parseCursor(raw);
+  const check = raw !== null && raw !== undefined && !cursor ? ({ ok: false, reason: 'unknown-gen' } as const) : journal.check(cursor);
+  if (!check.ok) {
+    host.reply(channel, { type: 'snapshot-required', reason: check.reason });
     return;
   }
-  journal.ack(row.client!, seq);
+  journal.ack(row.client!, check.after);
   const session = row.session;
-  let at = seq;
+  let at = check.after;
   const next = () => {
     if (session.closed || !host.sessions.has(channel)) return;
-    // Retention may pass the cursor mid-stream: the client takes the snapshot instead.
-    if (!journal.covers(at)) return host.reply(channel, { type: 'snapshot-required', low: journal.low, head: journal.head });
-    const page = journal.page(at);
-    if (page.entries.length === 0) {
-      host.reply(channel, { type: 'caught-up', seq: at, ...auditState(host) });
-      return;
-    }
-    host.reply(channel, { type: 'journal-page', from: at, to: page.to, entries: page.entries });
-    at = page.to;
-    setTimeout(next, host.journalPageMs).unref?.();
+    const entries = journal.after(at);
+    const head = journal.head?.seq ?? 0;
+    const last = entries[entries.length - 1];
+    at = last ? last.seq : at;
+    const more = at < head;
+    host.reply(channel, { type: 'journal-page', gen: journal.gen, entries, more });
+    if (more) setTimeout(next, host.journalPageMs).unref?.();
   };
   next();
 }
 
-/** Replies to operations that carried a `sendId`, kept on the volume so a retransmission after a restart still runs once. */
-type Sends = Record<string, { time: number; reply: Record<string, unknown> }>;
+/** A card the stack raises for a person's answer (S1: "Approve your cloud host"; S3b: connector consent). */
+export type CardSpec = { askId: string; kind: string; fields: Record<string, unknown> };
 
-export class SendLedger {
-  private sends: Sends;
-  private readonly path: string;
-
-  constructor(
-    dir: string,
-    private readonly now: () => number,
-    private readonly keep = 2000,
-  ) {
-    this.path = join(dir, 'sends.json');
-    this.sends = existsSync(this.path) ? (JSON.parse(readFileSync(this.path, 'utf8')) as Sends) : {};
-  }
-
-  get(sendId: string): Record<string, unknown> | null {
-    return this.sends[sendId]?.reply ?? null;
-  }
-
-  record(sendId: string, reply: Record<string, unknown>): void {
-    this.sends[sendId] = { time: this.now(), reply };
-    const ids = Object.keys(this.sends);
-    if (ids.length > this.keep) {
-      ids.sort((a, b) => this.sends[a]!.time - this.sends[b]!.time);
-      for (const id of ids.slice(0, ids.length - this.keep)) delete this.sends[id];
-    }
-    writeFileSync(this.path, `${JSON.stringify(this.sends)}\n`, { mode: 0o600 });
-  }
+function cardsPath(host: CloudHost): string {
+  return join(host.store.dir, 'cards.json');
 }
 
-const SEND_ID = /^[A-Za-z0-9_-]{16,64}$/;
-
-/**
- * What to do with an operation before it runs: `run` it (recording the reply
- * under its `sendId`), `answered` (a retransmission; the first reply was sent
- * again), or `refused` (an approval for another boot, or past its expiry).
- */
-export function screenSend(host: CloudHost, channel: string, message: AppMessage): 'run' | 'answered' | 'refused' {
-  const sendId = typeof message.sendId === 'string' && SEND_ID.test(message.sendId) ? message.sendId : null;
-  if (!sendId) return 'run';
-  const prior = host.sends.get(sendId);
-  if (prior) {
-    host.reply(channel, { ...prior, sendId, duplicate: true });
-    return 'answered';
-  }
-  const approval = message.approval as { boot?: unknown; expiresAt?: unknown } | undefined;
-  if (approval) {
-    const reason =
-      approval.boot !== host.boot ? 'approval was made for an earlier boot of this host' : typeof approval.expiresAt !== 'number' || host.now() > approval.expiresAt ? 'approval expired' : null;
-    if (reason) {
-      host.audit('op-refused', { op: message.type, reason });
-      host.reply(channel, { type: 'error', op: message.type, sendId, message: reason });
-      return 'refused';
-    }
-  }
-  host.pendingSends.set(channel, sendId);
-  return 'run';
+export function openCards(host: CloudHost): Record<string, CardSpec> {
+  const file = cardsPath(host);
+  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, CardSpec>) : {};
 }
 
-/** The stack's own approval card for this boot (§19.1 R1: `ask` / `ask-resolved`). */
-export function raiseApprovalCard(host: CloudHost): void {
-  for (const ask of host.journal.openAsks()) {
-    if (ask.data.kind === 'approve-host' && ask.data.boot !== host.boot) host.journal.append('ask-resolved', { card: ask.data.card, by: 'expired' });
-  }
-  if (host.binding !== 'bound' && !host.locked) host.journal.append('ask', { card: `approve-host:${host.boot}`, kind: 'approve-host', boot: host.boot });
+function saveCards(host: CloudHost, cards: Record<string, CardSpec>): void {
+  writeFileSync(cardsPath(host), `${JSON.stringify(cards)}\n`, { mode: 0o600 });
+}
+
+/** Raise a card for this boot. */
+export function raiseCard(host: CloudHost, card: CardSpec): void {
+  saveCards(host, { ...openCards(host), [card.askId]: card });
+  host.journal.append('ask', { askId: card.askId, kind: card.kind, boot: host.boot, fields: card.fields });
+}
+
+/** Resolve a card (answered, bound, or locked). The journal entry comes first: a receipt never claims an answer the journal lacks. */
+export function resolveCard(host: CloudHost, askId: string, by: string, extra: Record<string, unknown> = {}): void {
+  const cards = openCards(host);
+  if (!(askId in cards)) return;
+  delete cards[askId];
+  host.journal.append('ask-resolved', { askId, by, ...extra });
+  saveCards(host, cards);
 }
 
 export function resolveCards(host: CloudHost, by: string): void {
-  for (const ask of host.journal.openAsks()) host.journal.append('ask-resolved', { card: ask.data.card, by });
+  for (const askId of Object.keys(openCards(host))) resolveCard(host, askId, by);
+}
+
+/**
+ * At boot: every card raised in an earlier boot expires there (an answer
+ * signed for that boot can never apply) and is raised again for this boot.
+ * An unbound host also raises "Approve your cloud host".
+ */
+export function raiseBootCards(host: CloudHost): void {
+  for (const ask of host.journal.openAsks()) {
+    if (ask.body.boot !== host.boot) host.journal.append('ask-resolved', { askId: ask.body.askId, by: 'expired' });
+  }
+  const cards = openCards(host);
+  if (host.binding !== 'bound' && !host.locked) cards['approve-host'] = { askId: 'approve-host', kind: 'approve-host', fields: {} };
+  saveCards(host, cards);
+  if (host.locked) return;
+  for (const card of Object.values(cards)) host.journal.append('ask', { askId: card.askId, kind: card.kind, boot: host.boot, fields: card.fields });
 }

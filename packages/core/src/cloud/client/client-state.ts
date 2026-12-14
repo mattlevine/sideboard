@@ -14,26 +14,52 @@ import type { LedgerEntry } from '../host-ledger.js';
 
 export type ClientAuditRow = { time: number; event: string; data: Record<string, unknown> };
 
-/** A card the cloud host raised (§18.2 `ask`): in S1, "Approve your cloud host" for one boot. */
-export type HostCard = { card: string; kind: string; boot: string | null; seq: number; resolvedBy: string | null };
-
-/**
- * One state-changing operation waiting for the host's acknowledgement
- * (§18.3, §19.1 R2). Kept on disk until acknowledged; the host runs a
- * `sendId` once however often it arrives. An approval is never sent after
- * its expiry or to another boot of the host.
- */
-export type OutboxOp = {
-  sendId: string;
-  message: Record<string, unknown>;
-  replyTypes: string[];
-  queuedAt: number;
-  lastSentAt: number | null;
-  attempts: number;
-  approval: { boot: string; expiresAt: number } | null;
+/** A card the cloud host raised (§18.2 `ask`), and how it ended (`ask-resolved`). */
+export type HostCard = {
+  askId: string;
+  kind: string;
+  boot: string | null;
+  fields: Record<string, unknown>;
+  seq: number;
+  resolvedBy: string | null;
+  decision?: string;
 };
 
-export type OutboxDone = { sendId: string; at: number; attempts: number; outcome: 'sent' | 'dropped' | 'failed'; note: string | null };
+/** A reference to one secret version in the device's protected store: never the value, nor a hash of it (§18.3, T12k). */
+export type SecretRef = { itemId: string; localRevision: string; scope: string };
+
+/**
+ * One state-changing operation (§19.1 R2). `transmitted` is set and saved
+ * before the operation is written to a session, so a crash can only
+ * over-report it. A push holds references, rebuilt from the protected store
+ * at send time.
+ */
+export type OutboxOp = {
+  op: {
+    opId: string;
+    kind: string;
+    target: string;
+    principal: string;
+    payload: Record<string, unknown>;
+    createdAt: number;
+  };
+  transmitted: boolean;
+  firstSentAt: number | null;
+  lastSentAt: number | null;
+  attempts: number;
+  /** The cloud host identity the operation was made for. */
+  hostIdentity: string;
+};
+
+/** What a device shows for an operation (§18.3). */
+export type OpView = 'sending' | 'queued' | 'applied' | 'refused' | 'not-delivered' | 'unknown' | 'stale' | 'answer-again' | 'resolved';
+
+export type OpDone = { opId: string; at: number; attempts: number; view: OpView; note: string | null; outcome?: Record<string, unknown> };
+
+export type AuditPoint = { seq: number; hash: string };
+
+/** A chain break or a corrupt host entry: the copy is never rewritten, and the device is restricted until the person decides. */
+export type AuditBreak = { reason: 'shorter' | 'diverged' | 'corrupt'; at: number | null; clientHead: AuditPoint | null; hostHead: AuditPoint | null; time: number };
 
 export type CloudClientState = {
   v: 1;
@@ -48,8 +74,16 @@ export type CloudClientState = {
   ownerFinal: LedgerEntry | null;
   log: LogEntry[];
   ledgerHead: { seq: number; head: string } | null;
+  /** The current audit copy segment: entries after `auditRoot` (a checkpoint after "Continue anyway"), or from the start. */
   audit: AuditEntry[];
-  auditBreak: { at: number; reason: string } | null;
+  auditRoot: AuditPoint | null;
+  /** The newest verified position: the last entry, or the end of a gap. */
+  auditTip: AuditPoint | null;
+  /** Verified history whose bodies the host rotated away (§19.1 R1 `audit-gap`). */
+  auditGaps: { fromSeq: number; toSeq: number }[];
+  auditBreak: AuditBreak | null;
+  /** Earlier copies moved aside after "Continue anyway": read-only evidence, never rewritten. */
+  auditEvidence: { host: string; at: number; root: AuditPoint | null; copy: AuditEntry[]; gaps: { fromSeq: number; toSeq: number }[]; brk: AuditBreak; ack: unknown }[];
   /** Entries not yet stored on the relay. */
   outbox: LogEntry[];
   /** Entry ids the relay acknowledged. */
@@ -58,13 +92,13 @@ export type CloudClientState = {
   hostAcked: string[];
   /** This device's own record: key mismatches, refusals, lock results. */
   localAudit: ClientAuditRow[];
-  /** The last journal `seq` applied, for the host identity it came from (§18.2). */
-  cursor: { host: string; seq: number } | null;
+  /** The last journal entry applied (§19.1 R1). */
+  cursor: { gen: string; seq: number; hash: string } | null;
   cards: HostCard[];
-  /** Operations not yet acknowledged by the host. */
+  /** Operations not yet answered by the host (§19.1 R2). */
   ops: OutboxOp[];
   /** The latest outcomes, newest last (at most 100). */
-  opsDone: OutboxDone[];
+  opsDone: OpDone[];
 };
 
 export function emptyClientState(): CloudClientState {
@@ -79,7 +113,11 @@ export function emptyClientState(): CloudClientState {
     log: [],
     ledgerHead: null,
     audit: [],
+    auditRoot: null,
+    auditTip: null,
+    auditGaps: [],
     auditBreak: null,
+    auditEvidence: [],
     outbox: [],
     relayAcked: [],
     hostAcked: [],
@@ -148,32 +186,30 @@ export function lockResultText(result: LockResult): string[] {
   return [`Not locked: neither the relay nor your cloud host confirmed. ${exposed} Then try Lock again.`];
 }
 
-/** What a client shows for one operation (§18.3): never "Sent" before the host acknowledged it. */
-export type OutboxStatus = 'sending' | 'queued' | 'sent' | 'dropped' | 'failed' | 'unknown';
-
+export const OP_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
 export const SENDING_GRACE_MS = 5000;
 
-export function outboxStatus(state: CloudClientState, sendId: string, now: number): OutboxStatus {
-  const done = state.opsDone.find((d) => d.sendId === sendId);
-  if (done) return done.outcome;
-  const op = state.ops.find((o) => o.sendId === sendId);
-  if (!op) return 'unknown';
-  return now - (op.lastSentAt ?? op.queuedAt) < SENDING_GRACE_MS ? 'sending' : 'queued';
+/** The view of one operation, for this device's current host identity. */
+export function outboxStatus(state: CloudClientState, opId: string, now: number, currentHost?: string | null): OpView | 'none' {
+  const done = state.opsDone.find((d) => d.opId === opId);
+  if (done) return done.view;
+  const item = state.ops.find((o) => o.op.opId === opId);
+  if (!item) return 'none';
+  if (currentHost && item.hostIdentity !== currentHost) return item.transmitted ? 'unknown' : 'not-delivered';
+  if (now - item.op.createdAt >= OP_RETRY_MS) return 'unknown';
+  return now - (item.lastSentAt ?? item.op.createdAt) < SENDING_GRACE_MS ? 'sending' : 'queued';
 }
 
-export const OUTBOX_TEXT: Record<OutboxStatus, string> = {
+export const OUTBOX_TEXT: Record<OpView, string> = {
   sending: 'Sending…',
   queued: 'Queued until online',
-  sent: 'Sent',
-  dropped: 'Not sent',
-  failed: 'Not applied',
-  unknown: '',
+  applied: 'Done',
+  refused: 'Not applied',
+  'not-delivered': 'Not delivered: your cloud host was replaced',
+  unknown: 'Unknown: check',
+  stale: 'Changed since you approved; approve again',
+  'answer-again': 'Your answer didn’t reach your cloud host. Answer again.',
+  resolved: 'Already answered',
 };
 
-/** The note for an approval that will never be sent (§18.3). */
-export function droppedApprovalNote(queuedAt: number): string {
-  const at = new Date(queuedAt);
-  const hh = String(at.getHours()).padStart(2, '0');
-  const mm = String(at.getMinutes()).padStart(2, '0');
-  return `Your approval from ${hh}:${mm} didn’t reach your cloud host. Answer again.`;
-}
+export const AUDIT_BREAK_TEXT = 'Your cloud host’s audit history doesn’t match your copy. It was rolled back or rewritten.';

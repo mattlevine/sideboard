@@ -1,6 +1,8 @@
-import { createHash } from 'node:crypto';
 import { listEnvKeys } from '../store/env-vars.js';
 import { loadAppSettings } from '../store/app-settings.js';
+import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
+import type { SecretSource } from './client/client-outbox.js';
+import type { SecretRef } from './client/client-state.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { addClient, approveCloudHost, lockCloud, pushSecrets, removeClient, resumeSession, revokeSecret, type PushItem } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
@@ -34,10 +36,23 @@ export type MacCloudStatus = {
   lock: (LockResult & { text: string[] }) | null;
 };
 
-type Pushed = Record<string, { version: number; hash: string }>;
+/** What this Mac pushed: the version and the local revision it came from. Never a value, nor a hash of one (T12k). */
+type Pushed = Record<string, { version: number; revision: string }>;
 
-function valueHash(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
+/**
+ * The Mac's protected store for the cloud outbox (§18.3): Settings →
+ * Environment, behind the Keychain-held key. A reference resolves only while
+ * the key's local revision is the one the person approved.
+ */
+class MacSecretSource implements SecretSource {
+  constructor(private readonly agent: MacCloudAgent) {}
+  resolve(ref: SecretRef): PushItem | null {
+    const c = this.agent.candidates().find((x) => x.id === ref.itemId);
+    const value = c ? loadAppSettings().environment[c.key] : undefined;
+    if (!c || !value || envRevision(c.key) !== ref.localRevision) return null;
+    const prior = this.agent.pushedState()[c.id];
+    return { id: c.id, project: c.project, name: c.key, kind: 'env', version: (prior?.version ?? 0) + 1, value, cloudOnly: true };
+  }
 }
 
 export class MacCloudAgent {
@@ -54,6 +69,8 @@ export class MacCloudAgent {
       dir?: string;
       openSocket?: (url: string) => WebSocketLike;
       onChange?: (status: MacCloudStatus) => void;
+      /** How long one operation waits for the host before it stays queued (default 10 s). */
+      opTimeoutMs?: number;
     },
   ) {}
 
@@ -96,6 +113,7 @@ export class MacCloudAgent {
       deviceId: state.relay.deviceId,
       credentials: { accountToken: this.opts.accountToken },
       store: new MacClientStore(this.dir),
+      secrets: new MacSecretSource(this),
       openSocket: this.opts.openSocket ?? openNodeSocket,
       mode: owner ? 'owner' : 'enrolled',
       // After approval, a host restart is resumed with no tap (sync, attest, audit).
@@ -103,6 +121,10 @@ export class MacCloudAgent {
       ...(state.ownerSecret ? { ownerSecret: state.ownerSecret } : {}),
       ...(state.execKey ? { execKey: state.execKey } : {}),
       onEvent: (event) => {
+        // A push the outbox finished, here or in the replay after a restart: record what the host stored.
+        if (event.kind === 'op' && event.op.kind === 'push' && event.done.view === 'applied') {
+          this.recordPushed((event.op.payload.refs ?? []) as SecretRef[], (event.done.outcome?.stored ?? []) as string[]);
+        }
         if (event.kind === 'host-key-mismatch') {
           this.mismatch = true;
           this.relayKey = event.relayKey;
@@ -142,25 +164,32 @@ export class MacCloudAgent {
       });
   }
 
-  private items(ids: string[], pushed: Pushed): PushItem[] {
+  pushedState(): Pushed {
+    return (readMacCloudState(this.dir).stack?.pushed ?? {}) as Pushed;
+  }
+
+  /** References to the marked items whose local revision changed since their last push. */
+  private refs(ids: string[], pushed: Pushed): SecretRef[] {
     const env = loadAppSettings().environment;
-    const out: PushItem[] = [];
+    const out: SecretRef[] = [];
     for (const c of this.candidates()) {
-      if (!ids.includes(c.id)) continue;
-      const value = env[c.key];
-      if (!value) continue;
-      const prior = pushed[c.id];
-      const hash = valueHash(value);
-      if (prior && prior.hash === hash) continue;
-      out.push({ id: c.id, project: c.project, name: c.key, kind: 'env', version: (prior?.version ?? 0) + 1, value, cloudOnly: true });
+      if (!ids.includes(c.id) || !env[c.key]) continue;
+      if (!envRevision(c.key)) stampEnvRevisions([c.key]);
+      const revision = envRevision(c.key)!;
+      if (pushed[c.id]?.revision === revision) continue;
+      out.push({ itemId: c.id, localRevision: revision, scope: c.project });
     }
     return out;
   }
 
-  private recordPushed(items: PushItem[], stored: string[]): void {
+  private recordPushed(refs: SecretRef[], stored: string[]): void {
     updateMacCloudState((s) => {
       const pushed = { ...((s.stack?.pushed ?? {}) as Pushed) };
-      for (const item of items) if (stored.includes(item.id)) pushed[item.id] = { version: item.version, hash: valueHash(item.value) };
+      // Idempotent by revision: the same push may be recorded from its reply and from its event.
+      for (const ref of refs) {
+        if (!stored.includes(ref.itemId) || pushed[ref.itemId]?.revision === ref.localRevision) continue;
+        pushed[ref.itemId] = { version: (pushed[ref.itemId]?.version ?? 0) + 1, revision: ref.localRevision };
+      }
       return { ...s, stack: { ...(s.stack ?? {}), pushed } };
     }, this.dir);
   }
@@ -170,10 +199,10 @@ export class MacCloudAgent {
     const view = this.status().view;
     if (view.kind !== 'approve' || !this.client) return { ok: false, message: 'Approve is off: the cloud host key did not match, or the session is not open.' };
     const state = readMacCloudState(this.dir);
-    const items = this.items(ids, {});
+    const refs = this.refs(ids, {});
     const result = await approveCloudHost(this.client, {
       ownerSecret: state.ownerSecret!,
-      items,
+      items: { refs },
       onCommitted: (entry) => recordOwnerCommit(entry, Date.now(), this.dir),
     });
     if (!result.ok) {
@@ -181,7 +210,7 @@ export class MacCloudAgent {
       this.changed();
       return { ok: false, message: result.message };
     }
-    this.recordPushed(items, result.stored);
+    this.recordPushed(refs, result.stored);
     this.changed();
     return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.` };
   }
@@ -189,11 +218,11 @@ export class MacCloudAgent {
   /** Versioned sync: marked items whose value changed go up with the next version. */
   async syncSecrets(): Promise<string[]> {
     if (!this.client?.role || this.client.hold) return [];
-    const pushed = (readMacCloudState(this.dir).stack?.pushed ?? {}) as Pushed;
-    const items = this.items(Object.keys(pushed), pushed);
-    if (items.length === 0) return [];
-    const result = await pushSecrets(this.client, items);
-    this.recordPushed(items, result.stored);
+    const pushed = this.pushedState();
+    const refs = this.refs(Object.keys(pushed), pushed);
+    if (refs.length === 0) return [];
+    const result = await pushSecrets(this.client, { refs }, this.opts.opTimeoutMs ? { timeoutMs: this.opts.opTimeoutMs } : {});
+    this.recordPushed(refs, result.stored);
     return result.stored;
   }
 

@@ -62,7 +62,7 @@ describe('S1 checks on the client list', () => {
   it('shows a break when the host edits a middle audit entry; the Mac keeps the original (check 12)', async () => {
     stack = await startCloudStack();
     const { mac } = await approveAsOwner(stack, [item('A'), item('B')]);
-    await mac.pullAudit();
+    await mac.continueAudit();
     const original = mac.state.audit.map((e) => ({ ...e }));
     const file = join(stack.dataDir, 'audit.jsonl');
     const lines = readFileSync(file, 'utf8').trim().split('\n');
@@ -72,9 +72,9 @@ describe('S1 checks on the client list', () => {
     lines[mid] = JSON.stringify(edited);
     writeFileSync(file, `${lines.join('\n')}\n`);
     expect(auditBreakIndex(parseAuditJsonl(readFileSync(file, 'utf8')))).toBe(mid);
-    const pulled = await mac.pullAudit();
+    const pulled = await mac.continueAudit();
     expect(pulled.ok).toBe(false);
-    expect(mac.state.auditBreak?.at).toBe(mid + 1);
+    expect(mac.state.auditBreak).toMatchObject({ reason: 'diverged', at: mid + 1 });
     expect(mac.state.audit).toEqual(original);
   });
 

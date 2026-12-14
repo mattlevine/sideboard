@@ -1,0 +1,150 @@
+import type { AppMessage } from '../channel.js';
+import { opFingerprint, RECEIPT_TTL_MS } from '../op-envelope.js';
+import { checkApproval, parseSignedApproval, type ApprovalAsk } from '../approvals.js';
+import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import type { Receipt, VaultItem } from './host-store.js';
+import { openCards, resolveCard } from './host-journal-ops.js';
+
+/**
+ * Operations with durable receipts (docs/system/self-hosted-cloud.md §18.3,
+ * §19.1 R2), step 6 of the reconnect order.
+ *
+ * `op { opId, kind, target, principal, payload, fp, createdAt, approval? }`
+ * → `op-result { opId, state, outcome? }`. The owner (S1: `host`) writes the
+ * receipt with the effect: a push's receipt is sealed in the same vault write
+ * as the items; an answer to a stack card is journaled (`ask-resolved`)
+ * first, then its receipt, so a receipt never claims an answer the journal
+ * lacks. A duplicate `opId` with the same `fp` gets the stored receipt and
+ * runs nothing; a different `fp` is refused (`opId-reused`).
+ *
+ * `op-status { ops: [{ opId, owner }] }` is answered by each named owner,
+ * never from memory: `none` for an unknown `opId`, `owner-offline` for an
+ * owner this host does not run (S2's workspace hosts).
+ */
+
+const OP_ID = /^[A-Za-z0-9_-]{22}$/;
+const MAX_PUSH = 500;
+const MAX_VALUE = 64 * 1024;
+const ITEM_KINDS = new Set<VaultItem['kind']>(['env', 'cli', 'connector', 'mcp', 'harness']);
+
+function parseItem(raw: unknown): VaultItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown, max: number) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : null);
+  const id = str(r.id, 300);
+  const name = str(r.name, 200);
+  const value = str(r.value, MAX_VALUE);
+  const project = typeof r.project === 'string' && r.project.length <= 1024 ? r.project : null;
+  const version = typeof r.version === 'number' && Number.isSafeInteger(r.version) && r.version >= 1 ? r.version : null;
+  if (!id || !name || !value || project === null || version === null) return null;
+  if (typeof r.kind !== 'string' || !ITEM_KINDS.has(r.kind as VaultItem['kind'])) return null;
+  return { id, name, value, project, version, kind: r.kind as VaultItem['kind'], cloudOnly: r.cloudOnly === true };
+}
+
+/** Every receipt this host holds, from both stores, without the expired ones. */
+function receiptFor(host: CloudHost, opId: string): Receipt | null {
+  const r = host.store.receipts()[opId] ?? (host.locked ? undefined : host.store.vault().receipts?.[opId]);
+  return r && host.now() - r.at <= RECEIPT_TTL_MS ? r : null;
+}
+
+function fresh(host: CloudHost, receipts: Record<string, Receipt> = {}): Record<string, Receipt> {
+  const keep: Record<string, Receipt> = {};
+  for (const [id, r] of Object.entries(receipts)) if (host.now() - r.at <= RECEIPT_TTL_MS) keep[id] = r;
+  return keep;
+}
+
+function result(r: Receipt): Record<string, unknown> {
+  return { type: 'op-result', opId: r.opId, state: r.state, ...(r.outcome ? { outcome: r.outcome } : {}) };
+}
+
+export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
+  const refuse = (reason: string) => host.reply(channel, { type: 'op-result', opId: message.opId, state: 'refused', outcome: { reason } });
+  const { opId, kind, target, principal, payload, fp } = message as Record<string, unknown>;
+  if (typeof opId !== 'string' || !OP_ID.test(opId) || typeof kind !== 'string' || typeof target !== 'string' || typeof fp !== 'string') return refuse('malformed operation');
+  if (typeof principal !== 'string' || principal !== row.client) return refuse('principal is not this session’s device');
+  if (opFingerprint({ kind, target, principal, payload }) !== fp) return refuse('fingerprint does not match');
+  const prior = receiptFor(host, opId);
+  if (prior) {
+    host.reply(channel, prior.fp === fp ? result(prior) : { type: 'op-result', opId, state: 'refused', outcome: { reason: 'opId-reused' } });
+    return;
+  }
+  if (target !== 'host') return refuse(`no owner ${target} on this host`);
+  const at = host.now();
+  if (kind === 'push') {
+    if (row.client !== host.state.owner) return refuse('only the owner Mac pushes secrets');
+    const raws = Array.isArray((payload as { items?: unknown })?.items) ? ((payload as { items: unknown[] }).items).slice(0, MAX_PUSH) : [];
+    const vault = host.store.vault();
+    const stored: string[] = [];
+    const refused: { id: string; reason: string }[] = [];
+    const revoked = new Set(host.state.revoked);
+    for (const raw of raws) {
+      const item = parseItem(raw);
+      if (!item) {
+        refused.push({ id: String((raw as { id?: unknown })?.id ?? ''), reason: 'invalid item' });
+        continue;
+      }
+      if (revoked.has(`${item.id}@${item.version}`)) refused.push({ id: item.id, reason: 'that version is revoked' });
+      else {
+        const i = vault.items.findIndex((v) => v.id === item.id);
+        if (i >= 0 && vault.items[i]!.version >= item.version) refused.push({ id: item.id, reason: 'not newer than the stored version' });
+        else {
+          if (i >= 0) vault.items[i] = item;
+          else vault.items.push(item);
+          stored.push(item.id);
+        }
+      }
+    }
+    const receipt: Receipt = { opId, fp, owner: 'host', state: 'applied', outcome: { stored, refused }, at };
+    // The effect and its receipt are one sealed write.
+    host.store.saveVault({ ...vault, receipts: { ...fresh(host, vault.receipts), [opId]: receipt } });
+    for (const item of vault.items) if (stored.includes(item.id)) host.audit('secret-pushed', { id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version, opId });
+    for (const r of refused) host.audit('push-refused', { id: r.id, reason: r.reason, opId });
+    host.crashPoint('after-op-commit');
+    host.reply(channel, result(receipt));
+    return;
+  }
+  if (kind === 'approval') return answerCard(host, channel, row, opId, fp, payload, at);
+  return refuse(`unknown operation kind: ${kind}`);
+}
+
+function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId: string, fp: string, payload: unknown, at: number): void {
+  const signed = parseSignedApproval(payload);
+  const save = (receipt: Receipt) => {
+    host.store.saveReceipts({ ...fresh(host, host.store.receipts()), [opId]: receipt });
+    host.crashPoint('after-op-commit');
+    host.reply(channel, result(receipt));
+  };
+  const card = signed ? openCards(host)[signed.payload.askId] : undefined;
+  if (!signed || signed.signer !== row.client || signed.payload.nonce !== opId) {
+    return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: 'not this device’s signed answer, or opId is not its nonce' }, at });
+  }
+  if (!card) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: 'already answered, or no such ask' }, at });
+  // R6: only a device that said it can sign this kind answers it.
+  if (!row.session.caps?.approvalKinds.includes(card.kind)) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: 'this device cannot answer that kind of card' }, at });
+  const pending = { kind: card.kind, askId: card.askId, ...card.fields } as ApprovalAsk;
+  const checked = checkApproval(signed, {
+    state: host.state,
+    host: host.identity.publicKey,
+    boot: host.boot,
+    now: at,
+    nonceUsed: (nonce) => receiptFor(host, nonce) !== null,
+    pending,
+  });
+  if (!checked.ok) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: checked.reason }, at });
+  // First valid answer wins: the journal records it, then the receipt.
+  resolveCard(host, card.askId, row.client!, { decision: checked.decision, opId });
+  host.audit('card-answered', { askId: card.askId, kind: card.kind, decision: checked.decision, client: row.client, opId });
+  save({ opId, fp, owner: 'host', state: 'applied', outcome: { decision: checked.decision, askId: card.askId }, at });
+}
+
+export function handleOpStatus(host: CloudHost, channel: string, message: AppMessage): void {
+  const asked = Array.isArray(message.ops) ? (message.ops as { opId?: unknown; owner?: unknown }[]).slice(0, 500) : [];
+  const results = asked.map((q) => {
+    const opId = String(q.opId ?? '');
+    const owner = String(q.owner ?? '');
+    if (owner !== 'host') return { opId, owner, state: 'owner-offline' };
+    const r = receiptFor(host, opId);
+    return r ? { opId, owner, state: r.state, ...(r.outcome ? { outcome: r.outcome } : {}) } : { opId, owner, state: 'none' };
+  });
+  host.reply(channel, { type: 'op-status', results });
+}

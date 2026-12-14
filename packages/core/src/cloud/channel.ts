@@ -28,8 +28,42 @@ const MAX_FRAME_CHARS = 4 * 1024 * 1024;
 
 export type ClientMode = 'enrolled' | 'owner';
 
-export type Hello = { t: 'hello'; v: 1; client: string; mode: ClientMode; eph: string; nonce: string };
-export type Ready = { t: 'ready'; v: 1; host: string; boot: string; eph: string; nonce: string; sig: string };
+/**
+ * §19.1 R6: what each side speaks. Both travel in the clear but are covered
+ * by the signed transcript, so a relay that strips or edits them breaks the
+ * signature. A host adds `features` only when the hello carried `caps`, so an
+ * older client's transcript (and its signature check) is unchanged.
+ */
+export type ClientCaps = { proto: number; ops: string[]; approvalKinds: string[]; logKinds: string[]; journal: number };
+export type HostFeatures = { proto: number; journal: number; logKinds: string[]; connector: boolean };
+
+export type Hello = { t: 'hello'; v: 1; client: string; mode: ClientMode; eph: string; nonce: string; caps?: ClientCaps };
+export type Ready = { t: 'ready'; v: 1; host: string; boot: string; eph: string; nonce: string; sig: string; features?: HostFeatures };
+
+const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === 'string' && x.length <= 64) ? (v as string[]) : null);
+const int = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
+
+function parseCaps(raw: unknown): ClientCaps | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Record<string, unknown>;
+  const proto = int(c.proto);
+  const journal = int(c.journal);
+  const ops = strings(c.ops);
+  const approvalKinds = strings(c.approvalKinds);
+  const logKinds = strings(c.logKinds);
+  if (proto === null || journal === null || !ops || !approvalKinds || !logKinds) return null;
+  return { proto, ops, approvalKinds, logKinds, journal };
+}
+
+function parseFeatures(raw: unknown): HostFeatures | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const f = raw as Record<string, unknown>;
+  const proto = int(f.proto);
+  const journal = int(f.journal);
+  const logKinds = strings(f.logKinds);
+  if (proto === null || journal === null || !logKinds || typeof f.connector !== 'boolean') return null;
+  return { proto, journal, logKinds, connector: f.connector };
+}
 type Box = { t: 'box'; n: number; c: string };
 
 export type AppMessage = Record<string, unknown> & { type: string };
@@ -49,7 +83,9 @@ export function parseHello(raw: string): Hello | null {
   if (!f || f.t !== 'hello' || f.v !== 1) return null;
   if (!isPublicKey(f.client) || (f.mode !== 'enrolled' && f.mode !== 'owner')) return null;
   if (!b64urlBytes(f.eph, 32) || !b64urlBytes(f.nonce, NONCE_BYTES)) return null;
-  return { t: 'hello', v: 1, client: f.client, mode: f.mode, eph: f.eph as string, nonce: f.nonce as string };
+  const caps = f.caps === undefined ? null : parseCaps(f.caps);
+  if (f.caps !== undefined && !caps) return null;
+  return { t: 'hello', v: 1, client: f.client, mode: f.mode, eph: f.eph as string, nonce: f.nonce as string, ...(caps ? { caps } : {}) };
 }
 
 function parseReady(raw: string): Ready | null {
@@ -57,7 +93,9 @@ function parseReady(raw: string): Ready | null {
   if (!f || f.t !== 'ready' || f.v !== 1 || !isPublicKey(f.host)) return null;
   if (!b64urlBytes(f.boot, 32) || !b64urlBytes(f.eph, 32) || !b64urlBytes(f.nonce, NONCE_BYTES)) return null;
   if (typeof f.sig !== 'string') return null;
-  return { t: 'ready', v: 1, host: f.host, boot: f.boot as string, eph: f.eph as string, nonce: f.nonce as string, sig: f.sig };
+  const features = f.features === undefined ? null : parseFeatures(f.features);
+  if (f.features !== undefined && !features) return null;
+  return { t: 'ready', v: 1, host: f.host, boot: f.boot as string, eph: f.eph as string, nonce: f.nonce as string, sig: f.sig, ...(features ? { features } : {}) };
 }
 
 /** SHA-256 of the canonical transcript both sides sign. */
@@ -74,6 +112,8 @@ export function transcriptHash(hello: Hello, ready: Omit<Ready, 'sig' | 't' | 'v
         boot: ready.boot,
         hostEph: ready.eph,
         hostNonce: ready.nonce,
+        ...(hello.caps ? { caps: hello.caps } : {}),
+        ...(ready.features ? { features: ready.features } : {}),
       }),
     ),
   );
@@ -157,12 +197,14 @@ export type ClientSessionOptions = {
    * key `deploy` read through Fly exec (§2.3).
    */
   acceptHostKey: (hostKey: string) => boolean;
+  /** §19.1 R6. Omitted only by tests that play an older client. */
+  caps?: ClientCaps;
 };
 
 export type ClientStep =
   | { kind: 'send'; frame: string }
   | { kind: 'refused-host-key'; hostKey: string }
-  | { kind: 'open'; hostKey: string; boot: string }
+  | { kind: 'open'; hostKey: string; boot: string; features: HostFeatures | null }
   | { kind: 'app'; message: AppMessage }
   | { kind: 'close'; reason: string };
 
@@ -187,6 +229,7 @@ export class CloudClientSession {
       mode: this.opts.mode,
       eph: toB64url(x25519.getPublicKey(this.ephSecret)),
       nonce: toB64url(cloudRandomBytes(NONCE_BYTES)),
+      ...(this.opts.caps ? { caps: this.opts.caps } : {}),
     };
     return JSON.stringify(this.hello);
   }
@@ -223,7 +266,7 @@ export class CloudClientSession {
         ...(this.opts.mode === 'owner' && this.opts.ownerSecret ? { proof: ownerProof(this.opts.ownerSecret, th) } : {}),
       };
       return [
-        { kind: 'open', hostKey: ready.host, boot: ready.boot },
+        { kind: 'open', hostKey: ready.host, boot: ready.boot, features: ready.features ?? null },
         { kind: 'send', frame: this.sealer.seal(auth) },
       ];
     }
@@ -269,7 +312,14 @@ export class CloudHostSession {
     private readonly identitySecretKey: string,
     private readonly identityPublicKey: string,
     private readonly bootNonce: string,
+    /** §19.1 R6: what this host speaks, sent only to a client whose hello carried `caps`. */
+    private readonly features?: HostFeatures,
   ) {}
+
+  /** The client's capabilities, or null for a client that sent none (an older release). */
+  get caps(): ClientCaps | null {
+    return this.hello?.caps ?? null;
+  }
 
   get client(): string | null {
     return this.authed ? (this.hello?.client ?? null) : null;
@@ -295,6 +345,7 @@ export class CloudHostSession {
         boot: this.bootNonce,
         eph: toB64url(x25519.getPublicKey(ephSecret)),
         nonce: toB64url(cloudRandomBytes(NONCE_BYTES)),
+        ...(hello.caps && this.features ? { features: this.features } : {}),
       };
       const th = transcriptHash(hello, readyBody);
       const keys = deriveKeys(ephSecret, hello.eph, th);

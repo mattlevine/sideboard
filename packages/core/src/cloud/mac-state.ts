@@ -126,18 +126,31 @@ export class MacClientStore implements CloudClientStore {
     return join(this.dir, 'client-key.json');
   }
 
+  /** §18.3: the outbox survives a quit or a crash in its own file, references and non-secret payloads only. */
+  private outboxPath(): string {
+    return join(this.dir, 'outbox.json');
+  }
+
   load(): CloudClientState {
     const state = readMacCloudState(this.dir);
     const device = readSecureJson<SigningKeyPair>(this.keyPath());
-    return { ...emptyClientState(), ...state.client, device: device ?? null, pinnedHostKey: state.client.pinnedHostKey ?? null };
+    const outbox = existsSync(this.outboxPath()) ? (JSON.parse(readFileSync(this.outboxPath(), 'utf8')) as Pick<CloudClientState, 'ops' | 'opsDone'>) : null;
+    return {
+      ...emptyClientState(),
+      ...state.client,
+      ...(outbox ? { ops: outbox.ops ?? [], opsDone: outbox.opsDone ?? [] } : {}),
+      device: device ?? null,
+      pinnedHostKey: state.client.pinnedHostKey ?? null,
+    };
   }
 
   save(next: CloudClientState): void {
-    const { device, ...client } = next;
-    if (device && !existsSync(this.keyPath())) {
-      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-      writeSecureJson(this.keyPath(), device);
-    }
-    updateMacCloudState((s) => ({ ...s, client }), this.dir);
+    const { device, ops, opsDone, ...client } = next;
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    if (device && !existsSync(this.keyPath())) writeSecureJson(this.keyPath(), device);
+    const tmp = `${this.outboxPath()}.tmp-${process.pid}`;
+    writeFileSync(tmp, `${JSON.stringify({ v: 1, ops, opsDone })}\n`, { mode: 0o600 });
+    renameSync(tmp, this.outboxPath());
+    updateMacCloudState((s) => ({ ...s, client: client as MacCloudState['client'] }), this.dir);
   }
 }

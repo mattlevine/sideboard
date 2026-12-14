@@ -67,12 +67,12 @@ describe('S1 checks: hold, crashes, revoke states', () => {
     await again.openSession();
     // Refused in hold: the push stays queued (§18.3), and nothing reaches the vault.
     const held = await pushSecrets(again, [item('B')]);
-    expect(held).toMatchObject({ stored: [], reason: 'in hold until a client attests' });
+    expect(held).toMatchObject({ stored: [], reason: 'held' });
     expect(stack.host.store.vault().items.map((i) => i.id)).not.toContain('B');
     // Resuming attests on its own; the host leaves hold, and the queued push is delivered once.
     await resumeSession(again);
     expect(stack.host.hold).toBe(false);
-    expect(again.state.opsDone.find((d) => d.sendId === held.queued)?.outcome).toBe('sent');
+    expect(again.state.opsDone.find((d) => d.opId === held.queued)?.view).toBe('applied');
     expect(events(stack, 'secret-pushed').filter((e) => e.data.id === 'B')).toHaveLength(1);
     expect(events(stack, 'attested').length).toBeGreaterThanOrEqual(2);
   });

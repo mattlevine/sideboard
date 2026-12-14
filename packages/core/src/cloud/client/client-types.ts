@@ -1,4 +1,6 @@
-import type { ClientMode } from '../channel.js';
+import type { ClientCaps, ClientMode } from '../channel.js';
+import type { SecretSource } from './client-outbox.js';
+import type { OpDone, OutboxOp } from './client-state.js';
 import type { CloudClientStore } from './client-state.js';
 
 /** Types for {@link CloudClient} (cloud-client.ts). No Node APIs, so the phone app imports them. */
@@ -27,6 +29,10 @@ export type CloudClientOptions = {
   onEvent?: (event: CloudClientEvent) => void;
   /** Resume (sync, attest, audit) on its own whenever the relay says the host is back online. */
   autoResume?: boolean;
+  /** The protected store a push is rebuilt from at send time (the Mac's vault, the phone's secure storage). */
+  secrets?: SecretSource;
+  /** §19.1 R6 capabilities; `false` plays a client from before R6 (tests). */
+  caps?: ClientCaps | false;
 };
 
 export type CloudClientEvent =
@@ -37,5 +43,17 @@ export type CloudClientEvent =
   | { kind: 'refused'; reason: string }
   | { kind: 'lock-confirmed' }
   | { kind: 'forgotten' }
+  /** An operation finished (§19.1 R2): applied, refused, or settled as unknown, stale, not delivered. */
+  | { kind: 'op'; op: OutboxOp['op']; done: OpDone }
   /** Journal entries applied (`seqs`), or a snapshot taken (`head`). */
   | { kind: 'journal'; seqs: number[]; head: number | null };
+
+/** One relay message as an object, or null for anything else. */
+export function parseRelayJson(data: unknown): Record<string, unknown> | null {
+  try {
+    const value = JSON.parse(String(data)) as unknown;
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
