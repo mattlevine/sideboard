@@ -1,7 +1,7 @@
 import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { readThread } from '../store/thread-store.js';
 import type { Thread, ThreadStatus } from '../types/thread.js';
-import { resolveOrchestratorAncestor } from './orchestrator-ancestor.js';
+import { reportTargetOf } from './report-target.js';
 
 const HALT_STATUSES = new Set<ThreadStatus>(['stopped', 'error', 'broken']);
 
@@ -59,7 +59,7 @@ export function shouldNotifyParentOfChildHalt(opts: {
   if (!isIncompleteChildStatus(opts.status)) return false;
   // A stopped orchestrator was stopped by a person; only a crash wakes its parent.
   if (opts.status === 'stopped' && !opts.crashed && isOrchestratorThread(opts.child)) return false;
-  return resolveOrchestratorAncestor(opts.child, opts.find ?? readThread).ok;
+  return reportTargetOf(opts.child, opts.find ?? readThread) !== null;
 }
 
 const notified = new Set<string>();
@@ -81,8 +81,8 @@ export function forgetChildHalt(childId: string): void {
 }
 
 /**
- * Wake the nearest orchestration ancestor (see `resolveOrchestratorAncestor`;
- * a Review chat's requester first) so it notices a child that stopped/errored.
+ * Wake the chat's report target (`reportTargetOf`: a Review chat's requester,
+ * else the nearest orchestration ancestor) so it notices a child that stopped/errored.
  * `send` should honor the user's follow-up setting (steer interrupts; queue
  * waits).
  */
@@ -93,8 +93,8 @@ export function notifyParentOfChildHalt(
   opts: { crashed?: boolean } = {},
 ): boolean {
   if (!shouldNotifyParentOfChildHalt({ child, status, crashed: opts.crashed })) return false;
-  const ancestor = resolveOrchestratorAncestor(child, readThread);
-  if (!ancestor.ok) return false;
+  const ancestor = reportTargetOf(child, readThread);
+  if (!ancestor) return false;
   const key = noticeKey(child.id, status);
   if (notified.has(key)) return false;
   notified.add(key);

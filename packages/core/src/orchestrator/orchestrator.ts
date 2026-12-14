@@ -392,7 +392,7 @@ export class Orchestrator {
    */
   private readonly haltDrain = new Set<string>();
   /** Coalesced wakes when an owned chat's turn ends (`child-turn-wake.ts`). */
-  private readonly childWakes = createChildTurnWakes(this);
+  private readonly childWakes = createChildTurnWakes(this, (id) => this.activeTurns.has(id) || this.startingTurns.has(id));
   /** WIP snapshot SHA at the start of the latest agent turn (per thread). */
   private readonly turnBaselines = new Map<string, string>();
   /** Timers for orchestration session-quota auto-resume. */
@@ -1472,7 +1472,7 @@ export class Orchestrator {
     );
     // Peer notes ride on this reminder; they never start a turn themselves. They are
     // marked delivered once the agent process exists, so a failed spawn keeps them.
-    const peerNotes = peekOrchestratorTurnInbox(thread, () => this.childWakes.turnStarted(threadId));
+    const peerNotes = peekOrchestratorTurnInbox(thread, (delivered) => this.childWakes.turnStarted(threadId, delivered));
     const orchestrationReminder = isOrchestratorThread(thread)
       ? [
           coordinatorTurnReminderFor(thread, (id) => this.getThread(id), peerNotes?.block),
@@ -2129,10 +2129,10 @@ export class Orchestrator {
       this.activeTurns.delete(threadId);
       this.openSteerPrompt.delete(threadId);
       this.processes.delete(`${threadId}:agent`);
-      this.stoppedTurns.delete(threadId);
+      const wasStopped = this.stoppedTurns.delete(threadId);
       this.runningCount = Math.max(0, this.runningCount - 1);
       clearTurnLive(threadId);
-      this.childWakes.turnEnded(threadId);
+      this.childWakes.turnEnded(threadId, { stopped: wasStopped, startedAt: turnStartedAt });
       try {
         updateThread(threadId, { agentPid: null, agentPidStartedAt: null });
       } catch {
@@ -2201,7 +2201,7 @@ export class Orchestrator {
       // Human Stop (desktop, phone, Slack, cloud) and MCP force_stop / stop_chat pass
       // notifyParent: false — the person or caller already knows.
       if (inFlight && opts?.notifyParent !== false && !continueQueue) {
-        notifyParentOfChildHalt(stopped, 'stopped', (id, prompt) => this.send(id, prompt));
+        notifyParentOfChildHalt(stopped, 'stopped', (id, prompt) => this.childWakes.childHalted(stopped, id, prompt, { immediate: true }));
       }
     }
     return stopped;

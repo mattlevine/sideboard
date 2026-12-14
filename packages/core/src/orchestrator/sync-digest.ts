@@ -5,6 +5,8 @@ import {
   writeOrchestratorSync,
   type OrchestratorSyncState,
   type SyncChatSnapshot,
+  type SyncEvent,
+  type SyncTurnOutcome,
 } from '../store/orchestrator-sync.js';
 import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { findThreadByRef, listThreads } from '../store/thread-store.js';
@@ -14,48 +16,55 @@ import { lastAgentReply } from '../threads/injected-notices.js';
 import type { MessagePart, Thread } from '../types/thread.js';
 import { chatLink } from './child-halt.js';
 import { isWaitForTurnToolName, observeChild } from './child-turn-wake.js';
-import { resolveOrchestratorAncestor } from './orchestrator-ancestor.js';
 import { markPeerNotesDelivered, peekPeerNotesForTurn } from './peer-notes.js';
-import { threadTaskState, type TaskState } from './task-state.js';
+import { reportTargetOf } from './report-target.js';
 
 /**
- * "Since your last turn": what changed in the chats an orchestrator owns
- * between its turns, carried on its turn reminder so its picture is never
- * stale — turns that finished, PRs merged or closed, chats stopped or
- * archived, what the person wrote directly in those chats, questions still
- * waiting on the person, and a wait the previous turn lost to an interrupt.
- * Built from the chat records against the snapshot the last delivered digest
- * saved (`store/orchestrator-sync.ts`), so a restart loses nothing. A turn the
- * orchestrator already read with `wait_for_turn` / `get_turn_result` is not
- * repeated (same check as the turn-end wake, `observeChild`).
+ * "Since your last turn": what changed in the chats an orchestrator hears
+ * about (`reportTargetOf`) between its turns, carried on its turn reminder so
+ * its picture is never stale. Turn outcomes and the person's messages are
+ * events recorded when they happen (`store/orchestrator-sync.ts`), so two
+ * turns between orchestrator turns show as two and a failure with no reply
+ * still shows. PRs merged or closed and chats archived come from comparing
+ * the chats with the snapshot the last delivered digest saved. Questions still
+ * waiting on the person are current state; a wait the previous turn lost to
+ * an interrupt gets a retry hint. Only what the block shows is delivered: past
+ * the cap, the rest stays pending for the next turn. A turn the orchestrator
+ * already read with `wait_for_turn` / `get_turn_result` is delivered silently.
  */
 
 export const MAX_DIGEST_LINES = 12;
 const PREVIEW_CHARS = 140;
 
-const OUTCOME_WORD: Record<TaskState, string> = {
+const OUTCOME_WORD: Record<SyncTurnOutcome, string> = {
   completed: 'completed',
   failed: 'failed',
   canceled: 'stopped before finishing',
-  'input-required': 'asked the person a question',
-  submitted: 'queued',
-  working: 'working',
+  asked: 'asked the person a question',
 };
 
-/** The previous turn ended inside a wait_for_turn that never returned (a steer or Stop cut it off). */
+/**
+ * The previous turn ended inside a wait_for_turn that never returned: a steer
+ * or Stop cut it off. Claude leaves it `error` with "Connection closed"; other
+ * runners leave it running, or finalize it `done` with no result.
+ */
 export function interruptedWaitRef(parts: readonly MessagePart[] | undefined): string | null {
   const tools = (parts ?? []).filter((p): p is Extract<MessagePart, { type: 'tool' }> => p.type === 'tool' && !p.parentId);
   const last = tools.at(-1);
   if (!last || !isWaitForTurnToolName(last.name)) return null;
-  const cut = last.status === 'running' || (last.status === 'error' && /connection closed|aborted|interrupted/i.test(last.result ?? ''));
+  const result = (last.result ?? '').trim();
+  const cut =
+    last.status === 'running' ||
+    (last.status === 'done' && !result) ||
+    (last.status === 'error' && (!result || /connection closed|aborted|interrupted/i.test(result)));
   const ref = typeof last.input?.ref === 'string' ? last.input.ref.trim() : '';
   return cut && ref ? ref : null;
 }
 
 export type SyncDigestInput = {
   orchestrator: Thread;
-  /** Chats this orchestrator owns (`ownedChats`), archived ones included. */
-  owned: readonly Thread[];
+  /** Chats that report to this orchestrator (`reportedChats`), archived ones included. */
+  reported: readonly Thread[];
   state: OrchestratorSyncState;
   find: (id: string) => Thread | null | undefined;
   now?: string;
@@ -63,11 +72,20 @@ export type SyncDigestInput = {
 
 export type SyncDigest = {
   block: string | null;
-  /** State to save once the turn that carries `block` has started. */
-  next: OrchestratorSyncState;
-  /** Person events `block` carried (removed from the sidecar on delivery). */
-  deliveredPersonIds: string[];
+  /** Snapshot to save once the turn that carries `block` has started. */
+  next: Pick<OrchestratorSyncState, 'since' | 'chats'>;
+  /** Events this turn delivers (shown, or already read by the orchestrator). */
+  delivered: ReadonlySet<string>;
 };
+
+type Item = { line: string; eventIds: string[]; chatId?: string };
+
+function turnFact(events: Extract<SyncEvent, { kind: 'turn' }>[]): string {
+  const last = events.at(-1)!;
+  const said = clipOneLine(last.text, PREVIEW_CHARS);
+  const head = events.length === 1 ? `turn ${OUTCOME_WORD[last.outcome]}` : `finished ${events.length} turns, last ${OUTCOME_WORD[last.outcome]}`;
+  return `${head}${said ? `: "${said}"` : last.outcome === 'failed' ? ' (no reply)' : ''}`;
+}
 
 export function buildSyncDigest(input: SyncDigestInput): SyncDigest {
   const { orchestrator: orch, state, find } = input;
@@ -75,111 +93,127 @@ export function buildSyncDigest(input: SyncDigestInput): SyncDigest {
   const lastOwn = lastAgentReply(orch.messages);
   const since = state.since ?? lastOwn?.ts ?? null;
   const after = (iso: string | null | undefined): boolean => Boolean(iso && since && iso > since);
-  // What the orchestrator read since then: its own tool calls.
-  const ownParts = orch.messages.filter((m) => m.role === 'agent' && after(m.ts)).flatMap((m) => m.parts ?? []);
+  // What the orchestrator read since the oldest pending event: its own tool
+  // calls (`observeChild` checks each result came after that event).
+  const oldest = state.events[0]?.at;
+  const ownParts = oldest
+    ? orch.messages.filter((m) => m.role === 'agent' && Date.parse(m.ts) + 2_000 >= Date.parse(oldest)).flatMap((m) => m.parts ?? [])
+    : [];
   const resolveRef = (ref: string) => findThreadByRef(ref)?.id ?? null;
-  const lines: string[] = [];
-  const asks: string[] = [];
-  const chats: Record<string, SyncChatSnapshot> = {};
+  const items: Item[] = [];
+  const asks: Item[] = [];
+  const silent: string[] = [];
 
   const cutRef = interruptedWaitRef(lastOwn?.parts);
   if (cutRef) {
     const target = findThreadByRef(cutRef);
-    const name = target ? chatLink(target) : `\`${cutRef}\``;
-    lines.push(`- Your previous turn was cut off during wait_for_turn on ${name} ("Connection closed" there was that interruption, not the chat failing). Restart that wait if you still need it.`);
+    items.push({
+      line: `- Your previous turn was cut off during wait_for_turn on ${target ? chatLink(target) : `\`${cutRef}\``} (its "Connection closed" or empty result was that interruption, not the chat failing). Call wait_for_turn or get_turn_result on it again if you still need it.`,
+      eventIds: [],
+    });
   }
-  for (const e of state.person) {
-    const c = find(e.chatId);
-    lines.push(`- The person ${e.answered ? 'answered' : 'wrote'} in ${c ? chatLink(c) : chatLinkUrl(e.chatId)}: "${clipOneLine(e.text, PREVIEW_CHARS)}"`);
+  const label = (chatId: string) => {
+    const c = find(chatId);
+    return c ? chatLink(c) : chatLinkUrl(chatId);
+  };
+  const turns = new Map<string, Extract<SyncEvent, { kind: 'turn' }>[]>();
+  for (const e of state.events) {
+    if (e.kind === 'person') {
+      items.push({ line: `- The person ${e.answered ? 'answered' : 'wrote'} in ${label(e.chatId)}: "${clipOneLine(e.text, PREVIEW_CHARS)}"`, eventIds: [e.id] });
+    } else if (observeChild(ownParts, e.chatId, Date.parse(e.at), resolveRef) === 'seen') {
+      silent.push(e.id);
+    } else {
+      turns.set(e.chatId, [...(turns.get(e.chatId) ?? []), e]);
+    }
   }
 
-  for (const c of input.owned) {
+  const chats = new Map(input.reported.map((c) => [c.id, c] as const));
+  for (const id of turns.keys()) if (!chats.has(id) && find(id)) chats.set(id, find(id)!);
+  const snapshot: Record<string, SyncChatSnapshot> = {};
+  for (const c of chats.values()) {
     const prev = state.chats[c.id];
-    if (c.status === 'archived' && !prev && !after(c.archivedAt)) continue;
-    const reply = lastAgentReply(c.messages);
-    const turnAt = reply?.ts ?? null;
-    chats[c.id] = { status: c.status, prState: c.prState ?? null, turnAt };
+    if (c.status === 'archived' && !prev && !after(c.archivedAt) && !turns.has(c.id)) continue;
+    snapshot[c.id] = { status: c.status, prState: c.prState ?? null };
     const facts: string[] = [];
-    const live = c.status === 'running' || c.status === 'queued';
-    const newTurn = !live && turnAt && (prev ? prev.turnAt !== turnAt : after(turnAt));
-    if (newTurn && observeChild(ownParts, c.id, Date.parse(turnAt), resolveRef) !== 'seen') {
-      const outcome = threadTaskState(c, false);
-      // A reply ends with its outcome (a review's verdict, a PR link): preview the last line.
-      const lastLine = reply?.text.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
-      const said = clipOneLine(outcome === 'failed' ? c.lastError : lastLine, PREVIEW_CHARS);
-      facts.push(`turn ${OUTCOME_WORD[outcome]}${said ? `: "${said}"` : ''}`);
-    }
+    const ev = turns.get(c.id) ?? [];
+    if (ev.length) facts.push(turnFact(ev));
     if ((c.prState === 'MERGED' || c.prState === 'CLOSED') && (prev ? prev.prState !== c.prState : after(c.updatedAt))) {
       const n = orderPrNumber(c);
       facts.push(`${n ? `PR #${n}` : 'PR'} ${c.prState.toLowerCase()}`);
     }
     if (c.status === 'archived' && (prev ? prev.status !== 'archived' : after(c.archivedAt))) facts.push('archived');
-    if (c.status === 'stopped' && prev && prev.status !== 'stopped' && !facts.some((f) => f.startsWith('turn stopped'))) {
-      facts.push('stopped');
-    }
-    if (facts.length) lines.push(`- ${chatLink(c)} — ${facts.join('; ')}`);
+    if (facts.length) items.push({ line: `- ${chatLink(c)} — ${facts.join('; ')}`, eventIds: ev.map((e) => e.id), chatId: c.id });
     const waiting = c.status === 'archived' ? null : personNeedsYouBlock(c);
-    if (waiting) asks.push(`- ${chatLink(c)} waits on the person: ${clipOneLine(waiting.reason, PREVIEW_CHARS)}`);
+    if (waiting) asks.push({ line: `- ${chatLink(c)} waits on the person: ${clipOneLine(waiting.reason, PREVIEW_CHARS)}`, eventIds: [] });
   }
+  // Events for a chat that no longer exists were dropped on delete; any left are delivered quietly.
+  for (const [id, ev] of turns) if (!chats.has(id)) silent.push(...ev.map((e) => e.id));
 
-  const all = [...lines, ...(asks.length ? ['Still waiting on the person:', ...asks] : [])];
+  const all = [...items, ...(asks.length ? [{ line: 'Still waiting on the person:', eventIds: [] }, ...asks] : [])];
   const shown = all.length > MAX_DIGEST_LINES ? all.slice(0, MAX_DIGEST_LINES - 1) : all;
-  if (shown.length < all.length) shown.push(`- …and ${all.length - shown.length} more (list_chats / list_org).`);
-  const block = shown.length
-    ? [
-        'Since your last turn (information, not a request; read get_turn_result before you report a chat\'s outcome):',
-        ...shown,
-      ].join('\n')
-    : null;
+  const omitted = all.slice(shown.length);
+  // Past the cap, the omitted chats keep their old snapshot and their events stay pending.
+  for (const item of omitted) {
+    if (!item.chatId) continue;
+    const prev = state.chats[item.chatId];
+    if (prev) snapshot[item.chatId] = prev;
+    else delete snapshot[item.chatId];
+  }
+  const lines = shown.map((i) => i.line);
+  if (omitted.length) lines.push(`- …and ${omitted.length} more pending: they stay for your next turn (list_chats / list_org has them now).`);
   return {
-    block,
-    next: { since: now, chats, person: [] },
-    deliveredPersonIds: state.person.map((e) => e.id),
+    block: lines.length
+      ? ['Since your last turn (information, not a request; read get_turn_result before you report a chat\'s outcome):', ...lines].join('\n')
+      : null,
+    next: { since: now, chats: snapshot },
+    delivered: new Set([...silent, ...shown.flatMap((i) => i.eventIds)]),
   };
 }
 
-/** Chats `orchestrator` owns (`resolveOrchestratorAncestor`), archived ones included. */
-export function ownedChats(
+/** Chats that report to `orchestrator` (`reportTargetOf`), archived ones included. */
+export function reportedChats(
   orchestrator: Pick<Thread, 'id'>,
   threads: readonly Thread[] = listThreads({ includeArchived: true }),
-): { owned: Thread[]; find: (id: string) => Thread | undefined } {
+): { reported: Thread[]; find: (id: string) => Thread | undefined } {
   const byId = new Map(threads.map((t) => [t.id, t] as const));
   const find = (id: string) => byId.get(id);
-  const owned = threads.filter((t) => {
-    if (t.id === orchestrator.id || !(t.parentThreadId || t.reviewRequestedBy)) return false;
-    const r = resolveOrchestratorAncestor(t, find);
-    return r.ok && r.orchestrator.id === orchestrator.id;
-  });
-  return { owned, find };
+  const reported = threads.filter(
+    (t) =>
+      t.id !== orchestrator.id &&
+      Boolean(t.parentThreadId || t.reviewRequestedBy) &&
+      reportTargetOf(t, find)?.orchestrator.id === orchestrator.id,
+  );
+  return { reported, find };
 }
 
-/** Build this turn's digest. `commit` saves the snapshot; call it once the agent started. */
+/** Build this turn's digest. `commit` saves the snapshot and drops what was delivered; call it once the agent started. */
 export function peekSyncDigest(
   orchestrator: Thread,
   opts: { now?: string } = {},
-): { block: string | null; commit: () => void } {
-  const { owned, find } = ownedChats(orchestrator);
-  const digest = buildSyncDigest({ orchestrator, owned, state: readOrchestratorSync(orchestrator.id), find, now: opts.now });
+): { block: string | null; delivered: ReadonlySet<string>; commit: () => void } {
+  const { reported, find } = reportedChats(orchestrator);
+  const digest = buildSyncDigest({ orchestrator, reported, state: readOrchestratorSync(orchestrator.id), find, now: opts.now });
   const commit = () => {
-    // Person events recorded while this turn started stay for the next one.
-    const delivered = new Set(digest.deliveredPersonIds);
+    // Events recorded while this turn started (after the digest was built) stay for the next one.
+    const fresh = readOrchestratorSync(orchestrator.id);
     writeOrchestratorSync(orchestrator.id, {
       ...digest.next,
-      person: readOrchestratorSync(orchestrator.id).person.filter((e) => !delivered.has(e.id)),
+      events: fresh.events.filter((e) => !digest.delivered.has(e.id)),
     });
   };
-  return { block: digest.block, commit };
+  return { block: digest.block, delivered: digest.delivered, commit };
 }
 
 /**
  * Everything an orchestration turn's reminder carries besides its identity:
  * peer notes and the since-your-last-turn digest. Both are marked delivered
  * only once the agent process has started (`deliver`, idempotent), so a turn
- * that never spawned leaves them for the next one. Never throws.
+ * that never spawned leaves them for the next one. `onDelivered` gets the
+ * digest events this turn carried, so only their wakes are dropped. Never throws.
  */
 export function peekOrchestratorTurnInbox(
   thread: Thread,
-  onDelivered?: () => void,
+  onDelivered?: (delivered: ReadonlySet<string>) => void,
 ): { block: string | null; deliver: () => void } | null {
   if (!isOrchestratorThread(thread)) return null;
   const notes = peekPeerNotesForTurn(thread);
@@ -189,19 +223,19 @@ export function peekOrchestratorTurnInbox(
   } catch (err) {
     console.warn('[sideboard] orchestrator digest skipped', err);
   }
-  let delivered = false;
+  let done = false;
   return {
     block: [notes?.block, digest?.block].filter(Boolean).join('\n') || null,
     deliver: () => {
-      if (delivered) return;
-      delivered = true;
+      if (done) return;
+      done = true;
       if (notes) void markPeerNotesDelivered(notes.delivery).catch(() => undefined);
       try {
         digest?.commit();
       } catch (err) {
         console.warn('[sideboard] orchestrator digest not saved', err);
       }
-      onDelivered?.();
+      onDelivered?.(digest?.delivered ?? new Set());
     },
   };
 }

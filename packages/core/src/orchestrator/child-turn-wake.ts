@@ -1,5 +1,6 @@
 import { followUpBehavior } from '../store/app-settings.js';
 import { isCloudCoordinatorThread, isSlackCoordinatorThread } from '../store/global-workspace.js';
+import { recordTurnSyncEvent, type SyncTurnOutcome } from '../store/orchestrator-sync.js';
 import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { findThreadByRef, readThread } from '../store/thread-store.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
@@ -7,33 +8,39 @@ import { clipOneLine } from '../threads/clip-text.js';
 import { lastAgentReply } from '../threads/injected-notices.js';
 import type { MessagePart, Thread } from '../types/thread.js';
 import { chatLink, childWorktreeLabel, forgetChildHalt } from './child-halt.js';
-import { resolveOrchestratorAncestor } from './orchestrator-ancestor.js';
+import { reportTargetOf } from './report-target.js';
 import { threadTaskState } from './task-state.js';
 
 /**
- * Wake an orchestrator when a chat it owns finishes a turn, so its picture of
- * the fleet is never stale. Halt notices (`child-halt.ts`: a failed, stopped,
- * or crashed child) and completed turns go through one coalescer, so several
- * children finishing together cost one wake. An orchestrator that is already
- * watching the child (`wait_for_turn` / `get_turn_result` in flight, or
- * returned the finished turn) is not woken: it has the result. A completed
- * turn never interrupts a running orchestrator — it waits for that turn to
- * end, then wakes only if the turn did not read it. Desktop host only (the
- * process that runs turns); state is in memory.
+ * Wake an orchestrator when a chat it hears about (`reportTargetOf`) settles a
+ * turn, so its picture of the fleet is never stale. Every settled turn is
+ * recorded for the "since your last turn" digest when it happens, from the
+ * turn's real outcome (a stopped or archived turn is canceled, whatever the
+ * chat's status says afterwards). Halt notices (`child-halt.ts`) and the other
+ * turn ends go through one coalescer, so children settling together cost one
+ * wake. An orchestrator already watching the child (`wait_for_turn` /
+ * `get_turn_result` in flight, or one that returned the finished turn; for a
+ * canceled turn, its own stop or archive of that chat) is not woken. A
+ * completed or canceled turn never interrupts a running orchestrator: it waits
+ * for that turn to end, then wakes only if the turn did not read it. Desktop
+ * host only (the process that runs turns); pending wakes are in memory, the
+ * events are on disk.
  */
 
-/** Children finishing within this window share one wake. */
+/** Children settling within this window share one wake. */
 export const CHILD_WAKE_COALESCE_MS = 10_000;
 /** After the orchestrator's own turn ends, let its final message land before checking what it read. */
 const AFTER_TURN_FLUSH_MS = 1_500;
 
-type Outcome = 'completed' | 'failed' | 'stopped';
+type Outcome = 'completed' | 'failed' | 'canceled';
 type Entry = {
   childId: string;
   outcome: Outcome;
-  /** Epoch ms the child's turn ended. */
+  /** Epoch ms the child's turn settled. */
   at: number;
-  /** The child's worktree parent when it reached the owner through one (label only). */
+  /** The digest event this wake reports; set once the turn is recorded. */
+  eventId?: string | null;
+  /** The child's worktree parent when it reached the orchestrator through one (label only). */
   viaId?: string;
   /** Halt notices are sent verbatim when they are the only news. */
   notice?: string;
@@ -43,6 +50,8 @@ export type Observation = 'in-flight' | 'seen' | 'looping' | null;
 
 const WATCH_TOOL_RE = /(?:^|__)(?:wait_for_turn|get_turn_result)$/;
 const WAIT_TOOL_RE = /(?:^|__)wait_for_turn$/;
+/** The orchestrator's own stop or archive of a chat: it knows that turn was canceled. */
+const STOP_TOOL_RE = /(?:^|__)(?:stop_chat|archive_chat|archive_workspace|send_to_chat)$/;
 /** Clock skew between the child's turn end and the tool result stamp. */
 const SEEN_SLACK_MS = 2_000;
 
@@ -51,23 +60,33 @@ export function isWaitForTurnToolName(name: string): boolean {
   return WAIT_TOOL_RE.test(name);
 }
 
+function toolRef(part: Extract<MessagePart, { type: 'tool' }>): string {
+  return typeof part.input?.ref === 'string' ? part.input.ref.trim() : '';
+}
+
 /**
  * What the orchestrator's own turn says about `childId`: a watch call still in
  * flight, one that returned the finished turn, or one that returned it still
  * running (a wait loop that will call again). Reads the newest matching tool.
+ * With `canceled`, the orchestrator's own stop or archive of that chat counts
+ * as seen.
  */
 export function observeChild(
   parts: readonly MessagePart[] | null | undefined,
   childId: string,
   endedAt: number,
   resolveRef: (ref: string) => string | null,
+  opts: { canceled?: boolean } = {},
 ): Observation {
   if (!parts) return null;
+  const isChild = (ref: string) => Boolean(ref) && (ref === childId || resolveRef(ref) === childId);
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]!;
-    if (part.type !== 'tool' || part.parentId || !WATCH_TOOL_RE.test(part.name)) continue;
-    const ref = typeof part.input?.ref === 'string' ? part.input.ref.trim() : '';
-    if (!ref || (ref !== childId && resolveRef(ref) !== childId)) continue;
+    if (part.type !== 'tool' || part.parentId) continue;
+    if (opts.canceled && STOP_TOOL_RE.test(part.name) && isChild(toolRef(part))) {
+      if (!/send_to_chat$/.test(part.name) || part.input?.force_stop === true) return 'seen';
+    }
+    if (!WATCH_TOOL_RE.test(part.name) || !isChild(toolRef(part))) continue;
     if (part.status === 'running') return 'in-flight';
     const stamp = part.updatedAt ?? part.startedAt ?? 0;
     const result = part.result ?? '';
@@ -77,6 +96,8 @@ export function observeChild(
   return null;
 }
 
+const WORD: Record<Outcome, string> = { completed: 'completed', failed: 'failed', canceled: 'stopped' };
+
 export function formatChildTurnWake(
   entries: ReadonlyArray<{ child: Thread; via: Thread | null; outcome: Outcome; notice?: string }>,
 ): string {
@@ -85,12 +106,12 @@ export function formatChildTurnWake(
   const only = entries.length === 1 ? entries[0]! : null;
   if (only?.notice) return only.notice;
   const head = only
-    ? `Sideboard: ${label(only)} finished its turn (${only.outcome}).`
+    ? `Sideboard: ${label(only)} finished its turn (${WORD[only.outcome]}).`
     : [
         `Sideboard: ${entries.length} chats you own finished their turns:`,
         ...entries.map((e) => {
           const why = e.outcome !== 'completed' && e.child.lastError ? ` (lastError: ${clipOneLine(e.child.lastError, 160)})` : '';
-          return `- ${label(e)} ${e.outcome}${why}`;
+          return `- ${label(e)} ${WORD[e.outcome]}${why}`;
         }),
       ].join('\n');
   return [
@@ -101,16 +122,45 @@ export function formatChildTurnWake(
   ].join('\n');
 }
 
+/** The last non-empty line of a reply: where a verdict or PR link sits. */
+export function lastReplyLine(text: string | null | undefined): string {
+  return (text ?? '').split('\n').map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
+}
+
+/**
+ * How one turn settled, from the turn itself: `stopped` is the turn's own stop
+ * flag (Stop, force_stop, archive), not the chat's later status.
+ */
+export function settledTurn(
+  thread: Thread,
+  turn: { stopped: boolean; startedAt: number },
+): { outcome: SyncTurnOutcome; text: string } {
+  const reply = lastAgentReply(thread.messages);
+  // A reply from an earlier turn is not this turn's.
+  const own = reply && Date.parse(reply.ts) + SEEN_SLACK_MS >= turn.startedAt ? reply : null;
+  const line = lastReplyLine(own?.text);
+  if (turn.stopped || thread.status === 'stopped' || thread.status === 'archived') return { outcome: 'canceled', text: line };
+  if (thread.status === 'error' || thread.status === 'broken') {
+    return { outcome: 'failed', text: thread.lastError?.trim() || line };
+  }
+  if (own && threadTaskState(thread, false) === 'input-required') return { outcome: 'asked', text: line };
+  return { outcome: 'completed', text: line };
+}
+
 export type ChildTurnWakeHost = {
   find(id: string): Thread | null | undefined;
   resolveRef(ref: string): string | null;
   /** The orchestrator's turn is live in this process. */
   isRunning(thread: Thread): boolean;
+  /** A turn of this chat is in flight in this process (its end will call `turnEnded`). */
+  turnInFlight(threadId: string): boolean;
   /** Live tool parts of a running turn (empty when not running here). */
   liveParts(threadId: string): MessagePart[];
   send(threadId: string, prompt: string, opts: { followUp: 'queue' | 'steer' }): Promise<unknown>;
   /** Follow-up for halt notices (Settings → Follow-up, default steer). */
   haltFollowUp(): 'queue' | 'steer';
+  /** Record a settled turn for the digest; returns its event id. */
+  recordTurn(input: { orchestratorId: string; chatId: string; outcome: SyncTurnOutcome; text: string }): string | null;
   now?(): number;
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
@@ -119,6 +169,8 @@ export type ChildTurnWakeHost = {
 export class ChildTurnWakes {
   private readonly pending = new Map<string, Entry[]>();
   private readonly timers = new Map<string, unknown>();
+  /** Halt notices raised while that chat's turn was still unwinding: its `turnEnded` records the event. */
+  private readonly haltInTurn = new Map<string, Entry>();
 
   constructor(private readonly host: ChildTurnWakeHost) {}
 
@@ -126,41 +178,78 @@ export class ChildTurnWakes {
     return this.host.now?.() ?? Date.now();
   }
 
-  /** Called when any turn ends. A child records a completed turn; an orchestrator settles what waited for it. */
-  turnEnded(threadId: string): void {
+  private find = (id: string) => this.host.find(id);
+
+  /**
+   * Called when any turn ends (`runTurn`'s finally). Records a reported chat's
+   * outcome for the digest and queues its wake; an orchestrator settles what
+   * waited for its turn to end.
+   */
+  turnEnded(threadId: string, turn: { stopped: boolean; startedAt: number }): void {
     forgetChildHalt(threadId);
+    const halted = this.haltInTurn.get(threadId);
+    this.haltInTurn.delete(threadId);
     const thread = this.host.find(threadId);
     if (!thread) return;
     if (isOrchestratorThread(thread) && this.pending.has(threadId)) this.schedule(threadId, AFTER_TURN_FLUSH_MS);
-    if (threadTaskState(thread, thread.status === 'running' || thread.status === 'queued') !== 'completed') return;
-    const owner = resolveOrchestratorAncestor(thread, (id) => this.host.find(id));
-    // Slack / cloud coordinators post every turn's reply outbound; they keep
-    // the deferred-report wake (`child-report.ts`) for completed turns.
-    if (!owner.ok || isSlackCoordinatorThread(owner.orchestrator) || isCloudCoordinatorThread(owner.orchestrator)) return;
-    this.add(owner.orchestrator.id, { childId: thread.id, outcome: 'completed', at: this.now(), viaId: owner.via?.id });
+    const target = reportTargetOf(thread, this.find);
+    if (!target) return;
+    const settled = settledTurn(thread, turn);
+    const eventId = this.host.recordTurn({ orchestratorId: target.orchestrator.id, chatId: thread.id, ...settled });
+    // The halt notice already reports this turn.
+    if (halted) return void (halted.eventId = eventId);
+    // ask_user woke it already; queued work (a crash-continue, a follow-up) settles later.
+    if (settled.outcome === 'asked' || thread.queue.length > 0) return;
+    // Slack / cloud coordinators post every turn's reply outbound; a completed
+    // turn keeps the deferred-report wake (`child-report.ts`) there.
+    const outbound = isSlackCoordinatorThread(target.orchestrator) || isCloudCoordinatorThread(target.orchestrator);
+    if (settled.outcome === 'completed' && outbound) return;
+    this.add(target.orchestrator.id, {
+      childId: thread.id,
+      outcome: settled.outcome,
+      at: this.now(),
+      eventId,
+      viaId: target.via?.id,
+    });
   }
 
   /**
    * `send` for a halt notice (`notifyParentOfChildHalt`): coalesced with other
    * turn ends, dropped when the orchestrator is already watching that child.
+   * `immediate` (a force-stop) sends it now instead of after the window.
    */
-  childHalted(child: Thread, orchestratorId: string, notice: string): Promise<void> {
-    const outcome = child.status === 'stopped' ? 'stopped' : 'failed';
-    const viaId = resolveOrchestratorAncestor(child, (id) => this.host.find(id));
-    this.add(orchestratorId, {
+  childHalted(child: Thread, orchestratorId: string, notice: string, opts: { immediate?: boolean } = {}): Promise<void> {
+    const outcome = child.status === 'stopped' ? 'canceled' : 'failed';
+    const inFlight = this.host.turnInFlight(child.id);
+    const entry: Entry = {
       childId: child.id,
       outcome,
       at: this.now(),
       notice,
-      viaId: viaId.ok ? viaId.via?.id : undefined,
-    });
+      viaId: reportTargetOf(child, this.find)?.via?.id,
+      // A crash found by reconcile has no turn ending here: record it now.
+      eventId: inFlight
+        ? undefined
+        : this.host.recordTurn({ orchestratorId, chatId: child.id, outcome, text: child.lastError?.trim() ?? '' }),
+    };
+    if (inFlight) this.haltInTurn.set(child.id, entry);
+    this.add(orchestratorId, entry);
+    if (opts.immediate) {
+      const timer = this.timers.get(orchestratorId);
+      if (timer !== undefined) (this.host.clearTimer ?? clearTimeout)(timer as ReturnType<typeof setTimeout>);
+      this.timers.delete(orchestratorId);
+      this.flush(orchestratorId);
+    }
     return Promise.resolve();
   }
 
-  /** The orchestrator's turn started with a digest that lists these turn ends: no wake needed. */
-  turnStarted(orchestratorId: string): void {
-    const at = this.now();
-    const left = (this.pending.get(orchestratorId) ?? []).filter((e) => e.at > at);
+  /**
+   * The orchestrator's turn started with a digest that delivered these
+   * events: their wakes are no longer needed. Anything recorded after the
+   * digest was built keeps its wake.
+   */
+  turnStarted(orchestratorId: string, delivered: ReadonlySet<string>): void {
+    const left = (this.pending.get(orchestratorId) ?? []).filter((e) => !e.eventId || !delivered.has(e.eventId));
     if (left.length) this.pending.set(orchestratorId, left);
     else this.pending.delete(orchestratorId);
   }
@@ -201,38 +290,43 @@ export class ChildTurnWakes {
       if (!refs.has(ref)) refs.set(ref, this.host.resolveRef(ref));
       return refs.get(ref)!;
     };
-    const news: Array<Entry & { looping: boolean }> = [];
+    const now: Entry[] = [];
+    const later: Entry[] = [];
     for (const e of entries) {
-      const seen = observeChild(parts, e.childId, e.at, resolve);
+      const seen = observeChild(parts, e.childId, e.at, resolve, { canceled: e.outcome === 'canceled' });
       if (seen === 'in-flight' || seen === 'seen') continue;
-      news.push({ ...e, looping: seen === 'looping' });
+      // A running orchestrator hears a halt now (unless its wait loop is on
+      // that child); any other turn end waits for its turn to end.
+      if (!running || (e.notice && seen !== 'looping')) now.push(e);
+      else later.push(e);
     }
-    // A running orchestrator hears a halt now (unless its wait loop is on
-    // that child); a completed turn waits for its turn to end.
-    const now = running ? news.filter((e) => e.outcome !== 'completed' && !e.looping) : news;
-    const later = running ? news.filter((e) => !now.includes(e)) : [];
     if (later.length) this.pending.set(owner, later);
     const ready = now.flatMap((e) => {
       const child = this.host.find(e.childId);
       return child ? [{ ...e, child, via: e.viaId ? this.host.find(e.viaId) ?? null : null }] : [];
     });
     if (ready.length === 0) return;
-    const followUp = ready.some((e) => e.outcome !== 'completed') ? this.host.haltFollowUp() : 'queue';
+    const followUp = ready.some((e) => e.notice) ? this.host.haltFollowUp() : 'queue';
     void this.host.send(owner, formatChildTurnWake(ready), { followUp }).catch(() => undefined);
   }
 }
 
 /** The desktop host's coalescer, bound to its orchestrator. */
-export function createChildTurnWakes(orch: {
-  send(threadId: string, prompt: string, opts: { followUp: 'queue' | 'steer' }): Promise<unknown>;
-  threadLooksLive(thread: Thread): boolean;
-}): ChildTurnWakes {
+export function createChildTurnWakes(
+  orch: {
+    send(threadId: string, prompt: string, opts: { followUp: 'queue' | 'steer' }): Promise<unknown>;
+    threadLooksLive(thread: Thread): boolean;
+  },
+  turnInFlight: (threadId: string) => boolean,
+): ChildTurnWakes {
   return new ChildTurnWakes({
     find: readThread,
     resolveRef: (ref) => findThreadByRef(ref)?.id ?? null,
     isRunning: (thread) => orch.threadLooksLive(thread),
+    turnInFlight,
     liveParts: readTurnLiveParts,
     send: (id, prompt, opts) => orch.send(id, prompt, opts),
     haltFollowUp: () => followUpBehavior(),
+    recordTurn: recordTurnSyncEvent,
   });
 }

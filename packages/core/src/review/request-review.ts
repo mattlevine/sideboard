@@ -334,7 +334,7 @@ function reviewGuidelinesAttachment(from: Thread): ThreadAttachment {
 export async function requestReview(
   threadRef: string,
   send: SendFn,
-  /** Orchestrator calling `request_review`: the review's turn end wakes it (`resolveOrchestratorAncestor`). */
+  /** Orchestrator calling `request_review`: it hears the review's turns (`reportTargetOf`). */
   opts: { requestedBy?: string | null } = {},
 ): Promise<RequestReviewResult> {
   const reviewRequestedBy = opts.requestedBy?.trim() || null;

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
+import { createEmptyThread, deleteThreadRecord, readThread, writeThread } from '../store/thread-store.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
-import { readOrchestratorSync, recordPersonSyncEvent } from '../store/orchestrator-sync.js';
+import { readOrchestratorSync, recordPersonSyncEvent, recordTurnSyncEvent } from '../store/orchestrator-sync.js';
 import { recordPersonGitButton } from '../store/person-send.js';
 import type { Thread } from '../types/thread.js';
 import { buildSyncDigest, interruptedWaitRef, MAX_DIGEST_LINES, peekOrchestratorTurnInbox, peekSyncDigest } from './sync-digest.js';
@@ -23,6 +23,7 @@ function orch(title: string, patch: Partial<Thread> = {}): Thread {
       agent: 'claude',
     }),
     status: 'idle' as const,
+    messages: [{ role: 'agent' as const, text: 'Started.', ts: SINCE }],
     ...patch,
   };
   writeThread(t);
@@ -48,10 +49,10 @@ function chat(title: string, parent: Thread | null, patch: Partial<Thread> = {})
   return readThread(t.id)!;
 }
 
-const reply = (text: string, ts: string) => [
-  { role: 'user' as const, text: 'go', ts: SINCE },
-  { role: 'agent' as const, text, ts },
-];
+let tick = 0;
+const at = () => new Date(Date.parse(SINCE) + 60_000 + tick++ * 1_000).toISOString();
+const turn = (o: Thread, c: Thread, outcome: 'completed' | 'failed' | 'canceled' | 'asked', text: string) =>
+  recordTurnSyncEvent({ orchestratorId: o.id, chatId: c.id, outcome, text, now: at })!;
 
 describe('since-your-last-turn digest', () => {
   let dataDir: string;
@@ -66,26 +67,20 @@ describe('since-your-last-turn digest', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  it('lists finished turns, merged PRs, archives, the person\'s messages, and pending asks with full chat links', () => {
-    const lead = orch('Lead', { messages: [{ role: 'agent', text: 'Started both.', ts: SINCE }] });
-    const ui = chat('UI fix', lead, {
-      messages: reply('I will look at the chip first.\n\nFixed the roster chip; PR #580 is green.', '2026-12-13T10:20:00.000Z'),
-      prUrl: 'https://github.com/o/r/pull/580',
-      prState: 'MERGED',
-      updatedAt: '2026-12-13T10:21:00.000Z',
-    });
-    const broke = chat('Migrate', lead, {
-      status: 'error',
-      lastError: 'Session limit reached',
-      messages: reply('', '2026-12-13T10:30:00.000Z'),
-    });
-    const old = chat('Old', lead, { messages: reply('earlier', '2026-12-13T09:00:00.000Z') });
+  it('lists turn outcomes, merged PRs, archives, the person\'s messages, and pending asks with full chat links', () => {
+    const lead = orch('Lead');
+    const ui = chat('UI fix', lead, { prUrl: 'https://github.com/o/r/pull/580', prState: 'MERGED', updatedAt: '2026-12-13T10:21:00.000Z' });
+    const broke = chat('Migrate', lead, { status: 'error', lastError: 'Session limit reached' });
     const asking = chat('Docs', lead, {
       agentBlock: { reason: 'Delete the stale comment on #570?', source: 'ask_user', at: SINCE } as Thread['agentBlock'],
     });
     const gone = chat('Gone', lead, { status: 'archived', archivedAt: '2026-12-13T10:40:00.000Z' });
-    chat('Elsewhere', null, { messages: reply('not mine', '2026-12-13T10:50:00.000Z') });
-    expect(recordPersonSyncEvent(ui, 'merge', { now: () => '2026-12-13T10:22:00.000Z' })).toBe(true);
+    const other = orch('Other');
+    const elsewhere = chat('Elsewhere', other);
+    turn(lead, ui, 'completed', 'Fixed the roster chip; PR #580 is green.');
+    turn(lead, broke, 'failed', 'Session limit reached');
+    turn(other, elsewhere, 'completed', 'not mine');
+    expect(recordPersonSyncEvent(ui, 'merge', { now: at })).toBe(true);
 
     const peek = peekSyncDigest(readThread(lead.id)!, { now: '2026-12-13T11:00:00.000Z' });
     const block = peek.block!;
@@ -95,26 +90,82 @@ describe('since-your-last-turn digest', () => {
     expect(block).toContain(`- [Migrate](sideboard://chat/${broke.id}) — turn failed: "Session limit reached"`);
     expect(block).toContain(`- [Gone](sideboard://chat/${gone.id}) — archived`);
     expect(block).toContain(`- [Docs](sideboard://chat/${asking.id}) waits on the person: Delete the stale comment on #570?`);
-    expect(block).not.toContain(old.id);
     expect(block).not.toContain('Elsewhere');
 
-    // Delivered once: the next turn starts from the saved snapshot.
     peek.commit();
-    expect(readOrchestratorSync(lead.id).person).toEqual([]);
+    expect(readOrchestratorSync(lead.id).events).toEqual([]);
     const again = peekSyncDigest(readThread(lead.id)!, { now: '2026-12-13T11:05:00.000Z' }).block!;
     expect(again).not.toContain('turn completed');
-    expect(again).not.toContain('merge"');
+    expect(again).not.toContain('merged');
     expect(again).toContain('waits on the person'); // still pending
   });
 
-  it('keeps person events recorded between peek and delivery', () => {
-    const lead = orch('Lead', { messages: [{ role: 'agent', text: 'ok', ts: SINCE }] });
+  it('shows two turns between orchestrator turns, and a failure that left no reply', () => {
+    const lead = orch('Lead');
     const w = chat('Worker', lead);
-    recordPersonSyncEvent(w, 'first');
+    const silent = chat('Silent', lead, { status: 'error' });
+    turn(lead, w, 'completed', 'first pass done');
+    turn(lead, w, 'failed', 'exit 1');
+    turn(lead, silent, 'failed', '');
+    const block = peekSyncDigest(readThread(lead.id)!).block!;
+    expect(block).toContain(`[Worker](sideboard://chat/${w.id}) — finished 2 turns, last failed: "exit 1"`);
+    expect(block).toContain(`[Silent](sideboard://chat/${silent.id}) — turn failed (no reply)`);
+  });
+
+  it('keeps what does not fit pending for the next turn, snapshots included', () => {
+    const lead = orch('Lead');
+    const chats = Array.from({ length: MAX_DIGEST_LINES + 4 }, (_, i) => chat(`W${String(i).padStart(2, '0')}`, lead));
+    for (const c of chats) recordPersonSyncEvent(c, `note ${c.title}`, { now: at });
+    // The last chat's PR merged; its line is past the cap.
+    const merged = chat('Zed', lead, { prUrl: 'https://github.com/o/r/pull/9', prState: 'OPEN' });
+    peekSyncDigest(readThread(lead.id)!).commit(); // baseline snapshot (OPEN) — and first page of notes
+    const left = readOrchestratorSync(lead.id).events;
+    expect(left).toHaveLength(5); // 16 notes, 11 shown
+    writeThread({ ...readThread(merged.id)!, prState: 'MERGED' });
+    for (const c of chats.slice(0, 8)) recordPersonSyncEvent(c, `again ${c.title}`, { now: at });
+
+    const first = peekSyncDigest(readThread(lead.id)!);
+    const lines = first.block!.split('\n');
+    expect(lines).toHaveLength(MAX_DIGEST_LINES + 1);
+    expect(lines.at(-1)).toMatch(/^- …and \d+ more pending: they stay for your next turn/);
+    expect(first.block).toContain('note W11'); // older events come first
+    expect(first.block).not.toContain('PR #9 merged');
+    first.commit();
+
+    const second = peekSyncDigest(readThread(lead.id)!).block!;
+    expect(second).toContain(`[Zed](sideboard://chat/${merged.id}) — PR #9 merged`);
+    expect(second).toContain('again W07');
+  });
+
+  it('keeps an event recorded after the digest was built for the next turn', () => {
+    const lead = orch('Lead');
+    const w = chat('Worker', lead);
+    const early = turn(lead, w, 'completed', 'one');
     const peek = peekSyncDigest(readThread(lead.id)!);
-    recordPersonSyncEvent(w, 'second');
+    const late = turn(lead, w, 'completed', 'two');
+    expect([...peek.delivered]).toEqual([early]);
     peek.commit();
-    expect(readOrchestratorSync(lead.id).person.map((e) => e.text)).toEqual(['second']);
+    expect(readOrchestratorSync(lead.id).events.map((e) => e.id)).toEqual([late]);
+  });
+
+  it('delivers a turn the orchestrator already read, without repeating it', () => {
+    const w = chat('Worker', null);
+    const lead = orch('Lead', {
+      messages: [
+        { role: 'agent', text: 'Started.', ts: SINCE },
+        {
+          role: 'agent',
+          text: 'Worker is done.',
+          ts: '2026-12-13T10:30:00.000Z',
+          parts: [{ type: 'tool', id: 'w', name: 'mcp__sideboard__wait_for_turn', input: { ref: w.id }, status: 'done', result: '{"stillRunning":false}', updatedAt: Date.parse('2026-12-13T10:30:00.000Z') }],
+        },
+      ],
+    });
+    writeThread({ ...readThread(w.id)!, parentThreadId: lead.id });
+    const id = turn(lead, w, 'completed', 'done');
+    const peek = peekSyncDigest(readThread(lead.id)!);
+    expect(peek.block ?? '').not.toContain('turn completed');
+    expect(peek.delivered.has(id)).toBe(true);
   });
 
   it('records git buttons and answers, and skips orchestrator chats and unowned ones', () => {
@@ -126,66 +177,65 @@ describe('since-your-last-turn digest', () => {
     recordPersonSyncEvent(w, '3000');
     expect(recordPersonSyncEvent(lead, 'hello lead')).toBe(false);
     expect(recordPersonSyncEvent(chat('Loose', null), 'hi')).toBe(false);
-    const events = readOrchestratorSync(lead.id).person;
-    expect(events.map((e) => [e.text, e.answered ?? false])).toEqual([
+    const events = readOrchestratorSync(lead.id).events;
+    expect(events.map((e) => [e.text, e.kind === 'person' && e.answered ? true : false])).toEqual([
       ['(pressed the merge button)', true],
       ['3000', true],
     ]);
   });
 
-  it('sends a Review chat\'s events to the orchestrator that requested it', () => {
+  it('reports a Review chat to the orchestrator that requested it, not its checkout owner', () => {
     const owner = orch('Owner');
     const lead = orch('Lead');
-    const review = chat('Review', owner, {
-      reviewRequestedBy: lead.id,
-      messages: reply('Approve with nits.', '2026-12-13T10:10:00.000Z'),
-    });
+    const review = chat('Review', owner, { reviewRequestedBy: lead.id });
     recordPersonSyncEvent(review, 'thanks');
-    expect(readOrchestratorSync(lead.id).person).toHaveLength(1);
-    expect(readOrchestratorSync(owner.id).person).toHaveLength(0);
-    const leadNow = { ...readThread(lead.id)!, messages: [{ role: 'agent' as const, text: 'asked', ts: SINCE }] };
-    writeThread(leadNow);
-    expect(peekSyncDigest(readThread(lead.id)!).block).toContain(`[Review](sideboard://chat/${review.id}) — turn completed`);
+    turn(lead, review, 'completed', 'Approve with nits.');
+    expect(readOrchestratorSync(lead.id).events).toHaveLength(2);
+    expect(readOrchestratorSync(owner.id).events).toHaveLength(0);
+    expect(peekSyncDigest(readThread(lead.id)!).block).toContain(`[Review](sideboard://chat/${review.id}) — turn completed: "Approve with nits."`);
     expect(peekSyncDigest(readThread(owner.id)!).block ?? '').not.toContain(review.id);
   });
 
-  it('tells the orchestrator when its previous turn was cut off mid-wait', () => {
+  it('drops a deleted chat\'s events and previews from every digest', () => {
+    const lead = orch('Lead');
+    const w = chat('Worker', lead);
+    const keep = chat('Keep', lead);
+    recordPersonSyncEvent(w, 'secret preview');
+    turn(lead, w, 'completed', 'more preview');
+    turn(lead, keep, 'completed', 'kept');
+    peekSyncDigest(readThread(lead.id)!); // no commit: still pending
+    deleteThreadRecord(w.id);
+    const state = readOrchestratorSync(lead.id);
+    expect(state.events.map((e) => e.chatId)).toEqual([keep.id]);
+    expect(JSON.stringify(state)).not.toContain('preview');
+  });
+
+  it('gives a retry hint when the previous turn lost a wait to an interrupt', () => {
     const w = chat('Worker', null);
-    const parts = [
-      { type: 'tool' as const, id: 'a', name: 'mcp__sideboard__wait_for_turn', input: { ref: w.id }, status: 'done' as const, result: '{"stillRunning":true}' },
-      { type: 'tool' as const, id: 'b', name: 'mcp__sideboard__wait_for_turn', input: { ref: w.id }, status: 'error' as const, result: 'MCP error -32000: Connection closed' },
-    ];
-    expect(interruptedWaitRef(parts)).toBe(w.id);
-    expect(interruptedWaitRef(parts.slice(0, 1))).toBeNull();
-    const lead = orch('Lead', { messages: [{ role: 'agent', text: 'Waiting on Worker.', ts: SINCE, parts }] });
-    const digest = buildSyncDigest({
-      orchestrator: lead,
-      owned: [],
-      state: { since: SINCE, chats: {}, person: [] },
-      find: readThread,
-    });
+    const tool = (patch: object) => ({ type: 'tool' as const, id: 'b', name: 'mcp__sideboard__wait_for_turn', input: { ref: w.id }, ...patch });
+    const ok = tool({ id: 'a', status: 'done', result: '{"stillRunning":true}' });
+    expect(interruptedWaitRef([ok, tool({ status: 'error', result: 'MCP error -32000: Connection closed' })] as never)).toBe(w.id);
+    expect(interruptedWaitRef([ok, tool({ status: 'done' })] as never)).toBe(w.id); // finalized done, no result
+    expect(interruptedWaitRef([ok, tool({ status: 'done', result: '  ' })] as never)).toBe(w.id);
+    expect(interruptedWaitRef([ok] as never)).toBeNull();
+    const lead = orch('Lead', { messages: [{ role: 'agent', text: 'Waiting.', ts: SINCE, parts: [ok, tool({ status: 'done' })] as never }] });
+    const digest = buildSyncDigest({ orchestrator: lead, reported: [], state: { since: SINCE, chats: {}, events: [] }, find: readThread });
     expect(digest.block).toContain(`cut off during wait_for_turn on [Worker](sideboard://chat/${w.id})`);
-    expect(digest.block).toContain('Restart that wait');
+    expect(digest.block).toContain('Call wait_for_turn or get_turn_result on it again');
   });
 
-  it('caps the digest and says how many lines it left out', () => {
-    const lead = orch('Lead', { messages: [{ role: 'agent', text: 'ok', ts: SINCE }] });
-    for (let i = 0; i < MAX_DIGEST_LINES + 5; i++) recordPersonSyncEvent(chat(`W${i}`, lead), `note ${i}`);
-    const block = peekSyncDigest(readThread(lead.id)!).block!;
-    const lines = block.split('\n');
-    expect(lines).toHaveLength(MAX_DIGEST_LINES + 1);
-    expect(lines.at(-1)).toBe('- …and 6 more (list_chats / list_org).');
-  });
-
-  it('rides the turn reminder with peer notes, and marks both on delivery', () => {
-    const lead = orch('Lead', { messages: [{ role: 'agent', text: 'ok', ts: SINCE }] });
+  it('rides the turn reminder with peer notes, and reports what it delivered', () => {
+    const lead = orch('Lead');
     const w = chat('Worker', lead);
     recordPersonSyncEvent(w, 'ship it');
-    let delivered = 0;
-    const inbox = peekOrchestratorTurnInbox(readThread(lead.id)!, () => delivered++)!;
+    const id = readOrchestratorSync(lead.id).events[0]!.id;
+    const seen: Array<ReadonlySet<string>> = [];
+    const inbox = peekOrchestratorTurnInbox(readThread(lead.id)!, (d) => seen.push(d))!;
     expect(inbox.block).toContain('ship it');
     inbox.deliver();
-    expect(delivered).toBe(1);
+    inbox.deliver(); // idempotent
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.has(id)).toBe(true);
     expect(peekOrchestratorTurnInbox(readThread(lead.id)!)!.block).toBeNull();
     expect(peekOrchestratorTurnInbox(w)).toBeNull();
   });
