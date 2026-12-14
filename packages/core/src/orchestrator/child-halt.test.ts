@@ -7,6 +7,7 @@ import type { Thread } from '../types/thread.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import {
   childHaltNotice,
+  forgetChildHalt,
   isIncompleteChildStatus,
   notifyParentOfChildHalt,
   resetChildHaltNotifications,
@@ -101,6 +102,10 @@ describe('child halt notice', () => {
     expect(sends[0]!.prompt).toContain('stopped before finishing');
     expect(sends[0]!.prompt).toContain('Process died');
     expect(sends[0]!.prompt).not.toContain('(via ');
+    // The child's turn ended: its next failure is news again.
+    forgetChildHalt(child.id);
+    expect(notifyParentOfChildHalt(child, 'stopped', send)).toBe(true);
+    expect(sends).toHaveLength(2);
   });
 
   it('skips a worktree parent with no orchestration ancestor, and missing parentThreadId', () => {

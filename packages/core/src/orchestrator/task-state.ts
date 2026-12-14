@@ -4,7 +4,8 @@ import {
   lastTopLevelToolIsAskUser,
 } from '../plan/ask-user.js';
 import type { AgentBlockSource } from '../types/agent-block.js';
-import type { MessagePart, ThreadStatus, TokenUsage } from '../types/thread.js';
+import type { MessagePart, Thread, ThreadStatus, TokenUsage } from '../types/thread.js';
+import { lastAgentReply } from '../threads/injected-notices.js';
 
 /**
  * Lifecycle of one worktree turn, in A2A (Agent2Agent) task vocabulary.
@@ -119,6 +120,21 @@ export function deriveTaskState(input: {
         ? 'input-required'
         : 'completed';
   }
+}
+
+/** taskState of a chat's latest turn, from its record (`getTurnResult`, wakes, the digest). */
+export function threadTaskState(
+  thread: Pick<Thread, 'status' | 'messages' | 'dismissedQuestionSignature'>,
+  stillRunning: boolean,
+): TaskState {
+  const lastAgent = lastAgentReply(thread.messages);
+  return deriveTaskState({
+    status: thread.status,
+    stillRunning,
+    lastAgentParts: lastAgent?.parts,
+    dismissedQuestionSignature: thread.dismissedQuestionSignature,
+    userAnswered: userRepliedAfterAgent(thread.messages, lastAgent),
+  });
 }
 
 /** Snapshot returned by `getTurnResult`. Block fields are optional so older test doubles typecheck. */

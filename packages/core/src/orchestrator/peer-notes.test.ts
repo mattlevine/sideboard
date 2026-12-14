@@ -160,6 +160,16 @@ describe('peer notes', () => {
     expect(readThread(b.id)!.peerNotes ?? []).toEqual([]);
   });
 
+  it('names the live orchestrator an archived one reported to', async () => {
+    const a = orchestration('A');
+    const parent = orchestration('Parent');
+    const sub = orchestration('Sub', { status: 'archived', parentThreadId: parent.id, subOrchestrator: true });
+    const r = await sendPeerNote({ fromId: a.id, to: sub.id, message: 'hi' });
+    expect(r.ok ? '' : r.error).toContain(`Leave the note for Parent orchestrator (id ${parent.id}`);
+    const self = await sendPeerNote({ fromId: parent.id, to: sub.id, message: 'hi' });
+    expect(self.ok ? '' : self.error).toContain('Tell the person');
+  });
+
   it('follows an archived recipient to its live quota continuation, and delivers notes left on the earlier chat', async () => {
     const a = orchestration('A');
     const b = orchestration('B');

@@ -39,6 +39,15 @@ function chain(depth: number): { find: ReturnType<typeof finder>; leaf: Ancestor
 }
 
 describe('resolveOrchestratorAncestor', () => {
+  it('sends a Review chat to the orchestrator that requested it, falling back when it is archived', () => {
+    const nodes = [orch({ id: 'owner' }), orch({ id: 'lead' }), orch({ id: 'gone', status: 'archived' })];
+    const review = (by: string) => node({ id: 'r', parentThreadId: 'owner', reviewRequestedBy: by });
+    expect(resolveOrchestratorAncestor(review('lead'), finder(nodes))).toMatchObject({ ok: true, orchestrator: { id: 'lead' }, via: null });
+    expect(resolveOrchestratorAncestor(review('gone'), finder(nodes))).toMatchObject({ ok: true, orchestrator: { id: 'owner' } });
+    const loose = node({ id: 'r2', parentThreadId: null, reviewRequestedBy: 'lead' });
+    expect(resolveOrchestratorAncestor(loose, finder(nodes))).toMatchObject({ ok: true, orchestrator: { id: 'lead' } });
+  });
+
   it('returns a direct orchestration parent with no via', () => {
     const find = finder([orch({ id: 'o' })]);
     const r = resolveOrchestratorAncestor(node({ id: 'c', parentThreadId: 'o' }), find);

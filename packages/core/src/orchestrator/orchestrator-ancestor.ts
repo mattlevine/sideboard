@@ -24,7 +24,8 @@ export type AncestorNode = Pick<
   | 'quotaContinuationIds'
   | 'createdAt'
   | 'subOrchestrator'
->;
+> &
+  Partial<Pick<Thread, 'reviewRequestedBy'>>;
 
 export type OrchestratorAncestorSkip =
   | 'no-parent'
@@ -59,11 +60,21 @@ export type OrchestratorAncestor<T> =
  * up only when its chain head is a `create_orchestrator` chat
  * (`subOrchestrator`): a fork of an orchestrator points at its source but is a
  * top-level orchestrator, so it wakes no one (`org-tree.ts` draws it the same way).
+ * A Review chat `request_review` opened for an orchestrator reports to that
+ * requester first (`reviewRequestedBy`, or its live quota continuation), even
+ * when the workspace belongs to someone else or to no one; an archived
+ * requester falls back to the parent walk.
  */
 export function resolveOrchestratorAncestor<T extends AncestorNode>(
-  child: Pick<T, 'id' | 'parentThreadId'> & Partial<Pick<T, 'sourceType' | 'repoPath' | 'subOrchestrator'>>,
+  child: Pick<T, 'id' | 'parentThreadId'> &
+    Partial<Pick<T, 'sourceType' | 'repoPath' | 'subOrchestrator' | 'reviewRequestedBy'>>,
   find: (id: string) => T | null | undefined,
 ): OrchestratorAncestor<T> {
+  const requester = child.reviewRequestedBy?.trim() ? find(child.reviewRequestedBy.trim()) : null;
+  if (requester && requester.id !== child.id && isOrchestratorThread(requester)) {
+    const live = liveContinuationTip(requester, find) ?? requester;
+    if (live.status !== 'archived') return { ok: true, orchestrator: live, via: null };
+  }
   let nextId = child.parentThreadId?.trim();
   if (!nextId) return { ok: false, reason: 'no-parent' };
   const seen = new Set<string>([child.id]);

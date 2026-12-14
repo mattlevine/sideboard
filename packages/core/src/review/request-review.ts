@@ -334,7 +334,10 @@ function reviewGuidelinesAttachment(from: Thread): ThreadAttachment {
 export async function requestReview(
   threadRef: string,
   send: SendFn,
+  /** Orchestrator calling `request_review`: the review's turn end wakes it (`resolveOrchestratorAncestor`). */
+  opts: { requestedBy?: string | null } = {},
 ): Promise<RequestReviewResult> {
+  const reviewRequestedBy = opts.requestedBy?.trim() || null;
   const from = findThreadByRef(threadRef);
   if (!from) throw new Error(`Thread not found: ${threadRef}`);
   if (isOrchestratorThread(from)) {
@@ -356,6 +359,7 @@ export async function requestReview(
       userSetTitle: true,
       attachments: [...(from.attachments ?? []), ...attachments],
       ...reviewerAgentPatch(from, reviewer),
+      ...(reviewRequestedBy ? { reviewRequestedBy } : {}),
     });
     const started = await send(reused.id, prompt);
     return { tab: started, from: reused };
@@ -367,6 +371,7 @@ export async function requestReview(
     attachments,
     ...(reviewer ? { agent: reviewer.agent, acpHarness: reviewer.acpHarness ?? null } : {}),
   });
+  if (reviewRequestedBy) updateThread(tab.id, { reviewRequestedBy });
   const started = await send(tab.id, prompt);
   return { tab: started, from };
 }

@@ -73,8 +73,16 @@ function noticeKey(childId: string, status: ThreadStatus): string {
 }
 
 /**
- * Wake the nearest orchestration ancestor (see `resolveOrchestratorAncestor`)
- * so it notices a child that stopped/errored while it was not waiting.
+ * A child's turn ended: its next stop or failure is a new event. The key only
+ * dedupes notices for one turn (a failed turn and the reclaim of its process).
+ */
+export function forgetChildHalt(childId: string): void {
+  for (const status of HALT_STATUSES) notified.delete(noticeKey(childId, status));
+}
+
+/**
+ * Wake the nearest orchestration ancestor (see `resolveOrchestratorAncestor`;
+ * a Review chat's requester first) so it notices a child that stopped/errored.
  * `send` should honor the user's follow-up setting (steer interrupts; queue
  * waits).
  */
