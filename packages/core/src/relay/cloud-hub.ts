@@ -122,6 +122,7 @@ export class CloudRelayHub {
       return true;
     }
     try {
+      // A registered cloud host (it proved its host secret) has its own, larger budget.
       if (msg.type !== 'cloud_frame' && !this.allowCostly(socket, this.hostBySocket.has(socket) ? this.hostCostlyPerWindow : this.costlyPerWindow)) {
         send(socket, { type: 'error', message: 'too many cloud requests; slow down' });
         return true;

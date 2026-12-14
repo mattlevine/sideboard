@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { listEnvKeys } from '../store/env-vars.js';
 import { loadAppSettings } from '../store/app-settings.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
-import { addClient, approveCloudHost, lockCloud, pushSecrets, resumeSession, type PushItem } from './client/client-flows.js';
-import { lockResultText, type LockResult } from './client/client-state.js';
+import { addClient, approveCloudHost, lockCloud, pushSecrets, removeClient, resumeSession, revokeSecret, type PushItem } from './client/client-flows.js';
+import { computeLogState } from './revocation-log.js';
+import { lockResultText, revokeState, type LockResult, type RevokeState } from './client/client-state.js';
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
@@ -97,6 +98,8 @@ export class MacCloudAgent {
       store: new MacClientStore(this.dir),
       openSocket: this.opts.openSocket ?? openNodeSocket,
       mode: owner ? 'owner' : 'enrolled',
+      // After approval, a host restart is resumed with no tap (sync, attest, audit).
+      autoResume: !owner,
       ...(state.ownerSecret ? { ownerSecret: state.ownerSecret } : {}),
       ...(state.execKey ? { execKey: state.execKey } : {}),
       onEvent: (event) => {
@@ -195,25 +198,69 @@ export class MacCloudAgent {
   }
 
   /** The owner signs a phone onto the client list (§2.3). */
-  async enrollPhone(publicKey: string, label: string): Promise<{ deviceId: string; hostKey: string; label: string }> {
+  /** The owner signs a phone onto the client list (§2.3). The phone gets the host key and the bootstrap anchor. */
+  async enrollPhone(publicKey: string, label: string): Promise<{ deviceId: string; hostKey: string; bootstrapKey: string; label: string }> {
     const state = readMacCloudState(this.dir);
     if (!this.client || !state.ownerBound) throw new Error('This Mac is not the owner of an approved cloud host.');
     if (!this.client.role) await resumeSession(this.client);
     await addClient(this.client, publicKey, label);
-    return { deviceId: state.relay!.deviceId, hostKey: this.client.hostKey ?? this.client.state.pinnedHostKey!, label };
+    const bootstrapKey = this.client.state.bootstrapKey;
+    if (!bootstrapKey) throw new Error('This Mac has no bootstrap anchor for its cloud host.');
+    return { deviceId: state.relay!.deviceId, hostKey: this.client.hostKey ?? this.client.state.pinnedHostKey!, bootstrapKey, label };
   }
 
+  /** Secrets this Mac pushed, with the state of any revoke it signed. Names only. */
+  cloudSecrets(): { id: string; key: string; project: string; version: number; revoke: RevokeState | null }[] {
+    const pushed = (readMacCloudState(this.dir).stack?.pushed ?? {}) as Pushed;
+    return this.candidates()
+      .filter((c) => c.id in pushed)
+      .map((c) => {
+        const version = pushed[c.id]!.version;
+        const state = this.revokeState(c.id, version);
+        const signed = this.client?.state.log.some((e) => e.kind === 'revoke-secret' && (e.target as { secret: string }).secret === c.id);
+        return { id: c.id, key: c.key, project: c.project, version, revoke: signed ? state : null };
+      });
+  }
+
+  /** The client list as this Mac's log says (Settings → Remote → Cloud). */
+  clients(): { publicKey: string; label: string; owner: boolean; removed: boolean }[] {
+    const c = this.client;
+    if (!c?.state.bootstrapKey) return [];
+    const host = c.hostKey ?? c.state.pinnedHostKey ?? '';
+    const st = computeLogState(c.state.log, { host, bootstrapKeys: new Set([c.state.bootstrapKey]), applied: new Set(c.state.applied) });
+    return Object.entries(st.labels).map(([publicKey, label]) => ({ publicKey, label, owner: publicKey === st.owner, removed: st.removed.includes(publicKey) }));
+  }
+
+  /** Remove a lost phone: the owner signs the removal; the host cuts its live session at once. */
+  async removeClient(publicKey: string): Promise<void> {
+    if (!this.client) throw new Error('No cloud host on this Mac.');
+    if (!this.client.role) await resumeSession(this.client).catch(() => undefined);
+    await removeClient(this.client, publicKey);
+    this.changed();
+  }
+
+  /** Revoke one pushed secret version. The answer is one of the three states, never merged (§2.7). */
+  async revoke(secret: string, version: number): Promise<RevokeState> {
+    if (!this.client) throw new Error('No cloud host on this Mac.');
+    if (!this.client.attached) await this.client.reattach().catch(() => undefined);
+    const result = await revokeSecret(this.client, secret, version, { hostTimeoutMs: 3000 });
+    this.changed();
+    return result.state;
+  }
+
+  /** The current state of a revoke this Mac signed, for the Settings row (and after a reconnect). */
+  revokeState(secret: string, version: number): RevokeState {
+    const c = this.client;
+    const entry = c?.state.log.find((e) => e.kind === 'revoke-secret' && e.device === c.device.publicKey && (e.target as { secret: string; version: number }).secret === secret && (e.target as { version: number }).version === version);
+    return c && entry ? revokeState(c.state, entry.id) : 'not-recorded';
+  }
+
+  /** Lock my cloud: the relay half never waits on a host handshake; timed from this call. */
   async lockMyCloud(): Promise<MacCloudStatus['lock']> {
     if (!this.client) throw new Error('No cloud host on this Mac.');
-    if (!this.client.attached) await this.client.connect();
-    if (!this.client.role) {
-      try {
-        await this.client.openSession(4000);
-      } catch {
-        // Lock does not need the host; the relay half still runs.
-      }
-    }
-    const result = await lockCloud(this.client);
+    const startedAt = Date.now();
+    if (!this.client.isOpen()) await this.client.connect().catch(() => undefined);
+    const result = await lockCloud(this.client, { startedAt });
     this.lock = { ...result, text: lockResultText(result) };
     this.changed();
     return this.lock;

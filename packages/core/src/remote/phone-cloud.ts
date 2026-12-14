@@ -9,13 +9,13 @@
 
 const PHONE_CONTROL_PREFIX = '\u0000sb.phone\n';
 
-export type PhoneCloudEnrollRequest = { op: 'cloud-enroll'; publicKey: string; label: string };
+export type PhoneCloudEnrollRequest = { op: 'cloud-enroll'; publicKey: string; label: string; requestId: string };
 
 export type PhoneCloudReply =
-  | { op: 'cloud-enrolled'; deviceId: string; hostKey: string; label: string }
+  | { op: 'cloud-enrolled'; requestId: string; deviceId: string; hostKey: string; bootstrapKey: string; label: string }
   | { op: 'error'; message: string };
 
-export type PhoneCloudEnroller = (publicKey: string, label: string) => Promise<{ deviceId: string; hostKey: string; label: string }>;
+export type PhoneCloudEnroller = (publicKey: string, label: string) => Promise<{ deviceId: string; hostKey: string; bootstrapKey: string; label: string }>;
 
 let enroller: PhoneCloudEnroller | null = null;
 
@@ -36,7 +36,9 @@ function parse(text: string): PhoneCloudEnrollRequest | 'invalid' | null {
   const row = value as Record<string, unknown>;
   if (typeof row.publicKey !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(row.publicKey)) return 'invalid';
   const label = typeof row.label === 'string' ? row.label.slice(0, 60).trim() || 'Phone' : 'Phone';
-  return { op: 'cloud-enroll', publicKey: row.publicKey, label };
+  // The phone pins only an answer that echoes its own request.
+  if (typeof row.requestId !== 'string' || !/^[0-9a-f]{32}$/.test(row.requestId)) return 'invalid';
+  return { op: 'cloud-enroll', publicKey: row.publicKey, label, requestId: row.requestId };
 }
 
 /** True when `text` was a cloud enrollment request (answered through `emit`). */
@@ -52,7 +54,7 @@ export function dispatchPhoneCloud(text: string, emit: (reply: PhoneCloudReply) 
     return true;
   }
   enroller(cmd.publicKey, cmd.label).then(
-    (done) => emit({ op: 'cloud-enrolled', ...done }),
+    (done) => emit({ op: 'cloud-enrolled', requestId: cmd.requestId, ...done }),
     (err: unknown) => emit({ op: 'error', message: err instanceof Error ? err.message : String(err) }),
   );
   return true;

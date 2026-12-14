@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { WAITING_FOR_APPROVAL_TEXT } from '../../packages/core/src/cloud/client/approval-view';
-import { hydratePhoneCloud, listPhoneCloud, lockFromPhone, phoneCloudEnrolledFor, requestCloudEnroll, type PhoneCloudRow } from './phone-cloud';
+import { closePhoneCloud, hydratePhoneCloud, listPhoneCloud, lockFromPhone, openPhoneCloud, phoneCloudEnrolledFor, requestCloudEnroll, revokeFromPhone, type PhoneCloudRow } from './phone-cloud';
 import { styles } from './styles';
 
 /**
@@ -17,12 +17,24 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
   const [lines, setLines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [asked, setAsked] = useState(false);
+  const [secrets, setSecrets] = useState<{ id: string; name: string; version: number }[]>([]);
+  const [revokes, setRevokes] = useState<Record<string, string>>({});
   const tokens = sessionTokens.join(',');
   useEffect(() => {
     let live = true;
-    void hydratePhoneCloud().then(() => listPhoneCloud(relayUrl, sessionTokens)).then((next) => live && setRows(next));
+    void hydratePhoneCloud()
+      .then(() => listPhoneCloud(relayUrl, sessionTokens))
+      .then((next) => {
+        if (!live) return;
+        setRows(next);
+        // An added phone keeps a session here, so it attests a restarted host and can revoke.
+        if (next.some((r) => r.ownerBound && r.deviceId === phoneCloudEnrolledFor())) {
+          void openPhoneCloud(relayUrl, sessionTokens).then((list) => live && setSecrets(list), () => undefined);
+        }
+      });
     return () => {
       live = false;
+      closePhoneCloud();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [relayUrl, tokens]);
@@ -87,6 +99,31 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
           </View>
         );
       })}
+      {secrets.map((s) => (
+        <View key={s.id} style={styles.row}>
+          <View style={styles.rowMain}>
+            <Text style={styles.rowTitle}>{s.name}</Text>
+            <Text style={styles.hint}>{revokes[s.id] ?? 'In your cloud'}</Text>
+          </View>
+          {revokes[s.id] ? null : (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                Alert.alert(`Revoke ${s.name}?`, 'Revoke it at the vendor too.', [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Revoke',
+                    style: 'destructive',
+                    onPress: () => void revokeFromPhone(relayUrl, sessionTokens, s.id, s.version).then((text) => setRevokes((prev) => ({ ...prev, [s.id]: text }))),
+                  },
+                ])
+              }
+            >
+              <Text style={styles.hint}>Revoke</Text>
+            </Pressable>
+          )}
+        </View>
+      ))}
       {lines.map((line) => (
         <Text key={line} style={styles.hint}>
           {line}

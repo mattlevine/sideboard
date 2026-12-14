@@ -175,9 +175,11 @@ describe('S1 checks against a man-in-the-middle relay', () => {
         return 'drop';
       },
     ];
-    const first = pushSecrets(mac, [item('swap-1', canary())]).catch(() => 'closed');
-    const second = pushSecrets(mac, [item('swap-2', canary())]).catch(() => 'closed');
-    expect(await Promise.all([first, second])).toEqual(['closed', 'closed']);
+    const first = pushSecrets(mac, [item('swap-1', canary())]).catch((e: Error) => e.message);
+    const second = pushSecrets(mac, [item('swap-2', canary())]).catch((e: Error) => e.message);
+    const swapped = await Promise.all([first, second]);
+    // Closed by the host for the out-of-order frame, not merely timed out.
+    for (const why of swapped) expect(why).toBe('a frame was out of order, replayed or forged');
     expect(events(stack, 'secret-pushed')).toHaveLength(0);
 
     const next = stack.client({ via: mitm.url, store: new MemoryClientStore(mac.state) });
@@ -192,9 +194,9 @@ describe('S1 checks against a man-in-the-middle relay', () => {
         }
       },
     ];
-    const a = pushSecrets(next, [item('drop-1', canary())]).catch(() => 'closed');
-    const b = pushSecrets(next, [item('drop-2', canary())]).catch(() => 'closed');
-    expect(await Promise.all([a, b])).toEqual(['closed', 'closed']);
+    const a = pushSecrets(next, [item('drop-1', canary())]).catch((e: Error) => e.message);
+    const b = pushSecrets(next, [item('drop-2', canary())]).catch((e: Error) => e.message);
+    for (const why of await Promise.all([a, b])) expect(why).toBe('a frame was out of order, replayed or forged');
     mitm.conns[mitm.conns.length - 1]!.send('up', dropped!);
     await new Promise((r) => setTimeout(r, 150));
     expect(events(stack, 'secret-pushed')).toHaveLength(0);
@@ -207,11 +209,13 @@ describe('S1 checks against a man-in-the-middle relay', () => {
     const down: Record<string, unknown>[] = [];
     ws.on('message', (data) => down.push(JSON.parse(String(data))));
     await new Promise((r) => ws.on('open', r));
-    ws.send(JSON.stringify({ type: 'cloud_attach', deviceId: stack.deviceId, accountToken: stack.macToken }));
-    await until(() => down.some((m) => m.type === 'cloud_attached'), 3000, 'attached');
     const before = stack.host.store.audit().length;
     const ops = ['status', 'wake', 'revoke', 'push', 'create'];
     for (const op of ops) {
+      // Each refusal closes the channel for good, so every probe attaches anew.
+      const attachedBefore = down.filter((m) => m.type === 'cloud_attached').length;
+      ws.send(JSON.stringify({ type: 'cloud_attach', deviceId: stack.deviceId, accountToken: stack.macToken }));
+      await until(() => down.filter((m) => m.type === 'cloud_attached').length > attachedBefore, 3000, 'attached');
       ws.send(JSON.stringify({ type: 'cloud_frame', frame: JSON.stringify({ type: op, items: [item('x', canary())] }) }));
       await until(() => down.filter((m) => m.type === 'cloud_closed').length >= ops.indexOf(op) + 1, 3000, `${op} refused`);
     }

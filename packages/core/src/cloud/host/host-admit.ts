@@ -1,6 +1,7 @@
 import { checkOwnerProof } from '../keys.js';
 import type { HostAuth } from '../channel.js';
-import { logHash } from '../revocation-log.js';
+import { effectiveLogHash } from '../revocation-log.js';
+import { ledgerTailFrom, verifyLedgerEntry } from '../host-ledger.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 
 /**
@@ -18,6 +19,10 @@ function refuse(host: CloudHost, channel: string, auth: HostAuth, reason: string
 }
 
 export function admitClient(host: CloudHost, channel: string, row: HostSessionRow, auth: HostAuth): void {
+  // A client's copy of owner-bound binds only with evidence of the commit: the relay's copy,
+  // or this host's own signed owner-final record that the client kept (a restored host).
+  const evidence = verifyLedgerEntry(auth.message.ownerFinal, host.identity.publicKey);
+  if (evidence?.kind === 'owner-final' && typeof evidence.data.entryId === 'string' && evidence.data.entryId) host.markCommitted(evidence.data.entryId);
   if (Array.isArray(auth.message.entries)) host.mergeEntries(auth.message.entries, 'client');
   const head = auth.message.ledgerHead as { seq?: unknown; head?: unknown } | undefined;
   if (head && typeof head.seq === 'number' && typeof head.head === 'string') row.ledgerHead = { seq: head.seq, head: head.head };
@@ -49,8 +54,10 @@ export function admitClient(host: CloudHost, channel: string, row: HostSessionRo
     hold: host.hold,
     boot: host.boot,
     missing: host.logEntries.filter((e) => !theirs.has(e.id)),
-    logHash: logHash(host.logEntries),
+    logHash: effectiveLogHash(host.logEntries, host.state),
     ledger: { seq: host.ledger.seq, head: host.ledger.head },
+    // Only entries after the client's own checkpoint, and none if this host does not contain it (rolled back).
+    ledgerTail: ledgerTailFrom(host.ledger, row.ledgerHead),
     auditHead: host.auditHead,
   });
 }

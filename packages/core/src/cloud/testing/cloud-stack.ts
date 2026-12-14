@@ -7,7 +7,7 @@ import { RelayAccountStore } from '../../relay/accounts.js';
 import { enrollRemoteCloudHost } from '../../relay/cloud-http.js';
 import { startRelayServer, type RelayServerHandle } from '../../relay/server.js';
 import { REMOTE_RELAY_PATH } from '../../remote/protocol.js';
-import { generateOwnerSecret } from '../keys.js';
+import { bootstrapKeyPair, generateOwnerSecret } from '../keys.js';
 import { CloudClient, type CloudClientOptions, type WebSocketLike } from '../client/cloud-client.js';
 import { MemoryClientStore, type CloudClientStore } from '../client/client-state.js';
 import { CloudHost, type CrashPoint } from '../host/cloud-host.js';
@@ -39,6 +39,8 @@ export async function until(check: () => boolean, timeoutMs = 5000, label = 'con
 
 export type CloudStack = {
   dir: string;
+  /** Everything the relay logged, for canary searches. */
+  relayLog: string[];
   dataDir: string;
   relay: RelayServerHandle;
   relayUrl: string;
@@ -64,7 +66,8 @@ export type CloudStack = {
 export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) => string } = {}): Promise<CloudStack> {
   const dir = mkdtempSync(join(tmpdir(), 'cloud-stack-'));
   const accountsPath = join(dir, 'relay', 'accounts.sqlite');
-  const relay = await startRelayServer({ skipSocketMode: true, port: 0, host: '127.0.0.1', accountsPath, onLog: () => {} });
+  const relayLog: string[] = [];
+  const relay = await startRelayServer({ skipSocketMode: true, port: 0, host: '127.0.0.1', accountsPath, onLog: (line) => relayLog.push(line) });
   const origin = `http://127.0.0.1:${relay.port}`;
   const relayUrl = `ws://127.0.0.1:${relay.port}${REMOTE_RELAY_PATH}`;
   const accounts = new RelayAccountStore(accountsPath);
@@ -73,13 +76,15 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
   accounts.authorizeHost({ accountToken: macToken, deviceId: 'mac-owner', deviceLabel: 'Owner Mac', hostSecret: 'mac-secret' });
   const phoneSession = randomBytes(24).toString('hex');
   accounts.savePhoneSession('mac-owner', phoneSession);
-  const enrollment = await enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'My cloud' });
+  const ownerSecret = generateOwnerSecret();
+  const enrollment = await enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'My cloud', bootstrapKey: bootstrapKeyPair(ownerSecret).publicKey });
   const dataDir = join(dir, 'host-data');
   const vaultKey = randomBytes(32);
 
   const clients: CloudClient[] = [];
   const stack: CloudStack = {
     dir,
+    relayLog,
     dataDir,
     relay,
     relayUrl,
@@ -89,7 +94,7 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
     macToken,
     phoneSession,
     deviceId: enrollment.deviceId,
-    ownerSecret: generateOwnerSecret(),
+    ownerSecret,
     vaultKey,
     host: null as unknown as CloudHost,
     execKey: () => readFileSync(join(dataDir, IDENTITY_PUB), 'utf8').trim(),
@@ -136,6 +141,7 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
         ...(o.ownerSecret ? { ownerSecret: o.ownerSecret } : {}),
         ...(o.execKey ? { execKey: o.execKey } : {}),
         ...(o.onEvent ? { onEvent: o.onEvent } : {}),
+        ...(o.autoResume ? { autoResume: true } : {}),
       });
       clients.push(created);
       return created;

@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { RelayAccountStore } from '../../relay/accounts.js';
-import { enrollRemoteCloudHost, listRemoteCloudHosts } from '../../relay/cloud-http.js';
+import { enrollRemoteCloudHost, forgetRemoteCloudHost, listRemoteCloudHosts } from '../../relay/cloud-http.js';
 import { startRelayServer, type RelayServerHandle } from '../../relay/server.js';
 import { approveCloudHost, lockCloud, pushSecrets, resumeSession, revokeSecret } from '../client/client-flows.js';
 import { lockResultText, MemoryClientStore } from '../client/client-state.js';
 import { CloudClient } from '../client/cloud-client.js';
-import { generateOwnerSecret } from '../keys.js';
+import { bootstrapKeyPair, generateOwnerSecret } from '../keys.js';
 import { addClient } from '../client/client-flows.js';
 import { canary, openWs, until } from '../testing/cloud-stack.js';
 
@@ -116,12 +116,12 @@ describe.skipIf(!RUN)('S1 Docker e2e: the cloud host as a Linux container', () =
   });
 
   async function newStack(label: string): Promise<Stack> {
-    const enrollment = await enrollRemoteCloudHost({ accountToken: macToken, origin, label });
+    const ownerSecret = generateOwnerSecret();
+    const enrollment = await enrollRemoteCloudHost({ accountToken: macToken, origin, label, bootstrapKey: bootstrapKeyPair(ownerSecret).publicKey });
     const name = `cloudsec-${label}-${id}`;
     const volume = `${name}-data`;
     docker('volume', 'create', volume);
     volumes.push(volume);
-    const ownerSecret = generateOwnerSecret();
     const vaultKey = randomBytes(32).toString('hex');
     const hostRelay = relayUrl.replace('127.0.0.1', 'host.docker.internal');
     const stack: Stack = {
@@ -197,7 +197,7 @@ describe.skipIf(!RUN)('S1 Docker e2e: the cloud host as a Linux container', () =
   }
 
   async function phoneFor(stack: Stack, mac: CloudClient): Promise<CloudClient> {
-    const phone = stack.client({ phone: true, store: new MemoryClientStore({ pinnedHostKey: stack.execKey() }) });
+    const phone = stack.client({ phone: true, store: new MemoryClientStore({ pinnedHostKey: stack.execKey(), bootstrapKey: mac.state.bootstrapKey }) });
     await addClient(mac, phone.device.publicKey, 'Phone');
     await resumeSession(phone);
     return phone;
@@ -329,19 +329,24 @@ describe.skipIf(!RUN)('S1 Docker e2e: the cloud host as a Linux container', () =
       await expect(retry.openSession()).rejects.toThrow('owner_bound');
       results.check19 = { restoredHostRefusesOwnerSecret: true };
 
-      // Check 10: Lock from the phone, host-confirmed, within 10 s.
-      const phone2 = a.client({ phone: true, store: new MemoryClientStore(phone.state) });
-      await resumeSession(phone2);
-      const locked = await lockCloud(phone2);
+      // Check 10: a fresh stack holding a pushed secret; Lock from the phone, host-confirmed, within 10 s.
+      // One cloud host per account: destroy A (forget it on the relay) before the next stack.
+      docker('rm', '-f', a.name);
+      await forgetRemoteCloudHost({ accountToken: macToken, origin, deviceId: a.deviceId });
+      const l = await newStack('l');
+      const macL = await approve(l, [{ id: 'k', project: '', name: 'K', kind: 'env', version: 1, value: canary(), cloudOnly: true }]);
+      const phoneL = await phoneFor(l, macL);
+      expect(docker('exec', l.name, 'ls', '/data')).toContain('vault.json');
+      const locked = await lockCloud(phoneL);
       expect(locked.relayDisconnect).toBe(true);
       expect(locked.hostConfirmed).toBe(true);
       expect(locked.elapsedMs).toBeLessThan(10_000);
-      expect(docker('exec', a.name, 'ls', '/data')).not.toContain('vault.json');
-      expect((await listRemoteCloudHosts({ accountToken: macToken, origin })).map((r) => r.deviceId)).not.toContain(a.deviceId);
-      results.check10 = { ...locked, text: lockResultText(locked) };
+      expect(docker('exec', l.name, 'ls', '/data')).not.toContain('vault.json');
+      expect((await listRemoteCloudHosts({ accountToken: macToken, origin })).map((r) => r.deviceId)).not.toContain(l.deviceId);
+      results.check10 = { ...locked, vaultBefore: true, vaultAfter: false, text: lockResultText(locked) };
+      docker('rm', '-f', l.name);
 
-      // Check 11: a second stack; Lock while the host is SIGSTOPped.
-      docker('rm', '-f', a.name);
+      // Check 11: another stack; Lock while the host is SIGSTOPped.
       const b = await newStack('b');
       const macB = await approve(b, [{ id: 'k', project: '', name: 'K', kind: 'env', version: 1, value: canary(), cloudOnly: true }]);
       const phoneB = await phoneFor(b, macB);

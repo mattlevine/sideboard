@@ -18,6 +18,12 @@ export interface RemoteAccountIpc {
   listCloudCandidates(): Promise<CloudCandidate[]>;
   /** Approve your cloud host and push the chosen items once. Refused unless the key matched. */
   approveCloudHost(ids: string[]): Promise<{ ok: boolean; message: string }>;
+  /** Phones and Macs on the cloud host's client list, with Remove for a lost one. */
+  listCloudClients(): Promise<{ publicKey: string; label: string; owner: boolean; removed: boolean }[]>;
+  removeCloudClient(publicKey: string): Promise<void>;
+  /** Pushed secrets (names) and the state of any revoke: three states, never merged. */
+  listCloudSecrets(): Promise<{ id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null }[]>;
+  revokeCloudSecret(id: string, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
   /** Lock my cloud: two results, never merged. */
   lockMyCloud(): Promise<MacCloudStatus['lock']>;
 }

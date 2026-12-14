@@ -3,12 +3,13 @@ import { toB64url } from '../encoding.js';
 import { bootstrapKeyPair, type SigningKeyPair } from '../keys.js';
 import { CloudHostSession, type AppMessage } from '../channel.js';
 import { computeLogState, logHash, mergeLogs, parseLogEntry, type LogEntry, type LogState } from '../revocation-log.js';
-import { appendLedger, emptyLedger, ledgerFind, mergeLedgers, parseLedgerBlob, type Ledger, type LedgerKind } from '../host-ledger.js';
+import { appendLedger, emptyLedger, ledgerApplied, ledgerFind, mergeLedgers, parseLedgerBlob, type Ledger, type LedgerKind } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
 import type { CloudRelayMessage } from '../../relay/cloud-protocol.js';
 import { RelayLink } from './relay-link.js';
 import type { CloudHostStore } from './host-store.js';
-import { signHostStatement, type HostStatement, type LockConfirm } from '../statements.js';
+import type { HostStatement, LockConfirm } from '../statements.js';
+import { applyEffects, lockNow } from './host-effects.js';
 import { handleClientOp, type HostOpContext } from './host-ops.js';
 import { admitClient } from './host-admit.js';
 
@@ -66,6 +67,14 @@ export class CloudHost implements HostOpContext {
   readonly sessions = new Map<string, HostSessionRow>();
   private lastAudit: AuditEntry | null;
   private readonly bootstrap: Set<string>;
+  /**
+   * owner-bound entries known to be committed: they came from the relay (it
+   * stores only the first, §2.7) or the ledger records their exact id. A
+   * client's copy alone never binds the host.
+   */
+  private readonly committed = new Set<string>();
+  /** applied ids waiting for the relay merge before they go into the ledger. */
+  private readonly pendingApplied = new Set<string>();
   private readonly queued: CloudRelayMessage[] = [];
   private readonly fetchWaiters: Array<(msg: Extract<CloudRelayMessage, { type: 'cloud_log' }> | null) => void> = [];
   private link: RelayLink | null = null;
@@ -85,6 +94,7 @@ export class CloudHost implements HostOpContext {
     this.logEntries = store.log();
     this.ledger = store.ledger(this.identity.publicKey) ?? emptyLedger();
     this.bootstrap = new Set(store.bootstrapKeys());
+    for (const e of ledgerFind(this.ledger, 'owner-final')) if (typeof e.data.entryId === 'string') this.committed.add(e.data.entryId);
     this.state = this.compute();
     // Before an owner is bound, only the current owner secret counts: a
     // `deploy --re-pair` replaces the secret, so a binding made with the old
@@ -99,6 +109,9 @@ export class CloudHost implements HostOpContext {
       }
     }
     this.audit('boot', { identity: this.identity.publicKey, locked: this.locked, hold: true });
+    // Re-apply what the saved log says before anything else: a crash after saving the log
+    // and before its effects must not leave a revoked secret or an unapplied lock.
+    applyEffects(this, computeLogState([], { host: this.identity.publicKey, bootstrapKeys: new Set() }), { boot: true });
   }
 
   get store(): CloudHostStore {
@@ -142,8 +155,24 @@ export class CloudHost implements HostOpContext {
     this.link = null;
   }
 
-  compute(): LogState {
-    return computeLogState(this.logEntries, { host: this.identity.publicKey, bootstrapKeys: this.bootstrap });
+  compute(entries: LogEntry[] = this.logEntries): LogState {
+    return computeLogState(
+      entries.filter((e) => e.kind !== 'owner-bound' || this.committed.has(e.id)),
+      { host: this.identity.publicKey, bootstrapKeys: this.bootstrap, applied: this.appliedIds() },
+    );
+  }
+
+  appliedIds(): Set<string> {
+    return new Set([...ledgerApplied(this.ledger), ...this.pendingApplied]);
+  }
+
+  /** Record revocations and locks put in force; until the relay merge, hold them (the ledger must not diverge). */
+  recordApplied(ids: string[]): void {
+    if (!this.relayMerged || this.ledgerDiverged) {
+      for (const id of ids) this.pendingApplied.add(id);
+      return;
+    }
+    this.appendLedger('applied', { ids: ids.join(',') });
   }
 
   get auditHead(): { seq: number; hash: string } | null {
@@ -209,14 +238,19 @@ export class CloudHost implements HostOpContext {
       const entry = parseLogEntry(raw);
       if (entry) incoming.push(entry);
     }
+    // The relay stores only the first owner-bound for this host: one that comes from it is committed.
+    if (source === 'relay') for (const e of incoming) if (e.kind === 'owner-bound') this.committed.add(e.id);
     const before = new Set(this.logEntries.map((e) => e.id));
     const fresh = incoming.filter((e) => !before.has(e.id));
-    if (fresh.length === 0) return [];
+    if (fresh.length === 0) {
+      if (source === 'relay' && incoming.some((e) => e.kind === 'owner-bound')) this.refresh();
+      return [];
+    }
     // Keep only entries that count. Anything else (an unknown key, a removed
     // device) is audited and dropped, so no client can grow this log without
     // bound; a sender resends its whole log, so a later-valid entry comes back.
-    const trial = computeLogState(mergeLogs(this.logEntries, fresh), { host: this.identity.publicKey, bootstrapKeys: this.bootstrap });
-    const added = fresh.filter((e) => trial.valid.has(e.id) || (e.kind === 'owner-bound' && trial.owner === e.device));
+    const trial = this.compute(mergeLogs(this.logEntries, fresh));
+    const added = fresh.filter((e) => trial.valid.has(e.id));
     const dropped = trial.rejected.filter((r) => fresh.some((e) => e.id === r.id));
     for (const reject of dropped.slice(0, 20)) {
       this.audit('entry-rejected', { id: reject.id, device: reject.device, kind: reject.kind, reason: reject.reason });
@@ -229,82 +263,32 @@ export class CloudHost implements HostOpContext {
     this.state = this.compute();
     this.audit('log-merged', { source, added: added.length, logHash: logHash(this.logEntries) });
     if (forwardToRelay) this.link?.send({ type: 'cloud_log_append', entries: added });
-    this.applyState(prior);
+    applyEffects(this, prior);
     return added.map((e) => e.id);
   }
 
-  private applyState(prior: LogState): void {
-    if (this.state.ownerConflict) {
-      this.hold = true;
-      this.audit('owner-conflict', { reason: 'two owners for this host; staying in hold' });
-    }
-    if (this.state.owner && !prior.owner && this.relayMerged) this.recordOwnerFinal();
-    for (const device of this.state.removed) {
-      if (prior.removed.includes(device)) continue;
-      this.audit('client-removed', { client: device });
-    }
-    for (const [channel, row] of this.sessions) {
-      if (row.role === 'client' && row.client && !this.state.enrolled.includes(row.client)) {
-        this.audit('session-closed', { client: row.client, reason: 'removed' });
-        this.closeChannel(channel, 'removed');
-      }
-    }
-    const revoked = new Set(this.state.revoked);
-    const vault = this.locked ? null : this.store.vault();
-    if (vault) {
-      const keep = vault.items.filter((item) => !revoked.has(`${item.id}@${item.version}`));
-      if (keep.length !== vault.items.length) {
-        for (const item of vault.items) {
-          if (!keep.includes(item)) this.audit('secret-revoked', { id: item.id, name: item.name, project: item.project, version: item.version });
-        }
-        this.store.saveVault({ v: 1, items: keep });
-      }
-    }
-    if (this.state.locked && !this.locked) this.lockNow();
+  /** Recompute after the committed set changed (an owner-bound the host already stored became committed). */
+  private refresh(): void {
+    const prior = this.state;
+    this.state = this.compute();
+    applyEffects(this, prior);
+  }
+
+  /** bind-commit: the relay holds exactly this entry. */
+  markCommitted(entryId: string): void {
+    this.committed.add(entryId);
+    this.refresh();
   }
 
   recordOwnerFinal(): void {
     if (!this.state.owner || ledgerFind(this.ledger, 'owner-final').some((e) => e.data.owner === this.state.owner)) return;
-    this.appendLedger('owner-final', { owner: this.state.owner });
+    const entry = this.logEntries.find((e) => e.kind === 'owner-bound' && e.device === this.state.owner && this.committed.has(e.id));
+    this.appendLedger('owner-final', { owner: this.state.owner, entryId: entry?.id ?? '' });
     this.audit('owner-bound', { owner: this.state.owner });
   }
 
-  /**
-   * Lock my cloud, host half: wipe, record, then send the signed lock
-   * statement to every live session (whichever path brought the lock entry,
-   * relay or session) and stop answering.
-   */
   lockNow(): ReturnType<HostOpContext['lockNow']> {
-    this.locked = true;
-    this.hold = true;
-    const machinesStopped = 0; // S2 stops workspace machines here.
-    this.store.wipeSecrets();
-    this.store.markLocked();
-    this.appendLedger('lock', { lockIds: this.state.lockIds.join(',') });
-    this.audit('locked', { lockIds: this.state.lockIds, machinesStopped, vaultDeleted: true });
-    const body = {
-      kind: 'lock-confirm' as const,
-      host: this.identity.publicKey,
-      boot: this.boot,
-      logHash: logHash(this.logEntries),
-      lockIds: this.state.lockIds,
-      machinesStopped,
-      vaultDeleted: true,
-      upstreamRevocations: 0,
-      answering: false as const,
-      time: this.now(),
-    };
-    this.lockStatement = signHostStatement(this.identity.secretKey, body);
-    for (const [channel, row] of this.sessions) {
-      if (row.role === 'pending') continue;
-      this.reply(channel, { type: 'lock-confirmed', statement: this.lockStatement });
-    }
-    // Let the confirmations flush through the relay, then stop answering for good.
-    setTimeout(() => {
-      for (const [channel] of this.sessions) this.closeChannel(channel, 'locked');
-      this.stop();
-    }, 300).unref?.();
-    return body;
+    return lockNow(this);
   }
 
   private register(): void {
@@ -394,6 +378,11 @@ export class CloudHost implements HostOpContext {
     const missing = this.logEntries.filter((e) => !relayIds.has(e.id) && this.state.valid.has(e.id));
     if (missing.length > 0) this.link?.send({ type: 'cloud_log_append', entries: missing });
     this.relayMerged = true;
+    if (this.pendingApplied.size > 0 && !this.ledgerDiverged) {
+      const ids = [...this.pendingApplied].filter((id) => !ledgerApplied(this.ledger).has(id));
+      this.pendingApplied.clear();
+      if (ids.length > 0) this.appendLedger('applied', { ids: ids.join(',') });
+    }
     for (const key of this.bootstrap) {
       if (!this.state.owner && !ledgerFind(this.ledger, 'bootstrap-key').some((e) => e.data.key === key)) {
         this.appendLedger('bootstrap-key', { key });

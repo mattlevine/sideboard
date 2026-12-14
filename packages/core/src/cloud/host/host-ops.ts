@@ -1,6 +1,7 @@
 import type { AppMessage } from '../channel.js';
-import { logHash, parseLogEntry, type LogEntry, type LogState } from '../revocation-log.js';
-import { ledgerHasHead, type Ledger } from '../host-ledger.js';
+import { effectiveLogHash, parseLogEntry, type LogEntry, type LogState } from '../revocation-log.js';
+import { auditBreakIndex } from '../audit-log.js';
+import { ledgerHasHead, ledgerTailFrom, type Ledger } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
 import { signHostStatement, verifyAttestation, type LockConfirm } from '../statements.js';
 import type { CloudHostStore, VaultItem } from './host-store.js';
@@ -37,12 +38,14 @@ export type HostOpContext = {
   mergeEntries(raws: unknown[], source: string): string[];
   fetchRelayLog(): Promise<{ entries: unknown[]; ledger: string | null } | null>;
   writeProvisional(owner: string): void;
+  markCommitted(entryId: string): void;
   recordOwnerFinal(): void;
   leaveHold(client: string): void;
   lockNow(): Omit<LockConfirm, 'sig'>;
 };
 
 const MAX_PUSH = 500;
+export const AUDIT_PAGE = 500;
 const MAX_VALUE = 64 * 1024;
 const KINDS = new Set<VaultItem['kind']>(['env', 'cli', 'connector', 'mcp', 'harness']);
 
@@ -68,7 +71,7 @@ function statusOf(ctx: HostOpContext): Record<string, unknown> {
     hold: ctx.hold,
     locked: ctx.locked,
     boot: ctx.boot,
-    logHash: logHash(ctx.logEntries),
+    logHash: effectiveLogHash(ctx.logEntries, ctx.state),
     owner: ctx.state.owner,
     enrolled: ctx.state.enrolled,
     ledger: { seq: ctx.ledger.seq, head: ctx.ledger.head },
@@ -103,6 +106,8 @@ export async function handleClientOp(ctx: HostOpContext, channel: string, row: H
         .map((e) => parseLogEntry(e))
         .find((e): e is LogEntry => e !== null && e.kind === 'owner-bound' && e.host === ctx.identity.publicKey);
       if (!relayOwner) return refuse('the relay has not stored the owner-bound entry');
+      // The commit is this exact entry, not any entry by the same key.
+      if (relayOwner.device === row.client && relayOwner.id !== entry.id) return refuse('the relay holds a different owner-bound entry');
       if (relayOwner.device !== row.client) {
         ctx.mergeEntries([relayOwner], 'relay');
         ctx.audit('owner-claimed-elsewhere', { client: row.client, owner: relayOwner.device });
@@ -110,11 +115,12 @@ export async function handleClientOp(ctx: HostOpContext, channel: string, row: H
         ctx.closeChannel(channel, 'claimed');
         return;
       }
-      ctx.mergeEntries([entry], 'client');
+      ctx.mergeEntries([entry], 'relay');
+      ctx.markCommitted(entry.id);
       if (ctx.state.owner !== row.client) return refuse('owner-bound entry was not accepted');
       ctx.recordOwnerFinal();
       row.role = 'client';
-      ctx.reply(channel, { type: 'bound', owner: row.client, logHash: logHash(ctx.logEntries) });
+      ctx.reply(channel, { type: 'bound', owner: row.client, logHash: effectiveLogHash(ctx.logEntries, ctx.state) });
       return;
     }
     return refuse('only the owner binding runs before approval');
@@ -131,13 +137,13 @@ export async function handleClientOp(ctx: HostOpContext, channel: string, row: H
         ...raws.map((e) => (e as { id?: string }).id),
         ...(Array.isArray(message.have) ? (message.have as unknown[]).filter((id): id is string => typeof id === 'string') : []),
       ]);
-      const known = new Set(ctx.logEntries.map((e) => e.id));
-      const ids = raws.map((e) => (e as { id?: string }).id).filter((id): id is string => typeof id === 'string' && known.has(id));
+      // Acknowledge only entries that count now: never a revoke a removal made ineffective.
+      const ids = raws.map((e) => (e as { id?: string }).id).filter((id): id is string => typeof id === 'string' && ctx.state.valid.has(id));
       const ack = signHostStatement(ctx.identity.secretKey, {
         kind: 'log-ack',
         host: ctx.identity.publicKey,
         boot: ctx.boot,
-        logHash: logHash(ctx.logEntries),
+        logHash: effectiveLogHash(ctx.logEntries, ctx.state),
         ids,
         time: ctx.now(),
       });
@@ -153,19 +159,26 @@ export async function handleClientOp(ctx: HostOpContext, channel: string, row: H
         ledgerHead: String(message.ledgerHead ?? ''),
       };
       if (!verifyAttestation(row.client!, body, message.sig)) return refuse('attestation signature rejected');
-      if (body.logHash !== logHash(ctx.logEntries)) return refuse('log differs; sync first');
+      if (body.logHash !== effectiveLogHash(ctx.logEntries, ctx.state)) return refuse('log differs; sync first');
       if (!ctx.relayMerged) return refuse('relay copies not merged yet');
       if (ctx.ledgerDiverged || ctx.state.ownerConflict) return refuse('ledger or owner conflict; needs you');
       const head = row.ledgerHead ?? { seq: body.ledgerSeq, head: body.ledgerHead };
       if (head.seq > 0 && !ledgerHasHead(ctx.ledger, head)) return refuse('this host is behind your ledger head');
       ctx.leaveHold(row.client!);
-      ctx.reply(channel, { type: 'attested', hold: false, ledger: { seq: ctx.ledger.seq, head: ctx.ledger.head } });
+      ctx.reply(channel, { type: 'attested', hold: false, ledger: { seq: ctx.ledger.seq, head: ctx.ledger.head }, ledgerTail: ledgerTailFrom(ctx.ledger, row.ledgerHead) });
       return;
     }
     case 'audit': {
+      // Paged. The head and the host's own chain check let a client tell a short page from a cut log.
       const since = typeof message.since === 'number' ? message.since : 0;
-      const entries = ctx.store.audit().filter((e) => e.seq > since).slice(0, 1000);
-      ctx.reply(channel, { type: 'audit', entries });
+      const all = ctx.store.audit();
+      const last = all[all.length - 1];
+      ctx.reply(channel, {
+        type: 'audit',
+        entries: all.filter((e) => e.seq > since).slice(0, AUDIT_PAGE),
+        head: last ? { seq: last.seq, hash: last.hash } : null,
+        breakAt: auditBreakIndex(all),
+      });
       return;
     }
     case 'push': {

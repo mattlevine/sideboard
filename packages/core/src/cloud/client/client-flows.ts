@@ -40,21 +40,31 @@ export async function approveCloudHost(
 ): Promise<ApproveResult> {
   if (client.role !== 'binding') throw new CloudClientError('open an owner session first');
   await client.request({ type: 'bind' }, ['bind-provisional']);
-  client.state.counter += 1;
-  const entry = signOwnerBound({
-    ownerSecretKey: client.device.secretKey,
-    ownerSecret: input.ownerSecret,
-    host: client.hostKey!,
-    counter: client.state.counter,
-    time: client.now(),
-  });
-  client.mergeLog([entry]);
-  client.state.outbox.push(entry);
+  // A retry after a lost relay answer sends the same entry again rather than a second one.
+  let entry = client.state.outbox.find((e) => e.kind === 'owner-bound' && e.host === client.hostKey && e.device === client.device.publicKey);
+  if (!entry) {
+    client.state.counter += 1;
+    entry = signOwnerBound({
+      ownerSecretKey: client.device.secretKey,
+      ownerSecret: input.ownerSecret,
+      host: client.hostKey!,
+      counter: client.state.counter,
+      time: client.now(),
+    });
+    client.mergeLog([entry]);
+    client.state.outbox.push(entry);
+  }
+  client.state.bootstrapKey = (entry.target as { bootstrap: string }).bootstrap;
   const accepted = await client.flushOutbox();
   if (!accepted.includes(entry.id)) {
-    client.state.outbox = client.state.outbox.filter((e) => e.id !== entry.id);
-    client.state.log = client.state.log.filter((e) => e.id !== entry.id);
-    client.state.localAudit.push({ time: client.now(), event: 'claimed-elsewhere', data: { host: client.hostKey } });
+    const refusal = client.lastRefused.find((r) => r.id === entry!.id);
+    if (!refusal) {
+      // No answer is not a refusal: keep the entry and ask the person to try again.
+      return { ok: false, reason: 'relay', message: 'The relay did not confirm the approval. Approve again.' };
+    }
+    client.state.outbox = client.state.outbox.filter((e) => e.id !== entry!.id);
+    client.state.log = client.state.log.filter((e) => e.id !== entry!.id);
+    client.state.localAudit.push({ time: client.now(), event: 'claimed-elsewhere', data: { host: client.hostKey, reason: refusal.reason } });
     return { ok: false, reason: 'claimed', message: 'Your cloud host was claimed by another device' };
   }
   client.state.pinnedHostKey = client.hostKey;
@@ -74,11 +84,8 @@ export async function approveCloudHost(
  * own, with no tap, so a restarted host resumes as soon as one is online.
  */
 export async function resumeSession(client: CloudClient): Promise<{ hold: boolean }> {
-  if (!client.attached) await client.connect();
-  await client.flushOutbox();
-  if (!client.role) await client.openSession();
-  await client.sync();
-  if (client.hold) await client.attest();
+  if (!client.attached && !client.isOpen()) await client.connect();
+  await client.resume();
   return { hold: client.hold };
 }
 
@@ -122,26 +129,34 @@ export async function revokeSecret(
  * relay forgets the cloud device, which works even when the host does not
  * cooperate. The two results are reported separately.
  */
-export async function lockCloud(client: CloudClient, opts: { hostWaitMs?: number } = {}): Promise<LockResult> {
-  const started = client.now();
+export async function lockCloud(client: CloudClient, opts: { hostWaitMs?: number; startedAt?: number } = {}): Promise<LockResult> {
+  // Timed from the person's action; the host part never delays the relay half past its budget.
+  const started = opts.startedAt ?? client.now();
+  const deadline = started + (opts.hostWaitMs ?? 3000);
+  const left = () => Math.max(0, deadline - client.now());
+  // A statement from any earlier lock is not this lock's confirmation.
+  client.lockStatement = null;
+  if (!client.attached) await client.reattach(Math.max(1000, left())).catch(() => undefined);
   const entry = client.sign('lock', {});
   await client.flushOutbox(2000);
-  if (client.role && !client.lockStatement) {
-    try {
-      // The host may confirm by itself (it merged the relay copy) or answer this.
-      const reply = await client.request({ type: 'lock', entry }, ['lock-confirmed'], opts.hostWaitMs ?? 3000);
+  try {
+    if (!client.role && left() > 0) await client.openSession(left());
+    if (client.role && !client.lockStatement && left() > 0) {
+      const reply = await client.request({ type: 'lock', entry }, ['lock-confirmed'], left());
       if (!client.lockStatement && client.hostKey) {
         const statement = verifyHostStatement(client.hostKey, reply.statement);
-        if (statement?.kind === 'lock-confirm' && statement.lockIds.includes(entry.id)) client.lockStatement = statement;
+        if (statement?.kind === 'lock-confirm') client.lockStatement = statement;
       }
-    } catch {
-      // Not confirmed in time: report it as such.
     }
+  } catch {
+    // Not confirmed in time: reported as such.
   }
   const relayDisconnect = await client.forget(entry.id);
-  const result: LockResult = { relayDisconnect, hostConfirmed: client.lockStatement !== null, elapsedMs: client.now() - started };
+  const confirmed = client.lockStatement as { kind?: string; lockIds?: string[] } | null;
+  const hostConfirmed = confirmed?.kind === 'lock-confirm' && Array.isArray(confirmed.lockIds) && confirmed.lockIds.includes(entry.id);
+  const result: LockResult = { relayDisconnect, hostConfirmed, elapsedMs: client.now() - started };
   client.state.localAudit.push({ time: client.now(), event: 'lock', data: { ...result, lockId: entry.id } });
-  client.state.relayAcked = [...new Set([...client.state.relayAcked, ...(relayDisconnect ? [entry.id] : [])])];
+  if (relayDisconnect) client.state.relayAcked = [...new Set([...client.state.relayAcked, entry.id])];
   return result;
 }
 

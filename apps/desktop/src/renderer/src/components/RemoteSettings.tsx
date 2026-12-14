@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useCloudStatus } from '../lib/cloud-status';
+import { CloudAccessSettings } from './CloudAccessSettings';
 import type { CloudHostRow, PublicAppSettings, RelayAccountProvider, RemoteAccountMac, RemoteHostStatus } from '@sideboard-ai/core';
 import { AssistantsSettings } from './AssistantsSettings';
 import { CursorMark, EntireMark, GitHubMark } from './GitHostMarks';
@@ -400,6 +401,7 @@ export function RemoteSettings({
               </div>
             </>
           ) : null}
+          {cloudHosts.length > 0 ? <CloudAccessSettings /> : null}
           {cloud?.lock ? (
             <div className="settings-hint" role="status">
               {cloud.lock.text.map((line) => (

@@ -37,6 +37,10 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('approveCloudHost', (_e, ids: string[]) =>
     agent ? agent.approve(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []) : { ok: false, message: 'No cloud host on this Mac.' },
   );
+  ipcMain.handle('listCloudClients', () => agent?.clients() ?? []);
+  ipcMain.handle('removeCloudClient', (_e, publicKey: string) => agent?.removeClient(String(publicKey)));
+  ipcMain.handle('listCloudSecrets', () => agent?.cloudSecrets() ?? []);
+  ipcMain.handle('revokeCloudSecret', (_e, id: string, version: number) => (agent ? agent.revoke(String(id), Number(version)) : 'not-recorded'));
   ipcMain.handle('lockMyCloud', () => (agent ? agent.lockMyCloud() : null));
   start(getWindow);
 }

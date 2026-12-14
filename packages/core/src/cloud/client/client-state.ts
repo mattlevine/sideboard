@@ -1,6 +1,7 @@
 import type { AuditEntry } from '../audit-log.js';
 import type { SigningKeyPair } from '../keys.js';
 import type { LogEntry } from '../revocation-log.js';
+import type { LedgerEntry } from '../host-ledger.js';
 
 /**
  * What a client keeps about its cloud host (docs/system/self-hosted-cloud.md
@@ -18,6 +19,12 @@ export type CloudClientState = {
   device: SigningKeyPair | null;
   counter: number;
   pinnedHostKey: string | null;
+  /** The owner secret's bootstrap key: this device's anchor for owner-bound (never a key the claimant chose). */
+  bootstrapKey: string | null;
+  /** Revocation and lock ids the host's signed ledger says it applied (they count whatever a later removal lists). */
+  applied: string[];
+  /** The host's own signed `owner-final` record: shown to a restored host as evidence of the commit. */
+  ownerFinal: LedgerEntry | null;
   log: LogEntry[];
   ledgerHead: { seq: number; head: string } | null;
   audit: AuditEntry[];
@@ -38,6 +45,9 @@ export function emptyClientState(): CloudClientState {
     device: null,
     counter: 0,
     pinnedHostKey: null,
+    bootstrapKey: null,
+    applied: [],
+    ownerFinal: null,
     log: [],
     ledgerHead: null,
     audit: [],
@@ -94,8 +104,14 @@ export type LockResult = {
 };
 
 export function lockResultText(result: LockResult): string[] {
-  const relay = result.relayDisconnect ? 'Relay disconnected your cloud host.' : 'The relay did not confirm the disconnect.';
-  if (result.hostConfirmed) return [relay, 'Your cloud host confirmed the lock: machines stopped, vault deleted.'];
-  // Unconfirmed: the vendor-revocation checklist comes first, and nothing says "locked".
-  return ['Disconnected, but the cloud host did not confirm. Treat its keys as exposed: revoke them at each vendor first.', relay];
+  const exposed = 'Treat its keys as exposed: revoke them at each vendor first.';
+  if (result.relayDisconnect && result.hostConfirmed) {
+    return ['Relay disconnected your cloud host.', 'Your cloud host confirmed the lock: machines stopped, vault deleted.'];
+  }
+  if (result.relayDisconnect) return [`Disconnected, but the cloud host did not confirm. ${exposed}`, 'Relay disconnected your cloud host.'];
+  if (result.hostConfirmed) {
+    return ['Your cloud host confirmed the lock: machines stopped, vault deleted.', 'The relay did not confirm the disconnect; it may still list the host. Try Lock again.'];
+  }
+  // Neither side confirmed: nothing here may read as locked or disconnected.
+  return [`Not locked: neither the relay nor your cloud host confirmed. ${exposed} Then try Lock again.`];
 }

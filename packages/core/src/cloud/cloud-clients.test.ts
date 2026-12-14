@@ -2,9 +2,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { approveCloudHost, pushSecrets, removeClient } from './client/client-flows.js';
+import { setRemoteCloudBootstrap } from '../relay/cloud-http.js';
 import { MemoryClientStore } from './client/client-state.js';
 import { auditBreakIndex, parseAuditJsonl } from './audit-log.js';
-import { generateOwnerSecret, generateSigningKeyPair } from './keys.js';
+import { bootstrapKeyPair, generateOwnerSecret, generateSigningKeyPair } from './keys.js';
 import { computeLogState, logHash, signLogEntry } from './revocation-log.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
@@ -43,7 +44,8 @@ describe('S1 checks on the client list', () => {
       'waiting for approval',
       'owner proof rejected',
     ]);
-    // `deploy --re-pair` on the second Mac sets a new secret; the host restarts to read it.
+    // `deploy --re-pair` on the second Mac sets a new secret, moves the relay's anchor, and restarts the host.
+    await setRemoteCloudBootstrap({ accountToken: stack.macToken, origin: stack.origin, deviceId: stack.deviceId, bootstrapKey: bootstrapKeyPair(secondMacSecret).publicKey });
     await stack.startHost({ ownerSecret: secondMacSecret });
     await until(() => stack.host.relayMerged, 5000, 'host back');
     const oldSecret = stack.client({ mode: 'owner', ownerSecret: stack.ownerSecret, execKey: stack.execKey() });
@@ -185,7 +187,7 @@ describe('S1 checks on the client list', () => {
     expect(stack.host.state.revoked).toEqual(['K@1']);
     expect(stack.host.locked).toBe(false);
     expect(stack.host.store.vault().items.map((i) => i.id)).toEqual(['J']);
-    expect(computeLogState(stack.host.logEntries, { host, bootstrapKeys: 'any' }).enrolled).toHaveLength(1);
+    expect(computeLogState(stack.host.logEntries, { host, bootstrapKeys: new Set([bootstrapKeyPair(stack.ownerSecret).publicKey]) }).enrolled).toHaveLength(1);
     await pushSecrets(mac, [item('L')]);
   });
 });

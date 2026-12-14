@@ -110,7 +110,13 @@ export class PhoneChannel {
    * Relay text the phone just received.
    * `forward` is what the UI should see. `send` goes back on the socket.
    */
-  onRelayMessage(raw: string): { forward: string | null; send: object[] } {
+  onRelayMessage(raw: string): { forward: string | null; send: object[]; sealed?: true } {
+    const step = this.relayStep(raw);
+    // `sealed` is set only for an app message that came out of the E2E session; anything else the relay could have written.
+    return step.sealed === true ? { forward: step.forward, send: step.send, sealed: true } : { forward: step.forward, send: step.send };
+  }
+
+  private relayStep(raw: string): { forward: string | null; send: object[]; sealed?: boolean } {
     const msg = parseJson(raw);
     if (!msg) return { forward: raw, send: [] };
     if (msg.type === 'error') {
@@ -221,7 +227,7 @@ export class PhoneChannel {
     return { forward: null, send: [{ type: 'e2ee', frame }] };
   }
 
-  private openFrame(frame: string): { forward: string | null; send: object[] } {
+  private openFrame(frame: string): { forward: string | null; send: object[]; sealed?: boolean } {
     const opened = this.session?.open(frame) ?? null;
     if (!opened || !this.session) return { forward: null, send: [] };
     if (opened.type === 'e2ee_ok' && opened.transcript === this.session.transcript) {
@@ -235,7 +241,7 @@ export class PhoneChannel {
       };
     }
     if (opened.type === 'e2ee_auth' || opened.type === 'e2ee_ok') return { forward: null, send: [] };
-    return { forward: JSON.stringify(opened), send: [] };
+    return { forward: JSON.stringify(opened), send: [], sealed: true };
   }
 }
 

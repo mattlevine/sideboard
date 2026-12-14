@@ -439,3 +439,12 @@ export function isRevocation(kind: LogKind): boolean {
 export function isSecretRevoked(state: LogState, secret: string, version: number): boolean {
   return state.revoked.includes(`${secret}@${version}`);
 }
+
+/**
+ * The hash attestations and acknowledgements use: over the entries that count,
+ * not every entry a holder happens to keep. A client that holds a refused entry
+ * (a removed phone's late revoke) still agrees with the host.
+ */
+export function effectiveLogHash(entries: ReadonlyArray<LogEntry>, state: LogState): string {
+  return logHash(entries.filter((e) => state.valid.has(e.id)));
+}
