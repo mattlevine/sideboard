@@ -16,7 +16,7 @@ In a Sideboard worktree, setup and agent env already point `pnpm install` at `.c
 
 ## Desktop pack in a Sideboard worktree
 
-`apps/desktop/scripts/stage-cursor-runtime.js` copies the Cursor runner plus `execa` / `smol-toml` from `packages/core/package.json`. `@cursor/sdk` is **not** packed — users install it with `npm i -g @cursor/sdk` (Settings → Agents → Cursor → Install). Resolving deps from the repo-root `package.json` still fails in a Sideboard worktree; keep `fromFile` on core's `package.json` (same as `stage-sideboard-mcp.js`). Do not add `@cursor/sdk` to the root package or to core production dependencies.
+`apps/desktop/scripts/stage-cursor-runtime.js` copies the Cursor, Claude, and ACP runners plus every package they import (`execa`, `smol-toml`, `ws`, `zod`, `proper-lockfile`, `croner`, `@anthropic-ai/claude-agent-sdk`) from `packages/core/package.json`, then loads each runner in an isolated copy. When a core change makes a runner chunk import a new package, add it to that list, or the Release job fails at this step. `@cursor/sdk` is **not** packed — users install it with `npm i -g @cursor/sdk` (Settings → Agents → Cursor → Install). Resolving deps from the repo-root `package.json` still fails in a Sideboard worktree; keep `fromFile` on core's `package.json` (same as `stage-sideboard-mcp.js`). Do not add `@cursor/sdk` to the root package or to core production dependencies.
 
 ## Code
 

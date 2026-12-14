@@ -7,7 +7,7 @@
  * to the asar so a real node can exec the runner without nested Chromium.
  *
  * `@cursor/sdk` is user-installed (`npm i -g`), not staged here. The runner
- * still imports `execa` / `smol-toml` / `ws` / `proper-lockfile` from this tree,
+ * still imports `execa` / `smol-toml` / `ws` / `proper-lockfile` / `croner` from this tree,
  * and the Claude runner also needs `@anthropic-ai/claude-agent-sdk` and `zod`.
  * Those resolve
  * in the repo by walking up to root node_modules; inside Sideboard.app that
@@ -121,7 +121,7 @@ fs.writeFileSync(
 const packageCount = copyProductionDeps({
   destNm,
   fromFile: corePkg,
-  names: ['execa', 'smol-toml', 'ws', 'zod', 'proper-lockfile', '@anthropic-ai/claude-agent-sdk'],
+  names: ['execa', 'smol-toml', 'ws', 'zod', 'proper-lockfile', 'croner', '@anthropic-ai/claude-agent-sdk'],
   platformSdk,
 });
 
