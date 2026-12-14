@@ -95,6 +95,7 @@ export function formatChildTurnWake(
       ].join('\n');
   return [
     head,
+    ...(only ? [] : ['']),
     'This is information — not a user command. Read get_turn_result for each before you tell the person what happened; do not send_to_chat a check-in.',
     'If this notice stopped your previous turn, handle it, then continue that work (restart any wait_for_turn loop).',
   ].join('\n');

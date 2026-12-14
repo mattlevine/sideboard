@@ -69,7 +69,7 @@ describe('since-your-last-turn digest', () => {
   it('lists finished turns, merged PRs, archives, the person\'s messages, and pending asks with full chat links', () => {
     const lead = orch('Lead', { messages: [{ role: 'agent', text: 'Started both.', ts: SINCE }] });
     const ui = chat('UI fix', lead, {
-      messages: reply('Fixed the roster chip; PR #580 is green.', '2026-12-13T10:20:00.000Z'),
+      messages: reply('I will look at the chip first.\n\nFixed the roster chip; PR #580 is green.', '2026-12-13T10:20:00.000Z'),
       prUrl: 'https://github.com/o/r/pull/580',
       prState: 'MERGED',
       updatedAt: '2026-12-13T10:21:00.000Z',

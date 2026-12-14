@@ -104,7 +104,9 @@ export function buildSyncDigest(input: SyncDigestInput): SyncDigest {
     const newTurn = !live && turnAt && (prev ? prev.turnAt !== turnAt : after(turnAt));
     if (newTurn && observeChild(ownParts, c.id, Date.parse(turnAt), resolveRef) !== 'seen') {
       const outcome = threadTaskState(c, false);
-      const said = clipOneLine(outcome === 'failed' ? c.lastError : reply?.text, PREVIEW_CHARS);
+      // A reply ends with its outcome (a review's verdict, a PR link): preview the last line.
+      const lastLine = reply?.text.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
+      const said = clipOneLine(outcome === 'failed' ? c.lastError : lastLine, PREVIEW_CHARS);
       facts.push(`turn ${OUTCOME_WORD[outcome]}${said ? `: "${said}"` : ''}`);
     }
     if ((c.prState === 'MERGED' || c.prState === 'CLOSED') && (prev ? prev.prState !== c.prState : after(c.updatedAt))) {
