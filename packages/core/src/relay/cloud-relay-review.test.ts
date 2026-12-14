@@ -123,6 +123,40 @@ describe('relay cloud review fixes (S1a)', () => {
     expect((await mac.waitFor('cloud_forgotten')).deviceId).toBe(deviceId);
   });
 
+  it('stores revoke-connector and a later release’s kind from an enrolled client, and refuses a stranger’s (check 28)', async () => {
+    const { host, mac, identity, ownerSecret } = await enrolled();
+    const owner = generateSigningKeyPair();
+    const phone = generateSigningKeyPair();
+    const stranger = generateSigningKeyPair();
+    const h = identity.publicKey;
+    const bound = signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret, host: h, counter: 1, time: 1 });
+    const add = signLogEntry(owner.secretKey, { host: h, counter: 2, kind: 'add-client', target: { client: phone.publicKey, label: 'P' }, time: 2 });
+    const connector = signLogEntry(phone.secretKey, { host: h, counter: 1, kind: 'revoke-connector', target: { grant: 'g-1' }, time: 3 });
+    const future = signLogEntry(phone.secretKey, { host: h, counter: 2, kind: 'pause-assistants', target: { until: 9, why: 'later release' }, time: 4 });
+    mac.send({ type: 'cloud_log_append', entries: [bound, add, connector, future] });
+    expect((await mac.waitFor('cloud_log_ack')).accepted).toHaveLength(4);
+    // A device that is not enrolled gets neither kind in.
+    const strangers = [
+      signLogEntry(stranger.secretKey, { host: h, counter: 1, kind: 'revoke-connector', target: { grant: 'g-2' }, time: 5 }),
+      signLogEntry(stranger.secretKey, { host: h, counter: 2, kind: 'pause-assistants', target: { until: 9 }, time: 6 }),
+    ];
+    mac.send({ type: 'cloud_log_append', entries: strangers });
+    expect((await mac.waitFor('cloud_log_ack')).refused).toEqual(strangers.map((e) => ({ id: e.id, reason: 'not enrolled' })));
+    // An unknown kind's target over the size limit does not even parse (the relay parses with the same code).
+    expect(() => signLogEntry(phone.secretKey, { host: h, counter: 3, kind: 'pause-assistants', target: { pad: 'x'.repeat(4000) }, time: 7 })).toThrow();
+    // The relay's copy, as the host reads it after a restart.
+    host.send({ type: 'cloud_log_fetch' });
+    const stored = (await host.waitFor('cloud_log')).entries as { id: string }[];
+    expect(stored.map((e) => e.id).sort()).toEqual([bound.id, add.id, connector.id, future.id].sort());
+    // The log logic counts the unknown kind but gives it no effect.
+    const keys = new Set([bootstrapKeyPair(ownerSecret).publicKey]);
+    const withFuture = computeLogState([bound, add, connector, future], { host: h, bootstrapKeys: keys });
+    const without = computeLogState([bound, add, connector], { host: h, bootstrapKeys: keys });
+    expect(withFuture.revokedConnectors).toEqual(['g-1']);
+    expect(withFuture.valid.has(future.id)).toBe(true);
+    expect({ ...withFuture, valid: null }).toEqual({ ...without, valid: null });
+  });
+
   it('gives a removed phone’s own self-removal no effect (finding 2)', async () => {
     const { mac, identity, ownerSecret } = await enrolled();
     const owner = generateSigningKeyPair();

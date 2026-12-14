@@ -15,18 +15,29 @@ import { bootstrapKeyPair, isPublicKey, publicKeyFor, SIGN_DOMAIN, signWith, ver
  * - `remove-client`: the owner (any client), or a client removing itself. It
  *   lists the removed device's entry ids the remover had merged; any other
  *   entry by that device does not count, whatever counter it claims.
- * - `revoke-secret`, `lock`: any enrolled client.
+ * - `revoke-secret`, `revoke-connector`, `lock`: any enrolled client.
+ *
+ * Kinds this code does not know (a later release's) are kept, merged and
+ * synced like any other entry when an enrolled device signed them, but have no
+ * effect on the state (§19.1 R3). That lets a new kind ship without a relay
+ * redeploy, and keeps the effective hash equal on holders of different releases.
  */
 
-export type LogKind = 'owner-bound' | 'add-client' | 'remove-client' | 'revoke-secret' | 'lock';
+export type KnownLogKind = 'owner-bound' | 'add-client' | 'remove-client' | 'revoke-secret' | 'revoke-connector' | 'lock';
+/** A known kind, or one from a later release (lowercase, `a-z0-9-`). */
+export type LogKind = KnownLogKind | (string & {});
 
 export type OwnerBoundTarget = { bootstrap: string; bootstrapSig: string };
 export type AddClientTarget = { client: string; label: string };
 export type RemoveClientTarget = { client: string; upTo: number; ids: string[] };
 export type RevokeSecretTarget = { secret: string; version: number };
+/** An AI assistant's connector grant on the cloud host (§17.4). */
+export type RevokeConnectorTarget = { grant: string };
 export type LockTarget = Record<string, never>;
+/** The target of a kind this release does not know: kept verbatim, never interpreted. */
+export type UnknownTarget = Record<string, unknown>;
 
-export type LogTarget = OwnerBoundTarget | AddClientTarget | RemoveClientTarget | RevokeSecretTarget | LockTarget;
+export type LogTarget = OwnerBoundTarget | AddClientTarget | RemoveClientTarget | RevokeSecretTarget | RevokeConnectorTarget | LockTarget | UnknownTarget;
 
 export type LogEntryBody = {
   v: 1;
@@ -48,6 +59,10 @@ export const MAX_LOG_ENTRIES = 5000;
 export const MAX_REMOVE_IDS = 4096;
 const MAX_LABEL = 80;
 const MAX_SECRET_ID = 128;
+const MAX_GRANT_ID = 128;
+/** An unknown kind's target, as canonical JSON. */
+export const MAX_UNKNOWN_TARGET_BYTES = 2048;
+const UNKNOWN_KIND_RE = /^[a-z][a-z0-9-]{0,39}$/;
 const ID_RE = /^[A-Za-z0-9_-]{43}$/;
 
 function bodyOf(entry: LogEntryBody): LogEntryBody {
@@ -152,14 +167,24 @@ function parseTarget(kind: LogKind, raw: unknown): LogTarget | null {
       if (keys !== 'secret,version' || !secret || version === null) return null;
       return { secret, version };
     }
+    case 'revoke-connector': {
+      const grant = str(t.grant, MAX_GRANT_ID);
+      return keys === 'grant' && grant ? { grant } : null;
+    }
     case 'lock':
       return keys === '' ? {} : null;
     default:
-      return null;
+      // A later release's kind: any JSON object within the size limit, kept as signed.
+      return utf8(canonicalJson(t)).length <= MAX_UNKNOWN_TARGET_BYTES ? t : null;
   }
 }
 
-const KINDS = new Set<LogKind>(['owner-bound', 'add-client', 'remove-client', 'revoke-secret', 'lock']);
+const KINDS = new Set<string>(['owner-bound', 'add-client', 'remove-client', 'revoke-secret', 'revoke-connector', 'lock']);
+
+/** True for a kind this release interprets. */
+export function isKnownLogKind(kind: string): kind is KnownLogKind {
+  return KINDS.has(kind);
+}
 
 /**
  * Shape check plus (unless `skipCrypto`) the id hash and the device signature.
@@ -169,8 +194,8 @@ export function parseLogEntry(raw: unknown, opts: { skipCrypto?: boolean } = {})
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const e = raw as Record<string, unknown>;
   if (e.v !== 1 || !isPublicKey(e.host) || !isPublicKey(e.device)) return null;
-  if (typeof e.kind !== 'string' || !KINDS.has(e.kind as LogKind)) return null;
-  const kind = e.kind as LogKind;
+  if (typeof e.kind !== 'string' || !(KINDS.has(e.kind) || UNKNOWN_KIND_RE.test(e.kind))) return null;
+  const kind: LogKind = e.kind;
   const counter = int(e.counter, 0);
   const time = int(e.time, 0);
   if (counter === null || time === null) return null;
@@ -209,6 +234,8 @@ export type LogState = {
   labels: Record<string, string>;
   /** `<secret>@<version>` */
   revoked: string[];
+  /** Connector grant ids revoked (`revoke-connector`). */
+  revokedConnectors: string[];
   locked: boolean;
   lockIds: string[];
   /** Entry ids that count toward the state. */
@@ -274,6 +301,7 @@ export function computeLogState(entries: ReadonlyArray<LogEntry>, opts: LogState
     removed: [],
     labels: {},
     revoked: [],
+    revokedConnectors: [],
     locked: false,
     lockIds: [],
     valid,
@@ -304,7 +332,7 @@ export function computeLogState(entries: ReadonlyArray<LogEntry>, opts: LogState
   const counts = (entry: LogEntry) => {
     const allowed = allowedAfterRemoval.get(entry.device);
     if (!allowed || allowed.has(entry.id)) return true;
-    return applied.has(entry.id) && (entry.kind === 'revoke-secret' || entry.kind === 'lock');
+    return applied.has(entry.id) && isRevocation(entry.kind);
   };
   const byCounter = (a: LogEntry, b: LogEntry) => a.counter - b.counter || (a.id < b.id ? -1 : 1);
   const applySelfRemovals = (device: string) => {
@@ -331,6 +359,7 @@ export function computeLogState(entries: ReadonlyArray<LogEntry>, opts: LogState
   let locked = false;
   const lockIds: string[] = [];
   const revoked = new Set<string>();
+  const revokedConnectors = new Set<string>();
   for (const entry of own) {
     if (!enrolledEver.has(entry.device)) {
       if (entry.kind !== 'owner-bound') reject(entry, 'not enrolled');
@@ -365,9 +394,15 @@ export function computeLogState(entries: ReadonlyArray<LogEntry>, opts: LogState
         revoked.add(`${target.secret}@${target.version}`);
         break;
       }
+      case 'revoke-connector':
+        revokedConnectors.add((entry.target as RevokeConnectorTarget).grant);
+        break;
       case 'lock':
         locked = true;
         lockIds.push(entry.id);
+        break;
+      default:
+        // A later release's kind from an enrolled device: kept and counted, with no effect here.
         break;
     }
     valid.add(entry.id);
@@ -383,11 +418,17 @@ export function computeLogState(entries: ReadonlyArray<LogEntry>, opts: LogState
     removed,
     labels: Object.fromEntries(enrolledEver),
     revoked: [...revoked].sort(),
+    revokedConnectors: [...revokedConnectors].sort(),
     locked,
     lockIds,
     valid,
     rejected,
   };
+}
+
+/** Kinds a host applies once and that stay in force (its ledger's `applied` ids). */
+export function isRevocation(kind: LogKind): boolean {
+  return kind === 'revoke-secret' || kind === 'revoke-connector' || kind === 'lock';
 }
 
 /** True when `secret` at `version` is revoked. */

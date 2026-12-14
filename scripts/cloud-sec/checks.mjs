@@ -3,7 +3,7 @@
  * Self-hosted cloud security checks (docs/system/self-hosted-cloud.md §16).
  *
  * Runs the tests tagged `(check N…)` and prints one row for every S1 check,
- * 1 to 24. A check with no passing test fails the run, unless the slice being
+ * 1 to 28. A check with no passing test fails the run, unless the slice being
  * reported does not own it yet (`--slice s1a` reports rows S1b owns as
  * "not in this slice", and so on).
  *
@@ -44,7 +44,11 @@ const HALVES = {
   22: ['host half', 'fly half'],
 };
 /** The slice that completes each check. Earlier slices report it as not theirs yet. */
-const OWNER = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [i + 1, HALVES[i + 1] ? 's1c' : 's1b']));
+/** S1's checks: 1–24, plus 25–28 from the §19.1 addendum (journal, catch-up, outbox, log kinds). */
+const CHECKS = 28;
+const OWNER = Object.fromEntries(Array.from({ length: CHECKS }, (_, i) => [i + 1, HALVES[i + 1] ? 's1c' : 's1b']));
+// R3's log kinds are relay and log logic only: S1a completes check 28.
+OWNER[28] = 's1a';
 const ORDER = ['s1a', 's1b', 's1c'];
 const owned = (n) => ORDER.indexOf(slice) >= ORDER.indexOf(OWNER[n]);
 
@@ -82,7 +86,7 @@ for (const file of results.testResults ?? []) {
 
 const lines = ['| Check | Result | Covered by |', '|---|---|---|'];
 let failed = run.status !== 0;
-for (let n = 1; n <= 24; n++) {
+for (let n = 1; n <= CHECKS; n++) {
   const rows = byCheck.get(n) ?? [];
   const passing = rows.filter((r) => r.status === 'passed');
   const anyFailed = rows.some((r) => r.status === 'failed');
