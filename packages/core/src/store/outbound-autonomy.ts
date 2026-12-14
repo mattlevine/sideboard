@@ -24,9 +24,13 @@ export type OutboundKind = (typeof OUTBOUND_KINDS)[number];
 
 /**
  * `post` was one setting for X posts and comments. It split into `announce`
- * and `comment`; a stored `post` still reads as both (a kind set on its own
- * wins), so nothing becomes more permissive. It is never written again.
- * `scripts/outbound-gate.mjs` (`outboundPolicyFrom`) mirrors this.
+ * and `comment`. Reading: a scope that stores neither new kind reads its
+ * `post` as both, so nothing becomes more permissive (`storedOutboundPolicy`).
+ * Writing: the settings file still carries `post`, the strictest of the two
+ * at each scope (`withLegacyPostPolicies`), because worktrees on an older
+ * checkout run the old `post.mjs` against the same file. Stop writing it per
+ * `docs/system/safety.md` ("The autonomy dial"). `scripts/outbound-gate.mjs`
+ * (`outboundPolicyFrom`) mirrors the read.
  */
 const LEGACY_POST_KINDS: readonly OutboundKind[] = ['announce', 'comment'];
 
@@ -50,6 +54,8 @@ function storedOutboundPolicy(outbound: unknown, kind: OutboundKind): OutboundPo
   const raw = outbound as Record<string, unknown>;
   const own = normalizeOutboundPolicy(raw[kind]);
   if (own || !LEGACY_POST_KINDS.includes(kind)) return own;
+  // `post` beside a split kind is the written-back copy, not the person's choice for this kind.
+  if (LEGACY_POST_KINDS.some((k) => normalizeOutboundPolicy(raw[k]))) return null;
   return normalizeOutboundPolicy(raw.post);
 }
 
@@ -94,6 +100,35 @@ export function strictestOutboundPolicy(policies: readonly OutboundPolicy[]): Ou
   if (policies.includes('never')) return 'never';
   if (!policies.length || policies.includes('ask')) return 'ask';
   return 'allow';
+}
+
+/**
+ * The projects and all-projects defaults as the settings file stores them:
+ * each scope that sets `announce` or `comment` also gets `post`, the strictest
+ * of the two, so a checkout from before the split (whose `post.mjs` reads
+ * `post`) is never looser than the new setting. A project's unset kind counts
+ * as what it falls to (all projects, else Ask); all projects writes `post`
+ * only when it is not Ask, like every other kind there.
+ */
+export function withLegacyPostPolicies<P extends { outbound?: OutboundPolicies }>(
+  projects: Record<string, P>,
+  defaults: OutboundPolicies | undefined,
+): { projects: Record<string, P>; defaults: OutboundPolicies | undefined } {
+  const legacyPost = (own: OutboundPolicies | undefined, below: OutboundPolicies | undefined) =>
+    strictestOutboundPolicy(LEGACY_POST_KINDS.map((k) => own?.[k] ?? below?.[k] ?? DEFAULT_OUTBOUND_POLICY));
+  const sets = (outbound: OutboundPolicies | undefined) => LEGACY_POST_KINDS.some((k) => outbound?.[k]);
+  const withPost = (outbound: OutboundPolicies, post: OutboundPolicy) => ({ ...outbound, post }) as OutboundPolicies;
+  const out: Record<string, P> = {};
+  for (const [key, profile] of Object.entries(projects)) {
+    out[key] = sets(profile.outbound)
+      ? { ...profile, outbound: withPost(profile.outbound!, legacyPost(profile.outbound, defaults)) }
+      : profile;
+  }
+  const globalPost = legacyPost(defaults, undefined);
+  return {
+    projects: out,
+    defaults: globalPost === DEFAULT_OUTBOUND_POLICY ? defaults : withPost(defaults!, globalPost),
+  };
 }
 
 /** The key project profiles are stored under: the repo path without a trailing slash. */

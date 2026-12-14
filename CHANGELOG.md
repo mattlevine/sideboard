@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Public posts and comments are separate autonomy settings.** Settings → Projects now has "Public posts (X)" for ship notes on X and "PR, issue and ticket comments" for comments on GitHub, Linear, and AbleTime, in place of one "Posts and comments". Your existing choice carries over to both, so nothing is allowed that wasn't before.
+- **Public posts and comments are separate autonomy settings.** Settings → Projects now has "Public posts (X)" for ship notes on X and "PR, issue and ticket comments" for comments on GitHub, Linear, and AbleTime, in place of one "Posts and comments". Your existing choice carries over to both, so nothing is allowed that wasn't before. Older workspaces still on the previous version read the stricter of the two.
+- **Agents post PR reviews through the comment setting.** `github_comment` can approve, request changes, or comment on a pull request, and the review flow uses it instead of shell `gh pr review` / `gh pr comment`, so Never and Ask first apply to reviews too.
 
 ## [0.1.389] - 2026-12-13
 

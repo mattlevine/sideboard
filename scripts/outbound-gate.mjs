@@ -69,12 +69,16 @@ const trimSlash = (path) => String(path ?? '').trim().replace(/\/+$/, '');
 /** Kinds a legacy `post` setting still governs (core `LEGACY_POST_KINDS`). */
 const LEGACY_POST_KINDS = new Set(['announce', 'comment']);
 
-/** One kind's stored policy, reading a legacy `post` for `announce` and `comment`, or null. */
+/**
+ * One kind's stored policy, or null. A scope that stores neither `announce`
+ * nor `comment` reads its legacy `post` as both; beside them, `post` is the
+ * copy core writes back for older checkouts and is ignored.
+ */
 function storedPolicy(outbound, kind) {
   const own = outbound?.[kind];
   if (POLICIES.has(own)) return own;
-  const legacy = LEGACY_POST_KINDS.has(kind) ? outbound?.post : null;
-  return POLICIES.has(legacy) ? legacy : null;
+  if (!LEGACY_POST_KINDS.has(kind) || [...LEGACY_POST_KINDS].some((k) => POLICIES.has(outbound?.[k]))) return null;
+  return POLICIES.has(outbound?.post) ? outbound.post : null;
 }
 
 /**
@@ -82,8 +86,8 @@ function storedPolicy(outbound, kind) {
  * governing profile (the project's own, else the nearest stored parent's),
  * else the all-projects default (`defaults.outbound`), else ask. A project
  * with a profile of its own does not take an unset kind from its parent. A
- * settings file from before the split still has `post`, read for `announce`
- * and `comment`.
+ * scope from before the split has only `post`, read for `announce` and
+ * `comment`.
  */
 export function outboundPolicyFrom(settings, projectPath, kind) {
   const projects = settings?.projects && typeof settings.projects === 'object' ? settings.projects : {};

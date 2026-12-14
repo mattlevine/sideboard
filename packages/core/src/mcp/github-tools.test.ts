@@ -8,7 +8,26 @@ import type { AppSettings } from '../store/app-settings.js';
 import type { OutboundPolicy } from '../store/outbound-autonomy.js';
 import { recordOutboundDraftAnswer, type CommentInput } from '../store/outbound-drafts.js';
 import type { Thread } from '../types/thread.js';
-import { postCommentThroughGate } from './github-tools.js';
+import { postCommentThroughGate, postGitHubComment } from './github-tools.js';
+
+const gh = vi.hoisted(() => ({
+  writeGitHubPullRequest: vi.fn(async () => ({ ok: 'pr' })),
+  commentGitHubIssue: vi.fn(async () => ({ ok: 'issue' })),
+}));
+// No real `gh`: the repo resolves to acme/app, and the senders are spies.
+vi.mock('../integrations/github-issues.js', async (importActual) => ({
+  ...(await importActual<typeof import('../integrations/github-issues.js')>()),
+  commentGitHubIssue: gh.commentGitHubIssue,
+  resolveGitHubIssueRepo: vi.fn(async (repoPath?: string) => ({ cwd: repoPath ?? '', slug: 'acme/app', repoArgs: [] })),
+}));
+vi.mock('../integrations/github-pr-comments.js', async (importActual) => ({
+  ...(await importActual<typeof import('../integrations/github-pr-comments.js')>()),
+  writeGitHubPullRequest: gh.writeGitHubPullRequest,
+}));
+vi.mock('../integrations/issues.js', async (importActual) => ({
+  ...(await importActual<typeof import('../integrations/issues.js')>()),
+  cursorIssuesUnavailableReason: vi.fn(async () => null),
+}));
 
 const json = (result: { content: Array<{ type: string; text: string }> }) => JSON.parse(result.content[0]!.text);
 
@@ -110,5 +129,56 @@ describe('comment tools post through the comment setting', () => {
     });
     expect(await call(send, { [repo]: 'allow', [other]: 'allow' }, other)).toEqual({ ok: true });
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('github_comment posts PR comments and reviews through the comment setting', () => {
+  let home = '';
+  let repo = '';
+  let thread: Thread;
+  const settings = (comment: OutboundPolicy) =>
+    ({ projects: { [repo]: { outbound: { comment, announce: 'allow' } } }, defaults: {} }) as Pick<AppSettings, 'projects' | 'defaults'>;
+
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'sb-pr-review-')));
+    repo = join(home, 'repo');
+    mkdirSync(repo, { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    const wt = join(home, 'wt');
+    mkdirSync(wt, { recursive: true });
+    thread = { id: 't1', repoPath: repo, worktreePath: wt } as Thread;
+    gh.writeGitHubPullRequest.mockClear();
+    gh.commentGitHubIssue.mockClear();
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  const post = (review: 'comment' | 'approve' | 'request_changes' | undefined, comment: OutboundPolicy) =>
+    postGitHubComment(
+      { id: 'https://github.com/acme/app/pull/12', body: 'Blocking: the migration loosens Never.', review, repoPath: repo },
+      { thread, settings: settings(comment), home },
+    ).then(json);
+
+  it.each(['comment', 'approve', 'request_changes'] as const)('Never blocks a PR %s, even with public posts allowed', async (review) => {
+    expect(await post(review, 'never')).toMatchObject({ posted: false, action: 'refuse', reason: expect.stringMatching(/Never/) });
+    expect(gh.writeGitHubPullRequest).not.toHaveBeenCalled();
+  });
+
+  it('Ask drafts the review, naming its kind, and sends nothing', async () => {
+    const asked = await post('request_changes', 'ask');
+    expect(asked).toMatchObject({ posted: false, action: 'ask' });
+    expect(asked.askUser.questions[0].options[0].description).toMatch(/acme\/app#12 \(review: request changes\) on GitHub/);
+    expect(gh.writeGitHubPullRequest).not.toHaveBeenCalled();
+  });
+
+  it('Allow submits the review with gh pr, and an issue comment stays an issue comment', async () => {
+    expect(await post('approve', 'allow')).toEqual({ ok: 'pr' });
+    expect(gh.writeGitHubPullRequest).toHaveBeenCalledWith(
+      { id: 'https://github.com/acme/app/pull/12', body: 'Blocking: the migration loosens Never.', review: 'approve' },
+      { repoPath: repo },
+    );
+    expect(
+      await postGitHubComment({ id: '#3', body: 'Fixed.', repoPath: repo }, { thread, settings: settings('allow'), home }).then(json),
+    ).toEqual({ ok: 'issue' });
+    expect(gh.commentGitHubIssue).toHaveBeenCalledTimes(1);
   });
 });

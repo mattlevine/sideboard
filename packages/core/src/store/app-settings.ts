@@ -9,6 +9,7 @@ import {
   normalizeOutboundPolicies,
   patchOutboundPolicies,
   resolveOutboundPolicy,
+  withLegacyPostPolicies,
   type OutboundKind,
   type OutboundPolicies,
   type OutboundPoliciesPatch,
@@ -1171,9 +1172,12 @@ function persistSplit(settings: AppSettings): void {
   const previous = loadSecretVault();
   if (previous.remoteHostPrivateKey) vault.remoteHostPrivateKey = previous.remoteHostPrivateKey;
   if (previous.remotePhoneToken) vault.remotePhoneToken = previous.remotePhoneToken;
+  // The file keeps a legacy `post` beside announce and comment for older checkouts' post.mjs.
+  const legacy = withLegacyPostPolicies(settings.projects, settings.defaults.outbound);
+  const defaults = legacy.defaults ? { ...settings.defaults, outbound: legacy.defaults } : settings.defaults;
   writePrivateFile(
     appSettingsPath(),
-    `${JSON.stringify({ ...settings, environment: {}, integrations }, null, 2)}\n`,
+    `${JSON.stringify({ ...settings, projects: legacy.projects, defaults, environment: {}, integrations }, null, 2)}\n`,
   );
   saveSecretVault(vault);
 }
