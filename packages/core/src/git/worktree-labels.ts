@@ -1,3 +1,4 @@
+import { isBriefBoilerplateTitle } from '../threads/title.js';
 import { REVIEW_TAB_TITLE } from '../review/review-write-gate.js';
 import { soccerTokenFromTakenSlug, teamNameFromSlug, teamSlugFromName } from './teams.js';
 
@@ -163,13 +164,47 @@ export function branchDisplayLabel(branchName: string, worktreePath: string): st
 export function taskPurposeTitle(title: string | null | undefined): string | null {
   const trimmed = title?.trim() ?? '';
   if (!trimmed || teamSlugFromName(trimmed) || trimmed === REVIEW_TAB_TITLE) return null;
+  if (isBriefBoilerplateTitle(trimmed)) return null;
   return trimmed;
+}
+
+/** Fields that name where a workspace came from (a ticket or a PR). */
+type SourceFields = {
+  sourceType?: string | null;
+  sourceRef?: string | null;
+  prUrl?: string | null;
+  prTitle?: string | null;
+  title?: string | null;
+  userSetTitle?: boolean;
+};
+
+/**
+ * The name a workspace keeps for its source, so the key stays in view after a
+ * branch rename: `#12 WIP login` for a PR workspace, and the `ENG-12 Fix the
+ * login redirect` title a ticket workspace got at create. Null for any other
+ * workspace, or before the PR title is known.
+ */
+export function sourceIdentityTitle(thread: SourceFields): string | null {
+  if (thread.sourceType === 'pr') {
+    const pr = thread.prTitle?.trim();
+    const num =
+      /^#?(\d+)$/.exec(thread.sourceRef?.trim() ?? '')?.[1] ??
+      /\/pulls?\/(\d+)/.exec(thread.prUrl ?? '')?.[1];
+    if (!pr) return null;
+    return num && !new RegExp(`^#?${num}\\b`).test(pr) ? `#${num} ${pr}` : pr;
+  }
+  if (thread.sourceType === 'ticket' && thread.userSetTitle) {
+    const titled = thread.title?.trim();
+    return titled && titled !== REVIEW_TAB_TITLE ? titled : null;
+  }
+  return null;
 }
 
 /**
  * Conductor-style sidebar label:
- * user override → PR title → purpose (while the branch is still a placeholder)
- * → renamed branch → soccer-team nickname.
+ * user override → source (`#12` PR title, ticket key and title) → PR title →
+ * purpose (while the branch is still a placeholder) → renamed branch →
+ * soccer-team nickname.
  *
  * The purpose title is stamped from the first prompt, so the workspace is
  * named for the task before the agent renames the git branch.
@@ -180,11 +215,13 @@ export function threadDisplayLabel(thread: {
   title?: string | null;
   prTitle?: string | null;
   userSetTitle?: boolean;
-}): string {
+} & SourceFields): string {
   const titled = thread.title?.trim() ?? '';
   // request_review stamps userSetTitle so the agent row stays "Review".
   // That is not a rename of the checkout — keep the PR, branch, or nickname.
   if (thread.userSetTitle && titled && titled !== REVIEW_TAB_TITLE) return titled;
+  const source = sourceIdentityTitle(thread);
+  if (source) return source;
   if (thread.prTitle?.trim()) return thread.prTitle.trim();
   if (isPlaceholderBranch(thread.branchName, thread.worktreePath)) {
     const purpose = taskPurposeTitle(thread.title);
@@ -237,7 +274,8 @@ export function worktreeAnchorLabel(
     createdAt: string;
     prTitle?: string | null;
     title?: string | null;
-  }[],
+  }[] &
+    SourceFields[],
 ): WorktreeAnchorLabel {
   if (threads.length === 0) return { title: 'Worktree', subtitle: null };
   const canonical = [...threads].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0]!;
@@ -247,6 +285,11 @@ export function worktreeAnchorLabel(
   const display = branchDisplayLabel(canonical.branchName, canonical.worktreePath);
   const realBranch =
     !placeholder && branch && branch !== 'HEAD' ? branch : null;
+  // A ticket or PR workspace keeps its source in the name, renamed branch or not.
+  const source = sourceIdentityTitle(canonical);
+  if (source) {
+    return { title: source, subtitle: realBranch && realBranch !== source ? realBranch : null };
+  }
   if (pr) {
     return {
       title: pr,

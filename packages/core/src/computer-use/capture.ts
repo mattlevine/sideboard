@@ -21,16 +21,16 @@ export const DEFAULT_WINDOW_OWNER = 'Electron';
 
 /** Schema field descriptions every harness's computer_use shares. */
 export const COMPUTER_USE_FIELDS = {
-  x: 'click, scroll: x in points from the top-left of the window screenshot (screen points with full), not PNG pixels',
-  y: 'click, scroll: y in points from the top-left of the window screenshot (screen points with full), not PNG pixels',
+  x: 'click, scroll: window points from the top-left (screen points with full)',
+  y: 'click, scroll: window points from the top-left (screen points with full)',
   full: 'screenshot: the whole display, which can show private windows. click, scroll: x and y are screen points',
-  windowId: 'click, scroll: windowId from the screenshot, to target that exact window',
-  dx: 'Horizontal scroll in points. Positive is right',
-  dy: 'Vertical scroll in points. Positive is down',
+  windowId: 'click, scroll: windowId from the screenshot',
+  dx: 'Points; positive is right',
+  dy: 'Points; positive is down',
   modifiers: 'command, shift, option, control',
-  evidence: 'before or after (capture). before: the surface before you edit it. after: once the change is exercised',
-  label: 'capture: short kebab-case name of the surface under test. A before and an after with the same label pair up',
-  window: 'screenshot, capture, click, scroll: process name of the app under test. Default Electron (dev Electron app). Simulator for the phone',
+  evidence: 'capture: before or after',
+  label: 'capture: kebab-case name of the surface; a before and an after with the same label pair up',
+  window: 'Process name of the app under test. Default Electron; Simulator for the phone',
 } as const;
 
 /** The shared fields as zod, for the MCP tool and the Claude SDK hook. */

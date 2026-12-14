@@ -170,14 +170,14 @@ export function formatViewerContextDirective(profile: ResolvedViewerProfile): st
   const account = profile.accountNotes || '(empty)';
   const project = profile.projectNotes || '(empty — account context applies)';
   return [
-    'Viewer context (Settings → Agents / Projects) — how to find this user’s tickets and review PRs:',
+    'Viewer context (Settings → Agents / Projects), for finding this user’s tickets and review PRs:',
     `- Account: ${compactNotes(profile.accountNotes || account, 240)}`,
     `- This project: ${compactNotes(profile.projectNotes || project, 240)}`,
-    'To change these, show the proposed text in chat, call ask_user (Save this context / Do not save), wait for the answer, then update_viewer_context with confirmed=true. Never write context without confirmation. get_viewer_context reads the current values.',
+    'To change these, show the proposed text, ask_user (Save this context / Do not save), and after Save call update_viewer_context with confirmed=true.',
   ].join('\n');
 }
 
 /** Short resume reminder — do not dump the full notes every turn. */
 export function formatViewerContextReminder(): string {
-  return 'Viewer context: get_viewer_context to read; update_viewer_context only after ask_user confirms (Save this context / Do not save).';
+  return 'Viewer context: get_viewer_context reads it; update_viewer_context only after ask_user confirms.';
 }

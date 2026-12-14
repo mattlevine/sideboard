@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Thread, ThreadAttachment } from '../types/thread.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
 import { createChatTab, threadsSharingWorktree } from '../threads/chat-tabs.js';
+import { isCowboyThread, isPrimaryCheckoutThread } from '../threads/cowboy.js';
 import { findThreadByRef, updateThread } from '../store/thread-store.js';
 import { REVIEW_TAB_TITLE } from './review-write-gate.js';
 import { chooseReviewAgent, type ReviewerChoice } from './review-agent.js';
@@ -313,7 +314,10 @@ export function reviewBriefAttachment(worktreePath: string): ThreadAttachment | 
 }
 
 function reviewAttachments(from: Thread): ThreadAttachment[] {
-  const brief = reviewBriefAttachment(from.worktreePath);
+  // A brief belongs to one isolated worktree. The project folder (cowboy, or a
+  // chat on the repo itself) is shared, so a brief there may be another task's.
+  const shared = isCowboyThread(from) || isPrimaryCheckoutThread(from);
+  const brief = shared ? null : reviewBriefAttachment(from.worktreePath);
   return brief ? [reviewGuidelinesAttachment(from), brief] : [reviewGuidelinesAttachment(from)];
 }
 

@@ -65,7 +65,7 @@ export async function postGitHubComment({
 const repoPathSchema = z
   .string()
   .optional()
-  .describe('Workspace / worktree path. Omit on a worktree turn (uses cwd).');
+  .describe('Worktree path; default cwd.');
 
 export const GITHUB_ISSUE_MCP_TOOL_NAMES = [
   'github_search_issues',
@@ -83,23 +83,23 @@ export const GITHUB_ISSUE_MCP_TOOL_NAMES = [
 export function registerGithubIssueTools(server: McpServer): void {
   server.tool(
     'github_search_issues',
-    'Search or list open GitHub issues in this repo via Account gh. A Cursor origin returns unavailableReason — Origin has no issue tracker. An Entire origin does the same — tickets there are Trails (`entire trail`), not GitHub Issues. Default 40; pass query and/or limit (max 250) when truncated. assignee: me, unassigned, all, or a login. Pass updatedSince for new/updated tickets and new comments (e.g. “any updates since yesterday?”). A ticket newly assigned to you opens a workspace only when Settings → Advanced → When a ticket is assigned to me is on. This tool only lists.',
+    'Search or list open GitHub issues in this repo via Account gh; truncated=true when more exist. A Cursor or Entire origin returns unavailableReason (Entire tickets are Trails).',
     {
       query: z
         .string()
         .optional()
-        .describe('Search text (title, body, identifiers). Omit to list by assignee only.'),
+        .describe('Matches title, body, identifiers. Omit to list by assignee.'),
       assignee: z
         .string()
         .optional()
-        .describe('me, unassigned, all, or a GitHub login. Default: all when query is set, otherwise me.'),
+        .describe('me, unassigned, all, or a login. Default: all with query, else me.'),
       limit: z
         .number()
         .int()
         .positive()
         .max(250)
         .optional()
-        .describe('Page size (default 40, max 250). Raise when truncated is true.'),
+        .describe('Default 40, max 250.'),
       updatedSince: mcpIssueUpdatedSinceSchema,
       repoPath: repoPathSchema,
     },
@@ -150,7 +150,7 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_list_projects',
-    'List open GitHub Projects for the signed-in user and this repo owner (title, number, id). Pass a title as project on github_update_issue. If GitHub says the token is missing read:project, run `gh auth refresh -s read:project`.',
+    'List open GitHub Projects for the signed-in user and the repo owner (title, number, id). Missing read:project: run `gh auth refresh -s read:project`.',
     { repoPath: repoPathSchema },
     async ({ repoPath }) => {
       try {
@@ -165,7 +165,7 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_get_issue',
-    'Get a GitHub issue (#123 or URL): body, comments, state, projects, attachments. Re-fetch to read new comments. projectsError means GitHub refused Projects (usually missing read:project — run `gh auth refresh -s read:project`). Default crushes redundant comments and huge pasted bodies (SmartCrusher-style; small unique tickets pass through). Pass include=full for the uncompressed vendor payload. Uses Account gh. To save a file, call github_download_attachment with the attachment URL (writes `.context/attachments/`; do not dump bytes into the tool result).',
+    'Get a GitHub issue (#123 or URL): body, comments, state, projects, attachments. projectsError means Projects was refused, usually missing read:project.',
     { id: z.string(), include: mcpIssueIncludeSchema, repoPath: repoPathSchema },
     async ({ id, include, repoPath }) => {
       try {
@@ -180,10 +180,10 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_download_attachment',
-    'Download a GitHub issue file (github.com/user-attachments/… or githubusercontent.com) into `.context/attachments/` using Account gh. Pass the URL from github_get_issue attachments. Returns the worktree-relative path — Read that file; do not dump bytes into chat.',
+    'Download a GitHub issue attachment into `.context/attachments/`. Returns its worktree-relative path.',
     {
-      url: z.string().describe('Attachment URL from github_get_issue.'),
-      name: z.string().optional().describe('Optional filename override.'),
+      url: z.string().describe('github.com/user-attachments or githubusercontent.com URL.'),
+      name: z.string().optional().describe('Filename override.'),
       repoPath: repoPathSchema,
     },
     async ({ url, name, repoPath }) => {
@@ -197,7 +197,7 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_comment',
-    'Add a markdown comment on a GitHub issue (#123 or URL), or on a pull request with review: comment (a PR comment), approve, or request_changes (a submitted review). Uses Account gh. ' +
+    'Comment on a GitHub issue (#123 or URL), or on a pull request with review. ' +
       REVIEW_WRITE_RULE,
     {
       id: z.string(),
@@ -205,20 +205,20 @@ export function registerGithubIssueTools(server: McpServer): void {
       review: z
         .enum(['comment', 'approve', 'request_changes'])
         .optional()
-        .describe('On a pull request (#12 or its URL): comment, approve, or request_changes. Omit for an issue comment.'),
+        .describe('Pull request only: comment, approve, or request_changes.'),
       repoPath: repoPathSchema,
     },
     async (input) => postGitHubComment(input),
   );
 
   const relationInputSchema = z.object({
-    type: z.string().describe('blocks or blockedBy (this issue\'s view).'),
-    issue: z.string().describe('Related issue #123 or URL.'),
+    type: z.string().describe('blocks or blockedBy, from this issue\'s view.'),
+    issue: z.string().describe('#123 or URL.'),
   });
 
   server.tool(
     'github_update_issue',
-    'Update a GitHub issue (#123). Pass title, body, state (open|closed), labels, project, parent, and/or relations. labels replaces all names (pass [] to clear). project is a Project title, or "none" to remove. parent is #123 or "none". relations adds blockedBy/blocks; removeRelations drops them (`gh` 2.94+). ' + REVIEW_WRITE_RULE,
+    'Update a GitHub issue (#123 or URL). Relations need `gh` 2.94+. ' + REVIEW_WRITE_RULE,
     {
       id: z.string(),
       title: z.string().optional(),
@@ -227,25 +227,23 @@ export function registerGithubIssueTools(server: McpServer): void {
       labels: z
         .array(z.string())
         .optional()
-        .describe('Replace all labels. Empty array clears. Call github_get_issue first to keep existing.'),
+        .describe('Replaces all labels; [] clears.'),
       project: z
         .string()
         .nullable()
         .optional()
-        .describe('GitHub Project title, or "none" to remove current projects.'),
+        .describe('Project title, or "none" to remove all.'),
       parent: z
         .string()
         .nullable()
         .optional()
-        .describe('Parent issue #123 or URL, or "none" to unset.'),
+        .describe('#123 or URL, or "none".'),
       relations: z
         .array(relationInputSchema)
-        .optional()
-        .describe('Add blockedBy or blocks relations (issue #123 or URL).'),
+        .optional(),
       removeRelations: z
         .array(relationInputSchema)
-        .optional()
-        .describe('Remove blockedBy or blocks relations.'),
+        .optional(),
       repoPath: repoPathSchema,
     },
     async (args) => {
@@ -261,11 +259,11 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_create_issue',
-    'Create a GitHub issue. Pass parent (#123) to mark a spin-off in the body.',
+    'Create a GitHub issue.',
     {
       title: z.string(),
       body: z.string().optional(),
-      parent: z.string().optional().describe('Parent issue #123 or URL for a spin-off.'),
+      parent: z.string().optional().describe('Parent #123 or URL: marks this spin-off in the body.'),
       repoPath: repoPathSchema,
     },
     async (args) => {

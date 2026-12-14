@@ -41,7 +41,7 @@ export const PLAN_MODE_INSTRUCTION =
 
 /** Per-turn when Plan mode is off — agents otherwise treat present_plan as always available. */
 export const PLAN_MODE_OFF_INSTRUCTION =
-  'Plan mode is off. Do not call present_plan or ExitPlanMode — those only work when the user turns Plan on in the composer. If you need to propose an approach, write it in chat.';
+  'Plan mode is off, so do not call present_plan or ExitPlanMode (the user turns Plan on in the composer). To propose an approach, write it in chat.';
 
 /** Prompt prefix for this turn: plan-mode playbook, or an explicit off signal. */
 export function planModeTurnInstruction(planMode: boolean): string {

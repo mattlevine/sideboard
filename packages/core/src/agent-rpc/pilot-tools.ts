@@ -1,10 +1,5 @@
-import {
-  COMPUTER_USE_ACTIONS,
-  COMPUTER_USE_DESCRIPTION,
-  COMPUTER_USE_FIELDS,
-} from '../computer-use/computer-use.js';
+import { COMPUTER_USE_ACTIONS, COMPUTER_USE_DESCRIPTION, COMPUTER_USE_FIELDS } from '../computer-use/computer-use.js';
 import { EVIDENCE_SIDES } from '../computer-use/evidence.js';
-import { NEEDS_DECISION_HINT } from '../types/agent-block.js';
 import { AgentRpcClient } from './client.js';
 import {
   holdElapsedJobResult,
@@ -25,30 +20,43 @@ export const PILOT_TOOL_NAMES = [
 
 export type PilotToolName = (typeof PILOT_TOOL_NAMES)[number];
 
+/** Parameter text shared by the Agent RPC schemas and the MCP registrations. */
+export const PILOT_TOOL_FIELDS = {
+  title: 'Pane title',
+  content: 'Full document. For log, only new lines; empty updates status only.',
+  artifactId: 'Stable pane id. Required for log.',
+  phase: 'Log subtitle',
+  mode: 'log only. Default append',
+  needsDecision:
+    'True when the person must acknowledge it before you continue. It joins Needs you; stop and wait.',
+  jobId: 'Job id passed to detached-job.cjs start',
+  stopReason: 'Why you stopped it',
+} as const;
+
+
 export const PILOT_TOOL_DESCRIPTIONS: Record<PilotToolName, string> = {
   present_artifact:
-    `Show a document or live log in Sideboard’s side column. For html/svg/markdown/react, pass the FULL document and do not also fence that same body in chat. For type=log, pass only NEW lines (same artifact_id appends). Prefer type=log for long-running job output — do not resend HTML. type=react is a single default-export component (JSX/TSX); only react/react-dom imports. ${NEEDS_DECISION_HINT}`,
+    'Show a document or a live log in Sideboard’s side column. html, svg, markdown, and react replace the pane; do not also paste the body in chat. react is one default-export component that imports only react and react-dom. log appends to the pane with the same artifact_id.',
   wait_for_job:
-    'Wait until a detached long job (tests, pack, deploy, connector CLI) finishes. This call stays open for up to ~2 minutes. stillRunning true means the runtime hit the max hold; call wait_for_job again immediately. If the job is hanging, producing no useful output, or doing the wrong thing, call stop_job instead. Do not end the turn or tell the user you will let them know later.',
+    'Wait for a detached job started with detached-job.cjs, for up to about 45s on MCP or 2 minutes on Agent RPC. Returns new output as delta, which Sideboard appends to the job’s log pane. stillRunning true means it has not finished: call again, or stop_job if it is hung; ending the turn sends the person nothing later. When false, ok or failed is the result.',
   stop_job:
-    'Stop a detached job you started with detached-job.cjs when it is hanging, producing no useful output, buffering forever, or doing the wrong thing (wrong project, infinite watch, huge dump). Do not stop a pack/test/deploy that is clearly making progress.',
+    'Stop a detached job that is hung, silent, or doing the wrong thing. It ends as failed with its last output.',
   computer_use: COMPUTER_USE_DESCRIPTION,
 };
 
 export const WAIT_FOR_TURN_DESCRIPTION =
-  'Wait until the chat finishes its current/queued turn, or return early with a live progress snapshot. This call stays open for up to ~2 minutes. taskState is the A2A-style lifecycle: submitted (queued, not started), working, input-required (ask_user), completed, failed, canceled. stillRunning is true only for submitted/working. If stillRunning, text and usage are empty (they would be the previous turn) — read progress and call wait_for_turn again. Do not send_to_chat a check-in (that steers / interrupts). On failed, lastError/text is the failure. On canceled, the child did not finish — resume with send_to_chat or tell the user. On input-required, wait for the user in that chat. When finished, text is this turn’s assistant reply and usage is that turn’s tokens + costUsd (this turn, not the Claude session total; sessionCostUsd is the provider session total when present). lastActivityAt is the latest transcript/live stamp — present after the turn completes, not only while it is running.';
+  'Wait for a chat’s current or queued turn to finish. Returns a progress snapshot instead after about 45s on MCP or 2 minutes on Agent RPC. taskState is submitted, working, input-required (ask_user), completed, failed, or canceled. stillRunning is true for submitted and working; text and usage are then empty. blockedReason says why the chat waits on a person. On failed, lastError and text give the failure; failureClass auth, quota, or refused will not pass on retry. When finished, text is this turn’s reply and usage is its tokens and costUsd (sessionCostUsd is the provider session total). lastActivityAt is the latest transcript stamp.';
 
 export const WAIT_FOR_TURN_SCHEMA: Record<string, unknown> = {
   type: 'object',
   properties: {
     ref: {
       type: 'string',
-      description: 'Worktree thread id or ref to wait on (not the orchestrator)',
+      description: 'Workspace chat id or ref (not the orchestrator)',
     },
     timeoutMs: {
       type: 'number',
-      description:
-        'Optional cap for this hold (ms). Ignored above the runtime max (~2 minutes).',
+      description: 'Hold cap in ms. The runtime max wins.',
     },
   },
   required: ['ref'],
@@ -58,46 +66,27 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
   present_artifact: {
     type: 'object',
     properties: {
-      title: {
-        type: 'string',
-        description: 'Short title shown in the artifact pane header',
-      },
+      title: { type: 'string', description: PILOT_TOOL_FIELDS.title },
       type: {
         type: 'string',
         enum: ['html', 'svg', 'markdown', 'react', 'log'],
-        description:
-          'html/svg/markdown/react replace the pane. log appends content to the same artifact_id (new lines only).',
       },
-      content: {
-        type: 'string',
-        description:
-          'html/svg/markdown/react: full document. log: only the new lines since the last call (empty is ok for a status-only update).',
-      },
-      artifact_id: {
-        type: 'string',
-        description: 'Stable id. Required for type=log so later calls append to the same pane.',
-      },
+      content: { type: 'string', description: PILOT_TOOL_FIELDS.content },
+      artifact_id: { type: 'string', description: PILOT_TOOL_FIELDS.artifactId },
       status: {
         type: 'string',
         enum: ['running', 'ok', 'failed', 'idle'],
       },
-      phase: { type: 'string' },
-      mode: { type: 'string', enum: ['append', 'replace'] },
-      needs_decision: {
-        type: 'boolean',
-        description:
-          'When true, the person must acknowledge this document. It joins the Needs you list. Then stop and wait.',
-      },
+      phase: { type: 'string', description: PILOT_TOOL_FIELDS.phase },
+      mode: { type: 'string', enum: ['append', 'replace'], description: PILOT_TOOL_FIELDS.mode },
+      needs_decision: { type: 'boolean', description: PILOT_TOOL_FIELDS.needsDecision },
     },
     required: ['title', 'type', 'content'],
   },
   wait_for_job: {
     type: 'object',
     properties: {
-      id: {
-        type: 'string',
-        description: 'Detached job id (same kebab-case id passed to detached-job.cjs start)',
-      },
+      id: { type: 'string', description: PILOT_TOOL_FIELDS.jobId },
     },
     required: ['id'],
   },
@@ -134,11 +123,8 @@ export const PILOT_TOOL_SCHEMAS: Record<PilotToolName, Record<string, unknown>> 
   stop_job: {
     type: 'object',
     properties: {
-      id: {
-        type: 'string',
-        description: 'Detached job id (same kebab-case id passed to detached-job.cjs start)',
-      },
-      reason: { type: 'string' },
+      id: { type: 'string', description: PILOT_TOOL_FIELDS.jobId },
+      reason: { type: 'string', description: PILOT_TOOL_FIELDS.stopReason },
     },
     required: ['id'],
   },

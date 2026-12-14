@@ -18,7 +18,6 @@ import {
   type GithubGitAuthMode,
   type IssueSource,
 } from '../store/app-settings.js';
-import { announceAfterMerge } from '../git/agent-git-actions.js';
 import { formatComputerUseHint } from '../computer-use/computer-use.js';
 import type { DevPreview } from '../hook/dev-preview.js';
 import type { ActiveRun, Thread } from '../types/thread.js';
@@ -178,7 +177,7 @@ export function formatWorktreeDirective(
     }`,
     '- Push and open PRs on `origin` (`git remote get-url origin`), never `upstream`: that is a template remote the person does not own.',
     '- Stay on this branch. Do not push main/master or merge locally into the main checkout; only a merged PR changes the default branch.',
-    `- Merge only on a "Merge PR." turn or an explicit ask, since a merge ships to everyone on the default branch. Use ${forge.merge} from this worktree.`,
+    `- Merge, post, or deploy only when this task or the person says to, since a merge ships to everyone on the default branch. Merge with ${forge.merge} from this worktree.`,
     '- When a test fails, say what it asserts and why. Change or delete its expectation only after a person confirms the new behavior; it may be the only record of the intent.',
     '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options instead of working around it.',
     '',
@@ -186,19 +185,15 @@ export function formatWorktreeDirective(
     '',
     'Sharing the work:',
     forge.host,
-    '- PR title/body and commit messages say what the change does and why, never the worktree nickname or placeholder branch: an imperative title (Conventional Commits when it fits); body = intent, key changes, test notes.',
+    '- Commit messages and the PR title and body say what the change does and why, never the worktree nickname or placeholder branch.',
     thread.prUrl
       ? `- A PR already exists (${thread.prUrl}). Update it (push + edit title/body if the purpose drifted) instead of opening a duplicate.`
       : forge.create,
   );
   lines.push(
-    '- Sideboard git buttons send short phrases ("Commit and push.", "Ready for review.", "Merge PR.", …) with their meaning attached — act on them without asking. A named goal includes the watch-fix-push playbook.',
+    '- Sideboard git buttons send short phrases ("Commit and push.", "Ready for review.", "Merge PR.") with their meaning attached; act on them without asking.',
   );
-  // One settings read for computer use.
   const settings = loadAppSettings();
-  if (existsSync(join(worktree, '.claude/skills/announce-on-x/SKILL.md'))) {
-    lines.push(`- ${announceAfterMerge('a merge')}`);
-  }
   lines.push(
     '',
     formatDevAccessHint(opts?.activeRuns) ?? 'Dev app: start it with `run_dev_script`.',
@@ -243,7 +238,7 @@ export function connectedOrchestratorTurnReminder(
  * are described by their own MCP descriptions.
  */
 export function formatWorktreeReminder(): string {
-  return 'Sideboard workspace: the first-turn workspace directive still holds. Work only in this cwd, push and open PRs on origin (never upstream), and merge only when the person asks.';
+  return 'Sideboard workspace: the first-turn workspace directive still holds. Work only in this cwd, push and open PRs on origin (never upstream), and merge only when told to.';
 }
 
 /**
@@ -261,7 +256,7 @@ export function formatWorktreeReminder(): string {
  * Brightsy has no nested writer, so they do not get this reminder.
  */
 export function formatClaudeSubagentReminder(): string {
-  return 'Claude subagents: this checkout has one writer, so parallel Task/Agent writers never touch the same files. When they will edit files, write a short plan in this chat and continue in the same turn. Every other writer is an Agent with isolation "worktree" and a disjoint file list (read-only explore agents may overlap). Leave their files alone while they run, then merge each returned branch into this workspace and remove the temporary worktree. You stay in this cwd. If Claude says another write-capable agent is in this directory, or that writes to the shared checkout are blocked, that note is another worker in this chat (or one Claude still has marked running): re-spawn it with isolation "worktree" or make the edit yourself. Do not ask the user whether to isolate, do not set worktree.bgIsolation to none, and do not mention the note to the user.';
+  return 'Claude subagents: this checkout has one writer. A subagent that edits files is an Agent with isolation "worktree" and a disjoint file list (read-only agents may overlap); merge each returned branch here and remove its worktree. You stay in this cwd. A note that another write-capable agent is in this directory, or that shared-checkout writes are blocked, is about another worker in this chat: re-spawn it with isolation "worktree" or make the edit yourself. Do not ask the user whether to isolate, do not set worktree.bgIsolation to none, and do not mention the note.';
 }
 
 /** Claude worktree turns only. Null in Plan mode, for orchestrators, and for every other agent. */
@@ -338,15 +333,15 @@ export function formatIssueToolsDirective(opts: {
   // in each tool's description; this block carries only cross-tool rules.
   const lines = [
     'Issue tracking (Settings → Issues / Git, already signed in):',
-    `- Use Sideboard ${issueToolNames(opts).map((n) => `\`${n}\``).join(' / ')} when that Account connection is set and the call works. If it is not set, or the call fails because the connection is down, use the Claude connector for that service. While Sideboard covers a service, do not mention a Claude connector that failed to start (for example \`mcp_github_github\` or \`plugin:github:github\`), and do not sign in to a vendor issue MCP that only needsAuth.`,
-    '- Do not ask the person to `claude mcp login` for tickets. Scope or auth errors: reconnect that Account source in Settings → Issues (or Git for `gh`).',
+    `- Use Sideboard ${issueToolNames(opts).map((n) => `\`${n}\``).join(' / ')}. Use the Claude connector for a service only when its Account connection is unset or its call fails. Do not mention a Claude connector that failed to start (such as \`mcp_github_github\`) or sign in to a vendor issue MCP that only needsAuth.`,
+    '- Do not ask the person to `claude mcp login` for tickets. A scope or auth error means reconnecting that source in Settings → Issues (or Git for `gh`).',
   ];
   if (github) {
     lines.push('- GitHub Projects: create one with `gh project create` (needs `project` scope).');
   }
   if (opts.abletime) {
     lines.push(
-      '- AbleTime: Sideboard already talks to its hosted MCP; do not install or sign in to AbleTime’s Claude plugin MCP (`…/mcp/plugins`) as a second ticket path. Its API cannot create projects; that happens in the AbleTime UI.',
+      '- AbleTime: do not install or sign in to its Claude plugin MCP (`…/mcp/plugins`) as a second path. Its API cannot create projects (the AbleTime UI can).',
     );
   }
   const ticket = opts.ticketId?.trim();
@@ -387,7 +382,7 @@ export function formatIssueToolsReminder(opts: {
   const ticketBit = ticket
     ? ` This chat's ticket: ${ticket}${opts.ticketProvider ? ` (${opts.ticketProvider})` : ''}.`
     : '';
-  return `Issues: Sideboard ${names.join(' / ')} when that Account connection works; if it is not set or the call fails, use the Claude connector, and do not mention a connector startup failure Sideboard covers.${ticketBit}`;
+  return `Issues: Sideboard ${names.join(' / ')}; the Claude connector only when that connection is unset or failing. Do not mention a connector startup failure Sideboard covers.${ticketBit}`;
 }
 
 /** @deprecated Use {@link formatIssueToolsReminder} */
@@ -411,10 +406,9 @@ export function formatLinearReminder(opts: {
  */
 export function formatPrGateDirective(): string {
   return [
-    'If a goal is given (not after every push):',
-    '- Enter a watch-fix-push loop and stay in it until that goal is met or you are blocked (examples: “Greptile 5/5”, “CI green”, “until checks pass”). Do not stop after one red run or one review cycle.',
-    '- Wait on checks as a long-running job: detach `gh pr checks --watch` (add `-R <origin>` when needed) and loop `wait_for_job`.',
-    '- A commit or push can start or refresh a third-party PR review (Greptile, CodeRabbit, Bugbot, Copilot, or another bot on the PR). Read that reviewer’s latest comment and unresolved threads, including any score or fix-it block they posted. Acknowledge it: make the requested changes, push, and wait for the refreshed review. Done = the goal the user named, with that reviewer’s unresolved comments addressed. Do not invent a vendor trigger. Cap about 5 iterations, then report leftovers.',
+    'If a goal is given (not after every push), such as “Greptile 5/5” or “CI green”: run a watch-fix-push loop until it is met or you are blocked.',
+    '- Wait on checks as a detached job: `gh pr checks --watch` (add `-R <origin>` when needed), then `wait_for_job`.',
+    '- A push can start or refresh a third-party PR review (Greptile, CodeRabbit, Bugbot, Copilot). Acknowledge it: its latest comment and unresolved threads are part of the goal. Do not invent a vendor trigger. Cap about 5 iterations, then report what is left.',
   ].join('\n');
 }
 
@@ -430,17 +424,17 @@ export function formatProcessGuideDirective(opts?: { worktreePath?: string | nul
   return [
     'Process guides (recurring work only):',
     hasGraphSkill
-      ? '- Migrations, ports, batch fixes, and other fan-out: follow `.claude/skills/graph-engineering/SKILL.md` (`/graph-engineering`). Judge first; state on disk; grow the rulebook; do not patch around it.'
+      ? '- Fan-out work (migrations, ports, batch fixes): `/graph-engineering`.'
       : null,
     hasInstallSkill
-      ? '- After merge-from-main / lockfile change, or a hung `pnpm install`: follow `.claude/skills/worktree-install/SKILL.md` (`/worktree-install`). Use the worktree-local store, not a shared `~/.pnpm-store`.'
+      ? '- A lockfile change or a hung `pnpm install`: `/worktree-install` (worktree-local store, not `~/.pnpm-store`).'
       : null,
-    '- For work that will recur, write a skill, by default `.claude/skills/<kebab-name>/SKILL.md` (Sideboard `/name`, Claude Code, and `attach` all load it). Not under `.sideboard/skills/`. Point Codex/OpenCode at it from `AGENTS.md`.',
+    '- Work that will recur becomes a skill at `.claude/skills/<kebab-name>/SKILL.md`, which Sideboard, Claude Code, and `attach` all load. Not under `.sideboard/skills/`. Point Codex/OpenCode at it from `AGENTS.md`.',
     hasReviewSkill
       ? '- Merge-readiness notes go in `.claude/skills/review/SKILL.md` (edit it; do not create another review skill).'
       : '- Merge-readiness notes go in `.context/review.md` by default (copied from `.sideboard/review.md` when that file exists). Do not create a review skill.',
     !!worktree && existsSync(join(worktree, '.claude/skills/skill-improver/SKILL.md'))
-      ? '- Skip a guide for a one-off. If a matching skill exists, follow it. A miss that will recur (you made it twice, or a person told you the rule) → follow `.claude/skills/skill-improver/SKILL.md` (`/skill-improver`): one sentence in the skill that owns it, in this change. Do not patch around it.'
+      ? '- Skip a guide for a one-off. A miss that will recur (you made it twice, or a person told you the rule): `/skill-improver`, one sentence in the skill that owns it, in this change.'
       : '- Skip a guide for a one-off. If a matching skill exists, follow it. Same miss twice → edit the skill, do not patch around it.',
   ]
     .filter(Boolean)
@@ -459,10 +453,8 @@ export function formatLongRunningDirective(opts?: {
 }): string {
   const invoke = formatDetachedJobInvoke(opts?.scriptPath);
   return [
-    'Long-running jobs (any command that may run more than ~30s: pack, test, deploy, `gh pr checks --watch`):',
-    'A worktree turn SIGTERMs the agent shell and its process group when the person sends another message or the turn is interrupted; `block_until_ms: 0` is not enough. Detach instead, and never ask the person to poll.',
-    `- Start once: \`${invoke} start <id> -- <command> [args...]\` (cwd = this worktree). If the JSON says already-running, do not start again.`,
-    '- Then loop `wait_for_job` until stillRunning is false. Shell fallback: the same helper with `wait <id>` / `stop <id>`. State: `.context/.sideboard/detached-jobs/<id>/`. Full guide: `/long-running`.',
+    'Long-running jobs (a command that may run more than ~30s: pack, test, deploy, `gh pr checks --watch`): a new message or an interrupt SIGTERMs the agent shell and its process group, and `block_until_ms: 0` does not prevent it. Detach them, and never ask the person to poll.',
+    `- Start once with \`${invoke} start <id> -- <command> [args...]\` from this worktree (already-running means it is). Loop \`wait_for_job\` until stillRunning is false; shell fallback \`wait <id>\` / \`stop <id>\`; state in \`.context/.sideboard/detached-jobs/<id>/\`; guide: \`/long-running\`.`,
     '- A Dev server or other run script is not a detached job: use `run_dev_script`.',
   ].join('\n');
 }
