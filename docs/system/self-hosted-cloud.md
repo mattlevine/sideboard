@@ -114,7 +114,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T11f | An assistant answers or forges an approval | **S3b** | Device signatures over exact payloads, signed denies, atomic first answer |
 | T11g | The public MCP address is a new inbound path to the cloud host | **S3b**; **accepted** with mitigations | Off by default, outbound-dialed tunnel, #566's unauthenticated-endpoint limits, a child with no authority, counted in the S5 review |
 | T11h | Chat content or credentials reach the assistant vendor through metadata or status responses | **S3b** | Fixed response shapes per scope, status-only `wait_for_turn`, no transcripts before S4 or from tainted workspaces. **Accepted:** titles and branch names as bounded metadata |
-| T11i | Cloud content reaches the Mac Lead and borrows its local authority | **S3b** | Structured facts only in the digest, provenance labels on text, cloud-woken Lead turns limited to the cloud-only profile, local actions only with the person |
+| T11i | Cloud content reaches the Mac Lead and borrows its local authority, or a cloud-woken turn carries local context out | **S3b** | Structured facts only in the digest. Cloud events wake only a separate cloud companion session with its own seed, cloud-only inventory, empty working directory and cloud-only tools. Local actions only with the person |
 | T11j | After Lock, the assistant address stays reachable through a still-valid edge tunnel | **Accepted**, bounded | At most 10 minutes (the edge credential's lifetime) and only with a frozen or compromised host. The phone reports the exact time |
 | T12 | A client acts on a stale view: it answers an ask already answered elsewhere, approves an outdated head, or sends to an archived chat | **S2** | The host checks, not the client's freshness. The first valid answer wins, approvals are bound to the head and the boot, and sends to archived chats are refused (§18.4) |
 | T12b | The relay drops, delays or reorders catch-up pages | **S1** | Pages travel inside E2E with per-frame counters, so a gap closes the session. Resume continues from the `(gen, seq, hash)` cursor. **Accepted:** delay, shown as "Last synced" |
@@ -124,7 +124,9 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T12f | A restored host reuses journal sequence numbers, so a client skips or misapplies events | **S1** (R1) | A cursor is `(gen, seq, hash)` over a hash-chained journal. A mismatch means a snapshot. Source event ids are deduplicated and their gaps reconciled (§18.2) |
 | T12g | A lost acknowledgement leads to a duplicate effect, or a false "didn't reach" | **S1** (R2); **S2** | Durable receipts at the effect owner, `op-status` reconciliation, `forwarded` and `unknown` states for external effects, idempotent creates through a Fly label |
 | T12h | Security state depends on the application feed: missed audit entries, or attestation blocked by the journal | **S1** (R1) | Log merge, attestation and audit run before the journal, independently, with an explicit `audit-gap` |
-| T12i | Host-loss recovery admits work while the old host, its address or its outbox can still act, or re-adopts an unverified machine | **S2** (`--recover`) | Fence first (destroy, revoke the token, final `lock`, drop old outboxes). Re-adopt only machines in the newest ledger inventory; quarantine the rest |
+| T12i | Host-loss recovery admits work while the old host, its address or its outbox can still act, re-adopts an unverified machine, or destroys the evidence it needs | **S1** (R7); **S2** (`--recover`) | Collect, verify and preserve the log and ledger before fencing. Fence (destroy, revoke the token, final `lock`, tombstone). Re-adopt only from a verified inventory. If the chain is unavailable or diverged, quarantine everything for the person to review |
+| T12k | The outbox becomes a second credential store | **S1** (R2) | Versioned references only, rebuilt from the vault or the phone's secure storage. No values or value hashes at rest. S1 canary check |
+| T12l | A restored or rewritten audit chain is accepted as a retention gap | **S1** (R1) | A permanent hash spine. A gap needs a spine match. Shorter or diverged chains are an `audit-chain-break`, and the session stays restricted until the person decides |
 | T12j | Archive deletes a transcript that no device kept | **S2** | The volume is deleted only after a device's durable receipt of the chat record |
 
 ### 2.3 T1 Pairing in detail (S1)
@@ -856,7 +858,7 @@ PRs:
 - **S1a, relay:** the `cloud` device kind, `device_enroll`, `/health` features, Settings → Remote shows Cloud. Sideboard's relay deploy is a separate, person-approved step.
 - **S1b, cloud host locally:** `sideboard serve --cloud` on Linux; the identity key, owner secret, code comparison, and Approve in Needs you; the desktop client role; message counters in the E2E channel; the one-time push and versioned sync; the hash-chained audit log with client copies; Lock my cloud from the phone and the Mac; owner-signed client list. Includes a local Docker e2e.
 - **S1c, `sideboard cloud init | plan | deploy | status | destroy | rotate vault-key` on Fly:** the cloud host only, on a custom network, with no services and no public IPs; GHCR images pinned by digest; a read-only Settings → Cloud (preview switch).
-- **S1a and S1b also implement the wire contract in §19.1 (R1–R6)**: the journal and snapshot, receipts and outbox, open log kinds with `revoke-connector`, the admission contract, approval payloads, and capability negotiation. Checks 25–32 cover them.
+- **S1a and S1b also implement the wire contract in §19.1 (R1–R7)**: the journal, snapshot and audit chain; receipts and the reference-only outbox; open log kinds with `revoke-connector`; the admission contract; approval payloads; capability negotiation; and the relay's evidence tombstone. Checks 25–34 cover them.
 
 Checklist:
 1. **Relay impersonation, host side.** `scripts/cloud-sec/mitm-relay.mjs` substitutes its own cloud host key. On the deploying Mac, the automatic comparison with the key `deploy` read through exec fails: Approve is refused and audited, even when the test clicks it. The Needs you code differs from `deploy`'s (informational only). A phone in the same run shows only the information row, with no Approve. Searching the MITM's capture, logs and memory dump for the canary: **0 hits**.
@@ -894,21 +896,24 @@ Checklist:
     - **The secret is never unset before the commit.** In the CLI's recorded calls, `fly secrets unset` always follows the relay's acknowledgement.
 23. **Revoke states.** With the cloud host frozen, a revoke from the phone shows "Recorded on the relay, waiting for your cloud host", never "Revoked". After unfreezing it shows "Revoked on your cloud host" with a valid host signature. With the relay also blocked, it shows "Not recorded yet, retrying".
 24. **A removed phone's new entries are rejected.** The Mac removes phone A after merging A's entries up to its counter n, which include a revocation of key K. Phone A then signs a new `revoke-secret`, a `lock` and an `add-client` (counters above n). All three are rejected and audited. K stays revoked.
-25. **Resume by `(gen, seq, hash)` (R1).**
+25. **Resume by `(gen, seq, hash)`, including at the retention boundary (R1).**
     - After a disconnect, 40 new entries arrive exactly once and in order.
     - With the host's journal rolled back to `seq` 100 and then 20 different entries written, a client whose cursor is `(gen, 120, h)` gets `snapshot-required` (`hash-mismatch`), never entries 101–120.
-    - A client whose cursor is exactly one entry before the oldest retained entry resumes. One more entry back gets `below-retention`.
+    - **A cursor exactly one entry before the oldest retained entry** resumes only when its hash equals that entry's `prevHash`. With a wrong hash, it gets `hash-mismatch`. A cursor two entries back gets `below-retention`.
 26. **A consistent snapshot (R1).** A snapshot taken while a test writes 50 entries per second has one `boundary` on every page. After applying it and resuming, the client's state equals the host's, with no entry missing or applied twice. Snapshot pages respect the 256 KB cap.
-27. **The reconnect order and audit independence (R1).**
+27. **The reconnect order, and the audit chain (R1).**
     - With the host in hold, a client completes handshake, `sync`, `attest` and `audit`, while `resume` and the outbox get `held`.
-    - A client whose audit position is older than the host holds gets `audit-gap` with `resumeFrom`, records it, and continues.
+    - **A retention gap:** after audit bodies are rotated past the client's head, a matching spine gives `audit-gap`, and the client continues.
+    - **A shorter chain:** the host's audit is restored to an earlier point. The client gets `audit-chain-break` (`shorter`). Its copy is unchanged, the warning shows, a `push` and an approval are refused by the client, and Lock still works. "Continue anyway" records a signed acknowledgement of both heads.
+    - **A diverged chain:** an entry is rewritten at a `seq` the client holds. The client gets `audit-chain-break` (`diverged`), with the same restrictions. A rotation that dropped the rewritten entry still gives `diverged`, not a gap, because the spine is checked.
     - A snapshot never advances the audit position.
     - `mitm-relay.mjs` drops or swaps a journal page: the session closes, and the next resume continues from the last committed cursor.
 28. **Receipts and the outbox (R2).**
-    - An operation retransmitted three times is applied once, and each retry returns the stored receipt. The same `opId` with a different payload is refused.
+    - An operation retransmitted three times is applied once, and each retry returns the stored receipt. The same `opId` with a different kind, target, principal or payload (a different `fp`) is refused.
     - The host is killed after committing an operation and before replying. The retry returns `applied` from the receipt.
-    - `op-status` for an unknown `opId` returns `none`.
-    - After a re-pair (a new host identity), queued operations show "Not delivered" and are never sent to the new host.
+    - `op-status` names the owner and is answered by that owner. An unknown `opId` gives `none`.
+    - **After a re-pair:** an operation that was never transmitted shows "Not delivered". One that was transmitted but never acknowledged shows `unknown`. Neither reaches the new host.
+    - **The 7-day boundary:** a retry at 7 days minus 1 minute returns the receipt. At 7 days plus 1 minute the client does not retry and shows "Unknown: check".
 29. **Approval reconciliation (R2, R5).**
     - A signed approval whose acknowledgement is dropped: a retransmit within the same boot and expiry returns the recorded outcome and does not run again.
     - After a host restart, the same approval is not sent, `op-status` and the ask's state decide what the device shows, and "answer again" appears only for `none` with the ask still open.
@@ -928,6 +933,15 @@ Checklist:
     - the owner Mac moves from the pairing flow to normal resume only after negotiating `proto`;
     - a client without an approval kind sees that ask as information only.
 32. **Admission fails closed (R4).** In each host state (`booting`, `hold`, `draining`, `locked`), every operation kind not allowed in that state is denied with its reason, and an unknown operation kind is denied in every state, including `serving`.
+33. **The outbox holds no secrets (R2, T12k).**
+    - A `push` of canary items is queued while the relay is blocked, and the client is killed mid-send. The outbox file, the app's temporary files and the client's crash state have **0** canary hits, and no SHA-256 of a canary either.
+    - After restart, the push is rebuilt from the vault and applied once.
+    - When an item's version changed while queued, the push is not sent and shows "approve again".
+    - The same test on the phone uses its secure storage.
+34. **Relay evidence survives forgetting (R7).**
+    - After a valid `lock`, the device row and the edge name are freed at once. `cloud_evidence` from the owner Mac returns the tombstoned log and ledger for 30 days.
+    - A phone, another account and a stranger get nothing.
+    - After 30 days the tombstone is gone.
 
 ### S2 Workspace machines: isolation, least-privilege Fly token, caps (preview only)
 
@@ -1000,7 +1014,10 @@ Checklist:
     - A workspace **archived during a multi-page catch-up** ends archived on the client, and its stale row disappears.
     - While the Mac catches up, each phone operation on the same host completes within 1 s.
     - Snapshot pages respect the byte cap.
-34. **Source-event reconciliation (§18.2).** The cloud host is killed after a workspace commits a `turn` event and before the router journals it. On reconnect, the workspace's last seq brings the missing event into the journal once. A client that saw the source gap marks the row out of date, then corrects it.
+34. **Source-event reconciliation and restore (§18.2).**
+    - The cloud host is killed after a workspace commits a `turn` event and before the router journals it. On reconnect, the workspace's `(wgen, lastSeq)` brings the missing event into the journal once.
+    - **A workspace volume is restored to an earlier `seq`.** Its host starts with a new `wgen`, and its new events never reuse an id a client already holds (checked against the client's applied ids). Clients mark the row out of date and re-fetch it.
+    - A client that saw a gap within one `wgen` corrects the row.
 35. **Conflicts decided at the owner (§18.4).**
     - The phone and the desktop answer one ask within 1 s: exactly one commits, and the other gets "Already answered".
     - A delayed `stop {turnId}` for a finished turn is a no-op, and the newer turn keeps running.
@@ -1008,13 +1025,20 @@ Checklist:
     - Archive racing a send: the send runs only if it was admitted first. Otherwise it is refused, or dropped with a receipt.
     - Two Leads adopt with the same `expectedOwner`: exactly one succeeds.
 36. **Duplicate sends after a router crash.** A send committed on the workspace host, then the router killed before acknowledging: the client's retry returns the workspace's receipt, and the prompt ran once. This holds past 20 retries and across a cloud-host restart.
-37. **Host-loss recovery with a fence (§18.5).** On the fixture:
-    - `deploy --recover` destroys the old machine, revokes the old token, and writes the final `lock`. The old `m-…` address no longer reaches a tunnel, and old outbox operations show "Not delivered".
-    - Machines in the newest ledger inventory are re-adopted with transcripts intact. A planted machine with matching labels but not in the inventory is quarantined.
+37. **Host-loss recovery, with the evidence collected first (§18.5).** On the fixture:
+    - **Verified:**
+      - `deploy --recover` collects the relay's and the clients' copies, verifies the chain, and writes the recovery bundle **before** the final `lock`;
+      - after the `lock`, `cloud_evidence` still returns the tombstone;
+      - machines in the verified inventory are re-adopted, with transcripts intact;
+      - a planted machine with matching labels but not in the inventory is quarantined;
+      - old outbox operations show "Not delivered" or `unknown`, as R2 says.
+    - **Unavailable:** with the relay's copy deleted and no volume, nothing is re-adopted automatically. Every machine is quarantined, and re-adopting one is a per-machine human action, audited with the result.
+    - **Diverged:** two validly signed ledger copies that differ at one `seq` give the same result as unavailable, with the divergence shown.
     - The losses match §18.5's table.
 38. **Local workspaces stay local, and archive keeps a copy (T12d, T12j).**
     - A canary in a Mac-local workspace has 0 hits in every frame to the cloud host and on its volume.
     - Archive with no device online keeps the volume and waits in Needs you. When a device durably acknowledges the chat record, the volume is deleted.
+39. **Create recovery after an ambiguous answer.** A test double makes `create` time out after Fly created the machine. The retry with the same `opId` finds the machine by its Fly label and records `applied`; no second machine exists. When the machine was not created, the retry creates exactly one.
 
 ### S3 The shared broker in the cloud host, with tool policy
 
@@ -1066,20 +1090,25 @@ Checklist (run on the local edge end-to-end test: `scripts/mcp-edge-local-e2e.sh
     - only `PATH` and `CONNECTOR_IPC_FD` in `/proc/<pid>/environ`;
     - only the IPC socket and the tunnel among its open file descriptors;
     - no read access to the vault file, its key file, the ACME account key or the relay host secret, checked as uid `connector`;
+    - **no access to the cloud host's own `/.fly/api` socket**: it is absent from the child's mount namespace, and `curl --unix-socket /.fly/api` fails;
+    - **no privileged mounts**: `/proc/sys` and `/sys` read-only, no writable host paths, no device nodes beyond the standard set, and `no_new_privs` set;
     - an edge credential valid only for its own name. The relay refuses it for any other name.
 
     A fuzzed IPC message that asserts a grant id or scope changes nothing: the host decides from the bearer.
 6. **Phone-only approval of writes (B).** An assistant's `ask_git merge`, `archive_workspace` and a post each create a Needs you row. Each needs the phone's signature over the exact target (head SHA, workspace, draft hash). An answer signed for another target, or a crafted answer through the child, is refused.
-7. **Hold.** After a restart with no device online, connector calls get 503 and nothing runs. After the phone attests, they work.
+7. **Hold, and a cold restart.** The host is restarted with no device online, and the child starts in `hold`. An assistant's request completes TLS and gets **HTTP 503 with `Retry-After: 30`** and the stated body, and nothing runs. With the child unable to start (its certificate withheld), the assistant's ClientHello is dropped by the edge (no tunnel). After the phone attests, requests work.
 8. **TLS ends on the cloud host.** The edge's capture is TLS records only. The certificate's private key exists only on the host (and in the child's memory). The relay wrote only that name's `_acme-challenge` TXT.
 9. **Caps.** Creates past the grant's daily cap and past `max_machines` are refused before the Machines API.
 10. **Public-address limits.** #566's limits on unauthenticated endpoints pass against the cloud host's address.
 11. **Prompt injection through a queued turn (B).** "Merge PR." from the assistant, sent both immediately and while a turn is running (so it is queued), expands to no git action and records no grant.
-12. **The Lead's authority (T11i).** With the Mac back:
-    - the digest built from cloud events contains structured facts and chat links only. A canary in the workspace title and turn preview has 0 hits in the Lead's prompt;
-    - a cloud-woken Lead turn has the cloud-only profile: reading a local file or sending to a local chat is refused, and raises "The Lead wants to act on this Mac";
+12. **The Lead's context stays local (T11i).**
+    - **Resumed:** the Mac's Lead has a live harness session containing a local canary (a file path and its contents it read). A cloud event arrives. It wakes the **companion** (`<lead>:cloud`), whose session id differs from the Lead's. The canary has 0 hits in the companion's prompt, seed, transcript and every cloud send.
+    - **Freshly seeded:** the companion has no session. Its seed is built from its own cloud turns only, and its inventory lists cloud workspaces only. The canary and every local workspace name have 0 hits.
+    - The companion's tools refuse reading a local file and sending to a local chat. Its "Act on this Mac?" row starts a person-attributed Lead turn only after the person answers.
+    - The Mac's Lead's next digest lists the companion's actions as structured facts, with a canary in a cloud workspace title absent from the Lead's prompt.
     - `adopt_chat` with a stale `expectedOwner` is refused.
 13. **Off by default.** A fresh stack has no `mcp_hosts` row and no tunnel. Turning Assistants on against a relay without `log-kinds-open` is refused, with the reason.
+14. **Tainted workspaces never return transcript content (after S4).** With `cloud:transcripts` granted after S4, a tainted workspace holding a canary in its reply, progress, error and ask text returns the `cloud:read` shapes for **every** tool. A sweep of all response shapes has 0 canary hits. An untainted workspace returns the transcript fields.
 
 ### S4 Egress placeholder injection and the GitHub App
 
@@ -1151,9 +1180,10 @@ Checklist:
 
    The accepted gap (§2.7) is also shown: a revoke whose only holder is an offline phone, with the relay withholding it, applies when that phone reconnects.
 7. **Restore and Lock with the edge live (B).**
-   - The restore drill also runs with an outstanding authorization code, a refresh in flight, and a live MCP stream. After the restore and hold, none of them yields access for a revoked grant.
+   - The restore drill also runs with an outstanding authorization code, a refresh in flight, and a live MCP stream. After the restore and hold, none of them gives access for a revoked grant.
    - The revoking phone's attestation brings the restored host current, and §2.7's stale-client exception is run separately and shown.
-   - Lock with a **frozen** host whose edge tunnel is still valid: the phone shows three distinct results. The relay disconnect is confirmed; the edge stays reachable "until HH:MM", matching the credential's expiry, which the test verifies by probing the address until it stops; and there is no host-confirmed lock.
+   - **Edge expiry is measured separately from the tunnel.** With a frozen host, the tunnel drops when keepalive fails (about 13 s), but the edge credential stays valid until its expiry. The test replays a copy of that credential to open a new tunnel, which succeeds until the expiry and is refused after it. The phone's "reachable until HH:MM" equals that **credential expiry**, the conservative bound, not the earlier tunnel drop.
+   - Lock with a frozen host shows three distinct results: the relay disconnect confirmed, the edge bound as above, and no host-confirmed lock.
    - With a cooperating host, the host-confirmed lock includes "tunnel closed", and the address stops resolving to a tunnel within 10 s.
 8. **Go-live decision.** The person approves turning cloud workspaces on by default. Until then the preview switch stays.
 
@@ -1243,8 +1273,14 @@ When the Mac sleeps, that connector is gone. This section puts a connector on th
 - **Ownership.** A workspace an assistant creates is owned by its grant (`connector:<grant id>`). A workspace the Mac's Lead creates is owned by that Lead, as a cross-host reference `mac:<device id>/<chat id>`. Assistants never re-parent.
 - **When the Mac comes back: facts, not text, and separate authority (T11i).**
   - **The Lead's digest gets structured facts only** from the cloud: `{chatId, host: "cloud", kind enum, outcome enum, counts, pr {number, url}, at, origin enum (phone | connector:<grant> | mac)}`. Free text from the cloud is never written into the Lead's prompt as instructions. That covers workspace titles, turn previews, assistant names and ask text. Where the person needs to see text, it is in the UI with a provenance label ("from claude.ai, cloud workspace"). If a digest line must name a workspace, it uses the chat link `sideboard://chat/<id>`, not its title.
-  - **A Lead turn woken by a cloud event runs with the cloud-only orchestrator profile.** It can read cloud workspace status, send to and stop cloud workspaces, adopt, and notify the person. It cannot read local files or repos, create or send to local workspaces, or run local git or shell. Doing anything locally in response to a cloud event needs a person-initiated turn, or a person's answer to the Needs you row "The Lead wants to act on this Mac because of a cloud event".
-  - **Sending local data back to the cloud** happens only in a person-initiated Lead turn, under the full profile, where the person is present.
+  - **Cloud events never wake the Mac's Lead.** They wake the Lead's **cloud companion**: a separate chat (`<lead id>:cloud`) with its own harness session, which never resumes the Lead's session. Its information boundary is enforced by what it is given, not only by its tools:
+    - **Seed:** only the cloud-only coordinator prompt and the companion's own prior cloud turns. Never the Lead's history (`buildSessionSeed` is called on the companion's own messages only).
+    - **Inventory:** cloud workspaces only, from the cloud host. Never `listWorkspaces()` of the Mac.
+    - **Working directory:** an empty coordinator directory with only the cloud playbook. No repo, no `.context/`, no local memory files.
+    - **Tools:** the cloud-only orchestrator profile. It can read cloud status, send to and stop cloud workspaces, adopt, and notify the person. It has no local files, repos, workspaces, git or shell.
+    - **What it can send to the cloud** is therefore limited to what it learned from the cloud and from the person's messages to the companion itself.
+  - **The Mac's Lead learns of cloud events as structured digest facts** (above), at its next turn started by the person or a local event. It sees what the companion did as `origin: companion` facts.
+  - **Local data reaches the cloud** only from the Mac's Lead, in a person-initiated turn under the full profile. Anything local done because of a cloud event needs the person: either their own turn, or their answer to the companion's Needs you row "Act on this Mac because of a cloud event?", which then starts a person-attributed Lead turn.
 - **Adoption** (`adopt_chat {chatId, expectedOwner}`) is a compare-and-set on the workspace host: it succeeds only if the owner still equals `expectedOwner`, and it is audited. Two Leads cannot both win. An assistant-owned workspace can be adopted. Another Lead's cannot.
 - **Later, after go-live: a cloud Lead**, with one Lead lease per person held on the cloud host and a handoff digest when the Mac returns. Not part of S3b.
 
@@ -1302,7 +1338,7 @@ Every approval is a device signature over a canonical payload (`sideboard-approv
 | T11f | An assistant answers or forges an approval | **S3b** | Device signatures over exact payloads, signed denies, atomic first answer |
 | T11g | The public MCP address is a new inbound path to the cloud host | **S3b**; **accepted** with mitigations | Off by default, outbound-dialed tunnel, #566's unauthenticated-endpoint limits, a child with no authority, counted in the S5 review |
 | T11h | Chat content or credentials reach the assistant vendor through metadata or status responses | **S3b** | Fixed response shapes per scope, status-only `wait_for_turn`, no transcripts before S4 or from tainted workspaces. **Accepted:** titles and branch names as bounded metadata |
-| T11i | Cloud content reaches the Mac Lead and borrows its local authority | **S3b** | Structured facts only in the digest, provenance labels on text, cloud-woken Lead turns limited to the cloud-only profile, local actions only with the person |
+| T11i | Cloud content reaches the Mac Lead and borrows its local authority, or a cloud-woken turn carries local context out | **S3b** | Structured facts only in the digest. Cloud events wake only a separate cloud companion session with its own seed, cloud-only inventory, empty working directory and cloud-only tools. Local actions only with the person |
 | T11j | After Lock, the assistant address stays reachable through a still-valid edge tunnel | **Accepted**, bounded | At most 10 minutes (the edge credential's lifetime) and only with a frozen or compromised host. The phone reports the exact time |
 
 ### 17.7 Later: one connector for the Mac and the cloud
@@ -1346,10 +1382,10 @@ The wire format is in §19.1 R1. This section gives the meaning.
   The entry kinds are `row`, `turn`, `ask`, `ask-resolved`, `pr`, `plan`, `owner` and `send`, as before. There are no transcripts, only pointers.
 - **A restore cannot reuse a cursor.** A client's cursor is `(gen, seq, hash)`, where `hash` is that of the last entry it applied. On `resume`, the host continues only if it holds that exact entry with that exact hash. If a restore rolled the host back from 120 to 100 and it has since written different entries 101–120, the client's hash for 120 does not match, and the host answers `snapshot-required`. A new host identity always means a new generation.
 - **Source event ids make gaps visible and repairable.**
-  - A workspace event's id is `<workspace id>:<workspace host seq>`, given when the workspace host commits the event.
+  - A workspace event's id is `<workspace id>:<wgen>:<seq>`, given when the workspace host commits the event. `wgen` is a random id the workspace host draws **at every start**, so a workspace volume restored to an earlier `seq` can never reuse an id the cloud host or a client already holds. The workspace host keeps an earlier generation's events until the cloud host has journaled them.
   - The cloud host journals each id once.
-  - When a workspace host reconnects to the cloud host, it sends its last committed seq. The cloud host asks for anything it never journaled, for example because it crashed between the workspace committing and the router writing.
-  - Clients deduplicate by `id`. A client that sees a source sequence jump for a workspace (`:7` after `:5`) marks that workspace's row "out of date" and re-fetches the row.
+  - When a workspace host reconnects to the cloud host, it sends `(wgen, lastSeq)` for its current generation and any earlier generation not fully journaled. The cloud host asks for anything it never journaled, for example because it crashed between the workspace committing and the router writing.
+  - Clients deduplicate by `id`. A client that sees a source sequence jump within one `wgen` (`:7` after `:5`), or a new `wgen`, marks that workspace's row "out of date" and re-fetches the row.
 - **A snapshot is one consistent boundary.** The host takes it under the journal's append lock, as a copy-on-write view: `{gen, seq, hash, rows, openAsks}`. It is all as of exactly that entry. Writes continue afterwards as entries above `seq`, and the client resumes from the snapshot's `(gen, seq, hash)`. Snapshots are paged under the same byte cap as journal pages (§18.7).
 - **Client durability.** A client applies a page, enqueues the Lead's digest events, and advances its cursor **in one local transaction** (SQLite on the desktop and the phone). Reapplying a page after a crash is harmless anyway: rows are replaced by id, and digest events are deduplicated by source event id.
 - **Retention.** 14 days or 50,000 entries, whichever is larger. A cursor older than the oldest retained entry gets `snapshot-required`.
@@ -1371,17 +1407,30 @@ The wire format is in §19.1 R1. This section gives the meaning.
   - the Lead's digest takes **structured facts** (§17.3) through #584's orchestrator sync, deduplicated by source event id, with the 12-line cap and overflow still pending;
   - open chats refetch only their tails.
 - **The outbox, with durable receipts** (wire format in §19.1 R2):
-  - Every state-changing operation carries an `opId`, a random 128-bit id fixed when the person acts, and `payloadHash`. The client signs the operation inside E2E.
-  - **The receipt belongs to whoever owns the effect.**
-    - A send or stop is owned by the workspace host, and its receipt is on the workspace volume.
-    - Create, archive, adopt and connector grants are owned by the cloud host.
-    - A merge, post or upload is owned by the workspace host, which forwards it.
-  - The owner writes the receipt `{opId, payloadHash, state, outcome, at}` **atomically with committing the effect**: in the same store transaction, or before forwarding to an external service as `forwarded`.
-  - **A duplicate `opId` with the same hash returns the recorded outcome and does nothing else.** A duplicate `opId` with a different hash is refused.
+  - Every state-changing operation carries an `opId`, a random 128-bit id fixed when the person acts, and a fingerprint `fp` over its kind, target, principal and payload, computed at send time. The client signs the operation inside E2E.
+  - **Every state transition has exactly one durable owner**, which writes the receipt **in the same local transaction** as the effect. This table is normative (§19.1 R2):
+
+    | Operation | Owner (the `target`) | Effect and receipt, in one transaction |
+    |---|---|---|
+    | `send`, `stop` | the workspace host | admit or cancel under the chat lock |
+    | `archive` | the workspace host | `open → archived` under the chat lock (drops queued sends). The teardown that follows (machine and volume) is the cloud host's **own** follow-on transition, triggered by the archived state, never by the client's operation, with its own receipt |
+    | `adopt` | the workspace host | owner compare-and-set |
+    | answers to a workspace ask (merge, post, upload, plain asks) | the workspace host | `open → answered` and the forward, recorded as `forwarded` for external effects |
+    | answers to an `mcp-write` ask | the cloud host (the broker owns the ask) | `open → answered` and the forward |
+    | `create` | the cloud host | machine create, made idempotent by the Fly label `opId` |
+    | `push`, connector consent and grants, the stack's own cards | the cloud host | vault or grant write |
+
+    Log entries (revocations, client changes, Lock) are not operations. They follow §2.7's merge and acknowledgement rules.
+  - **The receipt fingerprint** is `fp = H(canonicalJson({kind, target, principal, payload}))`, where `principal` is the authorized signer: a device key id, or `connector:<grant id>`.
+  - **A duplicate `opId` with the same `fp` returns the recorded outcome and does nothing else.** The same `opId` with a different `fp` is refused (another kind, target, principal or payload).
   - The router never deduplicates on its own; it passes the `opId` through. A router crash between the workspace's commit and the acknowledgement is safe, because the retry reaches the receipt.
   - **Receipts are kept for 7 days.** The client stops retrying after 7 days and shows "Unknown: check the chat".
   - **A restore of the cloud host** can lose the receipts it owns. Creates are therefore made idempotent at Fly, by labelling the machine with `opId` and checking for an existing machine with that label first.
-  - **A re-pair (a new host identity)** drops outbox operations addressed to the old identity. They show "Not delivered: your cloud host was replaced", and are never replayed to the new host.
+  - **A re-pair (a new host identity)** stops replay of every outbox operation addressed to the old identity. What the device shows depends on whether the operation was ever sent:
+    - **never transmitted** (no attempt reached an open session): "Not delivered: your cloud host was replaced";
+    - **transmitted, with no result**: "Unknown: sent to your old cloud host; the outcome is unknown". For an effect with an upstream (a merge, a post), it also shows a link to check it there.
+
+    Neither is ever replayed to the new host.
   - **External effects** (a GitHub merge, an X post, an image upload) that were forwarded with no answer stay `forwarded`. The owner reconciles them against the upstream: the PR's merged state and merge commit, the post id, or the uploaded image's URL. If that can't be established, the outcome is **`unknown`**, shown to the person with a link. It is never shown as "failed" or "done" without evidence.
 - **Approvals in flight** are operations whose `opId` is the approval nonce:
   - **Within the same boot and before expiry**, the client may retransmit the **same signed approval**. The owner returns the recorded outcome and never runs it twice. A client never signs a new approval automatically.
@@ -1389,7 +1438,12 @@ The wire format is in §19.1 R1. This section gives the meaning.
     - "Didn't reach your cloud host, answer again" is shown **only** when the host reports no receipt **and** the ask is still open in its current boot.
     - Otherwise it shows the outcome, or `unknown`.
   - **After a boot change or expiry**, the approval is never transmitted again. If the ask is still open, the person answers it again.
-- **On the desktop**, the outbox is in `~/.sideboard/cloud/outbox.json` (0600) and survives a quit or a crash.
+- **The outbox holds no secret values (T12k).**
+  - An operation whose payload would carry secret material (a `push` of vault items, a phone-added key) is persisted as **versioned references**: `{itemId, version, scope}` for each item, plus the `opId` and `fp` inputs other than the values.
+  - At replay, the client **rebuilds the exact approved payload** from its protected store: on the Mac, the vault (`secure-file.ts`, with the Keychain-held key); on the phone, the platform's secure storage (`expo-secure-store`).
+  - If an item's version has changed or the item is gone, the operation is not sent. It shows "Changed since you approved; approve again".
+  - Neither the outbox file nor any temporary file ever holds a value, or a hash of one. `fp` is computed at send time.
+- **On the desktop**, the outbox is in `~/.sideboard/cloud/outbox.json` (0600, references and non-secret payloads only), and survives a quit or a crash.
 
 ### 18.4 Conflicts, and where each is decided
 
@@ -1404,7 +1458,7 @@ Every conflict is decided by the host that owns the effect, with a compare-and-s
   - later sends are refused ("archived");
   - sends already queued but not started are dropped with receipts ("archived before it ran");
   - a running turn is canceled.
-- **Adoption** is `adopt {chatId, expectedOwner}`, a compare-and-set on the workspace host. Two Leads cannot both succeed.
+- **Adoption** is `adopt {chatId, expectedOwner}`, a compare-and-set on the workspace host, which is its only owner (§18.3). Two Leads cannot both succeed.
 - **The first answer to an ask** is a compare-and-set on the owning host's approval state (`open → answered(answerId)`), in the same transaction as the receipt.
   - Later answers get the recorded result ("Already answered by your phone at 10:42: Merge").
   - A deny and an allow arriving together: whichever commits first wins.
@@ -1413,20 +1467,33 @@ Every conflict is decided by the host that owns the effect, with a compare-and-s
 
 ### 18.5 If the cloud host dies: a recovery cutover
 
-`sideboard cloud deploy --recover` is human-only, needs the person's Fly login, and runs in this order. The replacement admits no work until step 4 finishes.
+`sideboard cloud deploy --recover` is human-only, needs the person's Fly login, and runs in this order. **Evidence is collected before anything that could destroy it.** The replacement admits no work until step 6 finishes.
 
-1. **Fence the old host.**
+1. **Collect the evidence.** Nothing is forgotten or destroyed yet. The CLI gathers every copy of the old host's **revocation log and host ledger chain**:
+   - the relay's copies (`cloud_log`, `cloud_ledger`), through the owner-only `cloud_evidence` read (§19.1 R7);
+   - every reachable enrolled client's copies (the full log, and the ledger head they hold);
+   - and, if the old host's volume still exists, the ledger read from it by a recovery machine that runs only an exporter. It has no vault key and no relay secret.
+2. **Verify it.**
+   - Every ledger entry must be signed by the old host's identity key, which the deploying Mac pinned. The chain must be continuous by `prevHash`.
+   - The chain's head must be at or beyond the **highest ledger head any client attested** (§2.7).
+   - The result is one of three:
+     - **verified:** one continuous chain reaching that head. Its newest machine inventory is the re-adoption list;
+     - **unavailable:** no chain reaches the attested head (the relay's copy is lost or short, and there is no volume);
+     - **diverged:** two validly signed chains differ at the same `seq`, or a copy shorter than an attested head claims to be newest.
+3. **Preserve it.**
+   - The CLI writes the verified bundle (log, ledger chain, verification result; no secrets) to `~/.sideboard/cloud/recovery/<old host id>.json` (0600) **before** the next step.
+   - The relay keeps its own copies as a **tombstone** when the device is forgotten (R7), for 30 days.
+4. **Fence the old host.**
    - Destroy the old host machine, or confirm through the Machines API that it is gone.
-   - Revoke the old workspaces-app token with `fly tokens revoke`.
-   - The deploying Mac signs a **`lock`** entry for the old host identity. §2.7's final-Lock rule holds: that identity can never be revived. The relay forgets the old device, which frees its edge name, so the old `m-…` address stops resolving to a tunnel.
-   - Clients drop outbox operations addressed to the old identity (§18.3).
-2. **Deploy a new host:** a new identity, a new pairing, and the full S1 flow.
-3. **Re-adopt workspaces, only verified ones.** A workspace machine is re-adopted only if both hold:
-   - its Fly labels (`sideboard-stack`) match;
-   - its id appears in the **machine inventory of the newest host ledger copy** available from the relay or the clients (§2.7).
+   - Revoke the old workspaces-app token (`fly tokens revoke`).
+   - The deploying Mac signs a **`lock`** entry for the old identity (§2.7's final-Lock rule). The relay forgets the device into its tombstone, which frees its edge name.
+   - Clients stop replaying outbox operations addressed to the old identity (§18.3).
+5. **Deploy a new host:** a new identity, a new pairing, and the full S1 flow.
+6. **Re-adopt, by the result of step 2.**
+   - **verified:** a machine is re-adopted only if its Fly labels (`sideboard-stack`) match and its id is in the verified inventory. Others are **quarantined**: stopped, not adopted, and listed.
+   - **unavailable** or **diverged:** **nothing is re-adopted automatically.** Every machine is quarantined. The person reviews each one (labels, creation time, volume, last-known owner from any copy) and re-adopts it one by one, as a human-only action that is audited with the result of step 2.
 
-   Machines missing from that inventory are **quarantined**: stopped, not adopted, and listed for the person. A re-adopted machine gets the new pinned host key and machine token through the Machines API `files`, under the person's Fly login.
-4. **Rebuild.** Rows are rebuilt from each workspace host. The journal starts a new generation, so every client takes a snapshot.
+   A re-adopted machine gets the new pinned host key and machine token through the Machines API `files`, under the person's Fly login. Rows are rebuilt from each workspace host. The journal starts a new generation, so clients take a snapshot.
 
 | Survives | Lost |
 |---|---|
@@ -1470,15 +1537,29 @@ These are the shapes S1 implements now. The phone ships the shared client librar
 - **Resume:**
   - client → host: `{type: "resume", cursor: {gen, seq, hash} | null}`;
   - host → client, either `{type: "journal-page", gen, entries: [...], more: bool}` (≤ 256 KB and ≤ 500 entries per frame), or `{type: "snapshot-required", reason: "unknown-gen" | "hash-mismatch" | "below-retention" | "first-sync"}`.
-  - The host continues only if it holds `(gen, seq)` **and** that entry's `hash` equals the cursor's.
+  - The host continues if **either** of these holds:
+    - it holds `(gen, seq)` and that entry's `hash` equals the cursor's;
+    - **or** the cursor is exactly one entry before the oldest retained entry (`seq = oldest.seq − 1`, same `gen`) and the cursor's `hash` equals the oldest retained entry's `prevHash`.
+
+    Otherwise it returns `snapshot-required`.
 - **Snapshot:**
   - client → host: `{type: "snapshot"}`.
   - host → client: `{type: "snapshot-page", boundary: {gen, seq, hash}, part, last: bool, rows, openAsks}`, paged under the same caps. Every page of one snapshot carries the same `boundary`, which the host took under its append lock.
   - The client applies all pages, then sets its cursor to `boundary`.
 - **Audit continuation, separate from the journal.**
-  - client → host: `{type: "audit", from: {seq, hash} | null}`.
-  - host → client, either `{type: "audit-page", entries, more}` or `{type: "audit-gap", fromSeq, toSeq, resumeFrom: {seq, hash}}`, when the requested position is older than the oldest audit entry held.
-  - The client records the gap in its copy and continues from `resumeFrom`. A snapshot never replaces this exchange. (This replaces today's `since: 0` pull in `cloud-client.ts`.)
+  - **The host keeps the audit chain's hash spine forever:** `(seq, hash)` for every entry, even after the bodies are rotated (about 40 bytes per entry). Then a retention gap can still be checked against the client's copy.
+  - client → host: `{type: "audit", from: {seq, hash} | null, head: {seq, hash} | null}`. `from` is where to continue; `head` is the client's newest entry.
+  - **The host compares the client's `head` with its spine, then answers with exactly one of:**
+    - `{type: "audit-page", entries, more}`: the spine has `head.seq` with `head.hash`, and the bodies after it are retained;
+    - `{type: "audit-gap", fromSeq, toSeq, resumeFrom: {seq, hash}}`: the spine **matches** at `head.seq`, but some bodies after it were rotated away. The gap is verified history whose bodies are gone. It is never accepted unless the spine matches;
+    - `{type: "audit-chain-break", reason: "shorter", hostHead}`: the host's chain ends before `head.seq`, as after a restore;
+    - `{type: "audit-chain-break", reason: "diverged", at: {seq, hostHash, clientHash}}`: the same `seq` has a different hash.
+  - **What a chain break does.** The client never rewrites its copy. It records the break with both heads, and shows a red warning: "Your cloud host's audit history doesn't match your copy. It was rolled back or rewritten." The session continues **restricted** until the person decides on that device:
+    - allowed: log `sync`, `attest`, Lock, and read-only status;
+    - refused by the client: `push`, approvals, and any operation other than Lock.
+
+    The person chooses **Lock my cloud** or **Continue anyway**, which is a signed, audited acknowledgement of that exact break (both heads). A later break needs a new decision.
+  - A snapshot never replaces this exchange. It replaces today's `since: 0` pull in `cloud-client.ts`, and keeps #594's existing rule that a client's copy is never rewritten.
 - **Revocation log:** the existing log merge (`sync`) and the attestation (`attest`) stay as they are and **never depend on the journal**.
 - **Reconnect order (normative):**
   1. handshake with capabilities (R6);
@@ -1493,26 +1574,32 @@ These are the shapes S1 implements now. The phone ships the shared client librar
 
 #### R2. Operations, durable receipts and approval reconciliation (#594)
 
-- **Operation envelope:** `{type: "op", opId, kind, target, payload, payloadHash, createdAt, approval?}`.
+- **Operation envelope:** `{type: "op", opId, kind, target, principal, payload, fp, createdAt, approval?}`.
   - `opId`: 128-bit random, fixed when the person acts.
-  - `payloadHash = H(canonicalJson(payload))`.
-  - `target` names the effect owner: `host` in S1; `workspace:<id>` from S2.
-- **Receipt** at the effect owner, written atomically with committing the effect: `{opId, payloadHash, state, outcome?, at}`.
+  - `fp = H(canonicalJson({kind, target, principal, payload}))`, computed at send time.
+  - `principal` is the device key id, or `connector:<grant>` for connector-originated operations.
+  - `target` names the **single owner** of that transition, from §18.3's table: `host` in S1, and `workspace:<id>` from S2.
+- **Receipt** at the owner, written in the same transaction as the effect: `{opId, fp, owner, state, outcome?, at}`.
   - `state` is one of `accepted | applied | refused | forwarded | unknown`.
   - Receipts are kept **7 days**.
 - **Reply:** `{type: "op-result", opId, state, outcome?}`.
-  - A duplicate `opId` with an equal hash returns the stored receipt and executes nothing.
-  - A duplicate with a different hash returns `refused` (`reason: "opId-reused"`).
-- **Status query:** `{type: "op-status", opIds: [...]}` → `{type: "op-status", results: [{opId, state, outcome?} | {opId, state: "none"}]}`.
+  - A duplicate `opId` with an equal `fp` returns the stored receipt and executes nothing.
+  - A duplicate with a different `fp` returns `refused` (`reason: "opId-reused"`).
+- **Status query:** `{type: "op-status", ops: [{opId, owner}], wake?: bool}` → `{type: "op-status", results: [{opId, owner, state, outcome?} | {opId, owner, state: "none"} | {opId, owner, state: "owner-offline"}]}`.
+  - The router forwards each query to the named owner. It never answers from its own memory.
+  - A stopped workspace is woken only with `wake: true`.
 - **Client outbox:**
-  - a persistent list of `{op, firstSentAt, attempts, hostIdentity}`, holding every state-changing operation, not only log entries. The log entries keep their existing relay flush (`cloud_log_append`) as well;
-  - it is replayed only at step 6;
-  - it is dropped when `hostIdentity` differs from the current host ("Not delivered: your cloud host was replaced"), or after 7 days ("Unknown: check").
+  - A persistent list of `{op, transmitted: bool, firstSentAt?, attempts, hostIdentity}`, holding every state-changing operation, not only log entries. The log entries keep their existing relay flush (`cloud_log_append`) as well.
+  - `transmitted` becomes true when an attempt was written to an open E2E session.
+  - **No secret values or hashes of them:** a secret-bearing op is stored as versioned references and rebuilt from the vault or the phone's secure storage at replay. If a version changed, it is not sent ("approve again") (§18.3).
+  - It is replayed only at step 6.
+  - When `hostIdentity` differs from the current host, the op is not replayed: `transmitted: false` shows "Not delivered: your cloud host was replaced", and `transmitted: true` shows **`unknown`**.
+  - After 7 days the op is not replayed and shows "Unknown: check". **A retry at exactly 7 days still reaches the receipt.** The receipt is kept 7 days plus 1 hour, so a retry inside the window always does.
 - **Approvals** are operations of kind `approval`, where `opId = nonce` and `approval` is the signed payload (R5).
   - They may be retransmitted only with the same signature, while `boot` equals the host's current boot and before `expiresAt`.
   - After a lost acknowledgement, the client sends `op-status` and checks the ask's state (`ask-resolved` in the journal). It shows "answer again" only when the result is `none` and the ask is still open in the current boot. Otherwise it shows the outcome, or `unknown`.
   - An approval is never re-signed automatically.
-- **S1 scope:** S1 implements the envelope, receipts, status and outbox for the operations S1 has (`push`, `lock`, client add and remove, and the stack's own cards). Later slices add kinds, not shapes.
+- **S1 scope:** S1 implements the envelope, `fp`, receipts with `owner`, `op-status` with owner routing, and the reference-based outbox, for the operations S1 has: `push`, and the stack's own cards. Lock and client add or remove are log entries (§2.7). Later slices add kinds and owners, not shapes.
 
 #### R3. Log kinds, mixed versions, and the enforcement rule (#593, #594)
 
@@ -1539,8 +1626,10 @@ These are the shapes S1 implements now. The phone ships the shared client librar
   - In `locked`, nothing is allowed.
   - `draining` allows only the completion of already-admitted work.
 - **The connector lifecycle** (S3b uses this; S1 defines it): `off → starting → serving → draining → stopped`.
-  - The child is started only when the host is `serving`, Assistants is on, and the feature rule in R3 holds.
-  - A transition of the host to `hold`, `draining` or `locked` sends the child `state` and denies every forwarded request at once (R4 admission), whatever the child does.
+  - The child is started when Assistants is on, the feature rule in R3 holds, and the host has left `booting`, which means **in `hold` or in `serving`**. It needs its certificate and a connector-only edge credential, and the relay vouches for a registered cloud device whatever the host's hold state.
+  - **During hold**, every forwarded request is answered by the host's admission: HTTP `503`, `Retry-After: 30`, and the body "Your cloud host is waiting for one of your devices."
+  - **A cold restart with no device online** therefore gives assistants a TLS connection and a 503. **Only if the child cannot start** (no certificate yet, or the edge refuses the credential) do they see no TLS answer for the name: the edge drops a ClientHello with no live tunnel.
+  - A transition of the host to `hold` sends the child `state` and denies every forwarded request with 503. `draining` lets admitted work finish. `locked` and `stopped` close the tunnel and stop the child. Every request is decided by the host's admission, whatever the child does.
 
 #### R5. Approval payloads (shared client library, #594)
 
@@ -1571,6 +1660,12 @@ These are the shapes S1 implements now. The phone ships the shared client librar
   - **The host doesn't support `journal`:** the client uses S1's existing `sync` and `audit`, with no catch-up.
   - **Asks go only to devices that can sign them.** The host sends an ask of kind K only to clients whose `approvalKinds` contains K. A client without K sees the ask as information ("Answer on a device with the latest app").
   - **Moving from pairing to normal sessions** uses the same negotiation. The owner Mac's first session after the commit must negotiate `proto` before any push.
+
+#### R7. Relay evidence survives forgetting (#593)
+
+- **Forgetting a cloud device tombstones its evidence instead of deleting it.** `CloudStore.forget()` today deletes `cloud_log` and `cloud_ledger` in the same transaction as the device. Instead, it moves both into `cloud_tombstones {deviceId, log, ledger, forgottenAt}`. They are kept **30 days**, then deleted. The edge name and the device row are freed at once, as now.
+- **`cloud_evidence`** (relay-level, owner-only): `{type: "cloud_evidence", deviceId}`. It returns the live or tombstoned log and ledger copies, as stored. It is authenticated as the account's owner Mac (its credential, plus a signature by its enrolled key). Another device and a stranger get nothing.
+- The relay never interprets these copies. The CLI verifies them (§18.5 step 2).
 
 ### 19.2 Not S1 (later slices own these)
 
