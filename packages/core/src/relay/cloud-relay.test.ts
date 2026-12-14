@@ -2,71 +2,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { WebSocket } from 'ws';
-import { generateOwnerSecret, generateSigningKeyPair } from '../cloud/keys.js';
+import { connect, type Sock } from './cloud-test-socket.js';
+import { bootstrapKeyPair, generateOwnerSecret, generateSigningKeyPair } from '../cloud/keys.js';
+
+const KEY = generateSigningKeyPair().publicKey;
 import { signLogEntry, signOwnerBound } from '../cloud/revocation-log.js';
 import { REMOTE_RELAY_PATH } from '../remote/protocol.js';
 import { RelayAccountStore } from './accounts.js';
 import { enrollRemoteCloudHost, forgetRemoteCloudHost, listRemoteCloudHosts, relayCloudFeatures } from './cloud-http.js';
 import { startRelayServer, type RelayServerHandle } from './server.js';
-
-type Sock = {
-  send(message: unknown): void;
-  waitFor(type: string, timeoutMs?: number): Promise<Record<string, unknown>>;
-  seen(type: string): Record<string, unknown>[];
-  closed: Promise<number>;
-  close(): void;
-};
-
-function connect(url: string): Promise<Sock> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
-    const all: Record<string, unknown>[] = [];
-    const waiters: Array<{ type: string; from: number; done: (m: Record<string, unknown>) => void }> = [];
-    let closedResolve: (code: number) => void = () => {};
-    const closed = new Promise<number>((r) => (closedResolve = r));
-    ws.on('close', (code) => closedResolve(code));
-    ws.on('message', (data) => {
-      const msg = JSON.parse(String(data)) as Record<string, unknown>;
-      all.push(msg);
-      for (const w of [...waiters]) {
-        if (msg.type === w.type) {
-          waiters.splice(waiters.indexOf(w), 1);
-          w.done(msg);
-        }
-      }
-    });
-    ws.on('error', reject);
-    ws.on('open', () => {
-      let cursor = 0;
-      resolve({
-        send: (message) => ws.send(JSON.stringify(message)),
-        waitFor: (type, timeoutMs = 3000) => {
-          const idx = all.findIndex((m, i) => i >= cursor && m.type === type);
-          if (idx >= 0) {
-            cursor = idx + 1;
-            return Promise.resolve(all[idx]!);
-          }
-          return new Promise((done, deny) => {
-            const timer = setTimeout(() => deny(new Error(`timed out waiting for ${type}`)), timeoutMs);
-            waiters.push({
-              type,
-              from: cursor,
-              done: (m) => {
-                clearTimeout(timer);
-                cursor = all.length;
-                done(m);
-              },
-            });
-          });
-        },
-        seen: (type) => all.filter((m) => m.type === type),
-        closed,
-        close: () => ws.close(),
-      });
-    });
-  });
-}
 
 describe('relay cloud devices (S1a)', () => {
   let dir: string;
@@ -100,12 +44,13 @@ describe('relay cloud devices (S1a)', () => {
   });
 
   async function enrolledHost(identity = generateSigningKeyPair()) {
-    const enrollment = await enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'My cloud' });
+    const ownerSecret = generateOwnerSecret();
+    const enrollment = await enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'My cloud', bootstrapKey: bootstrapKeyPair(ownerSecret).publicKey });
     const hostSecret = 'h'.repeat(40);
     const host = await open();
     host.send({ type: 'host_register', kind: 'cloud', deviceId: enrollment.deviceId, deviceLabel: 'x', hostSecret, identityKey: identity.publicKey, enrollToken: enrollment.enrollToken });
     await host.waitFor('registered');
-    return { host, identity, hostSecret, deviceId: enrollment.deviceId, enrollToken: enrollment.enrollToken };
+    return { host, identity, hostSecret, ownerSecret, deviceId: enrollment.deviceId, enrollToken: enrollment.enrollToken };
   }
 
   it('advertises device-kinds and enroll on /health', async () => {
@@ -116,10 +61,10 @@ describe('relay cloud devices (S1a)', () => {
     for (let i = 0; i < 3; i++) {
       expect(accounts.authorizeHost({ accountToken: macToken, deviceId: `mac-${i}`, deviceLabel: 'Mac', hostSecret: `s${i}` }).ok).toBe(true);
     }
-    await expect(enrollRemoteCloudHost({ accountToken: 'nope', origin, label: 'x' })).rejects.toThrow('sign in required');
+    await expect(enrollRemoteCloudHost({ accountToken: 'nope', origin, label: 'x', bootstrapKey: KEY })).rejects.toThrow('sign in required');
     const { deviceId, enrollToken, identity, hostSecret } = await enrolledHost();
     expect(accounts.listMacs(macToken)).toHaveLength(3);
-    await expect(enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'again' })).rejects.toThrow(/already has a cloud host/);
+    await expect(enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'again', bootstrapKey: KEY })).rejects.toThrow(/already has a cloud host/);
 
     // The token is spent: another secret cannot register with it.
     const thief = await open();
@@ -177,9 +122,8 @@ describe('relay cloud devices (S1a)', () => {
   });
 
   it('merges the revocation log by union and keeps the first owner-bound (check 22, relay half) (check 16, relay half)', async () => {
-    const { host, deviceId, identity } = await enrolledHost();
+    const { host, deviceId, identity, ownerSecret } = await enrolledHost();
     const owner = generateSigningKeyPair();
-    const ownerSecret = generateOwnerSecret();
     const bound = signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret, host: identity.publicKey, counter: 1, time: 1 });
     const mac = await open();
     mac.send({ type: 'cloud_attach', deviceId, accountToken: macToken });
@@ -217,10 +161,10 @@ describe('relay cloud devices (S1a)', () => {
   });
 
   it('stores only entries from the owner or an enrolled client (check 24, relay half)', async () => {
-    const { deviceId, identity } = await enrolledHost();
+    const { deviceId, identity, ownerSecret } = await enrolledHost();
     const owner = generateSigningKeyPair();
     const phone = generateSigningKeyPair();
-    const bound = signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret: generateOwnerSecret(), host: identity.publicKey, counter: 1, time: 1 });
+    const bound = signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret, host: identity.publicKey, counter: 1, time: 1 });
     const revoke = signLogEntry(phone.secretKey, { host: identity.publicKey, counter: 1, kind: 'revoke-secret', target: { secret: 'K', version: 1 }, time: 2 });
     const add = signLogEntry(owner.secretKey, { host: identity.publicKey, counter: 2, kind: 'add-client', target: { client: phone.publicKey, label: 'P' }, time: 3 });
     const mac = await open();
@@ -229,11 +173,26 @@ describe('relay cloud devices (S1a)', () => {
     // Before the owner exists, and before the phone is added, nothing else is stored.
     mac.send({ type: 'cloud_log_append', entries: [revoke] });
     expect((await mac.waitFor('cloud_log_ack')).refused).toEqual([{ id: revoke.id, reason: 'no owner' }]);
-    mac.send({ type: 'cloud_log_append', entries: [bound, revoke, add] });
-    expect((await mac.waitFor('cloud_log_ack')).refused).toEqual([{ id: revoke.id, reason: 'not enrolled' }]);
-    // The client retries from its outbox once the add-client is there.
-    mac.send({ type: 'cloud_log_append', entries: [revoke] });
-    expect((await mac.waitFor('cloud_log_ack')).accepted).toEqual([revoke.id]);
+    // A stranger's entry is refused even with the owner present.
+    const stranger = generateSigningKeyPair();
+    const junk = signLogEntry(stranger.secretKey, { host: identity.publicKey, counter: 1, kind: 'lock', target: {}, time: 2 });
+    // A batch is judged as a whole: the phone's revoke counts because its add-client comes with it.
+    mac.send({ type: 'cloud_log_append', entries: [bound, revoke, add, junk] });
+    const ack = await mac.waitFor('cloud_log_ack');
+    expect(ack.accepted).toEqual([bound.id, revoke.id, add.id]);
+    expect(ack.refused).toEqual([{ id: junk.id, reason: 'not enrolled' }]);
+    // The owner removes the phone, keeping its revoke: the phone's later entries are refused, K stays.
+    const remove = signLogEntry(owner.secretKey, { host: identity.publicKey, counter: 3, kind: 'remove-client', target: { client: phone.publicKey, upTo: 1, ids: [revoke.id] }, time: 4 });
+    mac.send({ type: 'cloud_log_append', entries: [remove] });
+    expect((await mac.waitFor('cloud_log_ack')).accepted).toEqual([remove.id]);
+    const late = [
+      signLogEntry(phone.secretKey, { host: identity.publicKey, counter: 2, kind: 'revoke-secret', target: { secret: 'J', version: 1 }, time: 5 }),
+      signLogEntry(phone.secretKey, { host: identity.publicKey, counter: 3, kind: 'lock', target: {}, time: 6 }),
+    ];
+    mac.send({ type: 'cloud_log_append', entries: late });
+    expect((await mac.waitFor('cloud_log_ack')).refused).toEqual(late.map((e) => ({ id: e.id, reason: 'device removed' })));
+    mac.send({ type: 'cloud_forget', lockId: late[1]!.id });
+    expect((await mac.waitFor('error')).message).toBe('lock entry not found');
   });
 
   it('keeps the longer host ledger copy', async () => {
@@ -250,9 +209,9 @@ describe('relay cloud devices (S1a)', () => {
   });
 
   it('forgets the cloud host on a valid lock, without the host (check 10, relay half) (check 11, relay half)', async () => {
-    const { host, deviceId, identity, hostSecret } = await enrolledHost();
+    const { host, deviceId, identity, hostSecret, ownerSecret } = await enrolledHost();
     const owner = generateSigningKeyPair();
-    const bound = signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret: generateOwnerSecret(), host: identity.publicKey, counter: 1, time: 1 });
+    const bound = signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret, host: identity.publicKey, counter: 1, time: 1 });
     const stranger = generateSigningKeyPair();
     const fakeLock = signLogEntry(stranger.secretKey, { host: identity.publicKey, counter: 1, kind: 'lock', target: {}, time: 2 });
     const lock = signLogEntry(owner.secretKey, { host: identity.publicKey, counter: 2, kind: 'lock', target: {}, time: 3 });
@@ -289,7 +248,7 @@ describe('relay cloud devices (S1a)', () => {
     expect(await host.closed).toBe(4003);
     expect(await listRemoteCloudHosts({ accountToken: macToken, origin })).toEqual([]);
     // A new deploy may enroll again.
-    await expect(enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'again' })).resolves.toHaveProperty('enrollToken');
+    await expect(enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'again', bootstrapKey: KEY })).resolves.toHaveProperty('enrollToken');
   });
 
   it('a client cannot reach the host before attaching (check 18, relay half)', async () => {

@@ -11,7 +11,19 @@ import {
 import type { RelayCloudStore } from './cloud-store.js';
 
 type LiveHost = { deviceId: string; accountId: string; socket: RemoteSocket };
-type Attachment = { deviceId: string; channel: string; socket: RemoteSocket };
+type Attachment = {
+  deviceId: string;
+  channel: string;
+  socket: RemoteSocket;
+  accountId: string;
+  /** What authorized it; checked again on every message and by the sweep. */
+  credentials: { accountToken?: string; sessionTokens?: string[] };
+};
+
+/** Store work per socket (append, list, attach, forget): at most this many per window. */
+const COSTLY_PER_WINDOW = 30;
+const WINDOW_MS = 10_000;
+const SWEEP_MS = 30_000;
 
 function send(socket: RemoteSocket, msg: CloudRelayMessage): void {
   try {
@@ -34,11 +46,24 @@ export class CloudRelayHub {
   private readonly hostBySocket = new Map<RemoteSocket, string>();
   private readonly attachments = new Map<RemoteSocket, Attachment>();
   private readonly channels = new Map<string, Attachment>();
+  private readonly costly = new Map<RemoteSocket, { start: number; n: number }>();
+  private readonly sweep: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly store: RelayCloudStore,
     private readonly opts: { onAuthorized?: (socket: RemoteSocket) => void; onLog?: (line: string) => void } = {},
-  ) {}
+  ) {
+    // An idle attachment whose credential was revoked is dropped too, not only on its next message.
+    this.sweep = setInterval(() => {
+      for (const row of [...this.attachments.values()]) this.authorized(row);
+      for (const deviceId of [...this.hosts.keys()]) if (!this.store.device(deviceId)) this.forgotten(deviceId, 'This cloud host was removed from the account.');
+    }, SWEEP_MS);
+    this.sweep.unref?.();
+  }
+
+  stop(): void {
+    clearInterval(this.sweep);
+  }
 
   /** True when `raw` was a cloud message (handled here), false to pass it on. */
   handle(socket: RemoteSocket, raw: string): boolean {
@@ -48,16 +73,52 @@ export class CloudRelayHub {
       send(socket, { type: 'error', message: 'invalid cloud message' });
       return true;
     }
-    if (msg.type === 'host_register') {
-      this.register(socket, msg);
-      return true;
+    try {
+      if (msg.type !== 'cloud_frame' && !this.allowCostly(socket)) {
+        send(socket, { type: 'error', message: 'too many cloud requests; slow down' });
+        return true;
+      }
+      if (msg.type === 'host_register') this.register(socket, msg);
+      else if (this.hostBySocket.has(socket)) this.fromHost(socket, msg as CloudHostMessage);
+      else this.fromClient(socket, msg as CloudClientMessage);
+    } catch (err) {
+      // A store failure (SQLite busy, disk) answers this socket and leaves the relay running.
+      this.opts.onLog?.(`cloud relay error: ${err instanceof Error ? err.message : String(err)}`);
+      send(socket, { type: 'error', message: 'cloud relay error' });
     }
-    if (this.hostBySocket.has(socket)) this.fromHost(socket, msg as CloudHostMessage);
-    else this.fromClient(socket, msg as CloudClientMessage);
     return true;
   }
 
+  private allowCostly(socket: RemoteSocket): boolean {
+    const now = Date.now();
+    const row = this.costly.get(socket);
+    if (!row || now - row.start > WINDOW_MS) {
+      this.costly.set(socket, { start: now, n: 1 });
+      return true;
+    }
+    row.n += 1;
+    return row.n <= COSTLY_PER_WINDOW;
+  }
+
+  /** The attachment's credential still names its account, and the device is still that account's. */
+  private authorized(row: Attachment): boolean {
+    const device = this.store.device(row.deviceId);
+    if (this.store.accountFor(row.credentials) === row.accountId && device?.accountId === row.accountId) return true;
+    this.drop(row, 'sign in required');
+    return false;
+  }
+
+  /** Remove a channel from routing for good and tell its client. */
+  private drop(row: Attachment, reason: string): void {
+    this.attachments.delete(row.socket);
+    this.channels.delete(row.channel);
+    send(row.socket, { type: 'cloud_closed', reason });
+    const host = this.hosts.get(row.deviceId);
+    if (host) send(host.socket, { type: 'cloud_close', channel: row.channel });
+  }
+
   detachSocket(socket: RemoteSocket): void {
+    this.costly.delete(socket);
     const deviceId = this.hostBySocket.get(socket);
     if (deviceId) {
       this.hostBySocket.delete(socket);
@@ -145,8 +206,12 @@ export class CloudRelayHub {
         return;
       }
       case 'cloud_close': {
+        // Closed means closed: the channel leaves routing, and its client attaches again for a new session.
         const row = this.channels.get(msg.channel);
-        if (row?.deviceId === deviceId) send(row.socket, { type: 'cloud_closed', reason: msg.reason || 'closed' });
+        if (row?.deviceId !== deviceId) return;
+        this.attachments.delete(row.socket);
+        this.channels.delete(row.channel);
+        send(row.socket, { type: 'cloud_closed', reason: msg.reason || 'closed' });
         return;
       }
       case 'cloud_log_fetch':
@@ -183,6 +248,7 @@ export class CloudRelayHub {
       send(socket, { type: 'error', message: 'attach to the cloud host first' });
       return;
     }
+    if (!this.authorized(attachment)) return;
     const host = this.hosts.get(attachment.deviceId);
     switch (msg.type) {
       case 'cloud_detach':
@@ -245,7 +311,8 @@ export class CloudRelayHub {
     }
     this.detachSocket(socket);
     const channel = randomBytes(12).toString('base64url');
-    const row: Attachment = { deviceId: device.deviceId, channel, socket };
+    const credentials = { ...(msg.accountToken ? { accountToken: msg.accountToken } : {}), ...(msg.sessionTokens ? { sessionTokens: msg.sessionTokens } : {}) };
+    const row: Attachment = { deviceId: device.deviceId, channel, socket, accountId, credentials };
     this.attachments.set(socket, row);
     this.channels.set(channel, row);
     this.opts.onAuthorized?.(socket);

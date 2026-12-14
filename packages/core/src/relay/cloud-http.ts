@@ -12,10 +12,15 @@ import type { RelayCloudStore } from './cloud-store.js';
  * - `GET /remote/cloud` → this account's cloud hosts (Settings → Remote).
  * - `POST /remote/cloud/forget` `{ deviceId }` → signs the cloud host out and
  *   drops the relay's copies (`sideboard cloud destroy`).
+ * - `POST /remote/cloud/bootstrap` `{ deviceId, bootstrapKey }` → `deploy --re-pair`
+ *   moves the owner-bound anchor, only before approval.
+ * Enrollment carries the owner secret's bootstrap public key: the anchor the
+ * relay checks every `owner-bound` against (§2.7).
  */
 export const REMOTE_CLOUD_PATH = '/remote/cloud';
 export const REMOTE_CLOUD_ENROLL_PATH = '/remote/cloud/enroll';
 export const REMOTE_CLOUD_FORGET_PATH = '/remote/cloud/forget';
+export const REMOTE_CLOUD_BOOTSTRAP_PATH = '/remote/cloud/bootstrap';
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -54,7 +59,7 @@ export async function handleRelayCloudHttp(opts: {
 }): Promise<boolean> {
   const method = opts.req.method ?? 'GET';
   const path = (opts.req.url ?? '/').split('?')[0];
-  if (path !== REMOTE_CLOUD_PATH && path !== REMOTE_CLOUD_ENROLL_PATH && path !== REMOTE_CLOUD_FORGET_PATH) return false;
+  if (![REMOTE_CLOUD_PATH, REMOTE_CLOUD_ENROLL_PATH, REMOTE_CLOUD_FORGET_PATH, REMOTE_CLOUD_BOOTSTRAP_PATH].includes(path)) return false;
   const token = bearerToken(opts.req);
   const accountId = opts.store.accountFor({ accountToken: token });
   if (!accountId) {
@@ -76,8 +81,19 @@ export async function handleRelayCloudHttp(opts: {
     sendJson(opts.res, 400, { ok: false, error: 'invalid request' });
     return true;
   }
+  // The credential may have been revoked while the body arrived: authorize again at the mutation.
+  const nowAccount = opts.store.accountFor({ accountToken: token });
+  if (nowAccount !== accountId) {
+    sendJson(opts.res, 401, { ok: false, error: 'sign in required' });
+    return true;
+  }
+  if (path === REMOTE_CLOUD_BOOTSTRAP_PATH) {
+    const result = opts.store.setBootstrapKey(token, typeof body.deviceId === 'string' ? body.deviceId.trim() : '', body.bootstrapKey);
+    sendJson(opts.res, result.ok ? 200 : 409, result.ok ? { ok: true } : { ok: false, error: result.message });
+    return true;
+  }
   if (path === REMOTE_CLOUD_ENROLL_PATH) {
-    const result = opts.store.enroll(token, body.label);
+    const result = opts.store.enroll(token, body.label, body.bootstrapKey);
     if (!result.ok) {
       sendJson(opts.res, 409, { ok: false, error: result.message });
       return true;
@@ -150,20 +166,36 @@ export async function listRemoteCloudHosts(opts: {
   return cloudRows(body.hosts);
 }
 
-/** `device_enroll` for a new cloud host. */
+/** `device_enroll` for a new cloud host, anchored to the owner secret's bootstrap key. */
 export async function enrollRemoteCloudHost(opts: {
   accountToken: string;
   origin: string;
   label: string;
+  bootstrapKey: string;
   fetchImpl?: typeof fetch;
 }): Promise<{ deviceId: string; enrollToken: string; expiresAt: number }> {
   const body = await cloudFetch(opts.fetchImpl, `${opts.origin.replace(/\/+$/, '')}${REMOTE_CLOUD_ENROLL_PATH}`, opts.accountToken, {
     label: opts.label,
+    bootstrapKey: opts.bootstrapKey,
   });
   if (typeof body.deviceId !== 'string' || typeof body.enrollToken !== 'string' || typeof body.expiresAt !== 'number') {
     throw new Error('The relay sent an incomplete enrollment.');
   }
   return { deviceId: body.deviceId, enrollToken: body.enrollToken, expiresAt: body.expiresAt };
+}
+
+/** `deploy --re-pair`: anchor owner-bound to the new owner secret (only before approval). */
+export async function setRemoteCloudBootstrap(opts: {
+  accountToken: string;
+  origin: string;
+  deviceId: string;
+  bootstrapKey: string;
+  fetchImpl?: typeof fetch;
+}): Promise<void> {
+  await cloudFetch(opts.fetchImpl, `${opts.origin.replace(/\/+$/, '')}${REMOTE_CLOUD_BOOTSTRAP_PATH}`, opts.accountToken, {
+    deviceId: opts.deviceId,
+    bootstrapKey: opts.bootstrapKey,
+  });
 }
 
 /** Sign the cloud host out of the relay and drop the relay's copies. */

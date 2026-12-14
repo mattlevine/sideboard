@@ -58,3 +58,25 @@ export function startRelaySocketPing(
   ws.on('error', stop);
   return stop;
 }
+
+/**
+ * Largest message a phone, Mac or cloud host may send on `/remote`. The
+ * phone's media cap (1.5 MB images, E2E and base64) fits well inside it;
+ * `ws`'s own default is 100 MiB.
+ */
+export const REMOTE_MAX_PAYLOAD = 8 * 1024 * 1024;
+/** A peer that stops reading is cut off once this much waits in its send queue. */
+export const REMOTE_MAX_BUFFERED = 32 * 1024 * 1024;
+
+/** Send without letting a slow reader grow the relay's memory. */
+export function boundedSend(
+  ws: { readyState: number; OPEN: number; bufferedAmount: number; send: (data: string) => void; terminate: () => void },
+  data: string,
+): void {
+  if (ws.readyState !== ws.OPEN) return;
+  if (ws.bufferedAmount > REMOTE_MAX_BUFFERED) {
+    ws.terminate();
+    return;
+  }
+  ws.send(data);
+}
