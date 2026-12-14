@@ -183,7 +183,7 @@ export function formatWorktreeDirective(
     '- When a test fails, say what it asserts and why. Change or delete its expectation only after a person confirms the new behavior; it may be the only record of the intent.',
     '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options instead of working around it.',
     '',
-    "Sideboard's workflow preferences (PR shape, branch names, review, where skills and notes live) are defaults: where this repo's agent instructions or the person differ, follow them. The Boundaries, the merge/post/deploy/image settings, and keeping full-display screenshots on the Mac still hold.",
+    "Sideboard's workflow preferences (PR shape, branch names, review, where skills and notes live) are defaults: where this repo's agent instructions or the person differ, follow them. The Boundaries, the merge, announce, comment, deploy, and image settings, and keeping full-display screenshots on the Mac still hold.",
     '',
     'Sharing the work:',
     forge.host,
@@ -195,11 +195,11 @@ export function formatWorktreeDirective(
   lines.push(
     '- Sideboard git buttons send short phrases ("Commit and push.", "Ready for review.", "Merge PR.", …) with their meaning attached — act on them without asking. A named goal includes the watch-fix-push playbook.',
   );
-  // One settings read for the post setting and computer use.
+  // One settings read for the announce setting and computer use.
   const settings = loadAppSettings();
   if (existsSync(join(worktree, '.claude/skills/announce-on-x/SKILL.md'))) {
-    // Follows the project's post setting, like the merge prompt; post.mjs enforces it.
-    lines.push(`- ${announceAfterMerge(resolveProjectOutboundPolicy('post', repo, settings), 'a merge')}`);
+    // Follows the project's announce setting (public posts), like the merge prompt; post.mjs enforces it.
+    lines.push(`- ${announceAfterMerge(resolveProjectOutboundPolicy('announce', repo, settings), 'a merge')}`);
   }
   lines.push(
     '',

@@ -12,15 +12,15 @@ import { postCommentThroughGate } from './github-tools.js';
 
 const json = (result: { content: Array<{ type: string; text: string }> }) => JSON.parse(result.content[0]!.text);
 
-describe('comment tools post through the post setting', () => {
+describe('comment tools post through the comment setting', () => {
   let home = '';
   let repo = '';
   let thread: Thread;
   const comment: CommentInput = { service: 'github', target: 'acme/app#3', pr: 3, repo: 'acme/app', body: 'LGTM' };
-  /** The post setting per project path. */
+  /** The comment setting per project path. */
   const settings = (posts: Record<string, OutboundPolicy>) =>
     ({
-      projects: Object.fromEntries(Object.entries(posts).map(([path, post]) => [path, { outbound: { post } }])),
+      projects: Object.fromEntries(Object.entries(posts).map(([path, comment]) => [path, { outbound: { comment } }])),
       defaults: {},
     }) as Pick<AppSettings, 'projects' | 'defaults'>;
   const call = (send: () => Promise<unknown>, posts: Record<string, OutboundPolicy> = {}, repoPath?: string) =>
@@ -81,6 +81,20 @@ describe('comment tools post through the post setting', () => {
     const send = vi.fn(async () => ({ ok: true }));
     expect(await call(send, { [repo]: 'allow' })).toEqual({ ok: true });
     expect(await call(send, { [repo]: 'never' })).toMatchObject({ posted: false, action: 'refuse', reason: expect.stringMatching(/Never/) });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows comment, not announce (public posts)', async () => {
+    const send = vi.fn(async () => ({ ok: true }));
+    const project = (outbound: Record<string, OutboundPolicy>) =>
+      ({ projects: { [repo]: { outbound } }, defaults: {} }) as unknown as Pick<AppSettings, 'projects' | 'defaults'>;
+    const run = (outbound: Record<string, OutboundPolicy>) =>
+      postCommentThroughGate(comment, send, { thread, settings: project(outbound), home }).then(json);
+    // X allowed, comments ask: the comment still asks.
+    expect(await run({ announce: 'allow', comment: 'ask' })).toMatchObject({ posted: false, action: 'ask' });
+    expect(await run({ announce: 'allow' })).toMatchObject({ posted: false, action: 'ask' });
+    // X asks, comments allowed: the comment sends.
+    expect(await run({ announce: 'ask', comment: 'allow' })).toEqual({ ok: true });
     expect(send).toHaveBeenCalledTimes(1);
   });
 

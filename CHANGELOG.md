@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Public posts and comments are separate autonomy settings.** Settings → Projects now has "Public posts (X)" for ship notes on X and "PR, issue and ticket comments" for comments on GitHub, Linear, and AbleTime, in place of one "Posts and comments". Your existing choice carries over to both, so nothing is allowed that wasn't before.
+
 ## [0.1.389] - 2026-12-13
 
 ### Added

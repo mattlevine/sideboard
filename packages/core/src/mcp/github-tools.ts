@@ -77,7 +77,7 @@ async function projectOf(path: string): Promise<string> {
 }
 
 /**
- * Post a PR or issue comment through the autonomy dial (the `post` setting;
+ * Post a PR or issue comment through the autonomy dial (the `comment` setting;
  * `commentGate` in `outbound-drafts.ts`). The setting is the strictest of the
  * calling chat's project and, when `repoPath` names one, the destination's
  * project, so Never on the destination wins over the caller's Allow. Allow
@@ -99,7 +99,7 @@ export async function postCommentThroughGate(
   const destination = opts.repoPath?.trim() || (projects.length ? '' : process.cwd());
   if (destination) projects.push(await projectOf(destination));
   const settings = opts.settings ?? loadAppSettings();
-  const policy = strictestOutboundPolicy(projects.map((project) => resolveProjectOutboundPolicy('post', project, settings)));
+  const policy = strictestOutboundPolicy(projects.map((project) => resolveProjectOutboundPolicy('comment', project, settings)));
   const gate = commentGate({ policy, comment, worktreePath: thread?.worktreePath, home: opts.home });
   if (gate.action !== 'send') return text({ posted: false, ...gate, next: COMMENT_NEXT[gate.action] });
   let sent: unknown;

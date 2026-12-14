@@ -1,11 +1,11 @@
 /**
  * Drafts waiting on the person's answer (the autonomy dial), one JSON file per
  * kind, shared with the skill script that sends it:
- * - post: `~/.sideboard/x-post-drafts.json`, `.claude/skills/announce-on-x/post.mjs`
+ * - post (the `announce` setting): `~/.sideboard/x-post-drafts.json`, `.claude/skills/announce-on-x/post.mjs`
  * - image: `~/.sideboard/image-drafts.json`, `.claude/skills/pr-images/upload.mjs`
  * - merge: `~/.sideboard/merge-drafts.json`, the `merge_gate` tool (`merge-gate.ts`)
  * - comment: `~/.sideboard/comment-drafts.json`, `commentGate` below, called by
- *   `github_comment`, `linear_comment`, and `abletime_comment` (the `post` setting);
+ *   `github_comment`, `linear_comment`, and `abletime_comment` (the `comment` setting);
  *   `~/.sideboard/comment-sends/<id>` is the claim on one approved send
  *
  * The script (or the gate) writes the draft and refuses under `ask` until the
@@ -326,7 +326,7 @@ export function finishCommentSend(id: string, sent: boolean, home?: string): voi
 }
 
 /**
- * Decide one PR or issue comment under the `post` setting, and under ask
+ * Decide one PR, issue, or ticket comment under the `comment` setting, and under ask
  * write the pending draft the Needs you row reads.
  *
  * - allow: send. never: refuse with the reason.
@@ -347,11 +347,11 @@ export function commentGate(input: {
   now?: Date;
 }): CommentGateResult {
   const { policy, comment } = input;
-  if (policy === 'allow') return { action: 'send', reason: 'Posting is set to Allow for this project.' };
+  if (policy === 'allow') return { action: 'send', reason: 'Comments are set to Allow for this project.' };
   if (policy === 'never') {
     return {
       action: 'refuse',
-      reason: 'Posting (PR and issue comments) is set to Never for this project. Do not post. Give the person the comment in chat.',
+      reason: 'Comments (PR, issue, and ticket) are set to Never for this project. Do not post. Give the person the comment in chat.',
     };
   }
   const body = comment.body.trim();
@@ -360,7 +360,7 @@ export function commentGate(input: {
   if (!root) {
     return {
       action: 'refuse',
-      reason: `Posting is set to Ask first for this project, and this chat has no worktree to hold a draft. Do not post. Show the person the exact comment and where it goes (${commentWhere(comment)}) in chat, and ask them to post it.`,
+      reason: `Comments are set to Ask first for this project, and this chat has no worktree to hold a draft. Do not post. Show the person the exact comment and where it goes (${commentWhere(comment)}) in chat, and ask them to post it.`,
     };
   }
   const path = outboundDraftsPath('comment', input.home);
@@ -395,7 +395,7 @@ export function commentGate(input: {
   }
   return {
     action: 'ask',
-    reason: 'Posting is set to Ask first for this project, and the person has not seen this comment.',
+    reason: 'Comments are set to Ask first for this project, and the person has not seen this comment.',
     draft: id,
     askUser: commentAskPayload(comment, id),
   };

@@ -4,7 +4,8 @@
  * Reads X_API_KEY, X_API_KEY_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET
  * from the environment. Never prints those values.
  *
- * Follows the project's post setting (Settings → Projects, the autonomy dial):
+ * Follows the project's announce setting (Settings → Projects → Public posts (X),
+ * the autonomy dial):
  * ask (default) posts only a draft the person approved with Post on Needs you,
  * allow posts, never records a skip. The setting, the draft file, and the gate
  * are in `scripts/outbound-gate.mjs`, shared with `pr-images/upload.mjs` and
@@ -131,8 +132,8 @@ export function shipNoteText(text) {
   return note;
 }
 
-/** The project's post setting. Unset = ask. */
-export const postPolicyFrom = (settings, projectPath) => outboundPolicyFrom(settings, projectPath, 'post');
+/** The project's announce setting (public posts). Unset = ask; a legacy `post` still counts. */
+export const announcePolicyFrom = (settings, projectPath) => outboundPolicyFrom(settings, projectPath, 'announce');
 
 /** Same id core matches on: PR, exact text, and image bytes. */
 export function postDraftId(pr, text, imageSha256) {
@@ -417,7 +418,7 @@ function prelude(command) {
     console.log(JSON.stringify({ ok: true, already: true, pr: Number(note.pr), ...prior }));
     return null;
   }
-  return { ...note, prior, ...readPolicy('post') };
+  return { ...note, prior, ...readPolicy('announce') };
 }
 
 function draftWithinLock() {
@@ -549,7 +550,7 @@ function status() {
 }
 
 function printPolicy() {
-  console.log(JSON.stringify({ ok: true, ...readPolicy('post') }));
+  console.log(JSON.stringify({ ok: true, ...readPolicy('announce') }));
 }
 
 async function printWhoami() {
