@@ -176,7 +176,7 @@ describe('revocation log', () => {
     for (const entry of later) expect(state.rejected.find((r) => r.id === entry.id)?.reason).toBe('device removed');
   });
 
-  it('revoke-connector is a revocation: from any enrolled client, never undone by a stale removal once applied (check 28, log level)', () => {
+  it('revoke-connector is a revocation: from any enrolled client, never undone by a stale removal once applied (check 31, log level)', () => {
     const s = stack();
     const phone = generateSigningKeyPair();
     const add = s.ownerSigns('add-client', { client: phone.publicKey, label: 'P' });

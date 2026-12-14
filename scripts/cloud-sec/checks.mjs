@@ -3,7 +3,7 @@
  * Self-hosted cloud security checks (docs/system/self-hosted-cloud.md §16).
  *
  * Runs the tests tagged `(check N…)` and prints one row for every S1 check,
- * 1 to 28. A check with no passing test fails the run, unless the slice being
+ * 1 to 34. A check with no passing test fails the run, unless the slice being
  * reported does not own it yet (`--slice s1a` reports rows S1b owns as
  * "not in this slice", and so on).
  *
@@ -32,7 +32,7 @@ const flag = (name) => {
 const outPath = flag('--out');
 const slice = flag('--slice') ?? 's1c';
 const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--out' && args[i - 1] !== '--slice');
-const targets = files.length > 0 ? files : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/remote/phone-cloud.test.ts'];
+const targets = files.length > 0 ? files : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
 
 /** Checks whose full proof needs more than one place; the row passes only with every half. */
 const HALVES = {
@@ -44,11 +44,15 @@ const HALVES = {
   22: ['host half', 'fly half'],
 };
 /** The slice that completes each check. Earlier slices report it as not theirs yet. */
-/** S1's checks: 1–24, plus 25–28 from the §19.1 addendum (journal, catch-up, outbox, log kinds). */
-const CHECKS = 28;
+/**
+ * S1's checks: 1–24, plus 25–34 from the §19.1 wire contract (#598): the
+ * journal, snapshot, reconnect order and audit chain, receipts, approvals,
+ * mixed versions, admission, the outbox without secrets (S1b), and relay
+ * evidence after forgetting (S1a).
+ */
+const CHECKS = 34;
 const OWNER = Object.fromEntries(Array.from({ length: CHECKS }, (_, i) => [i + 1, HALVES[i + 1] ? 's1c' : 's1b']));
-// R3's log kinds are relay and log logic only: S1a completes check 28.
-OWNER[28] = 's1a';
+OWNER[34] = 's1a';
 const ORDER = ['s1a', 's1b', 's1c'];
 const owned = (n) => ORDER.indexOf(slice) >= ORDER.indexOf(OWNER[n]);
 

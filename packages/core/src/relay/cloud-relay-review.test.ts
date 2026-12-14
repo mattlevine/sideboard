@@ -123,7 +123,7 @@ describe('relay cloud review fixes (S1a)', () => {
     expect((await mac.waitFor('cloud_forgotten')).deviceId).toBe(deviceId);
   });
 
-  it('stores revoke-connector and a later release’s kind from an enrolled client, and refuses a stranger’s (check 28)', async () => {
+  it('stores revoke-connector and a later release’s kind from an enrolled client, and refuses a stranger’s (check 31, relay half)', async () => {
     const { host, mac, identity, ownerSecret } = await enrolled();
     const owner = generateSigningKeyPair();
     const phone = generateSigningKeyPair();
