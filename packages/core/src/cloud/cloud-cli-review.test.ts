@@ -7,7 +7,7 @@ import { openJsonWithKey } from '../store/secure-file.js';
 import { deploy, OWNER_SECRET_ENV } from './cli/deploy.js';
 import { destroy, rotateVaultKey, status } from './cli/manage.js';
 import { FlyHttp, FlyHttpError } from './fly/fly-http.js';
-import { readMacCloudState } from './mac-state.js';
+import { readMacCloudState, updateMacCloudState } from './mac-state.js';
 import { MacCloudAgent } from './mac-agent.js';
 import { readStackConfig, writeStackConfig } from './stack-config.js';
 import { canary, until } from './testing/cloud-stack.js';
@@ -33,8 +33,9 @@ describe('sideboard cloud review fixes (S1c)', () => {
   const agents: MacCloudAgent[] = [];
   afterEach(async () => {
     for (const a of agents.splice(0)) a.stop();
-    await stack?.close();
+    const open = stack;
     stack = undefined as unknown as CliStack; // a later test without a stack must not close this one twice
+    await open?.close();
   });
 
   it('destroys only an app that is this stack’s, waits for Fly to finish, and keeps state to retry the relay (finding 1)', async () => {
@@ -148,9 +149,9 @@ describe('sideboard cloud review fixes (S1c)', () => {
     await expect(deploy(stack.deps, { waitForApprovalMs: 0 })).rejects.toThrow();
     const first = readMacCloudState(stack.dir).relay!;
     expect(first.enrollExpiresAt).toBeGreaterThan(Date.now());
-    // Eleven minutes later the token is spent for nothing: deploy enrolls again and the host registers with that.
-    const later = { ...stack.deps, now: () => Date.now() + 11 * 60_000 };
-    agents.push(await deployAndApprove(stack, [], later));
+    // The token's 10 minutes pass with no host: deploy enrolls again and the host registers with that.
+    updateMacCloudState((s) => ({ ...s, relay: { ...s.relay!, enrollExpiresAt: Date.now() - 1 } }), stack.dir);
+    agents.push(await deployAndApprove(stack));
     const second = readMacCloudState(stack.dir).relay!;
     expect(second.deviceId).not.toBe(first.deviceId);
     expect(stack.hosts[stack.hosts.length - 1]!.host.state.owner).toBeTruthy();
