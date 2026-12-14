@@ -7,6 +7,7 @@ Do not weaken these without an explicit human request.
 - Ready-for-review **land** (`confirm_land`) and **purge** are human-only. Not MCP write-confirm tools. No `--yes` on `land` in v1.
 - Orchestrators may tell a **worktree** agent to merge (`ask_git` / “Merge PR.”) **only when the user explicitly asked**. They never call host `mergePr` from the coordinator cwd, and they do not merge just because a PR looks ready. The worker's `merge_gate` enforces this under the project's merge setting (the autonomy dial, below).
 - **Wake orchestrator on CI / review-requested** (Settings → Advanced, off by default) queues an information-only note. It does not merge, start a fix, or replace a worktree’s own CI watch. An agent cannot flip that switch. Each workspace opts in separately.
+- **Orchestrators answer their workers' questions** (Settings → Agents, off by default) lets an orchestrator answer only its own workers' plain `ask_user` questions with `answer_ask`, through `Orchestrator.send` and never the person's send path, so `forPerson` questions and plan approval stay with the person.
 - Landing on `main` / `master` stays blocked **except cowboy threads** (Settings → Advanced → Cowboy mode, then New chat → ⋯ → Cowboy). Cowboy land is commit+push to the default branch in the project folder — still human-only `confirm_land`, no MCP write-confirm. Archive/purge must not delete that folder.
 
 ## The autonomy dial
