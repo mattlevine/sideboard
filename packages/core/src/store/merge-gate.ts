@@ -75,17 +75,24 @@ const LEAD = /^(?:(?:ok(?:ay)?|yes|please|then|just|go ahead and|can you|you can
 /** A list of PR numbers: "547", "#12", "547, 548", "547 and 548". */
 const NUMBER_LIST = String.raw`#?\d{1,6}(?:\s*(?:,|and|&)\s*#?\d{1,6})*`;
 /** What may follow the verb: a pull request, a number list, a PR link, or a pronoun. */
-const OBJECT = String.raw`(?:it|them|both|all|this(?:\s+one)?|that(?:\s+one)?|(?:the\s+|this\s+|that\s+|my\s+)?(?:prs?|pull\s+requests?)(?:\s+${NUMBER_LIST})?(?:\s+into\s+\S+)?|${NUMBER_LIST}|https?:\/\/\S+\/pulls?\/\d+\S*)`;
+const OBJECT = String.raw`(?:it|them(?:\s+all)?|both|all(?:\s+of\s+them)?|the\s+(?:others|rest|remaining\s+(?:ones|prs))|this(?:\s+one)?|that(?:\s+one)?|(?:the\s+|this\s+|that\s+|my\s+)?(?:prs?|pull\s+requests?)(?:\s+${NUMBER_LIST})?(?:\s+into\s+\S+)?|${NUMBER_LIST}|https?:\/\/\S+\/pulls?\/\d+\S*)`;
 /** What may close the instruction: "now", "please", or a condition ("when green", "after 3 reviews"). */
 const TAIL = String.raw`(?:\s+(?:now|please|too|for me|(?:when|once|after|if|as soon as|and|then)\b.*))?`;
 const INSTRUCTION = new RegExp(String.raw`^merge(?:\s+${OBJECT})?${TAIL}\s*[.!?;]?$`, 'i');
 
-/** Clauses: sentences, lines, and comma clauses that start with a word ("yes, merge 547"; not "547, 548"). */
+/**
+ * Clauses: sentences, lines, and comma clauses that start with a word ("yes,
+ * merge 547"; not "547, 548"). A later comma item splits at "and merge"
+ * ("cancel 571, keep 566 in draft and merge the others"); a sentence with no
+ * comma does not ("review and merge <link>" is one clause).
+ */
 function clauses(message: string): string[] {
-  return message
-    .split(/(?<=[.!?;])\s+|\n+|,\s*(?=[a-z])/i)
-    .map((c) => c.trim())
-    .filter(Boolean);
+  const out: string[] = [];
+  for (const sentence of message.split(/(?<=[.!?;])\s+|\n+/)) {
+    const items = sentence.split(/,\s*(?=[a-z])/i);
+    items.forEach((item, i) => out.push(...(i > 0 ? item.split(/\s+and\s+(?=merge\b)/i) : [item])));
+  }
+  return out.map((c) => c.trim()).filter(Boolean);
 }
 
 /** The PRs an instruction names: `#n`, `PR n`, `/pull/n`, or the number list right after the verb. */
@@ -234,9 +241,12 @@ function workerPrReadiness(pr: MergePr): 'ready' | 'failing' | 'pending' | 'no' 
 
 const time = (iso: string | undefined): number => Date.parse(iso ?? '') || 0;
 
+/** Grants saved before `grantedAt` lasted an hour. */
+const LEGACY_GRANT_MS = 60 * 60 * 1000;
+
 /** When the person made this grant. */
 function grantedAt(grant: MergeGrant): number {
-  return time(grant.grantedAt) || time(grant.expiresAt) - MERGE_GRANT_MS;
+  return time(grant.grantedAt) || time(grant.expiresAt) - LEGACY_GRANT_MS;
 }
 
 type GrantMatch = { grant: MergeGrant; wait?: 'failing' | 'pending' };
@@ -269,7 +279,8 @@ function findMergeGrant(
     const sameRepo = samePath(grant.repoPath, chat.repoPath);
     const above = chat.ancestors.includes(grant.chatId);
     if (named && (sameRepo || (above && grant.repoPath === GLOBAL_WORKSPACE_ID))) return { grant };
-    if (named || !above) continue;
+    // A worker's own PR only: not another PR it passes to merge_gate.
+    if (named || !above || chat.ownPr !== pr.number) continue;
     const readiness = workerPrReadiness(pr);
     if (readiness === 'ready') return { grant };
     if (readiness !== 'no') waiting ??= { grant, wait: readiness };
@@ -472,9 +483,10 @@ function grantResult(match: GrantMatch, chat: MergeGateChat, pr: MergePr): Merge
   if (match.wait === 'pending') {
     return {
       action: 'refuse',
-      reason: `The person asked to merge ${where}, but PR #${pr.number} is a draft and its CI has not finished. Wait for CI, then call merge_gate again.`,
+      reason: `The person asked to merge ${where}, but PR #${pr.number} is a draft and its CI has not finished (or a check was cancelled: re-run it). Wait for CI, then call merge_gate again.`,
     };
   }
   const draft = pr.isDraft ? ' It is a draft: mark it ready for review first (for example `gh pr ready`).' : '';
-  return { action: 'merge', reason: `The person asked to merge ${where}.${draft}` };
+  const pin = pr.headSha ? ` Merge head ${pr.headSha} only (on GitHub: \`gh pr merge --match-head-commit ${pr.headSha}\`).` : '';
+  return { action: 'merge', reason: `The person asked to merge ${where}.${draft}${pin}` };
 }

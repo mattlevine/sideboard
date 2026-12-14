@@ -56,6 +56,10 @@ describe('personMergeRequest', () => {
     ['merge after 3 reviews', []],
     ['You can just merge them, don\'t post to x', []],
     ['just merge it', []],
+    ['merge the others', []],
+    ['cancel 571, keep 566 in draft and merge the others', []],
+    ['ok, merge the rest', []],
+    ['merge them all', []],
   ])('%s asks to merge', (text, prs) => {
     expect(personMergeRequest(text)).toEqual({ prs });
   });
@@ -79,6 +83,9 @@ describe('personMergeRequest', () => {
     'Review the merge step in PR 12',
     'review and merge https://github.com/o/r/pull/12',
     'Is this merge-ready?',
+    'merge the others into one file',
+    'keep the others and merge sort them',
+    'fix the tests and merge the others into main',
     'wait on the merge until Monday',
   ])('%s does not', (text) => {
     expect(personMergeRequest(text)).toBeNull();
@@ -208,6 +215,28 @@ describe('mergeGate', () => {
     expect(gate({ chat: takenOver, pr: { ...PR, isDraft: true } }).action).toBe('merge');
     const peers: MergeGateChat = { id: 'w9', repoPath: '/repo/app', ancestors: ['peer-orch'], ownPr: 7 };
     expect(gate({ chat: peers }).action).toBe('ask');
+  });
+
+  it('a bare "merge" covers a worker’s own PR only, not another PR it passes to merge_gate', () => {
+    person({ id: 'orch' }, 'merge them');
+    expect(gate({ pr: { ...PR, number: 8 } }).action).toBe('ask');
+    expect(gate({ chat: { ...worker, ownPr: null } }).action).toBe('ask');
+    expect(gate()).toMatchObject({ action: 'merge', reason: expect.stringContaining('--match-head-commit aaa') });
+  });
+
+  it('a grant saved before grantedAt dates from its old one-hour length', () => {
+    const minutes = (m: number) => new Date(now.getTime() + m * 60_000);
+    const asked = gate({ chat: { ...worker, ancestors: [] } });
+    if (asked.action !== 'ask') throw new Error('expected ask');
+    const no = formatPlanQuestionAnswers(asked.askUser.questions, [{ questionIndex: 0, selected: ["Don't merge"] }]);
+    recordOutboundDraftAnswer(asked.askUser.questions, no, wt(), { home, now: minutes(-40) });
+    // Granted 30 minutes ago (one-hour grant), after the Don't merge 40 minutes ago: it wins.
+    const legacy = { chatId: 'orch', repoPath: null, prs: [], expiresAt: minutes(30).toISOString() };
+    writeFileSync(mergeGrantsPath(home), JSON.stringify({ grants: [legacy] }));
+    expect(gate().action).toBe('merge');
+    // Granted 50 minutes ago, before that Don't merge: it does not.
+    writeFileSync(mergeGrantsPath(home), JSON.stringify({ grants: [{ ...legacy, expiresAt: minutes(10).toISOString() }] }));
+    expect(gate().action).toBe('refuse');
   });
 
   it('Never and a later Don’t merge still win over a bare "merge"; an earlier Don’t merge does not', () => {

@@ -1294,6 +1294,8 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
     },
     async ({ ref, action }) => {
       try {
+        // Its orchestrator is archived: the caller takes the checkout over, as send_to_chat does (so a merge grant reaches it).
+        const takenOverFrom = takeOverFromArchived(orch.getThreads(true), callerOrchestratorId(), orch.getThread(ref)?.id ?? '', updateThread);
         const thread = await orch.askGit(ref, action);
         return mcpJson({
           id: thread.id,
@@ -1301,6 +1303,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
           queueLength: thread.queue.length,
           action,
           link: `sideboard://chat/${thread.id}`,
+          ...(takenOverFrom ? { takenOverFrom } : {}),
         });
       } catch (err) {
         const raw = err instanceof Error ? err.message : String(err);
