@@ -200,8 +200,8 @@ describe('phone orchestration chats', () => {
     const created = createPhoneChat('claude');
     updateThread(created.chat.id, {
       messages: [
-        { role: 'user', text: 'Phone\n\ncheck the board', ts: new Date().toISOString() },
-        { role: 'agent', text: 'Two agents are running.', ts: new Date().toISOString() },
+        { role: 'user', text: 'Phone\n\ncheck the board', ts: '2026-10-17T00:00:01.000Z' },
+        { role: 'agent', text: 'Two agents are running.', ts: '2026-10-17T00:00:02.000Z' },
       ],
     });
 
@@ -214,16 +214,16 @@ describe('phone orchestration chats', () => {
 
     const opened = openPhoneChat(created.chat.id);
     expect(opened?.messages).toEqual([
-      { role: 'user', text: 'check the board' },
-      { role: 'agent', text: 'Two agents are running.' },
+      { id: '2026-10-17T00:00:01.000Z', role: 'user', text: 'check the board' },
+      { id: '2026-10-17T00:00:02.000Z', role: 'agent', text: 'Two agents are running.' },
     ]);
 
     updateThread(created.chat.id, { status: 'running' });
     noteTurnLiveEvent(created.chat.id, { type: 'stdout', data: 'Still writing the latest reply' });
     expect(openPhoneChat(created.chat.id)?.messages).toEqual([
-      { role: 'user', text: 'check the board' },
-      { role: 'agent', text: 'Two agents are running.' },
-      { role: 'agent', text: 'Still writing the latest reply', streaming: true },
+      { id: '2026-10-17T00:00:01.000Z', role: 'user', text: 'check the board' },
+      { id: '2026-10-17T00:00:02.000Z', role: 'agent', text: 'Two agents are running.' },
+      { id: 'live', role: 'agent', text: 'Still writing the latest reply', streaming: true },
     ]);
     clearTurnLive(created.chat.id);
     expect(openPhoneChat(created.chat.id.slice(0, 8))?.chat.id).toBe(created.chat.id);

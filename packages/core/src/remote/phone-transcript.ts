@@ -13,6 +13,11 @@ export {
 import { phoneStreamFrame } from './phone-stream.js';
 
 export interface PhoneTranscriptMessage {
+  /**
+   * Stable across refreshes (the message's timestamp), so the phone keys a
+   * bubble by message, not by its place in the 40-message window.
+   */
+  id?: string;
   role: 'user' | 'agent';
   text: string;
   streaming?: boolean;
@@ -63,11 +68,22 @@ function withLiveTail(thread: Thread, messages: PhoneTranscriptMessage[]): Phone
   if (last?.role === 'agent' && last.text === text) {
     return last.streaming ? messages : [...messages.slice(0, -1), { ...last, streaming: true }];
   }
-  return [...messages, { role: 'agent', text, streaming: true }];
+  return [...messages, { id: 'live', role: 'agent', text, streaming: true }];
+}
+
+/** `ts` names a message. Two rows saved in the same millisecond get a suffix. */
+function messageIds(): (ts: string) => string {
+  const seen = new Map<string, number>();
+  return (ts) => {
+    const n = seen.get(ts) ?? 0;
+    seen.set(ts, n + 1);
+    return n ? `${ts}~${n}` : ts;
+  };
 }
 
 export function listPhoneMessages(thread: Thread): PhoneTranscriptMessage[] {
   const out: PhoneTranscriptMessage[] = [];
+  const idFor = messageIds();
   for (const message of thread.messages) {
     if (message.role !== 'user' && message.role !== 'agent') continue;
     // Desktop omits origin:'continue'. Match the text too when an older row has no origin.
@@ -85,6 +101,7 @@ export function listPhoneMessages(thread: Thread): PhoneTranscriptMessage[] {
       message.role === 'agent' ? toolImagePaths(message.parts, thread.worktreePath, message.text) : [];
     if (!text && apps.length === 0 && images.length === 0) continue;
     out.push({
+      id: idFor(message.ts),
       role: message.role,
       text,
       ...(apps.length ? { apps } : {}),
@@ -92,10 +109,10 @@ export function listPhoneMessages(thread: Thread): PhoneTranscriptMessage[] {
     });
   }
   const live = withLiveTail(thread, out);
-  for (const prompt of thread.queue) {
-    if (isHostContinuePrompt(prompt)) continue;
+  thread.queue.forEach((prompt, index) => {
+    if (isHostContinuePrompt(prompt)) return;
     const text = clip(phoneVisibleText('user', prompt), MESSAGE_LIMIT);
-    if (text) live.push({ role: 'user', text });
-  }
+    if (text) live.push({ id: `queue-${index}`, role: 'user', text });
+  });
   return live.slice(-TRANSCRIPT_LIMIT);
 }

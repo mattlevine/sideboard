@@ -154,11 +154,13 @@ const shared = {
     borderColor: border,
   },
   tr: { borderColor: border },
+  // Right-edge fade on a table that scrolls sideways. Matches the bubble behind it.
+  table_fade: { backgroundColor: bg },
 };
 
 export const agentMarkdown = StyleSheet.create(shared);
 
-export const userMarkdown = StyleSheet.create(shared);
+export const userMarkdown = StyleSheet.create({ ...shared, table_fade: { backgroundColor: elevated } });
 
 export const fileChip = {
   color: link,

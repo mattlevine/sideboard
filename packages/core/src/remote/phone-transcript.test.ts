@@ -90,7 +90,7 @@ describe('listPhoneMessages', () => {
     expect(rows[0]?.images).toBeUndefined();
     expect(rows[1]?.images).toEqual(['.context/cli/a.png']);
     // A reply with only a screenshot still shows on the phone.
-    expect(rows[2]).toEqual({ role: 'agent', text: '', images: ['shots/only.png'] });
+    expect(rows[2]).toEqual({ id: `${thread.createdAt}~2`, role: 'agent', text: '', images: ['shots/only.png'] });
   });
 
   it('omits host crash-continue prompts the desktop transcript hides', () => {
@@ -161,8 +161,44 @@ describe('listPhoneMessages', () => {
       ],
     };
     expect(listPhoneMessages(saved)).toEqual([
-      { role: 'user', text: 'roll' },
-      { role: 'agent', text: '', apps: [{ id: 'toolu_1', tool: 'mcp__dice__roll' }] },
+      { id: thread.createdAt, role: 'user', text: 'roll' },
+      { id: `${thread.createdAt}~1`, role: 'agent', text: '', apps: [{ id: 'toolu_1', tool: 'mcp__dice__roll' }] },
     ]);
+  });
+
+  it('gives each row a stable id: its timestamp, the live tail, and queued prompts', () => {
+    const thread = createEmptyThread({
+      title: 'Phone',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'thread/phone',
+      worktreePath: join(dataDir, 'wt'),
+      repoPath: join(dataDir, 'repo'),
+      agent: 'claude',
+    });
+    const saved = {
+      ...thread,
+      status: 'running' as const,
+      messages: [
+        { role: 'user' as const, text: 'Phone\n\nStatus', ts: '2026-12-14T07:18:30.492Z' },
+        { role: 'agent' as const, text: '| PR | State |\n|---|---|\n| #584 | Ready |', ts: '2026-12-14T07:19:06.260Z' },
+        { role: 'user' as const, text: 'Phone\n\nMerge', ts: '2026-12-14T14:47:27.258Z' },
+      ],
+      queue: ['Phone\n\nand deploy'],
+    };
+    writeThread(saved);
+    noteTurnLiveEvent(thread.id, { type: 'stdout', data: 'Merging #584 first.' });
+    const rows = listPhoneMessages(saved);
+    clearTurnLive(thread.id);
+    expect(rows.map((row) => row.id)).toEqual([
+      '2026-12-14T07:18:30.492Z',
+      '2026-12-14T07:19:06.260Z',
+      '2026-12-14T14:47:27.258Z',
+      'live',
+      'queue-0',
+    ]);
+    // Dropping the oldest row (the 40-message window sliding) keeps every other id.
+    const slid = listPhoneMessages({ ...saved, status: 'idle', queue: [], messages: saved.messages.slice(1) });
+    expect(slid.map((row) => row.id)).toEqual(['2026-12-14T07:19:06.260Z', '2026-12-14T14:47:27.258Z']);
   });
 });
