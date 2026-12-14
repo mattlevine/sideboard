@@ -39,6 +39,11 @@ Rejected alternatives:
 
 **How it compares with Orca's Cloud VM**, an experimental, per-provider `orca.yaml` recipe plus lifecycle scripts that the person writes. Here the stack is specified once in core, and a provider implements a few primitives (§12).
 
+**Addendum, proposed 2026-12-14** (§17–§19):
+- **AI assistants with the Mac off.** The cloud host serves its own MCP connector at its own `m-…` address through the edge, with TLS ending on the host. It is off by default. Consent and approvals go to the phone, and a cloud Lead comes later (§17, slice S3b).
+- **Information flow.** Each kind of state has one canonical home. The desktop catches up from an append-only journal on the cloud host with cursors, and the Lead gets a digest. Operations made offline wait in an outbox, except approvals, which are never resent (§18).
+- **Changes to S1** are listed in §19.
+
 **Security in one paragraph** (details in §2):
 - A compromised relay can deny service and see metadata. It cannot receive secrets or act on workspaces.
 - A prompt-injected agent reaches one repo and its own project's allowed keys, not the person's whole user account as on a Mac.
@@ -101,6 +106,18 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T8 | A lost phone or Mac keeps access | **S1** | Owner-signed client list; forgetting a device removes it at the cloud host |
 | T9 | The router sends one workspace's operations or launch env to another, or a workspace writes or reads data on the cloud host | **S2** | Every forwarded operation and env request is checked against the connection's machine and project. The cloud host stores no workspace data: there is no git or file endpoint on 8791, and recovery uses Fly volume snapshots, not a mirror (§7) |
 | T10 | A compromised image or dependency | **S5** (scan); **S1** (pinning) | Image digests pinned per release (S1); image and dependency scan before go-live (S5) |
+| T11 | A compromised or malicious assistant (or its vendor account) uses a valid grant | **S3b**; residue **accepted** | Scopes per grant (transcripts off by default), projects per grant, a daily create cap, the stack's `[limits]`, every call audited and attributed, revoke from the phone. **Accepted:** anything inside the granted scope, including asking agents to do harmful work in an allowed repo. The merge, post and destructive-tool gates still need the person |
+| T11b | Prompt injection through assistant input, steering an agent or asking it to exfiltrate | **S3b** (gates); **S4** (egress) | Assistant sends go through `Orchestrator.send` and grant nothing. Git-button phrases are not expanded. Approvals need a device signature. Exfiltration is bounded by the workspace's egress rules (§2.5) |
+| T11c | Token theft at the edge, or in transit | **S3b** | TLS ends in the cloud host's connector, and the edge sees ciphertext only (check). Tokens are opaque, resource-bound and hashed at rest, with 1-hour access tokens. **Accepted:** theft at the assistant's vendor; revoke is the containment |
+| T11d | The connector reaches the vault, or a tool leaks a secret | **S3b** | A separate uid and process, a fixed IPC surface, and no secret-bearing tool. A full tool sweep finds 0 canary hits |
+| T11e | A host rollback revives a revoked connector | **S3b** (design); **S5** (verify) | `revoke-connector` is a revocation-log kind, applied in hold before any request is served |
+| T11f | An assistant answers an ask or approves a merge for the person | **S3b** | Not possible: answers need an enrolled device's signature, and the connector has no answer tool |
+| T11g | The cloud host's public MCP address is a new inbound path to the stack's most trusted machine | **S3b**; **accepted** with the mitigations | Off by default. Outbound-dialed edge tunnel, so still no listener. #566's limits on unauthenticated endpoints. The connector runs in its own process and uid. Counted as a new surface in the S5 review |
+| T12 | A client acts on a stale view: it answers an ask already answered elsewhere, approves an outdated head, or sends to an archived chat | **S2** | The host checks, not the client's freshness. The first valid answer wins, approvals are bound to the head and the boot, and sends to archived chats are refused (§18.4) |
+| T12b | The relay drops, delays or reorders catch-up pages, or rewrites a cursor | **S1** | Cursors and pages travel inside the E2E channel with per-frame counters. A missing or reordered page closes the session, and resume restarts from the last applied `seq`. **Accepted:** delay, shown as "Last synced" |
+| T12c | An approval made while offline is delivered late, or after a host restart | **S1** | Approvals carry the boot nonce and expire after 10 minutes. The outbox never retransmits an approval past either (§18.3) |
+| T12d | Mac-local workspace data reaches the cloud host | **S2** | Never sent: local workspaces are not in any cloud operation or in the journal (S2 check 38) |
+| T12e | The journal exposes titles, previews and ask headers on the cloud host | **Accepted** | The same trust as the cloud host, which already holds the vault. Transcripts are never in the journal |
 
 ### 2.3 T1 Pairing in detail (S1)
 
@@ -422,7 +439,7 @@ flowchart LR
 
   subgraph External["Separate services (Sideboard-hosted by default, or self-hosted)"]
     Relay["Relay<br/>routes E2E ciphertext,<br/>never spawns anything"]
-    Edge["MCP edge (#578)<br/>not used in v1"]
+    Edge["MCP edge (#578)<br/>cloud connector from S3b"]
   end
 
   subgraph Stack["Your cloud: one stack.toml, one release (Fly custom private network)"]
@@ -443,6 +460,8 @@ flowchart LR
 
   Vendors["GitHub, Anthropic, OpenAI,<br/>MCP servers, registries"]
 
+  Asst["AI assistants<br/>(claude.ai, Duet, ChatGPT, dots)"] -- "HTTPS, TLS ends on the cloud host (S3b)" --> Edge
+  Edge -- "outbound tunnel from the cloud host" --> Router
   Mac <-- "E2E, pinned key" --> Relay
   Phone <-- "E2E" --> Relay
   Relay <-- "E2E" --> Router
@@ -484,7 +503,12 @@ The stack uses whichever relay this Mac uses (Settings → Remote). The relay on
 
 ### 5.2 MCP edge
 
-Not used in v1. Later, Dev previews or a workspace serving MCP over HTTP could use the edge's existing contract (`ws.` zone, after a Public Suffix List entry). Until then, a workspace's Dev port reaches the desktop as a port forward over E2E.
+From **S3b**, the cloud host uses the edge exactly as a Mac does (§17.1):
+- it holds one `m-…` name;
+- it dials out to the tunnel, and needs no listener;
+- TLS ends on the host, with a certificate it gets itself through ACME DNS-01 (the relay writes only that host's `_acme-challenge` TXT).
+
+The relay change is that a `cloud` device may hold an `mcp_hosts` row. Dev previews or a workspace serving MCP over HTTP could later use the `ws.` zone, after a Public Suffix List entry. Until then, a workspace's Dev port reaches the desktop as a port forward over E2E.
 
 ## 6. Credentials
 
@@ -699,6 +723,7 @@ Fly prices were read 2026-12-13 from [docs.fly.io/about/pricing](https://docs.fl
 | Kept workspace, stopped | 10 GB volume + ~3 GB rootfs | 1.95 |
 | Workspace machine, running | shared-cpu-4x 4 GB ≈ $26.78/mo | 0.0367/h |
 | Relay, edge | Outside the stack (Sideboard-hosted, or self-hosted separately) | 0 |
+| Assistants on the cloud host (S3b, optional) | Cloud host at shared-cpu-1x 512 MB instead of 256 MB, if S3b's measurement needs it | +1.50 |
 
 Idle means 3 kept, stopped workspaces. Active means 5 kept workspaces, 100 machine-hours a month and 20 GB of egress.
 
@@ -860,6 +885,14 @@ Checklist:
     - **The secret is never unset before the commit.** In the CLI's recorded calls, `fly secrets unset` always follows the relay's acknowledgement.
 23. **Revoke states.** With the cloud host frozen, a revoke from the phone shows "Recorded on the relay, waiting for your cloud host", never "Revoked". After unfreezing it shows "Revoked on your cloud host" with a valid host signature. With the relay also blocked, it shows "Not recorded yet, retrying".
 24. **A removed phone's new entries are rejected.** The Mac removes phone A after merging A's entries up to its counter n, which include a revocation of key K. Phone A then signs a new `revoke-secret`, a `lock` and an `add-client` (counters above n). All three are rejected and audited. K stays revoked.
+25. **Resume with a cursor (§18.2).** A client disconnects. The host appends 40 journal entries (log, audit, cards). The client reconnects with its cursor and receives exactly the 40 missing entries, in order, with none duplicated. With the journal truncated past the cursor in the test, it gets `snapshot-required`, takes the snapshot, and ends in the same state.
+26. **Catch-up inside E2E (T12b).** `mitm-relay.mjs` drops one catch-up page, and separately swaps two. Each closes the session. The next resume continues from the last applied `seq`, and the client's final state matches the host's.
+27. **Outbox and `sendId` (§18.3).**
+    - A state-changing operation sent while the relay is blocked waits in the outbox and shows "Queued until online".
+    - After reconnecting, it is retransmitted three times and applied **once**.
+    - An approval left in the outbox past its expiry, and another across a host restart (a new boot nonce), are dropped with the note and never reach the host: the host's audit has no entry for them.
+28. **Log kinds (R3).** The relay stores a `revoke-connector` entry signed by an enrolled client. It also stores an entry of a kind it does not know, signed by an enrolled client, and `computeLogState` ignores that kind. A stranger's entry of either kind is refused.
+
 
 ### S2 Workspace machines: isolation, least-privilege Fly token, caps (preview only)
 
@@ -922,6 +955,17 @@ Checklist:
 29. **Ambiguous or stuck starts keep their slot.** The fixture holds one machine in Fly's `starting` state, and a test double makes one `start` call time out after it was sent. Both reservations are kept until a Machines API read shows each machine's state. A third wake is refused while `max_running` is reached counting them.
 30. **Missing event history blocks leases.** The test double hides a machine's event history, or leaves a gap. The host renews no lease until usage is reconciled, so the running machines stop within 6 minutes. Once the events are back, it reconciles and renews.
 31. **WireGuard in an existing org.** A fixture stack in an org that already has an unrelated peer. `status` lists both peers without flagging the unrelated one as the stack's. Lock's checklist removes nothing automatically and asks the person to choose. The unrelated peer still connects afterwards. Blanket removal is offered only for the dedicated stack org.
+32. **The desktop catches up (§18.3).** The desktop is offline for 2 hours. Meanwhile the phone sends 3 prompts and answers 1 ask, and a cloud workspace finishes 4 turns. After reconnecting:
+    - the desktop's board matches the cloud host's within **10 s**;
+    - the answered ask is gone, with "Answered on your phone";
+    - the Lead's next digest has one line per owned chat, within the 12-line cap, with items past the cap still pending.
+33. **The snapshot path.** With the journal's low-water mark moved past the desktop's cursor, reconnecting takes `snapshot-required`, and the board and Needs you are correct.
+34. **Concurrent answers (§18.4).** The phone and the desktop answer the same ask within 1 s of each other. Exactly one answer is applied, and the other device shows "Already answered by …".
+35. **Sends from several places.** One `sendId` retransmitted three times runs once. Two different sends, from the phone and the desktop, both run, in the host's arrival order.
+36. **The cloud host dies (§18.5).** Destroy the cloud host's machine and volume on the fixture, then run `deploy --recover` with a new pairing. Every workspace machine is re-adopted, with its transcripts intact. Clients take the snapshot path. What was lost matches §18.5's table exactly.
+37. **Size limits (§18.6).** A catch-up of 10,000 entries uses frames of at most 256 KB and 500 entries. Transcript pages are at most 180 KB. No relay frame is over 1 MiB. While the Mac catches up, each phone operation on the same host still completes within **1 s**.
+38. **Local workspaces stay local (T12d).** A canary is placed in a Mac-local workspace's title, transcript and Needs you item. Searching every frame sent to the cloud host, and its volume, finds **0** hits.
+
 
 ### S3 The shared broker in the cloud host, with tool policy
 
@@ -941,6 +985,36 @@ Checklist:
    - the approving phone reconnects and attests.
 
    Re-presenting the spent approval is refused at every step, because the restored host has a new boot nonce. An approval that was still outstanding (approved but not used) before the restart is also refused. A fresh approval for the same call, signed with the new boot, runs once.
+
+### S3b Assistants on the cloud host (§17)
+
+PRs:
+- **Relay:** the `cloud` device kind may hold an `mcp_hosts` row, and an edge session for it.
+- **Cloud host:** the connector child (its own uid, the fixed IPC surface, ACME, the edge tunnel); the cloud tool profile and scopes; consent cards to every device; `revoke-connector`; Lock revoking every grant; journal attribution.
+- **Desktop:** `adopt_chat`, and "created while you were away" lines in the Lead's digest.
+- **Settings → Cloud → Assistants:** off by default, with the grant list and Revoke.
+
+Checklist (run on the local edge end-to-end test: `scripts/mcp-edge-local-e2e.sh` with Pebble, extended with a cloud host):
+1. **Steering a cloud workspace with the Mac off.** The Mac's desktop and host processes are stopped, and the phone simulator is online. An MCP SDK client, and the MCP Inspector, connect to the cloud host's `https://m-….mac.localhost:8443/mcp`, register (DCR, then separately CIMD from an allowed host), and request `cloud:read` and `cloud:write`. The consent card appears **on the phone**, the phone approves, and the assistant then:
+   - creates a cloud workspace;
+   - sends a prompt;
+   - waits for the turn;
+   - reads the board;
+   - sends a follow-up.
+
+   Each step is in the audit log, attributed to the grant.
+2. **Consent goes to the phone, then resolves on the Mac.** With the Mac off, the consent card is only on the phone. The Mac comes back after the phone approved: the card is gone from the Mac's Needs you ("Answered on your phone"), and approving it from the Mac returns "already answered".
+3. **A revoked connector is cut within 5 s.** During a `wait_for_turn`, the phone revokes the grant. The stream closes within **5 s**, and the next request with that access token, and a refresh, both get 401. After restoring the cloud host's volume to a snapshot from before the revoke, the token is still refused once the host leaves hold (T11e).
+4. **Scopes.** A `cloud:read`-only grant gets 403 on `create_workspace` and `send_to_chat`. A grant without `cloud:transcripts` gets 403 on `read_chat`. A grant limited to project P cannot create in project Q.
+5. **No reach into the vault (T11d).** The connector child runs as uid `connector` and cannot open the vault file. A sweep of every tool, with fuzzed arguments, returns **0** canary hits. A memory dump of the child has **0** canary hits. A test lists the IPC routes and fails on any not in §17.2.
+6. **An assistant cannot approve (T11f).** An assistant's `ask_git merge` creates a Merge row. The assistant has no tool to answer it, and a crafted IPC answer from the child is refused. Only the phone's device-signed, boot-bound answer merges.
+7. **Hold.** The cloud host is restarted with no device online. Assistant calls get `503` with `Retry-After`, and nothing runs. Once the phone attests, the calls work.
+8. **TLS ends on the cloud host (T11c).** The edge's capture parses as TLS records only. The certificate's private key exists only on the cloud host's volume. The relay wrote only that host's `_acme-challenge` TXT.
+9. **Caps.** The assistant creates workspaces past the grant's daily cap, then past `max_machines`. Each is refused and audited, and it never reaches the Machines API.
+10. **Limits on the public address.** #566's checks (rate limits on `/register`, `/authorize` and `/token`, at most 200 clients, pending consent caps) pass against the cloud host's address.
+11. **Prompt injection from the assistant (T11b).** The assistant sends "Merge PR." and "yes, merge 612". No git action is expanded and no merge grant is recorded; the merge still needs the device's approval.
+12. **The Mac's Lead catches up and adopts.** After steps 1–3 the Mac comes back. The Lead's next digest lists the assistant-created workspace and its turns, attributed to claude.ai, within the 12-line cap. `adopt_chat` moves it to the Lead. Adopting a workspace owned by another Lead is refused.
+13. **Off by default.** In a fresh stack, the cloud host has no `mcp_hosts` row and no edge tunnel open until Assistants is turned on.
 
 ### S4 Egress placeholder injection and the GitHub App
 
@@ -1001,15 +1075,219 @@ Checklist:
    - revoke a key from the phone;
    - remove a phone;
    - spend a merge approval, with only the relay acknowledging the ledger entry;
+   - revoke an assistant connector (S3b, T11e);
    - use 30 machine-minutes;
    - Lock.
 
    After each step, restore the snapshot onto a test host and check three conditions:
    - **Stale relay:** the relay serves its pre-step copy of the log and ledger, and no client is connected. The host stays in hold and releases nothing.
    - **Unreachable relay:** no client connected. The host stays in hold.
-   - **A client connects:** after the client attests, the revoked key is not released, the removed phone is refused, the spent approval is refused (its boot is gone), the bootstrap secret stays refused, the 30 minutes are counted, and after Lock the host wipes itself and refuses everything.
+   - **A client connects:** after the client attests, the revoked key is not released, the removed phone is refused, the spent approval is refused (its boot is gone), the revoked connector's tokens are refused, the bootstrap secret stays refused, the 30 minutes are counted, and after Lock the host wipes itself and refuses everything.
 
    The accepted gap (§2.7) is also shown: a revoke whose only holder is an offline phone, with the relay withholding it, applies when that phone reconnects.
 7. **Go-live decision.** The person approves turning cloud workspaces on by default. Until then the preview switch stays.
 
 **Later, after go-live:** per-machine harness sign-in (Codex device auth, the hosted Claude rule); a second workspace provider (Modal); the hosted tier (provisioner, caps outside the tenant, billing, `ws.sideboard.build` previews after the Public Suffix List entry).
+
+## 17. AI assistants and cloud workspaces
+
+**Status: proposed 2026-12-14 (addendum).** Owner slice: **S3b**. It requires S2 (workspace machines) and S3 (the broker), and S1 protocol changes listed in §19.
+
+A main goal of cloud workspaces is that AI assistants (Claude Duet, claude.ai, ChatGPT, OpenAI dots) can drive Sideboard while the Mac is off. Today they reach Sideboard through the remote MCP connector:
+- **#566:** MCP over HTTP with an OAuth 2.1 server on the host, the external tool profile, and consent in Needs you.
+- **#578:** a public address `m-<id>.<zone>` through the SNI edge. TLS ends on the device, and the edge sees only ciphertext.
+
+When the Mac sleeps, that connector is gone. This section moves the same connector onto the cloud host.
+
+### 17.1 The cloud host serves its own connector
+
+- **Its own public address.** The cloud host gets its own hostname, `m-<12 base32>.mac.<zone>`, from the relay's existing edge issuance. It is a second `mcp_hosts` row, keyed by the cloud device rather than a Mac, so it is never shared with a Mac. The edge contract is unchanged:
+  - the cloud host **dials out** to the edge tunnel, as a Mac does. It still has no listener, no Fly `[services]` and no public IP (§2.4);
+  - the edge routes by SNI and never decrypts;
+  - TLS ends in the cloud host's connector process, with a certificate it gets itself through ACME DNS-01. The relay writes only that host's `_acme-challenge` TXT record, as it does for Macs (`relay/edge-http.ts`).
+- **Same code as the Mac.** The cloud host runs the same child process the Mac runs: `mcp/http` (`connector-auth.ts`, `http-server.ts`, `edge-connector.ts`), serving the **external profile** over Streamable HTTP. Its OAuth 2.1 server keeps the Mac's rules:
+  - CIMD or DCR only from hosted assistants' hosts;
+  - PKCE S256;
+  - opaque tokens bound to `/mcp`, stored hashed;
+  - access tokens last 1 hour (`ACCESS_TTL_MS`) and refresh tokens 30 days (`REFRESH_TTL_MS`);
+  - #566's limits on unauthenticated endpoints, sessions and grants.
+- **Off by default.** Settings → Cloud → Assistants turns it on, and so does `sideboard cloud assistants on`, which is human-only. Turning it on adds a public endpoint to the stack's most trusted machine (T11g), so it is a deliberate choice.
+- **Two connectors, one per host.** An assistant can hold two connectors: "Sideboard (cloud)", always on, and "Sideboard (Mac)", on while the Mac is awake. Each serves only its own host's workspaces.
+  - The recommended setup registers only the cloud connector.
+  - The cloud connector does not proxy to the Mac in v1. That would let the cloud host drive the Mac, which is a trust inversion. See §17.6 for the later design.
+- **Process isolation from the vault.** The connector child runs as its own uid (`connector`) with no access to the vault file, its key or the Fly token. It reaches the cloud host process only through a fixed IPC surface (§17.2). No IPC reply carries a secret value: registered MCP servers and keys are named, never valued, as in `list_mcp_servers` today.
+
+### 17.2 The tools
+
+The cloud connector's external profile, with cloud workspaces only:
+
+| Tool | Scope | Notes |
+|---|---|---|
+| `read_board`, `list_workspaces`, `get_workspace` | `cloud:read` | Rows from the cloud host, including stopped workspaces (cached rows). No transcripts. |
+| `list_needs_you` | `cloud:read` | Headers only. An assistant can **see** an ask but cannot answer one (§17.4). |
+| `get_pr_status` | `cloud:read` | From the cloud host's PR and CI view (§18.1). |
+| `read_chat` | `cloud:transcripts` | A transcript tail with a cursor, at most 64 KB per call, fetched from the workspace host. Off unless the person grants this scope. |
+| `create_workspace` | `cloud:write` | In a project the person allowed for this grant. Counted against the grant's daily cap (Max orchestration threads) and the stack's `[limits]` (§2.4). |
+| `send_to_chat`, `stop_turn` | `cloud:write` | Goes through `Orchestrator.send`, so it **grants nothing** (§4): "merge" in assistant text is not a merge request. Each send carries a `sendId` (§18.3). |
+| `wait_for_turn` | `cloud:read` | The same 45 s bounded wait as the Mac's, so an edge tunnel never holds a long request. |
+| `ask_git`, `archive_workspace` | `cloud:write` | Merge, post and archive become Needs you rows for the person. Nothing runs on the assistant's word. |
+
+There are deliberately no tools for: secrets, Settings, the revocation log, Lock, connector grants, approving or answering asks, or the Mac's workspaces.
+
+The IPC surface between the connector child and the cloud host is exactly these operations. S3b's inventory test fails on any other.
+
+### 17.3 Where the Lead lives when the Mac is off
+
+- **v1 (S3b): there is no cloud Lead.** The Lead stays on the Mac. While the Mac is off, the **assistant is the coordinator**, through the tools above, and so is the person, on the phone. Cloud workspaces keep running, and every event is recorded in the cloud host's journal (§18.2).
+- **Ownership.** A workspace an assistant creates is owned by that **grant** (`owner = connector:<grant id>`, shown as "claude.ai (connector)"). A workspace the Mac's Lead creates stays owned by that Lead, as a cross-host reference `mac:<device id>/<chat id>`. An assistant can `send_to_chat` to any cloud workspace its scope allows. It never re-parents one.
+- **When the Mac comes back:**
+  - The Mac's Lead catches up through #584's "since your last turn" digest, fed by the journal (§18.3). Each line is attributed: "claude.ai created *fix-login* and ran 3 turns; last: PR #612 opened".
+  - The Lead, or the person, can **adopt** an assistant-owned workspace (`adopt_chat`), which moves its ownership to the Lead. Adoption is explicit and audited. It is refused when another orchestrator owns the workspace.
+  - Assistant-owned workspaces that are not adopted stay grouped under "Cloud: assistant" on the board.
+- **Later, after go-live: a cloud Lead.** An orchestrator chat that runs on a workspace machine, with the cloud host's Sideboard MCP. There is one **Lead lease** per person, held on the cloud host, and only the leaseholder can create or re-parent. When the Mac comes back, the person chooses who keeps the lease, and the other side gets a handoff digest. This is not part of S3b.
+
+### 17.4 Consent and approval with the Mac off
+
+- **New connectors.** `/authorize` shows its short code. The consent card goes to **every connected device** in Needs you, which is the phone when the Mac is off.
+  - Approving is a person's answer, signed by the device and bound to the host's boot nonce (§2.5), like every other approval. The grant created from it lasts until revoked (30-day refresh), not one boot.
+  - The card names the assistant (from its client metadata), the scopes (`cloud:read`, `cloud:transcripts`, `cloud:write`) and the projects allowed. The defaults are `cloud:read` plus `cloud:write`, on the projects the person ticks. Transcripts are off.
+- **Destructive actions.** Merge, post, image, archive, and `mcp-write` inside a workspace all stay Needs you rows, answered only with a device signature bound to the boot (§2.5). An assistant can create the row but never answer it.
+- **During hold** (after any host boot, §2.7), connector calls get `503` with `Retry-After` and the message "Your cloud host is waiting for one of your devices." Nothing runs until a device attests.
+- **Revoking a connector** works from the phone, the Mac, or Settings → Cloud → Assistants. It is a **`revoke-connector` entry in the revocation log** (§2.7), so a host rollback cannot bring the grant back. The cloud host drops the grant's tokens and closes its sessions on merge. Lock my cloud revokes every grant.
+
+### 17.5 Threats
+
+| ID | Threat | Owner | Requirement or reason accepted |
+|---|---|---|---|
+| T11 | A compromised or malicious assistant (or its vendor account) uses a valid grant | **S3b**; residue **accepted** | Scopes per grant (transcripts off by default), projects per grant, a daily create cap, the stack's `[limits]`, every call audited and attributed, revoke from the phone. **Accepted:** anything inside the granted scope, including asking agents to do harmful work in an allowed repo. The merge, post and destructive-tool gates still need the person |
+| T11b | Prompt injection through assistant input, steering an agent or asking it to exfiltrate | **S3b** (gates); **S4** (egress) | Assistant sends go through `Orchestrator.send` and grant nothing. Git-button phrases are not expanded. Approvals need a device signature. Exfiltration is bounded by the workspace's egress rules (§2.5) |
+| T11c | Token theft at the edge, or in transit | **S3b** | TLS ends in the cloud host's connector, and the edge sees ciphertext only (check). Tokens are opaque, resource-bound and hashed at rest, with 1-hour access tokens. **Accepted:** theft at the assistant's vendor; revoke is the containment |
+| T11d | The connector reaches the vault, or a tool leaks a secret | **S3b** | A separate uid and process, a fixed IPC surface, and no secret-bearing tool. A full tool sweep finds 0 canary hits |
+| T11e | A host rollback revives a revoked connector | **S3b** (design); **S5** (verify) | `revoke-connector` is a revocation-log kind, applied in hold before any request is served |
+| T11f | An assistant answers an ask or approves a merge for the person | **S3b** | Not possible: answers need an enrolled device's signature, and the connector has no answer tool |
+| T11g | The cloud host's public MCP address is a new inbound path to the stack's most trusted machine | **S3b**; **accepted** with the mitigations | Off by default. Outbound-dialed edge tunnel, so still no listener. #566's limits on unauthenticated endpoints. The connector runs in its own process and uid. Counted as a new surface in the S5 review |
+
+### 17.6 Later: one connector for the Mac and the cloud
+
+If one connector should also reach local workspaces when the Mac is awake, the direction must stay "the Mac pulls". The Mac, as an enrolled client, would fetch queued local-workspace requests from the cloud host and run them under its own connector-grant rules and consent. The cloud host would never push commands to the Mac. That is a later design, not part of S3b.
+
+## 18. Information flow between the cloud and the desktop, online and offline
+
+**Status: proposed 2026-12-14 (addendum).** Owners:
+- **S1** owns the protocol: the journal, cursors, resume, and the send outbox (§19).
+- **S2** owns workspace events and the desktop's catch-up.
+- **S3b** owns attribution of assistant actions.
+
+### 18.1 Where each kind of state lives
+
+"Canonical" means the copy that wins. Everything else is a cache that can be thrown away and rebuilt.
+
+| State | Canonical home | Cloud host holds | Desktop holds | While the desktop is offline | If the cloud host dies |
+|---|---|---|---|---|---|
+| **Mac-local workspaces** (all of their state) | The Mac | **Nothing**. Never sent. | Canonical | Unchanged; offline with the Mac | Unaffected |
+| **Cloud workspace status** (turn state, machine state) | The workspace host (turns); Fly (machine state) | The aggregated row: canonical for the board, rebuilt from both | Cached row | The phone and assistants read it from the cloud host | Rebuilt by `deploy --recover` (§18.5) from Fly's machine list and each workspace host |
+| **Transcripts** | The workspace volume (the workspace host's store) | Nothing at rest; passes pages through | Cached pages of chats it opened; the archived copy on archive | The phone fetches pages through the cloud host | Safe on workspace volumes |
+| **Needs you items** (asks, merge and outbound drafts, consent cards) | The workspace host for workspace items; the cloud host for its own (consent, approvals of the stack) | Every item's header and state, so stopped workspaces still show | Cached items | The phone answers; the item resolves on the host | Workspace items survive on volumes; the cloud host's own pending cards are lost and re-raised |
+| **Answers** | The host that owns the item; **first valid answer wins** | A record of who answered (device or Mac), and when | Cache | The phone's answer resolves it everywhere | Workspace answers survive; see the row above |
+| **PR and CI state** | GitHub | A polled view for cloud workspaces' PRs, as the Mac's GitHub watch does today | Its own view for local PRs; cloud PRs from the cloud host, with GitHub as fallback | Unchanged | Re-polled from GitHub |
+| **The board** | The union of each host's rows: the Mac for local rows, the cloud host for cloud rows | Cloud rows | Merged view, with a host badge | The phone shows cloud rows and, when it is reachable, the Mac's | Cloud rows rebuilt; see the second row |
+| **Plans** (`show_plan`, plan state per chat) | The workspace host | Header (title, step count) | Cache | Read through the cloud host | Safe on workspace volumes |
+| **Orchestration** (owner, parent, digests) | The owning side. A Mac Lead's ownership of a cloud workspace is stored on the workspace host as `mac:<device>/<chat>` | Turn events for every owner, in the journal | Its Lead's digest state (#584) | Events wait in the journal | Workspace-side ownership survives. Undelivered digest events are lost; the Lead re-reads workspace status |
+| **Audit, revocation log, host ledger** | As §2.7 | Canonical audit and ledger; a merged log | Copies (S1) | The phone pulls its copies | Rebuilt from the relay's and clients' copies, as §2.7 |
+| **Connector grants** (§17) | The cloud host | Grants, with token hashes | Read-only list | The phone approves and revokes | Lost; assistants consent again (§18.5) |
+
+### 18.2 The journal: one feed, with cursors
+
+- **The cloud host keeps an append-only event journal** on its volume. Each entry gets a strictly increasing `seq` for that host, which restarts at 1 only on a new host identity. Entry kinds:
+  - `row` (a workspace's row changed: its id and the new row);
+  - `turn` (a settled turn, in #584's event shape: completed, failed, canceled or asked, with a preview);
+  - `ask` and `ask-resolved` (with the answerer: which device, the Mac, or "expired");
+  - `pr` (state or checks changed);
+  - `plan`;
+  - `owner` (a create, an adopt, an archive);
+  - `send` (a message to a chat, with its origin: `mac`, `phone:<key id>` or `connector:<grant>`);
+  - `log` and `audit` (pointers to new revocation-log and audit entries).
+- **No transcripts in the journal**, only pointers. Transcripts are fetched per chat, by message cursor, through the cloud host from the workspace host (§18.4).
+- **Retention.** The journal keeps 14 days or 50,000 entries, whichever is larger. The **low-water mark** is the oldest `seq` still held.
+- **Cursors.** Each client keeps its own cursor, the last `seq` it applied. It sends it in `resume { cursor }` as the first operation of every session, inside the E2E channel, so the relay cannot see or change it.
+  - The host answers with pages of entries after the cursor, at most 256 KB or 500 entries per frame, until it is caught up.
+  - If the cursor is below the low-water mark, or belongs to another host identity, the host answers `snapshot-required`. The client then fetches the full set of rows and open Needs you items, and continues from the snapshot's `seq`.
+  - The host also records each client's last acknowledged `seq`. That is only for status ("your Mac last synced 3 h ago"); it never trims the journal early.
+
+### 18.3 The desktop going offline and catching up
+
+- **While the desktop is offline**, the phone talks to the cloud host directly through the relay (S1 already routes several clients per cloud host, #593). Assistants talk to it through the edge (§17). The cloud host never needs the Mac.
+- **When the desktop reconnects:**
+  1. It opens a session and sends `resume { cursor }`. Until it has caught up, the board shows "Catching up (n events)", with a `Last synced` time.
+  2. It applies the pages: rows update, `ask-resolved` removes Needs you items answered elsewhere ("Answered on your phone at 10:42: Merge"), and `owner` entries add assistant-created workspaces.
+  3. **The Lead's digest.** `turn`, `send`, `ask-resolved`, `pr` and `owner` entries for chats the Mac's Lead owns or hears about are fed into #584's orchestrator sync (`store/orchestrator-sync.ts`), as if they had settled locally. Each line names its origin ("from your phone", "from claude.ai"). They follow the digest's existing rules: at most 12 lines, and items past the cap stay pending for the next turn. Assistant-owned workspaces appear as "created while you were away" lines, so the Lead can adopt them (§17.3).
+  4. Open chats refetch only their tails, from their message cursor.
+- **The desktop going offline mid-operation.** Every client operation that changes something carries a `sendId` and sits in the client's **outbox** until the host acknowledges it. The outbox lives in S1's client library and is generalised from the revoke outbox in #594.
+  - **A send in flight** shows "Sending…", then "Queued until online" if there is no acknowledgement in 5 s. It is retransmitted on reconnect. The host deduplicates by `sendId`, as `remote/phone-send-ids.ts` does for the phone today, and the message runs once. It never shows "Sent" until acknowledged.
+  - **An approval in flight is never retransmitted after it expires or after a new boot.** Approvals carry the boot nonce and a 10-minute expiry (§2.5). If the desktop reconnects to a new boot, or after the expiry, the approval is dropped with the note "Your approval from 10:31 didn't reach your cloud host. Answer again." The ask shows again if it is still open.
+  - **A revoke in flight** shows the three states of §2.7.
+  - **Lock in flight:** the phone can Lock on its own.
+  - A **close or a crash** of the desktop keeps the outbox on disk (`~/.sideboard/cloud/outbox.json`, 0600). Approvals in it are dropped at the next start if they have expired.
+
+### 18.4 Conflicts
+
+- **Sends to one chat from several places** (the desktop, the phone, an assistant): the workspace host takes them in arrival order. A send during a running turn follows the same steer and queue rules as on the Mac. Duplicates are dropped by `sendId`.
+- **Answers to one ask:** the first valid, device-signed answer wins on the host that owns the ask. A later answer gets "Already answered by your phone at 10:42", and its device shows that instead of its own choice. Assistants cannot answer (§17.4).
+- **Archive or stop against a send:** archive wins, and later sends are refused with "archived".
+- **Ownership:** one owner per workspace. `adopt_chat` succeeds only from a connector grant or no owner to a Lead. A Lead cannot take a workspace from another Lead.
+- **Secrets:** the Mac remains the source for "Also in my cloud" items (§6.2). Revocations from any device merge by union (§2.7). There is no last-writer-wins on secrets.
+- **Stale views:** a client acting on an old view is protected by the host's checks, not by being up to date. An already-answered ask is refused. A merge approval is bound to the head and the boot (§2.5). A send to an archived chat is refused.
+
+### 18.5 If the cloud host dies
+
+`sideboard cloud deploy --recover` (human-only) creates a new cloud host, which means a new identity and a new pairing, and **re-adopts the existing workspace machines**. It finds them by the `sideboard-stack` label on the workspaces app, using a new workspaces-app token. It updates each machine's pinned host key and machine token in its `files`, then rebuilds rows from each workspace host.
+
+| Survives | Lost |
+|---|---|
+| Workspace machines, volumes, checkouts and transcripts | The journal. Clients re-snapshot (their cursors belong to another identity) |
+| Workspace-side Needs you items and answers | The cloud host's own pending cards (consent and stack approvals) |
+| PRs and CI, at GitHub | Connector grants. Assistants consent again |
+| Client copies of the log, ledger and audit, and the relay's copies (§2.7) | Vault items added only from the phone (Mac items are pushed again at the new approval) |
+| The Mac's cached rows and transcripts it viewed | Undelivered digest events (the Lead re-reads status); unacknowledged ledger tail |
+
+### 18.6 Size and bandwidth over the relay
+
+- The relay's WebSocket sets no `maxPayload` (`ws` defaults to 100 MiB), and the edge tunnel caps frames at 1 MiB. The limits this design sets are the binding ones:
+  - **journal pages:** at most 256 KB or 500 entries per frame;
+  - **transcript pages:** at most 180 KB per page (the `media` text cap);
+  - **images:** 1.5 MB (`remote/phone-media.ts`);
+  - **`read_chat` for assistants:** at most 64 KB per call, with a cursor;
+  - **a snapshot:** rows and open Needs you items only, never transcripts. At about 1 KB per row, 200 workspaces is about 200 KB.
+- **Catch-up after a long absence** pages the journal: 50,000 entries is about 100 frames. A desktop that is days behind past the low-water mark takes the snapshot path instead.
+- **Rate:** each client's catch-up is paced at 4 pages per second, so one Mac catching up cannot starve a phone session on the same host.
+- **Traffic estimate:** a few MB a day of journal and transcript pages per person. That is well under 1 GB a month of Fly egress, about $0.02.
+
+## 19. Impact of §17 and §18 on S1, and on cost
+
+### 19.1 S1 changes (route to the S1 worker now)
+
+These change wire formats or the client library, which the phone app also ships. Getting them into S1 avoids a phone release and a relay redeploy later. Checked against the S1 branches on 2026-12-14.
+
+| # | PR | Change | Why now |
+|---|---|---|---|
+| R1 | #594 (S1b) | **The journal, cursors and resume.** An append-only host journal (§18.2) with a strictly increasing `seq` and a low-water mark. A `resume { cursor }` operation as the first message of every session, answered with paged entries or `snapshot-required`. A per-client acknowledged `seq`. S1 fills the journal with what S1 has: `log`, `audit`, the stack's own `ask` and `ask-resolved` (the approval and consent cards), and `owner`. The audit pull, which today sends `since: 0` in `cloud/client/cloud-client.ts`, moves onto the cursor. | #594 defines the E2E frame protocol (`sideboard-cloud-e2e/v1`) and the shared client library. Adding resume after the phone ships changes both. |
+| R2 | #594 (S1b) | **A general outbox with `sendId`.** Generalise the client outbox (today `LogEntry[]` only, flushed to the relay) to every operation that changes state, each with a `sendId` the host deduplicates on. It is persisted on disk and acknowledged per operation. **Approvals are never retransmitted** after their expiry or a boot change: they are dropped with a note (§18.3). | The outbox and its states are in the client library the phone uses. |
+| R3 | #593 (S1a), #594 | **A `revoke-connector` log kind, and forward-compatible kinds.** Add `revoke-connector` (target: the connector grant id; any enrolled client may write it) to `LogKind` in `cloud/revocation-log.ts`. The relay's shape check (`KINDS`) rejects any other kind today. Also define the rule for unknown kinds: the relay stores an unknown kind when an enrolled client signed it, and `computeLogState` ignores kinds it does not know. | The relay deploys on its own schedule (§4.1). Without this, making connector revocation rollback-safe (T11e) needs a relay redeploy before S3b can ship. |
+| R4 | #594 (S1b) | **A `hold` signal for callers that are not devices.** The host exposes its hold state internally (`isHeld()`), so a later local service, such as the connector child, can answer `503` with `Retry-After`. | It is small, and it pins the semantics now. |
+
+### 19.2 Not S1 (later slices own these)
+
+- **An edge hostname for the cloud host.** `relay/edge-http.ts` issues `m-…` names for Mac devices only. S3b's relay PR lets the `cloud` device kind hold one `mcp_hosts` row. S1a's `cloud_devices` table already keeps a stable device id to use as that key, so nothing in S1 has to change.
+- **The connector child on the cloud host**, its uid, the IPC surface and ACME. S3b.
+- **Workspace events in the journal** (`row`, `turn`, `pr`, `plan`, `send`) and the desktop's catch-up UI. S2.
+- **Lock revoking connector grants.** S3b, which extends Lock's step 2.
+- **The cloud host's outbound reach.** No S1c change is needed: the host is outbound-only already, and the edge tunnel and ACME are outbound connections.
+
+### 19.3 Cost
+
+- **The cloud host may need 512 MB** once the connector child and the journal run: +$1.50 per person a month (shared-cpu-1x 512 MB is $3.69, against $2.19). S3b measures this. Without assistants, 256 MB stays the default.
+- **Edge and DNS:** $0 to the person on Sideboard's relay and edge. A self-hosted edge is outside the stack (§1), at $4.19 a month as before.
+- **Certificates:** Let's Encrypt, $0.
+- **Journal storage:** inside the 1 GB host volume (50,000 entries at about 1 KB each is about 50 MB).
+- **Relay and edge traffic:** under 1 GB a month per person, about $0.02.
+- **Delta:** $0 to $1.50 per person a month. With the 512 MB cloud host, idle is $9.69 and active $17.66 for one person (from $8.19 and $16.16).
