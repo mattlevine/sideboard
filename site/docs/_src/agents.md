@@ -38,18 +38,17 @@ That chat can also run a goal as a Sideboard orchestrator when you ask it to. It
 Register an MCP server once in **Settings → Connectors → MCP servers**, and every agent Sideboard starts in a workspace gets it: Claude Code, Codex, Cursor and OpenCode. Gemini CLI and Copilot CLI get local servers only. You don't have to repeat it in each harness's own config, and Sideboard never edits `~/.claude.json`, `~/.codex` or `~/.cursor`.
 
 - **Local (stdio):** a command, arguments and environment variables. Example: `npx` with `-y @modelcontextprotocol/server-everything`.
-- **Remote (Streamable HTTP):** a URL plus optional headers, such as `Authorization: Bearer …`.
+- **Remote (Streamable HTTP):** a URL, then **Connect** to sign in in your browser when the server uses OAuth, or optional headers such as `Authorization: Bearer …`.
 - **Scope:** **All projects**, or **This project only** for one registered project. A project's server never reaches another project's agents. If you remove that project, the server reaches nobody.
 - **Enabled:** turn a server off without deleting it.
 - **Test:** starts the server (or connects to it), lists its tools, and shows **Connected · N tools**, **Needs sign-in**, or **Failed** with the error.
+- **Connect:** signs Sideboard in to a remote server in your browser (OAuth, with PKCE). Sideboard keeps the token and refreshes it before it expires. If a refresh fails or you revoke access, the server shows **Needs sign-in** and **Needs you** offers **Reconnect**. **Disconnect** signs out.
 
-Environment and header values are encrypted on your Mac. They are never written to settings, never shown again, and never put on a command line. Agents get them when a turn starts. Your servers run alongside Sideboard's own MCP and never replace it, and the names `sideboard` and `brightsy` are reserved. Orchestrator chats don't load these servers. They can see the list, but never a value, with `list_mcp_servers`.
-
-Remote servers that need an OAuth sign-in aren't supported yet. For now, use a header token.
+Environment and header values, and sign-in tokens, are encrypted on your Mac. They are never written to settings, never shown again, and never put on a command line. Local servers get their environment when a turn starts. Remote servers never reach an agent directly: the agent talks to Sideboard on your Mac, with a key that works only for that turn and that chat's project, and Sideboard adds the token or header and forwards the call. Turning a server off, removing it, or moving it to another project takes effect on the next call. Your servers run alongside Sideboard's own MCP and never replace it, and the names `sideboard` and `brightsy` are reserved. Orchestrator chats don't load these servers. They can see the list, but never a value, with `list_mcp_servers`.
 
 **PostHog and Sentry** are registered MCP servers now (they used to be built-in connectors):
 
-- **PostHog:** Remote (HTTP), URL `https://mcp.posthog.com/mcp`, header `Authorization: Bearer phx_…` (a personal API key with the MCP Server preset).
-- **Sentry:** Local (stdio), command `npx`, arguments `-y @sentry/mcp-server`, env `SENTRY_ACCESS_TOKEN` (and `SENTRY_HOST` for self-hosted).
+- **PostHog:** Remote (HTTP), URL `https://mcp.posthog.com/mcp` (EU: `https://mcp-eu.posthog.com/mcp`), no headers, then **Connect**. A header `Authorization: Bearer phx_…` (a personal API key with the MCP Server preset) also works.
+- **Sentry:** Remote (HTTP), URL `https://mcp.sentry.dev/mcp`, then **Connect**. For self-hosted Sentry: Local (stdio), command `npx`, arguments `-y @sentry/mcp-server`, env `SENTRY_ACCESS_TOKEN` and `SENTRY_HOST`.
 
 See [Remote integrations](/docs/remote/) for Settings → Agents vs Git / Issues / Remote / Connectors.

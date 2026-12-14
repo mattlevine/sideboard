@@ -214,7 +214,7 @@ export const opencodeAdapter: AgentAdapter = {
     if (variant && /^(minimal|low|medium|high|max|xhigh)$/i.test(variant)) {
       args.push('--variant', variant);
     }
-    const hostEnv = await buildOpencodeHostEnv(thread);
+    const host = await buildOpencodeHostEnv(thread);
     return {
       file: resolveAgentExecutable('opencode'),
       args,
@@ -224,8 +224,9 @@ export const opencodeAdapter: AgentAdapter = {
       stdin: prompt,
       env: {
         OPENCODE_PERMISSION: mode.opencodePermission,
-        ...hostEnv,
+        ...host.env,
       },
+      onExit: host.end,
     };
   },
 

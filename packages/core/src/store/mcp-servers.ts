@@ -9,6 +9,8 @@
  * project server is owned by one registered repo path, the same owner rule
  * Settings → Environment uses (env-scope.ts): only that repo's agents get it,
  * and an orphaned owner reaches nobody.
+ * A remote server's OAuth sign-in: mcp-servers-oauth.ts. Agents never get a
+ * token or header value; remote servers reach them through the loopback proxy.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -18,6 +20,9 @@ import { profileRepoKey as repoKey } from './outbound-autonomy.js';
 import { appDataDir } from './paths.js';
 import { writePrivateFile } from './private-file.js';
 import { readSecureJson, writeSecureJson } from './secure-file.js';
+import { normalizeOAuth, normalizeOAuthSecrets, type McpServerOAuthSecrets, type McpServerOAuthState } from './mcp-servers-oauth.js';
+
+export type { McpServerOAuthSecrets, McpServerOAuthState } from './mcp-servers-oauth.js';
 
 export type McpServerTransport = 'stdio' | 'http';
 /** `all`: every project's workspace agents. `project`: agents of that registered repo only. */
@@ -54,6 +59,8 @@ export interface McpServerRecord {
    */
   secretsVersion?: string;
   status?: McpServerTestStatus;
+  /** Remote only: Connect's sign-in. */
+  oauth?: McpServerOAuthState;
 }
 
 /** A server ready to launch: values filled from the vault. */
@@ -87,8 +94,12 @@ export interface McpServerInput {
   headers?: McpServerSecretInput[];
 }
 
-type VaultEntry = { env?: Record<string, string>; headers?: Record<string, string> };
-type Vault = Record<string, VaultEntry>;
+type VaultEntry = {
+  env?: Record<string, string>;
+  headers?: Record<string, string>;
+  oauth?: McpServerOAuthSecrets; // only under an `<id>#oauth@<version>` key
+};
+export type Vault = Record<string, VaultEntry>;
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,48}$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -173,12 +184,14 @@ function normalizeRecord(raw: unknown): McpServerRecord | null {
   const extra = status ? { status } : {};
   if (r.transport === 'http') {
     const headerKeys = stringList(r.headerKeys);
+    const oauth = normalizeOAuth(r.oauth);
     return {
       ...base,
       transport: 'http',
       ...(typeof r.url === 'string' ? { url: r.url } : {}),
       ...(headerKeys ? { headerKeys } : {}),
       ...extra,
+      ...(oauth ? { oauth } : {}),
     };
   }
   const args = stringList(r.args);
@@ -211,19 +224,34 @@ export function listMcpServers(): McpServerRecord[] {
   return out;
 }
 
-function writeMcpServers(servers: McpServerRecord[]): McpServerRecord[] {
+const changeListeners = new Set<(servers: McpServerRecord[]) => void>();
+
+/** Called after every list write in this process (desktop main pushes it to the renderer). */
+export function onMcpServersChanged(listener: (servers: McpServerRecord[]) => void): () => void {
+  changeListeners.add(listener);
+  return () => changeListeners.delete(listener);
+}
+
+/** @internal The one list writer (also mcp-servers-oauth.ts). */
+export function writeMcpServers(servers: McpServerRecord[]): McpServerRecord[] {
   writePrivateFile(mcpServersPath(), `${JSON.stringify({ servers }, null, 2)}\n`);
+  // A listener never fails a write.
+  for (const listener of changeListeners) Promise.resolve(servers).then(listener).catch(() => {});
   return servers;
 }
 
-function readVault(): Vault {
+/** @internal Decrypted vault (also mcp-servers-oauth.ts). Never leaves the host process. */
+export function readVault(): Vault {
   const raw = readSecureJson<Record<string, unknown>>(mcpServerSecretsPath());
   const out: Vault = {};
   for (const [id, entry] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
-    const e = (entry ?? {}) as { env?: unknown; headers?: unknown };
+    const e = (entry ?? {}) as { env?: unknown; headers?: unknown; oauth?: unknown };
     const env = stringRecord(e.env);
     const headers = stringRecord(e.headers);
-    if (env || headers) out[id] = { ...(env ? { env } : {}), ...(headers ? { headers } : {}) };
+    const oauth = normalizeOAuthSecrets(e.oauth);
+    if (env || headers || oauth) {
+      out[id] = { ...(env ? { env } : {}), ...(headers ? { headers } : {}), ...(oauth ? { oauth } : {}) };
+    }
   }
   return out;
 }
@@ -234,11 +262,17 @@ const hasKeys = (s: McpServerRecord) => Boolean(s.envKeys || s.headerKeys);
 const vaultKey = (s: Pick<McpServerRecord, 'id' | 'secretsVersion'>) =>
   s.secretsVersion ? `${s.id}@${s.secretsVersion}` : s.id;
 
+/** The vault entry holding a record's OAuth tokens. */
+export const oauthVaultKey = (s: Pick<McpServerRecord, 'id' | 'oauth'>) =>
+  s.oauth ? `${s.id}#oauth@${s.oauth.version}` : null;
+
 /** Drop vault entries no current record points at (old versions, removed servers, failed saves). */
-function pruneVault(servers: McpServerRecord[]): void {
+export function pruneVault(servers: McpServerRecord[], vault: Vault = readVault()): void {
   try {
-    const vault = readVault();
-    const live = new Set(servers.filter(hasKeys).map(vaultKey));
+    const live = new Set([
+      ...servers.filter(hasKeys).map(vaultKey),
+      ...servers.map(oauthVaultKey).filter((k): k is string => k != null),
+    ]);
     const stale = Object.keys(vault).filter((key) => !live.has(key));
     if (stale.length === 0) return;
     for (const key of stale) delete vault[key];
@@ -324,11 +358,14 @@ export function saveMcpServer(input: McpServerInput): McpServerRecord[] {
   } else {
     const headers = mergeSecrets(input.headers, stored?.headers, HEADER_KEY_RE, 'header');
     secrets = headers ? { headers } : {};
+    const url = httpUrl(input.url);
     record = {
       ...base,
       transport: 'http',
-      url: httpUrl(input.url),
+      url,
       ...(headers ? { headerKeys: Object.keys(headers) } : {}),
+      // Tokens are issued for one resource: a new URL needs a new sign-in.
+      ...(previous?.oauth && previous.url === url ? { oauth: previous.oauth } : {}),
     };
   }
   const hasSecrets = Boolean(secrets.env || secrets.headers);
@@ -344,7 +381,7 @@ export function saveMcpServer(input: McpServerInput): McpServerRecord[] {
   }
   // Keep the last test result only when nothing that changes the launch moved.
   const launch = (r: McpServerRecord) =>
-    JSON.stringify({ ...r, status: undefined, enabled: true, secretsVersion: undefined });
+    JSON.stringify({ ...r, status: undefined, enabled: true, secretsVersion: undefined, oauth: undefined });
   if (previous?.status && sameSecrets && launch(previous) === launch(record)) {
     record.status = previous.status;
   }
@@ -364,7 +401,8 @@ export function setMcpServerEnabled(id: string, enabled: boolean): McpServerReco
  * the last status. A hash, so the vault values never leave this function.
  */
 export function mcpServerFingerprint(server: McpServerRecord, vault?: Vault): string {
-  const { status: _status, enabled: _enabled, ...launch } = server;
+  // A token refresh during a Test does not make its result stale.
+  const { status: _status, enabled: _enabled, oauth: _oauth, ...launch } = server;
   const secrets = hasKeys(server) ? (vault ?? readVault())[vaultKey(server)] ?? {} : {};
   return createHash('sha256').update(JSON.stringify([launch, secrets])).digest('hex');
 }
@@ -439,23 +477,4 @@ export function resolveMcpServersFor(
   return allowed.map((s) => resolveMcpServer(s, vault));
 }
 
-/** Replace every stored value in `text` with `***` (test errors, logs). */
-/**
- * Replace every stored value in `text` with `***` (test errors, logs), at any
- * length. Also the bare token of a `Bearer …` header and URL-encoded forms.
- * Longest first, so a value that contains another is replaced whole; plain
- * `split` / `join`, so no value is ever read as a pattern.
- */
-export function redactMcpSecrets(text: string, server: ResolvedMcpServer): string {
-  const values = new Set<string>();
-  for (const value of [...Object.values(server.env ?? {}), ...Object.values(server.headers ?? {})]) {
-    for (const v of [value, value.replace(/^Bearer\s+/i, '')]) {
-      if (!v) continue;
-      values.add(v);
-      values.add(encodeURIComponent(v));
-    }
-  }
-  let out = text;
-  for (const v of [...values].sort((a, b) => b.length - a.length)) out = out.split(v).join('***');
-  return out;
-}
+export { redactMcpSecrets, redactValues } from './mcp-redact.js';

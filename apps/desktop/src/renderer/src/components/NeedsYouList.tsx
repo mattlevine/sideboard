@@ -9,6 +9,8 @@ import { loadThreadDefaults } from '../lib/thread-defaults';
 import { OUTBOUND_DRAFT_ASKS, outboundDraftAskKind, type OutboundDraftKind } from '@sideboard/outbound-autonomy';
 import { useConnectorPending } from '../lib/connector-status';
 import { NeedsYouConnectors } from './AssistantsSettings';
+import { NeedsYouMcpSignIns } from './McpServersSettings';
+import { useMcpSignInsNeeded } from '../lib/mcp-servers-status';
 import { NeedsYouAsk } from './NeedsYouAsk';
 import { NeedsYouDraft } from './NeedsYouDraft';
 import { NeedsYouDecision } from './NeedsYouDecision';
@@ -125,6 +127,7 @@ export function NeedsYouList({
   const [openError, setOpenError] = useState<{ url: string; message: string } | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const connectorPending = useConnectorPending();
+  const mcpSignIns = useMcpSignInsNeeded();
   /** Chats blocked on you first ("Needs you now"), then reviews ("Can wait") — Linear's Priority split. */
   const keys = useMemo(
     () => [...rows.map((row) => row.thread.id), ...reviews.map((pr) => pr.url)],
@@ -159,7 +162,7 @@ export function NeedsYouList({
     return () => document.removeEventListener('keydown', onKey);
   });
   const settledEmpty =
-    reviewsReady && !reviewsError && rows.length === 0 && reviews.length === 0 && connectorPending.length === 0;
+    reviewsReady && !reviewsError && rows.length === 0 && reviews.length === 0 && connectorPending.length === 0 && mcpSignIns.length === 0;
 
   async function openReview(pr: NeedsYouReviewPr) {
     if (busyUrl) return;
@@ -219,6 +222,7 @@ export function NeedsYouList({
   return (
     <div className="board-body needs-you">
       <NeedsYouConnectors pending={connectorPending} />
+      <NeedsYouMcpSignIns servers={mcpSignIns} />
       <div className="needs-you-inbox" hidden={reviewsReady && !reviewsError && rows.length + reviews.length === 0}>
         <nav className="needs-you-index" aria-label="Waiting on you">
           {rows.length > 0 ? (

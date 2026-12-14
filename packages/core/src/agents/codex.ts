@@ -15,7 +15,7 @@ import {
 } from '../git/git-auth-mode.js';
 import { listAssignedLinearIssues } from './linear-list.js';
 import { writeCodexMcpSecretProfile } from './codex-mcp-profile.js';
-import { codexRegisteredMcpLaunch, registeredMcpServersForThread } from './registered-mcp.js';
+import { codexRegisteredMcpLaunch, registeredMcpLaunchForThread } from './registered-mcp.js';
 import {
   buildInjectedMcpServers,
   shouldInjectBrightsyMcp,
@@ -250,11 +250,10 @@ export const codexAdapter: AgentAdapter = {
       cwd: thread.worktreePath,
     });
     const writableRoots =
-      mode.codexSandbox === 'workspace-write'
-        ? await resolveCodexGitWritableRoots(thread.worktreePath)
-        : [];
+      mode.codexSandbox === 'workspace-write' ? await resolveCodexGitWritableRoots(thread.worktreePath) : [];
     const secretProfile = writeCodexMcpSecretProfile(injected);
-    const registered = codexRegisteredMcpLaunch(registeredMcpServersForThread(thread));
+    const launch = await registeredMcpLaunchForThread(thread);
+    const registered = codexRegisteredMcpLaunch(launch.servers);
     const effort = thread.effort?.trim() ?? '';
     const mcpOverrides = [
       // Worktree first try keeps plugins (Claude connectors); coordinators isolate. After a fatal
@@ -308,6 +307,7 @@ export const codexAdapter: AgentAdapter = {
       stdin: useStdin ? `${prompt}\n` : undefined,
       ...(secretProfile ? { cleanupDirs: [secretProfile.file] } : {}),
       env: registered.env, // Settings → Connectors MCP values (never argv)
+      onExit: launch.end,
     };
   },
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { argsForSave, joinMcpArgs, mcpStatusLabel, splitMcpArgs } from './mcp-server-args';
+import { argsForSave, joinMcpArgs, mcpSignInLabel, mcpStatusLabel, splitMcpArgs } from './mcp-server-args';
 
 describe('MCP server arguments field', () => {
   it('splits on whitespace and keeps quoted groups', () => {
@@ -36,5 +36,8 @@ describe('MCP server arguments field', () => {
     expect(mcpStatusLabel({ state: 'connected', tools: 1 })).toBe('Connected · 1 tool');
     expect(mcpStatusLabel({ state: 'connected', tools: 13 })).toBe('Connected · 13 tools');
     expect(mcpStatusLabel({ state: 'needs-auth' })).toBe('Needs sign-in');
+    expect(mcpSignInLabel(undefined)).toBe('Not signed in');
+    expect(mcpSignInLabel({ state: 'connected' })).toBe('Signed in');
+    expect(mcpSignInLabel({ state: 'needs-auth' })).toBe('Sign-in expired');
   });
 });

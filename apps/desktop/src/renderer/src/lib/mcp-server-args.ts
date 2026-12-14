@@ -59,6 +59,12 @@ export function mcpStatusLabel(
   return status.state === 'needs-auth' ? 'Needs sign-in' : 'Failed';
 }
 
+/** A remote server's sign-in line. */
+export function mcpSignInLabel(oauth: { state: 'connected' | 'needs-auth' } | undefined): string {
+  if (!oauth) return 'Not signed in';
+  return oauth.state === 'needs-auth' ? 'Sign-in expired' : 'Signed in';
+}
+
 /** A registered project path as core stores a server scope (no trailing slash). */
 export function repoKey(path: string): string {
   return path.trim().replace(/\/+$/, '');

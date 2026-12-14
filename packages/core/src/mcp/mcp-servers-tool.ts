@@ -8,13 +8,14 @@ import { checkRepoPath } from './repo-path.js';
 
 /**
  * Read-only view of Settings → Connectors → MCP servers for the orchestration
- * profile. Names, scope, enabled, and the last Test result. Never a value,
- * command line, or URL (either may carry a token).
+ * profile. Names, scope, enabled, the last Test result, and a remote server's
+ * OAuth sign-in state. Never a value, token, command line, or URL (either may
+ * carry a token).
  */
 export function registerMcpServersTool(server: McpServer): void {
   server.tool(
     'list_mcp_servers',
-    'MCP servers registered in Settings → Connectors: name, transport, scope, enabled, last Test. Workspace agents get those scoped to All projects or their project; orchestrators do not. No secrets.',
+    'MCP servers registered in Settings → Connectors: name, transport, scope, enabled, last Test, and OAuth sign-in (remote). Workspace agents get those scoped to All projects or their project (remote ones through Sideboard\'s proxy); orchestrators do not. needs-sign-in means a person must Connect again. No secrets.',
     {
       repoPath: z
         .string()
@@ -45,6 +46,16 @@ export function registerMcpServersTool(server: McpServer): void {
                 at: s.status.at,
               }
             : 'not tested',
+          ...(s.transport === 'http'
+            ? {
+                signIn: s.oauth
+                  ? {
+                      state: s.oauth.state === 'connected' ? 'connected' : 'needs-sign-in',
+                      ...(s.oauth.expiresAt ? { expiresAt: s.oauth.expiresAt } : {}),
+                    }
+                  : 'none',
+              }
+            : {}),
           ...(root !== undefined ? { reaches: mcpServerAllowedFor(s, root) } : {}),
         }));
         return mcpJson({
