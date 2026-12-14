@@ -865,7 +865,7 @@ interface WorkspacePool {                   // called by the cloud host, under [
 1. **The Linux host is the critical path** (roadmap 6.2).
 2. **Volumes are pinned to hardware.** Through S3 there are no snapshots, so a host failure loses unpushed work and unsynced chats on that volume. From S4 the latest idle-stop snapshot is the recovery (§7).
 3. **The cloud host is a single machine.** If it is down, cloud workspaces are unreachable and their MCP calls fail, though running turns continue.
-4. **256 MB may be too small** for the cloud host. Measure in S1.
+4. **256 MB may be too small** for the cloud host. Measured in S1b: 86 MiB after pairing and a push (S1, as built). Measure again when S3's broker lands.
 5. **Message size limits.**
    - The relay's WebSocket servers set no `maxPayload`, so `ws`'s default (100 MiB) applies. The edge's tunnel uses 1 MiB (`edge/server.ts`, `edge/tunnel-client.ts`).
    - The limits that bind a cloud workspace are the host protocol's own caps on the `media` op (`remote/phone-media.ts`): **1.5 MB per image** (larger images are re-encoded smaller) and **180 KB per text file** (truncated).
@@ -1000,6 +1000,21 @@ Checklist:
     - **Without any attachment:** after the `lock` has forgotten the device and every attachment has closed, a **fresh connection** carrying only the Mac's `accountToken` (and, separately, only a phone's `sessionTokens`) gets a challenge with the caller's `accountId`, and then the tombstone.
     - **Credential revoked mid-exchange:** the Mac is signed out, or the phone's session revoked, between the challenge and the evidence request. The request gets `forbidden`.
     - After 30 days the tombstone is gone.
+
+#### S1, as built (S1a relay, S1b cloud host)
+
+Where it lives and what the code decided, so later slices build on the same thing:
+
+- **Code.** `packages/core/src/cloud/`: `keys.ts`, `encoding.ts` (Ed25519 with domain-separated signatures, canonical JSON), `revocation-log.ts`, `host-ledger.ts`, `audit-log.ts`, `statements.ts` (host-signed `log-ack` and `lock-confirm`, client attestations), `channel.ts` (the E2E session), `host/` (the cloud host: `cloud-host.ts`, `host-admit.ts`, `host-ops.ts`, `host-store.ts`, `relay-link.ts`, `serve-cloud.ts`), `client/` (the client every device runs: `cloud-client.ts`, `client-flows.ts`, `approval-view.ts`; no Node APIs, so the phone imports it), `mac-state.ts` and `mac-agent.ts` (the owner Mac's state file and client role). The relay side is `packages/core/src/relay/cloud-*.ts`. The image is `apps/cloud-host` (the same `startCloudHostFromEnv` as `sideboard serve --cloud`). The desktop wires `MacCloudAgent` in `apps/desktop/src/main/cloud-client.ts`; the phone in `apps/mobile/phone-cloud*.ts`.
+- **What runs inside a session in S1.** The cloud operations only: `bind` and `bind-commit` (owner binding), then `status`, `sync` (log entries both ways, with a signed `log-ack`), `attest`, `audit`, `push` (owner only, never in hold) and `lock`. The existing host protocol (chats, workspaces) is forwarded through the same sessions from S2, when there are workspaces.
+- **Frames.** `hello` and `ready` are JSON in the clear; everything after is a `box` (ChaCha20-Poly1305) whose counter is in the AEAD nonce and associated data. The host's `ready` is signed by its identity key over the transcript, which includes its boot nonce; the client's `auth` is signed by its enrolled key, plus the owner proof in owner mode, and carries its whole log so a restored host learns its owner from the client as well as the relay.
+- **The owner Mac.** `state.json` (0600) holds what `deploy` learned (relay device, exec-read key, owner secret until the commit) and the client copy of the log, ledger head and audit log. The Mac's own signing key is in `client-key.json`, encrypted with the desktop vault key, not in `state.json`. `consumeOwnerSecret` refuses before the commit point.
+- **Phones join through the owner Mac.** "Add this phone" on the phone sends its cloud public key to the owner Mac over the existing phone ↔ Mac E2E channel (`remote/phone-cloud.ts`); the Mac signs `add-client` and answers with the cloud host key it pinned. No key crosses the relay in the clear, and only the owner signs.
+- **Re-pair.** While no owner is bound, the host accepts only the current owner secret's bootstrap key, so `deploy --re-pair` makes a binding made with the old secret count for nothing.
+- **Lock.** The client stores the `lock` entry on the relay, tells the host and waits up to 3 s, then asks the relay to forget the device. The host, whichever path brought the entry (the relay pushes new entries to it at once), wipes its vault, sends the signed `lock-confirm` to every live session, and stops answering. Measured locally: host-confirmed in well under a second; with the host SIGSTOPped, the relay-confirmed disconnect in about 3 s.
+- **A host restart mid-handshake** is waited for and retried by the client (up to three times), so a phone or Mac that opens a session while the host restarts does not fail.
+- **The image.** `node:22-bookworm-slim`, pinned by digest (T10); the process runs as uid 10001 with state on `/data` and has no listener. Measured in the S1b Docker e2e: 86 MiB resident after pairing and a push, so 256 MB is enough for S1 (§14, risk 4). Docker's embedded DNS listens on 127.0.0.11 inside a user-defined network's namespace; it is Docker's, not the host's, and the check counts only sockets owned by the host's uid.
+- **The checks.** `node scripts/cloud-sec/checks.mjs` runs every test tagged `(check N)` and prints the table for a PR; `scripts/cloud-sec/e2e.sh` adds the Docker run (CI job `cloud-sec`). The in-process checks freeze the host with a test hook that buffers relay messages, as SIGSTOP does to a live socket; the Docker run uses a real SIGSTOP. The "phone simulator" is the phone's own client library running under Node. Checks 5, 6, 8, 9, 19 and 22 have a Fly half (deploy output, Fly secrets, exec, `fly ips`, the CLI unset) that S1c owns.
 
 ### S2 Workspace machines: isolation, least-privilege Fly token, caps (preview only)
 

@@ -22,6 +22,7 @@ import {
 import { readPhoneChangePatch } from './phone-panes.js';
 import { dispatchPhoneWorkspace } from './phone-workspace-ops.js';
 import { dispatchPhonePermission, phonePermissionView } from './phone-permission.js';
+import { dispatchPhoneCloud } from './phone-cloud.js';
 import {
   archivePhoneChat,
   createPhoneChat,
@@ -529,6 +530,7 @@ export function handleRemoteInbound(
 ): void {
   const body = text.trim();
   if (dispatchPhonePermission(body, (reply) => emitControl(opts, reply))) return;
+  if (dispatchPhoneCloud(body, (reply) => emitControl(opts, reply))) return;
   const control = takePhoneControl(body);
   if (control) {
     if (control === 'invalid') {

@@ -1,0 +1,167 @@
+import { signOwnerBound, type LogEntry } from '../revocation-log.js';
+import { verifyHostStatement } from '../statements.js';
+import { revokeState, type LockResult, type RevokeState } from './client-state.js';
+import { CloudClient, CloudClientError } from './cloud-client.js';
+
+/**
+ * The person's actions, built on {@link CloudClient}
+ * (docs/system/self-hosted-cloud.md §2.3, §2.7, §6.2):
+ * approve (owner binding, then the one-time push), revoke, Lock my cloud,
+ * and adding or removing a client.
+ */
+
+export type PushItem = {
+  id: string;
+  project: string;
+  name: string;
+  kind: 'env' | 'cli' | 'connector' | 'mcp' | 'harness';
+  version: number;
+  value: string;
+  cloudOnly: boolean;
+};
+
+export type ApproveResult =
+  | { ok: true; ownerBound: LogEntry; stored: string[]; refused: { id: string; reason: string }[] }
+  | { ok: false; reason: 'claimed' | 'refused' | 'relay'; message: string };
+
+/**
+ * The deploying Mac's Approve (§2.7 owner binding):
+ * 1. the host checks the owner proof (already done in the open session) and
+ *    writes a provisional binding;
+ * 2. this Mac signs `owner-bound` and stores it on the relay: the commit point;
+ * 3. `onCommitted` runs (the Mac records the entry and the ack in state.json;
+ *    the CLI unsets the Fly secret only after this);
+ * 4. the host confirms the commit on the relay and binds;
+ * 5. this Mac attests (the host leaves hold) and pushes the chosen items once.
+ */
+export async function approveCloudHost(
+  client: CloudClient,
+  input: { ownerSecret: string; items: PushItem[]; onCommitted: (entry: LogEntry) => void },
+): Promise<ApproveResult> {
+  if (client.role !== 'binding') throw new CloudClientError('open an owner session first');
+  await client.request({ type: 'bind' }, ['bind-provisional']);
+  client.state.counter += 1;
+  const entry = signOwnerBound({
+    ownerSecretKey: client.device.secretKey,
+    ownerSecret: input.ownerSecret,
+    host: client.hostKey!,
+    counter: client.state.counter,
+    time: client.now(),
+  });
+  client.mergeLog([entry]);
+  client.state.outbox.push(entry);
+  const accepted = await client.flushOutbox();
+  if (!accepted.includes(entry.id)) {
+    client.state.outbox = client.state.outbox.filter((e) => e.id !== entry.id);
+    client.state.log = client.state.log.filter((e) => e.id !== entry.id);
+    client.state.localAudit.push({ time: client.now(), event: 'claimed-elsewhere', data: { host: client.hostKey } });
+    return { ok: false, reason: 'claimed', message: 'Your cloud host was claimed by another device' };
+  }
+  client.state.pinnedHostKey = client.hostKey;
+  input.onCommitted(entry);
+  const bound = await client.request({ type: 'bind-commit', entry }, ['bound', 'claimed']);
+  if (bound.type === 'claimed') return { ok: false, reason: 'claimed', message: 'Your cloud host was claimed by another device' };
+  client.role = 'owner';
+  await client.attest();
+  if (input.items.length === 0) return { ok: true, ownerBound: entry, stored: [], refused: [] };
+  const pushed = await pushSecrets(client, input.items);
+  return { ok: true, ownerBound: entry, ...pushed };
+}
+
+/**
+ * Connect (if needed), open a session, send the outbox, sync, and attest
+ * freshness when the host is in hold. A connected device does this on its
+ * own, with no tap, so a restarted host resumes as soon as one is online.
+ */
+export async function resumeSession(client: CloudClient): Promise<{ hold: boolean }> {
+  if (!client.attached) await client.connect();
+  await client.flushOutbox();
+  if (!client.role) await client.openSession();
+  await client.sync();
+  if (client.hold) await client.attest();
+  return { hold: client.hold };
+}
+
+export async function pushSecrets(
+  client: CloudClient,
+  items: PushItem[],
+): Promise<{ stored: string[]; refused: { id: string; reason: string }[] }> {
+  const reply = await client.request({ type: 'push', items }, ['pushed']);
+  return {
+    stored: Array.isArray(reply.stored) ? (reply.stored as string[]) : [],
+    refused: Array.isArray(reply.refused) ? (reply.refused as { id: string; reason: string }[]) : [],
+  };
+}
+
+/**
+ * Revoke one secret version. The entry is kept on this device, sent to the
+ * relay, and sent to the host when a session is open. The returned state is
+ * one of three, never merged.
+ */
+export async function revokeSecret(
+  client: CloudClient,
+  secret: string,
+  version: number,
+  opts: { hostTimeoutMs?: number } = {},
+): Promise<{ entry: LogEntry; state: RevokeState }> {
+  const entry = client.sign('revoke-secret', { secret, version });
+  await client.flushOutbox();
+  if (client.role) {
+    try {
+      await client.sync(opts.hostTimeoutMs ?? 4000);
+    } catch {
+      // The host did not answer; the relay copy reaches it when it does.
+    }
+  }
+  return { entry, state: revokeState(client.state, entry.id) };
+}
+
+/**
+ * Lock my cloud (§2.7). Order: the `lock` entry is kept here and stored on the
+ * relay; the host is told (it wipes, confirms and stops answering); then the
+ * relay forgets the cloud device, which works even when the host does not
+ * cooperate. The two results are reported separately.
+ */
+export async function lockCloud(client: CloudClient, opts: { hostWaitMs?: number } = {}): Promise<LockResult> {
+  const started = client.now();
+  const entry = client.sign('lock', {});
+  await client.flushOutbox(2000);
+  if (client.role && !client.lockStatement) {
+    try {
+      // The host may confirm by itself (it merged the relay copy) or answer this.
+      const reply = await client.request({ type: 'lock', entry }, ['lock-confirmed'], opts.hostWaitMs ?? 3000);
+      if (!client.lockStatement && client.hostKey) {
+        const statement = verifyHostStatement(client.hostKey, reply.statement);
+        if (statement?.kind === 'lock-confirm' && statement.lockIds.includes(entry.id)) client.lockStatement = statement;
+      }
+    } catch {
+      // Not confirmed in time: report it as such.
+    }
+  }
+  const relayDisconnect = await client.forget(entry.id);
+  const result: LockResult = { relayDisconnect, hostConfirmed: client.lockStatement !== null, elapsedMs: client.now() - started };
+  client.state.localAudit.push({ time: client.now(), event: 'lock', data: { ...result, lockId: entry.id } });
+  client.state.relayAcked = [...new Set([...client.state.relayAcked, ...(relayDisconnect ? [entry.id] : [])])];
+  return result;
+}
+
+/** The owner adds a phone (or another Mac) by signing its key. */
+export async function addClient(client: CloudClient, publicKey: string, label: string): Promise<LogEntry> {
+  const entry = client.sign('add-client', { client: publicKey, label });
+  await client.flushOutbox();
+  if (client.role) await client.sync();
+  return entry;
+}
+
+/**
+ * Remove a client. The entry lists that device's entries this device has
+ * merged; any other entry it signs, whatever its counter, will not count.
+ */
+export async function removeClient(client: CloudClient, publicKey: string): Promise<LogEntry> {
+  const theirs = client.state.log.filter((e) => e.device === publicKey);
+  const upTo = theirs.reduce((max, e) => Math.max(max, e.counter), 0);
+  const entry = client.sign('remove-client', { client: publicKey, upTo, ids: theirs.map((e) => e.id) });
+  await client.flushOutbox();
+  if (client.role) await client.sync();
+  return entry;
+}

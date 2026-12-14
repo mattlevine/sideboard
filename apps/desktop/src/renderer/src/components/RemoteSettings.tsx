@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useCloudStatus } from '../lib/cloud-status';
 import type { CloudHostRow, PublicAppSettings, RelayAccountProvider, RemoteAccountMac, RemoteHostStatus } from '@sideboard-ai/core';
 import { AssistantsSettings } from './AssistantsSettings';
 import { CursorMark, EntireMark, GitHubMark } from './GitHostMarks';
@@ -32,6 +33,8 @@ export function RemoteSettings({
   const [macsLoaded, setMacsLoaded] = useState(false);
   const [macsFailed, setMacsFailed] = useState(false);
   const [cloudHosts, setCloudHosts] = useState<CloudHostRow[]>([]);
+  const cloud = useCloudStatus();
+  const [locking, setLocking] = useState(false);
   const [forgettingId, setForgettingId] = useState<string | null>(null);
   const signedIn = Boolean(settings.integrations.hasRemoteAccount);
 
@@ -140,6 +143,22 @@ export function RemoteSettings({
       setError(errorText(err));
     } finally {
       setSigningIn(null);
+    }
+  }
+
+  async function lockCloud() {
+    const ok = window.confirm(
+      'Lock my cloud? Your cloud host stops every workspace, deletes its vault, and stops answering. The relay forgets it. This is final: recovery is destroy and a new deploy.',
+    );
+    if (!ok) return;
+    setLocking(true);
+    try {
+      await window.sideboard.lockMyCloud();
+      setCloudHosts(await window.sideboard.listRemoteCloudHosts());
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setLocking(false);
     }
   }
 
@@ -371,10 +390,22 @@ export function RemoteSettings({
                           : 'Waiting for approval on the Mac that deployed it'}
                       </span>
                     </span>
+                    {cloud?.deviceId === host.deviceId && host.ownerBound ? (
+                      <button type="button" disabled={locking} onClick={() => void lockCloud()}>
+                        {locking ? 'Locking…' : 'Lock my cloud'}
+                      </button>
+                    ) : null}
                   </div>
                 ))}
               </div>
             </>
+          ) : null}
+          {cloud?.lock ? (
+            <div className="settings-hint" role="status">
+              {cloud.lock.text.map((line) => (
+                <div key={line}>{line}</div>
+              ))}
+            </div>
           ) : null}
         </div>
       ) : null}

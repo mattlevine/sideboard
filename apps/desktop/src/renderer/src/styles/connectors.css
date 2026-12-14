@@ -50,3 +50,21 @@
 .needs-you-inbox[hidden] {
   display: none;
 }
+
+/* Approve your cloud host: the items to send once, under the codes. */
+.cloud-approve {
+  align-items: flex-start;
+}
+
+.cloud-approve-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.cloud-approve-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

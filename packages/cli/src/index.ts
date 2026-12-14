@@ -699,7 +699,9 @@ async function main(): Promise<void> {
     .command('serve')
     .description('Keep automations and the phone relay running after the desktop window quits')
     .option('--lan', 'Also listen on this Mac so the phone can use ws://<lan-ip>:<port>/remote')
-    .action(async (opts: { lan?: boolean }) => {
+    .option('--cloud', 'Run as a self-hosted cloud host (Linux; configured by sideboard cloud deploy)')
+    .action(async (opts: { lan?: boolean; cloud?: boolean }) => {
+      if (opts.cloud) return (await import('./serve-cloud.js')).serveCloud();
       const ac = new AbortController();
       const stop = () => ac.abort();
       process.on('SIGINT', stop);

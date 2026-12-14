@@ -48,3 +48,29 @@ jobs:
           pnpm --filter @sideboard-ai/core typecheck
           pnpm --filter @sideboard-ai/cli typecheck
           pnpm --filter @sideboard-ai/desktop typecheck
+
+  # Self-hosted cloud S1 security checks (docs/system/self-hosted-cloud.md §16):
+  # the in-process checks plus the cloud host image as a Linux container.
+  # Canary secrets only; nothing is deployed.
+  cloud-sec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.12.3
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: S1 checks (in-process + Docker e2e)
+        run: bash scripts/cloud-sec/e2e.sh
+      - name: Checklist table
+        if: always()
+        run: cat .context/cloud-sec/s1-checks.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cloud-sec-s1
+          path: .context/cloud-sec/

@@ -125,6 +125,19 @@ function decryptEnvelope(envelope: EncryptedEnvelope, key: Buffer): unknown {
   return JSON.parse(plaintext.toString('utf8')) as unknown;
 }
 
+/** Same envelope as the secret files, with an explicit key and no plaintext fallback (the cloud host's vault). */
+export function sealJsonWithKey(value: unknown, key: Buffer): string {
+  if (key.length !== 32) throw new Error('vault key must be 32 bytes');
+  return `${JSON.stringify(encryptJson(value, key))}\n`;
+}
+
+/** Throws unless `text` is an envelope that decrypts with `key`. */
+export function openJsonWithKey<T>(text: string, key: Buffer): T {
+  const parsed = JSON.parse(text) as unknown;
+  if (!isEnvelope(parsed)) throw new Error('not an encrypted file');
+  return decryptEnvelope(parsed, key) as T;
+}
+
 export function readSecureJson<T>(path: string): T | null {
   if (!existsSync(path)) return null;
   chmodOwnerOnly(path);

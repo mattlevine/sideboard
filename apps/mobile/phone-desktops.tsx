@@ -1,3 +1,4 @@
+import type React from 'react';
 import { Alert, Pressable, SafeAreaView, ScrollView, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Brand } from './phone-chrome';
@@ -21,6 +22,7 @@ export function PhoneDesktopsScreen<T extends ListedDesktop>({
   onToggleNotify,
   onPair,
   pushSupported = true,
+  cloud = null,
 }: {
   desktops: T[];
   error: string | null;
@@ -29,6 +31,8 @@ export function PhoneDesktopsScreen<T extends ListedDesktop>({
   onToggleNotify: (deviceId: string) => void;
   onPair: () => void;
   pushSupported?: boolean;
+  /** The self-hosted cloud host, under the Macs. */
+  cloud?: React.ReactNode;
 }) {
   function confirmForget(desktop: T) {
     Alert.alert(
@@ -87,6 +91,7 @@ export function PhoneDesktopsScreen<T extends ListedDesktop>({
             </Pressable>
           </View>
         ))}
+        {cloud}
       </ScrollView>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <View style={styles.footer}>

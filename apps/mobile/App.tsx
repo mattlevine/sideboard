@@ -46,6 +46,8 @@ import { RELAY_UNREACHABLE, type RelayLink } from './relay-link';
 import { parsePairingBlob, type SealMaterial } from '../../packages/core/src/remote/phone-e2ee';
 import { PairMacScreen } from './pair-mac';
 import { PhoneDesktopsScreen } from './phone-desktops';
+import { PhoneCloudSection } from './phone-cloud-section';
+import { applyCloudReply, pendingCloudEnrollCommand } from './phone-cloud';
 import { AgentKindIcon } from './agent-icons';
 import { SearchGlyph } from './sidebar-icons';
 import {
@@ -732,13 +734,15 @@ export default function App() {
         setScreen('agents');
         link.send(phoneCommand({ op: 'list' }));
       }
+      const enroll = pendingCloudEnrollCommand();
+      if (enroll) link.send(enroll);
       return;
     }
     if (msg.type === 'assistant' || msg.type === 'ask_user') {
       if (msg.type === 'assistant') {
         const control = decodePhoneReply(msg.text);
         if (control) {
-          applyControl(control);
+          if (!applyCloudReply(control as unknown as Record<string, unknown>)) applyControl(control);
           return;
         }
       }
@@ -1317,6 +1321,7 @@ export default function App() {
         onForget={forget}
         onToggleNotify={toggleNotify}
         pushSupported={hostedPushRelay(relay.url)}
+        cloud={<PhoneCloudSection relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} />}
         onPair={() => {
           setError(null);
           setScreen('pair');

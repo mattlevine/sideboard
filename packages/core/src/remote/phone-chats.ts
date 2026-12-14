@@ -16,6 +16,7 @@ import { latestTurnImagePath } from '../agents/tool-images.js';
 import { latestPendingPlanQuestions } from '../plan/ask-user.js';
 import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import type { RemoteAskQuestion } from './protocol.js';
+import type { PhoneCloudReply } from './phone-cloud.js';
 import { phoneListAsk, type PhoneListAsk } from './phone-list-ask.js';
 import { loadAppSettings, resolveProjectReviewLabel } from '../store/app-settings.js';
 import { isGlobalThread } from '../store/global-workspace.js';
@@ -307,6 +308,7 @@ export type PhoneControlReply =
   | PhoneShownReply
   | PhonePaneReply
   | PhoneProofReply
+  | PhoneCloudReply
   | ({ op: 'header'; chatId: string } & PhoneHeader)
   | { op: 'error'; message: string; chatId?: string };
 

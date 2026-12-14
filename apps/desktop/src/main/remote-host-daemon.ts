@@ -21,6 +21,7 @@ import {
 } from '@sideboard-ai/core';
 import type { BrowserWindow } from 'electron';
 import { syncConnectorHost } from './connector-host';
+import { restartCloudClient } from './cloud-client';
 import { runForgetRemoteMac } from './forget-remote-mac';
 import { transcribeWavFile } from './speech-dictate';
 
@@ -162,6 +163,7 @@ export function restartRemoteHost(): void {
   startRemoteHost();
   // Sign-in, sign-out, and a relay switch all land here: the public MCP address follows the account.
   syncConnectorHost();
+  restartCloudClient();
 }
 
 export function refreshRemoteDeviceLabel(): void {

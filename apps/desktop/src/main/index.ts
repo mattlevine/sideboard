@@ -66,6 +66,7 @@ import {
   startRemoteHost,
 } from './remote-host-daemon';
 import { registerConnectorIpc, stopConnectorHost, syncConnectorHost } from './connector-host';
+import { registerCloudClientIpc } from './cloud-client';
 import { initDesktopSecretVault } from './secret-vault';
 import {
   caffeinateIndicatorReasons,
@@ -1236,6 +1237,7 @@ function registerIpc(): void {
   ipcMain.handle('listRemoteCloudHosts', () => listSignedInCloudHosts());
   ipcMain.handle('getCaffeinateHold', () => caffeinateUiState());
   registerConnectorIpc(() => mainWindow);
+  registerCloudClientIpc(() => mainWindow);
   ipcMain.handle('listIssues', async (_e, path: string, opts?: ListIssuesOptions) =>
     listIssues(await resolveRepoRoot(path), opts),
   );
