@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { assertRelayPublicOrigin, relayClientIp, startRelaySocketPing } from './server-util.js';
+import { assertRelayPublicOrigin, boundedSend, relayClientIp, REMOTE_MAX_PAYLOAD, startRelaySocketPing } from './server-util.js';
 import { CloudRelayHub } from './cloud-hub.js';
 import { handleRelayCloudHttp } from './cloud-http.js';
 import { CLOUD_RELAY_FEATURES } from './cloud-protocol.js';
@@ -280,7 +280,7 @@ export async function startRelayServer(
   // Two WebSocketServers on one HTTP server cannot share `upgrade`: the first
   // path mismatch aborts the socket with 400, so /remote never connects.
   const wss = new WebSocketServer({ noServer: true });
-  const remoteWss = new WebSocketServer({ noServer: true });
+  const remoteWss = new WebSocketServer({ noServer: true, maxPayload: REMOTE_MAX_PAYLOAD });
   httpServer.on('upgrade', (req, socket, head) => {
     const pathname = (req.url ?? '/').split('?')[0];
     const target =
@@ -345,9 +345,7 @@ export async function startRelayServer(
     remoteByIp.set(ip, (remoteByIp.get(ip) ?? 0) + 1);
     remoteSockets += 1;
     const socket = {
-      send: (data: string) => {
-        if (ws.readyState === ws.OPEN) ws.send(data);
-      },
+      send: (data: string) => boundedSend(ws, data),
       close: (code?: number, reason?: string) => {
         try {
           ws.close(code, reason);
@@ -451,6 +449,7 @@ export async function startRelayServer(
       await socketModeDone.catch(() => undefined);
       slackApps?.close();
       listenGrants.close();
+      cloudHub?.stop();
       cloudStore?.close();
       accountStore?.close();
     },

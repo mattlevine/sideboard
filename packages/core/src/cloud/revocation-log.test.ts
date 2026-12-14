@@ -94,7 +94,10 @@ describe('revocation log', () => {
     const state = computeLogState([forged], { host: s.host.publicKey, bootstrapKeys: s.accept });
     expect(state.owner).toBeNull();
     // Two owners for one host fails closed: nothing counts.
-    const both = computeLogState([s.bound, forged], { host: s.host.publicKey, bootstrapKeys: 'any' });
+    const both = computeLogState([s.bound, forged], {
+      host: s.host.publicKey,
+      bootstrapKeys: new Set([...s.accept, bootstrapKeyPair(other.ownerSecret).publicKey]),
+    });
     expect(both.ownerConflict).toBe(true);
     expect(both.enrolled).toEqual([]);
   });
@@ -102,7 +105,7 @@ describe('revocation log', () => {
   it('ignores entries made for another host', () => {
     const s = stack();
     const other = stack();
-    const state = computeLogState([s.bound, other.bound], { host: s.host.publicKey, bootstrapKeys: 'any' });
+    const state = computeLogState([s.bound, other.bound], { host: s.host.publicKey, bootstrapKeys: new Set([...s.accept, ...other.accept]) });
     expect(state.owner).toBe(s.owner.publicKey);
     expect(state.rejected.some((r) => r.reason === 'other host')).toBe(true);
   });
@@ -234,6 +237,6 @@ describe('revocation log', () => {
       target: s.bound.target,
       time: 1,
     });
-    expect(computeLogState([swapped], { host: s.host.publicKey, bootstrapKeys: 'any' }).owner).toBeNull();
+    expect(computeLogState([swapped], { host: s.host.publicKey, bootstrapKeys: s.accept }).owner).toBeNull();
   });
 });

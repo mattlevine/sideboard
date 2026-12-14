@@ -28,6 +28,27 @@ import {
 export const CLOUD_ENROLL_TTL_MS = 10 * 60 * 1000;
 export const CLOUD_DEVICE_PREFIX = 'cloud-';
 export const MAX_LEDGER_BYTES = 2 * 1024 * 1024;
+/** Lock, removal and owner-bound entries never compete with revocations for space. */
+export const RESERVED_LOG_ENTRIES = 1000;
+
+/**
+ * The host ledger's `applied` records (revocations and locks the host put in
+ * force), read loosely: only the host's socket can write the ledger copy, and
+ * these ids only ever keep an entry counting.
+ */
+export function appliedIds(blob: string | null): Set<string> {
+  const out = new Set<string>();
+  if (!blob) return out;
+  try {
+    const parsed = JSON.parse(blob) as { entries?: { kind?: unknown; data?: { ids?: unknown } }[] };
+    for (const e of parsed.entries ?? []) {
+      if (e?.kind === 'applied' && typeof e.data?.ids === 'string') for (const id of e.data.ids.split(',')) if (id) out.add(id);
+    }
+  } catch {
+    // not a ledger
+  }
+  return out;
+}
 const LABEL_MAX = 60;
 
 export type CloudDeviceRow = {
@@ -35,6 +56,8 @@ export type CloudDeviceRow = {
   accountId: string;
   deviceLabel: string;
   identityKey: string;
+  /** Public half of the owner secret's bootstrap key, from the deploying Mac. */
+  bootstrapKey: string;
   createdAt: number;
 };
 
@@ -98,7 +121,10 @@ export function ledgerHead(blob: string): { seq: number; head: string } | null {
 export class RelayCloudStore {
   private readonly db: DatabaseSync;
 
-  constructor(filePath: string) {
+  private readonly maxEntries: number;
+
+  constructor(filePath: string, opts: { maxEntries?: number } = {}) {
+    this.maxEntries = opts.maxEntries ?? MAX_LOG_ENTRIES;
     mkdirSync(dirname(filePath), { recursive: true });
     this.db = openDatabase(filePath);
     this.db.exec(`
@@ -107,6 +133,7 @@ export class RelayCloudStore {
         account_id TEXT NOT NULL,
         device_id TEXT NOT NULL,
         label TEXT NOT NULL,
+        bootstrap_key TEXT NOT NULL DEFAULT '',
         expires_at INTEGER NOT NULL,
         used_at INTEGER
       );
@@ -116,6 +143,7 @@ export class RelayCloudStore {
         host_secret_hash TEXT NOT NULL,
         device_label TEXT NOT NULL,
         identity_key TEXT NOT NULL,
+        bootstrap_key TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS cloud_devices_account ON cloud_devices(account_id);
@@ -135,6 +163,10 @@ export class RelayCloudStore {
         updated_at INTEGER NOT NULL
       );
     `);
+    for (const table of ['cloud_enrollments', 'cloud_devices']) {
+      const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'bootstrap_key')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN bootstrap_key TEXT NOT NULL DEFAULT ''`);
+    }
   }
 
   close(): void {
@@ -168,10 +200,13 @@ export class RelayCloudStore {
   enroll(
     accountToken: string,
     label: unknown,
+    bootstrapKey: unknown,
     now = Date.now(),
   ): { ok: true; deviceId: string; enrollToken: string; expiresAt: number } | { ok: false; message: string } {
     const accountId = this.accountFor({ accountToken });
     if (!accountId) return { ok: false, message: 'sign in required' };
+    // The anchor for owner-bound (§2.7): the public half of the owner secret `deploy` made on this Mac.
+    if (!isPublicKey(bootstrapKey)) return { ok: false, message: 'enrollment needs the owner secret’s bootstrap key' };
     if (this.devicesFor(accountId).length > 0) {
       return { ok: false, message: 'This account already has a cloud host. Destroy it before deploying another.' };
     }
@@ -182,8 +217,8 @@ export class RelayCloudStore {
     try {
       this.db.prepare('DELETE FROM cloud_enrollments WHERE account_id = ? AND used_at IS NULL').run(accountId);
       this.db
-        .prepare('INSERT INTO cloud_enrollments (token_hash, account_id, device_id, label, expires_at) VALUES (?, ?, ?, ?, ?)')
-        .run(sha256(enrollToken), accountId, deviceId, cleanCloudLabel(label), expiresAt);
+        .prepare('INSERT INTO cloud_enrollments (token_hash, account_id, device_id, label, bootstrap_key, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(sha256(enrollToken), accountId, deviceId, cleanCloudLabel(label), bootstrapKey, expiresAt);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -223,9 +258,9 @@ export class RelayCloudStore {
     this.db.exec('BEGIN');
     try {
       const enrollment = this.db
-        .prepare('SELECT account_id, device_id, label, expires_at, used_at FROM cloud_enrollments WHERE token_hash = ?')
+        .prepare('SELECT account_id, device_id, label, bootstrap_key, expires_at, used_at FROM cloud_enrollments WHERE token_hash = ?')
         .get(sha256(token)) as
-        | { account_id: string; device_id: string; label: string; expires_at: number; used_at: number | null }
+        | { account_id: string; device_id: string; label: string; bootstrap_key: string; expires_at: number; used_at: number | null }
         | undefined;
       if (!enrollment || enrollment.used_at !== null || enrollment.expires_at < now || enrollment.device_id !== deviceId) {
         this.db.exec('ROLLBACK');
@@ -238,9 +273,9 @@ export class RelayCloudStore {
       this.db.prepare('UPDATE cloud_enrollments SET used_at = ? WHERE token_hash = ?').run(now, sha256(token));
       this.db
         .prepare(
-          'INSERT INTO cloud_devices (device_id, account_id, host_secret_hash, device_label, identity_key, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          'INSERT INTO cloud_devices (device_id, account_id, host_secret_hash, device_label, identity_key, bootstrap_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         )
-        .run(deviceId, enrollment.account_id, sha256(hostSecret), enrollment.label, input.identityKey, now);
+        .run(deviceId, enrollment.account_id, sha256(hostSecret), enrollment.label, input.identityKey, enrollment.bootstrap_key, now);
       this.db.exec('COMMIT');
       return { ok: true, accountId: enrollment.account_id, deviceLabel: enrollment.label };
     } catch (err) {
@@ -251,9 +286,9 @@ export class RelayCloudStore {
 
   device(deviceId: string): CloudDeviceRow | null {
     const row = this.db
-      .prepare('SELECT device_id, account_id, device_label, identity_key, created_at FROM cloud_devices WHERE device_id = ?')
+      .prepare('SELECT device_id, account_id, device_label, identity_key, bootstrap_key, created_at FROM cloud_devices WHERE device_id = ?')
       .get(deviceId.trim()) as
-      | { device_id: string; account_id: string; device_label: string; identity_key: string; created_at: number }
+      | { device_id: string; account_id: string; device_label: string; identity_key: string; bootstrap_key: string; created_at: number }
       | undefined;
     return row
       ? {
@@ -261,6 +296,7 @@ export class RelayCloudStore {
           accountId: row.account_id,
           deviceLabel: row.device_label,
           identityKey: row.identity_key,
+          bootstrapKey: row.bootstrap_key,
           createdAt: row.created_at,
         }
       : null;
@@ -298,67 +334,81 @@ export class RelayCloudStore {
   }
 
   /**
-   * Set union. Each entry is checked (shape, id, signature, this host's key)
-   * before it is stored. The first `owner-bound` per device is the commit
-   * point; a later one from another owner is refused.
+   * `deploy --re-pair` (§2.3): move the bootstrap anchor to the new owner
+   * secret, only while no owner is bound. Account-authorized (the Mac).
+   */
+  setBootstrapKey(accountToken: string, deviceId: string, bootstrapKey: unknown): { ok: true } | { ok: false; message: string } {
+    const accountId = this.accountFor({ accountToken });
+    if (!accountId) return { ok: false, message: 'sign in required' };
+    if (!isPublicKey(bootstrapKey)) return { ok: false, message: 'not a bootstrap key' };
+    const device = this.device(deviceId);
+    const pending = this.db.prepare('SELECT 1 FROM cloud_enrollments WHERE device_id = ? AND account_id = ?').get(deviceId, accountId);
+    if ((device && device.accountId !== accountId) || (!device && !pending)) return { ok: false, message: 'cloud host not found' };
+    if (device && this.ownerBound(device.deviceId)) return { ok: false, message: 'This cloud host is already approved; re-pair works only before approval.' };
+    this.db.prepare('UPDATE cloud_devices SET bootstrap_key = ? WHERE device_id = ?').run(bootstrapKey, deviceId);
+    this.db.prepare('UPDATE cloud_enrollments SET bootstrap_key = ? WHERE device_id = ?').run(bootstrapKey, deviceId);
+    return { ok: true };
+  }
+
+  /** The state the relay computes from its copies: its anchor, and the host's `applied` records. */
+  private state(device: CloudDeviceRow, extra: LogEntry[] = []) {
+    return computeLogState([...this.readLog(device.deviceId), ...extra], {
+      host: device.identityKey,
+      bootstrapKeys: new Set(device.bootstrapKey ? [device.bootstrapKey] : []),
+      applied: appliedIds(this.readLedger(device.deviceId)),
+    });
+  }
+
+  /**
+   * Set union, in one pass over the stored log plus the batch. Each entry is
+   * checked (shape, id, signature, this host's key) and stored only if it
+   * counts: from the owner (anchored to the enrolled bootstrap key) or an
+   * enrolled, not-removed client. The first `owner-bound` is the commit point.
+   * Lock, removal and owner-bound have their own reserve, so a full log never
+   * blocks Lock my cloud or removing a lost phone.
    */
   appendLog(deviceId: string, raws: unknown[], now = Date.now()): CloudLogAppendResult | null {
     const device = this.device(deviceId);
     if (!device) return null;
     const accepted: string[] = [];
     const refused: { id: string; reason: string }[] = [];
-    let committed = false;
     const added: LogEntry[] = [];
-    const count = () =>
-      (this.db.prepare('SELECT COUNT(*) AS n FROM cloud_log WHERE device_id = ?').get(device.deviceId) as { n: number }).n;
+    const stored = new Set(this.readLog(device.deviceId).map((e) => e.id));
+    const fresh: LogEntry[] = [];
     for (const raw of raws) {
       const id = raw && typeof raw === 'object' && typeof (raw as { id?: unknown }).id === 'string' ? (raw as { id: string }).id : '';
       const entry = parseLogEntry(raw);
-      if (!entry) {
-        refused.push({ id, reason: 'invalid entry' });
+      if (!entry) refused.push({ id, reason: 'invalid entry' });
+      else if (entry.host !== device.identityKey) refused.push({ id: entry.id, reason: 'entry is for another cloud host' });
+      else if (stored.has(entry.id)) accepted.push(entry.id);
+      else if (!fresh.some((e) => e.id === entry.id)) fresh.push(entry);
+    }
+    const first = this.ownerBound(device.deviceId);
+    // A later owner-bound from anyone else is refused outright, so it cannot turn the batch into an owner conflict.
+    for (const entry of fresh.filter((e) => e.kind === 'owner-bound' && first && first.device !== e.device)) {
+      refused.push({ id: entry.id, reason: 'claimed by another device' });
+    }
+    const candidates = fresh.filter((e) => !(e.kind === 'owner-bound' && first && first.device !== e.device));
+    const state = this.state(device, candidates);
+    let committed = false;
+    const counts = this.db
+      .prepare("SELECT SUM(CASE WHEN kind IN ('lock','remove-client','owner-bound') THEN 1 ELSE 0 END) AS reserve, COUNT(*) AS n FROM cloud_log WHERE device_id = ?")
+      .get(device.deviceId) as { reserve: number | null; n: number };
+    let reserve = counts.reserve ?? 0;
+    let general = counts.n - reserve;
+    for (const entry of candidates) {
+      if (!state.valid.has(entry.id)) {
+        refused.push({ id: entry.id, reason: state.rejected.find((r) => r.id === entry.id)?.reason ?? 'not enrolled' });
         continue;
       }
-      if (entry.host !== device.identityKey) {
-        refused.push({ id: entry.id, reason: 'entry is for another cloud host' });
-        continue;
-      }
-      const have = this.db
-        .prepare('SELECT 1 FROM cloud_log WHERE device_id = ? AND entry_id = ?')
-        .get(device.deviceId, entry.id);
-      if (have) {
-        accepted.push(entry.id);
-        continue;
-      }
-      if (entry.kind === 'owner-bound') {
-        const first = this.ownerBound(device.deviceId);
-        if (first && first.device !== entry.device) {
-          refused.push({ id: entry.id, reason: 'claimed by another device' });
-          continue;
-        }
-        const check = computeLogState([entry], { host: device.identityKey, bootstrapKeys: 'any' });
-        if (check.owner !== entry.device) {
-          refused.push({ id: entry.id, reason: 'bootstrap signature rejected' });
-          continue;
-        }
-        if (!first) committed = true;
-      } else {
-        // Store only entries that count: from the owner or an enrolled, not-removed
-        // client. Otherwise anyone who can attach could fill the log with entries
-        // signed by throwaway keys until a real lock or revoke no longer fits.
-        const state = computeLogState([...this.readLog(device.deviceId), entry], {
-          host: device.identityKey,
-          bootstrapKeys: 'any',
-        });
-        if (!state.valid.has(entry.id)) {
-          const why = state.rejected.find((row) => row.id === entry.id)?.reason ?? 'not enrolled';
-          refused.push({ id: entry.id, reason: why });
-          continue;
-        }
-      }
-      if (count() >= MAX_LOG_ENTRIES) {
+      const reserved = entry.kind === 'lock' || entry.kind === 'remove-client' || entry.kind === 'owner-bound';
+      if (reserved ? reserve >= RESERVED_LOG_ENTRIES : general >= this.maxEntries) {
         refused.push({ id: entry.id, reason: 'log is full' });
         continue;
       }
+      if (reserved) reserve += 1;
+      else general += 1;
+      if (entry.kind === 'owner-bound' && !first) committed = true;
       this.db
         .prepare('INSERT INTO cloud_log (device_id, entry_id, kind, body, created_at) VALUES (?, ?, ?, ?, ?)')
         .run(device.deviceId, entry.id, entry.kind, JSON.stringify(entry), now);
@@ -370,14 +420,12 @@ export class RelayCloudStore {
 
   /**
    * True when `lockId` is a valid `lock` from an enrolled client in the stored
-   * log. Lock my cloud uses this to have the relay forget the cloud host,
-   * with or without the host's cooperation.
+   * log, or one the host applied. Lock my cloud uses this to have the relay
+   * forget the cloud host, with or without the host's cooperation.
    */
   lockIsValid(deviceId: string, lockId: string): boolean {
     const device = this.device(deviceId);
-    if (!device) return false;
-    const state = computeLogState(this.readLog(device.deviceId), { host: device.identityKey, bootstrapKeys: 'any' });
-    return state.lockIds.includes(lockId);
+    return device ? this.state(device).lockIds.includes(lockId) : false;
   }
 
   readLedger(deviceId: string): string | null {

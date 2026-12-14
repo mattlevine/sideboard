@@ -44,7 +44,8 @@ export type LogEntryBody = {
 export type LogEntry = LogEntryBody & { id: string; sig: string };
 
 export const MAX_LOG_ENTRIES = 5000;
-export const MAX_REMOVE_IDS = 256;
+/** A removal lists every entry of the removed device it keeps; 4096 covers years of revocations from one phone. */
+export const MAX_REMOVE_IDS = 4096;
 const MAX_LABEL = 80;
 const MAX_SECRET_ID = 128;
 const ID_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -218,11 +219,18 @@ export type LogState = {
 export type LogStateOptions = {
   host: string;
   /**
-   * Bootstrap public keys this holder accepts for `owner-bound`. The cloud host
-   * passes the keys of every owner secret it has held. The relay and clients,
-   * which never hold the secret, pass `'any'` and rely on the co-signature.
+   * Bootstrap public keys this holder trusts for `owner-bound`: the key of the
+   * owner secret `deploy` made. The cloud host knows it from its own secret;
+   * the relay from the deploying Mac's enrollment (`device_enroll`); clients
+   * from the owner Mac. There is no "any": a co-signature from a key the
+   * claimant chose proves nothing.
    */
-  bootstrapKeys: ReadonlySet<string> | 'any';
+  bootstrapKeys: ReadonlySet<string>;
+  /**
+   * Revocation and lock entry ids the cloud host has applied (its signed
+   * ledger's `applied` records). They stay in force whatever a later removal lists.
+   */
+  applied?: ReadonlySet<string>;
 };
 
 /**
@@ -246,7 +254,7 @@ export function computeLogState(entries: ReadonlyArray<LogEntry>, opts: LogState
   for (const entry of own) {
     if (entry.kind !== 'owner-bound') continue;
     const target = entry.target as OwnerBoundTarget;
-    const knownBootstrap = opts.bootstrapKeys === 'any' || opts.bootstrapKeys.has(target.bootstrap);
+    const knownBootstrap = opts.bootstrapKeys.has(target.bootstrap);
     if (!knownBootstrap || !ownerBoundBootstrapValid(entry)) {
       reject(entry, 'bootstrap not accepted');
       continue;
@@ -276,24 +284,36 @@ export function computeLogState(entries: ReadonlyArray<LogEntry>, opts: LogState
     return empty;
   }
 
-  // A device's entries count only if every effective removal of it listed them.
+  // A device's entries count only if every removal of it that counts listed
+  // them. A removal counts only if it is itself counted when applied, so a
+  // rejected entry has no effect. A revocation or lock the cloud host already
+  // applied (its ledger's `applied` ids) stays in force whatever a later,
+  // stale removal lists: nothing is ever un-revoked.
+  const applied = opts.applied ?? new Set<string>();
   const allowedAfterRemoval = new Map<string, Set<string>>();
-  const applyRemoval = (removal: LogEntry) => {
+  const keptBy = (removal: LogEntry) => {
     const target = removal.target as RemoveClientTarget;
-    const allowed = new Set(target.ids);
-    if (removal.device === target.client) allowed.add(removal.id);
-    const prior = allowedAfterRemoval.get(target.client);
-    allowedAfterRemoval.set(target.client, prior ? new Set([...prior].filter((id) => allowed.has(id))) : allowed);
+    const kept = new Set(target.ids);
+    if (removal.device === target.client) kept.add(removal.id);
+    return kept;
   };
-  const removalsOf = (device: string, signer: (entry: LogEntry) => boolean) =>
-    own.filter((e) => e.kind === 'remove-client' && (e.target as RemoveClientTarget).client === device && signer(e));
-
-  // The owner can be removed only by itself.
-  for (const removal of removalsOf(owner, (e) => e.device === owner)) applyRemoval(removal);
+  const narrow = (device: string, kept: Set<string>) => {
+    const prior = allowedAfterRemoval.get(device);
+    allowedAfterRemoval.set(device, prior ? new Set([...prior].filter((id) => kept.has(id))) : kept);
+  };
   const counts = (entry: LogEntry) => {
     const allowed = allowedAfterRemoval.get(entry.device);
-    return !allowed || allowed.has(entry.id);
+    if (!allowed || allowed.has(entry.id)) return true;
+    return applied.has(entry.id) && (entry.kind === 'revoke-secret' || entry.kind === 'lock');
   };
+  const byCounter = (a: LogEntry, b: LogEntry) => a.counter - b.counter || (a.id < b.id ? -1 : 1);
+  const applySelfRemovals = (device: string) => {
+    const own_ = own.filter((e) => e.kind === 'remove-client' && e.device === device && (e.target as RemoveClientTarget).client === device);
+    for (const removal of own_.sort(byCounter)) if (counts(removal)) narrow(device, keptBy(removal));
+  };
+
+  // The owner can be removed only by itself.
+  applySelfRemovals(owner);
   const ownerEntries = own.filter((e) => e.device === owner && counts(e));
 
   const enrolledEver = new Map<string, string>([[owner, 'Owner']]);
@@ -302,14 +322,11 @@ export function computeLogState(entries: ReadonlyArray<LogEntry>, opts: LogState
     const target = entry.target as AddClientTarget;
     if (!enrolledEver.has(target.client)) enrolledEver.set(target.client, target.label);
   }
-  for (const entry of ownerEntries) {
-    if (entry.kind === 'remove-client' && (entry.target as RemoveClientTarget).client !== owner) applyRemoval(entry);
-  }
-  for (const entry of own) {
-    if (entry.kind !== 'remove-client' || entry.device === owner) continue;
+  for (const entry of [...ownerEntries].sort(byCounter)) {
     const target = entry.target as RemoveClientTarget;
-    if (target.client === entry.device && enrolledEver.has(entry.device)) applyRemoval(entry);
+    if (entry.kind === 'remove-client' && target.client !== owner) narrow(target.client, keptBy(entry));
   }
+  for (const device of enrolledEver.keys()) if (device !== owner) applySelfRemovals(device);
 
   let locked = false;
   const lockIds: string[] = [];
@@ -326,7 +343,8 @@ export function computeLogState(entries: ReadonlyArray<LogEntry>, opts: LogState
     const isOwner = entry.device === owner;
     switch (entry.kind) {
       case 'owner-bound':
-        if (!isOwner) continue;
+        // Only an owner-bound whose bootstrap co-signature was accepted counts, even from the owner's key.
+        if (!isOwner || !ownerBoundIds.includes(entry.id)) continue;
         break;
       case 'add-client':
         if (!isOwner) {
