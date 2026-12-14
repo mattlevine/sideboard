@@ -2,6 +2,7 @@ import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { findThreadByRef, readThread } from '../store/thread-store.js';
 import { SIDEBOARD_THREAD_ID_ENV } from '../mcp/profile.js';
 import type { Thread } from '../types/thread.js';
+import { orchestratorsAnswerAsks } from '../store/app-settings.js';
 import { childWorktreeLabel } from './child-halt.js';
 import {
   connectedOrchestrator,
@@ -27,6 +28,23 @@ export type NotifyOrchestratorResult =
   | { ok: false; error: string };
 
 const inputRequiredNotified = new Set<string>();
+
+/**
+ * What an orchestrator does about a child waiting on a question: `whenOff`
+ * (wait for the person) unless Settings → Agents lets orchestrators answer
+ * their workers, then answer a plain question with answer_ask first.
+ */
+export function waitingChildNext(whenOff: string): string {
+  let on = false;
+  try {
+    on = orchestratorsAnswerAsks();
+  } catch {
+    // unreadable settings: keep today's text
+  }
+  return on
+    ? 'If it is a plain question, answer it with answer_ask; if it is marked forPerson, wait for the user in that chat. Do not send_to_chat a check-in.'
+    : whenOff;
+}
 
 export function resetNotifyOrchestratorForTests(): void {
   inputRequiredNotified.clear();
@@ -60,7 +78,7 @@ export function formatNotifyOrchestratorPrompt(input: {
       : 'is blocked';
   const next =
     input.reason === 'input-required'
-      ? 'Wait for the user in that chat. Do not send_to_chat a check-in.'
+      ? waitingChildNext('Wait for the user in that chat. Do not send_to_chat a check-in.')
       : 'Help if this is your child; otherwise briefly tell the user. Do not send_to_chat a check-in.';
   return [
     `Sideboard: ${childWorktreeLabel(input.child, input.via)} ${state}.`,

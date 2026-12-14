@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { renderToolDescriptions } from '../agents/prompt-budget.js';
 import { addLeadMemory, ensureLeadAgent, saveLeadRole } from '../store/lead-agent.js';
 import { createGlobalChat } from '../store/global-workspace.js';
+import { updateDefaultsSettings } from '../store/app-settings.js';
 import type { OrgThread } from './org-tree.js';
 import {
   COORDINATOR_TOOL_PLAYBOOK,
   coordinatorSystemPrompt,
+  coordinatorToolPlaybook,
   coordinatorTurnReminder,
   coordinatorTurnReminderFor,
   ensureGlobalCoordinatorCwd,
@@ -366,6 +368,33 @@ describe('coordinator-prompt', () => {
       ensureGlobalCoordinatorCwd();
       const agents2 = readFileSync(join(cwd, 'AGENTS.md'), 'utf8');
       expect(agents2).toContain('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+    } finally {
+      if (prev === undefined) delete process.env.SIDEBOARD_APP_DATA;
+      else process.env.SIDEBOARD_APP_DATA = prev;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('the waiting-child line follows Settings → Agents "Orchestrators answer their workers\' questions"', () => {
+    const today = 'A child waiting on the person (input-required, blockedReason) needs the person, not a check-in from you.';
+    expect(coordinatorToolPlaybook(false)).toBe(COORDINATOR_TOOL_PLAYBOOK);
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(today);
+    expect(COORDINATOR_TOOL_PLAYBOOK).not.toContain('answer_ask');
+    const on = coordinatorToolPlaybook(true);
+    expect(on).not.toContain(today);
+    expect(on).not.toMatch(/autonomy dial/);
+    expect(on).toMatch(/answer it yourself with answer_ask, unless it is marked forPerson; that, and plan approval, need the person/);
+
+    const prev = process.env.SIDEBOARD_APP_DATA;
+    const root = mkdtempSync(join(tmpdir(), 'sb-global-cwd-answers-'));
+    process.env.SIDEBOARD_APP_DATA = root;
+    try {
+      const read = () => readFileSync(join(ensureGlobalCoordinatorCwd(), 'AGENTS.md'), 'utf8');
+      expect(read()).toContain(today);
+      updateDefaultsSettings({ orchestratorsAnswerAsks: true });
+      expect(read()).toContain(on);
+      updateDefaultsSettings({ orchestratorsAnswerAsks: false });
+      expect(read()).toContain(today);
     } finally {
       if (prev === undefined) delete process.env.SIDEBOARD_APP_DATA;
       else process.env.SIDEBOARD_APP_DATA = prev;

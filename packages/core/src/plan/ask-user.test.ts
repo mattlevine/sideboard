@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractPendingPlanQuestions,
+  formatOrchestratorPlanAnswers,
   formatPlanQuestionAnswers,
   formatPlanQuestionsForChat,
   isAskUserToolName,
   isPlanQuestionAnswersMessage,
   latestPendingPlanQuestions,
   parsePlanQuestionsInput,
+  pickedAnswerLines,
+  planAnswersFromText,
   planQuestionsSignature,
+  orchestratorAnswerNote,
 } from './ask-user.js';
 
 describe('parsePlanQuestionsInput', () => {
@@ -344,6 +348,36 @@ describe('formatPlanQuestionAnswers', () => {
     expect(answer('Pick **one**')).toContain('1. __Pick **one**__ — Which config?');
     expect(answer('Files `packages/**/*.ts`')).toContain('1. __Files `packages/**/*.ts`__ — Which config?');
     expect(answer('`a__b` and **c**')).toContain('1. `a__b` and **c** — Which config?');
+  });
+});
+
+describe('planAnswersFromText (answer_ask)', () => {
+  const questions = [
+    { question: 'Auth?', options: [{ label: 'OAuth' }, { label: 'API key' }] },
+    { question: 'Targets?', multiSelect: true, options: [{ label: 'Mac' }, { label: 'Linux' }] },
+  ];
+
+  it('picks a matching label (any case) and keeps the rest as Other text', () => {
+    expect(planAnswersFromText(questions, ['oauth', 'linux, mac, Windows'])).toEqual([
+      { questionIndex: 0, selected: ['OAuth'] },
+      { questionIndex: 1, selected: ['Linux', 'Mac'], other: 'Windows' },
+    ]);
+    expect(planAnswersFromText(questions, ['Use SSO', 'Mac'])[0]).toEqual({ questionIndex: 0, selected: [], other: 'Use SSO' });
+  });
+
+  it('formats the same reply the person sends, closing with who answered', () => {
+    const md = formatOrchestratorPlanAnswers(questions, ['API key', 'Mac'], 'Releases orchestrator');
+    expect(isPlanQuestionAnswersMessage(md)).toBe(true);
+    expect(pickedAnswerLines(md)).toEqual(['API key', 'Mac']);
+    expect(md.endsWith(orchestratorAnswerNote('Releases orchestrator'))).toBe(true);
+    expect(orchestratorAnswerNote('Releases orchestrator')).toMatch(/^_Answered by Releases orchestrator, not the person\. A later reply from the person overrides it\._$/);
+  });
+
+  it("keeps ask_user's forPerson on every question, and per question", () => {
+    const qs = [{ question: 'Tone?', options: ['Formal', 'Casual'] }];
+    expect(parsePlanQuestionsInput({ forPerson: true, questions: qs })[0]!.forPerson).toBe(true);
+    expect(parsePlanQuestionsInput({ questions: [{ ...qs[0], forPerson: true }] })[0]!.forPerson).toBe(true);
+    expect(parsePlanQuestionsInput({ questions: qs })[0]).not.toHaveProperty('forPerson');
   });
 });
 
