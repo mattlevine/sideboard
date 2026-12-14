@@ -100,8 +100,12 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - The cloud host generates its identity keypair at first boot. The private half never leaves it: it is stored on its volume, encrypted with the vault key.
   - `sideboard cloud deploy` reads the public key **over Fly's Machines API**, not the relay. It runs `cat /data/identity.pub` with the exec endpoint (`POST /v1/apps/<name>-host/machines/<id>/exec`, what `fly machine exec` calls), authenticated with the person's own Fly login token, over TLS to Fly. It reads the bytes exec returns. It does not use logs, which are a shared stream the host itself writes to.
   - From those bytes `deploy` prints a 16-character code derived from the key's SHA-256, for example `Approve when your Mac shows 7KQ2-M9XF-3HTA-P4WD`. `sideboard cloud status` re-reads and re-checks the key the same way.
-  - Needs you shows **Approve your cloud host** with the code computed from the key that arrived **through the relay**. Approve stays disabled until the person confirms the codes match.
-  - When the approving desktop is the Mac that ran `deploy`, it already has the key from the CLI, compares it itself, and still shows the code.
+  - **The gate is an automatic comparison on the deploying Mac.** The CLI hands the key it read through exec to the desktop on the same Mac, over a local channel (no relay). The desktop compares it, byte for byte, with the key that arrived **through the relay**.
+    - If they differ, Approve is refused and the mismatch is audited, whatever the person taps.
+    - If they match, Approve is enabled.
+    - `deploy --re-pair` on another Mac does the same on that Mac.
+  - **The code is informational.** `deploy` prints it, and Needs you shows the code computed from the relay's key, so a person can see a substitution and later devices can be checked by eye. It is not what the gate depends on.
+  - **Before the first approval, any other device only sees information.** A phone, or a Mac that did not run `deploy`, shows an information-only row ("Your cloud host is waiting for approval on the Mac that deployed it") with no Approve button.
 - **The owner proves itself to the cloud host.**
   - `deploy` generates a one-time owner secret on the Mac and sets it as a Fly secret on the host app. The Mac keeps its copy only in `~/.sideboard/cloud/state.json` (0600). The secret never travels through the relay or to any other device.
   - The first client must prove it knows that secret inside the E2E handshake (an HMAC over the handshake transcript). So **the first approval must come from the Mac that ran `deploy`**. A phone cannot be the first approver: it has neither the secret nor a Fly login.
@@ -123,7 +127,8 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 - **Network.**
   - Both apps (`<name>-host` and `<name>-workspaces`) are created on a dedicated Fly custom private network (`fly apps create --network <name>-cloud`). Fly: "Apps on separate 6PNs can never communicate unless explicitly configured to do so" ([custom private networks](https://docs.fly.io/networking/custom-private-networks)).
   - The **cloud host** has no Fly `[services]` and no public IPv4 or IPv6, so it has no public port. On the private network it accepts only TCP **8791**.
-  - A **workspace machine** accepts **no** inbound connections on the private network. Its private destinations are the cloud host's 8791 and **one exception: Fly's internal DNS resolver (`fdaa::3`, port 53, UDP and TCP)**, allowed only for uids `sideboard` and `egress`. Uid `agent` sends no DNS at all: the allowlist proxy resolves names for it, which also removes DNS tunnelling as an agent exfiltration path. Fly's internal API (`_api.internal`) and every other private address are blocked.
+  - A **workspace machine** accepts **no** inbound connections on the private network. Its private destinations are the cloud host's 8791 and **one exception: Fly's internal DNS resolver (`fdaa::3`, port 53, UDP and TCP)**. Both are allowed **only for uids `sideboard` and `egress`**. Fly's internal API (`_api.internal`) and every other private address are blocked.
+  - **Uid `agent` reaches nothing on the network directly.** Its only destinations are two loopback addresses owned by uid `egress`: the stub resolver and the transparent proxy (§2.5). MCP and, from S4, secret-bearing hosts reach 8791 through that proxy. The agent never connects to 8791 itself.
   - **Accepted:** the resolver answers `.internal` names, so a workspace host can learn app and machine names on its network. That is metadata only.
   - The workspace host **dials out** to 8791, and the cloud host sends operations back over that connection, so it never connects in.
   - Rules are installed by root before anything else starts. Uids `sideboard` (the workspace host), `agent` (harnesses, terminals, run scripts) and `egress` (the allowlist proxy) cannot change them.
@@ -157,24 +162,31 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 
   That is the Mac's exposure today, but unattended. This is why cloud workspaces stay behind Settings → Advanced → **Cloud workspaces (preview)** until S5.
 - **S2 mitigations:**
-  - **A default egress allowlist per workspace, enforced on the machine.** Uid `agent` traffic is steered by root-owned `meta skuid` rules to a local proxy (uid `egress`).
-    - The proxy allows CONNECT by host only to package registries, GitHub, the API of the project's harness, and the project's `egress_allow`.
-    - Everything else is refused and audited.
-    - Raw IP, UDP and DNS are blocked for uid `agent`. The proxy resolves names through Fly's resolver (the one private exception, §2.4).
+  - **A default egress allowlist per workspace, enforced on the machine, in transparent mode.** The allowlist covers package registries, GitHub, the API of the project's harness, `mcp.sideboard.internal`, and the project's `egress_allow`.
+    - **Stub resolver.** `/etc/resolv.conf` points at `127.0.0.53`, a stub resolver run by uid `egress`. It answers A queries **only for allowlisted names**, always with one sentinel address (`127.10.0.1`). AAAA gets an empty answer. Every other name gets NXDOMAIN, and every other record type is refused. All are logged.
+    - **No forwarding.** The stub never forwards a query, so a query for an attacker's name never leaves the machine. That keeps "no DNS tunnelling".
+    - **Transparent proxy.** The proxy (uid `egress`) listens on `127.10.0.1:443` and `:80`. On 443 it reads the TLS ClientHello's SNI, and on 80 the `Host` header. It checks the name against the allowlist, resolves the real address itself through `fdaa::3`, and splices the bytes through. In S2 it does not terminate TLS, so certificates are verified end to end.
+    - **Fail closed.** A connection with no SNI, or an SNI that is not allowlisted, is refused. So is every other route, by the nftables rules: for uid `agent`, the only allowed destinations are `127.0.0.53:53` and `127.10.0.1:80/443`. Direct IP connections, other ports (git over SSH included: use HTTPS), UDP and other resolvers are dropped. Refusals are audited.
+    - **Why transparent rather than explicit proxy env** (`HTTPS_PROXY`, `ALL_PROXY`, `NODE_USE_ENV_PROXY=1`):
+      - Both fail closed, because the firewall drops anything that skips the proxy. The difference is compatibility. With proxy env, every client that ignores it (some Node versions' built-in `fetch`, gRPC clients, many prebuilt binaries) breaks.
+      - Transparent mode works for anything that does DNS and then TLS with SNI. Harnesses, package managers and test suites run unchanged.
+      - The cost is a stub resolver and SNI parsing, which `edge/sni.ts` already does.
+      - Accepted: SNI says which host, not which path. A client can still front a request through an allowlisted shared CDN host (domain fronting). Keep the list to first-party hosts. S4 terminates TLS for secret hosts, so the `Host` header is checked there too.
+    - **Placeholders still need a CA in S4.** For the secret hosts the proxy hands the connection to the cloud host, which terminates TLS with the stack CA. The launch env sets the CA variables for that (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`).
   - **Separate, spend-capped keys for cloud use.** The approval sheet recommends them and labels each key "cloud-only" or "shared with Mac":
     - an Anthropic Console workspace key with a monthly spend limit (per-workspace limits are documented; the API for them is in early-access preview, [spend limits](https://platform.claude.com/docs/en/api/beta/organization/spend_limits/set));
     - an OpenAI project key with "Enforce a hard limit" (OpenAI notes "Enforcement is not instantaneous", [spend limits](https://developers.openai.com/api/docs/guides/spend-limits));
     - a fine-grained GitHub token limited to the cloud repos.
   - **Per-project release.** The vault releases only what that project allows.
 - **The fix (S4): placeholder injection.**
-  - The agent's env holds `sbx_secret_…` placeholders. Traffic to hosts that carry secrets goes to 8791 with the launch bearer, and the cloud host swaps in the real value **for that host only**. Bulk package traffic stays on the local allowlist proxy.
+  - The agent's env holds `sbx_secret_…` placeholders. When the transparent proxy sees the SNI of a host that carries a secret, it tunnels that connection to 8791, opening the tunnel with the current launch's bearer, which the agent never handles. The cloud host terminates TLS and swaps in the real value **for that host only**. Bulk package traffic keeps going straight out through the proxy.
   - GitHub moves to per-repo, one-hour GitHub App installation tokens, with default-branch deletion, force pushes, tag pushes and merges refused unless a device-signed grant exists (§4).
   - `egress = "none"` (only the harness API, through the proxy, after setup) matches Codex cloud's default.
 - **Exception.** A self-hosted Claude `setup-token` cannot be swapped at a proxy without intermediating it (§8). It stays a real value in env, which is one reason API keys are recommended for unattended cloud work.
 
 ### 2.6 T5 The MCP proxy in detail (S3)
 
-- **Bearers.** As in #579: a random bearer per launch, stored hashed, bound to the project and to that launch's servers (`beginRegisteredMcpLaunch(repoRoot, serverIds)`).
+- **Bearers.** As in #579 (merged, Mac-only): a random bearer per launch, stored hashed, bound to the project and to that launch's servers (`beginRegisteredMcpLaunch(repoRoot, serverIds)`). In a workspace, the agent's MCP config points at `http://mcp.sideboard.internal/mcp/<server-id>`. The stub resolves that name to the transparent proxy, which forwards it to the cloud host's 8791; the agent's bearer travels in the request unchanged.
   - Every request is checked: the launch is live, the server is enabled and in scope.
   - A disable, removal or re-scope aborts live streams (`sweepActive`).
   - OAuth tokens and header values never leave the cloud host.
@@ -200,9 +212,9 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 
   The Mac and phone pull new entries whenever they connect and keep a copy, so a break in the chain shows.
 - **Lock my cloud** (phone or Mac, one confirmed action):
-  1. Tells the cloud host to stop every workspace machine, cancel launches, revoke OAuth grants upstream where the server supports RFC 7009, delete the vault, and stop answering.
+  1. Tells the cloud host to stop every workspace machine, cancel launches, delete every workspace volume snapshot, revoke OAuth grants upstream where the server supports RFC 7009, delete the vault, and stop answering.
   2. Tells the **relay** to forget the cloud device. This works even if the cloud host does not cooperate.
-  3. Shows a checklist: each key's vendor console link, and `sideboard cloud rotate fly-token` for when the Mac is next open.
+  3. Shows a checklist: each key's vendor console link, a vendor sign-out for each per-machine harness login (the file stays on its stopped volume, §6.3), and `sideboard cloud rotate fly-token` for when the Mac is next open.
 - **Lost device (T8).** The Mac forgets a lost phone (Settings → Remote), and the owner-signed client list drops it at the cloud host. A lost Mac is removed from the phone the same way. If the Mac was the owner, the phone's Lock my cloud is the path.
 
 ### 2.8 Posture compared
@@ -264,9 +276,9 @@ flowchart LR
   Phone <-- "E2E" --> Relay
   Relay <-- "E2E" --> Router
   HostA -- "dials :8791 (machine token): ops, launch env" --> Router
-  AgentA -- ":8791 MCP (per-launch bearer)" --> Broker
-  AgentA --> Egress
-  Egress -- "allowed hosts only" --> Vendors
+  AgentA -- "loopback only: stub DNS + transparent proxy" --> Egress
+  Egress -- "MCP; secret hosts (S4) via :8791" --> Broker
+  Egress -- "allowlisted SNI only" --> Vendors
   Broker -- "real credentials" --> Vendors
   Pool -- "Machines API" --> W1
   Pool -- "Machines API" --> W2
@@ -336,23 +348,37 @@ Revoke works from the Mac (Settings → Cloud → Secrets) and from the phone (d
 | MCP server | Immediately: every request is checked, and live streams are aborted. Upstream revoke where supported | Next request |
 | Env values (through S3) | Vault entry deleted; that project's running agent processes stopped; the person is prompted to revoke at the vendor too | Next launch (env is fetched per launch); "Rotate now" restarts running turns |
 | Placeholder-swapped values (S4) | Next request refused | Next request |
-| Per-machine harness login | Machine stopped and its login file deleted; the person is told to sign out at the vendor | Sign in again |
+| Per-machine harness login | Every snapshot of the volume deleted, the file deleted (the machine is started with launches disabled if needed), a fresh snapshot taken, older ones deleted; the person is told to sign out at the vendor | Sign in again |
 | Workspaces-app token, vault key | `sideboard cloud rotate` | Same |
 | Everything | Lock my cloud (§2.7) | — |
 
 Vault values never go into the Machines API config (`env` and `files` persist there) or onto a volume. The workspace host fetches launch env over 8791 per launch and keeps it in that process tree's memory, so **a stopped machine holds no vault values at rest**.
 
-**The exception is a per-machine harness login file**, written by the harness itself when the person signs in on that machine (§8). It sits on that workspace's volume (and its snapshot), for example Codex's `~/.codex/auth.json` after `codex login --device-auth`, or Claude's login after an in-machine sign-in. It is never in the vault and never pushed. It is deleted on archive and on revoke. Lock my cloud stops the machine but cannot reach a stopped volume, so its checklist tells the person to sign that session out at the vendor. The file itself is deleted when the workspace is next started or archived.
+**The exception is a per-machine harness login file**, written by the harness itself when the person signs in on that machine (§8). It sits on that workspace's volume (and its snapshot), for example Codex's `~/.codex/auth.json` after `codex login --device-auth`, or Claude's login after an in-machine sign-in. It is never in the vault and never pushed.
+- **Revoke.** The cloud host:
+  1. deletes every snapshot of that volume;
+  2. starts the machine with launches disabled if it was stopped;
+  3. deletes the login file;
+  4. takes a fresh snapshot and deletes any older one;
+  5. stops the machine again;
+  6. asks the person to sign that session out at the vendor too.
+- **Archive** removes the volume and every snapshot (§7).
+- **Lock my cloud** deletes every workspace snapshot at once but only stops machines. The login file stays on a stopped volume until that workspace is revoked, archived or destroyed. **Accepted** for that window, because Lock's checklist tells the person to sign each session out at the vendor, which ends it regardless of the file.
 
 ## 7. Workspace machines
 
 - **Image.** `sideboard-workspace:<release>`: Debian, git, gh, Node 22, Python, common build tools, pinned `claude` and `codex` CLIs, and Sideboard core. It runs as three uids (`sideboard`, `agent`, `egress`), and the entrypoint installs nftables as root first (roadmap 6.2: core on Linux, headless).
 - **Storage.** A volume per workspace (default 10 GB) at `/work` holds the checkout, `.context/`, the workspace host's store and any per-machine harness login. Fly's rootfs resets on start.
 - **Recovery uses Fly volume snapshots, not a mirror.** Fly volumes are pinned to hardware, so a host without capacity cannot restart a workspace's machine.
-  - After each idle stop, the cloud host takes an on-demand snapshot of that workspace's volume with its workspaces-app token (the Volumes API, what `fly volumes snapshots create` calls). It keeps only the latest one and sets Fly's automatic daily snapshot retention for that app to 1 day.
+  - **Scheduled snapshots are off.** Fly's snapshot settings are per volume, so the cloud host creates each workspace volume with Fly's scheduled daily snapshots turned off (S2 pins the exact Volumes API field). Turning them on later is not supported.
+  - After each idle stop, the cloud host takes one on-demand snapshot of that workspace's volume with its workspaces-app token (the Volumes API, what `fly volumes snapshots create` calls), then deletes every older snapshot of that volume. Each workspace therefore has at most one snapshot.
   - If a machine cannot start, the cloud host creates a new volume from the latest snapshot and a new machine, then rebinds the workspace.
   - Workspace data never crosses into the cloud host: snapshots stay inside the provider, under the workspaces app. A crash mid-session loses work since the last snapshot. Pushed branches are always safe.
-- **Archive.** The workspace host sends the chat record to the person's connected hosts (the Mac keeps it as an archived chat). The cloud host then destroys the machine and the volume. Archive is offered in Needs you after `archive_after`, never done automatically.
+- **Archive.** The workspace host sends the chat record to the person's connected hosts (the Mac keeps it as an archived chat). The cloud host then:
+  1. deletes **every snapshot** of the volume and lists them again to confirm none remain;
+  2. destroys the machine and the volume.
+
+  Archive is offered in Needs you after `archive_after`, never done automatically.
 - **Waking.** A send, a Needs you answer, opening something that needs a live process, a schedule, or the Lead's `send_to_chat` reaches the cloud host. The cloud host then:
   1. calls `POST /v1/apps/<name>-workspaces/machines/<id>/start`;
   2. waits on `GET …/wait?state=started`;
@@ -548,18 +574,18 @@ interface WorkspacePool {                   // called by the cloud host, under [
 | `remote/phone-e2ee.ts`, `remote/hub.ts`, `remote/listen.ts` | Unchanged on the cloud host. The desktop gains a client role (roadmap 6.1). Handshake gains owner-secret proof and message counters |
 | `relay/accounts.ts`, `relay/server.ts` | `cloud` device kind, `device_enroll`, `/health` features |
 | `apps/edge`, `edge/*`, `mcp/http/*` | Untouched |
-| #579 `integrations/mcp-server-oauth.ts` | Runs on the Mac and the cloud host, each with its own grant, behind `VaultBackend` |
-| #579 `agents/registered-mcp-proxy.ts` | Listens on 8791 in the cloud host; gains tool lists, `mcp-write`, and later secret injection |
+| #579 (merged, Mac-only) `integrations/mcp-server-oauth.ts` | Runs on the Mac and the cloud host, each with its own grant, behind `VaultBackend` |
+| #579 (merged, Mac-only) `agents/registered-mcp-proxy.ts` | Listens on 8791 in the cloud host, reached through each workspace's transparent proxy; gains tool lists, `mcp-write`, and later secret injection |
 | `store/env-scope.ts`, `store/mcp-servers*.ts`, `secure-file.ts` | The vault on the cloud host, with the same owner rules |
 | `store/merge-gate.ts`, `outbound-*` | Unchanged; answers become device-signed (§4) |
 | New | `packages/core/src/cloud/`, `packages/cli/src/cloud-command.ts`, `apps/cloud-host`, `apps/workspace` |
 
-#579 lands Mac-only first. S3 moves it.
+#579 is merged, Mac-only. S3 moves it behind `VaultBackend` into the cloud host; nothing in the Mac path changes.
 
 ## 14. Other risks
 
 1. **The Linux host is the critical path** (roadmap 6.2).
-2. **Volumes are pinned to hardware.** Recovery restores the latest volume snapshot onto a new volume and machine (§7). Work since that snapshot (taken at the last idle stop, or Fly's daily one) can be lost if a host fails mid-session.
+2. **Volumes are pinned to hardware.** Recovery restores the latest volume snapshot onto a new volume and machine (§7). Work since that snapshot (taken at the last idle stop; scheduled snapshots are off) can be lost if a host fails mid-session.
 3. **The cloud host is a single machine.** If it is down, cloud workspaces are unreachable and their MCP calls fail, though running turns continue.
 4. **256 MB may be too small** for the cloud host. Measure in S1.
 5. **Message size limits.**
@@ -589,7 +615,7 @@ PRs:
 - **S1c, `sideboard cloud init | plan | deploy | status | destroy | rotate vault-key` on Fly:** the cloud host only, on a custom network, with no services and no public IPs; GHCR images pinned by digest; a read-only Settings → Cloud (preview switch).
 
 Checklist:
-1. **Relay impersonation, host side.** `scripts/cloud-sec/mitm-relay.mjs` substitutes its own cloud host key. Needs you shows a code that differs from `deploy`'s, and Approve cannot be completed without confirming a match. Searching the MITM's capture, logs and memory dump for the canary: **0 hits**.
+1. **Relay impersonation, host side.** `scripts/cloud-sec/mitm-relay.mjs` substitutes its own cloud host key. On the deploying Mac, the automatic comparison with the key `deploy` read through exec fails: Approve is refused and audited, even when the test clicks it. The Needs you code differs from `deploy`'s (informational only). A phone in the same run shows only the information row, with no Approve. Searching the MITM's capture, logs and memory dump for the canary: **0 hits**.
 2. **Relay impersonation, owner side.** The MITM relay tries to complete the first-client handshake without the owner secret. The cloud host refuses, audits the refusal, and runs no operation.
 3. **Replay.** Re-sending a captured push frame within and across sessions is rejected both times.
 4. **Canary absent outside the cloud host.** After a push, searching relay logs, the relay database, packet captures and the Mac's `state.json` for the canary: **0 hits**. On the cloud host the canary exists only inside the encrypted vault (the plaintext search on the volume finds 0).
@@ -606,20 +632,28 @@ Checklist:
 ### S2 Workspace machines: isolation, least-privilege Fly token, caps (preview only)
 
 PRs:
-- **S2a, the workspace image:** single-workspace host; uids `sideboard`, `agent`, `egress`; nftables; the local allowlist proxy; the outbound control channel to 8791; launch env per launch; the router with machine and project binding.
+- **S2a, the workspace image:** single-workspace host; uids `sideboard`, `agent`, `egress`; nftables; the stub resolver and transparent SNI proxy (§2.5); the outbound control channel to 8791; launch env per launch; the router with machine and project binding.
 - **S2b, `WorkspacePool` for Fly:** the workspaces-app token, `[limits]`, wake and stop, volume snapshots at idle stop and restore; Where = Cloud, `create_workspace host: "cloud"`, the phone's New workspace; revoke reaching running machines; Lock my cloud extended to machines; plan-terms warnings on the approval sheet (T7); measured cold starts in this doc.
 
 Checklist:
 1. **No lateral movement.** From workspace A, as uid `agent` and as root, connections to workspace B's private address (TCP sample of 1–65535, plus ICMP) all fail. They still fail after A flushes its own rules as root, because B drops inbound.
-2. **Cloud host reachable only on 8791.** Other ports fail. A request to 8791 with no token, or with workspace B's token from A, returns 401 and is audited.
+2. **Cloud host reachable only on 8791, and never directly by the agent.**
+   - Other ports fail from every uid.
+   - As uid `agent`, a direct connection to the cloud host's 8791 is dropped by the firewall.
+   - As uid `agent`, a request through the proxy to `mcp.sideboard.internal` with no bearer, or with workspace B's launch bearer, returns 401 and is audited.
+   - As uid `sideboard`, the control channel with B's machine token returns 401 and is audited.
 3. **No route to Fly's API.** From A, `curl http://_api.internal:4280/v1/apps` and `curl https://api.machines.dev` both fail.
 4. **Spawn interception: no Fly token or vault on the machine.** A recorder replaces the harness binary and dumps env, argv, open files and the MCP config. Searching the dump and the whole filesystem for the token prefix `FlyV1`, the vault file name and the vault key: **0 hits**. Only the launch's own project's canaries are present; another project's canary has **0 hits**.
 5. **Custom network.** From a machine in another app of the same org, both the host and workspace addresses are unreachable.
 6. **Least-privilege token.** The cloud host's token, used against `<name>-host` (list machines, set secrets), is refused.
 7. **Caps.** A script requests 11 machines, 7 creates in an hour, and a performance size. The 11th, 7th and the performance request are refused, and each refusal appears in the audit log and in Needs you.
-8. **Allowlist.** As uid `agent`: `https://registry.npmjs.org` works (through the proxy); `https://example.org` is refused and audited; raw TCP to `1.1.1.1:443` is blocked.
+8. **Allowlist, transparent mode.** As uid `agent`, with no proxy environment variables set:
+   - Node `fetch('https://registry.npmjs.org/')` succeeds, with the certificate verified end to end.
+   - Node `fetch('https://example.org/')` fails (NXDOMAIN from the stub), and the refusal is audited.
+   - `curl --resolve example.org:443:127.10.0.1 https://example.org/` (an SNI that is not allowlisted) is refused by the proxy.
+   - Raw TCP to `1.1.1.1:443`, and SSH to `github.com:22`, are dropped.
 9. **DNS is the one private exception.**
-   - As uid `agent`, any DNS query fails: to `fdaa::3`, to `1.1.1.1`, over UDP or over TCP.
+   - As uid `agent`, only the stub answers: an allowlisted name returns `127.10.0.1`; a non-allowlisted name returns NXDOMAIN; a TXT query is refused. A random-label query (`<random>.attacker.example`) never leaves the machine: a capture on the private interface shows no matching packet. Queries to `fdaa::3` or `1.1.1.1` directly, over UDP or TCP, are dropped.
    - As uid `egress` and uid `sideboard`, a query to `fdaa::3:53` succeeds, and any query to another resolver fails.
    - Every private address other than `fdaa::3:53` and the cloud host's 8791 is unreachable from every uid.
 10. **Firewall cannot be changed.** As uid `agent` and uid `sideboard`, `nft flush ruleset` is denied.
@@ -628,7 +662,13 @@ Checklist:
 13. **Recovery drill.** Stop A and let the cloud host snapshot its volume. Simulate a failed start: the cloud host restores onto a new volume and machine, and A's checkout, `.context/` and chat store are intact. The snapshot and restore calls are in the audit log, and the snapshot is visible only under the workspaces app.
 14. **Revoke reaches a running turn.** Revoking a project key during a turn kills that project's agent processes within **10 s**, and the next launch env lacks the key.
 15. **Lock my cloud with machines.** With 3 machines running, every machine is stopped within **30 s** of Lock, as reported by the Machines API.
-16. **No vault values at rest.** A stopped machine's volume, its latest snapshot and its Machines API config contain no vault canary. The only credential allowed on a volume is a per-machine harness login file (§6.3), checked at its known path and deleted on archive or revoke.
+16. **No vault values at rest, and harness logins leave snapshots.**
+    - A stopped machine's volume, its snapshot and its Machines API config contain no vault canary.
+    - A fresh volume reports scheduled snapshots off, and each volume has at most one snapshot after any idle stop.
+    - With a canary harness login file on A's volume:
+      - after **revoke**, every snapshot of A's volume is restored to a scratch volume and none contains the file, and the live volume does not either;
+      - after **archive**, the snapshot list for the volume is empty and the volume is gone;
+      - after **Lock my cloud**, the snapshot list is empty and the checklist names the vendor sign-out.
 
 ### S3 The shared broker in the cloud host, with tool policy
 
