@@ -32,3 +32,8 @@ export function tableColumnWidths(table: MdNode): number[] {
   }
   return widths;
 }
+
+/** True while a sideways-scrolling table still hides columns to the right. */
+export function tableHidesRight(viewport: number, content: number, offsetX: number): boolean {
+  return viewport > 0 && content - viewport - offsetX > 1;
+}

@@ -3,8 +3,18 @@ import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import { phoneListMarker, phoneListParent } from '../../../../apps/mobile/markdown-list-marker.ts';
 import { preparePhoneMarkdown } from '../../../../apps/mobile/prepare-markdown.ts';
-import { tableColumnWidths } from '../../../../apps/mobile/markdown-table.ts';
+import { tableColumnWidths, tableHidesRight } from '../../../../apps/mobile/markdown-table.ts';
 import { taskListPlugin } from '../../../../apps/mobile/task-lists.ts';
+import {
+  applyStream,
+  liveTextTool,
+  openedTranscript,
+  pushBubble,
+  refreshedTranscript,
+  settleBubbles,
+  type OpenedMessage,
+  type TextTool,
+} from '../../../../apps/mobile/transcript.ts';
 
 const require = createRequire(new URL('../../../../apps/mobile/package.json', import.meta.url));
 const MarkdownIt = createRequire(require.resolve('react-native-markdown-display'))('markdown-it');
@@ -186,6 +196,13 @@ describe('phone markdown', () => {
     ).toEqual([280, 68]);
   });
 
+  it('knows when a sideways table still hides columns to the right', () => {
+    expect(tableHidesRight(0, 600, 0)).toBe(false);
+    expect(tableHidesRight(340, 340, 0)).toBe(false);
+    expect(tableHidesRight(340, 600, 200)).toBe(true);
+    expect(tableHidesRight(340, 600, 260)).toBe(false);
+  });
+
   it('does not let the leaf text style flatten headings', () => {
     const src = readFileSync(new URL('../../../../apps/mobile/markdown-styles.ts', import.meta.url), 'utf8');
     const shared = src.slice(src.indexOf('const shared = {'), src.indexOf('export const agentMarkdown'));
@@ -211,5 +228,77 @@ describe('phone list markers', () => {
     expect(phoneListMarker({ index: 0 }, parent, '\u00B7')).toBe('\u00B7');
     expect(phoneListMarker({ index: 1, markup: '.' }, ordered, '\u00B7')).toBe('2.');
     expect(phoneListMarker({ index: 0, attributes: { task: 'checked' } }, bullet, '\u00B7')).toBe('\u2611');
+  });
+});
+
+const TABLE = [
+  "Here's the status you asked for earlier:",
+  '',
+  '| PR | Where it stands (checked just now) |',
+  '|---|---|',
+  '| [#584](https://github.com/mattlevine/sideboard/pull/584) **The Lead stays in sync** | All 7 review findings fixed with tests. **Ready to merge.** |',
+  '| [#580](https://github.com/mattlevine/sideboard/pull/580) **Orca comparison, docs only** | Waiting on you. |',
+].join('\n');
+
+const isTable = (text: string) => parse(text).some((token) => token.type === 'table_open');
+
+/** An older Mac's `opened` rows: no ids, so bubbles are keyed by position. */
+const history: OpenedMessage[] = [
+  { role: 'user', text: 'Status' },
+  { role: 'agent', text: 'Checking the open pull requests now.' },
+  { role: 'user', text: 'Sideboard: child worktree Review error before finishing.' },
+  { role: 'agent', text: TABLE },
+];
+
+/** Text of the bubble painted as raw text (select-text view) instead of markdown. */
+function rawBubbles(tool: TextTool, transcript: { bubbles: Array<{ id: string; text: string }>; working: boolean }) {
+  const id = liveTextTool(tool, transcript)?.id;
+  return transcript.bubbles.filter((bubble) => bubble.id === id).map((bubble) => bubble.text);
+}
+
+describe('phone select-text across a live turn', () => {
+  it('does not move onto the table reply when a mid-turn refresh renumbers bubbles', () => {
+    const opened = openedTranscript('lead', history, 'idle');
+    expect(isTable(opened.bubbles[3]!.text)).toBe(true);
+    let current = { ...opened, bubbles: pushBubble(settleBubbles(opened.bubbles), 'user', 'Merge'), working: true };
+    current = applyStream(current, 'Merging #584 first.', 'Running ask_git');
+    const held = current.bubbles[2]!;
+    const tool = { id: held.id, text: held.text, working: true };
+    expect(rawBubbles(tool, current)).toEqual([held.text]);
+
+    // The Mac's 40-message window slides by one, so every position id shifts.
+    const slid = [...history.slice(1), { role: 'user' as const, text: 'Merge' }];
+    const refreshed = refreshedTranscript(
+      current,
+      'lead',
+      [...slid, { role: 'agent', text: 'Merging #584 first.', streaming: true }],
+      'running',
+    );
+    expect(refreshed.bubbles[2]).toMatchObject({ id: held.id, text: TABLE });
+    expect(rawBubbles(tool, refreshed)).toEqual([]);
+    expect(isTable(refreshed.bubbles[2]!.text)).toBe(true);
+
+    const finished = openedTranscript('lead', [...slid, { role: 'agent', text: 'Both PRs are merged.' }], 'idle');
+    expect(rawBubbles(tool, finished)).toEqual([]);
+    expect(finished.bubbles.filter((bubble) => isTable(bubble.text)).map((bubble) => bubble.text)).toEqual([TABLE]);
+  });
+
+  it('keys bubbles by the Mac message id, so a slid window keeps each id on its message', () => {
+    const withIds = history.map((message, index) => ({ ...message, id: `t${index}` }));
+    const before = openedTranscript('lead', withIds, 'idle');
+    const after = openedTranscript('lead', [...withIds.slice(1), { id: 't4', role: 'user', text: 'Merge' }], 'running');
+    const table = before.bubbles[3]!;
+    expect(after.bubbles.find((bubble) => bubble.id === table.id)?.text).toBe(TABLE);
+  });
+
+  it('ends when a turn starts after it was opened, and not on a stream frame of its own turn', () => {
+    const opened = openedTranscript('lead', history, 'idle');
+    const table = opened.bubbles[3]!;
+    const idle = { id: table.id, text: table.text, working: false };
+    expect(rawBubbles(idle, opened)).toEqual([TABLE]);
+    const sent = { ...opened, bubbles: pushBubble(settleBubbles(opened.bubbles), 'user', 'Merge'), working: true };
+    expect(liveTextTool(idle, sent)).toBeNull();
+    const during = { ...idle, working: true };
+    expect(liveTextTool(during, applyStream(sent, 'Still checking CI.', 'Running gh'))).toBe(during);
   });
 });

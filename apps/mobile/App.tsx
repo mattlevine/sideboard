@@ -68,7 +68,7 @@ import { useTransientError } from './transient-error';
 import { composerOptionsFor, type PhoneAccountDefaults } from './account-defaults';
 import { composerPlaceholder, historyCount, onMac } from './labels';
 import { deliverPhoneMcpUi, PhoneMcpApps, type PhoneMcpUiControl } from './phone-mcp-app';
-import { applyPhoneTurn, applyStream, autoLoadImageBubbles, openedTranscript, phoneAskIsLive, phoneTurnPatch, pushBubble, refreshedTranscript, settleBubbles } from './transcript';
+import { applyPhoneTurn, applyStream, autoLoadImageBubbles, liveTextTool, openedTranscript, phoneAskIsLive, phoneTurnPatch, pushBubble, refreshedTranscript, settleBubbles, type TextTool } from './transcript';
 import { paintedFindStrings } from './find-surface';
 
 type AskOption = { label: string; description?: string };
@@ -183,7 +183,7 @@ export default function App() {
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findIndex, setFindIndex] = useState(0);
-  const [textToolId, setTextToolId] = useState<string | null>(null);
+  const [textTool, setTextTool] = useState<TextTool | null>(null);
   const [transcripts, setTranscripts] = useState<Record<string, Transcript>>({});
   const [permissionByChat, setPermissionByChat] = useState<Record<string, PhonePermission | null>>({});
   const [draft, setDraft] = useState('');
@@ -933,16 +933,20 @@ export default function App() {
     link.send(phoneCommand({ op: 'media', chatId: id, path: src }));
   }
 
+  function closeTextTool() {
+    setTextTool(null);
+    selectionRef.current = '';
+  }
+
   function clearChatTools() {
     setFindOpen(false);
     setFindQuery('');
     setFindIndex(0);
-    setTextToolId(null);
-    selectionRef.current = '';
+    closeTextTool();
   }
 
   function openFind() {
-    const next = seedChatSearchQuery('', textToolId ? selectionRef.current : '');
+    const next = seedChatSearchQuery('', selectedId ? selectionRef.current : '');
     setFindOpen(true);
     if (next && next !== findQuery) {
       setFindQuery(next);
@@ -1274,6 +1278,8 @@ export default function App() {
   }
   const transcript = (activeChatId && transcripts[activeChatId]) || EMPTY;
   const autoLoadImages = useMemo(() => autoLoadImageBubbles(transcript.bubbles), [transcript.bubbles]);
+  const selectedId = liveTextTool(textTool, transcript)?.id ?? null;
+  useEffect(() => { if (textTool && !selectedId) closeTextTool(); }, [textTool, selectedId]);
   const findHits = useMemo(
     () => (findOpen ? findBubbleSearchHits(findQuery, transcript.bubbles, paintedFindStrings) : []),
     [findOpen, findQuery, transcript.bubbles],
@@ -1556,7 +1562,7 @@ export default function App() {
           }}
           keyboardShouldPersistTaps="handled"
           onContentSizeChange={() => {
-            if (pinTranscriptRef.current && textToolId == null) {
+            if (pinTranscriptRef.current && selectedId == null) {
               transcriptScrollRef.current?.scrollToEnd({ animated: false });
             }
           }}
@@ -1570,10 +1576,10 @@ export default function App() {
             <EmptyChat project={activeIsProject} />
           ) : null}
           {transcript.bubbles.map((bubble) => {
-            const selecting = textToolId === bubble.id;
+            const selecting = selectedId === bubble.id;
             const selectBubble = () => {
               selectionRef.current = bubble.text;
-              setTextToolId(bubble.id);
+              setTextTool({ id: bubble.id, text: bubble.text, working: transcript.working });
             };
             return (
               <View
@@ -1587,7 +1593,7 @@ export default function App() {
                   <>
                     <MessageTextTool text={bubble.text} selectionRef={selectionRef} />
                     <Pressable
-                      onPress={() => { setTextToolId(null); selectionRef.current = ''; }}
+                      onPress={closeTextTool}
                       accessibilityRole="button"
                       accessibilityLabel="Done selecting"
                     >

@@ -334,8 +334,9 @@ function markdownRules(
         {paintFind(String(node.content ?? ''), findPaint, String(node.key))}
       </Text>
     ),
-    textgroup: (node, children, _parent, styles) => (
-      <Text key={node.key} style={styles.textgroup} onLongPress={onLongPress}>
+    // A held table cell scrolls the table; select-text stays on the prose around it.
+    textgroup: (node, children, parent, styles) => (
+      <Text key={node.key} style={styles.textgroup} onLongPress={hasParents(parent, 'table') ? undefined : onLongPress}>
         {children}
       </Text>
     ),

@@ -1,4 +1,6 @@
 export type OpenedMessage = {
+  /** Stable message id from the Mac. An older Mac sends none, and the bubble falls back to its position. */
+  id?: string;
   role: 'user' | 'agent';
   text: string;
   streaming?: boolean;
@@ -25,7 +27,7 @@ export function openedTranscript(
 ): { bubbles: OpenedBubble[]; questions: null; working: boolean; activity: string } {
   const working = status === 'running' || status === 'queued';
   const bubbles = (Array.isArray(messages) ? messages : []).map((message, index) => ({
-    id: `${chatId}-${index}`,
+    id: `${chatId}-${message.id ?? index}`,
     role: message.role,
     text: message.text,
     ...(message.streaming ? { streaming: true as const } : {}),
@@ -172,4 +174,22 @@ export function autoLoadImageBubbles(bubbles: OpenedBubble[], count = 2): Set<st
 /** In an auto-load turn only the last image loads on its own, so ten screenshots are not ten fetches. */
 export function toolImageAutoLoads(paths: string[], path: string): boolean {
   return paths.length > 0 && paths[paths.length - 1] === path;
+}
+
+/** A bubble in select-text mode, with the text it showed and whether a turn was running then. */
+export type TextTool = { id: string; text: string; working: boolean };
+
+/**
+ * Select-text mode while it still points at the same message. An older Mac's
+ * `opened` ids are positions, so a refresh that renumbers the bubbles would
+ * otherwise move the raw-text view onto another message (a table then shows as
+ * `|` lines). It also ends when a turn starts after it was opened.
+ */
+export function liveTextTool(
+  tool: TextTool | null,
+  transcript: { bubbles: Array<{ id: string; text: string }>; working: boolean },
+): TextTool | null {
+  if (!tool) return null;
+  if (transcript.working && !tool.working) return null;
+  return transcript.bubbles.some((bubble) => bubble.id === tool.id && bubble.text === tool.text) ? tool : null;
 }
