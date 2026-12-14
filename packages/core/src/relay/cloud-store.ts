@@ -10,6 +10,8 @@ import {
   parseLogEntry,
   type LogEntry,
 } from '../cloud/revocation-log.js';
+import { appliedIds, ledgerHead } from './cloud-ledger.js';
+import { CLOUD_TOMBSTONE_TTL_MS, CloudTombstones, type CloudEvidenceSource } from './cloud-tombstones.js';
 
 /**
  * Cloud devices on the relay (docs/system/self-hosted-cloud.md §5.1, §2.7).
@@ -25,30 +27,13 @@ import {
  * cannot be filled with entries from keys nobody enrolled.
  */
 
+export { appliedIds, ledgerHead, MAX_LEDGER_BYTES } from './cloud-ledger.js';
+
 export const CLOUD_ENROLL_TTL_MS = 10 * 60 * 1000;
 export const CLOUD_DEVICE_PREFIX = 'cloud-';
-export const MAX_LEDGER_BYTES = 2 * 1024 * 1024;
 /** Lock, removal and owner-bound entries never compete with revocations for space. */
 export const RESERVED_LOG_ENTRIES = 1000;
 
-/**
- * The host ledger's `applied` records (revocations and locks the host put in
- * force), read loosely: only the host's socket can write the ledger copy, and
- * these ids only ever keep an entry counting.
- */
-export function appliedIds(blob: string | null): Set<string> {
-  const out = new Set<string>();
-  if (!blob) return out;
-  try {
-    const parsed = JSON.parse(blob) as { entries?: { kind?: unknown; data?: { ids?: unknown } }[] };
-    for (const e of parsed.entries ?? []) {
-      if (e?.kind === 'applied' && typeof e.data?.ids === 'string') for (const id of e.data.ids.split(',')) if (id) out.add(id);
-    }
-  } catch {
-    // not a ledger
-  }
-  return out;
-}
 const LABEL_MAX = 60;
 
 export type CloudDeviceRow = {
@@ -105,23 +90,13 @@ export function cleanCloudLabel(raw: unknown): string {
   return text.slice(0, LABEL_MAX) || 'Cloud';
 }
 
-/** Parse just enough of a ledger blob to keep the longer copy. The relay cannot verify it. */
-export function ledgerHead(blob: string): { seq: number; head: string } | null {
-  if (blob.length > MAX_LEDGER_BYTES) return null;
-  try {
-    const parsed = JSON.parse(blob) as { v?: unknown; seq?: unknown; head?: unknown };
-    if (parsed.v !== 1 || typeof parsed.seq !== 'number' || !Number.isSafeInteger(parsed.seq) || parsed.seq < 0) return null;
-    if (typeof parsed.head !== 'string' || parsed.head.length > 100) return null;
-    return { seq: parsed.seq, head: parsed.head };
-  } catch {
-    return null;
-  }
-}
-
 export class RelayCloudStore {
   private readonly db: DatabaseSync;
 
   private readonly maxEntries: number;
+
+  /** Forgotten hosts' evidence, kept 30 days (§19.1 R7). */
+  readonly tombstones: CloudTombstones;
 
   constructor(filePath: string, opts: { maxEntries?: number } = {}) {
     this.maxEntries = opts.maxEntries ?? MAX_LOG_ENTRIES;
@@ -167,6 +142,7 @@ export class RelayCloudStore {
       const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
       if (!cols.some((c) => c.name === 'bootstrap_key')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN bootstrap_key TEXT NOT NULL DEFAULT ''`);
     }
+    this.tombstones = new CloudTombstones(this.db);
   }
 
   close(): void {
@@ -451,12 +427,44 @@ export class RelayCloudStore {
     return 'stored';
   }
 
-  /** Forget the cloud host: its sign-in, its enrollment, and the relay's copies. */
-  forget(deviceId: string): boolean {
+  /** The keys that may read a device's evidence: the committed owner, and the clients enrolled in the relay's computed state. */
+  private evidenceKeys(device: CloudDeviceRow): { ownerKey: string | null; enrolledKeys: string[] } {
+    return { ownerKey: this.ownerBound(device.deviceId)?.device ?? null, enrolledKeys: this.state(device).enrolled };
+  }
+
+  /** `cloud_evidence`'s source for a live device, or a forgotten one's unexpired tombstone (§19.1 R7). */
+  evidence(deviceId: string, now = Date.now()): CloudEvidenceSource | null {
+    const device = this.device(deviceId);
+    if (device) {
+      const keys = this.evidenceKeys(device);
+      return { status: 'live', accountId: device.accountId, ...keys, log: this.readLog(device.deviceId), ledger: this.readLedger(device.deviceId) };
+    }
+    const t = this.tombstones.get(deviceId, now);
+    return t ? { status: 'tombstoned', accountId: t.accountId, ownerKey: t.ownerKey, enrolledKeys: t.enrolledKeys, log: t.log, ledger: t.ledger, forgottenAt: t.forgottenAt } : null;
+  }
+
+  /**
+   * Forget the cloud host: its sign-in, its enrollment and its account slot go
+   * at once. In the same transaction its log and ledger copies move to a
+   * 30-day tombstone, with the account and the keys that may read them (R7).
+   */
+  forget(deviceId: string, now = Date.now()): boolean {
     const id = deviceId.trim();
-    if (!this.device(id)) return false;
+    const device = this.device(id);
+    if (!device) return false;
     this.db.exec('BEGIN');
     try {
+      this.tombstones.purge(now);
+      this.tombstones.put({
+        deviceId: id,
+        accountId: device.accountId,
+        hostKey: device.identityKey,
+        ...this.evidenceKeys(device),
+        log: this.readLog(id),
+        ledger: this.readLedger(id),
+        forgottenAt: now,
+        expiresAt: now + CLOUD_TOMBSTONE_TTL_MS,
+      });
       this.db.prepare('DELETE FROM cloud_devices WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM cloud_enrollments WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM cloud_log WHERE device_id = ?').run(id);
