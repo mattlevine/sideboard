@@ -17,7 +17,7 @@ export { saveEnvironmentPatch } from './store/env-vars.js';
 export * from './store/outbound-autonomy.js';
 export * from './integrations/mcp-servers.js';
 export * from './store/outbound-drafts.js';
-export { recordPersonMergeButton, recordPersonSend } from './store/person-send.js';
+export { recordPersonGitButton, recordPersonSend } from './store/person-send.js';
 export * from './store/read-aloud-settings.js';
 export * from './store/device-identity.js';
 export * from './store/managed-accounts.js';

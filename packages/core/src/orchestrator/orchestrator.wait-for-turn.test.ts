@@ -64,4 +64,24 @@ describe('Orchestrator.waitForTurn still running', () => {
     expect(Date.now() - started).toBeLessThan(1_000);
     expect(result.status).toBe('stopped');
   });
+
+  it('rejects, instead of throwing from its timer, when the chat record cannot be read', async () => {
+    // A throw in the poll timer would kill the stdio MCP server ("Connection closed").
+    mkdirSync(join(dataDir, 'wt'), { recursive: true });
+    const thread = createEmptyThread({
+      title: 'Worker',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'thread/worker',
+      worktreePath: join(dataDir, 'wt'),
+      repoPath: join(dataDir, 'repo'),
+      agent: 'cursor',
+      status: 'running',
+    });
+    writeThread(thread);
+    const pending = new Orchestrator().waitForTurn(thread.id, 5_000, { resolveIfStillRunning: true });
+    writeFileSync(threadFilePath(thread.id), '{ half-written');
+    utimesSync(threadFilePath(thread.id), new Date(), new Date(Date.now() + 5_000));
+    await expect(pending).rejects.toThrow(/JSON/);
+  });
 });

@@ -1273,7 +1273,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
     { ref: z.string().describe('Worktree thread id/ref to review') },
     async ({ ref }) => {
       try {
-        const tab = await orch.requestReview(ref);
+        const tab = await orch.requestReview(ref, callerOrchestratorId());
         const from = orch.getThread(ref);
         return mcpJson({
           id: tab.id,

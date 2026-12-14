@@ -251,6 +251,21 @@ describe('requestReview', () => {
     expect(result.from.id).toBe('from-id');
   });
 
+  it('stamps the requesting orchestrator on the Review chat before it starts', async () => {
+    const from = { id: 'from-id', sourceType: 'branch', repoPath: '/repo', worktreePath: worktree, status: 'idle', title: 'Feature', messages: [{ role: 'user', text: 'x' }], attachments: [], queue: [] };
+    const tab = { id: 'review-tab', title: REVIEW_TAB_TITLE, status: 'idle' };
+    findMock.mockReturnValue(from as never);
+    sharingMock.mockReturnValue([from] as never);
+    createTabMock.mockReturnValue(tab as never);
+    const order: string[] = [];
+    updateMock.mockImplementation(((id: string, patch: object) => (order.push(`update:${JSON.stringify(patch)}`), { id, ...patch })) as typeof updateThread);
+    const send = vi.fn(async (id: string) => (order.push(`send:${id}`), tab) as never);
+
+    await requestReview('from-id', send, { requestedBy: 'lead-id' });
+
+    expect(order).toEqual(['update:{"reviewRequestedBy":"lead-id"}', 'send:review-tab']);
+  });
+
   it('runs the review in the only unused agent instead of creating a second tab', async () => {
     mkdirSync(join(worktree, '.claude', 'skills', 'review'), { recursive: true });
     writeFileSync(join(worktree, REVIEW_SKILL_PATH), wrapReviewSkillMarkdown('## Recommendation required\n'));

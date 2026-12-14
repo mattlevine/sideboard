@@ -16,6 +16,7 @@ import { sanitizeMcpServerName } from '../agents/claude-mcp.js';
 import { cursorSdkStoreDir } from '../agents/cursor-store.js';
 import { threadFilePath, threadLockPath, threadsDir } from './paths.js';
 import { deleteSchedulesForThread } from './schedules.js';
+import { forgetSyncChat } from './orchestrator-sync-file.js';
 import { normalizeChatFollowUps } from '../threads/chat-follow-ups.js';
 import { assertNoParentCycle } from '../threads/parent-cycle.js';
 
@@ -445,10 +446,9 @@ export function deleteThreadRecord(id: string): void {
   }
   try {
     rmSync(cursorSdkStoreDir(id), { recursive: true, force: true });
-  } catch {
-    // Catalog may not exist.
-  }
+  } catch { /* Catalog may not exist. */ }
   deleteSchedulesForThread(id);
+  forgetSyncChat(id); // Its events and previews leave every orchestrator digest.
 }
 
 export function updateThread(

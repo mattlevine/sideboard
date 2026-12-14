@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron';
 import {
   followUpBehavior,
-  recordPersonMergeButton,
+  recordPersonGitButton,
   recordPersonSend,
   type AgentGitAction,
   type Orchestrator,
@@ -26,7 +26,7 @@ export function registerPersonSendIpc(orch: Orchestrator): void {
     orch.send(ref, prompt, { followUp: followUpBehavior() }),
   );
   ipcMain.handle('askGit', (_e, ref: string, action: AgentGitAction) => {
-    if (action === 'merge') recordPersonMergeButton(orch.getThread(ref));
+    recordPersonGitButton(orch.getThread(ref), action);
     return orch.askGit(ref, action);
   });
 }

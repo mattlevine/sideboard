@@ -231,6 +231,8 @@ export interface Thread {
   quotaContinuationIds?: string[];
   /** `create_orchestrator` chats: `parentThreadId` is who it reports to (a fork has a parent, not this). */
   subOrchestrator?: boolean;
+  /** Review chats: the orchestrator whose `request_review` opened it; it hears this chat's turns (`reportTargetOf`), the owner keeps the checkout. */
+  reviewRequestedBy?: string | null;
   externalHost?: import('./external-host.js').ExternalOrchestratorHost | null;
   /** Orchestrators: notes from note_orchestrator ride its next turn reminder, never start one (orchestrator/peer-notes.ts). */
   peerNotes?: import('./peer-note.js').PeerNote[];

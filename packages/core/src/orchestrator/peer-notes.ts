@@ -4,7 +4,8 @@ import { findThreadByRef, readThread, updateThread, withThreadLock } from '../st
 import type { PeerNote } from '../types/peer-note.js';
 import type { Thread } from '../types/thread.js';
 import { orchestratorDisplayName } from './fleet.js';
-import { liveContinuationTip, MAX_ORCHESTRATOR_ANCESTOR_HOPS } from './orchestrator-ancestor.js';
+import { liveContinuationTip, MAX_ORCHESTRATOR_ANCESTOR_HOPS, resolveOrchestratorAncestor } from './orchestrator-ancestor.js';
+import { resolveLeadAgent } from '../store/lead-agent.js';
 
 /**
  * Peer notes between orchestrators (`note_orchestrator`). Information only:
@@ -61,6 +62,25 @@ function chainHas(a: Thread, bId: string, find: Find): boolean {
   return false;
 }
 
+/**
+ * An archived orchestrator reads no notes. Name who to reach instead: the
+ * live orchestrator it reported to, else the lead (unless that is the sender).
+ */
+function archivedRecipientError(target: Thread, from: Thread, find: Find): string {
+  const up = resolveOrchestratorAncestor(target, find);
+  let live: Thread | null = up.ok ? up.orchestrator : null;
+  if (!live) {
+    try {
+      live = resolveLeadAgent();
+    } catch {
+      live = null;
+    }
+  }
+  const head = `${orchestratorDisplayName(target)} is archived, so it reads no notes.`;
+  if (!live || live.id === from.id) return `${head} Tell the person, or note a live orchestrator from list_org.`;
+  return `${head} Leave the note for ${orchestratorDisplayName(live)} (id ${live.id}, sideboard://chat/${live.id}) instead, or tell the person.`;
+}
+
 /** Store a note from orchestrator `fromId` for orchestrator `to` (id or ref). Never starts a turn. */
 export async function sendPeerNote(
   input: { fromId: string | undefined; to: string; message: string },
@@ -91,7 +111,7 @@ export async function sendPeerNote(
   // A quota continuation is the same orchestrator; deliver to the live tip.
   const recipient = liveContinuationTip(target, find) ?? (target.status === 'archived' ? null : target);
   if (!recipient || recipient.status === 'archived') {
-    return { ok: false, error: `${orchestratorDisplayName(target)} is archived. Notes go to live orchestrators only.` };
+    return { ok: false, error: archivedRecipientError(target, from, find) };
   }
   if (chainHas(from, recipient.id, find)) {
     return { ok: false, error: 'That is this orchestrator. Notes go to a different orchestrator.' };

@@ -4,7 +4,7 @@ import {
   lastAgentReply,
   pendingInjectedNotices,
 } from '../threads/injected-notices.js';
-import { deriveTaskState, userRepliedAfterAgent, type TurnResult } from './task-state.js';
+import { threadTaskState, type TurnResult } from './task-state.js';
 import { lastActivityAtForWait } from '../mcp/wait-for-turn.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -298,7 +298,8 @@ import {
 import { releaseCaffeinateHoldForThread } from '../store/caffeinate-hold.js';
 import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
-import { markPeerNotesDelivered, peekPeerNotesForTurn } from './peer-notes.js';
+import { peekOrchestratorTurnInbox } from './sync-digest.js';
+import { createChildTurnWakes } from './child-turn-wake.js';
 import { armSchedules } from './schedule-runner.js'; import { armChatFollowUps } from './chat-follow-up-runner.js';
 import {
   coordinatorSystemPrompt,
@@ -390,6 +391,8 @@ export class Orchestrator {
    * queue). Cleared when the user sends or promotes a queued message again.
    */
   private readonly haltDrain = new Set<string>();
+  /** Coalesced wakes when an owned chat's turn ends (`child-turn-wake.ts`). */
+  private readonly childWakes = createChildTurnWakes(this, (id) => this.activeTurns.has(id) || this.startingTurns.has(id));
   /** WIP snapshot SHA at the start of the latest agent turn (per thread). */
   private readonly turnBaselines = new Map<string, string>();
   /** Timers for orchestration session-quota auto-resume. */
@@ -762,7 +765,7 @@ export class Orchestrator {
       this.emit(turnFinishedEvent(thread.id, 1, this.stoppedTurns.has(thread.id), readThread(thread.id)?.lastError));
       const latest = readThread(thread.id);
       if (latest) {
-        notifyParentOfChildHalt(latest, 'stopped', (id, prompt) => this.send(id, prompt), { crashed: true });
+        notifyParentOfChildHalt(latest, 'stopped', (id, prompt) => this.childWakes.childHalted(latest, id, prompt), { crashed: true });
       }
     }
   }
@@ -1469,7 +1472,7 @@ export class Orchestrator {
     );
     // Peer notes ride on this reminder; they never start a turn themselves. They are
     // marked delivered once the agent process exists, so a failed spawn keeps them.
-    const peerNotes = isOrchestratorThread(thread) ? peekPeerNotesForTurn(thread) : null;
+    const peerNotes = peekOrchestratorTurnInbox(thread, (delivered) => this.childWakes.turnStarted(threadId, delivered));
     const orchestrationReminder = isOrchestratorThread(thread)
       ? [
           coordinatorTurnReminderFor(thread, (id) => this.getThread(id), peerNotes?.block),
@@ -1772,7 +1775,7 @@ export class Orchestrator {
       );
       this.activeTurns.set(threadId, handle);
       this.startingTurns.delete(threadId);
-      if (peerNotes) void markPeerNotesDelivered(peerNotes.delivery).catch(() => undefined);
+      peerNotes?.deliver();
       if (typeof handle.pid === 'number' && handle.pid > 0) {
         updateThread(threadId, {
           agentPid: handle.pid,
@@ -1943,7 +1946,7 @@ export class Orchestrator {
           },
         );
         this.activeTurns.set(threadId, retryHandle);
-        if (peerNotes) void markPeerNotesDelivered(peerNotes.delivery).catch(() => undefined);
+        peerNotes?.deliver();
         if (typeof retryHandle.pid === 'number' && retryHandle.pid > 0) {
           updateThread(threadId, {
             agentPid: retryHandle.pid,
@@ -2079,7 +2082,7 @@ export class Orchestrator {
           ) {
             const failed = readThread(threadId);
             if (failed) {
-              notifyParentOfChildHalt(failed, 'error', (id, prompt) => this.send(id, prompt));
+              notifyParentOfChildHalt(failed, 'error', (id, prompt) => this.childWakes.childHalted(failed, id, prompt));
             }
           }
         }
@@ -2117,7 +2120,7 @@ export class Orchestrator {
         ) {
           const failed = readThread(threadId);
           if (failed) {
-            notifyParentOfChildHalt(failed, 'error', (id, prompt) => this.send(id, prompt));
+            notifyParentOfChildHalt(failed, 'error', (id, prompt) => this.childWakes.childHalted(failed, id, prompt));
           }
         }
       }
@@ -2126,9 +2129,10 @@ export class Orchestrator {
       this.activeTurns.delete(threadId);
       this.openSteerPrompt.delete(threadId);
       this.processes.delete(`${threadId}:agent`);
-      this.stoppedTurns.delete(threadId);
+      const wasStopped = this.stoppedTurns.delete(threadId);
       this.runningCount = Math.max(0, this.runningCount - 1);
       clearTurnLive(threadId);
+      this.childWakes.turnEnded(threadId, { stopped: wasStopped, startedAt: turnStartedAt });
       try {
         updateThread(threadId, { agentPid: null, agentPidStartedAt: null });
       } catch {
@@ -2197,7 +2201,7 @@ export class Orchestrator {
       // Human Stop (desktop, phone, Slack, cloud) and MCP force_stop / stop_chat pass
       // notifyParent: false — the person or caller already knows.
       if (inFlight && opts?.notifyParent !== false && !continueQueue) {
-        notifyParentOfChildHalt(stopped, 'stopped', (id, prompt) => this.send(id, prompt));
+        notifyParentOfChildHalt(stopped, 'stopped', (id, prompt) => this.childWakes.childHalted(stopped, id, prompt, { immediate: true }));
       }
     }
     return stopped;
@@ -2936,7 +2940,8 @@ export class Orchestrator {
           }
         }
       });
-      timer = setInterval(() => {
+      // A throw in a timer callback kills the process: in the stdio MCP server the client sees "Connection closed".
+      const tick = () => {
         const raw = readThread(thread.id);
         if (!raw) {
           finish(() => reject(new Error(`Thread not found: ${thread.id}`)));
@@ -2954,7 +2959,8 @@ export class Orchestrator {
             finish(() => reject(new Error('wait_for_turn timed out')));
           }
         }
-      }, 200);
+      };
+      timer = setInterval(() => { try { tick(); } catch (err) { finish(() => reject(err)); } }, 200);
     });
   }
 
@@ -2987,11 +2993,7 @@ export class Orchestrator {
     const liveSummary = live?.summary && !isInternalAgentStatusText(live.summary) ? live.summary : null;
     const queuedHint = stillRunning && thread.status === 'queued' && !liveSummary
       ? 'Queued — waiting for a concurrency slot' : null;
-    const taskState = deriveTaskState({
-      status: thread.status, stillRunning, lastAgentParts: lastAgent?.parts,
-      dismissedQuestionSignature: thread.dismissedQuestionSignature,
-      userAnswered: userRepliedAfterAgent(thread.messages, lastAgent),
-    });
+    const taskState = threadTaskState(thread, stillRunning);
     const block = thread.agentBlock?.reason?.trim() ? thread.agentBlock : null;
     return {
       text,
@@ -3459,8 +3461,8 @@ export class Orchestrator {
    * Review button). Reuses a single unused idle agent when that is the only
    * chat; otherwise opens a Review tab so existing work is not interrupted.
    */
-  async requestReview(threadRef: string): Promise<Thread> {
-    const { tab } = await requestReview(threadRef, (ref, prompt) => this.send(ref, prompt));
+  async requestReview(threadRef: string, requestedBy?: string | null): Promise<Thread> {
+    const { tab } = await requestReview(threadRef, (ref, prompt) => this.send(ref, prompt), { requestedBy });
     this.emit({ type: 'status_changed', threadId: tab.id, status: tab.status });
     return tab;
   }
