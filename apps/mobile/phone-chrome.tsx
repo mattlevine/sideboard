@@ -13,9 +13,10 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
-import { agentStatus } from './labels';
+import { rowStatus } from './labels';
 import { ToolImage } from './markdown';
-import { canAnswerInline, needsYouRowReason } from './phone-display';
+import { InlineMarkdownText } from './inline-markdown-text';
+import { canAnswerInline, needsYouRowReason, rowShowsAsk } from './phone-display';
 import { phoneChatTitle } from './phone-lead';
 import { LeadRoleLine } from './phone-lead-row';
 import { OrgRollupBadge, type PhoneOrgRollup } from './phone-org-badge';
@@ -275,9 +276,8 @@ export function ChatRow({
     const timer = setTimeout(() => setHeld(null), 700);
     return () => clearTimeout(timer);
   }, [held]);
-  const working = chat.status === 'running' || chat.status === 'queued';
-  const failed = chat.status === 'error' || chat.status === 'broken';
-  const reason = needsYou ? needsYouRowReason(chat) : '';
+  const status = rowStatus(chat);
+  const reason = needsYou && !(inline && rowShowsAsk(view)) ? needsYouRowReason(chat) : '';
   const main = (
     <Pressable
       style={styles.rowMain}
@@ -304,26 +304,24 @@ export function ChatRow({
       </View>
       <LeadRoleLine chat={chat} />
       {needsYou && reason ? (
-        <Text style={[styles.preview, styles.previewNeed]} numberOfLines={2}>
-          {reason}
-        </Text>
+        <InlineMarkdownText style={[styles.preview, styles.previewNeed]} numberOfLines={2} text={reason} raw={!chat.ask} />
       ) : !needsYou ? (
         <Text style={styles.preview} numberOfLines={2}>
           {chat.preview || 'No messages yet'}
         </Text>
       ) : null}
-      {working || failed ? (
+      {status ? (
         <View style={styles.statusRow}>
-          <View style={[styles.dot, working ? styles.dotRun : styles.dotErr]} />
+          <View style={[styles.dot, styles[status.dot]]} />
           <Text style={[styles.status, styles.titleFlex]} numberOfLines={1}>
-            {failed && chat.lastError ? `${agentStatus(chat.status)} · ${chat.lastError}` : agentStatus(chat.status)}
+            {status.text}
           </Text>
         </View>
       ) : null}
     </Pressable>
   );
   // The latest screenshot, where the person decides. Loads once the row shows; tap for full size.
-  const shot = needsYou && chat.turnImage && onImage && !chat.ask?.draft ? (
+  const shot = needsYou && chat.turnImage && onImage ? (
     <ToolImage chatId={chat.id} path={chat.turnImage} autoLoad small onRequest={(path) => onImage(chat.id, path)} />
   ) : null;
   const inset = indent > 0 ? { marginLeft: 16 * indent } : null;
@@ -343,7 +341,6 @@ export function ChatRow({
         chat={view}
         busy={held != null}
         onOpen={onOpen}
-        onImage={onImage}
         onAnswer={(chatId, text, opts) => {
           if (answering.current) return;
           answering.current = true;

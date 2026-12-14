@@ -6,15 +6,6 @@ import { isOrchestratorCapableAgent } from '../agents/orchestrator-capable.js';
 import { isAcpHarnessId, type AgentKind, type Autonomy, type AcpHarnessId } from '../types/thread.js';
 import { getDefaultAgent, normalizeAutonomy } from './thread-option-defaults.js';
 import {
-  normalizeOutboundPolicies,
-  patchOutboundPolicies,
-  resolveOutboundPolicy,
-  type OutboundKind,
-  type OutboundPolicies,
-  type OutboundPoliciesPatch,
-  type OutboundPolicy,
-} from './outbound-autonomy.js';
-import {
   applyProjectProfilePatch,
   findProjectProfileKey,
   normalizeProjects,
@@ -136,11 +127,6 @@ export interface DefaultsAppSettings {
    * Project context (Settings → Projects) adds for that repo.
    */
   notes?: string;
-  /**
-   * The autonomy dial for all projects (Settings → Projects): a project's own
-   * or parent's choice wins. Ask is the fallback, so it is not written.
-   */
-  outbound?: OutboundPolicies;
   /** @deprecated Folded into {@link DefaultsAppSettings.notes} on read. */
   roles?: string[];
   /** @deprecated Folded into {@link DefaultsAppSettings.notes} on read. */
@@ -150,6 +136,11 @@ export interface DefaultsAppSettings {
    * Unset inherits {@link DefaultsAppSettings.agent} / model / effort / autonomy.
    */
   orchestrator?: OrchestratorDefaultsSettings;
+  /**
+   * Settings → Agents: orchestrators answer their own workers' plain ask_user
+   * questions (`answer_ask`). Off unless the person turns it on.
+   */
+  orchestratorsAnswerAsks?: boolean;
 }
 
 /** Claude Code harness options (executable override + Chrome). */
@@ -918,9 +909,13 @@ function normalizeDefaults(raw: unknown): DefaultsAppSettings {
   if (notes) out.notes = notes;
   const orchestrator = normalizeOrchestratorDefaults(source.orchestrator);
   if (orchestrator) out.orchestrator = orchestrator;
-  const outbound = normalizeOutboundPolicies(source.outbound, { dropAsk: true });
-  if (outbound) out.outbound = outbound;
+  if (source.orchestratorsAnswerAsks === true) out.orchestratorsAnswerAsks = true;
   return out;
+}
+
+/** True only when the person turned on Settings → Agents → "Orchestrators answer their workers' questions". */
+export function orchestratorsAnswerAsks(settings: AppSettings = loadAppSettings()): boolean {
+  return settings.defaults?.orchestratorsAnswerAsks === true;
 }
 
 function normalizeAdvanced(raw: unknown): AdvancedAppSettings {
@@ -1171,10 +1166,7 @@ function persistSplit(settings: AppSettings): void {
   const previous = loadSecretVault();
   if (previous.remoteHostPrivateKey) vault.remoteHostPrivateKey = previous.remoteHostPrivateKey;
   if (previous.remotePhoneToken) vault.remotePhoneToken = previous.remotePhoneToken;
-  writePrivateFile(
-    appSettingsPath(),
-    `${JSON.stringify({ ...settings, environment: {}, integrations }, null, 2)}\n`,
-  );
+  writePrivateFile(appSettingsPath(), `${JSON.stringify({ ...settings, environment: {}, integrations }, null, 2)}\n`);
   saveSecretVault(vault);
 }
 
@@ -1584,8 +1576,8 @@ export type DefaultsSettingsPatch = {
   /** `null` clears the override (new chats use full autonomy). */
   autonomy?: Autonomy | null;
   notes?: string | null;
-  /** All-projects autonomy dial: a policy sets that kind, `null` (or Ask) returns it to Ask. */
-  outbound?: OutboundPoliciesPatch;
+  /** Orchestrators answer their workers' plain questions. `true` turns it on; `false` or `null` turns it off. */
+  orchestratorsAnswerAsks?: boolean | null;
   /**
    * Orchestrator defaults. `null` clears the override (inherit account defaults).
    * Nested nulls clear that field only.
@@ -1656,6 +1648,8 @@ export function updateDefaultsSettings(patch: DefaultsSettingsPatch): AppSetting
   }
   if (isAcpHarnessId(patch.acpHarness)) defaults.acpHarness = patch.acpHarness;
   else if ('acpHarness' in patch) delete defaults.acpHarness;
+  if (patch.orchestratorsAnswerAsks === true) defaults.orchestratorsAnswerAsks = true;
+  else if ('orchestratorsAnswerAsks' in patch) delete defaults.orchestratorsAnswerAsks;
   if ('model' in patch) {
     if (patch.model == null || patch.model.trim() === '') {
       delete defaults.model;
@@ -1691,11 +1685,6 @@ export function updateDefaultsSettings(patch: DefaultsSettingsPatch): AppSetting
     if (!notes) delete defaults.notes;
     else defaults.notes = notes;
   }
-  if (patch.outbound) {
-    const outbound = patchOutboundPolicies(defaults.outbound, patch.outbound, { dropAsk: true });
-    if (outbound) defaults.outbound = outbound;
-    else delete defaults.outbound;
-  }
   if ('orchestrator' in patch) {
     if (patch.orchestrator == null) {
       delete defaults.orchestrator;
@@ -1726,19 +1715,6 @@ export function updateProjectProfileSettings(
   else delete projects[key];
   return saveAppSettings({ ...current, projects });
 }
-
-/**
- * The policy for one kind of outbound action (Settings → Projects): the
- * project's own, a parent project's, the all-projects default, or Ask.
- */
-export function resolveProjectOutboundPolicy(
-  kind: OutboundKind,
-  repoPath?: string | null,
-  settings: Pick<AppSettings, 'projects' | 'defaults'> = loadAppSettings(),
-): OutboundPolicy {
-  return resolveOutboundPolicy(settings.projects, settings.defaults?.outbound, repoPath, kind).policy;
-}
-
 
 export {
   getDefaultAgent,

@@ -302,6 +302,22 @@ describe('createThread reuses a live named branch', () => {
     const slug = (createThreadWorktree.mock.calls[0]?.[0] as { slug?: string })?.slug;
     expect(slug).toMatch(/^eng-12-/);
   });
+
+  it('names a ticket workspace for the ticket: key and title', async () => {
+    createThreadWorktree.mockResolvedValue({
+      branchName: 'eng-12-ajax',
+      worktreePath: join(tmpdir(), 'sideboard-ticket-title-wt'),
+    });
+    const thread = await createThread({
+      sourceType: 'ticket',
+      sourceRef: 'ENG-12',
+      agent: 'claude',
+      repoPath: repo,
+      title: 'Fix login redirect',
+    });
+    expect(thread.title).toBe('ENG-12 Fix login redirect');
+    expect(thread.userSetTitle).toBe(true);
+  });
 });
 
 describe('createThread from PR stores draft and labels', () => {
@@ -357,5 +373,7 @@ describe('createThread from PR stores draft and labels', () => {
     expect(thread.prLabels).toEqual(['eng-review']);
     expect(thread.prAuthorLogin).toBe('sam');
     expect(fetchPrHead).toHaveBeenCalled();
+    // Named for the PR from the start, not the soccer nickname.
+    expect(thread.prTitle).toBe('WIP login');
   });
 });

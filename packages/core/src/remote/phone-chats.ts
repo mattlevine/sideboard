@@ -582,7 +582,7 @@ function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'bl
       status: thread.status,
     });
     if (!pending?.questions.length) return base;
-    return { ...base, ask: phoneListAsk(pending.questions, thread.worktreePath) };
+    return { ...base, ask: phoneListAsk(pending.questions) };
   }
   return base;
 }

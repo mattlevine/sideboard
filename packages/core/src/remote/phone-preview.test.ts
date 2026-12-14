@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyThread } from '../store/thread-store.js';
-import { previewOf } from './phone-preview.js';
+import { lastErrorField, previewOf } from './phone-preview.js';
 
 describe('previewOf', () => {
   const thread = createEmptyThread({
@@ -37,5 +37,31 @@ describe('previewOf', () => {
       messages: [{ role: 'agent' as const, text: '**Done.**', ts: thread.createdAt, parts: [shot('1', 'a.png')] }],
     };
     expect(previewOf(saved)).toBe('Done.');
+  });
+});
+
+describe('lastErrorField', () => {
+  const base = createEmptyThread({
+    title: 'Review',
+    sourceType: 'branch',
+    sourceRef: 'main',
+    branchName: 'thread/review',
+    worktreePath: '/tmp/sb-preview-wt',
+    repoPath: '/tmp/sb-preview-repo',
+    agent: 'claude',
+  });
+
+  it('sends a stop reason, not a canned stop label', () => {
+    const reason = 'The plan requires a different-harness review';
+    expect(lastErrorField({ ...base, status: 'stopped', lastError: reason })).toEqual({ lastError: reason });
+    expect(lastErrorField({ ...base, status: 'stopped', lastError: 'Stopped by the user' })).toEqual({});
+    expect(lastErrorField({ ...base, status: 'stopped', lastError: 'Stopped (queue cleared)' })).toEqual({});
+  });
+
+  it('still sends a failure, and nothing for a healthy chat', () => {
+    expect(lastErrorField({ ...base, status: 'error', lastError: 'exit 1: API Error' })).toEqual({
+      lastError: 'exit 1: API Error',
+    });
+    expect(lastErrorField({ ...base, status: 'idle', lastError: 'old note' })).toEqual({});
   });
 });

@@ -16,6 +16,8 @@ export interface PlanQuestion {
   header?: string;
   multiSelect?: boolean;
   options: PlanQuestionOption[];
+  /** The worker asked the person (their preference), not its orchestrator: `answer_ask` refuses it. */
+  forPerson?: boolean;
 }
 
 export interface PendingPlanQuestions {
@@ -94,7 +96,7 @@ function parseOneQuestion(raw: unknown): PlanQuestion | null {
       ? o.header.trim()
       : undefined;
   const multiSelect = Boolean(o.multiSelect ?? o.multi_select);
-  return { question, header, multiSelect, options };
+  return { question, header, multiSelect, options, ...(o.forPerson === true ? { forPerson: true } : {}) };
 }
 
 /** Normalize AskUserQuestion / ask_user tool input into questions. */
@@ -110,10 +112,12 @@ export function parsePlanQuestionsInput(
       : root.question || root.prompt
         ? [root]
         : [];
+  // ask_user's forPerson applies to every question in the call.
+  const forPerson = root.forPerson === true;
   const out: PlanQuestion[] = [];
   for (const item of list) {
     const q = parseOneQuestion(item);
-    if (q) out.push(q);
+    if (q) out.push(forPerson ? { ...q, forPerson: true } : q);
   }
   return out;
 }
@@ -316,6 +320,18 @@ export function pickedAnswerLines(message: string): string[] {
 }
 
 /** Format answers as a concise user message for the agent. */
+/**
+ * A header or label in bold, its own text kept exactly (code spans, globs).
+ * Text that already holds `**` is wrapped in `__` instead, so the wrapper
+ * never closes early (`**Pick **one****`). Text holding both stays plain.
+ */
+function boldLabel(text: string): string {
+  const label = text.trim();
+  if (!label.includes('**')) return `**${label}**`;
+  if (!label.includes('__')) return `__${label}__`;
+  return label;
+}
+
 export function formatPlanQuestionAnswers(
   questions: PlanQuestion[],
   answers: PlanQuestionAnswer[],
@@ -324,7 +340,7 @@ export function formatPlanQuestionAnswers(
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i]!;
     const a = answers.find((x) => x.questionIndex === i);
-    const header = q.header ? `**${q.header}** — ` : '';
+    const header = q.header ? `${boldLabel(q.header)} — ` : '';
     const parts: string[] = [];
     if (a?.selected.length) parts.push(a.selected.join(', '));
     if (a?.other?.trim()) parts.push(a.other.trim());
@@ -341,19 +357,55 @@ export function formatPlanQuestionsForChat(questions: PlanQuestion[]): string {
   const lines: string[] = ['### Questions for you', ''];
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i]!;
-    const header = q.header ? `**${q.header}** — ` : '';
+    const header = q.header ? `${boldLabel(q.header)} — ` : '';
     lines.push(`${i + 1}. ${header}${q.question}`);
     for (let oi = 0; oi < q.options.length; oi++) {
       const opt = q.options[oi]!;
       const desc = opt.description?.trim();
       lines.push(
         desc
-          ? `   - **${opt.label}** — ${desc}`
-          : `   - **${opt.label}**`,
+          ? `   - ${boldLabel(opt.label)} — ${desc}`
+          : `   - ${boldLabel(opt.label)}`,
       );
     }
     lines.push('');
   }
   lines.push('_Answer in the composer below._');
   return lines.join('\n').trimEnd();
+}
+
+/** Last line of an answer an orchestrator sent (`answer_ask`), so the worker and the person can tell. */
+export function orchestratorAnswerNote(title: string): string {
+  return `_Answered by ${title.trim() || 'your orchestrator'}, not the person. A later reply from the person overrides it._`;
+}
+
+function sameLabel(a: string, b: string): boolean {
+  return a.trim().replace(/’/g, "'").toLowerCase() === b.trim().replace(/’/g, "'").toLowerCase();
+}
+
+/**
+ * One answer string per question into the picker's answer shape: an option
+ * label (several, comma-separated, on a multi-select) is picked; anything
+ * else is the Other text.
+ */
+export function planAnswersFromText(questions: PlanQuestion[], texts: readonly string[]): PlanQuestionAnswer[] {
+  return questions.map((q, questionIndex) => {
+    const raw = (texts[questionIndex] ?? '').trim();
+    const whole = q.options.find((o) => sameLabel(o.label, raw));
+    if (whole) return { questionIndex, selected: [whole.label] };
+    if (!q.multiSelect) return { questionIndex, selected: [], other: raw || undefined };
+    const selected: string[] = [];
+    const rest: string[] = [];
+    for (const part of raw.split(',').map((x) => x.trim()).filter(Boolean)) {
+      const hit = q.options.find((o) => sameLabel(o.label, part));
+      if (hit) selected.push(hit.label);
+      else rest.push(part);
+    }
+    return { questionIndex, selected, other: rest.length ? rest.join(', ') : undefined };
+  });
+}
+
+/** An orchestrator's answer: the same formatted reply the phone and desktop send, marked with who answered. */
+export function formatOrchestratorPlanAnswers(questions: PlanQuestion[], texts: readonly string[], title: string): string {
+  return `${formatPlanQuestionAnswers(questions, planAnswersFromText(questions, texts))}\n\n${orchestratorAnswerNote(title)}`;
 }

@@ -6,7 +6,6 @@ import { announceSkillPresent } from './announce-skill.js';
 import {
   agentGitPrompt,
   expandCanonicalGitRequest,
-  MERGE_GATE_STEP,
   resolveSidebarGitPrompt,
 } from './agent-git-actions.js';
 
@@ -128,35 +127,9 @@ describe('expandCanonicalGitRequest', () => {
       expect(out).toMatch(/announce-on-x/);
       expect(out).toMatch(/Do not schedule a catch-up/);
       expect(out).not.toMatch(/Post once/);
-      // Default is ask: draft, show it on Needs you, post only after Post.
-      expect(out).toMatch(/Posting is set to Ask/);
-      expect(out).toMatch(/post\.mjs draft/);
-      expect(out).toMatch(/Do not post until they tap Post/);
-      const allow = expandCanonicalGitRequest('Merge PR.', {
-        worktreePath: root,
-        hasAnnounceSkill: true,
-        postPolicy: 'allow',
-      });
-      expect(allow).toMatch(/Posting is set to Allow/);
-      expect(allow).toMatch(/each pull request that merge landed/);
-      const never = expandCanonicalGitRequest('Merge PR.', {
-        worktreePath: root,
-        hasAnnounceSkill: true,
-        postPolicy: 'never',
-      });
-      expect(never).toMatch(/set to Never/);
-      expect(never).toMatch(/post\.mjs skip/);
-      expect(never).not.toMatch(/follow `\.claude\/skills\/announce-on-x/);
-      // The setting is read only for a default-branch merge.
-      const unread = () => {
-        throw new Error('read the post setting for a non-merge prompt');
-      };
-      expect(() =>
-        expandCanonicalGitRequest('Commit and push.', { hasAnnounceSkill: true, postPolicy: unread }),
-      ).not.toThrow();
-      expect(
-        expandCanonicalGitRequest('Merge PR.', { hasAnnounceSkill: true, postPolicy: () => 'allow' }),
-      ).toMatch(/Posting is set to Allow/);
+      // No setting: the ship note or a recorded skip, with no draft or tap.
+      expect(out).toMatch(/post the ship note, or record a skip/);
+      expect(out).not.toMatch(/post\.mjs draft|ask_user|Needs you/);
       expect(expandCanonicalGitRequest('Merge PR into matt/parent.', {
         worktreePath: root,
         hasAnnounceSkill: announceSkillPresent(root),
@@ -242,13 +215,10 @@ describe('resolveSidebarGitPrompt', () => {
   });
 });
 
-describe('merge gate step', () => {
-  it.each([null, 'cursor', 'entire'] as const)('every merge expansion calls merge_gate first (forge %s)', (forge) => {
+describe('merge expansion', () => {
+  it.each([null, 'cursor', 'entire'] as const)('goes straight to the merge, with no gate (forge %s)', (forge) => {
     for (const prompt of ['Merge PR.', 'Merge PR into dev.']) {
-      const out = expandCanonicalGitRequest(prompt, { forge });
-      expect(out).toContain(MERGE_GATE_STEP);
-      expect(out.indexOf('merge_gate')).toBeLessThan(out.indexOf('This phrase is the explicit ask'));
+      expect(expandCanonicalGitRequest(prompt, { forge })).not.toContain('merge_gate');
     }
-    expect(expandCanonicalGitRequest('Commit and push.', { forge })).not.toContain('merge_gate');
   });
 });

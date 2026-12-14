@@ -219,6 +219,7 @@ export interface Thread {
    */
   queueAttachments?: ThreadAttachment[][];
   lastError?: string | null;
+  stop?: { kind: 'stop' | 'crash'; reason: string; at: string } | null; // why it stopped: Stop / stop_chat / archive, or crash cleanup. Cleared on the next status.
   /** Live agent pid, and its `ps` lstart so Stop skips a recycled pid. */
   agentPid?: number | null;
   agentPidStartedAt?: string | null;

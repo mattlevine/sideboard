@@ -9,10 +9,10 @@ import { listPhoneSidebar, type PhoneChatSummary, type PhoneSidebar } from './ph
 /** Match the desktop thread watcher so a new worktree shows up without a refresh. */
 export const PHONE_BOARD_SYNC_MS = 300;
 
-/** Choice payload (and a draft's PR and images), so a new option or permission id pushes even when the reason text stays. */
+/** Choice payload, so a new option or permission id pushes even when the reason text stays. */
 function pendingKey(row: PhoneChatSummary): string {
   if (row.ask) {
-    return JSON.stringify(row.ask.draft ?? null) + row.ask.questions
+    return row.ask.questions
       .map(
         (question) =>
           `${question.header ?? ''}:${question.question}:${question.options
@@ -69,6 +69,8 @@ function chatKey(row: PhoneChatSummary): string {
     row.preview,
     row.needsYou ? '1' : '0',
     row.blockedReason ?? '',
+    // Why it failed or stopped: a stop_chat reason can land on a chat already `stopped`.
+    row.lastError ?? '',
     row.turnImage ?? '',
     pendingKey(row),
     // Orchestration org tree: nesting, the chain a row stands for, and the subtree badge.

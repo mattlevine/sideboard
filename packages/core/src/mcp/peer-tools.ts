@@ -164,7 +164,7 @@ export function registerPeerTools(server: McpServer): void {
 
   server.tool(
     'list_peers',
-    'Sibling chats on this checkout (fork_chat / Review tab) and other worktree agents on the same orchestration plan. Returns id, title, status, agent, scope (checkout|plan), and sideboard://chat links. No transcripts. Use before send_to_peer.',
+    'Other chats on this checkout and worktree agents under the same orchestrator. Returns id, title, status, agent, scope (checkout|plan), and link. No transcripts.',
     {},
     async () => {
       try {
@@ -179,14 +179,13 @@ export function registerPeerTools(server: McpServer): void {
 
   server.tool(
     'send_to_peer',
-    'Send an information-only note to one peer from list_peers. If the peer is busy, its turn stops and the note runs next (its queue is kept; notes sent before it replies join into one), so only send what it needs now. Not a command: do not use this to merge, rebase, or assign work. Use only when that sibling actually needs the note.',
+    'Send an information-only note to one peer, not a command to merge, rebase, or take work. A busy peer\'s turn stops and the note runs next; its queue is kept, and notes sent before it replies join into one.',
     {
-      ref: z.string().describe('Peer chat id (or unique prefix / title) from list_peers.'),
+      ref: z.string().describe('Peer id, unique prefix, or title'),
       message: z
         .string()
         .min(1)
-        .max(MAX_PEER_MESSAGE_CHARS)
-        .describe('Short note for the peer (information only).'),
+        .max(MAX_PEER_MESSAGE_CHARS),
     },
     async ({ ref, message }) => {
       try {

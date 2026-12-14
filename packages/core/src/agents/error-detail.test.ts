@@ -24,6 +24,7 @@ import {
   turnFailChatText,
 } from './error-detail.js';
 import { classifyTurnFailure } from './turn-failure-class.js';
+import { isNodeStderrNoise } from './node-stderr-noise.js';
 
 describe('formatUnknownDetail', () => {
   it('reads RunError-shaped objects instead of [object Object]', () => {
@@ -62,6 +63,23 @@ describe('pushTurnStderr / summarizeTurnStderr', () => {
     pushTurnStderr(tail, 'Node.js v23.6.0');
     expect(summarizeTurnStderr(tail)).toContain('Cannot find module');
     expect(summarizeTurnStderr(tail)).not.toMatch(/Node\.js v23/);
+  });
+
+  it('never keeps Node warnings, so they cannot become lastError', () => {
+    const tail: string[] = [];
+    pushTurnStderr(
+      tail,
+      "(node:5723) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked: permissionMode 'bypassPermissions' auto-approves every tool call.",
+    );
+    pushTurnStderr(tail, '(Use `node --trace-warnings ...` to show where the warning was created)');
+    pushTurnStderr(tail, '(node:12) [DEP0040] DeprecationWarning: The `punycode` module is deprecated.');
+    pushTurnStderr(tail, '(node:12) ExperimentalWarning: Fetch is an experimental feature.');
+    pushTurnStderr(tail, '(Use `node --trace-deprecation ...` to show where the warning was created)');
+    expect(tail).toEqual([]);
+    expect(summarizeTurnStderr(tail)).toBe('');
+    pushTurnStderr(tail, 'Error: spawn claude ENOENT');
+    expect(summarizeTurnStderr(tail)).toBe('Error: spawn claude ENOENT');
+    expect(isNodeStderrNoise('Warning: the agent printed this itself')).toBe(false);
   });
 
   it('prefers Cannot find package over ESM loader stack frames', () => {

@@ -15,7 +15,7 @@ import { checkRepoPath } from './repo-path.js';
 export function registerMcpServersTool(server: McpServer): void {
   server.tool(
     'list_mcp_servers',
-    'MCP servers registered in Settings → Connectors: name, transport, scope, enabled, last Test, and OAuth sign-in (remote). Workspace agents get those scoped to All projects or their project (remote ones through Sideboard\'s proxy); orchestrators do not. needs-sign-in means a person must Connect again. No secrets.',
+    'MCP servers in Settings → Connectors: name, transport, scope, enabled, last Test, and remote OAuth sign-in. Workspace agents get those scoped to All projects or their project; orchestrators do not. needs-sign-in means a person must Connect again. No secrets.',
     {
       repoPath: z
         .string()

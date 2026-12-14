@@ -1,24 +1,14 @@
-import type { OutboundPolicy } from '../store/outbound-autonomy.js';
 import type { GitForge } from './remote-forge.js';
 
 const ANNOUNCE_SKILL = '`.claude/skills/announce-on-x/SKILL.md` (`/announce-on-x`)';
 
 /**
- * What a default-branch merge says about announcing, per the project's post
- * setting (the autonomy dial). Ask is the default: nothing reaches X until
- * the person taps Post on the draft. post.mjs enforces the same setting.
- * `merge` is "that merge" in a merge prompt, "a merge" in the worktree directive.
+ * What a default-branch merge says about announcing: post the ship note or
+ * record a skip. `merge` is "that merge" in a merge prompt, "a merge" in the
+ * worktree directive.
  */
-export function announceAfterMerge(policy: OutboundPolicy = 'ask', merge = 'that merge'): string {
-  const after = `After ${merge} to the default branch succeeds`;
-  switch (policy) {
-    case 'allow':
-      return `${after}, follow ${ANNOUNCE_SKILL} before the turn ends. Posting is set to Allow for this project. Post or skip each pull request that merge landed on the default branch. Do not schedule a catch-up.`;
-    case 'never':
-      return `Posting to X is set to Never for this project. Do not draft or post. ${after}, record a skip for each pull request it landed (\`node .claude/skills/announce-on-x/post.mjs skip --pr <n> --reason "posting set to never"\`). Do not schedule a catch-up.`;
-    case 'ask':
-      return `${after}, follow ${ANNOUNCE_SKILL} before the turn ends. Posting is set to Ask for this project: write each post, run \`post.mjs draft\`, and call \`ask_user\` with the payload it prints, so the person sees the exact post with Post and Don't post. Do not post until they tap Post. Do not schedule a catch-up.`;
-  }
+export function announceAfterMerge(merge = 'that merge'): string {
+  return `After ${merge} to the default branch succeeds, follow ${ANNOUNCE_SKILL} before the turn ends: post the ship note, or record a skip, for each pull request it landed on the default branch. Do not schedule a catch-up.`;
 }
 
 /** Canonical git prompts the desktop buttons and orchestration `ask_git` send. */
@@ -211,8 +201,6 @@ export function expandCanonicalGitRequest(
     worktreePath?: string | null;
     /** Caller checks the worktree. This module stays free of node:fs so the renderer can import it. */
     hasAnnounceSkill?: boolean;
-    /** The project's post setting (Settings → Projects), or a lazy read of it. Omitted = ask. */
-    postPolicy?: OutboundPolicy | (() => OutboundPolicy);
   },
 ): string {
   const trimmed = prompt.trim();
@@ -258,27 +246,18 @@ export function expandCanonicalGitRequest(
           : 'Investigate that failing check (`gh pr checks`, `gh run view --log-failed`), fix it, commit, and push. Loop only if a goal to keep going until it passes was given.';
   }
   if (!expansion) return prompt;
-  if (action === 'merge') expansion = `${MERGE_GATE_STEP} ${expansion}`;
   if (
     action === 'merge' &&
     (!base || isMainishPrBase(base)) &&
     opts?.hasAnnounceSkill
   ) {
-    const policy = typeof opts.postPolicy === 'function' ? opts.postPolicy() : opts.postPolicy;
-    expansion = `${expansion} ${announceAfterMerge(policy)}`;
+    expansion = `${expansion} ${announceAfterMerge()}`;
   }
   if (expansionPushes(action, trimmed)) expansion = withPushReview(expansion);
   return `${trimmed}\n\n(Sideboard git request — do not ask for clarification: ${expansion})`;
 }
 
 const FIX_CI_RE = /^Fix CI: .+\.$/;
-
-/**
- * Every merge goes through the project's merge setting first
- * (`store/merge-gate.ts`). A person's own request passes; an agent's asks.
- */
-export const MERGE_GATE_STEP =
-  'First call `merge_gate` (the project\'s merge setting). Merge only when it returns action merge. On ask, call ask_user with its askUser exactly and stop. On refuse, do not merge.';
 
 /**
  * Every expansion that pushes. A plain push does not start a watch. If this

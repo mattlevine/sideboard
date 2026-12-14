@@ -4,22 +4,20 @@ import {
   type PlanQuestion,
   type PlanQuestionAnswer,
 } from '@sideboard/plan-ask-user';
+import { InlineMarkdown } from './InlineMarkdown';
+import { MarkdownMessage } from './MarkdownMessage';
 
-function questionHeading(reason: string, question: string, count: number): string {
-  const text = question.trim();
-  if (!text) return '';
-  if (count === 1 && reason.includes(text)) return '';
-  return text;
-}
-
+/**
+ * The answer controls on a Needs you ask card. One question's header and text
+ * are the card's subject (NeedsYouList), so only several questions label
+ * themselves here.
+ */
 export function NeedsYouAsk({
   questions,
-  reason,
   busy,
   onSend,
 }: {
   questions: PlanQuestion[];
-  reason: string;
   busy: boolean;
   onSend: (text: string) => void;
 }) {
@@ -37,24 +35,31 @@ export function NeedsYouAsk({
             disabled={busy}
             onClick={() => onSend(formatAskAnswer(questions, [{ questionIndex: 0, selected: [option.label] }]))}
           >
-            <span className="needs-you-choice-label">{option.label}</span>
-            {option.description ? <span className="needs-you-choice-desc">{option.description}</span> : null}
+            <ChoiceText label={option.label} description={option.description} />
           </button>
         ))}
       </div>
     );
   }
-  return <NeedsYouAskForm questions={questions} reason={reason} busy={busy} onSend={onSend} />;
+  return <NeedsYouAskForm questions={questions} busy={busy} onSend={onSend} />;
+}
+
+/** An option's label and description. Links draw as text: the whole choice is one click target. */
+function ChoiceText({ label, description }: { label: string; description?: string }) {
+  return (
+    <>
+      <InlineMarkdown className="needs-you-choice-label" text={label} links="text" />
+      {description ? <InlineMarkdown className="needs-you-choice-desc" text={description} links="text" /> : null}
+    </>
+  );
 }
 
 function NeedsYouAskForm({
   questions,
-  reason,
   busy,
   onSend,
 }: {
   questions: PlanQuestion[];
-  reason: string;
   busy: boolean;
   onSend: (text: string) => void;
 }) {
@@ -96,11 +101,20 @@ function NeedsYouAskForm({
   return (
     <div className="needs-you-actions">
       {questions.map((question, index) => {
-        const heading = questionHeading(reason, question.question, questions.length);
+        const several = questions.length > 1;
+        const heading = several ? question.question.trim() : '';
         return (
           <div key={question.question} className="needs-you-question">
-            {question.header ? <div className="needs-you-question-header">{question.header}</div> : null}
-            {heading ? <p className="needs-you-question-text">{heading}</p> : null}
+            {several && question.header ? (
+              <div className="needs-you-question-header">
+                <InlineMarkdown text={question.header} />
+              </div>
+            ) : null}
+            {heading ? (
+              <div className="needs-you-question-text">
+                <MarkdownMessage className="md ask-md" text={heading} />
+              </div>
+            ) : null}
             {question.options.length > 0 ? (
               <div className="needs-you-choices">
                 {question.options.map((option) => {
@@ -114,10 +128,7 @@ function NeedsYouAskForm({
                       disabled={busy}
                       onClick={() => toggle(index, option.label, Boolean(question.multiSelect))}
                     >
-                      <span className="needs-you-choice-label">{option.label}</span>
-                      {option.description ? (
-                        <span className="needs-you-choice-desc">{option.description}</span>
-                      ) : null}
+                      <ChoiceText label={option.label} description={option.description} />
                     </button>
                   );
                 })}

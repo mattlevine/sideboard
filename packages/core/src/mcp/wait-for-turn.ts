@@ -2,6 +2,7 @@ import { classifyTurnFailure, type TurnFailureClass } from '../agents/turn-failu
 import { needsCoordinatorAction, type TaskState } from '../orchestrator/task-state.js';
 import type { AgentBlockSource } from '../types/agent-block.js';
 import type { TokenUsage } from '../types/thread.js';
+import { waitingChildNext } from '../orchestrator/notify-orchestrator.js';
 
 /**
  * MCP clients (Cursor, Claude Code) often kill a tool call around 60s.
@@ -73,7 +74,7 @@ export function mcpWaitTaskHint(
       return `Child is blocked: ${why} It has not finished the turn. Do not send_to_chat a check-in.`;
     }
     if (taskState === 'input-required') {
-      return `Child is blocked: ${why} Wait for the user in that chat — do not send_to_chat a check-in.`;
+      return `Child is blocked: ${why} ${waitingChildNext('Wait for the user in that chat — do not send_to_chat a check-in.')}`;
     }
     return `Child is blocked: ${why} Help if this is your child; otherwise tell the user. Do not send_to_chat a check-in.`;
   }
@@ -83,7 +84,7 @@ export function mcpWaitTaskHint(
     case 'working':
       return MCP_WAIT_STILL_RUNNING_HINT;
     case 'input-required':
-      return MCP_WAIT_INPUT_REQUIRED_HINT;
+      return waitingChildNext(MCP_WAIT_INPUT_REQUIRED_HINT);
     case 'canceled':
       return MCP_WAIT_STOPPED_HINT;
     case 'failed':

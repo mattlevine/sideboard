@@ -4,7 +4,7 @@
  * Mirrors core, which this plain node script cannot import:
  * the file name and pairing in `packages/core/src/computer-use/evidence.ts`,
  * and the pixel check (`visibleChange`) in `packages/core/src/computer-use/png.ts`.
- * `outbound-autonomy.test.ts` runs `upload.mjs evidence` against core's
+ * `pr-images-upload.test.ts` runs `upload.mjs evidence` against core's
  * `listEvidencePairs` to keep the two in step.
  */
 import { execFileSync } from 'node:child_process';
@@ -79,13 +79,80 @@ export function pngSize(bytes) {
   return width > 0 && height > 0 ? { width, height } : null;
 }
 
+/** GIF, JPEG, or WebP pixel size from its header, or null. */
+function otherImageSize(bytes) {
+  const ascii = (a, b) => bytes.toString('ascii', a, b);
+  if (bytes.length >= 10 && (ascii(0, 6) === 'GIF87a' || ascii(0, 6) === 'GIF89a')) {
+    return { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) };
+  }
+  if (bytes.length >= 30 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') {
+    const kind = ascii(12, 16);
+    if (kind === 'VP8 ') return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff };
+    if (kind === 'VP8L') {
+      const b = bytes.readUInt32LE(21);
+      return { width: (b & 0x3fff) + 1, height: ((b >> 14) & 0x3fff) + 1 };
+    }
+    if (kind === 'VP8X') return { width: bytes.readUIntLE(24, 3) + 1, height: bytes.readUIntLE(27, 3) + 1 };
+    return null;
+  }
+  if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 9 < bytes.length && bytes[offset] === 0xff) {
+      const marker = bytes[offset + 1];
+      const length = bytes.readUInt16BE(offset + 2);
+      // SOF0–SOF15, except DHT (C4), JPG (C8), and DAC (CC).
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        return { width: bytes.readUInt16BE(offset + 7), height: bytes.readUInt16BE(offset + 5) };
+      }
+      offset += 2 + length;
+    }
+  }
+  return null;
+}
+
+/** An image's pixel size (PNG, GIF, JPEG, or WebP), or null when its header cannot be read. */
+export function imageSize(bytes) {
+  const size = pngSize(bytes) ?? otherImageSize(bytes);
+  return size && size.width > 0 && size.height > 0 ? size : null;
+}
+
+/**
+ * Refuse an image that could be a whole display: one whose size cannot be
+ * read, or one exactly the size of a display. Every path that sends image
+ * bytes off this Mac (`upload.mjs` upload and evidence) calls this first.
+ */
+export function assertWindowCapture(name, bytes, displays) {
+  const size = imageSize(bytes);
+  if (!size) throw new Error(`${name}: cannot read its size, so it cannot be checked for a full-display capture. Use a PNG window capture.`);
+  if (matchesDisplay(size, displays)) {
+    throw new Error(`${name} is ${size.width}×${size.height}, the size of a whole display. Only window captures go on a pull request: crop it to the app window.`);
+  }
+  return size;
+}
+
 /** True when an image is exactly one display's size in pixels: a full-display capture. */
 export function matchesDisplay(size, displays) {
   return displays.some((d) => d.width === size.width && d.height === size.height);
 }
 
+/**
+ * `SIDEBOARD_EXTRA_DISPLAY_SIZES` ("2560x1600,1920x1080") adds sizes for tests.
+ * It only adds to this Mac's displays, so it cannot turn the check off.
+ */
+function extraDisplaySizes() {
+  return String(process.env.SIDEBOARD_EXTRA_DISPLAY_SIZES ?? '')
+    .split(',')
+    .map((s) => /^(\d+)x(\d+)$/.exec(s.trim()))
+    .filter(Boolean)
+    .map((m) => ({ width: Number(m[1]), height: Number(m[2]) }));
+}
+
 /** Every display's size in pixels (frame × backing scale), or [] when it cannot be read. */
 export function displaySizes() {
+  return [...macDisplaySizes(), ...extraDisplaySizes()];
+}
+
+function macDisplaySizes() {
   if (process.platform !== 'darwin') return [];
   const script =
     "ObjC.import('AppKit');JSON.stringify(ObjC.unwrap($.NSScreen.screens).map(function(s){var f=s.frame,k=s.backingScaleFactor;return {width:Math.round(f.size.width*k),height:Math.round(f.size.height*k)}}))";

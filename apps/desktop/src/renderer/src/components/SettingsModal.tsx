@@ -16,7 +16,6 @@ import type {
   Workspace,
 } from '@sideboard-ai/core';
 import { isUsageOnLimit, resolveUsageOnLimit } from '@sideboard/usage-on-limit';
-import type { OutboundPoliciesPatch } from '@sideboard/outbound-autonomy';
 import {
   HISTORY_MAX_COUNT_DEFAULT,
   HISTORY_MAX_COUNT_MAX,
@@ -590,7 +589,6 @@ export function SettingsModal({
   }
 
   async function saveDefaultsPatch(patch: {
-    outbound?: OutboundPoliciesPatch;
     agent?: AgentKind | null;
     acpHarness?: AcpHarnessId | null;
     model?: string | null;
@@ -598,6 +596,7 @@ export function SettingsModal({
     fast?: boolean | null;
     autonomy?: Autonomy | null;
     notes?: string | null;
+    orchestratorsAnswerAsks?: boolean | null;
     orchestrator?: {
       agent?: AgentKind | null;
       model?: string | null;
@@ -862,7 +861,6 @@ export function SettingsModal({
                 busy={busy}
                 onOpenProject={setProjectPath}
                 onSave={(repoPath, patch) => void saveProjectPatch(repoPath, patch)}
-                onSaveDefaults={(outbound) => void saveDefaultsPatch({ outbound })}
                 onOpenNav={(id) => {
                   setNav(id);
                   setAgentPanel(null);
@@ -973,6 +971,30 @@ export function SettingsModal({
                         Change
                       </button>
                     </div>
+                  </div>
+                </div>
+                <div className="settings-section settings-section-card">
+                  <div className="settings-toggle-row">
+                    <div>
+                      <div className="settings-section-title">Orchestrators answer their workers' questions</div>
+                      <p className="settings-hint">
+                        Plain questions from their own workspaces. Plan approval and questions a worker
+                        marks for you stay with you.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className={`settings-switch${settings.defaults?.orchestratorsAnswerAsks ? ' on' : ''}`}
+                      role="switch"
+                      aria-checked={Boolean(settings.defaults?.orchestratorsAnswerAsks)}
+                      aria-label="Orchestrators answer their workers' questions"
+                      disabled={busy}
+                      onClick={() =>
+                        void saveDefaultsPatch({ orchestratorsAnswerAsks: !settings.defaults?.orchestratorsAnswerAsks })
+                      }
+                    >
+                      <span className="settings-switch-knob" />
+                    </button>
                   </div>
                 </div>
                 <div className="settings-section settings-section-card">

@@ -332,11 +332,12 @@ describe('phone orchestration chats', () => {
     });
     writeThread(thread);
     const worktree = listPhoneSidebar().projects.find((row) => row.path === '/tmp/sideboard')?.worktrees[0];
-    expect(worktree?.label).toBe('Show the workspace on phone reviews');
+    // A PR workspace keeps its number in the name (#591 review).
+    expect(worktree?.label).toBe('#12 Show the workspace on phone reviews');
     expect(worktree?.chats[0]).toMatchObject({ title: 'Review', agent: 'claude' });
     expect(openPhoneChat(thread.id)?.place).toMatchObject({
       kind: 'project',
-      worktree: 'Show the workspace on phone reviews',
+      worktree: '#12 Show the workspace on phone reviews',
     });
   });
 

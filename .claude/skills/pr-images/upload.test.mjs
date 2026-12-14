@@ -1,47 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import {
-  branchPath,
-  commentBody,
-  imageAskPayload,
-  imageDraftId,
-  imageGate,
-  repoFromRemote,
-} from './upload.mjs';
+import { branchPath, commentBody, repoFromRemote } from './upload.mjs';
 
 test('repoFromRemote reads https and ssh GitHub remotes', () => {
   assert.equal(repoFromRemote('https://github.com/acme/app.git'), 'acme/app');
   assert.equal(repoFromRemote('git@github.com:acme/app.git\n'), 'acme/app');
   assert.equal(repoFromRemote('https://github.com/acme/app'), 'acme/app');
   assert.equal(repoFromRemote('https://gitlab.com/acme/app.git'), null);
-});
-
-test('imageGate: allow uploads, never skips, ask waits for Upload', () => {
-  assert.equal(imageGate('allow', null).action, 'send');
-  assert.equal(imageGate('never', { status: 'approved' }).action, 'skip');
-  assert.equal(imageGate('ask', null).action, 'wait');
-  assert.equal(imageGate('ask', { status: 'pending' }).action, 'wait');
-  assert.equal(imageGate('ask', { status: 'approved' }).action, 'send');
-  assert.equal(imageGate('ask', { status: 'declined' }).action, 'skip');
-  assert.equal(imageGate('ask', { status: 'uploaded' }).action, 'skip');
-});
-
-test('a changed image, caption, PR, or order is a new draft', () => {
-  const base = imageDraftId('acme/app', 1, 'Card', ['a', 'b']);
-  assert.equal(imageDraftId('acme/app', 1, ' Card ', ['a', 'b']), base);
-  assert.notEqual(imageDraftId('acme/app', 1, 'Card', ['a', 'c']), base);
-  assert.notEqual(imageDraftId('acme/app', 1, 'Card', ['b', 'a']), base);
-  assert.notEqual(imageDraftId('acme/app', 2, 'Card', ['a', 'b']), base);
-  assert.notEqual(imageDraftId('acme/app', 1, 'Card.', ['a', 'b']), base);
-});
-
-test('the ask is the caption with Upload and Don\'t upload', () => {
-  const q = imageAskPayload('acme/app', 4, 'The card', 2).questions[0];
-  assert.equal(q.header, 'Upload image');
-  assert.equal(q.question, 'The card');
-  assert.deepEqual(q.options.map((o) => o.label), ['Upload', "Don't upload"]);
-  assert.match(q.options[0].description, /these 2 images to acme\/app/);
 });
 
 test('the comment links each image from the commit that holds it', () => {
@@ -137,4 +103,24 @@ test('a new pair for a label edits that label\'s comment: one comment per label'
   ];
   assert.equal(pickEvidenceComment(comments, marker, 'me')?.id, 12);
   assert.equal(pickEvidenceComment(comments, evidenceMarker('card'), 'me'), null);
+});
+
+test('imageSize reads GIF, JPEG, and WebP headers; assertWindowCapture refuses a display-sized or unreadable image', async () => {
+  const { assertWindowCapture, imageSize } = await import('./evidence.mjs');
+  const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.from([0x40, 0x06, 0xb0, 0x04])]);
+  assert.deepEqual(imageSize(gif), { width: 1600, height: 1200 });
+  // SOI, an APP0 segment, then SOF0 with height 982 and width 1512.
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x03, 0xd6, 0x05, 0xe8, 0x03]);
+  assert.deepEqual(imageSize(jpeg), { width: 1512, height: 982 });
+  const webp = Buffer.alloc(30);
+  webp.write('RIFF', 0, 'ascii');
+  webp.write('WEBPVP8X', 8, 'ascii');
+  webp.writeUIntLE(1511, 24, 3);
+  webp.writeUIntLE(981, 27, 3);
+  assert.deepEqual(imageSize(webp), { width: 1512, height: 982 });
+  const screen = [{ width: 1512, height: 982 }];
+  assert.throws(() => assertWindowCapture('shot.jpg', jpeg, screen), /size of a whole display/);
+  assert.throws(() => assertWindowCapture('shot.webp', webp, screen), /size of a whole display/);
+  assert.deepEqual(assertWindowCapture('shot.gif', gif, screen), { width: 1600, height: 1200 });
+  assert.throws(() => assertWindowCapture('x.png', Buffer.from('nope'), screen), /cannot read its size/);
 });

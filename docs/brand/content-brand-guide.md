@@ -23,7 +23,6 @@
    | Reviews by a different agent | Verified review findings: the lead checks each one against the code |
    | UI changes | Proof: before and after captures, desktop and phone |
    | Schedules and triggers | The phone: Needs you, Proof, and the diff |
-   | Merges, posts, deploys, image uploads | The autonomy dial: ask, allow, or never, per project and kind |
 
    Oversight here is not only checking each change. It is keeping the whole orchestrated effort in view.
 2. **"Local" is a descriptor, never a benefit.** "Your code stays on your Mac", "compute stays here", "always this Mac", "without leaving your machine" and similar lines are not selling points: every local tool (Conductor, Orca, Cursor, Claude Code, the Codex app) can say them. Keep "on your Mac" only where it says what the product is ("for the coding agents on your Mac"). Put where-it-runs facts in setup, privacy, the Boundary page, and a plain "Where it runs" line in comparisons, never in a headline, a lede, or a comparison row of their own.
@@ -35,16 +34,16 @@
 ## 2. Story
 **Theme:** Oversight of orchestrated agents, with less of your attention. Set by the owner on 2026-12-12 (it replaces Control).
 
-**Master ABT, held word for word. Do not reword it.** (Rewritten 2026-12-12 for the oversight positioning.)
+**Master ABT, held word for word. Do not reword it.** (Rewritten 2026-12-12 for the oversight positioning. 2026-12-14: the autonomy dial clause came out with the dial.)
 > You run several coding agents at once (Claude Code, Codex, OpenCode, Grok Build) and want them to orchestrate more of the work themselves, and if you could keep a clear picture of that whole effort and see only the decisions, with the evidence, then you could hand over more without losing track.
 >
 > But orchestration multiplies what there is to follow, because plans, sub-orchestrators, workspaces, diffs, CI runs, and review comments pile up across separate chats, and each "done" is one more thing you have to check yourself, so your attention runs out before the agents do.
 >
-> Imagine overseeing more coding agents with less of your attention, because Sideboard's lead agent plans, assigns, and checks every result, the board and org chart map the whole effort, and only the decisions reach you, with proof attached, while the autonomy dial says what the orchestration may settle alone.
+> Imagine overseeing more coding agents with less of your attention, because Sideboard's lead agent plans, assigns, and checks every result, the board and org chart map the whole effort, and only the decisions reach you, with proof attached.
 
 **Positioning (quote exactly):** "For developers and engineering leads who run several coding agents at once, Sideboard is an agent development environment built for orchestration and designed for cognitive ergonomics: your agents orchestrate the work across every harness, a lead agent plans, assigns, and checks every result, and you keep a clear picture of the whole effort and see only the decisions, with proof attached."
 
-**Category:** Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics. The category line, word for word, is "An agent development environment designed for cognitive ergonomics." ADE stays the established term. Orchestration is not repeated in the category line because the subhead already leads with it ("A lead agent orchestrates…"); body prose may say "an ADE built for orchestration". Its parts: the orchestration (a lead agent, sub-orchestrators, workspaces, plans, schedules) paired with the oversight (Needs you, Proof, verified review findings, the board and org chart as the map, the autonomy dial, the phone), over a file editor, a terminal, and a URL preview on the desktop, a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Prefer ADE or agent development environment when naming what Sideboard is; do not use "agent IDE" as the primary category name. Do not write that Sideboard is not an ADE, and do not say it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview. The category line sits lower on the first screen, under the lede and the call to action, never in the headline. Other uses of ADE follow Plain words first in section 4.
+**Category:** Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics. The category line, word for word, is "An agent development environment designed for cognitive ergonomics." ADE stays the established term. Orchestration is not repeated in the category line because the subhead already leads with it ("A lead agent orchestrates…"); body prose may say "an ADE built for orchestration". Its parts: the orchestration (a lead agent, sub-orchestrators, workspaces, plans, schedules) paired with the oversight (Needs you, Proof, verified review findings, the board and org chart as the map, the phone), over a file editor, a terminal, and a URL preview on the desktop, a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Prefer ADE or agent development environment when naming what Sideboard is; do not use "agent IDE" as the primary category name. Do not write that Sideboard is not an ADE, and do not say it has no editor, terminal, or browser. The desktop has a file editor, a terminal, and a URL preview. The category line sits lower on the first screen, under the lede and the call to action, never in the headline. Other uses of ADE follow Plain words first in section 4.
 
 **Line (the headline):** "Oversee more coding agents with less of your attention." It never mentions orchestration (owner, 2026-12-12: a longer orchestration headline read clunky).
 
@@ -63,8 +62,8 @@
 | 3 Stakes | You want calm. You fear a "done" that was not done, a stuck agent going unnoticed, and a day spent reading output instead of deciding. | Home. Boundary (what leaves the machine). |
 | 4 Disruption | Agents started orchestrating each other, and the work multiplied faster than one person can follow it. | Home (one beat). |
 | 5 Antagonist | On Home: every agent's output landing on you, unread and unchecked. Describe it plainly; do not name it. The Rented Control Plane stays the named enemy only on Why local, and the upload wall only on Boundary. | Home (one beat). Why local (named). Boundary (upload wall). |
-| 6 Mentor | Sideboard's lead agent plans, assigns, and checks for you, maps the effort on the board, shows its evidence, and asks before what you reserved. | Home. How it works. |
-| 7 Journey | From reading every chat to agreeing a plan, watching the map, and answering Needs you: the lead checks, Proof shows the change, you approve or send back, and the dial grows as trust does. | How it works. Get started. |
+| 6 Mentor | Sideboard's lead agent plans, assigns, and checks for you, maps the effort on the board, shows its evidence, and brings you only the decisions. | Home. How it works. |
+| 7 Journey | From reading every chat to agreeing a plan, watching the map, and answering Needs you: the lead checks, Proof shows the change, and you approve or send back. | How it works. Get started. |
 | 8 Victory | Your agents orchestrate more of the work, you keep the whole picture, and you spend your attention only on decisions. Write it as the reader's outcome, not a feature list. | Home (close). Boundary (close). |
 | 9 Moral | Closing line of each page, one per page: "Spend your attention on the decisions." (Home) "A boundary anyone can read is a boundary you can trust." "The control room should live where the work does." | Last line of Home or How it works, Boundary, and Why local. |
 | 10 Ritual | Open the Board, review the diff, approve, merge. Run the fit test, then install. | Fit test. Get started call to action on every page. |
@@ -106,7 +105,6 @@
 - **orchestration, orchestrate:** plain words now, fine on the first screen. The agents orchestrate; Sideboard gives the person oversight of that orchestration. Do not write that the person orchestrates.
 - **sub-orchestrator, org chart:** as in the app. The board and the org chart together are "the map of the orchestration".
 - **Needs you, Proof:** capitalised as in the app. Needs you is the list of decisions waiting on the person. Proof is the before and after captures of the window under test, on the desktop and the phone, with Approve and Send back.
-- **autonomy dial:** lowercase. Per project and per kind (merge, post, deploy, image upload): ask, allow, or never. Every kind starts at ask.
 - **orchestration wedge:** the older name for the shape inside the category. Use it only in docs that already carry it. A file editor, a terminal, and a URL preview on the desktop, a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Each task gets its own git worktree, and several agents can share it. Agents run on this Mac (a descriptor, not a benefit). `attach` drops you back into the same agent session in your terminal.
 
 **Plain words first.** These terms are accurate but insider. Keep them out of the headline, the lede, page titles, and social card titles. The one exception is the category line, word for word, lower on the first screen and at the top of the README. Use the rest in comparisons, the FAQ, and docs.
@@ -143,16 +141,15 @@
 7. Sideboard is open source (Apache-2.0).
 8. Apple Silicon Macs only. State this wherever platform fit matters.
 9. What Sideboard leads with: agents orchestrate the work, and the person keeps oversight of it. A lead agent plans the work, assigns it across Claude Code, Codex, OpenCode, and Grok Build, and checks every result (a worker's diff and its claims against CI and the code), and the person sees only the decisions, with proof. Do not call it the only one.
-10. Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics: the orchestration (lead agent, sub-orchestrators, workspaces, plans, schedules) paired with the oversight (Needs you, Proof, verified review findings, the board and org chart, the autonomy dial, the phone), over a board of every agent, an orchestrator MCP, a phone app, and a CLI, with a file editor, a terminal, and a URL preview on the desktop. Agents run on this Mac (a descriptor).
+10. Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics: the orchestration (lead agent, sub-orchestrators, workspaces, plans, schedules) paired with the oversight (Needs you, Proof, verified review findings, the board and org chart, the phone), over a board of every agent, an orchestrator MCP, a phone app, and a CLI, with a file editor, a terminal, and a URL preview on the desktop. Agents run on this Mac (a descriptor).
 11. Origin: when Conductor started moving agent orchestration into a paid cloud, we built a local one. Use "started moving", not "moved": the Conductor Mac app still runs on local worktrees, and a Cloud shutdown was announced and withdrawn in November 2026. History, not the pitch: put it below the Home hero and in the README's "Why it exists", not in a headline or a lede.
 12. Sideboard uses the agent subscriptions you already pay for (bring your own subscription). Never the lead (see No-go below).
 13. Needs you shows the decisions waiting on the person across every agent, with the reason, on the desktop and the phone.
 14. Proof shows before and after captures of the window under test, on the desktop and the phone, with Approve and Send back. Approve is a note to that chat, not a merge.
 15. Checked review findings: a different agent reviews, the lead checks each blocking finding against the code, and only the findings that hold up go back to the worker.
-16. The autonomy dial: per project, ask, allow, or never for merge, post, deploy, and image upload. Every kind starts at ask.
-17. Sub-orchestrators: an orchestrator can start sub-orchestrators that report to it. The org chart shows every orchestrator, its sub-orchestrators, and each workspace and agent under them.
-18. Plans: an orchestration drafts a plan with gates (a check command, CI green, an approving review, optionally from a different harness), runs it only after the person agrees, and the plan diagram stays current as gates clear and steps start.
-19. Schedules and triggers: automations, follow-ups, GitHub wakes, Slack, and repo listeners can start work while the person is away.
+16. Sub-orchestrators: an orchestrator can start sub-orchestrators that report to it. The org chart shows every orchestrator, its sub-orchestrators, and each workspace and agent under them.
+17. Plans: an orchestration drafts a plan with gates (a check command, CI green, an approving review, optionally from a different harness), runs it only after the person agrees, and the plan diagram stays current as gates clear and steps start.
+18. Schedules and triggers: automations, follow-ups, GitHub wakes, Slack, and repo listeners can start work while the person is away.
 
 **Needs proof that does not exist yet. Leave out until it does.**
 - Who uses Sideboard, usage numbers, customer outcomes or testimonials.
@@ -176,7 +173,7 @@ Each page carries one ABT beat, one Moral line and one next action. None repeats
 **Home** (Ruler/Manager). Steps 1 (one line) to 7 and 9.
 1. Open on the headline and the subhead in section 2, then the call to action, then the category line.
 2. Write one factual "But": orchestration multiplies what there is to follow, with its cause.
-3. Show the orchestration and the oversight as pairs (Positioning rules, rule 1): the lead agent with Needs you first, then sub-orchestrators with the board and org chart as the map, plans with the plan diagram, reviews with verified findings, changes with Proof, and the autonomy dial.
+3. Show the orchestration and the oversight as pairs (Positioning rules, rule 1): the lead agent with Needs you first, then sub-orchestrators with the board and org chart as the map, plans with the plan diagram, reviews with verified findings, and changes with Proof.
 4. The "Why it exists" section carries the origin (claim 11). Leave the full Cloud Move and The Rented Control Plane to Why local.
 5. Close on the reader's attention ("Spend your attention on the decisions."), then the Get started call to action.
 

@@ -84,10 +84,6 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <td>Schedules and triggers that start work while you are away</td>
 <td>The phone: Needs you, Proof, and the diff</td>
 </tr>
-<tr>
-<td>Merges, posts, deploys, and image uploads</td>
-<td>The autonomy dial: per project, ask, allow, or never for each kind</td>
-</tr>
 </tbody></table>
 <p>It does this across Claude Code, Codex, OpenCode, and Grok Build. The README section Who it&#x27;s for is the ICP cut.</p>
 <p>Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics. Its desktop has a file editor, a terminal, and a URL preview beside a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). The checkout is the unit, and <code>attach</code> returns to the harness session.</p>
@@ -149,7 +145,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <p><a href="https://www.onorca.dev/">Orca</a> is an <strong>agent development environment</strong>: parallel worktrees, terminals, an embedded browser, design mode, a mobile companion, and Windows and Linux, with many CLI harnesses. It also has an <a href="https://orca.dev/docs/cli/orchestration">orchestration CLI</a>: a Run, tasks, supervised workers, and decision gates. The CLI talks to a running Orca app. The docs mark orchestration experimental (<code>Settings → Experimental</code>). A worker can be Claude, Codex, Cursor, OpenCode, or another harness Orca launches, often in its own worktree.</p>
 <p>Orca having that CLI means &quot;Sideboard has an orchestrator and Orca does not&quot; is not the split. Both are ADEs. Orca&#x27;s ADE centers a terminal, an embedded browser, and design mode, and its decision gates are where a Run stops for you. Sideboard centers oversight of the orchestration: a clear picture of the whole effort, and what reaches you with what evidence.</p>
 <ul>
-<li>Sideboard&#x27;s lead plans, assigns, and opens sub-orchestrators, and the board and org chart map all of it. The lead checks a worker&#x27;s claim against CI and the code, and sends back only the review findings that hold up, before a decision reaches you. The autonomy dial sets which merges, posts, deploys, and image uploads it does alone.</li>
+<li>Sideboard&#x27;s lead plans, assigns, and opens sub-orchestrators, and the board and org chart map all of it. The lead checks a worker&#x27;s claim against CI and the code, and sends back only the review findings that hold up, before a decision reaches you.</li>
 <li>Several Sideboard chats share one checkout (<code>fork_chat</code>). Orca&#x27;s supervised workers are started on a worktree, including a new child worktree.</li>
 <li>One Sideboard lead and board cover every harness. Orca&#x27;s orchestration runs inside the Orca app.</li>
 <li>The desktop has a file editor, a terminal, and a URL preview. <code>attach</code> returns to the harness session. Orca&#x27;s workspace is the embedded terminal, browser, and design mode.</li>
@@ -195,7 +191,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <td>macOS (Apple Silicon)</td>
 </tr>
 </tbody></table>
-<p>Where it runs: Orca is local by default, with SSH or your own VPS. Sideboard runs on the Mac.</p>
+<p>Where it runs: Orca is local by default. It can also run agents on an SSH host or a remote Orca server, and, in an experimental Cloud VM (<code>Settings → Experimental</code>), in a disposable environment per workspace on your own cloud account: Vercel Sandbox, Fly, Modal, an SSH host, or local Docker. An <code>orca.yaml</code> recipe and its lifecycle scripts define it. Orca does not host any of it. Sideboard runs on the Mac.</p>
 <p>Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when a lead agent should orchestrate every harness and the limit is your attention.</p>
 <h2 id="vs-superset">vs Paradev (formerly Superset)</h2>
 <p><a href="https://paradev.com">Paradev</a> is the product formerly called Superset (<a href="https://github.com/superset-sh/superset">superset-sh/superset</a>). It is the same shape as Sideboard: a task gets its own git worktree, and many CLI harnesses run there. The hosted MCP is still <code>https://api.superset.sh/mcp</code> (<a href="https://docs.paradev.com/mcp-server">Paradev MCP server</a>).</p>
@@ -232,7 +228,6 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <p>Several OSS projects aim to recreate Conductor’s local board (worktrees + terminals + diffs). A board is where Sideboard starts, not what it is for:</p>
 <ol>
 <li><strong>Agents orchestrate, you keep the picture</strong> — a lead agent plans, assigns, opens sub-orchestrators, and checks every result. The board and org chart map it, and Needs you brings you only the decisions, with Proof attached</li>
-<li><strong>An autonomy dial</strong> — per project, what the orchestration does alone and where it asks first (merge, post, deploy, image upload)</li>
 <li><strong>Phone to the Mac</strong> — pair from Settings → Remote and pick which desktop to open. Needs you, Proof, and the diff are there</li>
 <li><strong>Handoff</strong> — attach/adopt/Conductor import, not a closed session cage</li>
 <li><strong>Surface split</strong> — CLI (zero tokens) vs MCP (judgment) vs desktop (board)</li>
@@ -249,6 +244,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <li>Conductor Cloud shutdown withdrawn, November 13, 2026: <a href="https://www.conductor.build/changelog/0.94.2-conductor-is-back">changelog 0.94.2</a>.</li>
 <li>Conductor iOS remote control of local workspaces, October 23, 2026: <a href="https://www.conductor.build/changelog/0.92.0-remote-control">changelog 0.92.0</a>, <a href="https://www.conductor.build/docs/reference/remote-control">Remote control</a>.</li>
 <li>Orca orchestration CLI: <a href="https://orca.dev/docs/cli/orchestration">Orchestration</a>.</li>
+<li>Orca local, SSH, remote server, and the experimental Cloud VM (read 2026-12-13): <a href="https://github.com/stablyai/orca/blob/main/docs/site/content/docs/ways-to-run.mdx">Ways to run</a>.</li>
 <li>Paradev (formerly Superset) hosted MCP: <a href="https://docs.paradev.com/mcp-server">MCP server</a>.</li>
 <li>Codex on a connected computer: <a href="https://learn.chatgpt.com/docs/remote-connections">Remote connections</a>.</li>
 <li>Claude Code Remote Control: <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>.</li>

@@ -129,7 +129,7 @@ import {
   shouldNotifyParentAfterTurnError,
 } from './child-halt.js';
 import { settleChildReportAfterTurn } from './child-report.js';
-import { resolveStopReason, turnFinishedEvent, writeStoppedStatus } from './stop-reason.js';
+import { PROCESS_DIED_NOTE, adoptStopFromDisk, resolveStopReason, turnFinishedEvent, writeCrashStop, writeStoppedStatus } from './stop-reason.js';
 import { claimSteerRequest, isUnclaimedSteerRequest, nextSteerRequest } from './steer-request.js';
 import {
   archiveEphemeralAutomationIfReady,
@@ -143,6 +143,7 @@ import {
   turnWatchedDetachedJob,
 } from '../mcp/wait-for-job.js';
 import { agentPurposeStamp } from '../threads/agent-purpose-title.js';
+import { saveTaskBrief } from '../threads/task-brief.js';
 import { createThread } from '../threads/create.js';
 import { applyWorkspaceTags } from '../threads/workspace-tags.js';
 import { resolveCreateFirstPrompt } from '../threads/implied-first-prompt.js';
@@ -558,7 +559,7 @@ export class Orchestrator {
           updateThread(thread.id, heal);
         }
         if (reclaimStaleTurns && this.shouldReclaimRunningThread(thread)) {
-          setStatus(thread.id, 'stopped', 'Process died (reconciled on startup)');
+          writeCrashStop(thread.id, `${PROCESS_DIED_NOTE} (reconciled on startup)`);
           this.emit({ type: 'status_changed', threadId: thread.id, status: 'stopped' });
         }
         continue;
@@ -569,7 +570,7 @@ export class Orchestrator {
         continue;
       }
       if (reclaimStaleTurns && this.shouldReclaimRunningThread(thread)) {
-        setStatus(thread.id, 'stopped', 'Process died (reconciled on startup)');
+        writeCrashStop(thread.id, `${PROCESS_DIED_NOTE} (reconciled on startup)`);
         this.emit({ type: 'status_changed', threadId: thread.id, status: 'stopped' });
       }
     }
@@ -760,7 +761,7 @@ export class Orchestrator {
         continue;
       }
       if (!this.shouldReclaimRunningThread(thread)) continue;
-      setStatus(thread.id, 'stopped', 'Process died (agent exited)');
+      writeCrashStop(thread.id, `${PROCESS_DIED_NOTE} (agent exited)`);
       this.emit({ type: 'status_changed', threadId: thread.id, status: 'stopped' });
       this.emit(turnFinishedEvent(thread.id, 1, this.stoppedTurns.has(thread.id), readThread(thread.id)?.lastError));
       const latest = readThread(thread.id);
@@ -1425,6 +1426,7 @@ export class Orchestrator {
         autoContinue: false,
       });
       if (stamp) updateThread(threadId, stamp);
+      saveTaskBrief(this.requireThread(threadId), promptText);
     }
     traceTurn('runTurn.afterUserMessage', {
       threadId,
@@ -1453,7 +1455,7 @@ export class Orchestrator {
     const gitPrompt = expandCanonicalGitRequest(promptText, {
       forge: turnOrigin?.forge,
       worktreePath: thread.worktreePath,
-      ...announceMergeOptions(thread.worktreePath, thread.repoPath),
+      ...announceMergeOptions(thread.worktreePath),
     });
     const expandedAttachments = openSteerTurnAttachments(this.openSteerPrompt.get(threadId), turnAttachments, autoContinue);
     const { agentPrompt: expandedPrompt } = expandComposerPrompt(
@@ -1762,9 +1764,9 @@ export class Orchestrator {
             const live = readThread(threadId);
             // Cursor's slower spawn already wipes lastError at spawn-complete
             // (setup often finished by then). Claude is already in tool_use,
-            // so also clear setup / reconcile stamps on later tool events.
+            // so also clear setup / reconcile stamps on later tool events. Never a stop's reason.
             if (
-              isStaleLastErrorDuringTurn(live?.lastError) &&
+              !adoptStopFromDisk(this.stoppedTurns, threadId, live) && isStaleLastErrorDuringTurn(live?.lastError) &&
               (this.activeTurns.has(threadId) || this.startingTurns.has(threadId))
             ) {
               setStatus(threadId, 'running');
@@ -1782,11 +1784,11 @@ export class Orchestrator {
           agentPidStartedAt: pidStartedAt(handle.pid),
         });
       }
-      // If stop() raced mid-spawn, kill immediately and do not re-assert running.
-      if (this.stoppedTurns.has(threadId)) {
+      // If stop() raced mid-spawn (here or in another process), kill and do not re-assert running.
+      if (adoptStopFromDisk(this.stoppedTurns, threadId)) {
         handle.kill();
       } else {
-        // Re-assert if a concurrent reconcile/MCP wiped running → stopped mid-spawn.
+        // Re-assert if a concurrent reconcile wiped running → stopped mid-spawn.
         const live = readThread(threadId);
         if (live && (live.status !== 'running' || live.lastError)) {
           setStatus(threadId, 'running');
@@ -1801,6 +1803,7 @@ export class Orchestrator {
       });
 
       const result = await handle.done;
+      adoptStopFromDisk(this.stoppedTurns, threadId); // MCP stop_chat: another process wrote the stop
       if (result.sessionId) {
         updateThread(threadId, { sessionId: result.sessionId });
       }
@@ -1870,7 +1873,7 @@ export class Orchestrator {
         exitCode !== 0 &&
         !assistantText &&
         parts.length === 0 &&
-        !this.stoppedTurns.has(threadId) &&
+        !adoptStopFromDisk(this.stoppedTurns, threadId) &&
         (isolateCodexPluginRetry ||
           shouldRetryFailedAgentTurn(detail, {
             hasSession: Boolean(this.requireThread(threadId).sessionId),
@@ -1959,10 +1962,11 @@ export class Orchestrator {
           startedAt: new Date().toISOString(),
           kill: retryHandle.kill,
         });
-        if (this.stoppedTurns.has(threadId)) {
+        if (adoptStopFromDisk(this.stoppedTurns, threadId)) {
           retryHandle.kill();
         }
         const retryResult = await retryHandle.done;
+        adoptStopFromDisk(this.stoppedTurns, threadId); // a stop_chat during the retry
         if (retryResult.sessionId) {
           updateThread(threadId, { sessionId: retryResult.sessionId });
         }
@@ -2028,7 +2032,7 @@ export class Orchestrator {
       } else {
         await syncThreadBranchFromGit(threadId);
       }
-      settleAgentBlock(threadId, parts, exitCode !== 0 && !this.stoppedTurns.has(threadId));
+      settleAgentBlock(threadId, parts, !adoptStopFromDisk(this.stoppedTurns, threadId) && exitCode !== 0); // a stop_chat during the refresh
       if (this.stoppedTurns.has(threadId)) {
         // Preserve intentional stop — do not overwrite with idle/error from kill exit.
         const stopped = writeStoppedStatus(threadId);
@@ -2090,7 +2094,7 @@ export class Orchestrator {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       await syncThreadBranchFromGit(threadId).catch(() => undefined);
-      settleAgentBlock(threadId, undefined, !this.stoppedTurns.has(threadId));
+      settleAgentBlock(threadId, undefined, !adoptStopFromDisk(this.stoppedTurns, threadId));
       if (this.stoppedTurns.has(threadId)) {
         const stopped = writeStoppedStatus(threadId);
         if (stopped?.status === 'stopped') {

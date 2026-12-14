@@ -16,7 +16,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isInjectedOrchMcpName } from '../agents/orch-mcp-isolation.js';
-import { profileRepoKey as repoKey } from './outbound-autonomy.js';
+import { profileRepoKey as repoKey } from './project-profile.js';
 import { appDataDir } from './paths.js';
 import { writePrivateFile } from './private-file.js';
 import { readSecureJson, writeSecureJson } from './secure-file.js';

@@ -25,7 +25,6 @@ import {
   mcpJson,
 } from './issue-list.js';
 import { formatAbleTimeTaskPayload, mcpIssueIncludeSchema } from './issue-payload.js';
-import { postCommentThroughGate } from './github-tools.js';
 import { REVIEW_WRITE_RULE } from './review-write-rule.js';
 
 function text(payload: unknown, isError = false) {
@@ -89,7 +88,7 @@ export const ABLETIME_MCP_TOOL_NAMES = [
 export function registerAbleTimeTools(server: McpServer): void {
   server.tool(
     'abletime_orientation',
-    'Call first when using AbleTime — resolve the viewer and existing projects before create/update. Returns viewer, active tasks, and projects. Do not invent projects or people.',
+    'Returns the AbleTime viewer, active tasks, and projects to use on create and update.',
     {},
     async () => {
       try {
@@ -107,7 +106,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_list_projects',
-    'List AbleTime projects (and categories). Use a project id on create/ensure.',
+    'List AbleTime projects and categories.',
     {},
     async () => {
       try {
@@ -120,7 +119,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_list_tasks',
-    'List open AbleTime tasks (excludes done/archived). Optional projectId filter. Pass updatedSince for tasks updated since then and any comments on that page.',
+    'List open AbleTime tasks (not done or archived), optionally in one project.',
     { projectId: z.string().optional(), updatedSince: mcpIssueUpdatedSinceSchema },
     async ({ projectId, updatedSince }) => {
       try {
@@ -134,7 +133,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_search_tasks',
-    'Search AbleTime tasks by text, reference, or tag. Pass updatedSince for tasks updated since then and any comments on that page.',
+    'Search AbleTime tasks by text, reference, or tag.',
     { query: z.string(), updatedSince: mcpIssueUpdatedSinceSchema },
     async ({ query, updatedSince }) => {
       try {
@@ -148,7 +147,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_get_task',
-    'Get one AbleTime task by id or reference (e.g. CRM-232): description, state, project, comments, attachments. Read before update_task or comment when a description exists — do not change from the title alone. Re-fetch to read new comments. Default crushes redundant comments and huge pasted bodies (SmartCrusher-style; small unique tickets pass through). Pass include=full for the uncompressed vendor payload. To save a file, call abletime_download_attachment with the attachment id or url (writes `.context/attachments/`; do not dump bytes into the tool result).',
+    'Get an AbleTime task (id or CRM-232): description, state, project, comments, attachments.',
     { id: z.string(), include: mcpIssueIncludeSchema },
     async ({ id, include }) => {
       try {
@@ -161,14 +160,14 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_download_attachment',
-    'Download an AbleTime task file into `.context/attachments/` using Account AbleTime auth. Pass the attachment id or URL from abletime_get_task. Returns the worktree-relative path — Read that file; do not dump bytes into chat.',
+    'Download an AbleTime attachment into `.context/attachments/`. Returns its worktree-relative path.',
     {
       id: z.string().describe('Attachment id or URL from abletime_get_task.'),
-      name: z.string().optional().describe('Optional filename override.'),
+      name: z.string().optional().describe('Filename override.'),
       repoPath: z
         .string()
         .optional()
-        .describe('Workspace / worktree path. Omit on a worktree turn (uses cwd).'),
+        .describe('Worktree path; default cwd.'),
     },
     async ({ id, name, repoPath }) => {
       try {
@@ -185,10 +184,7 @@ export function registerAbleTimeTools(server: McpServer): void {
     { id: z.string(), body: z.string() },
     async (args) => {
       try {
-        return await postCommentThroughGate(
-          { service: 'abletime', target: args.id.trim(), body: args.body },
-          () => commentAbleTimeTask(args),
-        );
+        return mcpJson(await commentAbleTimeTask(args));
       } catch (err) {
         return fail(err);
       }
@@ -197,12 +193,12 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   const relationInputSchema = z.object({
     type: z.string().describe('blockedBy (this waits on issue) or blocks (issue waits on this).'),
-    issue: z.string().describe('Related task id or reference (CRM-232).'),
+    issue: z.string().describe('Task id or CRM-232.'),
   });
 
   server.tool(
     'abletime_update_task',
-    'Update an AbleTime task (id or CRM-232). Call abletime_get_task first when a description exists. Pass title, description, state, labels, project, parent, and/or relations. labels replaces tags — use tags that already exist on the project. project is name or id (tasks stay in a project; do not invent one). parent is CRM-232 or "none". relations sets the wait-on dependency (blockedBy/blocks); removeRelations clears it. ' + REVIEW_WRITE_RULE,
+    'Update an AbleTime task (id or CRM-232). Returns the updated task. ' + REVIEW_WRITE_RULE,
     {
       id: z.string(),
       title: z.string().optional(),
@@ -211,25 +207,23 @@ export function registerAbleTimeTools(server: McpServer): void {
       labels: z
         .array(z.string())
         .optional()
-        .describe('Replace tags/labels. Empty array clears when the host accepts it.'),
+        .describe('Replaces tags with existing project tags; [] clears if the host allows.'),
       project: z
         .string()
         .nullable()
         .optional()
-        .describe('Project name or id. AbleTime tasks stay in a project.'),
+        .describe('Project name or id; cannot be cleared.'),
       parent: z
         .string()
         .nullable()
         .optional()
-        .describe('Parent task id or reference (CRM-232), or "none" to unset.'),
+        .describe('Task id or CRM-232, or "none".'),
       relations: z
         .array(relationInputSchema)
-        .optional()
-        .describe('Set a wait-on dependency: blockedBy or blocks.'),
+        .optional(),
       removeRelations: z
         .array(relationInputSchema)
-        .optional()
-        .describe('Clear a wait-on dependency.'),
+        .optional(),
     },
     async (args) => {
       try {
@@ -247,7 +241,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_create_task',
-    'Create an AbleTime task in a project that already exists. Call abletime_orientation or abletime_list_projects first; do not invent a project or category. Pass parent (CRM-232) for a spin-off. New tasks start in todo (or backlog).',
+    'Create an AbleTime task in an existing project and category. New tasks start in todo or backlog.',
     {
       title: z.string(),
       description: z.string().optional(),
@@ -257,7 +251,7 @@ export function registerAbleTimeTools(server: McpServer): void {
       parent: z
         .string()
         .optional()
-        .describe('Parent task id or reference (CRM-232) for a spin-off.'),
+        .describe('Parent task id or CRM-232: marks this a spin-off.'),
     },
     async (args) => {
       try {
@@ -270,7 +264,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_ensure_task',
-    'Find or create an AbleTime task for this work, then create_workspace with sourceType=ticket.',
+    'Find or create an AbleTime task. Returns it with created.',
     {
       title: z.string(),
       description: z.string().optional(),

@@ -85,7 +85,7 @@ Do **not** watch after every push. If the user gave a goal (Greptile 5/5, CI gre
 node <detached-job.cjs> start pr-checks -- gh pr checks --watch
 \`\`\`
 
-On miss, fix, commit, push, and watch again until the goal is met or you are blocked. Do not ask the human to poll. Do not merge unless asked.
+On miss, fix, commit, push, and watch again until the goal is met or you are blocked. Do not ask the human to poll.
 
 ## GitHub Actions runs
 

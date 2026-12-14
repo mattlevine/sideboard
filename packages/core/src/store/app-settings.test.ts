@@ -900,4 +900,14 @@ describe('app settings', () => {
     const selected = mod.selectManagedAccount('claude', id);
     expect(selected.accounts.activeClaudeAccountId).toBe(id);
   });
+
+  it("stores Orchestrators answer their workers' questions, off by default", async () => {
+    const mod = await load();
+    expect(mod.orchestratorsAnswerAsks()).toBe(false);
+    expect(mod.updateDefaultsSettings({ orchestratorsAnswerAsks: true }).defaults.orchestratorsAnswerAsks).toBe(true);
+    expect(mod.orchestratorsAnswerAsks()).toBe(true);
+    expect(mod.updateDefaultsSettings({ notes: 'Eng lead' }).defaults.orchestratorsAnswerAsks).toBe(true);
+    expect(mod.updateDefaultsSettings({ orchestratorsAnswerAsks: false }).defaults).not.toHaveProperty('orchestratorsAnswerAsks');
+    expect(mod.orchestratorsAnswerAsks()).toBe(false);
+  });
 });

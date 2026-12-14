@@ -23,7 +23,7 @@ export function applyIssueListWindow<T>(
 }
 
 export const MCP_ISSUE_UPDATED_SINCE_DESCRIPTION =
-  'ISO datetime, YYYY-MM-DD, or relative (yesterday, 2d, 3 hours ago). Tickets updated since then plus new comments. Use for “any updates since yesterday?”';
+  'ISO datetime, YYYY-MM-DD, or relative (yesterday, 2d, 3 hours ago). Adds tickets updated since then and new comments.';
 
 export const mcpIssueUpdatedSinceSchema = z
   .string()

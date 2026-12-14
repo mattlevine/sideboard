@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { renderToolDescriptions } from '../agents/prompt-budget.js';
 import { addLeadMemory, ensureLeadAgent, saveLeadRole } from '../store/lead-agent.js';
 import { createGlobalChat } from '../store/global-workspace.js';
+import { updateDefaultsSettings } from '../store/app-settings.js';
 import type { OrgThread } from './org-tree.js';
 import {
   COORDINATOR_TOOL_PLAYBOOK,
   coordinatorSystemPrompt,
+  coordinatorToolPlaybook,
   coordinatorTurnReminder,
   coordinatorTurnReminderFor,
   ensureGlobalCoordinatorCwd,
@@ -33,7 +35,8 @@ describe('coordinator-prompt', () => {
    * Sideboard). AGENTS.md and the turn reminder do not restate them.
    */
   const TOOL_BOUNDARIES: Array<[string, string, RegExp]> = [
-    ['merge only when asked', 'ask_git', /action=merge only when the person explicitly asked[^.]*ships to everyone/],
+    // Same rule as the worktree directive: the task or the person says to merge; green CI alone is not a reason.
+    ['merge only when told to', 'ask_git', /action=merge only when the task or the person says to[^.]*green CI[^.]*not a reason[^.]*ships to everyone/],
     ['parentChatId is never invented', 'create_workspace', /Never invent or reuse a uuid: a wrong id detaches the child/],
     ['ask_user only for a real choice', 'ask_user', /Call only when work is blocked on choosing among a few concrete options/],
     ['viewer context needs confirmation', 'update_viewer_context', /Never call until the user confirmed/],
@@ -72,13 +75,17 @@ describe('coordinator-prompt', () => {
       'give the task to one worker chat with send_to_chat. Do not open a second chat for the same task while that one is queued or running.',
     );
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('The first send for a new task is the brief');
-    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('save it unchanged to `.context/brief.md` before it starts');
+    // Sideboard writes the brief (threads/task-brief.ts); the worker is not told to.
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Sideboard saves that first send as the workspace\'s `.context/brief.md`');
+    expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(/save it unchanged/);
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('request_review attaches it');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('a claim the worker could not have measured is not a fact');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('A finished turn is not shipped');
+    // One final review, not a stacked simplify pass + review (Unhobbling: redundant review steps).
     expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(
-      /Review loop, for a change that adds or changes behavior .* simplify pass .* then request_review so the reviewed code is the code that ships/,
+      /Review loop, for a change that adds or changes behavior: .*request_review once the PR is up, so the reviewed code is the code that ships/,
     );
+    expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(/simplify pass/);
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('send_to_chat the worker (not the reviewer) only the findings that hold up');
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('The worker who heard it writes it down first.');
     expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(
@@ -96,8 +103,9 @@ describe('coordinator-prompt', () => {
     // The coordinator never reads the target repo's AGENTS.md, so repo rules reach it through the worker.
     expect(line).toMatch(/the person or the repo rules a worker reports differ, follow them/);
     const review = lines.find((l) => l.startsWith('Review loop'));
-    expect(review).toMatch(/follow the repo's review rules it reports \(ask it when unsure\); otherwise ask it for a simplify pass/);
-    expect(line).toMatch(/settings still hold/);
+    expect(review).toMatch(/follow the repo's review rules the worker reports; otherwise request_review/);
+    // No autonomy dial: the playbook names no merge, post, comment, or image setting.
+    expect(line).not.toMatch(/settings still hold/);
   });
 
   it('maps review asks to PRs and finding work to showing options', () => {
@@ -366,6 +374,33 @@ describe('coordinator-prompt', () => {
       ensureGlobalCoordinatorCwd();
       const agents2 = readFileSync(join(cwd, 'AGENTS.md'), 'utf8');
       expect(agents2).toContain('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+    } finally {
+      if (prev === undefined) delete process.env.SIDEBOARD_APP_DATA;
+      else process.env.SIDEBOARD_APP_DATA = prev;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('the waiting-child line follows Settings → Agents "Orchestrators answer their workers\' questions"', () => {
+    const today = 'A child waiting on the person (input-required, blockedReason) needs the person, not a check-in from you.';
+    expect(coordinatorToolPlaybook(false)).toBe(COORDINATOR_TOOL_PLAYBOOK);
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain(today);
+    expect(COORDINATOR_TOOL_PLAYBOOK).not.toContain('answer_ask');
+    const on = coordinatorToolPlaybook(true);
+    expect(on).not.toContain(today);
+    expect(on).not.toMatch(/autonomy dial/);
+    expect(on).toMatch(/answer it yourself with answer_ask, unless it is marked forPerson; that, and plan approval, need the person/);
+
+    const prev = process.env.SIDEBOARD_APP_DATA;
+    const root = mkdtempSync(join(tmpdir(), 'sb-global-cwd-answers-'));
+    process.env.SIDEBOARD_APP_DATA = root;
+    try {
+      const read = () => readFileSync(join(ensureGlobalCoordinatorCwd(), 'AGENTS.md'), 'utf8');
+      expect(read()).toContain(today);
+      updateDefaultsSettings({ orchestratorsAnswerAsks: true });
+      expect(read()).toContain(on);
+      updateDefaultsSettings({ orchestratorsAnswerAsks: false });
+      expect(read()).toContain(today);
     } finally {
       if (prev === undefined) delete process.env.SIDEBOARD_APP_DATA;
       else process.env.SIDEBOARD_APP_DATA = prev;

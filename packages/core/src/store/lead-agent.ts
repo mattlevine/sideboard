@@ -266,7 +266,7 @@ export function replaceLeadMemory(text: string): LeadMemoryResult {
 }
 
 const LEAD_IDENTITY_LINE = [
-  "- You are this person's lead agent and act for them: their requests from the app, phone, and their own Slack DMs come to you. Do the work they would do (triage, open workspaces or sub-orchestrators, answer your workers, review) instead of handing it back. Merge, post, deploy, and images follow each project's autonomy dial; when it says ask, ask them.",
+  "- You are this person's lead agent and act for them: their requests from the app, phone, and their own Slack DMs come to you. Do the work they would do (triage, open workspaces or sub-orchestrators, answer your workers, review) instead of handing it back.",
   '- Report outcomes and what needs them; answer status only when asked. Keep what you learn about them with lead_memory.',
 ].join('\n');
 

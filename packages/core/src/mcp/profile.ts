@@ -87,7 +87,6 @@ export const WORKTREE_MCP_TOOLS = [
   'stop_dev_script',
   'get_run_log',
   'computer_use',
-  'merge_gate',
   'get_orchestrator',
   'notify_orchestrator',
   'list_peers',
@@ -227,5 +226,3 @@ export const EXTERNAL_ORCHESTRATOR_MCP_TOOLS = [
 /** MCP App card tools: listed only when the connected app renders MCP Apps (otherwise nobody would see them). */
 export const EXTERNAL_CARD_MCP_TOOLS = ['present_artifact', 'ask_user'] as const;
 
-/** ask_git actions an outside app may send. Merge ships to everyone, so it stays on the Sideboard desktop button. */
-export const EXTERNAL_BLOCKED_GIT_ACTIONS = ['merge'] as const;

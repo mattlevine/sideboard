@@ -6,13 +6,14 @@ import { relativeAge } from '../lib/chat-preview-model';
 import type { NeedsYouChat, NeedsYouReviewPr } from '../lib/home-board';
 import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from '../lib/composer-send';
 import { loadThreadDefaults } from '../lib/thread-defaults';
-import { OUTBOUND_DRAFT_ASKS, outboundDraftAskKind, type OutboundDraftKind } from '@sideboard/outbound-autonomy';
 import { useConnectorPending } from '../lib/connector-status';
 import { NeedsYouConnectors } from './AssistantsSettings';
 import { NeedsYouMcpSignIns } from './McpServersSettings';
 import { useMcpSignInsNeeded } from '../lib/mcp-servers-status';
 import { NeedsYouAsk } from './NeedsYouAsk';
-import { NeedsYouDraft } from './NeedsYouDraft';
+import { InlineMarkdown } from './InlineMarkdown';
+import { MarkdownMessage } from './MarkdownMessage';
+import { NeedsYouIndexItem } from './NeedsYouIndexItem';
 import { NeedsYouDecision } from './NeedsYouDecision';
 import { NeedsYouReviewRow } from './NeedsYouReviewRow';
 import { ChatTurnImage } from './ToolImageThumbs';
@@ -42,15 +43,6 @@ function needsYouKindLabel(source: NeedsYouChat<Thread>['source']): string {
   }
 }
 
-/** A draft waiting on the autonomy dial ("Post to X", "Upload image", "Merge PR", "Post comment"): its text in a block, under a plain title. */
-function draftKind(row: NeedsYouChat<Thread>): OutboundDraftKind | null {
-  return row.answer?.kind === 'ask' ? outboundDraftAskKind(row.answer.questions) : null;
-}
-
-function rowKindLabel(row: NeedsYouChat<Thread>): string {
-  const kind = draftKind(row);
-  return kind ? OUTBOUND_DRAFT_ASKS[kind].label : needsYouKindLabel(row.source);
-}
 
 /** Checkout and chat, as two different names. A placeholder branch is named after the chat, so fall back to the folder or project. */
 function needsYouPlace(
@@ -95,9 +87,19 @@ function decisionReasonEchoesTitle(reason: string, decision: AgentDecision): boo
   return text === expected;
 }
 
+/** An agent's ask_user question, whose text is markdown. */
+function isPlainAsk(row: NeedsYouChat<Thread>): boolean {
+  return row.answer?.kind === 'ask';
+}
+
+/** Whitespace-insensitive: a stamped reason joins a multi-line question onto one line. */
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 function reasonWorthShowing(title: string, reason: string): boolean {
-  const text = reason.trim();
-  const name = title.trim();
+  const text = oneLine(reason);
+  const name = oneLine(title);
   if (!text) return false;
   if (text === name) return false;
   if (name && text === `Asked the user: ${name}`) return false;
@@ -151,7 +153,7 @@ export function NeedsYouList({
         if (keys.length === 0) return;
         event.preventDefault();
         setSelectedKey(keys[Math.max(0, at - 1)] ?? null);
-      } else if (event.key === 'Enter' && selectedKey && target?.tagName !== 'BUTTON') {
+      } else if (event.key === 'Enter' && selectedKey && !target?.closest('a[href], button')) {
         event.preventDefault();
         const pr = reviews.find((r) => r.url === selectedKey);
         if (pr) void openReview(pr);
@@ -233,9 +235,10 @@ export function NeedsYouList({
                 return (
                   <NeedsYouIndexItem
                     key={row.thread.id}
-                    kind={rowKindLabel(row)}
+                    kind={needsYouKindLabel(row.source)}
                     title={place.worktree}
                     subtitle={needsYouSubject(row) || place.chat}
+                    markdown={isPlainAsk(row)}
                     time={relativeAge(row.at, Date.now())}
                     selected={row.thread.id === selectedKey}
                     onSelect={() => setSelectedKey(row.thread.id)}
@@ -289,44 +292,6 @@ export function NeedsYouList({
   );
 }
 
-/** One line in the Needs you index: kind, where, what, when. Enter or double-click opens the chat. */
-function NeedsYouIndexItem({
-  kind,
-  review = false,
-  title,
-  subtitle,
-  time,
-  selected,
-  onSelect,
-  onOpen,
-}: {
-  kind: string;
-  review?: boolean;
-  title: string;
-  subtitle: string;
-  time?: string;
-  selected: boolean;
-  onSelect: () => void;
-  onOpen: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`needs-you-item${selected ? ' is-selected' : ''}`}
-      aria-current={selected ? 'true' : undefined}
-      onClick={onSelect}
-      onDoubleClick={onOpen}
-    >
-      <span className="needs-you-item-head">
-        <span className={`needs-you-kind${review ? ' is-review' : ''}`}>{kind}</span>
-        <span className="needs-you-item-title">{title}</span>
-        {time ? <span className="needs-you-item-time">{time}</span> : null}
-      </span>
-      {subtitle && subtitle !== title ? <span className="needs-you-item-sub">{subtitle}</span> : null}
-    </button>
-  );
-}
-
 function needsYouAnswerKey(answer: NeedsYouChat<Thread>['answer']): string {
   if (!answer) return 'none';
   if (answer.kind === 'decision') return `decision:${answer.decision.kind}:${answer.decision.id}`;
@@ -362,12 +327,13 @@ function NeedsYouRow({
     setBusy(false);
     setError('');
   }, [answerKey]);
-  const draft = draftKind(row);
-  const subject = draft ? OUTBOUND_DRAFT_ASKS[draft].header : needsYouSubject(row);
-  const showSubject = Boolean(subject) && subject !== chatName && subject !== worktreeName;
+  const subject = needsYouSubject(row);
+  // One plain ask: its header and question sit outside any button, so a link in the question opens.
+  const singleAsk = isPlainAsk(row) && answer?.kind === 'ask' && answer.questions.length === 1 ? answer.questions[0]! : null;
+  const showSubject = Boolean(subject) && (singleAsk != null || (subject !== chatName && subject !== worktreeName));
   const open = () => onOpenThread(row.thread.id);
   const previewProps = useChatPreview().trigger(row.thread.id);
-  const showReason = !draft && reasonWorthShowing(showSubject ? subject : chatName, row.reason)
+  const showReason = reasonWorthShowing(showSubject ? subject : chatName, row.reason)
     && row.reason.trim() !== worktreeName
     && !(answer?.kind === 'decision' && decisionReasonEchoesTitle(row.reason, answer.decision));
 
@@ -426,7 +392,7 @@ function NeedsYouRow({
     <article className={`board-card needs-you-card is-blocked${row.orchestrator ? ' is-orchestrator' : ''}${row.source === 'error' ? ' is-error' : ''}`}>
       <div className="needs-you-kicker">
         {row.orchestrator ? <span className="needs-you-orchestrator">Orchestrator</span> : null}
-        <span className={`needs-you-kind${row.source === 'error' ? ' is-error' : ''}`}>{rowKindLabel(row)}</span>
+        <span className={`needs-you-kind${row.source === 'error' ? ' is-error' : ''}`}>{needsYouKindLabel(row.source)}</span>
         <span className="needs-you-sep" aria-hidden>·</span>
         <span>{relativeAge(row.at, Date.now())}</span>
         <button type="button" className="needs-you-open" {...previewProps} onClick={open}>
@@ -448,15 +414,31 @@ function NeedsYouRow({
           </>
         ) : null}
       </div>
-      {showSubject ? (
+      {singleAsk && showSubject ? (
+        <div className="needs-you-ask-subject">
+          {singleAsk.header?.trim() ? (
+            <div className="needs-you-question-header">
+              <InlineMarkdown text={singleAsk.header} />
+            </div>
+          ) : null}
+          <div className="needs-you-title">
+            <MarkdownMessage className="md ask-md" text={subject} />
+          </div>
+        </div>
+      ) : showSubject ? (
         <button type="button" className="board-open needs-you-title" {...previewProps} onClick={open}>
-          {subject}
+          {/* An ask's subject is the agent's question: its markdown, with links as text inside the button. */}
+          {isPlainAsk(row) ? <InlineMarkdown text={subject} links="text" /> : subject}
         </button>
       ) : null}
-      {showReason ? <p className="needs-you-reason">{row.reason}</p> : null}
+      {showReason ? (
+        <p className="needs-you-reason">
+          {answer?.kind === 'ask' ? <InlineMarkdown text={row.reason} /> : row.reason}
+        </p>
+      ) : null}
       {permissionDetail ? <p className="needs-you-detail">{permissionDetail}</p> : null}
       {permissionPath ? <p className="needs-you-detail">{permissionPath}</p> : null}
-      {draft ? null : <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />}
+      <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />
       {sent ? (
         <p className="needs-you-sent">Sent</p>
       ) : answer?.kind === 'permission' ? (
@@ -474,16 +456,8 @@ function NeedsYouRow({
             Approve
           </button>
         </div>
-      ) : answer?.kind === 'ask' && draft ? (
-        <NeedsYouDraft
-          kind={draft}
-          threadId={row.thread.id}
-          questions={answer.questions}
-          busy={busy}
-          onSend={(text) => void send(text)}
-        />
       ) : answer?.kind === 'ask' ? (
-        <NeedsYouAsk questions={answer.questions} reason={row.reason} busy={busy} onSend={(text) => void send(text)} />
+        <NeedsYouAsk questions={answer.questions} busy={busy} onSend={(text) => void send(text)} />
       ) : answer?.kind === 'decision' ? (
         <NeedsYouDecision
           key={`${answer.decision.kind}:${answer.decision.id}`}

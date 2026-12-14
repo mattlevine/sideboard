@@ -15,7 +15,6 @@ The comparison that matters is **oversight of the orchestration**: your agents o
 | Reviews by a different agent | Verified review findings: the lead checks each one against the code, and only those that hold go back |
 | UI changes | Proof: before and after captures, on the desktop and the phone |
 | Schedules and triggers that start work while you are away | The phone: Needs you, Proof, and the diff |
-| Merges, posts, deploys, and image uploads | The autonomy dial: per project, ask, allow, or never for each kind |
 
 It does this across Claude Code, Codex, OpenCode, and Grok Build. The README section Who it's for is the ICP cut.
 
@@ -54,7 +53,7 @@ Use Conductor when you want to run and watch each workspace yourself. Use Sidebo
 
 Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is not the split. Both are ADEs. Orca's ADE centers a terminal, an embedded browser, and design mode, and its decision gates are where a Run stops for you. Sideboard centers oversight of the orchestration: a clear picture of the whole effort, and what reaches you with what evidence.
 
-- Sideboard's lead plans, assigns, and opens sub-orchestrators, and the board and org chart map all of it. The lead checks a worker's claim against CI and the code, and sends back only the review findings that hold up, before a decision reaches you. The autonomy dial sets which merges, posts, deploys, and image uploads it does alone.
+- Sideboard's lead plans, assigns, and opens sub-orchestrators, and the board and org chart map all of it. The lead checks a worker's claim against CI and the code, and sends back only the review findings that hold up, before a decision reaches you.
 - Several Sideboard chats share one checkout (`fork_chat`). Orca's supervised workers are started on a worktree, including a new child worktree.
 - One Sideboard lead and board cover every harness. Orca's orchestration runs inside the Orca app.
 - The desktop has a file editor, a terminal, and a URL preview. `attach` returns to the harness session. Orca's workspace is the embedded terminal, browser, and design mode.
@@ -69,7 +68,7 @@ Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is 
 | Other systems | `orca` CLI against a running Orca app; mobile companion | `sideboard` CLI, stdio MCP, phone paired to this Mac |
 | Desktop OS | macOS, Windows, Linux | macOS (Apple Silicon) |
 
-Where it runs: Orca is local by default, with SSH or your own VPS. Sideboard runs on the Mac.
+Where it runs: Orca is local by default. It can also run agents on an SSH host or a remote Orca server, and, in an experimental Cloud VM (`Settings → Experimental`), in a disposable environment per workspace on your own cloud account: Vercel Sandbox, Fly, Modal, an SSH host, or local Docker. An `orca.yaml` recipe and its lifecycle scripts define it. Orca does not host any of it. Sideboard runs on the Mac.
 
 Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when a lead agent should orchestrate every harness and the limit is your attention.
 
@@ -104,10 +103,9 @@ Sideboard's lead orchestrates every harness on the Mac, and its phone app is one
 Several OSS projects aim to recreate Conductor’s local board (worktrees + terminals + diffs). A board is where Sideboard starts, not what it is for:
 
 1. **Agents orchestrate, you keep the picture** — a lead agent plans, assigns, opens sub-orchestrators, and checks every result. The board and org chart map it, and Needs you brings you only the decisions, with Proof attached
-2. **An autonomy dial** — per project, what the orchestration does alone and where it asks first (merge, post, deploy, image upload)
-3. **Phone to the Mac** — pair from Settings → Remote and pick which desktop to open. Needs you, Proof, and the diff are there
-4. **Handoff** — attach/adopt/Conductor import, not a closed session cage
-5. **Surface split** — CLI (zero tokens) vs MCP (judgment) vs desktop (board)
+2. **Phone to the Mac** — pair from Settings → Remote and pick which desktop to open. Needs you, Proof, and the diff are there
+3. **Handoff** — attach/adopt/Conductor import, not a closed session cage
+4. **Surface split** — CLI (zero tokens) vs MCP (judgment) vs desktop (board)
 
 ## vs YAML workflow runners (e.g. Microsoft Conductor)
 
@@ -125,6 +123,7 @@ Read 2026-11-22 unless noted.
 - Conductor Cloud shutdown withdrawn, November 13, 2026: [changelog 0.94.2](https://www.conductor.build/changelog/0.94.2-conductor-is-back).
 - Conductor iOS remote control of local workspaces, October 23, 2026: [changelog 0.92.0](https://www.conductor.build/changelog/0.92.0-remote-control), [Remote control](https://www.conductor.build/docs/reference/remote-control).
 - Orca orchestration CLI: [Orchestration](https://orca.dev/docs/cli/orchestration).
+- Orca local, SSH, remote server, and the experimental Cloud VM (read 2026-12-13): [Ways to run](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/ways-to-run.mdx).
 - Paradev (formerly Superset) hosted MCP: [MCP server](https://docs.paradev.com/mcp-server).
 - Codex on a connected computer: [Remote connections](https://learn.chatgpt.com/docs/remote-connections).
 - Claude Code Remote Control: [Remote Control](https://code.claude.com/docs/en/remote-control).

@@ -22,7 +22,9 @@ import {
   resolveNotifyCallerThread,
   shouldNotifyOrchestrator,
   SIDEBOARD_THREAD_ID_ENV,
+  waitingChildNext,
 } from './notify-orchestrator.js';
+import { updateDefaultsSettings } from '../store/app-settings.js';
 
 describe('notify_orchestrator', () => {
   let dataDir: string;
@@ -337,5 +339,19 @@ describe('notify_orchestrator', () => {
     expect(prompt).toContain('input-required');
     expect(prompt).toContain('[Fix panel](sideboard://chat/abc)');
     expect(expandCanonicalGitRequest(prompt)).toBe(prompt);
+  });
+
+  it("tells the orchestrator to answer a plain question only while Settings → Agents lets it", () => {
+    const wake = () =>
+      formatNotifyOrchestratorPrompt({ child: { id: 'abc', title: 'Fix panel' }, reason: 'input-required', message: 'Asked the user: Keep Fast?' });
+    expect(waitingChildNext('today')).toBe('today');
+    expect(wake()).toContain('Wait for the user in that chat. Do not send_to_chat a check-in.');
+    updateDefaultsSettings({ orchestratorsAnswerAsks: true });
+    try {
+      expect(wake()).toContain('If it is a plain question, answer it with answer_ask; if it is marked forPerson, wait for the user in that chat.');
+      expect(wake()).not.toContain('Wait for the user in that chat. Do not');
+    } finally {
+      updateDefaultsSettings({ orchestratorsAnswerAsks: false });
+    }
   });
 });

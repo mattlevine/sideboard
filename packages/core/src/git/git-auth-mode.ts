@@ -285,10 +285,8 @@ export function codexUnattendedGitConfigArgs(
 /** Injected prompt block so agents use git/gh without hunting for tokens. */
 export function formatGitAuthModeDirective(mode: GithubGitAuthMode): string {
   const shared = [
-    '- `git` and `gh` already authenticate in this process. Do not look for tokens in the environment, paste credentials into commands, or switch remotes to SSH.',
-    '- Do not set GitHub token environment variables, pass `--with-token`, or run `gh auth login` from this turn.',
-    '- Push with `git push -u origin HEAD`. Create/update PRs with `gh` as below.',
-    '- If git/gh fail with auth errors, tell the user to run `gh auth login` on this Mac (or set a PAT in Settings → Git). Do not wait for a Keychain dialog.',
+    '- `git` and `gh` already authenticate in this process. Do not set GitHub token environment variables, look for tokens in the environment, paste credentials into commands, pass `--with-token`, run `gh auth login`, or switch remotes to SSH.',
+    '- Push with `git push -u origin HEAD`. On an auth error, tell the user to run `gh auth login` on this Mac (or set a PAT in Settings → Git); do not wait for a Keychain dialog.',
   ];
   switch (mode) {
     case 'gh':
@@ -316,7 +314,7 @@ export function formatGitAuthModeDirective(mode: GithubGitAuthMode): string {
     default:
       return [
         'Git authentication (Settings → Git mode: auto):',
-        '- This process rewrites GitHub SSH remotes to HTTPS so git/ssh never prompt the macOS Keychain (required for unattended orchestrator turns).',
+        '- This process rewrites GitHub SSH remotes to HTTPS, so git never prompts the macOS Keychain on unattended turns.',
         ...shared,
       ].join('\n');
   }

@@ -30,13 +30,13 @@ export const ENV_MCP_TOOLS = ['list_env', 'set_env', 'delete_env'] as const;
 export function registerEnvTools(server: McpServer): void {
   server.tool(
     'list_env',
-    'List Settings → Environment variable names (not values). scope=project keys use the project prefix (project name, uppercased, plus _). scope=account keys are shared by every project. Pass repoPath from list_projects when calling from orchestration so the reply includes this project prefix.',
+    'List Settings → Environment variable names, never values, and this project\'s key prefix.',
     {
       repoPath: z
         .string()
         .optional()
         .describe(
-          'Registered workspace or worktree path. Required from orchestration. Omit on a worktree turn (uses cwd).',
+          'From list_projects. Required from orchestration; default cwd.',
         ),
     },
     async ({ repoPath }) => {
@@ -55,18 +55,17 @@ export function registerEnvTools(server: McpServer): void {
 
   server.tool(
     'set_env',
-    'Set a Settings → Environment variable. scope=project prefixes the key with the project name (APPLE_ID on project sideboard is stored as SIDEBOARD_APPLE_ID). scope=account stores the key unchanged and is shared by every project. Values are injected into later agent turns. list_env does not return values.',
+    'Set a Settings → Environment variable for later agent turns. scope=project prefixes the key with the uppercased project name and _; scope=account is shared by every project. Returns the key, not the value.',
     {
-      key: z.string().describe('Env name. For scope=project, pass the bare name or the already-prefixed name.'),
-      value: z.string().describe('Value to store. Empty deletes the key.'),
+      key: z.string().describe('Bare or already-prefixed name.'),
+      value: z.string().describe('Empty deletes the key.'),
       scope: z
-        .enum(['account', 'project'])
-        .describe('project = prefixed for one repo; account = shared by every project'),
+        .enum(['account', 'project']),
       repoPath: z
         .string()
         .optional()
         .describe(
-          'Required for scope=project from orchestration (path from list_projects). Worktree turns may omit it (cwd).',
+          'Required for scope=project from orchestration (list_projects); default cwd.',
         ),
     },
     async ({ key, value, scope, repoPath }) => {
@@ -93,15 +92,15 @@ export function registerEnvTools(server: McpServer): void {
 
   server.tool(
     'delete_env',
-    'Delete a Settings → Environment variable. scope=project uses the project prefix (same rule as set_env). Does not print the stored value.',
+    'Delete a Settings → Environment variable. scope=project applies the project prefix. Does not return the value.',
     {
-      key: z.string().describe('Env name. For scope=project, pass the bare name or the already-prefixed name.'),
+      key: z.string().describe('Bare or already-prefixed name.'),
       scope: z.enum(['account', 'project']),
       repoPath: z
         .string()
         .optional()
         .describe(
-          'Required for scope=project from orchestration (path from list_projects). Worktree turns may omit it (cwd).',
+          'Required for scope=project from orchestration (list_projects); default cwd.',
         ),
     },
     async ({ key, scope, repoPath }) => {
