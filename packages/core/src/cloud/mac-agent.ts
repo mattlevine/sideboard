@@ -75,6 +75,9 @@ export type MacCloudStatus = {
 /** What this Mac pushed: the version and the local revision it came from. Never a value, nor a hash of one (T12k). */
 type Pushed = Record<string, { version: number; revision: string }>;
 
+/** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
+const WATCH_MS = 1000;
+
 /**
  * The Mac's protected store for the cloud outbox (§18.3): Settings →
  * Environment, behind the Keychain-held key. A reference resolves only while
@@ -140,7 +143,39 @@ export class MacCloudAgent {
   }
 
   /** Connect and run whatever the state calls for: the owner handshake, or resume. */
+  private watch: ReturnType<typeof setInterval> | null = null;
+  private seen = '';
+
+  /**
+   * What `deploy` writes that changes this Mac's role: a new device or identity
+   * key, or (only before approval) a new owner secret from a re-pair. Approval
+   * itself and the secret's removal after it are not changes of role.
+   */
+  private fingerprint(): string {
+    const s = readMacCloudState(this.dir);
+    return [s.relay?.deviceId ?? '', s.execKey ?? '', s.ownerBound ? this.seen.split('|')[2] ?? '' : (s.ownerSecret ?? '')].join('|');
+  }
+
   async start(): Promise<void> {
+    // An already-open desktop picks up a deploy (or a re-pair) without a restart.
+    this.seen = '';
+    this.seen = this.fingerprint();
+    this.watch ??= setInterval(() => {
+      try {
+        if (this.fingerprint() === this.seen) return;
+      } catch {
+        return;
+      }
+      this.client?.close();
+      this.client = null;
+      this.mismatch = false;
+      this.relayKey = null;
+      this.error = null;
+      this.start().catch((err: unknown) => {
+        this.error = err instanceof Error ? err.message : String(err);
+      });
+    }, WATCH_MS);
+    this.watch.unref?.();
     const state = readMacCloudState(this.dir);
     if (!state.relay?.deviceId || !this.opts.accountToken) return;
     const owner = !state.ownerBound && Boolean(state.ownerSecret && state.execKey);
@@ -211,6 +246,8 @@ export class MacCloudAgent {
   }
 
   stop(): void {
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
     this.client?.close();
     this.client = null;
   }

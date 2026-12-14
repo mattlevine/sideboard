@@ -65,7 +65,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: S1 checks (in-process + Docker e2e)
-        run: bash scripts/cloud-sec/e2e.sh --slice s1b
+        run: bash scripts/cloud-sec/e2e.sh --slice s1c
       - name: Checklist table
         if: always()
         run: cat .context/cloud-sec/s1-checks.md >> "$GITHUB_STEP_SUMMARY" || true

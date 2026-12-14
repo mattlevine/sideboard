@@ -96,7 +96,7 @@ for (let n = 1; n <= CHECKS; n++) {
   const anyFailed = rows.some((r) => r.status === 'failed');
   const full = passing.some((r) => !r.scope);
   const halves = HALVES[n] ?? [];
-  const haveHalves = halves.length > 0 && halves.every((h) => passing.some((r) => r.scope === h));
+  const haveHalves = halves.length > 0 && halves.every((h) => passing.some((r) => r.scope.toLowerCase() === h));
   const reasons = [...new Set(passing.filter((r) => r.scope.startsWith('partial:')).map((r) => r.scope.slice('partial:'.length).trim()))];
   let result;
   if (anyFailed) result = 'FAIL';

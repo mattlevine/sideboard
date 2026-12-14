@@ -52,10 +52,24 @@ export class FlyHttp implements FlyApi {
       json = null;
     }
     if (res.status >= 400) {
-      const detail = json && typeof json === 'object' && typeof (json as Json).error === 'string' ? (json as Json).error : text.slice(0, 200);
-      throw new FlyHttpError(res.status, `Fly ${method} ${path.split('?')[0]}: ${res.status} ${detail}`);
+      const detail = json && typeof json === 'object' && typeof (json as Json).error === 'string' ? String((json as Json).error) : text.slice(0, 200);
+      throw new FlyHttpError(res.status, this.redact(`Fly ${method} ${path.split('?')[0]}: ${res.status} ${detail}`));
     }
     return { status: res.status, json };
+  }
+
+  /** Fly may echo a token in an error; nothing that looks like one reaches a terminal or a log. */
+  private redact(text: string): string {
+    const bare = this.token.replace(/^FlyV1\s+/, '');
+    let out = text.split(this.token).join('[redacted]').split(bare).join('[redacted]');
+    out = out.replace(/FlyV1\s+\S+/g, '[redacted]').replace(/\bfm[12]_[A-Za-z0-9_+/=.-]+/g, '[redacted]').replace(/Bearer\s+\S+/gi, 'Bearer [redacted]');
+    return out;
+  }
+
+  async getMachineEnv(app: string, id: string): Promise<Record<string, string>> {
+    const { json } = await this.call('GET', `/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}`);
+    const env = ((json as Json).config as Json | undefined)?.env;
+    return env && typeof env === 'object' ? (env as Record<string, string>) : {};
   }
 
   async whoami(): Promise<{ orgs: string[] }> {
@@ -170,7 +184,7 @@ export class FlyHttp implements FlyApi {
     return this.machine(json as Json);
   }
 
-  async restartMachine(app: string, id: string, minSecretsVersion?: number): Promise<void> {
+  async restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>): Promise<void> {
     const { json } = await this.call('GET', `/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}`);
     const config = (json as Json).config as Json | undefined;
     if (!config) throw new Error(`Fly: machine ${id} has no config.`);
@@ -179,7 +193,7 @@ export class FlyHttp implements FlyApi {
       throw new Error(`Fly: machine ${id} has services; the cloud host must have none. Not restarting it.`);
     }
     await this.call('POST', `/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}`, {
-      config,
+      config: env ? { ...config, env: { ...((config.env as Record<string, string> | undefined) ?? {}), ...env } } : config,
       ...(minSecretsVersion !== undefined ? { min_secrets_version: minSecretsVersion } : {}),
     });
   }

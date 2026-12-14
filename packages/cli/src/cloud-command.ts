@@ -15,6 +15,7 @@ import {
   resolveCloudHostImage,
   type CloudCliDeps,
 } from '@sideboard-ai/core';
+import { CLI_VERSION } from './version.js';
 
 /**
  * `sideboard cloud` (docs/system/self-hosted-cloud.md §9.1): the self-hosted
@@ -84,7 +85,7 @@ export function registerCloudCommand(program: Command): void {
     .option('--region <region>', 'Fly region', 'sjc')
     .option('--release <version>', 'Sideboard release for the cloud host image')
     .action((opts: { name: string; org: string; region: string; release?: string }) =>
-      run(() => cloudInit(deps(), { name: opts.name, org: opts.org, region: opts.region, release: opts.release ?? program.version() ?? '' }))(),
+      run(() => cloudInit(deps(), { name: opts.name, org: opts.org, region: opts.region, release: opts.release ?? CLI_VERSION }))(),
     );
   cloud.command('plan').description('Desired against actual; changes nothing').action(run(() => cloudPlan(deps())));
   cloud

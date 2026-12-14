@@ -24,7 +24,8 @@ export type OwnerSecretState = 'set' | 'consumed';
 export type MacCloudState = {
   v: 1;
   name?: string;
-  relay?: { deviceId: string; relayUrl: string; origin: string };
+  /** `enrollExpiresAt`: until then the host may still spend its enrollment token, so `deploy` must not renew it. */
+  relay?: { deviceId: string; relayUrl: string; origin: string; enrollExpiresAt?: number };
   /** The cloud host's identity key, read by `deploy` / `status` through Fly exec. */
   execKey?: string;
   /** Present only between `deploy` and the owner commit. */

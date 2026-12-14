@@ -38,8 +38,27 @@ export class FakeFly implements FlyApi {
     return app;
   }
 
+  private readonly failures = new Map<string, Error[]>();
+  /** Getting the app still finds it this many more times after DELETE (Fly answers 202 Accepted). */
+  deleteLag = 0;
+  private readonly deleting = new Map<string, number>();
+
+  /** Make the next call to `method` throw (an outage, a 412 while the machine restarts). */
+  failNext(method: string, error: Error = new Error(`Fly: ${method} failed`)): void {
+    this.failures.set(method, [...(this.failures.get(method) ?? []), error]);
+  }
+
   private record(method: string, app: string | undefined, args: unknown): void {
     this.calls.push({ method, ...(app ? { app } : {}), args, at: Date.now() });
+    const fail = this.failures.get(method)?.shift();
+    if (fail) throw fail;
+  }
+
+  async getMachineEnv(app: string, id: string): Promise<Record<string, string>> {
+    this.record('getMachineEnv', app, { id });
+    const machine = this.app(app).machines.find((m) => m.id === id);
+    if (!machine) throw new Error('Fly: machine not found');
+    return { ...machine.spec.env };
   }
 
   async whoami() {
@@ -49,6 +68,13 @@ export class FakeFly implements FlyApi {
 
   async getApp(name: string) {
     this.record('getApp', name, {});
+    const lag = this.deleting.get(name);
+    if (lag !== undefined) {
+      if (lag <= 0) {
+        this.deleting.delete(name);
+        this.apps.delete(name);
+      } else this.deleting.set(name, lag - 1);
+    }
     const app = this.apps.get(name);
     return app ? { name, org: app.org, network: app.network } : null;
   }
@@ -63,7 +89,8 @@ export class FakeFly implements FlyApi {
     this.record('deleteApp', name, {});
     const app = this.apps.get(name);
     for (const m of app?.machines ?? []) this.hooks.stop?.(name, m);
-    this.apps.delete(name);
+    if (this.deleteLag > 0) this.deleting.set(name, this.deleteLag);
+    else this.apps.delete(name);
   }
 
   async listSecrets(app: string) {
@@ -115,10 +142,11 @@ export class FakeFly implements FlyApi {
     return out;
   }
 
-  async restartMachine(app: string, id: string, minSecretsVersion?: number) {
-    this.record('restartMachine', app, { id, minSecretsVersion });
+  async restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>) {
+    this.record('restartMachine', app, { id, minSecretsVersion, ...(env ? { env } : {}) });
     const machine = this.app(app).machines.find((m) => m.id === id);
     if (!machine) throw new Error('Fly: machine not found');
+    if (env) machine.spec = { ...machine.spec, env: { ...machine.spec.env, ...env } };
     this.hooks.stop?.(app, machine);
     const dir = await this.hooks.boot?.(app, machine, this.envFor(app, machine.spec));
     if (dir) this.volumeDirs.set(id, dir);

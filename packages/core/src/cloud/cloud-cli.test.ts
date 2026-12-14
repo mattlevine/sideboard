@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { saveEnvironmentPatch } from '../store/env-vars.js';
 import { openJsonWithKey } from '../store/secure-file.js';
 import { deploy, ENROLL_TOKEN_ENV, OWNER_SECRET_ENV, VAULT_KEY_ENV } from './cli/deploy.js';
-import { destroy, plan, rotateVaultKey, status } from './cli/manage.js';
+import { destroy, plan, rotateVaultKey, status, vaultKeyName } from './cli/manage.js';
 import { MemoryClientStore } from './client/client-state.js';
 import { CloudClient } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
@@ -204,7 +204,7 @@ describe('sideboard cloud on Fly (S1c), against a fake Machines API', () => {
     const id = await rotateVaultKey(stack.deps);
     expect((await status(stack.deps)).vaultKeyId).toBe(id);
     expect(() => openJsonWithKey(readFileSync(vaultFile, 'utf8'), oldKey)).toThrow();
-    expect(await stack.fly.listSecrets('matt-host')).toEqual([VAULT_KEY_ENV]);
+    expect(await stack.fly.listSecrets('matt-host')).toEqual([vaultKeyName(1)]);
     const host = stack.hosts[stack.hosts.length - 1]!.host;
     expect(host.store.vault().items.map((i) => i.value)).toEqual([value]);
   });

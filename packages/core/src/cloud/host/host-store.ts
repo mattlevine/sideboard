@@ -106,30 +106,39 @@ export class CloudHostStore {
   }
 
   /**
-   * `sideboard cloud rotate vault-key` (§6.3, §7): re-encrypt every sealed file
-   * with `next`, then use it. Idempotent: a file already sealed with `next` is
-   * left alone, so a restart mid-rotation finishes it. Writes `vault-key-id`
-   * for the CLI to check through exec before it removes the old key from Fly.
+   * `sideboard cloud rotate vault-key` (§6.3, §7). Vault keys carry a
+   * generation (`SIDEBOARD_CLOUD_VAULT_KEY` is 0, `…_KEY_<n>` is n); this store
+   * uses the highest. Any sealed file still under an older key present in env
+   * is re-encrypted with it, so a rotation interrupted at any point finishes on
+   * the next boot. A file no present key opens is a stop, never a silent loss.
    */
-  rotateTo(next: Buffer): void {
+  adoptOlderKeys(older: Buffer[]): void {
     for (const name of SEALED_FILES) {
       const file = this.path(name);
       if (!existsSync(file)) continue;
       const text = readFileSync(file, 'utf8');
       try {
-        openJsonWithKey(text, next);
+        openJsonWithKey(text, this.vaultKey);
         continue;
       } catch {
-        // Still under the current key.
+        // Not under the current key.
       }
-      writeAtomic(file, sealJsonWithKey(openJsonWithKey(text, this.vaultKey), next));
+      const key = older.find((k) => {
+        try {
+          openJsonWithKey(text, k);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (!key) throw new Error(`${name} opens with no vault key this host has. Not starting.`);
+      writeAtomic(file, sealJsonWithKey(openJsonWithKey(text, key), this.vaultKey));
     }
-    this.vaultKey = next;
-    this.publishKeyId();
   }
 
-  publishKeyId(): void {
-    writeAtomic(this.path('vault-key-id'), `${vaultKeyId(this.vaultKey)}\n`);
+  /** `<generation>:<id>`: what `rotate vault-key` checks through exec. Neither part is secret. */
+  publishKeyId(generation: number): void {
+    writeAtomic(this.path('vault-key-id'), `${generation}:${vaultKeyId(this.vaultKey)}\n`);
   }
 
   private path(name: string): string {

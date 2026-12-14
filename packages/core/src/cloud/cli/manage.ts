@@ -4,8 +4,8 @@ import { pairingCode } from '../keys.js';
 import { readMacCloudState, updateMacCloudState, type MacCloudState } from '../mac-state.js';
 import { vaultKeyId } from '../host/host-store.js';
 import { defaultStackConfig, readStackConfig, writeStackConfig, type StackConfig } from '../stack-config.js';
-import { hostAppName, stackNetworkName } from '../fly/fly-api.js';
-import { checkRelay, finishBootstrap, hostMachine, OWNER_SECRET_ENV, readIdentityKey, requireConfig, VAULT_KEY_ENV, type CloudCliDeps } from './deploy.js';
+import { hostAppName, stackNetworkName, STACK_LABEL } from '../fly/fly-api.js';
+import { checkRelay, finishBootstrap, hostMachine, isVaultKeyName, OWNER_SECRET_ENV, readIdentityKey, requireConfig, restartWithPending, VAULT_KEY_ENV, type CloudCliDeps } from './deploy.js';
 
 /**
  * `sideboard cloud init | plan | status | destroy | rotate vault-key`
@@ -14,7 +14,6 @@ import { checkRelay, finishBootstrap, hostMachine, OWNER_SECRET_ENV, readIdentit
  */
 
 export const HOST_MONTHLY_USD = 2.34;
-const NEXT_KEY_ENV = 'SIDEBOARD_CLOUD_VAULT_KEY_NEXT';
 
 export async function init(
   deps: CloudCliDeps,
@@ -116,52 +115,91 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
   };
 }
 
-/** Typed confirmation, then: forget on the relay, delete the Fly app (machines and volume), reset local state. */
+/**
+ * `destroy` (§9.1). Typed confirmation, then only if the app is this stack's
+ * (same org, same network, and every machine labelled for this stack): delete
+ * the Fly app and wait until Fly has (it answers 202 Accepted), then forget the
+ * device on the relay, then reset local state. Each step can be retried: the
+ * state is kept until the relay has forgotten the device.
+ */
 export async function destroy(deps: CloudCliDeps, confirm: string): Promise<void> {
   const config = requireConfig(deps);
   if (confirm !== config.name) throw new Error(`Type the stack name (${config.name}) to destroy it.`);
+  const app = hostAppName(config.name);
+  const existing = await deps.fly.getApp(app);
+  if (existing) {
+    const machines = await deps.fly.listMachines(app);
+    const ours = existing.org === config.fly.org && existing.network === stackNetworkName(config.name) && machines.every((m) => m.metadata[STACK_LABEL] === config.name);
+    if (!ours) throw new Error(`${app} in org "${existing.org}" is not this stack’s (org, network or machine labels differ). Nothing was deleted.`);
+    await deps.fly.deleteApp(app);
+    for (let i = 0; (await deps.fly.getApp(app)) !== null; i++) {
+      if (i >= 60) throw new Error(`Fly is still deleting ${app}. Run sideboard cloud destroy again.`);
+      await (deps.sleep ?? ((t: number) => new Promise((r) => setTimeout(r, t))))(1000);
+    }
+  }
   const state = readMacCloudState(deps.dir);
   if (state.relay?.deviceId) {
     try {
       await forgetRemoteCloudHost({ accountToken: deps.relay.accountToken, origin: deps.relay.origin, deviceId: state.relay.deviceId, fetchImpl: deps.relay.fetchImpl });
     } catch (err) {
-      deps.out(`The relay did not forget it (${err instanceof Error ? err.message : String(err)}); continuing.`);
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/cloud host not found/.test(message)) throw new Error(`Deleted ${app}, but the relay did not forget the cloud device (${message}). Run sideboard cloud destroy again.`);
     }
   }
-  const app = hostAppName(config.name);
-  if (await deps.fly.getApp(app)) await deps.fly.deleteApp(app);
   updateMacCloudState((s): MacCloudState => ({ v: 1, client: { ...s.client, pinnedHostKey: null, outbox: [] } }), deps.dir);
   deps.out(`Destroyed ${app}. The relay forgot the cloud device. Fly keeps the volume's snapshots only until their retention ends (§7).`);
 }
 
+export const vaultKeyName = (generation: number) => (generation === 0 ? VAULT_KEY_ENV : `${VAULT_KEY_ENV}_${generation}`);
+const generationOf = (name: string) => Number(/_(\d+)$/.exec(name)?.[1] ?? 0);
+
 /**
- * `rotate vault-key` (§6.3, §7): the old key leaves Fly secrets, so vault
- * copies in older host snapshots become unreadable. The new key exists only in
- * this command's memory and in Fly secrets.
+ * `rotate vault-key` (§6.3, §7). Keys carry a generation; the host uses the
+ * highest and re-encrypts from any older one present. Steps: set generation
+ * n+1, update the machine, check through exec that the host runs on it, then
+ * unset every older generation and update again. A rotation interrupted at any
+ * step is finished by the next run (two generations present means: finish,
+ * never add a third). The old key then exists nowhere, so vault copies in
+ * older host snapshots cannot be read. This Mac never holds a vault key.
  */
 export async function rotateVaultKey(deps: CloudCliDeps): Promise<string> {
   const config = requireConfig(deps);
   const app = hostAppName(config.name);
-  const machine = await hostMachine(deps, config);
-  if (!machine) throw new Error('No cloud host machine to rotate.');
-  const next = randomBytes(32);
-  const want = vaultKeyId(next);
-  const hex = next.toString('hex');
-  const check = async () => {
+  if (!(await hostMachine(deps, config))) throw new Error('No cloud host machine to rotate.');
+  const sleep = deps.sleep ?? ((t: number) => new Promise((r) => setTimeout(r, t)));
+  const waitFor = async (generation: number, id?: string) => {
     for (let i = 0; i < 60; i++) {
-      const got = await deps.fly.exec(app, machine.id, ['cat', '/data/vault-key-id']);
-      if (got.exitCode === 0 && got.stdout.trim() === want) return;
-      await (deps.sleep ?? ((t: number) => new Promise((r) => setTimeout(r, t))))(1000);
+      const machine = await hostMachine(deps, config);
+      try {
+        const got = machine ? await deps.fly.exec(app, machine.id, ['cat', '/data/vault-key-id']) : null;
+        const [gen, keyId] = (got?.stdout.trim() ?? '').split(':');
+        if (got?.exitCode === 0 && Number(gen) === generation && (!id || keyId === id)) return keyId!;
+      } catch {
+        // 412 while the machine restarts: try again.
+      }
+      await sleep(1000);
     }
-    throw new Error('The cloud host did not re-encrypt with the new key. The old key is still set; nothing was removed.');
+    throw new Error(`The cloud host did not come up on vault key generation ${generation}. Nothing older was removed; run rotate again.`);
   };
-  await deps.fly.restartMachine(app, machine.id, await deps.fly.setSecrets(app, { [NEXT_KEY_ENV]: hex }));
-  await check();
-  await deps.fly.setSecrets(app, { [VAULT_KEY_ENV]: hex });
-  await deps.fly.restartMachine(app, machine.id, await deps.fly.unsetSecrets(app, [NEXT_KEY_ENV]));
-  await check();
-  deps.out(`Rotated the vault key (id ${want}). Copies of the vault in older host snapshots can no longer be read.`);
-  return want;
+  const present = (await deps.fly.listSecrets(app)).filter(isVaultKeyName).map(generationOf).sort((a, b) => a - b);
+  let target = present[present.length - 1] ?? 0;
+  let expected: string | undefined;
+  if (present.length <= 1) {
+    // Start a rotation. With two generations present, finish the one in progress instead.
+    target += 1;
+    const next = randomBytes(32);
+    expected = vaultKeyId(next);
+    await restartWithPending(deps, config, await deps.fly.setSecrets(app, { [vaultKeyName(target)]: next.toString('hex') }));
+  } else {
+    await restartWithPending(deps, config, undefined);
+  }
+  const id = await waitFor(target, expected);
+  const older = present.filter((g) => g !== target).map(vaultKeyName);
+  if (older.length > 0) await restartWithPending(deps, config, await deps.fly.unsetSecrets(app, older));
+  await waitFor(target, id);
+  deps.out(`Rotated the vault key (generation ${target}, id ${id}). Copies of the vault in older host snapshots can no longer be read.`);
+  // The same `generation:id` form status reports from /data/vault-key-id.
+  return `${target}:${id}`;
 }
 
 export { readStackConfig, OWNER_SECRET_ENV };

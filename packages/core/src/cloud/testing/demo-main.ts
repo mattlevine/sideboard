@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { RelayAccountStore } from '../../relay/accounts.js';
 import { enrollRemoteCloudHost } from '../../relay/cloud-http.js';
 import { startRelayServer } from '../../relay/server.js';
-import { generateOwnerSecret } from '../keys.js';
+import { bootstrapKeyPair, generateOwnerSecret } from '../keys.js';
 import { startCloudHostFromEnv } from '../host/serve-cloud.js';
 import { updateMacCloudState } from '../mac-state.js';
 import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
@@ -29,8 +29,8 @@ const origin = `http://127.0.0.1:${port}`;
 const relayUrl = `ws://127.0.0.1:${port}/remote`;
 const accounts = new RelayAccountStore(accountsPath);
 const macToken = accounts.signIn({ issuer: 'https://github.com', subject: 'demo', email: 'demo@example.com', emailVerified: true }).credential;
-const enrollment = await enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'demo' });
 const ownerSecret = generateOwnerSecret();
+const enrollment = await enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'demo', bootstrapKey: bootstrapKeyPair(ownerSecret).publicKey });
 const data = join(dir, 'host-data');
 startCloudHostFromEnv(
   {

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { enrollRemoteCloudHost, listRemoteCloudHosts, relayCloudFeatures } from '../../relay/cloud-http.js';
+import { enrollRemoteCloudHost, listRemoteCloudHosts, relayCloudFeatures, setRemoteCloudBootstrap } from '../../relay/cloud-http.js';
 import { CLOUD_RELAY_FEATURES } from '../../relay/cloud-protocol.js';
-import { generateOwnerSecret, isPublicKey, pairingCode } from '../keys.js';
+import { bootstrapKeyPair, generateOwnerSecret, isPublicKey, pairingCode } from '../keys.js';
 import { consumeOwnerSecret, readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { HOST_SIZES, readStackConfig, type StackConfig } from '../stack-config.js';
 import { hostAppName, stackNetworkName, STACK_LABEL, type FlyApi, type FlyMachine, type FlyMachineSpec } from '../fly/fly-api.js';
@@ -73,11 +73,44 @@ async function relayRow(deps: CloudCliDeps, deviceId: string) {
 }
 
 /**
+ * Update the machine so it sees a secrets version (and, after a renewed
+ * enrollment, its new device id). The pending version is kept in state.json
+ * until the update succeeds, so an interrupted update is redone by the next
+ * `deploy` or `status` instead of leaving the old secrets in a running machine.
+ */
+export async function restartWithPending(
+  deps: CloudCliDeps,
+  config: StackConfig,
+  version: number | undefined,
+  env?: Record<string, string>,
+): Promise<void> {
+  const app = hostAppName(config.name);
+  const machine = await hostMachine(deps, config);
+  if (!machine) return;
+  const prior = readMacCloudState(deps.dir).stack?.pendingSecretsVersion as number | undefined;
+  const target = Math.max(version ?? 0, prior ?? 0) || undefined;
+  updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), pendingSecretsVersion: target ?? 0 } }), deps.dir);
+  await deps.fly.restartMachine(app, machine.id, target, env);
+  await deps.fly.waitMachine(app, machine.id, 'started', 120);
+  updateMacCloudState((s) => {
+    const { pendingSecretsVersion: _done, ...stack } = s.stack ?? {};
+    return { ...s, stack };
+  }, deps.dir);
+}
+
+/** A machine update an earlier run could not finish. */
+export async function finishPendingRestart(deps: CloudCliDeps, config: StackConfig): Promise<void> {
+  const pending = readMacCloudState(deps.dir).stack?.pendingSecretsVersion;
+  if (typeof pending === 'number') await restartWithPending(deps, config, pending || undefined);
+}
+
+/**
  * Finish the bootstrap after the commit point: drop the Mac's copy, then unset
- * the Fly secret and restart the host so it no longer has it. Idempotent; run
+ * the Fly secret and update the host so it no longer has it. Idempotent; run
  * by `deploy` and, if the CLI stopped before it, by the next `status` (§2.3).
  */
 export async function finishBootstrap(deps: CloudCliDeps, config: StackConfig): Promise<'done' | 'waiting' | 'nothing'> {
+  await finishPendingRestart(deps, config);
   const state = readMacCloudState(deps.dir);
   if (!state.relay?.deviceId) return 'nothing';
   const app = hostAppName(config.name);
@@ -86,19 +119,17 @@ export async function finishBootstrap(deps: CloudCliDeps, config: StackConfig): 
   if (!pending) return 'nothing';
   const row = await relayRow(deps, state.relay.deviceId);
   if (!state.ownerBound || !row?.ownerBound) return 'waiting';
-  // The commit has passed. Let the desktop finish its approval before the restart.
+  // The commit has passed. Let the desktop finish its approval before the update.
   const now = (deps.now ?? Date.now)();
   if (!state.approvedAt && now - state.ownerBound.relayAckAt < APPROVAL_GRACE_MS) return 'waiting';
   if (state.ownerSecretState !== 'consumed') consumeOwnerSecret(deps.dir);
   const names = [OWNER_SECRET_ENV, ENROLL_TOKEN_ENV].filter((n) => secrets.includes(n));
-  if (names.length > 0) {
-    const version = await deps.fly.unsetSecrets(app, names);
-    const machine = await hostMachine(deps, config);
-    if (machine) await deps.fly.restartMachine(app, machine.id, version);
-  }
+  if (names.length > 0) await restartWithPending(deps, config, await deps.fly.unsetSecrets(app, names));
   deps.out('The owner secret is unset on Fly and gone from this Mac.');
   return 'done';
 }
+
+export const isVaultKeyName = (name: string) => /^SIDEBOARD_CLOUD_VAULT_KEY(?:_\d+)?$/.test(name);
 
 export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitForApprovalMs?: number } = {}): Promise<{ code: string; approved: boolean }> {
   const config = requireConfig(deps);
@@ -112,32 +143,58 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
   if (!existing) {
     deps.out(`Creating ${app} on its own private network ${network}.`);
     await deps.fly.createApp({ name: app, org: config.fly.org, network });
-  } else if (existing.network !== network) {
-    throw new Error(`${app} exists on network "${existing.network}", not ${network}. Destroy it or pick another stack name.`);
+  } else if (existing.network !== network || existing.org !== config.fly.org) {
+    throw new Error(`${app} exists in org "${existing.org}" on network "${existing.network}", not this stack's. Pick another stack name.`);
   }
+  await finishPendingRestart(deps, config);
 
   let state = readMacCloudState(deps.dir);
-  const secrets: Record<string, string> = {};
   let machine = await hostMachine(deps, config);
-  if (!state.relay?.deviceId) {
-    if (machine) throw new Error(`${app} already has a cloud host this Mac did not enroll. Run sideboard cloud destroy first.`);
-    const enrollment = await enrollRemoteCloudHost({ accountToken: deps.relay.accountToken, origin: deps.relay.origin, label: config.name, fetchImpl: deps.relay.fetchImpl });
-    secrets[ENROLL_TOKEN_ENV] = enrollment.enrollToken;
-    state = updateMacCloudState((s) => ({ ...s, name: config.name, relay: { deviceId: enrollment.deviceId, relayUrl: deps.relay.relayUrl, origin: deps.relay.origin } }), deps.dir);
+  // A second Mac re-pairs a host it did not deploy: it learns the device from the machine's env.
+  if (!state.relay?.deviceId && machine) {
+    if (!opts.rePair) throw new Error(`${app} already has a cloud host this Mac did not deploy. Run sideboard cloud deploy --re-pair here (before approval), or destroy it.`);
+    const env = await deps.fly.getMachineEnv(app, machine.id);
+    const deviceId = env.SIDEBOARD_CLOUD_DEVICE_ID ?? '';
+    if (!deviceId || !(await relayRow(deps, deviceId))) throw new Error('That cloud host is not on this Mac’s relay account.');
+    state = updateMacCloudState((s) => ({ ...s, name: config.name, relay: { deviceId, relayUrl: env.SIDEBOARD_CLOUD_RELAY_URL ?? deps.relay.relayUrl, origin: deps.relay.origin } }), deps.dir);
   }
-
+  const row = state.relay?.deviceId ? await relayRow(deps, state.relay.deviceId) : null;
+  if (opts.rePair && (state.ownerBound || row?.ownerBound)) {
+    throw new Error('This cloud host is already approved. Re-pair works only before the first approval; recovery after it is Lock and destroy.');
+  }
   const have = await deps.fly.listSecrets(app);
-  if (!have.includes(VAULT_KEY_ENV)) secrets[VAULT_KEY_ENV] = randomBytes(32).toString('hex');
-  if (opts.rePair) {
-    const row = await relayRow(deps, state.relay!.deviceId);
-    if (state.ownerBound || row?.ownerBound) throw new Error('This cloud host is already approved. Re-pair works only before the first approval; recovery after it is Lock and destroy.');
+  const secrets: Record<string, string> = {};
+  if (!have.some(isVaultKeyName)) secrets[VAULT_KEY_ENV] = randomBytes(32).toString('hex');
+
+  // The owner secret: new on first deploy or re-pair; otherwise the one this Mac holds,
+  // set again if Fly lost it (a run that stopped before Fly took it).
+  let ownerSecret = state.ownerBound ? undefined : state.ownerSecret;
+  if (!state.ownerBound && (!ownerSecret || opts.rePair)) ownerSecret = generateOwnerSecret();
+  // Enroll when this Mac has no device yet, or the host never registered and its token expired.
+  // An unexpired token is left alone: the host may be spending it right now.
+  const expired = !row && !state.ownerBound && (state.relay?.enrollExpiresAt ?? 0) <= (deps.now ?? Date.now)();
+  let enrollment: { deviceId: string; enrollToken: string; expiresAt: number } | null = null;
+  if (!state.relay?.deviceId || expired) {
+    if (!ownerSecret) throw new Error('This cloud host is approved but no longer on the relay. Run sideboard cloud destroy, then deploy again.');
+    enrollment = await enrollRemoteCloudHost({ accountToken: deps.relay.accountToken, origin: deps.relay.origin, label: config.name, bootstrapKey: bootstrapKeyPair(ownerSecret).publicKey, fetchImpl: deps.relay.fetchImpl });
+    secrets[ENROLL_TOKEN_ENV] = enrollment.enrollToken;
+  } else if (ownerSecret && ownerSecret !== state.ownerSecret) {
+    // Re-pair, or a secret this Mac lost: move the relay's owner-bound anchor first.
+    await setRemoteCloudBootstrap({ accountToken: deps.relay.accountToken, origin: deps.relay.origin, deviceId: state.relay!.deviceId, bootstrapKey: bootstrapKeyPair(ownerSecret).publicKey, fetchImpl: deps.relay.fetchImpl });
   }
-  if ((!state.ownerBound && !state.ownerSecret) || opts.rePair) {
-    const ownerSecret = generateOwnerSecret();
-    state = updateMacCloudState((s) => ({ ...s, ownerSecret, ownerSecretState: 'set' }), deps.dir);
-    secrets[OWNER_SECRET_ENV] = ownerSecret;
-  }
+  if (ownerSecret && (enrollment || ownerSecret !== state.ownerSecret || !have.includes(OWNER_SECRET_ENV))) secrets[OWNER_SECRET_ENV] = ownerSecret;
+
+  // Fly first, then this Mac: a run that dies in between leaves nothing this Mac believes Fly has.
   const secretsVersion = Object.keys(secrets).length > 0 ? await deps.fly.setSecrets(app, secrets) : undefined;
+  state = updateMacCloudState(
+    (s) => ({
+      ...s,
+      name: config.name,
+      ...(enrollment ? { relay: { deviceId: enrollment.deviceId, relayUrl: deps.relay.relayUrl, origin: deps.relay.origin, enrollExpiresAt: enrollment.expiresAt } } : {}),
+      ...(ownerSecret ? { ownerSecret, ownerSecretState: 'set' as const } : {}),
+    }),
+    deps.dir,
+  );
 
   const volumes = await deps.fly.listVolumes(app);
   if (!volumes.some((v) => v.name === VOLUME)) {
@@ -147,18 +204,14 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
 
   const image = await deps.resolveImage(config.release);
   if (!/@sha256:[0-9a-f]{64}$/.test(image)) throw new Error(`The image for ${config.release} is not pinned by digest.`);
+  const env = { SIDEBOARD_CLOUD_RELAY_URL: state.relay!.relayUrl, SIDEBOARD_CLOUD_DEVICE_ID: state.relay!.deviceId };
   if (!machine) {
     const size = HOST_SIZES[config.host.size];
     const spec: FlyMachineSpec = {
       name: `${config.name}-host`,
       region: config.fly.region,
       image,
-      env: {
-        SIDEBOARD_CLOUD_RELAY_URL: state.relay!.relayUrl,
-        SIDEBOARD_CLOUD_DEVICE_ID: state.relay!.deviceId,
-        SIDEBOARD_CLOUD_LABEL: config.name,
-        SIDEBOARD_CLOUD_DATA_DIR: '/data',
-      },
+      env: { ...env, SIDEBOARD_CLOUD_LABEL: config.name, SIDEBOARD_CLOUD_DATA_DIR: '/data' },
       guest: { cpuKind: size.cpuKind, cpus: size.cpus, memoryMb: size.memoryMb },
       mount: { volume: VOLUME, path: '/data' },
       metadata: { [STACK_LABEL]: config.name, 'sideboard-role': 'host', 'sideboard-release': config.release },
@@ -166,11 +219,15 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
       restart: 'always',
     };
     machine = await deps.fly.createMachine(app, spec, secretsVersion);
-  } else if (secretsVersion !== undefined) {
-    await deps.fly.restartMachine(app, machine.id, secretsVersion);
+    await deps.fly.waitMachine(app, machine.id, 'started', 120);
+  } else {
+    if (secretsVersion !== undefined || enrollment) await restartWithPending(deps, config, secretsVersion, enrollment ? env : undefined);
+    if (machine.image !== image) {
+      deps.out(`Your cloud host runs ${machine.image}; stack.toml asks for ${config.release}. Upgrading comes with sideboard cloud upgrade; nothing changed.`);
+    }
   }
-  await deps.fly.waitMachine(app, machine.id, 'started', 120);
-  updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), app, machineId: machine!.id, image, release: config.release } }), deps.dir);
+  // What is recorded is what the machine runs, never a release it was not given.
+  updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), app, machineId: machine!.id, image: machine!.image, release: machine!.metadata['sideboard-release'] ?? config.release } }), deps.dir);
 
   const key = await readIdentityKey(deps, app, machine.id);
   const pinned = readMacCloudState(deps.dir).execKey;
