@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rowStatus } from '../../../../apps/mobile/labels.ts';
+import { rowStatus, showsStopNotice } from '../../../../apps/mobile/labels.ts';
 
 describe('phone chat row status', () => {
   it('shows why a chat was stopped', () => {
@@ -18,5 +18,14 @@ describe('phone chat row status', () => {
     });
     expect(rowStatus({ status: 'broken' })).toEqual({ text: 'Error', dot: 'dotErr' });
     expect(rowStatus({ status: 'queued' })).toEqual({ text: 'Running', dot: 'dotRun' });
+  });
+
+  it('hides the red Stopped notice once a new reply streams', () => {
+    const reason = 'needs a different harness';
+    expect(showsStopNotice({ status: 'stopped', lastError: reason })).toBe(true);
+    expect(showsStopNotice({ status: 'error', lastError: 'exit 1' })).toBe(true);
+    expect(showsStopNotice({ status: 'running', lastError: reason })).toBe(false);
+    expect(showsStopNotice({ status: 'queued', lastError: reason })).toBe(false);
+    expect(showsStopNotice({ status: 'stopped' })).toBe(false);
   });
 });

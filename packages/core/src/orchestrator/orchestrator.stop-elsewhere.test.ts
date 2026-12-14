@@ -6,13 +6,21 @@ import { createEmptyThread, readThread, writeThread } from '../store/thread-stor
 import type { Thread } from '../types/thread.js';
 
 const spawnAgentTurn = vi.hoisted(() => vi.fn());
+const syncThreadBranchFromGit = vi.hoisted(() => vi.fn(async (_id: string): Promise<void> => undefined));
 
 vi.mock('../agents/spawn.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../agents/spawn.js')>();
   return { ...actual, spawnAgentTurn };
 });
 
+vi.mock('../threads/sync-branch.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../threads/sync-branch.js')>();
+  return { ...actual, syncThreadBranchFromGit };
+});
+
+import { archiveClearingFollowUps } from '../git/worktree-leftovers.js';
 import { Orchestrator } from './orchestrator.js';
+import { writeCrashStop } from './stop-reason.js';
 
 /** What the Claude runner printed on the phone: a benign SDK warning, not the failure. */
 const SDK_WARNING = [
@@ -50,6 +58,8 @@ describe('a turn stopped by another process', () => {
     dataDir = mkdtempSync(join(tmpdir(), 'sideboard-stop-elsewhere-'));
     vi.stubEnv('SIDEBOARD_APP_DATA', dataDir);
     spawnAgentTurn.mockReset();
+    syncThreadBranchFromGit.mockReset();
+    syncThreadBranchFromGit.mockImplementation(async () => undefined);
   });
 
   afterEach(() => {
@@ -57,7 +67,7 @@ describe('a turn stopped by another process', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  function seed(): Thread {
+  function seed(agent: Thread['agent'] = 'claude'): Thread {
     mkdirSync(join(dataDir, 'wt'), { recursive: true });
     const thread = createEmptyThread({
       title: 'Review',
@@ -66,7 +76,7 @@ describe('a turn stopped by another process', () => {
       branchName: 'thread/review',
       worktreePath: join(dataDir, 'wt'),
       repoPath: join(dataDir, 'repo'),
-      agent: 'claude',
+      agent,
       status: 'idle',
     });
     writeThread(thread);
@@ -123,10 +133,7 @@ describe('a turn stopped by another process', () => {
       turnThat({
         stderr: ['claude-runner: API Error: 500 overloaded'],
         exitCode: 1,
-        whileRunning: (id) => {
-          const live = readThread(id)!;
-          writeThread({ ...live, status: 'stopped', lastError: 'Process died (agent exited)' });
-        },
+        whileRunning: (id) => writeCrashStop(id, 'Process died (agent exited)'),
       }),
     );
 
@@ -135,5 +142,70 @@ describe('a turn stopped by another process', () => {
     const after = readThread(thread.id);
     expect(after?.status).toBe('error');
     expect(shownError(after)).toContain('API Error: 500 overloaded');
+  });
+
+  it('a stop_chat reason that reads like a crash note is still a stop', async () => {
+    const thread = seed();
+    const reason = 'Process died in review; rerun on Codex';
+    const lead = new Orchestrator();
+    spawnAgentTurn.mockImplementation(
+      turnThat({ stderr: SDK_WARNING, exitCode: 130, whileRunning: (id) => lead.stop(id, { notifyParent: false, reason }) }),
+    );
+
+    await runTurn(new Orchestrator(), thread.id);
+
+    expect(readThread(thread.id)?.status).toBe('stopped');
+    expect(readThread(thread.id)?.lastError).toBe(reason);
+  });
+
+  it('a stop during the automatic retry ends stopped with its reason', async () => {
+    const thread = seed('cursor');
+    const lead = new Orchestrator();
+    // First run dies before replying (retryable); the stop lands while the retry runs.
+    spawnAgentTurn.mockImplementationOnce(
+      turnThat({ stderr: ['Cursor run failed: Cursor stopped responding before it replied'], exitCode: 2 }),
+    );
+    spawnAgentTurn.mockImplementationOnce(
+      turnThat({
+        stderr: SDK_WARNING,
+        exitCode: 130,
+        whileRunning: (id) => lead.stop(id, { notifyParent: false, reason: REASON }),
+      }),
+    );
+
+    await runTurn(new Orchestrator(), thread.id);
+
+    expect(spawnAgentTurn).toHaveBeenCalledTimes(2);
+    expect(readThread(thread.id)?.status).toBe('stopped');
+    expect(readThread(thread.id)?.lastError).toBe(REASON);
+  });
+
+  it('a stop during the Git refresh after the turn ends stopped with its reason', async () => {
+    const thread = seed();
+    const lead = new Orchestrator();
+    spawnAgentTurn.mockImplementation(turnThat({ stderr: [], exitCode: 0 }));
+    syncThreadBranchFromGit.mockImplementation(async (id: string) => {
+      lead.stop(id, { notifyParent: false, reason: REASON });
+    });
+
+    await runTurn(new Orchestrator(), thread.id);
+
+    expect(readThread(thread.id)?.status).toBe('stopped');
+    expect(readThread(thread.id)?.lastError).toBe(REASON);
+  });
+
+  it('archiving after a stop keeps the stop reason', () => {
+    const thread = seed();
+    const lead = new Orchestrator();
+    lead.stop(thread.id, { notifyParent: false, reason: REASON });
+    // Archive stops again with no note, then archives.
+    new Orchestrator().stop(thread.id, { notifyParent: false });
+    const archived = archiveClearingFollowUps(thread.id);
+    expect(archived.status).toBe('archived');
+    expect(archived.lastError).toBe(REASON);
+
+    const plain = seed();
+    new Orchestrator().stop(plain.id, { notifyParent: false });
+    expect(archiveClearingFollowUps(plain.id).lastError).toBeNull();
   });
 });

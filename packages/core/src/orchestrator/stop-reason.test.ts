@@ -3,6 +3,7 @@ import {
   isRoutineStopNote,
   reasonToKeepOnStop,
   resolveStopReason,
+  lastErrorOnArchive,
   stoppedByAnotherProcess,
   turnFinishedEvent,
 } from './stop-reason.js';
@@ -35,12 +36,26 @@ describe('stop reasons', () => {
     expect(turnFinishedEvent('chat-1', 1, false, 'Process died (agent exited)').routineStop).toBeUndefined();
   });
 
-  it('reads a stop another process wrote, but not a reclaimed crash', () => {
-    expect(stoppedByAnotherProcess({ status: 'stopped', lastError: 'needs a different harness' })).toBe(true);
-    expect(stoppedByAnotherProcess({ status: 'stopped', lastError: 'Stopped (queue cleared)' })).toBe(true);
-    expect(stoppedByAnotherProcess({ status: 'stopped', lastError: null })).toBe(true);
-    expect(stoppedByAnotherProcess({ status: 'stopped', lastError: 'Process died (agent exited)' })).toBe(false);
-    expect(stoppedByAnotherProcess({ status: 'running', lastError: 'needs a different harness' })).toBe(false);
+  it('reads an intentional stop from the stop record, never from the note text', () => {
+    const at = '2026-12-14T00:00:00.000Z';
+    const stop = (kind: 'stop' | 'crash', reason: string) => ({ kind, reason, at });
+    expect(stoppedByAnotherProcess({ status: 'stopped', stop: stop('stop', 'needs a different harness') })).toBe(true);
+    // A stop_chat reason that happens to read like a crash note is still a stop.
+    expect(stoppedByAnotherProcess({ status: 'stopped', stop: stop('stop', 'Process died in review; rerun on Codex') })).toBe(true);
+    expect(stoppedByAnotherProcess({ status: 'stopped', stop: stop('crash', 'Process died (agent exited)') })).toBe(false);
+    // No record: an older writer or crash cleanup. Not a stop this owner can adopt.
+    expect(stoppedByAnotherProcess({ status: 'stopped', stop: null })).toBe(false);
+    expect(stoppedByAnotherProcess({ status: 'running', stop: stop('stop', 'stale') })).toBe(false);
     expect(stoppedByAnotherProcess(null)).toBe(false);
+  });
+
+  it('keeps a real stop reason on archive, not a canned label or a crash note', () => {
+    const at = '2026-12-14T00:00:00.000Z';
+    expect(lastErrorOnArchive({ stop: { kind: 'stop', reason: 'needs a different harness', at } })).toBe(
+      'needs a different harness',
+    );
+    expect(lastErrorOnArchive({ stop: { kind: 'stop', reason: 'Stopped (queue cleared)', at } })).toBeNull();
+    expect(lastErrorOnArchive({ stop: { kind: 'crash', reason: 'Process died (agent exited)', at } })).toBeNull();
+    expect(lastErrorOnArchive({ stop: null })).toBeNull();
   });
 });

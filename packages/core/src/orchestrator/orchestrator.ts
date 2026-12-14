@@ -129,7 +129,7 @@ import {
   shouldNotifyParentAfterTurnError,
 } from './child-halt.js';
 import { settleChildReportAfterTurn } from './child-report.js';
-import { PROCESS_DIED_NOTE, adoptStopFromDisk, resolveStopReason, turnFinishedEvent, writeStoppedStatus } from './stop-reason.js';
+import { PROCESS_DIED_NOTE, adoptStopFromDisk, resolveStopReason, turnFinishedEvent, writeCrashStop, writeStoppedStatus } from './stop-reason.js';
 import { claimSteerRequest, isUnclaimedSteerRequest, nextSteerRequest } from './steer-request.js';
 import {
   archiveEphemeralAutomationIfReady,
@@ -558,7 +558,7 @@ export class Orchestrator {
           updateThread(thread.id, heal);
         }
         if (reclaimStaleTurns && this.shouldReclaimRunningThread(thread)) {
-          setStatus(thread.id, 'stopped', `${PROCESS_DIED_NOTE} (reconciled on startup)`);
+          writeCrashStop(thread.id, `${PROCESS_DIED_NOTE} (reconciled on startup)`);
           this.emit({ type: 'status_changed', threadId: thread.id, status: 'stopped' });
         }
         continue;
@@ -569,7 +569,7 @@ export class Orchestrator {
         continue;
       }
       if (reclaimStaleTurns && this.shouldReclaimRunningThread(thread)) {
-        setStatus(thread.id, 'stopped', `${PROCESS_DIED_NOTE} (reconciled on startup)`);
+        writeCrashStop(thread.id, `${PROCESS_DIED_NOTE} (reconciled on startup)`);
         this.emit({ type: 'status_changed', threadId: thread.id, status: 'stopped' });
       }
     }
@@ -760,7 +760,7 @@ export class Orchestrator {
         continue;
       }
       if (!this.shouldReclaimRunningThread(thread)) continue;
-      setStatus(thread.id, 'stopped', `${PROCESS_DIED_NOTE} (agent exited)`);
+      writeCrashStop(thread.id, `${PROCESS_DIED_NOTE} (agent exited)`);
       this.emit({ type: 'status_changed', threadId: thread.id, status: 'stopped' });
       this.emit(turnFinishedEvent(thread.id, 1, this.stoppedTurns.has(thread.id), readThread(thread.id)?.lastError));
       const latest = readThread(thread.id);
@@ -1871,7 +1871,7 @@ export class Orchestrator {
         exitCode !== 0 &&
         !assistantText &&
         parts.length === 0 &&
-        !this.stoppedTurns.has(threadId) &&
+        !adoptStopFromDisk(this.stoppedTurns, threadId) &&
         (isolateCodexPluginRetry ||
           shouldRetryFailedAgentTurn(detail, {
             hasSession: Boolean(this.requireThread(threadId).sessionId),
@@ -1960,10 +1960,11 @@ export class Orchestrator {
           startedAt: new Date().toISOString(),
           kill: retryHandle.kill,
         });
-        if (this.stoppedTurns.has(threadId)) {
+        if (adoptStopFromDisk(this.stoppedTurns, threadId)) {
           retryHandle.kill();
         }
         const retryResult = await retryHandle.done;
+        adoptStopFromDisk(this.stoppedTurns, threadId); // a stop_chat during the retry
         if (retryResult.sessionId) {
           updateThread(threadId, { sessionId: retryResult.sessionId });
         }
@@ -2029,7 +2030,7 @@ export class Orchestrator {
       } else {
         await syncThreadBranchFromGit(threadId);
       }
-      settleAgentBlock(threadId, parts, exitCode !== 0 && !this.stoppedTurns.has(threadId));
+      settleAgentBlock(threadId, parts, !adoptStopFromDisk(this.stoppedTurns, threadId) && exitCode !== 0); // a stop_chat during the refresh
       if (this.stoppedTurns.has(threadId)) {
         // Preserve intentional stop — do not overwrite with idle/error from kill exit.
         const stopped = writeStoppedStatus(threadId);
@@ -2090,9 +2091,8 @@ export class Orchestrator {
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      adoptStopFromDisk(this.stoppedTurns, threadId);
       await syncThreadBranchFromGit(threadId).catch(() => undefined);
-      settleAgentBlock(threadId, undefined, !this.stoppedTurns.has(threadId));
+      settleAgentBlock(threadId, undefined, !adoptStopFromDisk(this.stoppedTurns, threadId));
       if (this.stoppedTurns.has(threadId)) {
         const stopped = writeStoppedStatus(threadId);
         if (stopped?.status === 'stopped') {

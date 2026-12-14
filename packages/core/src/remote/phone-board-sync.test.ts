@@ -24,6 +24,14 @@ describe('phone board sync', () => {
     vi.useRealTimers();
   });
 
+  it('changes when a stopped chat gets or changes its stop reason', () => {
+    const plain = board({ orchestration: [chat({ status: 'stopped' })] });
+    const reason = board({ orchestration: [chat({ status: 'stopped', lastError: 'needs a different harness' })] });
+    const changed = board({ orchestration: [chat({ status: 'stopped', lastError: 'superseded by #586' })] });
+    expect(phoneBoardKey(reason)).not.toBe(phoneBoardKey(plain));
+    expect(phoneBoardKey(changed)).not.toBe(phoneBoardKey(reason));
+  });
+
   it('changes when the account agent defaults change', () => {
     const base = board();
     const changed = board({

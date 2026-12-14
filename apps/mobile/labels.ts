@@ -22,6 +22,11 @@ export function rowStatus(chat: { status: string; lastError?: string }): { text:
   return text === 'Stopped' && chat.lastError ? { text: `${text} · ${chat.lastError}`, dot: 'dotOff' } : null;
 }
 
+/** The red Stopped note at the end of a chat: only while it is still failed or stopped, never over a new reply. */
+export function showsStopNotice(chat: { status: string; lastError?: string }): boolean {
+  return Boolean(chat.lastError) && ['error', 'broken', 'stopped'].includes(chat.status);
+}
+
 export function desktopStatus(desktop: { expired: boolean; online: boolean | null }): string {
   if (desktop.expired) return 'Pair again';
   if (desktop.online === null) return 'Checking…';
