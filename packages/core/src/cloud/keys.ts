@@ -74,6 +74,33 @@ export function signWith(secretKey: string, domain: SignDomain, message: Uint8Ar
   return toB64url(ed25519.sign(tagged(domain, message), fromB64url(secretKey)));
 }
 
+/**
+ * §19.1's framing for records a person or device signs outside the log:
+ * `"<prefix>\n" ‖ message` (approvals use `sideboard-approval/v1`, relay
+ * evidence `sideboard-cloud-evidence/v1`). Each prefix names one record kind.
+ */
+export const LINE_PREFIX = {
+  approval: 'sideboard-approval/v1',
+  evidence: 'sideboard-cloud-evidence/v1',
+} as const;
+export type LinePrefix = (typeof LINE_PREFIX)[keyof typeof LINE_PREFIX];
+
+export function signLine(secretKey: string, prefix: LinePrefix, message: Uint8Array): string {
+  return toB64url(ed25519.sign(concatBytes([utf8(`${prefix}\n`), message]), fromB64url(secretKey)));
+}
+
+/** False for any malformed key or signature, never throws. */
+export function verifyLine(publicKey: string, prefix: LinePrefix, message: Uint8Array, signature: string): boolean {
+  const pub = b64urlBytes(publicKey, PUBLIC_KEY_BYTES);
+  const sig = b64urlBytes(signature, SIGNATURE_BYTES);
+  if (!pub || !sig) return false;
+  try {
+    return ed25519.verify(sig, concatBytes([utf8(`${prefix}\n`), message]), pub, { zip215: false });
+  } catch {
+    return false;
+  }
+}
+
 /** False for any malformed key or signature, never throws. */
 export function verifySignature(publicKey: string, domain: SignDomain, message: Uint8Array, signature: string): boolean {
   const pub = b64urlBytes(publicKey, PUBLIC_KEY_BYTES);
