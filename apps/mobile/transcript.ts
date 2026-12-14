@@ -193,3 +193,16 @@ export function liveTextTool(
   if (transcript.working && !tool.working) return null;
   return transcript.bubbles.some((bubble) => bubble.id === tool.id && bubble.text === tool.text) ? tool : null;
 }
+
+/**
+ * Open select-text for a held bubble only if the transcript on screen still has
+ * that id showing that text. A hold that began on another message (the list
+ * changed under the finger) opens nothing.
+ */
+export function startTextTool(
+  transcript: { bubbles: Array<{ id: string; text: string }>; working: boolean },
+  held: { id: string; text: string },
+): TextTool | null {
+  const shown = transcript.bubbles.find((bubble) => bubble.id === held.id);
+  return shown && shown.text === held.text ? { id: held.id, text: held.text, working: transcript.working } : null;
+}

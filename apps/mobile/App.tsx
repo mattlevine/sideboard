@@ -68,7 +68,7 @@ import { useTransientError } from './transient-error';
 import { composerOptionsFor, type PhoneAccountDefaults } from './account-defaults';
 import { composerPlaceholder, historyCount, onMac } from './labels';
 import { deliverPhoneMcpUi, PhoneMcpApps, type PhoneMcpUiControl } from './phone-mcp-app';
-import { applyPhoneTurn, applyStream, autoLoadImageBubbles, liveTextTool, openedTranscript, phoneAskIsLive, phoneTurnPatch, pushBubble, refreshedTranscript, settleBubbles, type TextTool } from './transcript';
+import { applyPhoneTurn, applyStream, autoLoadImageBubbles, liveTextTool, openedTranscript, phoneAskIsLive, phoneTurnPatch, pushBubble, refreshedTranscript, settleBubbles, startTextTool, type TextTool } from './transcript';
 import { paintedFindStrings } from './find-surface';
 
 type AskOption = { label: string; description?: string };
@@ -1278,6 +1278,8 @@ export default function App() {
   }
   const transcript = (activeChatId && transcripts[activeChatId]) || EMPTY;
   const autoLoadImages = useMemo(() => autoLoadImageBubbles(transcript.bubbles), [transcript.bubbles]);
+  const transcriptRef = useRef(transcript);
+  transcriptRef.current = transcript;
   const selectedId = liveTextTool(textTool, transcript)?.id ?? null;
   useEffect(() => { if (textTool && !selectedId) closeTextTool(); }, [textTool, selectedId]);
   const findHits = useMemo(
@@ -1578,8 +1580,10 @@ export default function App() {
           {transcript.bubbles.map((bubble) => {
             const selecting = selectedId === bubble.id;
             const selectBubble = () => {
-              selectionRef.current = bubble.text;
-              setTextTool({ id: bubble.id, text: bubble.text, working: transcript.working });
+              const tool = startTextTool(transcriptRef.current, bubble);
+              if (!tool) return;
+              selectionRef.current = tool.text;
+              setTextTool(tool);
             };
             return (
               <View

@@ -3,18 +3,22 @@ import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import { phoneListMarker, phoneListParent } from '../../../../apps/mobile/markdown-list-marker.ts';
 import { preparePhoneMarkdown } from '../../../../apps/mobile/prepare-markdown.ts';
-import { tableColumnWidths, tableHidesRight } from '../../../../apps/mobile/markdown-table.ts';
+import { holdStartsSelect, tableColumnWidths, tableHidesRight } from '../../../../apps/mobile/markdown-table.ts';
 import { taskListPlugin } from '../../../../apps/mobile/task-lists.ts';
 import {
+  applyPhoneTurn,
   applyStream,
   liveTextTool,
   openedTranscript,
   pushBubble,
-  refreshedTranscript,
   settleBubbles,
-  type OpenedMessage,
+  startTextTool,
+  type OpenedBubble,
   type TextTool,
 } from '../../../../apps/mobile/transcript.ts';
+import { createEmptyThread } from '../store/thread-store.js';
+import type { Thread, ThreadMessage } from '../types/thread.js';
+import { listPhoneMessages } from './phone-transcript.js';
 
 const require = createRequire(new URL('../../../../apps/mobile/package.json', import.meta.url));
 const MarkdownIt = createRequire(require.resolve('react-native-markdown-display'))('markdown-it');
@@ -231,74 +235,114 @@ describe('phone list markers', () => {
   });
 });
 
-const TABLE = [
-  "Here's the status you asked for earlier:",
-  '',
-  '| PR | Where it stands (checked just now) |',
-  '|---|---|',
-  '| [#584](https://github.com/mattlevine/sideboard/pull/584) **The Lead stays in sync** | All 7 review findings fixed with tests. **Ready to merge.** |',
-  '| [#580](https://github.com/mattlevine/sideboard/pull/580) **Orca comparison, docs only** | Waiting on you. |',
-].join('\n');
+type Turn = { bubbles: OpenedBubble[]; working: boolean; questions: null; activity?: string };
+
+/** The Lead chat around the report: Status (#53) … the table reply (#56), Merge (#57), the next turn (#58). Exact text. */
+const LEAD: ThreadMessage[] = JSON.parse(
+  readFileSync(new URL('./fixtures/lead-table-turn.json', import.meta.url), 'utf8'),
+);
+const [, , , REPLY, MERGE, NEXT] = LEAD as [ThreadMessage, ThreadMessage, ThreadMessage, ThreadMessage, ThreadMessage, ThreadMessage];
+/** 36 older rows, so the table reply is the 40th and the Mac's window slides on the next messages. */
+const OLDER: ThreadMessage[] = Array.from({ length: 36 }, (_, i) => ({
+  role: i % 2 ? ('agent' as const) : ('user' as const),
+  text: `row ${i}`,
+  ts: new Date(Date.UTC(2026, 11, 14, 0, i)).toISOString(),
+}));
 
 const isTable = (text: string) => parse(text).some((token) => token.type === 'table_open');
 
-/** An older Mac's `opened` rows: no ids, so bubbles are keyed by position. */
-const history: OpenedMessage[] = [
-  { role: 'user', text: 'Status' },
-  { role: 'agent', text: 'Checking the open pull requests now.' },
-  { role: 'user', text: 'Sideboard: child worktree Review error before finishing.' },
-  { role: 'agent', text: TABLE },
-];
-
-/** Text of the bubble painted as raw text (select-text view) instead of markdown. */
-function rawBubbles(tool: TextTool, transcript: { bubbles: Array<{ id: string; text: string }>; working: boolean }) {
-  const id = liveTextTool(tool, transcript)?.id;
-  return transcript.bubbles.filter((bubble) => bubble.id === id).map((bubble) => bubble.text);
+/** What the Mac sends in `opened` for the Lead chat with these messages. */
+function macOpened(messages: ThreadMessage[], status: Thread['status'] = 'idle') {
+  const thread = createEmptyThread({
+    title: 'Lead',
+    sourceType: 'branch',
+    sourceRef: 'main',
+    branchName: 'thread/lead',
+    worktreePath: '/tmp/lead-wt',
+    repoPath: '/tmp/lead-repo',
+    agent: 'claude',
+  });
+  return listPhoneMessages({ ...thread, status, messages });
 }
 
-describe('phone select-text across a live turn', () => {
-  it('does not move onto the table reply when a mid-turn refresh renumbers bubbles', () => {
-    const opened = openedTranscript('lead', history, 'idle');
-    expect(isTable(opened.bubbles[3]!.text)).toBe(true);
-    let current = { ...opened, bubbles: pushBubble(settleBubbles(opened.bubbles), 'user', 'Merge'), working: true };
-    current = applyStream(current, 'Merging #584 first.', 'Running ask_git');
-    const held = current.bubbles[2]!;
-    const tool = { id: held.id, text: held.text, working: true };
-    expect(rawBubbles(tool, current)).toEqual([held.text]);
+/** Each bubble's view: `raw` in the select-text view, `table` when its markdown has a table, else `md`. */
+function views(tool: TextTool | null, turn: Turn): string[] {
+  const raw = liveTextTool(tool, turn)?.id;
+  return turn.bubbles.map((bubble) => (bubble.id === raw ? 'raw' : isTable(bubble.text) ? 'table' : 'md'));
+}
 
-    // The Mac's 40-message window slides by one, so every position id shifts.
-    const slid = [...history.slice(1), { role: 'user' as const, text: 'Merge' }];
-    const refreshed = refreshedTranscript(
-      current,
-      'lead',
-      [...slid, { role: 'agent', text: 'Merging #584 first.', streaming: true }],
-      'running',
-    );
-    expect(refreshed.bubbles[2]).toMatchObject({ id: held.id, text: TABLE });
-    expect(rawBubbles(tool, refreshed)).toEqual([]);
-    expect(isTable(refreshed.bubbles[2]!.text)).toBe(true);
+/** Ancestor types the renderer passes a link rule, outermost last (the order `hasParents` reads). */
+function linkParents(text: string): Array<Array<{ type: string }>> {
+  const found: Array<Array<{ type: string }>> = [];
+  const open: string[] = [];
+  for (const token of parse(text)) {
+    if (token.nesting === 1) open.push(token.type.replace(/_open$/, ''));
+    if (token.nesting === -1) open.pop();
+    for (const child of token.children ?? []) {
+      if (child.type === 'link_open') found.push([...open].reverse().map((type) => ({ type })));
+    }
+  }
+  return found;
+}
 
-    const finished = openedTranscript('lead', [...slid, { role: 'agent', text: 'Both PRs are merged.' }], 'idle');
-    expect(rawBubbles(tool, finished)).toEqual([]);
-    expect(finished.bubbles.filter((bubble) => isTable(bubble.text)).map((bubble) => bubble.text)).toEqual([TABLE]);
+describe('the Lead table reply across the next turn on the phone', () => {
+  const tail = (bubbles: OpenedBubble[]) => bubbles.slice(-4);
+
+  it('keeps the table rendered from send through the window slide, and select-text on its own message', () => {
+    // Open: the Mac's window ends at the table reply.
+    let turn: Turn = openedTranscript('lead', macOpened([...OLDER, ...LEAD.slice(0, 4)]), 'idle');
+    expect(turn.bubbles).toHaveLength(40);
+    expect(views(null, turn).slice(-4)).toEqual(['md', 'md', 'md', 'table']);
+
+    // Hold the reply before the table (#54): only that bubble shows raw text.
+    let tool = startTextTool(turn, turn.bubbles[37]!);
+    expect(views(tool, turn).slice(-4)).toEqual(['md', 'raw', 'md', 'table']);
+
+    // Composer send "Merge" (phone-outbound sendText): a new turn closes it.
+    turn = { ...turn, bubbles: pushBubble(settleBubbles(turn.bubbles), 'user', 'Merge'), working: true };
+    expect(liveTextTool(tool, turn)).toBeNull();
+    expect(views(tool, turn).slice(-5)).toEqual(['md', 'md', 'md', 'table', 'md']);
+
+    // Stream frames of the next turn (#58).
+    const [first] = NEXT.text.split('.Both');
+    turn = applyStream(turn, `${first}.`, 'Running ask_git');
+    turn = applyStream(turn, NEXT.text, 'Running gh');
+    expect(views(tool, turn).slice(-6)).toEqual(['md', 'md', 'md', 'table', 'md', 'md']);
+
+    // Mid-turn: holding a PR link in the table does not start select-text; holding prose does.
+    const links = linkParents(REPLY.text);
+    expect(links.length).toBeGreaterThan(4);
+    expect(links.filter((parents) => holdStartsSelect(parents))).toHaveLength(0);
+    expect(holdStartsSelect([{ type: 'paragraph' }, { type: 'body' }])).toBe(true);
+    const rules = readFileSync(new URL('../../../../apps/mobile/markdown.tsx', import.meta.url), 'utf8');
+    // Prose (`textgroup`) and links both ask before holding opens select-text.
+    expect(rules.match(/onLongPress=\{holdStartsSelect\(parent\) \? onLongPress : undefined\}/g)).toHaveLength(2);
+    tool = startTextTool(turn, turn.bubbles[37]!);
+    expect(tool?.working).toBe(true);
+
+    // Turn completes (`assistant`).
+    turn = applyPhoneTurn(turn, { op: 'assistant', text: NEXT.text });
+    expect(views(tool, turn).slice(-6)).toEqual(['md', 'raw', 'md', 'table', 'md', 'md']);
+
+    // Reopen (reconnect): the Mac's window slid by two, and every id stays on its message.
+    const slid = openedTranscript('lead', macOpened([...OLDER, ...LEAD]), 'idle');
+    expect(slid.bubbles).toHaveLength(40);
+    expect(slid.bubbles.find((bubble) => bubble.text === REPLY.text)?.id).toBe(turn.bubbles[39]!.id);
+    expect(views(tool, slid).slice(-6)).toEqual(['md', 'raw', 'md', 'table', 'md', 'md']);
+    expect(tail(slid.bubbles).map((bubble) => bubble.text)).toEqual([LEAD[2]!.text, REPLY.text, 'Merge', NEXT.text]);
   });
 
-  it('keys bubbles by the Mac message id, so a slid window keeps each id on its message', () => {
-    const withIds = history.map((message, index) => ({ ...message, id: `t${index}` }));
-    const before = openedTranscript('lead', withIds, 'idle');
-    const after = openedTranscript('lead', [...withIds.slice(1), { id: 't4', role: 'user', text: 'Merge' }], 'running');
-    const table = before.bubbles[3]!;
-    expect(after.bubbles.find((bubble) => bubble.id === table.id)?.text).toBe(TABLE);
-  });
-
-  it('ends when a turn starts after it was opened, and not on a stream frame of its own turn', () => {
-    const opened = openedTranscript('lead', history, 'idle');
-    const table = opened.bubbles[3]!;
-    const idle = { id: table.id, text: table.text, working: false };
-    expect(rawBubbles(idle, opened)).toEqual([TABLE]);
-    const sent = { ...opened, bubbles: pushBubble(settleBubbles(opened.bubbles), 'user', 'Merge'), working: true };
-    expect(liveTextTool(idle, sent)).toBeNull();
-    const during = { ...idle, working: true };
-    expect(liveTextTool(during, applyStream(sent, 'Still checking CI.', 'Running gh'))).toBe(during);
+  it('never paints the table raw when an older Mac renumbers bubbles by position', () => {
+    const noIds = (rows: ReturnType<typeof macOpened>) => rows.map(({ id: _id, ...row }) => row);
+    const before = openedTranscript('lead', noIds(macOpened([...OLDER, ...LEAD.slice(0, 4)])), 'idle');
+    // Select-text on #54, at position 37.
+    const tool = startTextTool(before, before.bubbles[37]!)!;
+    const slid = openedTranscript('lead', noIds(macOpened([...OLDER, ...LEAD])), 'idle');
+    // The window slid by two, so position 37 is now the table reply. It still renders as a table.
+    expect(slid.bubbles[37]).toMatchObject({ id: tool.id, text: REPLY.text });
+    expect(views(tool, slid).filter((view) => view === 'raw')).toEqual([]);
+    expect(views(tool, slid).filter((view) => view === 'table')).toHaveLength(1);
+    // A hold that began on the old message at that position opens nothing.
+    expect(startTextTool(slid, { id: tool.id, text: tool.text })).toBeNull();
   });
 });

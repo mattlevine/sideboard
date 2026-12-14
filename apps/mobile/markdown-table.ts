@@ -37,3 +37,12 @@ export function tableColumnWidths(table: MdNode): number[] {
 export function tableHidesRight(viewport: number, content: number, offsetX: number): boolean {
   return viewport > 0 && content - viewport - offsetX > 1;
 }
+
+/**
+ * Holding text starts the bubble's select-text view, except inside a table:
+ * there a hold or swipe scrolls the table, and a link still opens on tap.
+ * `parents` is the renderer's ancestor list (node types such as `td`, `table`).
+ */
+export function holdStartsSelect(parents: ReadonlyArray<{ type: string }>): boolean {
+  return !parents.some((node) => node.type === 'table');
+}

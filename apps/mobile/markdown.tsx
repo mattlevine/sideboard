@@ -15,6 +15,7 @@ import {
   type FilePathLink,
 } from './file-link';
 import { useMacImage } from './media-cache';
+import { holdStartsSelect } from './markdown-table';
 import { toolImageAutoLoads } from './transcript';
 import { MermaidView } from './mermaid-view';
 import {
@@ -334,13 +335,12 @@ function markdownRules(
         {paintFind(String(node.content ?? ''), findPaint, String(node.key))}
       </Text>
     ),
-    // A held table cell scrolls the table; select-text stays on the prose around it.
     textgroup: (node, children, parent, styles) => (
-      <Text key={node.key} style={styles.textgroup} onLongPress={hasParents(parent, 'table') ? undefined : onLongPress}>
+      <Text key={node.key} style={styles.textgroup} onLongPress={holdStartsSelect(parent) ? onLongPress : undefined}>
         {children}
       </Text>
     ),
-    link: (node, children, _parent, styles, pressLink) => {
+    link: (node, children, parent, styles, pressLink) => {
       const href = typeof node.attributes?.href === 'string' ? node.attributes.href : '';
       return (
         <Text
@@ -349,7 +349,7 @@ function markdownRules(
           onPress={() => {
             if (pressLink?.(href)) void Linking.openURL(href);
           }}
-          onLongPress={onLongPress}
+          onLongPress={holdStartsSelect(parent) ? onLongPress : undefined}
         >
           {children}
         </Text>

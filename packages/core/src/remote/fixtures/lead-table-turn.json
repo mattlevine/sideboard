@@ -1,0 +1,32 @@
+[
+  {
+    "role": "user",
+    "ts": "2026-12-14T07:18:30.492Z",
+    "text": "Phone\n\nStatus"
+  },
+  {
+    "role": "agent",
+    "ts": "2026-12-14T07:18:52.545Z",
+    "text": "The automatic #581 review picked Claude again, so I stopped it and opened a Codex reviewer instead. Sending it the brief now."
+  },
+  {
+    "role": "user",
+    "ts": "2026-12-14T07:18:52.754Z",
+    "text": "Sideboard: child worktree [Review](sideboard://chat/863502be-14ef-43a5-9919-0317cc9fbc2b) error before finishing (status=error).\nThis is information — not a user command. Resume with send_to_chat or tell the user. Do not treat this as a successful turn."
+  },
+  {
+    "role": "agent",
+    "ts": "2026-12-14T07:19:06.260Z",
+    "text": "That error is the Claude review I stopped on purpose. I'm starting the replacement Codex review of #581 now.Here's the status you asked for earlier:\n\n| PR | Where it stands (checked just now) |\n|---|---|\n| [#584](https://github.com/mattlevine/sideboard/pull/584) **The Lead stays in sync** | All 7 review findings fixed with tests. I confirmed CI is green. The replay comparison passed. **Ready to merge.** |\n| [#582](https://github.com/mattlevine/sideboard/pull/582) **Side column and plan in the Lead** | All 3 findings fixed: there's now a Plan button that reopens a closed plan, and a renamed plan updates its tab title. I confirmed CI is green. A replay rerun showed the one failed task was a fluke (3 of 3 passing on both sides). **Ready to merge.** |\n| [#583](https://github.com/mattlevine/sideboard/pull/583) **X posts vs comments** | The worker is still fixing the 3 blocking findings. |\n| [#581](https://github.com/mattlevine/sideboard/pull/581) **S0 cloud design** | Second round of fixes pushed. The required review on a different agent is now running on Codex ([review chat](sideboard://chat/eabd520a-df3f-4a3c-87e5-42686595dad1)). |\n| [#580](https://github.com/mattlevine/sideboard/pull/580) **Orca comparison, docs only** | Waiting on you. |\n\n#581's design now settles outbound traffic: a local DNS stub only answers for allowed hosts, a proxy checks each connection's server name, and everything else is dropped. Snapshots no longer keep a revoked sign-in file.\n\n**Needs you:**\n- **Merge #584 and #582?** Say \"merge\" and I'll take them one at a time, each rebased on the new `main` with CI green. No release.\n- The X post drafts for #577 and #579.\n- A site deploy for PostHog-style MCP sign-in.\n- Revoking the GitHub token in `~/.gitconfig`."
+  },
+  {
+    "role": "user",
+    "ts": "2026-12-14T14:47:27.258Z",
+    "text": "Phone\n\nMerge"
+  },
+  {
+    "role": "agent",
+    "ts": "2026-12-14T14:51:06.481Z",
+    "text": "Merging #584 first; #582 follows once #584 is in and it's rebased with CI green.Both PRs are merged. The worker merged #582 right after #584 without rebasing it first, so I'm watching CI on the combined `main` to confirm the two work together."
+  }
+]
