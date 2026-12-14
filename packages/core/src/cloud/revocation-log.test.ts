@@ -6,8 +6,11 @@ import {
   generateSigningKeyPair,
   ownerProof,
   pairingCode,
+  LINE_PREFIX,
   SIGN_DOMAIN,
+  signLine,
   signWith,
+  verifyLine,
   verifySignature,
 } from './keys.js';
 import { canonicalJson, utf8 } from './encoding.js';
@@ -49,6 +52,16 @@ describe('cloud keys', () => {
     expect(verifySignature(key.publicKey, SIGN_DOMAIN.log, utf8('x'), sig)).toBe(false);
     expect(verifySignature(key.publicKey, SIGN_DOMAIN.attest, utf8('y'), sig)).toBe(false);
     expect(verifySignature('junk', SIGN_DOMAIN.attest, utf8('x'), sig)).toBe(false);
+  });
+
+  it('binds line signatures to their prefix and message', () => {
+    const key = generateSigningKeyPair();
+    const msg = utf8(canonicalJson({ a: 1 }));
+    const sig = signLine(key.secretKey, LINE_PREFIX.approval, msg);
+    expect(verifyLine(key.publicKey, LINE_PREFIX.approval, msg, sig)).toBe(true);
+    expect(verifyLine(key.publicKey, LINE_PREFIX.evidence, msg, sig)).toBe(false);
+    expect(verifyLine(key.publicKey, LINE_PREFIX.approval, utf8(canonicalJson({ a: 2 })), sig)).toBe(false);
+    expect(verifyLine(key.publicKey, LINE_PREFIX.approval, msg, 'nope')).toBe(false);
   });
 
   it('checks the owner proof against the transcript', () => {
