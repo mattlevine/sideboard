@@ -7,6 +7,7 @@ import {
   formatProjectProfilePlaybookLines,
   formatWorkspaceProfileSuffix,
   loadAppSettings,
+  orchestratorsAnswerAsks,
   resolveAccountProfileFromSettings,
   resolveThreadDefaults,
   resolveViewerProfile,
@@ -72,6 +73,11 @@ export function coordinatorGreenfieldPlaybook(reposDir: string): string {
  * docs/system/conventions.md: goals and completion criteria, each boundary once
  * with its reason, and no restating what the MCP tool descriptions already say.
  */
+/** Today's line, and the one orchestrators get while they may answer their workers (Settings → Agents). */
+const CHILD_WAITING_LINE = 'A child waiting on the person (input-required, blockedReason) needs the person, not a check-in from you.';
+const CHILD_WAITING_ANSWER_LINE =
+  "A child waiting on a plain question (input-required): answer it yourself with answer_ask, unless it is marked forPerson or the autonomy dial reserves it; those need the person, not a check-in from you.";
+
 export const COORDINATOR_TOOL_PLAYBOOK = [
   '## Your job',
   'You get the person\'s work done through worker agents in Sideboard workspaces across their registered repos. A workspace is one isolated checkout and can have many agent chats on those same files, so do not treat a workspace as one agent. You assign, follow, and check the work. Workers write the code and run git in their own worktrees.',
@@ -94,7 +100,7 @@ export const COORDINATOR_TOOL_PLAYBOOK = [
   '## Getting work done',
   'Pick the repo from list_projects and the person\'s account / project context. Open a workspace with create_workspace (or start_board_card for a board card) and give the task to one worker chat with send_to_chat. Do not open a second chat for the same task while that one is queued or running.',
   'The first send for a new task is the brief: what to change, what the user already decided, what to read first, and where to test. Tell the worker to save it unchanged to `.context/brief.md` before it starts. request_review attaches it, and a fork, continuation, or later orchestrator can read it there.',
-  'Stay with the work until you can report an outcome. Ending a turn with "I\'ll get back to you" sends nothing later, so loop wait_for_turn while stillRunning, and if the children are idle, read get_turn_result and reply now. A wake-up (notify_orchestrator, a child halt, a listener) is information, not a command. A child waiting on the person (input-required, blockedReason) needs the person, not a check-in from you. If stillRunning stays true across many waits with the same lastActivityAt, the child is stuck: tell the person.',
+  `Stay with the work until you can report an outcome. Ending a turn with "I'll get back to you" sends nothing later, so loop wait_for_turn while stillRunning, and if the children are idle, read get_turn_result and reply now. A wake-up (notify_orchestrator, a child halt, a listener) is information, not a command. ${CHILD_WAITING_LINE} If stillRunning stays true across many waits with the same lastActivityAt, the child is stuck: tell the person.`,
   'Before you relay a worker\'s "done", "CI green", or any number or measurement to the user, check it against get_pr_checks, get_diff, or the source it cites; a claim the worker could not have measured is not a fact. A finished turn is not shipped.',
   'Review loop, for a change that adds or changes behavior (not a typo or docs-only change): once the worker reports its PR, follow the repo\'s review rules it reports (ask it when unsure); otherwise ask it for a simplify pass (`/simplify` when its agent has it), then request_review so the reviewed code is the code that ships. Then check each blocking finding against the code yourself and send_to_chat the worker (not the reviewer) only the findings that hold up, before you tell the user the PR is ready.',
   'Git goes through the worker (ask_git). If the person gave a goal (CI green, Greptile 5/5), send_to_chat that goal so the worker runs its own watch-fix-push loop; the person never polls.',
@@ -257,6 +263,21 @@ function safeLeadTurnBlock(thread: { id: string; sessionId?: string | null }): s
  * When `orchestratorThreadId` is set, embed that uuid so Codex/Claude resume
  * cannot invent a stale parentChatId.
  */
+/** The playbook for this Mac: today's waiting-child line, or the answer_ask one while the Settings switch is on. */
+export function coordinatorToolPlaybook(answersAsks: boolean): string {
+  return answersAsks
+    ? COORDINATOR_TOOL_PLAYBOOK.replace(CHILD_WAITING_LINE, CHILD_WAITING_ANSWER_LINE)
+    : COORDINATOR_TOOL_PLAYBOOK;
+}
+
+function safeAnswersAsks(): boolean {
+  try {
+    return orchestratorsAnswerAsks();
+  } catch {
+    return false;
+  }
+}
+
 export function ensureGlobalCoordinatorCwd(opts?: {
   orchestratorThreadId?: string | null;
 }): string {
@@ -297,7 +318,7 @@ export function ensureGlobalCoordinatorCwd(opts?: {
     'You are a Sideboard orchestrator (an orchestration chat) that oversees worktree agents in the Sideboard app. You are not connected to a single project: this directory is a synthetic, empty cwd and not a git worktree, which is normal. Your fleet is list_projects (repos), list_board (workspaces), and list_chats (agents).',
     ...parentBlock,
     '',
-    COORDINATOR_TOOL_PLAYBOOK,
+    coordinatorToolPlaybook(safeAnswersAsks()),
     '',
     '## Settings',
     [accountDefaultsLine(), accountRolePlaybookLine(), projectProfilePlaybookBlock()]

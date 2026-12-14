@@ -151,6 +151,11 @@ export interface DefaultsAppSettings {
    * Unset inherits {@link DefaultsAppSettings.agent} / model / effort / autonomy.
    */
   orchestrator?: OrchestratorDefaultsSettings;
+  /**
+   * Settings → Agents: orchestrators answer their own workers' plain ask_user
+   * questions (`answer_ask`). Off unless the person turns it on.
+   */
+  orchestratorsAnswerAsks?: boolean;
 }
 
 /** Claude Code harness options (executable override + Chrome). */
@@ -921,7 +926,13 @@ function normalizeDefaults(raw: unknown): DefaultsAppSettings {
   if (orchestrator) out.orchestrator = orchestrator;
   const outbound = normalizeOutboundPolicies(source.outbound, { dropAsk: true });
   if (outbound) out.outbound = outbound;
+  if (source.orchestratorsAnswerAsks === true) out.orchestratorsAnswerAsks = true;
   return out;
+}
+
+/** True only when the person turned on Settings → Agents → "Orchestrators answer their workers' questions". */
+export function orchestratorsAnswerAsks(settings: AppSettings = loadAppSettings()): boolean {
+  return settings.defaults?.orchestratorsAnswerAsks === true;
 }
 
 function normalizeAdvanced(raw: unknown): AdvancedAppSettings {
@@ -1588,6 +1599,8 @@ export type DefaultsSettingsPatch = {
   /** `null` clears the override (new chats use full autonomy). */
   autonomy?: Autonomy | null;
   notes?: string | null;
+  /** Orchestrators answer their workers' plain questions. `true` turns it on; `false` or `null` turns it off. */
+  orchestratorsAnswerAsks?: boolean | null;
   /** All-projects autonomy dial: a policy sets that kind, `null` (or Ask) returns it to Ask. */
   outbound?: OutboundPoliciesPatch;
   /**
@@ -1660,6 +1673,8 @@ export function updateDefaultsSettings(patch: DefaultsSettingsPatch): AppSetting
   }
   if (isAcpHarnessId(patch.acpHarness)) defaults.acpHarness = patch.acpHarness;
   else if ('acpHarness' in patch) delete defaults.acpHarness;
+  if (patch.orchestratorsAnswerAsks === true) defaults.orchestratorsAnswerAsks = true;
+  else if ('orchestratorsAnswerAsks' in patch) delete defaults.orchestratorsAnswerAsks;
   if ('model' in patch) {
     if (patch.model == null || patch.model.trim() === '') {
       delete defaults.model;

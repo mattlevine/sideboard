@@ -7,8 +7,7 @@ const BRIEF_PROMPT =
 /**
  * The lead's home strip, shown above its chat: who it is, Brief me, and its
  * role and memory (the person sees and edits what the lead keeps about them,
- * with Undo), plus whether it answers its workers' questions (off by default).
- * Renders nothing for any other chat.
+ * with Undo). Renders nothing for any other chat.
  */
 export function LeadHome({ thread }: { thread: Thread }) {
   const [info, setInfo] = useState<LeadAgentInfo | null>(null);
@@ -72,17 +71,6 @@ export function LeadHome({ thread }: { thread: Thread }) {
       dirty.current.memory = false;
       setInfo({ ...info, memory: out.memory, memoryChars: out.chars, canUndoMemory: true });
       setMemory(out.memory);
-    } catch (err) {
-      fail(err);
-    }
-  }
-
-  async function toggleAnswers() {
-    if (!info) return;
-    setError(null);
-    try {
-      const on = await window.sideboard.setLeadAnswersWorkerAsks(!info.answersWorkerAsks);
-      setInfo({ ...info, answersWorkerAsks: on });
     } catch (err) {
       fail(err);
     }
@@ -159,24 +147,6 @@ export function LeadHome({ thread }: { thread: Thread }) {
             }}
             onBlur={() => void saveMemory()}
           />
-          <div className="lead-drawer-row">
-            <div>
-              <div id="lead-answers-label">Lead answers its workers' questions</div>
-              <div className="settings-hint">
-                Plain questions from workspaces under the Lead. Merge, post, image, and comment drafts and plans stay with you.
-              </div>
-            </div>
-            <button
-              type="button"
-              className={`settings-switch${info.answersWorkerAsks ? ' on' : ''}`}
-              role="switch"
-              aria-checked={info.answersWorkerAsks}
-              aria-labelledby="lead-answers-label"
-              onClick={() => void toggleAnswers()}
-            >
-              <span className="settings-switch-knob" />
-            </button>
-          </div>
           {error ? <div className="settings-error">{error}</div> : null}
         </div>
       ) : null}

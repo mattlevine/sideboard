@@ -40,7 +40,7 @@ import { applyWorkspaceTags, workspaceTagTargetRef } from '../threads/workspace-
 import { applyWakeOnGithubEdges, wakeOnGithubEdgesTargetRef } from '../threads/wake-on-github-edges.js';
 import { createOrchChildThread } from './create-orch-child.js';
 import { callerIsLeadAgent, registerLeadMemoryTool } from './lead-memory-tool.js';
-import { registerLeadAnswerAsk } from './answer-ask-tool.js';
+import { registerAnswerAskTool } from './answer-ask-tool.js';
 import { agentBlockFields, chatBlockedSuffix, stampAskUserBlock, stampNotifyBlock, stampPlanBlock } from '../orchestrator/agent-block.js';
 import {
   getOrchestratorPayload,
@@ -942,9 +942,9 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
     },
   );
 
-  // The lead agent's memory, and answer_ask while its switch is on. Only the lead's own MCP child gets them.
+  // The lead agent's memory. Only the lead's own MCP child gets it.
   if (callerIsLeadAgent(callerOrchestratorId())) registerLeadMemoryTool(server);
-  registerLeadAnswerAsk(server, orch, callerOrchestratorId);
+  registerAnswerAskTool(server, orch, callerOrchestratorId);
 
   // Fleet read, peer notes, and sub-orchestrators. Worktree agents never get these.
   registerOrgTools(server, {

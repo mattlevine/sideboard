@@ -173,6 +173,8 @@ export type AskUserQuestion = {
   header?: string;
   multiSelect?: boolean;
   options: Array<{ label: string; description?: string }>;
+  /** ask_user forPerson: the person answers, not the worker's orchestrator. */
+  forPerson?: boolean;
 };
 
 /**
@@ -214,8 +216,11 @@ export function registerAskUserTool(
         .min(1)
         .max(4)
         .describe('1–4 questions'),
+      forPerson: z.boolean().optional().describe('Only the person can answer (their preference); orchestrators leave it.'),
     },
-    async ({ questions }) => {
+    async ({ questions: asked, forPerson }) => {
+      // answer_ask reads the flag from each stamped question.
+      const questions = forPerson ? asked.map((q) => ({ ...q, forPerson: true })) : asked;
       if (outside) {
         return mcpJson({
           ok: true,

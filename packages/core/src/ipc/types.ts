@@ -388,8 +388,6 @@ export interface IpcApi
   setLeadMemory(text: string): Promise<LeadMemoryResult>;
   /** Restore the lead's memory from before its last change. */
   undoLeadMemory(): Promise<LeadAgentInfo>;
-  /** Lead page switch: the Lead answers its workers' plain questions (`answer_ask`). Returns what was stored. */
-  setLeadAnswersWorkerAsks(on: boolean): Promise<boolean>;
   stopThread(threadRef: string): Promise<Thread>;
   getDiff(
     threadRef: string,

@@ -16,6 +16,8 @@ export interface PlanQuestion {
   header?: string;
   multiSelect?: boolean;
   options: PlanQuestionOption[];
+  /** The worker asked the person (their preference), not its orchestrator: `answer_ask` refuses it. */
+  forPerson?: boolean;
 }
 
 export interface PendingPlanQuestions {
@@ -94,7 +96,7 @@ function parseOneQuestion(raw: unknown): PlanQuestion | null {
       ? o.header.trim()
       : undefined;
   const multiSelect = Boolean(o.multiSelect ?? o.multi_select);
-  return { question, header, multiSelect, options };
+  return { question, header, multiSelect, options, ...(o.forPerson === true ? { forPerson: true } : {}) };
 }
 
 /** Normalize AskUserQuestion / ask_user tool input into questions. */
@@ -110,10 +112,12 @@ export function parsePlanQuestionsInput(
       : root.question || root.prompt
         ? [root]
         : [];
+  // ask_user's forPerson applies to every question in the call.
+  const forPerson = root.forPerson === true;
   const out: PlanQuestion[] = [];
   for (const item of list) {
     const q = parseOneQuestion(item);
-    if (q) out.push(q);
+    if (q) out.push(forPerson ? { ...q, forPerson: true } : q);
   }
   return out;
 }
@@ -370,8 +374,10 @@ export function formatPlanQuestionsForChat(questions: PlanQuestion[]): string {
   return lines.join('\n').trimEnd();
 }
 
-/** Last line of an answer the Lead sent (`answer_ask`), so the worker and the person can tell. */
-export const LEAD_ANSWER_NOTE = '_Answered by the Lead (your orchestrator), not the person._';
+/** Last line of an answer an orchestrator sent (`answer_ask`), so the worker and the person can tell. */
+export function orchestratorAnswerNote(title: string): string {
+  return `_Answered by ${title.trim() || 'your orchestrator'}, not the person. A later reply from the person overrides it._`;
+}
 
 function sameLabel(a: string, b: string): boolean {
   return a.trim().replace(/’/g, "'").toLowerCase() === b.trim().replace(/’/g, "'").toLowerCase();
@@ -399,7 +405,7 @@ export function planAnswersFromText(questions: PlanQuestion[], texts: readonly s
   });
 }
 
-/** The Lead's answer: the same formatted reply the phone and desktop send, marked as from the Lead. */
-export function formatLeadPlanAnswers(questions: PlanQuestion[], texts: readonly string[]): string {
-  return `${formatPlanQuestionAnswers(questions, planAnswersFromText(questions, texts))}\n\n${LEAD_ANSWER_NOTE}`;
+/** An orchestrator's answer: the same formatted reply the phone and desktop send, marked with who answered. */
+export function formatOrchestratorPlanAnswers(questions: PlanQuestion[], texts: readonly string[], title: string): string {
+  return `${formatPlanQuestionAnswers(questions, planAnswersFromText(questions, texts))}\n\n${orchestratorAnswerNote(title)}`;
 }

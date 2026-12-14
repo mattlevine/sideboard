@@ -8,8 +8,6 @@ import {
   ensureLeadAgent,
   formatLeadTurnBlock,
   leadAgentInfo,
-  leadAnswersWorkerAsks,
-  saveLeadAnswersWorkerAsks,
   leadTurnBlockFor,
   isLeadAgentThread,
   leadMemoryPath,
@@ -238,7 +236,6 @@ describe('leadAgentInfo', () => {
       memoryChars: 18,
       maxMemoryChars: LEAD_MEMORY_MAX_CHARS,
       maxRoleChars: LEAD_ROLE_MAX_CHARS,
-      answersWorkerAsks: false,
     });
   });
 });
@@ -269,31 +266,5 @@ describe('lead memory undo', () => {
     addLeadMemory('Ships on Fridays');
     replaceLeadMemory('- Ships on Fridays');
     expect(undoLeadMemory()).toBe('');
-  });
-});
-
-describe('lead answers workers switch', () => {
-  let dataDir: string;
-
-  beforeEach(() => {
-    dataDir = mkdtempSync(join(tmpdir(), 'sideboard-lead-answers-'));
-    vi.stubEnv('SIDEBOARD_APP_DATA', dataDir);
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    rmSync(dataDir, { recursive: true, force: true });
-  });
-
-  it('is off by default and persists on the Lead record next to the role', () => {
-    expect(leadAnswersWorkerAsks()).toBe(false);
-    expect(leadAgentInfo().answersWorkerAsks).toBe(false);
-    saveLeadRole('Engineering lead');
-    expect(saveLeadAnswersWorkerAsks(true)).toBe(true);
-    const record = JSON.parse(readFileSync(join(dataDir, 'lead-agent.json'), 'utf8'));
-    expect(record.leads.default).toMatchObject({ role: 'Engineering lead', answersWorkerAsks: true });
-    expect(leadAgentInfo().answersWorkerAsks).toBe(true);
-    expect(saveLeadAnswersWorkerAsks(false)).toBe(false);
-    expect(loadLeadRole()).toBe('Engineering lead');
   });
 });
