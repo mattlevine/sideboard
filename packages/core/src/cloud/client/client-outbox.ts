@@ -156,6 +156,8 @@ export async function sendOp(client: OutboxClient, item: OutboxOp, timeoutMs = 1
   let reply: AppMessage;
   try {
     const sent = client.request({ type: 'op', ...item.op, payload, fp }, ['op-result', 'held'], timeoutMs);
+    // A crash right after the write (the test hook) must not leave the reply's rejection unhandled.
+    sent.catch(() => undefined);
     client.onTransmit?.(item.op.opId, 'written');
     reply = await sent;
   } catch (err) {

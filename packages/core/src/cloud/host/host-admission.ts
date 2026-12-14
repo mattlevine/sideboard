@@ -1,4 +1,5 @@
 import { isKnownLogKind, type KnownLogKind } from '../revocation-log.js';
+import { RELAY_FEATURE_LOG_KINDS_OPEN } from '../../relay/cloud-protocol.js';
 
 /**
  * The cloud host's admission contract (docs/system/self-hosted-cloud.md
@@ -96,7 +97,7 @@ export function deniedResponse(denied: { reason: string; retryAfter?: number }, 
  * unknown kinds. Assistants (§17) depend on `revoke-connector`.
  */
 export const FEATURE_NEEDS: Record<'connector', KnownLogKind[]> = { connector: ['revoke-connector'] };
-export const RELAY_LOG_KINDS_OPEN = 'log-kinds-open';
+export const RELAY_LOG_KINDS_OPEN = RELAY_FEATURE_LOG_KINDS_OPEN;
 
 export function featureAllowed(
   feature: keyof typeof FEATURE_NEEDS,
