@@ -7,10 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.390] - 2026-12-14
+
+### Added
+
+- **Connect to remote MCP servers with OAuth.** Settings → Connectors → MCP servers has **Connect** for a server that signs in with OAuth (PostHog and Sentry included). Sideboard signs in once in your browser, keeps the tokens in its vault, and refreshes them. Agents reach the server only through a loopback proxy on your Mac with a per-launch key, so they never see the token. An expired sign-in shows **Reconnect** in Needs you.
+- **Orchestrators can answer their workers' questions.** Settings → Agents → "Orchestrators answer their workers' questions" (off by default) lets the Lead or an orchestrator answer a worker's plain `ask_user` question. Questions marked for you, plan approval, and another orchestrator's workers still come to you, and your later reply overrides.
+- **Orchestrators stay in sync with their workers.** A finished, failed, stopped, or waiting worker turn wakes its orchestrator once, with a "since your last turn" digest that includes what you did directly in a worker chat.
+
 ### Changed
 
-- **Public posts and comments are separate autonomy settings.** Settings → Projects now has "Public posts (X)" for ship notes on X and "PR, issue and ticket comments" for comments on GitHub, Linear, and AbleTime, in place of one "Posts and comments". Your existing choice carries over to both, so nothing is allowed that wasn't before. Older workspaces still on the previous version read the stricter of the two.
-- **Agents post PR reviews through the comment setting.** `github_comment` can approve, request changes, or comment on a pull request, and the review flow uses it instead of shell `gh pr review` / `gh pr comment`, so Never and Ask first apply to reviews too.
+- **The autonomy dial is removed.** Agents merge, post, comment, upload images, and deploy when your words or the project's instructions say to, with no per-kind gate and no Needs you drafts. A saved setting is dropped on read. Screenshots that leave the Mac are still window-cropped only.
+- **Shorter agent prompts.** Sideboard injects about 43% fewer words into agents (tool descriptions about half as long), leaving goals, contracts, and boundary rules. Workspaces are named for the work.
+- **Questions render markdown.** Code, bold, links, and lists in an `ask_user` question and its options render on the desktop composer, the transcript, Needs you, and the phone.
+
+### Fixed
+
+- **The Lead and orchestration chats show their side column and live plan** after reopening, and the Plan header button reopens a closed plan.
+- **A stopped chat shows its stop reason,** not a Node warning from the killed process, through retry, refresh, and archive.
 
 ## [0.1.389] - 2026-12-13
 
