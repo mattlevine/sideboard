@@ -243,6 +243,10 @@ export class CloudRelayHub {
       this.attach(socket, msg);
       return;
     }
+    if (msg.type === 'cloud_forget') {
+      this.forget(socket, msg);
+      return;
+    }
     const attachment = this.attachments.get(socket);
     if (!attachment) {
       send(socket, { type: 'error', message: 'attach to the cloud host first' });
@@ -277,19 +281,31 @@ export class CloudRelayHub {
         if (host && result.added.length > 0) send(host.socket, { type: 'cloud_log_added', entries: result.added });
         return;
       }
-      case 'cloud_forget': {
-        if (!this.store.lockIsValid(attachment.deviceId, msg.lockId)) {
-          send(socket, { type: 'error', message: 'lock entry not found' });
-          return;
-        }
-        const deviceId = attachment.deviceId;
-        this.store.forget(deviceId);
-        this.opts.onLog?.(`cloud host ${deviceId} forgotten by lock`);
-        send(socket, { type: 'cloud_forgotten', deviceId });
-        this.forgotten(deviceId, 'This cloud host was locked.');
-        return;
-      }
     }
+  }
+
+  /**
+   * Lock's relay half: forget the cloud host for a valid lock entry. It works
+   * without the host and without an open channel (the host closes every
+   * channel when it locks), on the attachment's or the message's own credential.
+   */
+  private forget(socket: RemoteSocket, msg: Extract<CloudClientMessage, { type: 'cloud_forget' }>): void {
+    const attachment = this.attachments.get(socket);
+    const deviceId = attachment?.deviceId ?? msg.deviceId ?? '';
+    const accountId = attachment && this.authorized(attachment) ? attachment.accountId : this.store.accountFor(msg);
+    const device = this.store.device(deviceId);
+    if (!accountId || !device || device.accountId !== accountId) {
+      send(socket, { type: 'error', message: 'cloud host not found' });
+      return;
+    }
+    if (!this.store.lockIsValid(deviceId, msg.lockId)) {
+      send(socket, { type: 'error', message: 'lock entry not found' });
+      return;
+    }
+    this.store.forget(deviceId);
+    this.opts.onLog?.(`cloud host ${deviceId} forgotten by lock`);
+    send(socket, { type: 'cloud_forgotten', deviceId });
+    this.forgotten(deviceId, 'This cloud host was locked.');
   }
 
   private attach(socket: RemoteSocket, msg: Extract<CloudClientMessage, { type: 'cloud_attach' }>): void {

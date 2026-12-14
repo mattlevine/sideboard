@@ -109,6 +109,20 @@ describe('relay cloud review fixes (S1a)', () => {
     expect((await mac.waitFor('cloud_forgotten')).deviceId).toBeTruthy();
   });
 
+  it('forgets a locked host even after the host closed the client’s channel (check 11, relay half)', async () => {
+    const { host, mac, identity, ownerSecret, channel, deviceId } = await enrolled();
+    const owner = generateSigningKeyPair();
+    const bound = signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret, host: identity.publicKey, counter: 1, time: 1 });
+    const lock = signLogEntry(owner.secretKey, { host: identity.publicKey, counter: 2, kind: 'lock', target: {}, time: 2 });
+    mac.send({ type: 'cloud_log_append', entries: [bound, lock] });
+    await mac.waitFor('cloud_log_ack');
+    // The host stops answering on lock and closes every channel.
+    host.send({ type: 'cloud_close', channel, reason: 'locked' });
+    await mac.waitFor('cloud_closed');
+    mac.send({ type: 'cloud_forget', lockId: lock.id, deviceId, accountToken: macToken });
+    expect((await mac.waitFor('cloud_forgotten')).deviceId).toBe(deviceId);
+  });
+
   it('gives a removed phone’s own self-removal no effect (finding 2)', async () => {
     const { mac, identity, ownerSecret } = await enrolled();
     const owner = generateSigningKeyPair();
