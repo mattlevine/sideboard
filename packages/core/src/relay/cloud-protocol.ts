@@ -47,7 +47,8 @@ export type CloudClientMessage =
   | { type: 'cloud_frame'; frame: string }
   | { type: 'cloud_log_fetch' }
   | { type: 'cloud_log_append'; entries: unknown[] }
-  | { type: 'cloud_forget'; lockId: string };
+  /** Lock's relay half. Authorized by the attachment, or by its own credential when the host already closed the channel. */
+  | { type: 'cloud_forget'; lockId: string; deviceId?: string; accountToken?: string; sessionTokens?: string[] };
 
 export type CloudInboundMessage = CloudHostMessage | CloudClientMessage;
 
@@ -150,7 +151,8 @@ export function parseCloudMessage(raw: string): CloudInboundMessage | 'invalid' 
     }
     case 'cloud_forget': {
       const lockId = str(parsed.lockId, 64);
-      return lockId ? { type, lockId } : 'invalid';
+      const deviceId = str(parsed.deviceId, 80);
+      return lockId ? { type, lockId, ...(deviceId ? { deviceId } : {}), ...credentials(parsed) } : 'invalid';
     }
     default:
       return 'invalid';
