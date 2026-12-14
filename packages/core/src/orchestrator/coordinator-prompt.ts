@@ -76,7 +76,7 @@ export function coordinatorGreenfieldPlaybook(reposDir: string): string {
 /** Today's line, and the one orchestrators get while they may answer their workers (Settings → Agents). */
 const CHILD_WAITING_LINE = 'A child waiting on the person (input-required, blockedReason) needs the person, not a check-in from you.';
 const CHILD_WAITING_ANSWER_LINE =
-  "A child waiting on a plain question (input-required): answer it yourself with answer_ask, unless it is marked forPerson or the autonomy dial reserves it; those need the person, not a check-in from you.";
+  "A child waiting on a plain question (input-required): answer it yourself with answer_ask, unless it is marked forPerson; that, and plan approval, need the person, not a check-in from you.";
 
 export const COORDINATOR_TOOL_PLAYBOOK = [
   '## Your job',

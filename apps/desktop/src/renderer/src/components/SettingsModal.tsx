@@ -981,8 +981,8 @@ export function SettingsModal({
                     <div>
                       <div className="settings-section-title">Orchestrators answer their workers' questions</div>
                       <p className="settings-hint">
-                        Plain questions from their own workspaces. Merge, post, image, comment, and deploy
-                        drafts, plans, and questions a worker marks for you stay with you.
+                        Plain questions from their own workspaces. Plan approval and questions a worker
+                        marks for you stay with you.
                       </p>
                     </div>
                     <button

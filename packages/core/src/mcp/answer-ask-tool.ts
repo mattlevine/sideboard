@@ -2,9 +2,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { fleetOwnerOf, orchestratorDisplayName } from '../orchestrator/fleet.js';
 import { buildOrgTree, flattenOrgTree } from '../orchestrator/org-tree.js';
-import { formatOrchestratorPlanAnswers, latestPendingPlanQuestions, type PlanQuestion } from '../plan/ask-user.js';
+import { formatOrchestratorPlanAnswers, latestPendingPlanQuestions } from '../plan/ask-user.js';
 import { orchestratorsAnswerAsks } from '../store/app-settings.js';
-import { OUTBOUND_DRAFT_ASKS, outboundDraftAskKind } from '../store/outbound-autonomy.js';
 import type { Thread } from '../types/thread.js';
 import { mcpJson } from './issue-list.js';
 
@@ -13,8 +12,8 @@ import { mcpJson } from './issue-list.js';
  * its own workers (Next 5, slice 4). The answer goes the same way as the
  * person's Needs you answer — the formatted "Answers to your questions" reply,
  * sent to the worker's chat, which clears its Needs you row — but never
- * through the person's send path, so it records no merge grant and approves
- * no draft. Off unless the person turns on Settings → Agents → "Orchestrators
+ * through the person's send path. Plan approval and questions a worker marks
+ * forPerson stay with the person. Off unless the person turns on Settings → Agents → "Orchestrators
  * answer their workers' questions".
  */
 
@@ -32,24 +31,6 @@ export type AnswerAskResult =
   | { ok: false; error: string };
 
 const refuse = (error: string): AnswerAskResult => ({ ok: false, error });
-
-const DRAFT_LABELS = new Map<string, string>(
-  Object.values(OUTBOUND_DRAFT_ASKS).map((ask) => [ask.header.toLowerCase(), ask.label]),
-);
-
-/** What the autonomy dial keeps for the person in this question set: a draft kind's label, or null. */
-function reservedForPerson(questions: PlanQuestion[]): string | null {
-  const exact = outboundDraftAskKind(questions);
-  if (exact) return OUTBOUND_DRAFT_ASKS[exact].label;
-  for (const q of questions) {
-    const header = (q.header ?? '').trim().toLowerCase();
-    const label = DRAFT_LABELS.get(header);
-    if (label) return label;
-    // The dial governs deploys too; no draft shape exists for them yet.
-    if (/\bdeploy/.test(header)) return 'Deploy';
-  }
-  return null;
-}
 
 /**
  * The orchestrator that owns `chatId` directly (it created the chat or took
@@ -101,12 +82,6 @@ export async function runAnswerAsk(
   if (pending.questions.some((q) => q.forPerson)) {
     return refuse('The worker marked this question for the person (forPerson). Leave it for them on Needs you.');
   }
-  const reserved = reservedForPerson(pending.questions);
-  if (reserved) {
-    return refuse(
-      `That is a ${reserved} ask. The project's autonomy dial reserves ${reserved} approvals for the person, so it stays on Needs you for them.`,
-    );
-  }
   const count = pending.questions.length;
   if (input.answers.length !== count || input.answers.some((a) => !a.trim())) {
     const asked = pending.questions.map((q, i) => `${i + 1}. ${q.question} [${q.options.map((o) => o.label).join(' | ')}]`);
@@ -131,7 +106,7 @@ export function registerAnswerAskTool(server: McpServer, orch: OrchLike, callerI
   if (!orchestratorsAnswerAsks()) return;
   server.tool(
     'answer_ask',
-    "Answer your worker's waiting ask_user. Drafts (merge, post, image, comment, deploy), plans, and forPerson asks stay with the person.",
+    "Answer your own worker's waiting ask_user. Plan approval and forPerson asks stay with the person.",
     {
       ref: z.string().describe('Worker chat id.'),
       answers: z.array(z.string()).describe('One per question, in order: an option label or your words.'),

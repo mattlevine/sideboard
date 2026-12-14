@@ -382,7 +382,8 @@ describe('coordinator-prompt', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).not.toContain('answer_ask');
     const on = coordinatorToolPlaybook(true);
     expect(on).not.toContain(today);
-    expect(on).toMatch(/answer it yourself with answer_ask, unless it is marked forPerson or the autonomy dial reserves it/);
+    expect(on).not.toMatch(/autonomy dial/);
+    expect(on).toMatch(/answer it yourself with answer_ask, unless it is marked forPerson; that, and plan approval, need the person/);
 
     const prev = process.env.SIDEBOARD_APP_DATA;
     const root = mkdtempSync(join(tmpdir(), 'sb-global-cwd-answers-'));

@@ -7,7 +7,6 @@ import type { Thread } from '../types/thread.js';
 import type { AgentBlock } from '../types/agent-block.js';
 import { PLAN_QUESTION_ANSWERS_PREFIX, parsePlanQuestionsInput, type PlanQuestion } from '../plan/ask-user.js';
 import { updateDefaultsSettings } from '../store/app-settings.js';
-import { OUTBOUND_DRAFT_ASKS } from '../store/outbound-autonomy.js';
 import { directOwner, registerAnswerAskTool, runAnswerAsk, type AnswerAskDeps } from './answer-ask-tool.js';
 
 let n = 0;
@@ -126,23 +125,13 @@ describe('runAnswerAsk', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it.each(Object.values(OUTBOUND_DRAFT_ASKS))('refuses a $label draft and says the dial reserves it', async (ask) => {
-    const draft: PlanQuestion[] = [
-      { question: 'Merge PR #12 into main', header: ask.header, options: [{ label: ask.approve }, { label: ask.decline }] },
+  it('answers a merge-shaped question like any other plain question (no dial drafts)', async () => {
+    const merge: PlanQuestion[] = [
+      { question: 'Merge PR #12 into main?', header: 'Merge PR', options: [{ label: 'Merge' }, { label: "Don't merge" }] },
     ];
-    const { deps, send } = setup(fleet([ws('w', 'top', asking(draft))]));
-    const out = await runAnswerAsk({ ref: 'w', answers: [ask.approve] }, deps);
-    expect(!out.ok && out.error).toMatch(new RegExp(`${ask.label} ask.*autonomy dial`));
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it('refuses a draft header with renamed buttons, and a deploy ask', async () => {
-    const odd: PlanQuestion[] = [{ question: 'Merge it?', header: 'Merge PR', options: [{ label: 'Yes' }, { label: 'No' }] }];
-    const deploy: PlanQuestion[] = [{ question: 'Ship to prod?', header: 'Deploy', options: [{ label: 'Deploy' }, { label: 'Wait' }] }];
-    const { deps } = setup(fleet([ws('w1', 'top', asking(odd)), ws('w2', 'top', asking(deploy))]));
-    expect((await runAnswerAsk({ ref: 'w1', answers: ['Yes'] }, deps)).ok).toBe(false);
-    const out = await runAnswerAsk({ ref: 'w2', answers: ['Deploy'] }, deps);
-    expect(!out.ok && out.error).toMatch(/Deploy ask/);
+    const { deps, send } = setup(fleet([ws('w', 'top', asking(merge))]));
+    expect((await runAnswerAsk({ ref: 'w', answers: ["Don't merge"] }, deps)).ok).toBe(true);
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it('refuses plan approval and other waits', async () => {
