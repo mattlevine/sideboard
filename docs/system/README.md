@@ -11,6 +11,7 @@ Canonical instructions for agents working **on this repository** (not for Sidebo
 | [conventions.md](conventions.md) | Build, test, docs, release |
 | [safety.md](safety.md) | Human-only land/purge, user-gated merge, secrets, remote control |
 | [deploy.md](deploy.md) | Marketing site + relay on Fly |
+| [self-hosted-cloud.md](self-hosted-cloud.md) | Self-hosted cloud workspaces (cloud host + workspace machines on Fly), approved 2026-12-14: threat model, decisions, slices with security checklists |
 | [slack-marketplace.md](slack-marketplace.md) | Slack collaboration scopes and Marketplace checklist. The remote is still the phone |
 
 Recurring multi-item / fan-out work: follow [`.claude/skills/graph-engineering/SKILL.md`](../../.claude/skills/graph-engineering/SKILL.md) (`/graph-engineering`). A miss that will recur (you made it twice, or a person told you the rule): [`.claude/skills/skill-improver/SKILL.md`](../../.claude/skills/skill-improver/SKILL.md) (`/skill-improver`) — one sentence in the skill that owns it, in this change. Agent host methods: [`.claude/skills/agent-rpc/SKILL.md`](../../.claude/skills/agent-rpc/SKILL.md) (`/agent-rpc`). Desktop / npm cuts: [`.claude/skills/release/SKILL.md`](../../.claude/skills/release/SKILL.md) (`/release`). Long jobs: `/long-running` (Sideboard product skill; this repo also has [`.claude/skills/long-running/SKILL.md`](../../.claude/skills/long-running/SKILL.md)). New process guides go in `.claude/skills/<name>/SKILL.md`, not `.sideboard/skills`.
