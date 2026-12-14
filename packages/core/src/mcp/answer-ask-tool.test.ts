@@ -5,9 +5,17 @@ import { join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Thread } from '../types/thread.js';
 import type { AgentBlock } from '../types/agent-block.js';
-import { PLAN_QUESTION_ANSWERS_PREFIX, parsePlanQuestionsInput, type PlanQuestion } from '../plan/ask-user.js';
+import { PLAN_QUESTION_ANSWERS_PREFIX, parsePlanQuestionsInput, planQuestionsSignature, type PlanQuestion } from '../plan/ask-user.js';
+import { readThread, writeThread } from '../store/thread-store.js';
 import { updateDefaultsSettings } from '../store/app-settings.js';
-import { directOwner, registerAnswerAskTool, runAnswerAsk, type AnswerAskDeps } from './answer-ask-tool.js';
+import {
+  claimAskedQuestion,
+  directOwner,
+  registerAnswerAskTool,
+  releaseAskedQuestion,
+  runAnswerAsk,
+  type AnswerAskDeps,
+} from './answer-ask-tool.js';
 
 let n = 0;
 function row(id: string, over: Partial<Thread> = {}): Thread {
@@ -40,7 +48,13 @@ const plain: PlanQuestion[] = [
 
 function asking(questions: PlanQuestion[], source: AgentBlock['source'] = 'ask_user'): Partial<Thread> {
   return {
-    agentBlock: { reason: questions[0]!.question, source, at: '2026-12-14T10:00:00.000Z', questions },
+    agentBlock: {
+      reason: questions[0]!.question,
+      source,
+      at: '2026-12-14T10:00:00.000Z',
+      questionSignature: planQuestionsSignature(questions),
+      questions,
+    },
     messages: [{ role: 'user', text: 'go', ts: '2026-12-14T09:00:00.000Z' }] as Thread['messages'],
   };
 }
@@ -63,6 +77,13 @@ function setup(threads: Thread[], over: Partial<AnswerAskDeps> = {}) {
     callerId: 'top',
     enabled: () => true,
     send,
+    // The store claim, kept on the in-memory fixtures.
+    claim: async (id, signature) => {
+      const t = threads.find((x) => x.id === id)!;
+      if (t.dismissedQuestionSignature === signature) return false;
+      t.dismissedQuestionSignature = signature;
+      return true;
+    },
     ...over,
   };
   return { deps, send };
@@ -82,8 +103,10 @@ describe('runAnswerAsk', () => {
     const { deps, send } = setup(fleet([ws('w', 'top', asking(plain))]));
     const out = await runAnswerAsk({ ref: 'w', answers: ['postgres'] }, deps);
     expect(out).toMatchObject({ ok: true, chatId: 'w', answered: 1 });
-    const [id, text] = send.mock.calls[0]! as unknown as [string, string];
+    const [id, text, opts] = send.mock.calls[0]! as unknown as [string, string, { attachments: [] }];
     expect(id).toBe('w');
+    // Files the person staged in the worker's composer are not sent with the answer.
+    expect(opts).toEqual({ attachments: [] });
     expect(text.startsWith(PLAN_QUESTION_ANSWERS_PREFIX)).toBe(true);
     expect(text).toContain('→ Postgres');
     expect(text).toContain('_Answered by Releases orchestrator, not the person.');
@@ -132,6 +155,36 @@ describe('runAnswerAsk', () => {
     const { deps, send } = setup(fleet([ws('w', 'top', asking(merge))]));
     expect((await runAnswerAsk({ ref: 'w', answers: ["Don't merge"] }, deps)).ok).toBe(true);
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('answers a waiting question once: a second call is refused as already answered', async () => {
+    const { deps, send } = setup(fleet([ws('w', 'top', asking(plain))]));
+    expect((await runAnswerAsk({ ref: 'w', answers: ['Postgres'] }, deps)).ok).toBe(true);
+    const again = await runAnswerAsk({ ref: 'w', answers: ['SQLite'] }, deps);
+    expect(!again.ok && again.error).toMatch(/already answered/);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('queues only one reply when two answers race', async () => {
+    const { deps, send } = setup(fleet([ws('w', 'top', asking(plain))]));
+    const results = await Promise.all([
+      runAnswerAsk({ ref: 'w', answers: ['Postgres'] }, deps),
+      runAnswerAsk({ ref: 'w', answers: ['SQLite'] }, deps),
+    ]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('releases the claim when the send fails, so the question can be answered again', async () => {
+    const threads = fleet([ws('w', 'top', asking(plain))]);
+    const release = vi.fn(async (id: string) => {
+      threads.find((t) => t.id === id)!.dismissedQuestionSignature = null;
+    });
+    const failing = setup(threads, { send: vi.fn(async () => Promise.reject(new Error('archived'))), release });
+    await expect(runAnswerAsk({ ref: 'w', answers: ['Postgres'] }, failing.deps)).rejects.toThrow('archived');
+    expect(release).toHaveBeenCalledOnce();
+    const retry = setup(threads);
+    expect((await runAnswerAsk({ ref: 'w', answers: ['Postgres'] }, retry.deps)).ok).toBe(true);
   });
 
   it('refuses plan approval and other waits', async () => {
@@ -186,5 +239,49 @@ describe('registerAnswerAskTool', () => {
     expect(registered()).toEqual(['answer_ask']);
     updateDefaultsSettings({ orchestratorsAnswerAsks: false });
     expect(registered()).toEqual([]);
+  });
+
+  it("passes attachments: [] to the worker's send, so staged composer files stay with the person", async () => {
+    updateDefaultsSettings({ orchestratorsAnswerAsks: true });
+    const threads = fleet([ws('w', 'top', asking(plain))]);
+    for (const t of threads) writeThread(t);
+    let handler: ((args: { ref: string; answers: string[] }) => Promise<unknown>) | undefined;
+    const server = {
+      tool: (_name: string, _desc: string, _schema: unknown, fn: typeof handler) => {
+        handler = fn;
+      },
+    } as unknown as McpServer;
+    const send = vi.fn(async () => undefined);
+    registerAnswerAskTool(
+      server,
+      { getThread: (id) => readThread(id), getThreads: () => threads.map((t) => readThread(t.id) ?? t), send },
+      () => 'top',
+    );
+    await handler!({ ref: 'w', answers: ['Postgres'] });
+    expect(send).toHaveBeenCalledOnce();
+    expect((send.mock.calls[0] as unknown[])[2]).toEqual({ followUp: 'join', attachments: [] });
+  });
+});
+
+describe('claimAskedQuestion', () => {
+  let dataDir: string;
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'sideboard-answer-claim-'));
+    vi.stubEnv('SIDEBOARD_APP_DATA', dataDir);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('claims a question set once on the worker record, and release frees it', async () => {
+    writeThread(ws('w', 'top', asking(plain)));
+    const sig = planQuestionsSignature(plain);
+    expect(await claimAskedQuestion('w', sig)).toBe(true);
+    expect(readThread('w')?.dismissedQuestionSignature).toBe(sig);
+    expect(await claimAskedQuestion('w', sig)).toBe(false);
+    await releaseAskedQuestion('w', sig);
+    expect(readThread('w')?.dismissedQuestionSignature).toBeNull();
+    expect(await claimAskedQuestion('w', sig)).toBe(true);
   });
 });

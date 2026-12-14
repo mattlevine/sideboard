@@ -4,6 +4,7 @@ import { fleetOwnerOf, orchestratorDisplayName } from '../orchestrator/fleet.js'
 import { buildOrgTree, flattenOrgTree } from '../orchestrator/org-tree.js';
 import { formatOrchestratorPlanAnswers, latestPendingPlanQuestions } from '../plan/ask-user.js';
 import { orchestratorsAnswerAsks } from '../store/app-settings.js';
+import { readThread, updateThread, withThreadLock } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import { mcpJson } from './issue-list.js';
 
@@ -23,7 +24,12 @@ export type AnswerAskDeps = {
   /** The calling orchestration chat's id; undefined when this MCP child serves none. */
   callerId: string | undefined;
   enabled?: () => boolean;
-  send: (threadId: string, prompt: string) => Promise<unknown>;
+  /** `attachments: []` keeps files the person staged in the worker's composer out of the answer. */
+  send: (threadId: string, prompt: string, opts: { attachments: [] }) => Promise<unknown>;
+  /** Claim a waiting question for one answer; false when another answer already claimed it. */
+  claim?: (threadId: string, signature: string) => Promise<boolean>;
+  /** Undo a claim when the send failed. */
+  release?: (threadId: string, signature: string) => Promise<void>;
 };
 
 export type AnswerAskResult =
@@ -31,6 +37,31 @@ export type AnswerAskResult =
   | { ok: false; error: string };
 
 const refuse = (error: string): AnswerAskResult => ({ ok: false, error });
+
+/**
+ * Mark the question set answered on the worker's record (the field a skip
+ * uses), under the cross-process thread lock. The ask stays pending until the
+ * worker's next turn starts, so without this a second answer_ask would queue a
+ * second reply. It also takes the question off Needs you at once; the next
+ * turn start clears the mark.
+ */
+export async function claimAskedQuestion(threadId: string, signature: string): Promise<boolean> {
+  return withThreadLock(threadId, async () => {
+    if (readThread(threadId)?.dismissedQuestionSignature === signature) return false;
+    updateThread(threadId, { dismissedQuestionSignature: signature });
+    return true;
+  });
+}
+
+export async function releaseAskedQuestion(threadId: string, signature: string): Promise<void> {
+  await withThreadLock(threadId, async () => {
+    if (readThread(threadId)?.dismissedQuestionSignature === signature) {
+      updateThread(threadId, { dismissedQuestionSignature: null });
+    }
+  });
+}
+
+const ALREADY_ANSWERED = 'That question was already answered (or the person skipped it). Nothing is waiting.';
 
 /**
  * The orchestrator that owns `chatId` directly (it created the chat or took
@@ -72,6 +103,8 @@ export async function runAnswerAsk(
   if (block && block.source !== 'ask_user') {
     return refuse('That chat is waiting on something other than a plain question (a form, an artifact, or a permission). Leave it for the person.');
   }
+  const signature = block?.questionSignature?.trim();
+  if (signature && target.dismissedQuestionSignature === signature) return refuse(ALREADY_ANSWERED);
   const pending = latestPendingPlanQuestions({
     messages: target.messages,
     agentBlock: block,
@@ -88,14 +121,21 @@ export async function runAnswerAsk(
     return refuse(`Give exactly ${count} non-empty answer${count === 1 ? '' : 's'}, one per question, in order:\n${asked.join('\n')}`);
   }
   const text = formatOrchestratorPlanAnswers(pending.questions, input.answers, orchestratorDisplayName(owner));
-  await deps.send(target.id, text);
+  const claim = deps.claim ?? claimAskedQuestion;
+  if (!(await claim(target.id, pending.signature))) return refuse(ALREADY_ANSWERED);
+  try {
+    await deps.send(target.id, text, { attachments: [] });
+  } catch (err) {
+    await (deps.release ?? releaseAskedQuestion)(target.id, pending.signature).catch(() => undefined);
+    throw err;
+  }
   return { ok: true, chatId: target.id, title: target.title, answered: count };
 }
 
 type OrchLike = {
   getThread: (ref: string) => Thread | null;
   getThreads: (includeArchived?: boolean) => Thread[];
-  send: (id: string, prompt: string, opts: { followUp: 'join' }) => Promise<unknown>;
+  send: (id: string, prompt: string, opts: { followUp: 'join'; attachments: [] }) => Promise<unknown>;
 };
 
 /**
@@ -118,7 +158,7 @@ export function registerAnswerAskTool(server: McpServer, orch: OrchLike, callerI
           getThread: (id) => orch.getThread(id),
           getThreads: (includeArchived) => orch.getThreads(includeArchived),
           callerId: callerId(),
-          send: (id, prompt) => orch.send(id, prompt, { followUp: 'join' }),
+          send: (id, prompt, opts) => orch.send(id, prompt, { followUp: 'join', attachments: opts.attachments }),
         },
       );
       return mcpJson(out, !out.ok);
