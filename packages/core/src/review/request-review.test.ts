@@ -376,6 +376,35 @@ describe('requestReview', () => {
     );
   });
 
+  it('attaches no brief on the project folder (cowboy or the repo itself), where it may be another task\'s', async () => {
+    mkdirSync(join(worktree, '.context'), { recursive: true });
+    writeFileSync(join(worktree, CONTEXT_BRIEF_PATH), 'An old brief from another task.\n');
+    for (const shared of [
+      { cowboy: true, repoPath: '/repo' },
+      { cowboy: false, repoPath: worktree },
+    ]) {
+      createTabMock.mockClear();
+      const from = {
+        id: 'from-id',
+        sourceType: 'branch',
+        worktreePath: worktree,
+        status: 'idle',
+        title: 'Feature',
+        messages: [{ role: 'user', text: 'implement it' }],
+        attachments: [],
+        queue: [],
+        ...shared,
+      };
+      const tab = { id: 'review-tab', title: REVIEW_TAB_TITLE, status: 'queued' };
+      findMock.mockReturnValue(from as never);
+      sharingMock.mockReturnValue([from] as never);
+      createTabMock.mockReturnValue(tab as never);
+      await requestReview('from-id', vi.fn(async () => tab as never));
+      const attachments = (createTabMock.mock.calls[0]?.[0] as { attachments: { name: string }[] }).attachments;
+      expect(attachments.map((a) => a.name)).not.toContain('brief.md');
+    }
+  });
+
   it('has no brief attachment when .context/brief.md is missing or blank, and caps a long one', () => {
     expect(reviewBriefAttachment(worktree)).toBeNull();
     mkdirSync(join(worktree, '.context'), { recursive: true });

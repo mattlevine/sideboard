@@ -84,7 +84,7 @@ export const PROMPT_WORD_BUDGETS = {
   'env.directive': 42,
   'env.reminder': 15,
   'plan-mode-off.reminder': 29,
-  'tool-descriptions': 5172,
+  'tool-descriptions': 5170,
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;

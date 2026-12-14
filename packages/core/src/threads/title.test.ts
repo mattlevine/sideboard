@@ -73,8 +73,33 @@ describe('isBriefBoilerplateTitle', () => {
   it('matches the old "save this unchanged" opener only', () => {
     expect(isBriefBoilerplateTitle('Brief: Save this message unchanged to .context/brief.md')).toBe(true);
     expect(isBriefBoilerplateTitle('Save this brief unchanged to `.context/brief.md` first')).toBe(true);
-    expect(isBriefBoilerplateTitle('Save the draft when the form is unchanged')).toBe(true);
+    // A real title that happens to start with "Save" and say "unchanged" stays.
+    expect(isBriefBoilerplateTitle('Save the draft when the form is unchanged')).toBe(false);
+    expect(isBriefBoilerplateTitle('Save it unchanged to `.context/brief.md`')).toBe(true);
     expect(isBriefBoilerplateTitle('Fix login redirect')).toBe(false);
     expect(isBriefBoilerplateTitle('Keep settings unchanged on upgrade')).toBe(false);
+  });
+});
+
+describe('titleFromPrompt prefers an explicit goal', () => {
+  it('takes a Goal line over the first line', () => {
+    expect(
+      titleFromPrompt(
+        'Brief: Save this message unchanged to `.context/brief.md` before you start.\n\nGoal: add retry to the relay client.',
+      ),
+    ).toBe('Add retry to the relay client');
+    expect(
+      titleFromPrompt('Context: the phone drops frames on scroll.\n\n**Goal.** Keep tables rendered while a turn renumbers bubbles.'),
+    ).toBe('Keep tables rendered while a turn renumbers bubbles');
+  });
+
+  it('skips the old brief opener even without a Goal line', () => {
+    expect(titleFromPrompt('Save this brief unchanged to `.context/brief.md`, then work from it.\n\nMove the relay to Fly.')).toBe(
+      'Move the relay to Fly',
+    );
+  });
+
+  it('keeps a real title that starts with Save and says unchanged', () => {
+    expect(titleFromPrompt('Save the draft when the form is unchanged')).toBe('Save the draft when the form is unchanged');
   });
 });

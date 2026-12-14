@@ -22,16 +22,28 @@ function plainLine(line: string): string {
  */
 const LEADING_LABEL = /^[A-Z][A-Za-z]{1,19}\s*(?::|\.(?=\s|$)|\s[—–-](?=\s|$))\s*/;
 
+/** An explicit `Goal:` / `**Goal.**` line anywhere in the prompt names the work best. */
+function goalLine(prompt: string): string {
+  for (const raw of prompt.split(/\n/)) {
+    const m = /^goals?\s*(?::|\.(?=\s)|\s[—–-]\s)\s*(.+)$/i.exec(plainLine(raw));
+    const goal = m?.[1]?.trim() ?? '';
+    if (goal.split(/\s+/).length >= 2) return goal;
+  }
+  return '';
+}
+
 /**
  * First line with substance: not blank, not a rule, and not only a label. A
  * one-word line ("Brief:", "## Goal") names what follows; it is the title only
  * when nothing follows it.
  */
 function purposeLine(prompt: string): string {
+  const goal = goalLine(prompt);
+  if (goal) return goal;
   let oneWord = '';
   for (const raw of prompt.split(/\n/)) {
     const line = plainLine(raw);
-    if (!line || /^[-=_*]{3,}$/.test(line)) continue;
+    if (!line || /^[-=_*]{3,}$/.test(line) || isBriefBoilerplateTitle(line)) continue;
     const unlabeled = line.replace(LEADING_LABEL, '').trim();
     const words = (unlabeled || line).split(/\s+/).length;
     if (!unlabeled || (words < 2 && unlabeled === line.replace(/[:.]$/, ''))) {
@@ -107,6 +119,11 @@ export function ticketWorkspaceTitle(sourceRef: string, title?: string | null): 
  * existing workspaces with one fall back to their branch or nickname.
  */
 export function isBriefBoilerplateTitle(title: string | null | undefined): boolean {
-  const t = (title ?? '').trim();
-  return /^(?:brief\s*[:—–-]\s*)?save (?:this|the|it)\b.{0,40}\bunchanged\b/i.test(t);
+  const t = (title ?? '').trim().replace(/[`*]/g, '');
+  const opener = /^(?:brief\s*[:—–-]\s*)?save\b/i;
+  return (
+    opener.test(t) &&
+    (/^(?:brief\s*[:—–-]\s*)?save (?:this|the) (?:message|brief)\b.{0,40}\bunchanged\b/i.test(t) ||
+      /\.context\/brief\.md/i.test(t))
+  );
 }

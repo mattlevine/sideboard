@@ -44,6 +44,13 @@ describe('task brief', () => {
     expect(taskBriefToSave(base(), '   ')).toBeNull();
   });
 
+  it('never writes in a shared checkout: a cowboy chat or a chat on the project folder', () => {
+    expect(taskBriefToSave({ ...base(), cowboy: true }, 'x')).toBeNull();
+    expect(taskBriefToSave({ ...base(), repoPath: wt }, 'x')).toBeNull();
+    expect(saveTaskBrief({ ...base(), cowboy: true }, 'x')).toBe(false);
+    expect(existsSync(join(wt, '.context/brief.md'))).toBe(false);
+  });
+
   it('counts a continuation as no new turn', () => {
     const thread = {
       ...base(),

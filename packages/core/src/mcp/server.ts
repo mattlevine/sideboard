@@ -1275,7 +1275,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'ask_git',
-    'Commit & push, open a draft PR, mark ready for review, resolve conflicts, or merge — sends the git button prompt to the worktree agent. action=ready-for-review only when the person asked. action=merge only when the person explicitly asked to merge that PR (or clicked the desktop button): a finished turn or green CI is not that ask, and a merge ships to everyone on the default branch.',
+    'Commit & push, open a draft PR, mark ready for review, resolve conflicts, or merge — sends the git button prompt to the worktree agent. action=ready-for-review only when the person asked. action=merge only when the task or the person says to merge that PR: green CI or a finished turn alone is not a reason, since a merge ships to everyone on the default branch.',
     {
       ref: z.string().describe('Worktree chat id, not the orchestrator'),
       action: z.enum(AGENT_GIT_ACTIONS),

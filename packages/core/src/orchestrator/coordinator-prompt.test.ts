@@ -35,7 +35,8 @@ describe('coordinator-prompt', () => {
    * Sideboard). AGENTS.md and the turn reminder do not restate them.
    */
   const TOOL_BOUNDARIES: Array<[string, string, RegExp]> = [
-    ['merge only when asked', 'ask_git', /action=merge only when the person explicitly asked[^.]*ships to everyone/],
+    // Same rule as the worktree directive: the task or the person says to merge; green CI alone is not a reason.
+    ['merge only when told to', 'ask_git', /action=merge only when the task or the person says to[^.]*green CI[^.]*not a reason[^.]*ships to everyone/],
     ['parentChatId is never invented', 'create_workspace', /Never invent or reuse a uuid: a wrong id detaches the child/],
     ['ask_user only for a real choice', 'ask_user', /Call only when work is blocked on choosing among a few concrete options/],
     ['viewer context needs confirmation', 'update_viewer_context', /Never call until the user confirmed/],
