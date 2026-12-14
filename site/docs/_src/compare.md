@@ -68,7 +68,7 @@ Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is 
 | Other systems | `orca` CLI against a running Orca app; mobile companion | `sideboard` CLI, stdio MCP, phone paired to this Mac |
 | Desktop OS | macOS, Windows, Linux | macOS (Apple Silicon) |
 
-Where it runs: Orca is local by default, with SSH or your own VPS. Sideboard runs on the Mac.
+Where it runs: Orca is local by default. It can also run agents on an SSH host or a remote Orca server, and, in an experimental Cloud VM (`Settings → Experimental`), in a disposable environment per workspace on your own cloud account: Vercel Sandbox, Fly, Modal, an SSH host, or local Docker. An `orca.yaml` recipe and its lifecycle scripts define it. Orca does not host any of it. Sideboard runs on the Mac.
 
 Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when a lead agent should orchestrate every harness and the limit is your attention.
 
@@ -123,6 +123,7 @@ Read 2026-11-22 unless noted.
 - Conductor Cloud shutdown withdrawn, November 13, 2026: [changelog 0.94.2](https://www.conductor.build/changelog/0.94.2-conductor-is-back).
 - Conductor iOS remote control of local workspaces, October 23, 2026: [changelog 0.92.0](https://www.conductor.build/changelog/0.92.0-remote-control), [Remote control](https://www.conductor.build/docs/reference/remote-control).
 - Orca orchestration CLI: [Orchestration](https://orca.dev/docs/cli/orchestration).
+- Orca local, SSH, remote server, and the experimental Cloud VM (read 2026-12-13): [Ways to run](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/ways-to-run.mdx).
 - Paradev (formerly Superset) hosted MCP: [MCP server](https://docs.paradev.com/mcp-server).
 - Codex on a connected computer: [Remote connections](https://learn.chatgpt.com/docs/remote-connections).
 - Claude Code Remote Control: [Remote Control](https://code.claude.com/docs/en/remote-control).
