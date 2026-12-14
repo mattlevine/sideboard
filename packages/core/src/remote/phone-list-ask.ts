@@ -78,17 +78,19 @@ export function phoneListDraft(
 
 /** Options the open chat and the Needs you list both send as a prompt. */
 export function phoneAskQuestions(
-  questions: Array<{ question: string; options: Array<{ label: string; description?: string }> }>,
+  questions: Array<{ question: string; header?: string; options: Array<{ label: string; description?: string }> }>,
 ): RemoteAskQuestion[] {
-  return questions.map((question) => ({
-    question: question.question,
-    options: question.options.map(({ label, description }) => (description ? { label, description } : { label })),
-  }));
+  return questions.map((question) => {
+    const header = question.header?.trim();
+    return {
+      question: question.question,
+      ...(header ? { header } : {}),
+      options: question.options.map(({ label, description }) => (description ? { label, description } : { label })),
+    };
+  });
 }
 
-export interface PhoneListAskQuestion extends RemoteAskQuestion {
-  header?: string;
-}
+export type PhoneListAskQuestion = RemoteAskQuestion;
 
 export interface PhoneListAsk {
   questions: PhoneListAskQuestion[];
@@ -104,10 +106,7 @@ export function phoneListAsk(
 ): PhoneListAsk {
   const draft = phoneListDraft(questions, worktreePath, home);
   return {
-    questions: phoneAskQuestions(questions).map((question, index) => ({
-      ...question,
-      ...(questions[index]?.header?.trim() ? { header: questions[index]!.header!.trim() } : {}),
-    })),
+    questions: phoneAskQuestions(questions),
     ...(draft ? { draft } : {}),
   };
 }

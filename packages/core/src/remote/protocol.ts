@@ -57,6 +57,8 @@ export interface RemoteAskOption {
 
 export interface RemoteAskQuestion {
   question: string;
+  /** Short label above the question. Older Macs never sent it. */
+  header?: string;
   options: RemoteAskOption[];
 }
 

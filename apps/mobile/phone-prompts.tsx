@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { showsStopNotice } from './labels';
+import { InlineMarkdownText, inlineMarkdownPlain } from './inline-markdown-text';
 import { MarkdownText } from './markdown';
 import { DecisionFields } from './phone-decision';
 import { rowDraft, type PhoneListDraft } from './phone-display';
@@ -8,7 +9,7 @@ import { DraftAnswer } from './phone-draft';
 import { palette, styles } from './styles';
 
 type AskOption = { label: string; description?: string };
-type AskQuestion = { question: string; options: AskOption[] };
+type AskQuestion = { question: string; header?: string; options: AskOption[] };
 
 export type PhonePermissionDecision = 'allow' | 'deny' | 'allow_session';
 
@@ -91,6 +92,7 @@ export function PhoneAsks({
     <>
       {questions.map((question) => (
         <View key={question.question} style={styles.ask}>
+          {question.header ? <InlineMarkdownText style={list.header} text={question.header} /> : null}
           <MarkdownText text={question.question} tone="ask" chatId={chatId} onChatLink={onChatLink} />
           {question.options.map((option, index) => (
             <Pressable key={option.label} style={styles.option} onPress={() => onPick(option.label)}>
@@ -98,8 +100,8 @@ export function PhoneAsks({
                 <Text style={styles.optionNumText}>{index + 1}</Text>
               </View>
               <View style={styles.optionBody}>
-                <Text style={styles.optionLabel}>{option.label}</Text>
-                {option.description ? <Text style={styles.optionDesc}>{option.description}</Text> : null}
+                <InlineMarkdownText style={styles.optionLabel} text={option.label} />
+                {option.description ? <InlineMarkdownText style={styles.optionDesc} text={option.description} /> : null}
               </View>
             </Pressable>
           ))}
@@ -334,30 +336,24 @@ export function PhoneListNeedsYou({
     body = (
       <>
         {chat.ask.questions.map((question) => {
-          const text = shownText(reason, question.question);
+          // The row hides its reason line for this ask, so the question always renders here, as chat does.
           return (
             <View key={question.question} style={list.questionBlock}>
-              {question.header ? <Text style={list.header}>{question.header}</Text> : null}
-              {text ? (
-                <Text style={list.question} numberOfLines={4}>
-                  {text}
-                </Text>
-              ) : null}
+              {question.header ? <InlineMarkdownText style={list.header} text={question.header} /> : null}
+              <MarkdownText text={question.question} tone="ask" chatId={chat.id} />
               {question.options.map((option) => (
                 <Pressable
                   key={option.label}
                   style={({ pressed }) => [list.choice, pressed && !busy ? styles.pressedRow : null]}
                   disabled={busy}
                   accessibilityRole="button"
-                  accessibilityLabel={option.label}
-                  accessibilityHint={option.description}
+                  accessibilityLabel={inlineMarkdownPlain(option.label)}
+                  accessibilityHint={inlineMarkdownPlain(option.description)}
                   onPress={() => onAnswer(chat.id, option.label)}
                 >
-                  <Text style={styles.optionLabel}>{option.label}</Text>
+                  <InlineMarkdownText style={styles.optionLabel} text={option.label} />
                   {option.description ? (
-                    <Text style={styles.optionDesc} numberOfLines={2}>
-                      {option.description}
-                    </Text>
+                    <InlineMarkdownText style={styles.optionDesc} numberOfLines={2} text={option.description} />
                   ) : null}
                 </Pressable>
               ))}
@@ -460,7 +456,6 @@ const list = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: 0.2,
   },
-  question: { color: palette.text, fontSize: 15, lineHeight: 21, fontWeight: '500' },
   choice: {
     backgroundColor: palette.bg,
     borderWidth: 1,

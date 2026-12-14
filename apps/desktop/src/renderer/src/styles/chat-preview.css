@@ -70,6 +70,23 @@
   font-size: var(--text-sm);
 }
 
+/* A pending ask_user: the question itself, as the composer panel shows it. */
+.chat-preview-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.chat-preview-ask-header {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--blocked);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
 .chat-preview-progress {
   display: flex;
   align-items: center;

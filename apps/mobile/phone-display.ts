@@ -30,6 +30,20 @@ export function canAnswerInline(chat: {
 }
 
 /**
+ * The row answers a plain ask in place (no permission, plan, or draft ahead of
+ * it), so the question renders under the row as markdown and the row skips its
+ * reason line, which repeats the question as raw text.
+ */
+export function rowShowsAsk(chat: {
+  permission?: { id?: string } | null;
+  plan?: { text?: string };
+  ask?: { questions: Array<{ options: unknown[] }>; draft?: unknown };
+}): boolean {
+  if (chat.permission?.id || chat.plan?.text || chat.ask?.draft) return false;
+  return Boolean(chat.ask?.questions.some((question) => question.options.length > 0));
+}
+
+/**
  * The secondary line under a Needs you row's title. A Post, Image, or Comment
  * draft is named by its kind ("Post to X", "Post comment"), like the desktop
  * row; its text is below.

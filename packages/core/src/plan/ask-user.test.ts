@@ -334,6 +334,17 @@ describe('formatPlanQuestionAnswers', () => {
     expect(md).toContain('Which **auth**?');
     expect(md).toContain('OAuth');
   });
+
+  it('keeps a header literal, switching to __ when it holds its own **', () => {
+    const answer = (header: string) =>
+      formatPlanQuestionAnswers(
+        [{ question: 'Which config?', header, options: [{ label: 'A' }] }],
+        [{ questionIndex: 0, selected: ['A'] }],
+      );
+    expect(answer('Pick **one**')).toContain('1. __Pick **one**__ — Which config?');
+    expect(answer('Files `packages/**/*.ts`')).toContain('1. __Files `packages/**/*.ts`__ — Which config?');
+    expect(answer('`a__b` and **c**')).toContain('1. `a__b` and **c** — Which config?');
+  });
 });
 
 describe('formatPlanQuestionsForChat', () => {

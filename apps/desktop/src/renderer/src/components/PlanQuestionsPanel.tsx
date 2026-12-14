@@ -5,6 +5,8 @@ import {
   type PlanQuestionAnswer,
   type PendingPlanQuestions,
 } from '@sideboard/plan-ask-user';
+import { InlineMarkdown } from './InlineMarkdown';
+import { MarkdownMessage } from './MarkdownMessage';
 
 interface Props {
   pending: PendingPlanQuestions;
@@ -131,6 +133,8 @@ export function PlanQuestionsPanel({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (busy) return;
+      // A focused link in the question opens on Enter, not submit or advance.
+      if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('a[href]')) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') {
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -179,7 +183,7 @@ export function PlanQuestionsPanel({
     <div className="plan-questions" role="form" aria-label="User input">
       <div className="plan-questions-header">
         <div className="plan-questions-title-row">
-          <span className="plan-questions-title">{question.header?.trim() || 'Question'}</span>
+          <InlineMarkdown className="plan-questions-title" text={question.header?.trim() || 'Question'} />
           {questions.length > 1 ? (
             <span className="plan-questions-awaiting">
               {qi + 1} of {questions.length}
@@ -197,7 +201,9 @@ export function PlanQuestionsPanel({
       </div>
 
       <div className="plan-question-card" key={`${pending.signature}-${qi}`}>
-        <div className="plan-question-text">{question.question}</div>
+        <div className="plan-question-text">
+          <MarkdownMessage className="md ask-md" text={question.question} />
+        </div>
         <div
           className="plan-question-options"
           role={multi ? 'group' : 'radiogroup'}
@@ -217,11 +223,10 @@ export function PlanQuestionsPanel({
                   {num}
                 </span>
                 <span className="plan-question-option-body">
-                  <span className="plan-question-option-label">{opt.label}</span>
+                  {/* Links draw as text here: the whole option is one click target. */}
+                  <InlineMarkdown className="plan-question-option-label" text={opt.label} links="text" />
                   {opt.description ? (
-                    <span className="plan-question-option-desc">
-                      {opt.description}
-                    </span>
+                    <InlineMarkdown className="plan-question-option-desc" text={opt.description} links="text" />
                   ) : null}
                 </span>
               </button>
@@ -319,7 +324,7 @@ function QuestionBrief({ pending }: { pending: PendingPlanQuestions }) {
     <div className="plan-questions-chat-brief" data-chat-text="">
       <span className="plan-questions-chat-brief-label">Asked you</span>
       <span className="plan-questions-chat-brief-text">
-        {first}
+        <InlineMarkdown text={first} flat />
         {more > 0 ? ` (+${more} more)` : ''}
       </span>
       <span className="plan-questions-chat-brief-hint">Answer below</span>

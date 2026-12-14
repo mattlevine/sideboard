@@ -10,6 +10,8 @@ export interface ChatPreviewModel {
   agentLabel: string;
   status: ThreadStatus;
   blockedReason: string | null;
+  /** A pending ask_user: its questions (markdown), drawn in place of the reason line. */
+  askQuestions: Array<{ question: string; header?: string }> | null;
   branch: string | null;
   pr: { number: string; label: string; url: string } | null;
   /** Running / queued only: the last tool or thinking line. */
@@ -100,6 +102,10 @@ export function chatPreviewModel(
     agentLabel: agentKindLabel(thread.agent, thread.acpHarness),
     status: thread.status,
     blockedReason: block?.reason?.trim() || null,
+    askQuestions:
+      block?.source === 'ask_user' && block.questions?.some((q) => q.question?.trim())
+        ? block.questions.map(({ question, header }) => (header?.trim() ? { question, header: header.trim() } : { question }))
+        : null,
     branch: branchOf(thread),
     pr: prOf(thread),
     progress,
