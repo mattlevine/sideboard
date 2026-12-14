@@ -9,12 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { needsCoordinatorAction } from '../orchestrator/task-state.js';
-import {
-  listBranches,
-  listPrs,
-  resolveProjectRemoteTag,
-  canonicalizeRepoPath,
-} from '../git/worktree.js';
+import { listBranches, listPrs, resolveProjectRemoteTag, canonicalizeRepoPath } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
 import { createGlobalChat, GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import { updateThread, withThreadLock } from '../store/thread-store.js';
@@ -45,6 +40,7 @@ import { applyWorkspaceTags, workspaceTagTargetRef } from '../threads/workspace-
 import { applyWakeOnGithubEdges, wakeOnGithubEdgesTargetRef } from '../threads/wake-on-github-edges.js';
 import { createOrchChildThread } from './create-orch-child.js';
 import { callerIsLeadAgent, registerLeadMemoryTool } from './lead-memory-tool.js';
+import { registerLeadAnswerAsk } from './answer-ask-tool.js';
 import { agentBlockFields, chatBlockedSuffix, stampAskUserBlock, stampNotifyBlock, stampPlanBlock } from '../orchestrator/agent-block.js';
 import {
   getOrchestratorPayload,
@@ -946,8 +942,9 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
     },
   );
 
-  // The lead agent's memory. Only the lead's own MCP child gets it.
+  // The lead agent's memory, and answer_ask while its switch is on. Only the lead's own MCP child gets them.
   if (callerIsLeadAgent(callerOrchestratorId())) registerLeadMemoryTool(server);
+  registerLeadAnswerAsk(server, orch, callerOrchestratorId);
 
   // Fleet read, peer notes, and sub-orchestrators. Worktree agents never get these.
   registerOrgTools(server, {

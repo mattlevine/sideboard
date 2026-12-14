@@ -51,6 +51,11 @@ interface LeadEntry {
   /** The chat the person made the lead. Continuations are followed from here. */
   threadId?: string | null;
   role?: string;
+  /**
+   * The Lead answers its workers' plain ask_user questions (`answer_ask`).
+   * Off unless the person turns it on: Sideboard does not decide for them.
+   */
+  answersWorkerAsks?: boolean;
   /** Which session last received role + memory in full (`leadTurnBlockFor`). */
   delivered?: { threadId: string; sessionId: string | null; hash: string };
 }
@@ -159,6 +164,8 @@ export interface LeadAgentInfo {
   memoryChars: number;
   maxMemoryChars: number;
   maxRoleChars: number;
+  /** Lead page switch "Lead answers its workers' questions". Off by default. */
+  answersWorkerAsks: boolean;
 }
 
 export function leadAgentInfo(): LeadAgentInfo {
@@ -170,7 +177,20 @@ export function leadAgentInfo(): LeadAgentInfo {
     memoryChars: readLeadMemory().length,
     maxMemoryChars: LEAD_MEMORY_MAX_CHARS,
     maxRoleChars: LEAD_ROLE_MAX_CHARS,
+    answersWorkerAsks: leadAnswersWorkerAsks(),
   };
+}
+
+// --- Answering workers ------------------------------------------------------
+
+/** True only when the person turned the switch on. */
+export function leadAnswersWorkerAsks(): boolean {
+  return readLeadEntry().answersWorkerAsks === true;
+}
+
+export function saveLeadAnswersWorkerAsks(on: boolean): boolean {
+  writeLeadEntry({ answersWorkerAsks: on === true });
+  return leadAnswersWorkerAsks();
 }
 
 // --- Role ------------------------------------------------------------------

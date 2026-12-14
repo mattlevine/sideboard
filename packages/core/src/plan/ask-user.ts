@@ -369,3 +369,37 @@ export function formatPlanQuestionsForChat(questions: PlanQuestion[]): string {
   lines.push('_Answer in the composer below._');
   return lines.join('\n').trimEnd();
 }
+
+/** Last line of an answer the Lead sent (`answer_ask`), so the worker and the person can tell. */
+export const LEAD_ANSWER_NOTE = '_Answered by the Lead (your orchestrator), not the person._';
+
+function sameLabel(a: string, b: string): boolean {
+  return a.trim().replace(/’/g, "'").toLowerCase() === b.trim().replace(/’/g, "'").toLowerCase();
+}
+
+/**
+ * One answer string per question into the picker's answer shape: an option
+ * label (several, comma-separated, on a multi-select) is picked; anything
+ * else is the Other text.
+ */
+export function planAnswersFromText(questions: PlanQuestion[], texts: readonly string[]): PlanQuestionAnswer[] {
+  return questions.map((q, questionIndex) => {
+    const raw = (texts[questionIndex] ?? '').trim();
+    const whole = q.options.find((o) => sameLabel(o.label, raw));
+    if (whole) return { questionIndex, selected: [whole.label] };
+    if (!q.multiSelect) return { questionIndex, selected: [], other: raw || undefined };
+    const selected: string[] = [];
+    const rest: string[] = [];
+    for (const part of raw.split(',').map((x) => x.trim()).filter(Boolean)) {
+      const hit = q.options.find((o) => sameLabel(o.label, part));
+      if (hit) selected.push(hit.label);
+      else rest.push(part);
+    }
+    return { questionIndex, selected, other: rest.length ? rest.join(', ') : undefined };
+  });
+}
+
+/** The Lead's answer: the same formatted reply the phone and desktop send, marked as from the Lead. */
+export function formatLeadPlanAnswers(questions: PlanQuestion[], texts: readonly string[]): string {
+  return `${formatPlanQuestionAnswers(questions, planAnswersFromText(questions, texts))}\n\n${LEAD_ANSWER_NOTE}`;
+}

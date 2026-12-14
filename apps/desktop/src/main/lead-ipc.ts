@@ -4,6 +4,7 @@ import {
   isGlobalRepoPath,
   leadAgentInfo,
   replaceLeadMemory,
+  saveLeadAnswersWorkerAsks,
   saveLeadRole,
   sendToLead,
   startOrchestration,
@@ -37,6 +38,7 @@ export function registerLeadIpc(): void {
   ipcMain.handle('ensureLeadAgent', () => ensureLead());
   ipcMain.handle('setLeadRole', (_e, role: string) => saveLeadRole(String(role ?? '')));
   ipcMain.handle('setLeadMemory', (_e, text: string) => replaceLeadMemory(String(text ?? '')));
+  ipcMain.handle('setLeadAnswersWorkerAsks', (_e, on: unknown) => saveLeadAnswersWorkerAsks(on === true));
   ipcMain.handle('undoLeadMemory', () => {
     undoLeadMemory();
     return leadAgentInfo();

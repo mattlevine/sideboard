@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractPendingPlanQuestions,
+  formatLeadPlanAnswers,
   formatPlanQuestionAnswers,
   formatPlanQuestionsForChat,
   isAskUserToolName,
   isPlanQuestionAnswersMessage,
   latestPendingPlanQuestions,
   parsePlanQuestionsInput,
+  pickedAnswerLines,
+  planAnswersFromText,
   planQuestionsSignature,
+  LEAD_ANSWER_NOTE,
 } from './ask-user.js';
 
 describe('parsePlanQuestionsInput', () => {
@@ -344,6 +348,28 @@ describe('formatPlanQuestionAnswers', () => {
     expect(answer('Pick **one**')).toContain('1. __Pick **one**__ — Which config?');
     expect(answer('Files `packages/**/*.ts`')).toContain('1. __Files `packages/**/*.ts`__ — Which config?');
     expect(answer('`a__b` and **c**')).toContain('1. `a__b` and **c** — Which config?');
+  });
+});
+
+describe('planAnswersFromText (answer_ask)', () => {
+  const questions = [
+    { question: 'Auth?', options: [{ label: 'OAuth' }, { label: 'API key' }] },
+    { question: 'Targets?', multiSelect: true, options: [{ label: 'Mac' }, { label: 'Linux' }] },
+  ];
+
+  it('picks a matching label (any case) and keeps the rest as Other text', () => {
+    expect(planAnswersFromText(questions, ['oauth', 'linux, mac, Windows'])).toEqual([
+      { questionIndex: 0, selected: ['OAuth'] },
+      { questionIndex: 1, selected: ['Linux', 'Mac'], other: 'Windows' },
+    ]);
+    expect(planAnswersFromText(questions, ['Use SSO', 'Mac'])[0]).toEqual({ questionIndex: 0, selected: [], other: 'Use SSO' });
+  });
+
+  it('formats the same reply the person sends, with a closing line saying the Lead sent it', () => {
+    const md = formatLeadPlanAnswers(questions, ['API key', 'Mac']);
+    expect(isPlanQuestionAnswersMessage(md)).toBe(true);
+    expect(pickedAnswerLines(md)).toEqual(['API key', 'Mac']);
+    expect(md.endsWith(LEAD_ANSWER_NOTE)).toBe(true);
   });
 });
 
