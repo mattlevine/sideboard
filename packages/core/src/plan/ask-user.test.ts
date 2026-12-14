@@ -334,6 +334,14 @@ describe('formatPlanQuestionAnswers', () => {
     expect(md).toContain('Which **auth**?');
     expect(md).toContain('OAuth');
   });
+
+  it('keeps one bold span when the header has its own bold', () => {
+    const md = formatPlanQuestionAnswers(
+      [{ question: 'Which config?', header: 'Pick **one**', options: [{ label: 'A' }] }],
+      [{ questionIndex: 0, selected: ['A'] }],
+    );
+    expect(md).toContain('1. **Pick one** — Which config?');
+  });
 });
 
 describe('formatPlanQuestionsForChat', () => {

@@ -316,6 +316,15 @@ export function pickedAnswerLines(message: string): string[] {
 }
 
 /** Format answers as a concise user message for the agent. */
+/**
+ * `**text**` for a header or label that may carry its own markdown. Inner
+ * `**` would close the wrapper early (`**Pick **one****`), so it is dropped;
+ * the whole label is bold anyway.
+ */
+function boldLabel(text: string): string {
+  return `**${text.replace(/\*\*/g, '').trim()}**`;
+}
+
 export function formatPlanQuestionAnswers(
   questions: PlanQuestion[],
   answers: PlanQuestionAnswer[],
@@ -324,7 +333,7 @@ export function formatPlanQuestionAnswers(
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i]!;
     const a = answers.find((x) => x.questionIndex === i);
-    const header = q.header ? `**${q.header}** — ` : '';
+    const header = q.header ? `${boldLabel(q.header)} — ` : '';
     const parts: string[] = [];
     if (a?.selected.length) parts.push(a.selected.join(', '));
     if (a?.other?.trim()) parts.push(a.other.trim());
@@ -341,15 +350,15 @@ export function formatPlanQuestionsForChat(questions: PlanQuestion[]): string {
   const lines: string[] = ['### Questions for you', ''];
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i]!;
-    const header = q.header ? `**${q.header}** — ` : '';
+    const header = q.header ? `${boldLabel(q.header)} — ` : '';
     lines.push(`${i + 1}. ${header}${q.question}`);
     for (let oi = 0; oi < q.options.length; oi++) {
       const opt = q.options[oi]!;
       const desc = opt.description?.trim();
       lines.push(
         desc
-          ? `   - **${opt.label}** — ${desc}`
-          : `   - **${opt.label}**`,
+          ? `   - ${boldLabel(opt.label)} — ${desc}`
+          : `   - ${boldLabel(opt.label)}`,
       );
     }
     lines.push('');

@@ -13,6 +13,8 @@ import { NeedsYouMcpSignIns } from './McpServersSettings';
 import { useMcpSignInsNeeded } from '../lib/mcp-servers-status';
 import { NeedsYouAsk } from './NeedsYouAsk';
 import { NeedsYouDraft } from './NeedsYouDraft';
+import { InlineMarkdown } from './InlineMarkdown';
+import { NeedsYouIndexItem } from './NeedsYouIndexItem';
 import { NeedsYouDecision } from './NeedsYouDecision';
 import { NeedsYouReviewRow } from './NeedsYouReviewRow';
 import { ChatTurnImage } from './ToolImageThumbs';
@@ -95,9 +97,19 @@ function decisionReasonEchoesTitle(reason: string, decision: AgentDecision): boo
   return text === expected;
 }
 
+/** An agent's ask_user question (not a Post / Image / Merge / Comment draft), whose text is markdown. */
+function isPlainAsk(row: NeedsYouChat<Thread>): boolean {
+  return row.answer?.kind === 'ask' && !draftKind(row);
+}
+
+/** Whitespace-insensitive: a stamped reason joins a multi-line question onto one line. */
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 function reasonWorthShowing(title: string, reason: string): boolean {
-  const text = reason.trim();
-  const name = title.trim();
+  const text = oneLine(reason);
+  const name = oneLine(title);
   if (!text) return false;
   if (text === name) return false;
   if (name && text === `Asked the user: ${name}`) return false;
@@ -236,6 +248,7 @@ export function NeedsYouList({
                     kind={rowKindLabel(row)}
                     title={place.worktree}
                     subtitle={needsYouSubject(row) || place.chat}
+                    markdown={isPlainAsk(row)}
                     time={relativeAge(row.at, Date.now())}
                     selected={row.thread.id === selectedKey}
                     onSelect={() => setSelectedKey(row.thread.id)}
@@ -286,44 +299,6 @@ export function NeedsYouList({
         </div>
       </div>
     </div>
-  );
-}
-
-/** One line in the Needs you index: kind, where, what, when. Enter or double-click opens the chat. */
-function NeedsYouIndexItem({
-  kind,
-  review = false,
-  title,
-  subtitle,
-  time,
-  selected,
-  onSelect,
-  onOpen,
-}: {
-  kind: string;
-  review?: boolean;
-  title: string;
-  subtitle: string;
-  time?: string;
-  selected: boolean;
-  onSelect: () => void;
-  onOpen: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`needs-you-item${selected ? ' is-selected' : ''}`}
-      aria-current={selected ? 'true' : undefined}
-      onClick={onSelect}
-      onDoubleClick={onOpen}
-    >
-      <span className="needs-you-item-head">
-        <span className={`needs-you-kind${review ? ' is-review' : ''}`}>{kind}</span>
-        <span className="needs-you-item-title">{title}</span>
-        {time ? <span className="needs-you-item-time">{time}</span> : null}
-      </span>
-      {subtitle && subtitle !== title ? <span className="needs-you-item-sub">{subtitle}</span> : null}
-    </button>
   );
 }
 
@@ -450,10 +425,15 @@ function NeedsYouRow({
       </div>
       {showSubject ? (
         <button type="button" className="board-open needs-you-title" {...previewProps} onClick={open}>
-          {subject}
+          {/* An ask's subject is the agent's question: its markdown, with links as text inside the button. */}
+          {isPlainAsk(row) ? <InlineMarkdown text={subject} links="text" /> : subject}
         </button>
       ) : null}
-      {showReason ? <p className="needs-you-reason">{row.reason}</p> : null}
+      {showReason ? (
+        <p className="needs-you-reason">
+          {answer?.kind === 'ask' ? <InlineMarkdown text={row.reason} /> : row.reason}
+        </p>
+      ) : null}
       {permissionDetail ? <p className="needs-you-detail">{permissionDetail}</p> : null}
       {permissionPath ? <p className="needs-you-detail">{permissionPath}</p> : null}
       {draft ? null : <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />}

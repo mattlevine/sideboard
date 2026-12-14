@@ -15,6 +15,9 @@
   --accent: #007fd4;
   --accent-dim: #0e639c;
   --accent-soft: #094771;
+  /* Chat markdown: link text and the code-span fill (.md and .md-inline). */
+  --link: #3794ff;
+  --code-bg: color-mix(in srgb, var(--bg) 80%, #000);
   --ok: #4ade80;
   --warn: #cca700;
   --blocked: #f5a524;
@@ -6313,7 +6316,7 @@ button.chat-earlier-toggle:hover {
 }
 
 .md a {
-  color: #3794ff;
+  color: var(--link);
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -6328,11 +6331,118 @@ button.chat-earlier-toggle:hover {
 .md code {
   font-family: var(--mono);
   font-size: 0.9em;
-  background: color-mix(in srgb, var(--bg) 80%, #000);
+  background: var(--code-bg);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 0.12em 0.38em;
   color: var(--text-secondary);
+}
+
+/* Chat markdown inside a label, option, or one-line brief (InlineMarkdown). Inherits the host's type. */
+.md-inline strong,
+.md-inline b {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.md-inline code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  background: var(--code-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.05em 0.34em;
+  color: var(--text-secondary);
+  /* Chat code spans are regular weight, even inside a bold label. */
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.md-inline a,
+.md-inline .md-inline-link {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md-inline a {
+  cursor: pointer;
+}
+
+.md-inline .md-inline-p + .md-inline-p,
+.md-inline .md-inline-list + .md-inline-p,
+.md-inline .md-inline-list,
+.md-inline .md-inline-li {
+  display: block;
+}
+
+.md-inline .md-inline-p + .md-inline-p,
+.md-inline .md-inline-p + .md-inline-list,
+.md-inline .md-inline-list + .md-inline-p {
+  margin-top: 0.35em;
+}
+
+.md-inline .md-inline-li {
+  position: relative;
+  padding-left: 1.1em;
+}
+
+.md-inline .md-inline-li + .md-inline-li {
+  margin-top: 0.2em;
+}
+
+.md-inline .md-inline-list > .md-inline-li::before {
+  content: '•';
+  position: absolute;
+  left: 0.2em;
+  color: var(--muted);
+}
+
+.md-inline .md-inline-ol {
+  counter-reset: md-inline-ol;
+}
+
+.md-inline .md-inline-ol > .md-inline-li {
+  counter-increment: md-inline-ol;
+  padding-left: 1.4em;
+}
+
+.md-inline .md-inline-ol > .md-inline-li::before {
+  content: counter(md-inline-ol) '.';
+  left: 0;
+}
+
+/* A one-line brief: blocks run inline, list items keep a bullet. */
+.md-inline.md-inline-flat .md-inline-p,
+.md-inline.md-inline-flat .md-inline-list,
+.md-inline.md-inline-flat .md-inline-li {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  position: static;
+}
+
+.md-inline.md-inline-flat .md-inline-list > .md-inline-li::before {
+  position: static;
+  margin-right: 0.3em;
+}
+
+/* A question body drawn by MarkdownMessage keeps the ask's own type, not chat body type. */
+.md.ask-md {
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+}
+
+.md.ask-md p,
+.md.ask-md ul,
+.md.ask-md ol {
+  margin-bottom: 0.45em;
+}
+
+.md.ask-md > :last-child {
+  margin-bottom: 0;
 }
 
 .md-codeblock {
