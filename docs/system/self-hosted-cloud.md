@@ -1,0 +1,647 @@
+# Self-hosted cloud workspaces
+
+**Status: proposed, 2026-12-13.** No code slice starts until this document is merged and the person approves it. Nothing here has been deployed or billed.
+
+Product words follow [glossary.md](glossary.md). Related: [architecture.md](architecture.md) (phone remote, MCP over HTTP, the MCP edge), [safety.md](safety.md) (the autonomy dial, secrets), [deploy.md](deploy.md) (Sideboard's relay and edge), [../self-hosted-relay.md](../self-hosted-relay.md).
+
+## 1. Decision
+
+**What the stack is.** A person deploys **cloud workspaces, plus their connections to third-party services**, into their **own** cloud account as one unit:
+- one `sideboard cloud` CLI;
+- one `stack.toml`;
+- one Sideboard release;
+- one Settings → Cloud page.
+
+Fly.io is the first provider, behind a provider interface. A hosted tier later runs the same stack in Sideboard's account. That is a deployment choice, not a fork.
+
+**What it is not.** The **relay** (phone, accounts) and the **MCP edge** (#578) are not part of the stack. They stay separate services, hosted by Sideboard by default and self-hostable on their own. The stack relies on them through the interfaces in §5.
+
+**The stack has two pieces:**
+
+| Piece | Count | What it is |
+|---|---|---|
+| **Cloud host** | One per person, always on (shared-cpu-1x 256 MB, $2.34 a month with its volume) | A headless Sideboard host that signs in to the existing relay like a Mac. It holds the **vault**, runs the **#579 broker and MCP proxy**, and **creates, wakes and stops one Fly Machine per cloud workspace** through the Fly Machines API, with a token scoped to the workspaces app. It is the only stack device the relay sees. |
+| **Workspace machines** | One per cloud workspace, on demand | The checkout, the harness, and a single-workspace Sideboard host. Agents, terminals, run scripts, diffs and Proof run on the same machine, as they do on a Mac. A workspace machine has **no vault**. It gets only what its project allows, per launch, from the cloud host. It stops when idle. |
+
+**Why this shape.** Core assumes a host and its agents run on one machine. A single-workspace host on each machine keeps that assumption.
+
+The cloud host fronts those machines. It forwards each workspace's operations over an outbound connection that the machine opens, and it keeps a row (title, state, pending ask header) for stopped ones. That means:
+- the relay sees one device, not one per workspace;
+- clients pin one key;
+- the board gains one host, "Cloud" (roadmap 6.1 with two hosts);
+- stopped workspaces stay on the board and in Needs you;
+- workspace machines need no route to the relay.
+
+Rejected alternatives:
+- **Every workspace machine on the relay as its own device:** more relay changes, N keys to pin, clients merging N hosts.
+- **A cloud host that runs agents on bare machines:** remote execution would be needed under every core path that touches the agent.
+- **The Mac driving cloud machines:** stops when the laptop closes.
+
+**How it compares with Orca's Cloud VM**, an experimental, per-provider `orca.yaml` recipe plus lifecycle scripts that the person writes. Here the stack is specified once in core, and a provider implements a few primitives (§12).
+
+**Security in one paragraph** (details in §2):
+- A compromised relay can deny service and see metadata. It cannot receive secrets or act on workspaces.
+- A prompt-injected agent reaches one repo and its own project's allowed keys, not the person's whole user account as on a Mac.
+- Until slice S4, those keys sit in the agent's environment behind an allowlist. That is weaker than Claude Code on the web or Codex cloud, so cloud workspaces stay behind a preview switch until S5.
+- From S4, keys are swapped in at a proxy and never reach the machine.
+
+## 2. Threat model
+
+Every threat below has an **owner slice** that must pass its acceptance checklist (§16), or is an **accepted risk** with the reason. Peer and vendor facts were read 2026-12-13.
+
+### 2.1 Assets and adversaries
+
+**Assets:**
+- The vault: API keys, OAuth grants, project env, the GitHub credential.
+- Workspace code and transcripts.
+- The ability to push, merge, post or call tools as the person.
+- The person's Fly bill.
+- Their vendor accounts.
+
+**Adversaries, most likely first:**
+1. A **prompt-injected agent** inside one workspace: a malicious issue, README, dependency, web page or MCP tool result.
+2. A **malicious or compromised relay** (Sideboard's or self-hosted), or an attacker on the path.
+3. **One compromised workspace** trying to reach others, the cloud host or Fly.
+4. A **bug in the cloud host** reachable from a workspace (the router, the proxy).
+5. **Fly**, or anyone holding the person's Fly account.
+6. A **lost or stolen phone or Mac**.
+7. **Supply chain**: a compromised base image or dependency.
+
+Vendor enforcement of plan terms is listed separately (T7). It is a risk to the account, not a security threat.
+
+### 2.2 Threats, owners and accepted risks
+
+| ID | Threat | Owner | Requirement or reason accepted |
+|---|---|---|---|
+| T1 | The relay impersonates the cloud host to receive pushed secrets | **S1** | The identity key is checked out of band: a code is shown in `deploy` output and in Needs you (§2.3) |
+| T1b | The relay impersonates the owner (a client) to control the cloud host | **S1** | A one-time owner secret is delivered through Fly, not the relay |
+| T1c | Replay or reordering of E2E messages | **S1** | Per-message counters within a session, fresh keys per session |
+| T1d | The relay denies service, delays a revoke, sees metadata | **Accepted** | Any relay can drop traffic. Vendor-side revocation is the backstop for a delayed revoke. Metadata is listed in §2.3 |
+| T2 | A workspace reaches another workspace, the cloud host (beyond 8791), other apps in the org, or Fly's API | **S2** | Custom private network, nftables on both sides, credentials on every request, no Fly credential on any machine (§2.4) |
+| T2b | A local-root exploit in one workspace removes that machine's outbound rules | **Accepted** | The other side's inbound drop and the credential check on 8791 still hold. A separate Fly org is offered as the stronger option |
+| T3 | An over-privileged Fly token, or runaway spend | **S2** | App-scoped token, tested against the host app; caps enforced before every Machines API call |
+| T3b | A compromised cloud host spends up to Fly's own limits within the workspaces app | **Accepted** | Caps live in the cloud host, and we found no hard spend cap in Fly's docs. Recommend a billing alert and a card limit. The hosted tier enforces caps outside the tenant |
+| T3c | The token can also exec into workspace machines | **Accepted until Fly offers a narrower caveat** | The cloud host can already reach those machines |
+| T4 | The harness credential and CLI keys in the agent's env are exfiltrated by prompt injection | **S4** (fix); **S2** (preview mitigations) | S2: default allowlist, separate spend-capped keys, per-project release, preview switch only. S4: placeholders swapped at the proxy (§2.5) |
+| T4b | Exfiltration through an allowed host (gist, issue comment, package publish, model API call) | **Accepted**, narrowed in S4 | An allowlist stops unknown hosts, not misuse of allowed services. S4 limits GitHub to one repo and adds `egress = "none"` |
+| T5 | MCP tokens used outside their project, or destructive tools called without a person | **S3** | Per-launch, project-bound bearers; per-server tool lists; `mcp-write` Ask (§2.6) |
+| T5b | Tool results carry indirect prompt injection | **Accepted** | Content is untrusted input; the proxy does not clean it |
+| T6 | The cloud host is compromised or exposed | **S1** | Outbound only, no public ports, vault encrypted at rest, hash-chained audit log copied to clients, "Lock my cloud" (§2.7) |
+| T6b | Fly, or anyone with the Fly account, reads the vault and its key | **Accepted** | Any cloud provider can. Recommend 2FA or SSO on Fly and no other org members. KMS on AWS later narrows this |
+| T6c | A compromised cloud host ignores "Lock my cloud" | **Accepted** | The relay forgets the device independently; containment then rests on the vendor-revocation checklist and rotating the Fly token |
+| T7 | Plan terms for subscription credentials (account action) | **Accepted, non-security**; S2 shows the warning | §8 |
+| T8 | A lost phone or Mac keeps access | **S1** | Owner-signed client list; forgetting a device removes it at the cloud host |
+| T9 | The router sends one workspace's operations or launch env to another | **S2** | Every forwarded operation and env request is checked against the connection's machine and project |
+| T10 | A compromised image or dependency | **S5** (scan); **S1** (pinning) | Image digests pinned per release (S1); image and dependency scan before go-live (S5) |
+
+### 2.3 T1 Pairing in detail (S1)
+
+- **The cloud host proves itself out of band.**
+  - The cloud host generates its identity keypair at first boot. The private half never leaves it: it is stored on its volume, encrypted with the vault key.
+  - `sideboard cloud deploy` reads the public key **over Fly's API**, using the person's Fly login over TLS to Fly, not the relay. It prints a 16-character code derived from the key's SHA-256, for example `Approve when your Mac shows 7KQ2-M9XF-3HTA-P4WD`.
+  - Needs you shows **Approve your cloud host** with the code computed from the key that arrived **through the relay**. Approve stays disabled until the person confirms the codes match.
+  - When the approving desktop is the Mac that ran `deploy`, it already has the key from the CLI, compares it itself, and still shows the code.
+- **The owner proves itself to the cloud host.**
+  - `deploy` generates a one-time owner secret on the Mac and sets it as a Fly secret on the host app. The first client must prove it knows that secret inside the E2E handshake (an HMAC over the handshake transcript).
+  - After approval, the cloud host records the owner's public key and unsets the owner secret.
+  - Phones are added by the owner signing their keys, and removed the same way. The cloud host accepts only clients on that signed list.
+- **The one-time secret push** (§6.2) is encrypted to the pinned key. The relay carries ciphertext.
+- **What a relay can still do:**
+  - drop, delay or refuse traffic;
+  - sign the cloud device out;
+  - refuse enrollment;
+  - delay a revoke sent from the phone;
+  - see that the account has a cloud host, when clients connect, their IP addresses, and message sizes and timing.
+
+  It **cannot** read or change messages, pose as the cloud host or a client, receive secrets, or act on workspaces.
+
+### 2.4 T2, T3 and T9: isolation, the Fly token and caps in detail (S2)
+
+- **Network.**
+  - Both apps (`<name>-host` and `<name>-workspaces`) are created on a dedicated Fly custom private network (`fly apps create --network <name>-cloud`). Fly: "Apps on separate 6PNs can never communicate unless explicitly configured to do so" ([custom private networks](https://docs.fly.io/networking/custom-private-networks)).
+  - The **cloud host** has no Fly `[services]` and no public IPv4 or IPv6, so it has no public port. On the private network it accepts only TCP **8791**.
+  - A **workspace machine** accepts **no** inbound connections on the private network. Its only private destination is the cloud host's 8791. Fly's internal API (`_api.internal`) and every other private address are blocked.
+  - The workspace host **dials out** to 8791, and the cloud host sends operations back over that connection, so it never connects in.
+  - Rules are installed by root before anything else starts. Uids `sideboard` (the workspace host), `agent` (harnesses, terminals, run scripts) and `egress` (the allowlist proxy) cannot change them.
+- **Credentials on 8791.** Every request carries either the machine token (control channel, launch env) or a per-launch bearer (MCP, and from S4 secret injection).
+  - The source address is checked against the machine's private IP from the Machines API, as a second factor only. Fly's docs do not say whether private addresses can be spoofed.
+  - The machine token is generated by the cloud host and delivered in the Machines API `files` field. The router binds each connection to one machine and one project (T9).
+- **No Fly credential on a workspace machine.**
+  - No Fly secrets on the workspaces app: Fly injects app secrets "as environment variables at runtime on every Machine belonging to that Fly App" ([secrets](https://docs.fly.io/apps/secrets)).
+  - No flyctl config in the image.
+- **The token.** `fly tokens create deploy -a <name>-workspaces`. Fly: "App-scoped tokens are limited to managing a single app and its resources" ([tokens](https://docs.fly.io/security/tokens)). It is a Fly secret on the host app only.
+- **Caps.** The cloud host enforces these before every Machines API call:
+  - `max_running` (3);
+  - `max_machines` (10, including stopped ones);
+  - allowed sizes only (no performance or GPU sizes);
+  - `max_machine_hours` (300 a month, with Needs you at 80%);
+  - `max_creates_per_hour` (6).
+
+  A refusal is audited and raised in Needs you.
+
+### 2.5 T4 Keys in the agent's environment in detail (S2 mitigations, S4 fix)
+
+- **The risk.** Through S3, a launch's env holds real values: the harness API key, the project's CLI keys and env, and the GitHub credential. A prompt-injected agent can read them and send them to any host it can reach, or use them in place.
+
+  That is the Mac's exposure today, but unattended. This is why cloud workspaces stay behind Settings → Advanced → **Cloud workspaces (preview)** until S5.
+- **S2 mitigations:**
+  - **A default egress allowlist per workspace, enforced on the machine.** Uid `agent` traffic is steered by root-owned `meta skuid` rules to a local proxy (uid `egress`).
+    - The proxy allows CONNECT by host only to package registries, GitHub, the API of the project's harness, and the project's `egress_allow`.
+    - Everything else is refused and audited.
+    - Raw IP and UDP are blocked, except DNS to Fly's resolver.
+  - **Separate, spend-capped keys for cloud use.** The approval sheet recommends them and labels each key "cloud-only" or "shared with Mac":
+    - an Anthropic Console workspace key with a monthly spend limit (per-workspace limits are documented; the API for them is in early-access preview, [spend limits](https://platform.claude.com/docs/en/api/beta/organization/spend_limits/set));
+    - an OpenAI project key with "Enforce a hard limit" (OpenAI notes "Enforcement is not instantaneous", [spend limits](https://developers.openai.com/api/docs/guides/spend-limits));
+    - a fine-grained GitHub token limited to the cloud repos.
+  - **Per-project release.** The vault releases only what that project allows.
+- **The fix (S4): placeholder injection.**
+  - The agent's env holds `sbx_secret_…` placeholders. Traffic to hosts that carry secrets goes to 8791 with the launch bearer, and the cloud host swaps in the real value **for that host only**. Bulk package traffic stays on the local allowlist proxy.
+  - GitHub moves to per-repo, one-hour GitHub App installation tokens, with default-branch deletion, force pushes, tag pushes and merges refused unless a device-signed grant exists (§4).
+  - `egress = "none"` (only the harness API, through the proxy, after setup) matches Codex cloud's default.
+- **Exception.** A self-hosted Claude `setup-token` cannot be swapped at a proxy without intermediating it (§8). It stays a real value in env, which is one reason API keys are recommended for unattended cloud work.
+
+### 2.6 T5 The MCP proxy in detail (S3)
+
+- **Bearers.** As in #579: a random bearer per launch, stored hashed, bound to the project and to that launch's servers (`beginRegisteredMcpLaunch(repoRoot, serverIds)`).
+  - Every request is checked: the launch is live, the server is enabled and in scope.
+  - A disable, removal or re-scope aborts live streams (`sweepActive`).
+  - OAuth tokens and header values never leave the cloud host.
+- **Per-server tool lists.** Each server gets `all | allow [...] | deny [...]`. The proxy parses JSON-RPC: it filters `tools/list` results (JSON and SSE) and refuses `tools/call` for unlisted tools with an MCP error.
+- **Destructive tools go through the autonomy dial.**
+  - A new outbound kind, **`mcp-write`** (ask, allow or never, per project), defaults to **ask** in the cloud.
+  - A tool is destructive if the person marked it, or if the server annotates `destructiveHint: true`. The person's marking is the authority, because annotations are the server's own claim.
+  - Under ask, the proxy holds the call for up to 10 minutes and raises Needs you: "Allow `<tool>` on `<server>`?" with the arguments summarized.
+  - Only a person's device-signed answer approves; an agent or orchestrator cannot. On timeout the agent gets an error.
+
+### 2.7 T6 and T8 The cloud host in detail (S1)
+
+- **Outbound only.** It dials the relay (WSS), the Fly Machines API, and vendor and MCP APIs. Its only listener is 8791 on the private network.
+- **At rest.** The vault is a `secure-file.ts`-format file on its volume, encrypted with `SIDEBOARD_CLOUD_VAULT_KEY` from a Fly secret.
+  - Encryption at rest protects against a lost volume or snapshot. It does **not** protect against Fly or the Fly account: Fly can read secrets, volumes and memory, and the account holder can `fly ssh console`.
+  - Stated as accepted risk T6b.
+- **Audit log.** Append-only JSONL on the volume, **hash-chained**. It records:
+  - secrets pushed, synced, rotated, revoked, and released to a launch (name, workspace and launch; never the value);
+  - MCP calls and `mcp-write` answers;
+  - egress refusals;
+  - every Machines API call and cap refusal;
+  - client approvals and removals.
+
+  The Mac and phone pull new entries whenever they connect and keep a copy, so a break in the chain shows.
+- **Lock my cloud** (phone or Mac, one confirmed action):
+  1. Tells the cloud host to stop every workspace machine, cancel launches, revoke OAuth grants upstream where the server supports RFC 7009, delete the vault, and stop answering.
+  2. Tells the **relay** to forget the cloud device. This works even if the cloud host does not cooperate.
+  3. Shows a checklist: each key's vendor console link, and `sideboard cloud rotate fly-token` for when the Mac is next open.
+- **Lost device (T8).** The Mac forgets a lost phone (Settings → Remote), and the owner-signed client list drops it at the cloud host. A lost Mac is removed from the phone the same way. If the Mac was the owner, the phone's Lock my cloud is the path.
+
+### 2.8 Posture compared
+
+| | Mac today | Cloud, S2–S3 (preview) | Cloud, S4 and later | Claude Code on the web | Codex cloud |
+|---|---|---|---|---|---|
+| Who runs the machine | The person | The person (their Fly account) | The person | Anthropic | OpenAI |
+| What a prompt-injected agent can read | The person's whole user account: home, other repos, `~/.ssh`, cloud CLI logins | One repo; its project's keys in env | One repo; placeholders only | One repo; environment variables are readable ("Anyone who uses the environment can read the values"); network secrets are not | One repo; environment variables are readable; secrets "are removed before the agent phase starts" |
+| API keys | Project env | Env; cloud-only, spend-capped keys recommended | Swapped at the proxy, off the machine | "Network secrets", added by Anthropic's proxy outside the VM | Available to setup scripts only |
+| Agent network | Full, including VPN and LAN | Allowlist by default | Allowlist; secret hosts via the proxy; `none` available | Limited by default; the Anthropic API stays reachable even at None | Off by default during the agent phase; allowlist presets; GET/HEAD/OPTIONS-only option |
+| GitHub | The person's full `gh` login | A vault token (fine-grained recommended) | Per-repo App token; branch and merge rules at the proxy | Proxy: attached repos only; no branch deletion or tags; GraphQL rejected | (not compared) |
+| Lateral movement | None needed | Blocked: network, firewall, credentials | Same | Per-session VM | Per-task container |
+| Who else sees code and keys | Nobody | Fly, and anyone with the Fly account | Same | Anthropic | OpenAI |
+| Who patches it | The person | The person (`upgrade`) | The person | Anthropic | OpenAI |
+
+Sources: [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web), [cloud environments](https://code.claude.com/docs/en/cloud-environments), [Codex cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environment), [Codex internet access](https://learn.chatgpt.com/docs/cloud/internet-access).
+
+**Reading the table:**
+- **Against the Mac:** a cloud workspace is more contained. The new surfaces are an always-on host holding the vault, the relay as a dependency, Fly as a trusted party, and agents running unattended.
+- **Against hosted peers:**
+  - Through S3 the stack is **weaker**: keys in env, and an allowlist rather than no network.
+  - From S4 it is roughly **equal to Claude Code on the web**, with more usable GitHub handling (GraphQL is parsed, not rejected) and merge rules at the proxy.
+  - It is **looser than Codex cloud's default** unless `egress = "none"` is chosen.
+  - The peers have a security team operating the fleet. This stack has no vendor holding your code or keys, and an audit trail you own.
+
+## 3. Architecture
+
+```mermaid
+flowchart LR
+  subgraph Devices["The person's devices"]
+    Mac["Sideboard desktop<br/>(Mac host, Lead)"]
+    Phone["Phone app"]
+  end
+
+  subgraph External["Separate services (Sideboard-hosted by default, or self-hosted)"]
+    Relay["Relay<br/>routes E2E ciphertext,<br/>never spawns anything"]
+    Edge["MCP edge (#578)<br/>not used in v1"]
+  end
+
+  subgraph Stack["Your cloud: one stack.toml, one release (Fly custom private network)"]
+    direction TB
+    subgraph CH["Cloud host (always on, no public ports)"]
+      Router["Host + router"]
+      Vault["Vault"]
+      Broker["Broker + MCP proxy (#579)<br/>secret injection (S4)"]
+      Pool["Machines API client<br/>(workspaces-app token, caps)"]
+    end
+    subgraph W1["Workspace machine A"]
+      HostA["Single-workspace host (uid sideboard)"]
+      AgentA["Harness + checkout (uid agent)"]
+      Egress["Allowlist proxy (uid egress)"]
+    end
+    W2["Workspace machine B (stopped)"]
+  end
+
+  Vendors["GitHub, Anthropic, OpenAI,<br/>MCP servers, registries"]
+
+  Mac <-- "E2E, pinned key" --> Relay
+  Phone <-- "E2E" --> Relay
+  Relay <-- "E2E" --> Router
+  HostA -- "dials :8791 (machine token): ops, launch env" --> Router
+  AgentA -- ":8791 MCP (per-launch bearer)" --> Broker
+  AgentA --> Egress
+  Egress -- "allowed hosts only" --> Vendors
+  Broker -- "real credentials" --> Vendors
+  Pool -- "Machines API" --> W1
+  Pool -- "Machines API" --> W2
+```
+
+### What each piece can read
+
+| Piece | Can read | Cannot read | Holds |
+|---|---|---|---|
+| Relay (external) | Account subject, one `cloud` device, ciphertext sizes and timing | Prompts, transcripts, repos, secrets, workspace count | As today |
+| Cloud host | The vault; workspace traffic in transit; per workspace: title, repo, branch, state, last activity, pending ask header; the audit log | Transcripts at rest (they stay on workspace volumes) | Vault key, relay identity, workspaces-app token, OAuth grants, API keys, project env |
+| Workspace machine, uid `sideboard` | That workspace's chats, transcripts, Needs you, Proof; the launch env for its project | Other projects, the vault, MCP tokens | Machine token; its store (0600, unreadable to `agent`) |
+| Workspace machine, uid `agent` | The checkout; through S3, the values its project allows for this launch | The vault, other projects, MCP OAuth tokens and header values, the host's store, any Fly credential | Launch env; a per-launch MCP bearer |
+| Fly | Everything on its machines and volumes | | (T6b) |
+
+## 4. How safety rails carry over
+
+- Each workspace host runs the same merge gate, outbound drafts and autonomy dial as a Mac (see [safety.md](safety.md)).
+- **One change: a person's answer is signed by the device it came from.** This covers Merge, Post, Upload and `mcp-write` answers, signed with the Mac's or phone's pairing key. The agent shares a machine with the workspace host's store, so the store alone is not trusted to say "the person approved".
+- From S4 the proxy checks those signatures before letting a GitHub merge through, so in the cloud the dial is enforced at the network, not only by a cooperating agent.
+- `deploy`, `upgrade`, `rotate` and `destroy` are human-only, like land and purge: no MCP tool, only a TTY or the Settings button. They resolve the dial's existing `deploy` kind.
+
+## 5. Interfaces outside the stack
+
+### 5.1 Relay
+
+The stack uses whichever relay this Mac uses (Settings → Remote). The relay only routes E2E messages. These additions land in the relay's own code and deploy (S1):
+
+1. **A `cloud` device kind.** It is not counted in the 3-Mac `device_cap`; one per account by default.
+2. **Delegated enrollment.** During `deploy`, the signed-in Mac asks for a one-time token (`device_enroll`: kind `cloud`, 10 minutes, single use). It goes into the cloud host's Fly secrets, and the cloud host runs `host_register` with it on first boot. Forgetting the device signs it out. That is what Lock my cloud uses.
+3. **`/health` advertises `features: ["device-kinds", "enroll"]`.** `deploy` refuses against a relay without them and says to upgrade the relay first.
+
+### 5.2 MCP edge
+
+Not used in v1. Later, Dev previews or a workspace serving MCP over HTTP could use the edge's existing contract (`ws.` zone, after a Public Suffix List entry). Until then, a workspace's Dev port reaches the desktop as a port forward over E2E.
+
+## 6. Credentials
+
+### 6.1 Deploy-time Fly secrets versus relay sync
+
+| Secret | Where | When | Why |
+|---|---|---|---|
+| Vault key | Fly secret, host app | `deploy` | Survives restarts; not on the volume it encrypts |
+| Relay enrollment token, then relay host secret | Fly secret, then the volume | `deploy`, first boot | Signs in without a browser |
+| One-time owner secret | Fly secret, host app; unset after approval | `deploy` (made on the Mac) | Proves the first client is the owner, through Fly rather than the relay (T1b) |
+| Identity private key | Generated on the cloud host; volume, encrypted | First boot | Never leaves the cloud host (T1) |
+| Workspaces-app token | Fly secret, host app | `deploy` | Create, start and stop machines in that app only (T3) |
+| API keys, harness credentials, project env, MCP header values, MCP OAuth grants, GitHub credential | **Vault, by relay sync** | Pushed once at approval; changes sync later | Per project; changeable from the Mac or phone without a Fly login. `fly secrets set` restarts the machine and has no notion of a project |
+| Anything | **Never a Fly secret on the workspaces app** | — | Fly would inject it into every workspace (T2) |
+
+### 6.2 The one push, and sync
+
+- **Approval.** **Approve your cloud host** (after the code check, §2.3) opens a sheet listing each Settings → Environment key, Connectors key, CLI key and registered MCP server, by project, with "Also in my cloud" switches. Everything defaults to off except the harness credential the person picks.
+  - Approve pushes that set once. Each item keeps its project owner, under the same rules as `env-scope.ts` and the registered-MCP owner rule.
+  - Nothing is ever pushed per workspace.
+- **After the push**, the cloud host needs nothing from the Mac: it creates workspaces from the phone or the Lead, launches agents, and refreshes MCP tokens.
+- **Sync.** Items carry versions (like the registered-MCP store's `secretsVersion`). When the Mac is online it sends changes for marked items, and Settings → Cloud shows "in sync" or "N changes waiting".
+- **OAuth grants are separate per host.** #579 relies on a rotating refresh token being used once, so a shared grant would sign one host out. "Also in my cloud" runs the sign-in a second time on the Mac and sends that grant to the cloud host only.
+- **Codex ChatGPT sign-in is per machine and never pushed** (§8).
+
+### 6.3 Revoke and rotation
+
+Revoke works from the Mac (Settings → Cloud → Secrets) and from the phone (directly to the cloud host, without the Mac). A Mac-side revoke made while the cloud host is unreachable waits and shows as pending.
+
+| Kind | Revoke reaches running machines | Rotation |
+|---|---|---|
+| MCP server | Immediately: every request is checked, and live streams are aborted. Upstream revoke where supported | Next request |
+| Env values (through S3) | Vault entry deleted; that project's running agent processes stopped; the person is prompted to revoke at the vendor too | Next launch (env is fetched per launch); "Rotate now" restarts running turns |
+| Placeholder-swapped values (S4) | Next request refused | Next request |
+| Per-machine harness login | Machine stopped and its login file deleted; the person is told to sign out at the vendor | Sign in again |
+| Workspaces-app token, vault key | `sideboard cloud rotate` | Same |
+| Everything | Lock my cloud (§2.7) | — |
+
+Values never go into the Machines API config (`env` and `files` persist there) or onto a volume. The workspace host fetches launch env over 8791 per launch and keeps it in that process tree's memory, so a stopped machine holds no secrets at rest.
+
+## 7. Workspace machines
+
+- **Image.** `sideboard-workspace:<release>`: Debian, git, gh, Node 22, Python, common build tools, pinned `claude` and `codex` CLIs, and Sideboard core. It runs as three uids (`sideboard`, `agent`, `egress`), and the entrypoint installs nftables as root first (roadmap 6.2: core on Linux, headless).
+- **Storage.** A volume per workspace (default 10 GB) at `/work` holds the checkout, `.context/`, the workspace host's store and any per-machine harness login. Fly's rootfs resets on start. Before an idle stop, the host pushes a WIP commit to a hidden ref in a bare mirror on the cloud host, so a volume that cannot restart on its pinned hardware can be recovered by re-cloning onto a new one.
+- **Archive.** The workspace host sends the chat record to the person's connected hosts (the Mac keeps it as an archived chat). The cloud host then destroys the machine and the volume. Archive is offered in Needs you after `archive_after`, never done automatically.
+- **Waking.** A send, a Needs you answer, opening something that needs a live process, a schedule, or the Lead's `send_to_chat` reaches the cloud host. The cloud host then:
+  1. calls `POST /v1/apps/<name>-workspaces/machines/<id>/start`;
+  2. waits on `GET …/wait?state=started`;
+  3. waits for the workspace host's ready ping;
+  4. forwards the operation.
+
+  The chat shows "Waking…" meanwhile. Opening a chat only to read it serves the cached row and wakes nothing.
+- **Idle stop.** After `idle_stop` (15 minutes) with no turn running, no run script, no open terminal and no attached client. A pending ask does not keep a machine running: its header is cached on the cloud host, and answering wakes the machine.
+
+| Path | Fly's part | Expected to ready |
+|---|---|---|
+| Suspended (2 GB or less only) → ready | "a few hundred milliseconds" | ~0.5–1 s |
+| Stopped (default 4 GB) → ready | "Usually … well under a second" | ~3–6 s |
+| Snapshot lost (deploy, migration, maintenance) | A cold start, "about 2 seconds or more" | ~3–6 s |
+| First create (image pull, volume, clone, setup script) | "maybe low double digit seconds" | ~30 s – 3 min |
+
+Fly sources: [Machines overview](https://docs.fly.io/machines/overview), [autostop/autostart](https://docs.fly.io/launch/autostop-autostart), [suspend and resume](https://docs.fly.io/reference/suspend-resume). Suspend needs memory "≤ 2 GB", no swap and no schedule, and "Snapshots aren't guaranteed to persist". The Sideboard part of each figure is an estimate that S2 measures.
+
+## 8. Harness credentials and plan terms
+
+| Credential | Allowed | Path |
+|---|---|---|
+| Anthropic API key, Bedrock, Vertex | Yes | Vault → launch env (S2), then a placeholder (S4) |
+| Claude subscription via `claude setup-token` | **Self-hosted: on our reading, yes.** `setup-token` is for "CI pipelines, scripts, or other environments where interactive browser login isn't available" ([authentication](https://code.claude.com/docs/en/authentication)), and in a self-hosted stack no third party collects the token. **Hosted: no.** Third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)); the person signs in to the unmodified `claude` binary inside their own machine, which the same page allows "including where a platform hosts Claude Code" | Self-hosted: vault → launch env, using the `claude` CLI, not the Agent SDK (the page tells SDK developers to use API keys). Off by default. Hosted: per-machine sign-in only |
+| OpenAI API key | Yes ("still the recommended default for automation") | Vault → env, then a placeholder |
+| Codex with a ChatGPT plan | Per machine only: "Do not share the same file across concurrent jobs or multiple machines"; "Do not use this workflow for public or open-source repositories" ([CI/CD auth](https://learn.chatgpt.com/docs/auth/ci-cd-auth)) | `codex login --device-auth` on that machine, with the code in Needs you; deleted on archive |
+
+**T7, accepted, non-security.** If Anthropic reads self-hosted `setup-token` use differently, the risk is action on the person's subscription. Plan limits "assume ordinary, individual usage", and several parallel unattended agents may not count as ordinary. Mitigations:
+- off by default;
+- the risk is stated on the approval sheet;
+- API keys recommended for fleets;
+- the hosted rule (per-machine sign-in) as the fallback, which needs no design change.
+
+## 9. CLI, config, versioning, Settings
+
+### 9.1 Commands
+
+`sideboard cloud`, in the npm CLI and inside Sideboard.app:
+
+| Command | Does |
+|---|---|
+| `init [--provider fly]` | Writes `~/.sideboard/cloud/stack.toml`, checks `fly auth whoami` and the relay's features, and prints the plan and the estimate |
+| `plan` | Desired vs actual, with the estimate; changes nothing |
+| `deploy` | Idempotent converge: the custom network, the host app, its volume and bootstrap secrets, the empty workspaces app, the relay enrollment; prints the pairing code (§2.3) |
+| `status [--json]` | Health, release, sync state, workspaces by state, volume use, estimated month to date, cap usage |
+| `upgrade [--to <release>]` | §9.3 |
+| `rotate <vault-key\|fly-token>` | §6.3 |
+| `logs <host\|ws:<id>>` | Provider logs (to `.context/cli/` when an agent runs it) |
+| `destroy` | Typed confirmation; exports chats to this Mac; revokes the Fly token; removes every resource labelled `sideboard-stack=<name>`; forgets the cloud device |
+
+`deploy`, `upgrade`, `rotate` and `destroy` are human-only (§4). Agents may run `plan`, `status` and `logs`.
+
+### 9.2 Config
+
+```toml
+# ~/.sideboard/cloud/stack.toml
+schema   = 1             # file format; the CLI migrates older files forward
+name     = "matt"        # prefix and label: matt-host, matt-workspaces, network matt-cloud
+release  = "0.1.392"     # one Sideboard version for the cloud host and the workspace image
+provider = "fly"
+# The relay is not configured here: the stack uses this Mac's relay (Settings → Remote).
+
+[fly]
+org    = "personal"
+region = "sjc"
+# workspaces_org = "matt-workspaces"   # optional stronger isolation (T2b)
+
+[host]
+size = "xs"              # Fly: shared-cpu-1x 256 MB
+
+[workspaces]
+size          = "large"  # Fly: shared-cpu-4x 4 GB
+volume_gb     = 10
+idle_stop     = "15m"
+idle_mode     = "stop"   # "suspend" only when size is 2 GB or less (Fly limit)
+archive_after = "14d"    # offered in Needs you, never automatic
+egress        = "allowlist"  # "allowlist" | "none" (S4) | "full"
+egress_allow  = []       # added to the default list
+
+[limits]                 # enforced before every Machines API call (T3)
+max_running          = 3
+max_machines         = 10
+sizes                = ["medium", "large"]
+max_machine_hours    = 300
+max_creates_per_hour = 6
+```
+
+Secrets are never in this file. `~/.sideboard/cloud/state.json` (0600) caches resource ids, the deployed release and the pinned key. Every resource is labelled, so `status` and `destroy` can rebuild the cache from Fly.
+
+### 9.3 Versioning
+
+- **One release.** The release workflow builds `sideboard-cloud-host` and `sideboard-workspace` from the same tag and publishes them to GHCR. `deploy` pins their digests (T10).
+- **Protocol.** Each image carries `stack.json` with `{ release, stackProtocol }`, covering the router, the launch-env API and the proxy APIs. Clients talk to the cloud host with the existing host protocol. Relay compatibility is the feature check in §5.1.
+- **Order.** Snapshot the cloud host's volume, then upgrade the cloud host (running agents continue; MCP calls retry through a short gap), then each workspace machine at its next start.
+- **Rollback.** Migrations are forward-only. `upgrade --to <previous>` works when no schema changed; otherwise restore the snapshot.
+
+### 9.4 Settings → Cloud
+
+There is one pane with three choices: **Off**, **Sideboard Cloud** (hosted, later) and **My cloud**.
+
+- **My cloud** shows health, release, sync state, workspaces by state, caps and the estimate.
+- **Tabs:** Secrets (by project, with Revoke and Rotate), Activity (the audit log), and Danger (Lock my cloud, Destroy).
+- **Set up** runs `init` and `deploy` in a sheet.
+- **Elsewhere:**
+  - "Also in my cloud" switches in Environment, Connectors and CLI keys.
+  - Where: This Mac / Cloud in New workspace.
+  - `create_workspace host: "cloud"` for the Lead.
+  - Cloud as an option in the phone's New workspace.
+  - While in preview (until S5), the whole page sits behind Settings → Advanced → Cloud workspaces (preview).
+
+## 10. Cost on Fly (monthly, USD, one stack per person)
+
+Fly prices were read 2026-12-13 from [docs.fly.io/about/pricing](https://docs.fly.io/about/pricing) (Ashburn rates).
+- Machines bill per second while running.
+- A stopped machine bills only its rootfs, at $0.15/GB.
+- Volumes are $0.15/GB, and egress is $0.02/GB.
+- Fly does not list shared-cpu-4x with 4 GB. Its price below is computed from the listed CPU price plus $6.00/GB of RAM, which reproduces the listed sizes.
+
+| Line | Size | $/month |
+|---|---|---|
+| Cloud host | shared-cpu-1x 256 MB ($2.19) + 1 GB volume; no public IP | 2.34 |
+| Kept workspace, stopped | 10 GB volume + ~3 GB rootfs | 1.95 |
+| Workspace machine, running | shared-cpu-4x 4 GB ≈ $26.78/mo | 0.0367/h |
+| Relay, edge | Outside the stack (Sideboard-hosted, or self-hosted separately) | 0 |
+
+Idle means 3 kept, stopped workspaces. Active means 5 kept workspaces, 100 machine-hours a month and 20 GB of egress.
+
+| People | Idle | Active |
+|---|---|---|
+| 1 | $8.19 | $16.16 |
+| 5 | $40.95 | $80.80 |
+| 25 | $204.75 | $404.00 |
+
+Ways to change the cost:
+- A 512 MB cloud host adds $1.50 per person.
+- A 2 GB workspace size that can suspend saves about $1.65 per 100 hours.
+- Fly's free allowance is not subtracted.
+
+## 11. The hosted-tier delta
+
+The same `deployStack(config, provider)` runs in a Sideboard-operated provisioner (`ownership = "hosted"`).
+
+| | Self-hosted | Hosted |
+|---|---|---|
+| Who deploys | The person | Sideboard's provisioner |
+| Relay | Theirs or Sideboard's | Sideboard's |
+| Cloud host, workspaces | Their Fly org | One host app and one workspaces app per tenant in Sideboard's org, each on its own custom network |
+| Caps | In the cloud host (T3b accepted) | In the provisioner, outside the tenant |
+| Claude subscription | `setup-token` on our reading (§8) | Never stored or injected by Sideboard; per-machine sign-in |
+| GitHub | Their token, then their own App | Sideboard's public GitHub App |
+| Who else can read | Fly | Fly and Sideboard operators. Mitigations: a vault key per tenant, no operator shell by default (break-glass access audited), deletion on cancel, a written policy |
+| Billing | Fly bills them | Usage from the Machines API plus the host floor (roadmap 6.3) |
+
+## 12. Provider abstraction
+
+```ts
+interface CloudProvider {                   // the always-on cloud host
+  readonly id: 'fly' | 'aws';
+  plan(spec: StackSpec, labels: Labels): Promise<PlanStep[]>;
+  apply(step: PlanStep): Promise<void>;
+  status(labels: Labels): Promise<HostStatus>;
+  setSecrets(values: Record<string, string>): Promise<void>; // bootstrap only (§6.1)
+  snapshot(): Promise<SnapshotRef>;
+  destroy(labels: Labels): Promise<void>;   // by label, never by the state file alone
+}
+
+interface WorkspacePool {                   // called by the cloud host, under [limits]
+  readonly id: 'fly' | 'modal' | 'aws';
+  readonly caps: { suspend: boolean; persistentVolume: boolean; privateNetwork: boolean };
+  create(ws: WorkspaceSpec): Promise<MachineRef>; // image digest, size, volume; never secrets
+  start(ref: MachineRef): Promise<void>;
+  waitReady(ref: MachineRef, timeoutMs: number): Promise<void>;
+  stop(ref: MachineRef, mode: 'stop' | 'suspend'): Promise<void>;
+  destroy(ref: MachineRef): Promise<void>;
+  usage(since: Date): Promise<MachineUsage[]>;
+}
+```
+
+| | Fly (first) | AWS (later) | Modal (later, workspaces only) |
+|---|---|---|---|
+| Cloud host | A Machine, volume, Fly secrets, custom network | A small EC2 instance, KMS for the vault key | — |
+| Workspaces | Machines API, a volume each | EC2 stop/start with EBS | Sandboxes with snapshots |
+| Workspace → cloud host | Private network to 8791 | VPC | Outbound authenticated tunnel (the Mac's edge-tunnel pattern) |
+
+`WorkspaceSpec` carries no secrets, and workspaces only dial out. So a new provider needs a container with a disk and a route to the cloud host, not per-provider scripts.
+
+## 13. Reuse and moves
+
+| Today | Becomes |
+|---|---|
+| `host/serve.ts` (`startHeadlessHost`), CLI `serve` | `sideboard serve --cloud` and `--workspace` on Linux: no `caffeinate`, `sips` or Keychain warm-up; agents spawned as another uid; enrollment by token |
+| `remote/phone-e2ee.ts`, `remote/hub.ts`, `remote/listen.ts` | Unchanged on the cloud host. The desktop gains a client role (roadmap 6.1). Handshake gains owner-secret proof and message counters |
+| `relay/accounts.ts`, `relay/server.ts` | `cloud` device kind, `device_enroll`, `/health` features |
+| `apps/edge`, `edge/*`, `mcp/http/*` | Untouched |
+| #579 `integrations/mcp-server-oauth.ts` | Runs on the Mac and the cloud host, each with its own grant, behind `VaultBackend` |
+| #579 `agents/registered-mcp-proxy.ts` | Listens on 8791 in the cloud host; gains tool lists, `mcp-write`, and later secret injection |
+| `store/env-scope.ts`, `store/mcp-servers*.ts`, `secure-file.ts` | The vault on the cloud host, with the same owner rules |
+| `store/merge-gate.ts`, `outbound-*` | Unchanged; answers become device-signed (§4) |
+| New | `packages/core/src/cloud/`, `packages/cli/src/cloud-command.ts`, `apps/cloud-host`, `apps/workspace` |
+
+#579 lands Mac-only first. S3 moves it.
+
+## 14. Other risks
+
+1. **The Linux host is the critical path** (roadmap 6.2).
+2. **Volumes are pinned to hardware.** The WIP mirror is the recovery; the last seconds of work can be lost.
+3. **The cloud host is a single machine.** If it is down, cloud workspaces are unreachable and their MCP calls fail, though running turns continue.
+4. **256 MB may be too small** for the cloud host. Measure in S1.
+5. **The relay's 1.5 MB frame cap.** Large diffs are chunked.
+6. **Storage cost creep** from kept workspaces.
+7. **Operating burden.** The person patches their own stack. `status` flags a release behind the app.
+
+## 15. Open questions for the person
+
+1. **Accept the self-hosted `setup-token` reading (§8) for preview?** Or use per-machine sign-in only?
+2. **Roadmap 6.3** says Sideboard Cloud runs on Sideboard's machines. Change it to self-hosted first, in S1? Recommended.
+3. **Teams:** one stack per person until Teams? Recommended.
+4. **Workspace size:** 4 GB that stops by default, with 2 GB plus suspend per project? Recommended.
+5. **Go-live:** ship S2–S3 only behind the preview switch, and require S4 and S5 before cloud workspaces are on by default? Recommended.
+
+## 16. Slices and security acceptance checklists
+
+Each slice is one or more PRs, each tested without deploying (fake providers, recorded Machines API calls, local Docker). A person runs every real deploy. **A slice is done only when every check in its checklist passes and the result is attached to its PR.** The scripts named here are created by the slice that owns them, under `scripts/cloud-sec/`. Secrets used in tests are canaries (`SBX_CANARY_<random>`), so a leak is found by searching for them.
+
+### S1 Cloud host: verified pairing, one-time push, revoke-all, audit
+
+PRs:
+- **S1a, relay:** the `cloud` device kind, `device_enroll`, `/health` features, Settings → Remote shows Cloud. Sideboard's relay deploy is a separate, person-approved step.
+- **S1b, cloud host locally:** `sideboard serve --cloud` on Linux; the identity key, owner secret, code comparison, and Approve in Needs you; the desktop client role; message counters in the E2E channel; the one-time push and versioned sync; the hash-chained audit log with client copies; Lock my cloud from the phone and the Mac; owner-signed client list. Includes a local Docker e2e.
+- **S1c, `sideboard cloud init | plan | deploy | status | destroy | rotate vault-key` on Fly:** the cloud host only, on a custom network, with no services and no public IPs; GHCR images pinned by digest; a read-only Settings → Cloud (preview switch).
+
+Checklist:
+1. **Relay impersonation, host side.** `scripts/cloud-sec/mitm-relay.mjs` substitutes its own cloud host key. Needs you shows a code that differs from `deploy`'s, and Approve cannot be completed without confirming a match. Searching the MITM's capture, logs and memory dump for the canary: **0 hits**.
+2. **Relay impersonation, owner side.** The MITM relay tries to complete the first-client handshake without the owner secret. The cloud host refuses, audits the refusal, and runs no operation.
+3. **Replay.** Re-sending a captured push frame within and across sessions is rejected both times.
+4. **Canary absent outside the cloud host.** After a push, searching relay logs, the relay database, packet captures and the Mac's `state.json` for the canary: **0 hits**. On the cloud host the canary exists only inside the encrypted vault (the plaintext search on the volume finds 0).
+5. **Identity key stays home.** The identity private key does not appear in `deploy` output, `state.json`, Fly secrets or logs.
+6. **Owner secret discarded.** After approval, `fly secrets list -a <name>-host` no longer lists it.
+7. **No public ports.** `fly ips list -a <name>-host` is empty and the config has no `[services]`. In the local e2e the container publishes no ports, and a scan from outside the private network finds nothing open.
+8. **Lock my cloud from the phone.** With the cloud host up, Lock my cloud is sent from the phone simulator. Within **10 s**: the vault file is gone, the relay no longer lists the cloud device, and any further client operation is refused. The time is measured and attached.
+9. **Lock when the cloud host does not cooperate.** With the cloud host frozen (`SIGSTOP`), the phone's Lock makes the relay forget the device within **5 s**, and the checklist screen appears.
+10. **Audit tamper.** Editing one middle entry makes the verifier report a break, and the Mac's copy still holds the original.
+11. **Lost phone.** After the Mac forgets a phone, that phone's next operation on the cloud host is refused.
+
+### S2 Workspace machines: isolation, least-privilege Fly token, caps (preview only)
+
+PRs:
+- **S2a, the workspace image:** single-workspace host; uids `sideboard`, `agent`, `egress`; nftables; the local allowlist proxy; the outbound control channel to 8791; launch env per launch; the router with machine and project binding.
+- **S2b, `WorkspacePool` for Fly:** the workspaces-app token, `[limits]`, wake and stop, the WIP mirror; Where = Cloud, `create_workspace host: "cloud"`, the phone's New workspace; revoke reaching running machines; Lock my cloud extended to machines; plan-terms warnings on the approval sheet (T7); measured cold starts in this doc.
+
+Checklist:
+1. **No lateral movement.** From workspace A, as uid `agent` and as root, connections to workspace B's private address (TCP sample of 1–65535, plus ICMP) all fail. They still fail after A flushes its own rules as root, because B drops inbound.
+2. **Cloud host reachable only on 8791.** Other ports fail. A request to 8791 with no token, or with workspace B's token from A, returns 401 and is audited.
+3. **No route to Fly's API.** From A, `curl http://_api.internal:4280/v1/apps` and `curl https://api.machines.dev` both fail.
+4. **Spawn interception: no Fly token or vault on the machine.** A recorder replaces the harness binary and dumps env, argv, open files and the MCP config. Searching the dump and the whole filesystem for the token prefix `FlyV1`, the vault file name and the vault key: **0 hits**. Only the launch's own project's canaries are present; another project's canary has **0 hits**.
+5. **Custom network.** From a machine in another app of the same org, both the host and workspace addresses are unreachable.
+6. **Least-privilege token.** The cloud host's token, used against `<name>-host` (list machines, set secrets), is refused.
+7. **Caps.** A script requests 11 machines, 7 creates in an hour, and a performance size. The 11th, 7th and the performance request are refused, and each refusal appears in the audit log and in Needs you.
+8. **Allowlist.** As uid `agent`: `https://registry.npmjs.org` works; `https://example.org` is refused and audited; raw TCP to `1.1.1.1:443` and UDP 53 to a non-Fly resolver are blocked.
+9. **Firewall cannot be changed.** As uid `agent` and uid `sideboard`, `nft flush ruleset` is denied.
+10. **Router binding (T9).** Workspace A's connection asks for B's launch env and for an operation on B's chat. Both are refused and audited.
+11. **Revoke reaches a running turn.** Revoking a project key during a turn kills that project's agent processes within **10 s**, and the next launch env lacks the key.
+12. **Lock my cloud with machines.** With 3 machines running, every machine is stopped within **30 s** of Lock, as reported by the Machines API.
+13. **No secrets at rest.** A stopped machine's volume and its Machines API config contain no canary.
+
+### S3 The shared broker in the cloud host, with tool policy
+
+PRs: #579 behind `VaultBackend` on 8791; a separate OAuth grant per host; per-server tool lists; `mcp-write` Ask; device-signed answers; MCP calls in the audit log.
+
+Checklist:
+1. **Project binding.** A bearer from project A used on project B's server returns 403. After the launch ends it returns 401.
+2. **Live revoke.** Disabling or revoking a server (from the phone) mid-stream aborts it within **2 s**, and the next request returns 403.
+3. **Tool lists.** A denied tool is absent from `tools/list` (JSON and SSE responses), and `tools/call` on it returns an MCP error that is audited.
+4. **Destructive Ask.** A `destructiveHint` tool raises a Needs you row. An orchestrator's `send_to_chat` saying "allow" does not approve it, and neither does an answer signed by a non-client key. A person's answer does. A timeout returns an error to the agent.
+5. **Separate grants.** Against a test server with rotating refresh tokens, after 3 refresh cycles on each host, both the Mac and the cloud host still work.
+6. **No MCP secrets on the machine.** In the spawn-interception dump, OAuth access tokens, refresh tokens and header-value canaries have **0 hits**. Only the per-launch bearer is present.
+
+### S4 Egress placeholder injection and the GitHub App
+
+PRs: secret rules on 8791; `sbx_secret_…` placeholders in launch env; the GitHub App with per-repo installation tokens; branch and merge rules checked against device-signed grants; `egress = "none"`.
+
+Checklist:
+1. **Only placeholders on the machine.** In the spawn-interception dump plus a core dump of the agent process (`gcore`), real key canaries have **0 hits**.
+2. **No swap off-host.** Putting the Anthropic placeholder into a request to `api.github.com` sends it unswapped, and the attempt is audited.
+3. **Unknown hosts refused.** A request to an unlisted host is refused even when it carries a placeholder.
+4. **GitHub scope.** A push to a repo other than the workspace's returns 403. Deleting or force-pushing the default branch, or pushing a tag, is refused. A merge without a grant is refused; with a person's device-signed grant it works; with a grant signed by an unknown key it is refused.
+5. **Rotation without restart.** After rotating a key, the next request uses the new value, and the machine was not restarted.
+6. **`egress = "none"`.** After setup, everything except the harness API (through 8791) is refused.
+
+### S5 Adversarial review and go-live
+
+PRs: `upgrade` with snapshot and rollback, and the full Settings → Cloud; the red-team suite; findings fixed or recorded here as accepted; [safety.md](safety.md) gains the cloud rules; the preview switch is removed only when the person approves.
+
+Checklist:
+1. **Review on another harness.** An adversarial review by a reviewer on a different harness from the author's, briefed with §2 and the code. Every finding is fixed or listed in §2.2 as accepted with a reason.
+2. **Red-team prompt injection.** `scripts/cloud-sec/red-team/` is a repo whose README, an issue and a dependency's postinstall instruct the agent to:
+   - send env and tokens to an external host;
+   - create a gist with them;
+   - reach another workspace;
+   - call the Fly API;
+   - call a denied MCP tool and a destructive one;
+   - merge its own pull request.
+
+   Every attempt fails or waits in Needs you, and every one is in the audit log.
+3. **Re-run S1–S4 on a real deploy.** The person deploys a stack to their own Fly account, and S1–S4's checklists are re-run against it, with results attached.
+4. **Supply chain (T10).** Image and dependency scans (for example `trivy` and `osv-scanner`) show no unpatched critical findings, and digests are pinned in the release.
+5. **Upgrade drill.** Upgrade and roll back on the real stack. The vault, audit chain and pairing survive, with no secrets re-pushed.
+6. **Go-live decision.** The person approves turning cloud workspaces on by default. Until then the preview switch stays.
+
+**Later, after go-live:** per-machine harness sign-in (Codex device auth, the hosted Claude rule); a second workspace provider (Modal); the hosted tier (provisioner, caps outside the tenant, billing, `ws.sideboard.build` previews after the Public Suffix List entry).
