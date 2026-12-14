@@ -11,7 +11,7 @@ import {
   postAskPayload,
   postDraftId,
   postGate,
-  postPolicyFrom,
+  announcePolicyFrom,
   releaseOwnedLock,
   signatureBaseString,
   signHmacSha1,
@@ -153,14 +153,26 @@ test('a live owner is left alone', () => {
   });
 });
 
-test('post setting: unset asks, a worktree under the project matches, junk asks', () => {
-  const settings = { projects: { '/repo/app': { outbound: { post: 'never' } }, '/repo/b': { outbound: { post: 'allow' } } } };
-  assert.equal(postPolicyFrom(null, '/repo/app'), 'ask');
-  assert.equal(postPolicyFrom(settings, '/repo/app'), 'never');
-  assert.equal(postPolicyFrom(settings, '/repo/app/'), 'never');
-  assert.equal(postPolicyFrom(settings, '/repo/b'), 'allow');
-  assert.equal(postPolicyFrom(settings, '/repo/bb'), 'ask');
-  assert.equal(postPolicyFrom({ projects: { '/r': { outbound: { post: 'yes' } } } }, '/r'), 'ask');
+test('announce setting: unset asks, a worktree under the project matches, junk asks', () => {
+  const settings = { projects: { '/repo/app': { outbound: { announce: 'never' } }, '/repo/b': { outbound: { announce: 'allow' } } } };
+  assert.equal(announcePolicyFrom(null, '/repo/app'), 'ask');
+  assert.equal(announcePolicyFrom(settings, '/repo/app'), 'never');
+  assert.equal(announcePolicyFrom(settings, '/repo/app/'), 'never');
+  assert.equal(announcePolicyFrom(settings, '/repo/b'), 'allow');
+  assert.equal(announcePolicyFrom(settings, '/repo/bb'), 'ask');
+  assert.equal(announcePolicyFrom({ projects: { '/r': { outbound: { announce: 'yes' } } } }, '/r'), 'ask');
+});
+
+test('announce setting: X follows announce, not comment; a legacy post still counts', () => {
+  const at = (outbound) => announcePolicyFrom({ projects: { '/r': { outbound } } }, '/r');
+  // Comments allowed, X asks: X still asks.
+  assert.equal(at({ comment: 'allow' }), 'ask');
+  assert.equal(at({ comment: 'allow', announce: 'ask' }), 'ask');
+  assert.equal(at({ comment: 'ask', announce: 'allow' }), 'allow');
+  // A settings file from before the split.
+  assert.equal(at({ post: 'never' }), 'never');
+  assert.equal(at({ post: 'never', announce: 'allow' }), 'allow');
+  assert.equal(announcePolicyFrom({ defaults: { outbound: { post: 'allow' } } }, '/r'), 'allow');
 });
 
 test('post gate: ask waits for Post, allow posts, never skips', () => {

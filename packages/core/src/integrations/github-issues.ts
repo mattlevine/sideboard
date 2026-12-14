@@ -44,7 +44,7 @@ export interface GitHubIssue {
   projectsError?: string;
 }
 
-function requireGhOk(
+export function requireGhOk(
   result: { stdout: string; stderr: string; exitCode: number },
   label: string,
 ): string {

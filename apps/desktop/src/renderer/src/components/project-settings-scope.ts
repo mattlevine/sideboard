@@ -106,14 +106,15 @@ export function envPrefixSharers<T extends { name: string }>(project: T, project
   return projects.filter((p) => p !== project && projectEnvSlug(p.name.trim()) === slug);
 }
 
-/** The kinds with a control in Settings (deploy is stored but not enforced yet; comments follow post). */
-export type DialKind = Extract<OutboundKind, 'merge' | 'post' | 'image'>;
+/** The kinds with a control in Settings (deploy is stored but not enforced yet). */
+export type DialKind = Extract<OutboundKind, 'merge' | 'announce' | 'comment' | 'image'>;
 
-export const OUTBOUND_DIAL_KINDS: DialKind[] = ['merge', 'post', 'image'];
+export const OUTBOUND_DIAL_KINDS: DialKind[] = ['merge', 'announce', 'comment', 'image'];
 
 export const OUTBOUND_DIAL_LABELS: Record<DialKind, string> = {
   merge: 'Merges',
-  post: 'Posts and comments',
+  announce: 'Public posts (X)',
+  comment: 'PR, issue and ticket comments',
   image: 'Image uploads',
 };
 

@@ -25,6 +25,8 @@ import {
   samePath,
   settingsProjectPaths,
   withProjectPaths,
+  type DialKind,
+  type DialRow,
 } from './project-settings-scope';
 
 const sideboard = { name: 'sideboard', path: '/r/sideboard', addedAt: '' };
@@ -80,6 +82,7 @@ describe('envPrefixSharers', () => {
 
 describe('projectDial', () => {
   const name = (key: string) => key.split('/').pop() ?? key;
+  const rowOf = (rows: DialRow[], kind: DialKind) => rows.find((r) => r.kind === kind)!;
 
   it('reports the default when nothing is stored', () => {
     const rows = projectDial({}, '/r/app');
@@ -89,14 +92,31 @@ describe('projectDial', () => {
   });
 
   it('marks this project\'s own choices, in dial order', () => {
-    const rows = projectDial({ '/r/app': { outbound: { post: 'never', merge: 'allow' } } }, '/r/app/');
+    const rows = projectDial({ '/r/app': { outbound: { announce: 'never', comment: 'allow', merge: 'allow' } } }, '/r/app/');
     expect(rows.map((r) => [r.kind, r.policy, r.source])).toEqual([
       ['merge', 'allow', 'own'],
-      ['post', 'never', 'own'],
+      ['announce', 'never', 'own'],
+      ['comment', 'allow', 'own'],
       ['image', 'ask', 'default'],
     ]);
-    expect(projectDialSummary(rows, name)).toBe('Merges: Allow · Posts and comments: Never');
+    expect(projectDialSummary(rows, name)).toBe(
+      'Merges: Allow · Public posts (X): Never · PR, issue and ticket comments: Allow',
+    );
     expect(projectSetsDial(rows)).toBe(true);
+  });
+
+  it('reads a stored post (before the split) as both public posts and comments', () => {
+    const legacy = { '/r/app': { outbound: { post: 'never' } } } as unknown as Record<string, ProjectProfileSettings>;
+    expect(projectDial(legacy, '/r/app').map((r) => [r.kind, r.policy])).toEqual([
+      ['merge', 'ask'],
+      ['announce', 'never'],
+      ['comment', 'never'],
+      ['image', 'ask'],
+    ]);
+    // Changing one leaves the other at the old value, and post is not written back.
+    expect(withDialPatch(legacy, '/r/app', { comment: 'allow' })['/r/app']).toEqual({
+      outbound: { announce: 'never', comment: 'allow' },
+    });
   });
 
   describe('a repo nested inside another project', () => {
@@ -104,15 +124,15 @@ describe('projectDial', () => {
     const child = '/r/mono/apps/web';
 
     it('follows the parent until it has a profile of its own (as before the all-projects default)', () => {
-      const merge = projectDial(parent, child)[0];
+      const merge = rowOf(projectDial(parent, child), 'merge');
       expect(merge).toEqual({ kind: 'merge', policy: 'allow', source: 'parent', from: '/r/mono' });
       expect(projectDialSummary(projectDial(parent, child), name)).toBe('Merges: Allow (from mono)');
       const withNotes = { ...parent, [child]: { notes: 'x' } };
-      expect(projectDial(withNotes, child)[0]).toMatchObject({ policy: 'ask', source: 'default', from: null });
-      const withPost = { ...parent, [child]: { outbound: { post: 'never' } } } as typeof parent;
-      expect(projectDial(withPost, child).map((r) => r.source)).toEqual(['default', 'own', 'default']);
+      expect(rowOf(projectDial(withNotes, child), 'merge')).toMatchObject({ policy: 'ask', source: 'default', from: null });
+      const withPost = { ...parent, [child]: { outbound: { announce: 'never' } } } as typeof parent;
+      expect(projectDial(withPost, child).map((r) => r.source)).toEqual(['default', 'own', 'default', 'default']);
       // Unset kinds then follow all projects, never the parent.
-      expect(projectDial(withNotes, child, { merge: 'never' })[0]).toMatchObject({ policy: 'never', source: 'all' });
+      expect(rowOf(projectDial(withNotes, child, { merge: 'never' }), 'merge')).toMatchObject({ policy: 'never', source: 'all' });
     });
 
     it('resets to the parent\'s value only when nothing else is stored here', () => {
@@ -129,7 +149,7 @@ describe('projectDial', () => {
 
   describe('the select', () => {
     it('shows Follow while a project inherits, so picking the inherited value stores it', () => {
-      const inherited = projectDial({}, '/r/app')[2]!;
+      const inherited = rowOf(projectDial({}, '/r/app'), 'image');
       expect(dialChoice(inherited, 'own')).toBe(FOLLOW);
       expect(followLabel(inherited, name)).toBe('Follow all projects (Ask first)');
       // Picking Ask first while it already shows the inherited Ask first saves an explicit Ask ...
@@ -150,11 +170,12 @@ describe('projectDial', () => {
     });
 
     it('names the parent or all projects in Follow, and has no Follow for all projects', () => {
-      const parentRow = projectDial({ '/r/mono': { outbound: { merge: 'allow' } } }, '/r/mono/web')[0]!;
+      const parentRow = rowOf(projectDial({ '/r/mono': { outbound: { merge: 'allow' } } }, '/r/mono/web'), 'merge');
       expect(followLabel(parentRow, name)).toBe('Follow mono (Allow)');
-      expect(followLabel(projectDial({}, '/r/app', { post: 'never' })[1]!, name)).toBe('Follow all projects (Never)');
+      expect(followLabel(rowOf(projectDial({}, '/r/app', { comment: 'never' }), 'comment'), name)).toBe('Follow all projects (Never)');
       const global = allProjectsDial({ image: 'allow' });
-      expect(global.map((r) => dialChoice(r, 'all'))).toEqual(['ask', 'ask', 'allow']);
+      expect(dialChoice(rowOf(global, 'image'), 'all')).toBe('allow');
+      expect(global.filter((r) => r.kind !== 'image').every((r) => dialChoice(r, 'all') === 'ask')).toBe(true);
     });
   });
 
@@ -167,19 +188,17 @@ describe('projectDial', () => {
 
     it('applies where no project sets the kind, and names it', () => {
       const rows = projectDial({}, '/r/app', defaults);
-      expect(rows[2]).toEqual({ kind: 'image', policy: 'allow', source: 'all', from: null });
+      expect(rowOf(rows, 'image')).toEqual({ kind: 'image', policy: 'allow', source: 'all', from: null });
       expect(projectDialSummary(rows, name)).toBe('Image uploads: Allow (from all projects)');
       expect(projectSetsDial(rows)).toBe(false);
-      expect(allProjectsDial(defaults).map((r) => [r.policy, r.source])).toEqual([
-        ['ask', 'default'],
-        ['ask', 'default'],
-        ['allow', 'all'],
-      ]);
+      for (const row of allProjectsDial(defaults)) {
+        expect([row.policy, row.source]).toEqual(row.kind === 'image' ? ['allow', 'all'] : ['ask', 'default']);
+      }
     });
 
     it('loses to a project\'s own Ask, and a reset returns to it', () => {
       const asks = { '/r/app': { outbound: { image: 'ask' } } } as Record<string, ProjectProfileSettings>;
-      expect(projectDial(asks, '/r/app', defaults)[2]).toMatchObject({ policy: 'ask', source: 'own' });
+      expect(rowOf(projectDial(asks, '/r/app', defaults), 'image')).toMatchObject({ policy: 'ask', source: 'own' });
       expect(dialAfter(asks, '/r/app', { image: null }, 'image', defaults)).toMatchObject({
         policy: 'allow',
         source: 'all',
@@ -196,11 +215,13 @@ describe('projectDial', () => {
   it('matches what core enforces after every patch', () => {
     const fixtures: Array<Record<string, ProjectProfileSettings>> = [
       {},
-      { '/r/mono': { outbound: { merge: 'allow', post: 'never' } } },
+      { '/r/mono': { outbound: { merge: 'allow', announce: 'never' } } },
       { '/r/mono': { outbound: { merge: 'allow' } }, '/r/mono/apps/web': { notes: 'x' } },
       { '/r/mono': { outbound: { image: 'never' } }, '/r/mono/apps/web': { outbound: { merge: 'never' } } },
       { '/r/mono': { outbound: { image: 'allow' } }, '/r/mono/apps/web': { outbound: { image: 'ask' } } },
-      { '/r/mono/': { outbound: { post: 'allow' } } },
+      { '/r/mono/': { outbound: { comment: 'allow' } } },
+      // A settings file from before announce and comment split `post`.
+      { '/r/mono': { outbound: { post: 'never', comment: 'allow' } } } as unknown as Record<string, ProjectProfileSettings>,
     ];
     const paths = ['/r/mono', '/r/mono/apps/web', '/r/mono/apps/web/', '/r/other'];
     const patches = [{}, ...OUTBOUND_DIAL_KINDS.flatMap((kind) =>

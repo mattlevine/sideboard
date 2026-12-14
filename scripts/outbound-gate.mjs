@@ -1,7 +1,7 @@
 /**
  * The autonomy dial for the skill scripts that send something off this Mac:
- * `.claude/skills/announce-on-x/post.mjs` (post) and
- * `.claude/skills/pr-images/upload.mjs` (image).
+ * `.claude/skills/announce-on-x/post.mjs` (draft kind `post`, dial kind
+ * `announce`) and `.claude/skills/pr-images/upload.mjs` (`image`).
  *
  * Mirrors core, which these scripts cannot import:
  * - the settings path and the dial's resolution: `resolveOutboundPolicy` in
@@ -30,7 +30,7 @@ const DRAFT_ASKS = {
     header: 'Post to X',
     approve: 'Post',
     decline: "Don't post",
-    never: 'Posting is set to Never for this project',
+    never: 'Posting to X is set to Never for this project',
     declined: "The person tapped Don't post",
     doneStatus: 'posted',
     done: 'Already posted',
@@ -66,11 +66,28 @@ function appDataDir() {
 
 const trimSlash = (path) => String(path ?? '').trim().replace(/\/+$/, '');
 
+/** Kinds a legacy `post` setting still governs (core `LEGACY_POST_KINDS`). */
+const LEGACY_POST_KINDS = new Set(['announce', 'comment']);
+
+/**
+ * One kind's stored policy, or null. A scope that stores neither `announce`
+ * nor `comment` reads its legacy `post` as both; beside them, `post` is the
+ * copy core writes back for older checkouts and is ignored.
+ */
+function storedPolicy(outbound, kind) {
+  const own = outbound?.[kind];
+  if (POLICIES.has(own)) return own;
+  if (!LEGACY_POST_KINDS.has(kind) || [...LEGACY_POST_KINDS].some((k) => POLICIES.has(outbound?.[k]))) return null;
+  return POLICIES.has(outbound?.post) ? outbound.post : null;
+}
+
 /**
  * The setting for one kind, as core `resolveOutboundPolicy` resolves it: the
  * governing profile (the project's own, else the nearest stored parent's),
  * else the all-projects default (`defaults.outbound`), else ask. A project
- * with a profile of its own does not take an unset kind from its parent.
+ * with a profile of its own does not take an unset kind from its parent. A
+ * scope from before the split has only `post`, read for `announce` and
+ * `comment`.
  */
 export function outboundPolicyFrom(settings, projectPath, kind) {
   const projects = settings?.projects && typeof settings.projects === 'object' ? settings.projects : {};
@@ -84,10 +101,8 @@ export function outboundPolicyFrom(settings, projectPath, kind) {
       bestLen = stored.length;
     }
   }
-  const own = best ? projects[best]?.outbound?.[kind] : null;
-  if (POLICIES.has(own)) return own;
-  const global = settings?.defaults?.outbound?.[kind];
-  return POLICIES.has(global) ? global : 'ask';
+  const own = best ? storedPolicy(projects[best]?.outbound, kind) : null;
+  return own ?? storedPolicy(settings?.defaults?.outbound, kind) ?? 'ask';
 }
 
 let gitPathsCache = null;

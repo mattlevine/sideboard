@@ -131,8 +131,9 @@ describe('post.mjs follows the setting', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  function setPolicy(policy: string | null) {
-    const projects = policy ? { [project]: { outbound: { post: policy } } } : {};
+  function setPolicy(policy: string | null, others: Record<string, string> = {}) {
+    const outbound = { ...others, ...(policy ? { announce: policy } : {}) };
+    const projects = Object.keys(outbound).length ? { [project]: { outbound } } : {};
     writeFileSync(join(home, 'app', 'settings.json'), JSON.stringify({ projects }));
   }
 
@@ -192,6 +193,14 @@ describe('post.mjs follows the setting', () => {
     const out = run('post', '--pr', '43', '--text', 'Allowed.', '--dry-run');
     expect(out.code).toBe(0);
     expect(out.json).toMatchObject({ dryRun: true, wouldPost: 'Allowed.', policy: 'allow' });
+  });
+
+  it('follows announce, not comment: comments allowed still asks before X', () => {
+    setPolicy('ask', { comment: 'allow' });
+    const out = run('post', '--pr', '45', '--text', 'Comments are allowed, X is not.', '--dry-run');
+    expect(out.code).toBe(5);
+    setPolicy('allow', { comment: 'never' });
+    expect(run('post', '--pr', '46', '--text', 'X allowed.', '--dry-run').json).toMatchObject({ policy: 'allow' });
   });
 
   it('never records a skip and does not draft', () => {
@@ -584,7 +593,7 @@ describe('upload.mjs evidence follows the setting', () => {
   });
 });
 
-describe('PR and issue comments follow the post setting', () => {
+describe('PR, issue, and ticket comments follow the comment setting', () => {
   const COMMENT = OUTBOUND_DRAFT_ASKS.comment;
   const body = 'Fixed in 0.1.387: the Needs you row → Post now waits.';
   const gh: CommentInput = { service: 'github', target: 'acme/app#12', pr: 12, repo: 'acme/app', body: `  ${body}\n` };

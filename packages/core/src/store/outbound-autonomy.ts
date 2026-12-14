@@ -5,20 +5,34 @@ import { pickedAnswerLines } from '../plan/ask-user.js';
  * never. Set for all projects (`defaults.outbound` in app settings) and per
  * project on its profile (Settings → Projects); see `resolveOutboundPolicy`.
  *
- * `post` and `image` are enforced, by `.claude/skills/announce-on-x/post.mjs`
- * and `.claude/skills/pr-images/upload.mjs`, which read the same settings
- * file and draft files. `post` also covers PR and issue comments from the
- * `github_comment`, `linear_comment`, and `abletime_comment` tools
- * (`commentGate` in `outbound-drafts.ts`). `merge` is enforced by the worktree
- * `merge_gate` tool (`merge-gate.ts`). See `docs/system/safety.md`, "The
- * autonomy dial".
+ * - `announce`: public posts under the product's name, today the X ship note
+ *   (`.claude/skills/announce-on-x/post.mjs`). Any future public channel uses it.
+ * - `comment`: PR, issue, and ticket comments from the `github_comment`,
+ *   `linear_comment`, and `abletime_comment` tools (`commentGate` in
+ *   `outbound-drafts.ts`), review comments included.
+ * - `image`: images on a pull request (`.claude/skills/pr-images/upload.mjs`).
+ * - `merge`: the worktree `merge_gate` tool (`merge-gate.ts`).
+ * The skill scripts read the same settings file and draft files. See
+ * `docs/system/safety.md`, "The autonomy dial".
  *
  * Pure: the renderer imports this through `@sideboard/outbound-autonomy`.
  * Draft file IO is in `outbound-drafts.ts`.
  */
 
-export const OUTBOUND_KINDS = ['merge', 'post', 'deploy', 'image'] as const;
+export const OUTBOUND_KINDS = ['merge', 'announce', 'comment', 'deploy', 'image'] as const;
 export type OutboundKind = (typeof OUTBOUND_KINDS)[number];
+
+/**
+ * `post` was one setting for X posts and comments. It split into `announce`
+ * and `comment`. Reading: a scope that stores neither new kind reads its
+ * `post` as both, so nothing becomes more permissive (`storedOutboundPolicy`).
+ * Writing: the settings file still carries `post`, the strictest of the two
+ * at each scope (`withLegacyPostPolicies`), because worktrees on an older
+ * checkout run the old `post.mjs` against the same file. Stop writing it per
+ * `docs/system/safety.md` ("The autonomy dial"). `scripts/outbound-gate.mjs`
+ * (`outboundPolicyFrom`) mirrors the read.
+ */
+const LEGACY_POST_KINDS: readonly OutboundKind[] = ['announce', 'comment'];
 
 const OUTBOUND_POLICIES = ['ask', 'allow', 'never'] as const;
 export type OutboundPolicy = (typeof OUTBOUND_POLICIES)[number];
@@ -28,30 +42,36 @@ export const DEFAULT_OUTBOUND_POLICY: OutboundPolicy = 'ask';
 
 export type OutboundPolicies = Partial<Record<OutboundKind, OutboundPolicy>>;
 
-function isOutboundKind(value: unknown): value is OutboundKind {
-  return typeof value === 'string' && (OUTBOUND_KINDS as readonly string[]).includes(value);
-}
-
 export function normalizeOutboundPolicy(value: unknown): OutboundPolicy | null {
   return typeof value === 'string' && (OUTBOUND_POLICIES as readonly string[]).includes(value)
     ? (value as OutboundPolicy)
     : null;
 }
 
+/** One kind's stored policy, reading a legacy `post` for `announce` and `comment`. */
+function storedOutboundPolicy(outbound: unknown, kind: OutboundKind): OutboundPolicy | null {
+  if (!outbound || typeof outbound !== 'object' || Array.isArray(outbound)) return null;
+  const raw = outbound as Record<string, unknown>;
+  const own = normalizeOutboundPolicy(raw[kind]);
+  if (own || !LEGACY_POST_KINDS.includes(kind)) return own;
+  // `post` beside a split kind is the written-back copy, not the person's choice for this kind.
+  if (LEGACY_POST_KINDS.some((k) => normalizeOutboundPolicy(raw[k]))) return null;
+  return normalizeOutboundPolicy(raw.post);
+}
+
 /**
- * Keep only known kinds with a known policy. A project stores Ask too, so it
- * can stay Ask under a parent's or all projects' Allow. Pass `dropAsk` for the
+ * Keep only known kinds with a known policy (a legacy `post` becomes
+ * `announce` and `comment`). A project stores Ask too, so it can stay Ask
+ * under a parent's or all projects' Allow. Pass `dropAsk` for the
  * all-projects defaults, where Ask is the fallback and is not written.
  */
 export function normalizeOutboundPolicies(
   raw: unknown,
   { dropAsk = false }: { dropAsk?: boolean } = {},
 ): OutboundPolicies | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const out: OutboundPolicies = {};
-  for (const [kind, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!isOutboundKind(kind)) continue;
-    const policy = normalizeOutboundPolicy(value);
+  for (const kind of OUTBOUND_KINDS) {
+    const policy = storedOutboundPolicy(raw, kind);
     if (policy && !(dropAsk && policy === DEFAULT_OUTBOUND_POLICY)) out[kind] = policy;
   }
   return Object.keys(out).length ? out : undefined;
@@ -65,7 +85,8 @@ export function patchOutboundPolicies(
   patch: OutboundPoliciesPatch,
   options?: { dropAsk?: boolean },
 ): OutboundPolicies | undefined {
-  const next: Record<string, unknown> = { ...(current ?? {}) };
+  // Normalize first, so a legacy `post` is already split and a cleared kind stays cleared.
+  const next: Record<string, unknown> = { ...normalizeOutboundPolicies(current) };
   // Unknown kinds fall out in normalizeOutboundPolicies.
   for (const [kind, value] of Object.entries(patch)) {
     if (value == null) delete next[kind];
@@ -79,6 +100,35 @@ export function strictestOutboundPolicy(policies: readonly OutboundPolicy[]): Ou
   if (policies.includes('never')) return 'never';
   if (!policies.length || policies.includes('ask')) return 'ask';
   return 'allow';
+}
+
+/**
+ * The projects and all-projects defaults as the settings file stores them:
+ * each scope that sets `announce` or `comment` also gets `post`, the strictest
+ * of the two, so a checkout from before the split (whose `post.mjs` reads
+ * `post`) is never looser than the new setting. A project's unset kind counts
+ * as what it falls to (all projects, else Ask); all projects writes `post`
+ * only when it is not Ask, like every other kind there.
+ */
+export function withLegacyPostPolicies<P extends { outbound?: OutboundPolicies }>(
+  projects: Record<string, P>,
+  defaults: OutboundPolicies | undefined,
+): { projects: Record<string, P>; defaults: OutboundPolicies | undefined } {
+  const legacyPost = (own: OutboundPolicies | undefined, below: OutboundPolicies | undefined) =>
+    strictestOutboundPolicy(LEGACY_POST_KINDS.map((k) => own?.[k] ?? below?.[k] ?? DEFAULT_OUTBOUND_POLICY));
+  const sets = (outbound: OutboundPolicies | undefined) => LEGACY_POST_KINDS.some((k) => outbound?.[k]);
+  const withPost = (outbound: OutboundPolicies, post: OutboundPolicy) => ({ ...outbound, post }) as OutboundPolicies;
+  const out: Record<string, P> = {};
+  for (const [key, profile] of Object.entries(projects)) {
+    out[key] = sets(profile.outbound)
+      ? { ...profile, outbound: withPost(profile.outbound!, legacyPost(profile.outbound, defaults)) }
+      : profile;
+  }
+  const globalPost = legacyPost(defaults, undefined);
+  return {
+    projects: out,
+    defaults: globalPost === DEFAULT_OUTBOUND_POLICY ? defaults : withPost(defaults!, globalPost),
+  };
 }
 
 /** The key project profiles are stored under: the repo path without a trailing slash. */
@@ -131,9 +181,9 @@ export function resolveOutboundPolicy(
   kind: OutboundKind,
 ): ResolvedOutboundPolicy {
   const [key] = matchingProfileKeys(projects, repoPath);
-  const policy = key ? normalizeOutboundPolicy(projects?.[key]?.outbound?.[kind]) : null;
+  const policy = key ? storedOutboundPolicy(projects?.[key]?.outbound, kind) : null;
   if (key && policy) return { policy, source: 'project', key };
-  const global = normalizeOutboundPolicy(defaults?.[kind]);
+  const global = storedOutboundPolicy(defaults, kind);
   if (global) return { policy: global, source: 'all', key: null };
   return { policy: DEFAULT_OUTBOUND_POLICY, source: 'default', key: null };
 }
@@ -146,8 +196,11 @@ export function resolveOutboundPolicy(
  * `pr-images/upload.mjs` (image); the `merge_gate` tool prints merge's, and the
  * comment tools print comment's. The question is the exact text (the post,
  * the image caption, the merge line, or the comment), so the answer can find
- * its draft. `label` is the Needs you row's kind. A comment is a `post` under
- * the dial; its own header keeps its row apart from a post to X.
+ * its draft. `label` is the Needs you row's kind.
+ *
+ * A draft kind names what goes out, not its dial setting: `post` (a post to X)
+ * is governed by `announce`, `comment` by `comment`. `post` stays the draft
+ * kind because the phone protocol carries it.
  */
 export const OUTBOUND_DRAFT_ASKS = {
   post: { label: 'Post', header: 'Post to X', approve: 'Post', decline: "Don't post" },

@@ -26,10 +26,15 @@ const OUTBOUND_HINTS: Record<DialKind, Record<OutboundPolicy, string>> = {
     never: 'Agents never merge, even when you ask. Merge on GitHub yourself.',
     ask: 'A merge you ask for (the Merge button, or typing “merge” in the chat or its orchestrator) goes straight through. A merge an agent starts waits on Needs you with Merge and Don’t merge.',
   },
-  post: {
-    allow: 'Agents post a ship note to X after a merge, and PR and issue comments, without asking.',
-    never: 'Agents never post to X or comment on PRs and issues; they give you the text in chat instead.',
-    ask: 'The exact post or comment waits on Needs you. Nothing reaches X, GitHub, Linear, or AbleTime until you answer.',
+  announce: {
+    allow: 'Agents post a ship note to X after a merge without asking.',
+    never: 'Agents never post to X. After a merge they record a skip instead.',
+    ask: 'The exact post waits on Needs you with Post and Don’t post. Nothing reaches X until you tap Post.',
+  },
+  comment: {
+    allow: 'Agents comment on pull requests, issues, and tickets without asking.',
+    never: 'Agents never post a comment; they give you the text in chat instead.',
+    ask: 'The exact comment waits on Needs you with Post and Don’t post. Nothing reaches GitHub, Linear, or AbleTime until you tap Post.',
   },
   image: {
     allow: 'Agents add screenshots to pull requests without asking.',

@@ -84,7 +84,7 @@ export function promptAfterJoinedSteer(input: {
   agentPrompt: string;
   expandedPrompt: string;
   worktreePath: string;
-  /** Project checkout, for the post setting a merge expansion follows. */
+  /** Project checkout, for the announce setting a merge expansion follows. */
   repoPath?: string | null;
   gitForge?: GitForge | null;
 }): string {

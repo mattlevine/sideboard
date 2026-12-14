@@ -12,6 +12,12 @@ import {
   resolveGitHubIssueRepo,
   updateGitHubIssue,
 } from '../integrations/github-issues.js';
+import {
+  GITHUB_PR_WRITES,
+  parseGitHubPullNumber,
+  writeGitHubPullRequest,
+  type GitHubPrWrite,
+} from '../integrations/github-pr-comments.js';
 import { cursorIssuesUnavailableReason, listGitHubIssues } from '../integrations/issues.js';
 import { parseIssueSince } from '../integrations/issue-since.js';
 import {
@@ -77,7 +83,7 @@ async function projectOf(path: string): Promise<string> {
 }
 
 /**
- * Post a PR or issue comment through the autonomy dial (the `post` setting;
+ * Post a PR or issue comment through the autonomy dial (the `comment` setting;
  * `commentGate` in `outbound-drafts.ts`). The setting is the strictest of the
  * calling chat's project and, when `repoPath` names one, the destination's
  * project, so Never on the destination wins over the caller's Allow. Allow
@@ -99,7 +105,7 @@ export async function postCommentThroughGate(
   const destination = opts.repoPath?.trim() || (projects.length ? '' : process.cwd());
   if (destination) projects.push(await projectOf(destination));
   const settings = opts.settings ?? loadAppSettings();
-  const policy = strictestOutboundPolicy(projects.map((project) => resolveProjectOutboundPolicy('post', project, settings)));
+  const policy = strictestOutboundPolicy(projects.map((project) => resolveProjectOutboundPolicy('comment', project, settings)));
   const gate = commentGate({ policy, comment, worktreePath: thread?.worktreePath, home: opts.home });
   if (gate.action !== 'send') return text({ posted: false, ...gate, next: COMMENT_NEXT[gate.action] });
   let sent: unknown;
@@ -111,6 +117,32 @@ export async function postCommentThroughGate(
   }
   if (gate.draft) finishCommentSend(gate.draft, true, opts.home);
   return text(sent);
+}
+
+/**
+ * `github_comment`: an issue comment, or with `review` a PR comment or
+ * review, always through the comment setting (`postCommentThroughGate`). A
+ * review's kind is part of its target, so its draft and answer never stand in
+ * for a plain comment with the same text.
+ */
+export async function postGitHubComment(
+  { id, body, review, repoPath }: { id: string; body: string; review?: GitHubPrWrite; repoPath?: string },
+  opts: Parameters<typeof postCommentThroughGate>[2] = {},
+) {
+  try {
+    const blocked = await cursorIssueBlock(repoPath);
+    if (blocked) throw new Error(blocked);
+    const number = review ? parseGitHubPullNumber(id) : parseGitHubIssueNumber(id);
+    const { slug } = await resolveGitHubIssueRepo(repoPath);
+    const what = review && review !== 'comment' ? ` (${GITHUB_PR_WRITES[review].label})` : '';
+    return await postCommentThroughGate(
+      { service: 'github', target: `${slug ?? ''}#${number}${what}`, pr: number, repo: slug ?? '', body },
+      () => (review ? writeGitHubPullRequest({ id, body, review }, { repoPath }) : commentGitHubIssue({ id, body }, { repoPath })),
+      { repoPath, ...opts },
+    );
+  } catch (err) {
+    return fail(err);
+  }
 }
 
 const repoPathSchema = z
@@ -248,23 +280,18 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_comment',
-    'Add a markdown comment on a GitHub issue (#123 or URL). Uses Account gh. ' + REVIEW_WRITE_RULE,
-    { id: z.string(), body: z.string(), repoPath: repoPathSchema },
-    async ({ id, body, repoPath }) => {
-      try {
-        const blocked = await cursorIssueBlock(repoPath);
-        if (blocked) throw new Error(blocked);
-        const number = parseGitHubIssueNumber(id);
-        const { slug } = await resolveGitHubIssueRepo(repoPath);
-        return await postCommentThroughGate(
-          { service: 'github', target: `${slug ?? ''}#${number}`, pr: number, repo: slug ?? '', body },
-          () => commentGitHubIssue({ id, body }, { repoPath }),
-          { repoPath },
-        );
-      } catch (err) {
-        return fail(err);
-      }
+    'Add a markdown comment on a GitHub issue (#123 or URL), or on a pull request with review: comment (a PR comment), approve, or request_changes (a submitted review). Uses Account gh and follows the project\'s comment setting. Post PR comments and reviews only through this tool, never shell `gh pr comment` / `gh pr review`. ' +
+      REVIEW_WRITE_RULE,
+    {
+      id: z.string(),
+      body: z.string(),
+      review: z
+        .enum(['comment', 'approve', 'request_changes'])
+        .optional()
+        .describe('On a pull request (#12 or its URL): comment, approve, or request_changes. Omit for an issue comment.'),
+      repoPath: repoPathSchema,
     },
+    async (input) => postGitHubComment(input),
   );
 
   const relationInputSchema = z.object({
