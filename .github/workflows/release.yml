@@ -226,3 +226,29 @@ jobs:
           TIGRIS_ACCESS_KEY_ID: ${{ secrets.TIGRIS_ACCESS_KEY_ID }}
           TIGRIS_SECRET_ACCESS_KEY: ${{ secrets.TIGRIS_SECRET_ACCESS_KEY }}
         run: bash scripts/publish-tigris.sh "$RUNNER_TEMP/sideboard-release"
+
+  # The self-hosted cloud host image (docs/system/self-hosted-cloud.md §9.3).
+  # Built from the same tag, pushed to GHCR, and pinned by digest by
+  # `sideboard cloud deploy`. Independent of the desktop and npm jobs: a failure
+  # here never blocks them. The image must be public for deploy to resolve it
+  # anonymously (set the package's visibility once in GitHub).
+  release-cloud-host-image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build and push
+        id: push
+        run: |
+          set -euo pipefail
+          owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          version="${GITHUB_REF_NAME#v}"
+          image="ghcr.io/${owner}/sideboard-cloud-host:${version}"
+          docker build -f apps/cloud-host/Dockerfile -t "$image" .
+          docker push "$image"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$image")"
+          echo "Cloud host image: ${digest}" >> "$GITHUB_STEP_SUMMARY"

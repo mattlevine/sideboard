@@ -40,6 +40,7 @@ import {
 } from '@sideboard-ai/core';
 import { registerHistoryCommand } from './history-command.js';
 import { registerReplayCommand } from './replay-command.js';
+import { registerCloudCommand } from './cloud-command.js';
 
 const VERSION = '0.1.0';
 
@@ -1118,7 +1119,7 @@ async function main(): Promise<void> {
       console.log(JSON.stringify(result, null, 2));
     });
 
-  for (const register of [registerHistoryCommand, registerReplayCommand]) register(program);
+  for (const register of [registerHistoryCommand, registerReplayCommand, registerCloudCommand]) register(program);
   await program.parseAsync(process.argv);
 }
 

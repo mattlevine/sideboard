@@ -405,6 +405,12 @@ export interface AdvancedAppSettings {
    */
   cowboyMode?: boolean;
   /**
+   * Cloud workspaces (preview): shows Settings → Cloud (docs/system/self-hosted-cloud.md §9.4).
+   * Hidden: no control sets it until S2's isolation checks pass on the Fly fixture
+   * and the person approves. Off by default.
+   */
+  cloudWorkspacesPreview?: boolean;
+  /**
    * Queue an information-only note on the parent orchestrator when CI on a
    * live workspace PR starts failing, or GitHub requests the viewer's review.
    * Default off. The desktop host must be running (same as automations).
@@ -949,6 +955,9 @@ function normalizeAdvanced(raw: unknown): AdvancedAppSettings {
   }
   if (typeof source.cowboyMode === 'boolean') {
     out.cowboyMode = source.cowboyMode;
+  }
+  if (typeof source.cloudWorkspacesPreview === 'boolean') {
+    out.cloudWorkspacesPreview = source.cloudWorkspacesPreview;
   }
   if (typeof source.wakeOrchestratorOnGithubEdges === 'boolean') {
     out.wakeOrchestratorOnGithubEdges = source.wakeOrchestratorOnGithubEdges;

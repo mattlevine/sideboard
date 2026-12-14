@@ -1,6 +1,6 @@
 import type { RemoteAccountMac } from '../relay/account-login.js';
 import type { CloudHostRow } from '../relay/cloud-protocol.js';
-import type { CloudCandidate, MacCloudStatus } from '../cloud/mac-agent.js';
+import type { CloudCandidate, CloudStackView, MacCloudStatus } from '../cloud/mac-agent.js';
 import type { PublicAppSettings } from '../store/app-settings.js';
 
 /** Macs registered on the signed-in relay account. */
@@ -24,6 +24,8 @@ export interface RemoteAccountIpc {
   /** Pushed secrets (names) and the state of any revoke: three states, never merged. */
   listCloudSecrets(): Promise<{ id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null }[]>;
   revokeCloudSecret(id: string, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
+  /** Settings → Cloud (read-only, behind the hidden preview switch). Null when there is no stack.toml. */
+  getCloudStack(): Promise<CloudStackView | null>;
   /** Lock my cloud: two results, never merged. */
   lockMyCloud(): Promise<MacCloudStatus['lock']>;
 }

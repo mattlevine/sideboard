@@ -10,6 +10,8 @@ import { lockResultText, revokeState, type LockResult, type RevokeState } from '
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
+import { readStackConfig } from './stack-config.js';
+import { pairingCode } from './keys.js';
 
 /**
  * The desktop's client role for the cloud host (docs/system/self-hosted-cloud.md
@@ -22,6 +24,40 @@ import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, upda
  *   by version, adds phones, and runs Lock my cloud.
  * Values go only to the cloud host inside the E2E session; the renderer sees names.
  */
+
+/** Settings → Cloud (read-only): the stack, as stack.toml and state.json describe it. Never a secret. */
+export type CloudStackView = {
+  name: string;
+  release: string;
+  org: string;
+  region: string;
+  hostSize: string;
+  image: string | null;
+  code: string | null;
+  approved: boolean;
+  ownerSecret: 'set' | 'consumed' | 'none';
+  secretsInCloud: number;
+  limits: { maxRunning: number; maxMachines: number; maxMachineHours: number };
+};
+
+export function cloudStackView(dir = macCloudDir()): CloudStackView | null {
+  const config = readStackConfig(dir);
+  if (!config) return null;
+  const state = readMacCloudState(dir);
+  return {
+    name: config.name,
+    release: config.release,
+    org: config.fly.org,
+    region: config.fly.region,
+    hostSize: config.host.size,
+    image: typeof state.stack?.image === 'string' ? state.stack.image : null,
+    code: state.execKey ? pairingCode(state.execKey) : null,
+    approved: Boolean(state.ownerBound),
+    ownerSecret: state.ownerSecretState ?? 'none',
+    secretsInCloud: Object.keys((state.stack?.pushed ?? {}) as Record<string, unknown>).length,
+    limits: { maxRunning: config.limits.maxRunning, maxMachines: config.limits.maxMachines, maxMachineHours: config.limits.maxMachineHours },
+  };
+}
 
 export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean };
 
@@ -129,6 +165,8 @@ export class MacCloudAgent {
           this.mismatch = true;
           this.relayKey = event.relayKey;
         }
+        // The host restarted (an unset secret, a rotation, an upgrade): resume on our own.
+        if (event.kind === 'host-online' && event.online) void this.reconnect();
         this.changed();
       },
     });
@@ -146,6 +184,30 @@ export class MacCloudAgent {
       this.error = err instanceof Error ? err.message : String(err);
     }
     this.changed();
+  }
+
+  private reconnecting = false;
+
+  private async reconnect(): Promise<void> {
+    const client = this.client;
+    if (!client || client.role || this.reconnecting || this.mismatch) return;
+    this.reconnecting = true;
+    try {
+      const state = readMacCloudState(this.dir);
+      if (state.ownerBound) {
+        await resumeSession(client);
+        await this.syncSecrets();
+      } else {
+        await client.openSession();
+        this.relayKey = client.hostKey;
+      }
+      this.error = null;
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.reconnecting = false;
+      this.changed();
+    }
   }
 
   stop(): void {
@@ -211,6 +273,7 @@ export class MacCloudAgent {
       return { ok: false, message: result.message };
     }
     this.recordPushed(refs, result.stored);
+    updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir);
     this.changed();
     return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.` };
   }

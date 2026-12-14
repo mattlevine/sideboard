@@ -1035,6 +1035,28 @@ Where it lives and what the code decided, so later slices build on the same thin
 - **Checks 25–34** are §19.1's (#598). S1b runs 25–33 (`cloud-journal.test.ts`, `cloud-ops.test.ts`, `cloud-contract.test.ts`, `approvals.test.ts`); S1a runs 34 (`relay/cloud-evidence.test.ts`) and the relay half of 31. Two are partial: **31**, because no released S1 client library exists yet, so the previous-release peers are played in-tree (no `caps`, no `features`); **33**, because the phone has no push in S1, so its outbox holds only signed answers.
 - **The checks.** `node scripts/cloud-sec/checks.mjs` runs every test tagged `(check N)` and prints the table for a PR; `scripts/cloud-sec/e2e.sh` adds the Docker run (CI job `cloud-sec`). The in-process checks freeze the host with a test hook that buffers relay messages, as SIGSTOP does to a live socket; the Docker run uses a real SIGSTOP. The "phone simulator" is the phone's own client library running under Node. Checks 5, 6, 8, 9, 19 and 22 have a Fly half (deploy output, Fly secrets, exec, `fly ips`, the CLI unset) that S1c owns.
 
+#### S1c, as built (`sideboard cloud` on Fly)
+
+- **Fly without flyctl.** `packages/core/src/cloud/fly/fly-http.ts` calls the Machines API (`https://api.machines.dev`, OpenAPI read 2026-12-14) with the person's own token: `FLY_API_TOKEN`, or `fly auth token`. The shapes it relies on:
+  - `POST /v1/apps {name, org_slug, network}` puts the app on its custom network;
+  - secrets are `POST /v1/apps/{app}/secrets {values}` (a null value unsets) and return a version;
+  - **a running machine sees new or removed secrets only after an update with `min_secrets_version`**, so "restart" is an update with the machine's own config, and `deploy`, the unset and the rotation each pass the version they got;
+  - exec is `POST …/machines/{id}/exec {command}`;
+  - IPs are `GET /v1/apps/{app}/ip_assignments`;
+  - the identity check is `GET /v1/tokens/current` (orgs only; Fly returns no email there).
+  Every command runs against `testing/fake-fly.ts` (whose machines are real in-process cloud hosts) or recorded responses; none was run against a real account.
+- **The cloud host only.** S1c creates `<name>-host` on `<name>-cloud`, its 1 GB volume (`auto_backup_enabled: false`, `snapshot_retention: 1`), its secrets and one machine (shared-cpu-1x 256 MB, `restart: always`, no `services` key, no IPs). The empty workspaces app listed in §9.1 is created with S2, with its token.
+- **The image.** The release workflow's `release-cloud-host-image` job pushes `ghcr.io/<owner>/sideboard-cloud-host:<version>`; `deploy` resolves that tag to a digest through the registry API and refuses an image it cannot pin. The package must be public for that.
+- **The unset waits for the whole approval.** The relay commit is still the point before which the secret is never unset. The desktop also records `approvedAt` when it has finished binding, attesting and the one push, and the CLI unsets the secret and restarts the host only after that, so the restart never cuts the approval short. If the desktop stops mid-approval, the CLI unsets 2 minutes after the commit anyway. `status` finishes an unset the CLI did not get to.
+- **`rotate vault-key`.** Fly secrets are write-only and the Mac never keeps the vault key, so rotation goes through the host:
+  1. set `SIDEBOARD_CLOUD_VAULT_KEY_NEXT` and update the machine;
+  2. the host re-encrypts its sealed files with it and writes `vault-key-id` (a truncated hash);
+  3. the CLI reads that id through exec;
+  4. it sets the vault key to the new value, unsets `NEXT` and updates the machine again.
+  The old key then exists nowhere, so vault copies in older host snapshots cannot be read. `rotate fly-token` comes with the workspaces-app token in S2. Fly documents no REST route for revoking a token (only `fly tokens revoke`), which S2 has to settle.
+- **Human-only.** `deploy`, `rotate` and `destroy` refuse to run without a terminal; `destroy` asks for the typed stack name.
+- **Settings → Cloud (read-only).** Shown only when `advanced.cloudWorkspacesPreview` is true. Nothing in the app sets it: the switch stays hidden until S2's isolation and token checks pass on the fixture and the person approves.
+
 ### S2 Workspace machines: isolation, least-privilege Fly token, caps (preview only)
 
 PRs:

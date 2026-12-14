@@ -59,6 +59,7 @@ import {
   type EnvKeyState,
 } from './project-settings-scope';
 import { ProjectsSettings, ProjectsSettingsNav } from './ProjectsSettings';
+import { CloudSettings } from './CloudSettings';
 import { createSettingsReadGuard } from './settings-read-guard';
 
 export type SettingsNavId =
@@ -67,6 +68,7 @@ export type SettingsNavId =
   | 'git'
   | 'issues'
   | 'remote'
+  | 'cloud'
   | 'collaboration'
   | 'connectors'
   | 'environment'
@@ -78,6 +80,7 @@ const SETTINGS_NAV_TITLES: Record<Exclude<SettingsNavId, 'agents'>, string> = {
   git: 'Git',
   issues: 'Issues',
   remote: 'Remote',
+  cloud: 'Cloud',
   collaboration: 'Collaboration',
   connectors: 'Connectors',
   environment: 'Environment',
@@ -811,6 +814,7 @@ export function SettingsModal({
               [
                 ['issues', 'Issues'],
                 ['remote', 'Remote'],
+                ...(settings.advanced?.cloudWorkspacesPreview ? ([['cloud', 'Cloud']] as const) : []),
                 ['collaboration', 'Collaboration'],
                 ['connectors', 'Connectors'],
                 ['environment', 'Environment'],
@@ -900,6 +904,8 @@ export function SettingsModal({
                 setError={setError}
               />
             )}
+
+            {nav === 'cloud' && settings.advanced?.cloudWorkspacesPreview ? <CloudSettings /> : null}
 
             {nav === 'collaboration' && (
               <CollaborationSettings busy={busy} setBusy={setBusy} setError={setError} />
