@@ -191,7 +191,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <td>macOS (Apple Silicon)</td>
 </tr>
 </tbody></table>
-<p>Where it runs: Orca is local by default, with SSH or your own VPS. Sideboard runs on the Mac.</p>
+<p>Where it runs: Orca is local by default. It can also run agents on an SSH host or a remote Orca server, and, in an experimental Cloud VM (<code>Settings → Experimental</code>), in a disposable environment per workspace on your own cloud account: Vercel Sandbox, Fly, Modal, an SSH host, or local Docker. An <code>orca.yaml</code> recipe and its lifecycle scripts define it. Orca does not host any of it. Sideboard runs on the Mac.</p>
 <p>Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when a lead agent should orchestrate every harness and the limit is your attention.</p>
 <h2 id="vs-superset">vs Paradev (formerly Superset)</h2>
 <p><a href="https://paradev.com">Paradev</a> is the product formerly called Superset (<a href="https://github.com/superset-sh/superset">superset-sh/superset</a>). It is the same shape as Sideboard: a task gets its own git worktree, and many CLI harnesses run there. The hosted MCP is still <code>https://api.superset.sh/mcp</code> (<a href="https://docs.paradev.com/mcp-server">Paradev MCP server</a>).</p>
@@ -244,6 +244,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <li>Conductor Cloud shutdown withdrawn, November 13, 2026: <a href="https://www.conductor.build/changelog/0.94.2-conductor-is-back">changelog 0.94.2</a>.</li>
 <li>Conductor iOS remote control of local workspaces, October 23, 2026: <a href="https://www.conductor.build/changelog/0.92.0-remote-control">changelog 0.92.0</a>, <a href="https://www.conductor.build/docs/reference/remote-control">Remote control</a>.</li>
 <li>Orca orchestration CLI: <a href="https://orca.dev/docs/cli/orchestration">Orchestration</a>.</li>
+<li>Orca local, SSH, remote server, and the experimental Cloud VM (read 2026-12-13): <a href="https://github.com/stablyai/orca/blob/main/docs/site/content/docs/ways-to-run.mdx">Ways to run</a>.</li>
 <li>Paradev (formerly Superset) hosted MCP: <a href="https://docs.paradev.com/mcp-server">MCP server</a>.</li>
 <li>Codex on a connected computer: <a href="https://learn.chatgpt.com/docs/remote-connections">Remote connections</a>.</li>
 <li>Claude Code Remote Control: <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>.</li>
