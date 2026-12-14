@@ -2,7 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../types/thread.js';
 import { buildFleet } from '../orchestrator/fleet.js';
 import { buildOrgTree, flattenOrgTree, MAX_ORCHESTRATOR_DEPTH } from '../orchestrator/org-tree.js';
-import { createOrchestratorChat, fleetJson, sendToChatOwnedBy, type OrgToolDeps } from './org-tools.js';
+import { chatAncestors } from './merge-gate-tool.js';
+import {
+  createOrchestratorChat,
+  fleetJson,
+  sendToChatOwnedBy,
+  sendToChatOwnership,
+  takeOverFromArchived,
+  type OrgToolDeps,
+} from './org-tools.js';
 
 let n = 0;
 function row(id: string, over: Partial<Thread> = {}): Thread {
@@ -62,6 +70,55 @@ describe('fleetJson (list_org)', () => {
     expect(json[0]).not.toHaveProperty('reportsTo');
     expect(json[0]!.rollup).toMatchObject({ workspaces: 1, orchestrators: 1, urgency: 'running' });
     expect(json[1]).toMatchObject({ reportsTo: 'm', depth: 1, you: true, name: 'Notes orchestrator' });
+  });
+});
+
+describe('takeOverFromArchived (send_to_chat)', () => {
+  /** Apply the parent writes to the rows, as updateThread does on disk. */
+  const takeOver = (threads: Thread[], caller: string, target: string) => {
+    const moved: string[] = [];
+    const from = takeOverFromArchived(threads, caller, target, (id, patch) => {
+      moved.push(id);
+      Object.assign(threads.find((t) => t.id === id)!, patch);
+    });
+    return { from, moved };
+  };
+
+  it('a live orchestrator that sends to an archived run’s checkout becomes its owner, with that checkout’s other chats', () => {
+    const threads = [
+      row('old', { title: 'Self-improvement', status: 'archived' }),
+      row('lead', { title: 'Self-improvement' }),
+      ws('w570', 'old'),
+      ws('w570-tab', 'old', { worktreePath: '/wt/w570' }),
+      ws('w568', 'old'),
+    ];
+    const { from, moved } = takeOver(threads, 'lead', 'w570');
+    expect(from).toEqual({ id: 'old', title: 'Self-improvement orchestrator' });
+    expect(moved).toEqual(['w570', 'w570-tab']);
+    // The merge gate's ancestors now reach the orchestrator that took it over; the untouched checkout stays.
+    const find = (id: string) => threads.find((t) => t.id === id) ?? null;
+    expect(chatAncestors(find('w570')!, find)).toContain('lead');
+    expect(chatAncestors(find('w568')!, find)).not.toContain('lead');
+    expect(sendToChatOwnership(threads, 'lead', false, 'w570')).toEqual({});
+  });
+
+  it('leaves a live owner’s workspace, an unowned one, and a caller that is no orchestrator alone', () => {
+    const threads = [row('a', { title: 'Phone sync' }), row('b'), ws('wa', 'a'), ws('loose', ''), row('old', { status: 'archived' }), ws('wo', 'old')];
+    expect(takeOver(threads, 'b', 'wa')).toEqual({ from: null, moved: [] });
+    expect(takeOver(threads, 'b', 'loose')).toEqual({ from: null, moved: [] });
+    expect(takeOver(threads, 'wa', 'wo')).toEqual({ from: null, moved: [] });
+    expect(takeOver(threads, undefined as unknown as string, 'wo')).toEqual({ from: null, moved: [] });
+    expect(sendToChatOwnedBy(threads, 'b', 'wa')).toMatchObject({ id: 'a' });
+  });
+
+  it('an archived run with a live quota continuation is still owned by that continuation', () => {
+    const threads = [
+      row('m', { status: 'archived', quotaContinuationIds: ['m2'] }),
+      row('m2', { parentThreadId: 'm', quotaContinuedFromId: 'm' }),
+      row('other'),
+      ws('w', 'm'),
+    ];
+    expect(takeOver(threads, 'other', 'w')).toEqual({ from: null, moved: [] });
   });
 });
 

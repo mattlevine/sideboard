@@ -14,13 +14,17 @@
  * Merge button (`apps/desktop/src/main/person-send-ipc.ts`), and the phone
  * (`runPhonePrompt` in `remote/listen.ts`). Never from `Orchestrator.send`,
  * so an orchestrator's `ask_git merge` or `send_to_chat` grants nothing. A
- * grant lasts `MERGE_GRANT_MS` and covers:
+ * grant lasts `MERGE_GRANT_MS` (a named PR merges once, so a grant that names
+ * PRs is spent when they merge) and covers:
  * - the chat it was typed in (a bare "merge": that chat's own PR; or the PRs it names);
- * - chats under it (an orchestrator's workers, and its quota continuations count
- *   as the same orchestrator): with no number, each worker's PR that is ready
- *   (not a draft, no failing check);
+ * - chats under it (an orchestrator's workers, checkouts it took over from an
+ *   archived orchestrator, and its quota continuations count as the same
+ *   orchestrator): with no number, each worker's PR with no failing check that
+ *   is either out of draft or a draft whose CI is all green;
  * - any chat in the same project, for a PR it names by number. A Global
  *   orchestrator has no project, so its numbers cover the workers under it.
+ *
+ * A Don't merge the person tapped on a PR after the grant still refuses it.
  *
  * An embedded MCP App's messages use their own IPC and grant nothing.
  */
@@ -28,16 +32,13 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { canonicalizeRepoPath, getPrCiChecks, getPrDetails } from '../git/worktree.js';
+import { canonicalizeRepoPath } from '../git/worktree.js';
 import { isPlanQuestionAnswersMessage, pickedAnswerLines } from '../plan/ask-user.js';
 import { mergeBaseTip, mergePatchId } from './merge-patch.js';
 import { GLOBAL_WORKSPACE_ID } from './orchestrator-thread.js';
-import type { PrCheckRun } from '../types/thread.js';
 import {
   OUTBOUND_DRAFT_ASKS,
   outboundDraftAnswer,
-  type MergeChecks,
-  type MergeDraftFacts,
   type OutboundPolicy,
   type PostDraftAskQuestion,
 } from './outbound-autonomy.js';
@@ -48,9 +49,12 @@ import {
   writePrivateJson,
   type MergeDraft,
 } from './outbound-drafts.js';
+import type { MergePr } from './merge-pr.js';
 
-/** How long "merge" from the person stays an answer: long enough to wait out CI, short enough to mean this request. */
-const MERGE_GRANT_MS = 60 * 60 * 1000;
+export { fetchMergePr, type MergePr } from './merge-pr.js';
+
+/** How long "merge" from the person stays an answer: long enough for review, fixes, and CI; short enough to mean today's request. */
+export const MERGE_GRANT_MS = 24 * 60 * 60 * 1000;
 
 export interface MergeGrant {
   /** The chat the person typed in, or whose Merge button they clicked. */
@@ -59,13 +63,15 @@ export interface MergeGrant {
   repoPath: string | null;
   /** PR numbers the person named. Empty: that chat's PR, or its workers' ready PRs. */
   prs: number[];
+  /** When the person asked. Older grants lack it: `expiresAt` minus the grant length then. */
+  grantedAt?: string;
   expiresAt: string;
 }
 
 // ── What the person said ───────────────────────────────────────────────────
 
-/** Words that may come before the verb in an instruction: "ok merge", "go ahead and merge", "can you merge". */
-const LEAD = /^(?:(?:ok(?:ay)?|yes|please|then|go ahead and|can you|you can)[\s,]+)*/i;
+/** Words that may come before the verb in an instruction: "ok merge", "go ahead and merge", "you can just merge". */
+const LEAD = /^(?:(?:ok(?:ay)?|yes|please|then|just|go ahead and|can you|you can)[\s,]+)*/i;
 /** A list of PR numbers: "547", "#12", "547, 548", "547 and 548". */
 const NUMBER_LIST = String.raw`#?\d{1,6}(?:\s*(?:,|and|&)\s*#?\d{1,6})*`;
 /** What may follow the verb: a pull request, a number list, a PR link, or a pronoun. */
@@ -96,8 +102,8 @@ function namedPrs(instruction: string): number[] {
 /**
  * Whether the person's message asks to merge, and which PRs it names. Null
  * when it does not ask. "merge" counts only as an instruction: at the start of
- * a clause, after at most ok / yes / please / then / go ahead and / can you /
- * you can, followed by nothing, a pull request, PR numbers, a link, a
+ * a clause, after at most ok / yes / please / then / just / go ahead and /
+ * can you / you can, followed by nothing, a pull request, PR numbers, a link, a
  * pronoun, or a condition. So "merge", "merge 547", "ok merge it",
  * "yes, merge 547 and 548", "merge #12", and "go ahead and merge" ask; "don't
  * merge", "hold the merge", "merge main into this branch", "merge sort is
@@ -155,6 +161,7 @@ export function grantPersonMerge(
     chatId: chat.id,
     repoPath: chat.repoPath?.trim() || null,
     prs,
+    grantedAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + MERGE_GRANT_MS).toISOString(),
   };
   const path = mergeGrantsPath(opts.home);
@@ -192,8 +199,6 @@ export type MergeGateChat = {
   ownPr: number | null;
 };
 
-/** The pull request about to merge, as the forge reports it now. */
-export type MergePr = MergeDraftFacts & { number: number; repo: string; headSha: string; isDraft: boolean };
 
 type MergeAskUser = {
   questions: Array<{
@@ -212,34 +217,64 @@ export type MergeGateResult =
 const samePath = (a: string | null | undefined, b: string | null | undefined): boolean =>
   Boolean(a?.trim() && b?.trim() && canonicalizeRepoPath(a.trim()) === canonicalizeRepoPath(b.trim()));
 
-/** Ready for a bare "merge" from an orchestrator chat: not a draft, and no check failing. */
-function isReady(pr: MergePr): boolean {
-  return !pr.isDraft && !(pr.checks?.failed ?? 0);
+/**
+ * Whether a bare "merge" from an orchestrator chat covers a worker's PR now:
+ * `ready` when no check fails and the PR is out of draft or a draft whose CI is
+ * all green; `failing` or `pending` (a draft whose CI has not finished) refuse
+ * until CI is green; `no` (a draft with no CI) asks the person.
+ */
+function workerPrReadiness(pr: MergePr): 'ready' | 'failing' | 'pending' | 'no' {
+  const checks = pr.checks;
+  if (checks?.failed) return 'failing';
+  if (!pr.isDraft) return 'ready';
+  if (!checks) return 'no';
+  if (checks.pending) return 'pending';
+  return checks.passed > 0 ? 'ready' : 'no';
 }
 
-/** The live grant that covers this merge, if any (see the module comment for the rule). */
+const time = (iso: string | undefined): number => Date.parse(iso ?? '') || 0;
+
+/** When the person made this grant. */
+function grantedAt(grant: MergeGrant): number {
+  return time(grant.grantedAt) || time(grant.expiresAt) - MERGE_GRANT_MS;
+}
+
+type GrantMatch = { grant: MergeGrant; wait?: 'failing' | 'pending' };
+
+/**
+ * The live grant that covers this merge, if any (see the module comment for
+ * the rule). `wait` marks a worker's PR a bare "merge" would cover once CI is
+ * green. A grant older than the person's last Don't merge on this PR is
+ * skipped (`declinedAt`).
+ */
 function findMergeGrant(
   grants: readonly MergeGrant[],
   chat: MergeGateChat,
   pr: MergePr,
   now: Date,
-): MergeGrant | null {
+  declinedAt: number,
+): GrantMatch | null {
+  let waiting: GrantMatch | null = null;
   for (const grant of grants) {
     if (!(Date.parse(grant.expiresAt) > now.getTime())) continue;
+    if (grantedAt(grant) < declinedAt) continue;
     const named = grant.prs.length > 0;
     if (named && !grant.prs.includes(pr.number)) continue;
     if (grant.chatId === chat.id) {
-      if (named || chat.ownPr === pr.number) return grant;
+      if (named || chat.ownPr === pr.number) return { grant };
       continue;
     }
     // A named PR must be in this chat's project. A Global orchestrator spans
     // projects, so its numbers cover only the workers under it.
     const sameRepo = samePath(grant.repoPath, chat.repoPath);
     const above = chat.ancestors.includes(grant.chatId);
-    if (named && (sameRepo || (above && grant.repoPath === GLOBAL_WORKSPACE_ID))) return grant;
-    if (!named && above && isReady(pr)) return grant;
+    if (named && (sameRepo || (above && grant.repoPath === GLOBAL_WORKSPACE_ID))) return { grant };
+    if (named || !above) continue;
+    const readiness = workerPrReadiness(pr);
+    if (readiness === 'ready') return { grant };
+    if (readiness !== 'no') waiting ??= { grant, wait: readiness };
   }
-  return null;
+  return waiting;
 }
 
 /**
@@ -253,8 +288,6 @@ type HeadDraft = StoredMergeDraft & { headSha: string };
 
 /** How many earlier Merge answers on one PR the gate compares with a new head. */
 const MAX_CARRY_CANDIDATES = 4;
-
-const time = (iso: string | undefined): number => Date.parse(iso ?? '') || 0;
 
 /** When the person last tapped Don't merge on any head of this PR, or -1. */
 function lastDeclineAt(drafts: Record<string, StoredMergeDraft>, pr: MergePr): number {
@@ -371,14 +404,11 @@ export function mergeGate(input: {
     };
   }
   const now = input.now ?? new Date();
-  const grant = findMergeGrant(readMergeGrants(mergeGrantsPath(input.home)), chat, pr, now);
-  if (grant) {
-    const where = grant.chatId === chat.id ? 'in this chat' : 'in the chat that owns this one';
-    return { action: 'merge', reason: `The person asked to merge ${where}.` };
-  }
   const path = outboundDraftsPath('merge', input.home);
   const id = mergeDraftId(pr.repo, pr.number, pr.headSha);
   const before = readOutboundDrafts('merge', path).drafts as Record<string, StoredMergeDraft>;
+  const match = findMergeGrant(readMergeGrants(mergeGrantsPath(input.home)), chat, pr, now, lastDeclineAt(before, pr));
+  if (match) return grantResult(match, chat, pr);
   const answered = answerForHead(before, pr, id);
   if (answered) return answered;
   // The head moved since a Merge answer: carry it only when the patch is the same (a clean rebase).
@@ -430,43 +460,21 @@ export function mergeGate(input: {
   };
 }
 
-// ── The forge's view of the PR ─────────────────────────────────────────────
-
-/** `owner/name` from a pull request URL, or ''. */
-function repoFromPrUrl(url: string | null | undefined): string {
-  const m = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pulls?\/\d+/.exec(String(url ?? '').trim());
-  return m ? m[1]! : '';
-}
-
-/** Count CI rows by outcome. Skipped and cancelled rows are neither. Null when there are none. */
-function summarizeChecks(rows: readonly PrCheckRun[] | null | undefined): MergeChecks | null {
-  if (!rows?.length) return null;
-  const out = { passed: 0, failed: 0, pending: 0 };
-  for (const row of rows) {
-    if (row.bucket === 'pass') out.passed += 1;
-    else if (row.bucket === 'fail') out.failed += 1;
-    else if (row.bucket === 'pending') out.pending += 1;
+/** What the gate says when a person's grant covers this merge, or will once CI is green. */
+function grantResult(match: GrantMatch, chat: MergeGateChat, pr: MergePr): MergeGateResult {
+  const where = match.grant.chatId === chat.id ? 'in this chat' : 'in the chat that owns this one';
+  if (match.wait === 'failing') {
+    return {
+      action: 'refuse',
+      reason: `The person asked to merge ${where}, but PR #${pr.number} has failing checks. Fix them and push, then call merge_gate again once CI is green.`,
+    };
   }
-  return out;
-}
-
-/** The PR as the forge reports it now (title, head, diff stat, checks). Null when it cannot be read. */
-export async function fetchMergePr(cwd: string, selector: string): Promise<MergePr | null> {
-  const [details, checks] = await Promise.all([
-    getPrDetails(cwd, selector),
-    getPrCiChecks(cwd, selector).catch(() => null),
-  ]);
-  if (!details || !Number.isFinite(details.number)) return null;
-  return {
-    number: details.number,
-    repo: repoFromPrUrl(details.url),
-    headSha: details.commits.at(-1)?.oid ?? '',
-    title: details.title,
-    base: details.baseRefName,
-    isDraft: details.isDraft,
-    additions: details.additions,
-    deletions: details.deletions,
-    changedFiles: details.changedFiles,
-    checks: summarizeChecks(checks),
-  };
+  if (match.wait === 'pending') {
+    return {
+      action: 'refuse',
+      reason: `The person asked to merge ${where}, but PR #${pr.number} is a draft and its CI has not finished. Wait for CI, then call merge_gate again.`,
+    };
+  }
+  const draft = pr.isDraft ? ' It is a draft: mark it ready for review first (for example `gh pr ready`).' : '';
+  return { action: 'merge', reason: `The person asked to merge ${where}.${draft}` };
 }

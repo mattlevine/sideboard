@@ -22,7 +22,7 @@ import { isPidAlive } from '../orchestrator/agent-pid.js';
 import { sendPeerNote } from '../orchestrator/peer-notes.js';
 import { maxOrchThreads } from '../store/app-settings.js';
 import { OutsideOrchestrator, registerOutsideOrchestratorTools, type OutsideOrchestratorDeps } from './outside-orchestrator.js';
-import { chatOwnedByOrchestrator, registerOrgTools, sendToChatOwnedBy } from './org-tools.js';
+import { registerOrgTools, sendToChatOwnership, takeOverFromArchived } from './org-tools.js';
 import { listModelsForAgent } from '../agents/list-models.js';
 import {
   sideboardMcpProfile,
@@ -1110,7 +1110,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'send_to_chat',
-    'Send a prompt to a workspace chat. A second send joins that prompt only while it is still queued or not yet handed to the process. Once the process has started, the send waits behind the turn and does not stop it or change the prompt already running. force_stop=true kills the in-flight turn and clears the queue before this prompt — only when the current request is wrong and must be replaced. The workspace composer still follows Settings → Follow-up. Use after create_workspace to start or continue a conversation. For commit, push, PR, or merge, use ask_git (canonical desktop-button phrases). Do not send_to_chat to resume after a halt notice. Do not steer or wake another orchestrator, or its workspaces, unless the person asks or it is your own sub-orchestrator: that orchestrator is running its own plan. A send to a chat that is not yours returns ownedBy; leave its owner a note_orchestrator instead.',
+    'Send a prompt to a workspace chat. A second send joins that prompt only while it is still queued or not yet handed to the process. Once the process has started, the send waits behind the turn and does not stop it or change the prompt already running. force_stop=true kills the in-flight turn and clears the queue before this prompt — only when the current request is wrong and must be replaced. The workspace composer still follows Settings → Follow-up. Use after create_workspace to start or continue a conversation. For commit, push, PR, or merge, use ask_git (canonical desktop-button phrases). Do not send_to_chat to resume after a halt notice. Do not steer or wake another orchestrator, or its workspaces, unless the person asks or it is your own sub-orchestrator: that orchestrator is running its own plan. A send to a chat that is not yours returns ownedBy; leave its owner a note_orchestrator instead. A send to a chat whose orchestrator is archived takes it over (takenOverFrom): it becomes yours.',
     {
       ref: z.string(),
       prompt: z.string(),
@@ -1123,27 +1123,19 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
           orch.stop(ref, { clearQueue: true, notifyParent: false });
         }
       }
-      const thread = await orch.send(ref, prompt, {
-        followUp: force_stop ? 'steer' : 'join',
-      });
-      // Another orchestrator's workspace (or a peer orchestrator): say whose, so the caller can note the owner instead.
       const callerId = callerOrchestratorId();
-      const ownedBy = callerId
-        ? sendToChatOwnedBy(orch.getThreads(true), callerId, thread.id)
-        : outside
-          ? chatOwnedByOrchestrator(orch.getThreads(true), thread.id)
-          : null;
-      const ownedByNote = !ownedBy
-        ? null
-        : callerId
-          ? `This chat belongs to ${ownedBy.title}. Next time leave its owner a note (note_orchestrator) unless the user asked you to act on it.`
-          : `This chat belongs to ${ownedBy.title}, which may also be steering it. Tell the person, and send it only what they asked for.`;
+      // Its orchestrator is archived: the caller takes the checkout over (reports and the person's merge grants follow).
+      const takenOverFrom = takeOverFromArchived(orch.getThreads(true), callerId, orch.getThread(ref)?.id ?? '', updateThread);
+      const thread = await orch.send(ref, prompt, { followUp: force_stop ? 'steer' : 'join' });
+      // Another orchestrator's workspace (or a peer orchestrator): say whose, so the caller can note the owner instead.
+      const ownership = sendToChatOwnership(orch.getThreads(true), callerId, Boolean(outside), thread.id);
       return mcpJson({
         id: thread.id,
         status: thread.status,
         queueLength: thread.queue.length,
         forceStopped: Boolean(force_stop),
-        ...(ownedBy ? { ownedBy, ownedByNote } : {}),
+        ...ownership,
+        ...(takenOverFrom ? { takenOverFrom } : {}),
         ...(thread.externalHost
           ? { heldFor: `A chat in ${thread.externalHost.label} runs this orchestrator. Sideboard holds this message until that chat next calls a Sideboard tool (last seen ${thread.externalHost.lastSeenAt}).` }
           : {}),

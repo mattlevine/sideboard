@@ -54,6 +54,8 @@ describe('personMergeRequest', () => {
     ['can you merge 9?', [9]],
     ['you can merge PR 12 when CI is green', [12]],
     ['merge after 3 reviews', []],
+    ['You can just merge them, don\'t post to x', []],
+    ['just merge it', []],
   ])('%s asks to merge', (text, prs) => {
     expect(personMergeRequest(text)).toEqual({ prs });
   });
@@ -177,13 +179,59 @@ describe('mergeGate', () => {
     expect(gate({ chat: { ...worker, ancestors: [] } }).action).toBe('ask');
   });
 
-  it('a bare "merge" in the orchestrator chat covers its workers’ ready PRs', () => {
+  it('a bare "merge" in the orchestrator chat covers its workers’ ready PRs; failing checks refuse until CI is green', () => {
     person({ id: 'orch' }, 'ok merge');
     expect(gate().action).toBe('merge');
-    expect(gate({ pr: { ...PR, isDraft: true } }).action).toBe('ask');
-    expect(gate({ pr: { ...PR, checks: { passed: 3, failed: 1, pending: 0 } } }).action).toBe('ask');
+    const red = gate({ pr: { ...PR, checks: { passed: 3, failed: 1, pending: 0 } } });
+    expect(red).toMatchObject({ action: 'refuse', reason: expect.stringContaining('failing checks') });
     // A chat that orchestrator does not own.
     expect(gate({ chat: { ...worker, ancestors: [] } }).action).toBe('ask');
+  });
+
+  it('a bare "merge" in the orchestrator chat covers a worker’s draft once its CI is green', () => {
+    person({ id: 'orch', repoPath: '__global__' }, 'You can just merge them');
+    const draft = { ...PR, isDraft: true };
+    const green = gate({ pr: draft });
+    expect(green).toMatchObject({ action: 'merge', reason: expect.stringContaining('gh pr ready') });
+    const red = gate({ pr: { ...draft, checks: { passed: 11, failed: 1, pending: 0 } } });
+    expect(red).toMatchObject({ action: 'refuse', reason: expect.stringContaining('failing checks') });
+    const running = gate({ pr: { ...draft, checks: { passed: 9, failed: 0, pending: 3 } } });
+    expect(running).toMatchObject({ action: 'refuse', reason: expect.stringContaining('CI has not finished') });
+    // A draft with no CI at all is not "green": the person decides.
+    expect(gate({ pr: { ...draft, checks: null } }).action).toBe('ask');
+  });
+
+  it('a checkout the orchestrator took over is its worker; another orchestrator’s worker is not', () => {
+    person({ id: 'lead', repoPath: '__global__' }, 'merge them');
+    // Taken over from an archived run: send_to_chat made `lead` its parent (org-tools takeOverFromArchived).
+    const takenOver: MergeGateChat = { id: 'w570', repoPath: '/repo/app', ancestors: ['lead', 'old-run'], ownPr: 7 };
+    expect(gate({ chat: takenOver, pr: { ...PR, isDraft: true } }).action).toBe('merge');
+    const peers: MergeGateChat = { id: 'w9', repoPath: '/repo/app', ancestors: ['peer-orch'], ownPr: 7 };
+    expect(gate({ chat: peers }).action).toBe('ask');
+  });
+
+  it('Never and a later Don’t merge still win over a bare "merge"; an earlier Don’t merge does not', () => {
+    const asked = gate({ chat: { ...worker, ancestors: [] } });
+    if (asked.action !== 'ask') throw new Error('expected ask');
+    const q = asked.askUser.questions;
+    const no = formatPlanQuestionAnswers(q, [{ questionIndex: 0, selected: ["Don't merge"] }]);
+    recordOutboundDraftAnswer(q, no, wt(), { home, now: new Date(now.getTime() - 60_000) });
+    person({ id: 'orch' }, 'merge them');
+    // The person asked again after the Don't merge: the grant wins.
+    expect(gate().action).toBe('merge');
+    expect(gate({ policy: 'never' }).action).toBe('refuse');
+    // A grant from before the Don't merge does not, on any head of that PR.
+    rmSync(mergeGrantsPath(home));
+    person({ id: 'orch' }, 'merge them', new Date(now.getTime() - 2 * 60_000));
+    expect(gate().action).toBe('refuse');
+    // Nor on a new push: it asks, as any head after a Don't merge does.
+    expect(gate({ pr: { ...PR, headSha: 'bbb' } }).action).toBe('ask');
+  });
+
+  it('a bare "merge" covers only the PRs a grant names when it names some', () => {
+    person({ id: 'orch', repoPath: '__global__' }, 'merge 7');
+    expect(gate({ pr: { ...PR, isDraft: true } }).action).toBe('merge');
+    expect(gate({ pr: { ...PR, number: 8 } }).action).toBe('ask');
   });
 
   it('a PR named from another chat in the same project passes; another project asks', () => {
@@ -192,9 +240,14 @@ describe('mergeGate', () => {
     expect(gate({ chat: { id: 'w2', repoPath: '/repo/other', ancestors: [], ownPr: null } }).action).toBe('ask');
   });
 
-  it('a grant expires after an hour', () => {
-    person({ id: 'worker' }, 'merge', new Date(now.getTime() - 61 * 60 * 1000));
+  it('a grant lasts 24 hours', () => {
+    const hours = (h: number) => new Date(now.getTime() - h * 60 * 60 * 1000);
+    person({ id: 'orch' }, 'merge', hours(23));
+    expect(gate().action).toBe('merge');
+    rmSync(mergeGrantsPath(home));
+    person({ id: 'orch' }, 'merge', hours(24));
     expect(gate().action).toBe('ask');
+    expect(readMergeGrants(mergeGrantsPath(home))[0]).toMatchObject({ grantedAt: hours(24).toISOString() });
   });
 
   it('an answer to a draft is not a merge request, even when its question says Merge', () => {

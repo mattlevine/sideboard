@@ -15,7 +15,9 @@ import {
   MAX_ORCHESTRATORS_PER_ROOT,
   type OrgTreeNode,
 } from '../orchestrator/org-tree.js';
+import { resolveOrchestratorAncestor } from '../orchestrator/orchestrator-ancestor.js';
 import { PEER_NOTE_MAX_CHARS, sendPeerNote, type PeerNoteResult } from '../orchestrator/peer-notes.js';
+import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import type { Thread } from '../types/thread.js';
 import { buildUnownedWorkspaces } from '../orchestrator/fleet.js';
 import { attachSideboardCard } from './cards/index.js';
@@ -242,6 +244,59 @@ export function chatOwnedByOrchestrator(
   // Messaging an orchestrator itself is not someone else's workspace.
   if (!owner || owner.chainIds.includes(targetId)) return null;
   return { id: owner.id, title: orchestratorDisplayName(owner) };
+}
+
+/**
+ * The `ownedBy` and `ownedByNote` a send_to_chat result carries: the chat's
+ * owner when that is not the caller (`sendToChatOwnedBy`), or for an outside
+ * chat steering with no orchestrator, whichever orchestrator owns it. Empty
+ * when nobody else owns it.
+ */
+export function sendToChatOwnership(
+  threads: readonly Thread[],
+  callerId: string | undefined,
+  outside: boolean,
+  targetId: string,
+): { ownedBy?: { id: string; title: string }; ownedByNote?: string } {
+  const ownedBy = callerId ? sendToChatOwnedBy(threads, callerId, targetId) : outside ? chatOwnedByOrchestrator(threads, targetId) : null;
+  if (!ownedBy) return {};
+  const ownedByNote = callerId
+    ? `This chat belongs to ${ownedBy.title}. Next time leave its owner a note (note_orchestrator) unless the user asked you to act on it.`
+    : `This chat belongs to ${ownedBy.title}, which may also be steering it. Tell the person, and send it only what they asked for.`;
+  return { ownedBy, ownedByNote };
+}
+
+/**
+ * Take over a checkout whose orchestrator is archived: the live orchestrator
+ * that sends to it becomes its owner (`parentThreadId`), along with the other
+ * chats in that checkout under the same parent. Its turn reports, list_org,
+ * and the person's merge grants (`store/merge-gate.ts`) then follow the
+ * orchestrator driving it. A chat with a live owner, or none, stays as it is.
+ * Returns the archived orchestrator it was taken from.
+ */
+export function takeOverFromArchived(
+  threads: readonly Thread[],
+  callerId: string | undefined,
+  targetId: string,
+  update: (id: string, patch: { parentThreadId: string }) => void,
+): { id: string; title: string } | null {
+  const byId = new Map(threads.map((t) => [t.id, t]));
+  const caller = byId.get(callerId?.trim() ?? '');
+  const target = byId.get(targetId);
+  if (!caller || !target || caller.id === target.id) return null;
+  if (caller.status === 'archived' || target.status === 'archived') return null;
+  if (!isOrchestratorThread(caller) || isOrchestratorThread(target)) return null;
+  const owner = resolveOrchestratorAncestor(target, (id) => byId.get(id) ?? null);
+  if (owner.ok || owner.reason !== 'archived') return null;
+  const checkout = target.worktreePath?.trim();
+  const parent = target.parentThreadId;
+  for (const t of threads) {
+    const sameCheckout = Boolean(checkout) && t.worktreePath?.trim() === checkout && t.parentThreadId === parent;
+    if ((t.id === target.id || sameCheckout) && t.status !== 'archived' && !isOrchestratorThread(t)) {
+      update(t.id, { parentThreadId: caller.id });
+    }
+  }
+  return { id: owner.orchestrator.id, title: orchestratorDisplayName(owner.orchestrator) };
 }
 
 /** Orchestration-profile only: list_org, note_orchestrator, create_orchestrator. Worktree agents never get these. */
