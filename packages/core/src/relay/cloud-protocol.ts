@@ -5,7 +5,16 @@
  * and keeps copies of the revocation log and host ledger. It never reads a frame.
  */
 
-export const CLOUD_RELAY_FEATURES = ['device-kinds', 'enroll'] as const;
+/**
+ * The relay stores and forwards a validly signed log entry of a kind it does
+ * not know (§19.1 R3). A host refuses to turn Assistants on against a relay
+ * that does not advertise this.
+ */
+export const RELAY_FEATURE_LOG_KINDS_OPEN = 'log-kinds-open';
+
+export const CLOUD_RELAY_FEATURES = ['device-kinds', 'enroll', RELAY_FEATURE_LOG_KINDS_OPEN] as const;
+
+export type CloudEvidenceError = 'not-found' | 'forbidden' | 'challenge';
 
 /** Frames are E2E ciphertext; a large diff or file still fits. */
 export const MAX_CLOUD_FRAME = 4 * 1024 * 1024;
@@ -48,7 +57,19 @@ export type CloudClientMessage =
   | { type: 'cloud_log_fetch' }
   | { type: 'cloud_log_append'; entries: unknown[] }
   /** Lock's relay half. Authorized by the attachment, or by its own credential when the host already closed the channel. */
-  | { type: 'cloud_forget'; lockId: string; deviceId?: string; accountToken?: string; sessionTokens?: string[] };
+  | { type: 'cloud_forget'; lockId: string; deviceId?: string; accountToken?: string; sessionTokens?: string[] }
+  /** §19.1 R7, step 1: a single-use relay challenge, bound to this connection. */
+  | { type: 'cloud_evidence_challenge'; deviceId: string }
+  /** §19.1 R7, step 2: read a live or forgotten host's log and ledger copies, signed by an enrolled key. */
+  | {
+      type: 'cloud_evidence';
+      deviceId: string;
+      challenge: string;
+      keyId: string;
+      sig: string;
+      accountToken?: string;
+      sessionTokens?: string[];
+    };
 
 export type CloudInboundMessage = CloudHostMessage | CloudClientMessage;
 
@@ -67,6 +88,16 @@ export type CloudRelayMessage =
   | { type: 'cloud_log_ack'; accepted: string[]; refused: { id: string; reason: string }[]; committed: boolean }
   | { type: 'cloud_ledger_ack'; result: 'stored' | 'kept' | 'invalid' }
   | { type: 'cloud_forgotten'; deviceId: string }
+  | { type: 'cloud_evidence_challenge'; challenge: string; expiresAt: number }
+  | {
+      type: 'cloud_evidence';
+      deviceId: string;
+      status: 'live' | 'tombstoned';
+      log: unknown[];
+      ledger: string | null;
+      forgottenAt?: number;
+    }
+  | { type: 'cloud_evidence'; error: CloudEvidenceError }
   | { type: 'error'; message: string };
 
 function str(value: unknown, max = 4096): string {
@@ -153,6 +184,17 @@ export function parseCloudMessage(raw: string): CloudInboundMessage | 'invalid' 
       const lockId = str(parsed.lockId, 64);
       const deviceId = str(parsed.deviceId, 80);
       return lockId ? { type, lockId, ...(deviceId ? { deviceId } : {}), ...credentials(parsed) } : 'invalid';
+    }
+    case 'cloud_evidence_challenge': {
+      const deviceId = str(parsed.deviceId, 80);
+      return deviceId ? { type, deviceId } : 'invalid';
+    }
+    case 'cloud_evidence': {
+      const deviceId = str(parsed.deviceId, 80);
+      const challenge = str(parsed.challenge, 64);
+      const keyId = str(parsed.keyId, 100);
+      const sig = str(parsed.sig, 200);
+      return deviceId && challenge && keyId && sig ? { type, deviceId, challenge, keyId, sig, ...credentials(parsed) } : 'invalid';
     }
     default:
       return 'invalid';

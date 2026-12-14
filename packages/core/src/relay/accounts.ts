@@ -243,6 +243,7 @@ export class RelayAccountStore {
         this.db.prepare('DELETE FROM cloud_devices WHERE account_id = ?').run(id);
         this.db.prepare('DELETE FROM cloud_enrollments WHERE account_id = ?').run(id);
       }
+      if (has('cloud_tombstones')) this.db.prepare('DELETE FROM cloud_tombstones WHERE account_id = ?').run(id);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');

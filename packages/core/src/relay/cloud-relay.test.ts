@@ -53,8 +53,8 @@ describe('relay cloud devices (S1a)', () => {
     return { host, identity, hostSecret, ownerSecret, deviceId: enrollment.deviceId, enrollToken: enrollment.enrollToken };
   }
 
-  it('advertises device-kinds and enroll on /health', async () => {
-    expect(await relayCloudFeatures(origin)).toEqual(['device-kinds', 'enroll']);
+  it('advertises device-kinds, enroll and log-kinds-open on /health', async () => {
+    expect(await relayCloudFeatures(origin)).toEqual(['device-kinds', 'enroll', 'log-kinds-open']);
   });
 
   it('enrolls one cloud host per account, outside the Mac cap, with a single-use token', async () => {
