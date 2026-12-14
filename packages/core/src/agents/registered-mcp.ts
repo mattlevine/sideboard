@@ -5,10 +5,16 @@
  * every merge lets an injected entry win. Values stay off argv — Claude reads
  * them from its 0600 temp `--mcp-config`, Codex and OpenCode from the process
  * env, Cursor from the stdin request.
+ *
+ * Remote servers never reach an agent directly: {@link registeredMcpLaunchForThread}
+ * points each at Sideboard's loopback proxy (registered-mcp-proxy.ts) with a
+ * per-launch bearer, and the proxy adds the OAuth token and header values. The
+ * only "value" an agent gets for a remote server is that bearer.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { registeredRepoRoot } from '../store/env-scope.js';
+import { beginRegisteredMcpLaunch, ensureRegisteredMcpProxy } from './registered-mcp-proxy.js';
 import { writePrivateFile } from '../store/private-file.js';
 import {
   isReservedMcpServerName,
@@ -19,23 +25,73 @@ import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import type { Thread } from '../types/thread.js';
 import { listUserCodexMcpNames } from './orch-mcp-isolation.js';
 
+type ThreadPlace = Pick<Thread, 'sourceType' | 'repoPath' | 'worktreePath'>;
+
+const repoRootOf = (thread: ThreadPlace) => registeredRepoRoot(thread.repoPath || thread.worktreePath);
+
 /**
  * Enabled registered servers for this chat's project. Orchestration and Global
- * chats get none (they stay injected-only and read `list_mcp_servers`).
+ * chats get none (they stay injected-only and read `list_mcp_servers`). Remote
+ * entries carry no header values: launch them with
+ * {@link registeredMcpLaunchForThread}, which routes them through the proxy.
  */
 export function registeredMcpServersForThread(
-  thread: Pick<Thread, 'sourceType' | 'repoPath' | 'worktreePath'>,
+  thread: ThreadPlace,
+  root: string | null | (() => string | null) = () => repoRootOf(thread),
 ): ResolvedMcpServer[] {
   if (isOrchestratorThread(thread)) return [];
   try {
     // The store already refuses reserved names; dropping them here too keeps a
     // registered entry from ever reaching a second config file beside Sideboard's.
-    return resolveMcpServersFor(() => registeredRepoRoot(thread.repoPath || thread.worktreePath)).filter(
-      (s) => !isReservedMcpServerName(s.name),
-    );
+    return resolveMcpServersFor(root)
+      .filter((s) => !isReservedMcpServerName(s.name))
+      .map(({ headers: _headers, ...s }) => s);
   } catch {
     return [];
   }
+}
+
+export type RegisteredMcpLaunch = {
+  servers: ResolvedMcpServer[];
+  /** Refuse this launch's bearer from now on. Call when the agent process exits. */
+  end: () => void;
+};
+
+/**
+ * What one agent launch gets: stdio servers as registered (values filled),
+ * and each remote server as `<proxy>/mcp/<id>` with this launch's bearer,
+ * bound to the chat's project. Call `end` when the process exits.
+ */
+export async function registeredMcpLaunchForThread(thread: ThreadPlace): Promise<RegisteredMcpLaunch> {
+  // At most once per launch, and only when needed: the bearer is bound to the
+  // same root the servers were picked for.
+  let rootMemo: string | null | undefined;
+  const root = () => (rootMemo === undefined ? (rootMemo = repoRootOf(thread)) : rootMemo);
+  const servers = registeredMcpServersForThread(thread, root);
+  const remote = servers.filter((s) => s.transport === 'http');
+  if (remote.length === 0) return { servers, end: () => {} };
+  let origin: string;
+  try {
+    origin = await ensureRegisteredMcpProxy();
+  } catch {
+    // No proxy, no remote servers: never fall back to handing out credentials.
+    return { servers: servers.filter((s) => s.transport !== 'http'), end: () => {} };
+  }
+  const launch = beginRegisteredMcpLaunch(root(), remote.map((s) => s.id));
+  return {
+    servers: servers.map((s) =>
+      s.transport === 'http'
+        ? {
+            id: s.id,
+            name: s.name,
+            transport: 'http',
+            url: `${origin}/mcp/${encodeURIComponent(s.id)}`,
+            headers: { Authorization: `Bearer ${launch.bearer}` },
+          }
+        : s,
+    ),
+    end: launch.end,
+  };
 }
 
 /** `mcpServers` entries in the mcp.json shape Claude Code, Cursor's SDK, and ACP read. */

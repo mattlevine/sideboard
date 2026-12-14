@@ -23,8 +23,7 @@ import { NeedsYouList } from './NeedsYouList';
 import { WorktreeCard } from './BoardWorktreeCard';
 import { RefreshIcon } from './Icons';
 import { ConfirmDialog } from './ConfirmDialog';
-import { pullNeedsYouReviews, useNeedsYouReviews } from '../lib/needs-you-reviews';
-import { useConnectorPending } from '../lib/connector-status';
+import { pullNeedsYouReviews, useNeedsYouReviews, useNeedsYouSignInCount } from '../lib/needs-you-reviews';
 
 interface Props {
   threads: Thread[];
@@ -121,8 +120,8 @@ export function GlobalBoard({
       })),
     [reviews.prs, threads],
   );
-  // Assistant sign-ins sit above the inbox (NeedsYouList) and count here like the sidebar badge.
-  const needsYouCount = needsYouRows.length + reviewRows.length + useConnectorPending().length;
+  // Assistant sign-ins and MCP Reconnects sit above the inbox (NeedsYouList) and count here like the sidebar badge.
+  const needsYouCount = needsYouRows.length + reviewRows.length + useNeedsYouSignInCount();
 
   const worktreeCount = worktrees.length;
   const hasBoardContent = allWorktrees.length > 0;

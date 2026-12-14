@@ -1,15 +1,79 @@
 import { useEffect, useState } from 'react';
 import type { McpServerInput, McpServerRecord, Workspace } from '@sideboard-ai/core';
 import { errorText } from '../lib/ipc-error';
-import { mcpStatusLabel, repoKey } from '../lib/mcp-server-args';
+import { mcpSignInLabel, mcpStatusLabel, repoKey } from '../lib/mcp-server-args';
+import { applyMcpServers, useMcpServers } from '../lib/mcp-servers-status';
 import { McpServerEditor } from './McpServerEditor';
+import '../styles/connectors.css';
+
+/**
+ * OAuth sign-in for one remote server: Connect opens the system browser and
+ * resolves once signed in; Cancel stops waiting. Settings and Needs you share it.
+ */
+function useMcpConnect(setError: (error: string | null) => void) {
+  const [connecting, setConnecting] = useState<Set<string>>(new Set());
+  const connect = async (id: string) => {
+    setConnecting((prev) => new Set(prev).add(id));
+    setError(null);
+    try {
+      applyMcpServers(await window.sideboard.connectMcpServer(id));
+    } catch (err) {
+      const text = errorText(err);
+      if (!/sign-in cancelled/i.test(text)) setError(text);
+    } finally {
+      setConnecting((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+  const cancel = (id: string) => void window.sideboard.cancelMcpServerConnect(id);
+  return { connecting, connect, cancel };
+}
+
+/** Remote servers whose sign-in failed, above the Needs you inbox, each with Reconnect. */
+export function NeedsYouMcpSignIns({ servers }: { servers: McpServerRecord[] }) {
+  const [error, setError] = useState<string | null>(null);
+  const { connecting, connect, cancel } = useMcpConnect(setError);
+  if (servers.length === 0) return null;
+  return (
+    <section className="needs-you-connectors" aria-label="MCP servers that need sign-in">
+      {servers.map((s) => (
+        <div key={s.id} className="connector-request">
+          <div className="connector-request-text">
+            <div>
+              <strong>{s.name}</strong> needs sign-in
+            </div>
+            <div className="settings-hint">
+              Agents cannot use this MCP server until you reconnect.
+              {s.oauth?.error ? ` ${s.oauth.error}` : ''}
+            </div>
+            {error ? <div className="settings-error">{error}</div> : null}
+          </div>
+          <div className="connector-request-actions">
+            {connecting.has(s.id) ? (
+              <button type="button" onClick={() => cancel(s.id)}>
+                Cancel
+              </button>
+            ) : null}
+            <button type="button" className="primary" disabled={connecting.has(s.id)} onClick={() => void connect(s.id)}>
+              {connecting.has(s.id) ? 'Waiting for the browser…' : 'Reconnect'}
+            </button>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
 
 /**
  * Settings → Connectors → MCP servers: register once, every workspace agent
  * of an allowed project gets it next to Sideboard's own MCP.
  */
 export function McpServersSettings({ setError }: { setError: (error: string | null) => void }) {
-  const [servers, setServers] = useState<McpServerRecord[]>([]);
+  const servers = useMcpServers();
+  const { connecting, connect, cancel } = useMcpConnect(setError);
   const [projects, setProjects] = useState<Workspace[]>([]);
   const [editing, setEditing] = useState<McpServerRecord | 'new' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -17,7 +81,6 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
 
   useEffect(() => {
-    void window.sideboard.listMcpServers().then(setServers).catch(() => {});
     void window.sideboard.listWorkspaces().then(setProjects).catch(() => {});
   }, []);
 
@@ -25,7 +88,7 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
     setBusy(true);
     setError(null);
     try {
-      setServers(await work());
+      applyMcpServers(await work());
       return true;
     } catch (err) {
       setError(errorText(err));
@@ -43,7 +106,7 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
     setTesting((prev) => new Set(prev).add(id));
     setError(null);
     try {
-      setServers(await window.sideboard.testMcpServer(id));
+      applyMcpServers(await window.sideboard.testMcpServer(id));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -69,7 +132,8 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
           <p className="settings-hint">
             Register a server once. Every agent Sideboard starts in a workspace (Claude Code,
             Codex, Cursor, OpenCode) gets the servers its project allows, next to Sideboard&apos;s
-            own MCP. Lead chats see them with <code>list_mcp_servers</code>.
+            own MCP. Lead chats see them with <code>list_mcp_servers</code>. Remote servers sign
+            in with Connect; agents reach them through Sideboard and never get the token.
           </p>
         </div>
         {editing ? null : (
@@ -102,7 +166,9 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
 
       {servers.map((s) => {
         const isTesting = testing.has(s.id);
+        const isConnecting = connecting.has(s.id);
         const state = s.status?.state;
+        const remote = s.transport === 'http';
         return (
           <div key={s.id} className="settings-section settings-section-card settings-optional-row">
             <div className="settings-toggle-row">
@@ -130,8 +196,35 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
                     {s.status.error}
                   </p>
                 ) : null}
+                {remote ? (
+                  <p className="settings-status-text" style={{ marginTop: 4 }}>
+                    {s.oauth?.state === 'connected' ? (
+                      <span className="settings-dot ok" style={{ display: 'inline-block', marginRight: 8 }} />
+                    ) : null}
+                    {isConnecting ? 'Waiting for the browser…' : mcpSignInLabel(s.oauth)}
+                  </p>
+                ) : null}
               </div>
               <div className="row" style={{ gap: 8, margin: 0, flexShrink: 0 }}>
+                {remote && isConnecting ? (
+                  <button type="button" onClick={() => cancel(s.id)}>
+                    Cancel
+                  </button>
+                ) : null}
+                {remote && s.oauth?.state === 'connected' && !isConnecting ? (
+                  <button type="button" disabled={busy} onClick={() => void act(() => window.sideboard.disconnectMcpServer(s.id))}>
+                    Disconnect
+                  </button>
+                ) : remote ? (
+                  <button
+                    type="button"
+                    className={s.oauth?.state === 'needs-auth' || state === 'needs-auth' ? 'primary' : undefined}
+                    disabled={busy || isConnecting}
+                    onClick={() => void connect(s.id)}
+                  >
+                    {s.oauth ? 'Reconnect' : 'Connect'}
+                  </button>
+                ) : null}
                 <button type="button" disabled={busy || isTesting} onClick={() => void test(s.id)}>
                   {isTesting ? 'Testing…' : 'Test'}
                 </button>

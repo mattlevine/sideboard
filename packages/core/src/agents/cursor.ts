@@ -20,7 +20,7 @@ import {
   shouldInjectBrightsyMcp,
   toCursorMcpServers,
 } from './injected-mcp.js';
-import { mcpJsonEntries, registeredMcpServersForThread } from './registered-mcp.js';
+import { mcpJsonEntries, registeredMcpLaunchForThread } from './registered-mcp.js';
 import { agentRpcConnectFromMetadata } from '../agent-rpc/metadata.js';
 import type { AgentModelInfo } from './model-info.js';
 import { cursorRipgrepEnv } from './cursor-ripgrep.js';
@@ -202,8 +202,9 @@ export const cursorAdapter: AgentAdapter = {
       rpcNativeTools: Boolean(rpc),
     });
     // Settings → Connectors → MCP servers this project allows; injected names win.
+    const registered = await registeredMcpLaunchForThread(thread);
     const mcpServers = {
-      ...mcpJsonEntries(registeredMcpServersForThread(thread)),
+      ...mcpJsonEntries(registered.servers),
       ...toCursorMcpServers(injected),
     } as NonNullable<CursorTurnRequest['mcpServers']>;
     const req: CursorTurnRequest = {
@@ -244,6 +245,7 @@ export const cursorAdapter: AgentAdapter = {
         // API key stays on the stdin request. Do not copy it into the child env,
         // where `ps` and crash dumps can see it. The runner reads `req.apiKey`.
       },
+      onExit: registered.end,
     };
   },
 

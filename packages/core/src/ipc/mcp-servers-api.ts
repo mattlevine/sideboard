@@ -8,4 +8,11 @@ export interface McpServersIpc {
   removeMcpServer(id: string): Promise<McpServerRecord[]>;
   /** Start or connect, run `tools/list`, store the result. */
   testMcpServer(id: string): Promise<McpServerRecord[]>;
+  /** OAuth sign-in in the system browser (remote only). Resolves once signed in. */
+  connectMcpServer(id: string): Promise<McpServerRecord[]>;
+  cancelMcpServerConnect(id: string): Promise<void>;
+  /** Revoke at the server when it can, and forget the tokens. */
+  disconnectMcpServer(id: string): Promise<McpServerRecord[]>;
+  /** Any list change in the main process (refresh, needs sign-in, edits). */
+  onMcpServersChanged(listener: (servers: McpServerRecord[]) => void): () => void;
 }

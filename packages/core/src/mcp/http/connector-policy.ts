@@ -14,7 +14,7 @@ export const DEFAULT_REDIRECT_ALLOW: readonly string[] = [
 /** Hosts whose Client ID Metadata Documents this Mac will fetch (no arbitrary URLs: that would be SSRF). */
 export const DEFAULT_CIMD_HOSTS: readonly string[] = ['claude.ai', 'claude.com', 'chatgpt.com', 'openai.com'];
 
-function isLoopbackRedirect(uri: URL): boolean {
+export function isLoopbackRedirect(uri: URL): boolean {
   return uri.protocol === 'http:' && (uri.hostname === '127.0.0.1' || uri.hostname === 'localhost' || uri.hostname === '[::1]');
 }
 

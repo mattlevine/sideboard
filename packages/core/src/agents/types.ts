@@ -12,6 +12,8 @@ export interface TurnCommand {
   stdin?: string;
   /** Temp directories removed when the child exits (MCP configs that hold tokens). */
   cleanupDirs?: string[];
+  /** Run when the child exits (ends the launch's registered-MCP proxy bearer). */
+  onExit?: () => void;
 }
 
 export interface AttachCommand {

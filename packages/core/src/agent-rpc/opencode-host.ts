@@ -10,13 +10,14 @@ import {
   userMcpNamesToDisable,
 } from '../agents/orch-mcp-isolation.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
-import { opencodeRegisteredMcp, registeredMcpServersForThread } from '../agents/registered-mcp.js';
+import { opencodeRegisteredMcp, registeredMcpLaunchForThread } from '../agents/registered-mcp.js';
 import { writeOpencodeRpcPlugin } from './opencode-hook.js';
 import { agentRpcChildEnv, worktreeAgentRpc } from './rpc-env.js';
 
+/** `end`: refuse this launch's registered-MCP proxy bearer (call when the process exits). */
 export async function buildOpencodeHostEnv(
   thread: Thread,
-): Promise<Record<string, string>> {
+): Promise<{ env: Record<string, string>; end: () => void }> {
   const isOrchestrator = isOrchestratorThread(thread);
   const rpc = worktreeAgentRpc(isOrchestrator);
   const injected = await buildInjectedMcpServers({
@@ -42,7 +43,8 @@ export async function buildOpencodeHostEnv(
         >)
       : {};
   // Settings → Connectors → MCP servers this project allows; injected names win.
-  const registered = opencodeRegisteredMcp(registeredMcpServersForThread(thread));
+  const launch = await registeredMcpLaunchForThread(thread);
+  const registered = opencodeRegisteredMcp(launch.servers);
   if (Object.keys(registered).length > 0) {
     config.mcp = { ...registered, ...((config.mcp as Record<string, unknown> | undefined) ?? {}) };
   }
@@ -58,5 +60,5 @@ export async function buildOpencodeHostEnv(
   if (Object.keys(config).length > 0) {
     env.OPENCODE_CONFIG_CONTENT = JSON.stringify(config);
   }
-  return env;
+  return { env, end: launch.end };
 }

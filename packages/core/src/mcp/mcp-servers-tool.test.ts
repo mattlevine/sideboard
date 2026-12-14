@@ -79,6 +79,25 @@ describe('list_mcp_servers', () => {
     ]);
   });
 
+  it('shows a remote server\'s sign-in state and expiry, never its tokens', async () => {
+    const [server] = saveMcpServer({ name: 'docs', scope: { kind: 'all' }, transport: 'http', url: 'https://mcp.example.com/mcp' });
+    const { writeMcpServerOAuth, markMcpServerNeedsSignIn } = await import('../store/mcp-servers-oauth.js');
+    const expiresAt = Date.parse('2026-12-14T00:00:00.000Z');
+    writeMcpServerOAuth(
+      server!.id,
+      { accessToken: 'at-secret', refreshToken: 'rt-secret', expiresAt, client: { client_id: 'c' }, authorizationServerUrl: 'https://as.example.com' },
+      { url: 'https://mcp.example.com/mcp', version: null },
+    );
+    let text = await call({});
+    expect(text).not.toContain('at-secret');
+    expect(text).not.toContain('rt-secret');
+    expect(JSON.parse(text).servers[0].signIn).toEqual({ state: 'connected', expiresAt: '2026-12-14T00:00:00.000Z' });
+    const { listMcpServers } = await import('../store/mcp-servers.js');
+    markMcpServerNeedsSignIn(server!.id, 'invalid_grant', listMcpServers()[0]!.oauth!.version);
+    text = await call({});
+    expect(JSON.parse(text).servers[0].signIn).toMatchObject({ state: 'needs-sign-in' });
+  });
+
   it('refuses a repoPath that is not a Sideboard project', async () => {
     const text = await call({ repoPath: join(dir, 'nowhere') });
     expect(text).toMatch(/No folder at/);

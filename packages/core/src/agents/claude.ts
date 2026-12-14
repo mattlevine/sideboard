@@ -16,7 +16,7 @@ import {
   mcpAllowToolsFromNames,
 } from './claude-mcp.js';
 import { proxyClaudeUserMcp } from '../mcp-ui/host.js';
-import { claudeRegisteredMcpLaunch, registeredMcpServersForThread } from './registered-mcp.js';
+import { claudeRegisteredMcpLaunch, registeredMcpLaunchForThread } from './registered-mcp.js';
 import { looksLikeAgentFailureMessage } from './error-detail.js';
 import {
   looksLikeConversationSummary,
@@ -589,8 +589,10 @@ export const claudeAdapter: AgentAdapter = {
     ]);
     // Settings → Connectors → MCP servers this project allows (coordinators stay
     // injected-only), in their own `--mcp-config` file of `${VAR}` references so
-    // no value reaches argv. A registered name replaces a user server's.
-    const registered = claudeRegisteredMcpLaunch(registeredMcpServersForThread(thread), thread.worktreePath);
+    // no value reaches argv. A registered name replaces a user server's. Remote
+    // servers point at Sideboard's loopback proxy with this turn's bearer.
+    const launch = await registeredMcpLaunchForThread(thread);
+    const registered = claudeRegisteredMcpLaunch(launch.servers, thread.worktreePath);
     const userMcpEntries = Object.fromEntries(
       Object.entries(proxiedMcp).filter(([name]) => !registered.names.includes(name)),
     );
@@ -649,6 +651,7 @@ export const claudeAdapter: AgentAdapter = {
         ...command,
         env: { ...command.env, ...registered.env },
         ...(registered.configPath ? { cleanupDirs: [registered.configPath] } : {}),
+        onExit: launch.end,
       };
     }
     // Plain-text `-p` prompt. stream-json input was merged into the API request and
@@ -706,6 +709,7 @@ export const claudeAdapter: AgentAdapter = {
         ...(mcpConfigPath ? [dirname(mcpConfigPath)] : []),
         ...(registered.configPath ? [registered.configPath] : []),
       ],
+      onExit: launch.end,
       // Nested Task/Agent thinking+text in stream-json (Claude Code 2.1.211+).
       // Raise the -p background-agent wait so long TaskOutput polls are not
       // abandoned at Claude Code’s 10-minute default.

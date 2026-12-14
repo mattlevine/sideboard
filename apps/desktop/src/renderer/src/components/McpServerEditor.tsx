@@ -177,8 +177,10 @@ export function McpServerEditor({
           </button>
         </div>
         <p className="settings-hint">
-          Values are encrypted on this Mac and never written to settings. Agents get them at
-          launch.
+          Values are encrypted on this Mac and never written to settings.{' '}
+          {transport === 'stdio'
+            ? 'The server gets them when an agent starts it.'
+            : 'Sideboard adds them to each call; agents never see them. Use Connect instead when the server signs in with OAuth.'}
         </p>
       </div>
       <label className="settings-field">

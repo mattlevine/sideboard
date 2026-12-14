@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
-import type { CaffeinateHoldState, ConnectorHostStatus, IpcApi, OrchestratorEvent } from '@sideboard-ai/core';
+import type { IpcApi } from '@sideboard-ai/core';
+
+/** Subscribe to one main-process channel; returns the unsubscribe. */
+function listen<T>(channel: string, listener: (payload: T) => void): () => void {
+  const handler = (_event: IpcRendererEvent, payload: T) => listener(payload);
+  ipcRenderer.on(channel, handler);
+  return () => void ipcRenderer.removeListener(channel, handler);
+}
 
 const api: IpcApi = {
   getPathForFile: (file) => {
@@ -95,24 +102,12 @@ const api: IpcApi = {
   forgetRemoteAccountMac: (deviceId) => ipcRenderer.invoke('forgetRemoteAccountMac', deviceId),
   setSlackListen: (opts) => ipcRenderer.invoke('setSlackListen', opts),
   getCaffeinateHold: () => ipcRenderer.invoke('getCaffeinateHold'),
-  onCaffeinateHoldChanged: (listener) => {
-    const handler = (_event: IpcRendererEvent, state: CaffeinateHoldState) => listener(state);
-    ipcRenderer.on('caffeinate-hold:changed', handler);
-    return () => {
-      ipcRenderer.removeListener('caffeinate-hold:changed', handler);
-    };
-  },
+  onCaffeinateHoldChanged: (listener) => listen('caffeinate-hold:changed', listener),
   getConnectorStatus: () => ipcRenderer.invoke('getConnectorStatus'),
   approveConnector: (code) => ipcRenderer.invoke('approveConnector', code),
   denyConnector: (code) => ipcRenderer.invoke('denyConnector', code),
   revokeConnector: (grantId) => ipcRenderer.invoke('revokeConnector', grantId),
-  onConnectorChanged: (listener) => {
-    const handler = (_event: IpcRendererEvent, status: ConnectorHostStatus) => listener(status);
-    ipcRenderer.on('connector:changed', handler);
-    return () => {
-      ipcRenderer.removeListener('connector:changed', handler);
-    };
-  },
+  onConnectorChanged: (listener) => listen('connector:changed', listener),
   listIssues: (repoPath, opts) => ipcRenderer.invoke('listIssues', repoPath, opts),
   loadHomeBoard: (opts) => ipcRenderer.invoke('loadHomeBoard', opts),
   needsYouReviewPrs: (opts) => ipcRenderer.invoke('needsYouReviewPrs', opts),
@@ -151,6 +146,10 @@ const api: IpcApi = {
   setMcpServerEnabled: (id, enabled) => ipcRenderer.invoke('setMcpServerEnabled', id, enabled),
   removeMcpServer: (id) => ipcRenderer.invoke('removeMcpServer', id),
   testMcpServer: (id) => ipcRenderer.invoke('testMcpServer', id),
+  connectMcpServer: (id) => ipcRenderer.invoke('connectMcpServer', id),
+  cancelMcpServerConnect: (id) => ipcRenderer.invoke('cancelMcpServerConnect', id),
+  disconnectMcpServer: (id) => ipcRenderer.invoke('disconnectMcpServer', id),
+  onMcpServersChanged: (listener) => listen('mcpServers:changed', listener),
   needsManualWindowDrag: () => ipcRenderer.invoke('needsManualWindowDrag'),
   windowDragStart: (point) => ipcRenderer.invoke('windowDragStart', point),
   windowDragMove: (point) => ipcRenderer.invoke('windowDragMove', point),
@@ -378,13 +377,7 @@ const api: IpcApi = {
       };
     },
   },
-  onEvent: (listener) => {
-    const handler = (_event: IpcRendererEvent, payload: OrchestratorEvent) => listener(payload);
-    ipcRenderer.on('orchestrator:event', handler);
-    return () => {
-      ipcRenderer.removeListener('orchestrator:event', handler);
-    };
-  },
+  onEvent: (listener) => listen('orchestrator:event', listener),
   onPhoneOpenFile: (listener) => {
     const handler = (
       _event: IpcRendererEvent,
@@ -411,13 +404,7 @@ const api: IpcApi = {
       ipcRenderer.removeListener('phone:open-artifact', handler);
     };
   },
-  onOpenChatLink: (listener) => {
-    const handler = (_event: IpcRendererEvent, chatId: string) => listener(chatId);
-    ipcRenderer.on('deep-link:chat', handler);
-    return () => {
-      ipcRenderer.removeListener('deep-link:chat', handler);
-    };
-  },
+  onOpenChatLink: (listener) => listen('deep-link:chat', listener),
   takeOpenChatLink: () => ipcRenderer.invoke('deep-link:take'),
   onThreadsChanged: (listener) => {
     const handler = () => listener();

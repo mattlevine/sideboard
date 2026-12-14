@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResolvedMcpServer } from '../store/mcp-servers.js';
+import { closeRegisteredMcpProxy } from './registered-mcp-proxy.js';
 
 /** Settings → Connectors → MCP servers reach the real Claude / Codex launch, next to Sideboard. */
 
@@ -84,10 +85,14 @@ beforeEach(() => {
   vi.stubEnv('SIDEBOARD_APP_DATA', dataDir);
   vi.stubEnv('CODEX_HOME', dataDir);
 });
-afterEach(() => {
+afterEach(async () => {
+  await closeRegisteredMcpProxy();
   vi.unstubAllEnvs();
   rmSync(dataDir, { recursive: true, force: true });
 });
+
+/** Remote servers reach agents only through Sideboard's loopback proxy. */
+const PROXY_URL = /^http:\/\/127\.0\.0\.1:\d+\/mcp\/b$/;
 
 function allowedOf(args: string[]): string[] {
   return args.flatMap((arg, i) => (arg === '--allowedTools' && args[i + 1] ? [args[i + 1]!] : []));
@@ -115,7 +120,7 @@ describe('Claude Code launch', () => {
     expect(reg!.path.startsWith('/tmp/repo-alpha/.context/.sideboard/mcp/')).toBe(true);
     expect(Object.keys(reg!.servers).sort()).toEqual(['docs', 'everything']);
     expect(reg!.servers.everything).toMatchObject({ type: 'stdio', command: 'npx' });
-    expect(reg!.servers.docs).toMatchObject({ type: 'http', url: 'https://mcp.example.com/mcp' });
+    expect(reg!.servers.docs).toMatchObject({ type: 'http', url: expect.stringMatching(PROXY_URL) });
     expect(statSync(reg!.path).mode & 0o777).toBe(0o600);
     // No value on argv or in either file; the referenced names carry them in env.
     for (const text of [cmd.args.join(' '), readFileSync(main!.path, 'utf8'), readFileSync(reg!.path, 'utf8')]) {
@@ -124,6 +129,11 @@ describe('Claude Code launch', () => {
     }
     const ref = (reg!.servers.everything!.env as Record<string, string>).EVERYTHING_TOKEN!;
     expect(cmd.env?.[ref.slice(2, -1)]).toBe('tok-launch-123');
+    // The remote server's env reference carries this launch's proxy bearer, never its header value.
+    const auth = (reg!.servers.docs!.headers as Record<string, string>).Authorization!;
+    expect(cmd.env?.[auth.slice(2, -1)]).toMatch(/^Bearer [A-Za-z0-9_-]{40,}$/);
+    expect(JSON.stringify(cmd.env)).not.toContain('sec-launch-456');
+    expect(cmd.onExit).toBeTypeOf('function');
     const allowed = allowedOf(cmd.args);
     expect(allowed).toContain('mcp__everything__*');
     expect(allowed).toContain('mcp__docs__*');
@@ -167,11 +177,14 @@ describe('Codex launch', () => {
     const docs = codexRegisteredMcpName(registered[1]!);
     expect(argv).toContain(`mcp_servers.${everything}.command="/bin/sh"`);
     expect(argv).toContain(`mcp_servers.${everything}.env_vars=["SIDEBOARD_MCP_SECRET_0_0"]`);
-    expect(argv).toContain(`mcp_servers.${docs}.url="https://mcp.example.com/mcp"`);
+    expect(argv).toMatch(new RegExp(`mcp_servers\\.${docs}\\.url="http://127\\.0\\.0\\.1:\\d+/mcp/b"`));
+    expect(argv).not.toContain('mcp.example.com');
     expect(argv).not.toContain('tok-launch-123');
     expect(argv).not.toContain('sec-launch-456');
     expect(cmd.env?.SIDEBOARD_MCP_SECRET_0_0).toBe('tok-launch-123');
-    expect(cmd.env?.SIDEBOARD_MCP_SECRET_1_0).toBe('Bearer sec-launch-456');
+    // The proxy bearer for this launch, not the server's own header value.
+    expect(cmd.env?.SIDEBOARD_MCP_SECRET_1_0).toMatch(/^Bearer [A-Za-z0-9_-]{40,}$/);
+    expect(JSON.stringify(cmd.env)).not.toContain('sec-launch-456');
     expect(cmd.env?.EVERYTHING_TOKEN).toBeUndefined();
   });
 });
