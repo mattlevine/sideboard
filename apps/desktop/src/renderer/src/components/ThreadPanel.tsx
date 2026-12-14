@@ -36,10 +36,10 @@ import {
   isFilesPane,
   isSchemaPane,
   latestRightPaneContent,
-  addOwnedPlanPane,
+  addOpeningPane,
   latestShowPlanSignature,
-  panesForSession,
   restoredRightPaneSession,
+  turnOpeningPanes,
   sameRightPane,
   showPlanOpenSignature,
   showPlanPanes,
@@ -149,8 +149,6 @@ import {
 } from '../lib/chat-search';
 import { largePasteBufferFromEvent } from '../lib/paste-attachment';
 import { isGlobalThread, isOrchestratorThread } from '../lib/global-workspace';
-import { ownedPlanPane } from '../lib/live-waterfall';
-import { coerceOrderBoard } from '@sideboard/order-view';
 import { workspaceChromeLabels } from '../lib/workspace-chrome';
 import {
   firstOpenRightColumnWidth,
@@ -284,11 +282,8 @@ interface Props {
   rightSidebarToggle?: ReactNode;
   /** The workspace sidebar is showing beside an open artifact: chat and artifact split 50/50. */
   artifactSplit?: boolean;
-  /**
-   * False while `thread` is still the slim list row (no tool parts) and the full
-   * transcript is loading; the side column restores once it is true.
-   */
-  transcriptLoaded?: boolean;
+  /** Pane this chat opens with when nothing is remembered for it (an orchestration chat's plan); undefined while loading. */
+  openingPane?: RightPaneContent | null;
   /** Rendered under the tab strip (orchestrator child-thread chips). */
   belowTabs?: ReactNode;
   /** Open Automations with this prompt filled in. Shown after a turn settles. */
@@ -376,7 +371,7 @@ export function ThreadPanel({
   leftSidebarToggle,
   rightSidebarToggle,
   artifactSplit = false,
-  transcriptLoaded = true,
+  openingPane,
   belowTabs,
   onScheduleThis,
 }: Props) {
@@ -1973,19 +1968,15 @@ export function ThreadPanel({
   // pane (not the previous chat's) when switching threads. Runs again when the
   // full transcript replaces the slim list row: a pane presented a few turns
   // back (the Lead's show_plan) is only in the full transcript.
-  const restoredForId = useRef<string | null>(null);
-  /** First open of this chat this session: an orchestration chat may add its plan. */
-  const planAutoOpen = useRef(false);
+  const transcriptLoaded = !thread.listPreview;
+  /** First open of this chat this session (ThreadPanel is keyed by chat). */
+  const firstOpen = useRef(
+    getRememberedRightPaneSession(thread.id) === undefined && !isRightPaneSuppressed(thread.id),
+  );
   useLayoutEffect(() => {
-    const firstForChat = restoredForId.current !== thread.id;
-    restoredForId.current = thread.id;
     suppressArtifactAutoOpen.current = isRightPaneSuppressed(thread.id);
-    const remembered = getRememberedRightPaneSession(thread.id);
-    if (firstForChat) {
-      setFilePicker(null);
-      planAutoOpen.current = remembered === undefined && !suppressArtifactAutoOpen.current;
-    }
     showPlanSigRef.current = latestShowPlanSignature(thread.messages);
+    const remembered = getRememberedRightPaneSession(thread.id);
     if (remembered !== undefined) {
       const nextCount = remembered?.tabs.length ?? 0;
       prevRightTabCount.current = nextCount;
@@ -2005,29 +1996,18 @@ export function ThreadPanel({
     setRightSession(session);
   }, [thread.id, transcriptLoaded]); // intentionally not thread.messages — avoid resetting form on each turn update
 
-  // Opening an orchestration chat (the Lead, an Orchestration row) shows the plan
-  // it owns, live, unless the person closed the column for this chat.
+  // The pane the parent offers on open (an orchestration chat's plan) joins once,
+  // after the restore, unless the person closed the column for this chat.
   useEffect(() => {
-    if (!transcriptLoaded || !planAutoOpen.current || !isOrchestratorThread(thread)) return;
-    let cancelled = false;
-    void window.sideboard
-      .listOrder()
-      .then((raw) => {
-        if (cancelled || !planAutoOpen.current || isRightPaneSuppressed(thread.id)) return;
-        planAutoOpen.current = false;
-        const pane = ownedPlanPane(coerceOrderBoard(raw), thread);
-        if (!pane) return;
-        setRightSession((prev) => {
-          const next = addOwnedPlanPane(prev, pane);
-          if (next !== prev) rememberRightPaneSession(thread.id, next);
-          return next;
-        });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [thread.id, transcriptLoaded]);
+    if (!transcriptLoaded || openingPane === undefined || !firstOpen.current) return;
+    firstOpen.current = false;
+    if (!openingPane || isRightPaneSuppressed(thread.id)) return;
+    setRightSession((prev) => {
+      const next = addOpeningPane(prev, openingPane);
+      if (next !== prev) rememberRightPaneSession(thread.id, next);
+      return next;
+    });
+  }, [thread.id, transcriptLoaded, openingPane]);
 
   useLayoutEffect(() => {
     const n = rightSession?.tabs.length ?? 0;
@@ -2080,10 +2060,7 @@ export function ThreadPanel({
         if (m?.role !== 'agent') continue;
         const sig = showPlanOpenSignature(m.parts);
         if (sig && sig !== showPlanSigRef.current) {
-          const planPanes = showPlanPanes(m.parts);
-          const latest = latestRightPaneContent(m.text, m.parts, `msg-${i}`);
-          const settled = latest ? finalizeRightPaneAfterStream(latest, m.parts) : null;
-          freshOpening = panesForSession(planPanes, settled);
+          freshOpening = turnOpeningPanes(m, i);
           freshSig = sig;
         }
         break;

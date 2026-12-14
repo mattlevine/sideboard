@@ -4,17 +4,14 @@ import {
   coerceOrderBoard,
   formatWaterfallHtml,
   orderSnapshotFromThread,
+  showPlanDocuments,
   type OrderBoard,
   type OrderPlanBoard,
 } from '@sideboard/order-view';
-import { GLOBAL_WORKSPACE_ID } from './global-workspace';
+import { isOrchestratorThread } from './global-workspace';
 import { PLAN_PANE_ID, type ChatArtifact } from './right-pane';
 
 type PlanChat = Pick<Thread, 'id' | 'sourceType' | 'repoPath' | 'parentThreadId'>;
-
-function isOrchestration(thread: PlanChat): boolean {
-  return thread.sourceType === 'orchestration' || thread.repoPath === GLOBAL_WORKSPACE_ID;
-}
 
 /**
  * Plan a chat should keep open: the first plan owned along its parent chain. An
@@ -35,7 +32,7 @@ export async function planForChat(
     seen.add(current.id);
     const owned = ownerPlanBoard(board, current.id);
     if (owned) return owned;
-    if (isOrchestration(current)) return null;
+    if (isOrchestratorThread(current)) return null;
     const parentId = current.parentThreadId?.trim();
     if (!parentId) break;
     current = await getThread(parentId);
@@ -52,20 +49,15 @@ function planHtml(item: OrderPlanBoard, thread: Thread | null): string {
 
 /**
  * The plan tab an orchestration chat opens with: the plan it owns, as the same
- * `tool-plan` document `show_plan` opens (so the two share one tab and
+ * document `show_plan` returns (so the two share the `tool-plan` tab and
  * ArtifactPane keeps it live). Null when the chat owns no plan.
  */
-export function ownedPlanPane(board: OrderBoard, thread: Thread): ChatArtifact | null {
+export function ownedPlanPane(board: OrderBoard | null, thread: Thread): ChatArtifact | null {
   const item = ownerPlanBoard(board, thread.id);
   if (!item) return null;
-  return {
-    id: PLAN_PANE_ID,
-    title: item.plan.title?.trim() || 'Plan',
-    kind: 'html',
-    language: 'html',
-    content: planHtml(item, thread),
-    source: 'tool',
-  };
+  const [doc] = showPlanDocuments({ diagramTitle: item.plan.title, diagramHtml: planHtml(item, thread) });
+  if (!doc) return null;
+  return { id: PLAN_PANE_ID, title: doc.title, kind: 'html', language: 'html', content: doc.content, source: 'tool' };
 }
 
 /**
@@ -74,7 +66,13 @@ export function ownedPlanPane(board: OrderBoard, thread: Thread): ChatArtifact |
  */
 export async function refreshLiveWaterfall(threadId: string | undefined): Promise<string | null> {
   const board = coerceOrderBoard(await window.sideboard.listOrder());
-  const getThread = (id: string) => window.sideboard.getThread(id);
+  // One read per chat: planForChat and the "you" mark want the same thread.
+  const reads = new Map<string, Promise<Thread | null>>();
+  const getThread = (id: string) => {
+    let read = reads.get(id);
+    if (!read) reads.set(id, (read = window.sideboard.getThread(id)));
+    return read;
+  };
   const item = await planForChat(board, threadId, getThread);
   if (!item) {
     return board.plans.length === 0 ? formatWaterfallHtml([]) : null;

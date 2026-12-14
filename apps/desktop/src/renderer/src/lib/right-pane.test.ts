@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MessagePart, ThreadMessage } from '@sideboard-ai/core';
 import {
-  addOwnedPlanPane,
+  addOpeningPane,
   extractFilesPanes,
   extractSchemaFencePanes,
   extractSchemaPanes,
@@ -459,7 +459,7 @@ describe('side column restore (worktree and orchestration chats alike)', () => {
   });
 });
 
-describe('addOwnedPlanPane', () => {
+describe('addOpeningPane', () => {
   const plan: ChatArtifact = {
     id: PLAN_PANE_ID,
     title: 'Plan',
@@ -471,17 +471,17 @@ describe('addOwnedPlanPane', () => {
   const doc: ChatArtifact = { ...plan, id: 'tool-doc', title: 'Doc', kind: 'markdown', content: '# Doc' };
 
   it('opens the column on the plan when nothing is open', () => {
-    expect(addOwnedPlanPane(null, plan)).toEqual({ tabs: [plan], activeId: PLAN_PANE_ID });
+    expect(addOpeningPane(null, plan)).toEqual({ tabs: [plan], activeId: PLAN_PANE_ID });
   });
 
   it('adds the plan beside a restored document and focuses it', () => {
-    const next = addOwnedPlanPane({ tabs: [doc], activeId: doc.id }, plan);
+    const next = addOpeningPane({ tabs: [doc], activeId: doc.id }, plan);
     expect(next?.tabs.map((tab) => tab.id)).toEqual([doc.id, PLAN_PANE_ID]);
     expect(next?.activeId).toBe(PLAN_PANE_ID);
   });
 
   it('keeps a plan tab show_plan already opened', () => {
     const session = { tabs: [{ ...plan, content: 'snapshot' }, doc], activeId: doc.id };
-    expect(addOwnedPlanPane(session, plan)).toBe(session);
+    expect(addOpeningPane(session, plan)).toBe(session);
   });
 });

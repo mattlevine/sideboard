@@ -200,12 +200,11 @@ export interface Thread {
   archivedAt?: string;
   ephemeralAutomationId?: string;
   messages: ThreadMessage[];
-  /**
-   * Prose-only turns dropped by auto-compact (user text + agent answers).
-   * Chat search / “show earlier” read this. Seed, occupancy, and session
-   * resume must keep using {@link messages} only.
-   */
+  /** Prose-only turns dropped by auto-compact (user text + agent answers). Chat search /
+   * “show earlier” read this; seed, occupancy, and session resume use {@link messages} only. */
   compactedMessages?: ThreadMessage[];
+  /** Only on the list-row copy (`slimThreadForUiList`): `messages` is a preview. Never stored. */
+  listPreview?: true;
   /** Pending composer attachments (forked transcripts, etc.). */
   attachments: ThreadAttachment[];
   /**

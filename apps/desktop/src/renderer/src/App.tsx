@@ -45,7 +45,8 @@ import { Sidebar } from './components/Sidebar';
 import { ThreadPanel } from './components/ThreadPanel';
 import { CreateModal } from './components/CreateModal';
 import { CreateProcessingOverlay } from './components/CreateProcessingOverlay';
-import { ConnectedOrchestratorBar, OrchestratorPanel } from './components/OrchestratorPanel';
+import { OrchestratorPanel } from './components/OrchestratorPanel';
+import { ConnectedOrchestratorBar } from './components/ConnectedOrchestratorBar';
 import { orgRosterChildren } from './lib/org-chart';
 import { GlobalBoard } from './components/GlobalBoard';
 import { AutomationsView } from './components/AutomationsView';
@@ -791,7 +792,6 @@ export function App() {
     if (cached) return cached;
     return threads.find((t) => t.id === selectedId) ?? archived.find((t) => t.id === selectedId) ?? null;
   }, [threads, archived, selectedId, selectedRev]);
-  const selectedTranscriptLoaded = Boolean(selected && fullByIdRef.current.get(selected.id) === selected);
   const settingsFocusProjectRef = useRef<string | null>(null); // ⌘, project; the menu listener mounts once
   settingsFocusProjectRef.current = settingsFocusProject(view, selected, workspaces);
 
@@ -1379,7 +1379,7 @@ export function App() {
               worktreeChats={worktreeChats}
               onRefresh={() => void refresh()}
               onSelectChild={openThread}
-              onShowOrgChart={() => showPage('org-chart')} transcriptLoaded={selectedTranscriptLoaded}
+              onShowOrgChart={() => showPage('org-chart')}
               onSelectChat={(id, created) => {
                 if (created) {
                   selectCreatedThread(created);
@@ -1400,7 +1400,7 @@ export function App() {
           ) : (
             <ThreadPanel
               key={selected.id}
-              onRightColumnChange={setArtifactColumnOpen} artifactSplit={rightSidebarVisible} transcriptLoaded={selectedTranscriptLoaded}
+              onRightColumnChange={setArtifactColumnOpen} artifactSplit={rightSidebarVisible}
               thread={selected}
               openFilePath={openFilePath}
               openFileReveal={openFileReveal}

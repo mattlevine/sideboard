@@ -13,15 +13,11 @@ import {
   type OrderBoard,
   type WaterfallChain,
 } from '@sideboard/order-view';
-import {
-  connectedOrchestrator,
-  MAX_ORCHESTRATOR_ANCESTOR_HOPS,
-} from '@sideboard/orchestrator-ancestor';
 import { personNeedsYouBlock, visibleAgentBlock } from '../lib/home-board';
 import { useLiveThread } from '../lib/live-paint-context';
 import { useChatPreview } from '../lib/chat-preview-context';
-import { isOrchestratorThread } from '../lib/global-workspace';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
+import { ownedPlanPane } from '../lib/live-waterfall';
 import { ThreadPanel } from './ThreadPanel';
 import { OrgChart } from './OrgChart';
 import { buildOrgTree, findOrgNode, nestOrgRoster } from '../lib/org-chart';
@@ -58,94 +54,6 @@ interface Props {
   onSelectPrPage?: () => void;
   onClosePrPage?: () => void;
   onScheduleThis?: (prefill: ScheduleThisPrefill) => void;
-  transcriptLoaded?: boolean;
-}
-
-/**
- * On a child agent: jump back to the main orchestration session (Orca-style).
- */
-export function ConnectedOrchestratorBar({
-  thread,
-  threads,
-  archived,
-  onOpen,
-}: {
-  thread: Thread;
-  threads: Thread[];
-  archived: Thread[];
-  onOpen: (id: string) => void;
-}) {
-  const inMemory = useMemo(() => {
-    const byId = new Map<string, Thread>();
-    for (const row of threads) byId.set(row.id, row);
-    for (const row of archived) if (!byId.has(row.id)) byId.set(row.id, row);
-    return connectedOrchestrator(thread, (id) => byId.get(id) ?? null);
-  }, [thread, threads, archived]);
-
-  const [fetched, setFetched] = useState<Thread | null>(null);
-  const preview = useChatPreview();
-
-  useEffect(() => {
-    setFetched(null);
-    if (inMemory || isOrchestratorThread(thread) || !thread.parentThreadId?.trim()) return;
-    let cancelled = false;
-    const byId = new Map<string, Thread>();
-    for (const row of threads) byId.set(row.id, row);
-    for (const row of archived) if (!byId.has(row.id)) byId.set(row.id, row);
-    // Pull missing ancestors (and that orchestrator's quota continuations)
-    // into the map, then resolve once with the same walk core uses for wakes.
-    const load = async (id: string): Promise<Thread | null> => {
-      const hit = byId.get(id);
-      if (hit) return hit;
-      const row = await window.sideboard.getThreadSlim(id).catch(() => null);
-      if (row) byId.set(row.id, row);
-      return row;
-    };
-    void (async () => {
-      let currentId: string | null = thread.parentThreadId;
-      const seen = new Set<string>([thread.id]);
-      for (
-        let hop = 0;
-        hop < MAX_ORCHESTRATOR_ANCESTOR_HOPS && currentId && !seen.has(currentId);
-        hop++
-      ) {
-        seen.add(currentId);
-        const row = await load(currentId);
-        if (!row || cancelled) return;
-        if (isOrchestratorThread(row)) {
-          for (const id of row.quotaContinuationIds ?? []) await load(id);
-          break;
-        }
-        currentId = row.parentThreadId;
-      }
-      if (cancelled) return;
-      setFetched(connectedOrchestrator(thread, (id) => byId.get(id) ?? null));
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [inMemory, thread, threads, archived]);
-
-  const parent = inMemory ?? fetched;
-  if (!parent) return null;
-  const title = parent.title?.trim() || 'Orchestration';
-  const archivedParent = parent.status === 'archived';
-  return (
-    <div className="child-list is-compact">
-      <span className="thread-meta">Main agent</span>
-      <button
-        type="button"
-        className="child-chip"
-        aria-label={archivedParent ? `${title} (archived)` : `Back to ${title}`}
-        {...preview.trigger(parent.id)}
-        onClick={() => onOpen(parent.id)}
-      >
-        <span className={`dot ${parent.status}`} />
-        <span className="child-chip-title">Back to {title}</span>
-        {archivedParent ? <span className="thread-meta">archived</span> : null}
-      </button>
-    </div>
-  );
 }
 
 function countStatus(threads: Thread[], status: Thread['status']): number {
@@ -288,9 +196,9 @@ export function OrchestratorPanel({
   prPageOpen,
   onSelectPrPage,
   onClosePrPage,
-  onScheduleThis, transcriptLoaded,
+  onScheduleThis,
 }: Props) {
-  const [orderBoard, setOrderBoard] = useState<OrderBoard | null>(null);
+  const [orderBoard, setOrderBoard] = useState<OrderBoard | null | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
 
   const rosterEpoch = useMemo(
@@ -325,6 +233,10 @@ export function OrchestratorPanel({
   useEffect(() => {
     setExpanded(false);
   }, [thread.id]);
+
+  // The plan this chat owns opens with it; undefined until the board's first read.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once per board, not per turn
+  const openingPane = useMemo(() => (orderBoard === undefined ? undefined : ownedPlanPane(orderBoard, thread)), [orderBoard, thread.id]);
 
   const ownerChains: WaterfallChain[] | null = useMemo(() => {
     const owned = ownerPlanBoard(orderBoard, thread.id);
@@ -486,7 +398,7 @@ export function OrchestratorPanel({
           prPageOpen={prPageOpen}
           onSelectPrPage={onSelectPrPage}
           onClosePrPage={onClosePrPage}
-          onScheduleThis={onScheduleThis} transcriptLoaded={transcriptLoaded}
+          onScheduleThis={onScheduleThis} openingPane={openingPane}
           belowTabs={
             <>
               <OrgChart node={org.node} reportsTo={org.reportsTo} onSelect={onSelectChild} onOpenOrgChart={onShowOrgChart} />

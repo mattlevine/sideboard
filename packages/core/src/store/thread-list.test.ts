@@ -72,6 +72,12 @@ describe('slimThreadForUiList', () => {
     expect(slim.messages.reduce((n, m) => n + (m.usage?.inputTokens ?? 0), 0)).toBe(10);
   });
 
+  it('marks the row as a preview so the chat view waits for the transcript', () => {
+    const full = threadWithMessages([{ role: 'user', text: 'hi' }]);
+    expect(full.listPreview).toBeUndefined();
+    expect(slimThreadForUiList(full).listPreview).toBe(true);
+  });
+
   it('drops compacted archive so board/sidebar IPC stays slim', () => {
     const full = threadWithMessages([{ role: 'user', text: 'follow up please' }]);
     full.compactedMessages = [

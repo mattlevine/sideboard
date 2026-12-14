@@ -336,15 +336,22 @@ export function showPlanOpenSignature(parts: MessagePart[] | undefined): string 
 }
 
 /**
- * Add the plan an orchestration chat owns when its column opens. A plan tab that
- * is already there (from `show_plan`) stays as it is; the new tab is focused.
+ * Add the pane a chat opens with (an orchestration chat's plan). A tab with that
+ * id already there (from `show_plan`) stays as it is; a new tab is focused.
  */
-export function addOwnedPlanPane(
+export function addOpeningPane(
   session: RightPaneSession | null,
-  plan: RightPaneContent,
+  pane: RightPaneContent,
 ): RightPaneSession | null {
-  if (session?.tabs.some((tab) => tab.id === plan.id)) return session;
-  return upsertRightPaneTab(session?.tabs ?? [], plan);
+  if (session?.tabs.some((tab) => tab.id === pane.id)) return session;
+  return upsertRightPaneTab(session?.tabs ?? [], pane);
+}
+
+/** What one agent turn opens: its `show_plan` documents, then its newest pane. */
+export function turnOpeningPanes(message: ThreadMessage, index: number): RightPaneContent[] {
+  const latest = latestRightPaneContent(message.text, message.parts, `msg-${index}`);
+  const settled = latest ? finalizeRightPaneAfterStream(latest, message.parts) : null;
+  return panesForSession(showPlanPanes(message.parts), settled);
 }
 
 /** Signature of the newest `show_plan` in a transcript ('' when none), so a refresh does not reopen it. */
@@ -365,9 +372,7 @@ export function restoredRightPaneSession(messages: ThreadMessage[]): RightPaneSe
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m?.role !== 'agent') continue;
-    const latest = latestRightPaneContent(m.text, m.parts, `msg-${i}`);
-    const settled = latest ? finalizeRightPaneAfterStream(latest, m.parts) : null;
-    const opening = panesForSession(showPlanPanes(m.parts), settled);
+    const opening = turnOpeningPanes(m, i);
     if (!opening.length) continue;
     let session: RightPaneSession | null = null;
     for (const pane of opening) session = upsertRightPaneTab(session?.tabs ?? [], pane);
