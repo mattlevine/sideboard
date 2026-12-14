@@ -163,6 +163,26 @@ describe('revocation log', () => {
     for (const entry of later) expect(state.rejected.find((r) => r.id === entry.id)?.reason).toBe('device removed');
   });
 
+  it('revoke-connector is a revocation: from any enrolled client, never undone by a stale removal once applied (check 28, log level)', () => {
+    const s = stack();
+    const phone = generateSigningKeyPair();
+    const add = s.ownerSigns('add-client', { client: phone.publicKey, label: 'P' });
+    const phoneSigns = (counter: number, kind: LogEntry['kind'], target: LogEntry['target']) =>
+      signLogEntry(phone.secretKey, { host: s.host.publicKey, counter, kind, target, time: counter });
+    const cut = phoneSigns(1, 'revoke-connector', { grant: 'claude-ai-1' });
+    const future = phoneSigns(2, 'pause-assistants', { until: 5 });
+    // A stale removal that never merged them.
+    const remove = s.ownerSigns('remove-client', { client: phone.publicKey, upTo: 0, ids: [] });
+    const opts = { host: s.host.publicKey, bootstrapKeys: s.accept };
+    expect(computeLogState([s.bound, add, cut, future], opts).revokedConnectors).toEqual(['claude-ai-1']);
+    expect(computeLogState([s.bound, add, cut, future, remove], opts).revokedConnectors).toEqual([]);
+    const applied = computeLogState([s.bound, add, cut, future, remove], { ...opts, applied: new Set([cut.id, future.id]) });
+    expect(applied.revokedConnectors).toEqual(['claude-ai-1']);
+    // An unknown kind is never treated as a revocation, applied or not.
+    expect(applied.valid.has(future.id)).toBe(false);
+    expect(parseLogEntry({ ...future, kind: 'Bad Kind' })).toBeNull();
+  });
+
   it('a client may remove itself; its earlier revocations stay', () => {
     const s = stack();
     const phone = generateSigningKeyPair();
