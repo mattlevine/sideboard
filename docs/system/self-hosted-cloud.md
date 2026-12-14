@@ -908,7 +908,8 @@ Checklist:
     - **A diverged chain:** an entry is rewritten at a `seq` the client holds. The client gets `audit-chain-break` (`diverged`), with the same restrictions. A rotation that dropped the rewritten entry still gives `diverged`, not a gap, because the spine is checked.
     - A snapshot never advances the audit position.
     - `mitm-relay.mjs` drops or swaps a journal page: the session closes, and the next resume continues from the last committed cursor.
-    - **Bodies still checked:** with matching heads, a host-side entry whose body was altered on disk (hash unchanged) is detected as a corrupt entry, with the same restrictions.
+    - **Host-side corruption:** a client is fully caught up. The body of audit entry 50 is then altered on the host's disk, with its hash and the spine unchanged. At the next boot, and at the next `audit` request, the host answers `audit-corrupt` naming `seq` 50, with both current heads. The client is restricted until the person decides.
+    - **A lost checkpoint reply:** the host commits an `audit-continue` and its reply `audit-checkpoint` is dropped by `mitm-relay.mjs`. The client retries the same signed acknowledgement, and the host returns the **same** checkpoint without appending a second entry (it matches the acknowledgement by its signature). Then the client reconnects. The evidence segment is kept once, the new segment is rooted at that checkpoint, and no break is raised again.
 28. **Receipts and the outbox (R2).**
     - An operation retransmitted three times is applied once, and each retry returns the stored receipt. The same `opId` with a different kind, target, principal or payload (a different `fp`) is refused.
     - The host is killed after committing an operation and before replying. The retry returns `applied` from the receipt.
@@ -949,6 +950,8 @@ Checklist:
       - a replayed or expired challenge;
       - a challenge issued to another connection;
       - a signature for another `relayOrigin`.
+    - **Without any attachment:** after the `lock` has forgotten the device and every attachment has closed, a **fresh connection** carrying only the Mac's `accountToken` (and, separately, only a phone's `sessionTokens`) gets a challenge with the caller's `accountId`, and then the tombstone.
+    - **Credential revoked mid-exchange:** the Mac is signed out, or the phone's session revoked, between the challenge and the evidence request. The request gets `forbidden`.
     - After 30 days the tombstone is gone.
 
 ### S2 Workspace machines: isolation, least-privilege Fly token, caps (preview only)
@@ -1571,10 +1574,14 @@ These are the shapes S1 implements now. The phone ships the shared client librar
     - refused by the client: `push`, approvals, and any operation other than Lock.
   - **Continuing after a break.** If the person chooses **Continue anyway**:
     1. The device signs `{kind: "audit-continue", host, boot, reason, clientHead, hostHead, at}` with its enrolled key (`"sideboard-approval/v1"` domain, R5 style) and sends `{type: "audit-continue", ack}`.
-    2. The host accepts the acknowledgement if the `hostHead` in it is on its current chain: that exact `(seq, hash)` is in its spine, even if the head has moved on since. It appends the acknowledgement as an audit entry and replies `{type: "audit-checkpoint", checkpoint: {seq, hash}}`, which is the entry it just appended.
+    2. The host accepts the acknowledgement if the `hostHead` in it is on its current chain: that exact `(seq, hash)` is in its spine, even if the head has moved on since. It appends the acknowledgement as an audit entry and replies `{type: "audit-checkpoint", checkpoint: {seq, hash}}`, which is the entry it just appended. **The acknowledgement is idempotent:** a retry of the same signed acknowledgement (the same signature), for example after the reply was lost, returns the same checkpoint and appends nothing. `reason` is `shorter`, `diverged` or `corrupt`.
     3. The client **moves its copy aside as evidence**: the old chain is kept read-only, with the break record and the signed acknowledgement, under `audit-evidence/<host id>/<time>`. It is never rewritten or deleted by sync.
     4. The client starts a new copy segment rooted at `checkpoint`. From then on it sends `head = checkpoint` (or its newest entry after it). The spine check runs from there, so **the same break never repeats on the next reconnect**. A new break after the checkpoint needs a new decision.
-  - **Bodies are always checked.** A spine match vouches only for hashes. As in #594's `audit-pull`, the client recomputes each received entry's hash from its body and checks the `prevHash` link, on every page, even when its head matches. A body that does not hash to its entry, or a broken link, is recorded as a corrupt host-side entry (`audit-break`), with the same restrictions as a chain break.
+  - **Bodies are checked on both sides.** A spine match vouches only for hashes, and a caught-up client never sees old entries again.
+    - **Host side (required):** the host checks its retained audit entries with #594's `auditBreakIndex(all)`: each body hashes to its entry, and each `prevHash` links. It does this at boot, before leaving `booting`, and before answering every `audit` request. A body changed at entry 50, with an intact hash spine, is caught here.
+    - If anything fails, the host answers that request, and every `audit` request after it until the entry is repaired or the person decides, with `{type: "audit-corrupt", seqs: [affected seq, ...], clientHead, hostHead}`. Both heads are current at the moment of the response. The host also records the finding in its own log.
+    - **Client side:** the client re-hashes every received entry's body and checks its `prevHash` link, on every page, as #594's `audit-pull` does.
+    - `audit-corrupt`, or a client-side failure, gets the same restrictions and the same signed "Continue anyway" path as a chain break. Its `reason` is `corrupt` and it names the `seqs`. A checkpoint is taken only after the acknowledgement commits.
   - A snapshot never replaces this exchange. It replaces today's `since: 0` pull in `cloud-client.ts`, and keeps #594's existing rule that a client's copy is never rewritten.
 - **Revocation log:** the existing log merge (`sync`) and the attestation (`attest`) stay as they are and **never depend on the journal**.
 - **Reconnect order (normative):**
@@ -1687,18 +1694,22 @@ These are the shapes S1 implements now. The phone ships the shared client librar
   - `ownerKey` is the committed `owner-bound` key, and `enrolledKeys` are the clients enrolled in the log state as computed at the moment of forgetting.
   - It is kept **30 days** (`expiresAt`), then deleted.
   - The device row, the enrollment and the edge name are freed at once, as now.
-- **`cloud_evidence`** is relay-level, and works for a live or a forgotten device. It is two steps, with freshness from a relay challenge:
-  1. `{type: "cloud_evidence_challenge", deviceId}` → `{challenge (32 random bytes, base64url), expiresAt (now + 60 s)}`. The challenge is single-use, and kept by the relay against the requesting connection.
-  2. `{type: "cloud_evidence", deviceId, challenge, keyId, sig}`, where `sig` is Ed25519 by the key `keyId` over:
+- **`cloud_evidence`** is relay-level, works for a live or a forgotten device, and **needs no attachment**. After `forget()` there is no device row to `cloud_attach` to, and a phone does not know its `accountId`. So the relay authenticates the caller's existing credential directly, and tells the caller its account:
+  1. `{type: "cloud_evidence_challenge", deviceId, credential: {accountToken} | {sessionTokens}}`. This is #593's Mac account credential, or the phone's session tokens, checked as in `cloud_attach` but with no live cloud device required.
+     - The relay replies `{challenge (32 random bytes, base64url), accountId, expiresAt (now + 60 s)}`.
+     - `accountId` is the **authenticated caller's** account.
+     - The relay binds `{challenge, accountId, credential}` to this connection. The challenge is single-use.
+  2. `{type: "cloud_evidence", deviceId, challenge, keyId, sig}`, on the same connection, where `sig` is Ed25519 by the key `keyId` over:
 
      `"sideboard-cloud-evidence/v1\n" ‖ canonicalJson({deviceId, relayOrigin, accountId, challenge, keyId})`
 
-     `relayOrigin` is the relay's public origin, so a signature for one relay is useless at another.
+     `accountId` is the one the relay returned in step 1. `relayOrigin` is the relay's public origin, so a signature for one relay is useless at another.
 - **The relay answers only when all of these hold:**
-  - the connection is authenticated as a device of the **same relay account** as the tombstone's or live device's `accountId`, through #593's Mac credential or phone session;
+  - **the bound credential is still valid when the evidence is served.** The relay checks it again at step 2, so a sign-out, a forgotten Mac or a revoked phone session between the steps gets `forbidden`;
+  - the bound `accountId` equals the tombstone's, or the live device's;
   - `keyId` is the `ownerKey`, or one of the `enrolledKeys` (for a live device: in its current computed state);
-  - the signature verifies;
-  - the challenge is unexpired, unused and was issued to this connection.
+  - the signature verifies over that `accountId`;
+  - the challenge is unexpired, unused, and bound to this connection.
 - **The answer:** `{type: "cloud_evidence", deviceId, status: "live" | "tombstoned", log, ledger, forgottenAt?}`. Anything else gets `{type: "cloud_evidence", error: "not-found" | "forbidden" | "challenge"}`, with the same timing for `not-found` and `forbidden`. Every read is counted in the relay's log, without its contents.
 - The relay never interprets the copies. The CLI verifies them (§18.5 step 2).
 
