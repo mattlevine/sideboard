@@ -1,7 +1,8 @@
-import { logHash, type LogState } from '../revocation-log.js';
+import { isRevocation, logHash, type LogState } from '../revocation-log.js';
 import { ledgerFind } from '../host-ledger.js';
 import { signHostStatement } from '../statements.js';
 import type { CloudHost } from './cloud-host.js';
+import { resolveCards } from './host-journal-ops.js';
 
 /**
  * What the merged revocation log means for the host, applied at once and again
@@ -10,7 +11,7 @@ import type { CloudHost } from './cloud-host.js';
  * - a removed client's live session is closed;
  * - a revoked secret version leaves the vault;
  * - a lock wipes and stops the host;
- * - every revocation and lock it put in force is recorded in the ledger as
+ * - every revocation (secret or connector) and lock it put in force is recorded in the ledger as
  *   `applied`, so no later, stale removal can take it back (§2.7).
  */
 export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: boolean } = {}): void {
@@ -40,7 +41,7 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
       host.store.saveVault({ v: 1, items: keep });
     }
   }
-  const effective = host.logEntries.filter((e) => state.valid.has(e.id) && (e.kind === 'revoke-secret' || e.kind === 'lock')).map((e) => e.id);
+  const effective = host.logEntries.filter((e) => state.valid.has(e.id) && isRevocation(e.kind)).map((e) => e.id);
   const known = host.appliedIds();
   const fresh = effective.filter((id) => !known.has(id));
   if (fresh.length > 0) host.recordApplied(fresh);
@@ -57,6 +58,7 @@ export function lockNow(host: CloudHost) {
   const machinesStopped = 0; // S2 stops workspace machines here.
   host.store.wipeSecrets();
   host.store.markLocked();
+  resolveCards(host, 'locked');
   if (!ledgerFind(host.ledger, 'lock').length) host.appendLedger('lock', { lockIds: host.state.lockIds.join(',') });
   host.audit('locked', { lockIds: host.state.lockIds, machinesStopped, vaultDeleted: true });
   const body = {

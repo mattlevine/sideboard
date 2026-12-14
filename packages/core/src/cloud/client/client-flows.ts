@@ -2,6 +2,7 @@ import { signOwnerBound, type LogEntry } from '../revocation-log.js';
 import { verifyHostStatement } from '../statements.js';
 import { revokeState, type LockResult, type RevokeState } from './client-state.js';
 import { CloudClient, CloudClientError } from './cloud-client.js';
+import { QueuedError, runOp } from './client-outbox.js';
 
 /**
  * The person's actions, built on {@link CloudClient}
@@ -21,7 +22,7 @@ export type PushItem = {
 };
 
 export type ApproveResult =
-  | { ok: true; ownerBound: LogEntry; stored: string[]; refused: { id: string; reason: string }[] }
+  | { ok: true; ownerBound: LogEntry; stored: string[]; refused: { id: string; reason: string }[]; queued?: string }
   | { ok: false; reason: 'claimed' | 'refused' | 'relay'; message: string };
 
 /**
@@ -33,6 +34,8 @@ export type ApproveResult =
  *    the CLI unsets the Fly secret only after this);
  * 4. the host confirms the commit on the relay and binds;
  * 5. this Mac attests (the host leaves hold) and pushes the chosen items once.
+ *    That push is an approval: queued with this boot and a 10-minute expiry,
+ *    and never sent after either (§18.3).
  */
 export async function approveCloudHost(
   client: CloudClient,
@@ -74,7 +77,7 @@ export async function approveCloudHost(
   client.role = 'owner';
   await client.attest();
   if (input.items.length === 0) return { ok: true, ownerBound: entry, stored: [], refused: [] };
-  const pushed = await pushSecrets(client, input.items);
+  const pushed = await pushSecrets(client, input.items, { approval: true });
   return { ok: true, ownerBound: entry, ...pushed };
 }
 
@@ -89,11 +92,23 @@ export async function resumeSession(client: CloudClient): Promise<{ hold: boolea
   return { hold: client.hold };
 }
 
+/**
+ * Push vault items. The push goes through the outbox with a `sendId`: if no
+ * answer comes, it stays queued (`queued` is its send id), is sent again on
+ * reconnect, and the host stores it once.
+ */
 export async function pushSecrets(
   client: CloudClient,
   items: PushItem[],
-): Promise<{ stored: string[]; refused: { id: string; reason: string }[] }> {
-  const reply = await client.request({ type: 'push', items }, ['pushed']);
+  opts: { approval?: boolean; timeoutMs?: number } = {},
+): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string; reason?: string }> {
+  let reply;
+  try {
+    reply = await runOp(client, { type: 'push', items }, ['pushed'], opts);
+  } catch (err) {
+    if (err instanceof QueuedError) return { stored: [], refused: [], queued: err.sendId, reason: err.reason };
+    throw err;
+  }
   return {
     stored: Array.isArray(reply.stored) ? (reply.stored as string[]) : [],
     refused: Array.isArray(reply.refused) ? (reply.refused as { id: string; reason: string }[]) : [],

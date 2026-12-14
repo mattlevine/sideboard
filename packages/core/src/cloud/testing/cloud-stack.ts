@@ -55,7 +55,7 @@ export type CloudStack = {
   host: CloudHost;
   /** What `deploy` reads through Fly exec. */
   execKey(): string;
-  startHost(opts?: { ownerSecret?: string | null; crashAt?: CrashPoint; relayUrl?: string; onCrash?: () => void }): Promise<CloudHost>;
+  startHost(opts?: { ownerSecret?: string | null; crashAt?: CrashPoint; relayUrl?: string; onCrash?: () => void; journalPageMs?: number }): Promise<CloudHost>;
   stopHost(): void;
   snapshot(): string;
   restore(snapshotDir: string): void;
@@ -108,6 +108,7 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
         enrollToken: enrollment.enrollToken,
         ...(ownerSecret ? { ownerSecret } : {}),
         ...(o.crashAt ? { crashAt: o.crashAt } : {}),
+        ...(o.journalPageMs !== undefined ? { journalPageMs: o.journalPageMs } : {}),
         exit: () => {
           host.stop();
           o.onCrash?.();
@@ -142,6 +143,7 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
         ...(o.execKey ? { execKey: o.execKey } : {}),
         ...(o.onEvent ? { onEvent: o.onEvent } : {}),
         ...(o.autoResume ? { autoResume: true } : {}),
+        ...(o.now ? { now: o.now } : {}),
       });
       clients.push(created);
       return created;

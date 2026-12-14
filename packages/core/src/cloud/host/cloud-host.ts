@@ -12,6 +12,8 @@ import type { HostStatement, LockConfirm } from '../statements.js';
 import { applyEffects, lockNow } from './host-effects.js';
 import { handleClientOp, type HostOpContext } from './host-ops.js';
 import { admitClient } from './host-admit.js';
+import { HostJournal } from './host-journal.js';
+import { handleJournalOp, JOURNAL_OPS, raiseApprovalCard, resolveCards, screenSend, SendLedger } from './host-journal-ops.js';
 
 /**
  * The cloud host (docs/system/self-hosted-cloud.md §2.3, §2.7): a headless
@@ -43,6 +45,8 @@ export type CloudHostOptions = {
   /** Crash tests only (§16 check 22): exit at this point. */
   crashAt?: CrashPoint;
   exit?: (code: number) => void;
+  /** Spacing of catch-up pages per session (§18.6: 4 per second). */
+  journalPageMs?: number;
 };
 
 export type Binding = 'fresh' | 'provisional' | 'bound';
@@ -80,6 +84,11 @@ export class CloudHost implements HostOpContext {
   private link: RelayLink | null = null;
   private registered = false;
   lockStatement: HostStatement<LockConfirm> | null = null;
+  readonly journal: HostJournal;
+  readonly sends: SendLedger;
+  /** The `sendId` of the operation running on each channel; its first reply is recorded. */
+  readonly pendingSends = new Map<string, string>();
+  readonly journalPageMs: number;
   readonly now: () => number;
   readonly say: (line: string) => void;
 
@@ -87,6 +96,9 @@ export class CloudHost implements HostOpContext {
     this.now = opts.now ?? Date.now;
     this.say = opts.log ?? (() => {});
     const store = opts.store;
+    this.journalPageMs = opts.journalPageMs ?? 250;
+    this.journal = new HostJournal(store.dir, this.now);
+    this.sends = new SendLedger(store.dir, this.now);
     this.identity = store.identity();
     this.locked = store.locked();
     const audit = store.audit();
@@ -112,6 +124,22 @@ export class CloudHost implements HostOpContext {
     // Re-apply what the saved log says before anything else: a crash after saving the log
     // and before its effects must not leave a revoked secret or an unapplied lock.
     applyEffects(this, computeLogState([], { host: this.identity.publicKey, bootstrapKeys: new Set() }), { boot: true });
+    raiseApprovalCard(this);
+  }
+
+  /**
+   * The hold signal for local services that are not devices (§19.1 R4): a
+   * later connector child answers 503 with Retry-After while this is true.
+   * Held after every boot until a device attests, and for good once locked.
+   */
+  isHeld(): boolean {
+    return this.hold || this.locked;
+  }
+
+  holdResponse(): { status: 503; headers: Record<string, string>; body: string } | null {
+    if (!this.isHeld()) return null;
+    const body = this.locked ? 'Your cloud host is locked.' : 'Your cloud host is waiting for one of your devices.';
+    return { status: 503, headers: { 'Retry-After': this.locked ? '3600' : '30', 'Content-Type': 'text/plain' }, body };
   }
 
   get store(): CloudHostStore {
@@ -181,6 +209,7 @@ export class CloudHost implements HostOpContext {
 
   audit(event: string, data: AuditEntry['data']): void {
     this.lastAudit = this.store.appendAudit(this.lastAudit, event, data, this.now());
+    this.journal.append('audit', { entry: this.lastAudit });
   }
 
   appendLedger(kind: LedgerKind, data: Record<string, string | number | boolean>): void {
@@ -202,6 +231,13 @@ export class CloudHost implements HostOpContext {
   }
 
   reply(channel: string, message: Record<string, unknown>): void {
+    const sendId = this.pendingSends.get(channel);
+    if (sendId) {
+      this.pendingSends.delete(channel);
+      // A refusal is not recorded: the same send may run once the reason is gone (hold, say).
+      if (message.type !== 'error') this.sends.record(sendId, message);
+      message = { ...message, sendId };
+    }
     const row = this.sessions.get(channel);
     if (!row || row.session.closed) return;
     this.sendFrame(channel, row.session.seal(message));
@@ -262,6 +298,7 @@ export class CloudHost implements HostOpContext {
     const prior = this.state;
     this.state = this.compute();
     this.audit('log-merged', { source, added: added.length, logHash: logHash(this.logEntries) });
+    this.journal.append('log', { ids: added.map((e) => e.id) });
     if (forwardToRelay) this.link?.send({ type: 'cloud_log_append', entries: added });
     applyEffects(this, prior);
     return added.map((e) => e.id);
@@ -285,6 +322,8 @@ export class CloudHost implements HostOpContext {
     const entry = this.logEntries.find((e) => e.kind === 'owner-bound' && e.device === this.state.owner && this.committed.has(e.id));
     this.appendLedger('owner-final', { owner: this.state.owner, entryId: entry?.id ?? '' });
     this.audit('owner-bound', { owner: this.state.owner });
+    this.journal.append('owner', { event: 'bound', owner: this.state.owner });
+    resolveCards(this, this.state.owner);
   }
 
   lockNow(): ReturnType<HostOpContext['lockNow']> {
@@ -434,6 +473,8 @@ export class CloudHost implements HostOpContext {
   }
 
   private onApp(channel: string, row: HostSessionRow, message: AppMessage): void {
+    if (row.role === 'client' && !this.locked && JOURNAL_OPS.has(message.type)) return handleJournalOp(this, channel, row, message);
+    if (screenSend(this, channel, message) !== 'run') return;
     void handleClientOp(this, channel, row, message).catch((err) => {
       this.say(`op ${message.type} failed: ${err instanceof Error ? err.message : String(err)}`);
       this.reply(channel, { type: 'error', op: message.type, message: 'operation failed' });

@@ -65,11 +65,15 @@ describe('S1 checks: hold, crashes, revoke states', () => {
     const again = stack.client({ store: new MemoryClientStore(mac.state) });
     await again.connect();
     await again.openSession();
-    await expect(pushSecrets(again, [item('B')])).rejects.toThrow('in hold until a client attests');
-    // Resuming attests on its own; the host applies the merged log and leaves hold.
+    // Refused in hold: the push stays queued (§18.3), and nothing reaches the vault.
+    const held = await pushSecrets(again, [item('B')]);
+    expect(held).toMatchObject({ stored: [], reason: 'in hold until a client attests' });
+    expect(stack.host.store.vault().items.map((i) => i.id)).not.toContain('B');
+    // Resuming attests on its own; the host leaves hold, and the queued push is delivered once.
     await resumeSession(again);
     expect(stack.host.hold).toBe(false);
-    await expect(pushSecrets(again, [item('B')])).resolves.toMatchObject({ stored: ['B'] });
+    expect(again.state.opsDone.find((d) => d.sendId === held.queued)?.outcome).toBe('sent');
+    expect(events(stack, 'secret-pushed').filter((e) => e.data.id === 'B')).toHaveLength(1);
     expect(events(stack, 'attested').length).toBeGreaterThanOrEqual(2);
   });
 

@@ -43,7 +43,8 @@ function persist(): void {
 }
 
 const store: CloudClientStore = {
-  load: () => JSON.parse(JSON.stringify(cache.state)) as CloudClientState,
+  // Fields added in later releases (the journal cursor, the outbox) start empty.
+  load: () => ({ ...emptyClientState(), ...(JSON.parse(JSON.stringify(cache.state)) as CloudClientState) }),
   save: (state) => {
     cache = { ...cache, state: JSON.parse(JSON.stringify(state)) as CloudClientState };
     persist();

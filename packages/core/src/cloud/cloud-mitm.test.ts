@@ -175,8 +175,9 @@ describe('S1 checks against a man-in-the-middle relay', () => {
         return 'drop';
       },
     ];
-    const first = pushSecrets(mac, [item('swap-1', canary())]).catch((e: Error) => e.message);
-    const second = pushSecrets(mac, [item('swap-2', canary())]).catch((e: Error) => e.message);
+    // Each push stays queued (§18.3); the reason is the host closing the session, not a timeout.
+    const first = pushSecrets(mac, [item('swap-1', canary())]).then((r) => r.reason);
+    const second = pushSecrets(mac, [item('swap-2', canary())]).then((r) => r.reason);
     const swapped = await Promise.all([first, second]);
     // Closed by the host for the out-of-order frame, not merely timed out.
     for (const why of swapped) expect(why).toBe('a frame was out of order, replayed or forged');
@@ -194,8 +195,8 @@ describe('S1 checks against a man-in-the-middle relay', () => {
         }
       },
     ];
-    const a = pushSecrets(next, [item('drop-1', canary())]).catch((e: Error) => e.message);
-    const b = pushSecrets(next, [item('drop-2', canary())]).catch((e: Error) => e.message);
+    const a = pushSecrets(next, [item('drop-1', canary())]).then((r) => r.reason);
+    const b = pushSecrets(next, [item('drop-2', canary())]).then((r) => r.reason);
     for (const why of await Promise.all([a, b])) expect(why).toBe('a frame was out of order, replayed or forged');
     mitm.conns[mitm.conns.length - 1]!.send('up', dropped!);
     await new Promise((r) => setTimeout(r, 150));

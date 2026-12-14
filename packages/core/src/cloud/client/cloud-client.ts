@@ -4,8 +4,10 @@ import { CloudClientSession, type AppMessage, type ClientMode } from '../channel
 import { mergeLogs, parseLogEntry, signLogEntry, type LogEntry, type LogTarget } from '../revocation-log.js';
 import { advanceLedger, effectiveHashOf } from './client-ledger.js';
 import { pullAuditPages } from './audit-pull.js';
+import { catchUp, type CatchUpResult } from './client-journal.js';
+import { dropStaleApprovals, flushLogOutbox, HostRefusal, sendQueued } from './client-outbox.js';
 import { signAttestation, verifyHostStatement } from '../statements.js';
-import type { CloudClientState, CloudClientStore } from './client-state.js';
+import type { CloudClientState } from './client-state.js';
 
 /**
  * A client of the cloud host: the owner Mac, an enrolled phone, or the test
@@ -17,40 +19,8 @@ import type { CloudClientState, CloudClientStore } from './client-state.js';
  * (outbox until acknowledged), then to the host.
  */
 
-/** The WHATWG WebSocket surface (React Native, browsers, Node's `ws`). */
-export type WebSocketLike = {
-  readyState: number;
-  send(data: string): void;
-  close(): void;
-  addEventListener(type: 'open' | 'message' | 'close' | 'error', fn: (event: { data?: unknown }) => void): void;
-};
-
-export type CloudClientOptions = {
-  relayUrl: string;
-  deviceId: string;
-  /** Mac: the relay account credential. Phone: its Mac session tokens. */
-  credentials: { accountToken?: string; sessionTokens?: string[] };
-  store: CloudClientStore;
-  openSocket: (url: string) => WebSocketLike;
-  /** `owner` only for the first approval from the deploying Mac. */
-  mode: ClientMode;
-  ownerSecret?: string;
-  /** Owner mode: the key `deploy` read through Fly exec. Compared byte for byte. */
-  execKey?: string;
-  now?: () => number;
-  onEvent?: (event: CloudClientEvent) => void;
-  /** Resume (sync, attest, audit) on its own whenever the relay says the host is back online. */
-  autoResume?: boolean;
-};
-
-export type CloudClientEvent =
-  | { kind: 'host-online'; online: boolean }
-  | { kind: 'host-key-mismatch'; relayKey: string; relayCode: string; execCode: string }
-  | { kind: 'session-open'; role: string; hold: boolean }
-  | { kind: 'session-closed'; reason: string }
-  | { kind: 'refused'; reason: string }
-  | { kind: 'lock-confirmed' }
-  | { kind: 'forgotten' };
+export type { CloudClientEvent, CloudClientOptions, WebSocketLike } from './client-types.js';
+import type { CloudClientEvent, CloudClientOptions, WebSocketLike } from './client-types.js';
 
 type Waiter = { types: string[]; resolve: (msg: AppMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
 type RelayWaiter = { type: string; resolve: (msg: Record<string, unknown>) => void; timer: ReturnType<typeof setTimeout> };
@@ -79,6 +49,8 @@ export class CloudClient {
   lockStatement: Record<string, unknown> | null = null;
   /** What the relay refused in the last outbox flush (empty when it did not answer). */
   lastRefused: { id: string; reason: string }[] = [];
+  /** Set by catch-up while journal pages stream in (client-journal.ts). */
+  journalPage: ((message: AppMessage) => void) | null = null;
   readonly now: () => number;
 
   constructor(private readonly opts: CloudClientOptions) {
@@ -88,13 +60,19 @@ export class CloudClient {
       this.state.device = generateSigningKeyPair();
       this.save();
     }
+    // An approval that expired while this device was closed is dropped now, with its note (§18.3).
+    dropStaleApprovals(this, null);
+  }
+
+  emit(event: CloudClientEvent): void {
+    this.opts.onEvent?.(event);
   }
 
   get device(): SigningKeyPair {
     return this.state.device!;
   }
 
-  private save(): void {
+  save(): void {
     this.opts.store.save(this.state);
   }
 
@@ -157,13 +135,13 @@ export class CloudClient {
     }
   }
 
-  private sendRelay(msg: Record<string, unknown>): boolean {
+  sendRelay(msg: Record<string, unknown>): boolean {
     if (!this.ws || this.ws.readyState !== 1) return false;
     this.ws.send(JSON.stringify(msg));
     return true;
   }
 
-  private waitRelay(type: string, timeoutMs: number): Promise<Record<string, unknown> | null> {
+  waitRelay(type: string, timeoutMs: number): Promise<Record<string, unknown> | null> {
     return new Promise((resolve) => {
       const waiter: RelayWaiter = {
         type,
@@ -241,11 +219,6 @@ export class CloudClient {
     return this.hostOnline;
   }
 
-  /**
-   * Run the handshake. In owner mode the host key is checked against `execKey`
-   * first. A host that restarts mid-handshake ("cloud host offline") is waited
-   * for and tried again, up to three times; every other refusal is final.
-   */
   /** Attach again on the open relay socket after the relay closed this client's channel. */
   async reattach(timeoutMs = 10_000): Promise<void> {
     if (this.attached && this.isOpen()) return;
@@ -258,6 +231,11 @@ export class CloudClient {
     if (reply?.type !== 'cloud_attached') throw new CloudClientError(String(reply?.message ?? 'relay attach failed'));
   }
 
+  /**
+   * Run the handshake. In owner mode the host key is checked against `execKey`
+   * first. A host that restarts mid-handshake ("cloud host offline") is waited
+   * for and tried again, up to three times; every other refusal is final.
+   */
   async openSession(timeoutMs = 10_000): Promise<AppMessage> {
     for (let attempt = 1; ; attempt++) {
       await this.reattach(timeoutMs);
@@ -320,7 +298,10 @@ export class CloudClient {
         this.hostKey = step.hostKey;
         this.boot = step.boot;
       } else if (step.kind === 'close') {
+        // A dropped or reordered frame: leave this channel, so the next session starts on a new one.
         this.note('session-closed', { reason: step.reason });
+        this.sendRelay({ type: 'cloud_detach' });
+        this.attached = false;
         this.endSession(step.reason);
       } else this.onApp(step.message);
     }
@@ -332,6 +313,7 @@ export class CloudClient {
       this.hold = message.hold !== false;
       if (Array.isArray(message.missing)) this.mergeLog(message.missing);
       this.acceptLedgerTail(message.ledgerTail);
+      if (typeof message.boot === 'string') dropStaleApprovals(this, message.boot);
       this.save();
       this.opts.onEvent?.({ kind: 'session-open', role: this.role, hold: this.hold });
       this.sessionOpen?.resolve(message);
@@ -355,6 +337,10 @@ export class CloudClient {
         }
       }
     }
+    if (message.type === 'journal-page') {
+      this.journalPage?.(message);
+      return;
+    }
     if (message.type === 'synced' && !this.waiters.some((w) => w.types.includes('synced'))) {
       this.takeSynced(message);
       this.opts.onEvent?.({ kind: 'session-open', role: this.role ?? '', hold: this.hold });
@@ -364,7 +350,7 @@ export class CloudClient {
       if (waiter.types.includes(message.type) || message.type === 'error') {
         clearTimeout(waiter.timer);
         this.waiters = this.waiters.filter((w) => w !== waiter);
-        if (message.type === 'error' && !waiter.types.includes('error')) waiter.reject(new CloudClientError(String(message.message)));
+        if (message.type === 'error' && !waiter.types.includes('error')) waiter.reject(new HostRefusal(String(message.message)));
         else waiter.resolve(message);
         return;
       }
@@ -408,18 +394,8 @@ export class CloudClient {
   }
 
   /** Store outbox entries on the relay. Resolves with the ids it acknowledged. */
-  async flushOutbox(timeoutMs = 3000): Promise<string[]> {
-    if (this.state.outbox.length === 0) return [];
-    // The outbox goes to the relay whether or not a session is open; a closed channel is attached again.
-    if (!this.attached && this.isOpen()) await this.reattach(timeoutMs).catch(() => undefined);
-    if (!this.sendRelay({ type: 'cloud_log_append', entries: this.state.outbox })) return [];
-    const ack = await this.waitRelay('cloud_log_ack', timeoutMs);
-    const accepted = Array.isArray(ack?.accepted) ? (ack!.accepted as string[]) : [];
-    this.lastRefused = Array.isArray(ack?.refused) ? (ack!.refused as { id: string; reason: string }[]) : [];
-    this.state.relayAcked = [...new Set([...this.state.relayAcked, ...accepted])];
-    this.state.outbox = this.state.outbox.filter((e) => !accepted.includes(e.id));
-    this.save();
-    return accepted;
+  flushOutbox(timeoutMs = 3000): Promise<string[]> {
+    return flushLogOutbox(this, timeoutMs);
   }
 
   /** Send the whole log; take what the host has; verify its signed acknowledgement. */
@@ -429,7 +405,6 @@ export class CloudClient {
     return { logHash: String(reply.logHash ?? ''), ackIds };
   }
 
-  /** Sync, then attest freshness for this boot (the host leaves hold). */
   /**
    * A `synced` reply, asked for now or answered late (a host that was frozen
    * answers after the request timed out): its signed acknowledgement still counts.
@@ -444,6 +419,7 @@ export class CloudClient {
     return ackIds;
   }
 
+  /** Sync, then attest freshness for this boot (the host leaves hold). */
   async attest(): Promise<boolean> {
     const synced = await this.sync();
     const mine = this.effectiveHash();
@@ -475,16 +451,21 @@ export class CloudClient {
 
   private resuming: Promise<void> | null = null;
 
-  /** Attach, send the outbox, open a session, sync, attest if the host is in hold, and copy new audit entries. */
+  /**
+   * Attach, store queued log entries on the relay, open a session, catch up
+   * from the journal cursor (the session's first operation, §18.2), sync,
+   * attest if the host is in hold, then send queued operations.
+   */
   resume(): Promise<void> {
     this.resuming ??= (async () => {
       try {
         await this.reattach();
         await this.flushOutbox();
         if (!this.role) await this.openSession();
+        await this.catchUp();
         await this.sync();
         if (this.hold) await this.attest();
-        await this.pullAudit();
+        await sendQueued(this);
       } finally {
         this.resuming = null;
       }
@@ -492,6 +473,12 @@ export class CloudClient {
     return this.resuming;
   }
 
+  /** §18.2: pages after this device's cursor, or the snapshot. */
+  catchUp(timeoutMs?: number): Promise<CatchUpResult> {
+    return catchUp(this, timeoutMs);
+  }
+
+  /** The paged audit pull: the snapshot path, and a check on demand. */
   async pullAudit(): Promise<{ ok: boolean; added: number; breakAt?: number }> {
     const result = await pullAuditPages(this);
     this.save();
