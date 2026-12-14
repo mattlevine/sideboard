@@ -60,11 +60,17 @@ export function ownedPlanPane(board: OrderBoard | null, thread: Thread): ChatArt
   return { id: PLAN_PANE_ID, title: doc.title, kind: 'html', language: 'html', content: doc.content, source: 'tool' };
 }
 
+/** The live plan body and title (a set_plan retitle shows without a new show_plan). */
+export interface LiveWaterfall {
+  html: string;
+  title?: string;
+}
+
 /**
  * Fresh planner HTML. Gates and the Working mark come from the live board,
  * so the side column can replace the snapshot `show_plan` first returned.
  */
-export async function refreshLiveWaterfall(threadId: string | undefined): Promise<string | null> {
+export async function refreshLiveWaterfall(threadId: string | undefined): Promise<LiveWaterfall | null> {
   const board = coerceOrderBoard(await window.sideboard.listOrder());
   // One read per chat: planForChat and the "you" mark want the same thread.
   const reads = new Map<string, Promise<Thread | null>>();
@@ -75,7 +81,7 @@ export async function refreshLiveWaterfall(threadId: string | undefined): Promis
   };
   const item = await planForChat(board, threadId, getThread);
   if (!item) {
-    return board.plans.length === 0 ? formatWaterfallHtml([]) : null;
+    return board.plans.length === 0 ? { html: formatWaterfallHtml([]) } : null;
   }
-  return planHtml(item, threadId ? await getThread(threadId) : null);
+  return { html: planHtml(item, threadId ? await getThread(threadId) : null), title: item.plan.title };
 }

@@ -347,6 +347,23 @@ export function addOpeningPane(
   return upsertRightPaneTab(session?.tabs ?? [], pane);
 }
 
+/** The header Plan button: open the pane (or focus its tab) whatever was closed before. */
+export function focusPane(session: RightPaneSession | null, pane: RightPaneContent): RightPaneSession {
+  return upsertRightPaneTab(session?.tabs ?? [], pane, { activate: true });
+}
+
+/** A plan retitled by `set_plan`: rename its open tab (the live refresh redraws the body). */
+export function renameOpenPane(
+  session: RightPaneSession | null,
+  pane: RightPaneContent,
+): RightPaneSession | null {
+  const open = session?.tabs.find((tab) => tab.id === pane.id);
+  if (!session || !open || !isDocumentPane(open) || !isDocumentPane(pane) || open.title === pane.title) {
+    return session;
+  }
+  return { ...session, tabs: session.tabs.map((tab) => (tab === open ? { ...open, title: pane.title } : tab)) };
+}
+
 /** What one agent turn opens: its `show_plan` documents, then its newest pane. */
 export function turnOpeningPanes(message: ThreadMessage, index: number): RightPaneContent[] {
   const latest = latestRightPaneContent(message.text, message.parts, `msg-${index}`);

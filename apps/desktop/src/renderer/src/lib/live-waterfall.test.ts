@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Thread } from '@sideboard-ai/core';
 import type { OrderBoard, OrderPlanBoard } from '@sideboard/order-view';
-import { ownedPlanPane, planForChat } from './live-waterfall';
+import { ownedPlanPane, planForChat, refreshLiveWaterfall } from './live-waterfall';
 import { PLAN_PANE_ID } from './right-pane';
 
 function planBoard(ownerThreadId: string, title: string): OrderPlanBoard {
@@ -77,5 +77,23 @@ describe('planForChat', () => {
     const lookup = async (id: string) => (id === 'loose' ? loose : null);
     expect((await planForChat(board, 'loose', lookup))?.plan.title).toBe('Lead plan');
     expect(await planForChat({ plans: [] }, 'loose', lookup)).toBeNull();
+  });
+});
+
+describe('refreshLiveWaterfall', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('carries the plan title, so a set_plan retitle shows with the live diagram', async () => {
+    const getThread = vi.fn(async (id: string) => byId.get(id) ?? null);
+    vi.stubGlobal('window', {
+      sideboard: { listOrder: async () => ({ plans: [planBoard('lead', 'Renamed plan')], edges: [], marks: [] }), getThread },
+    });
+    const live = await refreshLiveWaterfall('lead');
+    expect(live?.title).toBe('Renamed plan');
+    expect(live?.html).toContain('<');
+    // planForChat and the "you" mark share one read of the chat.
+    expect(getThread).toHaveBeenCalledTimes(1);
   });
 });

@@ -234,9 +234,9 @@ export function OrchestratorPanel({
     setExpanded(false);
   }, [thread.id]);
 
-  // The plan this chat owns opens with it; undefined until the board's first read.
+  // The plan this chat owns (opens with it; the header Plan button); undefined until the board loads.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once per board, not per turn
-  const openingPane = useMemo(() => (orderBoard === undefined ? undefined : ownedPlanPane(orderBoard, thread)), [orderBoard, thread.id]);
+  const planPane = useMemo(() => (orderBoard === undefined ? undefined : ownedPlanPane(orderBoard, thread)), [orderBoard, thread.id]);
 
   const ownerChains: WaterfallChain[] | null = useMemo(() => {
     const owned = ownerPlanBoard(orderBoard, thread.id);
@@ -398,7 +398,7 @@ export function OrchestratorPanel({
           prPageOpen={prPageOpen}
           onSelectPrPage={onSelectPrPage}
           onClosePrPage={onClosePrPage}
-          onScheduleThis={onScheduleThis} openingPane={openingPane}
+          onScheduleThis={onScheduleThis} planPane={planPane}
           belowTabs={
             <>
               <OrgChart node={org.node} reportsTo={org.reportsTo} onSelect={onSelectChild} onOpenOrgChart={onShowOrgChart} />

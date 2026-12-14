@@ -6,12 +6,14 @@ import {
   extractSchemaFencePanes,
   extractSchemaPanes,
   findLiveTabReplaceIndex,
+  focusPane,
   isFilesPane,
   isSchemaPane,
   latestRightPaneContent,
   latestShowPlanSignature,
   PLAN_PANE_ID,
   resourceHasContentStates,
+  renameOpenPane,
   restoredRightPaneSession,
   upsertRightPaneTab,
   type ChatArtifact,
@@ -483,5 +485,41 @@ describe('addOpeningPane', () => {
   it('keeps a plan tab show_plan already opened', () => {
     const session = { tabs: [{ ...plan, content: 'snapshot' }, doc], activeId: doc.id };
     expect(addOpeningPane(session, plan)).toBe(session);
+  });
+});
+
+describe('focusPane (the header Plan button)', () => {
+  const plan: ChatArtifact = { id: PLAN_PANE_ID, title: 'Plan', kind: 'html', language: 'html', content: '<p>live</p>', source: 'tool' };
+  const doc: ChatArtifact = { ...plan, id: 'tool-doc', title: 'Doc', kind: 'markdown', content: '# Doc' };
+
+  it('opens the column on the plan when it was closed', () => {
+    expect(focusPane(null, plan)).toEqual({ tabs: [plan], activeId: PLAN_PANE_ID });
+  });
+
+  it('focuses an open plan tab behind a document and refreshes its body', () => {
+    const stale = { ...plan, content: '<p>snapshot</p>' };
+    const next = focusPane({ tabs: [stale, doc], activeId: doc.id }, plan);
+    expect(next.activeId).toBe(PLAN_PANE_ID);
+    expect(next.tabs.map((tab) => tab.id)).toEqual([PLAN_PANE_ID, doc.id]);
+  });
+});
+
+describe('renameOpenPane (set_plan retitles an open plan)', () => {
+  const plan: ChatArtifact = { id: PLAN_PANE_ID, title: 'Old title', kind: 'html', language: 'html', content: '<p>x</p>', source: 'tool' };
+  const doc: ChatArtifact = { ...plan, id: 'tool-doc', title: 'Doc', kind: 'markdown', content: '# Doc' };
+
+  it('renames the open plan tab and keeps the focused tab', () => {
+    const session = { tabs: [plan, doc], activeId: doc.id };
+    const next = renameOpenPane(session, { ...plan, title: 'New title', content: '<p>y</p>' });
+    expect(next?.tabs[0]).toEqual({ ...plan, title: 'New title' });
+    expect(next?.tabs[1]).toBe(doc);
+    expect(next?.activeId).toBe(doc.id);
+  });
+
+  it('leaves the session alone when the title is the same or the plan is not open', () => {
+    const session = { tabs: [plan], activeId: plan.id };
+    expect(renameOpenPane(session, { ...plan })).toBe(session);
+    expect(renameOpenPane({ tabs: [doc], activeId: doc.id }, plan)).toEqual({ tabs: [doc], activeId: doc.id });
+    expect(renameOpenPane(null, plan)).toBeNull();
   });
 });

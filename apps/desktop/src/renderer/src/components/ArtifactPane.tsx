@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { wrapReactArtifactHtml, type ChatArtifact } from '../lib/artifacts';
-import { refreshLiveWaterfall } from '../lib/live-waterfall';
+import { refreshLiveWaterfall, type LiveWaterfall } from '../lib/live-waterfall';
 import { PLAN_PANE_ID } from '../lib/right-pane';
 import { useDetachedJobLog } from '../lib/job-log-follow';
 import {
@@ -81,10 +81,10 @@ export function ArtifactPane({
 }: Props) {
   const artifact = useDetachedJobLog(source, worktreeThreadId);
   const liveWaterfall = artifact.id === PLAN_PANE_ID && artifact.kind === 'html';
-  const [liveHtml, setLiveHtml] = useState<string | null>(null);
+  const [live, setLive] = useState<LiveWaterfall | null>(null);
   useEffect(() => {
     if (!liveWaterfall) {
-      setLiveHtml(null);
+      setLive(null);
       return;
     }
     let cancelled = false;
@@ -94,9 +94,9 @@ export function ArtifactPane({
       timer = window.setTimeout(() => {
         timer = null;
         void refreshLiveWaterfall(worktreeThreadId)
-          .then((html) => {
-            if (cancelled || !html) return;
-            setLiveHtml((prev) => (prev === html ? prev : html));
+          .then((next) => {
+            if (cancelled || !next) return;
+            setLive((prev) => (prev?.html === next.html && prev.title === next.title ? prev : next));
           })
           .catch(() => {});
       }, 200);
@@ -111,7 +111,7 @@ export function ArtifactPane({
       offThreads();
     };
   }, [liveWaterfall, worktreeThreadId]);
-  const shown = liveHtml ? { ...artifact, content: liveHtml } : artifact;
+  const shown = live ? { ...artifact, content: live.html, title: live.title ?? artifact.title } : artifact;
   const canPreview =
     artifact.kind === 'html' ||
     artifact.kind === 'svg' ||
@@ -327,7 +327,7 @@ export function ArtifactPane({
     <aside
       className={`artifact-pane${embedded ? ' artifact-pane-embedded' : ''}`}
       style={embedded ? undefined : { width }}
-      aria-label={`Artifact: ${artifact.title}`}
+      aria-label={`Artifact: ${shown.title}`}
     >
       {!embedded && onWidthChange ? (
         <PanelResizeHandle
@@ -351,8 +351,8 @@ export function ArtifactPane({
           ) : (
             <span className="artifact-pane-kind">{kindBadge(artifact.kind)}</span>
           )}
-          <h3 className="artifact-pane-title" title={artifact.title}>
-            {artifact.title}
+          <h3 className="artifact-pane-title" title={shown.title}>
+            {shown.title}
           </h3>
         </div>
         <div className="artifact-pane-actions">
@@ -419,7 +419,7 @@ export function ArtifactPane({
               <iframe
                 key={shownFrameUrl}
                 className="artifact-pane-frame"
-                title={artifact.title}
+                title={shown.title}
                 hidden={effectiveMode !== 'preview'}
                 sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
                 src={shownFrameUrl}
@@ -433,7 +433,7 @@ export function ArtifactPane({
                     ? 'artifact-pane-frame'
                     : 'artifact-pane-frame artifact-pane-frame-pending'
                 }
-                title={artifact.title}
+                title={shown.title}
                 hidden={shownFrameUrl === frameUrl && effectiveMode !== 'preview'}
                 sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
                 src={frameUrl}
