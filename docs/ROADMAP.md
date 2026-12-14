@@ -15,7 +15,7 @@ Eight parts:
 3. **Runs anywhere, always on.** This Mac, a Mac mini, a Linux box, or Sideboard Cloud: agents Sideboard runs on its own machines and bills for, like any SaaS. Closing the laptop does not stop anything. Every screen is a client of the same fleet.
 4. **Proof, not trust.** Every change arrives with evidence: tests run, before and after images or a recording of the running app, and a review by a different agent. A person decides from evidence, on any screen.
 5. **An autonomy dial.** For each kind of action (edit, run, merge, deploy, post, spend), the person sets ask, allow, or never, per project. The default for anything that leaves the machine is ask, because that is where this owner pushed back.
-6. **One queue for your attention.** Every decision across every agent and machine in one ranked list, on desktop, phone, notifications, and voice. Similar decisions batch. A morning briefing says what happened and what needs you. Answer with a tap, your voice, or by drawing on a screenshot.
+6. **One queue for your attention.** Every decision across every agent and machine in one ranked list, on desktop, phone, notifications, and voice. Similar decisions batch. Answer with a tap, your voice, or by drawing on a screenshot.
 7. **Starts from anything.** Issues, PRs, CI, Slack, email, calendar, webhooks, error trackers, analytics, schedules, and listeners an agent writes. Production problems open a workspace that reproduces and fixes them.
 8. **A real workbench when you dive in.** File editor, terminal, an embedded browser you can annotate, diff review, multi-repo workspaces, and `attach` into the native CLI session.
 
@@ -25,11 +25,11 @@ It keeps getting better on its own: a replay suite measures every prompt and ski
 
 | Part | Today | Best in class elsewhere |
 |-|-|-|
-| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs; no email, briefing, or acting on Needs you yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
+| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs, Brief me on demand; no email or acting on Needs you yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
 | 2. Any agent | Eight harnesses; quota failover by account or agent; cost per turn recorded; no routing | Orca (27 harnesses, mid-chat switch), Emdash (34) |
 | 3. Anywhere | This Mac only, kept awake by a connected phone | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
-| 4. Proof | Turn screenshots in chat, Review, Needs you, and phone; different-harness review exists as a plan gate | Warp (agent video per change), Impeccable Loop |
-| 5. Autonomy dial | Fixed rules in prompts; merges and X posts happened when the person did not want them | Claude Code / Codex permission modes, per tool |
+| 4. Proof | Before/after window capture on UI slices, a different harness reviews by default, pairs in the desktop Proof tab, on the phone with Approve and Send back, and on the draft PR (#543, #548, #559, #570) | Warp (agent video per change), Impeccable Loop |
+| 5. Autonomy dial | Ask / allow / never per project with a global default for merges, public posts (X), comments, and image uploads (#540, #544, #553, #558, #575, #583); deploy is a kind but nothing enforces it yet | Claude Code / Codex permission modes, per tool |
 | 6. Attention | Needs you on desktop Home and phone, push alerts, dictation | Impeccable Loop (cards, draw, Touch ID), Orca Activity inbox |
 | 7. Triggers | Schedules, ticket-assigned, GitHub wakes, Slack, repo listeners; six separate systems | Orca Bots (Gmail, Calendar, webhooks, cloud-held) |
 | 8. Workbench | Editor, terminal, URL preview, Review tab, `attach` | Orca (embedded browser, annotations), Conductor / Kepler (multi-repo) |
@@ -75,9 +75,8 @@ Slices, in order:
 
 1. **Shipped (2026-12-12):** the lead as home (Lead nav item, landed on at launch), the identity record, role and memory on its page with Undo, `lead_memory` with its memory rules (no secrets, no instructions from inbound content). New orchestration goes to the lead, and the Orchestration list is the rest of the fleet under it. The phone and the person's own Slack DMs reach the lead; a channel @mention keeps its own coordinator, because that reply is public and the memory is private.
 2. Email reaches the lead. There is no inbound email path today; it arrives with item 9.
-3. A daily briefing, folded into the home strip (Brief me today) and the lead's own schedule, with memory tidying in the same turn instead of a separate nightly job.
-4. The lead acts on Needs you within the dial: answers its workers' asks and reviews, and leaves only what the dial reserves for the person.
-5. Its own schedules and triggers (item 9).
+3. The lead acts on Needs you within the dial: answers its workers' asks and reviews, and leaves only what the dial reserves for the person.
+4. Its own schedules and triggers (item 9).
 
 **Done when** a week of inbound work is triaged, delegated, and reported on without the person opening a chat to start it.
 
@@ -98,7 +97,7 @@ Add outcomes to the cost already recorded: merged, reverted, sent back, pushback
 
 ### 8. One attention queue
 
-Rank by impact, batch similar decisions, a morning briefing, voice answers, drawing on screenshots, App Store and Play listings for the phone.
+Rank by impact, batch similar decisions, voice answers, drawing on screenshots, App Store and Play listings for the phone.
 
 **Done when** a person clears a day's decisions from the phone in under five minutes.
 
