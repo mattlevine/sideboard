@@ -791,6 +791,7 @@ export function App() {
     if (cached) return cached;
     return threads.find((t) => t.id === selectedId) ?? archived.find((t) => t.id === selectedId) ?? null;
   }, [threads, archived, selectedId, selectedRev]);
+  const selectedTranscriptLoaded = Boolean(selected && fullByIdRef.current.get(selected.id) === selected);
   const settingsFocusProjectRef = useRef<string | null>(null); // ⌘, project; the menu listener mounts once
   settingsFocusProjectRef.current = settingsFocusProject(view, selected, workspaces);
 
@@ -1378,7 +1379,7 @@ export function App() {
               worktreeChats={worktreeChats}
               onRefresh={() => void refresh()}
               onSelectChild={openThread}
-              onShowOrgChart={() => showPage('org-chart')}
+              onShowOrgChart={() => showPage('org-chart')} transcriptLoaded={selectedTranscriptLoaded}
               onSelectChat={(id, created) => {
                 if (created) {
                   selectCreatedThread(created);
@@ -1399,7 +1400,7 @@ export function App() {
           ) : (
             <ThreadPanel
               key={selected.id}
-              onRightColumnChange={setArtifactColumnOpen} artifactSplit={rightSidebarVisible}
+              onRightColumnChange={setArtifactColumnOpen} artifactSplit={rightSidebarVisible} transcriptLoaded={selectedTranscriptLoaded}
               thread={selected}
               openFilePath={openFilePath}
               openFileReveal={openFileReveal}

@@ -107,7 +107,7 @@ export const COORDINATOR_TOOL_PLAYBOOK = [
   'Settings → Connectors injects tokens for the official CLIs (`vercel`, `supabase`) into worker env. Workers write their output to `.context/cli/`, and read a slice. While a Sideboard connection works, ignore a vendor MCP that needsAuth or failed to start, do not sign in to it, and do not mention it. The Claude connector is the fallback only when the Sideboard connection is not set or its call fails. Do not add vendor MCPs. A missing CLI is the Install CLI button on that row. Git (`gh`) is Settings → Git, issue trackers are Settings → Issues, and the phone remote is Settings → Remote.',
   '',
   '## Plans',
-  'This chat owns one plan (set_plan, set_dependency, execute_plan; the Orchestration row in the sidebar opens it).',
+  'This chat owns one plan (set_plan, set_dependency, execute_plan); opening this chat shows it in the side column.',
   '',
   '## Other tools',
   'Status: list_board (New → Draft → Review → Approved → Merged; orchestration chats are not on it), list_chats / get_chat, list_order. History: list_archive, restore_workspace / restore_chat, and search_chats to find how a problem was solved before. Clean-up: archive_workspace / archive_chat; stop_chat or force_stop only to replace a wrong in-flight request. Automations: create_schedule, create_follow_up. Awake: set_caffeinate. Environment: list_env / set_env. Run scripts: run_dev_script.',

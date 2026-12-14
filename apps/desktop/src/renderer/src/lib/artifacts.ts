@@ -350,8 +350,6 @@ function matchesPresentTool(shortName: string, suffix: string): boolean {
 
 
 export type ArtifactExtractOptions = {
-  /** Orchestration chats show the plan in the sidebar, so skip that diagram. */
-  omitPlanWaterfall?: boolean;
   /**
    * Resolve whole-string `$file:/abs` content refs. Defaults to Node `fs` when
    * available (unit tests / main). Renderer relies on message-parts expansion;
@@ -449,13 +447,6 @@ export function extractToolArtifacts(
     const records = artifactRecords(shortName, resultRec, wrapped);
     const list = records.length > 0 ? records : input ? [input] : [];
     for (const record of list) {
-      if (
-        options?.omitPlanWaterfall &&
-        matchesPresentTool(shortName, 'show_plan') &&
-        str(record.artifact_id) === 'plan'
-      ) {
-        continue;
-      }
       const type = str(record.type) ?? str(input?.type);
       const rawContent =
         contentFromUnknown(record.content) ??

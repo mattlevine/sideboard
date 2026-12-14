@@ -58,6 +58,7 @@ interface Props {
   onSelectPrPage?: () => void;
   onClosePrPage?: () => void;
   onScheduleThis?: (prefill: ScheduleThisPrefill) => void;
+  transcriptLoaded?: boolean;
 }
 
 /**
@@ -287,7 +288,7 @@ export function OrchestratorPanel({
   prPageOpen,
   onSelectPrPage,
   onClosePrPage,
-  onScheduleThis,
+  onScheduleThis, transcriptLoaded,
 }: Props) {
   const [orderBoard, setOrderBoard] = useState<OrderBoard | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -485,7 +486,7 @@ export function OrchestratorPanel({
           prPageOpen={prPageOpen}
           onSelectPrPage={onSelectPrPage}
           onClosePrPage={onClosePrPage}
-          onScheduleThis={onScheduleThis}
+          onScheduleThis={onScheduleThis} transcriptLoaded={transcriptLoaded}
           belowTabs={
             <>
               <OrgChart node={org.node} reportsTo={org.reportsTo} onSelect={onSelectChild} onOpenOrgChart={onShowOrgChart} />

@@ -82,7 +82,6 @@ export const ChatTranscript = memo(function ChatTranscript({
   activeArtifactId,
   canForkWorkspace,
   liveHasPresentPlan,
-  omitPlanWaterfall = false,
   handlersRef,
   peerNotes,
 }: {
@@ -115,7 +114,6 @@ export const ChatTranscript = memo(function ChatTranscript({
   activeArtifactId?: string;
   canForkWorkspace: boolean;
   liveHasPresentPlan: boolean;
-  omitPlanWaterfall?: boolean;
   handlersRef: { current: ChatTranscriptHandlers };
   /** Notes from peer orchestrators, shown as system lines by time. */
   peerNotes?: Thread['peerNotes'];
@@ -133,14 +131,7 @@ export const ChatTranscript = memo(function ChatTranscript({
       role: string,
     ) => {
       if (role !== 'agent' && role !== 'summary') return;
-      panes.push(
-        ...extractRightPaneContents(
-          text,
-          parts,
-          prefix,
-          omitPlanWaterfall ? { omitPlanWaterfall: true } : undefined,
-        ),
-      );
+      panes.push(...extractRightPaneContents(text, parts, prefix));
     };
     (compactedMessages ?? []).forEach((m, i) => {
       if (m.origin === 'continue') return;
@@ -278,7 +269,6 @@ export const ChatTranscript = memo(function ChatTranscript({
                   onOpenArtifact={h.openRightPane}
                   activeArtifactId={activeArtifactId}
                   artifactIdPrefix={`msg-${i}`}
-                  omitPlanWaterfall={omitPlanWaterfall}
                   onFork={() => void h.forkToTab(i)}
                   onForkWorkspace={
                     canForkWorkspace ? () => h.requestForkWorkspace(i) : undefined
@@ -307,7 +297,6 @@ export const ChatTranscript = memo(function ChatTranscript({
                 onOpenArtifact={h.openRightPane}
                 activeArtifactId={activeArtifactId}
                 artifactIdPrefix={`msg-${i}`}
-                omitPlanWaterfall={omitPlanWaterfall}
                 hideAnswer
                 toolsOnly
               />
@@ -399,7 +388,6 @@ export const ChatTranscript = memo(function ChatTranscript({
               onOpenArtifact={h.openRightPane}
               activeArtifactId={activeArtifactId}
               artifactIdPrefix="live"
-              omitPlanWaterfall={omitPlanWaterfall}
               hideAnswer={showPlanCard && liveHasPresentPlan}
               onFork={() =>
                 void h.forkToTab(Math.max(0, messages.length - 1))

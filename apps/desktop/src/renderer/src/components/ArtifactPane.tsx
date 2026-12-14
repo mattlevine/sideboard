@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { wrapReactArtifactHtml, type ChatArtifact } from '../lib/artifacts';
 import { refreshLiveWaterfall } from '../lib/live-waterfall';
+import { PLAN_PANE_ID } from '../lib/right-pane';
 import { useDetachedJobLog } from '../lib/job-log-follow';
 import {
   artifactPreviewUrlsMatch,
@@ -79,7 +80,7 @@ export function ArtifactPane({
   artifact: source,
 }: Props) {
   const artifact = useDetachedJobLog(source, worktreeThreadId);
-  const liveWaterfall = artifact.id === 'tool-plan' && artifact.kind === 'html';
+  const liveWaterfall = artifact.id === PLAN_PANE_ID && artifact.kind === 'html';
   const [liveHtml, setLiveHtml] = useState<string | null>(null);
   useEffect(() => {
     if (!liveWaterfall) {

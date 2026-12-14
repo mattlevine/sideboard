@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { MessagePart } from '@sideboard-ai/core';
+import type { MessagePart, ThreadMessage } from '@sideboard-ai/core';
 import {
+  addOwnedPlanPane,
   extractFilesPanes,
   extractSchemaFencePanes,
   extractSchemaPanes,
@@ -8,7 +9,10 @@ import {
   isFilesPane,
   isSchemaPane,
   latestRightPaneContent,
+  latestShowPlanSignature,
+  PLAN_PANE_ID,
   resourceHasContentStates,
+  restoredRightPaneSession,
   upsertRightPaneTab,
   type ChatArtifact,
   type RightPaneContent,
@@ -393,5 +397,91 @@ describe('latestRightPaneContent', () => {
     ];
     const latest = latestRightPaneContent(text, parts);
     expect(latest && isSchemaPane(latest)).toBe(true);
+  });
+});
+
+describe('side column restore (worktree and orchestration chats alike)', () => {
+  const planHtml = '<!DOCTYPE html><html><body><h1>Plan</h1><p>Step A waits on step B.</p></body></html>';
+  const docMd = '# Lead artifact\n\nA document presented from the Lead chat, long enough to open.';
+  const showPlan: MessagePart = {
+    type: 'tool',
+    id: 'toolu_plan',
+    name: 'mcp__sideboard__show_plan',
+    status: 'done',
+    // The stored shape: the tool result is a JSON string.
+    result: JSON.stringify({ ok: true, title: 'Plan', type: 'html', artifact_id: 'plan', content: planHtml }),
+  };
+  const present: MessagePart = {
+    type: 'tool',
+    id: 'toolu_doc',
+    name: 'mcp__sideboard__present_artifact',
+    status: 'done',
+    input: { title: 'Lead artifact', type: 'markdown', content: docMd },
+    result: JSON.stringify({ ok: true, artifact_id: 'lead-doc', title: 'Lead artifact', type: 'markdown', content: docMd }),
+  };
+  const ts = '2026-12-13T00:00:00.000Z';
+  const presentingTurn: ThreadMessage = { role: 'agent', text: 'Opened them.', ts, parts: [showPlan, present] };
+  const plainTurns: ThreadMessage[] = [
+    { role: 'user', text: 'Follow-up', ts },
+    { role: 'agent', text: 'Reply, no documents.', ts, parts: [{ type: 'text', text: 'Reply, no documents.' }] },
+  ];
+
+  it('opens the plan and document from a turn several replies back (the Lead after show_plan)', () => {
+    const session = restoredRightPaneSession([
+      { role: 'user', text: 'Show the plan', ts },
+      presentingTurn,
+      ...plainTurns,
+      ...plainTurns,
+    ]);
+    expect(session?.tabs.map((tab) => tab.id)).toEqual([PLAN_PANE_ID, 'tool-lead-doc']);
+    expect(session?.activeId).toBe('tool-lead-doc');
+  });
+
+  it('opens nothing from the slim list row, which carries no tool parts', () => {
+    const slim: ThreadMessage[] = [
+      { role: 'agent', text: '', ts },
+      { role: 'agent', text: 'Reply, no documents.', ts },
+    ];
+    expect(restoredRightPaneSession(slim)).toBeNull();
+    expect(latestShowPlanSignature(slim)).toBe('');
+  });
+
+  it('uses the newest turn that presented something', () => {
+    const newer: ThreadMessage = { role: 'agent', text: 'Doc only.', ts, parts: [present] };
+    const session = restoredRightPaneSession([presentingTurn, ...plainTurns, newer]);
+    expect(session?.tabs.map((tab) => tab.id)).toEqual(['tool-lead-doc']);
+  });
+
+  it('records the newest show_plan so a refresh does not reopen a closed plan', () => {
+    const sig = latestShowPlanSignature([presentingTurn, ...plainTurns]);
+    expect(sig).toContain(PLAN_PANE_ID);
+    expect(sig).toBe(latestShowPlanSignature([presentingTurn]));
+  });
+});
+
+describe('addOwnedPlanPane', () => {
+  const plan: ChatArtifact = {
+    id: PLAN_PANE_ID,
+    title: 'Plan',
+    kind: 'html',
+    language: 'html',
+    content: '<html><body>live</body></html>',
+    source: 'tool',
+  };
+  const doc: ChatArtifact = { ...plan, id: 'tool-doc', title: 'Doc', kind: 'markdown', content: '# Doc' };
+
+  it('opens the column on the plan when nothing is open', () => {
+    expect(addOwnedPlanPane(null, plan)).toEqual({ tabs: [plan], activeId: PLAN_PANE_ID });
+  });
+
+  it('adds the plan beside a restored document and focuses it', () => {
+    const next = addOwnedPlanPane({ tabs: [doc], activeId: doc.id }, plan);
+    expect(next?.tabs.map((tab) => tab.id)).toEqual([doc.id, PLAN_PANE_ID]);
+    expect(next?.activeId).toBe(PLAN_PANE_ID);
+  });
+
+  it('keeps a plan tab show_plan already opened', () => {
+    const session = { tabs: [{ ...plan, content: 'snapshot' }, doc], activeId: doc.id };
+    expect(addOwnedPlanPane(session, plan)).toBe(session);
   });
 });

@@ -1,4 +1,4 @@
-import type { MessagePart } from '@sideboard-ai/core';
+import type { MessagePart, ThreadMessage } from '@sideboard-ai/core';
 import {
   asRecord,
   extractSchemaPanes,
@@ -108,25 +108,8 @@ export function isFilesPane(content: RightPaneContent | null | undefined): conte
   return Boolean(content && (content as FilesPaneContent).kind === 'files');
 }
 
-const PLAN_WATERFALL_PANE_ID = 'tool-plan';
-
-export function isPlanWaterfallPane(content: RightPaneContent | null | undefined): boolean {
-  return Boolean(isDocumentPane(content) && content.id === PLAN_WATERFALL_PANE_ID);
-}
-
-/** Drop a remembered planner diagram so an orchestration chat keeps the sidebar plan. */
-export function withoutPlanWaterfallSession(
-  session: RightPaneSession | null,
-): RightPaneSession | null {
-  if (!session) return session;
-  const tabs = session.tabs.filter((tab) => !isPlanWaterfallPane(tab));
-  if (tabs.length === session.tabs.length) return session;
-  if (tabs.length === 0) return null;
-  const activeId = tabs.some((tab) => tab.id === session.activeId)
-    ? session.activeId
-    : tabs[tabs.length - 1]!.id;
-  return { tabs, activeId };
-}
+/** The plan diagram tab (`show_plan` returns `artifact_id: 'plan'`); ArtifactPane keeps it live. */
+export const PLAN_PANE_ID = 'tool-plan';
 
 export function isDocumentPane(
   content: RightPaneContent | null | undefined,
@@ -350,6 +333,47 @@ export function showPlanOpenSignature(parts: MessagePart[] | undefined): string 
   return panes
     .map((pane) => `${pane.id}:${pane.content.length}:${pane.content.slice(-32)}`)
     .join('|');
+}
+
+/**
+ * Add the plan an orchestration chat owns when its column opens. A plan tab that
+ * is already there (from `show_plan`) stays as it is; the new tab is focused.
+ */
+export function addOwnedPlanPane(
+  session: RightPaneSession | null,
+  plan: RightPaneContent,
+): RightPaneSession | null {
+  if (session?.tabs.some((tab) => tab.id === plan.id)) return session;
+  return upsertRightPaneTab(session?.tabs ?? [], plan);
+}
+
+/** Signature of the newest `show_plan` in a transcript ('' when none), so a refresh does not reopen it. */
+export function latestShowPlanSignature(messages: ThreadMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const sig = showPlanOpenSignature(messages[i]?.parts);
+    if (sig) return sig;
+  }
+  return '';
+}
+
+/**
+ * Tabs a chat opens with when nothing is remembered for it this session: the
+ * newest agent turn that presented something (its `show_plan` documents, then
+ * its newest pane). Pass the full transcript, not the slim list row.
+ */
+export function restoredRightPaneSession(messages: ThreadMessage[]): RightPaneSession | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.role !== 'agent') continue;
+    const latest = latestRightPaneContent(m.text, m.parts, `msg-${i}`);
+    const settled = latest ? finalizeRightPaneAfterStream(latest, m.parts) : null;
+    const opening = panesForSession(showPlanPanes(m.parts), settled);
+    if (!opening.length) continue;
+    let session: RightPaneSession | null = null;
+    for (const pane of opening) session = upsertRightPaneTab(session?.tabs ?? [], pane);
+    return session;
+  }
+  return null;
 }
 
 /** Plan documents first, then a newer pane from the same turn when it is not one of them. */
