@@ -314,7 +314,7 @@ describe.skipIf(!RUN)('S1 Docker e2e: the cloud host as a Linux container', () =
       await back.openSession();
       // Refused in hold: the push stays queued (§18.3); resuming attests and then delivers it once.
       const held = await pushSecrets(back, [{ id: 'k2', project: '', name: 'K2', kind: 'env', version: 1, value: canary(), cloudOnly: true }]);
-      expect(held.reason).toMatch(/in hold/);
+      expect(held.reason).toBe('held');
       expect(sinceBoot(a.audit()).map((r) => r.event)).not.toContain('secret-pushed');
       await resumeSession(back);
       const events = sinceBoot(a.audit()).map((r) => r.event);
