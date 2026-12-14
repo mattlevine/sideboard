@@ -91,7 +91,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T4b | Exfiltration through an allowed host (gist, issue comment, package publish, model API call) | **Accepted**, narrowed in S4 | An allowlist stops unknown hosts, not misuse of allowed services. S4 limits GitHub to one repo and adds `egress = "none"` |
 | T5 | MCP tokens used outside their project, or destructive tools called without a person | **S3** | Per-launch, project-bound bearers; per-server tool lists; `mcp-write` Ask (§2.6) |
 | T5b | Tool results carry indirect prompt injection | **Accepted** | Content is untrusted input; the proxy does not clean it |
-| T5c | An approval is replayed or reused for another operation (another PR, a moved head, other tool arguments), or the head moves between the proxy's check and GitHub's merge | **S4** (GitHub), **S3** (MCP) | Device-signed approvals cover the exact operation and target, expire after 10 minutes, and are single-use. The nonce is durably recorded and acknowledged before the call. Every merge route carries GitHub's own head precondition (§2.5) |
+| T5c | An approval is replayed or reused for another operation (another PR, a moved head, other tool arguments), replayed after a host restart or restore, or the head moves between the proxy's check and GitHub's merge | **S4** (GitHub), **S3** (MCP) | Device-signed approvals cover the exact operation and target and **the host's current boot**, expire after 10 minutes, and are single-use within that boot. Only immediate merges are allowed, and each carries GitHub's own head precondition (§2.5) |
 | T6 | The cloud host is compromised or exposed | **S1** | Outbound only, no public ports, vault encrypted at rest, hash-chained audit log copied to clients, "Lock my cloud" (§2.7) |
 | T6b | Fly, or anyone with the Fly account, reads the vault and its key | **Accepted** | Any cloud provider can. Recommend 2FA or SSO on Fly and no other org members. KMS on AWS later narrows this |
 | T6c | A compromised cloud host ignores "Lock my cloud" | **Accepted** | The relay forgets the device independently, and Lock reports a relay-confirmed disconnect separately from a host-confirmed lock. Containment then rests on the vendor-revocation checklist and rotating the Fly token and vault key |
@@ -130,7 +130,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 - **No plaintext cloud operations.** The cloud host accepts no operation outside an authenticated E2E session: not a status query, not a wake, not a revoke. The relay sees only that a device is online. The only unauthenticated message the cloud host handles is the handshake's first frame.
 - **Bootstrap-secret cleanup belongs to the deploying CLI, and consumption is durable.**
   - The cloud host cannot unset its own Fly secrets (it holds no token for its own app), so cleanup is the CLI's job.
-  - The owner binding is a four-step, crash-safe sequence: the host records it in its ledger, the Mac signs an `owner-bound` log entry, then the CLI marks the secret consumed and runs `fly secrets unset` (§2.7). From the host's ledger write on, every owner-secret handshake is refused, even while the Fly secret still exists and even after a restore. If the CLI stops before the unset, the next `sideboard cloud status` or `deploy` sees the consumed marker and finishes it. That step is idempotent.
+  - The owner binding is final only at an off-host commit point: the relay's acknowledgement of the owner Mac's signed `owner-bound` entry. Until then the host serves nothing but the binding. The CLI unsets the Fly secret only after the commit (§2.7). If the CLI stops before the unset, the next `sideboard cloud status` or `deploy` sees the consumed marker and finishes it. That step is idempotent.
 - **The one-time secret push** (§6.2) is encrypted to the pinned key. The relay carries ciphertext.
 - **What a relay can still do:**
   - drop, delay or refuse traffic;
@@ -181,9 +181,9 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - **WireGuard reach (T3d).** Fly says org-wide features "like managing WireGuard tunnels" are accessible to deploy tokens. A stolen host token might therefore be able to create a WireGuard peer on the org's network.
     - `init` defaults to a **dedicated Fly org** for the stack, so that network holds only the stack. Using an existing org is allowed, and `init` states this risk before proceeding.
     - S2 tests and records whether the token can create a peer and what that peer can reach.
-    - **Peer removal.** The cloud host never needs a WireGuard peer, so in the stack's org any peer is unexpected.
-      - `sideboard cloud status` lists the org's peers (`fly wireguard list`) and flags every one.
-      - Lock's checklist and the incident checklist include removing them (`fly wireguard remove`, with the person's Fly login on the Mac; a phone cannot).
+    - **Peer removal.**
+      - **In the dedicated stack org** (the default), any peer is unexpected, because the cloud host never needs one. `sideboard cloud status` flags every peer (`fly wireguard list`). Lock's checklist and the incident checklist remove them all (`fly wireguard remove`, with the person's Fly login on the Mac; a phone cannot).
+      - **In an existing org,** peers that are not the stack's are left alone. `status` lists the peers, and the checklists ask the person to pick the ones to remove. There is never a blanket removal outside the dedicated org.
       - S2 records whether a peer created with the workspaces-app token survives revoking that token, and checks that removing the peer cuts its access.
 - **Caps.** The cloud host enforces these before every Machines API call:
   - `max_running` (3);
@@ -196,6 +196,9 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 - **Caps hold under concurrency, across restarts, and without Fly's API. Or the bound is stated.**
   - **Admission with reservations.** Every start and create goes through one serialized admission step in the cloud host. It counts `started` machines, plus `starting` machines, plus **reservations** for admitted starts that have not reached `started` yet. It records a reservation in the ledger, then calls `start` or `create`. A reservation is released when the machine reaches `started`, or fails to. So ten simultaneous wakes can never put more than `max_running` machines in `started`, even when starts are slow.
   - **Time from Fly's events, not samples.** Metered time is computed from each machine's state-transition events in the Machines API (start, stop, suspend, exit, with timestamps): the sum of `started` intervals. The 60-second tick only triggers a recompute. The ledger checkpoints the last event per machine. After a host restart or restore, the host recomputes from events since the latest checkpoint in the longest ledger chain it can get (hold, §2.7), so a gap in the host's own life is still counted.
+  - **Unknown is treated as running.**
+    - If a `start` or `create` call times out or returns an ambiguous answer, its reservation is kept until a Machines API read shows the machine's actual state. A machine stuck in `starting` keeps its slot.
+    - If a machine's event history is missing or has a gap the host cannot explain, the host renews **no** leases until usage is reconciled. The leases then run out, and machines stop on their own.
   - **Budget.** At 80% of `max_machine_hours`, Needs you. At 100%, an emergency stop: every running machine is stopped, mid-turn ("Monthly machine-hour budget reached"), and nothing starts until the person raises the budget or the month turns.
   - **The fallback when the cloud host cannot reach Fly** (token expired, Machines API down, cloud host down or in hold) is a **lease enforced on each machine**:
     - A workspace machine runs only while it holds a lease from the cloud host. The lease lasts 5 minutes and is renewed every minute over 8791, and only while the budget allows.
@@ -256,19 +259,29 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
     - HTTP/2 connection coalescing is refused: a request on the connection whose `:authority` differs from the SNI is rejected.
     - The upstream connection for a rule is opened per authority and is never reused for another.
   - **Device-signed approvals cover the exact operation.** A person's Merge or `mcp-write` answer (§4) is signed by their enrolled device key over a canonical payload, and the proxy checks every field:
-    - **GitHub merge:** `{ kind: "merge", repo, pr, base, head_sha, method, workspace, expires_at, nonce }`.
-    - **MCP write:** `{ kind: "mcp-write", server_id, tool, args_sha256 (canonical JSON), workspace, launch, expires_at, nonce }`.
-    - Expiry is 10 minutes. The nonce is single-use: the cloud host records it as consumed in its ledger, flushes it, and gets an acknowledgement from the relay or a client before it forwards the call (§2.7). A restore therefore cannot make it usable again.
+    - **GitHub merge:** `{ kind: "merge", repo, pr, base, head_sha, method, workspace, boot, expires_at, nonce }`.
+    - **MCP write:** `{ kind: "mcp-write", server_id, tool, args_sha256 (canonical JSON), workspace, launch, boot, expires_at, nonce }`.
+    - **Every approval is bound to one boot of the cloud host.**
+      - At each process start, the cloud host draws a random **boot nonce**. It keeps it only in memory and sends it, signed by its identity key, in every session handshake. The device puts it in the approval as `boot`.
+      - The host accepts only approvals whose `boot` equals its current boot nonce. So **every outstanding approval becomes invalid on every boot**, whether a restart, a crash or a restore, spent or not.
+      - A restored host has a new boot nonce. It cannot accept an approval signed before it started, whatever its ledger or the relay's copy says.
+      - Within one boot, the nonce is single-use: the host records it as consumed, in memory and in its ledger for audit, before forwarding the call. A crash ends the boot, so there is nothing left to replay.
+      - No off-host acknowledgement is needed before a destructive call, and none is required.
+      - Expiry is 10 minutes. An ask still open when the host restarts is raised again in Needs you, under the new boot.
     - Any mismatch is refused and audited: another PR, a head moved since approval, another repo, different arguments, another tool or server, an expired or reused nonce, a key not on the client list.
-    - **GitHub enforces the head too, so a race cannot merge a different commit.** Every merge route the proxy lets through must carry GitHub's own head precondition, set to the approved `head_sha`:
-      - **REST** `PUT /repos/{o}/{r}/pulls/{n}/merge`: `sha` ("SHA that pull request head must match to allow merge"; a mismatch returns **409**);
-      - **GraphQL** `mergePullRequest`: `expectedHeadOid` ("if omitted, no check is performed");
-      - **GraphQL** `enablePullRequestAutoMerge` and `enqueuePullRequest`: `expectedHeadOid`;
-      - `gh pr merge` sets it with `--match-head-commit`.
+    - **Only immediate merges, and GitHub enforces the head too, so a race cannot merge a different commit.** The proxy lets through only the two immediate merge routes, and each must carry GitHub's own head precondition set to the approved `head_sha`:
+      - **REST** `PUT /repos/{o}/{r}/pulls/{n}/merge` with `sha` ("SHA that pull request head must match to allow merge"; a mismatch returns **409**);
+      - **GraphQL** `mergePullRequest` with `expectedHeadOid` ("if omitted, no check is performed").
 
-      The proxy refuses a merge call that lacks the precondition or names a different SHA. It never adds one silently, because the call must say what the person approved. Any other route that can merge (another mutation, a bulk API) is refused outright.
+      `gh pr merge --match-head-commit <sha>` produces the second. The proxy refuses a merge that lacks the precondition or names a different SHA. It never adds one silently, because the call must say what the person approved.
 
-      Then, if the head moves after the proxy checks it, GitHub rejects the merge. Sources: [REST merge](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request), [GraphQL pulls](https://docs.github.com/en/graphql/reference/pulls), [`gh pr merge`](https://cli.github.com/manual/gh_pr_merge).
+      If the head moves after the proxy checks it, GitHub rejects the merge. Sources: [REST merge](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request), [GraphQL pulls](https://docs.github.com/en/graphql/reference/pulls), [`gh pr merge`](https://cli.github.com/manual/gh_pr_merge).
+    - **Deferred merges are refused.** These merge later, after the approval was checked, and GitHub's docs give no way to hold them to the approved target and head when they run:
+      - `enablePullRequestAutoMerge` (what `gh pr merge --auto` calls): its `expectedHeadOid` is documented only as "The expected head OID of the pull request", with no statement that it is checked at merge time. And "Auto-merge is disabled if someone without write permissions pushes new changes to the head branch or switches the base branch", so a push by someone **with** write access leaves it on ([auto-merge](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request)).
+      - `includeStack: true` on that mutation: "Enable auto-merge for this pull request and any eligible pull requests below it in the stack". That reaches pull requests the person did not approve.
+      - `enqueuePullRequest`, and any merge on a branch that requires a merge queue: GitHub's merge-queue docs list removal reasons (failed checks, conflicts, a timeout, a manual removal), but not what happens when the head moves after queuing ([merge queue](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/merging-a-pull-request-with-a-merge-queue)).
+
+      A cloud workspace therefore cannot merge into a branch that requires a merge queue or auto-merge. The person merges those on GitHub. This is revisited only if GitHub documents a deferred route that checks the approved head and target when it executes. Turning auto-merge off and dequeuing (`disablePullRequestAutoMerge`, `dequeuePullRequest`) are allowed, because they only cancel. Any other mutation or bulk API that can merge is refused.
 - **What S4 does not fix: the Claude `setup-token` exception.** A self-hosted Claude `setup-token` cannot be swapped at a proxy without intermediating it (§8). After S4 it is still a real value in the environment. Projects that use it keep preview's conditions after S4:
   - cloud-only and revocable only;
   - their volumes are tainted (§7): no snapshots and no suspend, for the life of the volume;
@@ -288,7 +301,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - A tool is destructive if the person marked it, or if the server annotates `destructiveHint: true`. The person's marking is the authority, because annotations are the server's own claim.
   - Under ask, the proxy holds the call for up to 10 minutes and raises Needs you: "Allow `<tool>` on `<server>`?" with the arguments summarized.
   - Only a person's device-signed answer approves; an agent or orchestrator cannot. On timeout the agent gets an error.
-  - The signed answer covers the exact call: server, tool, the SHA-256 of the canonical arguments, workspace and launch, a 10-minute expiry, and a single-use nonce (§2.5, T5c). A call whose arguments differ from the approved ones is refused.
+  - The signed answer covers the exact call: server, tool, the SHA-256 of the canonical arguments, workspace and launch, the cloud host's current boot, a 10-minute expiry, and a single-use nonce (§2.5, T5c). A call whose arguments differ from the approved ones, or that was approved in an earlier boot, is refused.
 
 ### 2.7 T6 and T8 The cloud host in detail (S1)
 
@@ -314,16 +327,17 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
      - for when the Mac is next open:
        - `sideboard cloud rotate vault-key`, which makes copies of the encrypted vault in host snapshots unreadable;
        - `sideboard cloud rotate fly-token`;
-       - removing every WireGuard peer in the stack's org (`fly wireguard list`, then `fly wireguard remove`).
+       - WireGuard peers (`fly wireguard list`, then `fly wireguard remove`): every peer in the dedicated stack org, or, in an existing org, only the ones the person picks.
 - **Revocation, lock state and the client list survive a restore of the cloud host.** The cloud host's volume can be rolled back: by `upgrade --to <previous>`, by restoring one of its Fly volume snapshots (which cannot be deleted on demand, §7), or by an attacker with the Fly account (T6b). The guarantee is stated narrowly below. Where it ends, vendor-side revocation is the backstop.
   - **Two records, two kinds of writer.**
     1. **The revocation log**, written only by the person's devices. It is a grow-only set of entries, each signed by the device that wrote it: `{ id, device, counter, kind, target, time }`.
        - The kinds are `add-client` and `owner-bound` (owner Mac only), `remove-client` (the owner Mac, or a client removing itself), `revoke-secret` (any enrolled client, giving the secret id and version) and `lock` (any enrolled client; Lock is final, and recovery is `destroy` and a new deploy).
+       - **A removed client's later entries do not count.** A `remove-client` entry names the removed device's highest `counter` that the remover had merged. That device's entries up to that counter are kept, revocations included. Entries it signs after that are rejected and audited.
        - `counter` is each device's own monotonic counter.
        - The state is computed from the whole set: a client is enrolled if it has an `add-client` and no `remove-client`; a secret version is revoked if any `revoke-secret` names it; the host is locked if any `lock` exists.
        - **Merging is set union**, so concurrent updates from the Mac and the phone (one adds a phone while the other revokes a key, both offline) can never drop each other. Nothing can be un-revoked by a later write.
     2. **The host ledger**, written only by the cloud host, which signs each entry with its identity key. It is append-only and hash-chained, and holds the state no device signs:
-       - spent approval nonces;
+       - spent approval nonces, within the current boot, kept for audit only;
        - metered machine time (§2.4);
        - which workspace volumes are tainted (§7);
        - machine inventory.
@@ -342,22 +356,30 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
     - It **can** be delayed in one case: the relay withholds the newest entries **and** the only device that holds them stays offline while another, stale client attests. Then a revocation made on that offline device applies only when it comes back. This is the relay's existing power to delay a revoke (T1d). It is accepted, with vendor-side revocation as the backstop.
     - **Cost:** after any host restart, cloud workspaces wait until one of the person's devices is online.
   - **What must be durably acknowledged, and when.**
-    - **Before a destructive call runs** (a GitHub merge, an `mcp-write` call): the host appends the nonce's consumption to its ledger and flushes it to disk. It then waits for an acknowledgement of that ledger entry from the relay **or** from a connected client. Only then does it forward the call. If no acknowledgement arrives before the approval expires (10 minutes), the call fails closed.
+    - **Destructive calls need no off-host acknowledgement.** Approvals are bound to the host's boot (§2.5), so a restart or restore invalidates every one, and no stale ledger can make a spent approval usable again.
     - **A revoke reports "complete" only with the host's signed acknowledgement** of the log state that contains it. The phone and Mac show three states, never merged:
       - "Recorded on the relay, waiting for your cloud host" (relay acknowledgement only);
       - "Revoked on your cloud host" (host-signed acknowledgement);
       - "Not recorded yet, retrying" (neither; the entry waits in the device's outbox).
-  - **Owner binding, crash-safe.** The binding happens in this order:
+  - **Owner binding has an off-host commit point.** The binding is final only when the relay has stored the owner Mac's signed `owner-bound` entry for this cloud host's identity key. The relay keeps the first such entry per cloud device and refuses any later one with a different owner, unless a `deploy --re-pair` rotated the bootstrap secret. In order:
     1. The host checks the owner-secret handshake.
-    2. The host writes `owner-bound` to its ledger and flushes it. From here it refuses every owner-secret handshake.
-    3. The owner Mac signs the `owner-bound` log entry, stores it, and sends it to the relay.
-    4. The CLI records `owner_secret: consumed` and runs `fly secrets unset`.
+    2. The host writes a **provisional** binding to its ledger. While provisional, it serves nothing but this sequence: no secret push, no workspace, no other client.
+    3. The owner Mac signs the `owner-bound` entry and sends it to the relay. **The relay's acknowledgement is the commit point.** The Mac stores the entry and the acknowledgement, then tells the host, and the host marks the binding final.
+    4. Only after the commit point does the CLI record `owner_secret: consumed` and run `fly secrets unset`.
 
-    What a crash at each point leaves:
-    - Before step 2: nothing is bound, and the Mac retries.
-    - Between steps 2 and 3: the host is bound, and the Mac signs when it reconnects as the owner, by its key.
-    - Between steps 3 and 4: `status` finishes the unset.
-    - A host restored to before step 2 sees `owner-bound` in the log through hold, and refuses the secret.
+    **Bootstrap-secret states on the host:**
+    - **Fresh:** no ledger binding, and no `owner-bound` on the relay. The host accepts the owner-secret handshake.
+    - **Unconsumed-but-suspect:** the ledger shows a provisional binding, or the host was restored, and the relay has no committed entry. The host refuses all service. It accepts only the owner-secret handshake from a device that then completes the commit, and the relay's first-writer rule decides who that is.
+    - **Committed:** the relay has `owner-bound`. The host binds to that owner (whatever its own ledger says), refuses the bootstrap secret for good, and goes into hold (above).
+
+    **What a crash at each point leaves:**
+    - Before step 2: the host is fresh, and the Mac retries.
+    - Between steps 2 and 3: unconsumed-but-suspect. The same Mac finishes, because the secret is still set.
+    - Between steps 3 and 4: committed, and `status` finishes the unset.
+    - A host restored to any earlier point: it reads the relay's committed entry at boot and is bound.
+    - If the deploying Mac's commit is refused because another device committed first, the Mac shows "Your cloud host was claimed by another device" and offers `destroy`.
+
+    **Accepted:** a malicious relay that hides a committed entry, combined with a leaked bootstrap secret, could let a second party bind a restored host. That needs both the relay and the secret. Unsetting the secret right after the commit keeps the window short.
 - **Host-confirmed lock versus relay-confirmed disconnect.** Lock my cloud reports two separate results, and never merges them into one "locked":
   - **Relay-confirmed disconnect.** The relay has forgotten the cloud device and refuses its sessions. This needs only the relay. It cuts the host off from the person's devices, but does not prove the host stopped using what it holds.
   - **Host-confirmed lock.** The cloud host returns a statement signed by its identity key, covering the log state that contains the `lock` entry: machines stopped, vault deleted, upstream revocations attempted, answering stopped. The client verifies the signature and that the log state includes its `lock` entry.
@@ -524,10 +546,13 @@ Vault values never go into the Machines API config (`env` and `files` persist th
   - **Eligibility follows the volume's history, not the project's current setting.**
     - A workspace volume is **tainted** for life once any launch on it received a raw credential: a preview launch (S2–S3), a `setup-token`, or a mounted per-machine harness login. Any of those could have been copied onto the volume.
     - A tainted volume is never snapshotted and its machine is never suspended, even after its project moves to S4 placeholders. To become eligible, the person creates a new workspace, which gets a fresh volume and re-clones.
-    - **Where the taint is recorded, so a host restore cannot erase it:**
-      - set before the first such launch, in the workspace machine's Fly config metadata (`sideboard_tainted=1`), which lives at Fly and outside the host's volume;
-      - and in the host ledger (§2.7).
-    - Before every snapshot or suspend, the host reads the metadata from the Machines API, not its own store. A machine whose metadata cannot be read is treated as tainted.
+    - **Where the taint is recorded, so neither a host restore nor a machine replacement can erase it.** It is written in three places:
+      1. a marker file on the volume itself (`/work/.sideboard/taint`), written by root in a root-owned directory that the agent cannot change. It travels with the volume when a machine is replaced;
+      2. the workspace machine's Fly config metadata (`sideboard_tainted=1`);
+      3. the host ledger (§2.7), keyed by **volume id**.
+    - **Write before deliver.** Before the first raw credential is delivered, the root process writes the marker and the host writes the metadata and the ledger entry. If any of those writes fails, or the machine's metadata cannot be read, **no raw credential is delivered**.
+    - **Replacing a machine keeps the taint.** When a machine is replaced and the same volume reattached, the new machine's root process reports the marker at boot. The host copies the taint into the new machine's metadata before any launch. If the marker cannot be read, the volume is treated as tainted.
+    - **Eligibility.** Before every snapshot or suspend, the host checks the Machines API metadata, the ledger entry for the volume id, and the marker reported at the volume's last boot. A taint in any one of them, or any value it cannot read, means ineligible.
   - **What is recoverable after a revoke, an archive or a Lock:**
     - Through S3, nothing beyond the live volume: no snapshots exist.
     - From S4, for untainted volumes only, the latest idle-stop snapshot, for at most the measured retention. A tainted volume has none, ever. They hold the checkout, `.context/` and transcripts, and never a vault value or a harness login.
@@ -822,13 +847,17 @@ Checklist:
     - the relay **unreachable** and no client connected: it stays in hold;
     - a client connecting: it attests automatically, the host applies the merged log, and it resumes.
 21. **Concurrent Mac and phone changes.** With both offline, the Mac adds phone B while phone A revokes key K and removes itself. Both reconnect in either order. The merged log on the relay, the Mac, phone B and the host contains all three entries, K is revoked, A is refused, and B is enrolled.
-22. **Crash during owner binding.** The test kills, in turn:
-    - the host after checking the owner secret but before its ledger write;
-    - the host after the ledger write but before the Mac signs;
-    - the CLI after the Mac signs but before `fly secrets unset`.
+22. **Crash during owner binding, and the commit point.** The test kills, in turn:
+    - the host after checking the owner secret but before its provisional ledger write;
+    - the host after the provisional write but before the relay commits `owner-bound`;
+    - the CLI after the commit but before `fly secrets unset`.
 
-    In each case the end state is one owner, the owner-secret handshake refused, and the Fly secret unset after the next `status`. A host restored to before the ledger write refuses the secret once it is out of hold.
+    In each case the end state is one owner, the bootstrap secret refused, and the Fly secret unset after the next `status`. In addition:
+    - **A restore inside the window.** The host is restored to a snapshot taken between its provisional write and the relay commit, with the Fly secret still set. The restored host is unconsumed-but-suspect: a push, a workspace create or a second client is refused. The original Mac completes the commit, and the host binds to it.
+    - **A second device with a copied secret.** After the commit, the relay refuses that device's `owner-bound` entry, and the host refuses its handshake. If the second device wins the race before the original Mac commits, the original Mac shows "Your cloud host was claimed by another device".
+    - **The secret is never unset before the commit.** In the CLI's recorded calls, `fly secrets unset` always follows the relay's acknowledgement.
 23. **Revoke states.** With the cloud host frozen, a revoke from the phone shows "Recorded on the relay, waiting for your cloud host", never "Revoked". After unfreezing it shows "Revoked on your cloud host" with a valid host signature. With the relay also blocked, it shows "Not recorded yet, retrying".
+24. **A removed phone's new entries are rejected.** The Mac removes phone A after merging A's entries up to its counter n, which include a revocation of key K. Phone A then signs a new `revoke-secret`, a `lock` and an `add-client` (counters above n). All three are rejected and audited. K stays revoked.
 
 ### S2 Workspace machines: isolation, least-privilege Fly token, caps (preview only)
 
@@ -884,10 +913,13 @@ Checklist:
     - freeze the cloud host.
 
     Each time, the machine stops itself within 6 minutes (lease plus one renewal interval) with no API call, which the fixture confirms from Fly's events.
-28. **WireGuard reach and peer survival (T3d).** With the workspaces-app token:
+28. **WireGuard reach and peer survival (T3d).** With the workspaces-app token, in the dedicated stack org:
     - attempt to create a WireGuard peer, and record the result;
     - if it succeeds: record what the peer reaches on the custom network, revoke the token and record whether the peer still connects, then run `fly wireguard remove` and confirm the peer no longer connects;
     - confirm `sideboard cloud status` flags the peer while it exists.
+29. **Ambiguous or stuck starts keep their slot.** The fixture holds one machine in Fly's `starting` state, and a test double makes one `start` call time out after it was sent. Both reservations are kept until a Machines API read shows each machine's state. A third wake is refused while `max_running` is reached counting them.
+30. **Missing event history blocks leases.** The test double hides a machine's event history, or leaves a gap. The host renews no lease until usage is reconciled, so the running machines stop within 6 minutes. Once the events are back, it reconciles and renews.
+31. **WireGuard in an existing org.** A fixture stack in an org that already has an unrelated peer. `status` lists both peers without flagging the unrelated one as the stack's. Lock's checklist removes nothing automatically and asks the person to choose. The unrelated peer still connects afterwards. Blanket removal is offered only for the dedicated stack org.
 
 ### S3 The shared broker in the cloud host, with tool policy
 
@@ -901,7 +933,12 @@ Checklist:
 5. **Separate grants.** Against a test server with rotating refresh tokens, after 3 refresh cycles on each host, both the Mac and the cloud host still work.
 6. **No MCP secrets on the machine.** In the spawn-interception dump, OAuth access tokens, refresh tokens and header-value canaries have **0 hits**. Only the per-launch bearer is present.
 7. **Approval covers the exact call.** A person approves `delete_issue {id: 1}`. The agent then sends `delete_issue {id: 2}`, which is refused. It sends the approved call twice: the first goes through and the second is refused (nonce reused). The same approval presented after 10 minutes is refused (expired). Each refusal is audited.
-8. **Durable acknowledgement before a destructive call.** With the relay blocked and the approving client disconnected right after approving, the approved `mcp-write` call waits. It fails closed at expiry and was never forwarded, as the test server confirms. With the relay unblocked, it runs once, after the ledger entry is acknowledged.
+8. **Approvals die with the boot.** In turn:
+   - a person approves an `mcp-write` call, the relay acknowledges the ledger entry but no client does, and the call runs;
+   - the host is restored to a snapshot from before that call, and the relay serves its now-stale ledger copy;
+   - the approving phone reconnects and attests.
+
+   Re-presenting the spent approval is refused at every step, because the restored host has a new boot nonce. An approval that was still outstanding (approved but not used) before the restart is also refused. A fresh approval for the same call, signed with the new boot, runs once.
 
 ### S4 Egress placeholder injection and the GitHub App
 
@@ -921,7 +958,11 @@ Checklist:
 11. **Changed destination.** An approval for repo A presented for repo B, or for base `main` presented for another base, is refused.
 12. **Suspend after S4.** For a project using only placeholder-swapped credentials, on a new (untainted) volume, `idle_mode = "suspend"` (2 GB) works. For a project using a `setup-token` or a per-machine login it is refused.
 13. **The head moves between the proxy's check and GitHub (race).** A test hook delays the forward after the proxy has validated head H. Meanwhile a commit is pushed, so the head is H′. GitHub answers 409 (REST `sha`) or rejects `expectedHeadOid` (GraphQL). Nothing is merged, and the refusal is audited.
-14. **Every merge route needs the precondition.** A REST merge without `sha`, `mergePullRequest` without `expectedHeadOid`, and `enablePullRequestAutoMerge` and `enqueuePullRequest` without `expectedHeadOid` are each refused by the proxy before GitHub, even with a valid approval. Any other mutation that can merge is refused.
+14. **Only immediate merges, with the precondition.**
+    - A REST merge without `sha`, or `mergePullRequest` without `expectedHeadOid`, is refused by the proxy before GitHub, even with a valid approval.
+    - Each deferred route is refused, even with a valid approval and a matching head: `enablePullRequestAutoMerge` (with and without `expectedHeadOid`, and with `includeStack: true`), `enqueuePullRequest`, and a merge into a branch that requires a merge queue.
+    - `disablePullRequestAutoMerge` and `dequeuePullRequest` pass.
+    - Any other mutation that can merge is refused. Each refusal is audited.
 15. **Taint survives the move to S4 (canary).** A preview workspace receives a canary raw key, then its project moves to S4 placeholders. For that workspace:
     - snapshot and suspend are refused;
     - its machine metadata shows `sideboard_tainted=1`;
@@ -930,6 +971,11 @@ Checklist:
 
     A new workspace for the same project is eligible.
 16. **Snapshot recovery (moved from S2).** Stop an untainted workspace and let the cloud host snapshot its volume. Simulate a failed start: the cloud host restores onto a new volume and machine, and the checkout, `.context/` and chat store are intact. The snapshot follows the retention S2 measured, and a restored copy contains no vault canary and no login file.
+17. **Taint survives a machine replacement.** A tainted workspace's machine is destroyed and a new machine is created with the same volume attached.
+    - The new machine's metadata starts without the taint. Its root process reports the marker at boot, and the host copies the taint before any launch.
+    - Snapshot and suspend stay refused.
+    - With the marker made unreadable, and separately with the metadata read failing, the workspace is still treated as tainted.
+18. **A failed taint write blocks raw credentials.** A test double makes the marker write fail, then separately the metadata write fail. In both cases no raw credential is delivered to the launch (the spawn-interception dump shows none of the project's raw canaries), the launch is refused with a reason, and the attempt is audited.
 
 ### S5 Adversarial review and go-live
 
@@ -952,14 +998,14 @@ Checklist:
 6. **Rollback cannot reopen access (T6d).** Take an on-demand snapshot of the cloud host's volume. Then, in turn:
    - revoke a key from the phone;
    - remove a phone;
-   - spend a merge approval's nonce;
+   - spend a merge approval, with only the relay acknowledging the ledger entry;
    - use 30 machine-minutes;
    - Lock.
 
    After each step, restore the snapshot onto a test host and check three conditions:
    - **Stale relay:** the relay serves its pre-step copy of the log and ledger, and no client is connected. The host stays in hold and releases nothing.
    - **Unreachable relay:** no client connected. The host stays in hold.
-   - **A client connects:** after the client attests, the revoked key is not released, the removed phone is refused, the spent nonce is refused, the 30 minutes are counted, and after Lock the host wipes itself and refuses everything.
+   - **A client connects:** after the client attests, the revoked key is not released, the removed phone is refused, the spent approval is refused (its boot is gone), the bootstrap secret stays refused, the 30 minutes are counted, and after Lock the host wipes itself and refuses everything.
 
    The accepted gap (§2.7) is also shown: a revoke whose only holder is an offline phone, with the relay withholding it, applies when that phone reconnects.
 7. **Go-live decision.** The person approves turning cloud workspaces on by default. Until then the preview switch stays.
