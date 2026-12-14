@@ -360,7 +360,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
     - A host restored to before step 2 sees `owner-bound` in the log through hold, and refuses the secret.
 - **Host-confirmed lock versus relay-confirmed disconnect.** Lock my cloud reports two separate results, and never merges them into one "locked":
   - **Relay-confirmed disconnect.** The relay has forgotten the cloud device and refuses its sessions. This needs only the relay. It cuts the host off from the person's devices, but does not prove the host stopped using what it holds.
-  - **Host-confirmed lock.** The cloud host returns a statement signed by its identity key, covering the log state that contains the `lock` entry: machines stopped, vault deleted, upstream revocations attempted, answering stopped. The client verifies the signature and the epoch.
+  - **Host-confirmed lock.** The cloud host returns a statement signed by its identity key, covering the log state that contains the `lock` entry: machines stopped, vault deleted, upstream revocations attempted, answering stopped. The client verifies the signature and that the log state includes its `lock` entry.
   - If only the first arrives within 10 s, the phone shows "Disconnected, but the cloud host did not confirm. Treat its keys as exposed" and puts the vendor-revocation checklist first.
 - **Lost device (T8).** The Mac forgets a lost phone (Settings → Remote), and its `remove-client` entry drops it at the cloud host. A lost Mac is removed from the phone the same way. If the Mac was the owner, the phone's Lock my cloud is the path.
 
