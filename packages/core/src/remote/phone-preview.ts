@@ -1,10 +1,20 @@
+import { isRoutineStopNote } from '../orchestrator/stop-reason.js';
 import type { Thread } from '../types/thread.js';
 import { clip, listPhoneMessages } from './phone-transcript.js';
 
 const PREVIEW_LIMIT = 90;
 
+/**
+ * Why a chat failed, or why it was stopped (a `stop_chat` reason, a crash
+ * reclaim). A canned stop label ("Stopped by the user") only repeats the
+ * status, so it is not sent.
+ */
 export function lastErrorField(thread: Thread): { lastError?: string } {
-  if (thread.status !== 'error' && thread.status !== 'broken') return {};
+  const send =
+    thread.status === 'error' ||
+    thread.status === 'broken' ||
+    (thread.status === 'stopped' && !isRoutineStopNote(thread.lastError));
+  if (!send) return {};
   const text = thread.lastError?.replace(/\s+/g, ' ').trim();
   return text ? { lastError: clip(text, 400) } : {};
 }

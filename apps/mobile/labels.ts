@@ -10,6 +10,18 @@ export function agentStatus(status: string): string {
   return 'Idle';
 }
 
+/**
+ * A chat row's status line, or null when the row needs none. A stopped chat
+ * shows its reason: the Mac sends a stopped chat's lastError only when it is
+ * a real reason (a `stop_chat` note), never a canned "Stopped by the user".
+ */
+export function rowStatus(chat: { status: string; lastError?: string }): { text: string; dot: 'dotRun' | 'dotErr' | 'dotOff' } | null {
+  const text = agentStatus(chat.status);
+  if (text === 'Running') return { text, dot: 'dotRun' };
+  if (text === 'Error') return { text: chat.lastError ? `${text} · ${chat.lastError}` : text, dot: 'dotErr' };
+  return text === 'Stopped' && chat.lastError ? { text: `${text} · ${chat.lastError}`, dot: 'dotOff' } : null;
+}
+
 export function desktopStatus(desktop: { expired: boolean; online: boolean | null }): string {
   if (desktop.expired) return 'Pair again';
   if (desktop.online === null) return 'Checking…';

@@ -1,4 +1,5 @@
 import { looksLikeCursorStreamFailure } from './cursor-stream-cutoff.js';
+import { isNodeStderrNoise } from './node-stderr-noise.js';
 
 export {
   CURSOR_STREAM_CUTOFF_CONTINUE_LIMIT,
@@ -78,9 +79,6 @@ export function extractJsonErrorMessage(obj: Record<string, unknown>): string | 
   return null;
 }
 
-/** Node prints this as the last stderr line after a crash / uncaught exception. */
-const NODE_VERSION_FOOTER = /^Node\.js v\d+/i;
-
 function isPinnedStderrLine(line: string): boolean {
   if (/^\s*at\s/.test(line)) return false;
   return /cannot find (?:package|module)|ERR_MODULE_NOT_FOUND|cursor startup failed:|FATAL ERROR|heap out of memory|javascript heap|OOMErrorHandler|FatalProcessOutOfMemory/i.test(
@@ -90,12 +88,12 @@ function isPinnedStderrLine(line: string): boolean {
 
 /**
  * Keep a rolling stderr tail for turn failure detail, skipping Node's version footer
- * so lastError isn't just "Node.js v23.6.0".
+ * ("Node.js v23.6.0") and Node warnings, so neither becomes lastError.
  */
 export function pushTurnStderr(tail: string[], line: string, maxLines = 12): void {
   const trimmed = line.trim();
   if (!trimmed) return;
-  if (NODE_VERSION_FOOTER.test(trimmed)) return;
+  if (isNodeStderrNoise(trimmed)) return;
   // Codex emits non-fatal reconnect notices as type=error — don't let them stick as lastError.
   if (/^reconnecting\.\.\./i.test(trimmed)) return;
   tail.push(trimmed);

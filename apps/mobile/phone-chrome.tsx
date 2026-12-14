@@ -13,7 +13,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
-import { agentStatus } from './labels';
+import { rowStatus } from './labels';
 import { ToolImage } from './markdown';
 import { canAnswerInline, needsYouRowReason } from './phone-display';
 import { phoneChatTitle } from './phone-lead';
@@ -275,8 +275,7 @@ export function ChatRow({
     const timer = setTimeout(() => setHeld(null), 700);
     return () => clearTimeout(timer);
   }, [held]);
-  const working = chat.status === 'running' || chat.status === 'queued';
-  const failed = chat.status === 'error' || chat.status === 'broken';
+  const status = rowStatus(chat);
   const reason = needsYou ? needsYouRowReason(chat) : '';
   const main = (
     <Pressable
@@ -312,11 +311,11 @@ export function ChatRow({
           {chat.preview || 'No messages yet'}
         </Text>
       ) : null}
-      {working || failed ? (
+      {status ? (
         <View style={styles.statusRow}>
-          <View style={[styles.dot, working ? styles.dotRun : styles.dotErr]} />
+          <View style={[styles.dot, styles[status.dot]]} />
           <Text style={[styles.status, styles.titleFlex]} numberOfLines={1}>
-            {failed && chat.lastError ? `${agentStatus(chat.status)} · ${chat.lastError}` : agentStatus(chat.status)}
+            {status.text}
           </Text>
         </View>
       ) : null}

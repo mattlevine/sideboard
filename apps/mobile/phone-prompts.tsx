@@ -184,9 +184,10 @@ export function PhoneChatNotices({
   );
 }
 
-/** Why the last turn stopped, at the end of a failed chat. Same note as the desktop. */
+/** Why the last turn stopped, at the end of a failed or stopped chat. Same note as the desktop. */
 export function PhoneChatError({ chat }: { chat: { status: string; lastError?: string } | null }) {
-  if (!chat?.lastError || (chat.status !== 'error' && chat.status !== 'broken')) return null;
+  // The Mac sends lastError only for a failed chat or a real stop reason (lastErrorField).
+  if (!chat?.lastError) return null;
   return (
     <View style={styles.chatError} accessibilityRole="alert">
       <Text style={styles.chatErrorLabel}>Stopped</Text>

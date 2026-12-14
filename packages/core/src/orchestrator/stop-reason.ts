@@ -67,6 +67,37 @@ export function turnFinishedEvent(
   };
 }
 
+/**
+ * Another process stopped this turn: the Lead's `stop_chat` / `force_stop`
+ * and the CLI run in MCP stdio, write `stopped` with the reason, and SIGTERM
+ * the agent pid the desktop owns. The owner must treat the kill as that stop,
+ * not as a crash that turns the killed process's stderr into lastError. A
+ * reclaim note ("Process died …") is a crash seen from outside, not a stop.
+ */
+/** Start of the note a reclaim writes when it finds the agent process dead: a crash, not a stop. */
+export const PROCESS_DIED_NOTE = 'Process died';
+
+export function stoppedByAnotherProcess(thread: Pick<Thread, 'status' | 'lastError'> | null | undefined): boolean {
+  if (thread?.status !== 'stopped') return false;
+  return !(thread.lastError?.trim() ?? '').startsWith(PROCESS_DIED_NOTE);
+}
+
+/**
+ * The turn owner's check: true when this turn is stopped, here (`stoppedTurns`)
+ * or by another process, which it then adopts into `stoppedTurns` so the
+ * unwind keeps the stop reason instead of the killed process's stderr.
+ */
+export function adoptStopFromDisk(
+  stoppedTurns: Set<string>,
+  threadId: string,
+  live?: Pick<Thread, 'status' | 'lastError'> | null,
+): boolean {
+  if (stoppedTurns.has(threadId)) return true;
+  if (!stoppedByAnotherProcess(live === undefined ? readThread(threadId) : live)) return false;
+  stoppedTurns.add(threadId);
+  return true;
+}
+
 /** Mark a thread stopped and keep the note across the later turn unwind. */
 export function writeStoppedStatus(threadId: string, reason?: string | null): Thread | null {
   const latest = readThread(threadId);

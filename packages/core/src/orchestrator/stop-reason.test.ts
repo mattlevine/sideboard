@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isRoutineStopNote, reasonToKeepOnStop, resolveStopReason, turnFinishedEvent } from './stop-reason.js';
+import {
+  isRoutineStopNote,
+  reasonToKeepOnStop,
+  resolveStopReason,
+  stoppedByAnotherProcess,
+  turnFinishedEvent,
+} from './stop-reason.js';
 
 describe('stop reasons', () => {
   it('names the stop kind when nobody passed a note', () => {
@@ -27,5 +33,14 @@ describe('stop reasons', () => {
     expect(turnFinishedEvent('chat-1', 143, true, 'Stopped to send the next prompt').routineStop).toBe(true);
     expect(turnFinishedEvent('chat-1', 1, true, 'context limit').routineStop).toBeUndefined();
     expect(turnFinishedEvent('chat-1', 1, false, 'Process died (agent exited)').routineStop).toBeUndefined();
+  });
+
+  it('reads a stop another process wrote, but not a reclaimed crash', () => {
+    expect(stoppedByAnotherProcess({ status: 'stopped', lastError: 'needs a different harness' })).toBe(true);
+    expect(stoppedByAnotherProcess({ status: 'stopped', lastError: 'Stopped (queue cleared)' })).toBe(true);
+    expect(stoppedByAnotherProcess({ status: 'stopped', lastError: null })).toBe(true);
+    expect(stoppedByAnotherProcess({ status: 'stopped', lastError: 'Process died (agent exited)' })).toBe(false);
+    expect(stoppedByAnotherProcess({ status: 'running', lastError: 'needs a different harness' })).toBe(false);
+    expect(stoppedByAnotherProcess(null)).toBe(false);
   });
 });

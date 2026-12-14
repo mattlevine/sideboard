@@ -7,10 +7,12 @@ import { createInterface } from 'node:readline';
 import { dropNestedElectronEnvFromProcess } from '../hook/nested-electron-env.js';
 import { createClaudePilotSdkServer } from './claude-sdk-tools.js';
 import { claudePermissionResult } from './claude-permission.js';
+import { muteCanUseToolShadowedWarning } from './claude-sdk-warnings.js';
 import { buildClaudeSdkQueryOptions, withSideboardSdkServer } from './claude-query-options.js';
 import type { ClaudeTurnRequest } from './claude-turn-request.js';
 
 dropNestedElectronEnvFromProcess();
+muteCanUseToolShadowedWarning();
 
 function emit(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -79,7 +81,9 @@ async function main(): Promise<void> {
   try {
     const options = buildClaudeSdkQueryOptions(req, mcpServers, abortController);
     // acceptEdits still asks for paths outside the worktree (a home-directory
-    // skill, for example). Without this callback those asks are denied.
+    // skill, for example), and bypass still sends bypass-immune asks. Without
+    // this callback those asks are denied. The SDK's "canUseTool will not be
+    // invoked" warning under bypass is muted above (claude-sdk-warnings.ts).
     options.canUseTool = (
       toolName: string,
       toolInput: Record<string, unknown>,
