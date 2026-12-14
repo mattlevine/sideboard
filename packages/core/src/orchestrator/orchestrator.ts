@@ -1453,7 +1453,7 @@ export class Orchestrator {
     const gitPrompt = expandCanonicalGitRequest(promptText, {
       forge: turnOrigin?.forge,
       worktreePath: thread.worktreePath,
-      ...announceMergeOptions(thread.worktreePath, thread.repoPath),
+      ...announceMergeOptions(thread.worktreePath),
     });
     const expandedAttachments = openSteerTurnAttachments(this.openSteerPrompt.get(threadId), turnAttachments, autoContinue);
     const { agentPrompt: expandedPrompt } = expandComposerPrompt(

@@ -215,10 +215,9 @@ describe('formatProcessGuideDirective', () => {
     const text = formatWorktreeDirective(thread);
     expect(text).toMatch(/\/announce-on-x/);
     expect(text).toMatch(/before the turn ends/);
-    // Follows the announce setting: an unset project asks first.
-    expect(text).toMatch(/Posting to X is set to Ask for this project/);
-    expect(text).toMatch(/Do not post until they tap Post/);
-    expect(text).not.toMatch(/Post or skip each pull request/);
+    // No setting: post the ship note or record a skip.
+    expect(text).toMatch(/post the ship note, or record a skip/);
+    expect(text).not.toMatch(/tap Post|Posting to X is set to/);
     expect(text).toMatch(/Do not schedule a catch-up/);
     expect(text).not.toMatch(/Post once/);
     expect(formatProcessGuideDirective({ worktreePath: root })).not.toMatch(/announce-on-x/);
@@ -481,7 +480,7 @@ describe('formatWorktreeDirective', () => {
     expect(line).toMatch(/this repo's agent instructions or the person differ, follow them/);
     expect(line).not.toMatch(/Everything else|auth|credential|-R/);
     expect(text).toMatch(/Always pass `-R`: bare `gh pr create` may target upstream/);
-    expect(text).toMatch(/The Boundaries, the merge, announce, comment, deploy, and image settings, and keeping full-display screenshots on the Mac still hold/);
+    expect(text).toMatch(/The Boundaries and keeping full-display screenshots on the Mac still hold/);
     expect(text).toMatch(/- Default: a draft assigned to you/);
   });
 

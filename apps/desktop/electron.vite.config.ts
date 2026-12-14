@@ -96,10 +96,6 @@ export default defineConfig({
           __dirname,
           '../../packages/core/src/plan/ask-user.ts',
         ),
-        '@sideboard/outbound-autonomy': resolve(
-          __dirname,
-          '../../packages/core/src/store/outbound-autonomy.ts',
-        ),
         '@sideboard/plan-file': resolve(
           __dirname,
           '../../packages/core/src/plan/plan-present.ts',

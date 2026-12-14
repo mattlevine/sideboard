@@ -15,7 +15,6 @@ import { connectedOrchestrator } from '../orchestrator/orchestrator-ancestor.js'
 import {
   computerUseEnabled,
   loadAppSettings,
-  resolveProjectOutboundPolicy,
   type GithubGitAuthMode,
   type IssueSource,
 } from '../store/app-settings.js';
@@ -179,11 +178,11 @@ export function formatWorktreeDirective(
     }`,
     '- Push and open PRs on `origin` (`git remote get-url origin`), never `upstream`: that is a template remote the person does not own.',
     '- Stay on this branch. Do not push main/master or merge locally into the main checkout; only a merged PR changes the default branch.',
-    `- Merge only on a "Merge PR." turn or an explicit ask, since a merge ships to everyone on the default branch. Use ${forge.merge} from this worktree, right after \`merge_gate\` says merge.`,
+    `- Merge only on a "Merge PR." turn or an explicit ask, since a merge ships to everyone on the default branch. Use ${forge.merge} from this worktree.`,
     '- When a test fails, say what it asserts and why. Change or delete its expectation only after a person confirms the new behavior; it may be the only record of the intent.',
     '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options instead of working around it.',
     '',
-    "Sideboard's workflow preferences (PR shape, branch names, review, where skills and notes live) are defaults: where this repo's agent instructions or the person differ, follow them. The Boundaries, the merge, announce, comment, deploy, and image settings, and keeping full-display screenshots on the Mac still hold.",
+    "Sideboard's workflow preferences (PR shape, branch names, review, where skills and notes live) are defaults: where this repo's agent instructions or the person differ, follow them. The Boundaries and keeping full-display screenshots on the Mac still hold.",
     '',
     'Sharing the work:',
     forge.host,
@@ -195,11 +194,10 @@ export function formatWorktreeDirective(
   lines.push(
     '- Sideboard git buttons send short phrases ("Commit and push.", "Ready for review.", "Merge PR.", …) with their meaning attached — act on them without asking. A named goal includes the watch-fix-push playbook.',
   );
-  // One settings read for the announce setting and computer use.
+  // One settings read for computer use.
   const settings = loadAppSettings();
   if (existsSync(join(worktree, '.claude/skills/announce-on-x/SKILL.md'))) {
-    // Follows the project's announce setting (public posts), like the merge prompt; post.mjs enforces it.
-    lines.push(`- ${announceAfterMerge(resolveProjectOutboundPolicy('announce', repo, settings), 'a merge')}`);
+    lines.push(`- ${announceAfterMerge('a merge')}`);
   }
   lines.push(
     '',

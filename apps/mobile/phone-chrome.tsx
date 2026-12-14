@@ -304,7 +304,7 @@ export function ChatRow({
       </View>
       <LeadRoleLine chat={chat} />
       {needsYou && reason ? (
-        <InlineMarkdownText style={[styles.preview, styles.previewNeed]} numberOfLines={2} text={reason} raw={!chat.ask || Boolean(chat.ask.draft)} />
+        <InlineMarkdownText style={[styles.preview, styles.previewNeed]} numberOfLines={2} text={reason} raw={!chat.ask} />
       ) : !needsYou ? (
         <Text style={styles.preview} numberOfLines={2}>
           {chat.preview || 'No messages yet'}
@@ -321,7 +321,7 @@ export function ChatRow({
     </Pressable>
   );
   // The latest screenshot, where the person decides. Loads once the row shows; tap for full size.
-  const shot = needsYou && chat.turnImage && onImage && !chat.ask?.draft ? (
+  const shot = needsYou && chat.turnImage && onImage ? (
     <ToolImage chatId={chat.id} path={chat.turnImage} autoLoad small onRequest={(path) => onImage(chat.id, path)} />
   ) : null;
   const inset = indent > 0 ? { marginLeft: 16 * indent } : null;
@@ -341,7 +341,6 @@ export function ChatRow({
         chat={view}
         busy={held != null}
         onOpen={onOpen}
-        onImage={onImage}
         onAnswer={(chatId, text, opts) => {
           if (answering.current) return;
           answering.current = true;

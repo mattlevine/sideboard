@@ -25,7 +25,6 @@ import {
   mcpJson,
 } from './issue-list.js';
 import { formatLinearIssuePayload, mcpIssueIncludeSchema } from './issue-payload.js';
-import { postCommentThroughGate } from './github-tools.js';
 import { REVIEW_WRITE_RULE } from './review-write-rule.js';
 
 function text(payload: unknown, isError = false) {
@@ -349,10 +348,7 @@ export function registerLinearTools(server: McpServer): void {
     },
     async (args) => {
       try {
-        return await postCommentThroughGate(
-          { service: 'linear', target: args.id.trim(), body: args.body },
-          () => commentLinearIssue(args),
-        );
+        return mcpJson(await commentLinearIssue(args));
       } catch (err) {
         return fail(err);
       }
