@@ -14,6 +14,7 @@ import { useMcpSignInsNeeded } from '../lib/mcp-servers-status';
 import { NeedsYouAsk } from './NeedsYouAsk';
 import { NeedsYouDraft } from './NeedsYouDraft';
 import { InlineMarkdown } from './InlineMarkdown';
+import { MarkdownMessage } from './MarkdownMessage';
 import { NeedsYouIndexItem } from './NeedsYouIndexItem';
 import { NeedsYouDecision } from './NeedsYouDecision';
 import { NeedsYouReviewRow } from './NeedsYouReviewRow';
@@ -163,7 +164,7 @@ export function NeedsYouList({
         if (keys.length === 0) return;
         event.preventDefault();
         setSelectedKey(keys[Math.max(0, at - 1)] ?? null);
-      } else if (event.key === 'Enter' && selectedKey && target?.tagName !== 'BUTTON') {
+      } else if (event.key === 'Enter' && selectedKey && !target?.closest('a[href], button')) {
         event.preventDefault();
         const pr = reviews.find((r) => r.url === selectedKey);
         if (pr) void openReview(pr);
@@ -339,7 +340,9 @@ function NeedsYouRow({
   }, [answerKey]);
   const draft = draftKind(row);
   const subject = draft ? OUTBOUND_DRAFT_ASKS[draft].header : needsYouSubject(row);
-  const showSubject = Boolean(subject) && subject !== chatName && subject !== worktreeName;
+  // One plain ask: its header and question sit outside any button, so a link in the question opens.
+  const singleAsk = isPlainAsk(row) && answer?.kind === 'ask' && answer.questions.length === 1 ? answer.questions[0]! : null;
+  const showSubject = Boolean(subject) && (singleAsk != null || (subject !== chatName && subject !== worktreeName));
   const open = () => onOpenThread(row.thread.id);
   const previewProps = useChatPreview().trigger(row.thread.id);
   const showReason = !draft && reasonWorthShowing(showSubject ? subject : chatName, row.reason)
@@ -423,7 +426,18 @@ function NeedsYouRow({
           </>
         ) : null}
       </div>
-      {showSubject ? (
+      {singleAsk && showSubject ? (
+        <div className="needs-you-ask-subject">
+          {singleAsk.header?.trim() ? (
+            <div className="needs-you-question-header">
+              <InlineMarkdown text={singleAsk.header} />
+            </div>
+          ) : null}
+          <div className="needs-you-title">
+            <MarkdownMessage className="md ask-md" text={subject} />
+          </div>
+        </div>
+      ) : showSubject ? (
         <button type="button" className="board-open needs-you-title" {...previewProps} onClick={open}>
           {/* An ask's subject is the agent's question: its markdown, with links as text inside the button. */}
           {isPlainAsk(row) ? <InlineMarkdown text={subject} links="text" /> : subject}
@@ -463,7 +477,7 @@ function NeedsYouRow({
           onSend={(text) => void send(text)}
         />
       ) : answer?.kind === 'ask' ? (
-        <NeedsYouAsk questions={answer.questions} reason={row.reason} busy={busy} onSend={(text) => void send(text)} />
+        <NeedsYouAsk questions={answer.questions} busy={busy} onSend={(text) => void send(text)} />
       ) : answer?.kind === 'decision' ? (
         <NeedsYouDecision
           key={`${answer.decision.kind}:${answer.decision.id}`}

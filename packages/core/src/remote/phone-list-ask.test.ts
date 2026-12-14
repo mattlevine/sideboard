@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { commentGate, outboundDraftsPath, outboundDraftView, recordOutboundDraftAnswer } from '../store/outbound-drafts.js';
-import { phoneListAsk, phoneListDraft } from './phone-list-ask.js';
+import { phoneAskQuestions, phoneListAsk, phoneListDraft } from './phone-list-ask.js';
 
 const POST = 'Sideboard now shows drafts on the phone → Needs you.';
 const postAsk = (question = POST) => [
@@ -169,6 +169,13 @@ describe('phoneListDraft for a comment', () => {
 });
 
 describe('phoneListAsk', () => {
+  it('sends the open-chat ask its trimmed header', () => {
+    expect(phoneAskQuestions([{ question: 'Q', header: ' Pick ', options: [{ label: 'A', description: 'd' }] }])).toEqual([
+      { question: 'Q', header: 'Pick', options: [{ label: 'A', description: 'd' }] },
+    ]);
+    expect(phoneAskQuestions([{ question: 'Q', options: [{ label: 'A' }] }])).toEqual([{ question: 'Q', options: [{ label: 'A' }] }]);
+  });
+
   it('keeps the header and adds the draft only for a draft ask', () => {
     const plain = phoneListAsk([{ question: 'Q', header: ' Pick ', options: [{ label: 'A' }] }], tree, home);
     expect(plain).toEqual({ questions: [{ question: 'Q', header: 'Pick', options: [{ label: 'A' }] }] });

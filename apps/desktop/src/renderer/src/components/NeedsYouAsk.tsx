@@ -7,21 +7,17 @@ import {
 import { InlineMarkdown } from './InlineMarkdown';
 import { MarkdownMessage } from './MarkdownMessage';
 
-function questionHeading(reason: string, question: string, count: number): string {
-  const text = question.trim();
-  if (!text) return '';
-  if (count === 1 && reason.includes(text)) return '';
-  return text;
-}
-
+/**
+ * The answer controls on a Needs you ask card. One question's header and text
+ * are the card's subject (NeedsYouList), so only several questions label
+ * themselves here.
+ */
 export function NeedsYouAsk({
   questions,
-  reason,
   busy,
   onSend,
 }: {
   questions: PlanQuestion[];
-  reason: string;
   busy: boolean;
   onSend: (text: string) => void;
 }) {
@@ -45,7 +41,7 @@ export function NeedsYouAsk({
       </div>
     );
   }
-  return <NeedsYouAskForm questions={questions} reason={reason} busy={busy} onSend={onSend} />;
+  return <NeedsYouAskForm questions={questions} busy={busy} onSend={onSend} />;
 }
 
 /** An option's label and description. Links draw as text: the whole choice is one click target. */
@@ -60,12 +56,10 @@ function ChoiceText({ label, description }: { label: string; description?: strin
 
 function NeedsYouAskForm({
   questions,
-  reason,
   busy,
   onSend,
 }: {
   questions: PlanQuestion[];
-  reason: string;
   busy: boolean;
   onSend: (text: string) => void;
 }) {
@@ -107,10 +101,11 @@ function NeedsYouAskForm({
   return (
     <div className="needs-you-actions">
       {questions.map((question, index) => {
-        const heading = questionHeading(reason, question.question, questions.length);
+        const several = questions.length > 1;
+        const heading = several ? question.question.trim() : '';
         return (
           <div key={question.question} className="needs-you-question">
-            {question.header ? (
+            {several && question.header ? (
               <div className="needs-you-question-header">
                 <InlineMarkdown text={question.header} />
               </div>

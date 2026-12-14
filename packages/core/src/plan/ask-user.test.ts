@@ -335,12 +335,15 @@ describe('formatPlanQuestionAnswers', () => {
     expect(md).toContain('OAuth');
   });
 
-  it('keeps one bold span when the header has its own bold', () => {
-    const md = formatPlanQuestionAnswers(
-      [{ question: 'Which config?', header: 'Pick **one**', options: [{ label: 'A' }] }],
-      [{ questionIndex: 0, selected: ['A'] }],
-    );
-    expect(md).toContain('1. **Pick one** — Which config?');
+  it('keeps a header literal, switching to __ when it holds its own **', () => {
+    const answer = (header: string) =>
+      formatPlanQuestionAnswers(
+        [{ question: 'Which config?', header, options: [{ label: 'A' }] }],
+        [{ questionIndex: 0, selected: ['A'] }],
+      );
+    expect(answer('Pick **one**')).toContain('1. __Pick **one**__ — Which config?');
+    expect(answer('Files `packages/**/*.ts`')).toContain('1. __Files `packages/**/*.ts`__ — Which config?');
+    expect(answer('`a__b` and **c**')).toContain('1. `a__b` and **c** — Which config?');
   });
 });
 

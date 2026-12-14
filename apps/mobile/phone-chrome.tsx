@@ -15,7 +15,8 @@ import {
 import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
 import { rowStatus } from './labels';
 import { ToolImage } from './markdown';
-import { canAnswerInline, needsYouRowReason } from './phone-display';
+import { InlineMarkdownText } from './inline-markdown-text';
+import { canAnswerInline, needsYouRowReason, rowShowsAsk } from './phone-display';
 import { phoneChatTitle } from './phone-lead';
 import { LeadRoleLine } from './phone-lead-row';
 import { OrgRollupBadge, type PhoneOrgRollup } from './phone-org-badge';
@@ -276,7 +277,7 @@ export function ChatRow({
     return () => clearTimeout(timer);
   }, [held]);
   const status = rowStatus(chat);
-  const reason = needsYou ? needsYouRowReason(chat) : '';
+  const reason = needsYou && !(inline && rowShowsAsk(view)) ? needsYouRowReason(chat) : '';
   const main = (
     <Pressable
       style={styles.rowMain}
@@ -303,9 +304,7 @@ export function ChatRow({
       </View>
       <LeadRoleLine chat={chat} />
       {needsYou && reason ? (
-        <Text style={[styles.preview, styles.previewNeed]} numberOfLines={2}>
-          {reason}
-        </Text>
+        <InlineMarkdownText style={[styles.preview, styles.previewNeed]} numberOfLines={2} text={reason} raw={!chat.ask || Boolean(chat.ask.draft)} />
       ) : !needsYou ? (
         <Text style={styles.preview} numberOfLines={2}>
           {chat.preview || 'No messages yet'}

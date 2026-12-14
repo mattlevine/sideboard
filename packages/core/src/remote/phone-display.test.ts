@@ -9,6 +9,7 @@ import {
   needsYouRowReason,
   rowDraft,
   rowReason,
+  rowShowsAsk,
   withPhoneViewport,
   type PhoneListDraft,
 } from '../../../../apps/mobile/phone-display.ts';
@@ -148,6 +149,18 @@ describe('Comment draft rows', () => {
     });
     expect(rowDraft(older, { options: [{ label: 'Post' }] })).toBe(older);
     expect(rowDraft(comment, ask('o/r#99 on GitHub'))).toBe(comment);
+  });
+});
+
+describe('rowShowsAsk', () => {
+  it('is true only for a plain ask with choices that nothing else answers first', () => {
+    const ask = { questions: [{ options: [{ label: 'A' }] }] };
+    expect(rowShowsAsk({ ask })).toBe(true);
+    expect(rowShowsAsk({ ask: { questions: [{ options: [] }] } })).toBe(false);
+    expect(rowShowsAsk({ ask: { ...ask, draft: { kind: 'post' } } })).toBe(false);
+    expect(rowShowsAsk({ ask, permission: { id: 'p' } })).toBe(false);
+    expect(rowShowsAsk({ ask, plan: { text: 'Implement' } })).toBe(false);
+    expect(rowShowsAsk({})).toBe(false);
   });
 });
 

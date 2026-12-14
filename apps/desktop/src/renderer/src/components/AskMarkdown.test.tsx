@@ -65,7 +65,7 @@ describe('ask_user markdown', () => {
 
   it('renders Needs you choices and question text as markdown', () => {
     const single = renderToStaticMarkup(
-      createElement(NeedsYouAsk, { questions: [question], reason: 'Asked the user', busy: false, onSend: noop }),
+      createElement(NeedsYouAsk, { questions: [question], busy: false, onSend: noop }),
     );
     expect(single).toContain('<code>vite.config.ts</code>');
     expect(single).toContain('<strong>recommended</strong>');
@@ -74,7 +74,6 @@ describe('ask_user markdown', () => {
     const form = renderToStaticMarkup(
       createElement(NeedsYouAsk, {
         questions: [question, { ...question, question: 'Second **one**?', header: undefined }],
-        reason: 'Asked the user',
         busy: false,
         onSend: noop,
       }),
@@ -82,5 +81,14 @@ describe('ask_user markdown', () => {
     expect(form).toContain('needs-you-question-header"><span class="md-inline"><span class="md-inline-p">Pick <strong>one</strong>');
     expect(form).toMatch(/<ul>\s*<li><code[^>]*>vite\.config\.ts<\/code><\/li>/);
     expect(form).toContain('Second <strong>one</strong>?');
+  });
+
+  it('leaves a single question\'s header and text to the card', () => {
+    const multiTap = renderToStaticMarkup(
+      createElement(NeedsYouAsk, { questions: [{ ...question, multiSelect: true }], busy: false, onSend: noop }),
+    );
+    // The Needs you card draws one question's header and body outside any button.
+    expect(multiTap).not.toContain('needs-you-question-header');
+    expect(multiTap).not.toContain('needs-you-question-text');
   });
 });

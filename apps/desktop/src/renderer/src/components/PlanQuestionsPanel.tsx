@@ -133,6 +133,8 @@ export function PlanQuestionsPanel({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (busy) return;
+      // A focused link in the question opens on Enter, not submit or advance.
+      if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('a[href]')) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') {
         if (e.key === 'Enter' && !e.shiftKey) {

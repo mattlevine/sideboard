@@ -317,12 +317,15 @@ export function pickedAnswerLines(message: string): string[] {
 
 /** Format answers as a concise user message for the agent. */
 /**
- * `**text**` for a header or label that may carry its own markdown. Inner
- * `**` would close the wrapper early (`**Pick **one****`), so it is dropped;
- * the whole label is bold anyway.
+ * A header or label in bold, its own text kept exactly (code spans, globs).
+ * Text that already holds `**` is wrapped in `__` instead, so the wrapper
+ * never closes early (`**Pick **one****`). Text holding both stays plain.
  */
 function boldLabel(text: string): string {
-  return `**${text.replace(/\*\*/g, '').trim()}**`;
+  const label = text.trim();
+  if (!label.includes('**')) return `**${label}**`;
+  if (!label.includes('__')) return `__${label}__`;
+  return label;
 }
 
 export function formatPlanQuestionAnswers(

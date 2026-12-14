@@ -30,13 +30,16 @@ export function InlineMarkdownText({
   style,
   numberOfLines,
   openLinks = false,
+  raw = false,
 }: {
   text: string;
   style?: StyleProp<TextStyle>;
   numberOfLines?: number;
   openLinks?: boolean;
+  /** Draw the text as-is: a reason that is not an agent's markdown (a permission, a plan). */
+  raw?: boolean;
 }) {
-  const runs = useMemo(() => parseInlineRuns(chatMarkdown, text), [text]);
+  const runs = useMemo(() => (raw ? [{ text }] : parseInlineRuns(chatMarkdown, text)), [raw, text]);
   return (
     <Text style={style} numberOfLines={numberOfLines}>
       {runs.map((run, index) => {

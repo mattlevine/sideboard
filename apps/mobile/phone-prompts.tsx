@@ -9,7 +9,7 @@ import { DraftAnswer } from './phone-draft';
 import { palette, styles } from './styles';
 
 type AskOption = { label: string; description?: string };
-type AskQuestion = { question: string; options: AskOption[] };
+type AskQuestion = { question: string; header?: string; options: AskOption[] };
 
 export type PhonePermissionDecision = 'allow' | 'deny' | 'allow_session';
 
@@ -92,6 +92,7 @@ export function PhoneAsks({
     <>
       {questions.map((question) => (
         <View key={question.question} style={styles.ask}>
+          {question.header ? <InlineMarkdownText style={list.header} text={question.header} /> : null}
           <MarkdownText text={question.question} tone="ask" chatId={chatId} onChatLink={onChatLink} />
           {question.options.map((option, index) => (
             <Pressable key={option.label} style={styles.option} onPress={() => onPick(option.label)}>
@@ -335,11 +336,11 @@ export function PhoneListNeedsYou({
     body = (
       <>
         {chat.ask.questions.map((question) => {
-          const text = shownText(reason, question.question);
+          // The row hides its reason line for this ask, so the question always renders here, as chat does.
           return (
             <View key={question.question} style={list.questionBlock}>
               {question.header ? <InlineMarkdownText style={list.header} text={question.header} /> : null}
-              {text ? <InlineMarkdownText style={list.question} numberOfLines={4} text={text} openLinks /> : null}
+              <MarkdownText text={question.question} tone="ask" chatId={chat.id} />
               {question.options.map((option) => (
                 <Pressable
                   key={option.label}
@@ -455,7 +456,6 @@ const list = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: 0.2,
   },
-  question: { color: palette.text, fontSize: 15, lineHeight: 21, fontWeight: '500' },
   choice: {
     backgroundColor: palette.bg,
     borderWidth: 1,

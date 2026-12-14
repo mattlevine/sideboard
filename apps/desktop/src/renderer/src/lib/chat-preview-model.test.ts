@@ -82,6 +82,24 @@ describe('chatPreviewModel', () => {
     expect(model.blockedReason).toBe('Which database?');
   });
 
+  it('carries a pending ask_user question, header and all, for the card to render', () => {
+    const model = chatPreviewModel(
+      thread({
+        status: 'idle',
+        agentBlock: {
+          reason: 'Asked the user: Which `vite` config?',
+          source: 'ask_user',
+          at: '2026-12-04T11:55:00.000Z',
+          onScreen: true,
+          questions: [{ question: 'Which `vite` config?', header: ' Pick **one** ', options: [{ label: 'TS' }] }],
+        },
+      } as Partial<Thread>),
+      { now: NOW },
+    );
+    expect(model.askQuestions).toEqual([{ question: 'Which `vite` config?', header: 'Pick **one**' }]);
+    expect(chatPreviewModel(thread(), { now: NOW }).askQuestions).toBeNull();
+  });
+
   it('omits the branch for an orchestration chat', () => {
     expect(chatPreviewModel(thread({ sourceType: 'orchestration' }), { now: NOW }).branch).toBeNull();
   });

@@ -15,6 +15,7 @@ import { AgentKindIcon } from './AgentKindIcon';
 import { ChatTranscript, type ChatTranscriptHandlers } from './ChatTranscript';
 import { shouldShowStreamingTurn } from '../lib/visible-follow-up-queue';
 import { HoverCard } from './HoverCard';
+import { InlineMarkdown } from './InlineMarkdown';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { isGlobalThread } from '../lib/global-workspace';
@@ -347,7 +348,18 @@ export function ChatPreviewCardBody({
           ))}
         </div>
       )}
-      {model.blockedReason ? <p className="chat-preview-blocked">{model.blockedReason}</p> : null}
+      {model.askQuestions ? (
+        <div className="chat-preview-blocked chat-preview-ask">
+          {model.askQuestions.map((q, index) => (
+            <div key={index} className="chat-preview-ask-question">
+              {q.header ? <InlineMarkdown className="chat-preview-ask-header" text={q.header} /> : null}
+              <MarkdownMessage className="md ask-md" text={q.question} threadId={thread.id} worktreePath={thread.worktreePath} />
+            </div>
+          ))}
+        </div>
+      ) : model.blockedReason ? (
+        <p className="chat-preview-blocked">{model.blockedReason}</p>
+      ) : null}
       <ChatHoverTranscript thread={thread} onOpenThread={onOpenThread} />
     </div>
   );
