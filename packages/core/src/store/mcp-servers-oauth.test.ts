@@ -6,6 +6,7 @@ import { listMcpServers, mcpServerSecretsPath, mcpServersPath, removeMcpServer, 
 import {
   clearMcpServerOAuth,
   markMcpServerNeedsSignIn,
+  MCP_OAUTH_ERROR_TEXT,
   readMcpServerOAuth,
   writeMcpServerOAuth,
   type McpServerOAuthSecrets,
@@ -37,13 +38,16 @@ function add(): string {
 }
 const vaultText = () => readFileSync(mcpServerSecretsPath(), 'utf8');
 const get = (id: string) => listMcpServers().find((s) => s.id === id)!;
+/** As the current sign-in (the version a refresh or Connect started from). */
+const write = (id: string, secrets: McpServerOAuthSecrets, url = URL_A) =>
+  writeMcpServerOAuth(id, secrets, { url, version: listMcpServers().find((s) => s.id === id)?.oauth?.version ?? null });
 
 describe('registered MCP servers: OAuth sign-ins', () => {
   it('versions each write: the list points at the new entry, the old one is pruned', () => {
     const id = add();
-    writeMcpServerOAuth(id, tokens(1), URL_A);
+    write(id, tokens(1));
     const v1 = get(id).oauth!.version;
-    writeMcpServerOAuth(id, tokens(2), URL_A);
+    write(id, tokens(2));
     const v2 = get(id).oauth!.version;
     expect(v2).not.toBe(v1);
     expect(readMcpServerOAuth(get(id))!.accessToken).toBe('at-2');
@@ -54,15 +58,15 @@ describe('registered MCP servers: OAuth sign-ins', () => {
 
   it('drops a result for a server whose URL changed or that was removed meanwhile', () => {
     const id = add();
-    expect(writeMcpServerOAuth(id, tokens(1), 'https://other.example.com/mcp')).toBeNull();
+    expect(write(id, tokens(1), 'https://other.example.com/mcp')).toBeNull();
     expect(get(id).oauth).toBeUndefined();
     removeMcpServer(id);
-    expect(writeMcpServerOAuth(id, tokens(1), URL_A)).toBeNull();
+    expect(write(id, tokens(1))).toBeNull();
   });
 
   it('keeps the sign-in across an edit of the same URL, and drops it for a new URL', () => {
     const id = add();
-    writeMcpServerOAuth(id, tokens(1), URL_A);
+    write(id, tokens(1));
     saveMcpServer({ id, name: 'docs2', scope: { kind: 'all' }, transport: 'http', url: URL_A });
     expect(readMcpServerOAuth(get(id))?.accessToken).toBe('at-1');
     saveMcpServer({ id, name: 'docs2', scope: { kind: 'all' }, transport: 'http', url: 'https://new.example.com/mcp' });
@@ -72,22 +76,22 @@ describe('registered MCP servers: OAuth sign-ins', () => {
 
   it('needs sign-in: state and Test status flip, the entry stays until Connect replaces it', () => {
     const id = add();
-    writeMcpServerOAuth(id, tokens(1), URL_A);
-    markMcpServerNeedsSignIn(id, 'Refresh failed: invalid_grant');
-    expect(get(id).oauth).toMatchObject({ state: 'needs-auth', error: 'Refresh failed: invalid_grant' });
+    write(id, tokens(1));
+    markMcpServerNeedsSignIn(id, 'invalid_grant', get(id).oauth!.version);
+    expect(get(id).oauth).toMatchObject({ state: 'needs-auth', errorKind: 'invalid_grant', error: MCP_OAUTH_ERROR_TEXT.invalid_grant });
     expect(get(id).status).toMatchObject({ state: 'needs-auth' });
-    writeMcpServerOAuth(id, tokens(2), URL_A);
+    write(id, tokens(2));
     expect(get(id).oauth?.state).toBe('connected');
     expect(get(id).status).toBeUndefined();
   });
 
   it('Disconnect and Remove take the tokens out of the vault', () => {
     const id = add();
-    writeMcpServerOAuth(id, tokens(1), URL_A);
+    write(id, tokens(1));
     clearMcpServerOAuth(id);
     expect(get(id).oauth).toBeUndefined();
     expect(vaultText()).not.toContain('at-1');
-    writeMcpServerOAuth(id, tokens(2), URL_A);
+    write(id, tokens(2));
     removeMcpServer(id);
     expect(vaultText()).not.toContain('at-2');
   });

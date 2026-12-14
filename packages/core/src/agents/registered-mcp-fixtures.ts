@@ -14,6 +14,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { startMcpHttpServer, type McpHttpHandle, type McpHttpOptions } from '../mcp/http/http-server.js';
+import { listMcpServers } from '../store/mcp-servers.js';
+import { readMcpServerOAuth, writeMcpServerOAuth, type McpServerOAuthSecrets } from '../store/mcp-servers-oauth.js';
 
 /** One tool, `whoami`, that answers `upstream:<tag>`. */
 export function tinyMcpServer(tag: string): McpServer {
@@ -87,4 +89,14 @@ export function isolatedStore(): { dataDir: string; repoA: string; repoB: string
     ]),
   );
   return { dataDir, repoA, repoB, cleanup: () => rmSync(dataDir, { recursive: true, force: true }) };
+}
+
+/** Change a signed-in server's stored tokens (a short expiry, a bad endpoint), as the current sign-in. */
+export function patchSignIn(id: string, patch: (secrets: McpServerOAuthSecrets) => McpServerOAuthSecrets): void {
+  const record = listMcpServers().find((s) => s.id === id)!;
+  const written = writeMcpServerOAuth(id, patch(readMcpServerOAuth(record)!), {
+    url: record.url!,
+    version: record.oauth?.version ?? null,
+  });
+  if (!written) throw new Error('patchSignIn: write refused');
 }

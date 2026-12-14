@@ -12,7 +12,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { withTimeout } from '../agents/turn-trace.js';
 import { projectChildEnv } from '../store/env-scope.js';
-import { fetchWithSignIn } from './mcp-server-oauth.js';
+import { mcpOAuthSecretValues, readMcpServerOAuth } from '../store/mcp-servers-oauth.js';
+import { fetchWithSignIn } from './mcp-server-fetch.js';
 import {
   listMcpServers,
   mcpServerFingerprint,
@@ -48,7 +49,7 @@ function transportFor(
   if (server.transport === 'http') {
     // As the proxy calls it: static headers, the sign-in's token, one refresh on a 401.
     return new StreamableHTTPClientTransport(new URL(server.url!), {
-      fetch: (url, init) => fetchWithSignIn(record, url, init),
+      fetch: (url, init) => fetchWithSignIn(record.id, url, init),
     });
   }
   const transport = new StdioClientTransport({
@@ -118,7 +119,10 @@ async function probeMcpServer(record: McpServerRecord): Promise<McpServerTestSta
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const tail = stderrTailForError(stderr, stderrCut, server);
-    const error = redactMcpSecrets([message, tail].filter(Boolean).join(' — '), server).slice(0, 500);
+    // Tokens and the client secret too: the one Test started with, and any refreshed during it.
+    const now = listMcpServers().find((s) => s.id === record.id);
+    const oauthValues = [...mcpOAuthSecretValues(readMcpServerOAuth(record)), ...mcpOAuthSecretValues(now ? readMcpServerOAuth(now) : null)];
+    const error = redactMcpSecrets([message, tail].filter(Boolean).join(' — '), server, oauthValues).slice(0, 500);
     const needsAuth =
       server.transport === 'http' &&
       (err?.constructor?.name === 'UnauthorizedError' ||

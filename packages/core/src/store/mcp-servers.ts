@@ -477,23 +477,4 @@ export function resolveMcpServersFor(
   return allowed.map((s) => resolveMcpServer(s, vault));
 }
 
-/**
- * Replace every stored value in `text` with `***` (test errors, logs), at any
- * length. Also the bare token of a `Bearer …` header and URL-encoded forms.
- * Longest first, so a value that contains another is replaced whole; plain
- * `split` / `join`, so no value is ever read as a pattern.
- */
-export function redactMcpSecrets(text: string, server: ResolvedMcpServer): string {
-  const values = new Set<string>();
-  for (const value of [...Object.values(server.env ?? {}), ...Object.values(server.headers ?? {})]) {
-    for (const v of [value, value.replace(/^Bearer\s+/i, '')]) {
-      if (!v) continue;
-      values.add(v);
-      values.add(encodeURIComponent(v));
-    }
-  }
-  let out = text;
-  for (const v of [...values].sort((a, b) => b.length - a.length)) out = out.split(v).join('***');
-  return out;
-}
-
+export { redactMcpSecrets, redactValues } from './mcp-redact.js';

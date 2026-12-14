@@ -86,13 +86,14 @@ describe('list_mcp_servers', () => {
     writeMcpServerOAuth(
       server!.id,
       { accessToken: 'at-secret', refreshToken: 'rt-secret', expiresAt, client: { client_id: 'c' }, authorizationServerUrl: 'https://as.example.com' },
-      'https://mcp.example.com/mcp',
+      { url: 'https://mcp.example.com/mcp', version: null },
     );
     let text = await call({});
     expect(text).not.toContain('at-secret');
     expect(text).not.toContain('rt-secret');
     expect(JSON.parse(text).servers[0].signIn).toEqual({ state: 'connected', expiresAt: '2026-12-14T00:00:00.000Z' });
-    markMcpServerNeedsSignIn(server!.id, 'Refresh failed: invalid_grant');
+    const { listMcpServers } = await import('../store/mcp-servers.js');
+    markMcpServerNeedsSignIn(server!.id, 'invalid_grant', listMcpServers()[0]!.oauth!.version);
     text = await call({});
     expect(JSON.parse(text).servers[0].signIn).toMatchObject({ state: 'needs-sign-in' });
   });

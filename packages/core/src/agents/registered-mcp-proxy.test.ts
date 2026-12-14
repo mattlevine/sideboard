@@ -14,12 +14,13 @@ import {
   setMcpServerEnabled,
   type McpServerRecord,
 } from '../store/mcp-servers.js';
-import { readMcpServerOAuth, writeMcpServerOAuth } from '../store/mcp-servers-oauth.js';
+import { readMcpServerOAuth } from '../store/mcp-servers-oauth.js';
 import { closeRegisteredMcpProxy } from './registered-mcp-proxy.js';
 import { registeredMcpLaunchForThread } from './registered-mcp.js';
 import {
   browserApproves,
   isolatedStore,
+  patchSignIn,
   startOAuthUpstream,
   startStaticKeyUpstream,
 } from './registered-mcp-fixtures.js';
@@ -216,7 +217,7 @@ describe('token lifetime', () => {
     await signIn(id, h);
     const before = readMcpServerOAuth(record(id))!;
     // Force a short expiry: 30s left is inside the refresh window.
-    writeMcpServerOAuth(id, { ...before, expiresAt: Date.now() + 30_000 }, h.mcpUrl);
+    patchSignIn(id, (secrets) => ({ ...secrets, expiresAt: Date.now() + 30_000 }));
     const launch = await registeredMcpLaunchForThread(threadIn(store.repoA));
     expect(await whoami(await agentClient(launch.servers[0]!))).toBe('upstream:oauth');
     const after = readMcpServerOAuth(record(id))!;
@@ -267,7 +268,7 @@ describe('Test with a sign-in', () => {
     for (const g of h.auth.listGrants()) h.auth.revokeGrant(g.id);
     const [tested] = await testMcpServer(id);
     expect(tested!.status?.state).toBe('needs-auth');
-    expect(record(id).oauth).toMatchObject({ state: 'needs-auth', error: expect.stringMatching(/Refresh failed/) });
+    expect(record(id).oauth).toMatchObject({ state: 'needs-auth', errorKind: 'invalid_grant' });
   }, 30_000);
 });
 

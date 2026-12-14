@@ -18,7 +18,8 @@ import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { bearerToken } from '../edge/protocol.js';
-import { fetchWithSignIn, startMcpOAuthRefresher } from '../integrations/mcp-server-oauth.js';
+import { fetchWithSignIn, McpAccessWithdrawnError } from '../integrations/mcp-server-fetch.js';
+import { startMcpOAuthRefresher } from '../integrations/mcp-server-oauth.js';
 import { listMcpServers, mcpServerAllowedFor, onMcpServersChanged, type McpServerRecord } from '../store/mcp-servers.js';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -57,7 +58,8 @@ const DROP_RESPONSE = new Set([
 ]);
 
 type Launch = { repoRoot: string | null; serverIds: ReadonlySet<string> };
-type Active = { launchKey: string; serverId: string; abort: AbortController };
+/** One request in flight. `signedIn`: it started on an OAuth sign-in, so losing that sign-in ends it. */
+type Active = { launchKey: string; serverId: string; signedIn: boolean; abort: AbortController };
 
 const launches = new Map<string, Launch>();
 const active = new Set<Active>();
@@ -84,13 +86,20 @@ function allowed(launch: Launch | undefined, serverId: string, record: McpServer
   return null;
 }
 
-/** Close streams a disable, removal, re-scope, or ended launch no longer allows. */
+/** Why this request may no longer reach its server: the grant check plus the sign-in it started on. */
+function withdrawn(a: Active, record: McpServerRecord | undefined): string | null {
+  const refused = allowed(launches.get(a.launchKey), a.serverId, record);
+  if (refused) return refused;
+  if (record?.oauth?.state === 'needs-auth') return 'This MCP server needs sign-in.';
+  if (a.signedIn && !record?.oauth) return 'This MCP server was disconnected.';
+  return null;
+}
+
+/** Close requests and streams a disable, removal, re-scope, Disconnect, needs sign-in, or ended launch no longer allows. */
 function sweepActive(list: McpServerRecord[]): void {
   if (active.size === 0) return;
   const servers = new Map(list.map((s) => [s.id, s]));
-  for (const a of active) {
-    if (allowed(launches.get(a.launchKey), a.serverId, servers.get(a.serverId))) a.abort.abort();
-  }
+  for (const a of active) if (withdrawn(a, servers.get(a.serverId))) a.abort.abort();
 }
 
 async function readBody(req: IncomingMessage): Promise<Buffer | null> {
@@ -131,24 +140,35 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const refused = allowed(launches.get(launchKey), serverId, record);
   if (refused || !record) return reply(res, 403, refused ?? 'This MCP server was removed.');
   if (record.oauth?.state === 'needs-auth') return needsSignIn(res, record.name);
-  const body = await readBody(req);
-  if (!body) return reply(res, 413, 'Request too large.');
 
+  // Registered before the body is read: a withdrawal while it arrives cancels it.
   const abort = new AbortController();
-  const entry: Active = { launchKey, serverId, abort };
+  const entry: Active = { launchKey, serverId, signedIn: record.oauth?.state === 'connected', abort };
   active.add(entry);
   res.on('close', () => {
     active.delete(entry);
     if (!res.writableFinished) abort.abort();
   });
+  const body = await readBody(req);
+  if (!body) return reply(res, 413, 'Request too large.');
+  if (abort.signal.aborted) return reply(res, 403, 'Access to this MCP server was withdrawn.');
   try {
-    const upstream = await fetchWithSignIn(record, record.url!, {
-      method: req.method ?? 'GET',
-      headers: forwardHeaders(req),
-      ...(body.length > 0 && req.method !== 'GET' && req.method !== 'HEAD' ? { body } : {}),
-      redirect: 'manual',
-      signal: abort.signal,
-    });
+    const upstream = await fetchWithSignIn(
+      serverId,
+      record.url!,
+      {
+        method: req.method ?? 'GET',
+        headers: forwardHeaders(req),
+        ...(body.length > 0 && req.method !== 'GET' && req.method !== 'HEAD' ? { body } : {}),
+        redirect: 'manual',
+        signal: abort.signal,
+      },
+      // Right before each send, on the live list: bearer, enabled, scope, sign-in.
+      (current) => {
+        const why = abort.signal.aborted ? 'Access to this MCP server was withdrawn.' : withdrawn(entry, current);
+        if (why) throw new McpAccessWithdrawnError(why);
+      },
+    );
     if (upstream.status === 401) {
       await upstream.body?.cancel().catch(() => undefined);
       return needsSignIn(res, record.name);
@@ -166,7 +186,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const stream = Readable.fromWeb(upstream.body as unknown as NodeWebReadableStream);
     stream.on('error', () => res.destroy());
     stream.pipe(res);
-  } catch {
+  } catch (err) {
+    if (err instanceof McpAccessWithdrawnError) return reply(res, 403, err.message);
     reply(res, abort.signal.aborted ? 499 : 502, 'The MCP server could not be reached.');
   }
 }

@@ -24,25 +24,31 @@ import {
   type OAuthClientProvider,
   type OAuthDiscoveryState,
 } from '@modelcontextprotocol/sdk/client/auth.js';
-import { OAuthError, ServerError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import { InvalidGrantError, OAuthError, ServerError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import type {
   AuthorizationServerMetadata,
   OAuthClientInformationMixed,
   OAuthClientMetadata,
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { listMcpServers, type McpServerRecord } from '../store/mcp-servers.js';
-import { isLoopbackRedirect } from '../mcp/http/connector-policy.js';
 import { oauthReturnPage } from '../relay/oauth-return-page.js';
 import { escapeHtml } from '../slack/oauth-redirect.js';
-import { resolveMcpServer } from '../store/mcp-servers.js';
+import { listMcpServers, redactValues, type McpServerRecord } from '../store/mcp-servers.js';
 import {
   clearMcpServerOAuth,
   markMcpServerNeedsSignIn,
   readMcpServerOAuth,
   writeMcpServerOAuth,
+  type McpOAuthErrorKind,
   type McpServerOAuthSecrets,
 } from '../store/mcp-servers-oauth.js';
+import {
+  assertSecureMetadata,
+  assertSecureUrl,
+  InsecureEndpointError,
+  isSecureCredentialUrl,
+  secureFetch,
+} from './mcp-oauth-secure.js';
 
 /** Sideboard's Client ID Metadata Document (site/oauth/mcp-client.json). */
 const MCP_OAUTH_CLIENT_METADATA_URL = 'https://www.sideboard.build/oauth/mcp-client.json';
@@ -182,7 +188,24 @@ class ConnectProvider implements OAuthClientProvider {
     return this.verifier;
   }
   saveDiscoveryState(state: OAuthDiscoveryState) {
+    // Before any registration, code, or token leaves: every endpoint discovery named must be https.
+    assertSecureMetadata(
+      state.authorizationServerUrl,
+      state.authorizationServerMetadata as unknown as Record<string, unknown> | undefined,
+    );
     this.discovery = state;
+  }
+  /** Values a thrown error must never carry to IPC or logs. */
+  secretValues(code?: string): string[] {
+    const secret = (this.info as { client_secret?: unknown } | undefined)?.client_secret;
+    return [
+      this.saved?.access_token,
+      this.saved?.refresh_token,
+      typeof secret === 'string' ? secret : undefined,
+      this.verifier,
+      code,
+      this.stateValue,
+    ].filter((v): v is string => typeof v === 'string' && v.length > 0);
   }
   discoveryState() {
     return this.discovery;
@@ -258,41 +281,50 @@ export async function connectMcpServer(id: string, opts: ConnectMcpServerOptions
   if (!record) throw new Error('That server no longer exists.');
   if (record.transport !== 'http' || !record.url) throw new Error('Only remote servers sign in.');
   const serverUrl = record.url;
+  // The access token will be sent here on every call.
+  assertSecureUrl(serverUrl, 'the MCP server URL');
+  const startVersion = record.oauth?.version ?? null;
   const callback = await listenForCallback(opts.callbackPort ?? MCP_OAUTH_CALLBACK_PORT);
+  let provider: ConnectProvider | null = null;
+  let code: string | undefined;
   try {
     const cimd = opts.clientMetadataUrl === undefined ? MCP_OAUTH_CLIENT_METADATA_URL : opts.clientMetadataUrl;
-    const provider = new ConnectProvider(callback.redirectUrl, cimd ?? undefined, async (url) => {
+    const p = (provider = new ConnectProvider(callback.redirectUrl, cimd ?? undefined, async (url) => {
       // Only a web page: never a custom scheme or file URL from server metadata.
-      if (url.protocol !== 'https:' && !isLoopbackRedirect(url)) {
-        throw new Error('The server asked to sign in at a non-https address.');
-      }
+      assertSecureUrl(url, 'the sign-in page');
       await opts.openUrl(url.toString());
-    });
+    }));
     const challenge = await probeChallenge(serverUrl);
     const run = (authorizationCode?: string) =>
-      auth(provider, { serverUrl, ...challenge, ...(authorizationCode ? { authorizationCode } : {}) });
+      auth(p, { serverUrl, fetchFn: secureFetch, ...challenge, ...(authorizationCode ? { authorizationCode } : {}) });
     const first = await withAbort(run(), opts.signal, SIGN_IN_TIMEOUT_MS);
     if (first === 'REDIRECT') {
-      const { code, state } = await withAbort(callback.result, opts.signal, SIGN_IN_TIMEOUT_MS);
-      if (state !== provider.stateValue) throw new Error('Sign-in failed: the state did not match.');
-      await withAbort(run(code), opts.signal, SIGN_IN_TIMEOUT_MS);
+      const back = await withAbort(callback.result, opts.signal, SIGN_IN_TIMEOUT_MS);
+      code = back.code;
+      if (back.state !== p.stateValue) throw new Error('Sign-in failed: the state did not match.');
+      await withAbort(run(back.code), opts.signal, SIGN_IN_TIMEOUT_MS);
     }
-    const tokens = provider.saved;
-    const discovery = provider.discovery;
-    if (!tokens?.access_token || !provider.info || !discovery) throw new Error('The server returned no access token.');
-    const resource = await selectResourceURL(serverUrl, provider, discovery.resourceMetadata);
+    const tokens = p.saved;
+    const discovery = p.discovery;
+    if (!tokens?.access_token || !p.info || !discovery) throw new Error('The server returned no access token.');
+    const resource = await selectResourceURL(serverUrl, p, discovery.resourceMetadata);
     const secrets = secretsFromTokens(tokens, {
-      client: provider.info as McpServerOAuthSecrets['client'],
+      client: p.info as McpServerOAuthSecrets['client'],
       authorizationServerUrl: String(discovery.authorizationServerUrl),
       ...(discovery.authorizationServerMetadata
         ? { metadata: discovery.authorizationServerMetadata as unknown as Record<string, unknown> }
         : {}),
       ...(resource ? { resource: resource.href } : {}),
     });
-    if (!writeMcpServerOAuth(id, secrets, serverUrl)) {
-      throw new Error('The server was edited or removed while signing in. Connect again.');
+    if (!writeMcpServerOAuth(id, secrets, { url: serverUrl, version: startVersion })) {
+      throw new Error('The server was edited, disconnected, or removed while signing in. Connect again.');
     }
     return listMcpServers();
+  } catch (err) {
+    // Errors go to IPC and logs: an authorization server's text can echo a code, token, or client secret.
+    if (err instanceof McpOAuthCancelledError || err instanceof InsecureEndpointError) throw err;
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(redactValues(message, provider?.secretValues(code) ?? []).slice(0, 500));
   } finally {
     callback.close();
   }
@@ -302,30 +334,39 @@ const inflight = new Map<string, Promise<string | null>>();
 
 /** Refresh failed for a reason a retry will not fix (invalid_grant, a revoked client). */
 function isTerminal(err: unknown): boolean {
-  return err instanceof OAuthError && !(err instanceof ServerError);
+  return err instanceof InsecureEndpointError || (err instanceof OAuthError && !(err instanceof ServerError));
+}
+
+/** The stored category for a refresh that failed for good. */
+function failureKind(err: unknown): McpOAuthErrorKind {
+  if (err instanceof InsecureEndpointError) return 'insecure';
+  return err instanceof InvalidGrantError ? 'invalid_grant' : 'revoked';
 }
 
 async function refresh(record: McpServerRecord, secrets: McpServerOAuthSecrets, force: boolean): Promise<string | null> {
+  // The sign-in this refresh started from: a Disconnect or newer sign-in meanwhile wins.
+  const version = record.oauth!.version;
   if (!secrets.refreshToken) {
     // Nothing to refresh with: use the token until it expires or is refused.
     if (!force && (secrets.expiresAt == null || secrets.expiresAt > Date.now())) return secrets.accessToken;
-    markMcpServerNeedsSignIn(record.id, 'The sign-in expired and the server issued no refresh token.');
+    markMcpServerNeedsSignIn(record.id, 'expired', version);
     return null;
   }
   try {
+    assertSecureMetadata(secrets.authorizationServerUrl, secrets.metadata);
     const tokens = await refreshAuthorization(secrets.authorizationServerUrl, {
       metadata: secrets.metadata as AuthorizationServerMetadata | undefined,
       clientInformation: secrets.client as OAuthClientInformationMixed,
       refreshToken: secrets.refreshToken,
       ...(secrets.resource ? { resource: new URL(secrets.resource) } : {}),
+      fetchFn: secureFetch,
     });
     const next = secretsFromTokens(tokens, secrets);
-    // Edited (new URL) or removed meanwhile: drop the result.
-    return writeMcpServerOAuth(record.id, next, record.url!) ? next.accessToken : null;
+    // Disconnected, re-signed-in, edited, or removed meanwhile: drop the result.
+    return writeMcpServerOAuth(record.id, next, { url: record.url!, version }) ? next.accessToken : null;
   } catch (err) {
     if (isTerminal(err)) {
-      const message = err instanceof Error ? err.message : String(err);
-      markMcpServerNeedsSignIn(record.id, `Refresh failed: ${message}`);
+      markMcpServerNeedsSignIn(record.id, failureKind(err), version);
       return null;
     }
     // Network or server trouble: keep the sign-in; use the old token while it lasts.
@@ -358,64 +399,24 @@ export async function mcpServerAccessToken(
   return pending;
 }
 
-const staticHeaderCache = new Map<string, Record<string, string>>();
-
-/** A server's static header values. A vault entry never changes under its version, so it is cached by version. */
-function staticHeaders(record: McpServerRecord): Record<string, string> {
-  if (!record.headerKeys) return {};
-  const key = record.secretsVersion ? `${record.id}@${record.secretsVersion}` : null;
-  const cached = key ? staticHeaderCache.get(key) : undefined;
-  if (cached) return cached;
-  const headers = resolveMcpServer(record).headers ?? {};
-  if (key) {
-    if (staticHeaderCache.size > 64) staticHeaderCache.clear();
-    staticHeaderCache.set(key, headers);
-  }
-  return headers;
-}
-
-/**
- * Fetch a registered remote server as Sideboard: its static header values
- * and the sign-in's access token (which wins over a static Authorization),
- * refreshed first when it is about to expire. On a 401 with a sign-in: one
- * forced refresh and one retry; a second 401 means the grant is gone, so the
- * server shows Needs sign-in. The proxy and Test both call this, so they
- * agree on when a sign-in is dead.
- */
-export async function fetchWithSignIn(record: McpServerRecord, url: string | URL, init: RequestInit = {}): Promise<Response> {
-  const send = (token: string | null) => {
-    const headers = new Headers(init.headers);
-    for (const [k, v] of Object.entries(staticHeaders(record))) headers.set(k, v);
-    if (token) headers.set('authorization', `Bearer ${token}`);
-    return fetch(url, { ...init, headers });
-  };
-  const token = await mcpServerAccessToken(record);
-  const res = await send(token);
-  if (res.status !== 401 || !token) return res;
-  const fresh = await mcpServerAccessToken(record, { force: true });
-  if (!fresh) return res;
-  await res.body?.cancel().catch(() => undefined);
-  const retry = await send(fresh);
-  if (retry.status === 401) markMcpServerNeedsSignIn(record.id, 'The server refused the sign-in (revoked or expired).');
-  return retry;
-}
-
 /** Disconnect: revoke at the server when it offers RFC 7009 (best effort), then forget the tokens. */
 export async function disconnectMcpServer(id: string): Promise<McpServerRecord[]> {
   const record = listMcpServers().find((s) => s.id === id);
   const secrets = record ? readMcpServerOAuth(record) : null;
+  // Local first: from here no proxy call, Test, or late refresh can use or restore the grant.
+  const next = clearMcpServerOAuth(id);
   const endpoint = secrets?.metadata?.revocation_endpoint;
-  if (secrets && typeof endpoint === 'string') {
+  if (secrets && typeof endpoint === 'string' && isSecureCredentialUrl(endpoint)) {
     for (const [token, hint] of [
       [secrets.refreshToken, 'refresh_token'],
       [secrets.accessToken, 'access_token'],
     ] as const) {
       if (!token) continue;
       const body = new URLSearchParams({ token, token_type_hint: hint, client_id: secrets.client.client_id });
-      await fetch(endpoint, { method: 'POST', body, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+      await secureFetch(endpoint, { method: 'POST', body, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
     }
   }
-  return clearMcpServerOAuth(id);
+  return next;
 }
 
 let refresher: ReturnType<typeof setInterval> | null = null;
