@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { PublicAppSettings, RelayAccountProvider, RemoteAccountMac, RemoteHostStatus } from '@sideboard-ai/core';
+import type { CloudHostRow, PublicAppSettings, RelayAccountProvider, RemoteAccountMac, RemoteHostStatus } from '@sideboard-ai/core';
 import { AssistantsSettings } from './AssistantsSettings';
 import { CursorMark, EntireMark, GitHubMark } from './GitHostMarks';
 import { PairingQr } from './PairingQr';
@@ -31,6 +31,7 @@ export function RemoteSettings({
   const [macs, setMacs] = useState<Array<RemoteAccountMac & { thisMac: boolean }>>([]);
   const [macsLoaded, setMacsLoaded] = useState(false);
   const [macsFailed, setMacsFailed] = useState(false);
+  const [cloudHosts, setCloudHosts] = useState<CloudHostRow[]>([]);
   const [forgettingId, setForgettingId] = useState<string | null>(null);
   const signedIn = Boolean(settings.integrations.hasRemoteAccount);
 
@@ -51,9 +52,19 @@ export function RemoteSettings({
       setMacs([]);
       setMacsLoaded(false);
       setMacsFailed(false);
+      setCloudHosts([]);
       return;
     }
     let cancelled = false;
+    // A relay without cloud support answers 404; the Cloud section just stays hidden.
+    void window.sideboard
+      .listRemoteCloudHosts?.()
+      .then((rows) => {
+        if (!cancelled) setCloudHosts(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setCloudHosts([]);
+      });
     void window.sideboard
       .listRemoteAccountMacs()
       .then((rows) => {
@@ -339,6 +350,32 @@ export function RemoteSettings({
               ))}
             </div>
           )}
+          {cloudHosts.length > 0 ? (
+            <>
+              <div className="settings-section-title">Cloud</div>
+              <p className="settings-hint">
+                Your cloud host signs in like a Mac but does not use a Mac slot. Remove it with
+                sideboard cloud destroy.
+              </p>
+              <div className="settings-mac-list">
+                {cloudHosts.map((host) => (
+                  <div key={host.deviceId} className="settings-mac-row">
+                    <span>
+                      {host.deviceLabel || 'Cloud'}
+                      <span className="settings-hint">
+                        {' · '}
+                        {host.ownerBound
+                          ? host.online
+                            ? 'Online'
+                            : 'Offline'
+                          : 'Waiting for approval on the Mac that deployed it'}
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : null}
         </div>
       ) : null}
 

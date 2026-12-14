@@ -100,6 +100,7 @@ const api: IpcApi = {
   disconnectRemoteAccount: () => ipcRenderer.invoke('disconnectRemoteAccount'),
   listRemoteAccountMacs: () => ipcRenderer.invoke('listRemoteAccountMacs'),
   forgetRemoteAccountMac: (deviceId) => ipcRenderer.invoke('forgetRemoteAccountMac', deviceId),
+  listRemoteCloudHosts: () => ipcRenderer.invoke('listRemoteCloudHosts'),
   setSlackListen: (opts) => ipcRenderer.invoke('setSlackListen', opts),
   getCaffeinateHold: () => ipcRenderer.invoke('getCaffeinateHold'),
   onCaffeinateHoldChanged: (listener) => listen('caffeinate-hold:changed', listener),

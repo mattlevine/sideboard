@@ -332,7 +332,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - **Two records, two kinds of writer.**
     1. **The revocation log**, written only by the person's devices. It is a grow-only set of entries, each signed by the device that wrote it: `{ id, device, counter, kind, target, time }`.
        - The kinds are `add-client` and `owner-bound` (owner Mac only), `remove-client` (the owner Mac, or a client removing itself), `revoke-secret` (any enrolled client, giving the secret id and version) and `lock` (any enrolled client; Lock is final, and recovery is `destroy` and a new deploy).
-       - **A removed client's later entries do not count.** A `remove-client` entry names the removed device's highest `counter` that the remover had merged. That device's entries up to that counter are kept, revocations included. Entries it signs after that are rejected and audited.
+       - **A removed client's later entries do not count.** A `remove-client` entry names the removed device's highest `counter` that the remover had merged, **and the ids of that device's entries it had merged**. Those entries are kept, revocations included. Any other entry by that device is rejected and audited, whatever counter it claims: a counter alone would let a removed (stolen) phone backdate a `lock` or `revoke-secret` below the cut. (Corrected 2026-12-14 in S1a.)
        - `counter` is each device's own monotonic counter.
        - The state is computed from the whole set: a client is enrolled if it has an `add-client` and no `remove-client`; a secret version is revoked if any `revoke-secret` names it; the host is locked if any `lock` exists.
        - **Merging is set union**, so concurrent updates from the Mac and the phone (one adds a phone while the other revokes a key, both offline) can never drop each other. Nothing can be un-revoked by a later write.
@@ -361,7 +361,10 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
       - "Recorded on the relay, waiting for your cloud host" (relay acknowledgement only);
       - "Revoked on your cloud host" (host-signed acknowledgement);
       - "Not recorded yet, retrying" (neither; the entry waits in the device's outbox).
-  - **Owner binding has an off-host commit point.** The binding is final only when the relay has stored the owner Mac's signed `owner-bound` entry for this cloud host's identity key. The relay keeps the first such entry per cloud device and refuses any later one with a different owner, unless a `deploy --re-pair` rotated the bootstrap secret. In order:
+  - **Owner binding has an off-host commit point.** The binding is final only when the relay has stored the owner Mac's signed `owner-bound` entry for this cloud host's identity key. The relay keeps the first such entry per cloud device and refuses any later one with a different owner. `deploy --re-pair` rotates the bootstrap secret only **before** that commit; after it, the host refuses every bootstrap secret for good, and recovery is Lock and `destroy`. (Clarified 2026-12-14 in S1a: the earlier "unless a re-pair rotated the secret" contradicted "refuses the bootstrap secret for good".)
+    - **`owner-bound` is co-signed by the owner secret.** The entry carries a second signature by a key derived from the owner secret (HKDF). The cloud host records that key's public half at boot while the secret is set. It is not secret, so a restored volume or an unset secret still lets the host check that an `owner-bound` came from whoever held the secret. A relay cannot forge one.
+
+    In order:
     1. The host checks the owner-secret handshake.
     2. The host writes a **provisional** binding to its ledger. While provisional, it serves nothing but this sequence: no secret push, no workspace, no other client.
     3. The owner Mac signs the `owner-bound` entry and sends it to the relay. **The relay's acknowledgement is the commit point.** The Mac stores the entry and the acknowledgement, then tells the host, and the host marks the binding final.
@@ -476,11 +479,15 @@ flowchart LR
 
 ### 5.1 Relay
 
-The stack uses whichever relay this Mac uses (Settings → Remote). The relay only routes E2E messages. These additions land in the relay's own code and deploy (S1):
+The stack uses whichever relay this Mac uses (Settings → Remote). The relay only routes E2E messages and keeps copies it cannot forge. These additions land in the relay's own code and deploy (S1a, `packages/core/src/relay/cloud-*.ts`):
 
-1. **A `cloud` device kind.** It is not counted in the 3-Mac `device_cap`; one per account by default.
-2. **Delegated enrollment.** During `deploy`, the signed-in Mac asks for a one-time token (`device_enroll`: kind `cloud`, 10 minutes, single use). It goes into the cloud host's Fly secrets, and the cloud host runs `host_register` with it on first boot. Forgetting the device signs it out. That is what Lock my cloud uses.
-3. **`/health` advertises `features: ["device-kinds", "enroll"]`.** `deploy` refuses against a relay without them and says to upgrade the relay first.
+1. **A `cloud` device kind.** Cloud hosts live in their own table (`cloud_devices`), so they never count toward the 3-Mac `device_cap`. One live cloud host per account.
+2. **Delegated enrollment.** During `deploy`, the signed-in Mac asks for a one-time token (`device_enroll`, `POST /remote/cloud/enroll`: 10 minutes, single use, stored hashed). It goes into the cloud host's Fly secrets, and the cloud host runs `host_register` (`kind: "cloud"`, with its identity public key) with it on first boot; later boots present the host secret alone. Forgetting the device (`POST /remote/cloud/forget`, which `destroy` uses) signs it out. `GET /remote/cloud` lists it for Settings → Remote.
+3. **`/health` advertises `features: ["device-kinds", "enroll"]`.** `deploy` refuses against a relay without them and says to upgrade the relay first. A relay without accounts advertises neither.
+4. **One cloud host, several clients.** A client (the Mac in its client role, or a phone) sends `cloud_attach` with the account credential, or a phone session token for a Mac on the same account. The relay gives each attached socket a channel id and routes `cloud_frame` ciphertext between that socket and the cloud host, which runs one E2E session per channel. The cloud host can close one channel (`cloud_close`), which is how a removed client's live session is cut. Attaching is only a fence against strangers; the E2E handshake (§2.3) is what admits a client.
+5. **Copies the relay keeps (§2.7).** The revocation log, merged by set union: each entry is checked (shape, id, signature, this cloud host's identity key) before it is stored, and nothing is ever replaced or removed. The host ledger, kept unless the new copy is shorter. New entries a client appends are pushed to the cloud host at once (`cloud_log_added`), only as the relay parsed them.
+6. **The owner-binding commit point.** The first `owner-bound` entry stored for a cloud device is the commit; a later one from another owner is refused ("claimed by another device"), and the cloud host's identity key cannot change after it.
+7. **Lock's disconnect.** `cloud_forget` names a `lock` entry already in the relay's log. The relay forgets the cloud device only if that entry is valid and signed by an enrolled client (computed from the log it holds), so neither a stranger nor a removed device can trigger it.
 
 ### 5.2 MCP edge
 
