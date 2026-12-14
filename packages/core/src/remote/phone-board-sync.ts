@@ -69,6 +69,8 @@ function chatKey(row: PhoneChatSummary): string {
     row.preview,
     row.needsYou ? '1' : '0',
     row.blockedReason ?? '',
+    // Why it failed or stopped: a stop_chat reason can land on a chat already `stopped`.
+    row.lastError ?? '',
     row.turnImage ?? '',
     pendingKey(row),
     // Orchestration org tree: nesting, the chain a row stands for, and the subtree badge.

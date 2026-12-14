@@ -1,4 +1,5 @@
-import { setStatus, updateThread } from '../store/thread-store.js';
+import { readThread, updateThread } from '../store/thread-store.js';
+import { lastErrorOnArchive } from '../orchestrator/stop-reason.js';
 import type { Thread } from '../types/thread.js';
 import { git } from './run.js';
 import { removeWorktree } from './worktree.js';
@@ -115,7 +116,7 @@ export async function deleteWorktreeLeftovers(repoPath: string, branch: string):
 
 /** Archive the thread and drop follow-ups so a later poll cannot send them. */
 export function archiveClearingFollowUps(id: string): Thread {
-  const archived = setStatus(id, 'archived');
+  const archived = updateThread(id, { status: 'archived', lastError: lastErrorOnArchive(readThread(id)), stop: null });
   if ((archived.followUps?.length ?? 0) === 0) return archived;
   return updateThread(archived.id, { followUps: [] });
 }

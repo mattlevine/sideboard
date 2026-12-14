@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { showsStopNotice } from './labels';
 import { MarkdownText } from './markdown';
 import { DecisionFields } from './phone-decision';
 import { rowDraft, type PhoneListDraft } from './phone-display';
@@ -184,9 +185,9 @@ export function PhoneChatNotices({
   );
 }
 
-/** Why the last turn stopped, at the end of a failed chat. Same note as the desktop. */
+/** Why the last turn stopped, at the end of a failed or stopped chat. Same note as the desktop. */
 export function PhoneChatError({ chat }: { chat: { status: string; lastError?: string } | null }) {
-  if (!chat?.lastError || (chat.status !== 'error' && chat.status !== 'broken')) return null;
+  if (!chat || !showsStopNotice(chat)) return null;
   return (
     <View style={styles.chatError} accessibilityRole="alert">
       <Text style={styles.chatErrorLabel}>Stopped</Text>

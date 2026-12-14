@@ -483,7 +483,7 @@ export function appendMessage(
 }
 
 export function setStatus(id: string, status: ThreadStatus, lastError?: string | null): Thread {
-  return updateThread(id, { status, lastError: lastError ?? null });
+  return updateThread(id, { status, lastError: lastError ?? null, ...(status === 'stopped' ? {} : { stop: null }) });
 }
 
 export function findThreadByRef(ref: string): Thread | null {
