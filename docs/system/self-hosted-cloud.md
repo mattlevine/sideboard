@@ -1,6 +1,6 @@
 # Self-hosted cloud workspaces
 
-**Status: proposed, 2026-12-13.** No code slice starts until this document is merged and the person approves it. Nothing here has been deployed or billed.
+**Status: approved 2026-12-14.** Proposed 2026-12-13. The person took every recommendation in §15 (decided 2026-12-14). Code slices start from S1. Nothing here has been deployed or billed.
 
 Product words follow [glossary.md](glossary.md). Related: [architecture.md](architecture.md) (phone remote, MCP over HTTP, the MCP edge), [safety.md](safety.md) (the autonomy dial, secrets), [deploy.md](deploy.md) (Sideboard's relay and edge), [../self-hosted-relay.md](../self-hosted-relay.md).
 
@@ -282,12 +282,12 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
       - `enqueuePullRequest`, and any merge on a branch that requires a merge queue: GitHub's merge-queue docs list removal reasons (failed checks, conflicts, a timeout, a manual removal), but not what happens when the head moves after queuing ([merge queue](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/merging-a-pull-request-with-a-merge-queue)).
 
       A cloud workspace therefore cannot merge into a branch that requires a merge queue or auto-merge. The person merges those on GitHub. This is revisited only if GitHub documents a deferred route that checks the approved head and target when it executes. Turning auto-merge off and dequeuing (`disablePullRequestAutoMerge`, `dequeuePullRequest`) are allowed, because they only cancel. Any other mutation or bulk API that can merge is refused.
-- **What S4 does not fix: the Claude `setup-token` exception.** A self-hosted Claude `setup-token` cannot be swapped at a proxy without intermediating it (§8). After S4 it is still a real value in the environment. Projects that use it keep preview's conditions after S4:
+- **What S4 does not fix: real-value credentials.** These are per-machine harness logins (§6.3), the next step after API keys (§15, decided 2026-12-14), and a self-hosted Claude `setup-token` if a later decision ever allows one. The preview does not (§15: API keys, Bedrock or Vertex only). None can be swapped at a proxy without intermediating it (§8). After S4 they are still real values on the machine. Projects that use them keep preview's conditions after S4:
   - cloud-only and revocable only;
   - their volumes are tainted (§7): no snapshots and no suspend, for the life of the volume;
   - vendor revocation as the containment.
 
-  The same holds for per-machine harness logins (§6.3). This is one reason API keys are recommended for unattended cloud work.
+  This is one reason the preview uses API keys only.
 
 ### 2.6 T5 The MCP proxy in detail (S3)
 
@@ -585,7 +585,7 @@ Fly sources: [Machines overview](https://docs.fly.io/machines/overview), [autost
 | Credential | Allowed | Path |
 |---|---|---|
 | Anthropic API key, Bedrock, Vertex | Yes | Vault → launch env (S2), then a placeholder (S4) |
-| Claude subscription via `claude setup-token` | **Self-hosted: an interpretation the person decides (§15).** `setup-token` is for "CI pipelines, scripts, or other environments where interactive browser login isn't available" ([authentication](https://code.claude.com/docs/en/authentication)), and in a self-hosted stack no third party collects the token. **Hosted: no.** Third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)); the person signs in to the unmodified `claude` binary inside their own machine, which the same page allows "including where a platform hosts Claude Code" | Self-hosted: vault → launch env, using the `claude` CLI, not the Agent SDK (the page tells SDK developers to use API keys). Off by default. Hosted: per-machine sign-in only |
+| Claude subscription via `claude setup-token` | **Not used. Decided 2026-12-14 (§15): the cloud uses Anthropic API keys, Bedrock or Vertex only, with in-machine sign-in as the next step.** For the record, the self-hosted reading was: `setup-token` is for "CI pipelines, scripts, or other environments where interactive browser login isn't available" ([authentication](https://code.claude.com/docs/en/authentication)), and in a self-hosted stack no third party collects the token. **Hosted: no.** Third parties "may not collect, store, or intermediate Claude.ai credentials or session tokens" ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)); the person signs in to the unmodified `claude` binary inside their own machine, which the same page allows "including where a platform hosts Claude Code" | Self-hosted: vault → launch env, using the `claude` CLI, not the Agent SDK (the page tells SDK developers to use API keys). Off by default. Hosted: per-machine sign-in only |
 | OpenAI API key | Yes ("still the recommended default for automation") | Vault → env, then a placeholder |
 | Codex with a ChatGPT plan | Per machine only: "Do not share the same file across concurrent jobs or multiple machines"; "Do not use this workflow for public or open-source repositories" ([CI/CD auth](https://learn.chatgpt.com/docs/auth/ci-cd-auth)) | `codex login --device-auth` on that machine, with the code in Needs you; deleted on archive |
 
@@ -599,9 +599,9 @@ The same page says this does not "prevent an end user from signing in to the unm
 - **The reading this doc uses:** in a self-hosted stack, the person stores their own token in their own deployment, so no third-party developer collects, stores or intermediates it.
 - **The other reading:** Sideboard's software storing a `setup-token` in a vault is "store … Claude.ai credentials", whoever runs it.
 
-This doc does not settle which applies. **The person decides (§15).** The conservative choice is Anthropic API keys only (or Bedrock or Vertex) for Claude in the cloud, plus in-machine sign-in to the unmodified binary with no copy kept.
+This doc does not settle which reading applies. **Decided 2026-12-14 (§15): the conservative choice.** Claude in the cloud uses Anthropic API keys, Bedrock or Vertex only for the preview. The next step is in-machine sign-in to the unmodified binary. A `setup-token` in the vault is not supported.
 
-**T7, accepted, non-security.** If Anthropic reads self-hosted `setup-token` use differently, the risk is action on the person's subscription. Plan limits "assume ordinary, individual usage", and several parallel unattended agents may not count as ordinary. Mitigations:
+**T7, accepted, non-security.** With API keys only, the plan-terms risk applies only to the next step (in-machine sign-in), and to a `setup-token` if a later decision allowed one. In either case the risk is action on the person's subscription. Plan limits "assume ordinary, individual usage", and several parallel unattended agents may not count as ordinary. Mitigations:
 - off by default;
 - the risk is stated on the approval sheet;
 - API keys recommended for fleets;
@@ -791,19 +791,21 @@ interface WorkspacePool {                   // called by the cloud host, under [
 6. **Storage cost creep** from kept workspaces.
 7. **Operating burden.** The person patches their own stack. `status` flags a release behind the app.
 
-## 15. Open questions for the person
+## 15. Decisions
 
-1. **Claude credentials in the cloud (§8).** Options:
-   - (a) allow a self-hosted `setup-token` in the vault, on this doc's reading;
-   - (b) only in-machine sign-in to the unmodified binary, with the per-machine copy in the self-hosted vault;
-   - (c) API keys, Bedrock or Vertex only.
+The person took every recommendation (decided 2026-12-14, relayed by the Lead).
 
-   The reading in (a) is an interpretation, not settled; the person decides. Recommended for preview: (c), with (b) as the next step.
-2. **Roadmap 6.3** says Sideboard Cloud runs on Sideboard's machines. Change it to self-hosted first, in S1? Recommended.
-3. **Teams:** one stack per person until Teams? Recommended.
-4. **Workspace size:** 4 GB that stops by default, with 2 GB plus suspend per project? Recommended.
-5. **Go-live:** ship S2–S3 only behind the preview switch, and require S4 and S5 before cloud workspaces are on by default? Recommended.
-6. **A dedicated Fly org for the stack (T3d)?** Recommended as the default.
+1. **Claude credentials in the cloud (§8). Decided 2026-12-14: (c) for the preview, with (b) as the next step.** The options were:
+   - (a) a self-hosted `setup-token` in the vault, on this doc's reading (an interpretation, not settled);
+   - (b) in-machine sign-in to the unmodified binary, with the per-machine copy in the self-hosted vault;
+   - (c) Anthropic API keys, Bedrock or Vertex only.
+
+   (a) is not supported.
+2. **Roadmap 6.3. Decided 2026-12-14: self-hosted first.** S1 changes the roadmap line. The hosted Sideboard Cloud comes later, on the same stack.
+3. **Teams. Decided 2026-12-14: one stack per person until Teams.**
+4. **Workspace size. Decided 2026-12-14: 4 GB that stops by default, with 2 GB plus suspend as a per-project option.** Suspend still needs S4 and an untainted volume (§7).
+5. **Go-live. Decided 2026-12-14:** S2–S3 ship only behind Settings → Advanced → Cloud workspaces (preview). S4 and S5 are required before cloud workspaces are on by default.
+6. **Fly org (T3d). Decided 2026-12-14: a dedicated Fly org for the stack by default.** An existing org is allowed only after `init` states the WireGuard risk.
 
 ## 16. Slices and security acceptance checklists
 
