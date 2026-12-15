@@ -62,6 +62,12 @@ interface Props {
   /** Workspaces already known from the board (threads / app state). */
   knownWorkspaces?: Workspace[];
   initialMode?: 'quick' | 'orchestration';
+  /**
+   * Sidebar Orchestration +: Orchestration mode creates a top-level
+   * orchestrator with the chosen agent and model. Otherwise the goal goes to
+   * the Lead.
+   */
+  newOrchestrator?: boolean;
   /** Open the issue / PR / branch picker immediately (Home Add to Board). */
   initialPickerOpen?: boolean;
   onClose: () => void;
@@ -135,6 +141,7 @@ export function CreateModal({
   initialRepoPath = null,
   knownWorkspaces = [],
   initialMode = 'quick',
+  newOrchestrator = false,
   initialPickerOpen = false,
   onClose,
   onCreated,
@@ -449,6 +456,7 @@ export function CreateModal({
         const t = await window.sideboard.startOrchestration({
           goal: goal.trim(),
           ...draft,
+          ...(newOrchestrator ? { newOrchestrator: true } : {}),
         });
         if (createMore) {
           onCreated(t, { stayOpen: true, hasPrompt });

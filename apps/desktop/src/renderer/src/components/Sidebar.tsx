@@ -36,6 +36,7 @@ import { WorktreeSidebarRow } from './WorktreeSidebarRow';
 import { OrgRollupBadge } from './OrgChart';
 import { buildOrgTree, findOrgNode, nestOrgSidebarChats, orgChainTipOf } from '../lib/org-chart';
 import { useLeadAgentId } from '../lib/lead-agent';
+import type { CreateRequestMode } from '../lib/create-route';
 
 interface Props {
   threads: Thread[];
@@ -52,7 +53,8 @@ interface Props {
   onShowOrgChart: () => void;
   onShowAutomations: () => void;
   onSelect: (id: string, multi: boolean) => void;
-  onNew: (repoPath?: string, mode?: 'quick' | 'orchestration') => void;
+  /** `orchestration` opens the Lead; `orchestrator` (the Orchestration header +) opens the create-orchestrator dialog. */
+  onNew: (repoPath?: string, mode?: CreateRequestMode) => void;
   onPickRepo: () => void;
   onArchive?: (
     threadIds: string[],
@@ -455,9 +457,9 @@ export function Sidebar({
                   <button
                     type="button"
                     className="icon-btn"
-                    title="Start an orchestration"
-                    aria-label="Start an orchestration"
-                    onClick={() => onNew(undefined, 'orchestration')}
+                    title="New orchestrator"
+                    aria-label="New orchestrator"
+                    onClick={() => onNew(undefined, 'orchestrator')}
                   >
                     <PlusIcon size={13} />
                   </button>
@@ -499,7 +501,7 @@ export function Sidebar({
                   onMarkUnread={onMarkUnread}
                   onRenameChat={onRenameChat}
                   onCloseChat={onCloseChat}
-                  onNewOrchestration={() => onNew(undefined, 'orchestration')}
+                  onNewOrchestration={() => onNew(undefined, 'orchestrator')}
                   showArchive={false}
                 />
               </div>

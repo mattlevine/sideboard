@@ -24,6 +24,7 @@ import { WorktreeCard } from './BoardWorktreeCard';
 import { RefreshIcon } from './Icons';
 import { ConfirmDialog } from './ConfirmDialog';
 import { pullNeedsYouReviews, useNeedsYouReviews, useNeedsYouSignInCount } from '../lib/needs-you-reviews';
+import type { CreateRequestMode } from '../lib/create-route';
 
 interface Props {
   threads: Thread[];
@@ -37,7 +38,8 @@ interface Props {
   /** Workspace created from a review row — same focus path as Create. */
   onCreatedThread: (thread: Thread) => void;
   onAddToBoard: () => void;
-  onNewOrchestration: () => void;
+  /** New orchestration asks for `orchestration`: a request to the Lead, not the create-orchestrator dialog. */
+  onNew: (repoPath?: string, mode?: CreateRequestMode) => void;
   onRefresh: () => void;
   onArchive: (ids: string[], meta?: { title?: string; removesWorktree?: boolean }) => void | Promise<void>;
   archivingIds?: Set<string>;
@@ -63,7 +65,7 @@ export function GlobalBoard({
   onOpenThread,
   onCreatedThread,
   onAddToBoard,
-  onNewOrchestration,
+  onNew,
   onRefresh,
   onArchive,
   archivingIds = new Set(),
@@ -238,7 +240,7 @@ export function GlobalBoard({
               <button
                 type="button"
                 className="toolbar-ghost-btn"
-                onClick={onNewOrchestration}
+                onClick={() => onNew(undefined, 'orchestration')}
                 title="Start an orchestration agent that runs several workspaces"
               >
                 New orchestration
