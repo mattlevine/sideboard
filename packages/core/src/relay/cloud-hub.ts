@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { RemoteSocket } from '../remote/hub.js';
 import { CloudEvidenceReads } from './cloud-evidence.js';
 import {
+  CLOUD_BUSY,
   MAX_CLOUD_CHANNELS,
   parseCloudMessage,
   type CloudClientMessage,
@@ -92,14 +93,18 @@ export class CloudRelayHub {
     });
     // An idle attachment whose credential was revoked is dropped too, not only on its next message.
     // A store error in the sweep is logged; it never escapes the timer and takes the relay down.
-    this.sweep = setInterval(() => {
+    // Each row on its own: one bad row (a store error) is logged and never skips the rest or the purge.
+    const guarded = (fn: () => void) => {
       try {
-        for (const row of [...this.attachments.values()]) this.authorized(row);
-        for (const deviceId of [...this.hosts.keys()]) if (!this.store.device(deviceId)) this.forgotten(deviceId, 'This cloud host was removed from the account.');
-        this.store.tombstones.purge(this.now());
+        fn();
       } catch (err) {
         this.opts.onLog?.(`cloud relay error: ${err instanceof Error ? err.message : String(err)}`);
       }
+    };
+    this.sweep = setInterval(() => {
+      for (const row of [...this.attachments.values()]) guarded(() => this.authorized(row));
+      for (const deviceId of [...this.hosts.keys()]) guarded(() => (this.store.device(deviceId) ? undefined : this.forgotten(deviceId, 'This cloud host was removed from the account.')));
+      guarded(() => this.store.tombstones.purge(this.now()));
     }, opts.timings?.sweepMs ?? SWEEP_MS);
     this.sweep.unref?.();
   }
@@ -341,7 +346,8 @@ export class CloudRelayHub {
           return;
         }
         if (!this.allowFrame(socket, host.socket, msg.frame.length)) {
-          send(socket, { type: 'error', message: 'cloud host is busy; slow down' });
+          // Never delivered: the client ends this E2E session and resumes (§5.1), since its frame counter moved on.
+          send(socket, { type: 'error', message: CLOUD_BUSY });
           return;
         }
         send(host.socket, { type: 'cloud_frame', channel: attachment.channel, frame: msg.frame });

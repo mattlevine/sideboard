@@ -219,3 +219,10 @@ export function parseCloudRelayMessage(raw: string): CloudRelayMessage | null {
   if (typeof type !== 'string' || !type.startsWith('cloud_')) return null;
   return parsed as CloudRelayMessage;
 }
+
+/**
+ * The relay refused a client's `cloud_frame` (its byte budget, or its host's
+ * send queue). The frame was never delivered, so the E2E session's counters
+ * no longer agree: the client closes that session and resumes (§5.1).
+ */
+export const CLOUD_BUSY = 'cloud host is busy; slow down';

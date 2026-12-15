@@ -235,6 +235,38 @@ describe('relay cloud review fixes (S1a)', () => {
     expect(JSON.parse(sent[0]!)).toEqual({ type: 'error', message: 'cloud relay error' });
   });
 
+  it('sweeps each row on its own: a store error on one row skips neither the others nor the tombstone purge (review of #593)', async () => {
+    const path = join(dir, 'sweep.sqlite');
+    const acc = new RelayAccountStore(path);
+    const token = acc.signIn({ issuer: 'https://github.com', subject: '8', email: null, emailVerified: false }).credential;
+    const store = new RelayCloudStore(path);
+    const enrollment = store.enroll(token, 'c', bootstrapKeyPair(generateOwnerSecret()).publicKey);
+    if (!enrollment.ok) throw new Error(enrollment.message);
+    const logs: string[] = [];
+    const hub = new CloudRelayHub(store, { onLog: (l) => logs.push(l), timings: { sweepMs: 20 } });
+    const sent: string[] = [];
+    const sock = () => ({ send: (d: string) => sent.push(d), close: () => {} });
+    hub.handle(sock(), JSON.stringify({ type: 'host_register', kind: 'cloud', deviceId: enrollment.deviceId, deviceLabel: 'c', hostSecret: 'h'.repeat(40), identityKey: generateSigningKeyPair().publicKey, enrollToken: enrollment.enrollToken }));
+    hub.handle(sock(), JSON.stringify({ type: 'cloud_attach', deviceId: enrollment.deviceId, accountToken: token }));
+    expect(sent.map((d) => (JSON.parse(d) as { type: string }).type)).toEqual(expect.arrayContaining(['registered', 'cloud_attached']));
+    // Every per-row read fails; the purge must still run on each sweep.
+    store.device = () => {
+      throw new Error('database is locked');
+    };
+    let purged = 0;
+    const purge = store.tombstones.purge.bind(store.tombstones);
+    store.tombstones.purge = (now?: number) => {
+      purged += 1;
+      return purge(now);
+    };
+    await new Promise((r) => setTimeout(r, 120));
+    hub.stop();
+    expect(purged).toBeGreaterThan(1);
+    expect(logs.filter((l) => l.includes('database is locked')).length).toBeGreaterThanOrEqual(2);
+    store.close?.();
+    acc.close();
+  });
+
   it('keeps Lock and removal available when the log is full (finding 5)', async () => {
     const path = join(dir, 'small.sqlite');
     const acc = new RelayAccountStore(path);
