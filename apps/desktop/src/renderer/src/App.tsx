@@ -1296,7 +1296,7 @@ export function App() {
           onAddToBoard={() =>
             openCreate(repoPath || undefined, 'quick', { stayOnBoard: true })
           }
-          onNewOrchestration={() => openCreate(undefined, 'orchestration')}
+          onNew={(path, mode) => openCreate(path, mode ?? 'quick')}
           onArchive={(ids, meta) => archiveThreadsAndRefresh(ids, meta)}
           archivingIds={archivingIds}
           leftSidebarToggle={!leftSidebarOpen ? <SidebarToggle side="left" open={false} onClick={toggleLeftSidebar} /> : undefined}

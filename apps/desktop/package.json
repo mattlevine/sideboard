@@ -66,6 +66,7 @@
     "electron": "^34.2.0",
     "electron-builder": "^25.1.8",
     "electron-vite": "^3.0.0",
+    "happy-dom": "^21.0.4",
     "vite": "^6.2.0",
     "vitest": "^3.0.9"
   },
