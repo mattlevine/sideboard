@@ -74,6 +74,21 @@ const SEALED_FILES = ['identity.key', 'relay.key', 'relay-pending.key', 'vault.j
 
 export class CloudHostStore {
   private vaultKey: Buffer;
+  /**
+   * Set when the host stops. A stopped host writes nothing, as a stopped
+   * process cannot: on Fly a restart ends the process, but an in-process host
+   * (tests, the desktop's preview) could otherwise append to the audit chain or
+   * the ledger after its successor loaded them, forking both.
+   */
+  private closed = false;
+
+  close(): void {
+    this.closed = true;
+  }
+
+  private put(path: string, contents: string): void {
+    if (!this.closed) writeAtomic(path, contents);
+  }
 
   constructor(
     readonly dir: string,
@@ -132,13 +147,13 @@ export class CloudHostStore {
         }
       });
       if (!key) throw new Error(`${name} opens with no vault key this host has. Not starting.`);
-      writeAtomic(file, sealJsonWithKey(openJsonWithKey(text, key), this.vaultKey));
+      this.put(file, sealJsonWithKey(openJsonWithKey(text, key), this.vaultKey));
     }
   }
 
   /** `<generation>:<id>`: what `rotate vault-key` checks through exec. Neither part is secret. */
   publishKeyId(generation: number): void {
-    writeAtomic(this.path('vault-key-id'), `${generation}:${vaultKeyId(this.vaultKey)}\n`);
+    this.put(this.path('vault-key-id'), `${generation}:${vaultKeyId(this.vaultKey)}\n`);
   }
 
   private path(name: string): string {
@@ -151,12 +166,12 @@ export class CloudHostStore {
     if (existsSync(file)) {
       const { secretKey } = openJsonWithKey<{ secretKey: string }>(readFileSync(file, 'utf8'), this.vaultKey);
       const publicKey = publicKeyFor(secretKey);
-      writeAtomic(this.path(IDENTITY_PUB), `${publicKey}\n`);
+      this.put(this.path(IDENTITY_PUB), `${publicKey}\n`);
       return { secretKey, publicKey };
     }
     const pair = generateSigningKeyPair();
-    writeAtomic(file, sealJsonWithKey({ secretKey: pair.secretKey }, this.vaultKey));
-    writeAtomic(this.path(IDENTITY_PUB), `${pair.publicKey}\n`);
+    this.put(file, sealJsonWithKey({ secretKey: pair.secretKey }, this.vaultKey));
+    this.put(this.path(IDENTITY_PUB), `${pair.publicKey}\n`);
     return pair;
   }
 
@@ -181,14 +196,14 @@ export class CloudHostStore {
       }
     }
     const creds = { deviceId, hostSecret: newSecret() };
-    writeAtomic(pending, sealJsonWithKey(creds, this.vaultKey));
+    this.put(pending, sealJsonWithKey(creds, this.vaultKey));
     return creds;
   }
 
   /** The relay answered `registered`: the pending pair is the host's from now on. */
   acceptRelayCredentials(): void {
     const pending = this.path('relay-pending.key');
-    if (!existsSync(this.path('relay.key')) && existsSync(pending)) renameSync(pending, this.path('relay.key'));
+    if (!this.closed && !existsSync(this.path('relay.key')) && existsSync(pending)) renameSync(pending, this.path('relay.key'));
   }
 
 
@@ -200,7 +215,7 @@ export class CloudHostStore {
   }
 
   setBootstrapKeys(keys: string[]): void {
-    writeAtomic(this.path('bootstrap.json'), `${JSON.stringify({ keys })}\n`);
+    this.put(this.path('bootstrap.json'), `${JSON.stringify({ keys })}\n`);
   }
 
   log(): LogEntry[] {
@@ -211,7 +226,7 @@ export class CloudHostStore {
   }
 
   saveLog(entries: LogEntry[]): void {
-    writeAtomic(this.path('log.json'), `${JSON.stringify(entries)}\n`);
+    this.put(this.path('log.json'), `${JSON.stringify(entries)}\n`);
   }
 
   /** The ledger on this volume, or null when it fails verification (kept for inspection). */
@@ -226,7 +241,7 @@ export class CloudHostStore {
   }
 
   saveLedger(ledger: Ledger): void {
-    writeAtomic(this.path('ledger.json'), `${JSON.stringify(ledger)}\n`);
+    this.put(this.path('ledger.json'), `${JSON.stringify(ledger)}\n`);
   }
 
   audit(): AuditEntry[] {
@@ -239,7 +254,7 @@ export class CloudHostStore {
     this.auditSpine();
     // Group commit: the body now; its spine row once the burst's bodies are fsynced (end of this turn,
     // before any later message is handled), so the spine is never ahead of the bodies on disk.
-    appendFileSync(this.path('audit.jsonl'), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    if (!this.closed) appendFileSync(this.path('audit.jsonl'), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     this.pendingSpine.push(entry);
     if (this.pendingSpine.length === 1) queueMicrotask(() => this.flushAudit());
     return entry;
@@ -265,7 +280,7 @@ export class CloudHostStore {
     const file = this.path('audit-spine.jsonl');
     if (!existsSync(file)) {
       const rows = this.audit().filter((e) => e.seq > 0);
-      writeAtomic(file, rows.map((e) => `${e.seq} ${e.hash}\n`).join(''));
+      this.put(file, rows.map((e) => `${e.seq} ${e.hash}\n`).join(''));
       return rows.map((e) => ({ seq: e.seq, hash: e.hash }));
     }
     const out: { seq: number; hash: string }[] = [];
@@ -282,7 +297,7 @@ export class CloudHostStore {
   rotateAudit(beforeSeq: number): void {
     this.auditSpine();
     const kept = this.audit().filter((e) => e.seq >= beforeSeq);
-    writeAtomic(this.path('audit.jsonl'), kept.map((e) => `${JSON.stringify(e)}\n`).join(''));
+    this.put(this.path('audit.jsonl'), kept.map((e) => `${JSON.stringify(e)}\n`).join(''));
   }
 
   /** Receipts of operations with no vault effect (answers to the stack's own cards). */
@@ -292,7 +307,7 @@ export class CloudHostStore {
   }
 
   saveReceipts(receipts: Record<string, Receipt>): void {
-    writeAtomic(this.path('receipts.json'), `${JSON.stringify(receipts)}\n`);
+    this.put(this.path('receipts.json'), `${JSON.stringify(receipts)}\n`);
   }
 
   vault(): Vault {
@@ -302,12 +317,12 @@ export class CloudHostStore {
   }
 
   saveVault(vault: Vault): void {
-    writeAtomic(this.path('vault.json'), sealJsonWithKey(vault, this.vaultKey));
+    this.put(this.path('vault.json'), sealJsonWithKey(vault, this.vaultKey));
   }
 
   /** Lock my cloud: the vault and every credential this host holds are deleted. */
   wipeSecrets(): void {
-    for (const name of ['vault.json', 'relay.key', 'relay-pending.key']) rmSync(this.path(name), { force: true });
+    if (!this.closed) for (const name of ['vault.json', 'relay.key', 'relay-pending.key']) rmSync(this.path(name), { force: true });
   }
 
   locked(): boolean {
@@ -315,6 +330,6 @@ export class CloudHostStore {
   }
 
   markLocked(): void {
-    writeAtomic(this.path('locked'), `${Date.now()}\n`);
+    this.put(this.path('locked'), `${Date.now()}\n`);
   }
 }

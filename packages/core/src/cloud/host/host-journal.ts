@@ -119,7 +119,15 @@ export class HostJournal {
     return out;
   }
 
+  /** Set when the host stops: a stopped host writes nothing (host-store.ts `close`). */
+  private closed = false;
+
+  close(): void {
+    this.closed = true;
+  }
+
   private saveMeta(): void {
+    if (this.closed) return;
     writeFileSync(join(this.dir, META), `${JSON.stringify(this.meta)}\n`, { mode: 0o600 });
   }
 
@@ -145,7 +153,7 @@ export class HostJournal {
     const entry: JournalEntry = { ...draft, hash: journalHash(draft) };
     // Not fsynced: a journal the crash shortened is recoverable (a torn tail is cut at load, and a
     // client whose cursor is past the head takes a snapshot); the audit files are the durable record.
-    appendFileSync(join(this.dir, FILE), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    if (!this.closed) appendFileSync(join(this.dir, FILE), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     this.entries.push(entry);
     this.meta.head = { gen: entry.gen, seq: entry.seq, hash: entry.hash };
     const src = sourceId ? /^(ws_[A-Za-z0-9_-]+):([A-Za-z0-9_-]+):(\d+)$/.exec(sourceId) : null;
@@ -168,6 +176,7 @@ export class HostJournal {
   /** Drop entries below `seq` (retention; tests move the boundary directly). */
   dropBefore(seq: number): void {
     this.entries = this.entries.filter((e) => e.seq >= seq);
+    if (this.closed) return;
     const path = join(this.dir, FILE);
     const tmp = `${path}.tmp-${process.pid}`;
     writeFileSync(tmp, this.entries.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });

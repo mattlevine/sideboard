@@ -204,13 +204,12 @@ export class CloudHost implements HostOpContext {
 
   /** `drain` lets admitted work finish and admits nothing new; `stop` ends it. */
   stop(mode: 'draining' | 'stopped' = 'stopped'): void {
-    if (mode === 'draining') {
-      this.ending ??= 'draining';
-      return;
-    }
+    if (mode === 'draining') return void (this.ending ??= 'draining');
     this.ending = 'stopped';
     this.link?.stop();
     this.link = null;
+    // A stopped host writes nothing: a successor may already have loaded the same files (host-store.ts `close`).
+    for (const w of [this.store, this.journal, this.machines]) w.close();
     void this.router.close();
   }
 

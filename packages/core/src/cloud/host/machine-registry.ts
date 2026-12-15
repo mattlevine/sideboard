@@ -35,8 +35,15 @@ export class MachineRegistry {
     return join(this.dir ?? '.', 'workspaces.json');
   }
 
+  /** Set when the host stops: a stopped host writes nothing (host-store.ts `close`). */
+  private closed = false;
+
+  close(): void {
+    this.closed = true;
+  }
+
   private save(): void {
-    if (!this.dir) return;
+    if (!this.dir || this.closed) return;
     const tmp = `${this.file}.tmp-${process.pid}`;
     writeFileSync(tmp, `${JSON.stringify(this.rows)}\n`, { mode: 0o600 });
     renameSync(tmp, this.file);
