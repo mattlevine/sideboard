@@ -9,6 +9,7 @@ import {
   boardPrKey,
   classifyThreadColumn,
   classifyWorktreeColumn,
+  classifyWorktreeListBadges,
   classifyWorktreeOwnership,
   worktreeMatchesOwnership,
   groupHomeBoardWorktrees,
@@ -258,6 +259,33 @@ describe('classifyThreadColumn', () => {
         }),
       ),
     ).toBe('draft');
+  });
+});
+
+describe('closed pull requests on the Board', () => {
+  // The left sidebar shows a Closed pill (`classifyWorktreeListBadges` with
+  // `{ closed: true }`). The Board does not: no Closed column, no pill, and a
+  // closed-unmerged worktree stays where it always went.
+  const closed = thread({
+    id: 'shut',
+    prUrl: 'https://github.com/acme/app/pull/12',
+    prState: 'CLOSED',
+    prAuthorLogin: 'matt',
+  });
+
+  it('keeps a closed PR in the New column, with no pill and no Closed column', () => {
+    expect(classifyThreadColumn(closed)).toBe('new');
+    expect(classifyWorktreeColumn([closed])).toBe('new');
+    // The Board card calls the classifier without the sidebar option.
+    expect(classifyWorktreeListBadges([closed], 'matt')).toEqual([]);
+    const snap = assembleHomeBoard({ threads: [closed] });
+    expect(Object.keys(snap.columns)).not.toContain('closed');
+    expect(snap.columns.new.map((card) => card.kind === 'thread' && card.id)).toEqual(['shut']);
+    expect(snap.columns.done).toHaveLength(0);
+  });
+
+  it('puts a reopened PR back in its open column', () => {
+    expect(classifyWorktreeColumn([{ ...closed, prState: 'OPEN' }])).toBe('review');
   });
 });
 

@@ -4,20 +4,27 @@ import {
   type WorktreeListBadgeThread,
 } from '@sideboard/home-board';
 
-/** Path-to-merge pills on sidebar and Home worktree titles. */
+/**
+ * Path-to-merge pills on sidebar and Home worktree titles. `showClosed` is the
+ * left sidebar only: a PR closed without merging gets a Closed pill there, and
+ * the Board card stays unlabeled.
+ */
 export function WorktreePrBadges({
   group,
   viewerLogin,
   reviewLabel,
+  showClosed = false,
 }: {
   group: Array<WorktreeListBadgeThread>;
   viewerLogin?: string | null;
   reviewLabel?: string | null;
+  showClosed?: boolean;
 }) {
   const badges = classifyWorktreeListBadges(
     group,
     viewerLogin ?? '',
     reviewLabel ?? '',
+    { closed: showClosed },
   );
   if (badges.length === 0) return null;
   return (

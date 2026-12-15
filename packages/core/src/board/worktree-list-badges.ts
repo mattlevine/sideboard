@@ -12,7 +12,8 @@ export type WorktreeListBadgeId =
   | 'pending'
   | 'review'
   | 'approved'
-  | 'merged';
+  | 'merged'
+  | 'closed';
 
 export type WorktreeListBadge = {
   id: WorktreeListBadgeId;
@@ -162,7 +163,10 @@ function blockerNote(group: WorktreeListBadgeThread[]): string | undefined {
 
 /**
  * Sidebar / phone / board pills for where a checkout is on the path to merge.
- * Cowboy worktrees keep the separate cowboy badge. A closed PR stays unlabeled.
+ * Cowboy worktrees keep the separate cowboy badge. A closed PR stays unlabeled
+ * unless `opts.closed` is set: the desktop left sidebar passes it, so a PR
+ * closed without merging shows a muted Closed pill there. The Board card and
+ * the phone leave it off. A reopened PR (`OPEN` again) takes its normal pill.
  *
  * New is no pull request. Draft is your draft. Pending is your published PR
  * waiting for review. Review is someone else's open PR, including their drafts.
@@ -179,6 +183,7 @@ export function classifyWorktreeListBadges(
   group: WorktreeListBadgeThread[],
   viewerLogin = '',
   reviewLabel = '',
+  opts: { closed?: boolean } = {},
 ): WorktreeListBadge[] {
   if (group.length === 0 || group.some((t) => t.cowboy)) return [];
 
@@ -192,7 +197,9 @@ export function classifyWorktreeListBadges(
 
   const open = group.filter((t) => isOpenPrState(t.prUrl, t.prState));
   if (open.length === 0) {
-    if (group.some((t) => isClosedPrState(t.prUrl, t.prState))) return [];
+    if (group.some((t) => isClosedPrState(t.prUrl, t.prState))) {
+      return opts.closed ? [listBadge('closed', 'Closed without merging')] : [];
+    }
     return [listBadge('new', 'No pull request')];
   }
 

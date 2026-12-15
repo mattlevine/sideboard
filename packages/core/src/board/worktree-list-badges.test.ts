@@ -416,6 +416,70 @@ describe('classifyWorktreeListBadges', () => {
     ).toBeUndefined();
   });
 
+  it('badges a closed-unmerged PR Closed only when the sidebar asks', () => {
+    const closed = thread({
+      id: 'shut',
+      prUrl: 'https://github.com/acme/app/pull/11',
+      prState: 'CLOSED',
+      prAuthorLogin: 'matt',
+    });
+    // Board card and phone: unchanged, no pill.
+    expect(classifyWorktreeListBadges([closed], 'matt')).toEqual([]);
+    // Left sidebar: its own muted state, not Merged.
+    expect(classifyWorktreeListBadges([closed], 'matt', '', { closed: true })).toEqual([
+      { id: 'closed', label: 'closed', title: 'Closed without merging', mod: 'is-closed' },
+    ]);
+    // Lowercase state, someone else's PR, and no viewer login still read as closed.
+    expect(
+      classifyWorktreeListBadges(
+        [{ ...closed, prState: 'closed', prAuthorLogin: 'alex' }],
+        '',
+        '',
+        { closed: true },
+      ).map((badge) => badge.id),
+    ).toEqual(['closed']);
+    // No PR URL is New, not Closed.
+    expect(
+      classifyWorktreeListBadges([{ ...closed, prUrl: null }], 'matt', '', { closed: true }).map(
+        (badge) => badge.id,
+      ),
+    ).toEqual(['new']);
+  });
+
+  it('gives a merged or reopened PR its normal pill, not Closed', () => {
+    const base = thread({
+      id: 'pr',
+      prUrl: 'https://github.com/acme/app/pull/11',
+      prState: 'CLOSED',
+      prAuthorLogin: 'matt',
+    });
+    const sidebar = (state: string, extra: Partial<Thread> = {}) =>
+      classifyWorktreeListBadges([{ ...base, prState: state, ...extra }], 'matt', '', {
+        closed: true,
+      }).map((badge) => badge.id);
+    expect(sidebar('MERGED')).toEqual(['merged']);
+    expect(sidebar('OPEN')).toEqual(['pending']);
+    expect(sidebar('OPEN', { prIsDraft: true })).toEqual(['draft']);
+    expect(sidebar('OPEN', { prReviewDecision: 'APPROVED' })).toEqual(['approved']);
+    // An open PR on another chat in the same checkout outranks the closed one.
+    expect(
+      classifyWorktreeListBadges(
+        [
+          base,
+          thread({
+            id: 'next',
+            prUrl: 'https://github.com/acme/app/pull/12',
+            prState: 'OPEN',
+            prAuthorLogin: 'matt',
+          }),
+        ],
+        'matt',
+        '',
+        { closed: true },
+      ).map((badge) => badge.id),
+    ).toEqual(['pending']);
+  });
+
   it('does not badge cowboy worktrees', () => {
     expect(
       classifyWorktreeListBadges([thread({ id: 'cow', cowboy: true })], 'matt'),
