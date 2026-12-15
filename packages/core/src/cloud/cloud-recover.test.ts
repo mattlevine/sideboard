@@ -23,7 +23,7 @@ describe('S2 check 37: deploy --recover', () => {
     stack = undefined as never;
   });
 
-  it('verified: collects and writes the bundle before the Lock, re-adopts the inventory with transcripts intact, quarantines a planted machine, and the tombstone stays readable (S2 check 37, partial: a stopped old host’s volume is not read; the exporter-only recovery machine is not built, so the CLI reads the volume only through exec on an old host that still runs)', async () => {
+  it('verified: collects and writes the bundle before the Lock, re-adopts the inventory with transcripts intact, quarantines a planted machine, and the tombstone stays readable (S2 check 37, partial: a stopped old host’s volume is not read, because the exporter-only recovery machine is not built; and other devices’ checkpoints are not collected over the relay, so the person supplies them with --checkpoints, and without them nothing is adopted automatically)', async () => {
     stack = await startCliStack({ workspaceHosts: true });
     const lost = await lostHost(stack);
     const steps: RecoverStep[] = [];
