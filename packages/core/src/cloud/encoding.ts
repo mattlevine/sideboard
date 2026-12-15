@@ -74,7 +74,8 @@ export function canonicalJson(value: unknown): string {
   if (value === null) return 'null';
   if (typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('canonical JSON refuses non-finite numbers');
+    // §19.1: canonical JSON carries integers only, so every holder (JS or not) hashes the same bytes.
+    if (!Number.isSafeInteger(value)) throw new Error('canonical JSON refuses non-integer numbers');
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(',')}]`;

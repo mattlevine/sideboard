@@ -131,13 +131,13 @@ describe('relay cloud review fixes (S1a)', () => {
     const h = identity.publicKey;
     const bound = signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret, host: h, counter: 1, time: 1 });
     const add = signLogEntry(owner.secretKey, { host: h, counter: 2, kind: 'add-client', target: { client: phone.publicKey, label: 'P' }, time: 2 });
-    const connector = signLogEntry(phone.secretKey, { host: h, counter: 1, kind: 'revoke-connector', target: { grant: 'g-1' }, time: 3 });
+    const connector = signLogEntry(phone.secretKey, { host: h, counter: 1, kind: 'revoke-connector', target: { grantId: 'g-1' }, time: 3 });
     const future = signLogEntry(phone.secretKey, { host: h, counter: 2, kind: 'pause-assistants', target: { until: 9, why: 'later release' }, time: 4 });
     mac.send({ type: 'cloud_log_append', entries: [bound, add, connector, future] });
     expect((await mac.waitFor('cloud_log_ack')).accepted).toHaveLength(4);
     // A device that is not enrolled gets neither kind in.
     const strangers = [
-      signLogEntry(stranger.secretKey, { host: h, counter: 1, kind: 'revoke-connector', target: { grant: 'g-2' }, time: 5 }),
+      signLogEntry(stranger.secretKey, { host: h, counter: 1, kind: 'revoke-connector', target: { grantId: 'g-2' }, time: 5 }),
       signLogEntry(stranger.secretKey, { host: h, counter: 2, kind: 'pause-assistants', target: { until: 9 }, time: 6 }),
     ];
     mac.send({ type: 'cloud_log_append', entries: strangers });

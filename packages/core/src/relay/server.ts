@@ -78,6 +78,9 @@ export interface RelayServerOptions {
   slackTokenKey?: string;
   /** Clock for cloud tombstones and evidence challenges (§19.1 R7). Tests move it; production uses `Date.now`. */
   cloudClock?: () => number;
+  /** Cloud log caps and the hub's timings; tests make them small. Production uses the defaults. */
+  cloudLimits?: { maxEntries?: number; maxPerDevice?: number };
+  cloudHubTimings?: { sweepMs?: number; windowMs?: number; costlyPerWindow?: number; frameBytesPerWindow?: number; hostQueueLimit?: number };
   edge?: RelayEdgeConfig; // MCP edge (`edge-http.ts`): Mac hostnames, tunnel credentials, ACME TXT. Off when unset.
 }
 
@@ -125,7 +128,7 @@ export async function startRelayServer(
   if (accountsPath) assertRelayAccountsDurable(accountsPath);
   const accountStore = accountsPath ? new RelayAccountStore(accountsPath) : null;
   // Cloud hosts need accounts: enrollment and attaching are per account (self-hosted-cloud.md §5.1).
-  const cloudStore = accountsPath && accountStore ? new RelayCloudStore(accountsPath) : null;
+  const cloudStore = accountsPath && accountStore ? new RelayCloudStore(accountsPath, opts.cloudLimits ?? {}) : null;
   const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log) : null;
   const slackTokenKey = (opts.slackTokenKey ?? process.env.SIDEBOARD_SLACK_TOKEN_KEY ?? '').trim();
   const slackApps =
@@ -186,6 +189,7 @@ export async function startRelayServer(
         onLog: log,
         relayOrigin: publicOrigin,
         ...(opts.cloudClock ? { now: opts.cloudClock } : {}),
+        ...(opts.cloudHubTimings ? { timings: opts.cloudHubTimings } : {}),
       })
     : null;
   const healthBody = () => ({
@@ -353,6 +357,10 @@ export async function startRelayServer(
     remoteSockets += 1;
     const socket = {
       send: (data: string) => boundedSend(ws, data),
+      /** The cloud hub holds back a client's frames while this host is not reading (cloud-hub.ts). */
+      get bufferedAmount() {
+        return ws.bufferedAmount;
+      },
       close: (code?: number, reason?: string) => {
         try {
           ws.close(code, reason);

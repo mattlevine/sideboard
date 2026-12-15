@@ -176,13 +176,29 @@ describe('revocation log', () => {
     for (const entry of later) expect(state.rejected.find((r) => r.id === entry.id)?.reason).toBe('device removed');
   });
 
+  it('revoke-connector targets {grantId}, as frozen in §19.1 R3; {grant} is not that shape (check 31, log level)', () => {
+    const s = stack();
+    const entry = s.ownerSigns('revoke-connector', { grantId: 'g-1' });
+    expect(parseLogEntry(entry)?.target).toEqual({ grantId: 'g-1' });
+    expect(() => s.ownerSigns('revoke-connector', { grant: 'g-1' } as never)).toThrow();
+    expect(computeLogState([s.bound, entry], { host: s.host.publicKey, bootstrapKeys: s.accept }).revokedConnectors).toEqual(['g-1']);
+  });
+
+  it('canonical JSON carries integers only, and an unknown kind with a float target does not parse', () => {
+    expect(() => canonicalJson({ a: 1.5 })).toThrow('non-integer');
+    expect(() => canonicalJson(2 ** 53)).toThrow('non-integer');
+    expect(canonicalJson({ b: [1, -2], a: 0 })).toBe('{"a":0,"b":[1,-2]}');
+    const s = stack();
+    expect(() => s.ownerSigns('pause-assistants', { until: 1.5 })).toThrow();
+  });
+
   it('revoke-connector is a revocation: from any enrolled client, never undone by a stale removal once applied (check 31, log level)', () => {
     const s = stack();
     const phone = generateSigningKeyPair();
     const add = s.ownerSigns('add-client', { client: phone.publicKey, label: 'P' });
     const phoneSigns = (counter: number, kind: LogEntry['kind'], target: LogEntry['target']) =>
       signLogEntry(phone.secretKey, { host: s.host.publicKey, counter, kind, target, time: counter });
-    const cut = phoneSigns(1, 'revoke-connector', { grant: 'claude-ai-1' });
+    const cut = phoneSigns(1, 'revoke-connector', { grantId: 'claude-ai-1' });
     const future = phoneSigns(2, 'pause-assistants', { until: 5 });
     // A stale removal that never merged them.
     const remove = s.ownerSigns('remove-client', { client: phone.publicKey, upTo: 0, ids: [] });

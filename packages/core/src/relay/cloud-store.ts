@@ -33,6 +33,8 @@ export const CLOUD_ENROLL_TTL_MS = 10 * 60 * 1000;
 export const CLOUD_DEVICE_PREFIX = 'cloud-';
 /** Lock, removal and owner-bound entries never compete with revocations for space. */
 export const RESERVED_LOG_ENTRIES = 1000;
+/** A device other than the owner may hold at most this many counting general entries (a stolen phone cannot fill the pool). */
+export const MAX_DEVICE_LOG_ENTRIES = 1000;
 
 const LABEL_MAX = 60;
 
@@ -94,12 +96,14 @@ export class RelayCloudStore {
   private readonly db: DatabaseSync;
 
   private readonly maxEntries: number;
+  private readonly maxPerDevice: number;
 
   /** Forgotten hosts' evidence, kept 30 days (§19.1 R7). */
   readonly tombstones: CloudTombstones;
 
-  constructor(filePath: string, opts: { maxEntries?: number } = {}) {
+  constructor(filePath: string, opts: { maxEntries?: number; maxPerDevice?: number } = {}) {
     this.maxEntries = opts.maxEntries ?? MAX_LOG_ENTRIES;
+    this.maxPerDevice = opts.maxPerDevice ?? MAX_DEVICE_LOG_ENTRIES;
     mkdirSync(dirname(filePath), { recursive: true });
     this.db = openDatabase(filePath);
     this.db.exec(`
@@ -367,23 +371,40 @@ export class RelayCloudStore {
     const candidates = fresh.filter((e) => !(e.kind === 'owner-bound' && first && first.device !== e.device));
     const state = this.state(device, candidates);
     let committed = false;
-    const counts = this.db
-      .prepare("SELECT SUM(CASE WHEN kind IN ('lock','remove-client','owner-bound') THEN 1 ELSE 0 END) AS reserve, COUNT(*) AS n FROM cloud_log WHERE device_id = ?")
-      .get(device.deviceId) as { reserve: number | null; n: number };
-    let reserve = counts.reserve ?? 0;
-    let general = counts.n - reserve;
+    // Caps count only stored entries that still count after this merge, so a removed (stolen) phone's
+    // entries cannot keep later revocations out; a non-owner device also has its own share (§5.1 item 5).
+    const isReserved = (e: LogEntry) => e.kind === 'lock' || e.kind === 'remove-client' || e.kind === 'owner-bound';
+    let reserve = 0;
+    let general = 0;
+    const perDevice = new Map<string, number>();
+    for (const e of this.readLog(device.deviceId)) {
+      if (!state.valid.has(e.id)) continue;
+      if (isReserved(e)) reserve += 1;
+      else {
+        general += 1;
+        perDevice.set(e.device, (perDevice.get(e.device) ?? 0) + 1);
+      }
+    }
     for (const entry of candidates) {
       if (!state.valid.has(entry.id)) {
         refused.push({ id: entry.id, reason: state.rejected.find((r) => r.id === entry.id)?.reason ?? 'not enrolled' });
         continue;
       }
-      const reserved = entry.kind === 'lock' || entry.kind === 'remove-client' || entry.kind === 'owner-bound';
+      const reserved = isReserved(entry);
       if (reserved ? reserve >= RESERVED_LOG_ENTRIES : general >= this.maxEntries) {
         refused.push({ id: entry.id, reason: 'log is full' });
         continue;
       }
+      const share = perDevice.get(entry.device) ?? 0;
+      if (!reserved && entry.device !== state.owner && share >= this.maxPerDevice) {
+        refused.push({ id: entry.id, reason: 'this device’s share of the log is full' });
+        continue;
+      }
       if (reserved) reserve += 1;
-      else general += 1;
+      else {
+        general += 1;
+        perDevice.set(entry.device, share + 1);
+      }
       if (entry.kind === 'owner-bound' && !first) committed = true;
       this.db
         .prepare('INSERT INTO cloud_log (device_id, entry_id, kind, body, created_at) VALUES (?, ?, ?, ?, ?)')

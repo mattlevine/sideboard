@@ -11,6 +11,8 @@ import type { LogEntry } from '../cloud/revocation-log.js';
  */
 
 export const CLOUD_TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Tombstones kept per account (the newest). One stack per account, so a recovery needs only the last. */
+export const MAX_TOMBSTONES_PER_ACCOUNT = 3;
 
 export type CloudTombstone = {
   deviceId: string;
@@ -85,6 +87,12 @@ export class CloudTombstones {
         'INSERT OR REPLACE INTO cloud_tombstones (device_id, account_id, host_key, owner_key, enrolled_keys, log, ledger, forgotten_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(t.deviceId, t.accountId, t.hostKey, t.ownerKey, JSON.stringify(t.enrolledKeys), JSON.stringify(t.log), t.ledger, t.forgottenAt, t.expiresAt);
+    // Enroll, fill, forget, repeat cannot grow the relay's disk: an account keeps only its newest few.
+    this.db
+      .prepare(
+        'DELETE FROM cloud_tombstones WHERE account_id = ? AND device_id NOT IN (SELECT device_id FROM cloud_tombstones WHERE account_id = ? ORDER BY forgotten_at DESC, rowid DESC LIMIT ?)',
+      )
+      .run(t.accountId, t.accountId, MAX_TOMBSTONES_PER_ACCOUNT);
   }
 
   /** Delete tombstones past `expiresAt`. Returns how many went. */

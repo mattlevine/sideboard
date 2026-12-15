@@ -7,6 +7,9 @@ export type Sock = {
   seen(type: string): Record<string, unknown>[];
   closed: Promise<number>;
   close(): void;
+  /** Stop reading (a peer that stops draining its socket), and start again. */
+  pause(): void;
+  resume(): void;
 };
 
 export function connect(url: string): Promise<Sock> {
@@ -54,6 +57,8 @@ export function connect(url: string): Promise<Sock> {
         seen: (type) => all.filter((m) => m.type === type),
         closed,
         close: () => ws.close(),
+        pause: () => ws.pause(),
+        resume: () => ws.resume(),
       });
     });
   });

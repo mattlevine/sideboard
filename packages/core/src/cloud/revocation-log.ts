@@ -32,7 +32,7 @@ export type AddClientTarget = { client: string; label: string };
 export type RemoveClientTarget = { client: string; upTo: number; ids: string[] };
 export type RevokeSecretTarget = { secret: string; version: number };
 /** An AI assistant's connector grant on the cloud host (§17.4). */
-export type RevokeConnectorTarget = { grant: string };
+export type RevokeConnectorTarget = { grantId: string };
 export type LockTarget = Record<string, never>;
 /** The target of a kind this release does not know: kept verbatim, never interpreted. */
 export type UnknownTarget = Record<string, unknown>;
@@ -168,14 +168,18 @@ function parseTarget(kind: LogKind, raw: unknown): LogTarget | null {
       return { secret, version };
     }
     case 'revoke-connector': {
-      const grant = str(t.grant, MAX_GRANT_ID);
-      return keys === 'grant' && grant ? { grant } : null;
+      const grantId = str(t.grantId, MAX_GRANT_ID);
+      return keys === 'grantId' && grantId ? { grantId } : null;
     }
     case 'lock':
       return keys === '' ? {} : null;
     default:
-      // A later release's kind: any JSON object within the size limit, kept as signed.
-      return utf8(canonicalJson(t)).length <= MAX_UNKNOWN_TARGET_BYTES ? t : null;
+      // A later release's kind: any JSON object within the size limit (integers only), kept as signed.
+      try {
+        return utf8(canonicalJson(t)).length <= MAX_UNKNOWN_TARGET_BYTES ? t : null;
+      } catch {
+        return null;
+      }
   }
 }
 
@@ -395,7 +399,7 @@ export function computeLogState(entries: ReadonlyArray<LogEntry>, opts: LogState
         break;
       }
       case 'revoke-connector':
-        revokedConnectors.add((entry.target as RevokeConnectorTarget).grant);
+        revokedConnectors.add((entry.target as RevokeConnectorTarget).grantId);
         break;
       case 'lock':
         locked = true;

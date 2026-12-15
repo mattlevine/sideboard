@@ -10,6 +10,7 @@ import {
   type CloudRelayMessage,
 } from './cloud-protocol.js';
 import type { RelayCloudStore } from './cloud-store.js';
+import { REMOTE_MAX_BUFFERED } from './server-util.js';
 
 type LiveHost = { deviceId: string; accountId: string; socket: RemoteSocket };
 type Attachment = {
@@ -21,10 +22,17 @@ type Attachment = {
   credentials: { accountToken?: string; sessionTokens?: string[] };
 };
 
-/** Store work per socket (append, list, attach, forget, evidence): at most this many per window. */
+/** Store work per client socket (append, list, attach, forget, evidence): at most this many per window. Host sockets are exempt. */
 const COSTLY_PER_WINDOW = 30;
 const WINDOW_MS = 10_000;
 const SWEEP_MS = 30_000;
+/**
+ * `cloud_frame` from one client: at most this many bytes per window, and none
+ * while the host's send queue is past half the cut-off, so one attached
+ * client cannot push the host's queue to the point where the relay drops it.
+ */
+const FRAME_BYTES_PER_WINDOW = 16 * 1024 * 1024;
+const HOST_QUEUE_LIMIT = REMOTE_MAX_BUFFERED / 2;
 
 function send(socket: RemoteSocket, msg: CloudRelayMessage): void {
   try {
@@ -61,24 +69,31 @@ export class CloudRelayHub {
       relayOrigin?: () => string;
       /** Clock for tombstones and evidence challenges; tests move it. */
       now?: () => number;
+      /** Tests make these small. */
+      timings?: { sweepMs?: number; windowMs?: number; costlyPerWindow?: number; frameBytesPerWindow?: number; hostQueueLimit?: number };
     } = {},
   ) {
     this.now = opts.now ?? Date.now;
+    this.windowMs = opts.timings?.windowMs ?? WINDOW_MS;
+    this.costlyPerWindow = opts.timings?.costlyPerWindow ?? COSTLY_PER_WINDOW;
+    this.frameBytesPerWindow = opts.timings?.frameBytesPerWindow ?? FRAME_BYTES_PER_WINDOW;
+    this.hostQueueLimit = opts.timings?.hostQueueLimit ?? HOST_QUEUE_LIMIT;
     this.evidence = new CloudEvidenceReads(store, {
       relayOrigin: opts.relayOrigin ?? (() => ''),
       now: this.now,
       ...(opts.onLog ? { onLog: opts.onLog } : {}),
     });
     // An idle attachment whose credential was revoked is dropped too, not only on its next message.
+    // A store error in the sweep is logged; it never escapes the timer and takes the relay down.
     this.sweep = setInterval(() => {
-      for (const row of [...this.attachments.values()]) this.authorized(row);
-      for (const deviceId of [...this.hosts.keys()]) if (!this.store.device(deviceId)) this.forgotten(deviceId, 'This cloud host was removed from the account.');
       try {
+        for (const row of [...this.attachments.values()]) this.authorized(row);
+        for (const deviceId of [...this.hosts.keys()]) if (!this.store.device(deviceId)) this.forgotten(deviceId, 'This cloud host was removed from the account.');
         this.store.tombstones.purge(this.now());
       } catch (err) {
         this.opts.onLog?.(`cloud relay error: ${err instanceof Error ? err.message : String(err)}`);
       }
-    }, SWEEP_MS);
+    }, opts.timings?.sweepMs ?? SWEEP_MS);
     this.sweep.unref?.();
   }
 
@@ -95,7 +110,7 @@ export class CloudRelayHub {
       return true;
     }
     try {
-      if (msg.type !== 'cloud_frame' && !this.allowCostly(socket)) {
+      if (msg.type !== 'cloud_frame' && !this.hostBySocket.has(socket) && !this.allowCostly(socket)) {
         send(socket, { type: 'error', message: 'too many cloud requests; slow down' });
         return true;
       }
@@ -110,15 +125,34 @@ export class CloudRelayHub {
     return true;
   }
 
+  private readonly windowMs: number;
+  private readonly costlyPerWindow: number;
+  private readonly frameBytesPerWindow: number;
+  private readonly hostQueueLimit: number;
+  private readonly frameBytes = new Map<RemoteSocket, { start: number; n: number }>();
+
   private allowCostly(socket: RemoteSocket): boolean {
     const now = Date.now();
     const row = this.costly.get(socket);
-    if (!row || now - row.start > WINDOW_MS) {
+    if (!row || now - row.start > this.windowMs) {
       this.costly.set(socket, { start: now, n: 1 });
       return true;
     }
     row.n += 1;
-    return row.n <= COSTLY_PER_WINDOW;
+    return row.n <= this.costlyPerWindow;
+  }
+
+  /** A client's frame to its host: within its byte budget, and only while the host is reading. */
+  private allowFrame(socket: RemoteSocket, host: RemoteSocket, bytes: number): boolean {
+    if ((host.bufferedAmount ?? 0) > this.hostQueueLimit) return false;
+    const now = Date.now();
+    const row = this.frameBytes.get(socket);
+    if (!row || now - row.start > this.windowMs) {
+      this.frameBytes.set(socket, { start: now, n: bytes });
+      return true;
+    }
+    row.n += bytes;
+    return row.n <= this.frameBytesPerWindow;
   }
 
   /** The attachment's credential still names its account, and the device is still that account's. */
@@ -140,6 +174,7 @@ export class CloudRelayHub {
 
   detachSocket(socket: RemoteSocket): void {
     this.costly.delete(socket);
+    this.frameBytes.delete(socket);
     this.evidence.detach(socket);
     const deviceId = this.hostBySocket.get(socket);
     if (deviceId) {
@@ -295,6 +330,10 @@ export class CloudRelayHub {
       case 'cloud_frame':
         if (!host) {
           send(socket, { type: 'cloud_host', online: false });
+          return;
+        }
+        if (!this.allowFrame(socket, host.socket, msg.frame.length)) {
+          send(socket, { type: 'error', message: 'cloud host is busy; slow down' });
           return;
         }
         send(host.socket, { type: 'cloud_frame', channel: attachment.channel, frame: msg.frame });

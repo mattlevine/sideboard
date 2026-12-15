@@ -10,7 +10,7 @@ import { EVIDENCE_ANSWER_MS, EVIDENCE_CHALLENGE_TTL_MS, evidenceSigningBytes } f
 import { enrollRemoteCloudHost, relayCloudFeatures } from './cloud-http.js';
 import { RELAY_FEATURE_LOG_KINDS_OPEN } from './cloud-protocol.js';
 import { RelayCloudStore } from './cloud-store.js';
-import { CLOUD_TOMBSTONE_TTL_MS } from './cloud-tombstones.js';
+import { CLOUD_TOMBSTONE_TTL_MS, MAX_TOMBSTONES_PER_ACCOUNT } from './cloud-tombstones.js';
 import { connect, type Sock } from './cloud-test-socket.js';
 import { startRelayServer, type RelayServerHandle } from './server.js';
 
@@ -305,6 +305,21 @@ describe('relay evidence survives forgetting (R7)', () => {
     const median = (xs: number[]) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)]!;
     for (const ms of [...notFound, ...forbidden]) expect(ms).toBeGreaterThanOrEqual(EVIDENCE_ANSWER_MS - 5);
     expect(Math.abs(median(notFound) - median(forbidden))).toBeLessThan(EVIDENCE_ANSWER_MS / 2);
+  });
+
+  it('keeps only an account’s newest tombstones, so enroll, fill and forget cannot grow the relay’s disk (check 34)', async () => {
+    const forgotten: string[] = [];
+    for (let i = 0; i < MAX_TOMBSTONES_PER_ACCOUNT + 2; i++) {
+      forgotten.push((await lockedHost()).deviceId);
+      clock += 1000;
+    }
+    const store = new RelayCloudStore(path);
+    try {
+      const kept = forgotten.filter((id) => store.tombstones.get(id, clock) !== null);
+      expect(kept).toEqual(forgotten.slice(-MAX_TOMBSTONES_PER_ACCOUNT));
+    } finally {
+      store.close();
+    }
   });
 
   it('deletes the tombstone after 30 days, and with the account (check 34)', async () => {
