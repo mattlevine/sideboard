@@ -1389,6 +1389,12 @@ What the S2 stack review of S2d changed. Each change has a regression test that 
 - **A question's answer survives retention.** The reducer keeps an `ask-resolved` even when the question's own entry was dropped. The host row takes the answer from the journal and the header from the workspace's state.
 - **The Mac's cloud-row poll is installed whatever the preview switch says.** Each pass checks the switch, so turning it on starts polling.
 
+**Third pass (2026-12-15).**
+- **The tail repair truncates in place.** It cuts at the end of the last complete line (`truncateSync`, then fsync), and never rewrites the file. An interrupt during the repair leaves at most the torn tail, which the next start cuts, so no committed event can be lost.
+- **Evidence fails closed.** Every copy has a state: `ok`, `absent`, `invalid` or `unreadable`.
+  - `invalid` is truncated or unparsable JSON, or not a chain signed by the old key. `unreadable` is a volume that exists but was not read, or a failed relay read.
+  - With any `invalid` or `unreadable` copy (`unusableEvidence`), the result is never `verified`: adoption is by hand only. Only a copy that does not exist is left out.
+
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
 This slice is separate, with its own checklist. S2's checklist does not wait for it, and it is not part of S1.
