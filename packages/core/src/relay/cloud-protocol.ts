@@ -16,6 +16,9 @@ export const CLOUD_RELAY_FEATURES = ['device-kinds', 'enroll', RELAY_FEATURE_LOG
 
 export type CloudEvidenceError = 'not-found' | 'forbidden' | 'challenge';
 
+/** `cloud_evidence_challenge`'s credential as sent. The relay requires exactly one field; anything else is `forbidden`. */
+export type CloudEvidenceCredential = { accountToken?: string; sessionTokens?: string[] };
+
 /** Frames are E2E ciphertext; a large diff or file still fits. */
 export const MAX_CLOUD_FRAME = 4 * 1024 * 1024;
 export const MAX_LOG_APPEND = 200;
@@ -58,18 +61,14 @@ export type CloudClientMessage =
   | { type: 'cloud_log_append'; entries: unknown[] }
   /** Lock's relay half. Authorized by the attachment, or by its own credential when the host already closed the channel. */
   | { type: 'cloud_forget'; lockId: string; deviceId?: string; accountToken?: string; sessionTokens?: string[] }
-  /** §19.1 R7, step 1: a single-use relay challenge, bound to this connection. */
-  | { type: 'cloud_evidence_challenge'; deviceId: string }
-  /** §19.1 R7, step 2: read a live or forgotten host's log and ledger copies, signed by an enrolled key. */
-  | {
-      type: 'cloud_evidence';
-      deviceId: string;
-      challenge: string;
-      keyId: string;
-      sig: string;
-      accountToken?: string;
-      sessionTokens?: string[];
-    };
+  /**
+   * §19.1 R7, step 1: authenticate a Mac credential or phone session directly
+   * (no attachment, no live device needed) for a single-use challenge bound
+   * to this connection. The credential is exactly one of the two.
+   */
+  | { type: 'cloud_evidence_challenge'; deviceId: string; credential: CloudEvidenceCredential }
+  /** §19.1 R7, step 2, on the same connection: read a live or forgotten host's log and ledger copies, signed by an enrolled key. */
+  | { type: 'cloud_evidence'; deviceId: string; challenge: string; keyId: string; sig: string };
 
 export type CloudInboundMessage = CloudHostMessage | CloudClientMessage;
 
@@ -88,7 +87,10 @@ export type CloudRelayMessage =
   | { type: 'cloud_log_ack'; accepted: string[]; refused: { id: string; reason: string }[]; committed: boolean }
   | { type: 'cloud_ledger_ack'; result: 'stored' | 'kept' | 'invalid' }
   | { type: 'cloud_forgotten'; deviceId: string }
-  | { type: 'cloud_evidence_challenge'; challenge: string; expiresAt: number }
+  /** `accountId` is the authenticated caller's account, which the step-2 signature names. */
+  | { type: 'cloud_evidence_challenge'; challenge: string; accountId: string; expiresAt: number }
+  /** Step 1 refused: the credential is missing, has both fields, or does not authenticate. Says nothing about `deviceId`. */
+  | { type: 'cloud_evidence_challenge'; error: 'forbidden' }
   | {
       type: 'cloud_evidence';
       deviceId: string;
@@ -187,14 +189,15 @@ export function parseCloudMessage(raw: string): CloudInboundMessage | 'invalid' 
     }
     case 'cloud_evidence_challenge': {
       const deviceId = str(parsed.deviceId, 80);
-      return deviceId ? { type, deviceId } : 'invalid';
+      const credential = parsed.credential && typeof parsed.credential === 'object' && !Array.isArray(parsed.credential) ? credentials(parsed.credential as Record<string, unknown>) : {};
+      return deviceId ? { type, deviceId, credential } : 'invalid';
     }
     case 'cloud_evidence': {
       const deviceId = str(parsed.deviceId, 80);
       const challenge = str(parsed.challenge, 64);
       const keyId = str(parsed.keyId, 100);
       const sig = str(parsed.sig, 200);
-      return deviceId && challenge && keyId && sig ? { type, deviceId, challenge, keyId, sig, ...credentials(parsed) } : 'invalid';
+      return deviceId && challenge && keyId && sig ? { type, deviceId, challenge, keyId, sig } : 'invalid';
     }
     default:
       return 'invalid';

@@ -269,15 +269,16 @@ export class CloudRelayHub {
       this.forget(socket, msg);
       return;
     }
+    // §19.1 R7: evidence never looks at this socket's attachment. Step 1 authenticates its own
+    // credential and binds it to the challenge; step 2 is authorized only by that binding.
     if (msg.type === 'cloud_evidence_challenge') {
-      send(socket, this.evidence.challenge(socket, msg.deviceId));
+      const { reply, accountId } = this.evidence.challenge(socket, msg.deviceId, msg.credential);
+      if (accountId) this.opts.onAuthorized?.(socket);
+      send(socket, reply);
       return;
     }
     if (msg.type === 'cloud_evidence') {
-      // The message's own credential, else the attachment's (re-checked), as for `cloud_forget`.
-      const attachment = this.attachments.get(socket);
-      const accountId = this.store.accountFor(msg) ?? (attachment && this.authorized(attachment) ? attachment.accountId : null);
-      void this.evidence.read(socket, msg, accountId).then((reply) => send(socket, reply));
+      void this.evidence.read(socket, msg).then((reply) => send(socket, reply));
       return;
     }
     const attachment = this.attachments.get(socket);

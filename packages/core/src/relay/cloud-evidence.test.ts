@@ -96,7 +96,7 @@ describe('relay evidence survives forgetting (R7)', () => {
       expect((await mac.waitFor('cloud_forgotten')).deviceId).toBe(deviceId);
     }
     const ids = [...entries, lock].map((e) => e.id).sort();
-    return { deviceId, identity, owner, phone, ledger, ids, lock };
+    return { deviceId, identity, owner, phone, ledger, ids, lock, host, mac };
   }
 
   /** A phone paired with a Mac on the same account, by its session token. */
@@ -109,32 +109,42 @@ describe('relay evidence survives forgetting (R7)', () => {
   type ReadOpts = {
     deviceId: string;
     key: SigningKeyPair;
+    /** Step 1's credential: only this, never an attachment, authorizes the read. */
     creds: { accountToken?: string; sessionTokens?: string[] };
+    /** Sign over this account instead of the one step 1 returned. */
     account?: string;
     relayOrigin?: string;
-    /** Use this challenge instead of asking for a new one. */
+    /** Use this challenge (signed over `accountId`) instead of asking for a new one. */
     challenge?: string;
     /** Called between the challenge and the read. */
     between?: () => void;
   };
 
+  /** Step 1 alone: the relay's reply to a credential. */
+  async function askChallenge(sock: Sock, deviceId: string, credential: ReadOpts['creds']) {
+    sock.send({ type: 'cloud_evidence_challenge', deviceId, credential });
+    return sock.waitFor('cloud_evidence_challenge');
+  }
+
+  /** Both steps, as the CLI does them: sign over the accountId the relay returned in step 1. */
   async function readEvidence(sock: Sock, o: ReadOpts) {
     let challenge = o.challenge;
+    let issuedAccount = accountId;
     if (!challenge) {
-      sock.send({ type: 'cloud_evidence_challenge', deviceId: o.deviceId });
-      const issued = await sock.waitFor('cloud_evidence_challenge');
+      const issued = await askChallenge(sock, o.deviceId, o.creds);
       challenge = issued.challenge as string;
+      issuedAccount = issued.accountId as string;
       expect(Buffer.from(challenge, 'base64url')).toHaveLength(32);
       expect(issued.expiresAt).toBe(clock + EVIDENCE_CHALLENGE_TTL_MS);
     }
     o.between?.();
     const keyId = o.key.publicKey;
-    const bytes = evidenceSigningBytes({ deviceId: o.deviceId, relayOrigin: o.relayOrigin ?? origin, accountId: o.account ?? accountId, challenge, keyId });
+    const bytes = evidenceSigningBytes({ deviceId: o.deviceId, relayOrigin: o.relayOrigin ?? origin, accountId: o.account ?? issuedAccount, challenge, keyId });
     const sig = signLine(o.key.secretKey, LINE_PREFIX.evidence, bytes);
     const started = performance.now();
-    sock.send({ type: 'cloud_evidence', deviceId: o.deviceId, challenge, keyId, sig, ...o.creds });
+    sock.send({ type: 'cloud_evidence', deviceId: o.deviceId, challenge, keyId, sig });
     const reply = await sock.waitFor('cloud_evidence');
-    return { reply, ms: performance.now() - started, challenge };
+    return { reply, ms: performance.now() - started, challenge, issuedAccount };
   }
 
   it('frees the device and enrollment at once and keeps a tombstone with accountId, ownerKey and enrolledKeys (check 34)', async () => {
@@ -158,23 +168,61 @@ describe('relay evidence survives forgetting (R7)', () => {
     expect(next.deviceId).not.toBe(deviceId);
   });
 
-  it('returns the tombstoned log and ledger to the owner Mac and to an enrolled phone of the same account (check 34)', async () => {
-    const { deviceId, owner, phone, ids, ledger } = await lockedHost();
-    const mac = await open();
-    const byOwner = (await readEvidence(mac, { deviceId, key: owner, creds: { accountToken: macToken } })).reply;
-    expect(byOwner).toMatchObject({ type: 'cloud_evidence', deviceId, status: 'tombstoned', ledger, forgottenAt: clock });
-    expect((byOwner.log as { id: string }[]).map((e) => e.id).sort()).toEqual(ids);
-    // Still there on day 29.
+  it('returns the tombstone to the owner Mac and an enrolled phone on fresh connections without any attachment (check 34)', async () => {
+    const { deviceId, owner, phone, ids, ledger, host, mac } = await lockedHost();
+    // The lock forgot the device; every attachment and the host socket close.
+    expect((await mac.waitFor('cloud_closed')).reason).toBe('forgotten');
+    host.close();
+    mac.close();
+    await Promise.all([host.closed, mac.closed]);
+    // A fresh connection with only the Mac's accountToken: no cloud_attach, no device row to attach to.
+    const fresh = await open();
+    fresh.send({ type: 'cloud_attach', deviceId, accountToken: macToken });
+    expect((await fresh.waitFor('error')).message).toBe('cloud host not found');
+    const byOwner = await readEvidence(fresh, { deviceId, key: owner, creds: { accountToken: macToken } });
+    expect(byOwner.issuedAccount).toBe(accountId);
+    expect(byOwner.reply).toMatchObject({ type: 'cloud_evidence', deviceId, status: 'tombstoned', ledger, forgottenAt: clock });
+    expect((byOwner.reply.log as { id: string }[]).map((e) => e.id).sort()).toEqual(ids);
+    // Still there on day 29, for a phone that knows only its sessionTokens and learns its accountId in step 1.
     clock += 29 * 24 * 60 * 60 * 1000;
-    const phoneSock = await open();
-    const byPhone = (await readEvidence(phoneSock, { deviceId, key: phone, creds: phoneSession() })).reply;
-    expect(byPhone).toMatchObject({ status: 'tombstoned', ledger });
-    expect((byPhone.log as unknown[]).length).toBe(ids.length);
+    const byPhone = await readEvidence(await open(), { deviceId, key: phone, creds: phoneSession() });
+    expect(byPhone.issuedAccount).toBe(accountId);
+    expect(byPhone.reply).toMatchObject({ status: 'tombstoned', ledger });
+    expect((byPhone.reply.log as unknown[]).length).toBe(ids.length);
     // Every read is counted in the relay's log, never with its contents.
     const reads = logLines.filter((l) => l.startsWith('cloud evidence read'));
     expect(reads).toHaveLength(2);
     expect(logLines.join('\n')).not.toContain('ledger-head-secret');
     for (const id of ids) expect(logLines.join('\n')).not.toContain(id);
+  });
+
+  it('refuses a challenge to a missing, doubled or invalid credential, the same for any device id (check 34)', async () => {
+    const { deviceId } = await lockedHost();
+    const s = await open();
+    for (const id of [deviceId, 'cloud-doesnotexist']) {
+      for (const credential of [{}, { accountToken: 'nope' }, { sessionTokens: ['nope'] }, { accountToken: macToken, ...phoneSession() }]) {
+        expect(await askChallenge(s, id, credential)).toEqual({ type: 'cloud_evidence_challenge', error: 'forbidden' });
+      }
+      // A valid credential gets a challenge whatever the device id.
+      expect((await askChallenge(s, id, { accountToken: macToken })).accountId).toBe(accountId);
+    }
+  });
+
+  it('refuses the read when the Mac signs out or the phone session is revoked between the steps (check 34)', async () => {
+    const { deviceId, owner, phone } = await lockedHost();
+    // Phone re-paired: the old session token no longer authenticates.
+    const repaired = await readEvidence(await open(), { deviceId, key: phone, creds: phoneSession('p1'), between: () => accounts.savePhoneSession('mac-1', 'p2') });
+    expect(repaired.reply).toEqual({ type: 'cloud_evidence', error: 'forbidden' });
+    // The phone's Mac forgotten: its session goes with it.
+    const forgotten = await readEvidence(await open(), { deviceId, key: phone, creds: phoneSession('p3'), between: () => expect(accounts.forgetMac(macToken, 'mac-1').ok).toBe(true) });
+    expect(forgotten.reply).toEqual({ type: 'cloud_evidence', error: 'forbidden' });
+    // The Mac signed out.
+    const signedOut = await readEvidence(await open(), { deviceId, key: owner, creds: { accountToken: macToken }, between: () => accounts.logout(macToken) });
+    expect(signedOut.reply).toEqual({ type: 'cloud_evidence', error: 'forbidden' });
+    // Each refusal was the credential: the same reads with a live credential still work.
+    const again = accounts.signIn({ issuer: 'https://github.com', subject: '1', email: 'a@example.com', emailVerified: true });
+    expect(again.accountId).toBe(accountId);
+    expect((await readEvidence(await open(), { deviceId, key: owner, creds: { accountToken: again.credential } })).reply.status).toBe('tombstoned');
   });
 
   it('answers for a live device from its current computed state (check 34)', async () => {
@@ -192,12 +240,12 @@ describe('relay evidence survives forgetting (R7)', () => {
     const other = accounts.signIn({ issuer: 'https://github.com', subject: '2', email: 'b@example.com', emailVerified: true });
     const s = await open();
     // The other account names either its own account or the victim's: the device is not theirs to see.
-    for (const account of [other.accountId, accountId]) {
-      const { reply } = await readEvidence(s, { deviceId, key: owner, creds: { accountToken: other.credential }, account });
-      expect(reply).toEqual({ type: 'cloud_evidence', error: 'not-found' });
+    // Step 1 binds the other account; signing over the victim's account does not change that.
+    for (const account of [undefined, accountId]) {
+      const r = await readEvidence(s, { deviceId, key: owner, creds: { accountToken: other.credential }, ...(account ? { account } : {}) });
+      expect(r.issuedAccount).toBe(other.accountId);
+      expect(r.reply).toEqual({ type: 'cloud_evidence', error: 'not-found' });
     }
-    // No credential at all.
-    expect((await readEvidence(s, { deviceId, key: owner, creds: {} })).reply).toEqual({ type: 'cloud_evidence', error: 'not-found' });
     // Same account, a key nobody enrolled.
     const stranger = generateSigningKeyPair();
     expect((await readEvidence(s, { deviceId, key: stranger, creds: { accountToken: macToken } })).reply).toEqual({ type: 'cloud_evidence', error: 'forbidden' });
@@ -216,8 +264,7 @@ describe('relay evidence survives forgetting (R7)', () => {
     expect(late.reply).toEqual({ type: 'cloud_evidence', error: 'challenge' });
     // Issued to another connection: refused there, and still good on its own.
     const a = await open();
-    a.send({ type: 'cloud_evidence_challenge', deviceId });
-    const theirs = (await a.waitFor('cloud_evidence_challenge')).challenge as string;
+    const theirs = (await askChallenge(a, deviceId, creds)).challenge as string;
     const b = await open();
     expect((await readEvidence(b, { deviceId, key: owner, creds, challenge: theirs })).reply).toEqual({ type: 'cloud_evidence', error: 'challenge' });
     expect((await readEvidence(a, { deviceId, key: owner, creds, challenge: theirs })).reply.status).toBe('tombstoned');
@@ -235,7 +282,7 @@ describe('relay evidence survives forgetting (R7)', () => {
   });
 
   it('times not-found and forbidden alike, and says nothing else (check 34)', async () => {
-    const { deviceId, owner } = await lockedHost();
+    const { deviceId, owner, phone } = await lockedHost();
     const other = accounts.signIn({ issuer: 'https://github.com', subject: '2', email: 'b@example.com', emailVerified: true });
     const stranger = generateSigningKeyPair();
     const notFound: number[] = [];
@@ -251,6 +298,9 @@ describe('relay evidence survives forgetting (R7)', () => {
       const f = await readEvidence(await open(), { deviceId, key: stranger, creds: { accountToken: macToken } });
       expect(f.reply).toEqual({ type: 'cloud_evidence', error: 'forbidden' });
       forbidden.push(f.ms);
+      const revoked = await readEvidence(await open(), { deviceId, key: phone, creds: phoneSession(`t${i}`), between: () => accounts.savePhoneSession('mac-1', `t${i}-next`) });
+      expect(revoked.reply).toEqual({ type: 'cloud_evidence', error: 'forbidden' });
+      forbidden.push(revoked.ms);
     }
     const median = (xs: number[]) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)]!;
     for (const ms of [...notFound, ...forbidden]) expect(ms).toBeGreaterThanOrEqual(EVIDENCE_ANSWER_MS - 5);
