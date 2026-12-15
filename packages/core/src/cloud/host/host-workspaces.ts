@@ -37,7 +37,7 @@ export type WorkspaceDeps = {
   /** S2b: stop every machine (Lock, budget). Returns how many were stopped. */
   stopAll?: (reason: string) => Promise<number>;
   /** S2d: the chat records a device keeps before an archive deletes anything (pool-archive.ts). */
-  serveArchive?: (workspaceId: string) => Promise<{ workspaceId: string; records: unknown[]; hash: string } | { error: string }>;
+  serveArchive?: (workspaceId: string, offset: number) => Promise<Record<string, unknown>>;
   /** Tests: the preview switch. Default true (§1: preview releases only cloud-only keys). */
   preview?: boolean;
   forwardTimeoutMs?: number;
@@ -81,7 +81,7 @@ export class HostWorkspaces {
     for (const e of host.journal.all()) applyWorkspaceEntry(this.rows, e);
     host.workspace = {
       rows: () => Object.values(this.rows),
-      archive: (id) => (this.deps.serveArchive ? this.deps.serveArchive(id) : Promise.resolve({ error: 'this host has no workspace pool' })),
+      archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
     };
     host.machines.onChange = (row, patch) =>
       this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
@@ -382,6 +382,7 @@ export class HostWorkspaces {
     this.lastIdle.delete(workspaceId);
     const row = host.machines.byWorkspace(workspaceId);
     if (!row || !row.machineId || row.state === 'archived' || row.state === 'quarantined') return { state: 'refused', outcome: { reason: 'no such workspace' } };
+    if (row.archiving) return { state: 'refused', outcome: { reason: 'archiving' } };
     let conn = host.router.control(row.machineId);
     if (!conn) {
       if (!opts.wake || !this.deps.wake) return { state: 'owner-offline' };
@@ -425,11 +426,11 @@ export class HostWorkspaces {
   }
 
   /** Read a row, a transcript page or the archived chat record from the workspace that owns it. */
-  async read(workspaceId: string, what: 'row' | 'transcript' | 'chat-record', chatId?: string): Promise<Record<string, unknown> | null> {
+  async read(workspaceId: string, what: 'row' | 'transcript' | 'chat-record' | 'freeze' | 'archive-page', chatId?: string, offset?: number): Promise<Record<string, unknown> | null> {
     const row = this.host.machines.byWorkspace(workspaceId);
     const conn = row?.machineId ? this.host.router.control(row.machineId) : null;
     if (!conn || !row?.machineId) return null;
-    const reply = await this.ask(row.machineId, (id) => conn.send({ type: 'read', id, what, ...(chatId ? { chatId } : {}) }));
+    const reply = await this.ask(row.machineId, (id) => conn.send({ type: 'read', id, what, ...(chatId ? { chatId } : {}), ...(offset !== undefined ? { offset } : {}) }));
     return (reply.body as Record<string, unknown>) ?? null;
   }
 

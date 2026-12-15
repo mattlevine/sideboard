@@ -1,7 +1,7 @@
-import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { toB64url } from '../encoding.js';
+import { sha256B64url, toB64url, utf8 } from '../encoding.js';
 import type { WorkspaceEvent } from './wire.js';
 
 /**
@@ -15,6 +15,13 @@ import type { WorkspaceEvent } from './wire.js';
  * at **every start**, so a volume restored to an earlier point can never
  * reuse an id a client already holds. Events of an earlier generation are
  * kept until the cloud host has journaled them.
+ *
+ * One transition is one commit (§18.4): its events, the chats, the asks and
+ * the receipt are written together as a write-ahead record (`commit.wal`,
+ * fsynced and renamed into place), then applied to `events-<wgen>.jsonl`,
+ * `state.json` and `meta.json`, and the record removed. A crash before the
+ * record is in place loses the whole transition; after it, the next start
+ * applies the rest. No reader ever sees an answered ask without its receipt.
  */
 
 export type Turn = { turnId: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'killed'; startedAt: number; endedAt?: number; launchId?: string; exitCode?: number | null };
@@ -35,18 +42,33 @@ export type WsReceipt = { opId: string; fp: string; owner: string; state: 'accep
 export type TranscriptLine = { at: number; role: 'user' | 'agent' | 'system'; text: string; turnId?: string };
 
 type Meta = { generations: { wgen: string; lastSeq: number }[] };
+type State = { chats: Record<string, Chat>; asks: Record<string, WorkspaceAsk>; receipts: Record<string, WsReceipt> };
+type CommitRecord = { events: WorkspaceEvent[]; meta: Meta; state: State };
 
-function writeAtomic(path: string, body: string): void {
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, body, { mode: 0o600 });
-  const fd = openSync(tmp, 'r');
+/** Archive's frozen copy (pool-archive.ts): every chat's record, as the exact bytes a device keeps and acknowledges. */
+export type FrozenCopy = { hash: string; total: number; chats: number };
+
+function fsyncFile(path: string): void {
+  const fd = openSync(path, 'r');
   try {
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
+}
+
+function writeAtomic(path: string, body: string): void {
+  const tmp = `${path}.tmp-${process.pid}`;
+  writeFileSync(tmp, body, { mode: 0o600 });
+  fsyncFile(tmp);
   renameSync(tmp, path);
 }
+
+/**
+ * Archive pages: 48 K characters. Even if every character took six bytes once escaped into a
+ * frame, a page stays near 300 KB, under the 1 MiB control-channel and edge-tunnel frame caps.
+ */
+export const ARCHIVE_PAGE_CHARS = 48 * 1024;
 
 export const RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000 + 60 * 60 * 1000;
 const TRANSCRIPT_PAGE_BYTES = 180 * 1024;
@@ -57,6 +79,7 @@ export class WorkspaceStore {
   private chats: Record<string, Chat>;
   private receipts: Record<string, WsReceipt>;
   private asks: Record<string, WorkspaceAsk>;
+  private isFrozen: boolean;
 
   constructor(
     readonly dir: string,
@@ -64,65 +87,89 @@ export class WorkspaceStore {
     private readonly now: () => number = Date.now,
   ) {
     mkdirSync(join(dir, 'transcripts'), { recursive: true, mode: 0o700 });
+    // A commit the last run wrote but did not finish applying is applied first, in its own generation.
+    this.recoverCommit();
     const metaFile = join(dir, 'meta.json');
     this.meta = existsSync(metaFile) ? (JSON.parse(readFileSync(metaFile, 'utf8')) as Meta) : { generations: [] };
+    const state = this.loadState();
+    this.chats = state.chats;
+    this.asks = state.asks;
+    this.receipts = state.receipts;
+    this.isFrozen = existsSync(join(dir, 'archive-copy.json'));
     this.wgen = toB64url(randomBytes(12));
     this.meta.generations.push({ wgen: this.wgen, lastSeq: 0 });
-    this.saveMeta();
-    this.chats = existsSync(join(dir, 'chats.json')) ? (JSON.parse(readFileSync(join(dir, 'chats.json'), 'utf8')) as Record<string, Chat>) : {};
-    this.asks = existsSync(join(dir, 'asks.json')) ? (JSON.parse(readFileSync(join(dir, 'asks.json'), 'utf8')) as Record<string, WorkspaceAsk>) : {};
-    this.receipts = existsSync(join(dir, 'receipts.json')) ? (JSON.parse(readFileSync(join(dir, 'receipts.json'), 'utf8')) as Record<string, WsReceipt>) : {};
     // A turn that was running when the machine stopped did not finish.
     for (const chat of Object.values(this.chats)) for (const t of chat.turns) if (t.state === 'running') Object.assign(t, { state: 'stopped', endedAt: this.now() });
-    this.saveChats();
+    this.apply({ events: [], meta: this.meta, state: this.state() });
   }
 
-  private saveMeta(): void {
-    writeAtomic(join(this.dir, 'meta.json'), `${JSON.stringify(this.meta)}\n`);
+  private state(): State {
+    return { chats: this.chats, asks: this.asks, receipts: this.receipts };
   }
 
-  private saveChats(): void {
-    writeAtomic(join(this.dir, 'chats.json'), `${JSON.stringify(this.chats)}\n`);
+  /** `state.json`, or (a volume from before it) the three files it replaced. */
+  private loadState(): State {
+    const read = <T>(name: string): T | null => (existsSync(join(this.dir, name)) ? (JSON.parse(readFileSync(join(this.dir, name), 'utf8')) as T) : null);
+    const state = read<State>('state.json');
+    if (state) return state;
+    return { chats: read<Record<string, Chat>>('chats.json') ?? {}, asks: read<Record<string, WorkspaceAsk>>('asks.json') ?? {}, receipts: read<Record<string, WsReceipt>>('receipts.json') ?? {} };
+  }
+
+  private recoverCommit(): void {
+    const wal = join(this.dir, 'commit.wal');
+    if (!existsSync(wal)) return;
+    let record: CommitRecord;
+    try {
+      record = JSON.parse(readFileSync(wal, 'utf8')) as CommitRecord;
+    } catch {
+      // Torn before its rename completed cannot happen (it is renamed into place); a corrupt one is evidence, kept aside.
+      renameSync(wal, `${wal}.corrupt-${Date.now()}`);
+      return;
+    }
+    // Events already appended before the crash are not appended twice.
+    const have = new Map<string, number>();
+    for (const e of record.events) {
+      if (!have.has(e.wgen)) have.set(e.wgen, Math.max(0, ...this.eventsAfter(e.wgen, 0).map((x) => x.seq)));
+    }
+    this.apply({ ...record, events: record.events.filter((e) => e.seq > (have.get(e.wgen) ?? 0)) });
+  }
+
+  /** Apply a commit record: events, then state, then meta; the record goes last. */
+  private apply(record: CommitRecord): void {
+    for (const e of record.events) {
+      const file = join(this.dir, `events-${e.wgen}.jsonl`);
+      appendFileSync(file, `${JSON.stringify(e)}\n`, { mode: 0o600 });
+      fsyncFile(file);
+    }
+    writeAtomic(join(this.dir, 'state.json'), `${JSON.stringify(record.state)}\n`);
+    writeAtomic(join(this.dir, 'meta.json'), `${JSON.stringify(record.meta)}\n`);
+    rmSync(join(this.dir, 'commit.wal'), { force: true });
   }
 
   generations(): { wgen: string; lastSeq: number }[] {
     return this.meta.generations.map((g) => ({ ...g }));
   }
 
-  /** Commit an event durably and return it. The receipt for the same transition is written in {@link commit}. */
-  private event(kind: WorkspaceEvent['kind'], body: Record<string, unknown>): WorkspaceEvent {
-    const gen = this.meta.generations[this.meta.generations.length - 1]!;
-    const seq = gen.lastSeq + 1;
-    const event: WorkspaceEvent = { id: `${this.workspaceId}:${this.wgen}:${seq}`, wgen: this.wgen, seq, kind, at: this.now(), body };
-    const file = join(this.dir, `events-${this.wgen}.jsonl`);
-    appendFileSync(file, `${JSON.stringify(event)}\n`, { mode: 0o600 });
-    const fd = openSync(file, 'r');
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    gen.lastSeq = seq;
-    this.saveMeta();
-    return event;
-  }
-
   /**
-   * One transition: the chat change, its events and the receipt, saved
-   * together before anything is acknowledged (§18.3: the receipt is written
-   * with the effect). Returns the events to forward.
+   * One transition: the chat change, its events, the ask state and the
+   * receipt, committed as one record before anything is acknowledged
+   * (§18.3, §18.4). Returns the events to forward.
    */
   commit(change: () => { events: [WorkspaceEvent['kind'], Record<string, unknown>][]; receipt?: WsReceipt }): WorkspaceEvent[] {
     const { events, receipt } = change();
-    const out = events.map(([k, b]) => this.event(k, b));
-    // The ask's new state before its receipt: a crash between them can never let a second answer commit.
-    writeAtomic(join(this.dir, 'asks.json'), `${JSON.stringify(this.asks)}\n`);
+    const gen = this.meta.generations[this.meta.generations.length - 1]!;
+    const out = events.map(([kind, body]): WorkspaceEvent => {
+      const seq = ++gen.lastSeq;
+      return { id: `${this.workspaceId}:${this.wgen}:${seq}`, wgen: this.wgen, seq, kind, at: this.now(), body };
+    });
     if (receipt) {
       for (const [id, r] of Object.entries(this.receipts)) if (this.now() - r.at > RECEIPT_TTL_MS) delete this.receipts[id];
       this.receipts[receipt.opId] = receipt;
-      writeAtomic(join(this.dir, 'receipts.json'), `${JSON.stringify(this.receipts)}\n`);
     }
-    this.saveChats();
+    const record: CommitRecord = { events: out, meta: this.meta, state: this.state() };
+    // The commit point: one fsynced, renamed record holds the whole transition.
+    writeAtomic(join(this.dir, 'commit.wal'), JSON.stringify(record));
+    this.apply(record);
     return out;
   }
 
@@ -130,8 +177,41 @@ export class WorkspaceStore {
     return this.asks[askId] ?? null;
   }
 
+  allAsks(): WorkspaceAsk[] {
+    return Object.values(this.asks);
+  }
+
   putAsk(ask: WorkspaceAsk): void {
     this.asks[ask.askId] = ask;
+  }
+
+  // ── Archive's frozen copy (§18.5, T12j) ──────────────────────────────────
+
+  /** The copy made when archive froze this workspace, or null. Kept on the volume, so a restart serves the same bytes. */
+  frozen(): FrozenCopy | null {
+    const file = join(this.dir, 'archive-copy.json');
+    if (!existsSync(file)) return null;
+    const text = readFileSync(file, 'utf8');
+    return { hash: sha256B64url(utf8(text)), total: text.length, chats: (JSON.parse(text) as unknown[]).length };
+  }
+
+  /** Freeze once: every chat's record, as it stands now. A second call returns the first copy. */
+  freeze(): FrozenCopy {
+    const prior = this.frozen();
+    this.isFrozen = true;
+    if (prior) return prior;
+    const records = this.allChats().map((chat) => ({ chat, transcript: this.transcript(chat.chatId) }));
+    writeAtomic(join(this.dir, 'archive-copy.json'), JSON.stringify(records));
+    return this.frozen()!;
+  }
+
+  /** A page of the frozen copy, by character offset, under the control channel's frame cap. */
+  frozenPage(offset: number, max = ARCHIVE_PAGE_CHARS): { chunk: string; offset: number; total: number; hash: string } | null {
+    const file = join(this.dir, 'archive-copy.json');
+    if (!existsSync(file)) return null;
+    const text = readFileSync(file, 'utf8');
+    const at = Math.max(0, Math.min(Math.floor(offset), text.length));
+    return { chunk: text.slice(at, at + max), offset: at, total: text.length, hash: sha256B64url(utf8(text)) };
   }
 
   /** Events after `afterSeq` in generation `wgen` (the cloud host asks for what it never journaled). */
@@ -150,7 +230,7 @@ export class WorkspaceStore {
     const gen = this.meta.generations.find((g) => g.wgen === wgen);
     if (!gen || wgen === this.wgen || lastSeq < gen.lastSeq) return;
     this.meta.generations = this.meta.generations.filter((g) => g.wgen !== wgen);
-    this.saveMeta();
+    writeAtomic(join(this.dir, 'meta.json'), `${JSON.stringify(this.meta)}\n`);
   }
 
   receipt(opId: string): WsReceipt | null {
@@ -171,6 +251,8 @@ export class WorkspaceStore {
   }
 
   appendTranscript(chatId: string, line: TranscriptLine): void {
+    // Frozen for archive: the kept copy is final, and nothing is added after it.
+    if (this.isFrozen) return;
     appendFileSync(join(this.dir, 'transcripts', `${chatId.replace(/[^A-Za-z0-9_-]/g, '_')}.jsonl`), `${JSON.stringify(line)}\n`, { mode: 0o600 });
   }
 

@@ -70,7 +70,8 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
     // A device keeping an archiving workspace's chat record (pool-archive.ts): records and their hash.
     const id = typeof message.workspaceId === 'string' ? message.workspaceId : '';
     if (!host.workspace) return host.reply(channel, { type: 'archive-records', workspaceId: id, error: 'no workspaces on this host' });
-    void host.workspace.archive(id).then((r) => host.reply(channel, { type: 'archive-records', ...r, workspaceId: id }));
+    const offset = typeof message.offset === 'number' && Number.isSafeInteger(message.offset) && message.offset >= 0 ? message.offset : 0;
+    void host.workspace.archive(id, offset).then((r) => host.reply(channel, { type: 'archive-records', ...r, workspaceId: id }));
     return;
   }
   if (message.type === 'workspace-row') {

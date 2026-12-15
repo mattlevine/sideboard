@@ -7,6 +7,7 @@ import { opFingerprint } from '../op-envelope.js';
 import { harnessMcp } from './harness-mcp.js';
 import { cloneArgv, needsClone } from './checkout.js';
 import { fetchLaunchEnv, openControl, postAudit, type ControlChannel, type HostTarget } from './host-link.js';
+import { archiveRead } from './archive-freeze.js';
 import { newId, WorkspaceStore, type Chat, type WsReceipt } from './workspace-store.js';
 import { STACK_PROTOCOL, type HostToWorkspace, type SignedLease, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
 
@@ -113,6 +114,8 @@ export class WorkspaceHost {
   private channel: ControlChannel | null = null;
   private stopped = false;
   private readonly running = new Map<string, TurnSlot>();
+  /** Set by archive's freeze, and at boot when the volume holds a frozen copy. */
+  private archiving = false;
   private idleSince: number | null;
   private idleTimer: NodeJS.Timeout | null = null;
   private readonly now: () => number;
@@ -124,6 +127,7 @@ export class WorkspaceHost {
     this.now = opts.now ?? Date.now;
     this.say = opts.log ?? (() => {});
     this.store = new WorkspaceStore(opts.storeDir, opts.boot.workspaceId, this.now);
+    this.archiving = this.store.frozen() !== null;
     this.idleSince = this.now();
   }
 
@@ -236,6 +240,8 @@ export class WorkspaceHost {
       this.send({ type: 'reply', id: msg.id, body: { chats: this.store.allChats().map((c) => this.row(c)) } });
     } else if (msg.what === 'transcript' && chat) {
       this.send({ type: 'reply', id: msg.id, body: this.store.transcriptTail(chat.chatId) as unknown as Record<string, unknown> });
+    } else if (msg.what === 'freeze' || msg.what === 'archive-page') {
+      void archiveRead({ running: this.running, store: this.store, startArchiving: () => (this.archiving = true) }, msg).then((body) => this.send({ type: 'reply', id: msg.id, body }));
     } else if (msg.what === 'chat-record' && chat) {
       this.send({ type: 'reply', id: msg.id, body: { chat: this.row(chat), transcript: this.store.transcript(chat.chatId) } });
     } else {
@@ -269,6 +275,8 @@ export class WorkspaceHost {
     const receipt = (state: WsReceipt['state'], outcome: Record<string, unknown>): WsReceipt => ({ opId, fp, owner, state, outcome, at: this.now() });
     let after: (() => void) | null = null;
     const events = this.store.commit(() => {
+      // Archive froze this workspace (archive-freeze.ts): nothing more happens here.
+      if (this.archiving) return { events: [], receipt: receipt('refused', { reason: 'archiving' }) };
       if (!chatId) return { events: [], receipt: receipt('refused', { reason: 'no chat' }) };
       let chat = this.store.chat(chatId);
       switch (kind) {
@@ -399,7 +407,7 @@ export class WorkspaceHost {
           const chat = this.store.chat(chatId)!;
           const t = chat.turns.find((x) => x.turnId === slot.turnId);
           if (t) Object.assign(t, { state: killed ? 'killed' : state, endedAt: this.now(), exitCode, ...(slot.launchId ? { launchId: slot.launchId } : {}) });
-          if (chat.state === 'open') next = chat.queue.shift();
+          if (chat.state === 'open' && !this.archiving) next = chat.queue.shift();
           this.store.upsertChat(chat);
           return { events: [['turn', { chatId, turnId: slot.turnId, state: killed ? 'killed' : state }]] };
         }),

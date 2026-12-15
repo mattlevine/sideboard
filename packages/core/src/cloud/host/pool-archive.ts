@@ -1,4 +1,3 @@
-import { canonicalJson, sha256B64url, utf8 } from '../encoding.js';
 import { raiseCard, resolveCard } from './host-journal-ops.js';
 import type { WorkspacePoolManager } from './host-pool.js';
 
@@ -7,21 +6,19 @@ import type { WorkspacePoolManager } from './host-pool.js';
  *
  * 1. `archive-workspace` (an operation the cloud host owns) marks the
  *    workspace archiving, journals it, and raises "Waiting for a device to
- *    keep a copy". The machine and volume stay.
- * 2. A device asks for the chat record (`archive-fetch`): the host reads every
- *    chat's record from the workspace host (waking it if it must) and answers
- *    with the records and their hash, which it remembers.
- * 3. The device stores them durably, then sends `archive-ack` with that hash.
- *    Only an acknowledgement of exactly what was served deletes the machine and
- *    the volume. A transport acknowledgement never does; with no device
- *    online, the volume is kept and the card waits.
+ *    keep a copy". The machine and volume stay. From here the cloud host
+ *    forwards no operation to it.
+ * 2. A device asks for the chat record (`archive-fetch`, from offset 0). The
+ *    first ask **freezes** the workspace (workspace/archive-freeze.ts): it
+ *    refuses every operation, stops and settles its running turns, then
+ *    writes one copy of every chat's record. The host remembers that copy's
+ *    hash. The device reads it in pages (`offset`), each under the frame caps,
+ *    and checks the hash over the whole copy.
+ * 3. The device stores the copy durably, then sends `archive-ack` with that
+ *    hash. Only an acknowledgement of exactly the frozen copy deletes the
+ *    machine and the volume. A transport acknowledgement never does; with no
+ *    device online, the volume is kept and the card waits.
  */
-
-export type ArchiveRecords = { workspaceId: string; records: { chat: Record<string, unknown>; transcript: unknown[] }[]; hash: string };
-
-export function recordsHash(records: unknown[]): string {
-  return sha256B64url(utf8(canonicalJson(records)));
-}
 
 const card = (workspaceId: string) => `archive-${workspaceId}`;
 
@@ -37,26 +34,28 @@ export function requestArchive(pool: WorkspacePoolManager, workspaceId: string):
   return { state: 'applied', outcome: { workspaceId, waiting: true } };
 }
 
-/** What a device keeps: every chat's record, read from the workspace host that owns them. */
-export async function serveArchive(pool: WorkspacePoolManager, workspaceId: string): Promise<ArchiveRecords | { error: string }> {
+/** One page of the frozen copy. Offset 0 freezes the workspace first (once; a restart serves the same copy). */
+export async function serveArchive(pool: WorkspacePoolManager, workspaceId: string, offset: number): Promise<Record<string, unknown>> {
   const row = pool.host.machines.byWorkspace(workspaceId);
   if (!row?.archiving) return { error: 'not archiving' };
   if (!pool.host.router.control(row.machineId) && !(await pool.wake(workspaceId))) return { error: 'the workspace did not wake' };
-  const listing = await pool.workspaces.read(workspaceId, 'row');
-  const chats = Array.isArray(listing?.chats) ? (listing!.chats as { chatId: string }[]) : null;
-  if (!chats) return { error: 'the workspace did not answer' };
-  const records: ArchiveRecords['records'] = [];
-  for (const c of chats) {
-    const body = await pool.workspaces.read(workspaceId, 'chat-record', c.chatId);
-    if (!body || body.error) return { error: `no record for ${c.chatId}` };
-    records.push({ chat: body.chat as Record<string, unknown>, transcript: (body.transcript as unknown[]) ?? [] });
+  let hash = row.archiving.servedHash;
+  if (offset === 0 || !hash) {
+    const frozen = await pool.workspaces.read(workspaceId, 'freeze');
+    if (!frozen || typeof frozen.hash !== 'string') return { error: String(frozen?.error ?? 'the workspace did not freeze') };
+    hash = frozen.hash;
+    if (hash !== row.archiving.servedHash) {
+      pool.host.machines.update(workspaceId, { archiving: { ...row.archiving, servedHash: hash } });
+      pool.host.audit('archive-frozen', { workspace: workspaceId, hash, chats: Number(frozen.chats ?? 0), chars: Number(frozen.total ?? 0) });
+    }
   }
-  const hash = recordsHash(records);
-  pool.host.machines.update(workspaceId, { archiving: { ...row.archiving, servedHash: hash } });
-  return { workspaceId, records, hash };
+  const page = await pool.workspaces.read(workspaceId, 'archive-page', undefined, offset);
+  if (!page || typeof page.chunk !== 'string') return { error: String(page?.error ?? 'the workspace did not answer') };
+  if (page.hash !== hash) return { error: 'the frozen copy changed' };
+  return { workspaceId, hash, offset: page.offset, total: page.total, chunk: page.chunk };
 }
 
-/** A device kept exactly what was served: now the machine and the volume go. */
+/** A device kept exactly the frozen copy: now the machine and the volume go. */
 export async function acknowledgeArchive(pool: WorkspacePoolManager, workspaceId: string, hash: string, by: string): Promise<{ state: 'applied' | 'refused'; outcome: Record<string, unknown> }> {
   const row = pool.host.machines.byWorkspace(workspaceId);
   if (!row?.archiving) return { state: 'refused', outcome: { reason: 'not archiving' } };

@@ -99,7 +99,7 @@ export class WorkspacePoolManager {
     workspaces.deps.mayRenewLease = (machineId) => this.mayRenewLease(machineId);
     workspaces.deps.recordTaintMetadata = (row) => this.recordTaintMetadata(row);
     workspaces.hostOps = (kind, op, ctx) => this.hostOp(kind, op, ctx);
-    workspaces.deps.serveArchive = (id) => serveArchive(this, id);
+    workspaces.deps.serveArchive = (id, offset) => serveArchive(this, id, offset);
   }
 
   start(): void {
