@@ -7,6 +7,8 @@ import { AUDIT_BREAK_TEXT } from './client/client-state.js';
 import { RestrictedError } from './client/client-outbox.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { raiseCard, resolveCard } from './host/host-journal-ops.js';
+import { corruptAuditSeqs } from './host/host-audit-ops.js';
+import { auditBreakIndex } from './audit-log.js';
 import { PAGE_BYTES } from './host/host-journal.js';
 import { consentCard } from './testing/cards.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -163,6 +165,41 @@ describe('journal and reconnect order (§19.1 R1)', () => {
     expect(await pushSecrets(mac, [{ id: 'H', project: '', name: 'H', kind: 'env', version: 1, value: canary(), cloudOnly: true }], { timeoutMs: 2000 })).toMatchObject({ reason: 'held' });
     expect(await mac.attest()).toBe(true);
     expect(stack.host.hostState).toBe('serving');
+  });
+
+  it('anchors the host’s audit check at the spine checkpoint after rotation: a valid rotated suffix is clean, corruption inside it is caught (check 27)', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    for (let i = 0; i < 20; i++) stack.host.audit('before-rotation', { i });
+    await mac.continueAudit();
+    const cut = stack.host.auditHead!.seq - 9;
+    stack.host.store.rotateAudit(cut);
+    const kept = stack.host.store.audit();
+    expect(kept[0]!.seq).toBe(cut);
+    // From genesis, the valid suffix would look broken; anchored at the spine it is clean.
+    expect(auditBreakIndex(kept)).toBe(0);
+    expect(corruptAuditSeqs(kept, stack.host.store.auditSpine())).toEqual([]);
+    await stack.startHost();
+    await until(() => stack.host.relayMerged, 5000, 'restarted');
+    expect(stack.host.store.audit().some((e) => e.event === 'audit-corrupt-found')).toBe(false);
+    mac.close();
+    await resumeSession(mac);
+    expect(mac.state.auditBreak).toBeNull();
+    // A body inside the rotated suffix changes on disk, and so does the first retained one.
+    const file = join(stack.dataDir, 'audit.jsonl');
+    const lines = readFileSync(file, 'utf8').trim().split('\n');
+    const alter = (i: number) => {
+      const e = JSON.parse(lines[i]!) as { seq: number; data: Record<string, unknown> };
+      e.data = { ...e.data, altered: true };
+      lines[i] = JSON.stringify(e);
+      return e.seq;
+    };
+    const firstSeq = alter(0);
+    const midSeq = alter(4);
+    writeFileSync(file, `${lines.join('\n')}\n`);
+    expect(corruptAuditSeqs(stack.host.store.audit(), stack.host.store.auditSpine())).toEqual([firstSeq, midSeq]);
+    const res = await mac.continueAudit();
+    expect(res.brk).toMatchObject({ reason: 'corrupt', seqs: [firstSeq, midSeq] });
   });
 
   it('records a retention gap, and a shorter chain without touching the copy; Continue anyway checkpoints so it never repeats (check 27)', async () => {

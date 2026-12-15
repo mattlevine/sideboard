@@ -111,14 +111,21 @@ function auditContinue(host: CloudHost, channel: string, row: HostSessionRow, me
  * Returns every affected `seq`.
  */
 export function corruptAuditSeqs(all: ReadonlyArray<AuditEntry>, spine: ReadonlyArray<Head>): number[] {
+  if (all.length === 0) return [];
+  // After rotation the retained bodies start past genesis: anchor the check at the spine entry
+  // just before the first retained body (auditBreakIndex otherwise starts from genesis and would
+  // call a valid rotated suffix corrupt).
+  const first = all[0]!;
+  const checkpoint = first.seq > 1 ? (spine[first.seq - 2] ?? null) : null;
+  if (first.seq > 1 && !checkpoint) return [first.seq];
+  if (auditBreakIndex(all, checkpoint) === -1 && all.every((e) => spine[e.seq - 1]?.hash === e.hash)) return [];
+  // Something is wrong: name every affected entry, each checked against its spine predecessor.
   const bad: number[] = [];
-  for (let i = 0; i < all.length; i++) {
-    const e = all[i]!;
-    const prev = all[i - 1];
-    const hashes = auditBreakIndex([e], { seq: e.seq - 1, hash: e.prev }) === -1;
-    const links = !prev || (prev.seq === e.seq - 1 && e.prev === prev.hash);
+  let anchor = checkpoint;
+  for (const e of all) {
     const spined = spine[e.seq - 1];
-    if (!hashes || !links || (spined && spined.hash !== e.hash)) bad.push(e.seq);
+    if (auditBreakIndex([e], anchor) !== -1 || !spined || spined.hash !== e.hash) bad.push(e.seq);
+    anchor = spined ?? { seq: e.seq, hash: e.hash };
   }
   return bad;
 }
