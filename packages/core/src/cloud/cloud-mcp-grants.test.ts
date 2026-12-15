@@ -9,7 +9,8 @@ import { listMcpServers, saveMcpServer, type McpServerRecord } from '../store/mc
 import { readMcpServerOAuth } from '../store/mcp-servers-oauth.js';
 import { pushSecrets, workspaceOp, type PushItem } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
-import { cloudMcpRef, forgetCloudMcpGrant, prepareCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
+import { cloudMcpRef, forgetCloudMcpGrant, POLICY_CHANGED, prepareCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
+import { cloudMcpPolicyWidens } from './mcp-policy-widen.js';
 import { MacCloudAgent } from './mac-agent.js';
 import { updateMacCloudState } from './mac-state.js';
 import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
@@ -283,6 +284,90 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     await until(() => project() === store.repoB, 8000, 'the re-scope reached the cloud host');
     expect(s.host.store.vault().items.find((i) => i.id === id)?.version).toBe(2);
   });
+  it('ends on the latest scope when a sync times out and its reply comes late: the late reply finishes its own push, then B goes as the next version (third review, #1)', async () => {
+    const key = canary();
+    const up = await startMcpUpstream({ key });
+    uppers.push(up);
+    saveMcpServer({ name: 'keyed', scope: { kind: 'project', repo: store.repoA }, transport: 'http', url: up.url, headers: [{ key: 'x-api-key', value: key }] });
+    stack = await startCloudStack();
+    const s = stack;
+    // While `slow`, every reply from the host comes 1.5 s late, past the Mac's 1 s operation wait.
+    const mitm = new MitmRelay(s.relayUrl);
+    await mitm.start();
+    closers.push(() => mitm.close());
+    let slow = false;
+    mitm.rules = [({ dir, msg, conn, text }) => {
+      if (slow && dir === 'down' && msg.type === 'cloud_frame') {
+        setTimeout(() => conn.send('down', text), 1500);
+        return 'drop';
+      }
+    }];
+    updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: mitm.url, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
+    const agent = new MacCloudAgent({ relayUrl: mitm.url, accountToken: s.macToken, dir: macDir, opTimeoutMs: 1000 });
+    closers.push(async () => agent.stop());
+    await agent.start();
+    expect((await agent.approve([])).ok).toBe(true);
+    const id = `mcp:${server('keyed').id}`;
+    expect((await agent.addToCloud([id])).stored).toEqual([id]);
+    const onHost = () => s.host.store.vault().items.find((i) => i.id === id);
+
+    slow = true;
+    const edit = (scope: { kind: 'all' } | { kind: 'project'; repo: string }) =>
+      saveMcpServer({ id: server('keyed').id, name: 'keyed', scope, transport: 'http', url: up.url, headers: [{ key: 'x-api-key' }] });
+    edit({ kind: 'all' });
+    await until(() => onHost()?.project === '', 5000, 'the All push reached the host');
+    edit({ kind: 'project', repo: store.repoB });
+    // The All push times out on the Mac. It is not "done": its receipt is found by opId, and B goes as the next version.
+    await until(() => onHost()?.project === store.repoB, 20_000, 'the cloud ends on B');
+    expect(onHost()?.version).toBe(3);
+    await until(() => agent.pushedState()[id]?.version === 3, 10_000, 'the Mac recorded what the host stored');
+    expect(audits(s, 'push-refused')).toEqual([]);
+    // Replies on time again: a later sync finds nothing to send, and the host stays on B.
+    slow = false;
+    expect(await agent.syncSecrets()).toEqual([]);
+    expect(onHost()).toMatchObject({ project: store.repoB, version: 3 });
+  });
+  it('ends on the latest scope when a sync times out and its reply is lost: after a restart, the push is found by opId before the next version (third review, #1)', async () => {
+    const key = canary();
+    const up = await startMcpUpstream({ key });
+    uppers.push(up);
+    saveMcpServer({ name: 'keyed', scope: { kind: 'project', repo: store.repoA }, transport: 'http', url: up.url, headers: [{ key: 'x-api-key', value: key }] });
+    stack = await startCloudStack();
+    const s = stack;
+    // The host's reply to the All push never arrives (the session breaks with it).
+    const mitm = new MitmRelay(s.relayUrl);
+    await mitm.start();
+    closers.push(() => mitm.close());
+    let lose = 0;
+    mitm.rules = [({ dir, msg }) => (lose > 0 && dir === 'down' && msg.type === 'cloud_frame' ? (lose--, 'drop') : undefined)];
+    updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: mitm.url, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
+    const opts = { relayUrl: mitm.url, accountToken: s.macToken, dir: macDir, opTimeoutMs: 1000 };
+    const first = new MacCloudAgent(opts);
+    closers.push(async () => first.stop());
+    await first.start();
+    expect((await first.approve([])).ok).toBe(true);
+    const id = `mcp:${server('keyed').id}`;
+    expect((await first.addToCloud([id])).stored).toEqual([id]);
+    const onHost = () => s.host.store.vault().items.find((i) => i.id === id);
+    const edit = (scope: { kind: 'all' } | { kind: 'project'; repo: string }) =>
+      saveMcpServer({ id: server('keyed').id, name: 'keyed', scope, transport: 'http', url: up.url, headers: [{ key: 'x-api-key' }] });
+    lose = 1;
+    edit({ kind: 'all' });
+    await until(() => onHost()?.project === '', 5000, 'the All push reached the host');
+    await new Promise((r) => setTimeout(r, 1500));
+    edit({ kind: 'project', repo: store.repoB });
+    expect(first.pushedState()[id]?.version).toBe(1);
+    // The app restarts. The queued All push is not stale and not done: the host's receipt says it stored v2, so B is v3.
+    first.stop();
+    const agent = new MacCloudAgent(opts);
+    closers.push(async () => agent.stop());
+    await agent.start();
+    await until(() => onHost()?.project === store.repoB, 15_000, 'the cloud ends on B');
+    expect(onHost()?.version).toBe(3);
+    await until(() => agent.pushedState()[id]?.version === 3, 10_000, 'the Mac recorded what the host stored');
+    expect(audits(s, 'push-refused')).toEqual([]);
+    expect(await agent.syncSecrets()).toEqual([]);
+  });
   it('reads and changes the cloud MCP policy from the Mac, behind the preview switch (second review, #5)', async () => {
     const key = canary();
     const up = await startMcpUpstream({ key });
@@ -307,9 +392,10 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     expect(view.servers).toMatchObject([{ id: serverId, name: 'keyed', project: store.repoA, enabled: true, tools: { mode: 'all' } }]);
     expect(view.servers[0]!.listed.find((t) => t.name === 'delete_issue')).toEqual({ name: 'delete_issue', destructiveHint: true, readOnlyHint: false });
 
-    expect(await agent.setMcpPolicy({ serverId, tools: { mode: 'deny', tools: ['secret_tool'] }, marks: { close_issue: 'destructive' } })).toEqual({ ok: true, message: 'Saved.' });
-    expect(await agent.setMcpPolicy({ project: store.repoA, mcpWrite: 'never' })).toEqual({ ok: true, message: 'Saved.' });
-    expect(await agent.setMcpPolicy({ serverId, enabled: false })).toEqual({ ok: true, message: 'Saved.' });
+    const nothingWidens = async () => ({ base: (await agent.mcpPolicy())!.version, widens: [] });
+    expect(await agent.setMcpPolicy({ serverId, tools: { mode: 'deny', tools: ['secret_tool'] }, marks: { close_issue: 'destructive' } }, await nothingWidens())).toEqual({ ok: true, message: 'Saved.' });
+    expect(await agent.setMcpPolicy({ project: store.repoA, mcpWrite: 'never' }, await nothingWidens())).toEqual({ ok: true, message: 'Saved.' });
+    expect(await agent.setMcpPolicy({ serverId, enabled: false }, await nothingWidens())).toEqual({ ok: true, message: 'Saved.' });
     const after = (await agent.mcpPolicy())!;
     expect(after.servers[0]).toMatchObject({ enabled: false, tools: { mode: 'deny', tools: ['secret_tool'] }, marks: { close_issue: 'destructive' } });
     expect(after.projects).toEqual({ [store.repoA]: 'never' });
@@ -317,8 +403,50 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     // With the preview switch off: nothing to read, nothing changed.
     setPreview(false);
     expect(await agent.mcpPolicy()).toBeNull();
-    expect(await agent.setMcpPolicy({ serverId, enabled: true })).toMatchObject({ ok: false });
+    expect(await agent.setMcpPolicy({ serverId, enabled: true }, { base: after.version, widens: [] })).toMatchObject({ ok: false });
     expect(s.host.mcpBroker.policyView().servers[0]!.enabled).toBe(false);
+  });
+  it('applies a policy change only with the exact widening confirmed against the host’s current version, checked in main (third review, #2)', async () => {
+    const key = canary();
+    const up = await startMcpUpstream({ key });
+    uppers.push(up);
+    saveMcpServer({ name: 'keyed', scope: { kind: 'project', repo: store.repoA }, transport: 'http', url: up.url, headers: [{ key: 'x-api-key', value: key }] });
+    stack = await startCloudStack();
+    const s = stack;
+    updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
+    const agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir: macDir });
+    closers.push(async () => agent.stop());
+    await agent.start();
+    expect((await agent.approve([])).ok).toBe(true);
+    const serverId = server('keyed').id;
+    await agent.addToCloud([`mcp:${serverId}`]);
+    const wired = await wireWorkspaces(s);
+    closers.push(wired.close);
+    const a = await wired.add({ workspaceId: 'ws_alpha001', project: store.repoA });
+    await agentRpc(a.origin, serverId, (await launchOn({ workspaces: wired.workspaces, stack: s }, a)).bearer, 'tools/list');
+    const tools = () => s.host.mcpBroker.policyView().servers[0]!.tools;
+    const v0 = (await agent.mcpPolicy())!;
+    expect(await agent.setMcpPolicy({ serverId, tools: { mode: 'deny', tools: ['delete_issue'] } }, { base: v0.version, widens: [] })).toEqual({ ok: true, message: 'Saved.' });
+    const toAll = { serverId, tools: { mode: 'all' as const } };
+
+    // The IPC handler called directly, with no confirmation or a wrong one: refused, nothing applied.
+    const v1 = (await agent.mcpPolicy())!;
+    expect(await agent.setMcpPolicy(toAll)).toEqual({ ok: false, message: POLICY_CHANGED, review: true });
+    expect(await agent.setMcpPolicy(toAll, { base: v1.version, widens: [] })).toMatchObject({ ok: false, review: true });
+    expect(await agent.setMcpPolicy(toAll, { base: v0.version, widens: ['delete_issue on keyed'] })).toMatchObject({ ok: false, review: true });
+    expect(tools()).toEqual({ mode: 'deny', tools: ['delete_issue'] });
+
+    // A stale prompt: it names delete_issue; close_issue is denied meanwhile; its Allow would restore both.
+    const prompt = { base: v1.version, widens: cloudMcpPolicyWidens(v1, toAll) };
+    expect(prompt.widens).toEqual(['delete_issue on keyed']);
+    expect(await agent.setMcpPolicy({ serverId, tools: { mode: 'deny', tools: ['delete_issue', 'close_issue'] } }, { base: v1.version, widens: [] })).toMatchObject({ ok: true });
+    expect(await agent.setMcpPolicy(toAll, prompt)).toEqual({ ok: false, message: POLICY_CHANGED, review: true });
+    expect(tools()).toEqual({ mode: 'deny', tools: ['delete_issue', 'close_issue'] });
+
+    // Reviewed again: the exact list against the current version applies.
+    const v2 = (await agent.mcpPolicy())!;
+    expect(await agent.setMcpPolicy(toAll, { base: v2.version, widens: ['delete_issue on keyed', 'close_issue on keyed'] })).toEqual({ ok: true, message: 'Saved.' });
+    expect(tools()).toEqual({ mode: 'all' });
   });
   it('ends on the latest scope when syncs overlap: A, then All with its reply delayed, then B (follow-up review, #3)', async () => {
     const key = canary();

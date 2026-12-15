@@ -59,7 +59,8 @@ export function parseRelayJson(data: unknown): Record<string, unknown> | null {
   }
 }
 
-export type Waiter = { op: string; types: string[]; resolve: (msg: AppMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
+/** `opId`: an `op` request takes only its own operation's reply (third review of #600), never a late one for another. */
+export type Waiter = { op: string; opId?: string; types: string[]; resolve: (msg: AppMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
 export type RelayWaiter = { type: string; resolve: (msg: Record<string, unknown>) => void; timer: ReturnType<typeof setTimeout> };
 
 export function sameKey(a: string, b: string | undefined): boolean {

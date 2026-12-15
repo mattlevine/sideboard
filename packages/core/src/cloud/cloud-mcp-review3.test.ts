@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { answerCard, pushSecrets } from './client/client-flows.js';
+import { answerCard, pushSecrets, setMcpPolicy } from './client/client-flows.js';
 import { audits, cardFor, closeEnv, launchIn, rpcError, serverItem, setup } from './testing/mcp-env.js';
 import { agentRpc } from './testing/mcp-upstream.js';
 import type { ApprovalPayload } from './approvals.js';
@@ -83,5 +83,19 @@ describe('follow-up review of #600: approvals and destinations', { timeout: 40_0
     back.abort();
     expect(await again).toMatchObject({ ok: false, outcome: 'abandoned' });
     gate.endAll();
+  });
+});
+
+describe('third review of #600: the host checks the policy version a change was reviewed against', { timeout: 40_000 }, () => {
+  it('refuses an mcp-policy operation whose base is not the current policy, from any device, and audits it (#2)', async () => {
+    const { stack, phone } = await setup();
+    const v0 = stack.host.mcpBroker.policyView().version;
+    expect(await setMcpPolicy(phone, { serverId: 'srv-a', tools: { mode: 'deny', tools: ['delete_issue'] }, base: v0 })).toMatchObject({ view: 'applied' });
+    const v1 = stack.host.mcpBroker.policyView().version;
+    expect(v1).not.toBe(v0);
+    // Reviewed against v0, landing after v1: refused, nothing applied.
+    expect(await setMcpPolicy(phone, { serverId: 'srv-a', tools: { mode: 'all' }, base: v0 })).toMatchObject({ view: 'refused', reason: 'policy changed, review again' });
+    expect(stack.host.mcpBroker.policyView().servers.find((s) => s.id === 'srv-a')!.tools).toEqual({ mode: 'deny', tools: ['delete_issue'] });
+    expect(audits(stack, 'mcp-policy-refused')).toHaveLength(1);
   });
 });

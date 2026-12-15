@@ -59,6 +59,13 @@ export type CloudMcpPolicyChange = {
   marks?: Record<string, McpToolMark | null>;
   project?: string;
   mcpWrite?: McpWriteMode;
+  /**
+   * The policy `version` this change was reviewed against. The host refuses
+   * the change when its policy is no longer that version (third review of
+   * #600), so a widening the person confirmed can't apply to a policy that
+   * moved since. Settings → Cloud always sends it.
+   */
+  base?: string;
 };
 
 /**
@@ -78,7 +85,14 @@ export type CloudMcpPolicyView = {
     listed: { name: string; destructiveHint: boolean; readOnlyHint: boolean }[];
   }[];
   projects: Record<string, McpWriteMode>;
+  /** {@link cloudMcpPolicyVersion} of the rest of this view: what a change's `base` names. */
+  version: string;
 };
+
+/** A policy view's version: a hash of everything a change is reviewed against (servers, switches, tool lists, marks, listed tools, project modes). */
+export function cloudMcpPolicyVersion(view: Omit<CloudMcpPolicyView, 'version'> & { version?: string }): string {
+  return mcpArgsSha256({ servers: view.servers, projects: view.projects });
+}
 
 export const SERVER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const TOOL_RE = /^[A-Za-z0-9_.-]{1,128}$/;
@@ -140,9 +154,13 @@ function parseToolList(raw: unknown): McpToolList | null {
 /** An `mcp-policy` payload, strictly, or null. */
 export function parseCloudMcpPolicyChange(raw: unknown): CloudMcpPolicyChange | null {
   if (!isObject(raw)) return null;
-  const allowed = new Set(['serverId', 'enabled', 'tools', 'marks', 'project', 'mcpWrite']);
+  const allowed = new Set(['serverId', 'enabled', 'tools', 'marks', 'project', 'mcpWrite', 'base']);
   if (Object.keys(raw).some((k) => !allowed.has(k))) return null;
   const out: CloudMcpPolicyChange = {};
+  if (raw.base !== undefined) {
+    if (typeof raw.base !== 'string' || raw.base.length > 64) return null;
+    out.base = raw.base;
+  }
   const serverPart = raw.enabled !== undefined || raw.tools !== undefined || raw.marks !== undefined;
   if (serverPart || raw.serverId !== undefined) {
     if (typeof raw.serverId !== 'string' || !SERVER_ID_RE.test(raw.serverId)) return null;

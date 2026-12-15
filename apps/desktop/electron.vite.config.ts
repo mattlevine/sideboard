@@ -161,6 +161,10 @@ export default defineConfig({
           __dirname,
           '../../packages/core/src/agents/tool-images.ts',
         ),
+        '@sideboard/mcp-policy-widen': resolve(
+          __dirname,
+          '../../packages/core/src/cloud/mcp-policy-widen.ts',
+        ),
 
       },
     },

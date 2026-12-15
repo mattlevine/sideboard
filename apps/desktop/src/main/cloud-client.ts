@@ -45,8 +45,11 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
       : { ok: false, message: 'No cloud host on this Mac.' },
   );
   ipcMain.handle('getCloudMcpPolicy', () => (agent ? agent.mcpPolicy().catch(() => null) : null));
-  ipcMain.handle('setCloudMcpPolicy', (_e, change: unknown) =>
-    agent ? agent.setMcpPolicy(change as Parameters<MacCloudAgent['setMcpPolicy']>[0]) : { ok: false, message: 'No cloud host on this Mac.' },
+  // The agent checks `confirmed` against the host's current policy; a call without it is refused, never applied.
+  ipcMain.handle('setCloudMcpPolicy', (_e, change: unknown, confirmed: unknown) =>
+    agent
+      ? agent.setMcpPolicy(change as Parameters<MacCloudAgent['setMcpPolicy']>[0], confirmed as Parameters<MacCloudAgent['setMcpPolicy']>[1])
+      : { ok: false, message: 'No cloud host on this Mac.' },
   );
   ipcMain.handle('listCloudClients', () => agent?.clients() ?? []);
   ipcMain.handle('removeCloudClient', (_e, publicKey: string) => agent?.removeClient(String(publicKey)));

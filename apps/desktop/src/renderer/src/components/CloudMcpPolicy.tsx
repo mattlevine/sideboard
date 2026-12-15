@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CloudMcpPolicyChange, CloudMcpPolicyView, McpToolList, McpToolMark, McpWriteMode } from '@sideboard-ai/core';
+import type { CloudMcpPolicyChange, CloudMcpPolicyView, McpToolList, McpToolMark, McpWriteMode, PolicyConfirmation } from '@sideboard-ai/core';
+import { cloudMcpPolicyWidens } from '@sideboard/mcp-policy-widen';
 import { useCloudStatus } from '../lib/cloud-status';
 
 /**
@@ -12,18 +13,25 @@ import { useCloudStatus } from '../lib/cloud-status';
  * operation to the cloud host, signed into this Mac's session; the phone can
  * change it later (not yet).
  *
- * Two rules from the follow-up review of #600:
+ * Rules from the reviews of #600:
  * - A mode change keeps what is allowed today (a denied tool stays out of an
- *   allow list). A change that widens access names what it widens and waits
- *   for the person to confirm.
+ *   allow list).
+ * - Every change goes with a confirmation: the policy version it was computed
+ *   against and exactly what it newly allows (`cloudMcpPolicyWidens`, shared
+ *   with main). A change that widens anything names it and waits for Allow.
+ *   The main process recomputes both against the host's current policy and
+ *   refuses a mismatch ("Policy changed, review again"); this panel is not
+ *   the check.
+ * - An open confirmation is recomputed whenever the policy reloads: kept only
+ *   if it still widens exactly what it names, otherwise closed.
  * - The controls stay locked from a change until the reload after it lands,
- *   so every edit starts from the host's latest policy.
+ *   and while a confirmation is open.
  */
 
 type Server = CloudMcpPolicyView['servers'][number];
 
-/** Every tool the server adds later: allowed under "all" and "all but", not under "only". */
-export const LATER_TOOLS = 'any tool the server adds later';
+/** A change waiting for the person's Allow, with what it names. `serverId` null: a project's mode. */
+export type PolicyPrompt = { serverId: string | null; change: CloudMcpPolicyChange; confirmed: PolicyConfirmation };
 
 const MODE_TEXT: Record<McpWriteMode, string> = {
   ask: 'Ask me (default)',
@@ -37,22 +45,13 @@ function allowedBy(list: McpToolList, tool: string): boolean {
   return list.mode === 'allow' ? list.tools.includes(tool) : !list.tools.includes(tool);
 }
 
-/**
- * The change for a new tool-list mode, keeping today's permissions on every
- * listed tool, and what it would newly allow (empty: nothing widens).
- */
-export function toolModeChange(server: Server, mode: McpToolList['mode']): { change: CloudMcpPolicyChange; widens: string[] } {
-  const current = server.tools;
+/** The change for a new tool-list mode, keeping today's permissions on every listed tool. */
+export function toolModeChange(server: Server, mode: McpToolList['mode']): CloudMcpPolicyChange {
   const listed = server.listed.map((t) => t.name);
-  const allowedNow = listed.filter((name) => allowedBy(current, name));
-  if (mode === 'all') {
-    const widens = current.mode === 'all' ? [] : current.mode === 'deny' ? [...current.tools] : [...listed.filter((n) => !current.tools.includes(n)), LATER_TOOLS];
-    return { change: { serverId: server.id, tools: { mode: 'all' } }, widens };
-  }
-  if (mode === 'allow') return { change: { serverId: server.id, tools: { mode: 'allow', tools: allowedNow } }, widens: [] };
-  // deny: the listed tools not allowed today; tools the server adds later become allowed, which is wider than "only".
-  const tools = listed.filter((n) => !allowedNow.includes(n));
-  return { change: { serverId: server.id, tools: { mode: 'deny', tools } }, widens: current.mode === 'allow' ? [LATER_TOOLS] : [] };
+  const allowedNow = listed.filter((name) => allowedBy(server.tools, name));
+  if (mode === 'all') return { serverId: server.id, tools: { mode: 'all' } };
+  if (mode === 'allow') return { serverId: server.id, tools: { mode: 'allow', tools: allowedNow } };
+  return { serverId: server.id, tools: { mode: 'deny', tools: listed.filter((n) => !allowedNow.includes(n)) } };
 }
 
 /** A new tool list with one tool checked or unchecked (in allow or deny mode). */
@@ -75,17 +74,37 @@ export function policyProjects(view: CloudMcpPolicyView): string[] {
 }
 
 /**
+ * Every edit, before it goes anywhere: what it widens against this view. A
+ * widening opens the confirmation; anything else is sent with an empty one.
+ * Either way the confirmation carries the version it was computed against.
+ */
+export function planChange(view: CloudMcpPolicyView, change: CloudMcpPolicyChange): { send: PolicyPrompt } | { confirm: PolicyPrompt } {
+  const widens = cloudMcpPolicyWidens(view, change);
+  const prompt: PolicyPrompt = { serverId: change.serverId ?? null, change, confirmed: { base: view.version, widens } };
+  return widens.length > 0 ? { confirm: prompt } : { send: prompt };
+}
+
+/** The policy reloaded: keep an open confirmation only if it widens exactly what it names; otherwise close it. */
+export function reconcilePrompt(prompt: PolicyPrompt | null, view: CloudMcpPolicyView): PolicyPrompt | null {
+  if (!prompt || prompt.confirmed.base === view.version) return prompt;
+  const widens = cloudMcpPolicyWidens(view, prompt.change);
+  const named = [...prompt.confirmed.widens].sort();
+  const same = widens.length === named.length && [...widens].sort().every((w, i) => w === named[i]);
+  return same && widens.length > 0 ? { ...prompt, confirmed: { base: view.version, widens } } : null;
+}
+
+/**
  * One change: lock, send, reload, and unlock only once the reload has landed,
  * so the next edit is computed from the host's latest policy (5b). A change
  * while one is in flight is dropped.
  */
 export async function applyPolicyChange(
-  change: CloudMcpPolicyChange,
+  prompt: PolicyPrompt,
   deps: {
     inFlight: { current: boolean };
     setBusy: (busy: boolean) => void;
     setMessage: (message: string | null) => void;
-    send: (change: CloudMcpPolicyChange) => Promise<{ ok: boolean; message: string }>;
+    send: (change: CloudMcpPolicyChange, confirmed: PolicyConfirmation) => Promise<{ ok: boolean; message: string }>;
     reload: () => Promise<void>;
   },
 ): Promise<void> {
@@ -94,13 +113,24 @@ export async function applyPolicyChange(
   deps.setBusy(true);
   deps.setMessage(null);
   try {
-    const result = await deps.send(change);
+    const result = await deps.send(prompt.change, prompt.confirmed);
     if (!result.ok) deps.setMessage(result.message);
     await deps.reload();
   } finally {
     deps.inFlight.current = false;
     deps.setBusy(false);
   }
+}
+
+/** An edit from the panel: open the confirmation when it widens, otherwise send it. */
+export function requestPolicyChange(
+  view: CloudMcpPolicyView,
+  change: CloudMcpPolicyChange,
+  deps: { openPrompt: (prompt: PolicyPrompt) => void; apply: (prompt: PolicyPrompt) => void },
+): void {
+  const plan = planChange(view, change);
+  if ('confirm' in plan) deps.openPrompt(plan.confirm);
+  else deps.apply(plan.send);
 }
 
 const projectName = (project: string) => (project ? (project.split('/').pop() ?? project) : 'All projects');
@@ -111,29 +141,43 @@ function hintText(t: Server['listed'][number]): string {
   return 'server says nothing';
 }
 
-type Widening = { serverId: string; change: CloudMcpPolicyChange; widens: string[] };
+function Confirm({ prompt, busy, onConfirm, onCancel }: { prompt: PolicyPrompt; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <div className="cloud-mcp-widen" role="alert">
+      <p className="settings-hint">This allows {prompt.confirmed.widens.join(', ')}.</p>
+      <div className="settings-actions">
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="primary" disabled={busy} onClick={onConfirm}>
+          Allow them
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function CloudMcpPolicyPanel({
   view,
   busy,
   message,
-  onChange,
-  confirming = null,
+  prompt,
+  onRequest,
+  onConfirm,
+  onCancel,
 }: {
   view: CloudMcpPolicyView;
   busy: boolean;
   message: string | null;
-  onChange: (change: CloudMcpPolicyChange) => void;
-  /** Tests: render with a widening waiting for confirmation. */
-  confirming?: Widening | null;
+  /** A widening waiting for the person's Allow; every control is locked while it is open. */
+  prompt: PolicyPrompt | null;
+  onRequest: (change: CloudMcpPolicyChange) => void;
+  onConfirm: () => void;
+  onCancel: () => void;
 }) {
-  const [widening, setWidening] = useState<Widening | null>(confirming);
   const projects = policyProjects(view);
-  const pickMode = (server: Server, mode: McpToolList['mode']) => {
-    const { change, widens } = toolModeChange(server, mode);
-    if (widens.length > 0) setWidening({ serverId: server.id, change, widens });
-    else onChange(change);
-  };
+  const locked = busy || prompt !== null;
+  const confirm = prompt ? <Confirm prompt={prompt} busy={busy} onConfirm={onConfirm} onCancel={onCancel} /> : null;
   return (
     <div className="settings-section settings-section-card cloud-mcp-policy">
       <div className="settings-section-title">MCP servers in your cloud</div>
@@ -154,8 +198,8 @@ export function CloudMcpPolicyPanel({
               role="switch"
               aria-checked={server.enabled}
               aria-label={`${server.name} on in your cloud`}
-              disabled={busy}
-              onClick={() => onChange({ serverId: server.id, enabled: !server.enabled })}
+              disabled={locked}
+              onClick={() => onRequest({ serverId: server.id, enabled: !server.enabled })}
             >
               <span className="settings-switch-knob" />
             </button>
@@ -167,35 +211,15 @@ export function CloudMcpPolicyPanel({
             <select
               id={`mcp-tools-${server.id}`}
               value={server.tools.mode}
-              disabled={busy || !server.enabled || widening !== null}
-              onChange={(e) => pickMode(server, e.target.value as McpToolList['mode'])}
+              disabled={locked || !server.enabled}
+              onChange={(e) => onRequest(toolModeChange(server, e.target.value as McpToolList['mode']))}
             >
               <option value="all">All tools</option>
               <option value="allow">Only the checked tools</option>
               <option value="deny">All but the checked tools</option>
             </select>
           </div>
-          {widening?.serverId === server.id ? (
-            <div className="cloud-mcp-widen" role="alert">
-              <p className="settings-hint">This allows {widening.widens.join(', ')}.</p>
-              <div className="settings-actions">
-                <button type="button" onClick={() => setWidening(null)}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={busy}
-                  onClick={() => {
-                    onChange(widening.change);
-                    setWidening(null);
-                  }}
-                >
-                  Allow them
-                </button>
-              </div>
-            </div>
-          ) : null}
+          {prompt?.serverId === server.id ? confirm : null}
           {server.listed.length === 0 ? (
             <p className="settings-hint">Its tools show here after an agent in a cloud workspace lists them.</p>
           ) : (
@@ -209,10 +233,10 @@ export function CloudMcpPolicyPanel({
                       <input
                         type="checkbox"
                         checked={server.tools.mode === 'all' ? true : checked}
-                        disabled={busy || server.tools.mode === 'all' || !server.enabled}
+                        disabled={locked || server.tools.mode === 'all' || !server.enabled}
                         onChange={(e) => {
                           const change = toolCheckChange(server, tool.name, e.target.checked);
-                          if (change) onChange(change);
+                          if (change) onRequest(change);
                         }}
                       />
                       <span>{tool.name}</span>
@@ -221,8 +245,8 @@ export function CloudMcpPolicyPanel({
                     <select
                       aria-label={`When ${tool.name} is called`}
                       value={mark}
-                      disabled={busy || !server.enabled}
-                      onChange={(e) => onChange(markChange(server, tool.name, e.target.value === '' ? null : (e.target.value as McpToolMark)))}
+                      disabled={locked || !server.enabled}
+                      onChange={(e) => onRequest(markChange(server, tool.name, e.target.value === '' ? null : (e.target.value as McpToolMark)))}
                     >
                       <option value="">Follow the server’s hint</option>
                       <option value="destructive">Changes data: ask</option>
@@ -246,8 +270,8 @@ export function CloudMcpPolicyPanel({
               <select
                 id={`mcp-write-${project}`}
                 value={view.projects[project] ?? 'ask'}
-                disabled={busy}
-                onChange={(e) => onChange({ project, mcpWrite: e.target.value as McpWriteMode })}
+                disabled={locked}
+                onChange={(e) => onRequest({ project, mcpWrite: e.target.value as McpWriteMode })}
               >
                 {(Object.keys(MODE_TEXT) as McpWriteMode[]).map((m) => (
                   <option key={m} value={m}>
@@ -257,6 +281,7 @@ export function CloudMcpPolicyPanel({
               </select>
             </div>
           ))}
+          {prompt && prompt.serverId === null ? confirm : null}
         </>
       ) : null}
       {message ? <p className="settings-hint">{message}</p> : null}
@@ -264,12 +289,13 @@ export function CloudMcpPolicyPanel({
   );
 }
 
-/** Loads the policy from the cloud host and sends each change; the controls stay locked until the reload after it lands. */
+/** Loads the policy from the cloud host and sends each change with its confirmation; locked until the reload after it lands. */
 export function CloudMcpPolicy() {
   const status = useCloudStatus();
   const [view, setView] = useState<CloudMcpPolicyView | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState<PolicyPrompt | null>(null);
   const inFlight = useRef(false);
   const load = useCallback(async () => {
     const next = await window.sideboard.getCloudMcpPolicy?.();
@@ -278,8 +304,29 @@ export function CloudMcpPolicy() {
   useEffect(() => {
     if (status?.online && !status.hold) void load();
   }, [status?.online, status?.hold, load]);
+  // Whenever the policy changes, an open confirmation is recomputed against it, or closed.
+  useEffect(() => {
+    if (!view || !prompt) return;
+    const next = reconcilePrompt(prompt, view);
+    if (next === prompt) return;
+    setPrompt(next);
+    if (!next) setMessage('Policy changed, review again.');
+  }, [view, prompt]);
   if (!view) return null;
-  const onChange = (change: CloudMcpPolicyChange) =>
-    void applyPolicyChange(change, { inFlight, setBusy, setMessage, send: (c) => window.sideboard.setCloudMcpPolicy(c), reload: load });
-  return <CloudMcpPolicyPanel view={view} busy={busy} message={message} onChange={onChange} />;
+  const apply = (p: PolicyPrompt) =>
+    void applyPolicyChange(p, { inFlight, setBusy, setMessage, send: (c, confirmed) => window.sideboard.setCloudMcpPolicy(c, confirmed), reload: load });
+  return (
+    <CloudMcpPolicyPanel
+      view={view}
+      busy={busy}
+      message={message}
+      prompt={prompt}
+      onRequest={(change) => requestPolicyChange(view, change, { openPrompt: setPrompt, apply })}
+      onConfirm={() => {
+        if (prompt) apply(prompt);
+        setPrompt(null);
+      }}
+      onCancel={() => setPrompt(null)}
+    />
+  );
 }

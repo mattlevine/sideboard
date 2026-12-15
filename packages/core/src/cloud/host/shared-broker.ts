@@ -6,7 +6,7 @@ import { mcpDestination } from '../../integrations/mcp-server-fetch.js';
 import type { McpServerOAuthSecrets } from '../../store/mcp-servers-oauth.js';
 import type { McpServerRecord, ResolvedMcpServer } from '../../store/mcp-servers.js';
 import type { ApprovalPayload } from '../approvals.js';
-import { CLOUD_MCP_WRITE_DEFAULT, mcpArgsSha256, summarizeArgs, toolDestructive, toolListed, type CloudMcpPolicyView, type McpGrantSecrets } from '../mcp-item.js';
+import { CLOUD_MCP_WRITE_DEFAULT, cloudMcpPolicyVersion, mcpArgsSha256, summarizeArgs, toolDestructive, toolListed, type CloudMcpPolicyView, type McpGrantSecrets } from '../mcp-item.js';
 import type { CloudHost } from './cloud-host.js';
 import { deniedResponse } from './host-admission.js';
 import { raiseCard, resolveCard, type CardSpec } from './host-journal-ops.js';
@@ -298,7 +298,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
   /** Settings → Cloud's view of the broker's policy (a `status` field). */
   policyView(): CloudMcpPolicyView {
     const policy = this.backend.policy();
-    return {
+    const view: Omit<CloudMcpPolicyView, 'version'> = {
       servers: this.backend.list().map((s) => ({
         id: s.id,
         name: s.name,
@@ -310,6 +310,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
       })),
       projects: { ...policy.projects },
     };
+    return { ...view, version: cloudMcpPolicyVersion(view) };
   }
 
   /** A card answer the owner check accepted and committed (host-op-ops.ts). */

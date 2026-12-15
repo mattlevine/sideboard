@@ -12,9 +12,11 @@ import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
 import { readStackConfig } from './stack-config.js';
 import { pairingCode } from './keys.js';
-import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpRef, cloudMcpServers, forgetCloudMcpGrant, needsCloudGrant, prepareCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
+import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpRef, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant, resolveCloudMcpRef } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
-import { SerialSync, syncUntilSettled } from './serial-sync.js';
+import type { PolicyConfirmation } from './mcp-policy-widen.js';
+import { SerialSync, settlePushes, syncUntilSettled } from './serial-sync.js';
+import { readPushed, recordPushed, type Pushed } from './mac-pushed.js';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from './client/mcp-asks.js';
 
 /**
@@ -83,13 +85,6 @@ export type MacCloudStatus = {
   asks: CloudMcpAsk[];
 };
 
-/**
- * What this Mac pushed: the version and the local revision it came from. Never
- * a value, nor a hash of one (T12k). `localRevision` is the exact reference
- * recorded (an MCP push's includes its one-off grant part), so the reply and
- * the outbox event record it once.
- */
-type Pushed = Record<string, { version: number; revision: string; localRevision?: string }>;
 
 /** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
 const WATCH_MS = 1000;
@@ -171,7 +166,7 @@ export class MacCloudAgent {
 
   /** Settings → Cloud (S3, preview only): the MCP policy, and one change to it. */
   mcpPolicy = () => readCloudMcpPolicy(this.client);
-  setMcpPolicy = (change: CloudMcpPolicyChange) => changeCloudMcpPolicy(this.client, change);
+  setMcpPolicy = (change: CloudMcpPolicyChange, confirmed?: PolicyConfirmation | null) => changeCloudMcpPolicy(this.client, change, confirmed);
 
   /** The person's Allow or Deny for an `mcp-write` ask, signed with this Mac's key (§4). */
   async answerAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {
@@ -240,6 +235,7 @@ export class MacCloudAgent {
         // A push the outbox finished, here or in the replay after a restart: record what the host stored.
         if (event.kind === 'op' && event.op.kind === 'push' && event.done.view === 'applied') {
           this.recordPushed((event.op.payload.refs ?? []) as SecretRef[], (event.done.outcome?.stored ?? []) as string[]);
+          this.serial.kick();
         }
         if (event.kind === 'host-key-mismatch') {
           this.mismatch = true;
@@ -251,7 +247,7 @@ export class MacCloudAgent {
       },
     });
     this.asks.start();
-    this.unwatchMcp ??= watchCloudMcpServers(() => void this.syncSecrets().catch(() => undefined));
+    this.unwatchMcp ??= watchCloudMcpServers(this.resync);
     try {
       await this.client.connect();
       if (owner) {
@@ -294,6 +290,7 @@ export class MacCloudAgent {
 
   stop(): void {
     this.asks.stop();
+    this.serial.stop();
     this.unwatchMcp?.();
     this.unwatchMcp = null;
     if (this.watch) clearInterval(this.watch);
@@ -341,14 +338,12 @@ export class MacCloudAgent {
   async addToCloud(ids: string[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
     if (!this.client?.role) throw new Error('Your cloud host is not connected.');
     await this.prepareMcp(ids);
-    const result = await this.serial.run(() => this.pushRefs(this.refs(ids, this.pushedState())));
+    const result = await this.serial.run(() => this.pushRefs(() => this.refs(ids, this.pushedState())));
     this.changed();
     return { stored: result.stored, refused: result.refused, ...(result.queued ? { queued: result.queued } : {}) };
   }
 
-  pushedState(): Pushed {
-    return (readMacCloudState(this.dir).stack?.pushed ?? {}) as Pushed;
-  }
+  pushedState = (): Pushed => readPushed(this.dir);
 
   /** References to the marked items whose local revision changed since their last push. */
   private refs(ids: string[], pushed: Pushed): SecretRef[] {
@@ -371,20 +366,7 @@ export class MacCloudAgent {
     return out;
   }
 
-  private recordPushed(refs: SecretRef[], stored: string[]): void {
-    updateMacCloudState((s) => {
-      const pushed = { ...((s.stack?.pushed ?? {}) as Pushed) };
-      // Idempotent by revision: the same push may be recorded from its reply and from its event.
-      for (const ref of refs) {
-        // An MCP server is recorded without its grant part: the Mac forgets the cloud's grant once stored.
-        const revision = ref.itemId.startsWith('mcp:') ? steadyMcpRevision(ref.localRevision) : ref.localRevision;
-        if (!stored.includes(ref.itemId) || (pushed[ref.itemId]?.localRevision ?? pushed[ref.itemId]?.revision) === ref.localRevision) continue;
-        pushed[ref.itemId] = { version: (pushed[ref.itemId]?.version ?? 0) + 1, revision, localRevision: ref.localRevision };
-      }
-      return { ...s, stack: { ...(s.stack ?? {}), pushed } };
-    }, this.dir);
-    for (const ref of refs) if (ref.itemId.startsWith('mcp:') && stored.includes(ref.itemId)) forgetCloudMcpGrant(ref, this.dir);
-  }
+  private recordPushed = (refs: SecretRef[], stored: string[]) => recordPushed(refs, stored, this.dir);
 
   /** Approve your cloud host: refused unless the key comparison matched. */
   async approve(ids: string[]): Promise<{ ok: boolean; message: string }> {
@@ -415,18 +397,23 @@ export class MacCloudAgent {
 
   /** Versioned sync: marked items whose value changed go up with the next version, one push at a time, until settled. */
   syncSecrets = (): Promise<string[]> => this.serial.run(() => syncUntilSettled(() => this.syncOnce()));
+  private readonly resync = () => void this.syncSecrets().catch(() => undefined);
 
   private async syncOnce(): Promise<string[]> {
     if (!this.client?.role || this.client.hold) return [];
-    const pushed = this.pushedState();
-    return (await this.pushRefs(this.refs(Object.keys(pushed), pushed))).stored;
+    return (await this.pushRefs(() => this.refs(Object.keys(this.pushedState()), this.pushedState()))).stored;
   }
 
-  private async pushRefs(refs: SecretRef[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
-    if (refs.length === 0) return { stored: [], refused: [] };
-    const done = await pushSecrets(this.client!, { refs }, this.opts.opTimeoutMs ? { timeoutMs: this.opts.opTimeoutMs } : {});
-    this.recordPushed(refs, done.stored);
-    return done;
+  /** Third review of #600: refs are read, and a version assigned, only once every earlier push is settled with the host. */
+  private async pushRefs(read: () => SecretRef[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
+    const settled = await settlePushes(this.client!, this.opts.opTimeoutMs);
+    const pending = this.client!.state.ops.find((o) => o.op.kind === 'push')?.op.opId;
+    const refs = settled ? read() : [];
+    const done = refs.length ? await pushSecrets(this.client!, { refs }, this.opts.opTimeoutMs ? { timeoutMs: this.opts.opTimeoutMs } : {}) : null;
+    if (done) this.recordPushed(refs, done.stored);
+    if (!settled || done?.queued) this.serial.retryLater(this.resync);
+    else this.serial.settled();
+    return done ?? { stored: [], refused: [], ...(settled ? {} : { queued: pending ?? 'unsettled' }) };
   }
 
   /** The owner signs a phone onto the client list (§2.3). The phone gets the host key and the bootstrap anchor. */

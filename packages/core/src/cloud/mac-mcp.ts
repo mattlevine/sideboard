@@ -8,6 +8,7 @@ import type { PushItem } from './client/client-flows.js';
 import type { SecretRef } from './client/client-state.js';
 import { mcpItemId, parseCloudMcpPolicyChange, type CloudMcpPolicyChange, type CloudMcpPolicyView, type CloudMcpServerValue, type McpGrantSecrets } from './mcp-item.js';
 import { setMcpPolicy } from './client/client-flows.js';
+import { policyConfirmationMatches, type PolicyConfirmation } from './mcp-policy-widen.js';
 import type { CloudClient } from './client/cloud-client.js';
 
 /**
@@ -174,13 +175,33 @@ export async function readCloudMcpPolicy(client: CloudClient | null): Promise<Cl
   return (status.mcp as CloudMcpPolicyView | undefined) ?? null;
 }
 
-/** Settings → Cloud: one policy change, as an operation with a receipt (`setMcpPolicy`). */
-export async function changeCloudMcpPolicy(client: CloudClient | null, change: CloudMcpPolicyChange): Promise<{ ok: boolean; message: string }> {
+/** What Settings → Cloud shows when a change was reviewed against a policy that has moved since. */
+export const POLICY_CHANGED = 'Policy changed, review again.';
+
+/**
+ * Settings → Cloud: one policy change, as an operation with a receipt
+ * (`setMcpPolicy`). Checked here, in the main process, not in the renderer
+ * (third review of #600): this reads the host's current policy, computes what
+ * the change would newly allow, and sends it only when `confirmed` names
+ * exactly that list against exactly that policy version. The operation
+ * carries the version as its `base`, so the host refuses it if the policy
+ * moved before it landed.
+ */
+export async function changeCloudMcpPolicy(
+  client: CloudClient | null,
+  change: CloudMcpPolicyChange,
+  confirmed?: PolicyConfirmation | null,
+): Promise<{ ok: boolean; message: string; review?: true }> {
   if (!cloudMcpPreviewOn()) return { ok: false, message: 'Cloud workspaces are a preview that is not turned on.' };
   if (!client?.role) return { ok: false, message: 'Your cloud host is not connected.' };
-  if (!parseCloudMcpPolicyChange(change)) return { ok: false, message: 'That change is not valid.' };
-  const done = await setMcpPolicy(client, change);
+  const parsed = parseCloudMcpPolicyChange(change);
+  if (!parsed || parsed.base !== undefined) return { ok: false, message: 'That change is not valid.' };
+  const view = await readCloudMcpPolicy(client).catch(() => null);
+  if (!view) return { ok: false, message: 'Your cloud host did not answer. Try again.' };
+  if (!policyConfirmationMatches(view, parsed, confirmed)) return { ok: false, message: POLICY_CHANGED, review: true };
+  const done = await setMcpPolicy(client, { ...parsed, base: view.version });
   if (done.view === 'applied') return { ok: true, message: 'Saved.' };
   if (done.view === 'queued') return { ok: false, message: 'Not sent yet; it goes when your cloud host is back.' };
+  if (done.reason === 'policy changed, review again') return { ok: false, message: POLICY_CHANGED, review: true };
   return { ok: false, message: `Your cloud host refused it (${done.reason ?? done.view}).` };
 }

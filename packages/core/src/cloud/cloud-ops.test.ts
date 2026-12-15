@@ -30,11 +30,13 @@ describe('receipts, the outbox and approvals (§19.1 R2)', () => {
   let mitm: MitmRelay;
   let blocked = false;
   let dropReplies = 0;
+  let delayReplies = 0;
   afterEach(async () => {
     await mitm?.close();
     await stack?.close();
     blocked = false;
     dropReplies = 0;
+    delayReplies = 0;
   });
 
   async function setup(clock: { skew: number } = { skew: 0 }) {
@@ -43,9 +45,13 @@ describe('receipts, the outbox and approvals (§19.1 R2)', () => {
     await until(() => stack.host.relayMerged, 5000, 'merged');
     mitm = new MitmRelay(stack.relayUrl);
     await mitm.start();
-    mitm.rules = [({ dir, msg }) => {
+    mitm.rules = [({ dir, msg, conn, text }) => {
       if (msg.type !== 'cloud_frame') return;
       if (dir === 'up' && blocked) return 'drop';
+      if (dir === 'down' && delayReplies > 0) {
+        setTimeout(() => conn.send('down', text), delayReplies);
+        return 'drop';
+      }
       if (dir === 'down' && dropReplies > 0) {
         dropReplies--;
         return 'drop';
@@ -82,6 +88,20 @@ describe('receipts, the outbox and approvals (§19.1 R2)', () => {
     const reused = await mac.request({ type: 'op', opId, kind: 'push', target: 'host', principal, payload: other, fp: opFingerprint({ kind: 'push', target: 'host', principal, payload: other }), createdAt: Date.now() }, ['op-result']);
     expect(reused).toMatchObject({ state: 'refused', outcome: { reason: 'opId-reused' } });
     expect(stack.host.store.vault().items.map((i) => i.id)).toEqual(['A']);
+  });
+
+  it('matches a late reply to its own operation by opId, never to the request waiting now (third review of #600, #1)', async () => {
+    const { mac } = await setup();
+    delayReplies = 1500;
+    // Past its 1 s wait: unknown, still queued.
+    const first = await pushSecrets(mac, [item('L1')], { timeoutMs: 1000 });
+    expect(first.queued).toBeTruthy();
+    // The next push is waiting when the first one's reply arrives.
+    const second = await pushSecrets(mac, [item('L2')], { timeoutMs: 4000 });
+    expect(second).toMatchObject({ view: 'applied', stored: ['L2'] });
+    // The late reply finished its own operation.
+    expect(mac.state.opsDone.find((d) => d.opId === first.queued)).toMatchObject({ view: 'applied', outcome: { stored: ['L1'] } });
+    expect(mac.state.ops).toEqual([]);
   });
 
   it('answers a retry after a crash between commit and reply from the receipt, and op-status from the named owner (check 28)', async () => {

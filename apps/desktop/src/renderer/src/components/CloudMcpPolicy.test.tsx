@@ -2,7 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { CloudMcpPolicyView } from '@sideboard-ai/core';
-import { applyPolicyChange, CloudMcpPolicyPanel, LATER_TOOLS, markChange, policyProjects, toolCheckChange, toolModeChange } from './CloudMcpPolicy';
+import { cloudMcpPolicyWidens } from '@sideboard/mcp-policy-widen';
+import {
+  applyPolicyChange,
+  CloudMcpPolicyPanel,
+  markChange,
+  planChange,
+  policyProjects,
+  reconcilePrompt,
+  requestPolicyChange,
+  toolCheckChange,
+  toolModeChange,
+  type PolicyPrompt,
+} from './CloudMcpPolicy';
 
 const view: CloudMcpPolicyView = {
   servers: [
@@ -22,11 +34,17 @@ const view: CloudMcpPolicyView = {
     { id: 'srv-b', name: 'docs', project: '', enabled: false, tools: { mode: 'all' }, marks: {}, listed: [] },
   ],
   projects: { '/repos/alpha': 'never' },
+  version: 'v1',
 };
+
+const panel = (props: Partial<Parameters<typeof CloudMcpPolicyPanel>[0]> = {}) =>
+  renderToStaticMarkup(
+    createElement(CloudMcpPolicyPanel, { view, busy: false, message: null, prompt: null, onRequest: () => {}, onConfirm: () => {}, onCancel: () => {}, ...props }),
+  );
 
 describe('Settings → Cloud → MCP servers in your cloud (S3, second review #5)', () => {
   it('shows each server’s switch, tool list, listed tools with their hints and marks, and each project’s mode', () => {
-    const html = renderToStaticMarkup(createElement(CloudMcpPolicyPanel, { view, busy: false, message: null, onChange: () => {} }));
+    const html = panel();
     expect(html).toContain('MCP servers in your cloud');
     expect(html).toContain('aria-label="issues on in your cloud"');
     expect(html).toMatch(/role="switch" aria-checked="true" aria-label="issues on in your cloud"/);
@@ -52,27 +70,61 @@ describe('Settings → Cloud → MCP servers in your cloud (S3, second review #5
 
   it('keeps today’s permissions across a mode change: a denied tool stays out of the allow list (follow-up review, 5a)', () => {
     const denying = view.servers[0]!; // deny [delete_issue]
-    expect(toolModeChange(denying, 'allow')).toEqual({ change: { serverId: 'srv-a', tools: { mode: 'allow', tools: ['list_issues', 'close_issue'] } }, widens: [] });
+    expect(toolModeChange(denying, 'allow')).toEqual({ serverId: 'srv-a', tools: { mode: 'allow', tools: ['list_issues', 'close_issue'] } });
     const allowing = { ...denying, tools: { mode: 'allow' as const, tools: ['list_issues'] } };
-    // Back to deny: the same listed tools stay out; tools the server adds later would come in, which is named.
-    expect(toolModeChange(allowing, 'deny')).toEqual({ change: { serverId: 'srv-a', tools: { mode: 'deny', tools: ['close_issue', 'delete_issue'] } }, widens: [LATER_TOOLS] });
-    // To "all": what it widens, by name.
-    expect(toolModeChange(denying, 'all').widens).toEqual(['delete_issue']);
-    expect(toolModeChange(allowing, 'all').widens).toEqual(['close_issue', 'delete_issue', LATER_TOOLS]);
-    // Narrowing needs no confirmation.
+    expect(toolModeChange(allowing, 'deny')).toEqual({ serverId: 'srv-a', tools: { mode: 'deny', tools: ['close_issue', 'delete_issue'] } });
     const open = { ...denying, tools: { mode: 'all' as const } };
-    expect(toolModeChange(open, 'allow').widens).toEqual([]);
-    expect(toolModeChange(open, 'deny')).toEqual({ change: { serverId: 'srv-a', tools: { mode: 'deny', tools: [] } }, widens: [] });
+    expect(toolModeChange(open, 'deny')).toEqual({ serverId: 'srv-a', tools: { mode: 'deny', tools: [] } });
   });
 
-  it('asks before a widening, naming what it allows (follow-up review, 5a)', () => {
-    const { change, widens } = toolModeChange(view.servers[0]!, 'all');
-    const html = renderToStaticMarkup(
-      createElement(CloudMcpPolicyPanel, { view, busy: false, message: null, onChange: () => {}, confirming: { serverId: 'srv-a', change, widens } }),
-    );
-    expect(html).toContain('This allows delete_issue.');
+  it('names exactly what a change newly allows, with the same function main checks against (third review, #2)', () => {
+    const allowing: CloudMcpPolicyView = { ...view, servers: [{ ...view.servers[0]!, tools: { mode: 'allow', tools: ['list_issues'] } }, view.servers[1]!] };
+    expect(cloudMcpPolicyWidens(view, toolModeChange(view.servers[0]!, 'all'))).toEqual(['delete_issue on issues']);
+    expect(cloudMcpPolicyWidens(allowing, toolModeChange(allowing.servers[0]!, 'all'))).toEqual(['close_issue on issues', 'delete_issue on issues', 'any tool issues adds later']);
+    expect(cloudMcpPolicyWidens(allowing, toolModeChange(allowing.servers[0]!, 'deny'))).toEqual(['any tool issues adds later']);
+    expect(cloudMcpPolicyWidens(view, { serverId: 'srv-b', enabled: true })).toEqual(['any tool docs adds later']);
+    expect(cloudMcpPolicyWidens(view, markChange(view.servers[0]!, 'close_issue', 'safe'))).toEqual(['close_issue on issues without asking']);
+    expect(cloudMcpPolicyWidens(view, { project: '/repos/alpha', mcpWrite: 'ask' })).toEqual(['tools that change data in alpha, after asking']);
+    // Narrowing widens nothing.
+    expect(cloudMcpPolicyWidens(view, toolModeChange(view.servers[0]!, 'allow'))).toEqual([]);
+    expect(cloudMcpPolicyWidens(view, toolCheckChange(view.servers[0]!, 'close_issue', true)!)).toEqual([]);
+    expect(cloudMcpPolicyWidens(view, { serverId: 'srv-a', enabled: false })).toEqual([]);
+  });
+
+  it('never sends a widening without the person’s Allow; everything else goes with an empty confirmation (third review, #2)', () => {
+    const opened: PolicyPrompt[] = [];
+    const sent: PolicyPrompt[] = [];
+    const deps = { openPrompt: (p: PolicyPrompt) => opened.push(p), apply: (p: PolicyPrompt) => sent.push(p) };
+    requestPolicyChange(view, toolModeChange(view.servers[0]!, 'all'), deps);
+    expect(sent).toEqual([]);
+    expect(opened).toEqual([{ serverId: 'srv-a', change: { serverId: 'srv-a', tools: { mode: 'all' } }, confirmed: { base: 'v1', widens: ['delete_issue on issues'] } }]);
+    requestPolicyChange(view, { project: '/repos/alpha', mcpWrite: 'allow' }, deps);
+    expect(sent).toEqual([]);
+    expect(opened[1]).toMatchObject({ serverId: null, confirmed: { widens: ['tools that change data in alpha, without asking'] } });
+    requestPolicyChange(view, toolCheckChange(view.servers[0]!, 'close_issue', true)!, deps);
+    expect(sent).toEqual([{ serverId: 'srv-a', change: { serverId: 'srv-a', tools: { mode: 'deny', tools: ['delete_issue', 'close_issue'] } }, confirmed: { base: 'v1', widens: [] } }]);
+    expect(opened).toHaveLength(2);
+  });
+
+  it('closes an open confirmation when the policy changes what it would widen, and keeps it when it doesn’t (third review, #2)', () => {
+    const prompt = (planChange(view, toolModeChange(view.servers[0]!, 'all')) as { confirm: PolicyPrompt }).confirm;
+    // The person denied close_issue meanwhile: Allow would now restore both, so the prompt naming one closes.
+    const denied: CloudMcpPolicyView = { ...view, version: 'v2', servers: [{ ...view.servers[0]!, tools: { mode: 'deny', tools: ['delete_issue', 'close_issue'] } }, view.servers[1]!] };
+    expect(reconcilePrompt(prompt, denied)).toBeNull();
+    // Another project's mode changed: the widening is the same, so the prompt stays, on the new version.
+    const other: CloudMcpPolicyView = { ...view, version: 'v3', projects: { ...view.projects, '/repos/beta': 'never' } };
+    expect(reconcilePrompt(prompt, other)).toEqual({ ...prompt, confirmed: { base: 'v3', widens: ['delete_issue on issues'] } });
+    expect(reconcilePrompt(prompt, view)).toBe(prompt);
+  });
+
+  it('asks before a widening, naming what it allows, with every control locked meanwhile (follow-up review, 5a)', () => {
+    const prompt = (planChange(view, toolModeChange(view.servers[0]!, 'all')) as { confirm: PolicyPrompt }).confirm;
+    const html = panel({ prompt });
+    expect(html).toContain('This allows delete_issue on issues.');
     expect(html).toContain('>Allow them<');
     expect(html).toContain('>Cancel<');
+    expect(html).toMatch(/aria-label="issues on in your cloud" disabled=""/);
+    expect(html).toMatch(/id="mcp-write-\/repos\/alpha" disabled=""/);
   });
 
   it('keeps the controls locked until the reload after a change lands, and drops an edit made meanwhile (follow-up review, 5b)', async () => {
@@ -84,14 +136,15 @@ describe('Settings → Cloud → MCP servers in your cloud (S3, second review #5
       inFlight,
       setBusy: (b: boolean) => events.push(`busy:${b}`),
       setMessage: () => {},
-      send: async (c: unknown) => (events.push(`send:${JSON.stringify(c)}`), { ok: true, message: 'Saved.' }),
+      send: async (c: unknown, confirmed: unknown) => (events.push(`send:${JSON.stringify(c)}:${JSON.stringify(confirmed)}`), { ok: true, message: 'Saved.' }),
       reload: () => (events.push('reload'), reloaded),
     };
-    const first = applyPolicyChange({ serverId: 'srv-a', tools: { mode: 'deny', tools: ['a', 'b'] } }, deps);
+    const one = (tools: string[]): PolicyPrompt => ({ serverId: 'srv-a', change: { serverId: 'srv-a', tools: { mode: 'deny', tools } }, confirmed: { base: 'v1', widens: [] } });
+    const first = applyPolicyChange(one(['a', 'b']), deps);
     await new Promise((r) => setTimeout(r, 10));
     // A second checkbox edit while the first has not reloaded: dropped, and still locked.
-    await applyPolicyChange({ serverId: 'srv-a', tools: { mode: 'deny', tools: ['a'] } }, deps);
-    expect(events).toEqual(['busy:true', 'send:{"serverId":"srv-a","tools":{"mode":"deny","tools":["a","b"]}}', 'reload']);
+    await applyPolicyChange(one(['a']), deps);
+    expect(events).toEqual(['busy:true', 'send:{"serverId":"srv-a","tools":{"mode":"deny","tools":["a","b"]}}:{"base":"v1","widens":[]}', 'reload']);
     landReload();
     await first;
     expect(events.at(-1)).toBe('busy:false');

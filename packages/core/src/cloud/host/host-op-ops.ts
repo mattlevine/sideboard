@@ -124,8 +124,15 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     // S3: a server's switch, tool list and marks, or a project's mcp-write mode, from any of the person's devices.
     const change = parseCloudMcpPolicyChange(payload);
     if (!change) return refuse('invalid mcp-policy');
+    // Third review of #600: a change reviewed against another version of the policy is not applied.
+    if (change.base !== undefined && change.base !== host.mcpBroker.policyView().version) {
+      host.audit('mcp-policy-refused', { client: row.client, opId, reason: 'policy changed' });
+      return refuse('policy changed, review again');
+    }
+    const effect = { ...change };
+    delete effect.base;
     const vault = host.store.vault();
-    const policy = applyCloudMcpPolicyChange(vault.mcp?.policy ?? { servers: {}, projects: {} }, change);
+    const policy = applyCloudMcpPolicyChange(vault.mcp?.policy ?? { servers: {}, projects: {} }, effect);
     const receipt: Receipt = { opId, fp, owner: 'host', state: 'applied', outcome: {}, at };
     // The effect and its receipt are one sealed write; the broker re-reads and closes what it withdrew.
     host.store.saveVault({ ...vault, mcp: { ...vault.mcp, policy }, receipts: { ...fresh(host, vault.receipts), [opId]: receipt } });

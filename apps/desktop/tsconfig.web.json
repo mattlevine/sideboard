@@ -44,6 +44,7 @@
       "@sideboard/listener-batch-window": ["../../packages/core/src/listeners/batch-window.ts"],
       "@sideboard/orchestrator-ancestor": ["../../packages/core/src/orchestrator/orchestrator-ancestor.ts"],
       "@sideboard/tool-images": ["../../packages/core/src/agents/tool-images.ts"],
+      "@sideboard/mcp-policy-widen": ["../../packages/core/src/cloud/mcp-policy-widen.ts"],
       "@brightsy/ui-context": ["./node_modules/@brightsy/ui/src/context/UIComponentsContext.tsx"]
     }
   },

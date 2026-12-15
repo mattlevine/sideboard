@@ -1,4 +1,5 @@
 import type { CloudMcpPolicyChange, CloudMcpPolicyView } from '../cloud/mcp-item.js';
+import type { PolicyConfirmation } from '../cloud/mcp-policy-widen.js';
 import type { RemoteAccountMac } from '../relay/account-login.js';
 import type { CloudHostRow } from '../relay/cloud-protocol.js';
 import type { CloudCandidate, CloudStackView, MacCloudStatus } from '../cloud/mac-agent.js';
@@ -23,7 +24,8 @@ export interface RemoteAccountIpc {
   answerCloudAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }>;
   /** S3, preview only: Settings → Cloud's MCP policy (servers, tool lists, marks, project modes), and one change to it. */
   getCloudMcpPolicy(): Promise<CloudMcpPolicyView | null>;
-  setCloudMcpPolicy(change: CloudMcpPolicyChange): Promise<{ ok: boolean; message: string }>;
+  /** Applied only when `confirmed` names exactly what the change widens against the host's current policy version (checked in main). */
+  setCloudMcpPolicy(change: CloudMcpPolicyChange, confirmed: PolicyConfirmation): Promise<{ ok: boolean; message: string; review?: true }>;
   /** Phones and Macs on the cloud host's client list, with Remove for a lost one. */
   listCloudClients(): Promise<{ publicKey: string; label: string; owner: boolean; removed: boolean }[]>;
   removeCloudClient(publicKey: string): Promise<void>;
