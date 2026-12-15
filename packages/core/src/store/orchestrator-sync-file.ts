@@ -32,6 +32,15 @@ export type SyncEvent = {
       /** The chat was waiting on the person's answer when they wrote. */
       answered?: boolean;
     }
+  | {
+      /**
+       * A cloud workspace's structured fact (self-hosted-cloud.md §17.3, T11i):
+       * `chatId` is the workspace id, `id` the source event id. Never a title,
+       * a reply or a question's text.
+       */
+      kind: 'cloud';
+      fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person';
+    }
 );
 
 export type OrchestratorSyncState = {

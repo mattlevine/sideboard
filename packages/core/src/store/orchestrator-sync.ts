@@ -98,3 +98,27 @@ export function recordTurnSyncEvent(input: {
     return null;
   }
 }
+
+/**
+ * Cloud workspace facts for the Lead's next digest (self-hosted-cloud.md §17.3,
+ * §18.3), each once by its source event id, however often a page is applied.
+ * Never throws; returns how many were new.
+ */
+export function recordCloudSyncEvents(
+  orchestratorId: string,
+  facts: { id: string; workspaceId: string; fact: Extract<import('./orchestrator-sync-file.js').SyncEvent, { kind: 'cloud' }>['fact'] }[],
+  now: () => string = () => new Date().toISOString(),
+): number {
+  let added = 0;
+  try {
+    updateOrchestratorSync(orchestratorId, (s) => {
+      const have = new Set(s.events.map((e) => e.id));
+      const fresh = facts.filter((f) => !have.has(f.id)).map((f) => ({ id: f.id, at: now(), chatId: f.workspaceId, kind: 'cloud' as const, fact: f.fact }));
+      added = fresh.length;
+      return { ...s, events: [...s.events, ...fresh] };
+    });
+  } catch (err) {
+    console.warn('[sideboard] could not record cloud facts for the Lead', err);
+  }
+  return added;
+}

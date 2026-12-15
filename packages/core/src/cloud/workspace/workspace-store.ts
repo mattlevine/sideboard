@@ -28,6 +28,9 @@ export type Chat = {
   queue: QueuedSend[];
   createdAt: number;
 };
+/** A question this workspace waits on (§18.4): the first valid answer wins, committed with its receipt. */
+export type WorkspaceAsk = { askId: string; chatId: string; header: string; options: string[]; state: 'open' | 'answered'; answer?: string; by?: string; at: number; answeredAt?: number };
+
 export type WsReceipt = { opId: string; fp: string; owner: string; state: 'accepted' | 'applied' | 'refused' | 'forwarded' | 'unknown'; outcome?: Record<string, unknown>; at: number };
 export type TranscriptLine = { at: number; role: 'user' | 'agent' | 'system'; text: string; turnId?: string };
 
@@ -53,6 +56,7 @@ export class WorkspaceStore {
   private meta: Meta;
   private chats: Record<string, Chat>;
   private receipts: Record<string, WsReceipt>;
+  private asks: Record<string, WorkspaceAsk>;
 
   constructor(
     readonly dir: string,
@@ -66,6 +70,7 @@ export class WorkspaceStore {
     this.meta.generations.push({ wgen: this.wgen, lastSeq: 0 });
     this.saveMeta();
     this.chats = existsSync(join(dir, 'chats.json')) ? (JSON.parse(readFileSync(join(dir, 'chats.json'), 'utf8')) as Record<string, Chat>) : {};
+    this.asks = existsSync(join(dir, 'asks.json')) ? (JSON.parse(readFileSync(join(dir, 'asks.json'), 'utf8')) as Record<string, WorkspaceAsk>) : {};
     this.receipts = existsSync(join(dir, 'receipts.json')) ? (JSON.parse(readFileSync(join(dir, 'receipts.json'), 'utf8')) as Record<string, WsReceipt>) : {};
     // A turn that was running when the machine stopped did not finish.
     for (const chat of Object.values(this.chats)) for (const t of chat.turns) if (t.state === 'running') Object.assign(t, { state: 'stopped', endedAt: this.now() });
@@ -110,6 +115,8 @@ export class WorkspaceStore {
   commit(change: () => { events: [WorkspaceEvent['kind'], Record<string, unknown>][]; receipt?: WsReceipt }): WorkspaceEvent[] {
     const { events, receipt } = change();
     const out = events.map(([k, b]) => this.event(k, b));
+    // The ask's new state before its receipt: a crash between them can never let a second answer commit.
+    writeAtomic(join(this.dir, 'asks.json'), `${JSON.stringify(this.asks)}\n`);
     if (receipt) {
       for (const [id, r] of Object.entries(this.receipts)) if (this.now() - r.at > RECEIPT_TTL_MS) delete this.receipts[id];
       this.receipts[receipt.opId] = receipt;
@@ -117,6 +124,14 @@ export class WorkspaceStore {
     }
     this.saveChats();
     return out;
+  }
+
+  ask(askId: string): WorkspaceAsk | null {
+    return this.asks[askId] ?? null;
+  }
+
+  putAsk(ask: WorkspaceAsk): void {
+    this.asks[ask.askId] = ask;
   }
 
   /** Events after `afterSeq` in generation `wgen` (the cloud host asks for what it never journaled). */

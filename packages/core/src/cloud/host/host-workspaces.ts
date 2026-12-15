@@ -4,6 +4,7 @@ import { ledgerFind } from '../host-ledger.js';
 import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
+import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
@@ -35,6 +36,8 @@ export type WorkspaceDeps = {
   wake?: (workspaceId: string) => Promise<boolean>;
   /** S2b: stop every machine (Lock, budget). Returns how many were stopped. */
   stopAll?: (reason: string) => Promise<number>;
+  /** S2d: the chat records a device keeps before an archive deletes anything (pool-archive.ts). */
+  serveArchive?: (workspaceId: string) => Promise<{ workspaceId: string; records: unknown[]; hash: string } | { error: string }>;
   /** Tests: the preview switch. Default true (§1: preview releases only cloud-only keys). */
   preview?: boolean;
   forwardTimeoutMs?: number;
@@ -74,6 +77,14 @@ export class HostWorkspaces {
       }
     });
     host.controlHandler = (conn) => this.onControl(conn);
+    // S2d: the rows every snapshot carries, rebuilt from the retained journal, then kept with each append.
+    for (const e of host.journal.all()) applyWorkspaceEntry(this.rows, e);
+    host.workspace = {
+      rows: () => Object.values(this.rows),
+      archive: (id) => (this.deps.serveArchive ? this.deps.serveArchive(id) : Promise.resolve({ error: 'this host has no workspace pool' })),
+    };
+    host.machines.onChange = (row, patch) =>
+      this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
     host.workspaceHooks = {
       revoked: (items) => this.onRevoked(items),
       lock: () => this.onLock(),
@@ -93,6 +104,16 @@ export class HostWorkspaces {
 
   /** What one launch on this machine may have. Write-before-deliver for the taint; then the project's cloud-only keys. */
   private readonly mcpEnds = new Map<string, () => void>();
+
+  /** The host's view of every workspace row (workspace-rows.ts), the same reducer clients run. */
+  readonly rows: Record<string, CloudRow> = {};
+
+  /** A host-side fact about a workspace (machine state, title, archive), journaled like the workspace's own events. */
+  journalRow(workspaceId: string, body: Record<string, unknown>, kind: 'row' | 'archived' = 'row'): void {
+    if (kind === 'row' && Object.keys(body).length === 0) return;
+    const entry = this.host.journal.append(kind, { ...body, workspace: workspaceId });
+    applyWorkspaceEntry(this.rows, entry);
+  }
 
   /**
    * The values one launch may have, as of now: the project's (and shared)
@@ -306,7 +327,8 @@ export class HostWorkspaces {
         this.refuse(conn, 'event body too large', { id: e.id });
         continue;
       }
-      host.journal.append(e.kind, { ...body, workspace: ws }, e.id);
+      const entry = host.journal.append(e.kind, { ...body, workspace: ws }, e.id);
+      applyWorkspaceEntry(this.rows, entry);
       if (e.kind === 'row' && typeof body.title === 'string') host.machines.update(ws, { title: String(body.title).slice(0, 200) });
       host.machines.update(ws, { lastActivity: host.now() });
     }

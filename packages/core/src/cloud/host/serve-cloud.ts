@@ -5,6 +5,7 @@ import { WorkspacePoolManager, type PoolConfig, type PoolLimits } from './host-p
 import { FlyHttp } from '../fly/fly-http.js';
 import { isWorkspaceSize, type WorkspaceFlyApi } from '../fly/fly-workspaces.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
+import { ADOPT_ENV, parseAdoptEnv } from './pool-adopt.js';
 
 /**
  * `sideboard serve --cloud`: the cloud host process (docs/system/self-hosted-cloud.md
@@ -24,6 +25,7 @@ import { ROUTER_PORT } from '../workspace/wire.js';
  * S2b (set by `deploy` once the workspaces app exists):
  *   SIDEBOARD_CLOUD_FLY_TOKEN      the workspaces-app deploy token (a Fly secret on the host app only)
  *   SIDEBOARD_CLOUD_WORKSPACES     JSON PoolConfig without secrets: app, region, image digest, size, limits
+ *   SIDEBOARD_CLOUD_ADOPT          JSON adoption list after deploy --recover (pool-adopt.ts): machine ids and token hashes only
  * With both, the host listens on 8791 (the router) and runs the pool; without them it keeps S1's no-listener posture.
  *
  * Every secret is read once and removed from `process.env`.
@@ -105,6 +107,7 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
   const testCrash = env.SIDEBOARD_CLOUD_TEST_HOOKS === '1' ? (env.SIDEBOARD_CLOUD_TEST_CRASH?.trim() as CrashPoint | undefined) : undefined;
   const flyToken = env.SIDEBOARD_CLOUD_FLY_TOKEN?.trim() || undefined;
   const workspacesEnv = parseWorkspacesEnv(env.SIDEBOARD_CLOUD_WORKSPACES);
+  const adopt = parseAdoptEnv(env[ADOPT_ENV]);
   for (const key of SECRET_ENV) delete env[key];
   for (const k of keys) delete env[k.name];
 
@@ -128,7 +131,7 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
   let workspaces: HostWorkspaces | null = null;
   if (flyToken && workspacesEnv && !host.locked) {
     workspaces = new HostWorkspaces(host);
-    pool = new WorkspacePoolManager(host, workspaces, serve.flyFor ? serve.flyFor(flyToken) : new FlyHttp(flyToken), workspacesEnv.config, workspacesEnv.limits);
+    pool = new WorkspacePoolManager(host, workspaces, serve.flyFor ? serve.flyFor(flyToken) : new FlyHttp(flyToken), workspacesEnv.config, workspacesEnv.limits, { adopt });
     pool.start();
     // The only listener, on the private network (§2.4).
     const at = serve.router ?? { port: ROUTER_PORT, host: '::' };

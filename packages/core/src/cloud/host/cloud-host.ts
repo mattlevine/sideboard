@@ -109,6 +109,7 @@ export class CloudHost implements HostOpContext {
   launchEnvProvider: RouterHost['releaseLaunchEnv'] | null = null;
   controlHandler: RouterHost['onControl'] | null = null;
   workspaceHooks: WorkspaceHooks | null = null;
+  workspace: { rows(): import('../workspace-rows.js').CloudRow[]; archive(id: string): Promise<Record<string, unknown>> } | null = null; // S2d (host-workspaces.ts)
   mcp: CloudMcpBroker = stubMcpBroker(this);
 
   constructor(readonly opts: CloudHostOptions) {

@@ -2,8 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { Command } from 'commander';
 import {
+  cloudAdoptMachine,
   cloudDeploy,
   cloudDestroy,
+  cloudRecover,
   cloudInit,
   cloudPlan,
   cloudRotateFlyToken,
@@ -99,9 +101,16 @@ export function registerCloudCommand(program: Command): void {
     .description('Create or converge the cloud host, then approve it on this Mac (human-only)')
     .option('--re-pair', 'replace the one-time owner secret (only before the first approval)')
     .option('--workspaces', 'also create the workspaces app and its 90-day token (cloud workspaces preview)')
-    .action((opts: { rePair?: boolean; workspaces?: boolean }) =>
+    .option('--recover', 'the cloud host is lost: collect and verify the evidence, fence it, deploy a new one, re-adopt workspaces (§18.5)')
+    .option('--adopt <machine>', 'with --recover: adopt one quarantined workspace machine by hand')
+    .action((opts: { rePair?: boolean; workspaces?: boolean; recover?: boolean; adopt?: string }) =>
       run(async () => {
         humanOnly('deploy');
+        if (opts.recover && opts.adopt) return void (await cloudAdoptMachine(deps(), opts.adopt));
+        if (opts.recover) {
+          const confirm = await ask('This deletes the old cloud host app and signs the final Lock for it, after saving the evidence. Type the stack name to recover: ');
+          return void (await cloudRecover(deps() as Parameters<typeof cloudRecover>[0], { confirm: confirm.trim() }));
+        }
         await cloudDeploy(deps(), { rePair: Boolean(opts.rePair), workspaces: Boolean(opts.workspaces) });
       })(),
     );

@@ -1292,6 +1292,48 @@ What the S2 review changed:
 - **Every deploy converges** `SIDEBOARD_CLOUD_WORKSPACES` on `stack.toml` (limits, size, idle stop, `egress_allow`), not only when the token or image changes.
 - **New workspace in the cloud keeps the draft.** The prompt becomes the first send and the agent the harness (Claude or Codex). Attachments, or another agent, are refused with the reason and the draft stays; on the phone, the sheet reopens with it.
 
+#### S2d, as built: catch-up and recovery (2026-12-14)
+
+Checks 32, 33, 35, 37 and 38, stacked on S2b. Still behind Settings → Advanced → Cloud workspaces (preview).
+
+- **Rows have one reducer.** `cloud/workspace-rows.ts` has no Node APIs, so the phone imports it.
+  - The cloud host runs it over its retained journal (`HostWorkspaces.rows`). Every client runs it over the pages it applies. Both arrive at the same view.
+  - Host-side facts are journal entries tagged with the workspace: `row` for machine state and title, `archived` for archive. `MachineRegistry.onChange` writes them.
+  - A workspace's own events keep their source ids.
+  - A jump within one `wgen`, or a new `wgen`, marks the row out of date. The client then asks for it again (`workspace-row`).
+  - Snapshot pages carry the rows next to the stack's open cards, paged under the same 256 KB / 500-entry caps.
+  - The client's chain check (`journalIdValid`, on S2a) accepts workspace source ids, exactly as R1 spells them out.
+- **Asks** are the workspace's own (`WorkspaceStore.asks`, written before the receipt in the same commit).
+  - `answer` is a compare-and-set on the workspace host. The first valid answer commits with its receipt.
+  - A later answer is refused `already answered`, with who answered, what they answered and when.
+  - The desktop shows "Answered on your phone at …" from the `ask-resolved` entry's `by`, mapped to the log's labels.
+- **The Lead's digest** (`mac-rows.ts`, `recordCloudSyncEvents`) gets structured facts only: `turn completed | failed | stopped`, `archived`, `waits on the person`.
+  - Each fact is keyed by its source event id, so a page applied twice, or a second pass, adds nothing.
+  - It is one line per workspace: ``- Cloud workspace `ws_…` — turn completed; waits on the person``.
+  - A snapshot carries rows, not facts.
+- **Archive keeps a copy first** (`host/pool-archive.ts`).
+  - `archive-workspace` marks the row archiving and raises "Waiting for a device to keep a copy". The machine and volume stay.
+  - A device's `archive-fetch` gets every chat's record and their hash. The host wakes the workspace if it must, and remembers the hash.
+  - The Mac writes the records to `~/.sideboard/cloud/archive/<ws>.json` (0600, fsynced, renamed into place). Only then does it send `archive-ack` with that hash.
+  - Only an acknowledgement of exactly the served hash deletes the machine and the volume. With no device online, nothing is deleted.
+- **`deploy --recover`** is in `cli/recover.ts`, `cli/evidence.ts` and `host/pool-adopt.ts`, in §18.5's order:
+  - **Collect:** the relay's copies through `cloud_evidence`, signed by this Mac's enrolled key; this Mac's log and checkpoint; any other client's exported head and log; and the old volume's ledger.
+  - **Verify:** the result is `verified`, `unavailable` or `diverged`. Every valid copy is merged. Any pair that is not a prefix of the other is `diverged`, with the first differing `seq`. A chain lacking a remembered `(seq, head)` is `diverged` however long it is. A chain short of an attested head is `unavailable`.
+  - **Preserve:** the bundle (`recovery/<old device id>.json`, 0600, no secrets) is written before the fence.
+  - **Fence:** the old host app is deleted, after the same ownership check as `destroy`. The old workspaces-app token is revoked. This Mac signs the final `lock` on its own client, and the relay forgets the device into its tombstone. This Mac's client state for the old identity is reset; its device key, counter, local audit and outbox stay.
+  - **Deploy:** a new identity and pairing, then the person approves.
+  - **Re-adopt:** only a verified chain adopts, and only machines whose `sideboard-workspace` and `sideboard-op` labels match its inventory. Every other machine with this stack's label is stopped and listed (quarantined).
+- **Decision: how a new host learns re-adopted machines.** The CLI hands them over in `SIDEBOARD_CLOUD_ADOPT`, an env var on the new host machine, set under the person's Fly login like `SIDEBOARD_CLOUD_WORKSPACES`.
+  - The list holds `{machineId, workspaceId, project, repo, branch, volumeId, opId, tokenHash, by}`, the result and the bundle's hash. It carries token hashes only.
+  - The host adds rows before the pool reconciles, after checking Fly's labels. It appends a `machine {op: adopt, result, by}` ledger entry and audits `machine-adopted`.
+  - Then the CLI replaces each machine's pin and token through the Machines API `files` (`replaceMachineFiles`), which restarts it on them.
+  - An inventory entry is refused unless the result is `verified`.
+  - The alternative was an owner operation over the E2E channel from the CLI. It was rejected: the CLI would need a second client writing the same Mac store as the desktop's.
+- **By hand:** `adoptMachineByHand` adopts one quarantined machine after any result. The host audits it with the result and `by: person`.
+- **Labels for re-adoption:** creates now also label `sideboard-project`, `sideboard-repo` and `sideboard-branch` (non-secret).
+- **The Mac agent retries a handshake that timed out across a host restart** while the host is online. Before, it waited for a host-online event that had already come.
+- **Not built (check 37 stays partial):** the exporter-only recovery machine that reads a *stopped* old host's volume. The CLI reads the volume ledger only through exec on an old host machine that still runs. Otherwise the relay's and clients' copies decide.
+
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
 This slice is separate, with its own checklist. S2's checklist does not wait for it, and it is not part of S1.

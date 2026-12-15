@@ -9,6 +9,7 @@ import { loadThreadDefaults } from '../lib/thread-defaults';
 import { useConnectorPending } from '../lib/connector-status';
 import { NeedsYouConnectors } from './AssistantsSettings';
 import { NeedsYouCloud } from './NeedsYouCloud';
+import { NeedsYouCloudRows } from './NeedsYouCloudRows';
 import { cloudNeedsYou, useCloudStatus } from '../lib/cloud-status';
 import { NeedsYouMcpSignIns } from './McpServersSettings';
 import { useMcpSignInsNeeded } from '../lib/mcp-servers-status';
@@ -227,6 +228,7 @@ export function NeedsYouList({
   return (
     <div className="board-body needs-you">
       <NeedsYouCloud status={cloud} />
+      <NeedsYouCloudRows status={cloud} />
       <NeedsYouConnectors pending={connectorPending} />
       <NeedsYouMcpSignIns servers={mcpSignIns} />
       <div className="needs-you-inbox" hidden={reviewsReady && !reviewsError && rows.length + reviews.length === 0}>

@@ -18,7 +18,7 @@
  * Exit status is non-zero when a tagged test fails or a row this slice owns is
  * missing or incomplete without a stated reason.
  *
- * S2 (`--slice s2a` or `s2b`) has its own numbering, 1 to 39, tagged
+ * S2 (`--slice s2a`, `s2b` or `s2d`) has its own numbering, 1 to 39, tagged
  * `(S2 check N, <half>)`. Its table is in s2-checks.mjs: each row names the
  * halves that prove it locally (in-process, Docker, the fake Fly) and, when
  * the rest needs a real Fly account, what only the fixture can show. Such a

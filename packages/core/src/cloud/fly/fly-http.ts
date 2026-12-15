@@ -309,6 +309,16 @@ export class FlyHttp implements FlyApi, WorkspaceFlyApi {
     return (Array.isArray(json) ? (json as Json[]) : []).map((e) => ({ type: String(e.type ?? ''), status: String(e.status ?? ''), timestamp: Number(e.timestamp ?? 0) }));
   }
 
+  async replaceMachineFiles(app: string, id: string, files: WorkspaceMachineSpec['files']): Promise<void> {
+    const { json } = await this.call('GET', this.path(app, `/machines/${encodeURIComponent(id)}`));
+    const config = ((json as Json).config as Json | undefined) ?? {};
+    const paths = new Set(files.map((f) => f.guestPath));
+    const kept = (Array.isArray(config.files) ? (config.files as Json[]) : []).filter((f) => !paths.has(String(f.guest_path)));
+    await this.call('POST', this.path(app, `/machines/${encodeURIComponent(id)}`), {
+      config: { ...config, files: [...kept, ...files.map((f) => ({ guest_path: f.guestPath, raw_value: Buffer.from(f.rawValue).toString('base64') }))] },
+    });
+  }
+
   async setMetadata(app: string, id: string, key: string, value: string): Promise<void> {
     await this.call('POST', this.path(app, `/machines/${encodeURIComponent(id)}/metadata/${encodeURIComponent(key)}`), { value });
   }

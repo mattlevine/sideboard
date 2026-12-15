@@ -313,6 +313,17 @@ export class WorkspaceHost {
           }
           return { events: [['archived', { chatId, dropped: dropped.map((d) => d.opId) }]], receipt: receipt('applied', { dropped: dropped.map((d) => d.opId) }) };
         }
+        case 'answer': {
+          // §18.4: the first valid answer commits, with its receipt; a later one gets what was recorded.
+          const ask = this.store.ask(typeof p.askId === 'string' ? p.askId : '');
+          if (!ask || ask.chatId !== chatId) return { events: [], receipt: receipt('refused', { reason: 'no such question' }) };
+          if (ask.state === 'answered') return { events: [], receipt: receipt('refused', { reason: 'already answered', by: ask.by ?? null, answer: ask.answer ?? null, at: ask.answeredAt ?? null }) };
+          const answer = typeof p.answer === 'string' ? p.answer.slice(0, 2000) : '';
+          if (!answer || (ask.options.length > 0 && !ask.options.includes(answer))) return { events: [], receipt: receipt('refused', { reason: 'not one of the choices' }) };
+          const by = String(op.principal ?? '').slice(0, 100);
+          this.store.putAsk({ ...ask, state: 'answered', answer, by, answeredAt: this.now() });
+          return { events: [['ask-resolved', { chatId, askId: ask.askId, by, answer: answer.slice(0, 200) }]], receipt: receipt('applied', { askId: ask.askId, answer }) };
+        }
         case 'adopt': {
           if (!chat) return { events: [], receipt: receipt('refused', { reason: 'no such chat' }) };
           const expected = typeof p.expectedOwner === 'string' ? p.expectedOwner : null;
@@ -399,6 +410,24 @@ export class WorkspaceHost {
   }
 
   private readonly killedTurns = new Set<string>();
+
+  /**
+   * A question for the person, raised by this workspace (the harness's ask
+   * reaches it through S3's tools; tests and the host's own setup raise one
+   * directly). Its header goes to every device through the journal; the
+   * answer is an `answer` operation decided here (§18.4).
+   */
+  raiseAsk(chatId: string, header: string, options: string[] = []): string {
+    const askId = newId('q_');
+    const ask = { askId, chatId, header: header.slice(0, 200), options: options.slice(0, 8).map((o) => o.slice(0, 60)), state: 'open' as const, at: this.now() };
+    this.forward(
+      this.store.commit(() => {
+        this.store.putAsk(ask);
+        return { events: [['ask', { chatId, askId, header: ask.header, options: ask.options }]] };
+      }),
+    );
+    return askId;
+  }
 
   /** Resolves once the checkout exists (cloned at the volume's first boot); turns wait on it. */
   checkoutReady: Promise<void> | null = null;

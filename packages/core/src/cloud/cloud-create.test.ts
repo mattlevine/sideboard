@@ -25,7 +25,7 @@ describe('cloud.createWorkspace', () => {
     expect(await call({ project: '/p', repo: 'o/r', branch: 'b', harness: 'claude' })).toMatchObject({ ok: false, reason: expect.stringMatching(/Cloud workspaces are off/) });
   });
 
-  it('sends only the spec’s fields, and refuses anything else (S2 check 38, partial: the create path only; local workspaces never reach a cloud operation, and archive’s durable copy is not built)', async () => {
+  it('sends only the spec’s fields, and refuses anything else (S2 check 38)', async () => {
     preview(true);
     const seen: unknown[] = [];
     setCloudWorkspaceCreator(async (spec) => {

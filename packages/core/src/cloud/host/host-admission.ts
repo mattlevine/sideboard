@@ -74,6 +74,8 @@ export function admissionKindOf(type: string): string {
     case 'resume':
     case 'snapshot':
     case 'journal-ack':
+    case 'workspace-row':
+    case 'archive-fetch':
       return 'resume';
     case 'op':
       return 'op';

@@ -132,7 +132,8 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
         { guestPath: WORKSPACE_PATHS.machineToken, rawValue: `${token}\n` },
         { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify(boot) },
       ],
-      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId },
+      // Non-secret labels `deploy --recover` re-adopts from (§18.5).
+      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch },
       env: { SIDEBOARD_PREVIEW: pool.config.preview ? '1' : '0' },
     });
     pool.noteState(machine.id, machine.state);

@@ -65,7 +65,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: S1 and S2 checks (in-process + Docker e2e)
-        run: bash scripts/cloud-sec/e2e.sh --slice s1c --s2 s2b
+        run: bash scripts/cloud-sec/e2e.sh --slice s1c --s2 s2d
       - name: Checklist tables
         if: always()
         run: |

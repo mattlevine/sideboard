@@ -1,0 +1,64 @@
+import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { refreshRows } from './client/client-journal.js';
+import { keepArchiveCopy } from './client/client-flows.js';
+import type { CloudClient } from './client/cloud-client.js';
+import { resolveLeadAgent } from '../store/lead-agent.js';
+import { recordCloudSyncEvents } from '../store/orchestrator-sync.js';
+import { visibleRows, type CloudRow } from './workspace-rows.js';
+
+/**
+ * What the owner Mac does with cloud workspace rows after each catch-up
+ * (docs/system/self-hosted-cloud.md §18.3):
+ * - rows marked out of date are fetched again;
+ * - the Lead's facts go to its digest, each once by source event id, and
+ *   leave the queue in the same save (structured facts only, §17.3);
+ * - an archiving workspace's chat record is written durably here
+ *   (`~/.sideboard/cloud/archive/<workspace>.json`, 0600, fsynced) and only
+ *   then acknowledged, so the host may delete its volume (T12j).
+ */
+
+export function archivePath(dir: string, workspaceId: string): string {
+  return join(dir, 'archive', `${workspaceId.replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
+}
+
+function writeDurable(path: string, body: string): void {
+  const tmp = `${path}.tmp-${process.pid}`;
+  writeFileSync(tmp, body, { mode: 0o600 });
+  const fd = openSync(tmp, 'r');
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, path);
+}
+
+export async function processCloudRows(client: CloudClient, opts: { dir: string; leadId?: () => string | null }): Promise<{ refreshed: number; digested: number; archived: string[] }> {
+  let refreshed = 0;
+  try {
+    refreshed = await refreshRows(client as unknown as Parameters<typeof refreshRows>[0]);
+  } catch {
+    // retried after the next catch-up
+  }
+  let digested = 0;
+  const queue = client.state.digestQueue ?? [];
+  const lead = (opts.leadId ?? (() => resolveLeadAgent()?.id ?? null))();
+  if (queue.length > 0 && lead) {
+    digested = recordCloudSyncEvents(lead, queue);
+    client.state.digestQueue = [];
+    client.save();
+  }
+  const archived: string[] = [];
+  for (const row of Object.values(client.state.rows ?? {}) as CloudRow[]) {
+    if (row.lifecycle !== 'archiving') continue;
+    const done = await keepArchiveCopy(client, row.workspaceId, async (records, hash) => {
+      mkdirSync(join(opts.dir, 'archive'), { recursive: true, mode: 0o700 });
+      writeDurable(archivePath(opts.dir, row.workspaceId), `${JSON.stringify({ workspaceId: row.workspaceId, hash, records, keptAt: Date.now() })}\n`);
+    }).catch(() => null);
+    if (done?.deleted) archived.push(row.workspaceId);
+  }
+  return { refreshed, digested, archived };
+}
+
+export { visibleRows };

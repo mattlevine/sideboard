@@ -5,6 +5,8 @@ import type { FlyMachineState } from '../fly/fly-api.js';
 import { isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
 import { createOnce, type CreateResult } from './pool-create.js';
+import { adoptMachines, type AdoptList } from './pool-adopt.js';
+import { acknowledgeArchive, requestArchive, serveArchive } from './pool-archive.js';
 import { historyContinuous, isStopEvent, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
 import { raiseCard, resolveCard } from './host-journal-ops.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
@@ -83,7 +85,7 @@ export class WorkspacePoolManager {
     readonly fly: WorkspaceFlyApi,
     readonly config: PoolConfig,
     readonly limits: PoolLimits,
-    readonly opts: { meterMs?: number; readyTimeoutMs?: number; startTimeoutS?: number; now?: () => number } = {},
+    readonly opts: { meterMs?: number; readyTimeoutMs?: number; startTimeoutS?: number; now?: () => number; adopt?: AdoptList | null } = {},
   ) {
     this.now = opts.now ?? (() => host.now());
     this.stateFile = new PoolStateFile(host.store.dir);
@@ -97,6 +99,7 @@ export class WorkspacePoolManager {
     workspaces.deps.mayRenewLease = (machineId) => this.mayRenewLease(machineId);
     workspaces.deps.recordTaintMetadata = (row) => this.recordTaintMetadata(row);
     workspaces.hostOps = (kind, op, ctx) => this.hostOp(kind, op, ctx);
+    workspaces.deps.serveArchive = (id) => serveArchive(this, id);
   }
 
   start(): void {
@@ -108,6 +111,7 @@ export class WorkspacePoolManager {
   /** Reconcile with Fly before admitting anything or renewing a lease: machine states, kept reservations, then usage and the budget. */
   async init(): Promise<boolean> {
     try {
+      await adoptMachines(this, this.opts.adopt ?? null); // §18.5 step 6: rows for re-adopted machines first
       const machines = await this.fly.listMachines(this.config.app);
       for (const m of machines) if (m.metadata[LABELS.stack] === this.config.stack) this.states.set(m.id, m.state);
       await this.reconcile();
@@ -125,9 +129,7 @@ export class WorkspacePoolManager {
     this.stateFile.write({ v: 1, reservations: [...this.reservations.values()], budgetStopped: this.budgetStopped, warned80: this.warned80 });
   }
 
-  noteState(machineId: string, state: FlyMachineState): void {
-    this.states.set(machineId, state);
-  }
+  readonly noteState = (machineId: string, state: FlyMachineState): void => void this.states.set(machineId, state);
 
   close(): void {
     if (this.tick) clearInterval(this.tick);
@@ -437,8 +439,11 @@ export class WorkspacePoolManager {
 
   // ── Create (§7, §18.3) ───────────────────────────────────────────────────
 
-  private hostOp(kind: string, op: { opId: string; payload: unknown }, _ctx: { at: number }): ReturnType<WorkspaceHooks['hostOp']> {
+  private hostOp(kind: string, op: { opId: string; payload: unknown; principal?: string }, _ctx: { at: number }): ReturnType<WorkspaceHooks['hostOp']> {
     if (kind === 'create') return this.create(op.opId, op.payload as CreateSpec);
+    const target = String((op.payload as { workspaceId?: unknown })?.workspaceId ?? '');
+    if (kind === 'archive-workspace') return Promise.resolve(requestArchive(this, target));
+    if (kind === 'archive-ack') return acknowledgeArchive(this, target, String((op.payload as { hash?: unknown })?.hash ?? ''), String((op as { principal?: unknown }).principal ?? ''));
     if (kind === 'wake') {
       const id = String((op.payload as { workspaceId?: unknown })?.workspaceId ?? '');
       return this.wake(id).then((ok) => ({ state: ok ? 'applied' : 'refused', outcome: ok ? { workspaceId: id } : { reason: 'the workspace did not wake' } }));

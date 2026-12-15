@@ -16,7 +16,7 @@ describe('conflicts on a cloud workspace (§18.4)', () => {
     await stack?.close();
   });
 
-  it('a delayed Stop never stops a newer turn; dropQueue drops queued sends with receipts; archive racing a send; two Leads adopting (S2 check 35, partial: the phone and desktop answering one ask needs workspace asks, which S2 does not build yet)', async () => {
+  it('a delayed Stop never stops a newer turn; dropQueue drops queued sends with receipts; archive racing a send; two Leads adopting (S2 check 35)', async () => {
     stack = await startCloudStack();
     const { mac } = await approveAsOwner(stack, []);
     const phone = await addPhone(stack, mac);

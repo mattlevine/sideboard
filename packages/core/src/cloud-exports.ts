@@ -19,6 +19,7 @@ export { setPhoneCloudEnroller } from './remote/phone-cloud.js';
 export type { CloudApprovalView } from './cloud/client/approval-view.js';
 export { deploy as cloudDeploy, finishBootstrap as cloudFinishBootstrap } from './cloud/cli/deploy.js';
 export type { CloudCliDeps } from './cloud/cli/deploy.js';
+export { adoptMachineByHand as cloudAdoptMachine, recover as cloudRecover } from './cloud/cli/recover.js';
 export { destroy as cloudDestroy, init as cloudInit, plan as cloudPlan, rotateVaultKey as cloudRotateVaultKey, status as cloudStatus } from './cloud/cli/manage.js';
 export type { CloudStatus } from './cloud/cli/manage.js';
 export { FlyHttp } from './cloud/fly/fly-http.js';
@@ -31,3 +32,4 @@ export { runSupervisor, supervisorOptionsFromEnv } from './cloud/workspace/super
 export { cloudWorkspacesEnabled, createCloudFromDraft, createWorkspaceInCloud, setCloudWorkspaceCreator } from './cloud/cloud-create.js';
 export type { CloudWorkspaceSpec } from './cloud/client/client-flows.js';
 export { cloudSpecFor } from './mcp/create-cloud-workspace.js';
+export type { CloudRow } from './cloud/workspace-rows.js';
