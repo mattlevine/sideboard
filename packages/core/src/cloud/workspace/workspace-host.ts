@@ -7,6 +7,7 @@ import { opFingerprint } from '../op-envelope.js';
 import { harnessMcp } from './harness-mcp.js';
 import { cloneArgv, needsClone } from './checkout.js';
 import { fetchLaunchEnv, openControl, postAudit, type ControlChannel, type HostTarget } from './host-link.js';
+import { archiveRead } from './archive-freeze.js';
 import { newId, WorkspaceStore, type Chat, type WsReceipt } from './workspace-store.js';
 import { STACK_PROTOCOL, type HostToWorkspace, type SignedLease, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
 
@@ -113,6 +114,8 @@ export class WorkspaceHost {
   private channel: ControlChannel | null = null;
   private stopped = false;
   private readonly running = new Map<string, TurnSlot>();
+  /** Set by archive's freeze, and at boot when the volume holds a frozen copy. */
+  private archiving = false;
   private idleSince: number | null;
   private idleTimer: NodeJS.Timeout | null = null;
   private readonly now: () => number;
@@ -124,6 +127,7 @@ export class WorkspaceHost {
     this.now = opts.now ?? Date.now;
     this.say = opts.log ?? (() => {});
     this.store = new WorkspaceStore(opts.storeDir, opts.boot.workspaceId, this.now);
+    this.archiving = this.store.frozen() !== null;
     this.idleSince = this.now();
   }
 
@@ -233,9 +237,11 @@ export class WorkspaceHost {
   private onRead(msg: Extract<HostToWorkspace, { type: 'read' }>): void {
     const chat = msg.chatId ? this.store.chat(msg.chatId) : null;
     if (msg.what === 'row') {
-      this.send({ type: 'reply', id: msg.id, body: { chats: this.store.allChats().map((c) => this.row(c)) } });
+      this.send({ type: 'reply', id: msg.id, body: { chats: this.store.allChats().map((c) => this.row(c)), asks: this.store.allAsks() } });
     } else if (msg.what === 'transcript' && chat) {
       this.send({ type: 'reply', id: msg.id, body: this.store.transcriptTail(chat.chatId) as unknown as Record<string, unknown> });
+    } else if (msg.what === 'freeze' || msg.what === 'archive-page') {
+      void archiveRead({ running: this.running, store: this.store, startArchiving: () => (this.archiving = true) }, msg).then((body) => this.send({ type: 'reply', id: msg.id, body }));
     } else if (msg.what === 'chat-record' && chat) {
       this.send({ type: 'reply', id: msg.id, body: { chat: this.row(chat), transcript: this.store.transcript(chat.chatId) } });
     } else {
@@ -269,6 +275,8 @@ export class WorkspaceHost {
     const receipt = (state: WsReceipt['state'], outcome: Record<string, unknown>): WsReceipt => ({ opId, fp, owner, state, outcome, at: this.now() });
     let after: (() => void) | null = null;
     const events = this.store.commit(() => {
+      // Archive froze this workspace (archive-freeze.ts): nothing more happens here, but Stop always answers.
+      if (this.archiving && kind !== 'stop') return { events: [], receipt: receipt('refused', { reason: 'archiving' }) };
       if (!chatId) return { events: [], receipt: receipt('refused', { reason: 'no chat' }) };
       let chat = this.store.chat(chatId);
       switch (kind) {
@@ -312,6 +320,17 @@ export class WorkspaceHost {
             after = () => current.proc?.kill('SIGTERM');
           }
           return { events: [['archived', { chatId, dropped: dropped.map((d) => d.opId) }]], receipt: receipt('applied', { dropped: dropped.map((d) => d.opId) }) };
+        }
+        case 'answer': {
+          // §18.4: the first valid answer commits, with its receipt; a later one gets what was recorded.
+          const ask = this.store.ask(typeof p.askId === 'string' ? p.askId : '');
+          if (!ask || ask.chatId !== chatId) return { events: [], receipt: receipt('refused', { reason: 'no such question' }) };
+          if (ask.state === 'answered') return { events: [], receipt: receipt('refused', { reason: 'already answered', by: ask.by ?? null, answer: ask.answer ?? null, at: ask.answeredAt ?? null }) };
+          const answer = typeof p.answer === 'string' ? p.answer.slice(0, 2000) : '';
+          if (!answer || (ask.options.length > 0 && !ask.options.includes(answer))) return { events: [], receipt: receipt('refused', { reason: 'not one of the choices' }) };
+          const by = String(op.principal ?? '').slice(0, 100);
+          this.store.putAsk({ ...ask, state: 'answered', answer, by, answeredAt: this.now() });
+          return { events: [['ask-resolved', { chatId, askId: ask.askId, by, answer: answer.slice(0, 200) }]], receipt: receipt('applied', { askId: ask.askId, answer }) };
         }
         case 'adopt': {
           if (!chat) return { events: [], receipt: receipt('refused', { reason: 'no such chat' }) };
@@ -388,7 +407,7 @@ export class WorkspaceHost {
           const chat = this.store.chat(chatId)!;
           const t = chat.turns.find((x) => x.turnId === slot.turnId);
           if (t) Object.assign(t, { state: killed ? 'killed' : state, endedAt: this.now(), exitCode, ...(slot.launchId ? { launchId: slot.launchId } : {}) });
-          if (chat.state === 'open') next = chat.queue.shift();
+          if (chat.state === 'open' && !this.archiving) next = chat.queue.shift();
           this.store.upsertChat(chat);
           return { events: [['turn', { chatId, turnId: slot.turnId, state: killed ? 'killed' : state }]] };
         }),
@@ -399,6 +418,24 @@ export class WorkspaceHost {
   }
 
   private readonly killedTurns = new Set<string>();
+
+  /**
+   * A question for the person, raised by this workspace (the harness's ask
+   * reaches it through S3's tools; tests and the host's own setup raise one
+   * directly). Its header goes to every device through the journal; the
+   * answer is an `answer` operation decided here (§18.4).
+   */
+  raiseAsk(chatId: string, header: string, options: string[] = []): string {
+    const askId = newId('q_');
+    const ask = { askId, chatId, header: header.slice(0, 200), options: options.slice(0, 8).map((o) => o.slice(0, 60)), state: 'open' as const, at: this.now() };
+    this.forward(
+      this.store.commit(() => {
+        this.store.putAsk(ask);
+        return { events: [['ask', { chatId, askId, header: ask.header, options: ask.options }]] };
+      }),
+    );
+    return askId;
+  }
 
   /** Resolves once the checkout exists (cloned at the volume's first boot); turns wait on it. */
   checkoutReady: Promise<void> | null = null;

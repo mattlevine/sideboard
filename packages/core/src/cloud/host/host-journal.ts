@@ -221,6 +221,11 @@ export class HostJournal {
     return { ok: false, reason: head && cursor.seq > head.seq ? 'hash-mismatch' : 'below-retention' };
   }
 
+  /** Every retained entry, oldest first (S2 rebuilds its workspace rows from them at start). */
+  all(): JournalEntry[] {
+    return [...this.entries];
+  }
+
   /** Entries after `seq`, one page. */
   after(seq: number): JournalEntry[] {
     const rest = this.entries.filter((e) => e.seq > seq);

@@ -48,6 +48,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
     if (existing) {
       host.machines.update(existing.workspaceId, { machineId: prior.id, state: 'starting' });
       pool.noteState(prior.id, prior.state);
+      host.appendLedger('machine', { op: 'created', workspace: existing.workspaceId, machine: prior.id, opId });
       host.audit('machine-created', { workspace: existing.workspaceId, machine: prior.id, opId, adopted: true });
       return { state: 'applied', outcome: { workspaceId: existing.workspaceId, machineId: prior.id } };
     }
@@ -132,13 +133,16 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
         { guestPath: WORKSPACE_PATHS.machineToken, rawValue: `${token}\n` },
         { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify(boot) },
       ],
-      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId },
+      // Non-secret labels `deploy --recover` re-adopts from (§18.5).
+      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch },
       env: { SIDEBOARD_PREVIEW: pool.config.preview ? '1' : '0' },
     });
     pool.noteState(machine.id, machine.state);
     pool.releaseReservation(key);
     tokens.delete(opId);
     host.machines.update(row.workspaceId, { machineId: machine.id, address: machine.privateIp ?? null, state: machine.state === 'started' ? 'starting' : 'stopped' });
+    // The inventory `deploy --recover` adopts from names the Fly machine, not only its labels (§18.5).
+    host.appendLedger('machine', { op: 'created', workspace: row.workspaceId, machine: machine.id, opId });
     host.audit('machine-created', { workspace: row.workspaceId, machine: machine.id, volume: volumeId, opId });
     return { state: 'applied', outcome: { workspaceId: row.workspaceId, machineId: machine.id } };
   } catch (err) {
@@ -149,6 +153,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       pool.releaseReservation(key);
       tokens.delete(opId);
       host.machines.update(row.workspaceId, { machineId: found.id, state: 'starting' });
+      host.appendLedger('machine', { op: 'created', workspace: row.workspaceId, machine: found.id, opId });
       host.audit('machine-created', { workspace: row.workspaceId, machine: found.id, opId, afterTimeout: true });
       return { state: 'applied', outcome: { workspaceId: row.workspaceId, machineId: found.id } };
     }

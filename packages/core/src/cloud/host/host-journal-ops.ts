@@ -49,18 +49,36 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
   if (message.type === 'snapshot') {
     // One synchronous read: no append can land between the boundary and the rows it describes.
     const boundary = journal.head ?? { gen: journal.gen, seq: 0, hash: '' };
-    const items = journal.openAsks().map((ask) => ({ t: 'ask' as const, ask }));
+    // The stack's open cards, and S2's workspace rows, as of the boundary (same synchronous step), paged under the caps.
+    const items = [
+      ...journal.openAsks().filter((ask) => typeof ask.body.workspace !== 'string').map((ask) => ({ t: 'ask' as const, ask })),
+      // Copies as of the boundary: pages paced out later never carry a later change (S2d review 11).
+      ...(host.workspace?.rows() ?? []).map((r) => ({ t: 'row' as const, row: structuredClone(r) })),
+    ];
     const pages = pageItems(items);
     const frames = (pages.length ? pages : [[]]).map((page, part, all) => ({
       type: 'snapshot-page',
       boundary,
       part,
       last: part === all.length - 1,
-      // S2 adds workspace rows; S1's state is the stack's open cards.
-      rows: [],
-      openAsks: page.map((p) => p.ask),
+      rows: page.flatMap((p) => (p.t === 'row' ? [p.row] : [])),
+      openAsks: page.flatMap((p) => (p.t === 'ask' ? [p.ask] : [])),
     }));
     paced(host, channel, row, frames);
+    return;
+  }
+  if (message.type === 'archive-fetch') {
+    // A device keeping an archiving workspace's chat record (pool-archive.ts): records and their hash.
+    const id = typeof message.workspaceId === 'string' ? message.workspaceId : '';
+    if (!host.workspace) return host.reply(channel, { type: 'archive-records', workspaceId: id, error: 'no workspaces on this host' });
+    const offset = typeof message.offset === 'number' && Number.isSafeInteger(message.offset) && message.offset >= 0 ? message.offset : 0;
+    void host.workspace.archive(id, offset).then((r) => host.reply(channel, { type: 'archive-records', ...r, workspaceId: id }));
+    return;
+  }
+  if (message.type === 'workspace-row') {
+    // A row a device marked out of date: the host's current view of it, or null when it is gone.
+    const id = typeof message.workspaceId === 'string' ? message.workspaceId : '';
+    host.reply(channel, { type: 'workspace-row', workspaceId: id, row: host.workspace?.rows().find((r) => r.workspaceId === id) ?? null });
     return;
   }
   // resume

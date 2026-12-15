@@ -1,6 +1,7 @@
 import type { AppMessage } from '../channel.js';
 import { journalHash, journalIdValid, type JournalEntry } from '../op-envelope.js';
 import type { CloudClientState, HostCard } from './client-state.js';
+import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 
 /**
  * Catch-up from the cloud host's journal (docs/system/self-hosted-cloud.md
@@ -43,7 +44,20 @@ function card(e: JournalEntry): HostCard {
   };
 }
 
+const DIGEST_SEEN = 2000;
+
 function apply(state: CloudClientState, e: JournalEntry): void {
+  // S2: a workspace's entries build its row, and the Lead's facts queue with the same save as the cursor.
+  if (typeof e.body?.workspace === 'string') {
+    state.rows ??= {};
+    const fact = applyWorkspaceEntry(state.rows, e);
+    const seen = new Set(state.digestSeen ?? []);
+    if (fact && !seen.has(fact.id)) {
+      state.digestQueue = [...(state.digestQueue ?? []), fact];
+      state.digestSeen = [...(state.digestSeen ?? []), fact.id].slice(-DIGEST_SEEN);
+    }
+    return;
+  }
   if (e.kind === 'ask') state.cards = [...state.cards.filter((c) => c.askId !== e.body.askId), card(e)];
   else if (e.kind === 'ask-resolved') {
     state.cards = state.cards.map((c) =>
@@ -118,6 +132,7 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
   // The snapshot: every page carries the same boundary; nothing applies until the last arrives.
   let boundary: { gen: string; seq: number; hash: string } | null = null;
   const open: HostCard[] = [];
+  const rows: Record<string, CloudRow> = {};
   const got = await stream<'done' | 'held'>(
     client,
     { type: 'snapshot' },
@@ -131,6 +146,7 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
       }
       boundary = b;
       for (const e of (msg.openAsks as JournalEntry[]) ?? []) open.push(card(e));
+      for (const r of (Array.isArray(msg.rows) ? msg.rows : []) as CloudRow[]) if (r && typeof r.workspaceId === 'string') rows[r.workspaceId] = r;
       return msg.last === true ? 'done' : undefined;
     },
     timeoutMs,
@@ -138,9 +154,25 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
   if (got === 'held') return { path: 'held' };
   const ids = new Set(open.map((c) => c.askId));
   client.state.cards = [...client.state.cards.filter((c) => !ids.has(c.askId)).map((c) => (c.resolvedBy ? c : { ...c, resolvedBy: 'unknown' })), ...open];
+  // The snapshot's rows replace this device's, as of its boundary: a row it held that the host no longer has is gone.
+  client.state.rows = rows;
   client.state.cursor = boundary!;
   client.save();
   client.emit({ kind: 'journal', seqs: [], head: boundary!.seq });
   await client.request({ type: 'journal-ack', seq: boundary!.seq }, ['journal-acked']);
   return { path: 'snapshot', applied: 0, snapshotReason: pages.reason };
+}
+
+/** A row marked out of date (a gap or a new workspace generation): fetch the host's current row and replace it. */
+export async function refreshRows(client: JournalClient, timeoutMs = 10_000): Promise<number> {
+  const stale = Object.values(client.state.rows ?? {}).filter((r) => r.outOfDate);
+  for (const r of stale) {
+    const reply = await client.request({ type: 'workspace-row', workspaceId: r.workspaceId }, ['workspace-row'], timeoutMs);
+    const fresh = reply.row as CloudRow | null;
+    client.state.rows ??= {};
+    if (fresh) client.state.rows[r.workspaceId] = { ...fresh, outOfDate: false };
+    else delete client.state.rows[r.workspaceId];
+    client.save();
+  }
+  return stale.length;
 }

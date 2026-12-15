@@ -40,24 +40,20 @@ export const S2_CHECKS = {
   29: { owner: 's2b', local: [''] },
   30: { owner: 's2b', local: [''] },
   31: { owner: 's2b', local: [], fly: 'an existing org with an unrelated WireGuard peer' },
-  32: { owner: 's2b', local: [''] },
-  33: { owner: 's2b', local: [''] },
+  32: { owner: 's2d', local: [''] },
+  33: { owner: 's2d', local: [''] },
   34: { owner: 's2a', local: ['in-process half'] },
-  35: { owner: 's2b', local: [''] },
+  35: { owner: 's2d', local: [''] },
   36: { owner: 's2a', local: ['in-process half'] },
-  37: { owner: 's2b', local: [''], fly: 'the recovery cutover on the fixture' },
-  38: { owner: 's2b', local: [''] },
+  37: { owner: 's2d', local: [''], fly: 'the recovery cutover on the fixture' },
+  38: { owner: 's2d', local: [''] },
   39: { owner: 's2b', local: [''] },
 };
 
 /** Checks this branch does not build yet, and why. Filled honestly per slice. */
-export const NOT_BUILT = {
-  32: 'the desktop’s catch-up of cloud rows (the board, "Answered on your phone", the Lead’s digest) is not built. The journal carries workspace events by source id (check 34), but no client renders them yet',
-  33: 'catch-up at the edges for workspace rows (archived during a multi-page catch-up, refetching a row after a wgen change) is not built on clients. S1’s journal edges pass (S1 checks 25 and 26)',
-  37: '`deploy --recover` is not built. Its inputs are in place: S1a’s evidence tombstone (S1 check 34), the ledger’s machine and taint entries, and machines labelled by stack and opId',
-};
+export const NOT_BUILT = {};
 
-const ORDER = ['s2a', 's2b'];
+const ORDER = ['s2a', 's2b', 's2d'];
 
 export function s2Table({ slice, byCheck, runFailed, tag }) {
   const owned = (n) => ORDER.indexOf(slice) >= ORDER.indexOf(S2_CHECKS[n].owner);

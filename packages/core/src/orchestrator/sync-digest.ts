@@ -117,8 +117,11 @@ export function buildSyncDigest(input: SyncDigestInput): SyncDigest {
     return c ? chatLink(c) : chatLinkUrl(chatId);
   };
   const turns = new Map<string, Extract<SyncEvent, { kind: 'turn' }>[]>();
+  const cloud = new Map<string, Extract<SyncEvent, { kind: 'cloud' }>[]>();
   for (const e of state.events) {
-    if (e.kind === 'person') {
+    if (e.kind === 'cloud') {
+      cloud.set(e.chatId, [...(cloud.get(e.chatId) ?? []), e]);
+    } else if (e.kind === 'person') {
       items.push({ line: `- The person ${e.answered ? 'answered' : 'wrote'} in ${label(e.chatId)}: "${clipOneLine(e.text, PREVIEW_CHARS)}"`, eventIds: [e.id] });
     } else if (observeChild(ownParts, e.chatId, Date.parse(e.at), resolveRef) === 'seen') {
       silent.push(e.id);
@@ -145,6 +148,13 @@ export function buildSyncDigest(input: SyncDigestInput): SyncDigest {
     if (facts.length) items.push({ line: `- ${chatLink(c)} — ${facts.join('; ')}`, eventIds: ev.map((e) => e.id), chatId: c.id });
     const waiting = c.status === 'archived' ? null : personNeedsYouBlock(c);
     if (waiting) asks.push({ line: `- ${chatLink(c)} waits on the person: ${clipOneLine(waiting.reason, PREVIEW_CHARS)}`, eventIds: [] });
+  }
+  // Cloud workspaces: structured facts only, one line each (§17.3, T11i).
+  for (const [ws, ev] of cloud) {
+    const counts = new Map<string, number>();
+    for (const e of ev) counts.set(e.fact, (counts.get(e.fact) ?? 0) + 1);
+    const facts = [...counts].map(([fact, n]) => (n > 1 ? `${fact} ×${n}` : fact));
+    items.push({ line: `- Cloud workspace \`${ws}\` — ${facts.join('; ')}`, eventIds: ev.map((e) => e.id) });
   }
   // Events for a chat that no longer exists were dropped on delete; any left are delivered quietly.
   for (const [id, ev] of turns) if (!chats.has(id)) silent.push(...ev.map((e) => e.id));

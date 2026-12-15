@@ -4,7 +4,7 @@
 # container checks against them, and prints the S1 and S2 checklist tables
 # (in-process checks plus the container runs) from one test run.
 # Canary secrets only; nothing is deployed anywhere.
-#   bash scripts/cloud-sec/e2e.sh --slice s1c --s2 s2a
+#   bash scripts/cloud-sec/e2e.sh --slice s1c --s2 s2d
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 IMAGE="${CLOUD_SEC_IMAGE:-sideboard-cloud-host:dev}"

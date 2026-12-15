@@ -4,7 +4,10 @@ import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
 import type { SecretSource } from './client/client-outbox.js';
 import type { SecretRef } from './client/client-state.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
-import { addClient, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, pushSecrets, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec, type PushItem } from './client/client-flows.js';
+import { cloudWorkspacesEnabled } from './cloud-create.js';
+import { boardRows, processCloudRows } from './mac-rows.js';
+import { type CloudRow } from './workspace-rows.js';
+import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, pushSecrets, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec, type PushItem } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
 import { lockResultText, revokeState, type LockResult, type RevokeState } from './client/client-state.js';
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
@@ -119,6 +122,7 @@ export class MacCloudAgent {
       onChange?: (status: MacCloudStatus) => void;
       /** How long one operation waits for the host before it stays queued (default 10 s). */
       opTimeoutMs?: number;
+      rowsPollMs?: number; // tests: the cloud-row poll (default 5 s)
     },
   ) {}
 
@@ -174,7 +178,11 @@ export class MacCloudAgent {
     this.watch ??= setInterval(() => {
       try {
         const notYet = this.error === 'cloud host not found' && !readMacCloudState(this.dir).ownerBound && Date.now() - this.startedAt >= NOT_FOUND_RETRY_MS;
-        if (this.fingerprint() === this.seen && !notYet) return;
+        if (this.fingerprint() === this.seen && !notYet) {
+          // A handshake that timed out across a host restart: try again while the host is online (no new host-online will come).
+          if (this.client && !this.client.role && this.client.hostOnline && this.error) void this.reconnect();
+          return;
+        }
       } catch {
         return;
       }
@@ -225,6 +233,7 @@ export class MacCloudAgent {
       } else {
         await resumeSession(this.client);
         await this.syncSecrets();
+        await this.rows();
       }
       this.error = null;
     } catch (err) {
@@ -234,6 +243,43 @@ export class MacCloudAgent {
   }
 
   private reconnecting = false;
+  private rowsTimer: ReturnType<typeof setInterval> | null = null;
+
+  private rowsBusy = false;
+
+  /**
+   * Cloud workspace rows (S2d): catch up, then refetch, digest and keep archive copies (mac-rows.ts).
+   * Every 5 s while connected, one pass at a time, and only with Settings → Advanced → Cloud workspaces on.
+   */
+  private async rows(): Promise<void> {
+    // The poll runs from the first call whatever the switch says; each pass checks it, so turning it on starts polling (S2d review 15).
+    this.rowsTimer ??= setInterval(() => void this.rows(), this.opts.rowsPollMs ?? 5000);
+    this.rowsTimer.unref?.();
+    const c = this.client;
+    if (!c?.role || c.hold || this.rowsBusy || !cloudWorkspacesEnabled()) return;
+    this.rowsBusy = true;
+    try {
+      await c.catchUp().catch(() => undefined);
+      await processCloudRows(c, { dir: this.dir }).catch(() => undefined);
+    } finally {
+      this.rowsBusy = false;
+    }
+    this.changed();
+  }
+
+  /** Cloud workspaces for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered. */
+  cloudRows(): (CloudRow & { answered: Record<string, string> })[] {
+    if (!cloudWorkspacesEnabled()) return [];
+    return boardRows(this.client?.state.rows ?? {}, Object.fromEntries(this.clients().map((c) => [c.publicKey, c.label])), this.client?.device.publicKey ?? '');
+  }
+
+  /** Answer a cloud workspace's question from this Mac; "Already answered" comes back when another device was first. */
+  async answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: string): Promise<{ ok: boolean; reason?: string }> {
+    if (!cloudWorkspacesEnabled()) return { ok: false, reason: 'Cloud workspaces are off (Settings → Advanced).' };
+    if (!this.client?.role) return { ok: false, reason: 'Your cloud host is not connected.' };
+    const done = await answerWorkspaceAsk(this.client, workspaceId, chatId, askId, answer);
+    return done.view === 'applied' ? { ok: true } : { ok: false, reason: done.reason ?? done.view };
+  }
 
   private async reconnect(): Promise<void> {
     const client = this.client;
@@ -244,6 +290,7 @@ export class MacCloudAgent {
       if (state.ownerBound) {
         await resumeSession(client);
         await this.syncSecrets();
+        await this.rows();
       } else {
         await client.openSession();
         this.relayKey = client.hostKey;
@@ -260,6 +307,8 @@ export class MacCloudAgent {
   stop(): void {
     if (this.watch) clearInterval(this.watch);
     this.watch = null;
+    if (this.rowsTimer) clearInterval(this.rowsTimer);
+    this.rowsTimer = null;
     this.client?.close();
     this.client = null;
   }
