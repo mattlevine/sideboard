@@ -1,5 +1,8 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CloudHostStore } from './host/host-store.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { approveCloudHost, lockCloud, pushSecrets, removeClient, resumeSession } from './client/client-flows.js';
 import { lockResultText, MemoryClientStore, revokeState } from './client/client-state.js';
@@ -30,7 +33,9 @@ describe('S1b review fixes', () => {
   afterEach(async () => {
     await mitm?.close();
     mitm = null;
-    await stack?.close();
+    const open = stack;
+    stack = undefined as unknown as CloudStack; // a later test without a stack must not close this one twice
+    await open?.close();
   });
 
   it('pins a cloud host key only from a sealed answer to this phone’s own pending request (finding 1)', () => {
@@ -78,6 +83,27 @@ describe('S1b review fixes', () => {
     const other = await pull;
     expect(other).toBeInstanceOf(CloudClientError);
     expect(String(other)).toMatch(/audit timed out/);
+  });
+
+  it('keeps relay credentials pending until the relay accepts them, and follows a renewed device id until then (#595 follow-up)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-creds-'));
+    try {
+      const store = new CloudHostStore(dir, randomBytes(32));
+      const first = store.relayCredentialsFor('cloud-a', () => 'secret-1');
+      // A retry for the same device (a lost `registered`) keeps its host secret.
+      expect(store.relayCredentialsFor('cloud-a', () => 'secret-2')).toEqual(first);
+      expect(existsSync(join(dir, 'relay.key'))).toBe(false);
+      // Refused, then `deploy` renewed the enrollment: the env's device wins.
+      expect(store.relayCredentialsFor('cloud-b', () => 'secret-3')).toEqual({ deviceId: 'cloud-b', hostSecret: 'secret-3' });
+      // Accepted: from now on this pair is the host's, whatever the env says.
+      store.acceptRelayCredentials();
+      expect(existsSync(join(dir, 'relay-pending.key'))).toBe(false);
+      expect(store.relayCredentialsFor('cloud-c', () => 'secret-4')).toEqual({ deviceId: 'cloud-b', hostSecret: 'secret-3' });
+      store.wipeSecrets();
+      expect(existsSync(join(dir, 'relay.key'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('does not bind an owner from a client copy the relay never committed (finding 2)', async () => {

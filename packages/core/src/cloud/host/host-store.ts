@@ -114,13 +114,36 @@ export class CloudHostStore {
   }
 
   /** Relay sign-in for this cloud host. The host secret is made here at first boot. */
-  relayCredentials(make: () => { deviceId: string; hostSecret: string }): { deviceId: string; hostSecret: string } {
-    const file = this.path('relay.key');
-    if (existsSync(file)) return openJsonWithKey(readFileSync(file, 'utf8'), this.vaultKey);
-    const creds = make();
-    writeAtomic(file, sealJsonWithKey(creds, this.vaultKey));
+  /**
+   * The relay credentials this host registers with. `relay.key` holds a pair
+   * the relay accepted; until then the pair is in `relay-pending.key`, reused
+   * only for the env's device id (so a retry after a lost `registered` keeps
+   * its host secret), and replaced when `deploy` renewed the enrollment, so a
+   * refused registration never pins an old device id.
+   */
+  relayCredentialsFor(deviceId: string, newSecret: () => string): { deviceId: string; hostSecret: string } {
+    const accepted = this.path('relay.key');
+    if (existsSync(accepted)) return openJsonWithKey(readFileSync(accepted, 'utf8'), this.vaultKey);
+    const pending = this.path('relay-pending.key');
+    if (existsSync(pending)) {
+      try {
+        const creds = openJsonWithKey<{ deviceId: string; hostSecret: string }>(readFileSync(pending, 'utf8'), this.vaultKey);
+        if (creds.deviceId === deviceId) return creds;
+      } catch {
+        // Unreadable (another vault key): replaced below.
+      }
+    }
+    const creds = { deviceId, hostSecret: newSecret() };
+    writeAtomic(pending, sealJsonWithKey(creds, this.vaultKey));
     return creds;
   }
+
+  /** The relay answered `registered`: the pending pair is the host's from now on. */
+  acceptRelayCredentials(): void {
+    const pending = this.path('relay-pending.key');
+    if (!existsSync(this.path('relay.key')) && existsSync(pending)) renameSync(pending, this.path('relay.key'));
+  }
+
 
   bootstrapKeys(): string[] {
     const file = this.path('bootstrap.json');
@@ -237,7 +260,7 @@ export class CloudHostStore {
 
   /** Lock my cloud: the vault and every credential this host holds are deleted. */
   wipeSecrets(): void {
-    for (const name of ['vault.json', 'relay.key']) rmSync(this.path(name), { force: true });
+    for (const name of ['vault.json', 'relay.key', 'relay-pending.key']) rmSync(this.path(name), { force: true });
   }
 
   locked(): boolean {

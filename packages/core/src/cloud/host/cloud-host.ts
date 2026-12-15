@@ -338,10 +338,7 @@ export class CloudHost implements HostOpContext {
   }
 
   private register(): void {
-    const creds = this.store.relayCredentials(() => ({
-      deviceId: this.opts.deviceId,
-      hostSecret: toB64url(randomBytes(32)),
-    }));
+    const creds = this.store.relayCredentialsFor(this.opts.deviceId, () => toB64url(randomBytes(32)));
     this.link?.send({
       type: 'host_register',
       kind: 'cloud',
@@ -377,6 +374,7 @@ export class CloudHost implements HostOpContext {
     switch (msg.type) {
       case 'registered':
         this.registered = true;
+        this.store.acceptRelayCredentials();
         this.audit('relay-registered', { deviceId: msg.deviceId });
         void this.mergeRelayCopies();
         return;
