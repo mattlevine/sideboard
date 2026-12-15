@@ -53,7 +53,7 @@ async function up(opts: { admission?: Admission } = {}) {
 }
 
 describe('8791 router', () => {
-  it('serves only §2.4’s fixed surface; git, file and blob routes find nothing and are audited (check 12)', async () => {
+  it('serves only §2.4’s fixed surface; git, file and blob routes find nothing and are audited (S2 check 12)', async () => {
     const h = await up();
     h.router.mount('mcp', (_req, res) => res.end('mcp'));
     expect(h.router.routeTable().map((r) => `${r.method} ${r.path}`)).toEqual(FIXED_SURFACE.map((r) => `${r.method} ${r.path}`));
@@ -83,7 +83,7 @@ describe('8791 router', () => {
     expect(tagged.data).toMatchObject({ host: 'example.org', machine: 'm-a', workspace: 'ws_aaaaaaaaaa' });
   });
 
-  it('binds launch env and the control channel to the connection’s machine (check 11)', async () => {
+  it('binds launch env and the control channel to the connection’s machine (S2 check 11)', async () => {
     const h = await up();
     const env = await fetchLaunchEnv(h.target, h.a.token, { workspaceId: 'ws_aaaaaaaaaa', chatId: 'c1', harness: 'claude' });
     expect(env.env).toEqual({ KEY_A: 'canary-/repo-a' });
@@ -105,7 +105,7 @@ describe('8791 router', () => {
     ctl.close();
   });
 
-  it('refuses a missing or wrong machine token on the control channel and launch env, audited (check 2, in-process half)', async () => {
+  it('refuses a missing or wrong machine token on the control channel and launch env, audited (S2 check 2, in-process half)', async () => {
     const h = await up();
     const bogus = newMachineToken().token;
     await expect(openControl(h.target, bogus)).rejects.toMatchObject({ status: 401 });
@@ -114,7 +114,7 @@ describe('8791 router', () => {
     expect(h.audit.filter((e) => e.event === 'router-refused' && e.data.status === 401).length).toBe(3);
   });
 
-  it('MCP needs this machine’s live launch bearer: none, or workspace B’s, is 401 and audited (check 2, in-process half)', async () => {
+  it('MCP needs this machine’s live launch bearer: none, or workspace B’s, is 401 and audited (S2 check 2, in-process half)', async () => {
     const h = await up();
     const calls: string[] = [];
     h.router.mount('mcp', (req, res, ctx) => {
@@ -147,7 +147,7 @@ describe('8791 router', () => {
     expect(h.audit.some((e) => e.event === 'launch-env-released')).toBe(false);
   });
 
-  it('a listener with another key receives nothing after the ClientHello (check 19, host half)', async () => {
+  it('a listener with another key receives nothing after the ClientHello (S2 check 19, host half)', async () => {
     const h = harness();
     const impostor = generateSigningKeyPair();
     const { cert, key } = identityCertificate(impostor.secretKey);

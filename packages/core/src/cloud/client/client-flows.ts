@@ -236,3 +236,28 @@ export async function removeClient(client: CloudClient, publicKey: string): Prom
   if (client.role) await client.sync();
   return entry;
 }
+
+/**
+ * An operation on a cloud workspace (§18.3): `send`, `stop`, `archive` or
+ * `adopt`, owned by that workspace's host. It goes through the outbox, so a
+ * retry reaches the workspace's receipt; the cloud host wakes a stopped
+ * machine for it unless `payload.wake` is false.
+ */
+export async function workspaceOp(
+  client: CloudClient,
+  workspaceId: string,
+  kind: 'send' | 'stop' | 'archive' | 'adopt',
+  payload: Record<string, unknown>,
+  opts: { timeoutMs?: number; opId?: string } = {},
+): Promise<{ view: string; outcome?: Record<string, unknown>; queued?: string; reason?: string; opId: string }> {
+  if (client.restricted) throw new RestrictedError();
+  const item = enqueue(client, kind, payload, { target: `workspace:${workspaceId}`, ...(opts.opId ? { opId: opts.opId } : {}) });
+  try {
+    const done = await sendOp(client, item, opts.timeoutMs ?? 60_000);
+    return { view: done.view, opId: item.op.opId, ...(done.outcome ? { outcome: done.outcome } : {}), ...(done.note ? { reason: done.note } : {}) };
+  } catch (err) {
+    if (err instanceof QueuedError) return { view: 'queued', queued: err.opId, reason: err.reason, opId: item.op.opId };
+    throw err;
+  }
+}
+

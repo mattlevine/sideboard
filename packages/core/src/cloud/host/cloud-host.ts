@@ -19,6 +19,7 @@ import { dispatch } from './host-dispatch.js';
 import { checkAuditAtBoot } from './host-audit-ops.js';
 import { WorkspaceRouter, type MachineRecord, type RouterHost } from './router.js';
 import { MachineRegistry } from './machine-registry.js';
+import type { WorkspaceHooks } from './host-workspaces.js';
 import type { LaunchEnvRequest } from '../workspace/wire.js';
 
 /**
@@ -111,6 +112,8 @@ export class CloudHost implements HostOpContext {
   launchEnvProvider: RouterHost['releaseLaunchEnv'] | null = null;
   /** Set by S2's workspace manager: a workspace host connected its control channel. */
   controlHandler: RouterHost['onControl'] | null = null;
+  /** Set by S2's workspace manager: revoke and Lock reach running machines (§6.3, §2.7). */
+  workspaceHooks: WorkspaceHooks | null = null;
 
   constructor(readonly opts: CloudHostOptions) {
     this.now = opts.now ?? Date.now;
@@ -228,6 +231,7 @@ export class CloudHost implements HostOpContext {
     this.ending = 'stopped';
     this.link?.stop();
     this.link = null;
+    void this.router.close();
   }
 
   compute(entries: LogEntry[] = this.logEntries): LogState {

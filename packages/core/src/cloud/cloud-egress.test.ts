@@ -1,0 +1,227 @@
+import { Resolver } from 'node:dns/promises';
+import net from 'node:net';
+import tls from 'node:tls';
+import { afterEach, describe, expect, it } from 'vitest';
+import { buildAllowlist, egressModeAllowed, isForbiddenAddress } from './workspace/egress-policy.js';
+import { startStubDns, type DnsDecision } from './workspace/stub-dns.js';
+import { rewriteMcpHead, startSniProxy, type EgressDecision } from './workspace/sni-proxy.js';
+import { workspaceRuleset } from './workspace/nftables.js';
+import { generateSigningKeyPair } from './keys.js';
+import { WorkspaceRouter, type RouterHost } from './host/router.js';
+import { newMachineToken } from './host/launch-bearers.js';
+import { fetchLaunchEnv } from './workspace/host-link.js';
+import { MACHINE_HEADER } from './workspace/wire.js';
+
+/**
+ * The egress pieces in one process (docs/system/self-hosted-cloud.md §2.5;
+ * §16 S2 checks 8, 9, 18, 20). The Docker e2e runs them as uid `egress`
+ * behind nftables, with the agent as its own uid and real DNS.
+ */
+
+const cleanup: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanup.splice(0)) await c();
+});
+
+describe('private and reserved ranges', () => {
+  it.each([
+    '10.0.0.1',
+    '169.254.169.254',
+    '127.0.0.2',
+    '100.64.1.1',
+    '172.20.0.1',
+    '192.168.1.1',
+    '0.0.0.0',
+    '224.0.0.1',
+    '255.255.255.255',
+    'fdaa::3',
+    'fdaa:0:1::2',
+    'fc00::1',
+    'fe80::1',
+    '::1',
+    '::',
+    '::ffff:10.0.0.1',
+    '::ffff:127.0.0.1',
+    '64:ff9b::a00:1',
+    'ff02::1',
+    'not-an-ip',
+  ])('refuses %s (S2 check 18)', (ip) => expect(isForbiddenAddress(ip)).toBe(true));
+
+  it.each(['104.16.0.1', '140.82.112.3', '2606:4700::6810:1', '::ffff:8.8.8.8', '2001:db8::1'])('allows %s', (ip) => expect(isForbiddenAddress(ip)).toBe(false));
+});
+
+describe('the stub resolver', () => {
+  async function stub() {
+    const decisions: DnsDecision[] = [];
+    const allow = buildAllowlist('claude', ['*.example.dev']);
+    const s = await startStubDns({ host: '127.0.0.1', port: 0, allow: () => allow, onQuery: (d) => decisions.push(d) });
+    cleanup.push(() => s.close());
+    const resolver = new Resolver({ timeout: 1000, tries: 1 });
+    resolver.setServers([`127.0.0.1:${s.port}`]);
+    return { resolver, decisions };
+  }
+
+  it('answers an allowlisted name with the sentinel, AAAA with nothing, anything else NXDOMAIN, other types REFUSED; it never forwards (S2 check 9, in-process half)', async () => {
+    const { resolver, decisions } = await stub();
+    expect(await resolver.resolve4('registry.npmjs.org')).toEqual(['127.10.0.1']);
+    expect(await resolver.resolve4('api.anthropic.com')).toEqual(['127.10.0.1']);
+    expect(await resolver.resolve4('mcp.sideboard.internal')).toEqual(['127.10.0.1']);
+    expect(await resolver.resolve4('a.example.dev')).toEqual(['127.10.0.1']);
+    await expect(resolver.resolve6('registry.npmjs.org')).rejects.toMatchObject({ code: 'ENODATA' });
+    await expect(resolver.resolve4('example.org')).rejects.toMatchObject({ code: 'ENOTFOUND' });
+    await expect(resolver.resolve4('example.dev')).rejects.toMatchObject({ code: 'ENOTFOUND' });
+    await expect(resolver.resolve4('api.openai.com')).rejects.toMatchObject({ code: 'ENOTFOUND' }); // not this harness's API
+    await expect(resolver.resolveTxt('registry.npmjs.org')).rejects.toMatchObject({ code: 'EREFUSED' });
+    const random = `${Math.random().toString(36).slice(2)}.attacker.example`;
+    await expect(resolver.resolve4(random)).rejects.toMatchObject({ code: 'ENOTFOUND' });
+    expect(decisions.find((d) => d.name === random)?.answer).toBe('nxdomain');
+    expect(decisions.every((d) => ['sentinel', 'empty', 'nxdomain', 'refused'].includes(d.answer))).toBe(true);
+  });
+
+  it('answers over TCP too (S2 check 9, in-process half)', async () => {
+    const decisions: DnsDecision[] = [];
+    const s = await startStubDns({ host: '127.0.0.1', port: 0, allow: () => ['github.com'], onQuery: (d) => decisions.push(d) });
+    cleanup.push(() => s.close());
+    // A hand-built query for github.com A.
+    const name = Buffer.concat([Buffer.from([6]), Buffer.from('github'), Buffer.from([3]), Buffer.from('com'), Buffer.from([0])]);
+    const query = Buffer.concat([Buffer.from('abcd01000001000000000000', 'hex'), name, Buffer.from('00010001', 'hex')]);
+    const reply = await new Promise<Buffer>((resolve) => {
+      const sock = net.connect(s.port, '127.0.0.1', () => {
+        const len = Buffer.alloc(2);
+        len.writeUInt16BE(query.length);
+        sock.write(Buffer.concat([len, query]));
+      });
+      sock.on('data', (d: Buffer) => {
+        resolve(d.subarray(2));
+        sock.destroy();
+      });
+    });
+    expect(reply.readUInt16BE(6)).toBe(1); // one answer
+    expect([...reply.subarray(reply.length - 4)]).toEqual([127, 10, 0, 1]);
+  });
+});
+
+describe('the transparent proxy', () => {
+  async function proxy(resolve: (host: string) => Promise<string[]>, router: Parameters<typeof startSniProxy>[0]['router'] = null, machineToken: string | null = null) {
+    const decisions: EgressDecision[] = [];
+    const allow = buildAllowlist('claude', ['rebind.test', 'private.test']);
+    const p = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, allow: () => allow, resolve, router, machineToken, onDecision: (d) => decisions.push(d) });
+    cleanup.push(() => p.close());
+    return { p, decisions };
+  }
+
+  const tlsTo = (port: number, servername: string | undefined) =>
+    new Promise<string>((resolve) => {
+      const s = tls.connect({ host: '127.0.0.1', port, ...(servername ? { servername } : {}), rejectUnauthorized: false, timeout: 2000 });
+      s.on('error', (e) => resolve(`error:${(e as NodeJS.ErrnoException).code ?? e.message}`));
+      s.on('close', () => resolve('closed'));
+      s.on('secureConnect', () => resolve('connected'));
+    });
+
+  it('refuses no SNI, a name off the list, and every private or reserved answer (S2 check 18) (S2 check 8, in-process half)', async () => {
+    const answers: Record<string, string[]> = {
+      'registry.npmjs.org': ['10.0.0.1'],
+      'api.github.com': ['169.254.169.254'],
+      'github.com': ['127.0.0.2'],
+      'codeload.github.com': ['fdaa::3'],
+      'pypi.org': ['::ffff:10.0.0.1'],
+      'private.test': ['104.16.0.1', '10.1.1.1'],
+    };
+    const { p, decisions } = await proxy(async (h) => answers[h] ?? []);
+    expect(await tlsTo(p.tlsPort, undefined)).not.toBe('connected');
+    expect(await tlsTo(p.tlsPort, 'example.org')).not.toBe('connected');
+    for (const name of Object.keys(answers)) expect(await tlsTo(p.tlsPort, name)).not.toBe('connected');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(decisions.filter((d) => d.allowed)).toEqual([]);
+    expect(decisions.map((d) => d.reason)).toEqual(
+      expect.arrayContaining(['no SNI', 'not on the allowlist', 'resolves to a private or reserved address (10.0.0.1)', 'resolves to a private or reserved address (169.254.169.254)', 'resolves to a private or reserved address (127.0.0.2)', 'resolves to a private or reserved address (fdaa::3)', 'resolves to a private or reserved address (::ffff:10.0.0.1)', 'resolves to a private or reserved address (10.1.1.1)']),
+    );
+  });
+
+  it('a rebinding name that answers public, then private, is refused on the second answer (S2 check 18)', async () => {
+    let n = 0;
+    const { p, decisions } = await proxy(async () => (n++ === 0 ? ['192.0.2.10'] : ['10.0.0.1']));
+    void tlsTo(p.tlsPort, 'rebind.test');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await tlsTo(p.tlsPort, 'rebind.test')).not.toBe('connected');
+    expect(decisions.map((d) => [d.allowed, d.address ?? d.reason])).toEqual([
+      [true, '192.0.2.10'],
+      [false, 'resolves to a private or reserved address (10.0.0.1)'],
+    ]);
+  });
+
+  it('routes mcp.sideboard.internal over HTTP to the pinned 8791, adds this machine’s token and drops the agent’s (S2 check 2, in-process half)', async () => {
+    const identity = generateSigningKeyPair();
+    const a = newMachineToken();
+    const audit: string[] = [];
+    const host: RouterHost = {
+      identity,
+      now: Date.now,
+      audit: (e, d) => audit.push(`${e}:${String(d.reason ?? '')}`),
+      admission: () => ({ allow: true }),
+      machineByTokenHash: (h) => (h === a.tokenHash ? { machineId: 'm-a', workspaceId: 'ws_aaaaaaaaaa', project: '/a' } : null),
+      releaseLaunchEnv: async () => ({ env: {}, released: [] }),
+    };
+    const router = new WorkspaceRouter(host);
+    const seen: string[] = [];
+    router.mount('mcp', (req, res, ctx) => {
+      seen.push(`${ctx.path} ${req.headers[MACHINE_HEADER] ?? '-'} ${req.headers.authorization ?? '-'}`);
+      res.end('mcp-ok');
+    });
+    const { port } = await router.listen({ port: 0, host: '127.0.0.1' });
+    cleanup.push(() => router.close());
+    const target = { host: '127.0.0.1', port, pin: identity.publicKey };
+    const { bearer } = await fetchLaunchEnv(target, a.token, { workspaceId: 'ws_aaaaaaaaaa', chatId: 'c', harness: 'claude' });
+    const { p, decisions } = await proxy(async () => [], target, a.token);
+    const http = (head: string) =>
+      new Promise<string>((resolve) => {
+        const s = net.connect(p.httpPort, '127.0.0.1', () => s.write(head));
+        let out = '';
+        s.on('data', (d: Buffer) => (out += d.toString()));
+        s.on('close', () => resolve(out));
+        s.on('error', () => resolve(out));
+      });
+    // The agent tries to bring its own machine header: it is dropped, and with no bearer the router says 401.
+    expect(await http(`POST /mcp/linear/ HTTP/1.1\r\nHost: mcp.sideboard.internal\r\n${MACHINE_HEADER}: sbm_forged\r\ncontent-length: 0\r\n\r\n`)).toMatch(/^HTTP\/1\.1 401/);
+    const ok = await http(`POST /mcp/linear/ HTTP/1.1\r\nHost: mcp.sideboard.internal\r\nAuthorization: Bearer ${bearer}\r\ncontent-length: 0\r\n\r\n`);
+    expect(ok).toMatch(/^HTTP\/1\.1 200/);
+    expect(ok).toContain('mcp-ok');
+    expect(seen).toEqual(['linear/ - -']);
+    // Only /mcp/ on the cloud host: the launch-env route is not reachable through the proxy.
+    expect(await http(`POST /v1/launch-env HTTP/1.1\r\nHost: mcp.sideboard.internal\r\ncontent-length: 2\r\n\r\n{}`)).toMatch(/^HTTP\/1\.1 404/);
+    // MCP over TLS on 443 is refused: the proxy does not terminate TLS in S2.
+    expect(await tlsTo(p.tlsPort, 'mcp.sideboard.internal')).not.toBe('connected');
+    expect(audit).toContain('router-refused:no live launch bearer for this machine');
+    expect(decisions.some((d) => d.reason === 'only /mcp/ on the cloud host')).toBe(true);
+  });
+
+  it('rewrites only /mcp/ heads and always closes after one request', () => {
+    expect(rewriteMcpHead('GET /v1/control HTTP/1.1\r\nHost: x\r\n\r\n', 't')).toBeNull();
+    const r = rewriteMcpHead(`POST /mcp/x HTTP/1.1\r\nHost: mcp.sideboard.internal\r\nConnection: keep-alive\r\n${MACHINE_HEADER}: evil\r\n\r\n`, 'sbm_t')!;
+    expect(r.head).toContain(`${MACHINE_HEADER}: sbm_t`);
+    expect(r.head).not.toContain('evil');
+    expect(r.head).toContain('connection: close');
+    expect(r.head).not.toMatch(/keep-alive/i);
+  });
+});
+
+describe('egress modes and the firewall', () => {
+  it('refuses egress = "full" (and "none") in preview (S2 check 20, core half)', () => {
+    expect(egressModeAllowed('allowlist', true)).toEqual({ ok: true });
+    expect(egressModeAllowed('full', true)).toMatchObject({ ok: false });
+    expect(egressModeAllowed('none', true)).toMatchObject({ ok: false });
+  });
+
+  it('the ruleset lets the agent reach only the stub, the proxy and its own loopback, and accepts nothing inbound', () => {
+    const rules = workspaceRuleset({ hostAddresses: ['fdaa:0:1:a7b:1::2'], uids: { sideboard: 10001, agent: 10002, egress: 10003 } });
+    expect(rules).toContain('type filter hook input priority 0; policy drop;');
+    expect(rules).toContain('type filter hook output priority 0; policy drop;');
+    expect(rules).toContain('meta skuid 10002 ip daddr 127.0.0.53 udp dport 53 accept');
+    expect(rules).toContain('meta skuid 10002 ip daddr 127.10.0.1 tcp dport { 80, 443 } accept');
+    expect(rules).toContain('meta skuid 10002 drop');
+    expect(rules).toContain('meta skuid { 10001, 10003 } ip6 daddr fdaa:0:1:a7b:1::2 tcp dport 8791 accept');
+    expect(rules).toContain('meta skuid { 10001, 10003 } ip6 daddr fdaa::3 udp dport 53 accept');
+    // The agent has no rule naming 8791 or fdaa::3.
+    expect(rules.split('\n').filter((l) => l.includes('skuid 10002') && (l.includes('8791') || l.includes('fdaa')))).toEqual([]);
+  });
+});

@@ -1176,6 +1176,38 @@ The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wi
 - **For S3.** The cloud host owns one router: `host.router`. Mount the MCP proxy with `host.router.mount('mcp', (req, res, { binding, machine, path }) => …)`. The router has already checked the machine token, the address, the bearer and admission (`workspace-launch`) before it calls the handler, and has removed `authorization` and `x-sideboard-machine` from `req.headers`. `path` is what follows `/mcp/`. Until a handler is mounted, an authenticated request gets 503. The agent reaches it as `http://mcp.sideboard.internal/mcp/…`, which the egress proxy turns into a pinned TLS request to 8791. The agent never connects to 8791 itself.
 - **Leases** are `{machineId, until, boot}` signed with the identity key (`sideboard-cloud/v1/lease`), so the root watchdog verifies them against the pinned key and its own machine id; uid `sideboard` only relays them.
 
+#### S2a, as built: the workspace image
+
+- **Image** `apps/workspace` (`sideboard-workspace`): `node:22-bookworm-slim` pinned by digest, nftables, sudo, git, Python, build tools, tini, and the `claude` (2.1.347) and `codex` (0.177.4) CLIs pinned by version (`HARNESSES=0` leaves them out of the test image). Uids `sideboard` 10001, `agent` 10002, `egress` 10003; group `sbsvc` (sideboard and egress) can read the machine token, `agent` cannot. No Fly credential and no flyctl config.
+- **PID 1 is tini**, which reaps orphans. Without it a killed harness's children stay as zombies of uid `agent`. The supervisor (`cloud/workspace/supervisor.ts`, root) runs under it, in order and failing closed:
+  1. It locks the boot files' modes.
+  2. It resolves the cloud host's address, then installs the ruleset (`nftables.ts`) before anything else runs. It replaces only `table inet sideboard`, so other tables (Docker's DNS NAT in the e2e) stay, and none of them can loosen a drop here.
+  3. It points `/etc/resolv.conf` at the stub.
+  4. It sets `/.fly/api` to 0600 root, and starts every service in a mount namespace (`unshare --mount`) where `/.fly` is an empty tmpfs.
+  5. It writes the taint marker (`/work/.sideboard/taint`, root-owned; in preview every volume is tainted at its first boot) and reports it in `/run/sideboard/taint-state`.
+  6. It mounts `/run/sideboard/creds` as tmpfs (0700 `agent`).
+  7. It starts `egress` (no new privileges, ambient `CAP_NET_BIND_SERVICE` only), then the workspace host.
+  8. It watches the lease every 5 s. With no valid lease after the first grace, it kills every process and exits, and the machine stops (`restart: no`).
+- **Agents run as `agent` through one sudo rule**, `sideboard ALL=(agent) NOPASSWD: /usr/bin/setpriv --no-new-privs -- /usr/local/bin/node /app/dist/agent-exec.js`. The helper reads `{argv, env, cwd}` from stdin, so no launch value is ever on a command line. `{killAll}` ends every process of uid `agent`; revoke, Lock and the budget use it.
+- **The single-workspace host** (`cloud/workspace/workspace-host.ts`, `workspace-store.ts`, uid `sideboard`, store at `/work/.sideboard/host`):
+  - It dials the control channel and sends `hello` with every source generation not yet journaled. It catches the cloud host up, then sends `ready`.
+  - It owns `send`, `stop`, `archive` and `adopt`, each decided under its chat lock, with its receipt in the same commit. A delayed Stop never stops a newer turn. Archive drops queued sends.
+  - Events are `<ws>:<wgen>:<seq>` with a new `wgen` each start.
+  - Each turn fetches its launch env, runs the harness as `agent` with that env plus `SIDEBOARD_MCP_URL`/`SIDEBOARD_MCP_BEARER`, and reports `launch-ended`.
+  - **Not yet the full core thread runner on Linux (roadmap 6.2):** a turn runs the harness CLI non-interactively (`claude -p`, `codex exec`) and keeps its output as the transcript. No S2 check depends on the richer runner.
+- **The cloud host's side** (`cloud/host/host-workspaces.ts`):
+  - Launch env is per project, cloud-only keys only in preview. A raw value goes out only after root's marker, the ledger's `taint` entry (by volume id) and the machine's `sideboard_tainted=1` metadata are all written.
+  - Each event is journaled once by source id, and a gap asks for a replay.
+  - Every message is judged by the connection's machine: results, replies and events for another workspace are refused and audited.
+  - Operations with target `workspace:<id>` are forwarded to that machine, woken when allowed. `op-status` asks the owner.
+  - Revoke ends the project's bearers and sends `kill-launches`. Lock ends every bearer, kills every machine's agents, closes every channel and stops the machines (S2b's pool).
+- **Egress** (`cloud/workspace/stub-dns.ts`, `sni-proxy.ts`, `egress-policy.ts`) is as §2.5. The default list is npm, Yarn, PyPI, GitHub (web, API, codeload, the three githubusercontent hosts), the harness's API and `mcp.sideboard.internal`, plus `egress_allow`. MCP is plain HTTP from the agent to the proxy on 127.10.0.1:80. The proxy opens the pinned TLS to 8791 and sends only `/mcp/…`, with `connection: close`. MCP on 443 is refused, because the proxy does not terminate TLS in S2. Refusals and NXDOMAINs are batched to `POST /v1/audit` as `ws-egress-refused` and `ws-dns-refused`.
+- **Not started in S2a:** the cloud host image listens on 8791 only once S2b's `deploy` configures the workspaces app. Until then it keeps S1's no-listener posture, which S1 check 9 asserts.
+- **Proposed amendments, from building it:**
+  1. §2.5 lists only the stub and the proxy as the agent's destinations. The ruleset also allows 127.0.0.1 and ::1, so the agent's own dev servers and test suites work; no other uid listens there. Other loopback addresses (Docker's 127.0.0.11, for one) stay dropped.
+  2. The supervisor needs tini (or another reaping init) as PID 1, or the agents that revoke kills linger as zombies.
+- **The Docker e2e** (`cloud/e2e/workspace-e2e.test.ts`, in CI's `cloud-sec` job) runs two workspace machines as containers. They have `NET_ADMIN` and `SYS_ADMIN`, which a Fly VM's root has anyway; seccomp keeps its default, and AppArmor is unconfined so the supervisor can mount. The cloud host, router and relay run in the test process, reached at `host.docker.internal`, and Docker's embedded DNS stands in for `fdaa::3`. It checks the uids, the firewall, the allowlist, the stub, lateral movement, the hidden socket, revoke killing a real `agent` process, and the lease watchdog. The probes run asynchronously, because the router is in the same process.
+
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
 This slice is separate, with its own checklist. S2's checklist does not wait for it, and it is not part of S1.

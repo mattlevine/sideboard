@@ -28,7 +28,7 @@ import { cloudRandomBytes } from '../keys.js';
  * Retention: 14 days or 50,000 entries, whichever keeps more.
  */
 
-export type JournalKind = 'owner' | 'ask' | 'ask-resolved' | 'log' | 'audit';
+export type JournalKind = 'owner' | 'ask' | 'ask-resolved' | 'log' | 'audit' | 'row' | 'turn' | 'send' | 'pr' | 'plan' | 'archived' | 'machine';
 
 export type { JournalEntry } from '../op-envelope.js';
 
@@ -44,7 +44,7 @@ const FILE = 'journal.jsonl';
 const META = 'journal-meta.json';
 
 type Acks = Record<string, { seq: number; time: number }>;
-type Meta = { gen: string; head: Cursor | null; acks: Acks };
+type Meta = { gen: string; head: Cursor | null; acks: Acks; sources?: Record<string, Record<string, number>> };
 
 export { journalHash };
 
@@ -83,7 +83,7 @@ export class HostJournal {
     // The head survives a retention that dropped every entry, so `seq` never repeats in a generation.
     const last = this.entries[this.entries.length - 1];
     const head = last ? { gen, seq: last.seq, hash: last.hash } : (saved?.head ?? null);
-    this.meta = { gen, head, acks: saved?.acks ?? {} };
+    this.meta = { gen, head, acks: saved?.acks ?? {}, ...(saved?.sources ? { sources: saved.sources } : {}) };
     if (!saved) this.saveMeta();
   }
 
@@ -138,16 +138,21 @@ export class HostJournal {
   }
 
   /** Every append happens here, synchronously: this is the append lock a snapshot is taken under. */
-  append(kind: JournalKind, body: Record<string, unknown>): JournalEntry {
+  append(kind: JournalKind, body: Record<string, unknown>, sourceId?: string): JournalEntry {
     const prev = this.meta.head;
     const seq = (prev?.seq ?? 0) + 1;
-    const draft = { gen: this.meta.gen, seq, id: `host:${this.meta.gen}:${seq}`, kind, at: this.now(), body, prevHash: prev?.hash ?? '' };
+    const draft = { gen: this.meta.gen, seq, id: sourceId ?? `host:${this.meta.gen}:${seq}`, kind, at: this.now(), body, prevHash: prev?.hash ?? '' };
     const entry: JournalEntry = { ...draft, hash: journalHash(draft) };
     // Not fsynced: a journal the crash shortened is recoverable (a torn tail is cut at load, and a
     // client whose cursor is past the head takes a snapshot); the audit files are the durable record.
     appendFileSync(join(this.dir, FILE), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     this.entries.push(entry);
     this.meta.head = { gen: entry.gen, seq: entry.seq, hash: entry.hash };
+    const src = sourceId ? /^(ws_[A-Za-z0-9_-]+):([A-Za-z0-9_-]+):(\d+)$/.exec(sourceId) : null;
+    if (src) {
+      const ws = (this.meta.sources ??= {})[src[1]!] ??= {};
+      ws[src[2]!] = Math.max(ws[src[2]!] ?? 0, Number(src[3]));
+    }
     this.saveMeta();
     if (this.entries.length > JOURNAL_KEEP_ENTRIES) this.trim();
     return entry;
@@ -202,6 +207,21 @@ export class HostJournal {
     const latest = new Map<unknown, JournalEntry>();
     for (const e of this.entries) if (e.kind === 'ask') latest.set(e.body.askId, e);
     return [...latest.values()].filter((e) => (resolved.get(e.body.askId) ?? 0) < e.seq);
+  }
+
+  /**
+   * §18.2: the highest source seq journaled per workspace generation. A
+   * workspace event `<ws>:<wgen>:<seq>` is journaled once; a reconnecting
+   * workspace host is asked for anything above this.
+   */
+  sourceHeads(workspaceId: string): Record<string, number> {
+    return { ...(this.meta.sources?.[workspaceId] ?? {}) };
+  }
+
+  /** Has this source event id been journaled? Ids within one wgen are journaled in order. */
+  hasSource(id: string): boolean {
+    const m = /^(ws_[A-Za-z0-9_-]+):([A-Za-z0-9_-]+):(\d+)$/.exec(id);
+    return Boolean(m && (this.meta.sources?.[m[1]!]?.[m[2]!] ?? 0) >= Number(m[3]));
   }
 
   /** Each client's last acknowledged `seq`: for status only ("last synced"); it never trims the journal. */

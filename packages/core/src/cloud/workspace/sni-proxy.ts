@@ -1,0 +1,236 @@
+import net from 'node:net';
+import { Resolver } from 'node:dns/promises';
+import { parseSni } from '../../edge/sni.js';
+import { allowed, FLY_RESOLVER, isForbiddenAddress } from './egress-policy.js';
+import { pinnedSocket, type HostTarget } from './host-link.js';
+import { MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
+
+/**
+ * The transparent egress proxy (docs/system/self-hosted-cloud.md §2.5), run
+ * by uid `egress` on the sentinel address, ports 443 and 80. The agent
+ * resolves an allowlisted name through the stub (127.10.0.1) and connects
+ * here with no proxy settings at all.
+ *
+ * - **443:** reads the ClientHello's SNI without decrypting, checks it
+ *   against the allowlist, resolves the real address itself, and splices
+ *   the bytes through. TLS is not terminated in S2, so certificates are
+ *   verified end to end by the client.
+ * - **80:** reads the request head's `Host`. `mcp.sideboard.internal` is
+ *   never resolved: the request goes over a pinned TLS connection to 8791
+ *   with this machine's token added (and any the agent sent removed), and
+ *   only to `/mcp/…`. Other allowlisted names are spliced to port 80.
+ * - **Fail closed:** no SNI, a name off the list, a resolved address in a
+ *   private or reserved range, or a lookup failure is refused. The proxy
+ *   connects only to the address it checked, so a rebinding answer between
+ *   check and connect cannot swap in a private one.
+ */
+
+export type EgressDecision = { port: number; host: string; allowed: boolean; reason: string; address?: string };
+
+export type SniProxyOptions = {
+  listenHost: string;
+  tlsPort: number;
+  httpPort: number;
+  allow: () => readonly string[];
+  /** Real addresses for a name; default: A and AAAA through Fly's resolver. */
+  resolve?: (host: string) => Promise<string[]>;
+  /** The pinned cloud host, and this machine's token, for `mcp.sideboard.internal`. */
+  router: HostTarget | null;
+  machineToken: string | null;
+  /** Upstream ports (tests point them elsewhere). */
+  upstreamTlsPort?: number;
+  upstreamHttpPort?: number;
+  onDecision?: (d: EgressDecision) => void;
+};
+
+const MAX_HEAD = 16 * 1024;
+const HELLO_TIMEOUT_MS = 10_000;
+
+export function flyResolver(servers: string[] = [FLY_RESOLVER]): (host: string) => Promise<string[]> {
+  const resolver = new Resolver({ timeout: 3000, tries: 2 });
+  resolver.setServers(servers.map((s) => (s.includes(':') && !s.startsWith('[') ? `[${s}]` : s)));
+  return async (host) => {
+    const [v4, v6] = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
+    return [...(v4.status === 'fulfilled' ? v4.value : []), ...(v6.status === 'fulfilled' ? v6.value : [])];
+  };
+}
+
+/** Check every resolved address; return the one to connect to, or why not. */
+export async function checkedAddress(host: string, resolve: (host: string) => Promise<string[]>): Promise<{ address: string } | { reason: string }> {
+  let addrs: string[];
+  try {
+    addrs = await resolve(host);
+  } catch {
+    return { reason: 'lookup failed' };
+  }
+  if (addrs.length === 0) return { reason: 'no address' };
+  const bad = addrs.find((a) => isForbiddenAddress(a));
+  if (bad) return { reason: `resolves to a private or reserved address (${bad})` };
+  return { address: addrs[0]! };
+}
+
+function headEnd(buf: Buffer): number {
+  const at = buf.indexOf('\r\n\r\n');
+  return at < 0 ? -1 : at + 4;
+}
+
+/** Rewrite an HTTP/1.x request head for 8791: drop the agent's machine header, add ours, close after one request. */
+export function rewriteMcpHead(head: string, machineToken: string): { head: string; path: string } | null {
+  const lines = head.split('\r\n');
+  const m = /^([A-Z]+) (\S+) (HTTP\/1\.[01])$/.exec(lines[0] ?? '');
+  if (!m) return null;
+  const path = m[2]!;
+  if (!path.startsWith(ROUTES.mcp)) return null;
+  const kept = lines.slice(1).filter((l) => l && !/^(x-sideboard-machine|connection|proxy-connection|keep-alive)\s*:/i.test(l));
+  return { head: [`${m[1]} ${path} ${m[3]}`, ...kept, `${MACHINE_HEADER}: ${machineToken}`, 'connection: close', '', ''].join('\r\n'), path };
+}
+
+function hostHeader(head: string): string | null {
+  const m = /^host:\s*([^\r\n]+)$/im.exec(head);
+  return m ? m[1]!.trim().toLowerCase().replace(/:\d+$/, '') : null;
+}
+
+export type SniProxy = { close(): Promise<void>; tlsPort: number; httpPort: number };
+
+export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
+  const resolve = opts.resolve ?? flyResolver();
+  const decide = (d: EgressDecision) => opts.onDecision?.(d);
+  const live = new Set<net.Socket>();
+  const track = (s: net.Socket) => {
+    live.add(s);
+    s.on('close', () => live.delete(s));
+    return s;
+  };
+
+  const splice = async (client: net.Socket, first: Buffer, host: string, port: number, upstreamPort: number) => {
+    const target = await checkedAddress(host, resolve);
+    if ('reason' in target) {
+      decide({ port, host, allowed: false, reason: target.reason });
+      client.destroy();
+      return;
+    }
+    decide({ port, host, allowed: true, reason: 'allowlisted', address: target.address });
+    const upstream = track(net.connect({ host: target.address, port: upstreamPort }));
+    upstream.once('connect', () => {
+      upstream.write(first);
+      client.pipe(upstream);
+      upstream.pipe(client);
+      client.resume();
+    });
+    const end = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    upstream.on('error', end);
+    client.on('error', end);
+    client.on('close', () => upstream.destroy());
+    upstream.on('close', () => client.destroy());
+  };
+
+  const tls = net.createServer({ pauseOnConnect: false }, (client) => {
+    track(client);
+    let buf = Buffer.alloc(0);
+    const timer = setTimeout(() => client.destroy(), HELLO_TIMEOUT_MS);
+    const onData = (d: Buffer) => {
+      buf = Buffer.concat([buf, d]);
+      const sni = parseSni(buf);
+      if (sni.status === 'need-more') return;
+      clearTimeout(timer);
+      client.off('data', onData);
+      client.pause();
+      if (sni.status !== 'ok') {
+        decide({ port: opts.tlsPort, host: '', allowed: false, reason: 'no SNI' });
+        client.destroy();
+        return;
+      }
+      if (sni.host === MCP_HOSTNAME || !allowed(opts.allow(), sni.host)) {
+        decide({ port: opts.tlsPort, host: sni.host, allowed: false, reason: sni.host === MCP_HOSTNAME ? 'MCP is plain HTTP to the proxy' : 'not on the allowlist' });
+        client.destroy();
+        return;
+      }
+      void splice(client, buf, sni.host, opts.tlsPort, opts.upstreamTlsPort ?? 443);
+    };
+    client.on('data', onData);
+    client.on('error', () => clearTimeout(timer));
+  });
+
+  const http = net.createServer((client) => {
+    track(client);
+    let buf = Buffer.alloc(0);
+    const timer = setTimeout(() => client.destroy(), HELLO_TIMEOUT_MS);
+    const onData = (d: Buffer) => {
+      buf = Buffer.concat([buf, d]);
+      const end = headEnd(buf);
+      if (end < 0) {
+        if (buf.length > MAX_HEAD) client.destroy();
+        return;
+      }
+      clearTimeout(timer);
+      client.off('data', onData);
+      client.pause();
+      const head = buf.subarray(0, end).toString('latin1');
+      const rest = buf.subarray(end);
+      const host = hostHeader(head);
+      if (!host || !allowed(opts.allow(), host)) {
+        decide({ port: opts.httpPort, host: host ?? '', allowed: false, reason: host ? 'not on the allowlist' : 'no Host header' });
+        client.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+        return;
+      }
+      if (host === MCP_HOSTNAME) {
+        void toRouter(client, head, rest);
+        return;
+      }
+      void splice(client, buf, host, opts.httpPort, opts.upstreamHttpPort ?? 80);
+    };
+    client.on('data', onData);
+    client.on('error', () => clearTimeout(timer));
+  });
+
+  const toRouter = async (client: net.Socket, head: string, rest: Buffer) => {
+    const rewritten = opts.machineToken ? rewriteMcpHead(head, opts.machineToken) : null;
+    if (!opts.router || !rewritten) {
+      decide({ port: opts.httpPort, host: MCP_HOSTNAME, allowed: false, reason: opts.router ? 'only /mcp/ on the cloud host' : 'no cloud host' });
+      client.end('HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+      return;
+    }
+    let upstream: net.Socket;
+    try {
+      upstream = track(await pinnedSocket(opts.router));
+    } catch (err) {
+      decide({ port: opts.httpPort, host: MCP_HOSTNAME, allowed: false, reason: `cloud host: ${(err as Error).message}` });
+      client.end('HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+      return;
+    }
+    decide({ port: opts.httpPort, host: MCP_HOSTNAME, allowed: true, reason: 'cloud host (pinned)' });
+    upstream.write(rewritten.head);
+    upstream.write(rest);
+    client.pipe(upstream);
+    upstream.pipe(client);
+    client.resume();
+    const end = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    upstream.on('error', end);
+    client.on('error', end);
+    client.on('close', () => upstream.destroy());
+    upstream.on('close', () => client.destroy());
+  };
+
+  const listen = (server: net.Server, port: number) =>
+    new Promise<number>((resolveListen, reject) => {
+      server.once('error', reject);
+      server.listen(port, opts.listenHost, () => resolveListen((server.address() as net.AddressInfo).port));
+    });
+  const tlsPort = await listen(tls, opts.tlsPort);
+  const httpPort = await listen(http, opts.httpPort);
+  return {
+    tlsPort,
+    httpPort,
+    close: () =>
+      new Promise((r) => {
+        for (const s of live) s.destroy();
+        tls.close(() => http.close(() => r()));
+      }),
+  };
+}

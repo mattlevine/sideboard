@@ -104,9 +104,9 @@ function finish(client: OutboxClient, item: OutboxOp, view: OpView, note: string
   return done;
 }
 
-export function enqueue(client: OutboxClient, kind: string, payload: Record<string, unknown>, opts: { opId?: string } = {}): OutboxOp {
+export function enqueue(client: OutboxClient, kind: string, payload: Record<string, unknown>, opts: { opId?: string; target?: string } = {}): OutboxOp {
   const item: OutboxOp = {
-    op: { opId: opts.opId ?? newOpId(), kind, target: 'host', principal: client.device.publicKey, payload, createdAt: client.now() },
+    op: { opId: opts.opId ?? newOpId(), kind, target: opts.target ?? 'host', principal: client.device.publicKey, payload, createdAt: client.now() },
     transmitted: false,
     firstSentAt: null,
     lastSentAt: null,
@@ -168,6 +168,8 @@ export async function sendOp(client: OutboxClient, item: OutboxOp, timeoutMs = 1
   const state = String(reply.state ?? '');
   const outcome = (reply.outcome ?? undefined) as Record<string, unknown> | undefined;
   if (state === 'refused') return finish(client, item, 'refused', String(outcome?.reason ?? 'refused'), outcome);
+  // No receipt yet (an ambiguous create, a workspace that did not wake): it stays queued, and the retry reaches the owner.
+  if (state === 'unknown' || state === 'owner-offline') throw new QueuedError(item.op.opId, String(outcome?.reason ?? state));
   return finish(client, item, 'applied', null, outcome);
 }
 

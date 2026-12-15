@@ -1,0 +1,119 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { HostWorkspaces, type WorkspaceDeps } from '../host/host-workspaces.js';
+import { newMachineToken } from '../host/launch-bearers.js';
+import type { WorkspaceRow } from '../host/machine-registry.js';
+import { DirectSpawner, WorkspaceHost, type HarnessCommand } from '../workspace/workspace-host.js';
+import type { HostTarget } from '../workspace/host-link.js';
+import type { WorkspaceBoot } from '../workspace/wire.js';
+import type { CloudStack } from './cloud-stack.js';
+
+/**
+ * Workspace machines in one process (docs/system/self-hosted-cloud.md §16,
+ * S2's in-process halves): the cloud host's router on loopback with its real
+ * identity key, and single-workspace hosts with their own volumes and tokens,
+ * spawning the "harness" directly. The Docker e2e runs the same pieces as
+ * separate containers with real uids and nftables.
+ */
+
+export type TestMachine = {
+  workspaceId: string;
+  machineId: string;
+  token: string;
+  dir: string;
+  host: WorkspaceHost;
+  boot: WorkspaceBoot;
+  start(): WorkspaceHost;
+  stop(): Promise<void>;
+};
+
+export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {}) {
+  const workspaces = new HostWorkspaces(stack.host, deps);
+  const { port } = await stack.host.router.listen({ port: 0, host: '127.0.0.1' });
+  const target: HostTarget = { host: '127.0.0.1', port, pin: stack.host.identity.publicKey };
+  const root = mkdtempSync(join(tmpdir(), 'cloud-ws-'));
+  const machines: TestMachine[] = [];
+
+  /** A recorder "harness": prints its env and argv as one JSON line, then waits `holdMs` (S2 check 4's spawn interception). */
+  const recorder = (holdMs = 0): HarnessCommand => (prompt) => [
+    process.execPath,
+    '-e',
+    `console.log(JSON.stringify({ env: process.env, argv: process.argv.slice(1) })); setTimeout(() => {}, ${holdMs});`,
+    prompt,
+  ];
+
+  async function machine(opts: { project: string; harness?: HarnessCommand; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string }): Promise<TestMachine> {
+    const workspaceId = opts.workspaceId ?? `ws_${randomBytes(6).toString('hex')}`;
+    const machineId = opts.machineId ?? `m${randomBytes(6).toString('hex')}`;
+    const minted = opts.token ? { token: opts.token, tokenHash: (await import('../host/launch-bearers.js')).machineTokenHash(opts.token) } : newMachineToken();
+    const row: WorkspaceRow = {
+      machineId,
+      workspaceId,
+      project: opts.project,
+      address: null,
+      tokenHash: minted.tokenHash,
+      repo: 'owner/repo',
+      branch: 'main',
+      title: 'Test workspace',
+      volumeId: `vol_${randomBytes(4).toString('hex')}`,
+      createdAt: Date.now(),
+      createOpId: null,
+      state: 'stopped',
+      taintMarker: null,
+      lastActivity: null,
+    };
+    if (!stack.host.machines.byWorkspace(workspaceId)) stack.host.machines.upsert(row);
+    const dir = join(root, workspaceId);
+    mkdirSync(join(dir, 'checkout'), { recursive: true });
+    const boot: WorkspaceBoot = { workspaceId, project: opts.project, repo: 'owner/repo', branch: 'main', hostAddress: '127.0.0.1', hostPort: port, stackProtocol: 1, egressAllow: [], harness: 'command' };
+    const leases: string[] = [];
+    const m: TestMachine = {
+      workspaceId,
+      machineId,
+      token: minted.token,
+      dir,
+      boot,
+      host: null as unknown as WorkspaceHost,
+      start() {
+        m.host = new WorkspaceHost({
+          boot,
+          target,
+          machineToken: minted.token,
+          storeDir: join(dir, 'store'),
+          checkoutDir: join(dir, 'checkout'),
+          spawner: new DirectSpawner(),
+          taintMarker: opts.marker ?? 'present',
+          release: 'test',
+          harness: opts.harness ?? recorder(),
+          baseEnv: { PATH: process.env.PATH ?? '' },
+          idleReportMs: 200,
+          writeLease: (lease) => {
+            leases.push(JSON.stringify(lease));
+            writeFileSync(join(dir, 'lease.json'), JSON.stringify(lease));
+          },
+        });
+        m.host.start();
+        return m.host;
+      },
+      stop: () => m.host.stop(),
+    };
+    machines.push(m);
+    return m;
+  }
+
+  return {
+    workspaces,
+    target,
+    port,
+    machine,
+    recorder,
+    async close() {
+      for (const m of machines) await m.host?.stop().catch(() => {});
+      workspaces.close();
+      await stack.host.router.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}

@@ -133,6 +133,7 @@ export class ControlConnection {
     ws.on('close', () => {
       this.closed = true;
       for (const c of this.closers) c();
+      this.closers.clear();
     });
   }
 
@@ -151,8 +152,13 @@ export class ControlConnection {
     this.closers.add(listener);
   }
 
+  /** Closed at once for routing: nothing more is sent to it or counted as connected. */
   close(reason = 'closed'): void {
-    if (!this.closed) this.ws.close(1000, reason);
+    if (this.closed) return;
+    this.closed = true;
+    this.ws.close(1000, reason);
+    for (const c of this.closers) c();
+    this.closers.clear();
   }
 }
 
@@ -162,6 +168,8 @@ export class WorkspaceRouter {
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   private readonly mounts: { mcp?: ProxiedHandler; inject?: ProxiedHandler } = {};
   private readonly controls = new Map<string, ControlConnection>();
+  /** Sockets an upgrade took over: the HTTP server no longer tracks them, so close() ends them itself. */
+  private readonly upgraded = new Set<Duplex>();
 
   constructor(private readonly host: RouterHost) {
     this.bearers = new LaunchBearers(() => host.now());
@@ -209,8 +217,14 @@ export class WorkspaceRouter {
   async close(): Promise<void> {
     for (const c of this.controls.values()) c.close('router stopping');
     this.bearers.endAll('router stopping');
-    await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
-    this.server?.closeAllConnections?.();
+    const server = this.server;
+    this.server = null;
+    if (!server) return;
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeAllConnections?.();
+    for (const s of this.upgraded) s.destroy();
+    this.upgraded.clear();
+    await closed;
   }
 
   private refuse(res: ServerResponse | null, status: number, reason: string, data: Record<string, string | number | boolean | null> = {}): void {
@@ -328,6 +342,8 @@ export class WorkspaceRouter {
   }
 
   private onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    this.upgraded.add(socket);
+    socket.once('close', () => this.upgraded.delete(socket));
     const path = new URL(req.url ?? '/', 'https://router.invalid').pathname;
     const reject = (status: number, reason: string, data: Record<string, string | number | boolean | null> = {}) => {
       this.refuse(null, status, reason, { route: 'control', ...data });
