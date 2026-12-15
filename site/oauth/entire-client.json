@@ -1,7 +1,7 @@
 {
-  "client_id": "https://www.sideboard.cloud/oauth/entire-client.json",
+  "client_id": "https://www.sideboard.build/oauth/entire-client.json",
   "client_name": "Sideboard",
-  "client_uri": "https://www.sideboard.cloud",
+  "client_uri": "https://www.sideboard.build",
   "redirect_uris": ["https://relay.sideboard.build/remote/oauth/callback"],
   "grant_types": ["authorization_code"],
   "response_types": ["code"],

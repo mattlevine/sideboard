@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "site" / "docs" / "_src"
-DL = "https://download.sideboard.cloud/Sideboard-latest-arm64.dmg"
+DL = "https://download.sideboard.build/Sideboard-latest-arm64.dmg"
 
 PAGES = {
     "agents.md": {
@@ -240,8 +240,8 @@ def page(meta: dict, body: str) -> str:
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{desc}">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://www.sideboard.cloud/docs/">
-<meta property="og:image" content="https://www.sideboard.cloud/desktop.png">
+<meta property="og:url" content="https://www.sideboard.build/docs/">
+<meta property="og:image" content="https://www.sideboard.build/desktop.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/styles.css?v=20261106-1">
@@ -269,7 +269,7 @@ def page(meta: dict, body: str) -> str:
 </div>
 <footer class="foot">
 <div class="foot-inner">
-<a class="brand" href="/"><span class="mark mark-sm" aria-hidden="true"><i></i><i></i></span>sideboard.cloud</a>
+<a class="brand" href="/"><span class="mark mark-sm" aria-hidden="true"><i></i><i></i></span>sideboard.build</a>
 <nav>
 <a href="/docs/">Docs</a>
 <a href="/docs/compare/">Compare</a>

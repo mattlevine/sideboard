@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Upload desktop release artifacts to the public Tigris bucket.
 # New builds read https://download.sideboard.build/latest-mac.yml.
-# https://download.sideboard.cloud stays on the same bucket.
+# Served at https://download.sideboard.build (sideboard.cloud was retired 2026-12-15).
 #
 # Usage:
 #   scripts/publish-tigris.sh <dir>

@@ -28,7 +28,7 @@ Use your relay’s public origin in both places. Copy the client id and generate
 
 Cursor sign-in uses an Origin app id in `SIDEBOARD_RELAY_CURSOR_APP_ID`. Register the same callback on that app. There is no client secret.
 
-Entire sign-in uses a public OIDC client. `SIDEBOARD_RELAY_ENTIRE_CLIENT_ID` is the HTTPS URL of a Client ID Metadata Document you host. Entire fetches that URL during sign-in and does not follow redirects. The document’s `client_id` is that same URL, `redirect_uris` contains this relay’s `https://…/remote/oauth/callback`, `response_types` is `code`, and `token_endpoint_auth_method` is `none`. Sideboard’s relay uses `https://www.sideboard.cloud/oauth/entire-client.json`. Leave `SIDEBOARD_RELAY_ENTIRE_CLIENT_SECRET` unset. The relay sends PKCE to `https://auth.entire.io/authorize` and exchanges the code at the regional issuer Entire returns. Each project still uses its own `origin` remote.
+Entire sign-in uses a public OIDC client. `SIDEBOARD_RELAY_ENTIRE_CLIENT_ID` is the HTTPS URL of a Client ID Metadata Document you host. Entire fetches that URL during sign-in and does not follow redirects. The document’s `client_id` is that same URL, `redirect_uris` contains this relay’s `https://…/remote/oauth/callback`, `response_types` is `code`, and `token_endpoint_auth_method` is `none`. Sideboard’s relay uses `https://www.sideboard.build/oauth/entire-client.json`. Leave `SIDEBOARD_RELAY_ENTIRE_CLIENT_SECRET` unset. The relay sends PKCE to `https://auth.entire.io/authorize` and exchanges the code at the regional issuer Entire returns. Each project still uses its own `origin` remote.
 
 ## Run
 

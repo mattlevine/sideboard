@@ -89,11 +89,7 @@ async function main(): Promise<void> {
   const canonicalSiteHost =
     process.env.SIDEBOARD_SITE_CANONICAL?.trim().toLowerCase() || 'www.sideboard.build';
   const staticHosts = csv(process.env.SIDEBOARD_SITE_HOSTS, [canonicalSiteHost]);
-  const redirectHosts = csv(process.env.SIDEBOARD_SITE_REDIRECT_HOSTS, [
-    'sideboard.build',
-    'www.sideboard.cloud',
-    'sideboard.cloud',
-  ]);
+  const redirectHosts = csv(process.env.SIDEBOARD_SITE_REDIRECT_HOSTS, ['sideboard.build']);
   const accountsPath =
     process.env.SIDEBOARD_RELAY_ACCOUNTS_PATH?.trim() ||
     (process.env.NODE_ENV === 'production'
