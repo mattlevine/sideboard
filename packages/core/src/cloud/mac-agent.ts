@@ -77,6 +77,8 @@ type Pushed = Record<string, { version: number; revision: string }>;
 
 /** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
 const WATCH_MS = 1000;
+/** Before approval, a host the relay does not list yet (still booting, or a machine update a rerun just finished) is tried again this often. */
+const NOT_FOUND_RETRY_MS = 3000;
 
 /**
  * The Mac's protected store for the cloud outbox (§18.3): Settings →
@@ -145,6 +147,7 @@ export class MacCloudAgent {
   /** Connect and run whatever the state calls for: the owner handshake, or resume. */
   private watch: ReturnType<typeof setInterval> | null = null;
   private seen = '';
+  private startedAt = 0;
 
   /**
    * What `deploy` writes that changes this Mac's role: a new device or identity
@@ -160,9 +163,11 @@ export class MacCloudAgent {
     // An already-open desktop picks up a deploy (or a re-pair) without a restart.
     this.seen = '';
     this.seen = this.fingerprint();
+    this.startedAt = Date.now();
     this.watch ??= setInterval(() => {
       try {
-        if (this.fingerprint() === this.seen) return;
+        const notYet = this.error === 'cloud host not found' && !readMacCloudState(this.dir).ownerBound && Date.now() - this.startedAt >= NOT_FOUND_RETRY_MS;
+        if (this.fingerprint() === this.seen && !notYet) return;
       } catch {
         return;
       }

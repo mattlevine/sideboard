@@ -41,7 +41,7 @@ describe('sideboard cloud review fixes (S1c)', () => {
   it('destroys only an app that is this stack’s, waits for Fly to finish, and keeps state to retry the relay (finding 1)', async () => {
     stack = await startCliStack();
     agents.push(await deployAndApprove(stack));
-    // An app with the same name in another org, or without this stack's labelled machine, is not ours.
+    // An app with the same name in another org is not ours (machine labels: the next test).
     const app = stack.fly.apps.get('matt-host')!;
     app.org = 'someone-else';
     await expect(destroy(stack.deps, 'matt')).rejects.toThrow(/not this stack’s/);
@@ -68,6 +68,23 @@ describe('sideboard cloud review fixes (S1c)', () => {
     expect(stack.fly.apps.has('matt-host')).toBe(false);
     expect(readMacCloudState(stack.dir).relay?.deviceId).toBeTruthy();
     await destroy(deps, 'matt');
+    expect(readMacCloudState(stack.dir).relay).toBeUndefined();
+  });
+
+  it('destroys an app with no machines (a deploy that stopped before the machine), never one with a machine labelled for another stack', async () => {
+    stack = await startCliStack();
+    stack.fly.failNext('createMachine');
+    await expect(deploy(stack.deps, { waitForApprovalMs: 0 })).rejects.toThrow();
+    const app = stack.fly.apps.get('matt-host')!;
+    expect(app.machines).toHaveLength(0);
+    // A machine labelled for another stack, in the same org and network: not ours.
+    app.machines.push({ id: 'm-other', state: 'started', image: 'x', region: 'iad', metadata: { 'sideboard-stack': 'other' }, spec: {} as never });
+    await expect(destroy(stack.deps, 'matt')).rejects.toThrow(/not this stack’s/);
+    expect(stack.fly.calls.some((c) => c.method === 'deleteApp')).toBe(false);
+    // With no machines at all, the app is this stack's: same org, same network.
+    app.machines.length = 0;
+    await destroy(stack.deps, 'matt');
+    expect(stack.fly.apps.has('matt-host')).toBe(false);
     expect(readMacCloudState(stack.dir).relay).toBeUndefined();
   });
 
@@ -107,7 +124,7 @@ describe('sideboard cloud review fixes (S1c)', () => {
     await status(stack.deps);
     expect(restarts()).toBe(before + 1);
     expect((stack.fly.calls.filter((c) => c.method === 'restartMachine').pop()!.args as { minSecretsVersion?: number }).minSecretsVersion).toBeGreaterThan(0);
-    expect(readMacCloudState(stack.dir).stack?.pendingSecretsVersion).toBeUndefined();
+    expect(readMacCloudState(stack.dir).stack?.machineSecretsVersion).toBe(readMacCloudState(stack.dir).stack?.secretsVersion);
   });
 
   it('hands off to an already-open desktop, and re-pairs from a second Mac with its own state (finding 4) (check 7)', async () => {
@@ -130,8 +147,9 @@ describe('sideboard cloud review fixes (S1c)', () => {
     await agent2.start();
     await until(() => agent2.status().view.kind === 'approve', 8000, 'second Mac approve view');
     expect((await agent2.approve([])).ok).toBe(true);
-    // The first Mac's secret no longer works.
-    await until(() => agent.status().view.kind !== 'approve' || agent.status().error !== null, 8000, 'first Mac moved on');
+    // The first Mac's secret no longer works: the host refuses its proof, and its Approve fails.
+    await until(() => agent.status().error === 'owner proof rejected', 8000, 'first Mac refused');
+    await expect(agent.approve([])).rejects.toThrow(/open an owner session first/);
   }, 30_000);
 
   it('recovers a first deploy interrupted before Fly took the secrets (finding 5)', async () => {
@@ -157,12 +175,59 @@ describe('sideboard cloud review fixes (S1c)', () => {
     expect(stack.hosts[stack.hosts.length - 1]!.host.state.owner).toBeTruthy();
   });
 
+  it('keeps a renewed enrollment’s device id through a failed machine update, and reads the key through a 412 (review of #595, findings 2 and 3)', async () => {
+    stack = await startCliStack();
+    // The first host never reaches the relay, so its enrollment token is never spent.
+    const deadRelay = { ...stack.deps, relay: { ...stack.deps.relay, relayUrl: 'ws://127.0.0.1:9/remote/relay' } };
+    await deploy(deadRelay, { waitForApprovalMs: 0 });
+    const first = readMacCloudState(stack.dir).relay!;
+    // Its 10 minutes pass: the next deploy enrolls again, and the machine update fails.
+    updateMacCloudState((s) => ({ ...s, relay: { ...s.relay!, enrollExpiresAt: Date.now() - 1 } }), stack.dir);
+    stack.fly.failNext('restartMachine');
+    await expect(deploy(stack.deps, { waitForApprovalMs: 0 })).rejects.toThrow(/restartMachine/);
+    const renewed = readMacCloudState(stack.dir).relay!;
+    expect(renewed.deviceId).not.toBe(first.deviceId);
+    const machine = stack.fly.apps.get('matt-host')!.machines[0]!;
+    expect(machine.spec.env.SIDEBOARD_CLOUD_DEVICE_ID).toBe(first.deviceId);
+    // The rerun converges the machine on state; exec answers 412 once while it restarts.
+    stack.fly.failNext('exec', new FlyHttpError(412, 'machine not started'));
+    const agent = stack.agent();
+    agents.push(agent);
+    await agent.start();
+    const running = deploy(stack.deps, { waitForApprovalMs: 20_000 });
+    // The desktop was open throughout: it saw the renewed device before its host registered.
+    await until(() => agent.status().view.kind === 'approve', 10_000, 'Approve after the rerun');
+    expect(machine.spec.env.SIDEBOARD_CLOUD_DEVICE_ID).toBe(renewed.deviceId);
+    expect(machine.spec.env.SIDEBOARD_CLOUD_RELAY_URL).toBe(stack.relayUrl);
+    expect((await agent.approve([])).ok).toBe(true);
+    expect((await running).approved).toBe(true);
+    // Every wait after an update names the machine version the update returned.
+    const waits = stack.fly.calls.filter((c) => c.method === 'waitMachine').map((c) => c.args as { version?: string });
+    expect(waits[waits.length - 1]!.version).toMatch(/^v\d+$/);
+    expect(readMacCloudState(stack.dir).stack).toMatchObject({ secretsVersion: stack.fly.apps.get('matt-host')!.secretsVersion, machineSecretsVersion: stack.fly.apps.get('matt-host')!.secretsVersion });
+  }, 30_000);
+
+  it('reports a stopped host as stopped instead of failing on exec (review of #595, finding 3)', async () => {
+    stack = await startCliStack();
+    agents.push(await deployAndApprove(stack));
+    stack.fly.apps.get('matt-host')!.machines[0]!.state = 'stopped';
+    const s = await status(stack.deps);
+    expect(s.machine?.state).toBe('stopped');
+    expect(s.code).toBeNull();
+    expect(s.problems.join('\n')).toMatch(/machine is stopped/);
+  });
+
   it('never passes a credential from a Fly error into the terminal (finding 6)', async () => {
     const token = `FlyV1 fm2_${canary()}`;
     const fetchImpl = (async () => new Response(JSON.stringify({ error: `bad token ${token} (Bearer ${token})` }), { status: 401 })) as unknown as typeof fetch;
     const err = await new FlyHttp(token, { fetchImpl }).whoami().catch((e: unknown) => e);
     expect(String(err)).not.toContain(token.slice(6));
     expect(String(err)).toContain('[redacted]');
+    // A bare token (no prefix) that the 200-character cut would split is redacted whole first.
+    const bare = canary();
+    const long = (async () => new Response(`${'x'.repeat(190)}${bare}`, { status: 500 })) as unknown as typeof fetch;
+    const cut = await new FlyHttp(bare, { fetchImpl: long }).whoami().catch((e: unknown) => e);
+    expect(String(cut)).not.toContain(bare.slice(0, 10));
   });
 
   it('reports the image the machine runs, not a newer release it was never given (finding 7)', async () => {

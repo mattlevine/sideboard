@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { FlyHttpError } from '../fly/fly-http.js';
 import type { FlyApi, FlyExecResult, FlyMachine, FlyMachineSpec, FlyMachineState, FlyVolume } from '../fly/fly-api.js';
 
 /**
@@ -150,14 +151,20 @@ export class FakeFly implements FlyApi {
     this.hooks.stop?.(app, machine);
     const dir = await this.hooks.boot?.(app, machine, this.envFor(app, machine.spec));
     if (dir) this.volumeDirs.set(id, dir);
+    machine.state = 'started';
+    return `v${++this.versions}`;
   }
 
-  async waitMachine(app: string, id: string, state: FlyMachineState) {
-    this.record('waitMachine', app, { id, state });
+  private versions = 0;
+
+  async waitMachine(app: string, id: string, state: FlyMachineState, _timeoutSeconds: number, version?: string) {
+    this.record('waitMachine', app, { id, state, ...(version ? { version } : {}) });
   }
 
   async exec(app: string, id: string, cmd: string[]): Promise<FlyExecResult> {
     this.record('exec', app, { id, cmd });
+    const state = this.app(app).machines.find((m) => m.id === id)?.state;
+    if (state !== 'started') throw new FlyHttpError(412, `Fly POST exec: 412 machine is ${state ?? 'missing'}`);
     const dir = this.volumeDirs.get(id);
     if (cmd[0] === 'cat' && cmd[1]?.startsWith('/data/') && dir) {
       const file = join(dir, cmd[1].slice('/data/'.length));

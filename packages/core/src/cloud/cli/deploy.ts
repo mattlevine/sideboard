@@ -56,12 +56,19 @@ export async function hostMachine(deps: CloudCliDeps, config: StackConfig): Prom
   return machines.find((m) => m.metadata[STACK_LABEL] === config.name && m.state !== 'destroyed') ?? null;
 }
 
-/** Read the identity key through Fly exec (§2.3). Retries while the host makes it at first boot. */
+/**
+ * Read the identity key through Fly exec (§2.3). Retries while the host makes it
+ * at first boot, and through a 412 while the machine restarts.
+ */
 export async function readIdentityKey(deps: CloudCliDeps, app: string, machineId: string, attempts = 60): Promise<string> {
   for (let i = 0; i < attempts; i++) {
-    const result = await deps.fly.exec(app, machineId, ['cat', '/data/identity.pub']);
-    const key = result.stdout.trim();
-    if (result.exitCode === 0 && isPublicKey(key)) return key;
+    try {
+      const result = await deps.fly.exec(app, machineId, ['cat', '/data/identity.pub']);
+      const key = result.stdout.trim();
+      if (result.exitCode === 0 && isPublicKey(key)) return key;
+    } catch (err) {
+      if ((err as { status?: unknown }).status !== 412) throw err;
+    }
     await wait(deps, 1000);
   }
   throw new Error('The cloud host did not write its identity key. Check sideboard cloud logs host.');
@@ -72,36 +79,44 @@ async function relayRow(deps: CloudCliDeps, deviceId: string) {
   return rows.find((r) => r.deviceId === deviceId) ?? null;
 }
 
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
 /**
- * Update the machine so it sees a secrets version (and, after a renewed
- * enrollment, its new device id). The pending version is kept in state.json
- * until the update succeeds, so an interrupted update is redone by the next
- * `deploy` or `status` instead of leaving the old secrets in a running machine.
+ * Record a secrets version Fly returned, in the same breath as the change:
+ * the machine must reach it, and nothing between the change and the machine
+ * update may lose it.
  */
-export async function restartWithPending(
-  deps: CloudCliDeps,
-  config: StackConfig,
-  version: number | undefined,
-  env?: Record<string, string>,
-): Promise<void> {
+export function noteSecretsVersion(deps: CloudCliDeps, version: number | undefined): void {
+  if (version === undefined) return;
+  updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), secretsVersion: Math.max(version, num(s.stack?.secretsVersion)) } }), deps.dir);
+}
+
+/**
+ * Converge the machine on state (§2.3). It is updated when its env names
+ * another device or relay than state (a renewed enrollment), when state holds
+ * a newer secrets version than the machine was last given, or when `force`.
+ * What the machine was given is recorded only after the update succeeds, so a
+ * failed update is redone by the next `deploy` or `status`.
+ */
+export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, opts: { force?: boolean } = {}): Promise<void> {
   const app = hostAppName(config.name);
   const machine = await hostMachine(deps, config);
   if (!machine) return;
-  const prior = readMacCloudState(deps.dir).stack?.pendingSecretsVersion as number | undefined;
-  const target = Math.max(version ?? 0, prior ?? 0) || undefined;
-  updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), pendingSecretsVersion: target ?? 0 } }), deps.dir);
-  await deps.fly.restartMachine(app, machine.id, target, env);
-  await deps.fly.waitMachine(app, machine.id, 'started', 120);
-  updateMacCloudState((s) => {
-    const { pendingSecretsVersion: _done, ...stack } = s.stack ?? {};
-    return { ...s, stack };
-  }, deps.dir);
+  const state = readMacCloudState(deps.dir);
+  const target = num(state.stack?.secretsVersion);
+  const want = state.relay?.deviceId ? { SIDEBOARD_CLOUD_DEVICE_ID: state.relay.deviceId, SIDEBOARD_CLOUD_RELAY_URL: state.relay.relayUrl } : null;
+  const have = want ? await deps.fly.getMachineEnv(app, machine.id) : {};
+  const envDiffers = want !== null && Object.entries(want).some(([k, v]) => have[k] !== v);
+  if (!opts.force && !envDiffers && target <= num(state.stack?.machineSecretsVersion)) return;
+  const version = await deps.fly.restartMachine(app, machine.id, target || undefined, envDiffers ? want! : undefined);
+  await deps.fly.waitMachine(app, machine.id, 'started', 120, version);
+  updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), machineSecretsVersion: target } }), deps.dir);
 }
 
-/** A machine update an earlier run could not finish. */
-export async function finishPendingRestart(deps: CloudCliDeps, config: StackConfig): Promise<void> {
-  const pending = readMacCloudState(deps.dir).stack?.pendingSecretsVersion;
-  if (typeof pending === 'number') await restartWithPending(deps, config, pending || undefined);
+/** After a secrets change: record its version, then update the machine. */
+export async function restartWithPending(deps: CloudCliDeps, config: StackConfig, version: number | undefined): Promise<void> {
+  noteSecretsVersion(deps, version);
+  await convergeMachine(deps, config, { force: true });
 }
 
 /**
@@ -110,7 +125,7 @@ export async function finishPendingRestart(deps: CloudCliDeps, config: StackConf
  * by `deploy` and, if the CLI stopped before it, by the next `status` (§2.3).
  */
 export async function finishBootstrap(deps: CloudCliDeps, config: StackConfig): Promise<'done' | 'waiting' | 'nothing'> {
-  await finishPendingRestart(deps, config);
+  await convergeMachine(deps, config);
   const state = readMacCloudState(deps.dir);
   if (!state.relay?.deviceId) return 'nothing';
   const app = hostAppName(config.name);
@@ -146,7 +161,8 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
   } else if (existing.network !== network || existing.org !== config.fly.org) {
     throw new Error(`${app} exists in org "${existing.org}" on network "${existing.network}", not this stack's. Pick another stack name.`);
   }
-  await finishPendingRestart(deps, config);
+  // An update an earlier run could not finish (a renewed device id, a newer secrets version).
+  await convergeMachine(deps, config);
 
   let state = readMacCloudState(deps.dir);
   let machine = await hostMachine(deps, config);
@@ -190,6 +206,7 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
     (s) => ({
       ...s,
       name: config.name,
+      ...(secretsVersion !== undefined ? { stack: { ...(s.stack ?? {}), secretsVersion: Math.max(secretsVersion, num(s.stack?.secretsVersion)) } } : {}),
       ...(enrollment ? { relay: { deviceId: enrollment.deviceId, relayUrl: deps.relay.relayUrl, origin: deps.relay.origin, enrollExpiresAt: enrollment.expiresAt } } : {}),
       ...(ownerSecret ? { ownerSecret, ownerSecretState: 'set' as const } : {}),
     }),
@@ -218,10 +235,12 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
       services: [],
       restart: 'always',
     };
-    machine = await deps.fly.createMachine(app, spec, secretsVersion);
+    const target = num(state.stack?.secretsVersion);
+    machine = await deps.fly.createMachine(app, spec, target || undefined);
     await deps.fly.waitMachine(app, machine.id, 'started', 120);
+    updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), machineSecretsVersion: target } }), deps.dir);
   } else {
-    if (secretsVersion !== undefined || enrollment) await restartWithPending(deps, config, secretsVersion, enrollment ? env : undefined);
+    await convergeMachine(deps, config);
     if (machine.image !== image) {
       deps.out(`Your cloud host runs ${machine.image}; stack.toml asks for ${config.release}. Upgrading comes with sideboard cloud upgrade; nothing changed.`);
     }

@@ -52,7 +52,9 @@ export class FlyHttp implements FlyApi {
       json = null;
     }
     if (res.status >= 400) {
-      const detail = json && typeof json === 'object' && typeof (json as Json).error === 'string' ? String((json as Json).error) : text.slice(0, 200);
+      const raw = json && typeof json === 'object' && typeof (json as Json).error === 'string' ? String((json as Json).error) : text;
+      // Redact before cutting: a cut can leave a token without the prefix the patterns look for.
+      const detail = this.redact(raw).slice(0, 200);
       throw new FlyHttpError(res.status, this.redact(`Fly ${method} ${path.split('?')[0]}: ${res.status} ${detail}`));
     }
     return { status: res.status, json };
@@ -184,7 +186,7 @@ export class FlyHttp implements FlyApi {
     return this.machine(json as Json);
   }
 
-  async restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>): Promise<void> {
+  async restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>): Promise<string | undefined> {
     const { json } = await this.call('GET', `/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}`);
     const config = (json as Json).config as Json | undefined;
     if (!config) throw new Error(`Fly: machine ${id} has no config.`);
@@ -192,18 +194,20 @@ export class FlyHttp implements FlyApi {
     if (Array.isArray(services) && services.length > 0) {
       throw new Error(`Fly: machine ${id} has services; the cloud host must have none. Not restarting it.`);
     }
-    await this.call('POST', `/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}`, {
+    const { json: updated } = await this.call('POST', `/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}`, {
       config: env ? { ...config, env: { ...((config.env as Record<string, string> | undefined) ?? {}), ...env } } : config,
       ...(minSecretsVersion !== undefined ? { min_secrets_version: minSecretsVersion } : {}),
     });
+    const version = (updated as Json | null)?.version ?? (updated as Json | null)?.instance_id;
+    return typeof version === 'string' && version ? version : undefined;
   }
 
-  async waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number): Promise<void> {
+  async waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number, version?: string): Promise<void> {
     const deadline = Date.now() + timeoutSeconds * 1000;
     for (;;) {
       const left = Math.max(1, Math.min(60, Math.ceil((deadline - Date.now()) / 1000)));
       try {
-        await this.call('GET', `/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}/wait?state=${state}&timeout=${left}`);
+        await this.call('GET', `/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}/wait?state=${state}&timeout=${left}${version ? `&version=${encodeURIComponent(version)}` : ''}`);
         return;
       } catch (err) {
         if (!(err instanceof FlyHttpError) || err.status !== 408 || Date.now() >= deadline) throw err;

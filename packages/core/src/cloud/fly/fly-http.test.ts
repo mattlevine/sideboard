@@ -100,15 +100,20 @@ describe('FlyHttp against recorded Machines API responses', () => {
     expect(await fly.listIps('matt-host')).toEqual([]);
   });
 
-  it('restarts by updating with its own config and the secrets version, refusing a machine with services', async () => {
+  it('restarts by updating with its own config and the secrets version, waits for the new version, refusing a machine with services', async () => {
     const { seen, fetchImpl } = recorded({
       'GET /v1/apps/matt-host/machines/m1': { body: { id: 'm1', config: { image: SPEC.image } } },
-      'POST /v1/apps/matt-host/machines/m1': { body: { id: 'm1', state: 'replacing' } },
+      'POST /v1/apps/matt-host/machines/m1': { body: { id: 'm1', state: 'replacing', version: '01JNEWVERSION0000000000000' } },
+      'GET /v1/apps/matt-host/machines/m1/wait': { body: { ok: true } },
       'GET /v1/apps/matt-host/machines/m2': { body: { id: 'm2', config: { image: SPEC.image, services: [{ internal_port: 80 }] } } },
     });
     const fly = new FlyHttp('t', { fetchImpl });
-    await fly.restartMachine('matt-host', 'm1', 9);
+    const version = await fly.restartMachine('matt-host', 'm1', 9);
     expect(seen[1]!.body).toEqual({ config: { image: SPEC.image }, min_secrets_version: 9 });
+    // The wait names the new machine version, so it cannot return on the one being replaced.
+    expect(version).toBe('01JNEWVERSION0000000000000');
+    await fly.waitMachine('matt-host', 'm1', 'started', 60, version);
+    expect(seen[2]!.url).toBe('/v1/apps/matt-host/machines/m1/wait?state=started&timeout=60&version=01JNEWVERSION0000000000000');
     await expect(fly.restartMachine('matt-host', 'm2', 9)).rejects.toThrow('has services');
   });
 

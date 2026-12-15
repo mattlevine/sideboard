@@ -46,10 +46,12 @@ export interface FlyApi {
    * Update the machine with its own config and `min_secrets_version`, which
    * restarts it with the current secrets (Fly does not push them to a running machine).
    */
-  restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>): Promise<void>;
+  /** Update the machine (POST …/machines/{id}); returns its new `version`, for `waitMachine`. */
+  restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>): Promise<string | undefined>;
   /** The machine's env (no secrets live there): how a second Mac learns the relay device id. */
   getMachineEnv(app: string, id: string): Promise<Record<string, string>>;
-  waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number): Promise<void>;
+  /** With `version`, waits for that machine version, not the one being replaced. */
+  waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number, version?: string): Promise<void>;
   /** The Machines exec endpoint, over TLS to Fly, with the person's token. Not logs. */
   exec(app: string, id: string, cmd: string[]): Promise<FlyExecResult>;
   /** Public and private IPs allocated to the app. The cloud host must have none public. */

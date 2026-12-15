@@ -46,7 +46,7 @@ export async function plan(deps: CloudCliDeps): Promise<PlanRow[]> {
   const rows: PlanRow[] = [
     { step: `App ${app} on network ${stackNetworkName(config.name)}`, done: Boolean(exists) },
     { step: 'Relay enrollment (cloud device)', done: Boolean(state.relay?.deviceId) },
-    { step: 'Vault key (Fly secret)', done: secrets.includes(VAULT_KEY_ENV) },
+    { step: 'Vault key (Fly secret)', done: secrets.some(isVaultKeyName) },
     { step: 'Volume host_data (1 GB, no scheduled snapshots)', done: volumes.some((v) => v.name === 'host_data') },
     { step: `Cloud host machine (${config.host.size}, release ${config.release}, no public port)`, done: Boolean(machine) },
     { step: 'Approved from this Mac', done: Boolean(state.ownerBound) },
@@ -83,13 +83,21 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
   let keyMatches: boolean | null = null;
   let keyId: string | null = null;
   const before = readMacCloudState(deps.dir);
-  if (machine) {
-    const key = await readIdentityKey(deps, app, machine.id, 3);
-    code = pairingCode(key);
-    keyMatches = before.execKey ? before.execKey === key : null;
-    if (keyMatches === false) problems.push(`The identity key read through Fly exec (${code}) is not the one this Mac pinned (${pairingCode(before.execKey!)}).`);
-    const id = await deps.fly.exec(app, machine.id, ['cat', '/data/vault-key-id']);
-    keyId = id.exitCode === 0 ? id.stdout.trim() : null;
+  if (machine && machine.state !== 'started') {
+    // Exec needs a running machine (Fly answers 412): report the state instead of failing.
+    problems.push(`The cloud host machine is ${machine.state}. Its identity key can be read once it is started again.`);
+  } else if (machine) {
+    try {
+      const key = await readIdentityKey(deps, app, machine.id, 3);
+      code = pairingCode(key);
+      keyMatches = before.execKey ? before.execKey === key : null;
+      if (keyMatches === false) problems.push(`The identity key read through Fly exec (${code}) is not the one this Mac pinned (${pairingCode(before.execKey!)}).`);
+      const id = await deps.fly.exec(app, machine.id, ['cat', '/data/vault-key-id']);
+      keyId = id.exitCode === 0 ? id.stdout.trim() : null;
+    } catch (err) {
+      if ((err as { status?: unknown }).status !== 412) throw err;
+      problems.push('The cloud host machine is restarting (Fly exec answered 412). Run sideboard cloud status again in a moment.');
+    }
   }
   let relay: CloudStatus['relay'] = null;
   if (before.relay?.deviceId) {
