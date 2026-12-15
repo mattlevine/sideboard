@@ -6,13 +6,17 @@ import {
   cloudDestroy,
   cloudInit,
   cloudPlan,
+  cloudRotateFlyToken,
   cloudRotateVaultKey,
   cloudStatus,
+  cloudWorkspacesStatus,
+  FlyctlTokens,
   FlyHttp,
   loadAppSettings,
   remoteAccountHttpOrigin,
   remoteRelayUrl,
   resolveCloudHostImage,
+  resolveWorkspaceImage,
   type CloudCliDeps,
 } from '@sideboard-ai/core';
 import { CLI_VERSION } from './version.js';
@@ -46,6 +50,8 @@ function deps(): CloudCliDeps {
     fly: new FlyHttp(flyToken()),
     relay: { origin: remoteAccountHttpOrigin(relayUrl), relayUrl, accountToken: integrations.remoteAccountToken?.trim() ?? '' },
     resolveImage: (release) => resolveCloudHostImage(release),
+    tokens: new FlyctlTokens(),
+    resolveWorkspaceImage: (release) => resolveWorkspaceImage(release),
     out: (line) => console.log(line),
   };
 }
@@ -92,10 +98,11 @@ export function registerCloudCommand(program: Command): void {
     .command('deploy')
     .description('Create or converge the cloud host, then approve it on this Mac (human-only)')
     .option('--re-pair', 'replace the one-time owner secret (only before the first approval)')
-    .action((opts: { rePair?: boolean }) =>
+    .option('--workspaces', 'also create the workspaces app and its 90-day token (cloud workspaces preview)')
+    .action((opts: { rePair?: boolean; workspaces?: boolean }) =>
       run(async () => {
         humanOnly('deploy');
-        await cloudDeploy(deps(), { rePair: Boolean(opts.rePair) });
+        await cloudDeploy(deps(), { rePair: Boolean(opts.rePair), workspaces: Boolean(opts.workspaces) });
       })(),
     );
   cloud
@@ -104,10 +111,17 @@ export function registerCloudCommand(program: Command): void {
     .option('--json', 'print JSON')
     .action((opts: { json?: boolean }) =>
       run(async () => {
-        const s = await cloudStatus(deps());
+        const d = deps();
+        const s = await cloudStatus(d);
+        const ws = await cloudWorkspacesStatus(d).catch(() => null);
+        if (ws) s.problems.push(...ws.problems);
         if (opts.json) {
-          console.log(JSON.stringify(s, null, 2));
+          console.log(JSON.stringify({ ...s, workspaces: ws }, null, 2));
           return;
+        }
+        if (ws) {
+          console.log(`Workspaces token expires ${ws.tokenExpiresAt ? new Date(ws.tokenExpiresAt).toISOString().slice(0, 10) : 'unknown'}`);
+          for (const p of ws.peers) console.log(`WireGuard peer ${p.name} (${p.region})${p.flagged ? ' — not the stack’s; remove it' : ''}`);
         }
         console.log(`${s.app}: ${s.machine ? s.machine.state : 'no machine'} · release ${s.release}`);
         if (s.code) console.log(`Code ${s.code}${s.keyMatches === false ? ' (does NOT match the key this Mac pinned)' : ''}`);
@@ -119,11 +133,12 @@ export function registerCloudCommand(program: Command): void {
     );
   cloud
     .command('rotate <what>')
-    .description('rotate vault-key: re-encrypt the vault and drop the old key from Fly (human-only)')
+    .description('rotate vault-key | fly-token: a new key or workspaces-app token, the old one removed (human-only)')
     .action((what: string) =>
       run(async () => {
         humanOnly('rotate');
-        if (what !== 'vault-key') throw new Error('Only `rotate vault-key` is available (fly-token comes with workspaces).');
+        if (what === 'fly-token') return cloudRotateFlyToken(deps());
+        if (what !== 'vault-key') throw new Error('Rotate vault-key or fly-token.');
         await cloudRotateVaultKey(deps());
       })(),
     );

@@ -17,7 +17,8 @@ export interface RemoteAccountIpc {
   /** Settings → Environment keys that can go to the cloud. Names only, never values. */
   listCloudCandidates(): Promise<CloudCandidate[]>;
   /** Approve your cloud host and push the chosen items once. Refused unless the key matched. */
-  approveCloudHost(ids: string[]): Promise<{ ok: boolean; message: string }>;
+  /** `cloudOnly`: the ids the person marked as separate keys used only in the cloud (§2.5). */
+  approveCloudHost(ids: string[], cloudOnly?: string[]): Promise<{ ok: boolean; message: string }>;
   /** Phones and Macs on the cloud host's client list, with Remove for a lost one. */
   listCloudClients(): Promise<{ publicKey: string; label: string; owner: boolean; removed: boolean }[]>;
   removeCloudClient(publicKey: string): Promise<void>;
@@ -26,6 +27,8 @@ export interface RemoteAccountIpc {
   revokeCloudSecret(id: string, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
   /** Settings → Cloud (read-only, behind the hidden preview switch). Null when there is no stack.toml. */
   getCloudStack(): Promise<CloudStackView | null>;
+  /** Where: Cloud (§9.4): a workspace on the cloud host from a pushed branch. Only the project, repo, branch and title leave this Mac. */
+  createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string }): Promise<{ ok: true; workspaceId: string } | { ok: false; reason: string }>;
   /** Lock my cloud: two results, never merged. */
   lockMyCloud(): Promise<MacCloudStatus['lock']>;
 }

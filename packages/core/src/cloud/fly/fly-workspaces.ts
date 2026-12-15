@@ -1,0 +1,70 @@
+import type { FlyMachine, FlyMachineState, FlyVolume } from './fly-api.js';
+
+/**
+ * What the cloud host calls on the workspaces app (docs/system/self-hosted-cloud.md
+ * §2.4, §7, §12), with the workspaces-app token (a Fly secret on the host app
+ * only, never on a workspace). One HTTP implementation (FlyHttp) and one fake
+ * (testing/fake-fly.ts); every check runs against the fake, never an account.
+ *
+ * Machines API shapes relied on (OpenAPI read 2026-12-14):
+ * - `POST …/machines {config: {files: [{guest_path, raw_value}], metadata, restart: {policy: "no"}, mounts}}`;
+ *   `files` and `env` persist in the config, so no vault value ever goes there (§6.3);
+ * - `POST …/machines/{id}/start`, `…/stop`, `DELETE …/machines/{id}?force=true`;
+ * - `GET …/machines/{id}/events`: state transitions with timestamps (metering, §2.4);
+ * - `POST|GET …/machines/{id}/metadata/{key}` (the taint, §7);
+ * - `GET|POST /v1/apps/{app}/volumes/{id}/snapshots` (the on-demand one is marked beta);
+ * - `DELETE /v1/apps/{app}/volumes/{id}`.
+ */
+
+export type WorkspaceMachineSpec = {
+  name: string;
+  region: string;
+  image: string;
+  guest: { cpuKind: 'shared'; cpus: number; memoryMb: number };
+  /** The volume id, mounted at /work. */
+  volumeId: string;
+  /** Boot files for root: the pinned host key, the machine token, workspace.json. Never a vault value. */
+  files: { guestPath: string; rawValue: string }[];
+  metadata: Record<string, string>;
+  env: Record<string, string>;
+};
+
+export type MachineEvent = { type: string; status: string; timestamp: number };
+
+export type FlySnapshot = { id: string; createdAt: number; retentionDays: number | null };
+
+export interface WorkspaceFlyApi {
+  createWorkspaceVolume(app: string, input: { name: string; region: string; sizeGb: number }): Promise<FlyVolume>;
+  destroyVolume(app: string, volumeId: string): Promise<void>;
+  listSnapshots(app: string, volumeId: string): Promise<FlySnapshot[]>;
+  createSnapshot(app: string, volumeId: string): Promise<void>;
+  createWorkspaceMachine(app: string, spec: WorkspaceMachineSpec): Promise<FlyMachine & { privateIp?: string }>;
+  listMachines(app: string): Promise<FlyMachine[]>;
+  getMachine(app: string, id: string): Promise<(FlyMachine & { privateIp?: string }) | null>;
+  startMachine(app: string, id: string): Promise<void>;
+  stopMachine(app: string, id: string): Promise<void>;
+  destroyMachine(app: string, id: string): Promise<void>;
+  waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number): Promise<void>;
+  machineEvents(app: string, id: string): Promise<MachineEvent[]>;
+  setMetadata(app: string, id: string, key: string, value: string): Promise<void>;
+  getMetadata(app: string, id: string): Promise<Record<string, string>>;
+}
+
+export function workspacesAppName(stack: string): string {
+  return `${stack}-workspaces`;
+}
+
+/** Fly guest sizes the stack names map to; performance and GPU sizes are never offered (§2.4). */
+export const WORKSPACE_SIZES = {
+  medium: { cpuKind: 'shared', cpus: 2, memoryMb: 2048 },
+  large: { cpuKind: 'shared', cpus: 4, memoryMb: 4096 },
+} as const;
+
+export type WorkspaceSize = keyof typeof WORKSPACE_SIZES;
+
+export function isWorkspaceSize(size: string): size is WorkspaceSize {
+  return Object.prototype.hasOwnProperty.call(WORKSPACE_SIZES, size);
+}
+
+/** Fly machine labels (metadata) that identify a stack's workspace machines. */
+export const LABELS = { stack: 'sideboard-stack', role: 'sideboard-role', workspace: 'sideboard-workspace', op: 'sideboard-op', tainted: 'sideboard_tainted' } as const;

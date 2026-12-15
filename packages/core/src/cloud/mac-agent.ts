@@ -4,7 +4,7 @@ import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
 import type { SecretSource } from './client/client-outbox.js';
 import type { SecretRef } from './client/client-state.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
-import { addClient, approveCloudHost, lockCloud, pushSecrets, removeClient, resumeSession, revokeSecret, type PushItem } from './client/client-flows.js';
+import { addClient, approveCloudHost, createCloudWorkspace, lockCloud, pushSecrets, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec, type PushItem } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
 import { lockResultText, revokeState, type LockResult, type RevokeState } from './client/client-state.js';
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
@@ -59,7 +59,12 @@ export function cloudStackView(dir = macCloudDir()): CloudStackView | null {
   };
 }
 
-export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean };
+/**
+ * `cloudOnly`: the person marked it a separate key used only in the cloud
+ * (§2.5 condition 1). Settings → Environment keys are shared with this Mac
+ * unless marked, and a shared key is never released to a launch in preview.
+ */
+export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean };
 
 export type MacCloudStatus = {
   configured: boolean;
@@ -73,7 +78,7 @@ export type MacCloudStatus = {
 };
 
 /** What this Mac pushed: the version and the local revision it came from. Never a value, nor a hash of one (T12k). */
-type Pushed = Record<string, { version: number; revision: string }>;
+type Pushed = Record<string, { version: number; revision: string; cloudOnly?: boolean }>;
 
 /** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
 const WATCH_MS = 1000;
@@ -92,7 +97,8 @@ class MacSecretSource implements SecretSource {
     const value = c ? loadAppSettings().environment[c.key] : undefined;
     if (!c || !value || envRevision(c.key) !== ref.localRevision) return null;
     const prior = this.agent.pushedState()[c.id];
-    return { id: c.id, project: c.project, name: c.key, kind: 'env', version: (prior?.version ?? 0) + 1, value, cloudOnly: true };
+    // Shared with this Mac unless the person marked it cloud-only (S1 marked every key cloud-only; S2 asks).
+    return { id: c.id, project: c.project, name: c.key, kind: 'env', version: (prior?.version ?? 0) + 1, value, cloudOnly: this.agent.isCloudOnly(c.id) };
   }
 }
 
@@ -264,12 +270,19 @@ export class MacCloudAgent {
       .filter((k) => !k.ambiguous && !k.orphaned)
       .map((k) => {
         const id = `env:${k.repoPath ?? ''}:${k.key}`;
-        return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed };
+        return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true };
       });
   }
 
   pushedState(): Pushed {
     return (readMacCloudState(this.dir).stack?.pushed ?? {}) as Pushed;
+  }
+
+  /** Marked cloud-only on the approval sheet (kept with the push record, never with a value). */
+  private marking = new Set<string>();
+
+  isCloudOnly(id: string): boolean {
+    return this.marking.has(id) || this.pushedState()[id]?.cloudOnly === true;
   }
 
   /** References to the marked items whose local revision changed since their last push. */
@@ -292,17 +305,18 @@ export class MacCloudAgent {
       // Idempotent by revision: the same push may be recorded from its reply and from its event.
       for (const ref of refs) {
         if (!stored.includes(ref.itemId) || pushed[ref.itemId]?.revision === ref.localRevision) continue;
-        pushed[ref.itemId] = { version: (pushed[ref.itemId]?.version ?? 0) + 1, revision: ref.localRevision };
+        pushed[ref.itemId] = { version: (pushed[ref.itemId]?.version ?? 0) + 1, revision: ref.localRevision, cloudOnly: this.isCloudOnly(ref.itemId) };
       }
       return { ...s, stack: { ...(s.stack ?? {}), pushed } };
     }, this.dir);
   }
 
   /** Approve your cloud host: refused unless the key comparison matched. */
-  async approve(ids: string[]): Promise<{ ok: boolean; message: string }> {
+  async approve(ids: string[], cloudOnly: string[] = []): Promise<{ ok: boolean; message: string }> {
     const view = this.status().view;
     if (view.kind !== 'approve' || !this.client) return { ok: false, message: 'Approve is off: the cloud host key did not match, or the session is not open.' };
     const state = readMacCloudState(this.dir);
+    this.marking = new Set(cloudOnly.filter((id) => ids.includes(id)));
     const refs = this.refs(ids, {});
     const result = await approveCloudHost(this.client, {
       ownerSecret: state.ownerSecret!,
@@ -318,6 +332,15 @@ export class MacCloudAgent {
     updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir);
     this.changed();
     return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.` };
+  }
+
+  /** Where: Cloud (§9.4). The cloud host owns the create; a lost answer is retried by the outbox under the same opId. */
+  async createWorkspace(spec: CloudWorkspaceSpec): Promise<{ ok: true; workspaceId: string } | { ok: false; reason: string }> {
+    if (!this.client?.role) return { ok: false, reason: 'Your cloud host is not connected.' };
+    if (this.client.hold) return { ok: false, reason: 'Your cloud host is waiting for one of your devices.' };
+    const done = await createCloudWorkspace(this.client, spec);
+    if (done.view === 'applied' && done.workspaceId) return { ok: true, workspaceId: done.workspaceId };
+    return { ok: false, reason: done.reason ?? (done.view === 'queued' ? 'Queued; it goes when your cloud host answers.' : 'Refused') };
   }
 
   /** Versioned sync: marked items whose value changed go up with the next version. */

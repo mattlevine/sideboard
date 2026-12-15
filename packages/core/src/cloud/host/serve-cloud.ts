@@ -1,5 +1,10 @@
 import { CloudHost, type CrashPoint } from './cloud-host.js';
 import { CloudHostStore, parseVaultKey } from './host-store.js';
+import { HostWorkspaces } from './host-workspaces.js';
+import { WorkspacePoolManager, type PoolConfig, type PoolLimits } from './host-pool.js';
+import { FlyHttp } from '../fly/fly-http.js';
+import { isWorkspaceSize, type WorkspaceFlyApi } from '../fly/fly-workspaces.js';
+import { ROUTER_PORT } from '../workspace/wire.js';
 
 /**
  * `sideboard serve --cloud`: the cloud host process (docs/system/self-hosted-cloud.md
@@ -16,10 +21,54 @@ import { CloudHostStore, parseVaultKey } from './host-store.js';
  *   SIDEBOARD_CLOUD_DATA_DIR       the volume (default /data)
  *   SIDEBOARD_CLOUD_LABEL          name shown in Settings → Remote
  *
+ * S2b (set by `deploy` once the workspaces app exists):
+ *   SIDEBOARD_CLOUD_FLY_TOKEN      the workspaces-app deploy token (a Fly secret on the host app only)
+ *   SIDEBOARD_CLOUD_WORKSPACES     JSON PoolConfig without secrets: app, region, image digest, size, limits
+ * With both, the host listens on 8791 (the router) and runs the pool; without them it keeps S1's no-listener posture.
+ *
  * Every secret is read once and removed from `process.env`.
  */
 
-const SECRET_ENV = ['SIDEBOARD_CLOUD_ENROLL_TOKEN', 'SIDEBOARD_CLOUD_OWNER_SECRET'] as const;
+const SECRET_ENV = ['SIDEBOARD_CLOUD_ENROLL_TOKEN', 'SIDEBOARD_CLOUD_OWNER_SECRET', 'SIDEBOARD_CLOUD_FLY_TOKEN'] as const;
+
+export type WorkspacesEnv = { config: PoolConfig; limits: PoolLimits };
+
+/** SIDEBOARD_CLOUD_WORKSPACES, checked: a bad value starts no pool rather than a wrong one. */
+export function parseWorkspacesEnv(raw: string | undefined): WorkspacesEnv | null {
+  if (!raw?.trim()) return null;
+  const v = JSON.parse(raw) as Partial<PoolConfig> & { limits?: Partial<PoolLimits> };
+  const str = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : null);
+  const int = (x: unknown, min: number, max: number) => (typeof x === 'number' && Number.isInteger(x) && x >= min && x <= max ? x : null);
+  const app = str(v.app);
+  const image = str(v.image);
+  if (!app || !image || !/@sha256:[0-9a-f]{64}$/.test(image)) throw new Error('SIDEBOARD_CLOUD_WORKSPACES needs an app and an image pinned by digest');
+  const size = str(v.size) ?? 'large';
+  if (!isWorkspaceSize(size)) throw new Error(`SIDEBOARD_CLOUD_WORKSPACES: size ${size} is not allowed`);
+  const l = v.limits ?? {};
+  return {
+    config: {
+      stack: str(v.stack) ?? app.replace(/-workspaces$/, ''),
+      app,
+      region: str(v.region) ?? 'sjc',
+      image,
+      size,
+      volumeGb: int(v.volumeGb, 1, 500) ?? 10,
+      idleStopMs: int(v.idleStopMs, 60_000, 24 * 3_600_000) ?? 15 * 60_000,
+      hostAddress: str(v.hostAddress) ?? `${app.replace(/-workspaces$/, '')}-host.internal`,
+      hostPort: ROUTER_PORT,
+      egressAllow: Array.isArray(v.egressAllow) ? v.egressAllow.filter((h): h is string => typeof h === 'string') : [],
+      // Preview until S5: cloud-only keys, no snapshots, no suspend (§1).
+      preview: true,
+    },
+    limits: {
+      maxRunning: int(l.maxRunning, 1, 20) ?? 3,
+      maxMachines: int(l.maxMachines, 1, 50) ?? 10,
+      sizes: Array.isArray(l.sizes) ? l.sizes.filter((x): x is string => typeof x === 'string' && isWorkspaceSize(x)) : ['medium', 'large'],
+      maxMachineHours: int(l.maxMachineHours, 1, 5000) ?? 300,
+      maxCreatesPerHour: int(l.maxCreatesPerHour, 1, 60) ?? 6,
+    },
+  };
+}
 
 /** Vault keys by generation: `SIDEBOARD_CLOUD_VAULT_KEY` is 0, `SIDEBOARD_CLOUD_VAULT_KEY_<n>` is n. */
 export function vaultKeysFromEnv(env: NodeJS.ProcessEnv): { generation: number; key: Buffer; name: string }[] {
@@ -32,9 +81,15 @@ export function vaultKeysFromEnv(env: NodeJS.ProcessEnv): { generation: number; 
   return out.sort((a, b) => a.generation - b.generation);
 }
 
-export type CloudServeHandle = { host: CloudHost; stop: () => void };
+export type CloudServeHandle = { host: CloudHost; pool: WorkspacePoolManager | null; stop: () => void };
 
-export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log: (line: string) => void = console.log): CloudServeHandle {
+export type ServeOptions = {
+  /** Tests: the Machines API for the workspaces app (default: FlyHttp with the token). */
+  flyFor?: (token: string) => WorkspaceFlyApi;
+  router?: { port: number; host: string };
+};
+
+export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log: (line: string) => void = console.log, serve: ServeOptions = {}): CloudServeHandle {
   const need = (key: string) => {
     const value = env[key]?.trim();
     if (!value) throw new Error(`${key} is required for sideboard serve --cloud`);
@@ -48,6 +103,8 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
   const enrollToken = env.SIDEBOARD_CLOUD_ENROLL_TOKEN?.trim() || undefined;
   const ownerSecret = env.SIDEBOARD_CLOUD_OWNER_SECRET?.trim() || undefined;
   const testCrash = env.SIDEBOARD_CLOUD_TEST_HOOKS === '1' ? (env.SIDEBOARD_CLOUD_TEST_CRASH?.trim() as CrashPoint | undefined) : undefined;
+  const flyToken = env.SIDEBOARD_CLOUD_FLY_TOKEN?.trim() || undefined;
+  const workspacesEnv = parseWorkspacesEnv(env.SIDEBOARD_CLOUD_WORKSPACES);
   for (const key of SECRET_ENV) delete env[key];
   for (const k of keys) delete env[k.name];
 
@@ -67,5 +124,24 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
   });
   log(`cloud host ${host.identity.publicKey} (${host.binding}${host.locked ? ', locked' : ''}); connecting to the relay`);
   host.start();
-  return { host, stop: () => host.stop() };
+  let pool: WorkspacePoolManager | null = null;
+  if (flyToken && workspacesEnv && !host.locked) {
+    const workspaces = new HostWorkspaces(host);
+    pool = new WorkspacePoolManager(host, workspaces, serve.flyFor ? serve.flyFor(flyToken) : new FlyHttp(flyToken), workspacesEnv.config, workspacesEnv.limits);
+    pool.start();
+    // The only listener, on the private network (§2.4).
+    const at = serve.router ?? { port: ROUTER_PORT, host: '::' };
+    void host.router.listen(at).then(
+      ({ port }) => log(`workspace router on :${port}`),
+      (err: unknown) => log(`workspace router did not start: ${err instanceof Error ? err.message : String(err)}`),
+    );
+  }
+  return {
+    host,
+    pool,
+    stop: () => {
+      pool?.close();
+      host.stop();
+    },
+  };
 }

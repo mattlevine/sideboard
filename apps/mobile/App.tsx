@@ -47,7 +47,8 @@ import { parsePairingBlob, type SealMaterial } from '../../packages/core/src/rem
 import { PairMacScreen } from './pair-mac';
 import { PhoneDesktopsScreen } from './phone-desktops';
 import { PhoneCloudSection } from './phone-cloud-section';
-import { applyCloudReply, pendingCloudEnrollCommand } from './phone-cloud';
+import { applyCloudReply, pendingCloudEnrollCommand, phoneCloudEnrolledFor } from './phone-cloud';
+import { projectCreateCommand } from './phone-create';
 import { AgentKindIcon } from './agent-icons';
 import { SearchGlyph } from './sidebar-icons';
 import {
@@ -98,6 +99,7 @@ type PhoneControl =
       after?: string;
     }
   | { op: 'restored'; chatId: string }
+  | { op: 'cloud-created'; workspaceId: string } // Where: Cloud (self-hosted-cloud.md §9.4)
   | {
       op: 'opened';
       chat: PhoneChat;
@@ -650,6 +652,7 @@ export default function App() {
       return;
     }
     if (panes.takeControl(control)) return;
+    if (control.op === 'cloud-created') return void (setPendingAdd(null), setError('Created in your cloud. It starts on your cloud host and stops when idle.'));
     if (control.op === 'error') {
       const askedMac = lastPhoneOpRef.current === 'media';
       if (control.message === 'invalid phone command' && lastPhoneOpRef.current === 'header') {
@@ -1073,6 +1076,7 @@ export default function App() {
     options: ComposerOptions;
     selection: CreateSelection;
     cowboy: boolean;
+    cloud?: boolean;
   }) {
     const mode = createMode;
     if (!mode) return;
@@ -1095,24 +1099,8 @@ export default function App() {
       setPendingAdd(`worktree:${mode.chatId}`);
       link.send(phoneCommand({ op: 'create', where: 'worktree', chatId: mode.chatId, ...shared }));
     } else {
-      const selection = body.cowboy ? { kind: 'default' as const } : body.selection;
       setPendingAdd(`project:${mode.repoPath}`);
-      link.send(
-        phoneCommand({
-          op: 'create',
-          where: 'project',
-          repoPath: mode.repoPath,
-          ...(body.cowboy ? { cowboy: true } : {}),
-          ...(selection.kind === 'default'
-            ? { sourceType: 'branch', sourceRef: 'default' }
-            : {
-                sourceType: selection.kind === 'ticket' ? 'ticket' : selection.kind,
-                sourceRef: selection.ref,
-                title: selection.title,
-              }),
-          ...shared,
-        }),
-      );
+      link.send(phoneCommand(projectCreateCommand(mode.repoPath, body, shared)));
     }
     setCreateMode(null);
   }
@@ -1400,6 +1388,7 @@ export default function App() {
                 listening,
                 onClose: () => setCreateMode(null),
                 onSubmit: submitCreate,
+                cloudAvailable: phoneCloudEnrolledFor() !== null,
                 onRequestSources: (query) => {
                   if (createMode.kind === 'project') requestSources(createMode.repoPath, query);
                 },

@@ -8,11 +8,16 @@ import '../styles/connectors.css';
  * key that came through the relay equals, byte for byte, the key `deploy` read
  * through Fly exec; the codes are shown so a person can see a substitution.
  * The sheet lists Settings → Environment keys by project, all off by default.
+ * Each chosen key is shared with this Mac unless the person marks it
+ * cloud-only (a separate key used only in the cloud); while cloud workspaces
+ * are in preview, only cloud-only keys reach a workspace (§2.5). The plan-terms
+ * note is T7 (§8): API keys only in the cloud, and separate spend-capped ones.
  */
 export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
   const view = status?.view;
   const [candidates, setCandidates] = useState<CloudCandidate[]>([]);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [cloudOnly, setCloudOnly] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   useEffect(() => {
@@ -38,18 +43,19 @@ export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
       </section>
     );
   }
-  const toggle = (id: string) =>
-    setChosen((prev) => {
+  const flip = (set: (f: (prev: Set<string>) => Set<string>) => void, id: string) =>
+    set((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+  const toggle = (id: string) => flip(setChosen, id);
   const approve = () => {
     setBusy(true);
     setMessage(null);
     void window.sideboard
-      .approveCloudHost([...chosen])
+      .approveCloudHost([...chosen], [...cloudOnly].filter((id) => chosen.has(id)))
       .then((result) => setMessage(result.message))
       .finally(() => setBusy(false));
   };
@@ -68,14 +74,28 @@ export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
             <div className="cloud-approve-items">
               <div className="settings-hint">Also in my cloud (sent once, encrypted to this host):</div>
               {candidates.map((c) => (
-                <label key={c.id} className="cloud-approve-item">
-                  <input type="checkbox" checked={chosen.has(c.id)} disabled={busy} onChange={() => toggle(c.id)} />
-                  <span>{c.key}</span>
-                  <span className="settings-hint">{c.project ? c.project.split('/').pop() : 'All projects'}</span>
-                </label>
+                <div key={c.id} className="cloud-approve-row">
+                  <label className="cloud-approve-item">
+                    <input type="checkbox" checked={chosen.has(c.id)} disabled={busy} onChange={() => toggle(c.id)} />
+                    <span>{c.key}</span>
+                    <span className="settings-hint">{c.project ? c.project.split('/').pop() : 'All projects'}</span>
+                  </label>
+                  {chosen.has(c.id) ? (
+                    <label className="cloud-approve-item cloud-approve-only">
+                      <input type="checkbox" checked={cloudOnly.has(c.id)} disabled={busy} onChange={() => flip(setCloudOnly, c.id)} />
+                      <span>Cloud-only key</span>
+                      <span className="settings-hint">{cloudOnly.has(c.id) ? 'Used only in the cloud' : 'Shared with this Mac: cloud workspaces will not get it during the preview'}</span>
+                    </label>
+                  ) : null}
+                </div>
               ))}
             </div>
           ) : null}
+          <div className="settings-hint cloud-approve-terms">
+            Cloud workspaces use API keys only: an Anthropic API key (or Bedrock, Vertex) and an OpenAI API key. Signing in with a Claude or ChatGPT plan inside a
+            machine comes later, and several unattended agents may not count as ordinary use of a plan. Use separate, spend-capped keys for the cloud: an Anthropic
+            Console workspace key with a monthly limit, an OpenAI project key with a hard limit, and a fine-grained GitHub token for the cloud repos.
+          </div>
           {message ? <div className="settings-hint">{message}</div> : null}
         </div>
         <div className="connector-request-actions">

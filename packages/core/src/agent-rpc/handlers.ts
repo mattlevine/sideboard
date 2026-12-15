@@ -14,6 +14,7 @@ import { computerUseEnabled } from '../store/app-settings.js';
 import { stampPresentedDecision } from '../orchestrator/agent-block.js';
 import { resolveFileRefContent } from '../util/file-ref-node.js';
 import { handlePermissionAsk } from './permission-handler.js';
+import { createWorkspaceInCloud } from '../cloud/cloud-create.js';
 import {
   holdElapsedJobResult,
   holdElapsedTurnResult,
@@ -280,5 +281,7 @@ export function createAgentRpcDispatcher(): Record<string, AgentRpcHandler> {
     'job.stop': handleJobStop,
     'turn.wait': handleTurnWait,
     'permission.ask': handlePermissionAsk,
+    // §9.4: the Lead's create_workspace host:"cloud"; the desktop's cloud client does it, behind the preview switch.
+    'cloud.createWorkspace': (params) => createWorkspaceInCloud(params),
   };
 }

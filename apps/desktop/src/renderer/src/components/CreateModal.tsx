@@ -169,6 +169,9 @@ export function CreateModal({
   const [createMore, setCreateMore] = useState(false);
   const [cowboyAllowed, setCowboyAllowed] = useState(false);
   const [cowboy, setCowboy] = useState(false);
+  /** Where: This Mac or Cloud (self-hosted-cloud.md §9.4), only while the cloud preview is on. */
+  const [cloudAllowed, setCloudAllowed] = useState(false);
+  const [where, setWhere] = useState<'mac' | 'cloud'>('mac');
   const [busy, setBusy] = useState(false);
   const dictation = useSpeechDictation({
     getValue: () => (mode === 'orchestration' ? goal : prompt),
@@ -256,6 +259,8 @@ export function CreateModal({
         const allowed = Boolean(s.advanced?.cowboyMode);
         setCowboyAllowed(allowed);
         setCowboy(false);
+        setCloudAllowed(Boolean(s.advanced?.cloudWorkspacesPreview));
+        setWhere('mac');
       })
       .catch(() => {
         setLinearConnected(false);
@@ -398,6 +403,29 @@ export function CreateModal({
     }
     setError(null);
 
+    if (where === 'cloud' && cloudAllowed && mode !== 'orchestration') {
+      // A cloud workspace clones the pushed branch on your cloud host. Nothing local goes with it (§18.6).
+      setBusy(true);
+      try {
+        const made = await window.sideboard.createCloudWorkspace({
+          repoPath,
+          sourceType: selection?.kind === 'pr' ? 'pr' : selection?.kind === 'ticket' ? 'ticket' : 'branch',
+          sourceRef: selection ? selection.ref : 'default',
+          ...(selection && 'title' in selection && selection.title ? { title: selection.title } : {}),
+        });
+        if (!made.ok) setError(made.reason);
+        else {
+          setError(`Created in your cloud (${made.workspaceId}). It starts on your cloud host and stops when idle.`);
+          resetDraft();
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     const selectionHint = selection
       ? selection.kind === 'pr'
         ? `PR #${selection.ref}`
@@ -463,6 +491,7 @@ export function CreateModal({
       let sourceRef = 'default';
       let title: string | undefined;
       let createAttachments = [...attachments];
+
 
       if (cowboy) {
         sourceType = 'branch';
@@ -730,7 +759,27 @@ export function CreateModal({
               >
                 <span>{mode === 'orchestration' ? '✓ ' : ''}Orchestration</span>
               </button>
-              {cowboyAllowed ? (
+              {cloudAllowed ? (
+                <>
+                  <div className="menu-section">Where</div>
+                  {(['mac', 'cloud'] as const).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      className={where === w ? 'selected' : ''}
+                      disabled={mode === 'orchestration'}
+                      onClick={() => {
+                        setWhere(w);
+                        if (w === 'cloud') setCowboy(false);
+                        setMoreMenuOpen(false);
+                      }}
+                    >
+                      <span>{where === w ? '✓ ' : ''}{w === 'mac' ? 'This Mac' : 'Cloud'}</span>
+                    </button>
+                  ))}
+                </>
+              ) : null}
+              {cowboyAllowed && where !== 'cloud' ? (
                 <button
                   type="button"
                   className={cowboy ? 'selected' : ''}
@@ -787,6 +836,11 @@ export function CreateModal({
         <div
           className={`create-body${createDragOver ? ' drag-over' : ''}`}
         >
+          {where === 'cloud' && cloudAllowed && mode !== 'orchestration' && (
+            <div className="composer-plan-banner">
+              Cloud (preview): a new workspace on your cloud host from the pushed branch. Your local changes, chats and env stay on this Mac.
+            </div>
+          )}
           {cowboy && mode !== 'orchestration' && (
             <div className="composer-plan-banner">
               Cowboy mode edits the project folder on the default branch and can push

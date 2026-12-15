@@ -1,0 +1,84 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HostWorkspaces } from '../host/host-workspaces.js';
+import { WorkspacePoolManager, type PoolLimits } from '../host/host-pool.js';
+import { workspacesAppName, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
+import { DirectSpawner, WorkspaceHost, type HarnessCommand } from '../workspace/workspace-host.js';
+import { WORKSPACE_PATHS, type WorkspaceBoot } from '../workspace/wire.js';
+import { FakeFly } from './fake-fly.js';
+import type { CloudStack } from './cloud-stack.js';
+
+/**
+ * S2b in one process: the cloud host's pool on a fake Fly whose workspace
+ * machines are real single-workspace hosts, booted from exactly what the
+ * Machines API `files` carried (the pin, the machine token, workspace.json).
+ * A volume is a directory kept across stops, as a Fly volume is.
+ */
+export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; now?: () => number; boot?: boolean } = {}) {
+  const app = workspacesAppName('test');
+  const root = mkdtempSync(join(tmpdir(), 'cloud-pool-'));
+  const hosts = new Map<string, WorkspaceHost>();
+  const workspaces = new HostWorkspaces(stack.host);
+  const { port } = await stack.host.router.listen({ port: 0, host: '127.0.0.1' });
+  const fly = new FakeFly({
+    now: opts.now,
+    bootWorkspace: (_app, machine, spec: WorkspaceMachineSpec) => {
+      if (opts.boot === false) return;
+      const file = (p: string) => spec.files.find((f) => f.guestPath === p)!.rawValue;
+      const boot = JSON.parse(file(WORKSPACE_PATHS.workspace)) as WorkspaceBoot;
+      const volume = join(root, spec.volumeId);
+      mkdirSync(join(volume, 'checkout'), { recursive: true });
+      // Root's marker, written before anything starts (§7).
+      writeFileSync(join(volume, 'taint'), 'preview');
+      const host = new WorkspaceHost({
+        boot,
+        target: { host: '127.0.0.1', port, pin: file(WORKSPACE_PATHS.hostKey).trim() },
+        machineToken: file(WORKSPACE_PATHS.machineToken).trim(),
+        storeDir: join(volume, 'store'),
+        checkoutDir: join(volume, 'checkout'),
+        spawner: new DirectSpawner(),
+        taintMarker: 'present',
+        release: 'test',
+        harness: opts.harness ?? ((p) => [process.execPath, '-e', `console.log(JSON.stringify({ env: process.env })); setTimeout(() => {}, ${p.includes('hold') ? 120_000 : 0});`]),
+        baseEnv: { PATH: process.env.PATH ?? '' },
+        idleReportMs: 100,
+      });
+      hosts.set(machine.id, host);
+      host.start();
+    },
+    stopWorkspace: async (_app, machine) => {
+      await hosts.get(machine.id)?.stop();
+      hosts.delete(machine.id);
+    },
+  });
+  await fly.createApp({ name: app, org: 'sideboard-stack', network: 'test-cloud' });
+  const limits: PoolLimits = { maxRunning: 3, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6, ...opts.limits };
+  const pool = new WorkspacePoolManager(
+    stack.host,
+    workspaces,
+    fly,
+    { stack: 'test', app, region: 'sjc', image: 'ghcr.io/x/sideboard-workspace@sha256:' + 'a'.repeat(64), size: 'large', volumeGb: 10, idleStopMs: 15 * 60_000, hostAddress: '127.0.0.1', hostPort: port, egressAllow: [], preview: true },
+    limits,
+    { readyTimeoutMs: 10_000, startTimeoutS: 5, ...(opts.now ? { now: opts.now } : {}) },
+  );
+  return {
+    app,
+    fly,
+    pool,
+    workspaces,
+    hosts,
+    root,
+    hostFor: (workspaceId: string) => {
+      const row = stack.host.machines.byWorkspace(workspaceId);
+      return row?.machineId ? hosts.get(row.machineId) ?? null : null;
+    },
+    async close() {
+      pool.close();
+      for (const h of hosts.values()) await h.stop().catch(() => {});
+      workspaces.close();
+      await stack.host.router.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
