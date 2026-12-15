@@ -21,6 +21,8 @@ export type PushItem = {
   version: number;
   value: string;
   cloudOnly: boolean;
+  /** Confirmed cloud-only by the person on the S2b sheet; without it, preview withholds the key from launches. */
+  cloudOnlyConfirmed?: boolean;
 };
 
 export type ApproveResult =

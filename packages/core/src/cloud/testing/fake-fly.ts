@@ -52,6 +52,15 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
   readonly holdStarting = new Set<string>();
   /** Tests: machines whose event history is hidden (null) or has a gap. */
   readonly hideEvents = new Set<string>();
+  /** Tests: every workspace machine create takes this long (concurrent creates overlap). */
+  createDelayMs = 0;
+
+  /** Tests: Fly keeps only the newest `keep` events of a machine (a history with a gap). */
+  trimEvents(id: string, keep: number): void {
+    const list = this.events.get(id) ?? [];
+    this.events.set(id, list.slice(Math.max(0, list.length - keep)));
+  }
+
   /** Tests: make every Machines API call fail (token expired, API down). */
   down: string | null = null;
   /** Tests: the token this fake accepts on the workspaces app; `useToken` sets the caller's. */
@@ -106,6 +115,7 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
     this.guard('createWorkspaceMachine', app, { ...spec, files: spec.files.map((f) => ({ guestPath: f.guestPath, bytes: f.rawValue.length })) });
     const timeout = this.createTimesOut;
     this.createTimesOut = null;
+    if (this.createDelayMs > 0) await new Promise((r) => setTimeout(r, this.createDelayMs));
     if (timeout && !timeout.created) throw new FlyHttpError(504, 'Fly POST machines: 504 timeout');
     const machine = { id: randomBytes(7).toString('hex'), state: 'created' as FlyMachineState, image: spec.image, region: spec.region, metadata: { ...spec.metadata }, spec: { name: spec.name, region: spec.region, image: spec.image, env: spec.env, guest: spec.guest, mount: { volume: spec.volumeId, path: '/work' }, metadata: spec.metadata, services: [] as [], restart: 'no' as const } };
     this.app(app).machines.push(machine);

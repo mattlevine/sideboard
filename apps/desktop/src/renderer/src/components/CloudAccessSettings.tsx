@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useCloudStatus } from '../lib/cloud-status';
 
 type Client = { publicKey: string; label: string; owner: boolean; removed: boolean };
-type Secret = { id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null };
+type Secret = { id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null; cloudOnly: boolean };
 
 const REVOKE_TEXT: Record<NonNullable<Secret['revoke']>, string> = {
   'revoked-on-host': 'Revoked on your cloud host',
@@ -39,6 +39,10 @@ export function CloudAccessSettings() {
     if (!window.confirm(`Remove ${c.label} from your cloud host? It loses access at once. Pair it again to bring it back.`)) return;
     run(c.publicKey, () => window.sideboard.removeCloudClient(c.publicKey));
   };
+  const markCloudOnly = (s: Secret) => {
+    if (!window.confirm(`Is ${s.key} a separate key used only in the cloud? While cloud workspaces are in preview, only such keys reach a workspace. Say yes only if this Mac does not use the same key.`)) return;
+    run(s.id, () => window.sideboard.confirmCloudOnly([s.id]));
+  };
   const revoke = (s: Secret) => {
     if (!window.confirm(`Revoke ${s.key} on your cloud host? Revoke it at the vendor too.`)) return;
     run(s.id, () => window.sideboard.revokeCloudSecret(s.id, s.version));
@@ -65,11 +69,18 @@ export function CloudAccessSettings() {
           <div key={s.id} className="settings-mac-row">
             <span>
               {s.key}
-              <span className="settings-hint">{s.revoke ? ` · ${REVOKE_TEXT[s.revoke]}` : ` · in your cloud (v${s.version})`}</span>
+              <span className="settings-hint">
+                {s.revoke ? ` · ${REVOKE_TEXT[s.revoke]}` : s.cloudOnly ? ` · in your cloud (v${s.version})` : ' · shared with this Mac: cloud workspaces do not get it'}
+              </span>
             </span>
+            {s.revoke === null && !s.cloudOnly ? (
+              <button type="button" disabled={busy !== null} onClick={() => markCloudOnly(s)}>
+                Mark cloud-only
+              </button>
+            ) : null}
             {s.revoke === null ? (
               <button type="button" disabled={busy !== null} onClick={() => revoke(s)}>
-                {busy === s.id ? 'Revoking…' : 'Revoke'}
+                {busy === s.id ? 'Working…' : 'Revoke'}
               </button>
             ) : null}
           </div>

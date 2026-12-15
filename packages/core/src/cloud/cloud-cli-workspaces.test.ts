@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { deploy } from './cli/deploy.js';
 import { FLY_TOKEN_ENV, rotateFlyToken, TOKEN_WARN_MS, workspacesStatus, WORKSPACES_ENV } from './cli/workspaces.js';
 import { macCloudStatePath, readMacCloudState } from './mac-state.js';
-import { parseStackConfig, readStackConfig } from './stack-config.js';
+import { parseStackConfig, readStackConfig, writeStackConfig } from './stack-config.js';
 import { until } from './testing/cloud-stack.js';
 import { startCliStack, type CliStack } from './testing/cli-stack.js';
 
@@ -87,7 +87,7 @@ describe('sideboard cloud: the workspaces app and its token (S2b)', () => {
     expect(shared.problems).toEqual([]);
   });
 
-  it('a Mac key is pushed as shared with the Mac unless the person marks it cloud-only, so preview never releases it (§2.5 condition 1)', async () => {
+  it('a Mac key is pushed as shared with the Mac unless the person marks it cloud-only, so preview never releases it (§2.5 condition 1)', { timeout: 30_000 }, async () => {
     stack = await startCliStack();
     saveEnvironmentPatch({ ANTHROPIC_API_KEY: canary(), GH_TOKEN: canary() });
     const running = deploy(stack.deps, { waitForApprovalMs: 20_000 });
@@ -102,10 +102,45 @@ describe('sideboard cloud: the workspaces app and its token (S2b)', () => {
     expect(vault.find((i) => i.name === 'ANTHROPIC_API_KEY')!.cloudOnly).toBe(true);
     expect(vault.find((i) => i.name === 'GH_TOKEN')!.cloudOnly).toBe(false);
     expect(agent.candidates().find((c) => c.id === 'env::GH_TOKEN')!.cloudOnly).toBe(false);
-    // A later sync keeps the mark it was pushed with.
+    // A later sync keeps the mark it was pushed with (once the client is back in an attested session).
+    // deploy restarted the host after approval: wait for this Mac's session on the new one, out of hold.
+    await until(() => {
+      const h = stack.hosts.at(-1)!.host;
+      return !h.hold && [...h.sessions.values()].some((r) => r.role === 'client');
+    }, 15_000, 'attested session');
     saveEnvironmentPatch({ ANTHROPIC_API_KEY: canary() });
     await agent.syncSecrets();
     expect(stack.hosts.at(-1)!.host.store.vault().items.find((i) => i.name === 'ANTHROPIC_API_KEY')!.cloudOnly).toBe(true);
+    // Marked on the sheet: confirmed. Shared: neither.
+    const items = () => stack.hosts.at(-1)!.host.store.vault().items;
+    expect(items().find((i) => i.name === 'ANTHROPIC_API_KEY')!.cloudOnlyConfirmed).toBe(true);
+    expect(items().find((i) => i.name === 'GH_TOKEN')!.cloudOnlyConfirmed).toBeUndefined();
+    // 8. "Mark cloud-only" later (also how a key S1 pushed is confirmed): a new version, confirmed.
+    // (It may go through the outbox if the host is still restarting from deploy.)
+    for (let i = 0; i < 10 && items().find((x) => x.name === 'GH_TOKEN')!.cloudOnlyConfirmed !== true; i++) {
+      await agent.confirmCloudOnly(['env::GH_TOKEN']);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    expect(items().find((i) => i.name === 'GH_TOKEN')!.cloudOnlyConfirmed).toBe(true);
+    const gh = items().find((i) => i.name === 'GH_TOKEN')!;
+    expect([gh.cloudOnly, gh.cloudOnlyConfirmed, gh.version >= 2]).toEqual([true, true, true]);
+    expect(agent.cloudSecrets().find((c) => c.id === 'env::GH_TOKEN')!.cloudOnly).toBe(true);
+  });
+
+  it('10. a redeploy converges the host on stack.toml’s new limits and egress list', async () => {
+    stack = await startCliStack();
+    await deployWithWorkspaces(stack);
+    const config = readStackConfig(stack.dir)!;
+    writeStackConfig({ ...config, limits: { ...config.limits, maxRunning: 1, maxMachineHours: 50 }, workspaces: { ...config.workspaces, egressAllow: ['pkg.example.dev'] } }, stack.dir);
+    await deploy(stack.deps, { waitForApprovalMs: 5000, workspaces: true });
+    const env = await stack.fly.getMachineEnv('matt-host', stack.fly.apps.get('matt-host')!.machines[0]!.id);
+    const pool = JSON.parse(env[WORKSPACES_ENV]!);
+    expect(pool.limits).toMatchObject({ maxRunning: 1, maxMachineHours: 50 });
+    expect(pool.egressAllow).toEqual(['pkg.example.dev']);
+    // Nothing changed: no restart.
+    const restarts = stack.fly.calls.filter((c) => c.method === 'restartMachine').length;
+    await deploy(stack.deps, { waitForApprovalMs: 5000, workspaces: true });
+    expect(stack.fly.calls.filter((c) => c.method === 'restartMachine').length).toBe(restarts);
   });
 
   it('refuses egress = "full" and "none", and idle_mode = "suspend", in stack.toml during the preview (S2 check 20, cli half) (S2 check 17, cli half)', () => {

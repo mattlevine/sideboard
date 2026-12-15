@@ -1,5 +1,5 @@
 import { ipcMain, Notification, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createWorkspaceInCloud, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -28,7 +28,7 @@ function start(getWindow: () => BrowserWindow | null): void {
   });
   setPhoneCloudEnroller((publicKey, label) => agent!.enrollPhone(publicKey, label));
   // Where: Cloud and the Lead's create_workspace host:"cloud" both end here (§9.4).
-  setCloudWorkspaceCreator((spec) => agent!.createWorkspace(spec));
+  setCloudWorkspaceCreator((spec, opts) => agent!.createWorkspace(spec, opts));
   void agent.start();
 }
 
@@ -46,16 +46,23 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('revokeCloudSecret', (_e, id: string, version: number) => (agent ? agent.revoke(String(id), Number(version)) : 'not-recorded'));
   ipcMain.handle('getCloudStack', () => cloudStackView());
   ipcMain.handle('lockMyCloud', () => (agent ? agent.lockMyCloud() : null));
-  ipcMain.handle('createCloudWorkspace', async (_e, input: { repoPath?: unknown; sourceType?: unknown; sourceRef?: unknown; title?: unknown }) => {
+  ipcMain.handle('confirmCloudOnly', (_e, ids: unknown) => (agent ? agent.confirmCloudOnly(strings(ids)) : []));
+  ipcMain.handle('createCloudWorkspace', async (_e, input: { repoPath?: unknown; sourceType?: unknown; sourceRef?: unknown; title?: unknown; prompt?: unknown; agent?: unknown; attachments?: unknown }) => {
     const sourceType = input?.sourceType === 'pr' || input?.sourceType === 'ticket' ? input.sourceType : 'branch';
-    const built = await cloudSpecFor({
-      repoPath: String(input?.repoPath ?? ''),
-      sourceType,
-      sourceRef: String(input?.sourceRef ?? 'default'),
-      ...(typeof input?.title === 'string' ? { title: input.title } : {}),
-    });
-    if (!built.ok) return { ok: false, reason: built.text };
-    return createWorkspaceInCloud(built.spec);
+    return createCloudFromDraft(
+      {
+        ...(typeof input?.prompt === 'string' ? { prompt: input.prompt } : {}),
+        ...(typeof input?.agent === 'string' ? { agent: input.agent } : {}),
+        attachments: typeof input?.attachments === 'number' ? input.attachments : 0,
+      },
+      () =>
+        cloudSpecFor({
+          repoPath: String(input?.repoPath ?? ''),
+          sourceType,
+          sourceRef: String(input?.sourceRef ?? 'default'),
+          ...(typeof input?.title === 'string' ? { title: input.title } : {}),
+        }),
+    );
   });
   start(getWindow);
 }

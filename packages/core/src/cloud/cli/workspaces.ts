@@ -159,8 +159,14 @@ export async function convergeWorkspaces(deps: CloudCliDeps & { tokens: FlyToken
     updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), flyToken: state, workspacesImage: image } }), deps.dir);
     if (have?.id) await deps.tokens.revokeToken(have.id).catch(() => deps.out(`Could not revoke the previous token ${have.name}; revoke it with fly tokens revoke ${have.id}.`));
     deps.out(`The cloud host can now create workspace machines in ${app} only (token expires ${new Date(state.expiresAt).toISOString().slice(0, 10)}).`);
-  } else if (readMacCloudState(deps.dir).stack?.workspacesImage !== image) {
-    await install(deps, config, null, image);
+  } else {
+    // Every deploy converges the pool config on stack.toml (limits, size, idle stop, egress_allow) and the image.
+    const machine = await hostMachine(deps, config);
+    const running = machine ? (await deps.fly.getMachineEnv(hostAppName(config.name), machine.id))[WORKSPACES_ENV] : undefined;
+    if (running !== workspacesEnvValue(config, image)) {
+      await install(deps, config, null, image);
+      deps.out('Updated the cloud host with this stack.toml’s workspace limits and egress list.');
+    }
     updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), workspacesImage: image } }), deps.dir);
   }
 }

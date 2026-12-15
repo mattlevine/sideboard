@@ -199,8 +199,8 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       const flyCanary = `FlyV1 fm2_${canary()}`;
       process.env.SIDEBOARD_E2E_FLY_CANARY = flyCanary; // the "workspaces-app token" lives only on the cloud host
       const { mac, result } = await approveAsOwner(stack, [
-        { id: 'env:/a:A_KEY', project: '/a', name: 'A_KEY', kind: 'env', version: 1, value: aKey, cloudOnly: true },
-        { id: 'env:/b:B_KEY', project: '/b', name: 'B_KEY', kind: 'env', version: 1, value: bKey, cloudOnly: true },
+        { id: 'env:/a:A_KEY', project: '/a', name: 'A_KEY', kind: 'env', version: 1, value: aKey, cloudOnly: true, cloudOnlyConfirmed: true },
+        { id: 'env:/b:B_KEY', project: '/b', name: 'B_KEY', kind: 'env', version: 1, value: bKey, cloudOnly: true, cloudOnlyConfirmed: true },
       ]);
       expect(result.ok).toBe(true);
       const phone = await addPhone(stack, mac);

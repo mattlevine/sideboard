@@ -135,7 +135,7 @@ describe('the workspace pool on Fly (S2b)', () => {
 
   it('crossing the hours budget stops every running machine mid-turn within one metering pass, lists them, and refuses the next wake (S2 checks 23 and 24)', async () => {
     let clock = Date.now();
-    const mac = await setup({ now: () => clock }, [{ id: 'env:/a:K', project: '/a', name: 'K', kind: 'env', version: 1, value: canary(), cloudOnly: true }]);
+    const mac = await setup({ now: () => clock }, [{ id: 'env:/a:K', project: '/a', name: 'K', kind: 'env', version: 1, value: canary(), cloudOnly: true, cloudOnlyConfirmed: true }]);
     void clock;
     const ids: string[] = [];
     for (let i = 0; i < 3; i++) ids.push((await createCloudWorkspace(mac, spec(`w${i}`))).workspaceId!);
@@ -262,7 +262,7 @@ describe('the workspace pool on Fly (S2b)', () => {
 
   it('no vault value goes into the Machines API config: files hold only the pin, the machine token and workspace.json (§6.3)', async () => {
     const secret = canary();
-    const mac = await setup({}, [{ id: 'env:/a:K', project: '/a', name: 'K', kind: 'env', version: 1, value: secret, cloudOnly: true }]);
+    const mac = await setup({}, [{ id: 'env:/a:K', project: '/a', name: 'K', kind: 'env', version: 1, value: secret, cloudOnly: true, cloudOnlyConfirmed: true }]);
     const made = await createCloudWorkspace(mac, spec());
     const config = p.fly.machineConfig(stack.host.machines.byWorkspace(made.workspaceId!)!.machineId)!;
     expect(JSON.stringify(config)).not.toContain(secret);

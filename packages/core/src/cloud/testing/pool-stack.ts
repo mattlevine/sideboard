@@ -15,10 +15,11 @@ import type { CloudStack } from './cloud-stack.js';
  * Machines API `files` carried (the pin, the machine token, workspace.json).
  * A volume is a directory kept across stops, as a Fly volume is.
  */
-export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; now?: () => number; boot?: boolean } = {}) {
+export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; now?: () => number; boot?: boolean; gitBase?: string } = {}) {
   const app = workspacesAppName('test');
   const root = mkdtempSync(join(tmpdir(), 'cloud-pool-'));
   const hosts = new Map<string, WorkspaceHost>();
+  const volumes = new Map<string, string>();
   const workspaces = new HostWorkspaces(stack.host);
   const { port } = await stack.host.router.listen({ port: 0, host: '127.0.0.1' });
   const fly = new FakeFly({
@@ -26,9 +27,12 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
     bootWorkspace: (_app, machine, spec: WorkspaceMachineSpec) => {
       if (opts.boot === false) return;
       const file = (p: string) => spec.files.find((f) => f.guestPath === p)!.rawValue;
-      const boot = JSON.parse(file(WORKSPACE_PATHS.workspace)) as WorkspaceBoot;
+      const parsed = JSON.parse(file(WORKSPACE_PATHS.workspace)) as WorkspaceBoot;
+      // Without a local git base there is nothing to clone from: the host starts with an empty checkout.
+      const boot = opts.gitBase ? parsed : { ...parsed, repo: '' };
       const volume = join(root, spec.volumeId);
       mkdirSync(join(volume, 'checkout'), { recursive: true });
+      volumes.set(machine.id, volume);
       // Root's marker, written before anything starts (§7).
       writeFileSync(join(volume, 'taint'), 'preview');
       const host = new WorkspaceHost({
@@ -43,6 +47,7 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
         harness: opts.harness ?? ((p) => [process.execPath, '-e', `console.log(JSON.stringify({ env: process.env })); setTimeout(() => {}, ${p.includes('hold') ? 120_000 : 0});`]),
         baseEnv: { PATH: process.env.PATH ?? '' },
         idleReportMs: 100,
+        ...(opts.gitBase ? { gitBase: opts.gitBase } : {}),
       });
       hosts.set(machine.id, host);
       host.start();
@@ -62,6 +67,8 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
     limits,
     { readyTimeoutMs: 10_000, startTimeoutS: 5, ...(opts.now ? { now: opts.now } : {}) },
   );
+  // As at the host's start: reconcile with Fly before anything is admitted.
+  await pool.init();
   return {
     app,
     fly,
@@ -69,6 +76,11 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
     workspaces,
     hosts,
     root,
+    /** The directory standing in for a machine's volume. */
+    volumeFor: (workspaceId: string) => {
+      const row = stack.host.machines.byWorkspace(workspaceId);
+      return row?.machineId ? volumes.get(row.machineId) ?? null : null;
+    },
     hostFor: (workspaceId: string) => {
       const row = stack.host.machines.byWorkspace(workspaceId);
       return row?.machineId ? hosts.get(row.machineId) ?? null : null;
@@ -78,7 +90,7 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
       for (const h of hosts.values()) await h.stop().catch(() => {});
       workspaces.close();
       await stack.host.router.close();
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     },
   };
 }

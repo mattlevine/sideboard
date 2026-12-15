@@ -201,6 +201,7 @@ export default function App() {
   const [chatOptions, setChatOptions] = useState<Record<string, ComposerOptions>>({});
   const [createMode, setCreateMode] = useState<CreateMode | null>(null);
   const [createDraft, setCreateDraft] = useState('');
+  const cloudCreateRef = useRef<CreateMode | null>(null); // a Cloud create in flight: its draft is kept until it lands
   const [createFiles, setCreateFiles] = useState<FileChip[]>([]);
   const [createLinks, setCreateLinks] = useState<LinkChip[]>([]);
   const [createOptions, setCreateOptions] = useState<ComposerOptions>(DEFAULT_OPTIONS);
@@ -652,8 +653,9 @@ export default function App() {
       return;
     }
     if (panes.takeControl(control)) return;
-    if (control.op === 'cloud-created') return void (setPendingAdd(null), setError('Created in your cloud. It starts on your cloud host and stops when idle.'));
+    if (control.op === 'cloud-created') return void ((cloudCreateRef.current = null), setCreateDraft(''), setCreateFiles([]), setCreateLinks([]), setPendingAdd(null), setError('Created in your cloud. It starts on your cloud host and stops when idle.'));
     if (control.op === 'error') {
+      if (cloudCreateRef.current) void (setCreateMode(cloudCreateRef.current), (cloudCreateRef.current = null), setPendingAdd(null)); // reopen with the draft intact
       const askedMac = lastPhoneOpRef.current === 'media';
       if (control.message === 'invalid phone command' && lastPhoneOpRef.current === 'header') {
         headerPendingRef.current = false;
@@ -1100,6 +1102,7 @@ export default function App() {
       link.send(phoneCommand({ op: 'create', where: 'worktree', chatId: mode.chatId, ...shared }));
     } else {
       setPendingAdd(`project:${mode.repoPath}`);
+      if (body.cloud && !body.cowboy) cloudCreateRef.current = mode;
       link.send(phoneCommand(projectCreateCommand(mode.repoPath, body, shared)));
     }
     setCreateMode(null);

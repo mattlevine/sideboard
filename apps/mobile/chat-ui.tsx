@@ -435,7 +435,7 @@ export function CreateChatSheet(props: {
                 <Text style={styles.chipText}>Cowboy</Text>
               </Pressable>
             </View>
-            {cloud ? <Text style={styles.banner}>Cloud (preview): a new workspace on your cloud host from the pushed branch. Nothing on your Mac goes with it.</Text> : null}
+            {cloud ? <Text style={styles.banner}>Cloud (preview): a new workspace on your cloud host from the pushed branch, with this message as its first prompt. Claude or Codex only; attachments stay on your Mac.</Text> : null}
             {cowboy ? (
               <Text style={styles.banner}>Cowboy edits the project folder on the default branch.</Text>
             ) : (

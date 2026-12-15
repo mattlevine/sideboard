@@ -28,7 +28,7 @@ import { OP_RETRY_MS, type CloudClientState, type OpDone, type OpView, type Outb
  */
 
 /** A pushable item, rebuilt at send time from the protected store. */
-export type ResolvedItem = { id: string; project: string; name: string; kind: string; version: number; value: string; cloudOnly: boolean };
+export type ResolvedItem = { id: string; project: string; name: string; kind: string; version: number; value: string; cloudOnly: boolean; cloudOnlyConfirmed?: boolean };
 
 /** The device's protected store: the Mac's vault, the phone's secure storage. */
 export interface SecretSource {

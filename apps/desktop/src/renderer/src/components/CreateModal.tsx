@@ -412,7 +412,12 @@ export function CreateModal({
           sourceType: selection?.kind === 'pr' ? 'pr' : selection?.kind === 'ticket' ? 'ticket' : 'branch',
           sourceRef: selection ? selection.ref : 'default',
           ...(selection && 'title' in selection && selection.title ? { title: selection.title } : {}),
+          // The draft goes with it: the prompt as the first send, the agent as the harness. Attachments are refused, not dropped.
+          ...((dictated ?? prompt).trim() ? { prompt: (dictated ?? prompt).trim() } : {}),
+          agent: options.agent,
+          attachments: attachments.length,
         });
+        // A refusal keeps the draft; only a create that carried it clears it.
         if (!made.ok) setError(made.reason);
         else {
           setError(`Created in your cloud (${made.workspaceId}). It starts on your cloud host and stops when idle.`);
@@ -838,7 +843,7 @@ export function CreateModal({
         >
           {where === 'cloud' && cloudAllowed && mode !== 'orchestration' && (
             <div className="composer-plan-banner">
-              Cloud (preview): a new workspace on your cloud host from the pushed branch. Your local changes, chats and env stay on this Mac.
+              Cloud (preview): a new workspace on your cloud host from the pushed branch, with this prompt as its first message. Claude or Codex only; attachments, local changes, chats and env stay on this Mac.
             </div>
           )}
           {cowboy && mode !== 'orchestration' && (

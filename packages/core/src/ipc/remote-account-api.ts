@@ -23,12 +23,14 @@ export interface RemoteAccountIpc {
   listCloudClients(): Promise<{ publicKey: string; label: string; owner: boolean; removed: boolean }[]>;
   removeCloudClient(publicKey: string): Promise<void>;
   /** Pushed secrets (names) and the state of any revoke: three states, never merged. */
-  listCloudSecrets(): Promise<{ id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null }[]>;
+  listCloudSecrets(): Promise<{ id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null; cloudOnly: boolean }[]>;
+  /** Confirm pushed keys are cloud-only (§2.5): until then preview withholds them from workspace launches. */
+  confirmCloudOnly(ids: string[]): Promise<string[]>;
   revokeCloudSecret(id: string, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
   /** Settings → Cloud (read-only, behind the hidden preview switch). Null when there is no stack.toml. */
   getCloudStack(): Promise<CloudStackView | null>;
   /** Where: Cloud (§9.4): a workspace on the cloud host from a pushed branch. Only the project, repo, branch and title leave this Mac. */
-  createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string }): Promise<{ ok: true; workspaceId: string } | { ok: false; reason: string }>;
+  createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string; prompt?: string; agent?: string; attachments?: number }): Promise<{ ok: true; workspaceId: string } | { ok: false; reason: string }>;
   /** Lock my cloud: two results, never merged. */
   lockMyCloud(): Promise<MacCloudStatus['lock']>;
 }

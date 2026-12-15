@@ -35,6 +35,7 @@ export type FlySnapshot = { id: string; createdAt: number; retentionDays: number
 
 export interface WorkspaceFlyApi {
   createWorkspaceVolume(app: string, input: { name: string; region: string; sizeGb: number }): Promise<FlyVolume>;
+  listVolumes(app: string): Promise<FlyVolume[]>;
   destroyVolume(app: string, volumeId: string): Promise<void>;
   listSnapshots(app: string, volumeId: string): Promise<FlySnapshot[]>;
   createSnapshot(app: string, volumeId: string): Promise<void>;

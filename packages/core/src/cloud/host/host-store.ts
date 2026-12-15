@@ -28,6 +28,12 @@ export type VaultItem = {
   version: number;
   value: string;
   cloudOnly: boolean;
+  /**
+   * The person marked it cloud-only on S2b's approval sheet (or confirmed it
+   * since). S1 pushed every Mac key with `cloudOnly: true` and no such
+   * confirmation; preview releases only confirmed ones (§2.5 condition 1).
+   */
+  cloudOnlyConfirmed?: boolean;
 };
 
 /** R2: an operation's durable receipt, written with its effect (§19.1). */

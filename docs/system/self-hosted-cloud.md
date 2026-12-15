@@ -1267,6 +1267,31 @@ The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wi
   Fly's own part (image pull, VM boot, volume attach) and the clone and setup script come on top, and only the fixture can measure them.
   - **Not measured on Fly:** every row of §7's table on a real machine, and whether Fly's on-demand snapshots follow `snapshot_retention: 1`, which §7 asks S2 to record. Both need the fixture. Until then, on-demand snapshots stay off.
 
+#### S2b, after review (2026-12-14)
+
+What the S2 review changed:
+
+- **Launch env is authorized again right before delivery.** The values are recomputed after the taint-metadata write and `beginLaunch`, and only names the taint was written for go out. A revoke during those awaits bumps an epoch that cancels every launch begun before it (`launch-cancelled`).
+- **Only confirmed cloud-only keys reach a launch in preview.** A vault item needs `cloudOnly` **and** `cloudOnlyConfirmed`, which only S2b's sheet (or "Mark cloud-only" in Settings) sends. Keys S1 pushed stay withheld until the person confirms them; confirming pushes them again as a new version.
+- **Creates reserve their slot before any Fly call** (`create:<opId>`), like wakes.
+- **Creates are idempotent by `opId`.**
+  - Concurrent requests share one attempt.
+  - The registry row (token hash, volume id, `opId`) is written before Fly is called and kept through an ambiguous answer.
+  - A retry adopts the labelled machine with the token hash its `files` carry, reuses the volume, and creates only when Fly positively lists no machine with that label.
+  - A machine Fly has but no row knows is refused and left for `deploy --recover`.
+- **A pool restart reconciles before it admits** (`init`):
+  - Fly's machine list, then kept reservations (`pool-state.json`, treated as unknown until read), then a metering pass. Until then, nothing is admitted and no lease is renewed.
+  - The budget stop is persisted and also re-derived from Fly's events, so a stale or missing file only makes the pool stricter.
+- **Leases** need the host serving (not in hold) and every machine's event history continuous with its durable checkpoint: its events must reach back to its latest checkpoint, or to its creation if it has none.
+- **Usage in the ledger is bounded.** The ledger gets one checkpoint per finished run of a machine (`{m, at, ms, month}`), and one roll-up per month. Nothing is appended while nothing changes or a machine runs.
+  - Measured (one machine, 8 h a day, 30 days): **30 entries, about 10 KB a month**, or about 0.5% of the relay's 2 MiB per-host cap.
+  - More starts per day grow it linearly: one checkpoint per stop.
+- **The checkout is cloned** on a volume's first boot (create and recovery alike, `workspace/checkout.ts`). The clone runs as uid `agent` through the egress proxy, with the project's confirmed GitHub token from that launch's env, read by a credential-helper function given on the command line, so it is never in argv or `.git/config`. Turns wait for it.
+- **Idle stop asks first.** Forwarding work drops the last idle report, and before a stop the workspace host is asked whether a turn runs or a send waits. No answer is not idle.
+- **Stop before spawn.** Stop, archive and revoke mark the turn cancelled at once. A turn still preparing its launch never spawns, and one spawned in the same instant is killed.
+- **Every deploy converges** `SIDEBOARD_CLOUD_WORKSPACES` on `stack.toml` (limits, size, idle stop, `egress_allow`), not only when the token or image changes.
+- **New workspace in the cloud keeps the draft.** The prompt becomes the first send and the agent the harness (Claude or Codex). Attachments, or another agent, are refused with the reason and the draft stays; on the phone, the sheet reopens with it.
+
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
 This slice is separate, with its own checklist. S2's checklist does not wait for it, and it is not part of S1.

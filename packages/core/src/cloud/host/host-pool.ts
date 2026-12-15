@@ -2,13 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
 import { ledgerFind } from '../host-ledger.js';
 import type { FlyMachineState } from '../fly/fly-api.js';
-import { isWorkspaceSize, LABELS, WORKSPACE_SIZES, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
-import { buildAllowlist } from '../workspace/egress-policy.js';
-import { isWorkspaceId, STACK_PROTOCOL, WORKSPACE_PATHS, type WorkspaceBoot } from '../workspace/wire.js';
+import { isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
+import { createOnce, type CreateResult } from './pool-create.js';
+import { historyContinuous, isStopEvent, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
 import { raiseCard, resolveCard } from './host-journal-ops.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
-import { newMachineToken } from './launch-bearers.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
 /**
@@ -51,7 +50,8 @@ export type PoolConfig = {
 
 export type CreateSpec = { project: string; repo: string; branch: string; title: string; harness: 'claude' | 'codex' | 'command'; size?: string; pr?: number };
 
-type Reservation = { machineId: string; workspaceId: string; at: number; unknown: boolean };
+/** `key` is the machine id for a start, `create:<opId>` for a create (no machine yet). */
+type Reservation = PersistedReservation;
 
 const HOUR = 60 * 60 * 1000;
 const RUNNING: FlyMachineState[] = ['started', 'starting'];
@@ -61,23 +61,7 @@ function monthStart(now: number): number {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
 }
 
-/** The sum of `started` intervals from `since` to `now`, from Fly's events (any order). Null when the history cannot be trusted. */
-export function startedMs(events: MachineEvent[], since: number, now: number): number | null {
-  const sorted = [...events].sort((a, b) => a.timestamp - b.timestamp);
-  let total = 0;
-  let runningSince: number | null = null;
-  for (const e of sorted) {
-    if (!Number.isFinite(e.timestamp) || e.timestamp <= 0) return null;
-    if (e.status === 'started') {
-      if (runningSince === null) runningSince = e.timestamp;
-    } else if (['stopped', 'suspended', 'destroyed', 'exited', 'failed'].includes(e.status)) {
-      if (runningSince !== null) total += Math.max(0, e.timestamp - Math.max(runningSince, since));
-      runningSince = null;
-    }
-  }
-  if (runningSince !== null) total += Math.max(0, now - Math.max(runningSince, since));
-  return total;
-}
+export { startedMs };
 
 export class WorkspacePoolManager {
   private readonly reservations = new Map<string, Reservation>();
@@ -87,7 +71,11 @@ export class WorkspacePoolManager {
   private budgetStopped: number | null = null;
   private warned80: number | null = null;
   private tick: NodeJS.Timeout | null = null;
-  private readonly now: () => number;
+  /** False until a Fly read and a metering pass have reconciled this pool after its start (§2.4): nothing is admitted, no lease renewed. */
+  ready = false;
+  private readonly stateFile: PoolStateFile;
+  private readonly inflightCreates = new Map<string, Promise<CreateResult>>();
+  readonly now: () => number;
 
   constructor(
     readonly host: CloudHost,
@@ -98,6 +86,12 @@ export class WorkspacePoolManager {
     readonly opts: { meterMs?: number; readyTimeoutMs?: number; startTimeoutS?: number; now?: () => number } = {},
   ) {
     this.now = opts.now ?? (() => host.now());
+    this.stateFile = new PoolStateFile(host.store.dir);
+    const saved = this.stateFile.read();
+    this.budgetStopped = saved.budgetStopped;
+    this.warned80 = saved.warned80;
+    // Unknown until a read says otherwise: a slot admitted before the restart stays taken.
+    for (const r of saved.reservations) this.reservations.set(r.key, { ...r, unknown: true });
     workspaces.deps.wake = (id) => this.wake(id);
     workspaces.deps.stopAll = (reason) => this.stopAll(reason);
     workspaces.deps.mayRenewLease = (machineId) => this.mayRenewLease(machineId);
@@ -106,8 +100,33 @@ export class WorkspacePoolManager {
   }
 
   start(): void {
-    this.tick = setInterval(() => void this.meter().then(() => this.idleStop()), this.opts.meterMs ?? 60_000);
+    void this.init();
+    this.tick = setInterval(() => void (this.ready ? this.meter().then(() => this.idleStop()) : this.init()), this.opts.meterMs ?? 60_000);
     this.tick.unref?.();
+  }
+
+  /** Reconcile with Fly before admitting anything or renewing a lease: machine states, kept reservations, then usage and the budget. */
+  async init(): Promise<boolean> {
+    try {
+      const machines = await this.fly.listMachines(this.config.app);
+      for (const m of machines) if (m.metadata[LABELS.stack] === this.config.stack) this.states.set(m.id, m.state);
+      await this.reconcile();
+      await this.meter();
+    } catch (err) {
+      this.host.audit('pool-not-ready', { error: (err as Error).message.slice(0, 160) });
+      return false;
+    }
+    if (!this.ready) this.host.audit('pool-ready', { running: this.runningIds().size, reservations: this.reservations.size });
+    this.ready = true;
+    return true;
+  }
+
+  private persist(): void {
+    this.stateFile.write({ v: 1, reservations: [...this.reservations.values()], budgetStopped: this.budgetStopped, warned80: this.warned80 });
+  }
+
+  noteState(machineId: string, state: FlyMachineState): void {
+    this.states.set(machineId, state);
   }
 
   close(): void {
@@ -120,7 +139,7 @@ export class WorkspacePoolManager {
   runningIds(): Set<string> {
     const ids = new Set<string>();
     for (const [id, s] of this.states) if (RUNNING.includes(s)) ids.add(id);
-    for (const r of this.reservations.values()) ids.add(r.machineId);
+    for (const r of this.reservations.values()) ids.add(r.key);
     return ids;
   }
 
@@ -135,41 +154,72 @@ export class WorkspacePoolManager {
   private admitStart(row: WorkspaceRow): { ok: true } | { ok: false; reason: string } {
     const machineId = row.machineId!;
     if (this.host.locked) return { ok: false, reason: 'locked' };
+    if (!this.ready) return { ok: false, reason: 'your cloud host is reconciling with Fly; try again in a moment' };
     if (this.budgetStopped === monthStart(this.now())) return this.refuse('max_machine_hours', { workspace: row.workspaceId }, 'Monthly machine-hour budget reached');
     const running = this.runningIds();
     if (running.has(machineId)) return { ok: true };
     if (running.size >= this.limits.maxRunning) return this.refuse('max_running', { workspace: row.workspaceId, running: running.size, max: this.limits.maxRunning }, `${this.limits.maxRunning} cloud workspaces are already running`);
-    this.reservations.set(machineId, { machineId, workspaceId: row.workspaceId, at: this.now(), unknown: false });
+    this.reservations.set(machineId, { key: machineId, machineId, workspaceId: row.workspaceId, opId: null, at: this.now(), unknown: false });
+    this.persist();
     this.host.audit('start-admitted', { workspace: row.workspaceId, machine: machineId, running: running.size + 1 });
     return { ok: true };
   }
 
-  private admitCreate(size: string): { ok: true } | { ok: false; reason: string } {
+  /** One synchronous step, like a start: decide, and reserve the new machine's slot under `key` before any Fly call. */
+  admitCreate(size: string, key: string, opId: string, workspaceId: string | null): { ok: true } | { ok: false; reason: string } {
     if (this.host.locked) return { ok: false, reason: 'locked' };
+    if (!this.ready) return { ok: false, reason: 'your cloud host is reconciling with Fly; try again in a moment' };
     if (!this.limits.sizes.includes(size) || !isWorkspaceSize(size)) return this.refuse('sizes', { size: size.slice(0, 40) }, `Size ${size} is not allowed (performance and GPU sizes never are)`);
-    const live = this.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed');
+    const live = this.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed' && r.workspaceId !== workspaceId);
     if (live.length >= this.limits.maxMachines) return this.refuse('max_machines', { machines: live.length, max: this.limits.maxMachines }, `${this.limits.maxMachines} cloud workspaces exist already`);
     const hourAgo = this.now() - HOUR;
     const recent = ledgerFind(this.host.ledger, 'machine').filter((e) => e.data.op === 'create' && e.time > hourAgo).length;
     if (recent >= this.limits.maxCreatesPerHour) return this.refuse('max_creates_per_hour', { creates: recent, max: this.limits.maxCreatesPerHour }, `${this.limits.maxCreatesPerHour} cloud workspaces were created in the last hour`);
     if (this.budgetStopped === monthStart(this.now())) return this.refuse('max_machine_hours', {}, 'Monthly machine-hour budget reached');
-    if (this.runningIds().size >= this.limits.maxRunning) return this.refuse('max_running', { running: this.runningIds().size, max: this.limits.maxRunning }, `${this.limits.maxRunning} cloud workspaces are already running`);
+    const running = this.runningIds();
+    if (!running.has(key) && running.size >= this.limits.maxRunning) return this.refuse('max_running', { running: running.size, max: this.limits.maxRunning }, `${this.limits.maxRunning} cloud workspaces are already running`);
+    this.reservations.set(key, { key, machineId: null, workspaceId: workspaceId ?? '', opId, at: this.now(), unknown: false });
+    this.persist();
     return { ok: true };
   }
 
-  private release(machineId: string): void {
-    if (this.reservations.delete(machineId)) this.host.audit('reservation-released', { machine: machineId });
+  private release(key: string): void {
+    if (this.reservations.delete(key)) {
+      this.persist();
+      this.host.audit('reservation-released', { machine: key });
+    }
+  }
+
+  releaseReservation(key: string): void {
+    this.release(key);
+  }
+
+  markReservationUnknown(key: string): void {
+    const r = this.reservations.get(key);
+    if (r) {
+      r.unknown = true;
+      this.persist();
+    }
   }
 
   /** A Machines API read decides what an ambiguous start did (§2.4: unknown is treated as running). */
   async reconcile(): Promise<void> {
     for (const r of [...this.reservations.values()]) {
-      const m = await this.fly.getMachine(this.config.app, r.machineId).catch(() => undefined);
+      if (!r.unknown) continue; // in flight in this process: its own call releases it
+      if (r.opId && !r.machineId) {
+        // A create: Fly's label says whether it made the machine.
+        const found = await this.byOpLabel(r.opId).catch(() => undefined);
+        if (found === undefined) continue;
+        if (found) this.states.set(found.id, found.state);
+        this.release(r.key);
+        continue;
+      }
+      const m = await this.fly.getMachine(this.config.app, r.machineId!).catch(() => undefined);
       if (m === undefined) continue; // still unknown: the slot stays taken
       const state = m?.state ?? 'destroyed';
-      this.states.set(r.machineId, state);
+      this.states.set(r.machineId!, state);
       if (state === 'starting') continue;
-      this.release(r.machineId);
+      this.release(r.key);
     }
   }
 
@@ -246,6 +296,11 @@ export class WorkspacePoolManager {
       const idle = this.workspaces.lastIdle.get(row.workspaceId);
       if (!idle || idle.turns > 0 || idle.scripts > 0 || idle.terminals > 0 || idle.clients > 0 || idle.idleSinceMs === null) continue;
       if (this.now() - idle.idleSinceMs < this.config.idleStopMs) continue;
+      // A report can be stale (work admitted since); the workspace confirms before anything stops.
+      if (!(await this.workspaces.confirmIdle(row.workspaceId))) {
+        this.workspaces.lastIdle.delete(row.workspaceId);
+        continue;
+      }
       await this.stop(row.workspaceId, 'idle').catch(() => false);
       // Preview: no snapshot at idle stop (§7). From S4 an untainted volume may get one.
       await this.snapshotAtIdleStop(row).catch(() => {});
@@ -288,7 +343,9 @@ export class WorkspacePoolManager {
   // ── Metering, budget and leases (§2.4) ───────────────────────────────────
 
   mayRenewLease(machineId: string): boolean {
-    if (this.host.locked) return false;
+    if (this.host.locked || !this.ready) return false;
+    // In hold the host has not been attested since it booted; leases wait like everything else (§2.7).
+    if (this.host.hostState !== 'serving') return false;
     if (this.budgetStopped === monthStart(this.now())) return false;
     if (this.unreconciled.size > 0) return false;
     return Boolean(machineId);
@@ -300,13 +357,24 @@ export class WorkspacePoolManager {
     return ms / HOUR;
   }
 
-  /** Recompute from Fly's events, checkpoint in the ledger, and enforce the budget. */
+  /**
+   * Recompute from Fly's events, check each history reaches its durable
+   * checkpoint, checkpoint finished runs in the ledger (pool-meter.ts), and
+   * enforce the budget. Appends nothing when nothing finished.
+   */
   async meter(): Promise<void> {
     const now = this.now();
     const since = monthStart(now);
     const unreconciled = new Set<string>();
+    const checkpoints = usageCheckpoints(this.host.ledger);
     for (const row of this.host.machines.all()) {
-      if (!row.machineId || row.state === 'archived') continue;
+      if (!row.machineId) continue;
+      const cp = checkpoints.get(row.machineId);
+      if (row.state === 'archived') {
+        // Destroyed: its events are gone with it; its last checkpoint holds its time.
+        this.usageMs.set(row.machineId, cp && cp.month === since ? cp.ms : 0);
+        continue;
+      }
       let events: MachineEvent[];
       try {
         events = await this.fly.machineEvents(this.config.app, row.machineId);
@@ -315,7 +383,7 @@ export class WorkspacePoolManager {
         continue;
       }
       const ms = startedMs(events, since, now);
-      if (ms === null) {
+      if (ms === null || !historyContinuous(events, cp)) {
         unreconciled.add(row.machineId);
         continue;
       }
@@ -323,19 +391,31 @@ export class WorkspacePoolManager {
       // Fly's newest event is the machine's state, unless an admitted start is still in flight.
       const latest = [...events].sort((a, b) => b.timestamp - a.timestamp)[0];
       if (latest && !this.reservations.has(row.machineId)) this.states.set(row.machineId, latest.status as FlyMachineState);
+      // One checkpoint per finished run: its last stop, and the month's started time up to it.
+      const lastStop = events.filter(isStopEvent).sort((a, b) => b.timestamp - a.timestamp)[0];
+      if (lastStop && (!cp || lastStop.timestamp > cp.at)) {
+        this.host.appendLedger('usage', { m: row.machineId, at: lastStop.timestamp, ms: Math.round(startedMs(events, monthStart(lastStop.timestamp), lastStop.timestamp) ?? 0), month: monthStart(lastStop.timestamp) });
+      }
+    }
+    // The month turned: one roll-up of the month before, from its checkpoints.
+    const prev = monthStart(since - 1);
+    if (!rolledUpMonths(this.host.ledger).has(prev)) {
+      const total = [...usageCheckpoints(this.host.ledger).values()].filter((c) => c.month === prev).reduce((a, c) => a + c.ms, 0);
+      if (total > 0) this.host.appendLedger('usage', { rollup: prev, ms: Math.round(total) });
     }
     if (unreconciled.size > 0 && this.unreconciled.size === 0) this.host.audit('usage-unreconciled', { machines: [...unreconciled] });
     if (unreconciled.size === 0 && this.unreconciled.size > 0) this.host.audit('usage-reconciled', { minutes: Math.round(this.hoursThisMonth() * 60) });
     this.unreconciled = unreconciled;
     const hours = this.hoursThisMonth();
-    this.host.appendLedger('usage', { month: since, ms: Math.round(hours * HOUR), at: now });
     if (hours >= this.limits.maxMachineHours * 0.8 && this.warned80 !== since && hours < this.limits.maxMachineHours) {
       this.warned80 = since;
+      this.persist();
       raiseCard(this.host, { askId: `budget-80-${since}`, kind: 'notice', fields: { title: `Cloud workspaces used ${Math.round(hours)} of ${this.limits.maxMachineHours} machine-hours this month` } });
       this.host.audit('budget-warning', { hours: Math.round(hours), max: Math.round(this.limits.maxMachineHours) });
     }
     if (hours >= this.limits.maxMachineHours && this.budgetStopped !== since) {
       this.budgetStopped = since;
+      this.persist();
       const before = [...this.runningIds()];
       const stopped = await this.stopAll('Monthly machine-hour budget reached');
       this.host.audit('budget-stop', { minutes: Math.round(hours * 60), maxMinutes: Math.round(this.limits.maxMachineHours * 60), machines: before, stopped });
@@ -349,6 +429,7 @@ export class WorkspacePoolManager {
     this.limits.maxMachineHours = maxMachineHours;
     if (this.hoursThisMonth() < maxMachineHours) {
       this.budgetStopped = null;
+      this.persist();
       resolveCard(this.host, `budget-100-${monthStart(this.now())}`, 'budget-raised');
     }
   }
@@ -364,99 +445,24 @@ export class WorkspacePoolManager {
     return Promise.resolve(null);
   }
 
-  /** Find a machine an earlier attempt with this `opId` created (Fly label `sideboard-op`). */
-  private async byOpLabel(opId: string) {
+  /** Find a machine an earlier attempt with this `opId` created (Fly label `sideboard-op`). Throws when Fly does not answer. */
+  async byOpLabel(opId: string) {
     const machines = await this.fly.listMachines(this.config.app);
     return machines.find((m) => m.metadata[LABELS.op] === opId && m.metadata[LABELS.stack] === this.config.stack) ?? null;
   }
 
-  async create(opId: string, spec: CreateSpec): Promise<{ state: 'applied' | 'refused' | 'unknown'; outcome: Record<string, unknown> }> {
+  async create(opId: string, spec: CreateSpec): Promise<CreateResult> {
     if (!spec || typeof spec.project !== 'string' || !spec.project || typeof spec.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$|^$/.test(spec.repo)) {
       return { state: 'refused', outcome: { reason: 'malformed create' } };
     }
     // The shape takes a PR already; starting from one is S2c's fork (§20), with its own checks.
     if (spec.pr !== undefined) return { state: 'refused', outcome: { reason: 'Starting a cloud workspace from a PR comes with Fork to cloud (S2c). Use its branch.' } };
-    // Idempotent at Fly: an earlier attempt that Fly carried out is found by its label, and recorded.
-    const prior = await this.byOpLabel(opId).catch(() => null);
-    if (prior) {
-      const row = this.host.machines.byMachine(prior.id);
-      if (row) return { state: 'applied', outcome: { workspaceId: row.workspaceId, machineId: prior.id, recovered: true } };
-    }
-    const size = spec.size ?? this.config.size;
-    const admitted = this.admitCreate(size);
-    if (!admitted.ok) return { state: 'refused', outcome: { reason: admitted.reason } };
-    const workspaceId = prior?.metadata[LABELS.workspace] ?? `ws_${toB64url(randomBytes(9))}`;
-    if (!isWorkspaceId(workspaceId)) return { state: 'refused', outcome: { reason: 'bad workspace id' } };
-    const minted = newMachineToken();
-    let row: WorkspaceRow = {
-      machineId: prior?.id ?? '',
-      workspaceId,
-      project: spec.project,
-      address: null,
-      tokenHash: minted.tokenHash,
-      repo: spec.repo,
-      branch: spec.branch || 'main',
-      title: (spec.title || spec.repo || 'Cloud workspace').slice(0, 200),
-      volumeId: null,
-      createdAt: this.now(),
-      createOpId: opId,
-      state: 'creating',
-      taintMarker: null,
-      lastActivity: null,
-    };
-    this.host.machines.upsert(row);
-    this.host.appendLedger('machine', { op: 'create', workspace: workspaceId, opId });
-    this.host.audit('create-admitted', { workspace: workspaceId, project: spec.project, size, opId });
-    if (prior) {
-      // Fly made it, this host lost the row (a restore): re-adopting it needs a new token through the person's login (§18.5).
-      return { state: 'applied', outcome: { workspaceId, machineId: prior.id, recovered: true, needsToken: true } };
-    }
-    try {
-      const volume = await this.fly.createWorkspaceVolume(this.config.app, { name: `ws_${workspaceId.slice(3, 20).replace(/-/g, '_')}`.toLowerCase(), region: this.config.region, sizeGb: this.config.volumeGb });
-      row = this.host.machines.update(workspaceId, { volumeId: volume.id })!;
-      const boot: WorkspaceBoot = {
-        workspaceId,
-        project: spec.project,
-        repo: spec.repo,
-        branch: row.branch,
-        hostAddress: this.config.hostAddress,
-        hostPort: this.config.hostPort,
-        stackProtocol: STACK_PROTOCOL,
-        egressAllow: buildAllowlist(spec.harness, this.config.egressAllow),
-        harness: spec.harness,
-      };
-      const guest = WORKSPACE_SIZES[size as WorkspaceSize];
-      const machine = await this.fly.createWorkspaceMachine(this.config.app, {
-        name: `ws-${workspaceId.slice(3, 20)}`.toLowerCase(),
-        region: this.config.region,
-        image: this.config.image,
-        guest: { cpuKind: 'shared', cpus: guest.cpus, memoryMb: guest.memoryMb },
-        volumeId: volume.id,
-        // The pin and the token go in `files` (§2.4); never a vault value (§6.3).
-        files: [
-          { guestPath: WORKSPACE_PATHS.hostKey, rawValue: `${this.host.identity.publicKey}\n` },
-          { guestPath: WORKSPACE_PATHS.machineToken, rawValue: `${minted.token}\n` },
-          { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify(boot) },
-        ],
-        metadata: { [LABELS.stack]: this.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: workspaceId, [LABELS.op]: opId },
-        env: { SIDEBOARD_PREVIEW: this.config.preview ? '1' : '0' },
-      });
-      this.states.set(machine.id, machine.state);
-      this.host.machines.update(workspaceId, { machineId: machine.id, address: machine.privateIp ?? null, state: machine.state === 'started' ? 'starting' : 'stopped' });
-      this.host.audit('machine-created', { workspace: workspaceId, machine: machine.id, volume: volume.id, opId });
-      return { state: 'applied', outcome: { workspaceId, machineId: machine.id } };
-    } catch (err) {
-      // Ambiguous: Fly may have made it. No receipt; the retry with the same opId looks for the label first.
-      const found = await this.byOpLabel(opId).catch(() => null);
-      if (found) {
-        this.host.machines.update(workspaceId, { machineId: found.id, state: 'starting' });
-        this.host.audit('machine-created', { workspace: workspaceId, machine: found.id, opId, afterTimeout: true });
-        return { state: 'applied', outcome: { workspaceId, machineId: found.id } };
-      }
-      this.host.machines.remove(workspaceId);
-      this.host.audit('create-unknown', { workspace: workspaceId, opId, error: (err as Error).message.slice(0, 160) });
-      return { state: 'unknown', outcome: { reason: 'Fly did not answer; retry to check' } };
-    }
+    // Two requests with one opId share one attempt (pool-create.ts keeps the durable half).
+    const inflight = this.inflightCreates.get(opId);
+    if (inflight) return inflight;
+    const attempt = createOnce(this, opId, spec).finally(() => this.inflightCreates.delete(opId));
+    this.inflightCreates.set(opId, attempt);
+    return attempt;
   }
 
   /**

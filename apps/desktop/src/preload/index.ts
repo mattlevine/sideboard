@@ -106,6 +106,7 @@ const api: IpcApi = {
   listCloudCandidates: () => ipcRenderer.invoke('listCloudCandidates'),
   approveCloudHost: (ids, cloudOnly) => ipcRenderer.invoke('approveCloudHost', ids, cloudOnly),
   createCloudWorkspace: (input) => ipcRenderer.invoke('createCloudWorkspace', input),
+  confirmCloudOnly: (ids) => ipcRenderer.invoke('confirmCloudOnly', ids),
   lockMyCloud: () => ipcRenderer.invoke('lockMyCloud'),
   listCloudClients: () => ipcRenderer.invoke('listCloudClients'),
   removeCloudClient: (publicKey) => ipcRenderer.invoke('removeCloudClient', publicKey),
