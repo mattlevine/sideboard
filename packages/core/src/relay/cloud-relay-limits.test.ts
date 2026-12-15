@@ -106,16 +106,20 @@ describe('relay bounds per device and per socket', () => {
     expect((await append([ownerSigns('revoke-secret', { secret: 'K', version: 1 })])).accepted).toHaveLength(1);
   });
 
-  it('limits a client socket to 30 costly requests per 10 s, and never the host’s socket', async () => {
+  it('limits a client socket to 30 costly requests per 10 s, and a registered host to 300 (review of #594, nit 8)', async () => {
     await start();
     const { host, deviceId } = await approved();
     const client = await open();
     for (let i = 0; i < 31; i++) client.send({ type: 'cloud_list', accountToken: macToken });
     for (let i = 0; i < 30; i++) await client.waitFor('cloud_hosts');
     expect((await client.waitFor('error')).message).toBe('too many cloud requests; slow down');
-    for (let i = 0; i < 40; i++) host.send({ type: 'cloud_log_fetch' });
-    for (let i = 0; i < 40; i++) await host.waitFor('cloud_log');
-    expect(host.seen('error')).toEqual([]);
+    // A host gets ten times a client's budget, not an exemption: a compromised host cannot flood the store.
+    // Its host_register already counted in this window.
+    for (let i = 0; i < 300; i++) host.send({ type: 'cloud_log_fetch' });
+    expect((await host.waitFor('error')).message).toBe('too many cloud requests; slow down');
+    for (let i = 0; i < 300 && host.seen('cloud_log').length < 299; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(host.seen('cloud_log')).toHaveLength(299);
+    expect(host.seen('error')).toHaveLength(1);
     expect(deviceId).toBeTruthy();
   });
 

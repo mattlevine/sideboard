@@ -22,8 +22,14 @@ type Attachment = {
   credentials: { accountToken?: string; sessionTokens?: string[] };
 };
 
-/** Store work per client socket (append, list, attach, forget, evidence): at most this many per window. Host sockets are exempt. */
+/** Store work per client socket (append, list, attach, forget, evidence): at most this many per window. */
 const COSTLY_PER_WINDOW = 30;
+/**
+ * A registered cloud host's own budget: ten times a client's. A host writes the
+ * ledger on every append and fetches the log after each relay copy, so it needs
+ * more than a client, but a compromised host must not flood the relay's store.
+ */
+const HOST_COSTLY_PER_WINDOW = 300;
 const WINDOW_MS = 10_000;
 const SWEEP_MS = 30_000;
 /**
@@ -70,12 +76,13 @@ export class CloudRelayHub {
       /** Clock for tombstones and evidence challenges; tests move it. */
       now?: () => number;
       /** Tests make these small. */
-      timings?: { sweepMs?: number; windowMs?: number; costlyPerWindow?: number; frameBytesPerWindow?: number; hostQueueLimit?: number };
+      timings?: { sweepMs?: number; windowMs?: number; costlyPerWindow?: number; hostCostlyPerWindow?: number; frameBytesPerWindow?: number; hostQueueLimit?: number };
     } = {},
   ) {
     this.now = opts.now ?? Date.now;
     this.windowMs = opts.timings?.windowMs ?? WINDOW_MS;
     this.costlyPerWindow = opts.timings?.costlyPerWindow ?? COSTLY_PER_WINDOW;
+    this.hostCostlyPerWindow = opts.timings?.hostCostlyPerWindow ?? HOST_COSTLY_PER_WINDOW;
     this.frameBytesPerWindow = opts.timings?.frameBytesPerWindow ?? FRAME_BYTES_PER_WINDOW;
     this.hostQueueLimit = opts.timings?.hostQueueLimit ?? HOST_QUEUE_LIMIT;
     this.evidence = new CloudEvidenceReads(store, {
@@ -110,7 +117,7 @@ export class CloudRelayHub {
       return true;
     }
     try {
-      if (msg.type !== 'cloud_frame' && !this.hostBySocket.has(socket) && !this.allowCostly(socket)) {
+      if (msg.type !== 'cloud_frame' && !this.allowCostly(socket, this.hostBySocket.has(socket) ? this.hostCostlyPerWindow : this.costlyPerWindow)) {
         send(socket, { type: 'error', message: 'too many cloud requests; slow down' });
         return true;
       }
@@ -127,11 +134,12 @@ export class CloudRelayHub {
 
   private readonly windowMs: number;
   private readonly costlyPerWindow: number;
+  private readonly hostCostlyPerWindow: number;
   private readonly frameBytesPerWindow: number;
   private readonly hostQueueLimit: number;
   private readonly frameBytes = new Map<RemoteSocket, { start: number; n: number }>();
 
-  private allowCostly(socket: RemoteSocket): boolean {
+  private allowCostly(socket: RemoteSocket, limit: number): boolean {
     const now = Date.now();
     const row = this.costly.get(socket);
     if (!row || now - row.start > this.windowMs) {
@@ -139,7 +147,7 @@ export class CloudRelayHub {
       return true;
     }
     row.n += 1;
-    return row.n <= this.costlyPerWindow;
+    return row.n <= limit;
   }
 
   /** A client's frame to its host: within its byte budget, and only while the host is reading. */
