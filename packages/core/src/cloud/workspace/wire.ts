@@ -1,3 +1,5 @@
+import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
+
 /**
  * The 8791 contract between workspace machines and the cloud host
  * (docs/system/self-hosted-cloud.md §2.4, §2.5, §6.3, §7, §18.2).
@@ -10,7 +12,7 @@
  * | `GET  /v1/control` (WS)     | machine token                      | operations, ready, idle report, events, lease |
  * | `POST /v1/launch-env`       | machine token                      | the env for one launch, and its bearer      |
  * | `POST /v1/audit`            | machine token                      | append-only audit events, tagged by machine |
- * | `*    /mcp/<server>/…`      | machine token + launch bearer      | the MCP proxy (S3 mounts it)                |
+ * | `*    /mcp/<server>/…`      | machine token; MCP bearer (broker) | the MCP broker (S3: `host.mcp.handle`)      |
  * | `*    /inject/<host>/…`     | machine token + launch bearer      | secret injection (S4 mounts it)             |
  *
  * There is no git, file or blob endpoint: a workspace has nowhere on the cloud
@@ -23,10 +25,15 @@
  *   Header: `Authorization: Machine <token>` on control, launch-env and audit;
  *   `X-Sideboard-Machine: <token>` on proxied routes, which the egress proxy
  *   adds (and strips from anything the agent sent).
- * - A **launch bearer** is made per launch, returned with that launch's env,
- *   and held by uid `agent`. It is valid only with its own machine's token,
- *   and only until the launch ends, the machine disconnects, its project's
- *   keys are revoked, or the host locks. Header: `Authorization: Bearer <bearer>`.
+ * - The **launch MCP bearer** is the broker's (S3, `host.mcp.beginLaunch`):
+ *   it comes back with the launch env inside each MCP server's
+ *   `Authorization` header, uid `agent` holds it (through the harness's MCP
+ *   config), and the broker checks it against the connection's workspace.
+ *   The router passes it through unchanged.
+ * - The router's own **launch bearer** (`bearer` in the launch env) is for
+ *   S4's `/inject/` tunnel, which the egress proxy opens. It never goes into
+ *   the agent's env. Both end when the launch ends, the machine disconnects,
+ *   its project's keys are revoked, or the host locks.
  * - The source address is checked against the machine's private address when
  *   the router knows it, as a second factor only.
  *
@@ -52,7 +59,7 @@ export const FIXED_SURFACE = [
   { method: 'GET', path: ROUTES.control, credential: 'machine', upgrade: 'websocket' },
   { method: 'POST', path: ROUTES.launchEnv, credential: 'machine' },
   { method: 'POST', path: ROUTES.audit, credential: 'machine' },
-  { method: '*', path: `${ROUTES.mcp}*`, credential: 'machine+bearer', mountedBy: 'S3' },
+  { method: '*', path: `${ROUTES.mcp}*`, credential: 'machine; the broker checks its bearer', mountedBy: 'S3' },
   { method: '*', path: `${ROUTES.inject}*`, credential: 'machine+bearer', mountedBy: 'S4' },
 ] as const;
 
@@ -160,8 +167,17 @@ export type LaunchEnvResponse = {
   env: Record<string, string>;
   /** Names only, for the audit and the approval view. */
   released: string[];
+  /**
+   * The router's launch bearer: for the egress proxy's `/inject/` tunnel (S4).
+   * Never put in the agent's env.
+   */
   bearer: string;
-  mcpUrl: string;
+  /**
+   * This launch's MCP servers from the broker (`beginLaunch`): each
+   * `http://mcp.sideboard.internal/mcp/<id>` with `Authorization: Bearer
+   * <launch MCP bearer>`. The workspace host hands them to the harness.
+   */
+  mcpServers: ResolvedMcpServer[];
 };
 
 /** What a launch bearer resolves to. S3's broker reads this; it never reads the token itself. */

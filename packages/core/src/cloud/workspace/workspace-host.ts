@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { opFingerprint } from '../op-envelope.js';
+import { harnessMcp } from './harness-mcp.js';
 import { fetchLaunchEnv, openControl, postAudit, type ControlChannel, type HostTarget } from './host-link.js';
 import { newId, WorkspaceStore, type Chat, type WsReceipt } from './workspace-store.js';
 import { STACK_PROTOCOL, type HostToWorkspace, type SignedLease, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
@@ -73,11 +74,12 @@ export class DirectSpawner implements AgentSpawner {
   }
 }
 
-export type HarnessCommand = (prompt: string, ctx: { chat: Chat; boot: WorkspaceBoot }) => string[];
+/** `mcpArgs`: the harness's MCP flags for this launch (harness-mcp.ts). */
+export type HarnessCommand = (prompt: string, ctx: { chat: Chat; boot: WorkspaceBoot; mcpArgs: string[] }) => string[];
 
 export const HARNESS_COMMANDS: Record<'claude' | 'codex', HarnessCommand> = {
-  claude: (prompt) => ['claude', '-p', prompt, '--output-format', 'text'],
-  codex: (prompt) => ['codex', 'exec', prompt],
+  claude: (prompt, { mcpArgs }) => ['claude', '-p', prompt, '--output-format', 'text', ...mcpArgs],
+  codex: (prompt, { mcpArgs }) => ['codex', 'exec', ...mcpArgs, prompt],
 };
 
 export type WorkspaceHostOptions = {
@@ -340,9 +342,11 @@ export class WorkspaceHost {
       const launch = await fetchLaunchEnv(this.opts.target, this.opts.machineToken, { workspaceId: this.opts.boot.workspaceId, chatId, harness: this.opts.boot.harness });
       slot.launchId = launch.launchId;
       const chat = this.store.chat(chatId)!;
-      const argv = (this.opts.harness ?? HARNESS_COMMANDS[this.opts.boot.harness as 'claude'] ?? (() => []))(text, { chat, boot: this.opts.boot });
+      const mcp = harnessMcp(this.opts.boot.harness, launch.mcpServers ?? []);
+      const argv = (this.opts.harness ?? HARNESS_COMMANDS[this.opts.boot.harness as 'claude'] ?? (() => []))(text, { chat, boot: this.opts.boot, mcpArgs: mcp.args });
       if (argv.length === 0) throw new Error(`no command for harness ${this.opts.boot.harness}`);
-      const env = { ...(this.opts.baseEnv ?? {}), ...launch.env, SIDEBOARD_MCP_URL: launch.mcpUrl, SIDEBOARD_MCP_BEARER: launch.bearer };
+      // The router's launch bearer stays with this host (S4's tunnel); the agent gets only its MCP servers.
+      const env = { ...(this.opts.baseEnv ?? {}), ...launch.env, ...mcp.env };
       const proc = this.opts.spawner.spawn({ argv, env, cwd: existsSync(this.opts.checkoutDir) ? this.opts.checkoutDir : this.opts.storeDir });
       slot.proc = proc;
       const lines = (stream: Readable, role: 'agent' | 'system') =>

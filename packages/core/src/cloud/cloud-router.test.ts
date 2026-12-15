@@ -6,7 +6,8 @@ import { identityCertificate } from './identity-tls.js';
 import { WorkspaceRouter, type MachineRecord, type RouterHost } from './host/router.js';
 import { newMachineToken, signLease, verifyLease } from './host/launch-bearers.js';
 import { fetchLaunchEnv, openControl, pinnedRequest, postAudit, proxiedHeaders, type HostTarget } from './workspace/host-link.js';
-import { FIXED_SURFACE, MACHINE_HEADER, ROUTES } from './workspace/wire.js';
+import { FIXED_SURFACE, ROUTES } from './workspace/wire.js';
+import { testBroker } from './testing/test-broker.js';
 import type { Admission } from './host/host-admission.js';
 
 /**
@@ -33,10 +34,15 @@ function harness(opts: { admission?: Admission } = {}) {
     audit: (event, data) => audit.push({ event, data }),
     admission: () => opts.admission ?? { allow: true },
     machineByTokenHash: (h) => machines.get(h) ?? null,
-    releaseLaunchEnv: async (m) => ({ env: { [`KEY_${m.project.slice(-1).toUpperCase()}`]: `canary-${m.project}` }, released: [`KEY_${m.project.slice(-1).toUpperCase()}`] }),
+    releaseLaunchEnv: async (m, _req, launch) => {
+      const l = await broker.beginLaunch({ workspace: m.workspaceId, launch, project: m.project });
+      return { env: { [`KEY_${m.project.slice(-1).toUpperCase()}`]: `canary-${m.project}` }, released: [`KEY_${m.project.slice(-1).toUpperCase()}`], mcpServers: l.servers };
+    },
+    mcpHandle: (req, res, ctx) => broker.handle(req, res, { workspace: ctx.workspace }),
   };
+  const broker = testBroker((event, data) => audit.push({ event, data }));
   const router = new WorkspaceRouter(host);
-  return { identity, audit, a, b, machines, host, router };
+  return { identity, audit, a, b, machines, host, router, broker };
 }
 
 let cleanup: (() => Promise<void>)[] = [];
@@ -55,7 +61,6 @@ async function up(opts: { admission?: Admission } = {}) {
 describe('8791 router', () => {
   it('serves only §2.4’s fixed surface; git, file and blob routes find nothing and are audited (S2 check 12)', async () => {
     const h = await up();
-    h.router.mount('mcp', (_req, res) => res.end('mcp'));
     expect(h.router.routeTable().map((r) => `${r.method} ${r.path}`)).toEqual(FIXED_SURFACE.map((r) => `${r.method} ${r.path}`));
     const token = { authorization: `Machine ${h.a.token}` };
     for (const [method, path] of [
@@ -114,29 +119,30 @@ describe('8791 router', () => {
     expect(h.audit.filter((e) => e.event === 'router-refused' && e.data.status === 401).length).toBe(3);
   });
 
-  it('MCP needs this machine’s live launch bearer: none, or workspace B’s, is 401 and audited (S2 check 2, in-process half)', async () => {
+  it('MCP goes to the broker with the connection’s workspace and its bearer unchanged; none, or workspace B’s, is 401 and audited (S2 check 2, in-process half)', async () => {
     const h = await up();
-    const calls: string[] = [];
-    h.router.mount('mcp', (req, res, ctx) => {
-      calls.push(`${ctx.binding.workspaceId} ${ctx.path} auth=${req.headers.authorization ?? ''} m=${req.headers[MACHINE_HEADER] ?? ''}`);
-      res.end('ok');
-    });
     const envA = await fetchLaunchEnv(h.target, h.a.token, { workspaceId: 'ws_aaaaaaaaaa', chatId: 'c', harness: 'claude' });
     const envB = await fetchLaunchEnv(h.target, h.b.token, { workspaceId: 'ws_bbbbbbbbbb', chatId: 'c', harness: 'claude' });
-    const mcp = (bearer: string | null, machine = h.a.token) =>
-      pinnedRequest(h.target, { method: 'POST', path: '/mcp/linear/', headers: { ...proxiedHeaders(machine), ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) }, body: '{}' });
+    const bearerOf = (env: typeof envA) => env.mcpServers[0]!.headers!.Authorization!;
+    expect(bearerOf(envA)).toMatch(/^Bearer /);
+    // The router's own bearer is not the MCP one, and launches are begun with the router's launch id.
+    expect(bearerOf(envA)).not.toContain(envA.bearer);
+    expect(h.broker.launches.map((l) => [l.workspace, l.launch, l.project])).toEqual([
+      ['ws_aaaaaaaaaa', envA.launchId, '/repo-a'],
+      ['ws_bbbbbbbbbb', envB.launchId, '/repo-b'],
+    ]);
+    const mcp = (auth: string | null, machine = h.a.token) =>
+      pinnedRequest(h.target, { method: 'POST', path: '/mcp/linear/', headers: { ...proxiedHeaders(machine), ...(auth ? { authorization: auth } : {}) }, body: '{}' });
     expect((await mcp(null)).status).toBe(401);
-    expect((await mcp(envB.bearer)).status).toBe(401);
-    expect((await mcp(envA.bearer, newMachineToken().token)).status).toBe(401);
-    expect(calls).toEqual([]);
-    const ok = await mcp(envA.bearer);
-    expect(ok.status).toBe(200);
-    // The handler gets the binding; neither credential reaches it.
-    expect(calls).toEqual(['ws_aaaaaaaaaa linear/ auth= m=']);
+    expect((await mcp(bearerOf(envB))).status).toBe(401);
+    // Another machine's token never reaches the broker.
+    const before = h.broker.seen.length;
+    expect((await mcp(bearerOf(envA), newMachineToken().token)).status).toBe(401);
+    expect(h.broker.seen.length).toBe(before);
+    expect((await mcp(bearerOf(envA))).status).toBe(200);
+    // Workspace from the connection; Authorization unchanged; the machine header gone.
+    expect(h.broker.seen.at(-1)).toMatchObject({ workspace: 'ws_aaaaaaaaaa', authorization: bearerOf(envA), machineHeader: null, method: 'POST' });
     expect(h.audit.filter((e) => e.event === 'router-refused' && e.data.route === 'mcp').length).toBe(3);
-    // A launch that ended, or a machine that disconnected, has no bearer any more.
-    h.router.bearers.endLaunch(envA.launchId);
-    expect((await mcp(envA.bearer)).status).toBe(401);
   });
 
   it('answers 503 on launch env while the host is held, and never releases', async () => {

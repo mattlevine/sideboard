@@ -21,6 +21,7 @@ import type { RouterHost, WorkspaceRouter } from './router.js';
 import { createHostRouter } from './router-host.js';
 import { MachineRegistry } from './machine-registry.js';
 import type { WorkspaceHooks } from './host-workspaces.js';
+import { stubMcpBroker, type CloudMcpBroker } from './mcp-broker.js';
 
 /**
  * The cloud host (docs/system/self-hosted-cloud.md §2.3, §2.7): a headless
@@ -104,10 +105,11 @@ export class CloudHost implements HostOpContext {
   /** S2 (§2.4): the machines this host created, and the 8791 router. S3 mounts its broker on `router` (router.ts). */
   readonly machines: MachineRegistry;
   readonly router: WorkspaceRouter;
-  /** Set by S2's workspace manager (host-workspaces.ts): launch env, control connections, revoke and Lock. */
+  /** Set by S2's workspace manager (host-workspaces.ts): launch env, control connections, revoke and Lock. `mcp`: S3's broker (mcp-broker.ts). */
   launchEnvProvider: RouterHost['releaseLaunchEnv'] | null = null;
   controlHandler: RouterHost['onControl'] | null = null;
   workspaceHooks: WorkspaceHooks | null = null;
+  mcp: CloudMcpBroker = stubMcpBroker(this);
 
   constructor(readonly opts: CloudHostOptions) {
     this.now = opts.now ?? Date.now;

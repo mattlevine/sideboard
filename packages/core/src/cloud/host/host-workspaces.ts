@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
 import { ledgerFind } from '../host-ledger.js';
 import type { VaultItem } from './host-store.js';
+import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
+import { MCP_ID } from './mcp-broker.js';
 import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
@@ -58,7 +60,19 @@ export class HostWorkspaces {
     deps: WorkspaceDeps = {},
   ) {
     this.deps = { preview: true, ...deps };
-    host.launchEnvProvider = (machine, req) => this.releaseLaunchEnv(machine, req);
+    host.launchEnvProvider = (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId);
+    // An MCP launch ends with its router binding: launch-ended, a dropped connection, revoke, Lock.
+    host.router.bearers.onEnd((ended) => {
+      for (const b of ended) {
+        const end = this.mcpEnds.get(b.launchId);
+        this.mcpEnds.delete(b.launchId);
+        try {
+          end?.();
+        } catch {
+          // the broker's own cleanup; nothing to undo here
+        }
+      }
+    });
     host.controlHandler = (conn) => this.onControl(conn);
     host.workspaceHooks = {
       revoked: (items) => this.onRevoked(items),
@@ -78,7 +92,9 @@ export class HostWorkspaces {
   // ── Launch env (§2.5, §6.3, §7) ──────────────────────────────────────────
 
   /** What one launch on this machine may have. Write-before-deliver for the taint; then the project's cloud-only keys. */
-  async releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest): Promise<{ env: Record<string, string>; released: string[] } | { refused: string }> {
+  private readonly mcpEnds = new Map<string, () => void>();
+
+  async releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest, launchId: string): Promise<{ env: Record<string, string>; released: string[]; mcpServers: ResolvedMcpServer[] } | { refused: string }> {
     const host = this.host;
     if (host.locked) return { refused: 'locked' };
     const row = host.machines.byMachine(machine.machineId);
@@ -105,8 +121,19 @@ export class HostWorkspaces {
         return { refused: 'could not record the taint in the machine’s metadata' };
       }
     }
-    host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names: Object.keys(env), withheld });
-    return { env, released: Object.keys(env) };
+    // Ids the broker signs into mcp-write approvals (§19.1 R5).
+    if (!MCP_ID.test(row.workspaceId) || !MCP_ID.test(launchId)) return { refused: 'workspace or launch id is not a valid MCP id' };
+    let mcpServers: ResolvedMcpServer[] = [];
+    try {
+      const mcp = await host.mcp.beginLaunch({ workspace: row.workspaceId, launch: launchId, project: row.project });
+      mcpServers = mcp.servers;
+      this.mcpEnds.set(launchId, mcp.end);
+    } catch (err) {
+      // No MCP for this launch, never a launch without its other checks.
+      host.audit('mcp-launch-failed', { machine: machine.machineId, workspace: row.workspaceId, launch: launchId, error: (err as Error).message.slice(0, 200) });
+    }
+    host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names: Object.keys(env), withheld, launch: launchId });
+    return { env, released: Object.keys(env), mcpServers };
   }
 
   private ledgerTainted(row: WorkspaceRow): boolean {

@@ -3,13 +3,13 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, type WebSocket } from 'ws';
+import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { identityCertificate } from '../identity-tls.js';
 import type { Admission } from './host-admission.js';
 import { LaunchBearers, machineTokenHash } from './launch-bearers.js';
 import {
   MACHINE_AUTH_SCHEME,
   MACHINE_HEADER,
-  MCP_HOSTNAME,
   ROUTER_PORT,
   ROUTES,
   type HostToWorkspace,
@@ -26,12 +26,15 @@ import {
  * machine, workspace and project by its machine token; every refusal is
  * audited. It stores no workspace data: there is no git, file or blob route.
  *
- * S3 mounts the MCP proxy with {@link WorkspaceRouter.mount}('mcp', …) and S4
- * the injection proxy with ('inject', …). A mounted handler is called only
- * after the router has checked the machine token, the source address, the
- * launch bearer (it belongs to this machine and its launch is live) and
- * admission; it receives the {@link LaunchBinding} and a request whose
- * `authorization` and machine headers are already removed.
+ * `/mcp/…` goes to the cloud host's broker (`host.mcp.handle`, mcp-broker.ts)
+ * once the router has checked the machine token and the source address. The
+ * broker gets the connection's workspace, the request with `Authorization`
+ * unchanged (the launch MCP bearer is the broker's to check) and the machine
+ * header removed, and an unread, streaming body; it asks admission itself.
+ *
+ * S4 mounts the injection proxy with {@link WorkspaceRouter.mount}('inject', …),
+ * called only after the router has also checked the launch bearer and
+ * admission, with both credentials removed.
  */
 
 /** A machine the cloud host created, as the router needs it. */
@@ -53,8 +56,10 @@ export interface RouterHost {
   admission(kind: string): Admission;
   /** Look a machine up by the hash of its token. */
   machineByTokenHash(tokenHash: string): MachineRecord | null;
-  /** What this launch may have (§2.5 per-project release). The router adds the bearer and the MCP url. */
-  releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest): Promise<{ env: Record<string, string>; released: string[] } | { refused: string }>;
+  /** What this launch may have (§2.5 per-project release), and its MCP servers. The router has already made the launch id. */
+  releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest, launchId: string): Promise<{ env: Record<string, string>; released: string[]; mcpServers: ResolvedMcpServer[] } | { refused: string }>;
+  /** Every `/mcp/` request, after the machine checks (S3's broker). */
+  mcpHandle(req: IncomingMessage, res: ServerResponse, ctx: { workspace: string; machine: MachineRecord }): void | Promise<void>;
   /** A workspace host connected (or reconnected) its control channel. */
   onControl?(conn: ControlConnection): void;
 }
@@ -166,7 +171,7 @@ export class WorkspaceRouter {
   readonly bearers: LaunchBearers;
   private server: https.Server | null = null;
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
-  private readonly mounts: { mcp?: ProxiedHandler; inject?: ProxiedHandler } = {};
+  private readonly mounts: { inject?: ProxiedHandler } = {};
   private readonly controls = new Map<string, ControlConnection>();
   /** Sockets an upgrade took over: the HTTP server no longer tracks them, so close() ends them itself. */
   private readonly upgraded = new Set<Duplex>();
@@ -175,8 +180,8 @@ export class WorkspaceRouter {
     this.bearers = new LaunchBearers(() => host.now());
   }
 
-  /** S3 mounts `mcp`, S4 `inject`. Until then those routes authenticate, then answer 503. */
-  mount(route: 'mcp' | 'inject', handler: ProxiedHandler): void {
+  /** S4 mounts `inject`. Until then it authenticates, then answers 503. (`mcp` is the host's broker.) */
+  mount(route: 'inject', handler: ProxiedHandler): void {
     this.mounts[route] = handler;
   }
 
@@ -186,7 +191,7 @@ export class WorkspaceRouter {
       { method: 'GET', path: ROUTES.control, mounted: true },
       { method: 'POST', path: ROUTES.launchEnv, mounted: true },
       { method: 'POST', path: ROUTES.audit, mounted: true },
-      { method: '*', path: `${ROUTES.mcp}*`, mounted: Boolean(this.mounts.mcp) },
+      { method: '*', path: `${ROUTES.mcp}*`, mounted: true },
       { method: '*', path: `${ROUTES.inject}*`, mounted: Boolean(this.mounts.inject) },
     ];
   }
@@ -266,6 +271,7 @@ export class WorkspaceRouter {
       return;
     }
     if (route === 'audit') return this.onAudit(req, res, machine);
+    if (route === 'mcp') return this.onMcp(req, res, machine);
     const admitted = this.host.admission('workspace-launch');
     if (!admitted.allow) {
       this.refuse(null, 503, admitted.reason, { route, machine: machine.machineId });
@@ -281,7 +287,7 @@ export class WorkspaceRouter {
       req.resume();
       return;
     }
-    const handler = this.mounts[route];
+    const handler = route === 'inject' ? this.mounts.inject : undefined;
     if (!handler) {
       this.refuse(res, 503, `${route} is not served by this release`, { route, machine: machine.machineId });
       req.resume();
@@ -290,7 +296,20 @@ export class WorkspaceRouter {
     // Neither credential travels further than the router.
     delete req.headers.authorization;
     delete req.headers[MACHINE_HEADER];
-    handler(req, res, { binding, machine, path: path.slice((route === 'mcp' ? ROUTES.mcp : ROUTES.inject).length) });
+    handler(req, res, { binding, machine, path: path.slice(ROUTES.inject.length) });
+  }
+
+  /** The broker's: the bearer, admission (S3's `mcp`), the body (streamed, its own cap) and the response (SSE allowed). */
+  private async onMcp(req: IncomingMessage, res: ServerResponse, machine: MachineRecord): Promise<void> {
+    // Our own credential stops here; the launch MCP bearer goes on unchanged.
+    delete req.headers[MACHINE_HEADER];
+    try {
+      await this.host.mcpHandle(req, res, { workspace: machine.workspaceId, machine });
+    } catch (err) {
+      this.host.audit('mcp-error', { machine: machine.machineId, workspace: machine.workspaceId, error: (err as Error).message.slice(0, 200) });
+      if (!res.headersSent) send(res, 500, { error: 'mcp broker failed' });
+      else res.destroy();
+    }
   }
 
   private async onAudit(req: IncomingMessage, res: ServerResponse, machine: MachineRecord): Promise<void> {
@@ -333,11 +352,14 @@ export class WorkspaceRouter {
     if (body.workspaceId !== machine.workspaceId) {
       return this.refuse(res, 403, 'not this machine’s workspace', { route: 'launch-env', machine: machine.machineId, workspace: machine.workspaceId, asked: String(body.workspaceId).slice(0, 80) });
     }
-    const release = await this.host.releaseLaunchEnv(machine, body);
-    if ('refused' in release) return this.refuse(res, 403, release.refused, { route: 'launch-env', machine: machine.machineId, workspace: machine.workspaceId });
     const { bearer, binding } = this.bearers.issue({ machineId: machine.machineId, workspaceId: machine.workspaceId, project: machine.project });
-    this.host.audit('launch-env-released', { machine: machine.machineId, workspace: machine.workspaceId, project: machine.project, launch: binding.launchId, names: release.released });
-    const out: LaunchEnvResponse = { launchId: binding.launchId, env: release.env, released: release.released, bearer, mcpUrl: `http://${MCP_HOSTNAME}${ROUTES.mcp}` };
+    const release = await this.host.releaseLaunchEnv(machine, body, binding.launchId);
+    if ('refused' in release) {
+      this.bearers.endLaunch(binding.launchId, 'refused');
+      return this.refuse(res, 403, release.refused, { route: 'launch-env', machine: machine.machineId, workspace: machine.workspaceId });
+    }
+    this.host.audit('launch-env-released', { machine: machine.machineId, workspace: machine.workspaceId, project: machine.project, launch: binding.launchId, names: release.released, mcp: release.mcpServers.map((s) => s.id) });
+    const out: LaunchEnvResponse = { launchId: binding.launchId, env: release.env, released: release.released, bearer, mcpServers: release.mcpServers };
     send(res, 200, out as unknown as Record<string, unknown>);
   }
 

@@ -58,7 +58,11 @@ describe('workspace machines (S2a, in-process)', () => {
     expect(dump).not.toContain(b1);
     // §2.5 condition 1: a key shared with the Mac is withheld in preview.
     expect(dump).not.toContain(macOnly);
-    expect(dump).toContain('sbl_');
+    // The launch's MCP servers, with the broker's bearer; the router's own launch bearer never reaches the agent.
+    const mcp = JSON.parse(transcriptJson(a, 'c1')[0]!.env.SIDEBOARD_MCP_JSON!) as { mcpServers: Record<string, { url: string; headers: { Authorization: string } }> };
+    expect(mcp.mcpServers.linear!.url).toBe('http://mcp.sideboard.internal/mcp/linear');
+    expect(mcp.mcpServers.linear!.headers.Authorization).toMatch(/^Bearer sbmcp_/);
+    expect(dump).not.toContain('sbl_');
     expect(dump).not.toMatch(/FlyV1|fm[12]_/);
     // Nothing of the launch env is on the workspace volume except the agent's own output.
     const onVolume = readFileSync(join(a.dir, 'store', 'chats.json'), 'utf8') + readFileSync(join(a.dir, 'store', 'receipts.json'), 'utf8');
@@ -156,6 +160,35 @@ describe('workspace machines (S2a, in-process)', () => {
     expect(next).not.toContain(key);
     expect(next).toContain(other);
     expect(stack.host.store.audit().some((e) => e.event === 'launches-killed' && e.data.workspace === a.workspaceId)).toBe(true);
+  });
+
+  it('each launch begins an MCP launch with its workspace, launch and project ids, and ends it on exit, on a dropped connection, and on revoke', async () => {
+    const mac = await setup([env('/a', 'A_KEY', canary())]);
+    const phone = await addPhone(stack, mac);
+    const a = await ws.machine({ project: '/a', harness: ws.recorder(60_000) });
+    a.start();
+    await until(() => a.host.connected, 5000, 'connected');
+    const launches = () => ws.broker.launches;
+    // Exit: a short turn ends its launch.
+    a.host.opts.harness = ws.recorder(0);
+    await workspaceOp(mac, a.workspaceId, 'send', { chatId: 'short', text: 'x' });
+    await until(() => launches()[0]?.ended === true, 5000, 'ended at exit');
+    expect(launches()[0]).toMatchObject({ workspace: a.workspaceId, project: '/a' });
+    for (const l of launches()) {
+      expect(l.workspace).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
+      expect(l.launch).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
+    }
+    // Revoke: the project's running launch ends with its processes.
+    a.host.opts.harness = ws.recorder(60_000);
+    await workspaceOp(mac, a.workspaceId, 'send', { chatId: 'r', text: 'x' });
+    await until(() => launches().length === 2 && a.host.runningTurns() === 1, 5000, 'second launch');
+    await revokeSecret(phone, 'env:/a:A_KEY', 1);
+    await until(() => launches()[1]!.ended, 10_000, 'ended on revoke');
+    // A dropped connection ends what is still live.
+    await workspaceOp(mac, a.workspaceId, 'send', { chatId: 'd', text: 'x' });
+    await until(() => launches().length === 3 && !launches()[2]!.ended, 5000, 'third launch');
+    stack.host.router.control(a.machineId)!.close('test drop');
+    await until(() => launches()[2]!.ended, 5000, 'ended on disconnect');
   });
 
   it('a send committed on the workspace, then the router gone before the reply: the retry gets the receipt and the prompt ran once (S2 check 36, in-process half)', async () => {

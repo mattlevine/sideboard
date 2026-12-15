@@ -9,6 +9,7 @@ import { DirectSpawner, WorkspaceHost, type HarnessCommand } from '../workspace/
 import type { HostTarget } from '../workspace/host-link.js';
 import type { WorkspaceBoot } from '../workspace/wire.js';
 import type { CloudStack } from './cloud-stack.js';
+import { testBroker } from './test-broker.js';
 
 /**
  * Workspace machines in one process (docs/system/self-hosted-cloud.md §16,
@@ -31,6 +32,9 @@ export type TestMachine = {
 
 export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {}) {
   const workspaces = new HostWorkspaces(stack.host, deps);
+  // S3's broker contract, played by the test broker (mcp-broker.ts, test-broker.ts).
+  const broker = testBroker((event, data) => stack.host.audit(event, data));
+  stack.host.mcp = broker;
   const { port } = await stack.host.router.listen({ port: 0, host: '127.0.0.1' });
   const target: HostTarget = { host: '127.0.0.1', port, pin: stack.host.identity.publicKey };
   const root = mkdtempSync(join(tmpdir(), 'cloud-ws-'));
@@ -104,6 +108,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {
   }
 
   return {
+    broker,
     workspaces,
     target,
     port,

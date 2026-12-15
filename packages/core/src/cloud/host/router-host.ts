@@ -6,7 +6,7 @@ import { WorkspaceRouter, type MachineRecord } from './router.js';
  * bound to the host: its identity key, audit, admission and machine
  * registry. Launch env and control connections go to whatever S2's workspace
  * manager installed (`launchEnvProvider`, `controlHandler`); until then every
- * launch is refused.
+ * launch is refused. `/mcp/` goes to `host.mcp` (S3's broker, a stub before it).
  */
 export function createHostRouter(host: CloudHost): WorkspaceRouter {
   return new WorkspaceRouter({
@@ -18,8 +18,9 @@ export function createHostRouter(host: CloudHost): WorkspaceRouter {
       const row = host.machines.byTokenHash(h);
       return row && row.machineId ? { machineId: row.machineId, workspaceId: row.workspaceId, project: row.project, address: row.address ?? null } : null;
     },
-    releaseLaunchEnv: (machine, req) =>
-      host.launchEnvProvider ? host.launchEnvProvider(machine, req) : Promise.resolve({ refused: 'this host releases no launch env yet' }),
+    releaseLaunchEnv: (machine, req, launchId) =>
+      host.launchEnvProvider ? host.launchEnvProvider(machine, req, launchId) : Promise.resolve({ refused: 'this host releases no launch env yet' }),
+    mcpHandle: (req, res, ctx) => host.mcp.handle(req, res, { workspace: ctx.workspace }),
     onControl: (conn) => host.controlHandler?.(conn),
   });
 }

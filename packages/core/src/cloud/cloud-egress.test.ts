@@ -11,6 +11,8 @@ import { WorkspaceRouter, type RouterHost } from './host/router.js';
 import { newMachineToken } from './host/launch-bearers.js';
 import { fetchLaunchEnv } from './workspace/host-link.js';
 import { MACHINE_HEADER } from './workspace/wire.js';
+import { testBroker } from './testing/test-broker.js';
+import { until } from './testing/cloud-stack.js';
 
 /**
  * The egress pieces in one process (docs/system/self-hosted-cloud.md §2.5;
@@ -150,7 +152,7 @@ describe('the transparent proxy', () => {
     ]);
   });
 
-  it('routes mcp.sideboard.internal over HTTP to the pinned 8791, adds this machine’s token and drops the agent’s (S2 check 2, in-process half)', async () => {
+  async function mcpPath() {
     const identity = generateSigningKeyPair();
     const a = newMachineToken();
     const audit: string[] = [];
@@ -160,20 +162,18 @@ describe('the transparent proxy', () => {
       audit: (e, d) => audit.push(`${e}:${String(d.reason ?? '')}`),
       admission: () => ({ allow: true }),
       machineByTokenHash: (h) => (h === a.tokenHash ? { machineId: 'm-a', workspaceId: 'ws_aaaaaaaaaa', project: '/a' } : null),
-      releaseLaunchEnv: async () => ({ env: {}, released: [] }),
+      releaseLaunchEnv: async (m, _req, launch) => ({ env: {}, released: [], mcpServers: (await broker.beginLaunch({ workspace: m.workspaceId, launch, project: m.project })).servers }),
+      mcpHandle: (req, res, ctx) => broker.handle(req, res, { workspace: ctx.workspace }),
     };
+    const broker = testBroker((e, d) => audit.push(`${e}:${String(d.reason ?? '')}`));
     const router = new WorkspaceRouter(host);
-    const seen: string[] = [];
-    router.mount('mcp', (req, res, ctx) => {
-      seen.push(`${ctx.path} ${req.headers[MACHINE_HEADER] ?? '-'} ${req.headers.authorization ?? '-'}`);
-      res.end('mcp-ok');
-    });
     const { port } = await router.listen({ port: 0, host: '127.0.0.1' });
     cleanup.push(() => router.close());
     const target = { host: '127.0.0.1', port, pin: identity.publicKey };
-    const { bearer } = await fetchLaunchEnv(target, a.token, { workspaceId: 'ws_aaaaaaaaaa', chatId: 'c', harness: 'claude' });
+    const env = await fetchLaunchEnv(target, a.token, { workspaceId: 'ws_aaaaaaaaaa', chatId: 'c', harness: 'claude' });
+    const auth = env.mcpServers[0]!.headers!.Authorization!;
     const { p, decisions } = await proxy(async () => [], target, a.token);
-    const http = (head: string) =>
+    const http = (head: string | Buffer) =>
       new Promise<string>((resolve) => {
         const s = net.connect(p.httpPort, '127.0.0.1', () => s.write(head));
         let out = '';
@@ -181,18 +181,58 @@ describe('the transparent proxy', () => {
         s.on('close', () => resolve(out));
         s.on('error', () => resolve(out));
       });
-    // The agent tries to bring its own machine header: it is dropped, and with no bearer the router says 401.
+    return { broker, audit, auth, p, decisions, http, env };
+  }
+
+  it('routes mcp.sideboard.internal over HTTP to the pinned 8791, adds this machine’s token and drops the agent’s (S2 check 2, in-process half)', async () => {
+    const { broker, audit, auth, p, decisions, http, env } = await mcpPath();
+    expect(env.mcpServers[0]!.url).toBe('http://mcp.sideboard.internal/mcp/linear');
+    // The agent tries to bring its own machine header: it is dropped, and with no bearer the broker says 401.
     expect(await http(`POST /mcp/linear/ HTTP/1.1\r\nHost: mcp.sideboard.internal\r\n${MACHINE_HEADER}: sbm_forged\r\ncontent-length: 0\r\n\r\n`)).toMatch(/^HTTP\/1\.1 401/);
-    const ok = await http(`POST /mcp/linear/ HTTP/1.1\r\nHost: mcp.sideboard.internal\r\nAuthorization: Bearer ${bearer}\r\ncontent-length: 0\r\n\r\n`);
-    expect(ok).toMatch(/^HTTP\/1\.1 200/);
-    expect(ok).toContain('mcp-ok');
-    expect(seen).toEqual(['linear/ - -']);
+    for (const method of ['POST', 'GET', 'DELETE']) {
+      const ok = await http(`${method} /mcp/linear HTTP/1.1\r\nHost: mcp.sideboard.internal\r\nAuthorization: ${auth}\r\ncontent-length: 0\r\n\r\n`);
+      expect(ok).toMatch(/^HTTP\/1\.1 200/);
+      expect(ok).toContain('mcp-ok');
+    }
+    // The broker saw the connection's workspace, the agent's Authorization unchanged, and no machine header.
+    expect(broker.seen.slice(1).map((r) => [r.method, r.workspace, r.authorization, r.machineHeader])).toEqual(['POST', 'GET', 'DELETE'].map((m) => [m, 'ws_aaaaaaaaaa', auth, null]));
     // Only /mcp/ on the cloud host: the launch-env route is not reachable through the proxy.
     expect(await http(`POST /v1/launch-env HTTP/1.1\r\nHost: mcp.sideboard.internal\r\ncontent-length: 2\r\n\r\n{}`)).toMatch(/^HTTP\/1\.1 404/);
     // MCP over TLS on 443 is refused: the proxy does not terminate TLS in S2.
     expect(await tlsTo(p.tlsPort, 'mcp.sideboard.internal')).not.toBe('connected');
-    expect(audit).toContain('router-refused:no live launch bearer for this machine');
+    expect(audit).toContain('router-refused:no live launch bearer for this workspace');
     expect(decisions.some((d) => d.reason === 'only /mcp/ on the cloud host')).toBe(true);
+  });
+
+  it('streams SSE through the proxy and the router without buffering, and a client that leaves closes the broker’s response', async () => {
+    const { broker, auth, p } = await mcpPath();
+    const sock = net.connect(p.httpPort, '127.0.0.1');
+    let got = '';
+    const first = new Promise<void>((resolve) =>
+      sock.on('data', (d: Buffer) => {
+        got += d.toString();
+        if (got.includes('data: one')) resolve();
+      }),
+    );
+    sock.write(`GET /mcp/sse HTTP/1.1\r\nHost: mcp.sideboard.internal\r\nAuthorization: ${auth}\r\naccept: text/event-stream\r\n\r\n`);
+    // The first event arrives while the broker is still holding its response open.
+    await first;
+    expect(got).toMatch(/text\/event-stream/);
+    expect(got).not.toContain('data: two');
+    expect(broker.closed).toEqual([]);
+    // The agent goes away: the broker's `res` closes.
+    sock.destroy();
+    await until(() => broker.closed.includes('sse'), 3000, 'broker saw the disconnect');
+    broker.releaseSse();
+  });
+
+  it('carries an 8 MiB body through the proxy and the router to the broker', async () => {
+    const { auth, http } = await mcpPath();
+    const body = Buffer.alloc(8 * 1024 * 1024, 0x61);
+    const head = Buffer.from(`POST /mcp/echo HTTP/1.1\r\nHost: mcp.sideboard.internal\r\nAuthorization: ${auth}\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\n\r\n`);
+    const out = await http(Buffer.concat([head, body]));
+    expect(out).toMatch(/^HTTP\/1\.1 200/);
+    expect(out).toContain(`{"bytes":${body.length}}`);
   });
 
   it('rewrites only /mcp/ heads and always closes after one request', () => {
