@@ -121,6 +121,7 @@ import {
   type BoardOwnershipFilter,
 } from '../board/home-board.js';
 import { getGitHubStatus } from '../integrations/github.js';
+import { createCloudWorkspaceFromTool } from './create-cloud-workspace.js';
 import { ACP_HARNESS_ID_VALUES, type ThreadAttachment } from '../types/thread.js';
 
 function previewHint(preview: DevPreview): string {
@@ -912,10 +913,18 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
         .describe(
           'Labels, array or comma-separated. Added to an existing checkout.',
         ),
+      host: z
+        .enum(['mac', 'cloud'])
+        .optional()
+        .describe('Usually omit (this Mac). "cloud" creates it on your cloud host from the pushed branch; needs Settings → Advanced → Cloud workspaces (preview). Nothing local is sent.'),
     },
     async (args) => {
       const checked = await checkRepoPath(args.repoPath, { registered: true });
       if (!checked.ok) return checked.result;
+      if (args.host === 'cloud') {
+        const text = await createCloudWorkspaceFromTool({ repoPath: checked.root, sourceType: args.sourceType, sourceRef: args.sourceRef, title: args.title });
+        return { content: [{ type: 'text', text: text.text }], ...(text.ok ? {} : { isError: true }) };
+      }
       const result = await createOrchChildThread(
         orch,
         { ...args, repoPath: checked.root },

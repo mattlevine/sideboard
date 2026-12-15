@@ -1,0 +1,70 @@
+import { loadAppSettings } from '../store/app-settings.js';
+import type { CloudWorkspaceSpec } from './client/client-flows.js';
+
+/**
+ * "Where: Cloud" (docs/system/self-hosted-cloud.md §9.4). The desktop owns the
+ * cloud client (MacCloudAgent), so every path that creates a cloud workspace
+ * from this Mac goes through it: the New workspace dialog over IPC, and the
+ * Lead's `create_workspace host: "cloud"` over agent RPC (`cloud.createWorkspace`).
+ * Behind Settings → Advanced → Cloud workspaces (preview) until S5.
+ */
+
+export type CloudCreateResult = { ok: true; workspaceId: string } | { ok: false; reason: string };
+type Creator = (spec: CloudWorkspaceSpec, opts: { prompt?: string }) => Promise<CloudCreateResult>;
+
+let creator: Creator | null = null;
+
+/** The desktop registers its MacCloudAgent's create here. */
+export function setCloudWorkspaceCreator(fn: Creator | null): void {
+  creator = fn;
+}
+
+export function cloudWorkspacesEnabled(): boolean {
+  return loadAppSettings().advanced?.cloudWorkspacesPreview === true;
+}
+
+const SPEC_KEYS = new Set(['project', 'repo', 'branch', 'title', 'harness', 'size', 'pr']);
+
+/** Checked here, not in each caller: the payload holds only these fields, never local content (T12d). */
+export function parseCloudSpec(raw: unknown): CloudWorkspaceSpec | string {
+  if (!raw || typeof raw !== 'object') return 'missing workspace spec';
+  const r = raw as Record<string, unknown>;
+  const extra = Object.keys(r).filter((k) => !SPEC_KEYS.has(k));
+  if (extra.length > 0) return `unexpected fields: ${extra.join(', ')}`;
+  const str = (k: string, max: number) => (typeof r[k] === 'string' && (r[k] as string).length <= max ? (r[k] as string) : null);
+  const project = str('project', 1024);
+  const repo = str('repo', 200);
+  if (!project || repo === null || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return 'project and an owner/name repo are required';
+  if (r.harness !== undefined && r.harness !== 'claude' && r.harness !== 'codex') return 'Cloud workspaces run Claude or Codex. Pick one of them, or create this on your Mac.';
+  const harness = r.harness === 'codex' ? 'codex' : 'claude';
+  const size = r.size === 'medium' || r.size === 'large' ? r.size : undefined;
+  const pr = typeof r.pr === 'number' && Number.isSafeInteger(r.pr) && r.pr > 0 ? r.pr : undefined;
+  return { project, repo, branch: str('branch', 250) || 'main', title: (str('title', 200) ?? '').trim() || repo, harness, ...(size ? { size } : {}), ...(pr ? { pr } : {}) };
+}
+
+export async function createWorkspaceInCloud(raw: unknown, opts: { prompt?: string } = {}): Promise<CloudCreateResult> {
+  if (!cloudWorkspacesEnabled()) return { ok: false, reason: 'Cloud workspaces are off. Turn on Settings → Advanced → Cloud workspaces (preview).' };
+  const spec = parseCloudSpec(raw);
+  if (typeof spec === 'string') return { ok: false, reason: spec };
+  if (!creator) return { ok: false, reason: 'No cloud host on this Mac. Run sideboard cloud deploy --workspaces.' };
+  const prompt = opts.prompt?.trim();
+  return creator(spec, prompt ? { prompt } : {});
+}
+
+/**
+ * New workspace with Where: Cloud, from the desktop dialog or the phone's
+ * sheet. Nothing in the draft is dropped: the prompt becomes the workspace's
+ * first send and the agent its harness. What a cloud workspace cannot take is
+ * refused with the reason, and the draft stays: attachments (files, images and
+ * links stay on this Mac, §18.6) and an agent other than Claude or Codex.
+ */
+export async function createCloudFromDraft(
+  draft: { prompt?: string; agent?: string; attachments?: number },
+  build: () => Promise<{ ok: true; spec: Record<string, unknown> } | { ok: false; text: string }>,
+): Promise<CloudCreateResult> {
+  if ((draft.attachments ?? 0) > 0) return { ok: false, reason: 'Attachments stay on this Mac. Remove them to create in your cloud, or create on this Mac.' };
+  if (draft.agent && draft.agent !== 'claude' && draft.agent !== 'codex') return { ok: false, reason: 'Cloud workspaces run Claude or Codex. Pick one of them, or create on this Mac.' };
+  const built = await build();
+  if (!built.ok) return { ok: false, reason: built.text };
+  return createWorkspaceInCloud({ ...built.spec, ...(draft.agent ? { harness: draft.agent } : {}) }, draft.prompt ? { prompt: draft.prompt } : {});
+}

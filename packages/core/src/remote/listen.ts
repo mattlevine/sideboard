@@ -69,6 +69,7 @@ import {
   waitForPhoneTurn,
 } from './phone-turn.js';
 import { recordPersonSend } from '../store/person-send.js';
+import { createCloudFromPhone } from './phone-cloud-create.js';
 
 export { REMOTE_STOPPED_REPLY };
 export type { RemoteOutbound };
@@ -234,6 +235,7 @@ function handlePhoneControl(
       })();
       return;
     }
+    if (cmd.where === 'project' && cmd.host === 'cloud') return void createCloudFromPhone(cmd).then((r) => emitControl(opts, r), (err: unknown) => emitControl(opts, { op: 'error', message: phoneError(err) }));
     if (cmd.where === 'project') {
       void createPhoneProjectWorktree(cmd)
         .then(async (opened) => {
@@ -253,9 +255,7 @@ function handlePhoneControl(
           emitOpened(opts, fresh);
           if (prompt) deliverPhoneTurn(opts, fresh.chat.id);
         })
-        .catch((err: unknown) => {
-          emitControl(opts, { op: 'error', message: phoneError(err) });
-        });
+        .catch((err: unknown) => emitControl(opts, { op: 'error', message: phoneError(err) }));
       return;
     }
     const goal = cmd.goal?.trim() || cmd.prompt?.trim() || '';

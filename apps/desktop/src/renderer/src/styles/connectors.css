@@ -69,6 +69,22 @@
   gap: 8px;
 }
 
+/* S2b: the cloud-only mark sits under its key; the plan-terms note under the list (§2.5, §8). */
+.cloud-approve-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cloud-approve-only {
+  padding-left: 22px;
+}
+
+.cloud-approve-terms {
+  margin-top: 8px;
+  max-width: 60ch;
+}
+
 /* Cloud workspaces' MCP calls waiting for Allow or Deny (S3): at most about three cards tall, then it scrolls. */
 .cloud-asks {
   max-height: 40vh;

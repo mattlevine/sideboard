@@ -77,6 +77,7 @@ import {
 import { readWorktreeSort, writeWorktreeSort } from './lib/worktree-sort';
 import { readWorktreeOwnership, writeWorktreeOwnership } from './lib/worktree-ownership';
 import type { AppView } from './lib/app-view';
+import { routeCreateRequest, type CreateRequestMode, type CreateState } from './lib/create-route';
 import {
   orderWorktreeChatsForKey,
   writeLastWorktreeChatId,
@@ -95,13 +96,6 @@ const RIGHT_SIDEBAR_MIN = 240;
 const RIGHT_SIDEBAR_MAX = 560;
 function sameWorktreePath(a: string, b: string): boolean { return a.replace(/\/$/, '') === b.replace(/\/$/, ''); }
 
-interface CreateState {
-  repoPath: string | null;
-  mode: 'quick' | 'orchestration';
-  /** Home “Add to Board”: open the issue/PR picker and stay on the Kanban. */
-  openPicker?: boolean;
-  stayOnBoard?: boolean;
-}
 
 /** Non-blocking status in the chat empty pane (create + archive teardown). */
 type PaneProgress = CreatePaneProgress;
@@ -1177,16 +1171,11 @@ export function App() {
     writeWorktreeOwnership(filter);
   }, []);
 
-  function openCreate(
-    forRepo?: string,
-    mode: CreateState['mode'] = 'quick',
-    extras?: Pick<CreateState, 'openPicker' | 'stayOnBoard'>,
-  ) {
-    // New orchestration is a request to the lead (Next 5): open it, focused on its composer.
-    if (mode === 'orchestration') return void window.sideboard.ensureLeadAgent().then((t) => openThread(t.id));
-    const repo =
-      forRepo && forRepo !== GLOBAL_WORKSPACE_ID ? forRepo : null;
-    setCreateState({ repoPath: repo, mode, ...extras });
+  function openCreate(forRepo?: string, mode: CreateRequestMode = 'quick', extras?: Pick<CreateState, 'openPicker' | 'stayOnBoard'>) {
+    const route = routeCreateRequest(forRepo, mode, extras);
+    // New orchestration is a request to the lead (Next 5); the sidebar Orchestration + is the dialog.
+    if (route.to === 'lead') return void window.sideboard.ensureLeadAgent().then((t) => openThread(t.id));
+    setCreateState(route.state);
   }
 
   const appClass = [
@@ -1307,7 +1296,7 @@ export function App() {
           onAddToBoard={() =>
             openCreate(repoPath || undefined, 'quick', { stayOnBoard: true })
           }
-          onNewOrchestration={() => openCreate(undefined, 'orchestration')}
+          onNew={(path, mode) => openCreate(path, mode ?? 'quick')}
           onArchive={(ids, meta) => archiveThreadsAndRefresh(ids, meta)}
           archivingIds={archivingIds}
           leftSidebarToggle={!leftSidebarOpen ? <SidebarToggle side="left" open={false} onClick={toggleLeftSidebar} /> : undefined}
@@ -1535,6 +1524,7 @@ export function App() {
           initialRepoPath={createState.repoPath}
           knownWorkspaces={knownWorkspaces}
           initialMode={createState.mode}
+          newOrchestrator={createState.newOrchestrator}
           initialPickerOpen={createState.openPicker}
           onClose={() => setCreateState(null)}
           onWorkspacesChanged={() => {

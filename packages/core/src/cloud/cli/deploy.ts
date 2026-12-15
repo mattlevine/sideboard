@@ -5,6 +5,7 @@ import { bootstrapKeyPair, generateOwnerSecret, isPublicKey, pairingCode } from 
 import { consumeOwnerSecret, readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { HOST_SIZES, readStackConfig, type StackConfig } from '../stack-config.js';
 import { hostAppName, stackNetworkName, STACK_LABEL, type FlyApi, type FlyMachine, type FlyMachineSpec } from '../fly/fly-api.js';
+import type { FlyTokens } from './workspaces.js';
 
 /**
  * `sideboard cloud deploy` (docs/system/self-hosted-cloud.md §2.3, §9.1): an
@@ -25,6 +26,9 @@ export type CloudCliDeps = {
   out: (line: string) => void;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** S2b: token mint, list and revoke through flyctl, and the workspace image for a release. */
+  tokens?: FlyTokens;
+  resolveWorkspaceImage?: (release: string) => Promise<string>;
 };
 
 export const OWNER_SECRET_ENV = 'SIDEBOARD_CLOUD_OWNER_SECRET';
@@ -146,7 +150,15 @@ export async function finishBootstrap(deps: CloudCliDeps, config: StackConfig): 
 
 export const isVaultKeyName = (name: string) => /^SIDEBOARD_CLOUD_VAULT_KEY(?:_\d+)?$/.test(name);
 
-export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitForApprovalMs?: number } = {}): Promise<{ code: string; approved: boolean }> {
+/** S2b, opt-in (`deploy --workspaces`): after approval, the workspaces app and its token. */
+async function maybeWorkspaces(deps: CloudCliDeps, config: StackConfig, wanted: boolean | undefined): Promise<void> {
+  if (!wanted) return;
+  if (!deps.tokens || !deps.resolveWorkspaceImage) throw new Error('Cloud workspaces need flyctl on this Mac (fly tokens).');
+  const { convergeWorkspaces } = await import('./workspaces.js');
+  await convergeWorkspaces({ ...deps, tokens: deps.tokens, resolveWorkspaceImage: deps.resolveWorkspaceImage }, config);
+}
+
+export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitForApprovalMs?: number; workspaces?: boolean } = {}): Promise<{ code: string; approved: boolean }> {
   const config = requireConfig(deps);
   await checkRelay(deps);
   const who = await deps.fly.whoami();
@@ -258,12 +270,16 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
   if (readMacCloudState(deps.dir).ownerBound) {
     deps.out(`Your cloud host is approved (${code}).`);
     await finishBootstrap(deps, config);
+    await maybeWorkspaces(deps, config, opts.workspaces);
     return { code, approved: true };
   }
   deps.out(`Approve when your Mac shows ${code}`);
   const until = (deps.now ?? Date.now)() + (opts.waitForApprovalMs ?? 10 * 60_000);
   while ((deps.now ?? Date.now)() < until) {
-    if ((await finishBootstrap(deps, config)) === 'done') return { code, approved: true };
+    if ((await finishBootstrap(deps, config)) === 'done') {
+      await maybeWorkspaces(deps, config, opts.workspaces);
+      return { code, approved: true };
+    }
     await wait(deps, 2000);
   }
   deps.out('Still waiting for approval. After you approve on this Mac, run sideboard cloud status to finish.');

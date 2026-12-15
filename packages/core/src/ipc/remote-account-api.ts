@@ -19,7 +19,8 @@ export interface RemoteAccountIpc {
   /** Settings → Environment keys that can go to the cloud. Names only, never values. */
   listCloudCandidates(): Promise<CloudCandidate[]>;
   /** Approve your cloud host and push the chosen items once. Refused unless the key matched. */
-  approveCloudHost(ids: string[]): Promise<{ ok: boolean; message: string }>;
+  /** `cloudOnly`: the ids the person marked as separate keys used only in the cloud (§2.5). */
+  approveCloudHost(ids: string[], cloudOnly?: string[]): Promise<{ ok: boolean; message: string }>;
   /** S3: the person's Allow or Deny for an `mcp-write` ask, signed with this Mac's cloud key. */
   answerCloudAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }>;
   /** S3, preview only: Settings → Cloud's MCP policy (servers, tool lists, marks, project modes), and one change to it. */
@@ -30,10 +31,14 @@ export interface RemoteAccountIpc {
   listCloudClients(): Promise<{ publicKey: string; label: string; owner: boolean; removed: boolean }[]>;
   removeCloudClient(publicKey: string): Promise<void>;
   /** Pushed secrets (names) and the state of any revoke: three states, never merged. */
-  listCloudSecrets(): Promise<{ id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null }[]>;
+  listCloudSecrets(): Promise<{ id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null; cloudOnly: boolean }[]>;
+  /** Confirm pushed keys are cloud-only (§2.5): until then preview withholds them from workspace launches. */
+  confirmCloudOnly(ids: string[]): Promise<string[]>;
   revokeCloudSecret(id: string, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
   /** Settings → Cloud (read-only, behind the hidden preview switch). Null when there is no stack.toml. */
   getCloudStack(): Promise<CloudStackView | null>;
+  /** Where: Cloud (§9.4): a workspace on the cloud host from a pushed branch. Only the project, repo, branch and title leave this Mac. */
+  createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string; prompt?: string; agent?: string; attachments?: number }): Promise<{ ok: true; workspaceId: string } | { ok: false; reason: string }>;
   /** Lock my cloud: two results, never merged. */
   lockMyCloud(): Promise<MacCloudStatus['lock']>;
 }

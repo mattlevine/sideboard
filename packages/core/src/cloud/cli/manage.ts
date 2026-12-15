@@ -145,6 +145,17 @@ export async function destroy(deps: CloudCliDeps, confirm: string): Promise<void
       await (deps.sleep ?? ((t: number) => new Promise((r) => setTimeout(r, t))))(1000);
     }
   }
+  // S2b: the workspaces app goes too (its machines and volumes with it), after the same ownership check.
+  const wsApp = `${config.name}-workspaces`;
+  const ws = await deps.fly.getApp(wsApp);
+  if (ws) {
+    const machines = await deps.fly.listMachines(wsApp);
+    const ours = ws.org === config.fly.org && ws.network === stackNetworkName(config.name) && machines.every((m) => m.metadata[STACK_LABEL] === config.name);
+    if (!ours) throw new Error(`${wsApp} is not this stack’s (org, network or machine labels differ). The host app is gone; the workspaces app was left alone.`);
+    await deps.fly.deleteApp(wsApp);
+    const token = readMacCloudState(deps.dir).stack?.flyToken as { id?: string } | undefined;
+    if (token?.id && deps.tokens) await deps.tokens.revokeToken(token.id).catch(() => deps.out(`Revoke the workspaces-app token yourself: fly tokens revoke ${token.id}`));
+  }
   const state = readMacCloudState(deps.dir);
   if (state.relay?.deviceId) {
     try {

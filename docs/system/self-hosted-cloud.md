@@ -658,7 +658,7 @@ Vault values never go into the Machines API config (`env` and `files` persist th
 | Snapshot lost (deploy, migration, maintenance) | A cold start, "about 2 seconds or more" | ~3–6 s |
 | First create (image pull, volume, clone, setup script) | "maybe low double digit seconds" | ~30 s – 3 min |
 
-Fly sources: [Machines overview](https://docs.fly.io/machines/overview), [autostop/autostart](https://docs.fly.io/launch/autostop-autostart), [suspend and resume](https://docs.fly.io/reference/suspend-resume). Suspend needs memory "≤ 2 GB", no swap and no schedule, and "Snapshots aren't guaranteed to persist". The Sideboard part of each figure is an estimate that S2 measures.
+Fly sources: [Machines overview](https://docs.fly.io/machines/overview), [autostop/autostart](https://docs.fly.io/launch/autostop-autostart), [suspend and resume](https://docs.fly.io/reference/suspend-resume). Suspend needs memory "≤ 2 GB", no swap and no schedule, and "Snapshots aren't guaranteed to persist". The Sideboard part of each figure is an estimate that S2 measures. Measured locally in S2b (§16, "S2b, as built"): 1.0 s from create to ready and 0.75 s from stopped to ready, before Fly's part and the clone.
 
 ## 8. Harness credentials and plan terms
 
@@ -1221,6 +1221,77 @@ The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wi
   2. The supervisor needs tini (or another reaping init) as PID 1, or the agents that revoke kills linger as zombies.
 - **The Docker e2e** (`cloud/e2e/workspace-e2e.test.ts`, in CI's `cloud-sec` job) runs two workspace machines as containers. They have `NET_ADMIN` and `SYS_ADMIN`, which a Fly VM's root has anyway; seccomp keeps its default, and AppArmor is unconfined so the supervisor can mount. The cloud host, router and relay run in the test process, reached at `host.docker.internal`, and Docker's embedded DNS stands in for `fdaa::3`. It checks the uids, the firewall, the allowlist, the stub, lateral movement, the hidden socket, revoke killing a real `agent` process, and the lease watchdog. The probes run asynchronously, because the router is in the same process.
 
+#### S2b, as built: `WorkspacePool` for Fly
+
+- **The pool** (`cloud/host/host-pool.ts`, `WorkspacePoolManager`) is §12's `WorkspacePool` with the caps around it. It runs on the cloud host with the workspaces-app token (`cloud/fly/fly-workspaces.ts`; `FlyHttp` and `testing/fake-fly.ts` implement it).
+  - **Admission is one synchronous step.** It counts `started` and `starting` machines plus reservations, then records the reservation before any `await`. So concurrent wakes cannot pass `max_running`.
+  - **A start with an ambiguous answer** (a timeout, a 408 from `wait`) keeps its reservation until a Machines API read shows the state.
+  - **Caps on create:** `max_machines`, `max_creates_per_hour` (from the ledger's `machine` entries), `sizes`, and `medium` or `large` only (shared CPUs, never performance or GPU). A refusal is audited (`cap-refused`) and raises a stack card of kind `notice`. Clients show it as information.
+- **Metering** comes from each machine's Fly events: the sum of `started` intervals this month (`startedMs`). It is checkpointed in the ledger as `usage` (whole milliseconds, because canonical JSON carries integers only).
+  - A machine whose history cannot be read, or does not parse, makes the host renew **no** lease until usage reconciles.
+  - At 80% there is a `notice`. At 100% `stopAll` stops every running machine mid-turn, audits `budget-stop` with the list, and refuses wakes until the month turns or `setBudget` raises the limit.
+- **Wake and stop.**
+  - A wake runs admission, then `start`, then `wait started`, then the host's `ready`.
+  - A stop sends `kill-launches`, closes the control channel at once, then stops the machine.
+  - Idle stop needs no turn running and nothing attached, after `idle_stop`. Attached clients are not reported yet, so `clients` is always 0.
+  - `suspend` is refused and audited in preview, and so is a snapshot at idle stop. The S4 path checks all three taint records first. `restoreFromSnapshot` refuses in preview: recovery is `recreate`, a new volume and machine that re-clone the pushed branch, and the old volume is deleted without ever having had a snapshot.
+- **Create** (`op` kind `create`, target `host`):
+  - It looks for a machine labelled `sideboard-op=<opId>` first.
+  - It makes the volume (`auto_backup_enabled: false`, `snapshot_retention: 1`) and a machine with `restart: no`, the stack's labels, and `files` holding only the pin, the machine token and `workspace.json`. Its only env is `SIDEBOARD_PREVIEW`.
+  - A create whose answer is lost returns `unknown` **without** a receipt, so the client's retry with the same `opId` looks for the label and records `applied`. The client outbox keeps `unknown` and `owner-offline` queued.
+  - A `pr` in the spec is refused until S2c. The shape already carries it.
+- **The cloud host starts it** only when its env has `SIDEBOARD_CLOUD_FLY_TOKEN` (a Fly secret on the host app) and `SIDEBOARD_CLOUD_WORKSPACES` (the non-secret pool config, checked by `parseWorkspacesEnv`: an image pinned by digest, allowed sizes, limits in range, preview always on). Then the router listens on `[::]:8791`.
+- **The CLI** (`cloud/cli/workspaces.ts`), `sideboard cloud deploy --workspaces`, runs after approval:
+  1. It creates `<name>-workspaces` on the stack's network and refuses if that app has any Fly secret.
+  2. It mints `fly tokens create deploy -a <name>-workspaces -x <token_expiry>` through flyctl.
+  3. It sets that token on the host app, updates the host's machine with the pool config, and records only the token's id, name and expiry in `state.json`.
+  - `status` warns 14 days before expiry and lists WireGuard peers. Every peer is flagged unless the org is `personal`, where they are listed only.
+  - `rotate fly-token` mints, sets, updates the host, then revokes the old token.
+  - `destroy` also deletes the workspaces app after the same ownership check, and revokes the token.
+  - The release workflow publishes `ghcr.io/<owner>/sideboard-workspace:<version>` with a provenance attestation, like the cloud host image.
+  - **Settled for §16 S1c's open question:** Fly documents creating, listing and revoking tokens only through flyctl, so these three run flyctl with the person's login. Everything else is the Machines API.
+- **Where: Cloud.** One path on the Mac: `cloud/cloud-create.ts`.
+  - The New workspace dialog gets "Where: This Mac / Cloud" in its More menu, shown only while `advanced.cloudWorkspacesPreview` is on.
+  - The Lead's `create_workspace host: "cloud"` goes through agent RPC `cloud.createWorkspace`, the desktop's method, rather than a new MCP capability.
+  - The phone's New workspace offers a Cloud chip once the phone is on a cloud host. It sends `host: "cloud"` with its create command to the Mac.
+  - All three build the spec from the project's GitHub `origin`, and the payload may hold only `{project, repo, branch, title, harness, size?, pr?}`: anything else is refused.
+  - **Not built:** a create from the phone with the Mac off. The phone does not yet know each project's GitHub repo without the Mac.
+- **The approval sheet, and a fix to S1.** S1 pushed every Settings → Environment key as `cloudOnly: true`, but those keys are shared with the Mac. The sheet now has a "Cloud-only key" mark under each chosen key, off by default; an unmarked key is pushed as shared and is never released to a launch in preview. The sheet also carries T7's plan-terms note: API keys only in the cloud, and separate spend-capped keys.
+- **Measured cold starts** (§7's table), measured 2026-12-14 in the S2 Docker e2e on Docker Desktop for Mac, with the test image (no harness CLIs, no clone). The Sideboard part of each figure, not Fly's:
+
+  | Path | Measured to ready |
+  |---|---|
+  | Create and first boot (supervisor, firewall, egress, host, pinned TLS, `hello`, `ready`), two machines at once | 1.0 s |
+  | Stopped, then started again | 0.75 s |
+
+  Fly's own part (image pull, VM boot, volume attach) and the clone and setup script come on top, and only the fixture can measure them.
+  - **Not measured on Fly:** every row of §7's table on a real machine, and whether Fly's on-demand snapshots follow `snapshot_retention: 1`, which §7 asks S2 to record. Both need the fixture. Until then, on-demand snapshots stay off.
+
+#### S2b, after review (2026-12-14)
+
+What the S2 review changed:
+
+- **Launch env is authorized again right before delivery.** The values are recomputed after the taint-metadata write and `beginLaunch`, and only names the taint was written for go out. A revoke during those awaits bumps an epoch that cancels every launch begun before it (`launch-cancelled`).
+- **Only confirmed cloud-only keys reach a launch in preview.** A vault item needs `cloudOnly` **and** `cloudOnlyConfirmed`, which only S2b's sheet (or "Mark cloud-only" in Settings) sends. Keys S1 pushed stay withheld until the person confirms them; confirming pushes them again as a new version.
+- **Creates reserve their slot before any Fly call** (`create:<opId>`), like wakes.
+- **Creates are idempotent by `opId`.**
+  - Concurrent requests share one attempt.
+  - The registry row (token hash, volume id, `opId`) is written before Fly is called and kept through an ambiguous answer.
+  - A retry adopts the labelled machine with the token hash its `files` carry, reuses the volume, and creates only when Fly positively lists no machine with that label.
+  - A machine Fly has but no row knows is refused and left for `deploy --recover`.
+- **A pool restart reconciles before it admits** (`init`):
+  - Fly's machine list, then kept reservations (`pool-state.json`, treated as unknown until read), then a metering pass. Until then, nothing is admitted and no lease is renewed.
+  - The budget stop is persisted and also re-derived from Fly's events, so a stale or missing file only makes the pool stricter.
+- **Leases** need the host serving (not in hold) and every machine's event history continuous with its durable checkpoint: its events must reach back to its latest checkpoint, or to its creation if it has none.
+- **Usage in the ledger is bounded.** The ledger gets one checkpoint per finished run of a machine (`{m, at, ms, month}`), and one roll-up per month. Nothing is appended while nothing changes or a machine runs.
+  - Measured (one machine, 8 h a day, 30 days): **30 entries, about 10 KB a month**, or about 0.5% of the relay's 2 MiB per-host cap.
+  - More starts per day grow it linearly: one checkpoint per stop.
+- **The checkout is cloned** on a volume's first boot (create and recovery alike, `workspace/checkout.ts`). The clone runs as uid `agent` through the egress proxy, with the project's confirmed GitHub token from that launch's env, read by a credential-helper function given on the command line, so it is never in argv or `.git/config`. Turns wait for it.
+- **Idle stop asks first.** Forwarding work drops the last idle report, and before a stop the workspace host is asked whether a turn runs or a send waits. No answer is not idle.
+- **Stop before spawn.** Stop, archive and revoke mark the turn cancelled at once. A turn still preparing its launch never spawns, and one spawned in the same instant is killed.
+- **Every deploy converges** `SIDEBOARD_CLOUD_WORKSPACES` on `stack.toml` (limits, size, idle stop, `egress_allow`), not only when the token or image changes.
+- **New workspace in the cloud keeps the draft.** The prompt becomes the first send and the agent the harness (Claude or Codex). Attachments, or another agent, are refused with the reason and the draft stays; on the phone, the sheet reopens with it.
+
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
 This slice is separate, with its own checklist. S2's checklist does not wait for it, and it is not part of S1.
@@ -1314,6 +1385,7 @@ Checklist:
 - **Third review of #600 (2026-12-15).**
   - **A push with no reply in time is unknown**, neither done nor failed. The client matches an `op` reply to its own `opId` (`Waiter.opId`); a reply that comes after its request gave up still finishes that operation (`finishLate`), never the request waiting at that moment. Before the owner Mac assigns the next version, every earlier push is settled (`settlePushes`): sent ones are looked up with `op-status` (an applied one is recorded at the version the host stored), and ones the host never received are sent again or found stale. A sent push is never marked stale before the host answers. While an outcome is unknown nothing new is pushed; the sync is retried with bounded backoff (2 s doubling to 60 s), and a late reply retries it at once.
   - **Policy confirmations are checked in the desktop's main process.** The renderer is the app, not a trust boundary; the device signature is the authority. Every policy change carries a confirmation `{ base, widens }`: the policy `version` it was computed against (a hash of the `status` view, `cloudMcpPolicyVersion`) and exactly what it newly allows (`cloudMcpPolicyWidens` in `cloud/mcp-policy-widen.ts`, shared by main and the renderer). Main reads the host's current policy, recomputes both, and applies the change only on an exact match; otherwise it answers "Policy changed, review again." The operation carries `base`, and the host refuses it (`mcp-policy-refused`) if the policy moved before it landed. Newly allowed means: a listed tool an agent could not call before (the server off, or the tool off its list), the tools a server adds later, a listed tool that would now run without asking, and a looser `mcp-write` mode for a project. The renderer keeps every control locked while a confirmation is open, and recomputes it whenever the policy reloads: it stays only if it still widens exactly what it names.
+  - **With S2b's cloud-only keys (§2.5).** An MCP server takes no cloud-only mark: its credentials stay on the cloud host and never reach a workspace, so the approval sheet shows the mark for keys only. S2b's "confirm cloud-only" re-push goes through the same serialized, settled push path as every other push.
 - **Checks.** `node scripts/cloud-sec/checks.mjs --slice s3` reports S3's 8 checks from tests tagged `(s3 check N)`, and CI's `cloud-sec` job runs it. They run on S2's real path (`testing/mcp-env.ts`): S2's router over pinned TLS, its launch-env route, and each machine's egress proxy, which is how an agent reaches `mcp.sideboard.internal`. **4** sends "allow" to the cloud workspace's chat through S2's `send` operation and workspace host, as an orchestrator's `send_to_chat` would. The agent runs with that prompt, and the held call stays held. **6** reads S2's recorder harness after a real launch (its env and argv), plus S2's `harnessMcp` configs for Claude and Codex and every file on the machine's volume. In S2's Docker e2e the real broker also serves the agent's `curl` from uid `agent`. There, the MCP header value has 0 hits on the machine's filesystem.
 - **Proposed amendments.**
   - **Check 8.** It speaks of a ledger entry the relay acknowledges for the approval. Approvals write no ledger entry: binding them to the boot makes a restored ledger irrelevant, and the test shows this with a stale relay copy. Proposal: drop that clause.

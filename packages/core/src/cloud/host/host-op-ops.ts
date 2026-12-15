@@ -40,7 +40,8 @@ function parseItem(raw: unknown): VaultItem | null {
   const version = typeof r.version === 'number' && Number.isSafeInteger(r.version) && r.version >= 1 ? r.version : null;
   if (!id || !name || !value || project === null || version === null) return null;
   if (typeof r.kind !== 'string' || !ITEM_KINDS.has(r.kind as VaultItem['kind'])) return null;
-  return { id, name, value, project, version, kind: r.kind as VaultItem['kind'], cloudOnly: r.cloudOnly === true };
+  const cloudOnly = r.cloudOnly === true;
+  return { id, name, value, project, version, kind: r.kind as VaultItem['kind'], cloudOnly, ...(cloudOnly && r.cloudOnlyConfirmed === true ? { cloudOnlyConfirmed: true } : {}) };
 }
 
 /** Every receipt this host holds, from both stores, without the expired ones. */

@@ -51,7 +51,11 @@ export const S2_CHECKS = {
 };
 
 /** Checks this branch does not build yet, and why. Filled honestly per slice. */
-export const NOT_BUILT = {};
+export const NOT_BUILT = {
+  32: 'the desktop’s catch-up of cloud rows (the board, "Answered on your phone", the Lead’s digest) is not built. The journal carries workspace events by source id (check 34), but no client renders them yet',
+  33: 'catch-up at the edges for workspace rows (archived during a multi-page catch-up, refetching a row after a wgen change) is not built on clients. S1’s journal edges pass (S1 checks 25 and 26)',
+  37: '`deploy --recover` is not built. Its inputs are in place: S1a’s evidence tombstone (S1 check 34), the ledger’s machine and taint entries, and machines labelled by stack and opId',
+};
 
 const ORDER = ['s2a', 's2b'];
 
@@ -72,6 +76,7 @@ export function s2Table({ slice, byCheck, runFailed, tag }) {
     else if (NOT_BUILT[n] && owned(n)) result = `not built: ${NOT_BUILT[n]}`;
     else if (!owned(n)) result = passing.length ? `partial (rest in ${spec.owner})` : `not in ${slice} (${spec.owner})`;
     else if (spec.local.length === 0) result = `partial (needs Fly): ${spec.fly}; nothing local stands in`;
+    else if (!local && reasons.length) result = `partial: ${reasons.join('; ')}${spec.fly ? `; needs Fly: ${spec.fly}` : ''}`;
     else if (!local) result = passing.length ? 'INCOMPLETE' : 'MISSING';
     else if (reasons.length) result = `partial: ${reasons.join('; ')}${spec.fly ? `; needs Fly: ${spec.fly}` : ''}`;
     else if (spec.fly) result = `partial (needs Fly): local halves pass (${spec.local.filter(Boolean).join(', ') || 'in-process'}); Fly: ${spec.fly}`;

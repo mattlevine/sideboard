@@ -1,5 +1,5 @@
 import { ipcMain, Notification, shell, type BrowserWindow } from 'electron';
-import { cloudStackView, loadAppSettings, MacCloudAgent, remoteRelayUrl, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -29,6 +29,8 @@ function start(getWindow: () => BrowserWindow | null): void {
     },
   });
   setPhoneCloudEnroller((publicKey, label) => agent!.enrollPhone(publicKey, label));
+  // Where: Cloud and the Lead's create_workspace host:"cloud" both end here (§9.4).
+  setCloudWorkspaceCreator((spec, opts) => agent!.createWorkspace(spec, opts));
   void agent.start();
 }
 
@@ -36,8 +38,9 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   windowGetter = getWindow;
   ipcMain.handle('getCloudStatus', () => agent?.status() ?? null);
   ipcMain.handle('listCloudCandidates', () => agent?.candidates() ?? []);
-  ipcMain.handle('approveCloudHost', (_e, ids: string[]) =>
-    agent ? agent.approve(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []) : { ok: false, message: 'No cloud host on this Mac.' },
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string') : []);
+  ipcMain.handle('approveCloudHost', (_e, ids: unknown, cloudOnly: unknown) =>
+    agent ? agent.approve(strings(ids), strings(cloudOnly)) : { ok: false, message: 'No cloud host on this Mac.' },
   );
   ipcMain.handle('answerCloudAsk', (_e, askId: string, decision: string) =>
     agent && (decision === 'allow' || decision === 'deny')
@@ -57,6 +60,24 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('revokeCloudSecret', (_e, id: string, version: number) => (agent ? agent.revoke(String(id), Number(version)) : 'not-recorded'));
   ipcMain.handle('getCloudStack', () => cloudStackView());
   ipcMain.handle('lockMyCloud', () => (agent ? agent.lockMyCloud() : null));
+  ipcMain.handle('confirmCloudOnly', (_e, ids: unknown) => (agent ? agent.confirmCloudOnly(strings(ids)) : []));
+  ipcMain.handle('createCloudWorkspace', async (_e, input: { repoPath?: unknown; sourceType?: unknown; sourceRef?: unknown; title?: unknown; prompt?: unknown; agent?: unknown; attachments?: unknown }) => {
+    const sourceType = input?.sourceType === 'pr' || input?.sourceType === 'ticket' ? input.sourceType : 'branch';
+    return createCloudFromDraft(
+      {
+        ...(typeof input?.prompt === 'string' ? { prompt: input.prompt } : {}),
+        ...(typeof input?.agent === 'string' ? { agent: input.agent } : {}),
+        attachments: typeof input?.attachments === 'number' ? input.attachments : 0,
+      },
+      () =>
+        cloudSpecFor({
+          repoPath: String(input?.repoPath ?? ''),
+          sourceType,
+          sourceRef: String(input?.sourceRef ?? 'default'),
+          ...(typeof input?.title === 'string' ? { title: input.title } : {}),
+        }),
+    );
+  });
   start(getWindow);
 }
 

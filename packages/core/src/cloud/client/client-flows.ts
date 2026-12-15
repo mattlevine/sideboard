@@ -22,6 +22,8 @@ export type PushItem = {
   version: number;
   value: string;
   cloudOnly: boolean;
+  /** Confirmed cloud-only by the person on the S2b sheet; without it, preview withholds the key from launches. */
+  cloudOnlyConfirmed?: boolean;
 };
 
 export type ApproveResult =
@@ -258,6 +260,31 @@ export async function workspaceOp(
     return { view: done.view, opId: item.op.opId, ...(done.outcome ? { outcome: done.outcome } : {}), ...(done.note ? { reason: done.note } : {}) };
   } catch (err) {
     if (err instanceof QueuedError) return { view: 'queued', queued: err.opId, reason: err.reason, opId: item.op.opId };
+    throw err;
+  }
+}
+
+/** What a cloud workspace starts from (§7). S2c's fork adds `pr`; the shape takes it already. */
+export type CloudWorkspaceSpec = { project: string; repo: string; branch: string; title: string; harness: 'claude' | 'codex'; size?: 'medium' | 'large'; pr?: number };
+
+/**
+ * Create a cloud workspace (§18.3: the cloud host owns `create`). Made
+ * idempotent at Fly by the `opId` label, so a retry after a lost answer finds
+ * the machine instead of making a second one.
+ */
+export async function createCloudWorkspace(
+  client: CloudClient,
+  spec: CloudWorkspaceSpec,
+  opts: { timeoutMs?: number; opId?: string } = {},
+): Promise<{ view: string; workspaceId?: string; reason?: string; opId: string }> {
+  if (client.restricted) throw new RestrictedError();
+  const item = enqueue(client, 'create', spec as unknown as Record<string, unknown>, opts.opId ? { opId: opts.opId } : {});
+  try {
+    const done = await sendOp(client, item, opts.timeoutMs ?? 120_000);
+    const id = typeof done.outcome?.workspaceId === 'string' ? done.outcome.workspaceId : undefined;
+    return { view: done.view, opId: item.op.opId, ...(id ? { workspaceId: id } : {}), ...(done.note ? { reason: done.note } : {}) };
+  } catch (err) {
+    if (err instanceof QueuedError) return { view: 'queued', reason: err.reason, opId: item.op.opId };
     throw err;
   }
 }

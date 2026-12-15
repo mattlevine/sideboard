@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { opFingerprint } from '../op-envelope.js';
 import { harnessMcp } from './harness-mcp.js';
+import { cloneArgv, needsClone } from './checkout.js';
 import { fetchLaunchEnv, openControl, postAudit, type ControlChannel, type HostTarget } from './host-link.js';
 import { newId, WorkspaceStore, type Chat, type WsReceipt } from './workspace-store.js';
 import { STACK_PROTOCOL, type HostToWorkspace, type SignedLease, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
@@ -75,6 +76,9 @@ export class DirectSpawner implements AgentSpawner {
 }
 
 /** `mcpArgs`: the harness's MCP flags for this launch (harness-mcp.ts). */
+/** A turn from admission to exit. `cancelled` is set by Stop, archive and revoke, even before the process exists. */
+type TurnSlot = { turnId: string; proc: AgentProcess | null; launchId: string | null; cancelled: boolean };
+
 export type HarnessCommand = (prompt: string, ctx: { chat: Chat; boot: WorkspaceBoot; mcpArgs: string[] }) => string[];
 
 export const HARNESS_COMMANDS: Record<'claude' | 'codex', HarnessCommand> = {
@@ -98,6 +102,8 @@ export type WorkspaceHostOptions = {
   /** Base env for agent processes (PATH, HOME); never a credential. */
   baseEnv?: Record<string, string>;
   idleReportMs?: number;
+  /** Where repos are cloned from (tests point it at local bare repos). */
+  gitBase?: string;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -106,7 +112,7 @@ export class WorkspaceHost {
   readonly store: WorkspaceStore;
   private channel: ControlChannel | null = null;
   private stopped = false;
-  private readonly running = new Map<string, { turnId: string; proc: AgentProcess | null; launchId: string | null }>();
+  private readonly running = new Map<string, TurnSlot>();
   private idleSince: number | null;
   private idleTimer: NodeJS.Timeout | null = null;
   private readonly now: () => number;
@@ -190,6 +196,7 @@ export class WorkspaceHost {
         this.connected = true;
         this.send({ type: 'ready' });
         this.reportIdle();
+        this.checkoutReady ??= this.ensureCheckout();
         return;
       }
       case 'replay':
@@ -288,6 +295,8 @@ export class WorkspaceHost {
           }
           const dropped = p.dropQueue === true ? chat.queue.splice(0) : [];
           this.store.upsertChat(chat);
+          // Recorded now, before the process may exist: a turn still fetching its launch env never spawns.
+          current.cancelled = true;
           after = () => current.proc?.kill('SIGTERM');
           return { events: [['turn', { chatId, turnId: current.turnId, state: 'stopping', dropped: dropped.length }]], receipt: receipt('applied', { stopped: current.turnId, dropped: dropped.map((d) => d.opId) }) };
         }
@@ -298,7 +307,10 @@ export class WorkspaceHost {
           const dropped = chat.queue.splice(0);
           this.store.upsertChat(chat);
           const current = this.running.get(chatId);
-          if (current) after = () => current.proc?.kill('SIGTERM');
+          if (current) {
+            current.cancelled = true;
+            after = () => current.proc?.kill('SIGTERM');
+          }
           return { events: [['archived', { chatId, dropped: dropped.map((d) => d.opId) }]], receipt: receipt('applied', { dropped: dropped.map((d) => d.opId) }) };
         }
         case 'adopt': {
@@ -320,7 +332,7 @@ export class WorkspaceHost {
 
   private startTurn(chatId: string, text: string, sendOpId: string): void {
     const turnId = newId('t_');
-    const slot = { turnId, proc: null as AgentProcess | null, launchId: null as string | null };
+    const slot: TurnSlot = { turnId, proc: null, launchId: null, cancelled: false };
     this.running.set(chatId, slot);
     this.idleSince = null;
     this.forward(
@@ -335,12 +347,19 @@ export class WorkspaceHost {
     void this.runTurn(chatId, text, slot);
   }
 
-  private async runTurn(chatId: string, text: string, slot: { turnId: string; proc: AgentProcess | null; launchId: string | null }): Promise<void> {
+  private async runTurn(chatId: string, text: string, slot: TurnSlot): Promise<void> {
     let state: 'done' | 'failed' | 'stopped' = 'failed';
     let exitCode: number | null = null;
     try {
+      // The first turn on a new volume waits for its clone.
+      await this.checkoutReady;
       const launch = await fetchLaunchEnv(this.opts.target, this.opts.machineToken, { workspaceId: this.opts.boot.workspaceId, chatId, harness: this.opts.boot.harness });
       slot.launchId = launch.launchId;
+      // Stop, archive or revoke arrived while the launch was being prepared: nothing is spawned.
+      if (slot.cancelled) {
+        state = 'stopped';
+        return;
+      }
       const chat = this.store.chat(chatId)!;
       const mcp = harnessMcp(this.opts.boot.harness, launch.mcpServers ?? []);
       const argv = (this.opts.harness ?? HARNESS_COMMANDS[this.opts.boot.harness as 'claude'] ?? (() => []))(text, { chat, boot: this.opts.boot, mcpArgs: mcp.args });
@@ -349,6 +368,7 @@ export class WorkspaceHost {
       const env = { ...(this.opts.baseEnv ?? {}), ...launch.env, ...mcp.env };
       const proc = this.opts.spawner.spawn({ argv, env, cwd: existsSync(this.opts.checkoutDir) ? this.opts.checkoutDir : this.opts.storeDir });
       slot.proc = proc;
+      if (slot.cancelled) proc.kill('SIGTERM');
       const lines = (stream: Readable, role: 'agent' | 'system') =>
         createInterface({ input: stream }).on('line', (line) => !this.stopped && this.store.appendTranscript(chatId, { at: this.now(), role, text: line.slice(0, 16_000), turnId: slot.turnId }));
       lines(proc.stdout, 'agent');
@@ -380,9 +400,41 @@ export class WorkspaceHost {
 
   private readonly killedTurns = new Set<string>();
 
+  /** Resolves once the checkout exists (cloned at the volume's first boot); turns wait on it. */
+  checkoutReady: Promise<void> | null = null;
+
+  private async ensureCheckout(): Promise<void> {
+    const { boot, checkoutDir } = this.opts;
+    if (!boot.repo || !needsClone(checkoutDir)) return;
+    let launchId: string | null = null;
+    let outcome = 'failed';
+    try {
+      const launch = await fetchLaunchEnv(this.opts.target, this.opts.machineToken, { workspaceId: boot.workspaceId, chatId: 'setup', harness: 'setup' });
+      launchId = launch.launchId;
+      const proc = this.opts.spawner.spawn({
+        argv: cloneArgv({ repo: boot.repo, branch: boot.branch, checkoutDir, ...(this.opts.gitBase ? { gitBase: this.opts.gitBase } : {}) }),
+        env: { ...(this.opts.baseEnv ?? {}), ...launch.env, GIT_TERMINAL_PROMPT: '0' },
+        // Not the store (0700 sideboard): the agent clones from the volume's root.
+        cwd: dirname(checkoutDir),
+      });
+      createInterface({ input: proc.stderr }).on('line', (line) => !this.stopped && this.store.appendTranscript('setup', { at: this.now(), role: 'system', text: line.slice(0, 2000) }));
+      proc.stdout.resume();
+      outcome = (await proc.exit) === 0 ? 'cloned' : 'failed';
+    } catch (err) {
+      if (!this.stopped) this.store.appendTranscript('setup', { at: this.now(), role: 'system', text: `Could not clone: ${(err as Error).message}` });
+    } finally {
+      if (launchId) this.send({ type: 'launch-ended', launchId });
+    }
+    if (this.stopped) return;
+    this.forward(this.store.commit(() => ({ events: [['row', { setup: outcome, repo: boot.repo, branch: boot.branch || null }]] })));
+  }
+
   /** Revoke reached this machine (§6.3): end every agent process now; running turns end `killed`. */
   async killLaunches(reason: string): Promise<void> {
-    for (const slot of this.running.values()) this.killedTurns.add(slot.turnId);
+    for (const slot of this.running.values()) {
+      this.killedTurns.add(slot.turnId);
+      slot.cancelled = true;
+    }
     await this.opts.spawner.killAll();
     void postAudit(this.opts.target, this.opts.machineToken, [{ event: 'launches-killed', data: { reason, turns: this.running.size } }]).catch(() => {});
   }

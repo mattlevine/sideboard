@@ -228,6 +228,8 @@ export type PhoneControlRequest =
       cowboy?: boolean;
       /** Needs you opens an existing PR checkout instead of making a second one. */
       reuseExisting?: boolean;
+      /** Where: Cloud (self-hosted-cloud.md §9.4): on the cloud host, from the pushed branch. */
+      host?: 'cloud';
     } & PhoneDraft)
   | { op: 'open'; chatId: string }
   | { op: 'archive'; chatId: string }
@@ -310,7 +312,9 @@ export type PhoneControlReply =
   | PhoneProofReply
   | PhoneCloudReply
   | ({ op: 'header'; chatId: string } & PhoneHeader)
-  | { op: 'error'; message: string; chatId?: string };
+  | { op: 'error'; message: string; chatId?: string }
+  /** Where: Cloud: the cloud host made it (§9.4). Older phones ignore it. */
+  | { op: 'cloud-created'; workspaceId: string };
 
 export function encodePhoneControl(payload: PhoneControlRequest | PhoneControlReply): string {
   return PHONE_CONTROL_PREFIX + JSON.stringify(payload);
@@ -544,10 +548,13 @@ function parsePhoneCreate(value: object): PhoneControlRequest | 'invalid' {
     const title = textField(value, 'title').slice(0, 200);
     const cowboy = (value as { cowboy?: unknown }).cowboy === true;
     const reuseExisting = (value as { reuseExisting?: unknown }).reuseExisting === true;
+    const cloud = (value as { host?: unknown }).host === 'cloud';
+    if (cloud && cowboy) return 'invalid';
     return {
       op: 'create',
       where: 'project',
       repoPath,
+      ...(cloud ? { host: 'cloud' as const } : {}),
       ...draft,
       ...(sourceType ? { sourceType } : {}),
       ...(sourceRef ? { sourceRef } : {}),
