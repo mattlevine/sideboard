@@ -39,10 +39,11 @@ Rejected alternatives:
 
 **How it compares with Orca's Cloud VM**, an experimental, per-provider `orca.yaml` recipe plus lifecycle scripts that the person writes. Here the stack is specified once in core, and a provider implements a few primitives (§12).
 
-**Addendum, proposed 2026-12-14** (§17–§19):
+**Addendum, proposed 2026-12-14** (§17–§20):
 - **AI assistants with the Mac off.** The cloud host serves its own MCP connector at its own `m-…` address through the edge, off by default. A child process with no authority does TLS and parsing. The trusted host decides scope and project on every call. Responses have fixed shapes per scope, and no transcripts reach assistants before S4. Consent and destructive actions are signed by the phone over the exact request. A cloud-woken Lead turn gets cloud-only tools (§17, slice S3b).
 - **Information flow.** Each kind of state has one canonical home. The desktop catches up from a hash-chained journal (generation, `seq` and hash cursors, and consistent snapshots), after the log, attestation and audit steps. Every change carries an `opId` with a durable receipt at its owner. Approvals are retried only as the same signature within the same boot and expiry, and are reconciled before saying anything (§18).
 - **The S1 wire contract** (journal, receipts, log kinds, admission, approval payloads, capabilities) is §19.1.
+- **Fork to cloud** (§20, slice S2c, after S2b). The person can fork a local workspace that has a pushed PR into a new cloud workspace on the same PR, usually from the phone while the Mac is off. The fork starts from the PR on GitHub. No local transcript, file or env reaches the cloud host.
 
 **Security in one paragraph** (details in §2):
 - A compromised relay can deny service and see metadata. It cannot receive secrets or act on workspaces.
@@ -119,7 +120,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T12 | A client acts on a stale view: it answers an ask already answered elsewhere, approves an outdated head, or sends to an archived chat | **S2** | The host checks, not the client's freshness. The first valid answer wins, approvals are bound to the head and the boot, and sends to archived chats are refused (§18.4) |
 | T12b | The relay drops, delays or reorders catch-up pages | **S1** | Pages travel inside E2E with per-frame counters, so a gap closes the session. Resume continues from the `(gen, seq, hash)` cursor. **Accepted:** delay, shown as "Last synced" |
 | T12c | An approval made while offline is delivered late, after a host restart, or twice | **S1** | Approvals are bound to the boot and expire after 10 minutes. Only the same signature is retried, and the receipt returns the recorded outcome without running it again (§18.3) |
-| T12d | Mac-local workspace data reaches the cloud host | **S2** | Never sent: local workspaces are not in any cloud operation or in the journal (S2 check 38) |
+| T12d | Mac-local workspace content reaches the cloud host | **S2**; **S2c** (the fork) | Never sent: local workspaces are not in any cloud operation or in the journal (S2 check 38). The one exception is a person-initiated fork request (§20.2). It carries the repo, the PR number or branch, and any instruction the person types, and nothing else (S2c check 2) |
 | T12e | The journal exposes titles, previews and ask headers on the cloud host | **Accepted** | The same trust as the cloud host, which already holds the vault. Transcripts are never in the journal |
 | T12f | A restored host reuses journal sequence numbers, so a client skips or misapplies events | **S1** (R1) | A cursor is `(gen, seq, hash)` over a hash-chained journal. A mismatch means a snapshot. Source event ids are deduplicated and their gaps reconciled (§18.2) |
 | T12g | A lost acknowledgement leads to a duplicate effect, or a false "didn't reach" | **S1** (R2); **S2** | Durable receipts at the effect owner, `op-status` reconciliation, `forwarded` and `unknown` states for external effects, idempotent creates through a Fly label |
@@ -128,6 +129,9 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T12k | The outbox becomes a second credential store | **S1** (R2) | Versioned references only, rebuilt from the vault or the phone's secure storage. No values or value hashes at rest. S1 canary check |
 | T12l | A restored or rewritten audit chain is accepted as a retention gap | **S1** (R1) | A permanent hash spine. A gap needs a spine match. Shorter or diverged chains are an `audit-chain-break`, and the session stays restricted until the person decides |
 | T12j | Archive deletes a transcript that no device kept | **S2** | The volume is deleted only after a device's durable receipt of the chat record |
+| T13 | A cloud fork and its local workspace overwrite each other's commits on the shared PR branch | **S2c** | Neither side force-pushes. A pre-push check refuses a push whose remote head is not an ancestor of the pushed commit. The Mac fast-forwards or rebases before the local agent's next push, and a failed rebase is a Needs you row (§20.4) |
+| T13b | A fork request is forged, replayed or sent by a removed device, or it names a repo outside the cloud's projects | **S2c** | A `fork` operation signed inside E2E by an enrolled device, with a receipt (§19.1 R2). The host checks that the project is enabled for the cloud and launches with that project's keys only |
+| T13c | The PR's title, body, review comments or the fork's commits carry prompt injection into the other side | **Accepted**, as any repo content (adversary 1) | The fork's seed is untrusted input, like a README. Workspace egress, keys and approvals limit the cloud side (S2, S4). The fork's commits reach the local agent only through git and GitHub, as any collaborator's do. The Mac's Lead gets a structured fact only (§17.3) |
 
 ### 2.3 T1 Pairing in detail (S1)
 
@@ -717,6 +721,7 @@ There is one pane with three choices: **Off**, **Sideboard Cloud** (hosted, late
   - Where: This Mac / Cloud in New workspace.
   - `create_workspace host: "cloud"` for the Lead.
   - Cloud as an option in the phone's New workspace.
+  - **Fork to cloud** on a local workspace's row, on the phone and on the desktop, for a workspace with a PR or a pushed branch (§20, S2c).
   - While in preview (until S5), the whole page sits behind Settings → Advanced → Cloud workspaces (preview).
 
 ## 10. Cost on Fly (monthly, USD, one stack per person)
@@ -1048,9 +1053,55 @@ Checklist:
     - **Diverged:** two validly signed ledger copies that differ at one `seq` give the same result as unavailable, with the divergence shown.
     - The losses match §18.5's table.
 38. **Local workspaces stay local, and archive keeps a copy (T12d, T12j).**
-    - A canary in a Mac-local workspace has 0 hits in every frame to the cloud host and on its volume.
+    - A canary in a Mac-local workspace's chat or files has 0 hits in every frame to the cloud host and on its volume. Once S2c lands, the same search also runs after a fork of that workspace. The canary still has 0 hits, and the fork request carries only its allowed fields (§20.2, S2c check 2).
     - Archive with no device online keeps the volume and waits in Needs you. When a device durably acknowledges the chat record, the volume is deleted.
 39. **Create recovery after an ambiguous answer.** A test double makes `create` time out after Fly created the machine. The retry with the same `opId` finds the machine by its Fly label and records `applied`; no second machine exists. When the machine was not created, the retry creates exactly one.
+
+### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
+
+This slice is separate, with its own checklist. S2's checklist does not wait for it, and it is not part of S1.
+
+PRs:
+- **Cloud host:** the `fork` operation (§20.2) on S2b's create-on-an-existing-PR path. It records the owner `phone:<device id>` or `desktop:<device id>`, attribution and the `fork` journal fact.
+- **Workspace image:** the fork seed read from GitHub on the workspace machine (§20.3), and the pre-push check (§20.4).
+- **Phone:** Fork to cloud on a local workspace's cached row, and the fork sheet. The operation goes through the outbox (§18.3).
+- **Desktop:** Fork to cloud on the row, and the "Branch moved by cloud fork" notice. Before a push, the branch is fast-forwarded or rebased, with the pre-push check. A failed rebase raises a Needs you row.
+
+Checklist:
+1. **A fork with the Mac off.** The Mac's processes are stopped, and the phone simulator holds a cached row for local workspace L (repo R, PR N, pushed). The person taps Fork to cloud and types an instruction. Then:
+   - a cloud workspace exists on PR N's head branch, checked out at GitHub's current head SHA;
+   - its first turn's seed holds the PR's title, body, diff, review comments and CI status from GitHub, plus the instruction;
+   - the journal and audit show the operation with `origin: phone` and the owner `phone:<device id>`.
+2. **Only the allowed fields reach the cloud (T12d).** Canaries are placed in L's title, transcript, `.context/`, brief, env, a local-only file, and an unpushed commit's message and content. The person forks from the phone, then again from the desktop.
+   - The canaries have **0 hits** in every frame to the cloud host, its journal, its audit and its volume, and on the fork's machine (the checkout, launch env, seed and transcript).
+   - The fork payload holds exactly `{project, repo, pr | branch, instruction?}`. A request with any other field is refused and audited.
+   - The PR identifiers are present. Attribution is `origin: phone`, and `origin: mac` for the desktop fork.
+   - With the Mac off, the relay capture shows no frame from the Mac.
+3. **Unpushed work does not carry over (B).** L has 2 unpushed commits and an uncommitted change. The sheet shows "last pushed <time>". The fork's checkout equals the PR's head on GitHub, and the unpushed canary has 0 hits there.
+4. **Forks that are refused (B).** Each of these is refused with its reason before any machine is created, and audited:
+   - L has no PR and no pushed branch. The button is disabled: "Push this branch first";
+   - R's project is not enabled for the cloud;
+   - since the phone cached the row, PR N was closed or merged, or the branch was deleted;
+   - the PR's head is in another repository;
+   - the fork would pass S2's caps (S2 check 7).
+5. **That project's keys only.** In the spawn-interception dump of the fork's first launch (S2 check 4), only R's project canaries are present. Another project's canary has 0 hits.
+6. **Preview rules hold until S5.** On a fork, S2 checks 16, 17 and 20 pass: no snapshots, no suspend, and `egress = "full"` refused.
+7. **The notice when the Mac comes back.** With the Mac off, the fork pushes 3 commits. While the Mac stays off, L's checkout, branch and working tree are unchanged. Within 10 s of catch-up, L's row shows "Branch moved by cloud fork (3 commits)", with a link to the fork. L is still unchanged until its agent's next turn or push.
+8. **Fast-forward, and rebase (§20.4).**
+   - L has no local commits and a clean tree. At its agent's next turn, L is fast-forwarded to the remote head before the agent runs.
+   - L has 2 local commits that do not conflict. At the next push, they are rebased onto the remote head, and the push is a fast-forward. The remote holds all 5 commits, and none of the fork's commits changed.
+9. **A rebase that fails (B).** L's 2 local commits conflict with the fork's. The rebase is aborted. L's branch, commits and tree are exactly as before, nothing is pushed, and Needs you shows "Your local commits conflict with the cloud fork" with Resolve here and Push to a new branch. Resolve here starts a person-attributed local turn. Tracked changes that are not committed give the same row, without attempting the rebase.
+10. **Nobody force-overwrites (T13).** Each of these is refused by the pre-push check and audited, and the remote branch is unchanged:
+    - the local agent runs `git push --force` while the remote holds the fork's commits;
+    - the local agent runs `git push --force-with-lease` after a fetch;
+    - the fork's agent force-pushes over a commit the Mac pushed.
+11. **The Lead's digest (T11i, T13c).** After the Mac reconnects:
+    - the Lead's digest has the fork **once**, as `{kind: "fork", chatId, pr}`;
+    - a canary in the instruction text and in the fork's title has 0 hits in the Lead's prompt;
+    - the Lead does not own the fork, and its `adopt_chat` succeeds only in a turn the person started.
+12. **The same tap twice, and two devices (B).**
+    - A retried fork with the same `opId` creates one workspace (S2 check 39).
+    - The phone and the desktop fork the same PR within 1 s. Two forks exist, each with its own receipt and owner. A third tap's sheet lists both, with Open it.
 
 ### S3 The shared broker in the cloud host, with tool policy
 
@@ -1282,9 +1333,9 @@ When the Mac sleeps, that connector is gone. This section puts a connector on th
 ### 17.3 Where the Lead lives when the Mac is off
 
 - **v1 (S3b): there is no cloud Lead.** The Lead stays on the Mac. While the Mac is off, the assistant and the person on the phone coordinate. Every event is journaled (§18.2).
-- **Ownership.** A workspace an assistant creates is owned by its grant (`connector:<grant id>`). A workspace the Mac's Lead creates is owned by that Lead, as a cross-host reference `mac:<device id>/<chat id>`. Assistants never re-parent.
+- **Ownership.** A workspace an assistant creates is owned by its grant (`connector:<grant id>`). A workspace the Mac's Lead creates is owned by that Lead, as a cross-host reference `mac:<device id>/<chat id>`. Assistants never re-parent. A fork (§20) is owned by the person, recorded as the device that sent it: `phone:<device id>`, or `desktop:<device id>` from the desktop. It is never owned by a Lead.
 - **When the Mac comes back: facts, not text, and separate authority (T11i).**
-  - **The Lead's digest gets structured facts only** from the cloud: `{chatId, host: "cloud", kind enum, outcome enum, counts, pr {number, url}, at, origin enum (phone | connector:<grant> | mac)}`. Free text from the cloud is never written into the Lead's prompt as instructions. That covers workspace titles, turn previews, assistant names and ask text. Where the person needs to see text, it is in the UI with a provenance label ("from claude.ai, cloud workspace"). If a digest line must name a workspace, it uses the chat link `sideboard://chat/<id>`, not its title.
+  - **The Lead's digest gets structured facts only** from the cloud: `{chatId, host: "cloud", kind enum, outcome enum, counts, pr {number, url}, at, origin enum (phone | connector:<grant> | mac)}`. Free text from the cloud is never written into the Lead's prompt as instructions. That covers workspace titles, turn previews, assistant names and ask text. Where the person needs to see text, it is in the UI with a provenance label ("from claude.ai, cloud workspace"). If a digest line must name a workspace, it uses the chat link `sideboard://chat/<id>`, not its title. A fork adds one fact, `{kind: "fork", chatId, pr}` (§20.5).
   - **Cloud events never wake the Mac's Lead.** They wake the Lead's **cloud companion**: a separate chat (`<lead id>:cloud`) with its own harness session, which never resumes the Lead's session. Its information boundary is enforced by what it is given, not only by its tools:
     - **Seed:** only the cloud-only coordinator prompt and the companion's own prior cloud turns. Never the Lead's history (`buildSessionSeed` is called on the companion's own messages only).
     - **Inventory:** cloud workspaces only, from the cloud host. Never `listWorkspaces()` of the Mac.
@@ -1292,7 +1343,11 @@ When the Mac sleeps, that connector is gone. This section puts a connector on th
     - **Tools:** the cloud-only orchestrator profile. It can read cloud status, send to and stop cloud workspaces, adopt, and notify the person. It has no local files, repos, workspaces, git or shell.
     - **What it can send to the cloud** is therefore limited to what it learned from the cloud and from the person's messages to the companion itself.
   - **The Mac's Lead learns of cloud events as structured digest facts** (above), at its next turn started by the person or a local event. It sees what the companion did as `origin: companion` facts.
-  - **Local data reaches the cloud** only from the Mac's Lead, in a person-initiated turn under the full profile. Anything local done because of a cloud event needs the person: either their own turn, or their answer to the companion's Needs you row "Act on this Mac because of a cloud event?", which then starts a person-attributed Lead turn.
+  - **Local data reaches the cloud** only from a person-initiated action, in one of two ways:
+    - the Mac's Lead, in a turn the person started, under the full profile;
+    - the person's own **Fork to cloud** tap on the phone or the desktop (§20). It carries only the repo, the PR number or branch, and the instruction the person types. A phone tap counts as person-initiated, the same as the Lead turn.
+
+    Anything local done because of a cloud event needs the person: either their own turn, or their answer to the companion's Needs you row "Act on this Mac because of a cloud event?", which then starts a person-attributed Lead turn.
 - **Adoption** (`adopt_chat {chatId, expectedOwner}`) is a compare-and-set on the workspace host: it succeeds only if the owner still equals `expectedOwner`, and it is audited. Two Leads cannot both win. An assistant-owned workspace can be adopted. Another Lead's cannot.
 - **Later, after go-live: a cloud Lead**, with one Lead lease per person held on the cloud host and a handoff digest when the Mac returns. Not part of S3b.
 
@@ -1370,7 +1425,7 @@ If one connector should also reach local workspaces while the Mac is awake, the 
 
 | State | Canonical home | Cloud host holds | Desktop holds | While the desktop is offline | If the cloud host dies |
 |---|---|---|---|---|---|
-| **Mac-local workspaces** (all of their state) | The Mac | **Nothing**. Never sent. | Canonical | Unchanged; offline with the Mac | Unaffected |
+| **Mac-local workspaces** (all of their state) | The Mac | **Nothing** of their content. Never sent. The one exception is a person's fork request: the repo and the PR number or branch (§20.2) | Canonical | Unchanged; offline with the Mac | Unaffected |
 | **Cloud workspace status** (turn state, machine state) | The workspace host (turns); Fly (machine state) | The aggregated row: canonical for the board, rebuilt from both | Cached row | The phone and assistants read it from the cloud host | Rebuilt by `deploy --recover` (§18.5) from Fly's machine list and each workspace host |
 | **Transcripts** | The workspace volume (the workspace host's store) | Nothing at rest; passes pages through | Cached pages of chats it opened; the archived copy on archive, **received durably before the volume is deleted** (§18.5) | The phone fetches pages through the cloud host | Safe on workspace volumes |
 | **Needs you items** (asks, merge and outbound drafts, consent cards) | The workspace host for workspace items; the cloud host for its own (consent, approvals of the stack) | Every item's header and state, so stopped workspaces still show | Cached items | The phone answers; the item resolves on the host | Workspace items survive on volumes; the cloud host's own pending cards are lost and re-raised |
@@ -1522,7 +1577,7 @@ Every conflict is decided by the host that owns the effect, with a compare-and-s
 
 ### 18.6 Mac-local workspaces stay separate
 
-Local workspaces live only on the Mac. They are never in any frame to the cloud host, in its journal, or on its volume (T12d). The Mac's Lead may send local content to a cloud workspace only in a person-initiated turn (§17.3).
+Local workspaces live only on the Mac. Their content is never in any frame to the cloud host, in its journal, or on its volume (T12d). That content is the transcript, files, `.context/`, the brief, env and unpushed commits. The one exception is a person-initiated fork request (§20.2). It carries the repo, the PR number or branch, and the instruction the person types. The Mac's Lead may send local content to a cloud workspace only in a person-initiated turn (§17.3).
 
 ### 18.7 Size and bandwidth over the relay
 
@@ -1719,6 +1774,7 @@ These are the shapes S1 implements now. The phone ships the shared client librar
 - **The connector child, its launcher, IPC, ACME and the cloud tool shapes:** S3b.
 - **Workspace journal events and source-event reconciliation, the desktop's catch-up UI, archive's durable copy, and conflict compare-and-sets on the workspace host:** S2.
 - **Lock closing the tunnel and revoking grants:** S3b.
+- **Fork to cloud (§20):** S2c. A fork is an operation of a new kind under R2's envelope. Later slices add kinds, not shapes, so S1 changes nothing.
 
 ### 19.3 Cost
 
@@ -1727,3 +1783,87 @@ These are the shapes S1 implements now. The phone ships the shared client librar
 - **Journal and receipts:** inside the 1 GB host volume.
 - **Traffic:** about $0.02 a month.
 - **Delta:** $0 to $1.50 per person a month. One person comes to $9.69 idle and $17.66 active with the 512 MB host.
+
+## 20. Fork to cloud
+
+**Status: proposed 2026-12-14. The person approved the design in chat that day.** Owner slice: **S2c**, after S2b (§16). It is not part of S1 and changes no S1 contract text (§19.1).
+
+A local workspace with a PR can be **forked** into a new cloud workspace on the same PR. The fork does not continue the local chat. The cloud agent knows nothing of the Mac's history except the PR itself. This is Sideboard's version of Cursor's local-to-cloud hand-off and Claude Code's teleport, but as a fork that only the PR seeds.
+
+### 20.1 What the person does
+
+- **Fork to cloud** is on the local workspace's row, on the phone or the desktop. It is meant for when the Mac is going offline, or is already offline.
+- The phone uses its **cached row**: the repo, and the PR number or branch. It already holds these from when the Mac was online, so the Mac doesn't need to be reachable.
+- **The fork sheet** shows:
+  - the repo and PR;
+  - "last pushed <time>", from the cached row;
+  - "Only pushed work is in the fork";
+  - an optional instruction field;
+  - any cloud workspace already open on that PR, with Open it.
+
+### 20.2 The request
+
+- **The phone or desktop sends the request to the cloud host.** On the phone's path, the Mac sends nothing.
+- **It is an operation** of kind `fork` under §19.1 R2's envelope, with `target: host` and `principal` the device key id. It is signed inside E2E and goes through the outbox (§18.3).
+- **The payload has exactly these fields:** `{project, repo, pr | branch, instruction?}`.
+  - `project` and `repo` name a project enabled for the cloud.
+  - `pr` is the PR number. `branch` is used only when the row has a pushed branch and no PR.
+  - `instruction` is text the person typed into the sheet.
+  - Any other field is refused. The local chat id, title, brief and paths are never sent. The Mac matches the fork to its local workspace itself (§20.4).
+- **Admission and caps** are those of a `create` (§19.1 R4, S2 check 7), and the receipt makes a retry create one workspace (S2 check 39).
+
+### 20.3 What the cloud agent starts from
+
+- **The checkout:** the PR's head branch, cloned from GitHub at its current head. That head can be newer than the phone's cached row.
+- **The seed** comes from GitHub, and only from GitHub: the PR's title, body, diff, review comments and CI status, followed by the person's instruction.
+  - The workspace machine reads it with the project's GitHub credential. The cloud host stores none of it (T9).
+  - The patch is capped at 200 KB. The full file list is always included, with a note to read the rest with `git diff`.
+  - This text is untrusted input, like a README (T13c).
+- **What it does not get:** the local transcript, `.context/`, the brief, env, unpushed commits or uncommitted changes.
+- **Keys:** only what the project allows, through the normal launch env (§2.5). Until S5, preview rules apply (§15 decision 5).
+- **The title** is the PR's title from GitHub (`prTitle`), not the local workspace's title.
+
+### 20.4 One branch, two writers
+
+Both the fork and the local workspace push to the same PR branch.
+
+- **While the Mac is off,** the local workspace is not modified.
+- **When the Mac reconnects:**
+  - it takes the `fork` fact and the cloud row's repo and branch from catch-up (§18.3);
+  - it fetches, and matches the fork to any local workspace on that repo and branch;
+  - that workspace's row shows **"Branch moved by cloud fork (N commits)"** with a link to the fork. N counts the remote's commits that the local branch lacks.
+- **Before the local agent's next push,** Sideboard brings the branch up to date:
+  - **No local commits, clean tree:** Sideboard fast-forwards at the start of the agent's next turn, so the agent doesn't work on a stale head.
+  - **Local commits:** at the next push, Sideboard rebases them onto the remote head. Rebase is the recommended choice because those commits are unpushed, so rewriting them loses nothing, and the PR's history stays linear. Pushed commits are never rewritten.
+- **The conflict case:** the local workspace has unpushed commits, and the remote moved.
+  - If the rebase fails, it is aborted, and the branch, commits and tree stay exactly as they were. Nothing is pushed.
+  - Needs you shows "Your local commits conflict with the cloud fork", with two actions. **Resolve here** starts a person-attributed local turn on the rebase. **Push to a new branch** pushes the local commits to `<branch>-local` for the person to compare.
+  - Tracked changes that are not committed give the same row, without attempting the rebase.
+- **No force-overwrite, in either direction.** Each workspace (local and cloud) has a `pre-push` check. It refuses any push where the remote's current head is not an ancestor of the commit being pushed. That covers `--force`, and `--force-with-lease` after a fetch. The refusal is audited and tells the agent to wait for the update.
+
+### 20.5 Ownership, attribution and the Lead
+
+- **The person owns the fork**, recorded as the device that sent it: `phone:<device id>`, or `desktop:<device id>` (§17.3). The Mac's Lead does not own it, and adopts it with `adopt_chat` only in a turn the person started.
+- **Attribution:** `origin: phone`, or `origin: mac` from the desktop, in the journal and the audit.
+- **The Lead's digest** gets one structured fact, `{kind: "fork", chatId, pr}`, with no title or instruction text (§17.3).
+
+### 20.6 Limits
+
+- **Only pushed work carries over.** The sheet says when the branch was last pushed.
+- **A local workspace with no PR and no pushed branch can't fork.** The button is disabled: "Push this branch first".
+- **The PR's head must be in the project's repo.** A PR from another repository can't fork in v1.
+- **The project must be enabled for the cloud.** The fork gets only that project's allowed keys.
+- **Preview rules** apply until S5: cloud-only keys, no snapshots, no suspend.
+
+### 20.7 Dependencies
+
+- S2b's `create_workspace` on the cloud accepting an existing PR or branch, which S2b needs anyway. The response shape stays `{id, status}` (§17.2).
+- The phone's row action and fork sheet, sent through the outbox.
+- The Mac's "Branch moved by cloud fork" notice, update-before-push, and the pre-push check.
+
+### 20.8 Security
+
+- **§17.3 extended:** a phone tap is person-initiated, as a Lead turn the person started is. It carries identifiers only.
+- **T12d and §18.6 amended:** local workspace content never reaches the cloud host. The one exception is the fork request's repo and PR or branch identifiers, and the instruction the person typed.
+- **New rows T13–T13c** (§2.2): overwriting each other's commits, forged or out-of-project requests, and prompt injection through PR text and commits.
+- **Checks:** S2 check 38 (reworded) and S2c checks 1–12.
