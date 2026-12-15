@@ -144,12 +144,14 @@ describe('the phone’s mcp-write asks', { timeout: 40_000 }, () => {
     await until(() => e.a.machine.host.connected, 5000, 'workspace A connected');
     expect((await workspaceOp(mac, 'ws_alpha001', 'send', { chatId: 'turn', text: 'a normal turn' })).view).toBe('applied');
     await until(() => stack.host.journal.after(0).some((j) => j.id.startsWith('ws_alpha001:')), 10_000, 'workspace events journaled');
-    // Both clients catch up past those entries and keep their sessions.
+    // Both clients catch up past those entries and keep their sessions (the turn may still be journaling more).
+    const lastWorkspaceEntry = Math.max(...stack.host.journal.after(0).filter((j) => j.id.startsWith('ws_alpha001:')).map((j) => j.seq));
     await feed.refreshNow();
     await desktop.tick();
     expect(phone.role).not.toBeNull();
     expect(mac.role).not.toBeNull();
-    expect(phone.state.cursor?.seq).toBe(stack.host.journal.head?.seq);
+    expect(phone.state.cursor!.seq).toBeGreaterThanOrEqual(lastWorkspaceEntry);
+    expect(mac.state.cursor!.seq).toBeGreaterThanOrEqual(lastWorkspaceEntry);
 
     // Then a destructive call is held: its card reaches both.
     const a = await launchIn('a');
