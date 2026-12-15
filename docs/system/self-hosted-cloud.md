@@ -1222,10 +1222,10 @@ The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wi
   2. It resolves the cloud host's address, then installs the ruleset (`nftables.ts`) before anything else runs. It replaces only `table inet sideboard`, so other tables (Docker's DNS NAT in the e2e) stay, and none of them can loosen a drop here.
      - **IPv6 neighbor discovery passes, and nothing else of ICMPv6 (decided 2026-12-15).** Fly's 6PN is IPv6: without ND the neighbor cache expires about two minutes after boot and the machine loses its private network (§16, "S2 on the Fly fixture", failure 1).
        - In: router advertisements (only from a link-local source), neighbor solicitations and advertisements.
-       - Out: router solicitations, neighbor solicitations and advertisements.
+       - Out: router solicitations, neighbor solicitations and advertisements, only to `fe80::/10` and `ff02::/16`. That covers solicited-node and all-routers multicast, and unicast probes and answers to a link-local neighbor. Fly's is its router, `fe80::1` (review of #609).
        - Each needs hop limit 255. RFC 4861 requires it, and no routed packet can carry it, so every accepted packet is from or to this link.
        - These are types 133–136, for every uid, ahead of the drops. Redirects (137), echo and every other type stay dropped, and no port opens.
-       - `e2e/workspace-ipv6-e2e.test.ts` checks it on an IPv6 Docker network, through a stale entry and its unicast re-probe.
+       - `e2e/workspace-ipv6-e2e.test.ts` checks it on an IPv6 Docker network. The host stand-in is reached at its link-local address, as on Fly, through a stale entry and its unicast re-probe. A root raw-socket solicitation to the stand-in's global address is refused, and one to its link-local address is answered.
   3. It points `/etc/resolv.conf` at the stub.
   4. It sets `/.fly/api` to 0600 root, and starts every service in a mount namespace (`unshare --mount`) where `/.fly` is an empty tmpfs.
   5. It writes the taint marker (`/work/.sideboard/taint`, root-owned; in preview every volume is tainted at its first boot) and reports it in `/run/sideboard/taint-state`.
@@ -1319,6 +1319,11 @@ What the S2 review changed:
   - So the pool asks for `FLY_EVENTS_LIMIT` (50). A month's time is the latest checkpoint's time, when that checkpoint is in this month, plus the started time in the events after it (`pool-meter.ts` `meteredMs`). It is never a sum over whatever history is still visible, which would undercount a busy month.
   - Each metering pass checkpoints the finished run, so the events after a checkpoint are one run's: far fewer than 50.
   - A machine that makes more than 50 events between passes, a crash loop for instance, has a gap. A gap withholds every lease until it closes, which fails closed.
+  - **One millisecond can hold a stop and a restart, and is never undercounted** (`orderEvents`, review of #609).
+    - The meter orders the whole window. Ties keep Fly's list order.
+    - A millisecond holding both a start and a stop ends running when any of these says so: Fly's list, the events' ids (ULIDs), or the state before it. A running machine is stopped before it starts again; a state outside the window counts as running; a `created` event means it was not running.
+    - Usage, the checkpoint split, the last stop and the machine's latest state all use that order.
+- **A destroyed machine never counts again** (`MachineStates`, review of #609). A Fly answer in flight when the pool destroyed a machine, an events read, a list or a get, cannot set its state back. Fly never reuses a machine id.
 - **Usage in the ledger is bounded.** The ledger gets one checkpoint per finished run of a machine (`{m, at, ms, month}`), and one roll-up per month. Nothing is appended while nothing changes or a machine runs.
   - Measured (one machine, 8 h a day, 30 days): **30 entries, about 10 KB a month**, or about 0.5% of the relay's 2 MiB per-host cap.
   - More starts per day grow it linearly: one checkpoint per stop.
@@ -1436,7 +1441,7 @@ What the S2 stack review of S2d changed. Each change has a regression test that 
 S2's "partial (needs Fly)" rows, run for real on the disposable fixture (`scripts/cloud-sec/fly-fixture.sh`, its checks in `fly-fixture-checks.mjs`). The person approved a short run on their Fly account. The per-row results are in `scripts/cloud-sec/s2-checks.mjs` (`FLY_RESULTS`), which the S2 table prints.
 
 **How it ran.**
-- **Where:** five runs in `sjc`, in the org `personal` (see the fixture's org rule above). Each run's `down` was verified, leaving no `sbfx-` app.
+- **Where:** seven runs in `sjc`, in the org `personal` (see the fixture's org rule above). Each run's `down` was verified, leaving no `sbfx-` app.
 - **The stack:**
   - `<stack>-host` and `<stack>-workspaces` on their own custom network, and a probe app on the org's default network.
   - The host runs core's cloud host, pool and 8791 router from this commit (`testing/fly-fixture-host.ts`). A loopback relay and an in-process owner approve it with canary keys only, and its only Fly secret is the workspaces-app deploy token.
@@ -1453,6 +1458,15 @@ S2's "partial (needs Fly)" rows, run for real on the disposable fixture (`script
 - **Run 5 (#609) ran the product with all three fixes, and no stand-ins**: they are removed from the fixture.
   - Checks 9 and 2 were judged after workspace A had been up 182 s and 397 s, past the point where run 1 lost the network.
   - The run took 12 minutes; run 1's workspaces had stopped themselves after about 5.
+- **Runs 6 and 7 (review of #609)** used the stricter product: outbound ND only to `fe80::/10` and `ff02::/16`, no slot back from a stale events read, and same-millisecond events rounded up.
+  - Both passed checks 2 and 9: run 7 at 244 s and 181 s of uptime, run 6 at 237 s and 182 s.
+  - **What ND Fly needs, on the wire** (run 7, workspace B at 184 s, 90 s capture on `eth0`):
+    - 3 NS in from `fe80::1` to B's `fdaa:` address, the router's reachability probes;
+    - 3 NA out to `fe80::1`;
+    - 1 RS out to `ff02::2`.
+    - The kernel logged no ICMPv6 drop, so nothing else was needed.
+  - Run 6's capture failed: check 16's wake reset `/tmp`. The fixture now reinstalls its probes first.
+  - **Check 16 in run 7:** every condition held (no backups, retention 1, empty snapshot lists, every idle stop stopped). One of its four wakes came back refused in 95 ms with no cap refusal audited, most likely Fly refusing a start while the machine was still stopping. Runs 5 and 6, on the same pool code, woke 4 of 4. The host's log went with the teardown, so the cause is not confirmed.
 
 | S2 check | On Fly | Evidence |
 |---|---|---|
@@ -1476,7 +1490,7 @@ S2's "partial (needs Fly)" rows, run for real on the disposable fixture (`script
    - Once the neighbor cache expires, the machine has no private network. The control channel stalls, so leases stop and the lease watchdog stops the machine. DNS to `fdaa::3` fails, so egress fails too.
    - The Docker e2e could not see this: it runs on IPv4, and ARP never passes through `inet` tables.
    - Fails checks 2 and 9; every real workspace on Fly.
-   - **Fixed:** RS, RA, NS and NA only (types 133–136; not redirect), with hop limit 255, and RA only from a link-local source (§16, "S2a, as built", the supervisor's step 2). On an IPv6 Docker network the old ruleset fails the same way (`EHOSTUNREACH`); the new one passes. On run 5 a workspace up 182 s had logged no ICMPv6 drop.
+   - **Fixed:** RS, RA, NS and NA only (types 133–136; not redirect), with hop limit 255, and RA only from a link-local source (§16, "S2a, as built", the supervisor's step 2). On an IPv6 Docker network the old ruleset fails the same way (`EHOSTUNREACH`); the new one passes. On run 5 a workspace up 182 s had logged no ICMPv6 drop. After review, outbound ND goes only to `fe80::/10` and `ff02::/16`. Run 7 confirmed that is all Fly uses: NS in from `fe80::1`, NA out to it, RS to `ff02::2`.
 2. **The pool cannot read Fly's machine events** (`fly/fly-http.ts` `machineEvents`).
    - It asks for `?limit=1000`. Fly answers `400 invalid_argument: … Limit: value must be inside range (0, 50]`.
    - Every metering pass therefore leaves every machine unreconciled. The host audits `usage-unreconciled` and then `lease-withheld` for each machine, and every workspace stops itself when its first lease grace ends, about 5 minutes after boot, whatever it is doing.
@@ -1493,7 +1507,7 @@ S2's "partial (needs Fly)" rows, run for real on the disposable fixture (`script
 - Fly takes no snapshot of a volume no machine has mounted.
 - On a workspace, `/.fly/api` gives even root no answer once boot is over (check 17, run 5). Nothing in the product calls it: the lease watchdog stops the machine by exiting.
 
-**Cost.** Runs 2–4 counted 0.71 cents at Fly's list prices, from Fly's own machine events and volume lifetimes (`fly-fixture/cost.mjs`). Run 1's count read no events (the first version of the counter hit failure 2's limit) and ran about as long as run 3. The two one-minute socket probes add almost nothing. Run 5: 0.49 cents (6 machines, 6 volumes). Run 5's snapshot step left two more canary-free on-demand snapshots of empty 1 GB volumes, which expire under their retention (1 and 5 days). Total: about 1.5 cents; Fly's invoice is authoritative.
+**Cost.** Runs 2–4 counted 0.71 cents at Fly's list prices, from Fly's own machine events and volume lifetimes (`fly-fixture/cost.mjs`). Run 1's count read no events (the first version of the counter hit failure 2's limit) and ran about as long as run 3. The two one-minute socket probes add almost nothing. Run 5: 0.49 cents (6 machines, 6 volumes); runs 6 and 7: 0.48 cents each. Run 5's snapshot step left two more canary-free on-demand snapshots of empty 1 GB volumes, which expire under their retention (1 and 5 days). Each run's snapshot step leaves two such snapshots. Total: about 2.5 cents; Fly's invoice is authoritative.
 
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
