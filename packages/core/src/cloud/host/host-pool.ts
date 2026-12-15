@@ -8,7 +8,7 @@ import type { CloudHost } from './cloud-host.js';
 import { createOnce, type CreateResult } from './pool-create.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
-import { isStopEvent, meteredMs, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
+import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
 import { raiseCard, resolveCard } from './host-journal-ops.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -68,7 +68,7 @@ export { startedMs };
 
 export class WorkspacePoolManager {
   private readonly reservations = new Map<string, Reservation>();
-  private readonly states = new Map<string, FlyMachineState>();
+  private readonly states = new MachineStates();
   private readonly usageMs = new Map<string, number>();
   private unreconciled = new Set<string>();
   private budgetStopped: number | null = null;
@@ -138,7 +138,7 @@ export class WorkspacePoolManager {
     await this.fly.destroyMachine(this.config.app, machineId).catch((err: unknown) => {
       if (!(err instanceof FlyHttpError && err.status === 404)) throw err;
     });
-    this.states.delete(machineId);
+    this.states.destroyed(machineId);
     this.release(machineId);
   }
 
@@ -403,10 +403,11 @@ export class WorkspacePoolManager {
       }
       this.usageMs.set(row.machineId, ms);
       // Fly's newest event is the machine's state, unless an admitted start is still in flight.
-      const latest = [...events].sort((a, b) => b.timestamp - a.timestamp)[0];
+      const ordered = orderEvents(events);
+      const latest = ordered.at(-1);
       if (latest && !this.reservations.has(row.machineId)) this.states.set(row.machineId, latest.status as FlyMachineState);
       // One checkpoint per finished run: its last stop, and the month's started time up to it.
-      const lastStop = events.filter(isStopEvent).sort((a, b) => b.timestamp - a.timestamp)[0];
+      const lastStop = ordered[lastIndex(ordered, isStopEvent)];
       if (lastStop && (!cp || lastStop.timestamp > cp.at)) {
         const month = monthStart(lastStop.timestamp);
         this.host.appendLedger('usage', { m: row.machineId, at: lastStop.timestamp, ms: Math.round(meteredMs(events, cp, month, lastStop.timestamp) ?? 0), month });

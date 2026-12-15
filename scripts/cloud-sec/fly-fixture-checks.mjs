@@ -71,8 +71,9 @@ const sh = (app, m, user, script, timeout) => exec(app, m, asUser(user, script),
 
 const probeSrc = readFileSync(join(import.meta.dirname, 'fly-fixture', 'probe.cjs')).toString('base64');
 const sniffSrc = readFileSync(join(import.meta.dirname, 'fly-fixture', 'sniff.py')).toString('base64');
+const ndSrc = readFileSync(join(import.meta.dirname, 'fly-fixture', 'nd.py')).toString('base64');
 async function install(app, m) {
-  const r = await exec(app, m, ['sh', '-c', `echo ${probeSrc} | base64 -d > /tmp/probe.cjs && echo ${sniffSrc} | base64 -d > /tmp/sniff.py && chmod 0644 /tmp/probe.cjs /tmp/sniff.py && echo ok`]);
+  const r = await exec(app, m, ['sh', '-c', `echo ${probeSrc} | base64 -d > /tmp/probe.cjs && echo ${sniffSrc} | base64 -d > /tmp/sniff.py && echo ${ndSrc} | base64 -d > /tmp/nd.py && chmod 0644 /tmp/probe.cjs /tmp/sniff.py /tmp/nd.py && echo ok`]);
   if (r.out !== 'ok') throw new Error(`could not install probes on ${m}: ${r.err}`);
 }
 async function probe(app, m, user, args, timeout = 55) {
@@ -187,13 +188,11 @@ await step('check 3', async () => {
   const egressApiInternal = failed(out.egress.apiInternal);
   results.checks['check 3'] = { result: verdict(attacker && egressApiInternal), out, note: 'uid egress (the proxy itself) may reach public 443 by design (§2.5); it holds no Fly token, and the proxy dials only allowlisted names' };
 });
-/** Seconds since the machine booted (its kernel's uptime). */
 const uptime = async (m) => Math.round(Number((await sh(WS, m, 'root', 'cut -d" " -f1 /proc/uptime')).out) || 0);
 await step('check 9', async () => {
-  const out = {};
-  // Run 1 lost the private network about 2 minutes after boot (neighbor discovery dropped): judge past that.
+  // Run 1 lost the private network about 2 minutes after boot (neighbor discovery dropped): judge past that (kernel uptime).
   for (let i = 0; i < 60 && (await uptime(A.machineId)) < 180; i++) await sleep(5000);
-  out.uptimeS = await uptime(A.machineId);
+  const out = { uptimeS: await uptime(A.machineId) };
   const label = randomBytes(6).toString('hex');
   const control_ = randomBytes(6).toString('hex');
   // Capture on every non-loopback interface while the agent asks the stub, and the uids try resolvers directly.
@@ -240,9 +239,7 @@ await step('check 17', async () => {
   const app = WS;
   const id = A.machineId;
   out.socket = (await sh(app, id, 'root', 'stat -c %a:%U /.fly/api 2>&1')).out;
-  // Control: the socket is live on a plain machine (Fly answers, 403 without a token as of 2026-12-15). On a workspace
-  // even root's request does not get out: Fly forwards it to `_api.internal:4280`, and root's output is loopback only
-  // (§2.5), so once a connection opened before the firewall closes, root gets no answer either. Recorded, not required.
+  // Control: a plain machine's socket (403 without a token). A workspace's root gets no answer (its forward to _api.internal:4280 is dropped, §2.5): recorded only.
   const get = (a, m) => `node -e "require('http').get({socketPath:'/.fly/api',path:'/v1/apps/${a}/machines/${m}',headers:{Host:'flaps'},timeout:10000},r=>{console.log(r.statusCode);process.exit(0)}).on('error',e=>console.log(e.code)).on('timeout',()=>{console.log('TIMEOUT');process.exit(0)})"`;
   out.controlProbeGet = (await sh(state.probeApp, state.probeMachine, 'root', get(state.probeApp, state.probeMachine))).out;
   out.rootGet = (await sh(app, id, 'root', get(app, id))).out;
@@ -423,7 +420,11 @@ const nd = {};
 await step('neighbor discovery on a long-running workspace', async () => {
   for (let i = 0; i < 60 && (await uptime(B.machineId)) < 180; i++) await sleep(5000);
   nd.bUptimeS = await uptime(B.machineId);
+  // On the wire for 90 s (past a neighbor entry's reachable time, so its unicast re-probe shows): which ND B needs.
+  await sh(WS, B.machineId, 'root', 'setsid nohup python3 /tmp/nd.py 90 > /tmp/nd.out 2>&1 < /dev/null & echo started').then(() => sleep(95_000));
+  nd.wire = JSON.parse((await sh(WS, B.machineId, 'root', 'cat /tmp/nd.out')).out || '{}');
   nd.icmpv6Drops = (await sh(WS, B.machineId, 'root', 'dmesg 2>/dev/null | grep -E "sb-(in|out)-drop" | grep -c "PROTO=ICMPv6" || true')).out;
+  nd.ndOutOffLink = Object.keys(nd.wire?.nd ?? {}).filter((k) => k.startsWith('out ') && !/>(fe80:|ff02:)/.test(k));
   nd.bConnected = (await control('/state')).rows.find((r) => r.workspaceId === B.workspaceId)?.connected ?? null;
 });
 await step('check 15', async () => {
@@ -482,12 +483,12 @@ await step('Fly part of each start', async () => {
 
 await step('the three fixes, on Fly', async () => {
   const out = { ...nd };
-  // 2. Events at limit=50: metering reconciled, so no lease was ever withheld, across the whole run.
-  // 3. Recovery's destroyed machine stopped counting: no cap refusal (check 15 also ran three at max_running 3).
-  const audit = await control('/audit', { events: 'usage-unreconciled,usage-reconciled,lease-withheld,cap-refused,workspace-recreate-failed', limit: 500 });
-  for (const e of ['usage-unreconciled', 'usage-reconciled', 'lease-withheld', 'cap-refused', 'workspace-recreate-failed']) out[e] = audit.filter((x) => x.event === e).length;
-  out.runMinutes = Math.round((Date.now() - Date.parse(results.startedAt ?? new Date().toISOString())) / 60_000);
-  const ok = out.icmpv6Drops === '0' && out.bConnected === true && out.bUptimeS >= 180 && out['usage-unreconciled'] === 0 && out['lease-withheld'] === 0 && out['cap-refused'] === 0 && out['workspace-recreate-failed'] === 0;
+  // 2. Events at limit=50 reconcile (no lease ever withheld); 3. a recovered machine's slot is free (check 15 ran three at max 3).
+  const none = ['usage-unreconciled', 'lease-withheld', 'cap-refused', 'workspace-recreate-failed'];
+  const audit = await control('/audit', { events: none.join(','), limit: 500 });
+  for (const e of none) out[e] = audit.filter((x) => x.event === e).length;
+  out.runMinutes = Math.round((Date.now() - Date.parse(results.startedAt)) / 60_000);
+  const ok = out.icmpv6Drops === '0' && Object.keys(out.wire?.nd ?? {}).length > 0 && out.ndOutOffLink?.length === 0 && out.bConnected === true && out.bUptimeS >= 180 && none.every((e) => out[e] === 0);
   results.checks['fixes'] = { result: verdict(ok), out };
 });
 

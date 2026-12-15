@@ -29,7 +29,8 @@ export type WorkspaceMachineSpec = {
   env: Record<string, string>;
 };
 
-export type MachineEvent = { type: string; status: string; timestamp: number };
+/** `id` is Fly's event id (a ULID), when Fly gave one. */
+export type MachineEvent = { type: string; status: string; timestamp: number; id?: string };
 
 /**
  * The most events Fly's `GET …/machines/{id}/events?limit=` serves: it

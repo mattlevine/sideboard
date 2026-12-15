@@ -50,6 +50,8 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
   createTimesOut: { created: boolean } | null = null;
   /** Tests: machines Fly holds in `starting`. */
   readonly holdStarting = new Set<string>();
+  /** Tests: an events read for this machine is answered as of the call, but only once this settles (a slow response). */
+  readonly holdEvents = new Map<string, Promise<void>>();
   /** Tests: machines whose event history is hidden (null) or has a gap. */
   readonly hideEvents = new Set<string>();
   /** Tests: every workspace machine create takes this long (concurrent creates overlap). */
@@ -193,7 +195,9 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
     if (!Number.isInteger(limit) || limit <= 0 || limit > FLY_EVENTS_LIMIT) throw new FlyHttpError(400, `Fly: Limit: value must be inside range (0, ${FLY_EVENTS_LIMIT}]`);
     if (this.hideEvents.has(id)) throw new FlyHttpError(404, 'Fly: no events');
     // Fly returns the newest `limit`, newest first.
-    return [...(this.events.get(id) ?? [])].reverse().slice(0, limit);
+    const answer = [...(this.events.get(id) ?? [])].reverse().slice(0, limit);
+    await this.holdEvents.get(id);
+    return answer;
   }
 
   async replaceMachineFiles(app: string, id: string, files: WorkspaceMachineSpec['files']): Promise<void> {

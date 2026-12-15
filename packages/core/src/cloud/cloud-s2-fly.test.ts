@@ -29,7 +29,9 @@ describe('1. the workspace firewall passes IPv6 neighbor discovery, and nothing 
     const output = chain('output');
     expect(input).toContain('ip6 saddr fe80::/10 ip6 hoplimit 255 icmpv6 type nd-router-advert accept');
     expect(input).toContain('ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept');
-    expect(output).toContain('ip6 hoplimit 255 icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept');
+    expect(output).toContain('ip6 daddr { fe80::/10, ff02::/16 } ip6 hoplimit 255 icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept');
+    // Out, only to the link: every outbound ND rule names link-local and link-scope multicast destinations, nothing else.
+    for (const r of output.filter((l) => l.includes('icmpv6'))) expect(r).toMatch(/^ip6 daddr \{ fe80::\/10, ff02::\/16 \} /);
     const before = (lines: string[], rule: string) => lines.indexOf(rule) < lines.findIndex((l) => l.includes('log prefix') && !l.includes('skuid'));
     for (const r of ND_IN) expect(before(input, r.trim())).toBe(true);
     for (const r of ND_OUT) expect(before(output, r.trim())).toBe(true);
@@ -81,10 +83,54 @@ describe('2. machine events are read 50 at a time, as Fly serves them (S2 checks
       { type: 'start', status: 'started', timestamp: t - 60_000 },
     ];
     expect(meteredMs(events, cp, month, t + 120_000)).toBe(60_000 + 120_000);
-    // Started then stopped in that millisecond: nothing after the checkpoint.
-    expect(meteredMs([events[1]!, events[0]!, events[2]!], cp, month, t + 120_000)).toBe(60_000);
+    // A stopped machine that started and stopped in one millisecond (a crash on boot): nothing after the checkpoint.
+    const crash = [
+      { type: 'exit', status: 'stopped', timestamp: t },
+      { type: 'start', status: 'started', timestamp: t },
+      { type: 'exit', status: 'stopped', timestamp: t - 60_000 },
+      { type: 'start', status: 'started', timestamp: t - 120_000 },
+    ];
+    expect(meteredMs(crash, cp, month, t + 120_000)).toBe(60_000);
     // Only the start is left: the window may have lost events of that millisecond.
     expect(meteredMs([events[0]!], cp, month, t + 120_000)).toBeNull();
+  });
+
+  it('a stop and a restart in one millisecond never undercount, whichever order Fly lists them in (review of #609)', () => {
+    const t0 = Date.UTC(2026, 11, 10, 12);
+    const month = Date.UTC(2026, 11, 1);
+    const min = 60_000;
+    const created = { type: 'launch', status: 'created', timestamp: t0 };
+    const started = { type: 'start', status: 'started', timestamp: t0 };
+    const stop10 = { type: 'exit', status: 'stopped', timestamp: t0 + 10 * min };
+    const start10 = { type: 'start', status: 'started', timestamp: t0 + 10 * min };
+    // A 60-minute run with a restart at minute 10, listed either way round: 60 minutes, not 10.
+    expect(meteredMs([start10, stop10, started, created], undefined, month, t0 + 60 * min)).toBe(60 * min);
+    expect(meteredMs([stop10, start10, started, created], undefined, month, t0 + 60 * min)).toBe(60 * min);
+    // Fly's ids order that millisecond the other way from its list: round up.
+    const stopped = { type: 'exit', status: 'stopped', timestamp: t0 + 5 * min };
+    const tieStart = { type: 'start', status: 'started', timestamp: t0 + 10 * min, id: '01M9XRE0000000000000000002' };
+    const tieStop = { type: 'exit', status: 'stopped', timestamp: t0 + 10 * min, id: '01M9XRE0000000000000000001' };
+    expect(meteredMs([tieStop, tieStart, stopped, started, created], undefined, month, t0 + 60 * min)).toBe(5 * min + 50 * min);
+    // Agreeing ids and list, on a stopped machine: started and stopped in that millisecond, so it stays stopped.
+    expect(meteredMs([{ ...tieStop, id: '2' }, { ...tieStart, id: '1' }, stopped, started, created], undefined, month, t0 + 60 * min)).toBe(5 * min);
+  });
+
+  it('a stop and a restart in one millisecond count against the budget: no lease past it (review of #609)', async () => {
+    let clock = Date.UTC(2026, 11, 10, 12);
+    const { mac, p, stack } = await pool(() => clock);
+    p.pool.limits.maxMachineHours = 0.5;
+    const made = await createCloudWorkspace(mac, spec());
+    const machineId = stack.host.machines.byWorkspace(made.workspaceId!)!.machineId;
+    clock += 10 * 60_000;
+    // Fly records a stop and a restart in the same millisecond.
+    await p.fly.stopMachine(p.app, machineId);
+    await p.fly.startMachine(p.app, machineId);
+    await p.pool.meter();
+    clock += 50 * 60_000;
+    await p.pool.meter();
+    expect(p.pool.hoursThisMonth() * 60).toBeGreaterThanOrEqual(60);
+    expect(p.pool.mayRenewLease(machineId)).toBe(false);
+    expect(stack.host.store.audit().some((e) => e.event === 'budget-stop')).toBe(true);
   });
 
   let stack: CloudStack | undefined;
@@ -177,6 +223,30 @@ describe('3. recovery releases the destroyed machine’s slot (S2 checks 7, 13 a
     expect(stack.host.store.audit().filter((e) => e.event === 'cap-refused')).toEqual([]);
     expect(p.pool.runningIds()).toEqual(new Set([fresh!.machineId, bId]));
     expect(p.pool.runningIds().has(oldA)).toBe(false);
+  });
+
+  it('an events answer that was in flight when recovery destroyed the machine does not bring its slot back (review of #609)', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack, []);
+    const p = await startPool(stack, { limits: { maxRunning: 2 } });
+    close = () => p.close();
+    const a = await createCloudWorkspace(mac, spec('a'));
+    const b = await createCloudWorkspace(mac, spec('b'));
+    const oldA = stack.host.machines.byWorkspace(a.workspaceId!)!.machineId;
+    const bId = stack.host.machines.byWorkspace(b.workspaceId!)!.machineId;
+    // Fly answers A's events read as of the call ("started"), but slowly.
+    let answer!: () => void;
+    p.fly.holdEvents.set(oldA, new Promise<void>((r) => (answer = r)));
+    const asked = p.fly.calls.length;
+    const metering = p.pool.meter();
+    await until(() => p.fly.calls.slice(asked).some((c) => c.method === 'machineEvents' && (c.args as { id?: string }).id === oldA), 5000, 'A’s events requested');
+    const fresh = await p.pool.recreate(a.workspaceId!);
+    expect(fresh).not.toBeNull();
+    answer();
+    await metering;
+    expect(p.pool.runningIds()).toEqual(new Set([fresh!.machineId, bId]));
+    // Still one slot free for a wake, not a refusal.
+    expect(stack.host.store.audit().filter((e) => e.event === 'cap-refused')).toEqual([]);
   });
 
   it('a destroy Fly did not confirm keeps the old machine counted and makes no second one', async () => {
