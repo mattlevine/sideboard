@@ -91,6 +91,20 @@ describe('Settings → Cloud → MCP servers in your cloud (S3, second review #5
     expect(cloudMcpPolicyWidens(view, { serverId: 'srv-a', enabled: false })).toEqual([]);
   });
 
+  it('names denied tools as newly allowed when the server has not listed its tools, as after a re-scope (fourth review, #1)', () => {
+    const unlisted: CloudMcpPolicyView = { ...view, servers: [{ ...view.servers[0]!, listed: [], marks: {} }, view.servers[1]!] };
+    const srv = unlisted.servers[0]!; // deny [delete_issue], nothing listed
+    expect(cloudMcpPolicyWidens(unlisted, { serverId: 'srv-a', tools: { mode: 'all' } })).toEqual(['delete_issue on issues', 'tools issues has not listed yet']);
+    expect(cloudMcpPolicyWidens(unlisted, toolCheckChange(srv, 'delete_issue', false)!)).toEqual(['delete_issue on issues']);
+    // Off an allow list: a name that was not on it comes in by name; with no listing, "all but" is a widening too.
+    const only = { ...unlisted, servers: [{ ...srv, tools: { mode: 'allow' as const, tools: ['list_issues'] } }] };
+    expect(cloudMcpPolicyWidens(only, { serverId: 'srv-a', tools: { mode: 'deny', tools: ['close_issue'] } })).toEqual(['any tool issues adds later']);
+    expect(cloudMcpPolicyWidens(only, { serverId: 'srv-a', tools: { mode: 'allow', tools: ['list_issues', 'close_issue'] } })).toEqual(['close_issue on issues']);
+    // Narrowing with no listing is still no widening.
+    expect(cloudMcpPolicyWidens(unlisted, toolCheckChange(srv, 'close_issue', true)!)).toEqual([]);
+    expect(planChange(unlisted, { serverId: 'srv-a', tools: { mode: 'all' } })).toHaveProperty('confirm');
+  });
+
   it('never sends a widening without the person’s Allow; everything else goes with an empty confirmation (third review, #2)', () => {
     const opened: PolicyPrompt[] = [];
     const sent: PolicyPrompt[] = [];

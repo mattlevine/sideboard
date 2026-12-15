@@ -106,14 +106,20 @@ export type PushResult = { stored: string[]; refused: { id: string; reason: stri
  * at send time. Without an answer it stays queued (`queued` is its `opId`),
  * goes again at the next reconnect, and the host's receipt makes it run once.
  */
-export async function pushSecrets(client: CloudClient, items: PushItem[] | { refs: SecretRef[] }, opts: { timeoutMs?: number } = {}): Promise<PushResult> {
+export async function pushSecrets(
+  client: CloudClient,
+  items: PushItem[] | { refs: SecretRef[] },
+  opts: { timeoutMs?: number; record?: { forced?: boolean; cloudOnly?: string[] } } = {},
+): Promise<PushResult> {
   if (client.restricted) throw new RestrictedError();
   let refs: SecretRef[];
   if (Array.isArray(items)) {
     if (!(client.secrets instanceof MemorySecretSource)) throw new CloudClientError('push references from the protected store, not values');
     refs = items.map((item) => (client.secrets as MemorySecretSource).put(item));
   } else refs = items.refs;
-  const item = enqueue(client, 'push', { refs });
+  // `record`: how the pushing device records what the host stored, kept with the queued operation so a late
+  // reply or a replay after a restart records it the same way (never sent; the payload is built from `refs`).
+  const item = enqueue(client, 'push', { refs, ...(opts.record ? { record: opts.record } : {}) });
   try {
     const done = await sendOp(client, item, opts.timeoutMs);
     const outcome = done.outcome ?? {};

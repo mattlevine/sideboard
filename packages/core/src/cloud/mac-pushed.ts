@@ -93,7 +93,19 @@ export class MacPushes {
     return out;
   }
 
-  record = (refs: SecretRef[], stored: string[], opts: { force?: boolean } = {}) => recordPushed(refs, stored, this.ctx.dir(), { ...opts, cloudOnly: (id) => this.isCloudOnly(id) });
+  record = (refs: SecretRef[], stored: string[], opts: { force?: boolean; cloudOnly?: string[] } = {}) =>
+    recordPushed(refs, stored, this.ctx.dir(), { force: opts.force, cloudOnly: (id) => opts.cloudOnly?.includes(id) === true || this.isCloudOnly(id) });
+
+  /**
+   * A push operation finished, by whichever path (its reply, a late reply, a
+   * replay after a restart): record it with the bookkeeping it was queued
+   * with. The only place a push is recorded, so a forced re-push counts once.
+   */
+  recordOp(payload: Record<string, unknown>, stored: string[]): void {
+    const rec = (payload.record ?? {}) as { forced?: unknown; cloudOnly?: unknown };
+    const cloudOnly = Array.isArray(rec.cloudOnly) ? rec.cloudOnly.filter((x): x is string => typeof x === 'string') : [];
+    this.record((payload.refs ?? []) as SecretRef[], stored, { force: rec.forced === true, cloudOnly });
+  }
 
   /** Versioned sync: marked items whose value changed go up with the next version, one push at a time, until settled. */
   sync = (): Promise<string[]> => this.serial.run(() => syncUntilSettled(() => this.once()));
@@ -122,8 +134,9 @@ export class MacPushes {
     const settled = await settlePushes(client, timeoutMs);
     const pending = client.state.ops.find((o) => o.op.kind === 'push')?.op.opId;
     const refs = settled ? read() : [];
-    const done = refs.length ? await pushSecrets(client, { refs }, timeoutMs ? { timeoutMs } : {}) : null;
-    if (done) this.record(refs, done.stored, opts);
+    const record = { ...(opts.force ? { forced: true } : {}), cloudOnly: refs.map((r) => r.itemId).filter((id) => !id.startsWith('mcp:') && this.isCloudOnly(id)) };
+    // Recorded from the operation's finish event (`recordOp`), whichever path finishes it.
+    const done = refs.length ? await pushSecrets(client, { refs }, { ...(timeoutMs ? { timeoutMs } : {}), record }) : null;
     if (!settled || done?.queued) this.serial.retryLater(this.resync);
     else this.serial.settled();
     return done ?? { stored: [], refused: [], ...(settled ? {} : { queued: pending ?? 'unsettled' }) };

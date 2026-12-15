@@ -1,5 +1,4 @@
 import { listEnvKeys } from '../store/env-vars.js';
-import type { SecretRef } from './client/client-state.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { cloudWorkspacesEnabled } from './cloud-create.js';
 import { boardRows, processCloudRows } from './mac-rows.js';
@@ -188,7 +187,7 @@ export class MacCloudAgent {
       onEvent: (event) => {
         // A push the outbox finished, here or in the replay after a restart: record what the host stored.
         if (event.kind === 'op' && event.op.kind === 'push' && event.done.view === 'applied') {
-          this.pushes.record((event.op.payload.refs ?? []) as SecretRef[], (event.done.outcome?.stored ?? []) as string[]);
+          this.pushes.recordOp(event.op.payload, (event.done.outcome?.stored ?? []) as string[]);
           this.pushes.kick();
         }
         if (event.kind === 'host-key-mismatch') {

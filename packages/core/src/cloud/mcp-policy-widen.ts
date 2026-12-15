@@ -38,13 +38,21 @@ export function cloudMcpPolicyWidens(view: CloudMcpPolicyView, change: CloudMcpP
   for (const b of view.servers) {
     const a = next.servers.find((s) => s.id === b.id)!;
     const callable = (s: typeof b, tool: string) => s.enabled && toolListed(s.tools, tool);
-    for (const t of b.listed) {
-      const hint = { destructiveHint: t.destructiveHint, readOnlyHint: t.readOnlyHint };
-      if (callable(a, t.name) && !callable(b, t.name)) out.push(`${t.name} on ${b.name}`);
-      else if (callable(a, t.name) && toolDestructive(b.marks[t.name], hint) && !toolDestructive(a.marks[t.name], hint)) out.push(`${t.name} on ${b.name} without asking`);
+    // Every name the policy knows, listed or not: a re-scoped server has no listing yet, and a tool it
+    // denied by name is still newly allowed when the list opens (fourth review of #600).
+    const named = (s: typeof b) => [...(s.tools.mode === 'all' ? [] : s.tools.tools), ...Object.keys(s.marks)];
+    const names = [...new Set([...b.listed.map((t) => t.name), ...named(b), ...named(a)])];
+    for (const name of names) {
+      const t = b.listed.find((x) => x.name === name);
+      // An unlisted tool has no known hint: it counts as changing data unless marked (toolDestructive's fail-closed rule).
+      const hint = t ? { destructiveHint: t.destructiveHint, readOnlyHint: t.readOnlyHint } : undefined;
+      if (callable(a, name) && !callable(b, name)) out.push(`${name} on ${b.name}`);
+      else if (callable(a, name) && toolDestructive(b.marks[name], hint) && !toolDestructive(a.marks[name], hint)) out.push(`${name} on ${b.name} without asking`);
     }
     const later = (s: typeof b) => s.enabled && s.tools.mode !== 'allow';
     if (later(a) && !later(b)) out.push(`any tool ${b.name} adds later`);
+    // With no listing, a move to all tools or "all but" (from a narrower mode) may admit tools nobody has seen: always confirmed.
+    else if (b.listed.length === 0 && later(a) && b.tools.mode !== 'all' && a.tools.mode !== b.tools.mode) out.push(`tools ${b.name} has not listed yet`);
   }
   for (const [project, mode] of Object.entries(next.projects)) {
     const before = view.projects[project] ?? 'ask';
