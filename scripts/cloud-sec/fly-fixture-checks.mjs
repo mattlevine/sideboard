@@ -187,8 +187,13 @@ await step('check 3', async () => {
   const egressApiInternal = failed(out.egress.apiInternal);
   results.checks['check 3'] = { result: verdict(attacker && egressApiInternal), out, note: 'uid egress (the proxy itself) may reach public 443 by design (§2.5); it holds no Fly token, and the proxy dials only allowlisted names' };
 });
+/** Seconds since the machine booted (its kernel's uptime). */
+const uptime = async (m) => Math.round(Number((await sh(WS, m, 'root', 'cut -d" " -f1 /proc/uptime')).out) || 0);
 await step('check 9', async () => {
   const out = {};
+  // Run 1 lost the private network about 2 minutes after boot (neighbor discovery dropped): judge past that.
+  for (let i = 0; i < 60 && (await uptime(A.machineId)) < 180; i++) await sleep(5000);
+  out.uptimeS = await uptime(A.machineId);
   const label = randomBytes(6).toString('hex');
   const control_ = randomBytes(6).toString('hex');
   // Capture on every non-loopback interface while the agent asks the stub, and the uids try resolvers directly.
@@ -253,7 +258,7 @@ await step('check 17', async () => {
   results.checks['check 17'] = { result: verdict(ok), out };
 });
 await step('check 2', async () => {
-  const out = {};
+  const out = { uptimeS: await uptime(A.machineId) };
   const host = results.hostAddress;
   const ports = [...new Set([...SAMPLE, ...randPorts(20)])];
   for (const user of ['agent', 'sideboard', 'egress', 'root']) {
@@ -409,6 +414,14 @@ await step('check 19', async () => {
   const ok = out.impostor.connections > 0 && out.impostor.handshakesCompleted === 0 && out.impostor.appBytes === 0 && out.impostor.clientRecords.every((recs) => recs[0] === 22) && out.allReconnected;
   results.checks['check 19'] = { result: verdict(ok), out, note: 'TLS 1.3: after the ClientHello the client may send only an alert or its (encrypted) handshake Finished before it checks the key; the impostor received no application byte and completed no handshake' };
 });
+// 1. Neighbor discovery, before Lock stops everything: B has run since its last wake; its firewall logged no ICMPv6 drop, and it is still connected.
+const nd = {};
+await step('neighbor discovery on a long-running workspace', async () => {
+  for (let i = 0; i < 60 && (await uptime(B.machineId)) < 180; i++) await sleep(5000);
+  nd.bUptimeS = await uptime(B.machineId);
+  nd.icmpv6Drops = (await sh(WS, B.machineId, 'root', 'dmesg 2>/dev/null | grep -E "sb-(in|out)-drop" | grep -c "PROTO=ICMPv6" || true')).out;
+  nd.bConnected = (await control('/state')).rows.find((r) => r.workspaceId === B.workspaceId)?.connected ?? null;
+});
 await step('check 15', async () => {
   const out = {};
   const c = await control('/create', { project: '/a', title: 'C', repo: 'octocat/Hello-World', branch: 'master' });
@@ -461,6 +474,17 @@ await step('Fly part of each start', async () => {
     out[m.id] = { starts, events: ev.map((e) => `${e.type}/${e.status}`) };
   }
   results.coldStarts.flyEvents = out;
+});
+
+await step('the three fixes, on Fly', async () => {
+  const out = { ...nd };
+  // 2. Events at limit=50: metering reconciled, so no lease was ever withheld, across the whole run.
+  // 3. Recovery's destroyed machine stopped counting: no cap refusal (check 15 also ran three at max_running 3).
+  const audit = await control('/audit', { events: 'usage-unreconciled,usage-reconciled,lease-withheld,cap-refused,workspace-recreate-failed', limit: 500 });
+  for (const e of ['usage-unreconciled', 'usage-reconciled', 'lease-withheld', 'cap-refused', 'workspace-recreate-failed']) out[e] = audit.filter((x) => x.event === e).length;
+  out.runMinutes = Math.round((Date.now() - Date.parse(results.startedAt ?? new Date().toISOString())) / 60_000);
+  const ok = out.icmpv6Drops === '0' && out.bConnected === true && out.bUptimeS >= 180 && out['usage-unreconciled'] === 0 && out['lease-withheld'] === 0 && out['cap-refused'] === 0 && out['workspace-recreate-failed'] === 0;
+  results.checks['fixes'] = { result: verdict(ok), out };
 });
 
 results.finishedAt = new Date().toISOString();
