@@ -2,6 +2,7 @@ import type { AppMessage } from '../channel.js';
 import { effectiveLogHash, parseLogEntry, type LogEntry, type LogState } from '../revocation-log.js';
 import { ledgerHasHead, ledgerTailFrom, type Ledger } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
+import type { CloudMcpPolicyView } from '../mcp-item.js';
 import { signHostStatement, verifyAttestation, type LockConfirm } from '../statements.js';
 import type { CloudHostStore } from './host-store.js';
 import type { Binding, HostSessionRow } from './cloud-host.js';
@@ -43,6 +44,8 @@ export type HostOpContext = {
   recordOwnerFinal(): void;
   leaveHold(client: string): void;
   lockNow(): Omit<LockConfirm, 'sig'>;
+  /** S3: the MCP broker, for Settings → Cloud's policy view in `status`. */
+  readonly mcpBroker?: { policyView(): CloudMcpPolicyView };
 };
 
 function statusOf(ctx: HostOpContext): Record<string, unknown> {
@@ -59,6 +62,8 @@ function statusOf(ctx: HostOpContext): Record<string, unknown> {
     ledger: { seq: ctx.ledger.seq, head: ctx.ledger.head },
     ledgerDiverged: ctx.ledgerDiverged,
     ownerConflict: ctx.state.ownerConflict,
+    // S3: the broker's policy and the tools each server last listed; names only.
+    ...(!ctx.locked && ctx.mcpBroker ? { mcp: ctx.mcpBroker.policyView() } : {}),
     // Names, projects and versions only. Values never leave the vault in a status.
     secrets: vault.items.map((item) => ({ id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version })),
   };

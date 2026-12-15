@@ -5,6 +5,7 @@ import { revokeState, type LockResult, type RevokeState } from './client-state.j
 import { CloudClient, CloudClientError } from './cloud-client.js';
 import { enqueue, MemorySecretSource, QueuedError, RestrictedError, sendOp } from './client-outbox.js';
 import { makeApproval, signApproval, type ApprovalAsk, type ApprovalDecision } from '../approvals.js';
+import { parseCloudMcpPolicyChange, type CloudMcpPolicyChange } from '../mcp-item.js';
 import type { OpView, SecretRef } from './client-state.js';
 
 /**
@@ -105,14 +106,20 @@ export type PushResult = { stored: string[]; refused: { id: string; reason: stri
  * at send time. Without an answer it stays queued (`queued` is its `opId`),
  * goes again at the next reconnect, and the host's receipt makes it run once.
  */
-export async function pushSecrets(client: CloudClient, items: PushItem[] | { refs: SecretRef[] }, opts: { timeoutMs?: number } = {}): Promise<PushResult> {
+export async function pushSecrets(
+  client: CloudClient,
+  items: PushItem[] | { refs: SecretRef[] },
+  opts: { timeoutMs?: number; record?: { forced?: boolean; cloudOnly?: string[] } } = {},
+): Promise<PushResult> {
   if (client.restricted) throw new RestrictedError();
   let refs: SecretRef[];
   if (Array.isArray(items)) {
     if (!(client.secrets instanceof MemorySecretSource)) throw new CloudClientError('push references from the protected store, not values');
     refs = items.map((item) => (client.secrets as MemorySecretSource).put(item));
   } else refs = items.refs;
-  const item = enqueue(client, 'push', { refs });
+  // `record`: how the pushing device records what the host stored, kept with the queued operation so a late
+  // reply or a replay after a restart records it the same way (never sent; the payload is built from `refs`).
+  const item = enqueue(client, 'push', { refs, ...(opts.record ? { record: opts.record } : {}) });
   try {
     const done = await sendOp(client, item, opts.timeoutMs);
     const outcome = done.outcome ?? {};
@@ -285,6 +292,29 @@ export async function createCloudWorkspace(
     return { view: done.view, opId: item.op.opId, ...(id ? { workspaceId: id } : {}), ...(done.note ? { reason: done.note } : {}) };
   } catch (err) {
     if (err instanceof QueuedError) return { view: 'queued', reason: err.reason, opId: item.op.opId };
+    throw err;
+  }
+}
+
+/**
+ * Change the cloud MCP broker's policy (S3, §2.6) from any of the person's
+ * devices: turn a server off or on, set its tool list or marks, or a project's
+ * `mcp-write` mode. One operation with a receipt; a turned-off server's live
+ * streams close at once.
+ */
+export async function setMcpPolicy(
+  client: CloudClient,
+  change: CloudMcpPolicyChange,
+  opts: { timeoutMs?: number } = {},
+): Promise<{ opId: string; view: OpView | 'queued'; reason?: string }> {
+  if (client.restricted) throw new RestrictedError();
+  if (!parseCloudMcpPolicyChange(change)) throw new CloudClientError('invalid MCP policy change');
+  const item = enqueue(client, 'mcp-policy', change as unknown as Record<string, unknown>);
+  try {
+    const done = await sendOp(client, item, opts.timeoutMs);
+    return { opId: item.op.opId, view: done.view, ...(done.note ? { reason: done.note } : {}) };
+  } catch (err) {
+    if (err instanceof QueuedError) return { opId: item.op.opId, view: 'queued' };
     throw err;
   }
 }

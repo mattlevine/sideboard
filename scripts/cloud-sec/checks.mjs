@@ -38,11 +38,13 @@ const flag = (name) => {
 const outPath = flag('--out');
 const slice = flag('--slice') ?? 's1c';
 const S2 = slice.startsWith('s2');
+/** `--slice s3`: S3's checklist (§16 S3, checks 1–8) from tests tagged `(s3 check N…)`. */
+const S3 = slice === 's3';
 /** `--s2 s2a --s2-out file`: the S2 table from the same run as S1's (CI runs the Docker e2es once). */
 const s2Also = S2 ? null : flag('--s2');
 const s2Out = flag('--s2-out');
 const files = args.filter((a, i) => !a.startsWith('--') && !['--out', '--slice', '--s2', '--s2-out'].includes(args[i - 1]));
-const targets = files.length > 0 ? files : S2 ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
+const targets = files.length > 0 ? files : S2 || S3 ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
 
 /** Checks whose full proof needs more than one place; the row passes only with every half. */
 const HALVES = {
@@ -90,6 +92,7 @@ for (const file of results.testResults ?? []) {
 
 const TAG_S1 = /\(checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
 const TAG_S2 = /\(S2 checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
+const TAG_S3 = /\(s3 checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
 const TAG = S2 ? TAG_S2 : TAG_S1;
 function collect(tag) {
   const byCheck = new Map();
@@ -122,6 +125,36 @@ async function s2Report(s2slice, out) {
 }
 
 if (S2) process.exit((await s2Report(slice, outPath)) ? 1 : 0);
+
+/** S3's eight rows: pass, partial (with its stated reason), FAIL or MISSING. Every row is S3's own. */
+function s3Report(out) {
+  const rowsByCheck = collect(TAG_S3);
+  const lines = ['| Check | Result | Covered by |', '|---|---|---|'];
+  let bad = run.status !== 0;
+  for (let n = 1; n <= 8; n++) {
+    const rows = rowsByCheck.get(n) ?? [];
+    const passing = rows.filter((r) => r.status === 'passed');
+    const reasons = [...new Set(passing.filter((r) => r.scope.startsWith('partial:')).map((r) => r.scope.slice('partial:'.length).trim()))];
+    const full = passing.some((r) => !r.scope.startsWith('partial:'));
+    let result;
+    if (rows.some((r) => r.status === 'failed')) result = 'FAIL';
+    else if (passing.length === 0) result = 'MISSING';
+    else if (full) result = reasons.length ? `pass, with a known gap: ${reasons.join('; ')}` : 'pass';
+    else result = `partial: ${reasons.join('; ')}`;
+    if (result === 'FAIL' || result === 'MISSING') bad = true;
+    const covered = [...new Set(rows.map((r) => `${r.status === 'passed' ? '✓' : r.status === 'failed' ? '✗' : '(not run)'} \`${r.file.split('/').pop()}\` ${r.title.replace(TAG_S3, '').trim()}`))].join('<br>');
+    lines.push(`| ${n} | ${result} | ${covered || '—'} |`);
+  }
+  const table = lines.join('\n');
+  console.log(`\n${table}\n`);
+  if (out) {
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, `${table}\n`);
+  }
+  return bad;
+}
+
+if (S3) process.exit(s3Report(outPath) ? 1 : 0);
 
 const lines = ['| Check | Result | Covered by |', '|---|---|---|'];
 let failed = run.status !== 0;

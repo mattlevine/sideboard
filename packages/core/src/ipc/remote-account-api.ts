@@ -1,3 +1,5 @@
+import type { CloudMcpPolicyChange, CloudMcpPolicyView } from '../cloud/mcp-item.js';
+import type { PolicyConfirmation } from '../cloud/mcp-policy-widen.js';
 import type { RemoteAccountMac } from '../relay/account-login.js';
 import type { CloudHostRow } from '../relay/cloud-protocol.js';
 import type { CloudCandidate, CloudStackView, MacCloudStatus } from '../cloud/mac-agent.js';
@@ -19,6 +21,12 @@ export interface RemoteAccountIpc {
   /** Approve your cloud host and push the chosen items once. Refused unless the key matched. */
   /** `cloudOnly`: the ids the person marked as separate keys used only in the cloud (§2.5). */
   approveCloudHost(ids: string[], cloudOnly?: string[]): Promise<{ ok: boolean; message: string }>;
+  /** S3: the person's Allow or Deny for an `mcp-write` ask, signed with this Mac's cloud key. */
+  answerCloudMcpAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }>;
+  /** S3, preview only: Settings → Cloud's MCP policy (servers, tool lists, marks, project modes), and one change to it. */
+  getCloudMcpPolicy(): Promise<CloudMcpPolicyView | null>;
+  /** Applied only when `confirmed` names exactly what the change widens against the host's current policy version (checked in main). */
+  setCloudMcpPolicy(change: CloudMcpPolicyChange, confirmed: PolicyConfirmation): Promise<{ ok: boolean; message: string; review?: true }>;
   /** Phones and Macs on the cloud host's client list, with Remove for a lost one. */
   listCloudClients(): Promise<{ publicKey: string; label: string; owner: boolean; removed: boolean }[]>;
   removeCloudClient(publicKey: string): Promise<void>;

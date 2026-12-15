@@ -3,6 +3,7 @@ import { ledgerFind } from '../host-ledger.js';
 import { signHostStatement } from '../statements.js';
 import type { CloudHost } from './cloud-host.js';
 import { resolveCards } from './host-journal-ops.js';
+import { effectiveMcpGrants, pruneMcpGrants } from './mcp-vault.js';
 
 /**
  * What the merged revocation log means for the host, applied at once and again
@@ -37,9 +38,14 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
     if (keep.length !== vault.items.length) {
       const gone = vault.items.filter((item) => !keep.includes(item));
       for (const item of gone) host.audit('secret-revoked', { id: item.id, name: item.name, project: item.project, version: item.version });
-      host.store.saveVault({ v: 1, items: keep });
+      // Receipts and the broker's state stay; a revoked MCP server's own grant goes with it (S3).
+      const { next, dropped } = pruneMcpGrants(vault, keep);
+      host.store.saveVault(next);
+      host.mcpBroker?.grantsDropped(dropped);
       // §6.3: revoke reaches running machines; their launches end and the next launch lacks the key.
-      host.workspaceHooks?.revoked(gone.map((i) => ({ project: i.project, name: i.name })));
+      // An MCP server never reaches a machine: the broker refuses it on the next request and aborts its streams (S3).
+      const onMachines = gone.filter((i) => i.kind !== 'mcp');
+      if (onMachines.length > 0) host.workspaceHooks?.revoked(onMachines.map((i) => ({ project: i.project, name: i.name })));
     }
   }
   const effective = host.logEntries.filter((e) => state.valid.has(e.id) && isRevocation(e.kind)).map((e) => e.id);
@@ -56,13 +62,22 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
 export function lockNow(host: CloudHost) {
   host.locked = true;
   host.hold = true;
+  host.mcpBroker?.endAll('locked');
   // S2: every launch ends, every machine is told to kill its agents and is stopped through the pool.
   const machinesStopped = host.workspaceHooks?.lock() ?? 0;
+  // Every MCP grant, refreshed or as pushed, is collected before the wipe and revoked upstream (§2.7, §6.3).
+  let grants: ReturnType<typeof effectiveMcpGrants> = [];
+  try {
+    grants = effectiveMcpGrants(host.store.vault());
+  } catch {
+    // No readable vault: nothing to revoke.
+  }
   host.store.wipeSecrets();
+  host.mcpBroker?.grantsDropped(grants);
   host.store.markLocked();
   resolveCards(host, 'locked');
   if (!ledgerFind(host.ledger, 'lock').length) host.appendLedger('lock', { lockIds: host.state.lockIds.join(',') });
-  host.audit('locked', { lockIds: host.state.lockIds, machinesStopped, vaultDeleted: true });
+  host.audit('locked', { lockIds: host.state.lockIds, machinesStopped, vaultDeleted: true, upstreamRevocations: grants.length });
   const body = {
     kind: 'lock-confirm' as const,
     host: host.identity.publicKey,
@@ -71,7 +86,7 @@ export function lockNow(host: CloudHost) {
     lockIds: host.state.lockIds,
     machinesStopped,
     vaultDeleted: true,
-    upstreamRevocations: 0,
+    upstreamRevocations: grants.length,
     answering: false as const,
     time: host.now(),
   };

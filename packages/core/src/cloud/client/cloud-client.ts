@@ -5,7 +5,7 @@ import { APPROVAL_KINDS } from '../approvals.js';
 import { advanceLedger, attestHost, effectiveHashOf, syncLog, takeSynced } from './client-ledger.js';
 import { continueAudit, type AuditResult } from './audit-pull.js';
 import { catchUp, type CatchUpResult } from './client-journal.js';
-import { flushLogOutbox, HostRefusal, MemorySecretSource, replayOutbox, type SecretSource } from './client-outbox.js';
+import { finishLate, flushLogOutbox, HostRefusal, MemorySecretSource, replayOutbox, type SecretSource } from './client-outbox.js';
 import { verifyHostStatement } from '../statements.js';
 import type { CloudClientState } from './client-state.js';
 
@@ -28,7 +28,7 @@ export class CloudClientError extends Error {}
 export const BUSY_PAUSE_MS = 1000; // after a "busy" refusal, before resuming
 
 /** §19.1 R6: what this client library speaks. */
-export const CLIENT_CAPS: ClientCaps = { proto: 1, ops: ['push', 'approval'], approvalKinds: [...APPROVAL_KINDS], logKinds: [...KNOWN_LOG_KINDS], journal: 1 };
+export const CLIENT_CAPS: ClientCaps = { proto: 1, ops: ['push', 'approval', 'mcp-policy'], approvalKinds: [...APPROVAL_KINDS], logKinds: [...KNOWN_LOG_KINDS], journal: 1 };
 
 export class CloudClient {
   private ws: WebSocketLike | null = null;
@@ -373,11 +373,11 @@ export class CloudClient {
       this.opts.onEvent?.({ kind: 'session-open', role: this.role ?? '', hold: this.hold });
       return;
     }
-    // The host names the request an error answers (`op`): with several requests in flight
-    // (an autoResume audit pull beside a Revoke's sync), only that one fails.
+    // An error answers the request it names (`op`); an `op` reply answers only its own `opId`.
     const op = message.type === 'error' && typeof message.op === 'string' ? message.op : null;
     for (const waiter of [...this.waiters]) {
-      if (waiter.types.includes(message.type) || (message.type === 'error' && (op === null || waiter.op === op))) {
+      const other = waiter.opId !== undefined && typeof message.opId === 'string' && message.opId !== waiter.opId;
+      if (!other && (waiter.types.includes(message.type) || (message.type === 'error' && (op === null || waiter.op === op)))) {
         clearTimeout(waiter.timer);
         this.waiters = this.waiters.filter((w) => w !== waiter);
         if (message.type === 'error' && !waiter.types.includes('error')) waiter.reject(new HostRefusal(String(message.message)));
@@ -385,6 +385,7 @@ export class CloudClient {
         return;
       }
     }
+    if (message.type === 'op-result') finishLate(this, message); // a late reply still finishes its own operation
   }
 
   /** Send one op inside the session and wait for its reply. */
@@ -393,7 +394,7 @@ export class CloudClient {
     const frame = this.session.seal(message);
     return new Promise((resolve, reject) => {
       const waiter: Waiter = {
-        op: String(message.type),
+        op: String(message.type), ...(message.type === 'op' && typeof message.opId === 'string' ? { opId: message.opId } : {}),
         types: replyTypes,
         resolve,
         reject,

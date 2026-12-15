@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -18,6 +18,7 @@ import {
 } from './phone-chrome';
 import { TagChip } from './phone-tag-chip';
 import { PhoneReviewPrRow, type PhoneReviewPr } from './phone-prompts';
+import { usePhoneCloudAskCount } from './phone-cloud-asks-view';
 import { palette, styles } from './styles';
 
 export type PhoneWorktree = {
@@ -89,6 +90,7 @@ export function PhoneAgentsScreen({
   onDesktops,
   onHistory,
   create,
+  cloudAsks,
 }: {
   deviceLabel: string;
   error: string | null;
@@ -127,7 +129,10 @@ export function PhoneAgentsScreen({
   onDesktops: () => void;
   onHistory: () => void;
   create: ComponentProps<typeof CreateChatSheet> | null;
+  /** S3: a cloud workspace's `mcp-write` asks (PhoneCloudAsks), first in Needs you. */
+  cloudAsks?: ReactNode;
 }) {
+  const cloudAskCount = usePhoneCloudAskCount();
   const tagsOn = filterOpen || tagFilters.length > 0;
   const shownChats = needsYou.filter((chat) =>
     matchesQuery(`${chat.title} ${chat.blockedReason ?? ''} ${chat.preview ?? ''}`, query),
@@ -139,7 +144,7 @@ export function PhoneAgentsScreen({
   const shownOrchestration = new Set(orchestration.map((chat) => chat.id));
   const waiting = !reviewsReady && shownReviews.length === 0 && !reviewsError;
   const quiet =
-    reviewsReady && !reviewsError && shownChats.length === 0 && shownReviews.length === 0
+    reviewsReady && !reviewsError && shownChats.length === 0 && shownReviews.length === 0 && cloudAskCount === 0
       ? queryOn
         ? 'Nothing matched'
         : 'Nothing needs you'
@@ -163,6 +168,7 @@ export function PhoneAgentsScreen({
         <View style={styles.sectionRow}>
           <Text style={styles.sectionLabel}>Needs you</Text>
         </View>
+        {cloudAsks}
         {shownChats.map((chat) => (
           <ChatRow
             key={`need:${chat.id}`}

@@ -1,0 +1,25 @@
+import type { HostFeatures } from '../channel.js';
+import type { CloudHostStore } from './host-store.js';
+
+/** How a cloud host is started (cloud-host.ts). */
+export type CrashPoint = 'after-owner-check' | 'after-provisional' | 'after-op-commit';
+
+export type CloudHostOptions = {
+  store: CloudHostStore;
+  relayUrl: string;
+  deviceId: string;
+  enrollToken?: string;
+  ownerSecret?: string;
+  label?: string;
+  now?: () => number;
+  log?: (line: string) => void;
+  /** Crash tests only (§16 check 22): exit at this point. */
+  crashAt?: CrashPoint;
+  exit?: (code: number) => void;
+  /** Spacing of catch-up pages per session (§18.6: 4 per second). */
+  journalPageMs?: number;
+  /** R6 features; `null` plays a host from before R6 (tests). */
+  features?: HostFeatures | null;
+  /** S3: how long an `mcp-write` call waits for a person (default 10 minutes; tests shorten it). */
+  mcpAskMs?: number;
+};

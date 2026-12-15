@@ -36,12 +36,12 @@ import { escapeHtml } from '../slack/oauth-redirect.js';
 import { listMcpServers, redactValues, type McpServerRecord } from '../store/mcp-servers.js';
 import {
   clearMcpServerOAuth,
-  markMcpServerNeedsSignIn,
   readMcpServerOAuth,
   writeMcpServerOAuth,
   type McpOAuthErrorKind,
   type McpServerOAuthSecrets,
 } from '../store/mcp-servers-oauth.js';
+import { macVaultBackend, type VaultBackend } from './mcp-vault-backend.js';
 import {
   assertSecureMetadata,
   assertSecureUrl,
@@ -271,19 +271,10 @@ function withAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined, time
   });
 }
 
-/**
- * Connect: discover, register (CIMD or DCR), open the browser, take the
- * loopback redirect, exchange the code (PKCE), and store the tokens. Returns
- * the list with this server connected.
- */
-export async function connectMcpServer(id: string, opts: ConnectMcpServerOptions): Promise<McpServerRecord[]> {
-  const record = listMcpServers().find((s) => s.id === id);
-  if (!record) throw new Error('That server no longer exists.');
-  if (record.transport !== 'http' || !record.url) throw new Error('Only remote servers sign in.');
-  const serverUrl = record.url;
+/** The tokens and client a sign-in produced, before anything stores them. */
+async function signIn(serverUrl: string, opts: ConnectMcpServerOptions): Promise<McpServerOAuthSecrets> {
   // The access token will be sent here on every call.
   assertSecureUrl(serverUrl, 'the MCP server URL');
-  const startVersion = record.oauth?.version ?? null;
   const callback = await listenForCallback(opts.callbackPort ?? MCP_OAUTH_CALLBACK_PORT);
   let provider: ConnectProvider | null = null;
   let code: string | undefined;
@@ -308,7 +299,7 @@ export async function connectMcpServer(id: string, opts: ConnectMcpServerOptions
     const discovery = p.discovery;
     if (!tokens?.access_token || !p.info || !discovery) throw new Error('The server returned no access token.');
     const resource = await selectResourceURL(serverUrl, p, discovery.resourceMetadata);
-    const secrets = secretsFromTokens(tokens, {
+    return secretsFromTokens(tokens, {
       client: p.info as McpServerOAuthSecrets['client'],
       authorizationServerUrl: String(discovery.authorizationServerUrl),
       ...(discovery.authorizationServerMetadata
@@ -316,10 +307,6 @@ export async function connectMcpServer(id: string, opts: ConnectMcpServerOptions
         : {}),
       ...(resource ? { resource: resource.href } : {}),
     });
-    if (!writeMcpServerOAuth(id, secrets, { url: serverUrl, version: startVersion })) {
-      throw new Error('The server was edited, disconnected, or removed while signing in. Connect again.');
-    }
-    return listMcpServers();
   } catch (err) {
     // Errors go to IPC and logs: an authorization server's text can echo a code, token, or client secret.
     if (err instanceof McpOAuthCancelledError || err instanceof InsecureEndpointError) throw err;
@@ -328,6 +315,38 @@ export async function connectMcpServer(id: string, opts: ConnectMcpServerOptions
   } finally {
     callback.close();
   }
+}
+
+/**
+ * Connect: discover, register (CIMD or DCR), open the browser, take the
+ * loopback redirect, exchange the code (PKCE), and store the tokens. Returns
+ * the list with this server connected.
+ */
+export async function connectMcpServer(id: string, opts: ConnectMcpServerOptions): Promise<McpServerRecord[]> {
+  const record = listMcpServers().find((s) => s.id === id);
+  if (!record) throw new Error('That server no longer exists.');
+  if (record.transport !== 'http' || !record.url) throw new Error('Only remote servers sign in.');
+  const serverUrl = record.url;
+  const startVersion = record.oauth?.version ?? null;
+  const secrets = await signIn(serverUrl, opts);
+  if (!writeMcpServerOAuth(id, secrets, { url: serverUrl, version: startVersion })) {
+    throw new Error('The server was edited, disconnected, or removed while signing in. Connect again.');
+  }
+  return listMcpServers();
+}
+
+/**
+ * "Also in my cloud" (docs/system/self-hosted-cloud.md §6.2): a second,
+ * separate sign-in to this server for the cloud host. The grant is returned,
+ * never stored on this Mac, and goes to the cloud host only. A rotating
+ * refresh token can be used once, so one grant shared by two hosts would sign
+ * one of them out; two grants refresh independently.
+ */
+export async function signInMcpServerForCloud(id: string, opts: ConnectMcpServerOptions): Promise<{ url: string; secrets: McpServerOAuthSecrets }> {
+  const record = listMcpServers().find((s) => s.id === id);
+  if (!record) throw new Error('That server no longer exists.');
+  if (record.transport !== 'http' || !record.url) throw new Error('Only remote servers sign in.');
+  return { url: record.url, secrets: await signIn(record.url, opts) };
 }
 
 const inflight = new Map<string, Promise<string | null>>();
@@ -343,13 +362,18 @@ function failureKind(err: unknown): McpOAuthErrorKind {
   return err instanceof InvalidGrantError ? 'invalid_grant' : 'revoked';
 }
 
-async function refresh(record: McpServerRecord, secrets: McpServerOAuthSecrets, force: boolean): Promise<string | null> {
+async function refresh(
+  record: McpServerRecord,
+  secrets: McpServerOAuthSecrets,
+  force: boolean,
+  backend: VaultBackend,
+): Promise<string | null> {
   // The sign-in this refresh started from: a Disconnect or newer sign-in meanwhile wins.
   const version = record.oauth!.version;
   if (!secrets.refreshToken) {
     // Nothing to refresh with: use the token until it expires or is refused.
     if (!force && (secrets.expiresAt == null || secrets.expiresAt > Date.now())) return secrets.accessToken;
-    markMcpServerNeedsSignIn(record.id, 'expired', version);
+    backend.markNeedsSignIn(record.id, 'expired', version);
     return null;
   }
   try {
@@ -363,10 +387,10 @@ async function refresh(record: McpServerRecord, secrets: McpServerOAuthSecrets, 
     });
     const next = secretsFromTokens(tokens, secrets);
     // Disconnected, re-signed-in, edited, or removed meanwhile: drop the result.
-    return writeMcpServerOAuth(record.id, next, { url: record.url!, version }) ? next.accessToken : null;
+    return backend.writeOAuth(record.id, next, { url: record.url!, version }) ? next.accessToken : null;
   } catch (err) {
     if (isTerminal(err)) {
-      markMcpServerNeedsSignIn(record.id, failureKind(err), version);
+      backend.markNeedsSignIn(record.id, failureKind(err), version);
       return null;
     }
     // Network or server trouble: keep the sign-in; use the old token while it lasts.
@@ -383,17 +407,19 @@ async function refresh(record: McpServerRecord, secrets: McpServerOAuthSecrets, 
 export async function mcpServerAccessToken(
   record: McpServerRecord,
   opts: { force?: boolean; skewMs?: number } = {},
+  backend: VaultBackend = macVaultBackend,
 ): Promise<string | null> {
   if (record.transport !== 'http' || record.oauth?.state !== 'connected') return null;
-  const secrets = readMcpServerOAuth(record);
+  const secrets = backend.readOAuth(record);
   if (!secrets) return null;
   const skew = opts.skewMs ?? MCP_OAUTH_REFRESH_SKEW_MS;
   const fresh = secrets.expiresAt == null || secrets.expiresAt - Date.now() > skew;
   if (fresh && !opts.force) return secrets.accessToken;
-  const key = `${record.id}#${record.oauth.version}`;
+  // Per host: the Mac's and the cloud host's grants are separate (§6.2), so neither waits on the other.
+  const key = `${backend.id}:${record.id}#${record.oauth.version}`;
   let pending = inflight.get(key);
   if (!pending) {
-    pending = refresh(record, secrets, opts.force === true).finally(() => inflight.delete(key));
+    pending = refresh(record, secrets, opts.force === true, backend).finally(() => inflight.delete(key));
     inflight.set(key, pending);
   }
   return pending;
@@ -405,33 +431,42 @@ export async function disconnectMcpServer(id: string): Promise<McpServerRecord[]
   const secrets = record ? readMcpServerOAuth(record) : null;
   // Local first: from here no proxy call, Test, or late refresh can use or restore the grant.
   const next = clearMcpServerOAuth(id);
-  const endpoint = secrets?.metadata?.revocation_endpoint;
-  if (secrets && typeof endpoint === 'string' && isSecureCredentialUrl(endpoint)) {
-    for (const [token, hint] of [
-      [secrets.refreshToken, 'refresh_token'],
-      [secrets.accessToken, 'access_token'],
-    ] as const) {
-      if (!token) continue;
-      const body = new URLSearchParams({ token, token_type_hint: hint, client_id: secrets.client.client_id });
-      await secureFetch(endpoint, { method: 'POST', body, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
-    }
-  }
+  if (secrets) await revokeMcpGrantUpstream(secrets);
   return next;
 }
 
-let refresher: ReturnType<typeof setInterval> | null = null;
+/** Revoke a grant at its authorization server when it offers RFC 7009. Best effort; never throws. */
+export async function revokeMcpGrantUpstream(secrets: McpServerOAuthSecrets): Promise<void> {
+  const endpoint = secrets.metadata?.revocation_endpoint;
+  if (typeof endpoint !== 'string' || !isSecureCredentialUrl(endpoint)) return;
+  for (const [token, hint] of [
+    [secrets.refreshToken, 'refresh_token'],
+    [secrets.accessToken, 'access_token'],
+  ] as const) {
+    if (!token) continue;
+    const body = new URLSearchParams({ token, token_type_hint: hint, client_id: secrets.client.client_id });
+    await secureFetch(endpoint, { method: 'POST', body, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+  }
+}
+
+const refreshers = new Map<string, ReturnType<typeof setInterval>>();
 
 /**
  * Refresh every signed-in, enabled server's token before it expires, so an
  * idle server's refresh token stays alive and a dead one shows Needs sign-in
  * before an agent needs it. Idempotent; the timer does not hold the process.
  */
-export function startMcpOAuthRefresher(): void {
-  if (refresher) return;
-  refresher = setInterval(() => {
+export function startMcpOAuthRefresher(backend: VaultBackend = macVaultBackend): () => void {
+  const stop = () => {
+    const timer = refreshers.get(backend.id);
+    if (timer) clearInterval(timer);
+    refreshers.delete(backend.id);
+  };
+  if (refreshers.has(backend.id)) return stop;
+  const refresher = setInterval(() => {
     let servers: McpServerRecord[];
     try {
-      servers = listMcpServers();
+      servers = backend.list();
     } catch {
       return;
     }
@@ -441,8 +476,10 @@ export function startMcpOAuthRefresher(): void {
       // The list's expiry decides first, so a quiet tick decrypts nothing.
       const skewMs = MCP_OAUTH_REFRESH_SKEW_MS + REFRESHER_TICK_MS;
       if (Date.parse(s.oauth.expiresAt) - Date.now() > skewMs) continue;
-      void mcpServerAccessToken(s, { skewMs }).catch(() => undefined);
+      void mcpServerAccessToken(s, { skewMs }, backend).catch(() => undefined);
     }
   }, REFRESHER_TICK_MS);
   refresher.unref?.();
+  refreshers.set(backend.id, refresher);
+  return stop;
 }

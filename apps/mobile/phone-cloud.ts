@@ -20,7 +20,9 @@ import {
  * the device's signing key, which is in the keychain (expo-secure-store): it
  * signs Lock, revocations and approvals. This
  * offers the three things the phone does in S1: ask the owner Mac to add this
- * phone, show the information-only row before approval, and Lock my cloud.
+ * phone, show the information-only row before approval, and Lock my cloud;
+ * and in S3 the session the `mcp-write` asks come through
+ * (phone-cloud-asks.ts).
  */
 
 setCloudRandom((length) => ExpoCrypto.getRandomBytes(length));
@@ -153,7 +155,16 @@ export function applyCloudReply(control: Record<string, unknown>, sealed: boolea
   if (!next) return true;
   cache = { ...cache, deviceId: next.deviceId, enrollPending: false, requestId: null, state: { ...cache.state, pinnedHostKey: next.pinnedHostKey, bootstrapKey: next.bootstrapKey } };
   void persist();
+  for (const listener of enrolledListeners) listener();
   return true;
+}
+
+const enrolledListeners = new Set<() => void>();
+
+/** Called when this phone has just been added to a cloud host (the asks feed connects again). */
+export function onPhoneCloudEnrolled(listener: () => void): () => void {
+  enrolledListeners.add(listener);
+  return () => enrolledListeners.delete(listener);
 }
 
 export type PhoneCloudRow = { deviceId: string; deviceLabel: string; online: boolean; ownerBound: boolean };
@@ -198,6 +209,18 @@ function phoneClient(relayUrl: string, sessionTokens: string[]): CloudClient {
 }
 
 let live: CloudClient | null = null;
+
+/**
+ * Open (or reuse) this phone's session, resumed: attested, audit continued,
+ * and the journal caught up (so the open `mcp-write` cards are here). Null
+ * when this phone is not on a cloud host, or cannot read its key.
+ */
+export async function openPhoneCloudSession(relayUrl: string, sessionTokens: string[]): Promise<CloudClient | null> {
+  if (readError || !cache.deviceId || !cache.state.device) return null;
+  live ??= phoneClient(relayUrl, sessionTokens);
+  await live.resume();
+  return live;
+}
 
 /** Open (or reuse) this phone's session and list the secrets on the host, by name. */
 export async function openPhoneCloud(relayUrl: string, sessionTokens: string[]): Promise<{ id: string; name: string; version: number }[]> {

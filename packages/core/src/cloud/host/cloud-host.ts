@@ -22,6 +22,8 @@ import { createHostRouter } from './router-host.js';
 import { MachineRegistry } from './machine-registry.js';
 import type { WorkspaceHooks } from './host-workspaces.js';
 import { stubMcpBroker, type CloudMcpBroker } from './mcp-broker.js';
+import { SharedMcpBroker } from './shared-broker.js';
+import type { CloudHostOptions, CrashPoint } from './host-options.js';
 
 /**
  * The cloud host (docs/system/self-hosted-cloud.md §2.3, §2.7): a headless
@@ -39,25 +41,7 @@ import { stubMcpBroker, type CloudMcpBroker } from './mcp-broker.js';
  *    removals, revocations and a lock first.
  */
 
-export type CrashPoint = 'after-owner-check' | 'after-provisional' | 'after-op-commit';
-
-export type CloudHostOptions = {
-  store: CloudHostStore;
-  relayUrl: string;
-  deviceId: string;
-  enrollToken?: string;
-  ownerSecret?: string;
-  label?: string;
-  now?: () => number;
-  log?: (line: string) => void;
-  /** Crash tests only (§16 check 22): exit at this point. */
-  crashAt?: CrashPoint;
-  exit?: (code: number) => void;
-  /** Spacing of catch-up pages per session (§18.6: 4 per second). */
-  journalPageMs?: number;
-  /** R6 features; `null` plays a host from before R6 (tests). */
-  features?: HostFeatures | null;
-};
+export type { CloudHostOptions, CrashPoint } from './host-options.js';
 
 export type Binding = 'fresh' | 'provisional' | 'bound';
 
@@ -111,6 +95,8 @@ export class CloudHost implements HostOpContext {
   workspaceHooks: WorkspaceHooks | null = null;
   workspace: { rows(): import('../workspace-rows.js').CloudRow[]; archive(id: string, offset: number): Promise<Record<string, unknown>> } | null = null; // S2d (host-workspaces.ts)
   mcp: CloudMcpBroker = stubMcpBroker(this);
+  /** S3: the shared broker behind `mcp` (shared-broker.ts): card answers, Lock, revocation and hold reach it here. */
+  readonly mcpBroker: SharedMcpBroker;
 
   constructor(readonly opts: CloudHostOptions) {
     this.now = opts.now ?? Date.now;
@@ -123,6 +109,9 @@ export class CloudHost implements HostOpContext {
     this.locked = store.locked();
     this.machines = new MachineRegistry(store.dir);
     this.router = createHostRouter(this);
+    // S3's broker is the host's `mcp` (S2's interface, mcp-broker.ts); tests may swap `mcp` for S2's test broker.
+    this.mcpBroker = new SharedMcpBroker(this, opts.mcpAskMs !== undefined ? { askMs: opts.mcpAskMs } : {});
+    this.mcp = this.mcpBroker;
     const audit = store.audit();
     this.lastAudit = audit[audit.length - 1] ?? null;
     this.logEntries = store.log();
@@ -207,6 +196,7 @@ export class CloudHost implements HostOpContext {
   stop(mode: 'draining' | 'stopped' = 'stopped'): void {
     if (mode === 'draining') return void (this.ending ??= 'draining');
     this.ending = 'stopped';
+    this.mcpBroker.endAll('stopped');
     this.link?.stop();
     this.link = null;
     // A stopped host writes nothing: a successor may already have loaded the same files (host-store.ts `close`).
@@ -479,7 +469,6 @@ export class CloudHost implements HostOpContext {
     }
   }
 
-
   crash(): void {
     (this.opts.exit ?? ((code: number) => process.exit(code)))(86);
   }
@@ -495,5 +484,6 @@ export class CloudHost implements HostOpContext {
   leaveHold(client: string): void {
     this.hold = false;
     this.audit('attested', { client, boot: this.boot });
+    this.mcpBroker.start(); // grants refresh, and MCP is served, only once a device attested this boot (§2.7)
   }
 }

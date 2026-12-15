@@ -4,6 +4,8 @@ import { checkApproval, parseSignedApproval, type ApprovalAsk } from '../approva
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import type { Receipt, VaultItem } from './host-store.js';
 import { openCards, resolveCard } from './host-journal-ops.js';
+import { applyCloudMcpPolicyChange, parseCloudMcpPolicyChange } from '../mcp-item.js';
+import { adoptPushedMcpGrants } from './mcp-vault.js';
 
 /**
  * Operations with durable receipts (docs/system/self-hosted-cloud.md §18.3,
@@ -107,15 +109,47 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
       }
     }
     const receipt: Receipt = { opId, fp, owner: 'host', state: 'applied', outcome: { stored, refused }, at };
+    // An MCP sign-in becomes this host's grant in the same write (S3), so no later push can drop it.
+    const { next, replaced } = adoptPushedMcpGrants(vault, stored, at);
     // The effect and its receipt are one sealed write.
-    host.store.saveVault({ ...vault, receipts: { ...fresh(host, vault.receipts), [opId]: receipt } });
-    for (const item of vault.items) if (stored.includes(item.id)) host.audit('secret-pushed', { id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version, opId });
+    host.store.saveVault({ ...next, receipts: { ...fresh(host, vault.receipts), [opId]: receipt } });
+    host.mcpBroker.grantsDropped(replaced);
+    for (const item of next.items) if (stored.includes(item.id)) host.audit('secret-pushed', { id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version, opId });
     for (const r of refused) host.audit('push-refused', { id: r.id, reason: r.reason, opId });
     host.crashPoint('after-op-commit');
     host.reply(channel, result(receipt));
     return;
   }
   if (kind === 'approval') return answerCard(host, channel, row, opId, fp, payload, at);
+  if (kind === 'mcp-policy') {
+    // S3: a server's switch, tool list and marks, or a project's mcp-write mode, from any of the person's devices.
+    const change = parseCloudMcpPolicyChange(payload);
+    if (!change) return refuse('invalid mcp-policy');
+    // Third review of #600: a change reviewed against another version of the policy is not applied.
+    if (change.base !== undefined && change.base !== host.mcpBroker.policyView().version) {
+      host.audit('mcp-policy-refused', { client: row.client, opId, reason: 'policy changed' });
+      return refuse('policy changed, review again');
+    }
+    const effect = { ...change };
+    delete effect.base;
+    const vault = host.store.vault();
+    const policy = applyCloudMcpPolicyChange(vault.mcp?.policy ?? { servers: {}, projects: {} }, effect);
+    const receipt: Receipt = { opId, fp, owner: 'host', state: 'applied', outcome: {}, at };
+    // The effect and its receipt are one sealed write; the broker re-reads and closes what it withdrew.
+    host.store.saveVault({ ...vault, mcp: { ...vault.mcp, policy }, receipts: { ...fresh(host, vault.receipts), [opId]: receipt } });
+    host.audit('mcp-policy', {
+      client: row.client,
+      opId,
+      server: change.serverId ?? null,
+      enabled: change.enabled ?? null,
+      tools: change.tools ? `${change.tools.mode}${'tools' in change.tools ? `:${change.tools.tools.join(',')}` : ''}` : null,
+      marks: change.marks ? Object.entries(change.marks).map(([t, m]) => `${t}=${m ?? 'unset'}`) : null,
+      project: change.project ?? null,
+      mcpWrite: change.mcpWrite ?? null,
+    });
+    host.reply(channel, result(receipt));
+    return;
+  }
   // S2b's workspace operations the cloud host owns (`create`, `wake`): the receipt is written with the effect.
   const workspaceOp = host.workspaceHooks?.hostOp(kind, { opId, fp, payload, principal }, { at });
   if (!workspaceOp) return refuse(`unknown operation kind: ${kind}`);
@@ -132,6 +166,16 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
 function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId: string, fp: string, payload: unknown, at: number): void {
   const signed = parseSignedApproval(payload);
   const save = (receipt: Receipt) => {
+    // Every refused answer is audited (S3 checks 4, 7, 8): who tried, for which ask, and why.
+    if (receipt.state === 'refused') {
+      host.audit('approval-refused', {
+        client: row.client,
+        opId,
+        askId: signed?.payload.askId ?? null,
+        kind: signed?.payload.kind ?? null,
+        reason: String(receipt.outcome?.reason ?? ''),
+      });
+    }
     host.store.saveReceipts({ ...fresh(host, host.store.receipts()), [opId]: receipt });
     host.crashPoint('after-op-commit');
     host.reply(channel, result(receipt));
@@ -139,6 +183,10 @@ function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId:
   const card = signed ? openCards(host)[signed.payload.askId] : undefined;
   if (!signed || signed.signer !== row.client || signed.payload.nonce !== opId) {
     return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: 'not this device’s signed answer, or opId is not its nonce' }, at });
+  }
+  // An answer signed in another boot never applies here (T5c, T12c): said as such, before looking for its card.
+  if (signed.payload.host === host.identity.publicKey && signed.payload.boot !== host.boot) {
+    return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: 'other-boot' }, at });
   }
   if (!card) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: 'already answered, or no such ask' }, at });
   // R6: only a device that said it can sign this kind answers it.
@@ -157,6 +205,8 @@ function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId:
   resolveCard(host, card.askId, row.client!, { decision: checked.decision, opId });
   host.audit('card-answered', { askId: card.askId, kind: card.kind, decision: checked.decision, client: row.client, opId });
   save({ opId, fp, owner: 'host', state: 'applied', outcome: { decision: checked.decision, askId: card.askId }, at });
+  // After the commit: an mcp-write answer releases (or refuses) the call it holds.
+  host.mcpBroker.cardAnswered(card, checked.payload, checked.signer);
 }
 
 export async function handleOpStatus(host: CloudHost, channel: string, message: AppMessage): Promise<void> {

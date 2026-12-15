@@ -49,7 +49,7 @@ export class MemorySecretSource implements SecretSource {
   }
 }
 
-type OutboxClient = {
+export type OutboxClient = {
   state: CloudClientState;
   boot: string | null;
   role: string | null;
@@ -146,6 +146,8 @@ export async function sendOp(client: OutboxClient, item: OutboxOp, timeoutMs = 1
   if (item.op.kind === 'approval' && !approvalSendable(client, item)) throw new QueuedError(item.op.opId, 'approval needs reconciling');
   if (!client.role) throw new QueuedError(item.op.opId, 'no open session');
   const payload = build(client, item);
+  // A push the host may already have applied is unknown, not stale, until the host says (third review of #600).
+  if (!payload && item.op.kind === 'push' && item.transmitted) throw new QueuedError(item.op.opId, PUSH_UNSETTLED);
   if (!payload) return finish(client, item, 'stale', 'changed since you approved');
   const fp = opFingerprint({ kind: item.op.kind, target: item.op.target, principal: item.op.principal, payload });
   item.transmitted = true;
@@ -166,12 +168,50 @@ export async function sendOp(client: OutboxClient, item: OutboxOp, timeoutMs = 1
     throw new QueuedError(item.op.opId, reason);
   }
   if (reply.type === 'held') throw new QueuedError(item.op.opId, 'held');
-  const state = String(reply.state ?? '');
-  const outcome = (reply.outcome ?? undefined) as Record<string, unknown> | undefined;
-  if (state === 'refused') return finish(client, item, 'refused', String(outcome?.reason ?? 'refused'), outcome);
+  const done = settle(client, item, String(reply.state ?? ''), reply.outcome);
   // No receipt yet (an ambiguous create, a workspace that did not wake): it stays queued, and the retry reaches the owner.
-  if (state === 'unknown' || state === 'owner-offline') throw new QueuedError(item.op.opId, String(outcome?.reason ?? state));
+  if (!done) throw new QueuedError(item.op.opId, String((reply.outcome as { reason?: unknown } | undefined)?.reason ?? reply.state));
+  return done;
+}
+
+export const PUSH_UNSETTLED = 'push needs reconciling';
+
+/** An operation's answer from its owner: finished (refused or applied), or null while there is no receipt. */
+function settle(client: OutboxClient, item: OutboxOp, state: string, raw: unknown): OpDone | null {
+  const outcome = (raw ?? undefined) as Record<string, unknown> | undefined;
+  if (state === 'refused') return finish(client, item, 'refused', String(outcome?.reason ?? 'refused'), outcome);
+  if (state === 'unknown' || state === 'owner-offline' || state === 'none') return null;
   return finish(client, item, 'applied', null, outcome);
+}
+
+/**
+ * A reply that came after `sendOp` stopped waiting (third review of #600): it
+ * finishes its own operation by `opId`, never the request waiting now.
+ */
+export function finishLate(client: OutboxClient, message: AppMessage): void {
+  const item = client.state.ops.find((o) => o.op.opId === message.opId && o.transmitted);
+  if (item) settle(client, item, String(message.state ?? ''), message.outcome);
+}
+
+/**
+ * Pushes sent with no answer: ask the host for each receipt before anything
+ * else is pushed, so the next version is assigned from what the host stored.
+ * With no receipt (`none`) the host never applied it, so it may be resent or
+ * found stale. Throws when the host does not answer: the outcome stays unknown.
+ */
+export async function reconcilePushes(client: OutboxClient, timeoutMs = 10_000): Promise<void> {
+  // Past the 7-day retry window an operation is unknown (§19.1 R2); `sendOp` says so.
+  const sent = client.state.ops.filter((o) => o.op.kind === 'push' && o.transmitted && o.hostIdentity === hostOf(client) && client.now() - o.op.createdAt < OP_RETRY_MS);
+  if (sent.length === 0) return;
+  const reply = await client.request({ type: 'op-status', ops: sent.map((o) => ({ opId: o.op.opId, owner: o.op.target })) }, ['op-status', 'held'], timeoutMs);
+  if (reply.type === 'held') throw new QueuedError(sent[0]!.op.opId, 'held');
+  const results = new Map((reply.results as { opId: string; state: string; outcome?: Record<string, unknown> }[]).map((r) => [r.opId, r]));
+  for (const item of sent) {
+    const r = results.get(item.op.opId);
+    if (r?.state === 'none') item.transmitted = false;
+    else if (r && client.state.ops.includes(item)) settle(client, item, r.state, r.outcome);
+  }
+  client.save();
 }
 
 /**
@@ -246,7 +286,7 @@ export async function replayOutbox(client: OutboxClient, timeoutMs = 10_000): Pr
       await sendOp(client, item, timeoutMs);
       answered++;
     } catch (err) {
-      if (err instanceof QueuedError && err.reason !== 'approval needs reconciling') break;
+      if (err instanceof QueuedError && err.reason !== 'approval needs reconciling' && err.reason !== PUSH_UNSETTLED) break;
     }
   }
   return answered;

@@ -33,12 +33,21 @@ export type JournalClient = {
 
 export type CatchUpResult = { path: 'pages' | 'snapshot'; applied: number; snapshotReason?: string };
 
+/** What a card shows beside its signed fields (S3: "Allow `<tool>` on `<server>`?"); never signed. */
+function displayOf(raw: unknown): { title: string; detail?: string } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const d = raw as Record<string, unknown>;
+  if (typeof d.title !== 'string') return null;
+  return { title: d.title.slice(0, 200), ...(typeof d.detail === 'string' ? { detail: d.detail.slice(0, 400) } : {}) };
+}
+
 function card(e: JournalEntry): HostCard {
   return {
     askId: String(e.body.askId),
     kind: String(e.body.kind ?? ''),
     boot: typeof e.body.boot === 'string' ? e.body.boot : null,
     fields: (e.body.fields as Record<string, unknown>) ?? {},
+    ...(displayOf(e.body.display) ? { display: displayOf(e.body.display)! } : {}),
     seq: e.seq,
     resolvedBy: null,
   };

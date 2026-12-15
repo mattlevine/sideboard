@@ -2,13 +2,26 @@ import { useCallback, useEffect, useState } from 'react';
 import { useCloudStatus } from '../lib/cloud-status';
 
 type Client = { publicKey: string; label: string; owner: boolean; removed: boolean };
-type Secret = { id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null; cloudOnly: boolean };
+export type Secret = { id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null; cloudOnly: boolean };
 
 const REVOKE_TEXT: Record<NonNullable<Secret['revoke']>, string> = {
   'revoked-on-host': 'Revoked on your cloud host',
   'recorded-on-relay': 'Recorded on the relay, waiting for your cloud host',
   'not-recorded': 'Not recorded yet, retrying',
 };
+
+/**
+ * One pushed item's row: its status line, and whether "Mark cloud-only"
+ * applies. Only a Settings → Environment key can be marked (§2.5): an MCP
+ * server's credentials stay on the cloud host and never reach a workspace (S3).
+ */
+export function secretRowView(s: Secret): { hint: string; markable: boolean } {
+  const mcp = s.id.startsWith('mcp:');
+  if (s.revoke) return { hint: ` · ${REVOKE_TEXT[s.revoke]}`, markable: false };
+  if (mcp) return { hint: ` · MCP server in your cloud (v${s.version})`, markable: false };
+  if (s.cloudOnly) return { hint: ` · in your cloud (v${s.version})`, markable: false };
+  return { hint: ' · shared with this Mac: cloud workspaces do not get it', markable: true };
+}
 
 /**
  * Who can reach your cloud host, and what it holds (docs/system/self-hosted-cloud.md
@@ -70,10 +83,10 @@ export function CloudAccessSettings() {
             <span>
               {s.key}
               <span className="settings-hint">
-                {s.revoke ? ` · ${REVOKE_TEXT[s.revoke]}` : s.cloudOnly ? ` · in your cloud (v${s.version})` : ' · shared with this Mac: cloud workspaces do not get it'}
+                {secretRowView(s).hint}
               </span>
             </span>
-            {s.revoke === null && !s.cloudOnly ? (
+            {secretRowView(s).markable ? (
               <button type="button" disabled={busy !== null} onClick={() => markCloudOnly(s)}>
                 Mark cloud-only
               </button>
