@@ -4,6 +4,7 @@ import { revokeState, type LockResult, type RevokeState } from './client-state.j
 import { CloudClient, CloudClientError } from './cloud-client.js';
 import { enqueue, MemorySecretSource, QueuedError, RestrictedError, sendOp } from './client-outbox.js';
 import { makeApproval, signApproval, type ApprovalAsk, type ApprovalDecision } from '../approvals.js';
+import { parseCloudMcpPolicyChange, type CloudMcpPolicyChange } from '../mcp-item.js';
 import type { OpView, SecretRef } from './client-state.js';
 
 /**
@@ -261,3 +262,25 @@ export async function workspaceOp(
   }
 }
 
+/**
+ * Change the cloud MCP broker's policy (S3, §2.6) from any of the person's
+ * devices: turn a server off or on, set its tool list or marks, or a project's
+ * `mcp-write` mode. One operation with a receipt; a turned-off server's live
+ * streams close at once.
+ */
+export async function setMcpPolicy(
+  client: CloudClient,
+  change: CloudMcpPolicyChange,
+  opts: { timeoutMs?: number } = {},
+): Promise<{ opId: string; view: OpView | 'queued'; reason?: string }> {
+  if (client.restricted) throw new RestrictedError();
+  if (!parseCloudMcpPolicyChange(change)) throw new CloudClientError('invalid MCP policy change');
+  const item = enqueue(client, 'mcp-policy', change as unknown as Record<string, unknown>);
+  try {
+    const done = await sendOp(client, item, opts.timeoutMs);
+    return { opId: item.op.opId, view: done.view, ...(done.note ? { reason: done.note } : {}) };
+  } catch (err) {
+    if (err instanceof QueuedError) return { opId: item.op.opId, view: 'queued' };
+    throw err;
+  }
+}

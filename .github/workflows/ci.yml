@@ -66,11 +66,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: S1 and S2 checks (in-process + Docker e2e)
         run: bash scripts/cloud-sec/e2e.sh --slice s1c --s2 s2a
+      - name: S3 checks (the shared MCP broker)
+        run: node scripts/cloud-sec/checks.mjs --slice s3 --out .context/cloud-sec/s3-checks.md src/cloud
       - name: Checklist tables
         if: always()
         run: |
           cat .context/cloud-sec/s1-checks.md >> "$GITHUB_STEP_SUMMARY" || true
           cat .context/cloud-sec/s2-checks.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat .context/cloud-sec/s3-checks.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

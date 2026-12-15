@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { WAITING_FOR_APPROVAL_TEXT } from '../../packages/core/src/cloud/client/approval-view';
-import { closePhoneCloud, hydratePhoneCloud, listPhoneCloud, lockFromPhone, openPhoneCloud, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeFromPhone, type PhoneCloudRow } from './phone-cloud';
+import { hydratePhoneCloud, listPhoneCloud, lockFromPhone, openPhoneCloud, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeFromPhone, type PhoneCloudRow } from './phone-cloud';
+import { PhoneCloudAsks } from './phone-cloud-asks-view';
 import { styles } from './styles';
 
 /**
@@ -10,7 +11,8 @@ import { styles } from './styles';
  *   deployed it can approve);
  * - approved but this phone not added: "Add this phone", which the owner Mac
  *   signs the next time this phone opens it;
- * - added: Lock my cloud, with the two results shown apart.
+ * - added: Lock my cloud, with the two results shown apart, and any
+ *   `mcp-write` asks from cloud workspaces (PhoneCloudAsks, S3).
  */
 export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: string; sessionTokens: string[] }) {
   const [rows, setRows] = useState<PhoneCloudRow[]>([]);
@@ -36,9 +38,9 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
           void openPhoneCloud(relayUrl, sessionTokens).then((list) => live && setSecrets(list), () => undefined);
         }
       });
+    // The session stays open for the mcp-write asks feed (phone-cloud-asks-view.tsx), which closes it in the background.
     return () => {
       live = false;
-      closePhoneCloud();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [relayUrl, tokens]);
@@ -66,6 +68,7 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
 
   return (
     <View>
+      <PhoneCloudAsks relayUrl={relayUrl} sessionTokens={sessionTokens} />
       {rows.map((row) => {
         const enrolled = phoneCloudEnrolledFor() === row.deviceId;
         return (

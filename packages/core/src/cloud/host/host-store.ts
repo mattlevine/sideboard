@@ -6,6 +6,7 @@ import { generateSigningKeyPair, publicKeyFor, type SigningKeyPair } from '../ke
 import { parseLogEntry, type LogEntry } from '../revocation-log.js';
 import { emptyLedger, verifyLedger, type Ledger } from '../host-ledger.js';
 import { nextAuditEntry, parseAuditJsonl, type AuditEntry } from '../audit-log.js';
+import type { CloudMcpPolicy, McpGrantSecrets } from '../mcp-item.js';
 import { appendDurable, bodiesMissingFromSpine, cutTornTail, fsyncFile, parsesAsAuditBody, SPINE_LINE } from './audit-files.js';
 
 /**
@@ -40,8 +41,29 @@ export type Receipt = {
   at: number;
 };
 
-/** `receipts` holds the receipts of vault operations, so effect and receipt are one sealed write. */
-export type Vault = { v: 1; items: VaultItem[]; receipts?: Record<string, Receipt> };
+/**
+ * The cloud host's own OAuth grant for one MCP server (§6.2: one grant per
+ * host), as this host refreshed it. `basedOn` is the pushed item version whose
+ * sign-in it continues; a later push carrying a new sign-in replaces it.
+ */
+export type HostMcpGrant = {
+  basedOn: number;
+  url: string;
+  version: string;
+  state: 'connected' | 'needs-auth';
+  errorKind?: string;
+  at: number;
+  secrets: McpGrantSecrets;
+};
+
+/** The MCP broker's state in the vault (S3): this host's grants, and the policy the person's devices set. */
+export type VaultMcp = { grants?: Record<string, HostMcpGrant>; policy?: CloudMcpPolicy };
+
+/**
+ * `receipts` holds the receipts of vault operations, so effect and receipt are
+ * one sealed write. `mcp` is the broker's state (S3), sealed with the rest.
+ */
+export type Vault = { v: 1; items: VaultItem[]; receipts?: Record<string, Receipt>; mcp?: VaultMcp };
 
 export const IDENTITY_PUB = 'identity.pub';
 
@@ -318,11 +340,33 @@ export class CloudHostStore {
 
   saveVault(vault: Vault): void {
     this.put(this.path('vault.json'), sealJsonWithKey(vault, this.vaultKey));
+    if (!this.closed) this.vaultChanged();
+  }
+
+  private readonly vaultListeners = new Set<() => void>();
+
+  /** Called after every vault write and wipe (the MCP broker re-reads, and closes what a change withdrew). */
+  onVaultChanged(listener: () => void): () => void {
+    this.vaultListeners.add(listener);
+    return () => this.vaultListeners.delete(listener);
+  }
+
+  private vaultChanged(): void {
+    for (const listener of this.vaultListeners) {
+      try {
+        listener();
+      } catch {
+        // A listener's failure never undoes or blocks a vault write.
+      }
+    }
   }
 
   /** Lock my cloud: the vault and every credential this host holds are deleted. */
   wipeSecrets(): void {
-    if (!this.closed) for (const name of ['vault.json', 'relay.key', 'relay-pending.key']) rmSync(this.path(name), { force: true });
+    if (!this.closed) {
+      for (const name of ['vault.json', 'relay.key', 'relay-pending.key']) rmSync(this.path(name), { force: true });
+      this.vaultChanged();
+    }
   }
 
   locked(): boolean {

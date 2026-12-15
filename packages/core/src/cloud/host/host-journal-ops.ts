@@ -87,8 +87,29 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
   next();
 }
 
-/** A card the stack raises for a person's answer (S1: "Approve your cloud host"; S3b: connector consent). */
-export type CardSpec = { askId: string; kind: string; fields: Record<string, unknown> };
+/**
+ * A card the stack raises for a person's answer (S1: "Approve your cloud
+ * host"; S3: `mcp-write`; S3b: connector consent). `fields` are exactly what a
+ * device signs (§19.1 R5). `display` is what the card shows beside them (S3:
+ * "Allow `<tool>` on `<server>`?" and the arguments summarized); it is never
+ * signed, so nothing in it can change what an answer approves.
+ */
+export type CardSpec = { askId: string; kind: string; fields: Record<string, unknown>; display?: { title: string; detail?: string } };
+
+/**
+ * Cards that die with their boot instead of being raised again: an
+ * `mcp-write` card holds an agent's call, and that request ended with the
+ * process (§2.6). The agent asks again in the new boot.
+ */
+const BOOT_ONLY_KINDS = new Set(['mcp-write']);
+
+const askBody = (host: CloudHost, card: CardSpec) => ({
+  askId: card.askId,
+  kind: card.kind,
+  boot: host.boot,
+  fields: card.fields,
+  ...(card.display ? { display: card.display } : {}),
+});
 
 function cardsPath(host: CloudHost): string {
   return join(host.store.dir, 'cards.json');
@@ -106,7 +127,7 @@ function saveCards(host: CloudHost, cards: Record<string, CardSpec>): void {
 /** Raise a card for this boot. */
 export function raiseCard(host: CloudHost, card: CardSpec): void {
   saveCards(host, { ...openCards(host), [card.askId]: card });
-  host.journal.append('ask', { askId: card.askId, kind: card.kind, boot: host.boot, fields: card.fields });
+  host.journal.append('ask', askBody(host, card));
 }
 
 /** Resolve a card (answered, bound, or locked). The journal entry comes first: a receipt never claims an answer the journal lacks. */
@@ -132,8 +153,9 @@ export function raiseBootCards(host: CloudHost): void {
     if (ask.body.boot !== host.boot) host.journal.append('ask-resolved', { askId: ask.body.askId, by: 'expired' });
   }
   const cards = openCards(host);
+  for (const [askId, card] of Object.entries(cards)) if (BOOT_ONLY_KINDS.has(card.kind)) delete cards[askId];
   if (host.binding !== 'bound' && !host.locked) cards['approve-host'] = { askId: 'approve-host', kind: 'approve-host', fields: {} };
   saveCards(host, cards);
   if (host.locked) return;
-  for (const card of Object.values(cards)) host.journal.append('ask', { askId: card.askId, kind: card.kind, boot: host.boot, fields: card.fields });
+  for (const card of Object.values(cards)) host.journal.append('ask', askBody(host, card));
 }

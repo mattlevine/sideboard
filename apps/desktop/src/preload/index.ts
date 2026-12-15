@@ -105,6 +105,7 @@ const api: IpcApi = {
   onCloudChanged: (listener) => listen('cloud:changed', listener),
   listCloudCandidates: () => ipcRenderer.invoke('listCloudCandidates'),
   approveCloudHost: (ids) => ipcRenderer.invoke('approveCloudHost', ids),
+  answerCloudAsk: (askId, decision) => ipcRenderer.invoke('answerCloudAsk', askId, decision),
   lockMyCloud: () => ipcRenderer.invoke('lockMyCloud'),
   listCloudClients: () => ipcRenderer.invoke('listCloudClients'),
   removeCloudClient: (publicKey) => ipcRenderer.invoke('removeCloudClient', publicKey),

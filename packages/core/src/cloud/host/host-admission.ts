@@ -28,6 +28,8 @@ export const ADMISSION_KINDS = [
   'op-status',
   'connector',
   'workspace-launch',
+  // S3: a request to the MCP broker on 8791, and minting an MCP launch bearer.
+  'mcp',
 ] as const;
 export type AdmissionKind = (typeof ADMISSION_KINDS)[number];
 

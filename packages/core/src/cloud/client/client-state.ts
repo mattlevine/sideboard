@@ -20,6 +20,8 @@ export type HostCard = {
   kind: string;
   boot: string | null;
   fields: Record<string, unknown>;
+  /** Shown beside the signed fields (S3 `mcp-write`: "Allow `<tool>` on `<server>`?" and the arguments); never signed. */
+  display?: { title: string; detail?: string };
   seq: number;
   resolvedBy: string | null;
   decision?: string;

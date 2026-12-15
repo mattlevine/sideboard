@@ -1,4 +1,4 @@
-import { ipcMain, Notification, type BrowserWindow } from 'electron';
+import { ipcMain, Notification, shell, type BrowserWindow } from 'electron';
 import { cloudStackView, loadAppSettings, MacCloudAgent, remoteRelayUrl, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
 
 /**
@@ -18,6 +18,8 @@ function start(getWindow: () => BrowserWindow | null): void {
   agent = new MacCloudAgent({
     relayUrl: remoteRelayUrl(settings.remoteRelayUrl),
     accountToken: token,
+    // An MCP server's cloud sign-in (a second grant, §6.2) opens in the system browser.
+    openUrl: (url: string) => shell.openExternal(url),
     onChange: (status: MacCloudStatus) => {
       getWindow()?.webContents.send('cloud:changed', status);
       if (status.view.kind === 'approve' && !notified && Notification.isSupported()) {
@@ -36,6 +38,11 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('listCloudCandidates', () => agent?.candidates() ?? []);
   ipcMain.handle('approveCloudHost', (_e, ids: string[]) =>
     agent ? agent.approve(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []) : { ok: false, message: 'No cloud host on this Mac.' },
+  );
+  ipcMain.handle('answerCloudAsk', (_e, askId: string, decision: string) =>
+    agent && (decision === 'allow' || decision === 'deny')
+      ? agent.answerAsk(String(askId), decision)
+      : { ok: false, message: 'No cloud host on this Mac.' },
   );
   ipcMain.handle('listCloudClients', () => agent?.clients() ?? []);
   ipcMain.handle('removeCloudClient', (_e, publicKey: string) => agent?.removeClient(String(publicKey)));

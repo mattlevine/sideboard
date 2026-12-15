@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CloudCandidate, MacCloudStatus } from '@sideboard-ai/core';
 import '../styles/connectors.css';
+import { NeedsYouCloudAsks } from './NeedsYouCloudAsks';
 
 /**
  * "Approve your cloud host" above the Needs you inbox
@@ -8,8 +9,18 @@ import '../styles/connectors.css';
  * key that came through the relay equals, byte for byte, the key `deploy` read
  * through Fly exec; the codes are shown so a person can see a substitution.
  * The sheet lists Settings → Environment keys by project, all off by default.
+ * Above it, any `mcp-write` asks from cloud workspaces (NeedsYouCloudAsks).
  */
 export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
+  return (
+    <>
+      <NeedsYouCloudAsks asks={status?.asks ?? []} />
+      <CloudApproval status={status} />
+    </>
+  );
+}
+
+function CloudApproval({ status }: { status: MacCloudStatus | null }) {
   const view = status?.view;
   const [candidates, setCandidates] = useState<CloudCandidate[]>([]);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -70,8 +81,11 @@ export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
               {candidates.map((c) => (
                 <label key={c.id} className="cloud-approve-item">
                   <input type="checkbox" checked={chosen.has(c.id)} disabled={busy} onChange={() => toggle(c.id)} />
-                  <span>{c.key}</span>
-                  <span className="settings-hint">{c.project ? c.project.split('/').pop() : 'All projects'}</span>
+                  <span>{c.kind === 'mcp' ? `${c.key} (MCP server)` : c.key}</span>
+                  <span className="settings-hint">
+                    {c.project ? c.project.split('/').pop() : 'All projects'}
+                    {c.signIn ? ' · signs in again for your cloud' : ''}
+                  </span>
                 </label>
               ))}
             </div>

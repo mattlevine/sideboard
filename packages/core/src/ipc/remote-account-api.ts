@@ -18,6 +18,8 @@ export interface RemoteAccountIpc {
   listCloudCandidates(): Promise<CloudCandidate[]>;
   /** Approve your cloud host and push the chosen items once. Refused unless the key matched. */
   approveCloudHost(ids: string[]): Promise<{ ok: boolean; message: string }>;
+  /** S3: the person's Allow or Deny for an `mcp-write` ask, signed with this Mac's cloud key. */
+  answerCloudAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }>;
   /** Phones and Macs on the cloud host's client list, with Remove for a lost one. */
   listCloudClients(): Promise<{ publicKey: string; label: string; owner: boolean; removed: boolean }[]>;
   removeCloudClient(publicKey: string): Promise<void>;

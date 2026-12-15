@@ -16,7 +16,7 @@ export function useCloudStatus(): MacCloudStatus | null {
   return store.use();
 }
 
-/** True when the cloud host needs this person (an Approve, or a key mismatch to look at). */
+/** True when the cloud host needs this person (an Approve, a key mismatch to look at, or an `mcp-write` ask). */
 export function cloudNeedsYou(status: MacCloudStatus | null): boolean {
-  return status?.view.kind === 'approve' || status?.view.kind === 'mismatch';
+  return status?.view.kind === 'approve' || status?.view.kind === 'mismatch' || (status?.asks?.length ?? 0) > 0;
 }

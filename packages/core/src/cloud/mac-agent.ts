@@ -12,6 +12,9 @@ import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
 import { readStackConfig } from './stack-config.js';
 import { pairingCode } from './keys.js';
+import { cloudMcpRef, cloudMcpServers, forgetCloudMcpGrant, needsCloudGrant, prepareCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
+import { mcpItemId } from './mcp-item.js';
+import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from './client/mcp-asks.js';
 
 /**
  * The desktop's client role for the cloud host (docs/system/self-hosted-cloud.md
@@ -59,7 +62,12 @@ export function cloudStackView(dir = macCloudDir()): CloudStackView | null {
   };
 }
 
-export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean };
+/**
+ * Something the approval sheet (and later "Also in my cloud") can take to the
+ * cloud: a Settings → Environment key, or a registered remote MCP server (S3).
+ * `signIn`: an MCP server whose first push runs a second, cloud-only sign-in.
+ */
+export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; kind?: 'env' | 'mcp'; signIn?: boolean };
 
 export type MacCloudStatus = {
   configured: boolean;
@@ -70,10 +78,17 @@ export type MacCloudStatus = {
   view: CloudApprovalView;
   error: string | null;
   lock: (LockResult & { text: string[] }) | null;
+  /** Open `mcp-write` asks from cloud workspaces, for Needs you (S3). */
+  asks: CloudMcpAsk[];
 };
 
-/** What this Mac pushed: the version and the local revision it came from. Never a value, nor a hash of one (T12k). */
-type Pushed = Record<string, { version: number; revision: string }>;
+/**
+ * What this Mac pushed: the version and the local revision it came from. Never
+ * a value, nor a hash of one (T12k). `localRevision` is the exact reference
+ * recorded (an MCP push's includes its one-off grant part), so the reply and
+ * the outbox event record it once.
+ */
+type Pushed = Record<string, { version: number; revision: string; localRevision?: string }>;
 
 /** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
 const WATCH_MS = 1000;
@@ -88,6 +103,9 @@ const NOT_FOUND_RETRY_MS = 3000;
 class MacSecretSource implements SecretSource {
   constructor(private readonly agent: MacCloudAgent) {}
   resolve(ref: SecretRef): PushItem | null {
+    if (ref.itemId.startsWith('mcp:')) {
+      return resolveCloudMcpRef(ref, (this.agent.pushedState()[ref.itemId]?.version ?? 0) + 1, this.agent.cloudDir);
+    }
     const c = this.agent.candidates().find((x) => x.id === ref.itemId);
     const value = c ? loadAppSettings().environment[c.key] : undefined;
     if (!c || !value || envRevision(c.key) !== ref.localRevision) return null;
@@ -102,6 +120,7 @@ export class MacCloudAgent {
   private mismatch = false;
   private error: string | null = null;
   private lock: MacCloudStatus['lock'] = null;
+  private readonly asks = new McpAskWatcher(() => this.client, () => this.changed());
 
   constructor(
     private readonly opts: {
@@ -112,11 +131,17 @@ export class MacCloudAgent {
       onChange?: (status: MacCloudStatus) => void;
       /** How long one operation waits for the host before it stays queued (default 10 s). */
       opTimeoutMs?: number;
+      /** Opens the system browser for an MCP server's cloud sign-in (S3). */
+      openUrl?: (url: string) => void | Promise<void>;
     },
   ) {}
 
   private get dir(): string {
     return this.opts.dir ?? macCloudDir();
+  }
+
+  get cloudDir(): string {
+    return this.dir;
   }
 
   status(): MacCloudStatus {
@@ -137,7 +162,15 @@ export class MacCloudAgent {
       }),
       error: this.error,
       lock: this.lock,
+      asks: openMcpAsks(c),
     };
+  }
+
+  /** The person's Allow or Deny for an `mcp-write` ask, signed with this Mac's key (§4). */
+  async answerAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {
+    const result = await answerMcpAsk(this.client, askId, decision);
+    this.changed();
+    return result;
   }
 
   private changed(): void {
@@ -210,6 +243,7 @@ export class MacCloudAgent {
         this.changed();
       },
     });
+    this.asks.start();
     try {
       await this.client.connect();
       if (owner) {
@@ -251,21 +285,58 @@ export class MacCloudAgent {
   }
 
   stop(): void {
+    this.asks.stop();
     if (this.watch) clearInterval(this.watch);
     this.watch = null;
     this.client?.close();
     this.client = null;
   }
 
-  /** Settings → Environment keys a project can take to the cloud. Names only. */
+  /** Settings → Environment keys and remote MCP servers a project can take to the cloud. Names only. */
   candidates(): CloudCandidate[] {
     const pushed = (readMacCloudState(this.dir).stack?.pushed ?? {}) as Pushed;
-    return listEnvKeys()
+    const env = listEnvKeys()
       .filter((k) => !k.ambiguous && !k.orphaned)
-      .map((k) => {
+      .map((k): CloudCandidate => {
         const id = `env:${k.repoPath ?? ''}:${k.key}`;
-        return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed };
+        return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, kind: 'env' };
       });
+    const mcp = cloudMcpServers().map((s): CloudCandidate => {
+      const id = mcpItemId(s.id);
+      return {
+        id,
+        key: s.name,
+        project: s.scope.kind === 'project' ? s.scope.repo : '',
+        pushed: id in pushed,
+        kind: 'mcp',
+        signIn: needsCloudGrant(s, this.dir, id in pushed),
+      };
+    });
+    return [...env, ...mcp];
+  }
+
+  /**
+   * The second sign-in for each chosen MCP server that needs one (§6.2). The
+   * browser opens once per server; the grant stays sealed here until pushed.
+   */
+  private async prepareMcp(ids: string[]): Promise<void> {
+    for (const c of this.candidates()) {
+      if (c.kind !== 'mcp' || !c.signIn || !ids.includes(c.id)) continue;
+      if (!this.opts.openUrl) throw new Error(`${c.key} signs in with OAuth; sign in for your cloud from the desktop app.`);
+      await prepareCloudMcpGrant(c.id.replace(/^mcp:/, ''), { openUrl: this.opts.openUrl }, this.dir);
+    }
+  }
+
+  /** "Also in my cloud" after approval: sign in for the cloud where needed, then push. */
+  async addToCloud(ids: string[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
+    if (!this.client?.role) throw new Error('Your cloud host is not connected.');
+    await this.prepareMcp(ids);
+    const refs = this.refs(ids, this.pushedState());
+    if (refs.length === 0) return { stored: [], refused: [] };
+    const result = await pushSecrets(this.client, { refs }, this.opts.opTimeoutMs ? { timeoutMs: this.opts.opTimeoutMs } : {});
+    this.recordPushed(refs, result.stored);
+    this.changed();
+    return { stored: result.stored, refused: result.refused, ...(result.queued ? { queued: result.queued } : {}) };
   }
 
   pushedState(): Pushed {
@@ -277,7 +348,14 @@ export class MacCloudAgent {
     const env = loadAppSettings().environment;
     const out: SecretRef[] = [];
     for (const c of this.candidates()) {
-      if (!ids.includes(c.id) || !env[c.key]) continue;
+      if (!ids.includes(c.id)) continue;
+      if (c.kind === 'mcp') {
+        const record = cloudMcpServers().find((s) => mcpItemId(s.id) === c.id);
+        const ref = record ? cloudMcpRef(record, this.dir, pushed[c.id]?.revision) : null;
+        if (ref) out.push(ref);
+        continue;
+      }
+      if (!env[c.key]) continue;
       if (!envRevision(c.key)) stampEnvRevisions([c.key]);
       const revision = envRevision(c.key)!;
       if (pushed[c.id]?.revision === revision) continue;
@@ -291,11 +369,14 @@ export class MacCloudAgent {
       const pushed = { ...((s.stack?.pushed ?? {}) as Pushed) };
       // Idempotent by revision: the same push may be recorded from its reply and from its event.
       for (const ref of refs) {
-        if (!stored.includes(ref.itemId) || pushed[ref.itemId]?.revision === ref.localRevision) continue;
-        pushed[ref.itemId] = { version: (pushed[ref.itemId]?.version ?? 0) + 1, revision: ref.localRevision };
+        // An MCP server is recorded without its grant part: the Mac forgets the cloud's grant once stored.
+        const revision = ref.itemId.startsWith('mcp:') ? steadyMcpRevision(ref.localRevision) : ref.localRevision;
+        if (!stored.includes(ref.itemId) || (pushed[ref.itemId]?.localRevision ?? pushed[ref.itemId]?.revision) === ref.localRevision) continue;
+        pushed[ref.itemId] = { version: (pushed[ref.itemId]?.version ?? 0) + 1, revision, localRevision: ref.localRevision };
       }
       return { ...s, stack: { ...(s.stack ?? {}), pushed } };
     }, this.dir);
+    for (const ref of refs) if (ref.itemId.startsWith('mcp:') && stored.includes(ref.itemId)) forgetCloudMcpGrant(ref, this.dir);
   }
 
   /** Approve your cloud host: refused unless the key comparison matched. */
@@ -303,6 +384,11 @@ export class MacCloudAgent {
     const view = this.status().view;
     if (view.kind !== 'approve' || !this.client) return { ok: false, message: 'Approve is off: the cloud host key did not match, or the session is not open.' };
     const state = readMacCloudState(this.dir);
+    try {
+      await this.prepareMcp(ids);
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    }
     const refs = this.refs(ids, {});
     const result = await approveCloudHost(this.client, {
       ownerSecret: state.ownerSecret!,

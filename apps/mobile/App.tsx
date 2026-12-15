@@ -46,7 +46,7 @@ import { RELAY_UNREACHABLE, type RelayLink } from './relay-link';
 import { parsePairingBlob, type SealMaterial } from '../../packages/core/src/remote/phone-e2ee';
 import { PairMacScreen } from './pair-mac';
 import { PhoneDesktopsScreen } from './phone-desktops';
-import { PhoneCloudSection } from './phone-cloud-section';
+import { PhoneCloudSection } from './phone-cloud-section'; import { PhoneCloudAsks } from './phone-cloud-asks-view';
 import { applyCloudReply, pendingCloudEnrollCommand } from './phone-cloud';
 import { AgentKindIcon } from './agent-icons';
 import { SearchGlyph } from './sidebar-icons';
@@ -1368,7 +1368,7 @@ export default function App() {
         onClearTags={() => setTagFilters([])}
         filtering={sidebarFiltering}
         projects={visibleProjects}
-        needsYou={needsYouChats}
+        needsYou={needsYouChats} cloudAsks={<PhoneCloudAsks relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} />}
         reviews={reviewInbox.reviews}
         reviewsError={reviewInbox.error}
         reviewsReady={reviewInbox.ready}

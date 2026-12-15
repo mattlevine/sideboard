@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { revokeSecret, workspaceOp } from '../client/client-flows.js';
 import { HostWorkspaces } from '../host/host-workspaces.js';
-import { testBroker } from '../testing/test-broker.js';
+import { startMcpUpstream, type McpUpstream } from '../testing/mcp-upstream.js';
 import { newMachineToken } from '../host/launch-bearers.js';
 import { canary, startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from '../testing/flows.js';
@@ -82,8 +82,10 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
   let stack: CloudStack;
   let workspaces: HostWorkspaces;
   let routerPort = 0;
+  let upstream: McpUpstream | null = null;
 
   afterAll(async () => {
+    await upstream?.close();
     mkdirSync(join(ROOT, '.context', 'cloud-sec'), { recursive: true });
     for (const c of containers) {
       try {
@@ -198,16 +200,19 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       const bKey = canary();
       const flyCanary = `FlyV1 fm2_${canary()}`;
       process.env.SIDEBOARD_E2E_FLY_CANARY = flyCanary; // the "workspaces-app token" lives only on the cloud host
+      // S3's broker, real: one MCP server for every project, behind a header key that must never reach a machine.
+      const mcpKey = canary();
+      upstream = await startMcpUpstream({ key: mcpKey, name: 'linear' });
+      const linear = { id: 'mcp:linear', project: '', name: 'linear', kind: 'mcp' as const, version: 1, value: JSON.stringify({ v: 1, serverId: 'linear', name: 'linear', url: upstream.url, headers: { 'x-api-key': mcpKey } }), cloudOnly: true };
       const { mac, result } = await approveAsOwner(stack, [
         { id: 'env:/a:A_KEY', project: '/a', name: 'A_KEY', kind: 'env', version: 1, value: aKey, cloudOnly: true },
         { id: 'env:/b:B_KEY', project: '/b', name: 'B_KEY', kind: 'env', version: 1, value: bKey, cloudOnly: true },
+        linear,
       ]);
       expect(result.ok).toBe(true);
       const phone = await addPhone(stack, mac);
       workspaces = new HostWorkspaces(stack.host);
-      // S3's broker contract, played by the test broker until S3 rebases onto this.
-      const broker = testBroker((event, data) => stack.host.audit(event, data));
-      stack.host.mcp = broker;
+      // S3's broker is the host's own `mcp` (shared-broker.ts): nothing to install.
       routerPort = (await stack.host.router.listen({ port: 0, host: LINUX ? '0.0.0.0' : '0.0.0.0' })).port;
       docker('network', 'create', network);
 
@@ -237,6 +242,9 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       const vaultHex = stack.vaultKey.toString('hex');
       const fsHits = (await as(a.name, 'root', `grep -rIl --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e '${flyCanary.slice(6)}' -e '${vaultHex}' -e '${bKey}' / 2>/dev/null | head; find / -xdev -name vault.json 2>/dev/null | head`, 120_000)).out;
       expect(fsHits).toBe('');
+      // S3 check 6 (docker half): the MCP header value never reaches the machine; only the launch bearer does.
+      expect(JSON.stringify(launched)).not.toContain(mcpKey);
+      expect((await as(a.name, 'root', `grep -rIl --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e '${mcpKey}' / 2>/dev/null | head`, 120_000)).out).toBe('');
       results.check4 = { agentUid: launched.uid, ownProjectCanary: true, otherProjectCanaryHits: 0, flyTokenHits: 0, vaultFileOrKeyHits: 0 };
 
       // Check 17 (docker): /.fly/api hidden from every service uid; absent in the agent's namespace.
@@ -298,8 +306,9 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       await workspaceOp(mac, b.workspaceId, 'send', { chatId: 'cb', text: 'dump' });
       await untilAsync(async () => (await dump(b, 'cb')).length > 0, 30_000, 'harness ran in B');
       const bBearer = mcpOf((await dump(b, 'cb'))[0]!.env).replace(/^Bearer /, '');
+      const rpc = `-H "content-type: application/json" -H "accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`;
       const mcp = async (bearer: string | null) =>
-        (await as(a.name, 'agent', `curl -sS --max-time 15 -o /dev/null -w "%{http_code}" -X POST ${bearer ? `-H "Authorization: Bearer ${bearer}"` : ''} http://mcp.sideboard.internal/mcp/linear/`)).out;
+        (await as(a.name, 'agent', `curl -sS --max-time 15 -o /dev/null -w "%{http_code}" -X POST ${rpc} ${bearer ? `-H "Authorization: Bearer ${bearer}"` : ''} http://mcp.sideboard.internal/mcp/linear/`)).out;
       expect(await mcp(null)).toBe('401');
       expect(await mcp(bBearer)).toBe('401');
       // A finished launch's bearer has ended (401); a live one on A works through the same path.
@@ -308,8 +317,10 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       await untilAsync(async () => (await dump(a, 'live')).length > 0, 30_000, 'a live launch on A');
       const aBearer = mcpOf((await dump(a, 'live'))[0]!.env).replace(/^Bearer /, '');
       expect(await mcp(aBearer)).toBe('200');
-      expect(broker.seen.at(-1)).toMatchObject({ workspace: a.workspaceId, authorization: `Bearer ${aBearer}`, machineHeader: null });
-      const refusedMcp = audit().filter((e) => e.event === 'router-refused' && e.data.route === 'mcp' && e.data.workspace === a.workspaceId);
+      // The broker added the header key itself; the agent's request reached the server once, as workspace A's launch.
+      expect(upstream.keys.at(-1)).toBe(mcpKey);
+      expect(audit().filter((e) => e.event === 'mcp-request' && e.data.workspace === a.workspaceId && e.data.outcome === 'forwarded').length).toBeGreaterThanOrEqual(1);
+      const refusedMcp = audit().filter((e) => e.event === 'mcp-refused' && e.data.status === 401 && e.data.connection === a.workspaceId);
       expect(refusedMcp.length).toBeGreaterThanOrEqual(2);
       if (LINUX) {
         // B's machine token from A's address: refused by the address check, and audited.

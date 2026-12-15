@@ -1,0 +1,263 @@
+import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { McpHttpHandle } from '../mcp/http/http-server.js';
+import { browserApproves, isolatedStore, startOAuthUpstream } from '../agents/registered-mcp-fixtures.js';
+import { beginRegisteredMcpLaunch, closeRegisteredMcpProxy, ensureRegisteredMcpProxy } from '../agents/registered-mcp-proxy.js';
+import { connectMcpServer, mcpServerAccessToken } from '../integrations/mcp-server-oauth.js';
+import { listMcpServers, saveMcpServer, type McpServerRecord } from '../store/mcp-servers.js';
+import { readMcpServerOAuth } from '../store/mcp-servers-oauth.js';
+import { pushSecrets, workspaceOp, type PushItem } from './client/client-flows.js';
+import type { CloudClient } from './client/cloud-client.js';
+import { cloudMcpRef, forgetCloudMcpGrant, prepareCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
+import { MacCloudAgent } from './mac-agent.js';
+import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
+import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
+import { launchOn, wireWorkspaces, type EnvLaunch, type EnvMachine } from './testing/mcp-env.js';
+import { harnessMcp } from './workspace/harness-mcp.js';
+import { approveAsOwner } from './testing/flows.js';
+import { agentRpc, startMcpUpstream, type McpUpstream } from './testing/mcp-upstream.js';
+
+/**
+ * S3 checks 5 and 6 (docs/system/self-hosted-cloud.md §16 S3): the Mac and
+ * the cloud host each hold their own OAuth grant for one server, and an agent
+ * launched on a workspace gets the per-launch bearer and nothing else.
+ */
+
+let store: ReturnType<typeof isolatedStore>;
+let macDir: string;
+let stack: CloudStack | null = null;
+let oauthUp: McpHttpHandle | null = null;
+const uppers: McpUpstream[] = [];
+const closers: (() => Promise<void>)[] = [];
+const prevEnv = { ...process.env };
+
+beforeEach(() => {
+  store = isolatedStore();
+  macDir = join(store.dataDir, 'cloud');
+  mkdirSync(macDir, { recursive: true });
+  process.env.SIDEBOARD_APP_DATA = store.dataDir;
+  process.env.SIDEBOARD_SECRET_VAULT = 'plain';
+  process.env.CODEX_HOME = store.dataDir;
+  setPreview(true);
+});
+
+/** Settings → Advanced: the cloud workspaces preview switch (§1; S3 gates MCP behind it). */
+function setPreview(on: boolean): void {
+  const settings = loadAppSettings();
+  saveAppSettings({ ...settings, advanced: { ...settings.advanced, cloudWorkspacesPreview: on } });
+}
+
+afterEach(async () => {
+  await closeRegisteredMcpProxy();
+  for (const close of closers.splice(0)) await close();
+  for (const u of uppers.splice(0)) await u.close();
+  await oauthUp?.close();
+  oauthUp = null;
+  await stack?.close();
+  stack = null;
+  for (const key of ['SIDEBOARD_APP_DATA', 'SIDEBOARD_SECRET_VAULT', 'CODEX_HOME']) {
+    if (prevEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = prevEnv[key];
+  }
+  store.cleanup();
+});
+
+const server = (name: string): McpServerRecord => listMcpServers().find((s) => s.name === name)!;
+
+/** A cloud host approved by its owner Mac, on S2's router with S3's broker, and machines `ws-a` (repo A) and `ws-b` (repo B). */
+async function cloud(): Promise<{ mac: CloudClient; origin: string; a: EnvMachine; b: EnvMachine; launch: (m?: EnvMachine) => Promise<EnvLaunch> }> {
+  stack = await startCloudStack();
+  const { mac, result } = await approveAsOwner(stack);
+  expect(result.ok).toBe(true);
+  await until(() => !stack!.host.hold, 5000, 'attested');
+  const wired = await wireWorkspaces(stack);
+  closers.push(wired.close);
+  const a = await wired.add({ workspaceId: 'ws-a', project: store.repoA });
+  const b = await wired.add({ workspaceId: 'ws-b', project: store.repoB });
+  const e = { workspaces: wired.workspaces, stack };
+  return { mac, origin: a.origin, a, b, launch: (m = a) => launchOn(e, m) };
+}
+
+/** "Also in my cloud" for one server, the way the owner Mac does it (mac-mcp.ts). */
+async function alsoInMyCloud(mac: CloudClient, record: McpServerRecord, h?: McpHttpHandle): Promise<void> {
+  if (h) await prepareCloudMcpGrant(record.id, { clientMetadataUrl: null, openUrl: (url) => browserApproves(h, url) }, macDir);
+  const ref = cloudMcpRef(record, macDir, undefined)!;
+  expect(ref).toBeTruthy();
+  const item = resolveCloudMcpRef(ref, 1, macDir) as PushItem;
+  expect((await pushSecrets(mac, [item])).stored).toEqual([item.id]);
+  forgetCloudMcpGrant(ref, macDir);
+}
+
+const initialize = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agent', version: '0' } };
+
+describe('S3: one grant per host, and nothing but the bearer on the machine', { timeout: 60_000 }, () => {
+  it('keeps the Mac’s and the cloud host’s grants separate: both work after 3 rotating refreshes each (s3 check 5)', async () => {
+    const h = (oauthUp = await startOAuthUpstream());
+    saveMcpServer({ name: 'docs', scope: { kind: 'project', repo: store.repoA }, transport: 'http', url: h.mcpUrl });
+    await connectMcpServer(server('docs').id, { clientMetadataUrl: null, openUrl: (url) => browserApproves(h, url) });
+    const { mac, origin, launch } = await cloud();
+    await alsoInMyCloud(mac, server('docs'), h);
+
+    const backend = stack!.host.mcpBroker.backend;
+    const macGrant = () => readMcpServerOAuth(server('docs'))!;
+    const cloudRecord = () => backend.list().find((s) => s.id === server('docs').id)!;
+    const cloudGrant = () => backend.readOAuth(cloudRecord())!;
+    expect(cloudGrant().refreshToken).toBeTruthy();
+    expect(cloudGrant().refreshToken).not.toBe(macGrant().refreshToken);
+    // The Mac forgot the cloud's grant once the host stored it.
+    expect(readFileSync(join(macDir, 'mcp-cloud-grants.json'), 'utf8')).not.toContain(cloudGrant().refreshToken!);
+
+    const macOrigin = await ensureRegisteredMcpProxy();
+    const macLaunch = beginRegisteredMcpLaunch(store.repoA, [server('docs').id]);
+    const cloudLaunch = await launch();
+    const works = async () => {
+      const viaMac = await agentRpc(macOrigin, server('docs').id, macLaunch.bearer, 'initialize', initialize);
+      const viaCloud = await agentRpc(origin, server('docs').id, cloudLaunch.bearer, 'initialize', initialize);
+      return [viaMac.status, viaCloud.status];
+    };
+    expect(await works()).toEqual([200, 200]);
+    for (let cycle = 1; cycle <= 3; cycle++) {
+      const before = [macGrant().refreshToken, cloudGrant().refreshToken];
+      expect(await mcpServerAccessToken(server('docs'), { force: true })).toBeTruthy();
+      expect(await mcpServerAccessToken(cloudRecord(), { force: true }, backend)).toBeTruthy();
+      expect(macGrant().refreshToken).not.toBe(before[0]);
+      expect(cloudGrant().refreshToken).not.toBe(before[1]);
+      expect(await works()).toEqual([200, 200]);
+    }
+    expect(server('docs').oauth?.state).toBe('connected');
+    expect(cloudRecord().oauth?.state).toBe('connected');
+
+    // The control: one grant on both hosts. The cloud's refresh rotates the token, and the Mac is signed out.
+    const shared = { ...macGrant() };
+    const ref = cloudMcpRef(server('docs'), macDir, undefined);
+    expect(ref).toBeNull(); // the Mac never pushes a signed-in server without a cloud sign-in of its own
+    const item: PushItem = {
+      id: `mcp:${server('docs').id}`,
+      project: store.repoA,
+      name: 'docs',
+      kind: 'mcp',
+      version: 2,
+      value: JSON.stringify({ v: 1, serverId: server('docs').id, name: 'docs', url: h.mcpUrl, grant: shared }),
+      cloudOnly: true,
+    };
+    await pushSecrets(mac, [item]);
+    expect(await mcpServerAccessToken(cloudRecord(), { force: true }, backend)).toBeTruthy();
+    expect(await mcpServerAccessToken(server('docs'), { force: true })).toBeNull();
+    expect(server('docs').oauth?.state).toBe('needs-auth');
+  });
+
+  it('puts no OAuth token or header value on the machine: the spawned harness sees only the per-launch bearer (s3 check 6)', async () => {
+    const h = (oauthUp = await startOAuthUpstream());
+    const keyA = canary();
+    const keyB = canary();
+    const upA = await startMcpUpstream({ key: keyA });
+    const upB = await startMcpUpstream({ key: keyB });
+    uppers.push(upA, upB);
+    saveMcpServer({ name: 'docs', scope: { kind: 'all' }, transport: 'http', url: h.mcpUrl });
+    saveMcpServer({ name: 'keyed', scope: { kind: 'project', repo: store.repoA }, transport: 'http', url: upA.url, headers: [{ key: 'x-api-key', value: keyA }] });
+    saveMcpServer({ name: 'other', scope: { kind: 'project', repo: store.repoB }, transport: 'http', url: upB.url, headers: [{ key: 'x-api-key', value: keyB }] });
+    await connectMcpServer(server('docs').id, { clientMetadataUrl: null, openUrl: (url) => browserApproves(h, url) });
+    const { mac, origin, a, launch } = await cloud();
+    await alsoInMyCloud(mac, server('docs'), h);
+    await alsoInMyCloud(mac, server('keyed'));
+    await alsoInMyCloud(mac, server('other'));
+
+    const backend = stack!.host.mcpBroker.backend;
+    const cloudDocs = backend.list().find((s) => s.name === 'docs')!;
+    const cloudSecrets = backend.readOAuth(cloudDocs)!;
+    const macSecrets = readMcpServerOAuth(server('docs'))!;
+    const forbidden = [
+      cloudSecrets.accessToken,
+      cloudSecrets.refreshToken!,
+      macSecrets.accessToken,
+      macSecrets.refreshToken!,
+      keyA,
+      keyB,
+      ...(typeof cloudSecrets.client.client_secret === 'string' ? [cloudSecrets.client.client_secret] : []),
+    ];
+
+    // S2's real spawn: the Lead's device sends to the cloud workspace; its host fetches the launch env over 8791
+    // (where S3's broker mints the launch's MCP servers) and spawns S2's recorder in place of the harness.
+    a.machine.start();
+    await until(() => a.machine.host.connected, 5000, 'workspace A connected');
+    expect((await workspaceOp(mac, 'ws-a', 'send', { chatId: 'c6', text: 'dump env' })).view).toBe('applied');
+    const dumps = () =>
+      a.machine.host.store
+        .transcript('c6')
+        .filter((l) => l.role === 'agent' && l.text.startsWith('{'))
+        .map((l) => JSON.parse(l.text) as { env: Record<string, string>; argv: string[] });
+    await until(() => dumps().length > 0, 10_000, 'the recorder ran');
+    const mcp = JSON.parse(dumps()[0]!.env.SIDEBOARD_MCP_JSON!) as { mcpServers: Record<string, { url: string; headers: { Authorization: string } }> };
+    expect(Object.keys(mcp.mcpServers).sort()).toEqual(['docs', 'keyed']);
+    const bearer = mcp.mcpServers.keyed!.headers.Authorization.replace('Bearer ', '');
+    const servers = Object.entries(mcp.mcpServers).map(([name, s]) => ({ id: s.url.split('/').pop()!, name, transport: 'http' as const, url: s.url, headers: s.headers }));
+    // What S2's Claude and Codex launches would carry, built by S2's own helper from the same servers.
+    const configs = (['claude', 'codex'] as const).map((h) => JSON.stringify(harnessMcp(h, servers)));
+
+    const everything: string[] = [JSON.stringify(dumps()), ...configs];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) walk(p);
+        else everything.push(readFileSync(p, 'utf8'));
+      }
+    };
+    walk(a.machine.dir);
+    const text = everything.join('\n');
+    for (const secret of forbidden) expect(text.includes(secret), 'a credential reached the machine').toBe(false);
+    // Only the per-launch bearer, and only this project's servers.
+    expect(text).toContain(bearer);
+    expect(text).toContain('http://mcp.sideboard.internal/mcp/');
+    expect(text).not.toContain(upB.url);
+    expect(text).not.toContain(server('other').id);
+
+    // The recorder exited, so its launch ended: the bearer is dead. A live launch works, the broker adding the credentials itself.
+    await until(() => stack!.host.store.audit().some((x) => x.event === 'mcp-launch-ended' && x.data.workspace === 'ws-a'), 5000, 'launch ended with the agent');
+    expect((await agentRpc(origin, server('keyed').id, bearer, 'tools/list')).status).toBe(401);
+    const live = await launch();
+    expect((await agentRpc(origin, server('keyed').id, live.bearer, 'tools/list')).status).toBe(200);
+    expect(upA.keys).toContain(keyA);
+  });
+
+  it('makes a project change a new revision to sync, and refuses a queued reference to the old scope (#4)', async () => {
+    const key = canary();
+    const up = await startMcpUpstream({ key });
+    uppers.push(up);
+    saveMcpServer({ name: 'keyed', scope: { kind: 'project', repo: store.repoA }, transport: 'http', url: up.url, headers: [{ key: 'x-api-key', value: key }] });
+    const { mac, a, b, launch } = await cloud();
+    const first = cloudMcpRef(server('keyed'), macDir, undefined)!;
+    expect(first.scope).toBe(store.repoA);
+    expect((await pushSecrets(mac, [resolveCloudMcpRef(first, 1, macDir)!])).stored).toEqual([first.itemId]);
+    const pushed = steadyMcpRevision(first.localRevision);
+    expect(cloudMcpRef(server('keyed'), macDir, pushed)).toBeNull();
+
+    // Moved to project B, header values kept.
+    saveMcpServer({ id: server('keyed').id, name: 'keyed', scope: { kind: 'project', repo: store.repoB }, transport: 'http', url: up.url, headers: [{ key: 'x-api-key' }] });
+    expect(resolveCloudMcpRef(first, 2, macDir)).toBeNull();
+    const moved = cloudMcpRef(server('keyed'), macDir, pushed)!;
+    expect(moved.scope).toBe(store.repoB);
+    expect((await pushSecrets(mac, [resolveCloudMcpRef(moved, 2, macDir)!])).stored).toEqual([moved.itemId]);
+    // On the cloud host the old project lost it, at once.
+    expect((await launch(a)).servers).toEqual([]);
+    expect((await launch(b)).servers.map((s) => s.name)).toEqual(['keyed']);
+  });
+
+  it('offers, signs in for and resolves no MCP server while the cloud preview switch is off (#7)', async () => {
+    const h = (oauthUp = await startOAuthUpstream());
+    saveMcpServer({ name: 'docs', scope: { kind: 'all' }, transport: 'http', url: h.mcpUrl });
+    await connectMcpServer(server('docs').id, { clientMetadataUrl: null, openUrl: (url) => browserApproves(h, url) });
+    const ref = cloudMcpRef({ ...server('docs'), oauth: undefined }, macDir, undefined)!;
+    const opened: string[] = [];
+    const agent = new MacCloudAgent({ relayUrl: 'ws://127.0.0.1:9/remote', accountToken: '', dir: macDir, openUrl: (url) => void opened.push(url) });
+    expect(agent.candidates().some((c) => c.kind === 'mcp')).toBe(true);
+
+    setPreview(false);
+    expect(agent.candidates().filter((c) => c.kind === 'mcp')).toEqual([]);
+    await expect(prepareCloudMcpGrant(server('docs').id, { openUrl: (url) => void opened.push(url) }, macDir)).rejects.toThrow(/preview/);
+    expect(await agent.approve([`mcp:${server('docs').id}`])).toMatchObject({ ok: false });
+    expect(opened).toEqual([]);
+    // A reference queued while it was on no longer resolves.
+    expect(resolveCloudMcpRef(ref, 1, macDir)).toBeNull();
+  });
+});
