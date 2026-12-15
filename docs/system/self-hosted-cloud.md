@@ -1334,6 +1334,50 @@ Checks 32, 33, 35, 37 and 38, stacked on S2b. Still behind Settings → Advanced
 - **The Mac agent retries a handshake that timed out across a host restart** while the host is online. Before, it waited for a host-online event that had already come.
 - **Not built (check 37 stays partial):** the exporter-only recovery machine that reads a *stopped* old host's volume. The CLI reads the volume ledger only through exec on an old host machine that still runs. Otherwise the relay's and clients' copies decide.
 
+#### S2d, after review (2026-12-15)
+
+What the S2 stack review of S2d changed. Each change has a regression test that fails without it: `cloud-recover-review.test.ts` (1–7), `cloud-s2d-review.test.ts` (8, 9, 11–13, 15, 16), `workspace/workspace-store-commit.test.ts` (10), and the desktop's `lib/cloud-status.test.ts` (14).
+
+**Recovery (§18.5).** `cli/recover.ts`, `recover-evidence.ts`, `recover-adopt.ts`, `recover-progress.ts`.
+- **Machines are adopted by Fly id, not by labels.**
+  - A create journals `machine {op: created, workspace, machine, opId}` once Fly names the machine, and a destroy journals `machine {op: destroy}`.
+  - The verified inventory lists each workspace's machine ids. Adoption needs the machine's id in it, and its `sideboard-op` label equal to the create's.
+  - The `adopt` ledger entry keeps the `opId`.
+- **The fence stops until the revocation is confirmed.**
+  - It revokes every workspaces-app token: the id this Mac saved, and every token `fly tokens list` shows. The saved id may be missing.
+  - Then it lists them again. Recovery stops before the Lock if a revoke fails, the list fails, or a token is left.
+- **The new host admits nothing until step 6 ends.**
+  - `deploy --recover` boots it with `SIDEBOARD_CLOUD_ADOPT` marked `pending`. Its pool runs `init` and stays closed: no create, no wake, no lease.
+  - Step 6 runs in this order: quarantine; install the adoption list, still pending (the host makes the rows with the new token hashes); replace each machine's pin and token; install the list as done, which opens the pool.
+- **Every enrolled device's checkpoint, or no automatic adoption.**
+  - The CLI cannot reach other devices yet. With an enrolled device (from the merged log) other than this Mac whose checkpoint was not collected, the result is `unavailable`, with `missingCheckpoints` named.
+  - The person passes exported checkpoints with `--checkpoints <file>`, or adopts machines by hand.
+  - Not built: collecting checkpoints from enrolled devices over the relay, and the phone's export.
+- **Adoption is idempotent.** A retry mints new tokens and installs each hash with its token, hash first. The host takes the listed hash for a machine it already adopted (`adopt-token-replaced`).
+- **Recovery resumes; the evidence is never rewritten.**
+  - The bundle is written once (`wx`). Progress is kept in `recovery/<old device id>.progress.json`, which this Mac's state points to from step 3.
+  - A re-run of `--recover`, or `--recover --adopt` with no machine, resumes from the last finished step. It does not collect again; and it does not fence again (a Lock already in the tombstone is not signed twice).
+  - `--recover --adopt <machine>` adopts one machine by hand.
+
+**Archive and answers.**
+- **Archive freezes before it serves** (`workspace/archive-freeze.ts`).
+  - The first `archive-fetch` makes the workspace refuse every operation (`archiving`; the cloud host also stops forwarding them), stop its running turns and wait for them to settle. Only then does it write one copy of every chat's record to the volume, after which nothing is added.
+  - The acknowledged hash is that copy's.
+- **The copy goes in pages.** It is read in 48 K-character pages, both from the workspace and to the device, under the 1 MiB control-channel and edge-tunnel caps. The device checks the hash over the whole copy before it stores it and acknowledges.
+- **One commit, one record** (§18.4).
+  - `WorkspaceStore.commit` writes the events, the chats, the asks and the receipts as one write-ahead record (`commit.wal`, fsynced and renamed into place), then applies it to `events-<wgen>.jsonl`, `state.json` and `meta.json`.
+  - A start applies a record left behind. `state.json` replaces `chats.json`, `asks.json` and `receipts.json`, which an older volume's first start reads.
+
+**Catch-up and desktop.**
+- **Snapshot rows are copies as of the boundary**, so pages paced out later cannot carry a later change.
+- **Rows come from three sources** (`host/host-rows.ts`): the machine registry, each workspace's own chats and asks (read when it connects), and the retained journal. Retention never erases an active row. Snapshots and `workspace-row` use the same view.
+- **One catch-up at a time per client.** A second caller joins the one in flight. The Mac's 5 s pass skips while one runs.
+- **A lone cloud question keeps Needs you from saying "Nothing needs you".**
+- **The preview switch gates the Mac's half too:** row polling, automatic archive copies, the board's cloud rows and answering a cloud question.
+- **The Lead's digest drops nothing** (§18.3).
+  - A fact leaves the client's queue only once the Lead's sidecar holds it.
+  - Cloud facts are admitted while fewer than 100 are pending, and the sidecar's cap drops only local events.
+
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
 This slice is separate, with its own checklist. S2's checklist does not wait for it, and it is not part of S1.
