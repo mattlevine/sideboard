@@ -5,7 +5,7 @@ import { keepArchiveCopy } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { resolveLeadAgent } from '../store/lead-agent.js';
 import { recordCloudSyncEvents } from '../store/orchestrator-sync.js';
-import { visibleRows, type CloudRow } from './workspace-rows.js';
+import { answeredText, visibleRows, type CloudRow } from './workspace-rows.js';
 
 /**
  * What the owner Mac does with cloud workspace rows after each catch-up
@@ -45,8 +45,10 @@ export async function processCloudRows(client: CloudClient, opts: { dir: string;
   const queue = client.state.digestQueue ?? [];
   const lead = (opts.leadId ?? (() => resolveLeadAgent()?.id ?? null))();
   if (queue.length > 0 && lead) {
-    digested = recordCloudSyncEvents(lead, queue);
-    client.state.digestQueue = [];
+    // Only what the Lead's sidecar now holds leaves the queue; a failed write or the cap keeps the rest (§18.3).
+    const held = new Set(recordCloudSyncEvents(lead, queue));
+    digested = held.size;
+    client.state.digestQueue = queue.filter((f) => !held.has(f.id));
     client.save();
   }
   const archived: string[] = [];
@@ -62,3 +64,17 @@ export async function processCloudRows(client: CloudClient, opts: { dir: string;
 }
 
 export { visibleRows };
+
+/** Rows for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered. */
+export function boardRows(rows: Record<string, CloudRow>, labels: Record<string, string>, me: string): (CloudRow & { answered: Record<string, string> })[] {
+  const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return visibleRows(rows).map((r) => ({
+    ...r,
+    answered: Object.fromEntries(
+      Object.values(r.asks).flatMap((a) => {
+        const text = answeredText(a, labels, me, clock);
+        return text ? [[a.askId, text]] : [];
+      }),
+    ),
+  }));
+}

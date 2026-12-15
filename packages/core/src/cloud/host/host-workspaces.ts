@@ -4,6 +4,7 @@ import { ledgerFind } from '../host-ledger.js';
 import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
+import { mergedRows, type LiveState } from './host-rows.js';
 import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, MachineRecord } from './router.js';
@@ -80,7 +81,8 @@ export class HostWorkspaces {
     // S2d: the rows every snapshot carries, rebuilt from the retained journal, then kept with each append.
     for (const e of host.journal.all()) applyWorkspaceEntry(this.rows, e);
     host.workspace = {
-      rows: () => Object.values(this.rows),
+      // Registry, each workspace's own state, and the retained journal (host-rows.ts): retention never erases a row.
+      rows: () => mergedRows(this.rows, host.machines.all(), this.live),
       archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
     };
     host.machines.onChange = (row, patch) =>
@@ -104,6 +106,9 @@ export class HostWorkspaces {
 
   /** What one launch on this machine may have. Write-before-deliver for the taint; then the project's cloud-only keys. */
   private readonly mcpEnds = new Map<string, () => void>();
+
+  /** Each connected workspace's chats and asks as it reported them on connect (host-rows.ts). */
+  private readonly live = new Map<string, LiveState>();
 
   /** The host's view of every workspace row (workspace-rows.ts), the same reducer clients run. */
   readonly rows: Record<string, CloudRow> = {};
@@ -256,6 +261,7 @@ export class HostWorkspaces {
       }
       case 'ready': {
         host.machines.update(m.workspaceId, { state: 'started', lastActivity: host.now() });
+        void this.read(m.workspaceId, 'row').then((body) => body && Array.isArray(body.chats) && this.live.set(m.workspaceId, { chats: body.chats, asks: Array.isArray(body.asks) ? body.asks : [] } as LiveState));
         for (const fn of this.ready.get(m.workspaceId)?.splice(0) ?? []) fn();
         return;
       }

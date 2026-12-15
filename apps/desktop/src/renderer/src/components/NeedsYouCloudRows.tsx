@@ -10,16 +10,21 @@ type Row = CloudRow & { answered: Record<string, string> };
  * an open question can be answered here, and one another device answered
  * says so ("Answered on your phone at 10:42"). Only with the cloud preview on.
  */
-export function NeedsYouCloudRows({ status }: { status: MacCloudStatus | null }) {
+/** The rows, polled every 5 s; the list owns them so its empty check counts open cloud questions. */
+export function useCloudRows(status: MacCloudStatus | null): { rows: Row[]; refresh: () => void } {
   const [rows, setRows] = useState<Row[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
   const refresh = useCallback(() => void window.sideboard.listCloudRows?.().then(setRows), []);
   useEffect(refresh, [refresh, status]);
   useEffect(() => {
     const t = setInterval(refresh, 5000);
     return () => clearInterval(t);
   }, [refresh]);
+  return { rows, refresh };
+}
+
+export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudStatus | null; rows: Row[]; refresh: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   if (!status || status.view.kind !== 'none' || rows.length === 0) return null;
   const answer = (r: Row, chatId: string, askId: string, choice: string) => {
     setBusy(askId);

@@ -4,8 +4,9 @@ import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
 import type { SecretSource } from './client/client-outbox.js';
 import type { SecretRef } from './client/client-state.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
-import { processCloudRows, visibleRows } from './mac-rows.js';
-import { answeredText, type CloudRow } from './workspace-rows.js';
+import { cloudWorkspacesEnabled } from './cloud-create.js';
+import { boardRows, processCloudRows } from './mac-rows.js';
+import { type CloudRow } from './workspace-rows.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, pushSecrets, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec, type PushItem } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
 import { lockResultText, revokeState, type LockResult, type RevokeState } from './client/client-state.js';
@@ -243,36 +244,36 @@ export class MacCloudAgent {
   private reconnecting = false;
   private rowsTimer: ReturnType<typeof setInterval> | null = null;
 
-  /** Cloud workspace rows (S2d): catch up, then refetch, digest and keep archive copies (mac-rows.ts). Every 5 s while connected. */
+  private rowsBusy = false;
+
+  /**
+   * Cloud workspace rows (S2d): catch up, then refetch, digest and keep archive copies (mac-rows.ts).
+   * Every 5 s while connected, one pass at a time, and only with Settings → Advanced → Cloud workspaces on.
+   */
   private async rows(): Promise<void> {
-    const client = this.client;
-    if (!client?.role || client.hold) return;
-    await processCloudRows(client, { dir: this.dir }).catch(() => undefined);
+    const c = this.client;
+    if (!c?.role || c.hold || this.rowsBusy || !cloudWorkspacesEnabled()) return;
+    this.rowsBusy = true;
+    try {
+      await c.catchUp().catch(() => undefined);
+      await processCloudRows(c, { dir: this.dir }).catch(() => undefined);
+    } finally {
+      this.rowsBusy = false;
+    }
     this.changed();
-    this.rowsTimer ??= setInterval(() => {
-      const c = this.client;
-      if (!c?.role || c.hold) return;
-      void c.catchUp().then(() => processCloudRows(c, { dir: this.dir })).then(() => this.changed(), () => undefined);
-    }, 5000);
+    this.rowsTimer ??= setInterval(() => void this.rows(), 5000);
     this.rowsTimer.unref?.();
   }
 
   /** Cloud workspaces for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered. */
   cloudRows(): (CloudRow & { answered: Record<string, string> })[] {
-    const labels = Object.fromEntries(this.clients().map((c) => [c.publicKey, c.label]));
-    const me = this.client?.device.publicKey ?? '';
-    const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    return visibleRows(this.client?.state.rows ?? {}).map((r) => ({
-      ...r,
-      answered: Object.fromEntries(Object.values(r.asks).flatMap((a) => {
-        const text = answeredText(a, labels, me, clock);
-        return text ? [[a.askId, text]] : [];
-      })),
-    }));
+    if (!cloudWorkspacesEnabled()) return [];
+    return boardRows(this.client?.state.rows ?? {}, Object.fromEntries(this.clients().map((c) => [c.publicKey, c.label])), this.client?.device.publicKey ?? '');
   }
 
   /** Answer a cloud workspace's question from this Mac; "Already answered" comes back when another device was first. */
   async answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: string): Promise<{ ok: boolean; reason?: string }> {
+    if (!cloudWorkspacesEnabled()) return { ok: false, reason: 'Cloud workspaces are off (Settings → Advanced).' };
     if (!this.client?.role) return { ok: false, reason: 'Your cloud host is not connected.' };
     const done = await answerWorkspaceAsk(this.client, workspaceId, chatId, askId, answer);
     return done.view === 'applied' ? { ok: true } : { ok: false, reason: done.reason ?? done.view };

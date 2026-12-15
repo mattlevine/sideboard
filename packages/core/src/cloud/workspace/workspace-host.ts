@@ -237,7 +237,7 @@ export class WorkspaceHost {
   private onRead(msg: Extract<HostToWorkspace, { type: 'read' }>): void {
     const chat = msg.chatId ? this.store.chat(msg.chatId) : null;
     if (msg.what === 'row') {
-      this.send({ type: 'reply', id: msg.id, body: { chats: this.store.allChats().map((c) => this.row(c)) } });
+      this.send({ type: 'reply', id: msg.id, body: { chats: this.store.allChats().map((c) => this.row(c)), asks: this.store.allAsks() } });
     } else if (msg.what === 'transcript' && chat) {
       this.send({ type: 'reply', id: msg.id, body: this.store.transcriptTail(chat.chatId) as unknown as Record<string, unknown> });
     } else if (msg.what === 'freeze' || msg.what === 'archive-page') {

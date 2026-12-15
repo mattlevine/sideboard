@@ -3,7 +3,7 @@ import { personNeedsYouBlock } from '../board/agent-block-view.js';
 import { reportTargetOf } from '../orchestrator/report-target.js';
 import { clipOneLine } from '../threads/clip-text.js';
 import { isOrchestratorThread } from './orchestrator-thread.js';
-import { updateOrchestratorSync, type SyncTurnOutcome } from './orchestrator-sync-file.js';
+import { MAX_SYNC_EVENTS, updateOrchestratorSync, type SyncTurnOutcome } from './orchestrator-sync-file.js';
 import { readThread } from './thread-store.js';
 import type { Thread } from '../types/thread.js';
 
@@ -102,23 +102,28 @@ export function recordTurnSyncEvent(input: {
 /**
  * Cloud workspace facts for the Lead's next digest (self-hosted-cloud.md §17.3,
  * §18.3), each once by its source event id, however often a page is applied.
- * Never throws; returns how many were new.
+ * New facts are admitted only while fewer than `MAX_SYNC_EVENTS` cloud facts
+ * are pending, so the sidecar's cap never drops one. Returns the ids the
+ * sidecar now holds (new or already there): the caller keeps every other fact
+ * queued, including all of them when the write fails. Never throws.
  */
 export function recordCloudSyncEvents(
   orchestratorId: string,
   facts: { id: string; workspaceId: string; fact: Extract<import('./orchestrator-sync-file.js').SyncEvent, { kind: 'cloud' }>['fact'] }[],
   now: () => string = () => new Date().toISOString(),
-): number {
-  let added = 0;
+): string[] {
+  let held: string[] = [];
   try {
     updateOrchestratorSync(orchestratorId, (s) => {
       const have = new Set(s.events.map((e) => e.id));
-      const fresh = facts.filter((f) => !have.has(f.id)).map((f) => ({ id: f.id, at: now(), chatId: f.workspaceId, kind: 'cloud' as const, fact: f.fact }));
-      added = fresh.length;
+      const room = Math.max(0, MAX_SYNC_EVENTS - s.events.filter((e) => e.kind === 'cloud').length);
+      const fresh = facts.filter((f) => !have.has(f.id)).slice(0, room).map((f) => ({ id: f.id, at: now(), chatId: f.workspaceId, kind: 'cloud' as const, fact: f.fact }));
+      held = facts.filter((f) => have.has(f.id) || fresh.some((x) => x.id === f.id)).map((f) => f.id);
       return { ...s, events: [...s.events, ...fresh] };
     });
   } catch (err) {
     console.warn('[sideboard] could not record cloud facts for the Lead', err);
+    return [];
   }
-  return added;
+  return held;
 }

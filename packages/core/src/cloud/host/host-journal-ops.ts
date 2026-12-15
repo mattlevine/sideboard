@@ -52,7 +52,8 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
     // The stack's open cards, and S2's workspace rows, as of the boundary (same synchronous step), paged under the caps.
     const items = [
       ...journal.openAsks().filter((ask) => typeof ask.body.workspace !== 'string').map((ask) => ({ t: 'ask' as const, ask })),
-      ...(host.workspace?.rows() ?? []).map((r) => ({ t: 'row' as const, row: r })),
+      // Copies as of the boundary: pages paced out later never carry a later change (S2d review 11).
+      ...(host.workspace?.rows() ?? []).map((r) => ({ t: 'row' as const, row: structuredClone(r) })),
     ];
     const pages = pageItems(items);
     const frames = (pages.length ? pages : [[]]).map((page, part, all) => ({

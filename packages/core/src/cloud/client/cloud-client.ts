@@ -486,9 +486,11 @@ export class CloudClient {
   }
 
   /** Step 5: pages after this device's cursor, or the snapshot. */
+  /** One catch-up at a time per client: a second caller joins the one in flight (S2d review 13). */
   catchUp(timeoutMs?: number): Promise<CatchUpResult | { path: 'held' }> {
-    return catchUp(this, timeoutMs);
+    return (this.catchingUp ??= catchUp(this, timeoutMs).finally(() => (this.catchingUp = null)));
   }
+  private catchingUp: Promise<CatchUpResult | { path: 'held' }> | null = null;
 
   /** Step 4: the audit chain from this copy's tip (gap, break, or new entries). */
   continueAudit(timeoutMs?: number): Promise<AuditResult> {

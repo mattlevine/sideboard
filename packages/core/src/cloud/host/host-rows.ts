@@ -1,0 +1,45 @@
+import type { CloudAskView, CloudChatView, CloudRow } from '../workspace-rows.js';
+import type { WorkspaceRow } from './machine-registry.js';
+
+/**
+ * The cloud host's view of every workspace row (docs/system/self-hosted-cloud.md
+ * §18.1–18.2), from three sources, so journal retention never erases a row:
+ * - the machine registry: every workspace this host has, its title, machine
+ *   state and archive state (canonical for those);
+ * - each workspace host's own state, read when it connects (`read row`):
+ *   its chats and asks, as they stand;
+ * - the retained journal (rows the reducer built from entries): the newest
+ *   word wherever it still has the entry, and the only record of workspaces
+ *   already archived and removed.
+ * Every call returns new objects: a snapshot taken at a boundary cannot see
+ * later changes through a shared reference (S2d review 11).
+ */
+
+export type LiveState = { chats: { chatId: string; state?: string; owner?: string | null; turn?: { turnId: string; state: string } | null; queued?: number }[]; asks: { askId: string; chatId: string; header: string; options: string[]; state: string; answer?: string; by?: string; at: number; answeredAt?: number }[] };
+
+const empty = (workspaceId: string, at: number): CloudRow => ({ workspaceId, title: '', machine: null, lifecycle: 'live', setup: null, chats: {}, asks: {}, sources: {}, outOfDate: false, updatedAt: at });
+
+export function mergedRows(journal: Record<string, CloudRow>, registry: WorkspaceRow[], live: ReadonlyMap<string, LiveState>): CloudRow[] {
+  const out = new Map<string, CloudRow>();
+  for (const [id, row] of Object.entries(journal)) out.set(id, structuredClone(row));
+  for (const reg of registry) {
+    const row = out.get(reg.workspaceId) ?? empty(reg.workspaceId, reg.createdAt);
+    row.title = reg.title || row.title;
+    row.machine = reg.state;
+    if (reg.state === 'archived') row.lifecycle = 'archived';
+    else if (reg.archiving && row.lifecycle === 'live') row.lifecycle = 'archiving';
+    const state = live.get(reg.workspaceId);
+    for (const c of state?.chats ?? []) {
+      if (row.chats[c.chatId]) continue;
+      const chat: CloudChatView = { chatId: c.chatId, turn: c.turn ?? null, archived: c.state === 'archived', owner: c.owner ?? null, queued: c.queued ?? 0 };
+      row.chats[c.chatId] = chat;
+    }
+    for (const a of state?.asks ?? []) {
+      if (row.asks[a.askId]) continue;
+      const ask: CloudAskView = { askId: a.askId, chatId: a.chatId, header: a.header, options: a.options, resolvedBy: a.state === 'answered' ? (a.by ?? 'unknown') : null, answer: a.state === 'answered' ? (a.answer ?? null) : null, at: a.at, resolvedAt: a.answeredAt ?? null };
+      row.asks[a.askId] = ask;
+    }
+    out.set(reg.workspaceId, row);
+  }
+  return [...out.values()];
+}
