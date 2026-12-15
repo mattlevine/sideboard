@@ -61,9 +61,10 @@ export function meteredMs(events: MachineEvent[], cp: UsageCheckpoint | undefine
   if (!historyContinuous(events, cp)) return null;
   const upToNow = events.filter((e) => e.timestamp <= now);
   if (!cp) return startedMs(upToNow, since, now);
-  // A checkpoint is a stop: the machine was stopped at `cp.at`, so only later events add time
-  // (an event in the same millisecond cannot be ordered against the stop).
-  const after = startedMs(upToNow.filter((e) => e.timestamp > cp.at), Math.max(since, cp.at), now);
+  // A checkpoint is a stop: the machine was stopped at `cp.at`, so only later events add time. An event in the
+  // same millisecond is later when Fly lists it before that stop (Fly lists newest first).
+  const stop = upToNow.findIndex((e) => e.timestamp === cp.at && isStopEvent(e));
+  const after = startedMs(upToNow.filter((e, i) => e.timestamp > cp.at || (e.timestamp === cp.at && i < stop)), Math.max(since, cp.at), now);
   if (after === null) return null;
   return (cp.month === since ? cp.ms : 0) + after;
 }
@@ -90,10 +91,14 @@ export function rolledUpMonths(ledger: Ledger): Set<number> {
   return new Set(ledgerFind(ledger, 'usage').filter((e) => typeof e.data.rollup === 'number').map((e) => Number(e.data.rollup)));
 }
 
-/** Do these events reach back to the checkpoint (or to the machine's creation)? */
+/**
+ * Do these events reach back to the checkpoint (or to the machine's creation)? They must hold the
+ * checkpoint's stop, or something older: a window cut in the checkpoint's own millisecond may have
+ * lost events of that millisecond, so it is a gap.
+ */
 export function historyContinuous(events: MachineEvent[], cp: UsageCheckpoint | undefined): boolean {
   if (events.length === 0) return false;
-  if (cp) return events.some((e) => e.timestamp === cp.at && isStopEvent(e)) || Math.min(...events.map((e) => e.timestamp)) <= cp.at;
+  if (cp) return events.some((e) => e.timestamp === cp.at && isStopEvent(e)) || Math.min(...events.map((e) => e.timestamp)) < cp.at;
   return events.some((e) => e.status === 'created');
 }
 

@@ -5,6 +5,7 @@ import { FLY_EVENTS_LIMIT } from './fly/fly-workspaces.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { startPool } from './testing/pool-stack.js';
+import { meteredMs } from './host/pool-meter.js';
 import { ND_IN, ND_OUT, workspaceRuleset } from './workspace/nftables.js';
 
 /**
@@ -67,6 +68,23 @@ describe('2. machine events are read 50 at a time, as Fly serves them (S2 checks
     expect(urls).toEqual(['/v1/apps/ws-app/machines/m1/events?limit=50']);
     await expect(fly.machineEvents('ws-app', 'm1', 1000)).rejects.toThrow(/1 to 50/);
     expect(urls).toHaveLength(1);
+  });
+
+  it('a start in the checkpoint’s own millisecond counts when Fly lists it after the stop; a window cut there is a gap', () => {
+    const t = Date.UTC(2026, 11, 10, 12);
+    const month = Date.UTC(2026, 11, 1);
+    const cp = { machine: 'm', at: t, ms: 60_000, month };
+    // Newest first, as Fly lists them: stopped at t (the checkpoint), then started in the same millisecond.
+    const events = [
+      { type: 'start', status: 'started', timestamp: t },
+      { type: 'exit', status: 'stopped', timestamp: t },
+      { type: 'start', status: 'started', timestamp: t - 60_000 },
+    ];
+    expect(meteredMs(events, cp, month, t + 120_000)).toBe(60_000 + 120_000);
+    // Started then stopped in that millisecond: nothing after the checkpoint.
+    expect(meteredMs([events[1]!, events[0]!, events[2]!], cp, month, t + 120_000)).toBe(60_000);
+    // Only the start is left: the window may have lost events of that millisecond.
+    expect(meteredMs([events[0]!], cp, month, t + 120_000)).toBeNull();
   });
 
   let stack: CloudStack | undefined;
