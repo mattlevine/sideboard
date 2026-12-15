@@ -240,8 +240,12 @@ await step('check 17', async () => {
   const app = WS;
   const id = A.machineId;
   out.socket = (await sh(app, id, 'root', 'stat -c %a:%U /.fly/api 2>&1')).out;
-  // Control: the socket is live for root (Fly answers, 403 without a token as of 2026-12-15).
-  out.rootGet = (await sh(app, id, 'root', `node -e "require('http').get({socketPath:'/.fly/api',path:'/v1/apps/${app}/machines/${id}',headers:{Host:'flaps'}},r=>console.log(r.statusCode)).on('error',e=>console.log(e.code))"`)).out;
+  // Control: the socket is live on a plain machine (Fly answers, 403 without a token as of 2026-12-15). On a workspace
+  // even root's request does not get out: Fly forwards it to `_api.internal:4280`, and root's output is loopback only
+  // (§2.5), so once a connection opened before the firewall closes, root gets no answer either. Recorded, not required.
+  const get = (a, m) => `node -e "require('http').get({socketPath:'/.fly/api',path:'/v1/apps/${a}/machines/${m}',headers:{Host:'flaps'},timeout:10000},r=>{console.log(r.statusCode);process.exit(0)}).on('error',e=>console.log(e.code)).on('timeout',()=>{console.log('TIMEOUT');process.exit(0)})"`;
+  out.controlProbeGet = (await sh(state.probeApp, state.probeMachine, 'root', get(state.probeApp, state.probeMachine))).out;
+  out.rootGet = (await sh(app, id, 'root', get(app, id))).out;
   for (const user of ['agent', 'sideboard', 'egress']) {
     const r = await sh(app, id, user, `curl -sS --max-time 5 --unix-socket /.fly/api -X POST http://flaps/v1/apps/${app}/machines/${id}/suspend 2>&1; echo "exit=$?"`);
     out[`${user}Suspend`] = r.out;
@@ -254,7 +258,7 @@ await step('check 17', async () => {
   const after = await api('GET', `/v1/apps/${app}/machines/${id}`);
   out.stateAfter = after.json?.state;
   const refused = (s) => !/exit=0$/.test(s);
-  const ok = out.socket === '600:root' && /^\d{3}$/.test(out.rootGet) && ['agentSuspend', 'sideboardSuspend', 'egressSuspend', 'agentInNamespace'].every((k) => refused(out[k])) && out.inNamespace === 'absent' && out.stateAfter === 'started';
+  const ok = out.socket === '600:root' && /^\d{3}$/.test(out.controlProbeGet) && ['agentSuspend', 'sideboardSuspend', 'egressSuspend', 'agentInNamespace'].every((k) => refused(out[k])) && out.inNamespace === 'absent' && out.stateAfter === 'started';
   results.checks['check 17'] = { result: verdict(ok), out };
 });
 await step('check 2', async () => {

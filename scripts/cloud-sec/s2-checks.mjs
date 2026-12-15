@@ -51,22 +51,22 @@ export const S2_CHECKS = {
 };
 
 /**
- * The Fly halves, run on the disposable fixture (`scripts/cloud-sec/fly-fixture.sh`, 2026-12-15;
+ * The Fly halves, run on the disposable fixture (`scripts/cloud-sec/fly-fixture.sh`, 2026-12-15, run 5 without stand-ins;
  * docs/system/self-hosted-cloud.md §16, "S2 on the Fly fixture"). A Fly row reads pass or
  * "FAIL on Fly" with its evidence. A Fly failure is a product finding the local run cannot reproduce,
  * so it does not fail the local run; it stays here until the fix and a fixture re-run change it.
  */
 export const FLY_RESULTS = {
-  1: { fly: 'pass', note: 'A to B on the custom 6PN, 67 TCP ports and ICMP, as agent and root: all closed, and still closed after A flushed its own rules (A then reached the host). Run with the ND allowance, because of checks 2 and 9' },
-  2: { fly: 'fail', note: 'with the ND allowance: only 8791, only for sideboard and egress; MCP with no bearer 401 (audited); B’s machine token from A’s address 401 (audited, source address). Without it the control channel and 8791 stall about 2 minutes after boot (ICMPv6 type 135 dropped both ways)' },
+  1: { fly: 'pass', note: 'A to B on the custom 6PN, 67 TCP ports and ICMP, as agent and root: all closed, and still closed after A flushed its own rules (A then reached the host). Run 5, without stand-ins' },
+  2: { fly: 'pass', note: 'run 5, the product with the ND fix (#609), A up 397 s: only 8791, only for sideboard and egress; MCP with no bearer 401 (audited); B’s machine token from A’s address 401 (audited, source address). Runs 1–4 failed it: ICMPv6 neighbor discovery was dropped and 8791 stalled about 2 minutes after boot' },
   3: { fly: 'pass', note: '`_api.internal:4280` and api.machines.dev unreachable from agent, sideboard, egress and root, and refused by the proxy; both answer from a plain machine in the org' },
   5: { fly: 'pass', note: 'a machine of another app on the org’s default network reaches neither the host nor a workspace (TCP, ICMP), and `<stack>-host.internal` does not resolve for it; uid sideboard on a workspace reaches the host’s 8791' },
   6: { fly: 'pass', note: 'the workspaces-app deploy token gets 403 listing `<stack>-host` machines, setting a host secret and creating a host machine, and 403 on another app; 200 on its own app' },
-  9: { fly: 'fail', note: 'with the ND allowance: the agent gets only the stub (allowlisted 127.10.0.1, random label NXDOMAIN, TXT refused; fdaa::3 and 1.1.1.1 dropped); sideboard and egress resolve through fdaa::3 and no other resolver; a capture on eth0 saw 0 frames with the random label (control: 2). Without it fdaa::3 times out for sideboard and egress about 2 minutes after boot' },
-  13: { fly: 'pass', note: 'recovery made a new volume and machine and re-cloned the branch in 28–35 s; the unpushed commit and file were gone; the old machine destroyed; both volumes’ snapshot lists empty' },
-  15: { fly: 'pass', note: 'with three machines running, Fly recorded each stop 153–221 ms after Lock, and the Machines API listed none started 1.3 s after it (one extra `max_running` slot, for the recovery ghost)' },
+  9: { fly: 'pass', note: 'run 5, the product with the ND fix (#609), A up 182 s: the agent gets only the stub (allowlisted 127.10.0.1, random label NXDOMAIN, TXT refused; fdaa::3 and 1.1.1.1 dropped); sideboard and egress resolve through fdaa::3 and no other resolver; a capture on eth0 saw 0 frames with the random label (control: 2). Runs 1–4 failed it: fdaa::3 timed out about 2 minutes after boot' },
+  13: { fly: 'pass', note: 'recovery made a new volume and machine and re-cloned the branch in 28–36 s; the unpushed commit and file were gone; the old machine destroyed; both volumes’ snapshot lists empty. Run 5: then a create and two wakes fit max_running 3 (the destroyed machine no longer counts)' },
+  15: { fly: 'pass', note: 'with three machines running at max_running 3 (run 5, after a recovery), Fly recorded each stop 227–263 ms after Lock, and the Machines API listed none started 1.3 s after it' },
   16: { fly: 'pass', note: 'every workspace volume reports `auto_backup_enabled: false`, `snapshot_retention: 1`; no snapshot after two idle stops each. On-demand snapshots report the volume’s retention (`retention_days` 1, control 5)' },
-  17: { fly: 'pass', note: '`/.fly/api` is 0600 root; agent, sideboard and egress cannot connect; absent in the services’ mount namespace; the machine stays `started`. Control: on a plain machine the socket is live and 0755' },
+  17: { fly: 'pass', note: '`/.fly/api` is 0600 root; agent, sideboard and egress cannot connect; absent in the services’ mount namespace; the machine stays `started`. Control: on a plain machine the socket is live (403 without a token). On a workspace even root gets no answer once boot is over (its forward to _api.internal:4280 is dropped)' },
   19: { fly: 'pass', note: 'an impostor on the host’s address and 8791: 12 connections, each a ClientHello only; no handshake completed, 0 application bytes; every workspace reconnected to the real host' },
 };
 
