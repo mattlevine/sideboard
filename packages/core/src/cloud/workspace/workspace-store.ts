@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { sha256B64url, toB64url, utf8 } from '../encoding.js';
@@ -60,9 +60,11 @@ function fsyncFile(path: string): void {
 /** Cut a JSONL file back to its last complete line: what an append torn by a crash leaves is not an event. */
 function cutTornTail(path: string): void {
   if (!existsSync(path)) return;
-  const text = readFileSync(path, 'utf8');
-  if (text === '' || text.endsWith('\n')) return;
-  writeFileSync(path, text.slice(0, text.lastIndexOf('\n') + 1), { mode: 0o600 });
+  const bytes = readFileSync(path);
+  if (bytes.length === 0 || bytes[bytes.length - 1] === 0x0a) return;
+  // Truncated in place at the end of the last complete line, never rewritten: an interrupt
+  // during the repair can only leave the torn tail in place, never lose a committed event.
+  truncateSync(path, bytes.lastIndexOf(0x0a) + 1);
   fsyncFile(path);
 }
 

@@ -14,6 +14,11 @@ import { computeLogState, type LogEntry } from '../revocation-log.js';
 /** Another client's copy, as it exports it: the ledger head it remembers, and optionally its log and a chain. */
 export type ClientCopy = { label: string; device?: string; ledgerHead: { seq: number; head: string } | null; log?: LogEntry[]; ledger?: unknown };
 
+export type EvidenceState = 'ok' | 'absent' | 'invalid' | 'unreadable';
+
+/** One copy of the old host's ledger, as collected: its raw contents, or why it could not be read. */
+export type EvidenceCopy = { source: string; raw: unknown; unreadable?: string };
+
 /** One workspace the chain says this stack has: its create's `opId` and the Fly machine ids it was given. */
 export type InventoryItem = { workspaceId: string; opId: string | null; machines: string[] };
 
@@ -23,13 +28,16 @@ export type Verification = {
   head: string | null;
   /** `verified` only: the workspaces the chain says this stack created and did not remove, with their machine ids. */
   inventory: InventoryItem[];
-  sources: { source: string; seq: number | null; valid: boolean; note?: string }[];
+  /** `ok`: a chain signed by the old key. `absent`: no such copy. `invalid` or `unreadable`: it exists, but is not usable evidence. */
+  sources: { source: string; seq: number | null; valid: boolean; state: EvidenceState; note?: string }[];
   checkpoints: { source: string; seq: number; head: string; contained: boolean | null }[];
   divergence: { sources: [string, string]; seq: number } | null;
   /** Enrolled devices whose ledger checkpoint was not collected: with any, the result cannot be `verified`. */
   missingCheckpoints?: string[];
   /** The old host's volume exists but could not be read: evidence is missing, so the result cannot be `verified`. */
   volumeUnreadable?: string;
+  /** Copies that exist but are invalid or unreadable: with any, the result cannot be `verified` (fail closed). */
+  unusableEvidence?: string[];
 };
 
 /** Written once and never rewritten: retries resume from the progress file next to it (recover.ts). */
@@ -100,23 +108,39 @@ export function inventoryOf(ledger: Ledger): InventoryItem[] {
 /**
  * Step 2. Every copy must verify against the old key; valid copies must not
  * diverge; the chain must reach and contain every remembered checkpoint.
+ * **Fail closed:** a copy that exists but is invalid (unparsable, truncated,
+ * not signed by the old key) or unreadable is missing evidence, so the
+ * result is never `verified` with one (S2d review, third pass). Only a copy
+ * that does not exist at all is left out.
  */
-export function verifyEvidence(oldKey: string, copies: { source: string; raw: unknown }[], checkpoints: { source: string; seq: number; head: string }[]): Verification & { ledgers: { source: string; ledger: Ledger }[] } {
+export function verifyEvidence(oldKey: string, copies: EvidenceCopy[], checkpoints: { source: string; seq: number; head: string }[]): Verification & { ledgers: { source: string; ledger: Ledger }[] } {
+  const out = verifyCopies(oldKey, copies, checkpoints);
+  const unusable = out.sources.filter((s) => s.state === 'invalid' || s.state === 'unreadable').map((s) => `${s.source}: ${s.note ?? s.state}`);
+  if (unusable.length === 0) return out;
+  return { ...out, unusableEvidence: unusable, ...(out.result === 'verified' ? { result: 'unavailable' as const, inventory: [], ledgers: out.ledgers } : {}) };
+}
+
+function verifyCopies(oldKey: string, copies: EvidenceCopy[], checkpoints: { source: string; seq: number; head: string }[]): Verification & { ledgers: { source: string; ledger: Ledger }[] } {
   const sources: Verification['sources'] = [];
   const valid: { source: string; ledger: Ledger }[] = [];
   for (const c of copies) {
+    if (c.unreadable) {
+      sources.push({ source: c.source, seq: null, valid: false, state: 'unreadable', note: c.unreadable });
+      continue;
+    }
     if (c.raw === null || c.raw === undefined) {
-      sources.push({ source: c.source, seq: null, valid: false, note: 'no copy' });
+      sources.push({ source: c.source, seq: null, valid: false, state: 'absent', note: 'no copy' });
       continue;
     }
     let parsed: unknown = c.raw;
     try {
       if (typeof c.raw === 'string') parsed = JSON.parse(c.raw);
     } catch {
-      parsed = null;
+      sources.push({ source: c.source, seq: null, valid: false, state: 'invalid', note: 'not valid JSON (truncated or corrupt)' });
+      continue;
     }
     const ledger = verifyLedger(parsed, oldKey);
-    sources.push({ source: c.source, seq: ledger?.seq ?? null, valid: Boolean(ledger), ...(ledger ? {} : { note: 'not a chain signed by the old host key' }) });
+    sources.push({ source: c.source, seq: ledger?.seq ?? null, valid: Boolean(ledger), state: ledger ? 'ok' : 'invalid', ...(ledger ? {} : { note: 'not a chain signed by the old host key' }) });
     if (ledger) valid.push({ source: c.source, ledger });
   }
   const base = { sources, ledgers: valid };

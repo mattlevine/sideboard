@@ -11,7 +11,7 @@ import type { StackConfig } from '../stack-config.js';
 import { checkRelay, deploy, requireConfig, type CloudCliDeps } from './deploy.js';
 import { readRelayEvidence } from './evidence.js';
 import { adoptFromBundle, adoptOneByHand, assertStackApp } from './recover-adopt.js';
-import { bundlePath, enrolledWithoutCheckpoint, mergeLogs, readBundle, readVerifiedBundle, verifyEvidence, writeBundleOnce, type ClientCopy, type RecoveryBundle, type Verification } from './recover-evidence.js';
+import { bundlePath, enrolledWithoutCheckpoint, mergeLogs, readBundle, readVerifiedBundle, verifyEvidence, writeBundleOnce, type ClientCopy, type EvidenceCopy, type RecoveryBundle, type Verification } from './recover-evidence.js';
 import { activeRecovery, lastRecovery, pointAt, progressPathFor, saveProgress, type RecoveryProgress } from './recover-progress.js';
 import type { FlyTokens } from './workspaces.js';
 
@@ -68,9 +68,10 @@ async function collect(deps: RecoverDeps, config: StackConfig, dir: string, opts
   if (!oldKey || !deviceId) throw new Error('This Mac never pinned a cloud host: there is nothing to recover. Run sideboard cloud deploy.');
   const device = new MacClientStore(dir).load().device;
   if (!device) throw new Error('This Mac has no enrolled key to read the relay’s copies with.');
-  const copies: { source: string; raw: unknown }[] = [];
+  const copies: EvidenceCopy[] = [];
   const evidence = await readRelayEvidence({ relayUrl: deps.relay.relayUrl, relayOrigin: deps.relay.origin, deviceId, accountToken: deps.relay.accountToken, key: device });
-  copies.push({ source: 'relay', raw: 'error' in evidence ? null : evidence.ledger });
+  // A relay read that failed is unreadable evidence, not "no copy": it fails closed like any other.
+  copies.push('error' in evidence ? { source: 'relay', raw: null, unreadable: `the relay's evidence read failed (${evidence.error})` } : { source: 'relay', raw: evidence.ledger });
   if ('error' in evidence) deps.out(`The relay did not return its copies (${evidence.error}).`);
   const hostApp = hostAppName(config.name);
   // The old volume's copy. A volume that exists but cannot be read is missing evidence, not "no copy" (S2d review 4).
@@ -83,7 +84,7 @@ async function collect(deps: RecoverDeps, config: StackConfig, dir: string, opts
         const r = await deps.fly.exec(hostApp, m.id, ['cat', '/data/ledger.json']).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: String(err) }));
         return r.exitCode === 0 ? { raw: r.stdout } : { raw: null, unreadable: `reading it through exec failed (${(r.stderr || `exit ${r.exitCode}`).slice(0, 120)})` };
       })();
-  copies.push({ source: 'volume', raw: volume.raw });
+  copies.push({ source: 'volume', raw: volume.raw, ...(volume.unreadable ? { unreadable: volume.unreadable } : {}) });
   const clients = opts.clients ?? [];
   for (const c of clients) if (c.ledger !== undefined) copies.push({ source: `client:${c.label}`, raw: c.ledger });
   const checkpoints = [
@@ -97,10 +98,8 @@ async function collect(deps: RecoverDeps, config: StackConfig, dir: string, opts
   // Every enrolled device's checkpoint, or no automatic adoption (S2d review 4).
   const missing = enrolledWithoutCheckpoint(log, { host: oldKey, bootstrapKey: state.client.bootstrapKey, me: device.publicKey, collected: clients.flatMap((c) => (c.device && c.ledgerHead ? [c.device] : [])) });
   let verification: Verification = checked.result === 'verified' && missing.length > 0 ? { ...checked, result: 'unavailable', inventory: [], missingCheckpoints: missing } : checked;
-  if (volume.unreadable) {
-    verification = { ...verification, volumeUnreadable: volume.unreadable, ...(verification.result === 'verified' ? { result: 'unavailable' as const, inventory: [] } : {}) };
-    deps.out(`The old host's volume exists but was not read: ${volume.unreadable}. Nothing is re-adopted automatically; adopt machines by hand.`);
-  }
+  if (volume.unreadable) verification = { ...verification, volumeUnreadable: volume.unreadable };
+  if (verification.unusableEvidence) deps.out(`Evidence that exists but cannot be used: ${verification.unusableEvidence.join('; ')}. Nothing is re-adopted automatically; adopt machines by hand.`);
   deps.out(`Recovery evidence: ${verification.result} (chain to seq ${verification.seq}; ${verification.sources.map((s) => `${s.source} ${s.valid ? `seq ${s.seq}` : (s.note ?? 'invalid')}`).join(', ')}).`);
   if (verification.divergence) deps.out(`Diverged: ${verification.divergence.sources.join(' and ')} differ at seq ${verification.divergence.seq}. Nothing is re-adopted automatically.`);
   if (verification.missingCheckpoints) deps.out(`No ledger checkpoint from ${verification.missingCheckpoints.join(', ')}: nothing is re-adopted automatically. Export each device's checkpoint and pass --checkpoints <file>, or adopt machines by hand.`);

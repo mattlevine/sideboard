@@ -236,4 +236,38 @@ describe('S2d review: recovery', { timeout: 180_000 }, () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it('third pass 2. a volume read whose ledger is truncated is invalid evidence: unavailable, nothing adopted automatically', async () => {
+    stack = await startCliStack({ workspaceHosts: true });
+    const lost = await lostHost(stack);
+    const ledger = readFileSync(join(stack.dir, '..', 'fly-volumes', 'matt-host', 'ledger.json'), 'utf8');
+    const { running } = await recoverWithApproval({ readVolumeLedger: async () => ledger.slice(0, ledger.length - 40) });
+    const result = await running;
+    expect(result.verification).toMatchObject({ result: 'unavailable', unusableEvidence: [expect.stringMatching(/^volume: /)] });
+    expect(result.verification.sources.find((x) => x.source === 'volume')).toMatchObject({ state: 'invalid' });
+    expect(result.adopted).toEqual([]);
+    expect(result.quarantined).toContain(lost.machineId);
+  });
+
+  it('third pass 2. every evidence state but ok and absent fails closed: never verified', async () => {
+    const { verifyEvidence } = await import('./cli/recover-evidence.js');
+    const { appendLedger, emptyLedger } = await import('./host-ledger.js');
+    const { generateSigningKeyPair: keys } = await import('./keys.js');
+    const key = keys();
+    let chain = emptyLedger();
+    for (let i = 0; i < 3; i++) chain = appendLedger(chain, key.secretKey, 'machine', { op: 'create', workspace: `ws_aaaaaaaa${i}`, opId: `op${i}` }, i + 1);
+    const other = appendLedger(emptyLedger(), keys().secretKey, 'machine', { op: 'create', workspace: 'ws_bbbbbbbbb', opId: 'x' }, 1);
+    const relay = { source: 'relay', raw: JSON.stringify(chain) };
+    expect(verifyEvidence(key.publicKey, [relay, { source: 'volume', raw: null }], []).result).toBe('verified');
+    for (const volume of [
+      { source: 'volume', raw: JSON.stringify(chain).slice(0, -10) }, // truncated
+      { source: 'volume', raw: other }, // signed by another key
+      { source: 'volume', raw: { v: 1, entries: 'nope' } }, // not a ledger
+      { source: 'volume', raw: null, unreadable: 'exec failed' }, // exists, not read
+    ]) {
+      const v = verifyEvidence(key.publicKey, [relay, volume], []);
+      expect(v.result).toBe('unavailable');
+      expect(v.inventory).toEqual([]);
+      expect(v.unusableEvidence?.[0]).toMatch(/^volume: /);
+    }
+  });
 });

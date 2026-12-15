@@ -5,14 +5,28 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceStore, type WsReceipt } from './workspace-store.js';
 
 /** Fail the rename that puts a named file in place, as a full disk or a crash between writes would. */
-const failOn = vi.hoisted(() => ({ names: [] as string[] }));
+const failOn = vi.hoisted(() => ({ names: [] as string[], interruptRepair: false }));
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>();
+  const events = (p: unknown) => /events-[^/]*\.jsonl$/.test(String(p));
   return {
     ...fs,
     renameSync: (from: string, to: string) => {
       if (failOn.names.some((n) => String(to).endsWith(n))) throw new Error('ENOSPC: no space left on device');
       return fs.renameSync(from, to);
+    },
+    // A crash in the middle of the tail repair: a rewrite has truncated the file and dies before writing it back;
+    // a truncate in place dies before it takes effect.
+    writeFileSync: (path: Parameters<typeof fs.writeFileSync>[0], ...rest: unknown[]) => {
+      if (failOn.interruptRepair && events(path)) {
+        fs.writeFileSync(path, '');
+        throw new Error('killed during the repair');
+      }
+      return (fs.writeFileSync as (...a: unknown[]) => void)(path, ...rest);
+    },
+    truncateSync: (path: Parameters<typeof fs.truncateSync>[0], len?: number) => {
+      if (failOn.interruptRepair && events(path)) throw new Error('killed during the repair');
+      return fs.truncateSync(path, len);
     },
   };
 });
@@ -26,6 +40,7 @@ describe('a workspace commit is atomic (S2d review 10)', () => {
   let dir = '';
   afterEach(() => {
     failOn.names = [];
+    failOn.interruptRepair = false;
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -86,5 +101,23 @@ describe('a workspace commit is atomic (S2d review 10)', () => {
     const titles = after.eventsAfter(store.wgen, 0).map((e) => e.body.title);
     expect(titles).toEqual(['first', 'second, torn']);
     expect(after.receipt('op2')).not.toBeNull();
+  });
+  it('third pass 1. a tail repair interrupted part-way loses no committed event: the next start repairs it', () => {
+    dir = mkdtempSync(join(tmpdir(), 'ws-commit-'));
+    const ws = 'ws_abcdefgh12';
+    const store = new WorkspaceStore(dir, ws);
+    store.commit(() => ({ events: [['row', { title: 'first' }]] }));
+    failOn.names = ['state.json'];
+    expect(() => store.commit(() => ({ events: [['row', { title: 'second, torn' }]] }))).toThrow(/ENOSPC/);
+    failOn.names = [];
+    const events = join(dir, `events-${store.wgen}.jsonl`);
+    const text = readFileSync(events, 'utf8');
+    writeFileSync(events, text.slice(0, text.length - 12));
+    // The process dies in the middle of the repair at the next start.
+    failOn.interruptRepair = true;
+    expect(() => new WorkspaceStore(dir, ws)).toThrow(/killed during the repair/);
+    failOn.interruptRepair = false;
+    const after = new WorkspaceStore(dir, ws);
+    expect(after.eventsAfter(store.wgen, 0).map((e) => e.body.title)).toEqual(['first', 'second, torn']);
   });
 });
