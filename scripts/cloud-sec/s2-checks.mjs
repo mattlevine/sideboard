@@ -77,9 +77,9 @@ export function s2Table({ slice, byCheck, runFailed, tag }) {
     else if (spec.fly) result = `partial (needs Fly): local halves pass (${spec.local.filter(Boolean).join(', ') || 'in-process'}); Fly: ${spec.fly}`;
     else result = 'pass';
     if (result === 'FAIL' || result === 'MISSING' || result === 'INCOMPLETE') failed = true;
-    const covered = [
-      ...new Set(rows.map((r) => `${r.status === 'passed' ? '✓' : r.status === 'failed' ? '✗' : '(not run)'} \`${r.file.split('/').pop()}\` ${r.title.replace(tag, '').trim()}${r.scope && !r.scope.startsWith('partial:') ? ` (${r.scope})` : ''}`)),
-    ].join('<br>');
+    const all = [...new Set(rows.map((r) => `${r.status === 'passed' ? '✓' : r.status === 'failed' ? '✗' : '(not run)'} \`${r.file.split('/').pop()}\` ${r.title.replace(tag, '').trim()}${r.scope && !r.scope.startsWith('partial:') ? ` (${r.scope})` : ''}`))];
+    // An each-table (one test per address) is summarized after four rows.
+    const covered = (all.length > 4 ? [...all.slice(0, 4), `…and ${all.length - 4} more`] : all).join('<br>');
     lines.push(`| ${n} | ${result} | ${covered || '—'} |`);
   }
   return { table: lines.join('\n'), failed };
