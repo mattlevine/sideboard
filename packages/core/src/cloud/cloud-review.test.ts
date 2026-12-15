@@ -94,7 +94,7 @@ describe('S1b review fixes', () => {
     await mac.flushOutbox().catch(() => []);
     mac.state.outbox = [bound];
     await mac.flushOutbox();
-    await until(() => stack.host.binding === 'bound', 3000, 'bound from the relay copy');
+    await until(() => stack.host.binding === 'bound', 10_000, 'bound from the relay copy'); // a host restart and relay merge; 3 s flaked under a full parallel run
   });
 
   it('reapplies a persisted lock and revoke at boot after a crash before their effects (finding 3)', async () => {
