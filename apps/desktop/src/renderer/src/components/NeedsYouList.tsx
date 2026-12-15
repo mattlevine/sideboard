@@ -8,6 +8,8 @@ import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from
 import { loadThreadDefaults } from '../lib/thread-defaults';
 import { useConnectorPending } from '../lib/connector-status';
 import { NeedsYouConnectors } from './AssistantsSettings';
+import { NeedsYouCloud } from './NeedsYouCloud';
+import { cloudNeedsYou, useCloudStatus } from '../lib/cloud-status';
 import { NeedsYouMcpSignIns } from './McpServersSettings';
 import { useMcpSignInsNeeded } from '../lib/mcp-servers-status';
 import { NeedsYouAsk } from './NeedsYouAsk';
@@ -130,6 +132,7 @@ export function NeedsYouList({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const connectorPending = useConnectorPending();
   const mcpSignIns = useMcpSignInsNeeded();
+  const cloud = useCloudStatus();
   /** Chats blocked on you first ("Needs you now"), then reviews ("Can wait") — Linear's Priority split. */
   const keys = useMemo(
     () => [...rows.map((row) => row.thread.id), ...reviews.map((pr) => pr.url)],
@@ -164,7 +167,7 @@ export function NeedsYouList({
     return () => document.removeEventListener('keydown', onKey);
   });
   const settledEmpty =
-    reviewsReady && !reviewsError && rows.length === 0 && reviews.length === 0 && connectorPending.length === 0 && mcpSignIns.length === 0;
+    reviewsReady && !reviewsError && rows.length === 0 && reviews.length === 0 && connectorPending.length === 0 && mcpSignIns.length === 0 && !cloudNeedsYou(cloud);
 
   async function openReview(pr: NeedsYouReviewPr) {
     if (busyUrl) return;
@@ -223,6 +226,7 @@ export function NeedsYouList({
 
   return (
     <div className="board-body needs-you">
+      <NeedsYouCloud status={cloud} />
       <NeedsYouConnectors pending={connectorPending} />
       <NeedsYouMcpSignIns servers={mcpSignIns} />
       <div className="needs-you-inbox" hidden={reviewsReady && !reviewsError && rows.length + reviews.length === 0}>

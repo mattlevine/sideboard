@@ -46,6 +46,8 @@ import { RELAY_UNREACHABLE, type RelayLink } from './relay-link';
 import { parsePairingBlob, type SealMaterial } from '../../packages/core/src/remote/phone-e2ee';
 import { PairMacScreen } from './pair-mac';
 import { PhoneDesktopsScreen } from './phone-desktops';
+import { PhoneCloudSection } from './phone-cloud-section';
+import { applyCloudReply, pendingCloudEnrollCommand } from './phone-cloud';
 import { AgentKindIcon } from './agent-icons';
 import { SearchGlyph } from './sidebar-icons';
 import {
@@ -265,7 +267,7 @@ export default function App() {
   const pendingSendRef = useRef<object | null>(null);
   const sealMaterialRef = useRef<SealMaterial | null>(null);
   const pairingCodeRef = useRef<string | null>(null);
-  const onMessageRef = useRef<(raw: string) => void>(() => undefined);
+  const onMessageRef = useRef<(raw: string, sealed?: boolean) => void>(() => undefined);
   const linkRef = useRef<RelayLink | null>(null);
   const pushHandlers = useRef({ openDesktop: (_deviceId: string) => undefined as void, openChat: (_chatId: string) => undefined as void });
   desktopsRef.current = desktops;
@@ -278,7 +280,7 @@ export default function App() {
       material: (hint) => lookupSealMaterial(sealMaterialRef.current, desktopsRef.current, activeIdRef.current, pendingTokenRef.current, hint),
       wanted: () => (pendingTokenRef.current ? { sessionToken: pendingTokenRef.current } : null),
       url: () => relay.socketUrl(),
-      onMessage: (raw) => onMessageRef.current(raw),
+      onMessage: (raw, sealed) => onMessageRef.current(raw, sealed),
       onError: (message) => (checkingHostsRef.current = false, setError(message, message === RELAY_UNREACHABLE)),
       onOpen: () => (errorRef.current === RELAY_UNREACHABLE ? setError(null) : undefined),
       onClose: () => (detach(), pairingCodeRef.current = null, setPairing(false)),
@@ -683,7 +685,7 @@ export default function App() {
     }
   }
 
-  onMessageRef.current = (raw: string) => {
+  onMessageRef.current = (raw: string, sealed = false) => {
     const msg = parseServer(raw);
     if (!msg) return;
     if (msg.type === 'hosts') {
@@ -732,13 +734,16 @@ export default function App() {
         setScreen('agents');
         link.send(phoneCommand({ op: 'list' }));
       }
+      void pendingCloudEnrollCommand().then((enroll) => {
+        if (enroll) link.send(enroll);
+      });
       return;
     }
     if (msg.type === 'assistant' || msg.type === 'ask_user') {
       if (msg.type === 'assistant') {
         const control = decodePhoneReply(msg.text);
         if (control) {
-          applyControl(control);
+          if (!applyCloudReply(control as unknown as Record<string, unknown>, sealed)) applyControl(control);
           return;
         }
       }
@@ -1317,6 +1322,7 @@ export default function App() {
         onForget={forget}
         onToggleNotify={toggleNotify}
         pushSupported={hostedPushRelay(relay.url)}
+        cloud={<PhoneCloudSection relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} />}
         onPair={() => {
           setError(null);
           setScreen('pair');

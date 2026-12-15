@@ -61,7 +61,8 @@ export type RelayLink = {
  */
 export function createRelayLink(opts: {
   url: () => string;
-  onMessage: (raw: string) => void;
+  /** `sealed`: the message came out of the phone ↔ Mac E2E session (never true for relay plaintext). */
+  onMessage: (raw: string, sealed?: boolean) => void;
   onError: (message: string) => void;
   /** A socket opened. Clears a relay error from a reconnect that has since succeeded. */
   onOpen?: () => void;

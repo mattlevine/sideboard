@@ -183,7 +183,9 @@ function parseTarget(kind: LogKind, raw: unknown): LogTarget | null {
   }
 }
 
-const KINDS = new Set<string>(['owner-bound', 'add-client', 'remove-client', 'revoke-secret', 'revoke-connector', 'lock']);
+/** Kinds this release interprets (§19.1 R6 advertises them in the handshake). */
+export const KNOWN_LOG_KINDS: readonly KnownLogKind[] = ['owner-bound', 'add-client', 'remove-client', 'revoke-secret', 'revoke-connector', 'lock'];
+const KINDS = new Set<string>(KNOWN_LOG_KINDS);
 
 /** True for a kind this release interprets. */
 export function isKnownLogKind(kind: string): kind is KnownLogKind {
@@ -438,4 +440,13 @@ export function isRevocation(kind: LogKind): boolean {
 /** True when `secret` at `version` is revoked. */
 export function isSecretRevoked(state: LogState, secret: string, version: number): boolean {
   return state.revoked.includes(`${secret}@${version}`);
+}
+
+/**
+ * The hash attestations and acknowledgements use: over the entries that count,
+ * not every entry a holder happens to keep. A client that holds a refused entry
+ * (a removed phone's late revoke) still agrees with the host.
+ */
+export function effectiveLogHash(entries: ReadonlyArray<LogEntry>, state: LogState): string {
+  return logHash(entries.filter((e) => state.valid.has(e.id)));
 }

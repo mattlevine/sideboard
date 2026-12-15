@@ -24,7 +24,7 @@ export function createSealedRelayLink(opts: Parameters<typeof createRelayLink>[0
     onMessage: (raw) => {
       const step = channel.onRelayMessage(raw);
       for (const payload of step.send) sendRaw(payload);
-      if (step.forward) opts.onMessage(step.forward);
+      if (step.forward) opts.onMessage(step.forward, step.sealed === true);
     },
     onClose: () => {
       channel.reset();

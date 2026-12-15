@@ -1,0 +1,21 @@
+{
+  "name": "@sideboard-ai/cloud-host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted cloud host (docs/system/self-hosted-cloud.md): pairing, vault, revoke, Lock my cloud",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsup --config tsup.config.ts",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@sideboard-ai/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.2"
+  }
+}

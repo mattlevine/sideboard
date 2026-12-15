@@ -4,6 +4,7 @@
  * stays right while the Board is closed.
  */
 import { useMemo, useSyncExternalStore } from 'react';
+import { cloudNeedsYou, useCloudStatus } from './cloud-status';
 import type { Thread } from '@sideboard-ai/core';
 import { listNeedsYouChats, type NeedsYouReviewSnapshot } from './home-board';
 import { useConnectorPending } from './connector-status';
@@ -65,7 +66,7 @@ export function useNeedsYouReviews(): NeedsYouReviewSnapshot {
 
 /** Rows above the Needs you inbox: assistant sign-ins and MCP server Reconnects. */
 export function useNeedsYouSignInCount(): number {
-  return useConnectorPending().length + useMcpSignInsNeeded().length;
+  return useConnectorPending().length + useMcpSignInsNeeded().length + (cloudNeedsYou(useCloudStatus()) ? 1 : 0);
 }
 
 /** Chats waiting on you, pull requests waiting on your review, and the sign-in rows — the sidebar badge. */

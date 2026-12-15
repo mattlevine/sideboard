@@ -1,0 +1,146 @@
+import type { AppMessage } from '../channel.js';
+import { journalHash, type JournalEntry } from '../op-envelope.js';
+import type { CloudClientState, HostCard } from './client-state.js';
+
+/**
+ * Catch-up from the cloud host's journal (docs/system/self-hosted-cloud.md
+ * §18.2, §19.1 R1), step 5 of the reconnect order, after the log, the
+ * attestation and the audit chain, which never depend on it.
+ *
+ * - `resume { cursor: {gen, seq, hash} }` → `journal-page` frames until
+ *   `more: false`, or `snapshot-required { reason }`.
+ * - Each entry must chain from the cursor (same `gen`, next `seq`, its
+ *   `prevHash` the cursor's hash, its own hash recomputed). Anything else ends
+ *   the session; the cursor is never moved past what was verified.
+ * - A page's entries and the cursor advance are saved together. Applying an
+ *   entry twice by `id` is harmless (cards are replaced by `askId`).
+ * - The snapshot (`snapshot-page`s sharing one `boundary`) replaces the open
+ *   cards and moves the cursor to the boundary. It never moves the audit position.
+ */
+
+export type JournalClient = {
+  state: CloudClientState;
+  save(): void;
+  send(message: Record<string, unknown>): void;
+  request(message: Record<string, unknown>, replyTypes: string[], timeoutMs?: number): Promise<AppMessage>;
+  /** Journal frames (and the end of the session) while a catch-up runs. */
+  journalPage: ((message: AppMessage) => void) | null;
+  emit(event: { kind: 'journal'; seqs: number[]; head: number | null }): void;
+  /** Leave the channel after a frame that does not verify. */
+  abandon(reason: string): void;
+};
+
+export type CatchUpResult = { path: 'pages' | 'snapshot'; applied: number; snapshotReason?: string };
+
+function card(e: JournalEntry): HostCard {
+  return {
+    askId: String(e.body.askId),
+    kind: String(e.body.kind ?? ''),
+    boot: typeof e.body.boot === 'string' ? e.body.boot : null,
+    fields: (e.body.fields as Record<string, unknown>) ?? {},
+    seq: e.seq,
+    resolvedBy: null,
+  };
+}
+
+function apply(state: CloudClientState, e: JournalEntry): void {
+  if (e.kind === 'ask') state.cards = [...state.cards.filter((c) => c.askId !== e.body.askId), card(e)];
+  else if (e.kind === 'ask-resolved') {
+    state.cards = state.cards.map((c) =>
+      c.askId === e.body.askId && !c.resolvedBy ? { ...c, resolvedBy: String(e.body.by ?? 'unknown'), ...(e.body.decision ? { decision: String(e.body.decision) } : {}) } : c,
+    );
+  }
+  // `owner`, the `log` and `audit` pointers, and kinds from a later release: kept for display, no state here.
+}
+
+/** Wait for journal frames until `done` says so; rejects when the session ends. */
+function stream<T>(client: JournalClient, start: Record<string, unknown>, onFrame: (msg: AppMessage) => T | undefined, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      client.journalPage = null;
+      reject(new Error('journal catch-up timed out'));
+    }, timeoutMs);
+    const end = (fn: () => void) => {
+      clearTimeout(timer);
+      client.journalPage = null;
+      fn();
+    };
+    client.journalPage = (msg) => {
+      if (msg.type === 'closed') return end(() => reject(new Error(String(msg.reason ?? 'session closed'))));
+      try {
+        const done = onFrame(msg);
+        if (done !== undefined) end(() => resolve(done));
+      } catch (err) {
+        end(() => reject(err));
+      }
+    };
+    client.send(start);
+  });
+}
+
+export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promise<CatchUpResult | { path: 'held' }> {
+  const cursor = client.state.cursor;
+  let applied = 0;
+  const pages = await stream<{ ok: true } | { ok: false; reason: string } | { held: true }>(
+    client,
+    { type: 'resume', cursor },
+    (msg) => {
+      if (msg.type === 'held') return { held: true };
+      if (msg.type === 'snapshot-required') return { ok: false, reason: String(msg.reason ?? '') };
+      if (msg.type !== 'journal-page') return undefined;
+      const entries = Array.isArray(msg.entries) ? (msg.entries as JournalEntry[]) : [];
+      let at = client.state.cursor;
+      const seqs: number[] = [];
+      for (const e of entries) {
+        const chains = at && e.gen === at.gen && e.seq === at.seq + 1 && e.prevHash === at.hash && e.id === `host:${e.gen}:${e.seq}` && journalHash(e) === e.hash;
+        if (!chains) {
+          client.abandon('a journal entry does not chain from this device’s cursor');
+          throw new Error('a journal entry does not chain from this device’s cursor');
+        }
+        apply(client.state, e);
+        at = { gen: e.gen, seq: e.seq, hash: e.hash };
+        seqs.push(e.seq);
+      }
+      // The page and the cursor advance are one save.
+      client.state.cursor = at;
+      client.save();
+      applied += entries.length;
+      if (seqs.length) client.emit({ kind: 'journal', seqs, head: null });
+      return msg.more === true ? undefined : { ok: true };
+    },
+    timeoutMs,
+  );
+  if ('held' in pages) return { path: 'held' };
+  if (pages.ok) {
+    if (client.state.cursor) await client.request({ type: 'journal-ack', seq: client.state.cursor.seq }, ['journal-acked']);
+    return { path: 'pages', applied };
+  }
+  // The snapshot: every page carries the same boundary; nothing applies until the last arrives.
+  let boundary: { gen: string; seq: number; hash: string } | null = null;
+  const open: HostCard[] = [];
+  const got = await stream<'done' | 'held'>(
+    client,
+    { type: 'snapshot' },
+    (msg) => {
+      if (msg.type === 'held') return 'held';
+      if (msg.type !== 'snapshot-page') return undefined;
+      const b = msg.boundary as { gen: string; seq: number; hash: string };
+      if (boundary && (b.gen !== boundary.gen || b.seq !== boundary.seq || b.hash !== boundary.hash)) {
+        client.abandon('snapshot pages with different boundaries');
+        throw new Error('snapshot pages with different boundaries');
+      }
+      boundary = b;
+      for (const e of (msg.openAsks as JournalEntry[]) ?? []) open.push(card(e));
+      return msg.last === true ? 'done' : undefined;
+    },
+    timeoutMs,
+  );
+  if (got === 'held') return { path: 'held' };
+  const ids = new Set(open.map((c) => c.askId));
+  client.state.cards = [...client.state.cards.filter((c) => !ids.has(c.askId)).map((c) => (c.resolvedBy ? c : { ...c, resolvedBy: 'unknown' })), ...open];
+  client.state.cursor = boundary!;
+  client.save();
+  client.emit({ kind: 'journal', seqs: [], head: boundary!.seq });
+  await client.request({ type: 'journal-ack', seq: boundary!.seq }, ['journal-acked']);
+  return { path: 'snapshot', applied: 0, snapshotReason: pages.reason };
+}

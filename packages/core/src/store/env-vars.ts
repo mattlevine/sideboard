@@ -1,5 +1,12 @@
 import { listWorkspaces, type Workspace } from './workspaces.js';
-import { loadAppSettings, updateAppEnvironment, type AppSettings, type EnvKeyOwner } from './app-settings.js';
+import { loadAppSettings, updateAppEnvironment as writeAppEnvironment, type AppSettings, type EnvKeyOwner } from './app-settings.js';
+import { stampEnvRevisions } from './env-revisions.js';
+
+/** Every environment write: new local revisions first (env-revisions.ts), then the values. */
+function updateAppEnvironment(patch: Record<string, string | null | undefined>, owners?: Record<string, EnvKeyOwner | null>): AppSettings {
+  stampEnvRevisions(Object.keys(patch));
+  return writeAppEnvironment(patch, owners);
+}
 import {
   envKeyOwner,
   envPrefixOwners,

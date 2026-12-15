@@ -1,5 +1,6 @@
 import type { RemoteAccountMac } from '../relay/account-login.js';
 import type { CloudHostRow } from '../relay/cloud-protocol.js';
+import type { CloudCandidate, MacCloudStatus } from '../cloud/mac-agent.js';
 import type { PublicAppSettings } from '../store/app-settings.js';
 
 /** Macs registered on the signed-in relay account. */
@@ -10,4 +11,19 @@ export interface RemoteAccountIpc {
   forgetRemoteAccountMac(deviceId: string): Promise<PublicAppSettings>;
   /** The account's cloud host, if one is deployed (self-hosted-cloud.md §5.1). Read-only here. */
   listRemoteCloudHosts(): Promise<CloudHostRow[]>;
+  /** This Mac's client role for its cloud host: the Needs you view, lock results. */
+  getCloudStatus(): Promise<MacCloudStatus | null>;
+  onCloudChanged(listener: (status: MacCloudStatus) => void): () => void;
+  /** Settings → Environment keys that can go to the cloud. Names only, never values. */
+  listCloudCandidates(): Promise<CloudCandidate[]>;
+  /** Approve your cloud host and push the chosen items once. Refused unless the key matched. */
+  approveCloudHost(ids: string[]): Promise<{ ok: boolean; message: string }>;
+  /** Phones and Macs on the cloud host's client list, with Remove for a lost one. */
+  listCloudClients(): Promise<{ publicKey: string; label: string; owner: boolean; removed: boolean }[]>;
+  removeCloudClient(publicKey: string): Promise<void>;
+  /** Pushed secrets (names) and the state of any revoke: three states, never merged. */
+  listCloudSecrets(): Promise<{ id: string; key: string; project: string; version: number; revoke: 'revoked-on-host' | 'recorded-on-relay' | 'not-recorded' | null }[]>;
+  revokeCloudSecret(id: string, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
+  /** Lock my cloud: two results, never merged. */
+  lockMyCloud(): Promise<MacCloudStatus['lock']>;
 }

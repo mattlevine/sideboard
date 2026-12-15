@@ -1,0 +1,87 @@
+import { isRevocation, logHash, type LogState } from '../revocation-log.js';
+import { ledgerFind } from '../host-ledger.js';
+import { signHostStatement } from '../statements.js';
+import type { CloudHost } from './cloud-host.js';
+import { resolveCards } from './host-journal-ops.js';
+
+/**
+ * What the merged revocation log means for the host, applied at once and again
+ * at every boot (a crash between saving the log and these effects must not
+ * leave a revoked secret in the vault or a lock unapplied):
+ * - a removed client's live session is closed;
+ * - a revoked secret version leaves the vault;
+ * - a lock wipes and stops the host;
+ * - every revocation (secret or connector) and lock it put in force is recorded in the ledger as
+ *   `applied`, so no later, stale removal can take it back (§2.7).
+ */
+export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: boolean } = {}): void {
+  const state = host.state;
+  if (state.ownerConflict) {
+    host.hold = true;
+    host.audit('owner-conflict', { reason: 'two owners for this host; staying in hold' });
+  }
+  if (state.owner && !prior.owner && host.relayMerged) host.recordOwnerFinal();
+  if (!opts.boot) {
+    for (const device of state.removed) if (!prior.removed.includes(device)) host.audit('client-removed', { client: device });
+  }
+  for (const [channel, row] of host.sessions) {
+    if (row.role === 'client' && row.client && !state.enrolled.includes(row.client)) {
+      host.audit('session-closed', { client: row.client, reason: 'removed' });
+      host.closeChannel(channel, 'removed');
+    }
+  }
+  const revoked = new Set(state.revoked);
+  const vault = host.locked ? null : host.store.vault();
+  if (vault) {
+    const keep = vault.items.filter((item) => !revoked.has(`${item.id}@${item.version}`));
+    if (keep.length !== vault.items.length) {
+      for (const item of vault.items) {
+        if (!keep.includes(item)) host.audit('secret-revoked', { id: item.id, name: item.name, project: item.project, version: item.version });
+      }
+      host.store.saveVault({ v: 1, items: keep });
+    }
+  }
+  const effective = host.logEntries.filter((e) => state.valid.has(e.id) && isRevocation(e.kind)).map((e) => e.id);
+  const known = host.appliedIds();
+  const fresh = effective.filter((id) => !known.has(id));
+  if (fresh.length > 0) host.recordApplied(fresh);
+  if (state.locked && !host.locked) lockNow(host);
+}
+
+/**
+ * Lock my cloud, host half: wipe, record, then send the signed lock statement
+ * to every live session (whichever path brought the lock entry) and stop answering.
+ */
+export function lockNow(host: CloudHost) {
+  host.locked = true;
+  host.hold = true;
+  const machinesStopped = 0; // S2 stops workspace machines here.
+  host.store.wipeSecrets();
+  host.store.markLocked();
+  resolveCards(host, 'locked');
+  if (!ledgerFind(host.ledger, 'lock').length) host.appendLedger('lock', { lockIds: host.state.lockIds.join(',') });
+  host.audit('locked', { lockIds: host.state.lockIds, machinesStopped, vaultDeleted: true });
+  const body = {
+    kind: 'lock-confirm' as const,
+    host: host.identity.publicKey,
+    boot: host.boot,
+    logHash: logHash(host.logEntries),
+    lockIds: host.state.lockIds,
+    machinesStopped,
+    vaultDeleted: true,
+    upstreamRevocations: 0,
+    answering: false as const,
+    time: host.now(),
+  };
+  host.lockStatement = signHostStatement(host.identity.secretKey, body);
+  for (const [channel, row] of host.sessions) {
+    if (row.role === 'pending') continue;
+    host.reply(channel, { type: 'lock-confirmed', statement: host.lockStatement });
+  }
+  // Let the confirmations flush through the relay, then stop answering for good.
+  setTimeout(() => {
+    for (const [channel] of host.sessions) host.closeChannel(channel, 'locked');
+    host.stop();
+  }, 300).unref?.();
+  return body;
+}

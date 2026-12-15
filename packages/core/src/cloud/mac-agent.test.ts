@@ -1,0 +1,80 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { saveEnvironmentPatch } from '../store/env-vars.js';
+import { generateSigningKeyPair } from './keys.js';
+import { MemoryClientStore } from './client/client-state.js';
+import { MacCloudAgent } from './mac-agent.js';
+import { readMacCloudState, updateMacCloudState } from './mac-state.js';
+import { canary, startCloudStack, type CloudStack } from './testing/cloud-stack.js';
+
+describe('the desktop client role (MacCloudAgent)', () => {
+  let stack: CloudStack | null = null;
+  let agent: MacCloudAgent | null = null;
+  let dir = '';
+  afterEach(async () => {
+    agent?.stop();
+    await stack?.close();
+    stack = null;
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function setup(execKey?: string) {
+    dir = mkdtempSync(join(tmpdir(), 'mac-agent-'));
+    stack = await startCloudStack();
+    const s = stack;
+    updateMacCloudState(
+      (state) => ({
+        ...state,
+        relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin },
+        execKey: execKey ?? s.execKey(),
+        ownerSecret: s.ownerSecret,
+        ownerSecretState: 'set',
+      }),
+      dir,
+    );
+    agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir });
+    await agent.start();
+    return s;
+  }
+
+  it('approves only on a key match, pushes once, syncs a changed value by version, enrolls a phone, and locks', async () => {
+    const first = canary();
+    saveEnvironmentPatch({ ANTHROPIC_API_KEY: first });
+    const s = await setup();
+    expect(agent!.status().view.kind).toBe('approve');
+    const candidate = agent!.candidates().find((c) => c.key === 'ANTHROPIC_API_KEY')!;
+    expect(candidate.pushed).toBe(false);
+    const approved = await agent!.approve([candidate.id]);
+    expect(approved.ok).toBe(true);
+    expect(s.host.store.vault().items).toMatchObject([{ id: candidate.id, version: 1, value: first }]);
+    expect(readMacCloudState(dir).ownerBound).toBeTruthy();
+    expect(agent!.status().view.kind).toBe('none');
+
+    const second = canary();
+    saveEnvironmentPatch({ ANTHROPIC_API_KEY: second });
+    expect(await agent!.syncSecrets()).toEqual([candidate.id]);
+    expect(s.host.store.vault().items).toMatchObject([{ id: candidate.id, version: 2, value: second }]);
+    expect(JSON.stringify(readMacCloudState(dir))).not.toContain(second);
+
+    const phoneKey = generateSigningKeyPair();
+    const enrolled = await agent!.enrollPhone(phoneKey.publicKey, 'Phone');
+    expect(enrolled.hostKey).toBe(s.execKey());
+    const phone = s.client({ store: new MemoryClientStore({ device: phoneKey, pinnedHostKey: enrolled.hostKey }), credentials: { sessionTokens: [s.phoneSession] } });
+    await phone.connect();
+    await expect(phone.openSession()).resolves.toMatchObject({ type: 'welcome', role: 'client' });
+
+    const lock = await agent!.lockMyCloud();
+    expect(lock).toMatchObject({ relayDisconnect: true, hostConfirmed: true });
+    expect(s.host.locked).toBe(true);
+  });
+
+  it('keeps Approve off when the relay key does not match the exec key (check 1, desktop half)', async () => {
+    const s = await setup(generateSigningKeyPair().publicKey);
+    const status = agent!.status();
+    expect(status.view.kind).toBe('mismatch');
+    expect(await agent!.approve([])).toMatchObject({ ok: false });
+    expect(s.host.binding).toBe('fresh');
+  });
+});

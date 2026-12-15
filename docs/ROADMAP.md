@@ -90,7 +90,7 @@ Slices, in order:
 
 1. The desktop becomes a client of any host (`sideboard serve`), listed by host.
 2. A Linux host.
-3. **Sideboard Cloud.** Sideboard starts cloud workspaces on its own machines, runs any supported agent there, and bills for the compute like any SaaS: a Sideboard account, a plan or metered usage, and a payment method. A cloud workspace shows on the same board, queue, and phone as a local one. The person's own agent subscriptions still work there.
+3. **Your cloud, then Sideboard Cloud.** Self-hosted first (decided 2026-12-14): the person deploys cloud workspaces into their own Fly account with `sideboard cloud` ([system/self-hosted-cloud.md](system/self-hosted-cloud.md)), one stack per person, behind a preview switch until its security slices pass. The preview runs Claude on API keys, Bedrock or Vertex; in-machine sign-in to the harness is the next step. Sideboard Cloud later runs the same stack on Sideboard's machines and bills for the compute like any SaaS: a Sideboard account, a plan or metered usage, and a payment method. A cloud workspace shows on the same board, queue, and phone as a local one.
 4. The relay holds inbound events while a host sleeps.
 
 **Done when** the laptop closes, work continues on another host or in Sideboard Cloud, and the phone and the reopened laptop show it. A new user can start a cloud workspace and pay for it without setting up a machine.
@@ -141,4 +141,4 @@ One Triggers list and one settings page for schedules, follow-ups, tickets, GitH
 
 ## Open questions
 
-1. **Sideboard Cloud's shape:** which sandbox provider, flat plans or metered usage, and whether a cloud workspace can reach a private network.
+1. **Sideboard Cloud's shape:** flat plans or metered usage, and whether a cloud workspace can reach a private network. (The provider is Fly first, behind a provider interface; self-hosted comes first. See [system/self-hosted-cloud.md](system/self-hosted-cloud.md).)

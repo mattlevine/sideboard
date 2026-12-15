@@ -1,0 +1,241 @@
+import { toB64url } from '../encoding.js';
+import { cloudRandomBytes } from '../keys.js';
+import type { AppMessage } from '../channel.js';
+import { opFingerprint } from '../op-envelope.js';
+import { OP_RETRY_MS, type CloudClientState, type OpDone, type OpView, type OutboxOp, type SecretRef } from './client-state.js';
+
+/**
+ * The client's outbox (docs/system/self-hosted-cloud.md §18.3, §19.1 R2),
+ * next to the log-entry outbox that goes to the relay.
+ *
+ * - Every state-changing operation gets an `opId` when the person acts, and
+ *   is kept on disk until the host's receipt answers it. It is replayed only
+ *   at step 6 of the reconnect order, after the log, the attestation, the
+ *   audit chain and the journal.
+ * - `transmitted` is saved before the operation is written to a session, so
+ *   a crash can only over-report it: after a host replacement it shows
+ *   `unknown`, never "Not delivered" for something that may have arrived.
+ * - It holds no secret value, nor a hash of one (T12k). A push is stored as
+ *   references to local revisions and rebuilt from the protected store at
+ *   send time; a reference that no longer resolves is not sent ("approve again").
+ * - Not replayed to another host identity, nor after 7 days.
+ * - Approvals (`kind: "approval"`, `opId` = the signed nonce) are retransmitted
+ *   only as the same signature, in the same boot, before their expiry. After
+ *   that the device asks `op-status` and reads the card's state, and shows
+ *   "answer again" only when there is no receipt and the card is still open
+ *   in the host's current boot. It never signs again by itself.
+ */
+
+/** A pushable item, rebuilt at send time from the protected store. */
+export type ResolvedItem = { id: string; project: string; name: string; kind: string; version: number; value: string; cloudOnly: boolean };
+
+/** The device's protected store: the Mac's vault, the phone's secure storage. */
+export interface SecretSource {
+  resolve(ref: SecretRef): ResolvedItem | null;
+}
+
+/** In-memory source (tests, and a caller that passes values directly): nothing is written anywhere. */
+export class MemorySecretSource implements SecretSource {
+  private readonly items = new Map<string, { revision: string; item: ResolvedItem }>();
+  put(item: ResolvedItem): SecretRef {
+    const revision = toB64url(cloudRandomBytes(16));
+    this.items.set(item.id, { revision, item });
+    return { itemId: item.id, localRevision: revision, scope: item.project };
+  }
+  resolve(ref: SecretRef): ResolvedItem | null {
+    const held = this.items.get(ref.itemId);
+    return held && held.revision === ref.localRevision ? held.item : null;
+  }
+}
+
+type OutboxClient = {
+  state: CloudClientState;
+  boot: string | null;
+  role: string | null;
+  hostKey: string | null;
+  secrets: SecretSource;
+  /** True while an audit chain break waits for the person's decision: only Lock may run. */
+  restricted: boolean;
+  device: { publicKey: string };
+  now(): number;
+  save(): void;
+  note(event: string, data: Record<string, unknown>): void;
+  request(message: Record<string, unknown>, replyTypes: string[], timeoutMs?: number): Promise<AppMessage>;
+  /** Every finished operation, whichever path finished it (a direct send, or the replay after a restart). */
+  emit?(event: { kind: 'op'; op: OutboxOp['op']; done: OpDone }): void;
+  /** Tests only: called after `transmitted` is saved and again after the write, to play a crash at either point. */
+  onTransmit?: (opId: string, phase: 'saved' | 'written') => void;
+};
+
+/** The host answered with an error (as opposed to no answer at all). */
+export class HostRefusal extends Error {}
+
+export class QueuedError extends Error {
+  constructor(
+    readonly opId: string,
+    readonly reason: string,
+  ) {
+    super(`queued until online: ${reason}`);
+  }
+}
+
+export class RestrictedError extends Error {
+  constructor() {
+    super('Your cloud host’s audit history doesn’t match your copy. Only Lock works until you decide.');
+  }
+}
+
+const KEEP_DONE = 100;
+
+export function newOpId(): string {
+  return toB64url(cloudRandomBytes(16));
+}
+
+function hostOf(client: OutboxClient): string {
+  return client.hostKey ?? client.state.pinnedHostKey ?? '';
+}
+
+function finish(client: OutboxClient, item: OutboxOp, view: OpView, note: string | null, outcome?: Record<string, unknown>): OpDone {
+  const done: OpDone = { opId: item.op.opId, at: client.now(), attempts: item.attempts, view, note, ...(outcome ? { outcome } : {}) };
+  client.state.ops = client.state.ops.filter((o) => o.op.opId !== item.op.opId);
+  client.state.opsDone = [...client.state.opsDone, done].slice(-KEEP_DONE);
+  client.save();
+  client.emit?.({ kind: 'op', op: item.op, done });
+  return done;
+}
+
+export function enqueue(client: OutboxClient, kind: string, payload: Record<string, unknown>, opts: { opId?: string } = {}): OutboxOp {
+  const item: OutboxOp = {
+    op: { opId: opts.opId ?? newOpId(), kind, target: 'host', principal: client.device.publicKey, payload, createdAt: client.now() },
+    transmitted: false,
+    firstSentAt: null,
+    lastSentAt: null,
+    attempts: 0,
+    hostIdentity: hostOf(client),
+  };
+  client.state.ops.push(item);
+  client.save();
+  return item;
+}
+
+/** May this approval still go out as is? Only in its own boot, before its expiry. */
+function approvalSendable(client: OutboxClient, item: OutboxOp): boolean {
+  const p = (item.op.payload as { payload?: { boot?: unknown; expiresAt?: unknown } }).payload;
+  return Boolean(p && p.boot === client.boot && typeof p.expiresAt === 'number' && client.now() < p.expiresAt);
+}
+
+/** The exact payload, built at send time; null when a referenced secret changed or is gone. */
+function build(client: OutboxClient, item: OutboxOp): Record<string, unknown> | null {
+  if (item.op.kind !== 'push') return item.op.payload;
+  const refs = (item.op.payload.refs ?? []) as SecretRef[];
+  const items: ResolvedItem[] = [];
+  for (const ref of refs) {
+    const resolved = client.secrets.resolve(ref);
+    if (!resolved) return null;
+    items.push(resolved);
+  }
+  return { items };
+}
+
+/** Send one queued operation now. Resolves with the finished outcome; throws {@link QueuedError} while it stays queued. */
+export async function sendOp(client: OutboxClient, item: OutboxOp, timeoutMs = 10_000): Promise<OpDone> {
+  if (client.restricted) throw new RestrictedError();
+  if (item.hostIdentity !== hostOf(client)) return finish(client, item, item.transmitted ? 'unknown' : 'not-delivered', 'your cloud host was replaced');
+  if (client.now() - item.op.createdAt >= OP_RETRY_MS) return finish(client, item, 'unknown', 'not answered within 7 days');
+  if (item.op.kind === 'approval' && !approvalSendable(client, item)) throw new QueuedError(item.op.opId, 'approval needs reconciling');
+  if (!client.role) throw new QueuedError(item.op.opId, 'no open session');
+  const payload = build(client, item);
+  if (!payload) return finish(client, item, 'stale', 'changed since you approved');
+  const fp = opFingerprint({ kind: item.op.kind, target: item.op.target, principal: item.op.principal, payload });
+  item.transmitted = true;
+  item.firstSentAt ??= client.now();
+  item.lastSentAt = client.now();
+  item.attempts += 1;
+  client.save();
+  client.onTransmit?.(item.op.opId, 'saved');
+  let reply: AppMessage;
+  try {
+    const sent = client.request({ type: 'op', ...item.op, payload, fp }, ['op-result', 'held'], timeoutMs);
+    // A crash right after the write (the test hook) must not leave the reply's rejection unhandled.
+    sent.catch(() => undefined);
+    client.onTransmit?.(item.op.opId, 'written');
+    reply = await sent;
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new QueuedError(item.op.opId, reason);
+  }
+  if (reply.type === 'held') throw new QueuedError(item.op.opId, 'held');
+  const state = String(reply.state ?? '');
+  const outcome = (reply.outcome ?? undefined) as Record<string, unknown> | undefined;
+  if (state === 'refused') return finish(client, item, 'refused', String(outcome?.reason ?? 'refused'), outcome);
+  return finish(client, item, 'applied', null, outcome);
+}
+
+/**
+ * Approvals that may no longer go out (another boot, or expired): ask the
+ * owner for its receipt, then read the card, and decide what to show.
+ */
+export async function reconcileApprovals(client: OutboxClient, timeoutMs = 10_000): Promise<void> {
+  const stuck = client.state.ops.filter((o) => o.op.kind === 'approval' && o.hostIdentity === hostOf(client) && !approvalSendable(client, o));
+  if (stuck.length === 0 || !client.role) return;
+  const reply = await client.request({ type: 'op-status', ops: stuck.map((o) => ({ opId: o.op.opId, owner: o.op.target })) }, ['op-status', 'held'], timeoutMs);
+  if (reply.type === 'held') return;
+  const results = new Map((reply.results as { opId: string; state: string; outcome?: Record<string, unknown> }[]).map((r) => [r.opId, r]));
+  for (const item of stuck) {
+    const r = results.get(item.op.opId);
+    if (!r || r.state === 'owner-offline') continue;
+    if (r.state === 'applied') finish(client, item, 'applied', null, r.outcome);
+    else if (r.state === 'refused') finish(client, item, 'refused', String(r.outcome?.reason ?? 'refused'), r.outcome);
+    else {
+      const askId = (item.op.payload as { payload?: { askId?: string } }).payload?.askId;
+      const card = client.state.cards.find((c) => c.askId === askId);
+      if (card && !card.resolvedBy && card.boot === client.boot) finish(client, item, 'answer-again', 'didn’t reach your cloud host');
+      else if (card?.resolvedBy) finish(client, item, 'resolved', `answered by ${card.resolvedBy}`);
+      else finish(client, item, 'unknown', 'no receipt, and the card is gone');
+    }
+  }
+}
+
+/** Store queued log entries on the relay (the commit point for owner-bound, the relay half of a revoke). */
+export async function flushLogOutbox(
+  client: {
+    state: CloudClientState;
+    attached: boolean;
+    lastRefused: { id: string; reason: string }[];
+    isOpen(): boolean;
+    reattach(timeoutMs?: number): Promise<void>;
+    save(): void;
+    sendRelay(msg: Record<string, unknown>): boolean;
+    waitRelay(type: string, timeoutMs: number): Promise<Record<string, unknown> | null>;
+  },
+  timeoutMs: number,
+): Promise<string[]> {
+  if (client.state.outbox.length === 0) return [];
+  // The outbox goes to the relay whether or not a session is open; a closed channel is attached again.
+  if (!client.attached && client.isOpen()) await client.reattach(timeoutMs).catch(() => undefined);
+  if (!client.sendRelay({ type: 'cloud_log_append', entries: client.state.outbox })) return [];
+  const ack = await client.waitRelay('cloud_log_ack', timeoutMs);
+  const accepted = Array.isArray(ack?.accepted) ? (ack!.accepted as string[]) : [];
+  client.lastRefused = Array.isArray(ack?.refused) ? (ack!.refused as { id: string; reason: string }[]) : [];
+  client.state.relayAcked = [...new Set([...client.state.relayAcked, ...accepted])];
+  client.state.outbox = client.state.outbox.filter((e) => !accepted.includes(e.id));
+  client.save();
+  return accepted;
+}
+
+/** Step 6: settle approvals, then send everything still queued, in order. Returns how many were answered. */
+export async function replayOutbox(client: OutboxClient, timeoutMs = 10_000): Promise<number> {
+  if (client.restricted) return 0;
+  await reconcileApprovals(client, timeoutMs);
+  let answered = 0;
+  for (const item of [...client.state.ops]) {
+    if (!client.state.ops.includes(item)) continue;
+    try {
+      await sendOp(client, item, timeoutMs);
+      answered++;
+    } catch (err) {
+      if (err instanceof QueuedError && err.reason !== 'approval needs reconciling') break;
+    }
+  }
+  return answered;
+}
