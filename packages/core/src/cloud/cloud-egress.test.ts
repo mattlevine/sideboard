@@ -80,6 +80,39 @@ describe('the stub resolver', () => {
     expect(decisions.every((d) => ['sentinel', 'empty', 'nxdomain', 'refused'].includes(d.answer))).toBe(true);
   });
 
+  it('binds UDP and TCP to the same free port, trying another when one side of a port is taken (S2 check 9, in-process half)', async () => {
+    // Force the collision: the first port offered has its TCP side taken (UDP on it is free).
+    const blocker = net.createServer();
+    await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', () => r()));
+    cleanup.push(() => new Promise<void>((r) => blocker.close(() => r())));
+    const taken = (blocker.address() as net.AddressInfo).port;
+    const offered: number[] = [];
+    const s = await startStubDns({ host: '127.0.0.1', port: 0, allow: () => ['github.com'], pickPort: () => (offered.push(offered.length === 0 ? taken : 0), offered.at(-1)!) });
+    cleanup.push(() => s.close());
+    expect(offered[0]).toBe(taken);
+    expect(offered.length).toBeGreaterThanOrEqual(2);
+    expect(s.port).not.toBe(taken);
+    // Both protocols answer on the port it settled on.
+    const resolver = new Resolver({ timeout: 1000, tries: 1 });
+    resolver.setServers([`127.0.0.1:${s.port}`]);
+    expect(await resolver.resolve4('github.com')).toEqual(['127.10.0.1']);
+    await new Promise<void>((resolve, reject) => {
+      const sock = net.connect(s.port, '127.0.0.1', () => {
+        sock.destroy();
+        resolve();
+      });
+      sock.on('error', reject);
+    });
+  });
+
+  it('never moves off a fixed port: a fixed port whose TCP side is taken is an error (S2 check 9, in-process half)', async () => {
+    const blocker = net.createServer();
+    await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', () => r()));
+    cleanup.push(() => new Promise<void>((r) => blocker.close(() => r())));
+    const taken = (blocker.address() as net.AddressInfo).port;
+    await expect(startStubDns({ host: '127.0.0.1', port: taken, allow: () => [] })).rejects.toMatchObject({ code: 'EADDRINUSE' });
+  });
+
   it('answers over TCP too (S2 check 9, in-process half)', async () => {
     const decisions: DnsDecision[] = [];
     const s = await startStubDns({ host: '127.0.0.1', port: 0, allow: () => ['github.com'], onQuery: (d) => decisions.push(d) });
