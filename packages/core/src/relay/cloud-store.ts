@@ -11,7 +11,7 @@ import {
   type LogEntry,
 } from '../cloud/revocation-log.js';
 import { appliedIds, ledgerHead } from './cloud-ledger.js';
-import { CLOUD_TOMBSTONE_TTL_MS, CloudTombstones, type CloudEvidenceSource } from './cloud-tombstones.js';
+import { CLOUD_TOMBSTONE_TTL_MS, CloudTombstones } from './cloud-tombstones.js';
 
 /**
  * Cloud devices on the relay (docs/system/self-hosted-cloud.md §5.1, §2.7).
@@ -427,26 +427,17 @@ export class RelayCloudStore {
     return 'stored';
   }
 
-  /** The keys that may read a device's evidence: the committed owner, and the clients enrolled in the relay's computed state. */
+  /** The keys recorded with a tombstone: the committed owner, and the clients enrolled in the relay's computed state. */
   private evidenceKeys(device: CloudDeviceRow): { ownerKey: string | null; enrolledKeys: string[] } {
     return { ownerKey: this.ownerBound(device.deviceId)?.device ?? null, enrolledKeys: this.state(device).enrolled };
-  }
-
-  /** `cloud_evidence`'s source for a live device, or a forgotten one's unexpired tombstone (§19.1 R7). */
-  evidence(deviceId: string, now = Date.now()): CloudEvidenceSource | null {
-    const device = this.device(deviceId);
-    if (device) {
-      const keys = this.evidenceKeys(device);
-      return { status: 'live', accountId: device.accountId, ...keys, log: this.readLog(device.deviceId), ledger: this.readLedger(device.deviceId) };
-    }
-    const t = this.tombstones.get(deviceId, now);
-    return t ? { status: 'tombstoned', accountId: t.accountId, ownerKey: t.ownerKey, enrolledKeys: t.enrolledKeys, log: t.log, ledger: t.ledger, forgottenAt: t.forgottenAt } : null;
   }
 
   /**
    * Forget the cloud host: its sign-in, its enrollment and its account slot go
    * at once. In the same transaction its log and ledger copies move to a
-   * 30-day tombstone, with the account and the keys that may read them (R7).
+   * 30-day tombstone, with the account, the host key, the owner key and the
+   * enrolled keys (R7). The relay has no read path for it until R7's request
+   * format is frozen.
    */
   forget(deviceId: string, now = Date.now()): boolean {
     const id = deviceId.trim();

@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import type { RemoteSocket } from '../remote/hub.js';
-import { CloudEvidenceReads } from './cloud-evidence.js';
 import {
   MAX_CLOUD_CHANNELS,
   parseCloudMessage,
@@ -21,7 +20,7 @@ type Attachment = {
   credentials: { accountToken?: string; sessionTokens?: string[] };
 };
 
-/** Store work per socket (append, list, attach, forget, evidence): at most this many per window. */
+/** Store work per socket (append, list, attach, forget): at most this many per window. */
 const COSTLY_PER_WINDOW = 30;
 const WINDOW_MS = 10_000;
 const SWEEP_MS = 30_000;
@@ -49,7 +48,6 @@ export class CloudRelayHub {
   private readonly channels = new Map<string, Attachment>();
   private readonly costly = new Map<RemoteSocket, { start: number; n: number }>();
   private readonly sweep: ReturnType<typeof setInterval>;
-  private readonly evidence: CloudEvidenceReads;
   private readonly now: () => number;
 
   constructor(
@@ -57,18 +55,11 @@ export class CloudRelayHub {
     private readonly opts: {
       onAuthorized?: (socket: RemoteSocket) => void;
       onLog?: (line: string) => void;
-      /** The relay's public origin, which `cloud_evidence` signatures name (§19.1 R7). */
-      relayOrigin?: () => string;
-      /** Clock for tombstones and evidence challenges; tests move it. */
+      /** Clock for tombstones; tests move it. */
       now?: () => number;
     } = {},
   ) {
     this.now = opts.now ?? Date.now;
-    this.evidence = new CloudEvidenceReads(store, {
-      relayOrigin: opts.relayOrigin ?? (() => ''),
-      now: this.now,
-      ...(opts.onLog ? { onLog: opts.onLog } : {}),
-    });
     // An idle attachment whose credential was revoked is dropped too, not only on its next message.
     this.sweep = setInterval(() => {
       for (const row of [...this.attachments.values()]) this.authorized(row);
@@ -140,7 +131,6 @@ export class CloudRelayHub {
 
   detachSocket(socket: RemoteSocket): void {
     this.costly.delete(socket);
-    this.evidence.detach(socket);
     const deviceId = this.hostBySocket.get(socket);
     if (deviceId) {
       this.hostBySocket.delete(socket);
@@ -267,18 +257,6 @@ export class CloudRelayHub {
     }
     if (msg.type === 'cloud_forget') {
       this.forget(socket, msg);
-      return;
-    }
-    // §19.1 R7: evidence never looks at this socket's attachment. Step 1 authenticates its own
-    // credential and binds it to the challenge; step 2 is authorized only by that binding.
-    if (msg.type === 'cloud_evidence_challenge') {
-      const { reply, accountId } = this.evidence.challenge(socket, msg.deviceId, msg.credential);
-      if (accountId) this.opts.onAuthorized?.(socket);
-      send(socket, reply);
-      return;
-    }
-    if (msg.type === 'cloud_evidence') {
-      void this.evidence.read(socket, msg).then((reply) => send(socket, reply));
       return;
     }
     const attachment = this.attachments.get(socket);

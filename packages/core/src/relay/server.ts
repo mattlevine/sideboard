@@ -76,7 +76,7 @@ export interface RelayServerOptions {
   relayPublicOrigin?: string;
   /** AES key for company Slack secrets. Defaults to SIDEBOARD_SLACK_TOKEN_KEY. */
   slackTokenKey?: string;
-  /** Clock for cloud tombstones and evidence challenges (§19.1 R7). Tests move it; production uses `Date.now`. */
+  /** Clock for cloud tombstones (§19.1 R7). Tests move it; production uses `Date.now`. */
   cloudClock?: () => number;
   edge?: RelayEdgeConfig; // MCP edge (`edge-http.ts`): Mac hostnames, tunnel credentials, ACME TXT. Off when unset.
 }
@@ -179,12 +179,10 @@ export async function startRelayServer(
     opts.relayPublicOrigin?.trim() ||
     process.env.SIDEBOARD_RELAY_PUBLIC_ORIGIN?.trim() ||
     `http://127.0.0.1:${boundPort}`;
-  // `cloud_evidence` signatures name this origin, so a signature for one relay is useless at another.
   const cloudHub = cloudStore
     ? new CloudRelayHub(cloudStore, {
         onAuthorized: (socket) => authMarks.get(socket)?.(),
         onLog: log,
-        relayOrigin: publicOrigin,
         ...(opts.cloudClock ? { now: opts.cloudClock } : {}),
       })
     : null;

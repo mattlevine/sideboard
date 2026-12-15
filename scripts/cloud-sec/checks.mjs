@@ -32,7 +32,7 @@ const flag = (name) => {
 const outPath = flag('--out');
 const slice = flag('--slice') ?? 's1c';
 const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--out' && args[i - 1] !== '--slice');
-const targets = files.length > 0 ? files : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
+const targets = files.length > 0 ? files : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-tombstones.test.ts', 'src/remote/phone-cloud.test.ts'];
 
 /** Checks whose full proof needs more than one place; the row passes only with every half. */
 const HALVES = {
@@ -97,7 +97,7 @@ for (let n = 1; n <= CHECKS; n++) {
   const full = passing.some((r) => !r.scope);
   const halves = HALVES[n] ?? [];
   const haveHalves = halves.length > 0 && halves.every((h) => passing.some((r) => r.scope === h));
-  const reasons = passing.filter((r) => r.scope.startsWith('partial:')).map((r) => r.scope.slice('partial:'.length).trim());
+  const reasons = [...new Set(passing.filter((r) => r.scope.startsWith('partial:')).map((r) => r.scope.slice('partial:'.length).trim()))];
   let result;
   if (anyFailed) result = 'FAIL';
   else if (passing.length === 0) result = owned(n) ? 'MISSING' : `not in ${slice} (${OWNER[n]})`;
@@ -105,9 +105,10 @@ for (let n = 1; n <= CHECKS; n++) {
   else if (reasons.length) result = `partial: ${reasons.join('; ')}`;
   else result = owned(n) ? 'INCOMPLETE' : `partial (rest in ${OWNER[n]})`;
   if (result === 'FAIL' || result === 'MISSING' || result === 'INCOMPLETE') failed = true;
-  const covered = rows
-    .map((r) => `${r.status === 'passed' ? '✓' : '✗'} \`${r.file.split('/').pop()}\` ${r.title.replace(TAG, '').trim()}${r.scope ? ` (${r.scope})` : ''}`)
-    .join('<br>');
+  // A test run once per kind (an each-table) is listed once.
+  const covered = [
+    ...new Set(rows.map((r) => `${r.status === 'passed' ? '✓' : r.status === 'failed' ? '✗' : '(not run)'} \`${r.file.split('/').pop()}\` ${r.title.replace(TAG, '').trim()}${r.scope && !r.scope.startsWith('partial:') ? ` (${r.scope})` : ''}`)),
+  ].join('<br>');
   lines.push(`| ${n} | ${result} | ${covered || '—'} |`);
 }
 const table = lines.join('\n');
