@@ -11,6 +11,8 @@ import { expoPushMessage, MemoryPushTokens, type PushKind, type PushTokenStore }
 export interface RemoteSocket {
   send(data: string): void;
   close(code?: number, reason?: string): void;
+  /** Bytes queued to this peer, when the transport knows (the relay's WebSocket does). */
+  readonly bufferedAmount?: number;
 }
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

@@ -1,4 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { assertRelayPublicOrigin, boundedSend, relayClientIp, REMOTE_MAX_PAYLOAD, startRelaySocketPing } from './server-util.js';
+import { CloudRelayHub } from './cloud-hub.js';
+import { handleRelayCloudHttp } from './cloud-http.js';
+import { CLOUD_RELAY_FEATURES } from './cloud-protocol.js';
+import { RelayCloudStore } from './cloud-store.js';
+
+export { assertRelayPublicOrigin, relayClientIp, startRelaySocketPing };
 import { WebSocketServer, type WebSocket } from 'ws';
 import { relayEdgeHttp, type RelayEdgeConfig } from './edge-http.js';
 import { SLACK_RELAY_DESKTOP_PATH } from '../slack/oauth-redirect.js';
@@ -69,6 +76,11 @@ export interface RelayServerOptions {
   relayPublicOrigin?: string;
   /** AES key for company Slack secrets. Defaults to SIDEBOARD_SLACK_TOKEN_KEY. */
   slackTokenKey?: string;
+  /** Clock for cloud tombstones and evidence challenges (§19.1 R7). Tests move it; production uses `Date.now`. */
+  cloudClock?: () => number;
+  /** Cloud log caps and the hub's timings; tests make them small. Production uses the defaults. */
+  cloudLimits?: { maxEntries?: number; maxPerDevice?: number };
+  cloudHubTimings?: { sweepMs?: number; windowMs?: number; costlyPerWindow?: number; frameBytesPerWindow?: number; hostQueueLimit?: number };
   edge?: RelayEdgeConfig; // MCP edge (`edge-http.ts`): Mac hostnames, tunnel credentials, ACME TXT. Off when unset.
 }
 
@@ -82,65 +94,6 @@ export interface RelayServerHandle {
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
-}
-
-/**
- * Client address for the phone-socket cap.
- * With `SIDEBOARD_RELAY_TRUST_PROXY=1`, the last `X-Forwarded-For` hop is the
- * address the trusted proxy appended. A client-supplied `Fly-Client-IP` is
- * ignored on that path: Caddy does not overwrite it, so it cannot skip the cap.
- * On Fly, leave the flag unset. Fly overwrites `Fly-Client-IP`.
- */
-export function relayClientIp(req: IncomingMessage): string {
-  if (process.env.SIDEBOARD_RELAY_TRUST_PROXY === '1') {
-    const forwarded = req.headers['x-forwarded-for'];
-    const raw = Array.isArray(forwarded) ? forwarded.join(',') : forwarded;
-    const hop = raw
-      ?.split(',')
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .pop();
-    if (hop) return hop;
-  }
-  const fly = req.headers['fly-client-ip'];
-  if (typeof fly === 'string' && fly.trim()) return fly.trim();
-  return req.socket.remoteAddress ?? 'unknown';
-}
-
-/** Production OAuth redirects need the public https origin. Dev may omit it. */
-export function assertRelayPublicOrigin(env: NodeJS.ProcessEnv = process.env): void {
-  if (env.NODE_ENV !== 'production') return;
-  if (env.SIDEBOARD_RELAY_PUBLIC_ORIGIN?.trim()) return;
-  throw new Error(
-    'SIDEBOARD_RELAY_PUBLIC_ORIGIN is required in production. Set it to the public https origin with no path, for example https://relay.example.com.',
-  );
-}
-
-/** Protocol ping so Fly and NAT keep an idle WebSocket. */
-export function startRelaySocketPing(
-  ws: {
-    readyState: number;
-    OPEN: number;
-    ping: () => void;
-    on: (event: 'close' | 'error', fn: () => void) => void;
-  },
-  intervalMs: number,
-): () => void {
-  const ping = setInterval(() => {
-    if (ws.readyState !== ws.OPEN) {
-      clearInterval(ping);
-      return;
-    }
-    try {
-      ws.ping();
-    } catch {
-      clearInterval(ping);
-    }
-  }, intervalMs);
-  const stop = () => clearInterval(ping);
-  ws.on('close', stop);
-  ws.on('error', stop);
-  return stop;
 }
 
 /**
@@ -174,6 +127,8 @@ export async function startRelayServer(
   const accountsPath = opts.accountsPath?.trim() ?? '';
   if (accountsPath) assertRelayAccountsDurable(accountsPath);
   const accountStore = accountsPath ? new RelayAccountStore(accountsPath) : null;
+  // Cloud hosts need accounts: enrollment and attaching are per account (self-hosted-cloud.md §5.1).
+  const cloudStore = accountsPath && accountStore ? new RelayCloudStore(accountsPath, opts.cloudLimits ?? {}) : null;
   const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log) : null;
   const slackTokenKey = (opts.slackTokenKey ?? process.env.SIDEBOARD_SLACK_TOKEN_KEY ?? '').trim();
   const slackApps =
@@ -223,11 +178,20 @@ export async function startRelayServer(
     },
     onAuthorized: (socket) => authMarks.get(socket)?.(),
   });
-
   const publicOrigin = (): string =>
     opts.relayPublicOrigin?.trim() ||
     process.env.SIDEBOARD_RELAY_PUBLIC_ORIGIN?.trim() ||
     `http://127.0.0.1:${boundPort}`;
+  // `cloud_evidence` signatures name this origin, so a signature for one relay is useless at another.
+  const cloudHub = cloudStore
+    ? new CloudRelayHub(cloudStore, {
+        onAuthorized: (socket) => authMarks.get(socket)?.(),
+        onLog: log,
+        relayOrigin: publicOrigin,
+        ...(opts.cloudClock ? { now: opts.cloudClock } : {}),
+        ...(opts.cloudHubTimings ? { timings: opts.cloudHubTimings } : {}),
+      })
+    : null;
   const healthBody = () => ({
     ok: true as const,
     service: 'sideboard-relay' as const,
@@ -235,6 +199,7 @@ export async function startRelayServer(
     oauth: Boolean(clientSecret),
     phoneSockets: remoteSockets,
     accounts: Boolean(accountStore),
+    features: cloudHub ? [...CLOUD_RELAY_FEATURES] : [],
     providers: {
       github: Boolean(relayOAuth.github),
       cursor: Boolean(relayOAuth.cursor),
@@ -246,6 +211,7 @@ export async function startRelayServer(
     void (async () => {
       const reqUrl = req.url || '/';
       if (await edgeHttp?.(req, res)) return;
+      if (cloudStore && cloudHub && (await handleRelayCloudHttp({ req, res, store: cloudStore, hub: cloudHub }))) return;
       if (
         accountStore &&
         (await handleRelayAccountHttp({
@@ -325,7 +291,7 @@ export async function startRelayServer(
   // Two WebSocketServers on one HTTP server cannot share `upgrade`: the first
   // path mismatch aborts the socket with 400, so /remote never connects.
   const wss = new WebSocketServer({ noServer: true });
-  const remoteWss = new WebSocketServer({ noServer: true });
+  const remoteWss = new WebSocketServer({ noServer: true, maxPayload: REMOTE_MAX_PAYLOAD });
   httpServer.on('upgrade', (req, socket, head) => {
     const pathname = (req.url ?? '/').split('?')[0];
     const target =
@@ -390,8 +356,10 @@ export async function startRelayServer(
     remoteByIp.set(ip, (remoteByIp.get(ip) ?? 0) + 1);
     remoteSockets += 1;
     const socket = {
-      send: (data: string) => {
-        if (ws.readyState === ws.OPEN) ws.send(data);
+      send: (data: string) => boundedSend(ws, data),
+      /** The cloud hub holds back a client's frames while this host is not reading (cloud-hub.ts). */
+      get bufferedAmount() {
+        return ws.bufferedAmount;
       },
       close: (code?: number, reason?: string) => {
         try {
@@ -424,11 +392,13 @@ export async function startRelayServer(
       if (next <= 0) remoteByIp.delete(ip);
       else remoteByIp.set(ip, next);
       remoteHub.detachSocket(socket);
+      cloudHub?.detachSocket(socket);
     };
     startRelaySocketPing(ws, REMOTE_PING_INTERVAL_MS);
     log('remote client connected');
     ws.on('message', (data) => {
       const raw = typeof data === 'string' ? data : data.toString('utf8');
+      if (cloudHub?.handle(socket, raw)) return;
       remoteHub.handleClientMessage(socket, raw);
     });
     ws.on('close', release);
@@ -494,6 +464,8 @@ export async function startRelayServer(
       await socketModeDone.catch(() => undefined);
       slackApps?.close();
       listenGrants.close();
+      cloudHub?.stop();
+      cloudStore?.close();
       accountStore?.close();
     },
   };

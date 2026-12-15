@@ -61,6 +61,7 @@ import {
   signInRemoteAccount,
   signOutRemoteAccount,
   listSignedInRemoteMacs,
+  listSignedInCloudHosts,
   forgetSignedInRemoteMac,
   startRemoteHost,
 } from './remote-host-daemon';
@@ -1232,6 +1233,7 @@ function registerIpc(): void {
   ipcMain.handle('disconnectRemoteAccount', () => signOutRemoteAccount());
   ipcMain.handle('listRemoteAccountMacs', () => listSignedInRemoteMacs());
   ipcMain.handle('forgetRemoteAccountMac', (_e, deviceId: string) => forgetSignedInRemoteMac(deviceId));
+  ipcMain.handle('listRemoteCloudHosts', () => listSignedInCloudHosts());
   ipcMain.handle('getCaffeinateHold', () => caffeinateUiState());
   registerConnectorIpc(() => mainWindow);
   ipcMain.handle('listIssues', async (_e, path: string, opts?: ListIssuesOptions) =>

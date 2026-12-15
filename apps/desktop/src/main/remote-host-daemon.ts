@@ -3,6 +3,7 @@ import {
   ensureRemoteHostCredentials,
   forgetRemoteAccountMac,
   listRemoteAccountMacs,
+  listRemoteCloudHosts,
   saveRemotePhoneToken,
   isRemoteAccountLoginCancelled,
   loadAppSettings,
@@ -15,6 +16,7 @@ import {
   type PublicAppSettings,
   type RelayAccountProvider,
   type RemoteAccountMac,
+  type CloudHostRow,
   type RemoteHostStatus,
 } from '@sideboard-ai/core';
 import type { BrowserWindow } from 'electron';
@@ -226,6 +228,13 @@ export async function listSignedInRemoteMacs(): Promise<Array<RemoteAccountMac &
   });
   const { deviceId } = ensureRemoteHostCredentials();
   return macs.map((mac) => ({ ...mac, thisMac: mac.deviceId === deviceId }));
+}
+
+/** The account's cloud host (self-hosted-cloud.md §5.1). Empty when signed out. */
+export async function listSignedInCloudHosts(): Promise<CloudHostRow[]> {
+  const token = loadAppSettings().integrations.remoteAccountToken?.trim() ?? '';
+  if (!token) return [];
+  return listRemoteCloudHosts({ accountToken: token, origin: remoteAccountHttpOrigin(activeRelayUrl()) });
 }
 
 /** Drop one Mac on the relay. This Mac also signs out, so it does not register again. */

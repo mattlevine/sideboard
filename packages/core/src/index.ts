@@ -468,6 +468,7 @@ export type { RelayAccountProvider, RemoteAccountMac, RemoteAccountSession } fro
 export { SlackRelayHub } from './slack/relay-hub.js';
 export { startRelayServer } from './relay/server.js';
 export type { RelayServerOptions, RelayServerHandle } from './relay/server.js';
+export * from './cloud-exports.js';
 export { runSlackRelayClient } from './slack/relay-client.js';
 export type { SlackRelayClientOptions } from './slack/relay-client.js';
 export {
