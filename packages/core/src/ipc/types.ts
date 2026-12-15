@@ -358,6 +358,11 @@ export interface IpcApi
     fast?: boolean;
     planMode?: boolean;
     attachments?: ThreadAttachment[];
+    /**
+     * Create a top-level Global orchestrator (the sidebar Orchestration +).
+     * Without it, a Global goal goes to the Lead.
+     */
+    newOrchestrator?: boolean;
   }): Promise<Thread>;
   listSchedules(): Promise<ScheduledTask[]>;
   createSchedule(input: Omit<CreateScheduledTaskInput, 'createdBy'>): Promise<ScheduledTask>;

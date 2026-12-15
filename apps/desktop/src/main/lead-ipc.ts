@@ -10,16 +10,19 @@ import {
   undoLeadMemory,
 } from '@sideboard-ai/core';
 
-type StartOrchestrationOpts = Parameters<typeof startOrchestration>[0];
+type StartOrchestrationOpts = Parameters<typeof startOrchestration>[0] & {
+  /** The sidebar Orchestration +: create a top-level orchestrator, not a request to the lead. */
+  newOrchestrator?: boolean;
+};
 
 /**
  * New orchestration from the desktop: a Global goal goes to the lead, which
- * decides how to do it (Next 5). A pinned-repo orchestration (legacy) still
- * starts on its own.
+ * decides how to do it (Next 5). The sidebar Orchestration + (`newOrchestrator`)
+ * and a pinned-repo orchestration (legacy) still start their own orchestrator.
  */
-export function startOrchestrationFromDesktop(opts: StartOrchestrationOpts) {
+export function startOrchestrationFromDesktop({ newOrchestrator, ...opts }: StartOrchestrationOpts) {
   const repoPath = opts.repoPath?.trim();
-  if (!repoPath || isGlobalRepoPath(repoPath)) {
+  if (!newOrchestrator && (!repoPath || isGlobalRepoPath(repoPath))) {
     const { goal, attachments, planMode, autonomy } = opts;
     return sendToLead({ goal, attachments, planMode, autonomy });
   }

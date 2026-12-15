@@ -1482,6 +1482,7 @@ function registerIpc(): void {
         fast?: boolean;
         planMode?: boolean;
         attachments?: ThreadAttachment[];
+        newOrchestrator?: boolean;
       },
     ) => startOrchestrationFromDesktop(opts),
   );
