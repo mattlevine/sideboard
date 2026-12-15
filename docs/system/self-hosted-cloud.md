@@ -1811,7 +1811,7 @@ These are the shapes S1 implements now. The phone ships the shared client librar
 - **The rules:**
   - **No overlap on `proto`:** the client shows "Update needed" and uses only the relay-level Lock (the relay half of Lock works across versions).
   - **The host doesn't support `journal`:** the client uses S1's existing `sync` and `audit`, with no catch-up.
-  - **Asks go only to devices that can sign them.** The host sends an ask of kind K only to clients whose `approvalKinds` contains K. A client without K sees the ask as information ("Answer on a device with the latest app").
+  - **Only devices that can sign an ask can answer it.** Every ask reaches every client, because the journal is one hash-chained stream that all clients resume from and snapshot alike. A client whose `approvalKinds` lacks K shows an ask of kind K as information ("Answer on a device with the latest app") and offers no answer, and the host refuses an answer of kind K from a device that did not negotiate K. (Changed 2026-12-14 from the #594 review: this said the host sends an ask of kind K only to clients with K, which a shared journal cannot do without per-client streams; the guarantee, that only a capable device answers, is unchanged.)
   - **Moving from pairing to normal sessions** uses the same negotiation. The owner Mac's first session after the commit must negotiate `proto` before any push.
 
 #### R7. Relay evidence survives forgetting (#593)
