@@ -138,7 +138,7 @@ describe('admission and mixed versions (§19.1 R3, R4, R6)', () => {
   it('keeps revoke-connector in force and passes a later release’s kind through host and client with equal hashes (check 31, partial: no released S1 client library exists yet; older peers are played in-tree)', async () => {
     stack = await startCloudStack();
     const { mac } = await approveAsOwner(stack);
-    const cut = mac.sign('revoke-connector', { grant: 'claude-ai-7' });
+    const cut = mac.sign('revoke-connector', { grantId: 'claude-ai-7' });
     const future = mac.sign('pause-assistants', { until: 9 });
     await mac.flushOutbox();
     await mac.sync();
