@@ -420,9 +420,8 @@ const nd = {};
 await step('neighbor discovery on a long-running workspace', async () => {
   for (let i = 0; i < 60 && (await uptime(B.machineId)) < 180; i++) await sleep(5000);
   nd.bUptimeS = await uptime(B.machineId);
-  await install(WS, B.machineId); // check 16's stop and wake reset B's rootfs, and with it /tmp
-  // On the wire for 90 s (past a neighbor entry's reachable time, so its unicast re-probe shows): which ND B needs.
-  await sh(WS, B.machineId, 'root', 'setsid nohup python3 /tmp/nd.py 90 > /tmp/nd.out 2>&1 < /dev/null & echo started').then(() => sleep(95_000));
+  // On the wire for 90 s (past a neighbor entry's reachable time, so its unicast re-probe shows). Check 16's wake reset /tmp.
+  await install(WS, B.machineId).then(() => sh(WS, B.machineId, 'root', 'setsid nohup python3 /tmp/nd.py 90 > /tmp/nd.out 2>&1 < /dev/null & echo started')).then(() => sleep(95_000));
   nd.wire = JSON.parse((await sh(WS, B.machineId, 'root', 'cat /tmp/nd.out')).out || '{}');
   nd.icmpv6Drops = (await sh(WS, B.machineId, 'root', 'dmesg 2>/dev/null | grep -E "sb-(in|out)-drop" | grep -c "PROTO=ICMPv6" || true')).out;
   nd.ndOutOffLink = Object.keys(nd.wire?.nd ?? {}).filter((k) => k.startsWith('out ') && !/>(fe80:|ff02:)/.test(k));
