@@ -146,12 +146,11 @@ describe('the phone’s mcp-write asks', { timeout: 40_000 }, () => {
     await until(() => stack.host.journal.after(0).some((j) => j.id.startsWith('ws_alpha001:')), 10_000, 'workspace events journaled');
     // Both clients catch up past those entries and keep their sessions (the turn may still be journaling more).
     const lastWorkspaceEntry = Math.max(...stack.host.journal.after(0).filter((j) => j.id.startsWith('ws_alpha001:')).map((j) => j.seq));
-    await feed.refreshNow();
-    await desktop.tick();
+    // Each catches up on its own tick (a direct tick can land while one is in flight and return early).
+    await until(() => (phone.state.cursor?.seq ?? 0) >= lastWorkspaceEntry, 10_000, 'the phone caught up past the turn');
+    await until(() => (mac.state.cursor?.seq ?? 0) >= lastWorkspaceEntry, 10_000, 'the desktop caught up past the turn');
     expect(phone.role).not.toBeNull();
     expect(mac.role).not.toBeNull();
-    expect(phone.state.cursor!.seq).toBeGreaterThanOrEqual(lastWorkspaceEntry);
-    expect(mac.state.cursor!.seq).toBeGreaterThanOrEqual(lastWorkspaceEntry);
 
     // Then a destructive call is held: its card reaches both.
     const a = await launchIn('a');
@@ -160,5 +159,19 @@ describe('the phone’s mcp-write asks', { timeout: 40_000 }, () => {
     await until(() => feed.current().some((x) => x.detail === '{"id":9}'), 10_000, 'the phone feed got the card');
     await until(() => openMcpAsks(mac).some((x) => x.detail === '{"id":9}'), 10_000, 'the desktop got the card');
     desktop.stop();
+  });
+  it('does not start in the background when the enrollment reply arrives late (follow-up review, #6 note)', async () => {
+    let opens = 0;
+    const feed = new PhoneAskFeed(async () => (opens++, null), 150, { firstMs: 60_000, maxMs: 60_000 });
+    feeds.push(feed);
+    await feed.start();
+    expect(opens).toBe(1);
+    feed.stop(); // the app went to the background
+    await feed.restartIfRunning(); // the owner Mac's reply lands now
+    expect(opens).toBe(1);
+    await feed.start(); // back in the foreground: it connects
+    expect(opens).toBe(2);
+    await feed.restartIfRunning(); // while running, an enrollment reconnects at once
+    expect(opens).toBe(3);
   });
 });

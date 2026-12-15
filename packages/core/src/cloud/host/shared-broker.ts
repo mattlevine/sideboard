@@ -72,6 +72,9 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     this.backend.onChanged((list) => {
       const live = new Set(list.map((s) => s.id));
       for (const id of this.annotations.keys()) if (!live.has(id)) this.annotations.delete(id);
+      // Cards and approvals are bound to a destination: a replaced or revoked server's are withdrawn.
+      const destinations = new Map(list.map((s) => [s.id, mcpDestination(s)]));
+      this.gate.retarget((id) => destinations.get(id) ?? null);
     });
     this.proxy = new McpProxy(this.backend, this, 'sbmcp_');
     this.gate = new McpWriteGate(
@@ -226,6 +229,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
         argsSummary: summarizeArgs(call.args),
         workspace: launch.workspace,
         launch: launch.launch,
+        destination: mcpDestination(server),
       },
       signal,
     );

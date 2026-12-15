@@ -33,6 +33,13 @@ export type McpWriteCall = {
   argsSummary: string;
   workspace: string;
   launch: string;
+  /**
+   * Where the call goes: the server's URL and credential version
+   * (`mcpDestination`). Not in the signed payload (§19.1 R5 is fixed); the
+   * host binds each card and approval to it, so an approval never carries over
+   * to a replaced server.
+   */
+  destination: string;
 };
 
 export type GateOutcome =
@@ -49,7 +56,7 @@ export type GateHost = {
 
 type Waiter = (outcome: GateOutcome) => void;
 type Pending = { call: McpWriteCall; timer: ReturnType<typeof setTimeout>; waiter: Waiter | null };
-type Approval = { askId: string; payload: Extract<ApprovalPayload, { kind: 'mcp-write' }>; signer: string };
+type Approval = { askId: string; payload: Extract<ApprovalPayload, { kind: 'mcp-write' }>; signer: string; destination: string };
 
 /** A held call waits this long for a person (§2.6). */
 export const MCP_WRITE_ASK_MS = 10 * 60_000;
@@ -69,8 +76,9 @@ export class McpWriteGate {
   ) {}
 
   /** Why this approval cannot be used for this call now, or null. */
-  private unusable(a: Approval, call: McpWriteCall): 'other-boot' | 'expired' | 'nonce-used' | 'ask-mismatch' | null {
+  private unusable(a: Approval, call: McpWriteCall): 'other-boot' | 'expired' | 'nonce-used' | 'ask-mismatch' | 'destination-changed' | null {
     if (a.payload.boot !== this.host.boot) return 'other-boot';
+    if (a.destination !== call.destination) return 'destination-changed';
     if (a.payload.expiresAt <= this.host.now()) return 'expired';
     if (this.spent.has(a.payload.nonce)) return 'nonce-used';
     if (!sameCall(a.payload, call)) return 'ask-mismatch';
@@ -152,7 +160,9 @@ export class McpWriteGate {
       pending?.waiter?.({ ok: false, outcome: 'denied', askId });
       return;
     }
-    const approval: Approval = { askId, payload, signer };
+    // Bound to the destination its card was raised for; with no card held here, nothing to bind, so nothing is kept.
+    if (!pending) return;
+    const approval: Approval = { askId, payload, signer, destination: pending.call.destination };
     // Kept until it expires, spent or not: a repeat of the call it covered is refused as `nonce-used`.
     this.approvals.set(askId, approval);
     if (pending?.waiter) {
@@ -163,6 +173,27 @@ export class McpWriteGate {
       }
       this.refusedApproval(approval, why);
       pending.waiter({ ok: false, outcome: 'denied', askId });
+    }
+  }
+
+  /**
+   * A server's destination changed (a new URL or credentials, a re-push, a
+   * revoke: `current` null). Its open cards are withdrawn and its held calls
+   * end; its outstanding approvals are dropped. The next call asks again.
+   */
+  retarget(destinationOf: (serverId: string) => string | null): void {
+    for (const [askId, p] of this.pending) {
+      if (destinationOf(p.call.serverId) === p.call.destination) continue;
+      clearTimeout(p.timer);
+      this.pending.delete(askId);
+      this.host.resolveCard(askId, 'withdrawn');
+      this.host.audit('mcp-ask-withdrawn', { askId, server: p.call.serverId, tool: p.call.tool, reason: 'destination-changed' });
+      p.waiter?.({ ok: false, outcome: 'abandoned', askId });
+    }
+    for (const [askId, a] of this.approvals) {
+      if (destinationOf(a.payload.serverId) === a.destination) continue;
+      this.approvals.delete(askId);
+      this.refusedApproval(a, 'destination-changed');
     }
   }
 

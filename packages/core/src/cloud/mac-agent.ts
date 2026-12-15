@@ -14,6 +14,7 @@ import { readStackConfig } from './stack-config.js';
 import { pairingCode } from './keys.js';
 import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpRef, cloudMcpServers, forgetCloudMcpGrant, needsCloudGrant, prepareCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
+import { SerialSync, syncUntilSettled } from './serial-sync.js';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from './client/mcp-asks.js';
 
 /**
@@ -122,6 +123,7 @@ export class MacCloudAgent {
   private lock: MacCloudStatus['lock'] = null;
   private readonly asks = new McpAskWatcher(() => this.client, () => this.changed());
   private unwatchMcp: (() => void) | null = null;
+  private readonly serial = new SerialSync();
 
   constructor(
     private readonly opts: {
@@ -339,10 +341,7 @@ export class MacCloudAgent {
   async addToCloud(ids: string[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
     if (!this.client?.role) throw new Error('Your cloud host is not connected.');
     await this.prepareMcp(ids);
-    const refs = this.refs(ids, this.pushedState());
-    if (refs.length === 0) return { stored: [], refused: [] };
-    const result = await pushSecrets(this.client, { refs }, this.opts.opTimeoutMs ? { timeoutMs: this.opts.opTimeoutMs } : {});
-    this.recordPushed(refs, result.stored);
+    const result = await this.serial.run(() => this.pushRefs(this.refs(ids, this.pushedState())));
     this.changed();
     return { stored: result.stored, refused: result.refused, ...(result.queued ? { queued: result.queued } : {}) };
   }
@@ -414,18 +413,22 @@ export class MacCloudAgent {
     return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.` };
   }
 
-  /** Versioned sync: marked items whose value changed go up with the next version. */
-  async syncSecrets(): Promise<string[]> {
+  /** Versioned sync: marked items whose value changed go up with the next version, one push at a time, until settled. */
+  syncSecrets = (): Promise<string[]> => this.serial.run(() => syncUntilSettled(() => this.syncOnce()));
+
+  private async syncOnce(): Promise<string[]> {
     if (!this.client?.role || this.client.hold) return [];
     const pushed = this.pushedState();
-    const refs = this.refs(Object.keys(pushed), pushed);
-    if (refs.length === 0) return [];
-    const result = await pushSecrets(this.client, { refs }, this.opts.opTimeoutMs ? { timeoutMs: this.opts.opTimeoutMs } : {});
-    this.recordPushed(refs, result.stored);
-    return result.stored;
+    return (await this.pushRefs(this.refs(Object.keys(pushed), pushed))).stored;
   }
 
-  /** The owner signs a phone onto the client list (§2.3). */
+  private async pushRefs(refs: SecretRef[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
+    if (refs.length === 0) return { stored: [], refused: [] };
+    const done = await pushSecrets(this.client!, { refs }, this.opts.opTimeoutMs ? { timeoutMs: this.opts.opTimeoutMs } : {});
+    this.recordPushed(refs, done.stored);
+    return done;
+  }
+
   /** The owner signs a phone onto the client list (§2.3). The phone gets the host key and the bootstrap anchor. */
   async enrollPhone(publicKey: string, label: string): Promise<{ deviceId: string; hostKey: string; bootstrapKey: string; label: string }> {
     const state = readMacCloudState(this.dir);

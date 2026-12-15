@@ -14,9 +14,10 @@ import { MacCloudAgent } from './mac-agent.js';
 import { updateMacCloudState } from './mac-state.js';
 import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
-import { launchOn, wireWorkspaces, type EnvLaunch, type EnvMachine } from './testing/mcp-env.js';
+import { audits, launchOn, wireWorkspaces, type EnvLaunch, type EnvMachine } from './testing/mcp-env.js';
 import { harnessMcp } from './workspace/harness-mcp.js';
 import { approveAsOwner } from './testing/flows.js';
+import { MitmRelay } from './testing/mitm-relay.js';
 import { agentRpc, startMcpUpstream, type McpUpstream } from './testing/mcp-upstream.js';
 
 /**
@@ -318,5 +319,45 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     expect(await agent.mcpPolicy()).toBeNull();
     expect(await agent.setMcpPolicy({ serverId, enabled: true })).toMatchObject({ ok: false });
     expect(s.host.mcpBroker.policyView().servers[0]!.enabled).toBe(false);
+  });
+  it('ends on the latest scope when syncs overlap: A, then All with its reply delayed, then B (follow-up review, #3)', async () => {
+    const key = canary();
+    const up = await startMcpUpstream({ key });
+    uppers.push(up);
+    saveMcpServer({ name: 'keyed', scope: { kind: 'project', repo: store.repoA }, transport: 'http', url: up.url, headers: [{ key: 'x-api-key', value: key }] });
+    stack = await startCloudStack();
+    const s = stack;
+    // The relay path the Mac uses, with a switch that holds every reply from the host for 1.5 s.
+    const mitm = new MitmRelay(s.relayUrl);
+    await mitm.start();
+    closers.push(() => mitm.close());
+    let slow = false;
+    mitm.rules = [({ dir, msg, conn, text }) => {
+      if (slow && dir === 'down' && msg.type === 'cloud_frame') {
+        setTimeout(() => conn.send('down', text), 1500);
+        return 'drop';
+      }
+    }];
+    updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: mitm.url, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
+    const agent = new MacCloudAgent({ relayUrl: mitm.url, accountToken: s.macToken, dir: macDir });
+    closers.push(async () => agent.stop());
+    await agent.start();
+    expect((await agent.approve([])).ok).toBe(true);
+    const id = `mcp:${server('keyed').id}`;
+    expect((await agent.addToCloud([id])).stored).toEqual([id]);
+    const onHost = () => s.host.store.vault().items.find((i) => i.id === id);
+    expect(onHost()).toMatchObject({ project: store.repoA, version: 1 });
+
+    slow = true;
+    const edit = (scope: { kind: 'all' } | { kind: 'project'; repo: string }) =>
+      saveMcpServer({ id: server('keyed').id, name: 'keyed', scope, transport: 'http', url: up.url, headers: [{ key: 'x-api-key' }] });
+    edit({ kind: 'all' });
+    // The All push is on its way and its reply is held when the person picks B.
+    await until(() => onHost()?.project === '', 5000, 'the All push reached the host');
+    edit({ kind: 'project', repo: store.repoB });
+    await until(() => onHost()?.project === store.repoB, 15_000, 'the cloud ends on B');
+    slow = false;
+    expect(onHost()?.version).toBe(3);
+    expect(audits(s, 'push-refused')).toEqual([]);
   });
 });

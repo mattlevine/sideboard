@@ -78,10 +78,19 @@ export class PhoneAskFeed {
     return this.connect();
   }
 
-  /** Connect again now (this phone was just added to its cloud host). */
+  /** Connect again now. */
   restart(): Promise<void> {
     this.stop();
     return this.start();
+  }
+
+  /**
+   * This phone was just added to its cloud host: connect again now, but only
+   * if the feed is running (the app in the foreground). A reply that lands
+   * while the app is in the background starts nothing; coming back does.
+   */
+  restartIfRunning(): Promise<void> {
+    return this.running ? this.restart() : Promise.resolve();
   }
 
   private connect(): Promise<void> {

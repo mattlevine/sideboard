@@ -104,6 +104,10 @@
   overflow-wrap: anywhere;
 }
 
+.cloud-mcp-widen {
+  margin: 6px 0;
+}
+
 .cloud-mcp-projects-title {
   margin-top: 12px;
 }

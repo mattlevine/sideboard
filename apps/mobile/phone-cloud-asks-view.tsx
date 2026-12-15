@@ -36,7 +36,7 @@ function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
   if (!appStateHooked) {
     appStateHooked = true;
     // Just added to the cloud host: connect now rather than at the next retry.
-    onPhoneCloudEnrolled(() => void feed?.restart());
+    onPhoneCloudEnrolled(() => void feed?.restartIfRunning());
     AppState.addEventListener('change', (state) => {
       if (state === 'active') void feed?.start();
       else if (state === 'background') {
