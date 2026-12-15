@@ -26,7 +26,7 @@ Use your relay’s public origin. Copy the client id and generate a client secre
 
 Cursor sign-in uses an Origin app id in `SIDEBOARD_RELAY_CURSOR_APP_ID`. Register the same callback on that app. There is no client secret.
 
-Entire sign-in uses a public OIDC client. `SIDEBOARD_RELAY_ENTIRE_CLIENT_ID` is the HTTPS URL of a Client ID Metadata Document you host (Entire fetches it and does not follow redirects). The document’s `client_id` is that URL, and `redirect_uris` contains this relay’s callback. Sideboard’s own relay uses `https://www.sideboard.cloud/oauth/entire-client.json`. Leave the client secret unset. Each project still uses its own `origin` remote, so GitHub, Cursor, and Entire repos can sit on the same Mac.
+Entire sign-in uses a public OIDC client. `SIDEBOARD_RELAY_ENTIRE_CLIENT_ID` is the HTTPS URL of a Client ID Metadata Document you host (Entire fetches it and does not follow redirects). The document’s `client_id` is that URL, and `redirect_uris` contains this relay’s callback. Sideboard’s own relay uses `https://www.sideboard.build/oauth/entire-client.json`. Leave the client secret unset. Each project still uses its own `origin` remote, so GitHub, Cursor, and Entire repos can sit on the same Mac.
 
 ## Run
 

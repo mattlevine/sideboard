@@ -3,43 +3,38 @@
 # Deploy from the monorepo root (build context = repo root):
 #   fly deploy --config apps/relay/fly.toml --dockerfile apps/relay/Dockerfile .
 #
-# Fly cannot rename an application. The app id is sideboard-slack-relay.
-# That id is historical: this process is the relay for the phone, the site,
-# and legacy Slack, not a Slack-only service. Do not create a second app.
+# The app id is sideboard-relay. It replaced sideboard-slack-relay on 2026-12-15
+# (Fly cannot rename an app, so that was a migration; docs/system/deploy.md).
+# One app only: the volume and the live phone sockets belong to one process.
 #
 # First time (already done):
-#   fly apps create sideboard-slack-relay
-#   fly secrets set SIDEBOARD_SLACK_APP_TOKEN=xapp-… -a sideboard-slack-relay
-#   fly secrets set SIDEBOARD_SLACK_CLIENT_SECRET=… -a sideboard-slack-relay
+#   fly apps create sideboard-relay
+#   fly secrets set SIDEBOARD_SLACK_APP_TOKEN=xapp-… -a sideboard-relay
+#   fly secrets set SIDEBOARD_SLACK_CLIENT_SECRET=… -a sideboard-relay
 #   # 32 bytes, base64. Encrypts per-company Slack secrets in the account database.
-#   fly secrets set SIDEBOARD_SLACK_TOKEN_KEY=… -a sideboard-slack-relay
+#   fly secrets set SIDEBOARD_SLACK_TOKEN_KEY=… -a sideboard-relay
 #
-#   fly secrets set SIDEBOARD_RELAY_GITHUB_CLIENT_ID=… -a sideboard-slack-relay
-#   fly secrets set SIDEBOARD_RELAY_GITHUB_CLIENT_SECRET=… -a sideboard-slack-relay
-#   fly secrets set SIDEBOARD_RELAY_CURSOR_APP_ID=app_… -a sideboard-slack-relay
-#   fly secrets set SIDEBOARD_RELAY_ENTIRE_CLIENT_ID=https://www.sideboard.cloud/oauth/entire-client.json -a sideboard-slack-relay
+#   fly secrets set SIDEBOARD_RELAY_GITHUB_CLIENT_ID=… -a sideboard-relay
+#   fly secrets set SIDEBOARD_RELAY_GITHUB_CLIENT_SECRET=… -a sideboard-relay
+#   fly secrets set SIDEBOARD_RELAY_CURSOR_APP_ID=app_… -a sideboard-relay
+#   fly secrets set SIDEBOARD_RELAY_ENTIRE_CLIENT_ID=https://www.sideboard.build/oauth/entire-client.json -a sideboard-relay
 #   # confidential Entire clients only. The hosted metadata document is public (no secret).
-#   fly secrets set SIDEBOARD_RELAY_ENTIRE_CLIENT_SECRET=… -a sideboard-slack-relay
+#   fly secrets set SIDEBOARD_RELAY_ENTIRE_CLIENT_SECRET=… -a sideboard-relay
 #
 # Phone accounts and pairings live in SQLite on a volume so restarts and image deploys keep them.
 # One machine only: the volume and the live phone sockets are local to that process.
-#   fly volumes create relay_accounts -a sideboard-slack-relay -r sjc -s 1
+#   fly volumes create relay_accounts -a sideboard-relay -r sjc -s 1
 # GitHub OAuth App authorization callback URL:
 #   https://relay.sideboard.build/remote/oauth/callback
 #
 # Custom domains. HTML canonical host is www.sideboard.build.
-# sideboard.build, sideboard.cloud, and www.sideboard.cloud 301 there.
+# sideboard.build 301s there. sideboard.cloud was retired on 2026-12-15 (docs/system/deploy.md).
 # /oauth/ stays on the host that registered it (Entire does not follow redirects).
-#   fly certs add relay.sideboard.cloud -a sideboard-slack-relay
-#   fly certs add www.sideboard.cloud -a sideboard-slack-relay
-#   fly certs add sideboard.cloud -a sideboard-slack-relay
-#   fly certs add sideboard.build -a sideboard-slack-relay
-#   fly certs add www.sideboard.build -a sideboard-slack-relay
-#   fly certs add relay.sideboard.build -a sideboard-slack-relay
-#   GoDaddy A 66.241.125.177 and AAAA 2a09:8280:1::16a:3072:0 on each apex.
-#   www is a CNAME to its apex. relay.sideboard.build is the same A/AAAA (or a CNAME
-#   to 0peympp.sideboard-slack-relay.fly.dev). The public relay is relay.sideboard.build.
-#   relay.sideboard.cloud still reaches this app.
+#   fly certs add sideboard.build -a sideboard-relay
+#   fly certs add www.sideboard.build -a sideboard-relay
+#   fly certs add relay.sideboard.build -a sideboard-relay
+#   GoDaddy A 66.241.125.246 and AAAA 2a09:8280:1::257:8471:0 on each apex and on relay.
+#   www is a CNAME to its apex (both domains). The public relay is relay.sideboard.build.
 #
 # HTTPS GET /slack/callback exchanges Slack OAuth (client secret stays on this app).
 # Desktops poll GET /slack/oauth/result?state=…
@@ -47,7 +42,7 @@
 # Non-canonical SIDEBOARD_SITE_HOSTS 301 to SIDEBOARD_SITE_CANONICAL, except /oauth/.
 # relay.sideboard.build is the phone remote. GET /health stays JSON for Fly checks.
 
-app = 'sideboard-slack-relay'
+app = 'sideboard-relay'
 primary_region = 'sjc'
 
 [build]
@@ -55,8 +50,8 @@ primary_region = 'sjc'
 [env]
   HOST = '0.0.0.0'
   SIDEBOARD_SITE_ROOT = '/app/site'
-  SIDEBOARD_SITE_HOSTS = 'www.sideboard.build,sideboard.build,www.sideboard.cloud,sideboard.cloud'
-  SIDEBOARD_SITE_REDIRECT_HOSTS = 'sideboard.build,www.sideboard.cloud,sideboard.cloud'
+  SIDEBOARD_SITE_HOSTS = 'www.sideboard.build,sideboard.build'
+  SIDEBOARD_SITE_REDIRECT_HOSTS = 'sideboard.build'
   SIDEBOARD_SITE_CANONICAL = 'www.sideboard.build'
   SIDEBOARD_RELAY_PUBLIC_ORIGIN = 'https://relay.sideboard.build'
   SIDEBOARD_RELAY_ACCOUNTS_PATH = '/data/relay-accounts.sqlite'

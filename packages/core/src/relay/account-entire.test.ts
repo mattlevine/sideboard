@@ -46,7 +46,7 @@ describe('entireIdentityFromCode', () => {
   const ctx = { codeVerifier: 'verifier', issuer: 'https://us.auth.entire.io' };
 
   it('keeps a public client id in the body and off the Authorization header', async () => {
-    const clientId = 'https://www.sideboard.cloud/oauth/entire-client.json';
+    const clientId = 'https://www.sideboard.build/oauth/entire-client.json';
     let authorization: string | null = 'unset';
     await entireIdentityFromCode(clientIdClient(clientId), 'code', redirect, ctx, async (input, init) => {
       const url = String(input);
@@ -91,7 +91,7 @@ describe('hosted Entire client metadata', () => {
       token_endpoint_auth_method: string;
       response_types: string[];
     };
-    expect(doc.client_id).toBe('https://www.sideboard.cloud/oauth/entire-client.json');
+    expect(doc.client_id).toBe('https://www.sideboard.build/oauth/entire-client.json');
     expect(doc.redirect_uris).toEqual(['https://relay.sideboard.build/remote/oauth/callback']);
     expect(doc.token_endpoint_auth_method).toBe('none');
     expect(doc.response_types).toEqual(['code']);

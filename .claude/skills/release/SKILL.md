@@ -84,7 +84,7 @@ The Action starts when the **`v*` tag is pushed** (or moved) to origin. Do not s
 
     From the monorepo root (Docker context is `.`). `present_artifact` `type=log` `artifact_id=fly-deploy` with `delta`. Details: [docs/system/deploy.md](../../../docs/system/deploy.md).
 
-    The Fly app id is `sideboard-slack-relay`. Fly cannot rename apps, and `fly apps rename` is not a command. That id is the Sideboard relay (phone, marketing site, and Slack collaboration), not a Slack-only service. Do not create `sideboard-relay` or change `app` in `apps/relay/fly.toml` to a name that does not exist.
+    The Fly app id is `sideboard-relay` (the relay for the phone, the marketing site and Slack collaboration). It replaced `sideboard-slack-relay` on 2026-12-15; Fly cannot rename apps, so that was a migration ([deploy.md](../../../docs/system/deploy.md)). Do not deploy to `sideboard-slack-relay`, and do not create another relay app.
 
 Human at a real terminal: `pnpm release patch mac` is still fine for the Electron half; they still publish npm themselves unless they asked otherwise.
 
@@ -135,7 +135,7 @@ Three jobs, all on the same tag push:
 |---|---|---|
 | `release-cli` | `ubuntu-latest` | Builds and tests the CLI. The annotation `Sideboard vX.Y.Z [publish npm]` opts in to **npm trusted publishing (OIDC)**. |
 | `release-desktop-mac` | `macos-latest` | Import Developer ID into a runner keychain, Vite + stage Node/MCP/Cursor runtime and `speech-dictate.app`, then `electron-builder --mac --publish always` without `CSC_LINK` (GitHub Release + `latest-mac.yml`). If the ~250MB zip 500s on `uploads.github.com` (`Error saving asset`), the same step retries that file (and `latest-mac.yml`) with `gh release upload`. Job `timeout-minutes: 50` (signed step 45) so a wedged notarize/dmg does not sit for the 6h default. |
-| `publish-downloads` | `ubuntu-latest` | After the Mac job, copies those assets to the public Tigris bucket (`download.sideboard.cloud`) via `scripts/publish-tigris.sh`. Needs repo secrets `TIGRIS_ACCESS_KEY_ID` and `TIGRIS_SECRET_ACCESS_KEY`. Also writes `Sideboard-latest-arm64.dmg` and removes older versioned objects. New builds check `https://download.sideboard.build` (generic, first `build.publish` entry). GitHub Releases stay in `build.publish` so copies that shipped with the GitHub feed can still update. |
+| `publish-downloads` | `ubuntu-latest` | After the Mac job, copies those assets to the public Tigris bucket (`download.sideboard.build`) via `scripts/publish-tigris.sh`. Needs repo secrets `TIGRIS_ACCESS_KEY_ID` and `TIGRIS_SECRET_ACCESS_KEY`. Also writes `Sideboard-latest-arm64.dmg` and removes older versioned objects. New builds check `https://download.sideboard.build` (generic, first `build.publish` entry). GitHub Releases stay in `build.publish` so copies that shipped with the GitHub feed can still update. |
 
 `release-cli` uses `permissions: id-token: write`. Do **not** gate it on `if: secrets.NPM_TOKEN` — GitHub rejects the `secrets` context in `if` (`Unrecognized named-value: 'secrets'`). Do **not** set `NODE_AUTH_TOKEN` or `setup-node` `registry-url` on that job; both skip the OIDC exchange. Trusted publisher on npmjs.com: `mattlevine/sideboard`, workflow file `.github/workflows/release.yml`, **no Environment name**. The `NPM_TOKEN` repo secret is unused for this job.
 
