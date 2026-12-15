@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AppState, Pressable, Text, View } from 'react-native';
 import type { CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
-import { closePhoneCloud, hydratePhoneCloud, openPhoneCloudSession } from './phone-cloud';
+import { closePhoneCloud, hydratePhoneCloud, onPhoneCloudEnrolled, openPhoneCloudSession } from './phone-cloud';
 import { PhoneAskFeed, phoneAskRows } from './phone-cloud-asks';
 import { styles } from './styles';
 
@@ -35,6 +35,8 @@ function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
   }
   if (!appStateHooked) {
     appStateHooked = true;
+    // Just added to the cloud host: connect now rather than at the next retry.
+    onPhoneCloudEnrolled(() => void feed?.restart());
     AppState.addEventListener('change', (state) => {
       if (state === 'active') void feed?.start();
       else if (state === 'background') {

@@ -12,8 +12,8 @@ import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
 import { readStackConfig } from './stack-config.js';
 import { pairingCode } from './keys.js';
-import { cloudMcpRef, cloudMcpServers, forgetCloudMcpGrant, needsCloudGrant, prepareCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
-import { mcpItemId } from './mcp-item.js';
+import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpRef, cloudMcpServers, forgetCloudMcpGrant, needsCloudGrant, prepareCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
+import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from './client/mcp-asks.js';
 
 /**
@@ -121,6 +121,7 @@ export class MacCloudAgent {
   private error: string | null = null;
   private lock: MacCloudStatus['lock'] = null;
   private readonly asks = new McpAskWatcher(() => this.client, () => this.changed());
+  private unwatchMcp: (() => void) | null = null;
 
   constructor(
     private readonly opts: {
@@ -165,6 +166,10 @@ export class MacCloudAgent {
       asks: openMcpAsks(c),
     };
   }
+
+  /** Settings → Cloud (S3, preview only): the MCP policy, and one change to it. */
+  mcpPolicy = () => readCloudMcpPolicy(this.client);
+  setMcpPolicy = (change: CloudMcpPolicyChange) => changeCloudMcpPolicy(this.client, change);
 
   /** The person's Allow or Deny for an `mcp-write` ask, signed with this Mac's key (§4). */
   async answerAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {
@@ -244,6 +249,7 @@ export class MacCloudAgent {
       },
     });
     this.asks.start();
+    this.unwatchMcp ??= watchCloudMcpServers(() => void this.syncSecrets().catch(() => undefined));
     try {
       await this.client.connect();
       if (owner) {
@@ -286,6 +292,8 @@ export class MacCloudAgent {
 
   stop(): void {
     this.asks.stop();
+    this.unwatchMcp?.();
+    this.unwatchMcp = null;
     if (this.watch) clearInterval(this.watch);
     this.watch = null;
     this.client?.close();

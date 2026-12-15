@@ -44,6 +44,10 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
       ? agent.answerAsk(String(askId), decision)
       : { ok: false, message: 'No cloud host on this Mac.' },
   );
+  ipcMain.handle('getCloudMcpPolicy', () => (agent ? agent.mcpPolicy().catch(() => null) : null));
+  ipcMain.handle('setCloudMcpPolicy', (_e, change: unknown) =>
+    agent ? agent.setMcpPolicy(change as Parameters<MacCloudAgent['setMcpPolicy']>[0]) : { ok: false, message: 'No cloud host on this Mac.' },
+  );
   ipcMain.handle('listCloudClients', () => agent?.clients() ?? []);
   ipcMain.handle('removeCloudClient', (_e, publicKey: string) => agent?.removeClient(String(publicKey)));
   ipcMain.handle('listCloudSecrets', () => agent?.cloudSecrets() ?? []);

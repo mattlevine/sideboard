@@ -69,6 +69,45 @@
   gap: 8px;
 }
 
+/* Cloud workspaces' MCP calls waiting for Allow or Deny (S3): at most about three cards tall, then it scrolls. */
+.cloud-asks {
+  max-height: 40vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Settings → Cloud → MCP servers in your cloud (S3). */
+.cloud-mcp-server {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.cloud-mcp-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cloud-mcp-tool {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.cloud-mcp-tool-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.cloud-mcp-projects-title {
+  margin-top: 12px;
+}
+
 /* A cloud workspace's destructive MCP call waiting for Allow or Deny (S3). */
 .cloud-ask {
   align-items: flex-start;

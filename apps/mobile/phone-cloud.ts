@@ -155,7 +155,16 @@ export function applyCloudReply(control: Record<string, unknown>, sealed: boolea
   if (!next) return true;
   cache = { ...cache, deviceId: next.deviceId, enrollPending: false, requestId: null, state: { ...cache.state, pinnedHostKey: next.pinnedHostKey, bootstrapKey: next.bootstrapKey } };
   void persist();
+  for (const listener of enrolledListeners) listener();
   return true;
+}
+
+const enrolledListeners = new Set<() => void>();
+
+/** Called when this phone has just been added to a cloud host (the asks feed connects again). */
+export function onPhoneCloudEnrolled(listener: () => void): () => void {
+  enrolledListeners.add(listener);
+  return () => enrolledListeners.delete(listener);
 }
 
 export type PhoneCloudRow = { deviceId: string; deviceLabel: string; online: boolean; ownerBound: boolean };

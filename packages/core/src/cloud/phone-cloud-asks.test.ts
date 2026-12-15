@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { PhoneAskFeed, phoneAskRows } from '../../../../apps/mobile/phone-cloud-asks.ts';
+import { PhoneAskFeed, phoneAskRetryMs, phoneAskRows } from '../../../../apps/mobile/phone-cloud-asks.ts';
 import { resumeSession } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { until } from './testing/cloud-stack.js';
@@ -92,5 +92,41 @@ describe('the phone’s mcp-write asks', { timeout: 40_000 }, () => {
     await feed.start();
     expect(feed.current()).toEqual([]);
     expect(await feed.answer('mcp-1', 'allow')).toEqual({ ok: false, message: 'Your cloud host is not connected.' });
+  });
+  it('retries a connect that failed, with bounded backoff, until it gets the cards (second review, #6)', async () => {
+    const { stack, origin, phone } = await setup();
+    const a = await launchIn('a');
+    await agentRpc(origin, 'srv-a', a.bearer, 'tools/list');
+    void agentRpc(origin, 'srv-a', a.bearer, 'tools/call', { name: 'delete_issue', arguments: { id: 4 } }).catch(() => null);
+    await until(() => stack.host.mcpBroker.gate.held.length === 1, 5000, 'held');
+    let tries = 0;
+    const feed = new PhoneAskFeed(
+      async () => {
+        tries++;
+        if (tries <= 2) throw new Error('relay unreachable');
+        await resumeSession(phone);
+        return phone;
+      },
+      150,
+      { firstMs: 20, maxMs: 80 },
+    );
+    feeds.push(feed);
+    await feed.start();
+    expect(feed.connected).toBe(false);
+    await until(() => feed.current().length === 1, 5000, 'connected on a retry');
+    expect(tries).toBe(3);
+    expect([0, 1, 2, 3, 10, 40].map((n) => phoneAskRetryMs(n))).toEqual([2000, 4000, 8000, 16000, 60000, 60000]);
+  });
+
+  it('connects at once when the phone is added, instead of waiting for the next retry (second review, #6)', async () => {
+    const { phone } = await setup();
+    let enrolled = false;
+    const feed = new PhoneAskFeed(async () => (enrolled ? (await resumeSession(phone), phone) : null), 150, { firstMs: 60_000, maxMs: 60_000 });
+    feeds.push(feed);
+    await feed.start();
+    expect(feed.connected).toBe(false);
+    enrolled = true;
+    await feed.restart();
+    expect(feed.connected).toBe(true);
   });
 });

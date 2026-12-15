@@ -16,6 +16,7 @@ export { MacCloudAgent } from './cloud/mac-agent.js';
 export { cloudStackView } from './cloud/mac-agent.js';
 export type { CloudCandidate, CloudStackView, MacCloudStatus } from './cloud/mac-agent.js';
 export type { CloudMcpAsk } from './cloud/client/mcp-asks.js';
+export type { CloudMcpPolicyChange, CloudMcpPolicyView, McpToolList, McpToolMark, McpWriteMode } from './cloud/mcp-item.js';
 export { setPhoneCloudEnroller } from './remote/phone-cloud.js';
 export type { CloudApprovalView } from './cloud/client/approval-view.js';
 export { deploy as cloudDeploy, finishBootstrap as cloudFinishBootstrap } from './cloud/cli/deploy.js';

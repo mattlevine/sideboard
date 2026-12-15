@@ -16,6 +16,25 @@ import { macVaultBackend, type VaultBackend } from './mcp-vault-backend.js';
 export class McpAccessWithdrawnError extends Error {}
 
 /**
+ * Where a request to this server goes, and with which credentials: the URL
+ * and the version of its header values. A refresh of an OAuth token keeps
+ * it; an edit of the URL or the header values (or, on the cloud host, any new
+ * push of the server) changes it. A request bound to one destination is never
+ * sent to another (#600 review).
+ */
+export function mcpDestination(record: Pick<McpServerRecord, 'url' | 'secretsVersion'>): string {
+  return `${normalUrl(record.url ?? '')}\u0000${record.secretsVersion ?? ''}`;
+}
+
+function normalUrl(raw: string | URL): string {
+  try {
+    return new URL(String(raw)).href;
+  } catch {
+    return String(raw);
+  }
+}
+
+/**
  * Fetch a registered remote server as Sideboard: its static header values
  * and the sign-in's access token (which wins over a static Authorization),
  * refreshed first when it is about to expire. Every request re-reads the
@@ -36,11 +55,16 @@ export async function fetchWithSignIn(
     const record = backend.list().find((s) => s.id === id);
     if (!record) throw new McpAccessWithdrawnError('This MCP server was removed.');
     check?.(record);
+    // The credentials read below are the current record's: they go only to the URL that record names.
+    if (normalUrl(record.url ?? '') !== normalUrl(url)) throw new McpAccessWithdrawnError("This MCP server's address changed.");
     return record;
   };
   const send = (record: McpServerRecord, token: string | null) => {
     const headers = new Headers(init.headers);
     for (const [k, v] of Object.entries(backend.staticHeaders(record))) headers.set(k, v);
+    // Right before the send, after the credentials were read: the record they came from is still the current one.
+    const now = backend.list().find((s) => s.id === id);
+    if (!now || mcpDestination(now) !== mcpDestination(record)) throw new McpAccessWithdrawnError("This MCP server's address or credentials changed.");
     // A token never rides plain http off this host.
     if (token && isSecureCredentialUrl(url)) headers.set('authorization', `Bearer ${token}`);
     return fetch(url, { ...init, headers });

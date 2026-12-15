@@ -61,6 +61,25 @@ export type CloudMcpPolicyChange = {
   mcpWrite?: McpWriteMode;
 };
 
+/**
+ * What Settings → Cloud shows and edits (S3): each server in the cloud with
+ * its switch, tool list and marks, the tools the current server last listed
+ * (with its own hints), and each project's `mcp-write` mode. Names, never values.
+ */
+export type CloudMcpPolicyView = {
+  servers: {
+    id: string;
+    name: string;
+    /** The owning project ('' for every project). */
+    project: string;
+    enabled: boolean;
+    tools: McpToolList;
+    marks: Record<string, McpToolMark>;
+    listed: { name: string; destructiveHint: boolean; readOnlyHint: boolean }[];
+  }[];
+  projects: Record<string, McpWriteMode>;
+};
+
 export const SERVER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const TOOL_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 const HEADER_KEY_RE = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/;

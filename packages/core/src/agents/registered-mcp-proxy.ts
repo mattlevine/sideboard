@@ -25,7 +25,7 @@ import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { bearerToken } from '../edge/protocol.js';
-import { fetchWithSignIn, McpAccessWithdrawnError } from '../integrations/mcp-server-fetch.js';
+import { fetchWithSignIn, McpAccessWithdrawnError, mcpDestination } from '../integrations/mcp-server-fetch.js';
 import { startMcpOAuthRefresher } from '../integrations/mcp-server-oauth.js';
 import { macVaultBackend, type VaultBackend } from '../integrations/mcp-vault-backend.js';
 import type { McpServerRecord } from '../store/mcp-servers.js';
@@ -116,7 +116,8 @@ export interface McpProxyPolicy {
 }
 
 /** One request in flight. `signedIn`: it started on an OAuth sign-in, so losing that sign-in ends it. */
-type Active = { launchKey: string; serverId: string; signedIn: boolean; abort: AbortController };
+/** `destination`: the URL and credential version it started on ({@link mcpDestination}); a change ends it, held or streaming. */
+type Active = { launchKey: string; serverId: string; signedIn: boolean; destination: string; abort: AbortController };
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -261,6 +262,8 @@ export class McpProxy {
     if (refused) return refused;
     if (record?.oauth?.state === 'needs-auth') return 'This MCP server needs sign-in.';
     if (a.signedIn && !record?.oauth) return 'This MCP server was disconnected.';
+    // Held for an answer or streaming: a new URL or new credentials never inherit this request.
+    if (record && mcpDestination(record) !== a.destination) return "This MCP server's address or credentials changed.";
     return null;
   }
 
@@ -268,7 +271,10 @@ export class McpProxy {
   sweepActive(list: McpServerRecord[] = this.backend.list()): void {
     if (this.active.size === 0) return;
     const servers = new Map(list.map((s) => [s.id, s]));
-    for (const a of this.active) if (this.withdrawn(a, servers.get(a.serverId))) a.abort.abort();
+    for (const a of this.active) {
+      const why = this.withdrawn(a, servers.get(a.serverId));
+      if (why) a.abort.abort(why);
+    }
   }
 
   private refuse(res: ServerResponse, refusal: McpRefusal, message: string): void {
@@ -312,7 +318,7 @@ export class McpProxy {
 
     // Registered before the body is read: a withdrawal while it arrives cancels it.
     const abort = new AbortController();
-    const entry: Active = { launchKey, serverId, signedIn: record.oauth?.state === 'connected', abort };
+    const entry: Active = { launchKey, serverId, signedIn: record.oauth?.state === 'connected', destination: mcpDestination(record), abort };
     this.active.add(entry);
     res.on('close', () => {
       this.active.delete(entry);
@@ -345,7 +351,10 @@ export class McpProxy {
         }
         decided = true;
         const decision = await this.policy.toolCall({ launch, server: record, tool: params.name, args, id }, abort.signal);
-        if (abort.signal.aborted) return reply(res, 403, 'Access to this MCP server was withdrawn.');
+        if (abort.signal.aborted) {
+          const why = typeof abort.signal.reason === 'string' ? abort.signal.reason : 'Access to this MCP server was withdrawn.';
+          return refuseHere({ status: 403, reason: why, serverId, launch }, why);
+        }
         if (!decision.ok) return replyRpcError(res, id, decision.code ?? -32001, decision.message);
       }
     }

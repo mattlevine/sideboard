@@ -191,8 +191,11 @@ export class CloudVaultBackend implements VaultBackend {
     return record.scope.kind === 'all' || (project !== null && record.scope.repo === project);
   }
 
+  /** The header values of exactly this record's version; none if the server moved on since. */
   staticHeaders(record: McpServerRecord): Record<string, string> {
-    return this.load().servers.get(record.id)?.value.headers ?? {};
+    const current = this.load().servers.get(record.id);
+    if (!current || current.record.secretsVersion !== record.secretsVersion || current.value.url !== record.url) return {};
+    return current.value.headers ?? {};
   }
 
   readOAuth(record: Pick<McpServerRecord, 'id' | 'oauth'>): McpServerOAuthSecrets | null {

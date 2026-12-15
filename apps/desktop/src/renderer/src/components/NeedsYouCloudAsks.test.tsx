@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -45,5 +47,16 @@ describe('NeedsYouCloudAsks (S3 mcp-write)', () => {
     expect(renderToStaticMarkup(createElement(NeedsYouCloud, { status: status([]) }))).toBe('');
     expect(cloudNeedsYou(status([ask]))).toBe(true);
     expect(cloudNeedsYou(status([]))).toBe(false);
+  });
+
+  it('keeps many asks in a bounded, scrolling section, so every Allow and Deny stays reachable (second review, #7)', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...ask, askId: `mcp-${i}` }));
+    const html = renderToStaticMarkup(createElement(NeedsYouCloudAsks, { asks: many }));
+    expect(html).toContain('class="needs-you-connectors cloud-asks"');
+    expect(html.match(/>Allow</g)).toHaveLength(12);
+    const css = readFileSync(join(__dirname, '../styles/connectors.css'), 'utf8');
+    const rule = /\.cloud-asks\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/max-height:\s*40vh/);
+    expect(rule).toMatch(/overflow-y:\s*auto/);
   });
 });

@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { CloudStackView } from '@sideboard-ai/core';
 import { useCloudStatus } from '../lib/cloud-status';
+import { CloudMcpPolicy } from './CloudMcpPolicy';
 
 /**
  * Settings → Cloud, read-only (docs/system/self-hosted-cloud.md §9.4, S1c).
  * Shown only behind the hidden Cloud workspaces (preview) switch. Changes go
  * through `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
+ * Below it, the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable.
  */
 export function CloudSettings() {
   const [stack, setStack] = useState<CloudStackView | null | undefined>(undefined);
@@ -39,17 +41,20 @@ export function CloudSettings() {
     ['Limits', `${stack.limits.maxRunning} running · ${stack.limits.maxMachines} machines · ${stack.limits.maxMachineHours} machine-hours a month`],
   ];
   return (
-    <div className="settings-section settings-section-card">
-      <div className="settings-section-title">My cloud</div>
-      <p className="settings-hint">Your own cloud host on Fly. Change it with sideboard cloud in a terminal.</p>
-      <div className="settings-mac-list">
-        {rows.map(([label, value]) => (
-          <div key={label} className="settings-mac-row">
-            <span>{label}</span>
-            <span className="settings-hint">{value}</span>
-          </div>
-        ))}
+    <>
+      <div className="settings-section settings-section-card">
+        <div className="settings-section-title">My cloud</div>
+        <p className="settings-hint">Your own cloud host on Fly. Change it with sideboard cloud in a terminal.</p>
+        <div className="settings-mac-list">
+          {rows.map(([label, value]) => (
+            <div key={label} className="settings-mac-row">
+              <span>{label}</span>
+              <span className="settings-hint">{value}</span>
+            </div>
+          ))}
+        </div>
       </div>
-    </div>
+      {stack.approved ? <CloudMcpPolicy /> : null}
+    </>
   );
 }

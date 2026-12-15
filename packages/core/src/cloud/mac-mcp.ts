@@ -2,11 +2,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { signInMcpServerForCloud, type ConnectMcpServerOptions } from '../integrations/mcp-server-oauth.js';
 import { loadAppSettings } from '../store/app-settings.js';
-import { listMcpServers, resolveMcpServer, type McpServerRecord } from '../store/mcp-servers.js';
+import { listMcpServers, onMcpServersChanged, resolveMcpServer, type McpServerRecord } from '../store/mcp-servers.js';
 import { readSecureJson, writeSecureJson } from '../store/secure-file.js';
 import type { PushItem } from './client/client-flows.js';
 import type { SecretRef } from './client/client-state.js';
-import { mcpItemId, type CloudMcpServerValue, type McpGrantSecrets } from './mcp-item.js';
+import { mcpItemId, parseCloudMcpPolicyChange, type CloudMcpPolicyChange, type CloudMcpPolicyView, type CloudMcpServerValue, type McpGrantSecrets } from './mcp-item.js';
+import { setMcpPolicy } from './client/client-flows.js';
+import type { CloudClient } from './client/cloud-client.js';
 
 /**
  * "Also in my cloud" for a registered remote MCP server, on the owner Mac
@@ -140,4 +142,45 @@ export function forgetCloudMcpGrant(ref: SecretRef, dir: string): void {
   if (!grantRevision || grants[serverId]?.revision !== grantRevision) return;
   delete grants[serverId];
   writeGrants(dir, grants);
+}
+
+/**
+ * While connected, a change to a registered server (its scope, URL, name or
+ * header values) is synced at once, not only at the next start or reconnect:
+ * a re-scoped server must stop reaching its old project in the cloud (#600
+ * review). Debounced, so an edit that writes the list twice pushes once.
+ */
+export function watchCloudMcpServers(sync: () => void, debounceMs = 300): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const off = onMcpServersChanged(() => {
+    if (!cloudMcpPreviewOn()) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      sync();
+    }, debounceMs);
+    timer.unref?.();
+  });
+  return () => {
+    if (timer) clearTimeout(timer);
+    off();
+  };
+}
+
+/** Settings → Cloud: the broker's policy and the tools each server last listed, from the host's status. Null with the preview off or no session. */
+export async function readCloudMcpPolicy(client: CloudClient | null): Promise<CloudMcpPolicyView | null> {
+  if (!cloudMcpPreviewOn() || !client?.role) return null;
+  const status = await client.request({ type: 'status' }, ['status']);
+  return (status.mcp as CloudMcpPolicyView | undefined) ?? null;
+}
+
+/** Settings → Cloud: one policy change, as an operation with a receipt (`setMcpPolicy`). */
+export async function changeCloudMcpPolicy(client: CloudClient | null, change: CloudMcpPolicyChange): Promise<{ ok: boolean; message: string }> {
+  if (!cloudMcpPreviewOn()) return { ok: false, message: 'Cloud workspaces are a preview that is not turned on.' };
+  if (!client?.role) return { ok: false, message: 'Your cloud host is not connected.' };
+  if (!parseCloudMcpPolicyChange(change)) return { ok: false, message: 'That change is not valid.' };
+  const done = await setMcpPolicy(client, change);
+  if (done.view === 'applied') return { ok: true, message: 'Saved.' };
+  if (done.view === 'queued') return { ok: false, message: 'Not sent yet; it goes when your cloud host is back.' };
+  return { ok: false, message: `Your cloud host refused it (${done.reason ?? done.view}).` };
 }

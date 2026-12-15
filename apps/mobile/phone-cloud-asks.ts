@@ -30,6 +30,14 @@ export function phoneAskRows(asks: CloudMcpAsk[]): PhoneAskRow[] {
 /** How often the open app catches up on the journal (an Ask waits 10 minutes). */
 export const PHONE_ASK_REFRESH_MS = 5000;
 
+/** Retrying a connect that failed (or a phone not on a cloud host yet): 2 s, doubling, at most a minute apart. */
+export const PHONE_ASK_RETRY = { firstMs: 2000, maxMs: 60_000 };
+
+/** The wait before retry number `attempt` (0-based), bounded by `maxMs`. */
+export function phoneAskRetryMs(attempt: number, retry = PHONE_ASK_RETRY): number {
+  return Math.min(retry.maxMs, retry.firstMs * 2 ** Math.min(attempt, 20));
+}
+
 export class PhoneAskFeed {
   private client: CloudClient | null = null;
   private asks: CloudMcpAsk[] = [];
@@ -37,11 +45,14 @@ export class PhoneAskFeed {
   private readonly watcher: McpAskWatcher;
   private running = false;
   private connecting: Promise<void> | null = null;
+  private attempt = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** `open` connects this phone's session and resumes it (which catches up), or gives null when the phone is not on a cloud host. */
   constructor(
     private readonly open: () => Promise<CloudClient | null>,
     everyMs = PHONE_ASK_REFRESH_MS,
+    private readonly retry = PHONE_ASK_RETRY,
   ) {
     this.watcher = new McpAskWatcher(() => this.client, () => this.refresh(), everyMs);
   }
@@ -55,10 +66,25 @@ export class PhoneAskFeed {
     return () => this.listeners.delete(listener);
   }
 
-  /** Connect (fetching the open cards) and keep catching up. Idempotent. */
+  /**
+   * Connect (fetching the open cards) and keep catching up. Idempotent. A
+   * connect that fails, or finds this phone not on a cloud host yet, is tried
+   * again with bounded backoff while the feed runs.
+   */
   start(): Promise<void> {
     if (this.running) return this.connecting ?? Promise.resolve();
     this.running = true;
+    this.attempt = 0;
+    return this.connect();
+  }
+
+  /** Connect again now (this phone was just added to its cloud host). */
+  restart(): Promise<void> {
+    this.stop();
+    return this.start();
+  }
+
+  private connect(): Promise<void> {
     this.connecting = (async () => {
       try {
         this.client = await this.open();
@@ -68,16 +94,31 @@ export class PhoneAskFeed {
       this.connecting = null;
       if (!this.running) return;
       this.refresh();
+      if (!this.client) {
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = null;
+          if (this.running) void this.connect();
+        }, phoneAskRetryMs(this.attempt++, this.retry));
+        return;
+      }
+      this.attempt = 0;
       this.watcher.start();
     })();
     return this.connecting;
   }
 
-  /** The app went to the background: no more catching up until {@link start}. */
+  /** The app went to the background: no more catching up, or retrying, until {@link start}. */
   stop(): void {
     this.running = false;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.watcher.stop();
     this.client = null;
+  }
+
+  /** Is it connected to the cloud host (tests)? */
+  get connected(): boolean {
+    return this.client !== null;
   }
 
   /** Catch up now (a pull to refresh, and tests). */

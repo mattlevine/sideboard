@@ -2,10 +2,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { McpProxy, type McpLaunch, type McpProxyPolicy, type McpRefusal, type McpRequestInfo, type McpToolCall, type McpToolDecision } from '../../agents/registered-mcp-proxy.js';
 import type { McpToolEntry } from '../../agents/mcp-jsonrpc.js';
 import { revokeMcpGrantUpstream } from '../../integrations/mcp-server-oauth.js';
+import { mcpDestination } from '../../integrations/mcp-server-fetch.js';
 import type { McpServerOAuthSecrets } from '../../store/mcp-servers-oauth.js';
 import type { McpServerRecord, ResolvedMcpServer } from '../../store/mcp-servers.js';
 import type { ApprovalPayload } from '../approvals.js';
-import { CLOUD_MCP_WRITE_DEFAULT, mcpArgsSha256, summarizeArgs, toolDestructive, toolListed, type McpGrantSecrets } from '../mcp-item.js';
+import { CLOUD_MCP_WRITE_DEFAULT, mcpArgsSha256, summarizeArgs, toolDestructive, toolListed, type CloudMcpPolicyView, type McpGrantSecrets } from '../mcp-item.js';
 import type { CloudHost } from './cloud-host.js';
 import { deniedResponse } from './host-admission.js';
 import { raiseCard, resolveCard, type CardSpec } from './host-journal-ops.js';
@@ -53,8 +54,13 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
   readonly backend: CloudVaultBackend;
   readonly proxy: McpProxy;
   readonly gate: McpWriteGate;
-  /** Tool annotations seen in `tools/list` answers this boot, per server (null: listed without annotations). */
-  private readonly annotations = new Map<string, Map<string, McpToolEntry['annotations'] | null>>();
+  /**
+   * Tool annotations seen in `tools/list` answers this boot, per server and
+   * per destination (its URL and credential version): a server replaced,
+   * re-pushed or revoked starts unknown, so its tools fail closed until the
+   * new server lists them (null: listed without annotations).
+   */
+  private readonly annotations = new Map<string, { destination: string; tools: Map<string, McpToolEntry['annotations'] | null> }>();
   private attached = false;
 
   constructor(
@@ -62,6 +68,11 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     opts: { askMs?: number } = {},
   ) {
     this.backend = new CloudVaultBackend(host.store, () => host.now());
+    // A revoked or removed server's annotations go with it (a re-push starts unknown either way).
+    this.backend.onChanged((list) => {
+      const live = new Set(list.map((s) => s.id));
+      for (const id of this.annotations.keys()) if (!live.has(id)) this.annotations.delete(id);
+    });
     this.proxy = new McpProxy(this.backend, this, 'sbmcp_');
     this.gate = new McpWriteGate(
       {
@@ -156,9 +167,10 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
   }
 
   tools(server: McpServerRecord, _launch: McpLaunch, tools: McpToolEntry[]): McpToolEntry[] {
+    const destination = mcpDestination(server);
     let seen = this.annotations.get(server.id);
-    if (!seen) this.annotations.set(server.id, (seen = new Map()));
-    for (const t of tools) seen.set(t.name, t.annotations ?? null);
+    if (!seen || seen.destination !== destination) this.annotations.set(server.id, (seen = { destination, tools: new Map() }));
+    for (const t of tools) seen.tools.set(t.name, t.annotations ?? null);
     const list = this.backend.policy().servers[server.id]?.tools;
     return tools.filter((t) => toolListed(list, t.name));
   }
@@ -187,7 +199,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
       record('refused-tool-list');
       return { ok: false, code: -32602, message: `Tool ${tool} is not allowed on ${server.name} by your Sideboard settings.` };
     }
-    const destructive = toolDestructive(serverPolicy.marks?.[tool], this.annotations.get(server.id)?.get(tool));
+    const destructive = toolDestructive(serverPolicy.marks?.[tool], this.annotationOf(server, tool));
     if (!destructive) {
       record('forwarded');
       return { ok: true };
@@ -264,6 +276,36 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
       launch: r.launch.launch ?? null,
       project: r.launch.project ?? null,
     });
+  }
+
+  /** What the current server said about this tool; undefined (unknown, fail closed) for any other destination. */
+  private annotationOf(server: McpServerRecord, tool: string): McpToolEntry['annotations'] | null | undefined {
+    const seen = this.annotations.get(server.id);
+    return seen && seen.destination === mcpDestination(server) ? seen.tools.get(tool) : undefined;
+  }
+
+  /** The tools the current server last listed (Settings → Cloud's tool list), with their hints. */
+  listedTools(server: McpServerRecord): { name: string; destructiveHint: boolean; readOnlyHint: boolean }[] {
+    const seen = this.annotations.get(server.id);
+    if (!seen || seen.destination !== mcpDestination(server)) return [];
+    return [...seen.tools.entries()].map(([name, a]) => ({ name, destructiveHint: a?.destructiveHint === true, readOnlyHint: a?.readOnlyHint === true }));
+  }
+
+  /** Settings → Cloud's view of the broker's policy (a `status` field). */
+  policyView(): CloudMcpPolicyView {
+    const policy = this.backend.policy();
+    return {
+      servers: this.backend.list().map((s) => ({
+        id: s.id,
+        name: s.name,
+        project: this.backend.projectOf(s.id) ?? '',
+        enabled: s.enabled,
+        tools: policy.servers[s.id]?.tools ?? { mode: 'all' },
+        marks: policy.servers[s.id]?.marks ?? {},
+        listed: this.listedTools(s),
+      })),
+      projects: { ...policy.projects },
+    };
   }
 
   /** A card answer the owner check accepted and committed (host-op-ops.ts). */

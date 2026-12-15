@@ -24,7 +24,8 @@ export function NeedsYouCloudAsks({ asks }: { asks: CloudMcpAsk[] }) {
       .finally(() => setBusy(null));
   };
   return (
-    <section className="needs-you-connectors" aria-label="Cloud tool calls waiting for you">
+    // Bounded and scrolling: many asks never push the inbox (or each other's Allow and Deny) off-screen.
+    <section className="needs-you-connectors cloud-asks" aria-label="Cloud tool calls waiting for you">
       {asks.map((ask) => (
         <div key={ask.askId} className="connector-request cloud-ask">
           <div className="connector-request-text">

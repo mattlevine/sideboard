@@ -11,6 +11,7 @@ import { pushSecrets, workspaceOp, type PushItem } from './client/client-flows.j
 import type { CloudClient } from './client/cloud-client.js';
 import { cloudMcpRef, forgetCloudMcpGrant, prepareCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
 import { MacCloudAgent } from './mac-agent.js';
+import { updateMacCloudState } from './mac-state.js';
 import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { launchOn, wireWorkspaces, type EnvLaunch, type EnvMachine } from './testing/mcp-env.js';
@@ -259,5 +260,63 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     expect(opened).toEqual([]);
     // A reference queued while it was on no longer resolves.
     expect(resolveCloudMcpRef(ref, 1, macDir)).toBeNull();
+  });
+  it('syncs a re-scoped server while connected, through the Mac’s own sync, with no reconnect (second review, #3)', async () => {
+    const key = canary();
+    const up = await startMcpUpstream({ key });
+    uppers.push(up);
+    saveMcpServer({ name: 'keyed', scope: { kind: 'project', repo: store.repoA }, transport: 'http', url: up.url, headers: [{ key: 'x-api-key', value: key }] });
+    stack = await startCloudStack();
+    const s = stack;
+    updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
+    const agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir: macDir });
+    closers.push(async () => agent.stop());
+    await agent.start();
+    expect((await agent.approve([])).ok).toBe(true);
+    const id = `mcp:${server('keyed').id}`;
+    expect((await agent.addToCloud([id])).stored).toEqual([id]);
+    const project = () => s.host.store.vault().items.find((i) => i.id === id)?.project;
+    expect(project()).toBe(store.repoA);
+    // Moved to project B in Settings; nothing calls sync.
+    saveMcpServer({ id: server('keyed').id, name: 'keyed', scope: { kind: 'project', repo: store.repoB }, transport: 'http', url: up.url, headers: [{ key: 'x-api-key' }] });
+    await until(() => project() === store.repoB, 8000, 'the re-scope reached the cloud host');
+    expect(s.host.store.vault().items.find((i) => i.id === id)?.version).toBe(2);
+  });
+  it('reads and changes the cloud MCP policy from the Mac, behind the preview switch (second review, #5)', async () => {
+    const key = canary();
+    const up = await startMcpUpstream({ key });
+    uppers.push(up);
+    saveMcpServer({ name: 'keyed', scope: { kind: 'project', repo: store.repoA }, transport: 'http', url: up.url, headers: [{ key: 'x-api-key', value: key }] });
+    stack = await startCloudStack();
+    const s = stack;
+    updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
+    const agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir: macDir });
+    closers.push(async () => agent.stop());
+    await agent.start();
+    expect((await agent.approve([])).ok).toBe(true);
+    const serverId = server('keyed').id;
+    await agent.addToCloud([`mcp:${serverId}`]);
+    // An agent in a cloud workspace lists the tools; the policy view shows them with the server's hints.
+    const wired = await wireWorkspaces(s);
+    closers.push(wired.close);
+    const a = await wired.add({ workspaceId: 'ws-a', project: store.repoA });
+    const launch = await launchOn({ workspaces: wired.workspaces, stack: s }, a);
+    await agentRpc(a.origin, serverId, launch.bearer, 'tools/list');
+    const view = (await agent.mcpPolicy())!;
+    expect(view.servers).toMatchObject([{ id: serverId, name: 'keyed', project: store.repoA, enabled: true, tools: { mode: 'all' } }]);
+    expect(view.servers[0]!.listed.find((t) => t.name === 'delete_issue')).toEqual({ name: 'delete_issue', destructiveHint: true, readOnlyHint: false });
+
+    expect(await agent.setMcpPolicy({ serverId, tools: { mode: 'deny', tools: ['secret_tool'] }, marks: { close_issue: 'destructive' } })).toEqual({ ok: true, message: 'Saved.' });
+    expect(await agent.setMcpPolicy({ project: store.repoA, mcpWrite: 'never' })).toEqual({ ok: true, message: 'Saved.' });
+    expect(await agent.setMcpPolicy({ serverId, enabled: false })).toEqual({ ok: true, message: 'Saved.' });
+    const after = (await agent.mcpPolicy())!;
+    expect(after.servers[0]).toMatchObject({ enabled: false, tools: { mode: 'deny', tools: ['secret_tool'] }, marks: { close_issue: 'destructive' } });
+    expect(after.projects).toEqual({ [store.repoA]: 'never' });
+
+    // With the preview switch off: nothing to read, nothing changed.
+    setPreview(false);
+    expect(await agent.mcpPolicy()).toBeNull();
+    expect(await agent.setMcpPolicy({ serverId, enabled: true })).toMatchObject({ ok: false });
+    expect(s.host.mcpBroker.policyView().servers[0]!.enabled).toBe(false);
   });
 });
