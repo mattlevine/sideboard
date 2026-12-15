@@ -500,20 +500,27 @@ The stack uses whichever relay this Mac uses (Settings → Remote). The relay on
      - `accountId` comes from the device row. `ownerKey` is the committed `owner-bound` key (null if the host was never approved). `enrolledKeys` are the clients enrolled in the relay's computed state at that moment, the owner included.
      - It is kept 30 days, then deleted: on every read and forget, and by the hub's 30 s sweep.
      - The device row, the enrollment and the account's one cloud-host slot are freed at once. S1 gives a cloud host no edge name, so there is none to free yet.
-   - **`cloud_evidence`**, for a live or a tombstoned device, in two steps:
-     1. `cloud_evidence_challenge {deviceId}` → `{challenge, expiresAt}`: 32 random bytes (base64url), 60 s, single use, kept against the requesting socket and device id. It is answered for any device id.
-     2. `cloud_evidence {deviceId, challenge, keyId, sig, accountToken? | sessionTokens?}`. `sig` is Ed25519 by `keyId` over `"sideboard-cloud-evidence/v1\n" ‖ canonicalJson({deviceId, relayOrigin, accountId, challenge, keyId})` (`evidenceSigningBytes`, `LINE_PREFIX.evidence`).
+   - **`cloud_evidence`**, for a live or a tombstoned device, needs **no attachment** (2026-12-14, §19.1 R7 (#598)). After `forget()` there is no device row to `cloud_attach` to, and a phone does not know its `accountId`. Two steps, on one socket:
+     1. `cloud_evidence_challenge {deviceId, credential: {accountToken} | {sessionTokens}}`.
+        - The relay checks the credential itself, as `cloud_attach` does, with no live device required.
+        - It replies `{challenge, accountId, expiresAt}`. `accountId` is the **caller's** account. The challenge is 32 random bytes (base64url), 60 s, single use.
+        - It binds `{challenge, deviceId, accountId, credential}` to this socket.
+        - A missing credential, one with both fields, or one that does not authenticate gets `{type: "cloud_evidence_challenge", error: "forbidden"}`.
+        - Neither reply depends on `deviceId`, so step 1 says nothing about which devices exist.
+     2. `cloud_evidence {deviceId, challenge, keyId, sig}`, with no credential of its own. `sig` is Ed25519 by `keyId` over `"sideboard-cloud-evidence/v1\n" ‖ canonicalJson({deviceId, relayOrigin, accountId, challenge, keyId})` (`evidenceSigningBytes`, `LINE_PREFIX.evidence`). `accountId` is step 1's.
+   - **The socket's attachment plays no part.** Only what step 1 bound to the challenge authorizes step 2.
    - **`relayOrigin`** is the relay's public origin as `new URL(origin).origin`: `relayPublicOrigin`, else `SIDEBOARD_RELAY_PUBLIC_ORIGIN` (required in production), else `http://127.0.0.1:<port>` in dev. It is the same origin OAuth redirects use. A signature for one relay is useless at another.
    - **The answer** is `{deviceId, status: "live" | "tombstoned", log, ledger, forgottenAt?}` only when all hold:
-     - the message's Mac credential or phone session, or else the socket's attachment, names the device's account;
+     - the bound credential still authenticates as the bound account. The relay checks it again at step 2, so a sign-out, a forgotten Mac or a replaced phone session between the steps is refused;
+     - the bound `accountId` is the tombstone's or the live device's;
      - `keyId` is the owner key or an enrolled key (a live device's current computed state);
-     - the signature verifies;
+     - the signature verifies over the bound `accountId`;
      - the challenge is unexpired, unused and was issued to this socket for this device.
    - **Refusals** are `{error: "challenge" | "not-found" | "forbidden"}` and nothing else.
      - `challenge`: the challenge is unknown, spent, expired, or another socket's. A presented challenge is spent on any attempt from its own socket.
-     - `not-found`: no live device or tombstone, or one the caller's account cannot see (another account, or no credential). Another account cannot learn which device ids exist.
-     - `forbidden`: the caller's own device, with a key that is not enrolled or a bad signature (another `relayOrigin`, for one).
-     - `not-found` and `forbidden` do the same work (one lookup, one signature check, against a dummy key when the key is not allowed). Every answer waits until 200 ms after the request (`EVIDENCE_ANSWER_MS`), so they take the same time.
+     - `not-found`: no live device or tombstone, or one the bound account cannot see. Another account cannot learn which device ids exist.
+     - `forbidden`: the bound credential no longer authenticates, or the caller's own device with a key that is not enrolled or a bad signature (another `relayOrigin`, for one).
+     - `not-found` and `forbidden` do the same work (one credential check, one lookup, one signature check, against a dummy key when the key is not allowed). Every answer waits until 200 ms after the request (`EVIDENCE_ANSWER_MS`), so they take the same time.
    - **Every read is logged** (`cloud evidence read #n: …`) with its outcome, never the log or ledger. The relay never interprets the copies; the CLI verifies them.
 
 ### 5.2 MCP edge
