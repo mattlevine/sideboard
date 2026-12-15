@@ -3,14 +3,16 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { approveCloudHost, lockCloud, pushSecrets, removeClient, resumeSession } from './client/client-flows.js';
 import { lockResultText, MemoryClientStore, revokeState } from './client/client-state.js';
+import { HostRefusal } from './client/client-outbox.js';
+import { CloudClientError } from './client/cloud-client.js';
 import { bootstrapKeyPair, generateSigningKeyPair } from './keys.js';
 import { mergeLogs, signLogEntry, signOwnerBound } from './revocation-log.js';
 import { signHostStatement } from './statements.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
 import { MitmRelay } from './testing/mitm-relay.js';
-import { PhoneChannel, formatPairingBlob, generateHostSecretKey, generatePhoneToken, hostPublicKey } from '../remote/phone-e2ee.js';
-import { acceptCloudEnrolled } from '../../../../apps/mobile/phone-cloud-reply.ts';
+import { HostChannel, PhoneChannel, formatPairingBlob, generateHostSecretKey, generatePhoneToken, hostPublicKey } from '../remote/phone-e2ee.js';
+import { acceptCloudEnrolled } from '../remote/phone-cloud-reply.js';
 
 /**
  * Review findings on S1b (#594). Each test failed before its fix and drives the
@@ -46,6 +48,36 @@ describe('S1b review fixes', () => {
     expect(acceptCloudEnrolled({ ...pending, enrollPending: false }, reply, true)).toBeNull();
     expect(acceptCloudEnrolled(pending, { ...reply, requestId: 'other' }, true)).toBeNull();
     expect(acceptCloudEnrolled(pending, reply, true)).toMatchObject({ deviceId: 'cloud-x', pinnedHostKey: 'K'.repeat(43), enrollPending: false });
+  });
+
+  it('marks the Mac’s answer sealed once it came out of the E2E session, and the phone pins from it (review of #594, nit 6)', () => {
+    const secret = generateHostSecretKey();
+    const token = generatePhoneToken();
+    const phone = new PhoneChannel(() => ({ hostPublicKey: hostPublicKey(secret), phoneToken: token }));
+    const mac = new HostChannel(secret, (got) => got === token);
+    const hello = phone.onRelayMessage(JSON.stringify({ type: 'paired', deviceId: 'mac' })).send[0] as { clientPublicKey: string; clientNonce: string };
+    const ready = mac.readyFor({ v: 1, clientPublicKey: hello.clientPublicKey, clientNonce: hello.clientNonce })!;
+    const auth = phone.onRelayMessage(JSON.stringify({ type: 'e2ee_ready', ...ready })).send[0] as { frame: string };
+    phone.onRelayMessage(JSON.stringify({ type: 'e2ee', frame: mac.openFrame(auth.frame)!.okFrame! }));
+    const reply = { op: 'cloud-enrolled', requestId: 'r1', deviceId: 'cloud-x', hostKey: 'K'.repeat(43), bootstrapKey: 'B'.repeat(43) };
+    const step = phone.onRelayMessage(JSON.stringify({ type: 'e2ee', frame: mac.sealApp({ type: 'assistant', text: `\u0000sb.phone\n${JSON.stringify(reply)}` })! }));
+    expect(step.sealed).toBe(true);
+    const text = (JSON.parse(step.forward!) as { text: string }).text;
+    const control = JSON.parse(text.slice('\u0000sb.phone\n'.length)) as Record<string, unknown>;
+    const pending = { enrollPending: true, requestId: 'r1', deviceId: null, pinnedHostKey: null, bootstrapKey: null };
+    expect(acceptCloudEnrolled(pending, control, step.sealed === true)).toMatchObject({ deviceId: 'cloud-x', pinnedHostKey: 'K'.repeat(43) });
+  });
+
+  it('fails only the request a host error names, with several in flight (review of #594, nit 5)', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    // An audit pull whose reply this waiter does not take, beside an op the host refuses.
+    const pull = mac.request({ type: 'audit', from: null, head: null }, ['audit-not-this'], 1500).then(() => null, (e: unknown) => e);
+    const refused = mac.request({ type: 'no-such-op' }, ['never'], 5000).then(() => null, (e: unknown) => e);
+    expect(await refused).toBeInstanceOf(HostRefusal);
+    const other = await pull;
+    expect(other).toBeInstanceOf(CloudClientError);
+    expect(String(other)).toMatch(/audit timed out/);
   });
 
   it('does not bind an owner from a client copy the relay never committed (finding 2)', async () => {

@@ -6,7 +6,7 @@
  *   plaintext `assistant` messages, never sealed ones);
  * - the person asked for it (Add this phone) and the request is still pending;
  * - it answers that request (same `requestId`), not an older or invented one.
- * Pure, so core's tests import it.
+ * Pure and in core, so the phone app and core's tests share it.
  */
 
 export type PhoneCloudCache = {

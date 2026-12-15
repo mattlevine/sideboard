@@ -5,6 +5,7 @@ import { generateSigningKeyPair, publicKeyFor, type SigningKeyPair } from '../ke
 import { parseLogEntry, type LogEntry } from '../revocation-log.js';
 import { emptyLedger, verifyLedger, type Ledger } from '../host-ledger.js';
 import { nextAuditEntry, parseAuditJsonl, type AuditEntry } from '../audit-log.js';
+import { appendDurable, bodiesMissingFromSpine, cutTornTail, fsyncFile, parsesAsAuditBody, SPINE_LINE } from './audit-files.js';
 
 /**
  * The cloud host's volume (`/data` on Fly). Secret material is encrypted with
@@ -69,6 +70,28 @@ export class CloudHostStore {
     private readonly vaultKey: Buffer,
   ) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    this.auditRepairs = this.repairAudit();
+  }
+
+  /** What boot repaired in the audit files after a crash (the host records it in its audit log). */
+  readonly auditRepairs: string[];
+
+  /**
+   * At boot, before the host's chain check (§19.1 R1): cut a torn last line
+   * from the bodies and the spine, then give the one body a crash left between
+   * the two writes their spine rows, as far as they chain from the spine's last hash.
+   */
+  private repairAudit(): string[] {
+    const notes: string[] = [];
+    if (cutTornTail(this.path('audit.jsonl'), parsesAsAuditBody) > 0) notes.push('torn-body');
+    if (cutTornTail(this.path('audit-spine.jsonl'), (l) => SPINE_LINE.test(l)) > 0) notes.push('torn-spine');
+    if (!existsSync(this.path('audit-spine.jsonl'))) return notes;
+    const missing = bodiesMissingFromSpine(this.audit(), this.auditSpine());
+    if (missing.length > 0) {
+      appendDurable(this.path('audit-spine.jsonl'), missing.map((e) => `${e.seq} ${e.hash}\n`).join(''));
+      notes.push(`spine-rows:${missing[0]!.seq}-${missing[missing.length - 1]!.seq}`);
+    }
+    return notes;
   }
 
   private path(name: string): string {
@@ -144,9 +167,22 @@ export class CloudHostStore {
   appendAudit(last: AuditEntry | null, event: string, data: AuditEntry['data'], time: number): AuditEntry {
     const entry = nextAuditEntry(last, event, data, time);
     this.auditSpine();
+    // Group commit: the body now; its spine row once the burst's bodies are fsynced (end of this turn,
+    // before any later message is handled), so the spine is never ahead of the bodies on disk.
     appendFileSync(this.path('audit.jsonl'), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
-    appendFileSync(this.path('audit-spine.jsonl'), `${entry.seq} ${entry.hash}\n`, { mode: 0o600 });
+    this.pendingSpine.push(entry);
+    if (this.pendingSpine.length === 1) queueMicrotask(() => this.flushAudit());
     return entry;
+  }
+
+  private pendingSpine: AuditEntry[] = [];
+
+  /** fsync the bodies, then write and fsync their spine rows (one of each per burst). */
+  flushAudit(): void {
+    if (this.pendingSpine.length === 0) return;
+    const rows = this.pendingSpine.splice(0);
+    fsyncFile(this.path('audit.jsonl'));
+    appendDurable(this.path('audit-spine.jsonl'), rows.map((e) => `${e.seq} ${e.hash}\n`).join(''));
   }
 
   /**
@@ -164,9 +200,11 @@ export class CloudHostStore {
     }
     const out: { seq: number; hash: string }[] = [];
     for (const line of readFileSync(file, 'utf8').split('\n')) {
-      const [seq, hash] = line.trim().split(' ');
-      if (seq && hash && Number(seq) === out.length + 1) out.push({ seq: Number(seq), hash });
+      const m = SPINE_LINE.exec(line.trim());
+      if (m && Number(m[1]) === out.length + 1) out.push({ seq: Number(m[1]), hash: m[2]! });
     }
+    // Rows of this turn's bodies, not yet on disk (group commit).
+    for (const e of this.pendingSpine) if (e.seq === out.length + 1) out.push({ seq: e.seq, hash: e.hash });
     return out;
   }
 

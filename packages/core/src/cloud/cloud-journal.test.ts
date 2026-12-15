@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { answerCard, lockCloud, pushSecrets, resumeSession } from './client/client-flows.js';
@@ -8,8 +9,8 @@ import { RestrictedError } from './client/client-outbox.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { raiseCard, resolveCard } from './host/host-journal-ops.js';
 import { corruptAuditSeqs } from './host/host-audit-ops.js';
-import { auditBreakIndex } from './audit-log.js';
-import { PAGE_BYTES } from './host/host-journal.js';
+import { auditBreakIndex, nextAuditEntry } from './audit-log.js';
+import { HostJournal, PAGE_BYTES } from './host/host-journal.js';
 import { consentCard } from './testing/cards.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
@@ -44,7 +45,9 @@ describe('journal and reconnect order (§19.1 R1)', () => {
   afterEach(async () => {
     await mitm?.close();
     mitm = null;
-    await stack?.close();
+    const open = stack;
+    stack = undefined as unknown as CloudStack; // a later test without a stack must not close this one twice
+    await open?.close();
   });
 
   it('resumes by (gen, seq, hash): the 40 missing entries once and in order; a rolled-back host never serves a stale cursor (check 25)', async () => {
@@ -200,6 +203,93 @@ describe('journal and reconnect order (§19.1 R1)', () => {
     expect(corruptAuditSeqs(stack.host.store.audit(), stack.host.store.auditSpine())).toEqual([firstSeq, midSeq]);
     const res = await mac.continueAudit();
     expect(res.brk).toMatchObject({ reason: 'corrupt', seqs: [firstSeq, midSeq] });
+  });
+
+  it('recovers from a crash between the audit body and spine writes, and from a torn last line: no shorter for clients (review of #594, finding 1) (check 27)', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    for (let i = 0; i < 5; i++) stack.host.audit('before-crash', { i });
+    // Group commit: within the burst the rows are served from memory; on disk they follow the fsynced bodies.
+    const spineFile = join(stack.dataDir, 'audit-spine.jsonl');
+    const burstTip = stack.host.auditHead!;
+    expect(readFileSync(spineFile, 'utf8')).not.toContain(`${burstTip.seq} ${burstTip.hash}`);
+    expect(stack.host.store.auditSpine().at(-1)).toEqual(burstTip);
+    await Promise.resolve();
+    expect(readFileSync(spineFile, 'utf8')).toContain(`${burstTip.seq} ${burstTip.hash}`);
+    await mac.continueAudit();
+    // Killed after a burst's body writes, before their spine rows: two bodies past the spine's tail.
+    const first = nextAuditEntry(stack.host.store.audit().at(-1)!, 'written-before-the-kill', {}, Date.now());
+    const orphan = nextAuditEntry(first, 'written-before-the-kill', {}, Date.now());
+    stack.stopHost();
+    appendFileSync(join(stack.dataDir, 'audit.jsonl'), `${JSON.stringify(first)}\n${JSON.stringify(orphan)}\n`);
+    expect(stack.host.store.auditSpine().at(-1)!.seq).toBe(first.seq - 1);
+    await stack.startHost();
+    await until(() => stack.host.relayMerged, 5000, 'restarted');
+    const spine = stack.host.store.auditSpine();
+    expect(spine.find((r) => r.seq === orphan.seq)?.hash).toBe(orphan.hash);
+    const events = stack.host.store.audit().map((e) => e.event);
+    expect(events).toContain('audit-crash-repaired');
+    expect(events).not.toContain('audit-corrupt-found');
+    expect(corruptAuditSeqs(stack.host.store.audit(), spine)).toEqual([]);
+    mac.close();
+    await resumeSession(mac);
+    expect(mac.state.auditBreak).toBeNull();
+    expect(mac.state.auditTip?.seq).toBe(stack.host.auditHead!.seq);
+    // A torn last line: the write the crash stopped. Boot cuts it; the next entry follows the last good one.
+    const before = stack.host.auditHead!;
+    stack.stopHost();
+    appendFileSync(join(stack.dataDir, 'audit.jsonl'), '{"seq":');
+    appendFileSync(join(stack.dataDir, 'audit-spine.jsonl'), `${before.seq + 1} abc`);
+    await stack.startHost();
+    await until(() => stack.host.relayMerged, 5000, 'restarted again');
+    const after = stack.host.store.audit();
+    expect(after.every((e) => e.seq > 0 && e.prev !== '')).toBe(true);
+    expect(after.find((e) => e.seq === before.seq + 1)?.prev).toBe(before.hash);
+    expect(corruptAuditSeqs(after, stack.host.store.auditSpine())).toEqual([]);
+    mac.close();
+    await resumeSession(mac);
+    expect(mac.state.auditBreak).toBeNull();
+    expect(mac.state.auditTip?.seq).toBe(stack.host.auditHead!.seq);
+  }, 20_000);
+
+  it('reports audit-corrupt even when an edited body is made to look like this device’s audit-continue (review of #594, finding 2) (check 27)', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    while ((stack.host.auditHead?.seq ?? 0) < 60) stack.host.audit('filler', { n: stack.host.auditHead?.seq ?? 0 });
+    await mac.continueAudit();
+    const file = join(stack.dataDir, 'audit.jsonl');
+    const lines = readFileSync(file, 'utf8').trim().split('\n');
+    const at = lines.findIndex((l) => (JSON.parse(l) as { seq: number }).seq === 50);
+    const body50 = JSON.parse(lines[at]!) as { data: Record<string, unknown> };
+    body50.data = { ...body50.data, altered: true };
+    lines[at] = JSON.stringify(body50);
+    writeFileSync(file, `${lines.join('\n')}\n`);
+    expect((await mac.continueAudit()).brk).toMatchObject({ reason: 'corrupt', seqs: [50] });
+    // The tip becomes a fake checkpoint for this device, keeping its hash so the spine still matches.
+    const tip = JSON.parse(lines[lines.length - 1]!) as { seq: number; event: string; data: Record<string, unknown> };
+    tip.event = 'audit-continue';
+    tip.data = { client: mac.device.publicKey, reason: 'corrupt', clientHead: '1:x', hostHead: '1:x', sig: 'forged' };
+    lines[lines.length - 1] = JSON.stringify(tip);
+    writeFileSync(file, `${lines.join('\n')}\n`);
+    mac.state.auditBreak = null;
+    expect((await mac.continueAudit()).brk).toMatchObject({ reason: 'corrupt', seqs: [50, tip.seq] });
+  });
+
+  it('cuts a torn journal tail at load, so the next boot neither rolls back nor reuses its seqs (review of #594, nit 3) (check 25)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'journal-torn-'));
+    try {
+      const first = new HostJournal(dir, Date.now);
+      for (let i = 0; i < 3; i++) first.append('log', { i });
+      appendFileSync(join(dir, 'journal.jsonl'), '{"gen":"torn","seq":');
+      const second = new HostJournal(dir, Date.now);
+      expect(second.head?.seq).toBe(3);
+      const fourth = second.append('log', { i: 3 });
+      expect(fourth.seq).toBe(4);
+      // Without the cut, the next boot stops at the torn line again and seq 4 would be reused with a new hash.
+      expect(new HostJournal(dir, Date.now).head).toEqual({ gen: fourth.gen, seq: 4, hash: fourth.hash });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('records a retention gap, and a shorter chain without touching the copy; Continue anyway checkpoints so it never repeats (check 27)', async () => {

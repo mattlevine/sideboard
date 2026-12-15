@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, ftruncateSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalJson, toB64url, utf8 } from '../encoding.js';
 import { journalHash, type JournalEntry } from '../op-envelope.js';
@@ -87,21 +87,35 @@ export class HostJournal {
     if (!saved) this.saveMeta();
   }
 
+  /**
+   * The readable journal. A torn last line after a crash, or anything that
+   * does not chain, ends it, and the file is cut back to that point, so the
+   * next append follows the last good entry instead of the garbage (without
+   * the cut, every boot would roll back to the torn point and reuse its seqs).
+   */
   private static read(path: string): JournalEntry[] {
     if (!existsSync(path)) return [];
+    const text = readFileSync(path, 'utf8');
     const out: JournalEntry[] = [];
-    for (const line of readFileSync(path, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        const e = JSON.parse(line) as JournalEntry;
-        const prev = out[out.length - 1];
-        // A torn last line after a crash, or anything that does not chain, ends the readable journal.
-        if (e.hash !== journalHash(e) || (prev && (e.seq !== prev.seq + 1 || e.prevHash !== prev.hash || e.gen !== prev.gen))) break;
-        out.push(e);
-      } catch {
-        break;
+    let good = 0;
+    let at = 0;
+    for (const line of text.split('\n')) {
+      const end = at + line.length + 1;
+      if (end > text.length && line !== '') break; // unterminated: a write the crash stopped
+      if (line.trim()) {
+        try {
+          const e = JSON.parse(line) as JournalEntry;
+          const prev = out[out.length - 1];
+          if (e.hash !== journalHash(e) || (prev && (e.seq !== prev.seq + 1 || e.prevHash !== prev.hash || e.gen !== prev.gen))) break;
+          out.push(e);
+        } catch {
+          break;
+        }
       }
+      good = Math.min(end, text.length);
+      at = end;
     }
+    if (Buffer.byteLength(text.slice(0, good)) < Buffer.byteLength(text)) cutJournal(path, Buffer.byteLength(text.slice(0, good)));
     return out;
   }
 
@@ -129,6 +143,8 @@ export class HostJournal {
     const seq = (prev?.seq ?? 0) + 1;
     const draft = { gen: this.meta.gen, seq, id: `host:${this.meta.gen}:${seq}`, kind, at: this.now(), body, prevHash: prev?.hash ?? '' };
     const entry: JournalEntry = { ...draft, hash: journalHash(draft) };
+    // Not fsynced: a journal the crash shortened is recoverable (a torn tail is cut at load, and a
+    // client whose cursor is past the head takes a snapshot); the audit files are the durable record.
     appendFileSync(join(this.dir, FILE), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     this.entries.push(entry);
     this.meta.head = { gen: entry.gen, seq: entry.seq, hash: entry.hash };
@@ -196,5 +212,15 @@ export class HostJournal {
 
   acked(): Acks {
     return { ...this.meta.acks };
+  }
+}
+
+function cutJournal(path: string, bytes: number): void {
+  const fd = openSync(path, 'r+');
+  try {
+    ftruncateSync(fd, bytes);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
   }
 }

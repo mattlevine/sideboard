@@ -55,10 +55,14 @@ export function handleAuditOp(host: CloudHost, channel: string, row: HostSession
   }
   // Host-side corruption (check 12): a retained body that no longer hashes or links. Answered on every
   // audit request until it is repaired, or this device's person continued past it (their latest checkpoint).
+  // The corrupt set comes first: a checkpoint is taken only from an audit-continue entry that is not
+  // itself in it, so an edited body made to look like this device's checkpoint hides nothing.
   const all = host.store.audit();
+  const corrupt = corruptAuditSeqs(all, spine);
+  const bad = new Set(corrupt);
   let checkpoint = 0;
-  for (const e of all) if (e.event === 'audit-continue' && e.data.client === row.client) checkpoint = e.seq;
-  const seqs = corruptAuditSeqs(all, spine).filter((seq) => seq > checkpoint);
+  for (const e of all) if (e.event === 'audit-continue' && e.data.client === row.client && !bad.has(e.seq)) checkpoint = e.seq;
+  const seqs = corrupt.filter((seq) => seq > checkpoint);
   if (seqs.length > 0) {
     host.reply(channel, { type: 'audit-corrupt', seqs, clientHead: head, hostHead });
     return;
@@ -84,7 +88,9 @@ function auditContinue(host: CloudHost, channel: string, row: HostSessionRow, me
   // Idempotent: the same signed acknowledgement (a retry after a lost reply, even across a restart)
   // gets the checkpoint it already committed, and nothing is appended.
   const sig = String((message.ack as { sig?: unknown }).sig ?? '');
-  const earlier = host.store.audit().find((e) => e.event === 'audit-continue' && e.data.client === row.client && e.data.sig === sig);
+  const all = host.store.audit();
+  const bad = new Set(corruptAuditSeqs(all, host.store.auditSpine()));
+  const earlier = all.find((e) => e.event === 'audit-continue' && e.data.client === row.client && e.data.sig === sig && !bad.has(e.seq));
   if (earlier) {
     host.reply(channel, { type: 'audit-checkpoint', checkpoint: { seq: earlier.seq, hash: earlier.hash } });
     return;
@@ -132,6 +138,8 @@ export function corruptAuditSeqs(all: ReadonlyArray<AuditEntry>, spine: Readonly
 
 /** At boot, before leaving `booting` (§19.1 R1): the host's own check, its finding recorded in its own log. */
 export function checkAuditAtBoot(host: CloudHost): void {
+  // What the store repaired after a crash (a torn line, a spine row) is on the record first.
+  if (host.store.auditRepairs.length > 0) host.audit('audit-crash-repaired', { repairs: [...host.store.auditRepairs] });
   const corrupt = corruptAuditSeqs(host.store.audit(), host.store.auditSpine());
   if (corrupt.length > 0) host.audit('audit-corrupt-found', { seqs: corrupt.map(String) });
 }

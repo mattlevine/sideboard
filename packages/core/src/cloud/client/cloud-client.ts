@@ -23,7 +23,7 @@ import type { CloudClientState } from './client-state.js';
 export type { CloudClientEvent, CloudClientOptions, WebSocketLike } from './client-types.js';
 import { parseRelayJson, type CloudClientEvent, type CloudClientOptions, type WebSocketLike } from './client-types.js';
 
-type Waiter = { types: string[]; resolve: (msg: AppMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
+type Waiter = { op: string; types: string[]; resolve: (msg: AppMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
 type RelayWaiter = { type: string; resolve: (msg: Record<string, unknown>) => void; timer: ReturnType<typeof setTimeout> };
 
 export class CloudClientError extends Error {}
@@ -374,8 +374,11 @@ export class CloudClient {
       this.opts.onEvent?.({ kind: 'session-open', role: this.role ?? '', hold: this.hold });
       return;
     }
+    // The host names the request an error answers (`op`): with several requests in flight
+    // (an autoResume audit pull beside a Revoke's sync), only that one fails.
+    const op = message.type === 'error' && typeof message.op === 'string' ? message.op : null;
     for (const waiter of [...this.waiters]) {
-      if (waiter.types.includes(message.type) || message.type === 'error') {
+      if (waiter.types.includes(message.type) || (message.type === 'error' && (op === null || waiter.op === op))) {
         clearTimeout(waiter.timer);
         this.waiters = this.waiters.filter((w) => w !== waiter);
         if (message.type === 'error' && !waiter.types.includes('error')) waiter.reject(new HostRefusal(String(message.message)));
@@ -391,6 +394,7 @@ export class CloudClient {
     const frame = this.session.seal(message);
     return new Promise((resolve, reject) => {
       const waiter: Waiter = {
+        op: String(message.type),
         types: replyTypes,
         resolve,
         reject,

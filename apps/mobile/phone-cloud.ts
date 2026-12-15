@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ExpoCrypto from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
 import { setCloudRandom, generateSigningKeyPair } from '../../packages/core/src/cloud/keys';
 import { CloudClient, type WebSocketLike } from '../../packages/core/src/cloud/client/cloud-client';
 import { lockCloud, revokeSecret } from '../../packages/core/src/cloud/client/client-flows';
-import { acceptCloudEnrolled } from './phone-cloud-reply';
+import { acceptCloudEnrolled } from '../../packages/core/src/remote/phone-cloud-reply';
 import {
   emptyClientState,
   lockResultText,
@@ -15,7 +16,9 @@ import {
 /**
  * This phone as a client of the person's self-hosted cloud host
  * (docs/system/self-hosted-cloud.md §2.3, §2.7). The core client does the
- * work; this keeps its state in AsyncStorage (like the Mac pairings) and
+ * work; this keeps its state in AsyncStorage (like the Mac pairings), except
+ * the device's signing key, which is in the keychain (expo-secure-store): it
+ * signs Lock, revocations and approvals. This
  * offers the three things the phone does in S1: ask the owner Mac to add this
  * phone, show the information-only row before approval, and Lock my cloud.
  */
@@ -23,23 +26,50 @@ import {
 setCloudRandom((length) => ExpoCrypto.getRandomBytes(length));
 
 const KEY = 'sideboard.cloud-client';
+const SECRET_KEY = 'sideboard.cloud-client.device-secret';
+const SECRET_OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 const PHONE_CONTROL_PREFIX = '\u0000sb.phone\n';
 
 type Stored = { state: CloudClientState; deviceId: string | null; enrollPending: boolean; requestId: string | null };
 
 let cache: Stored = { state: emptyClientState(), deviceId: null, enrollPending: false, requestId: null };
 
+/** The secret half last written to the keychain. */
+let savedSecret: string | null = null;
+
 export async function hydratePhoneCloud(): Promise<void> {
   try {
     const raw = await AsyncStorage.getItem(KEY);
     if (raw) cache = { ...cache, ...(JSON.parse(raw) as Stored) };
+    const device = cache.state.device;
+    if (device?.secretKey) {
+      // An install from before the keychain: move the key there, then drop it from AsyncStorage.
+      persist();
+    } else if (device) {
+      savedSecret = await SecureStore.getItemAsync(SECRET_KEY, SECRET_OPTIONS);
+      // Without its secret half the key can sign nothing: start a new one (the phone is added again).
+      cache = { ...cache, state: { ...cache.state, device: savedSecret ? { ...device, secretKey: savedSecret } : null } };
+    }
   } catch {
     // First run, or unreadable: start empty.
   }
 }
 
+let writing: Promise<void> = Promise.resolve();
+
+/** The keychain first, then AsyncStorage without the secret, one write at a time. */
 function persist(): void {
-  void AsyncStorage.setItem(KEY, JSON.stringify(cache)).catch(() => undefined);
+  writing = writing
+    .then(async () => {
+      const secret = cache.state.device?.secretKey ?? null;
+      if (secret && secret !== savedSecret) {
+        await SecureStore.setItemAsync(SECRET_KEY, secret, SECRET_OPTIONS);
+        savedSecret = secret;
+      }
+      const device = cache.state.device ? { publicKey: cache.state.device.publicKey } : cache.state.device;
+      await AsyncStorage.setItem(KEY, JSON.stringify({ ...cache, state: { ...cache.state, device } }));
+    })
+    .catch(() => undefined);
 }
 
 const store: CloudClientStore = {
@@ -73,7 +103,7 @@ export function pendingCloudEnrollCommand(label = 'Phone'): { type: 'prompt'; te
 
 /**
  * The owner Mac answered. The pin is taken only from a sealed reply to this
- * phone's own pending request (phone-cloud-reply.ts). True when the message
+ * phone's own pending request (core remote/phone-cloud-reply.ts). True when the message
  * was a cloud one, taken or not.
  */
 export function applyCloudReply(control: Record<string, unknown>, sealed: boolean): boolean {
