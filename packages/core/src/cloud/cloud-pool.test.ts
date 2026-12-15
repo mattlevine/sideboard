@@ -161,7 +161,7 @@ describe('the workspace pool on Fly (S2b)', () => {
     expect(p.pool.mayRenewLease(stack.host.machines.byWorkspace(ids[0]!)!.machineId)).toBe(false);
   });
 
-  it('metered time is the sum of started intervals in Fly’s events, across a host restart and restore (S2 check 26, fake fly)', async () => {
+  it('metered time is the sum of started intervals in Fly’s events, in any order and from the month’s start (S2 check 26, partial: the arithmetic only; a host frozen and restored mid-run is not exercised)', async () => {
     const t = Date.UTC(2026, 11, 10, 12);
     const ev = (status: string, min: number) => ({ type: status, status, timestamp: t + min * 60_000 });
     // Run 10 minutes; the host was frozen for 4 of them, which events do not care about.
