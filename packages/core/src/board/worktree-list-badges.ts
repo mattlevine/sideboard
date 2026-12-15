@@ -161,9 +161,9 @@ function blockerNote(group: WorktreeListBadgeThread[]): string | undefined {
 /**
  * Sidebar / phone / board pills for where a checkout is on the path to merge.
  * Cowboy worktrees keep the separate cowboy badge. A closed PR stays unlabeled
- * unless `opts.closed` is set: the desktop left sidebar passes it, so a PR
- * closed without merging shows a muted Closed pill there. The phone leaves it
- * off, and the Board has no card for it (`classifyWorktreeColumn` is null).
+ * unless `opts.closed` is set: the desktop left sidebar and the phone list
+ * pass it, so a PR closed without merging shows a muted Closed pill there. The
+ * Board has no card for it (`classifyWorktreeColumn` is null).
  * A reopened PR (`OPEN` again) takes its normal pill.
  *
  * New is no pull request. Draft is your draft. Pending is your published PR

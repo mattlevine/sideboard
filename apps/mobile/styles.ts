@@ -231,6 +231,12 @@ export const styles = StyleSheet.create({
     borderColor: 'rgba(210, 168, 255, 0.55)',
     backgroundColor: 'rgba(210, 168, 255, 0.12)',
   },
+  // PR closed without merging. Muted, a faint red edge: not New (grey), not Merged (purple).
+  // Same mix as the desktop `.board-badge.is-closed` (err 28% into border, err 40% into muted).
+  prBadgeClosed: {
+    borderColor: '#674144',
+    backgroundColor: 'transparent',
+  },
   prBadgeText: { fontSize: 10, fontWeight: '600', letterSpacing: 0.2 },
   prBadgeTextNew: { color: palette.muted },
   prBadgeTextDraft: { color: '#9cdcfe' },
@@ -238,6 +244,7 @@ export const styles = StyleSheet.create({
   prBadgeTextPending: { color: '#e2b340' },
   prBadgeTextApproved: { color: '#8fd9a8' },
   prBadgeTextMerged: { color: '#d2a8ff' },
+  prBadgeTextClosed: { color: '#c08a8a' },
   glyphRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
   projectBlock: { marginTop: 12 },
   worktreeBlock: { marginLeft: 8, marginBottom: 4 },
