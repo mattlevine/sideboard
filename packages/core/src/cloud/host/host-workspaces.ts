@@ -81,7 +81,6 @@ export class HostWorkspaces {
     // S2d: the rows every snapshot carries, rebuilt from the retained journal, then kept with each append.
     for (const e of host.journal.all()) applyWorkspaceEntry(this.rows, e);
     host.workspace = {
-      // Registry, each workspace's own state, and the retained journal (host-rows.ts): retention never erases a row.
       rows: () => mergedRows(this.rows, host.machines.all(), this.live),
       archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
     };
@@ -107,8 +106,7 @@ export class HostWorkspaces {
   /** What one launch on this machine may have. Write-before-deliver for the taint; then the project's cloud-only keys. */
   private readonly mcpEnds = new Map<string, () => void>();
 
-  /** Each connected workspace's chats and asks as it reported them on connect (host-rows.ts). */
-  private readonly live = new Map<string, LiveState>();
+  private readonly live = new Map<string, LiveState>(); // each workspace's chats and asks, read when it connects (host-rows.ts)
 
   /** The host's view of every workspace row (workspace-rows.ts), the same reducer clients run. */
   readonly rows: Record<string, CloudRow> = {};
