@@ -1,4 +1,5 @@
-import type { ClientCaps, ClientMode } from '../channel.js';
+import type { AppMessage, ClientCaps, ClientMode } from '../channel.js';
+import { b64urlBytes, equalBytes } from '../encoding.js';
 import type { SecretSource } from './client-outbox.js';
 import type { OpDone, OutboxOp } from './client-state.js';
 import type { CloudClientStore } from './client-state.js';
@@ -56,4 +57,13 @@ export function parseRelayJson(data: unknown): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+export type Waiter = { op: string; types: string[]; resolve: (msg: AppMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
+export type RelayWaiter = { type: string; resolve: (msg: Record<string, unknown>) => void; timer: ReturnType<typeof setTimeout> };
+
+export function sameKey(a: string, b: string | undefined): boolean {
+  const left = b64urlBytes(a, 32);
+  const right = b64urlBytes(b, 32);
+  return Boolean(left && right && equalBytes(left, right));
 }

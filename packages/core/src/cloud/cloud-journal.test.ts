@@ -11,6 +11,7 @@ import { raiseCard, resolveCard } from './host/host-journal-ops.js';
 import { corruptAuditSeqs } from './host/host-audit-ops.js';
 import { auditBreakIndex, nextAuditEntry } from './audit-log.js';
 import { HostJournal, PAGE_BYTES } from './host/host-journal.js';
+import { CLOUD_BUSY } from '../relay/cloud-protocol.js';
 import { consentCard } from './testing/cards.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
@@ -251,6 +252,72 @@ describe('journal and reconnect order (§19.1 R1)', () => {
     expect(mac.state.auditBreak).toBeNull();
     expect(mac.state.auditTip?.seq).toBe(stack.host.auditHead!.seq);
   }, 20_000);
+
+  it('ends the session on a relay "busy" refusal instead of desyncing, and the refused push is applied once after resume (§5.1, review of #593)', async () => {
+    stack = await startCloudStack();
+    mitm = new MitmRelay(stack.relayUrl);
+    await mitm.start();
+    const { mac } = await approveAsOwner(stack, [], mitm.url);
+    // The relay's frame budget refuses the next client frame: it never reaches the host.
+    let refuseNext = false;
+    let refused = 0;
+    mitm.rules = [({ conn, dir, msg }) => {
+      if (refuseNext && dir === 'up' && msg.type === 'cloud_frame') {
+        refuseNext = false;
+        refused += 1;
+        conn.send('down', JSON.stringify({ type: 'error', message: CLOUD_BUSY }));
+        return 'drop';
+      }
+    }];
+    refuseNext = true;
+    const started = Date.now();
+    const value = canary();
+    const result = await pushSecrets(mac, [{ id: 'env:/repo:BUSY', project: '/repo', name: 'BUSY', kind: 'env', version: 1, value, cloudOnly: true }]).catch((e: unknown) => e);
+    expect(refused).toBe(1);
+    // Failed fast with the reason, not a timeout, and the desynced session is gone.
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(JSON.stringify(result instanceof Error ? result.message : result)).toMatch(/cloud host busy/);
+    expect(mac.role).toBeNull();
+    expect(stack.host.store.vault().items.some((i) => i.name === 'BUSY')).toBe(false);
+    // Resume: a new channel and handshake, then the outbox replays the push by its opId.
+    await mac.resume();
+    expect(mac.role).not.toBeNull();
+    expect(stack.host.store.vault().items.filter((i) => i.name === 'BUSY').map((i) => i.value)).toEqual([value]);
+    await mac.resume();
+    expect(stack.host.store.vault().items.filter((i) => i.name === 'BUSY')).toHaveLength(1);
+  });
+
+  it('puts every audit entry, the audit-continue checkpoint included, on disk before any frame naming it is sent (review of #594, follow-up)', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    await mac.continueAudit();
+    const spineFile = join(stack.dataDir, 'audit-spine.jsonl');
+    const link = (stack.host as unknown as { link: { send: (m: Record<string, unknown>) => void } }).link;
+    const send = link.send.bind(link);
+    let frames = 0;
+    const early: number[] = [];
+    link.send = (m) => {
+      if (m.type === 'cloud_frame') {
+        frames += 1;
+        const onDisk = Number(readFileSync(spineFile, 'utf8').trim().split('\n').at(-1)!.split(' ')[0]);
+        if (onDisk !== stack.host.auditHead!.seq) early.push(stack.host.auditHead!.seq);
+      }
+      send(m);
+    };
+    // A host-side edit, then "Continue anyway": the host appends audit-continue and answers with it in one step.
+    const file = join(stack.dataDir, 'audit.jsonl');
+    const lines = readFileSync(file, 'utf8').trim().split('\n');
+    const e = JSON.parse(lines[1]!) as { data: Record<string, unknown> };
+    e.data = { ...e.data, altered: true };
+    lines[1] = JSON.stringify(e);
+    writeFileSync(file, `${lines.join('\n')}\n`);
+    expect((await mac.continueAudit()).brk).toMatchObject({ reason: 'corrupt' });
+    const checkpoint = await continueAfterAuditBreak(mac);
+    expect(stack.host.store.audit().find((x) => x.seq === checkpoint.seq)?.event).toBe('audit-continue');
+    expect(readFileSync(spineFile, 'utf8')).toContain(`${checkpoint.seq} ${checkpoint.hash}`);
+    expect(frames).toBeGreaterThan(0);
+    expect(early).toEqual([]);
+  });
 
   it('reports audit-corrupt even when an edited body is made to look like this device’s audit-continue (review of #594, finding 2) (check 27)', async () => {
     stack = await startCloudStack();

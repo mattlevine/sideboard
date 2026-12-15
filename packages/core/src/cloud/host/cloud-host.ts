@@ -233,6 +233,7 @@ export class CloudHost implements HostOpContext {
   }
 
   sendFrame(channel: string, frame: string): void {
+    this.store.flushAudit(); // no frame may name an audit entry (a checkpoint) not yet on disk; no-op when none pending
     this.link?.send({ type: 'cloud_frame', channel, frame });
   }
 

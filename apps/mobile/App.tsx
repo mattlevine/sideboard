@@ -734,8 +734,9 @@ export default function App() {
         setScreen('agents');
         link.send(phoneCommand({ op: 'list' }));
       }
-      const enroll = pendingCloudEnrollCommand();
-      if (enroll) link.send(enroll);
+      void pendingCloudEnrollCommand().then((enroll) => {
+        if (enroll) link.send(enroll);
+      });
       return;
     }
     if (msg.type === 'assistant' || msg.type === 'ask_user') {

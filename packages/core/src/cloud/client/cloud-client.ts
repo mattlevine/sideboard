@@ -1,5 +1,4 @@
-import { b64urlBytes, equalBytes } from '../encoding.js';
-import { generateSigningKeyPair, pairingCode, type SigningKeyPair } from '../keys.js';
+import { generateSigningKeyPair, isPublicKey, pairingCode, type SigningKeyPair } from '../keys.js';
 import { CloudClientSession, type AppMessage, type ClientCaps, type ClientMode, type HostFeatures } from '../channel.js';
 import { KNOWN_LOG_KINDS, mergeLogs, parseLogEntry, signLogEntry, type LogEntry, type LogTarget } from '../revocation-log.js';
 import { APPROVAL_KINDS } from '../approvals.js';
@@ -21,21 +20,15 @@ import type { CloudClientState } from './client-state.js';
  */
 
 export type { CloudClientEvent, CloudClientOptions, WebSocketLike } from './client-types.js';
-import { parseRelayJson, type CloudClientEvent, type CloudClientOptions, type WebSocketLike } from './client-types.js';
+import { parseRelayJson, sameKey, type CloudClientEvent, type CloudClientOptions, type RelayWaiter, type Waiter, type WebSocketLike } from './client-types.js';
+import { CLOUD_BUSY } from '../../relay/cloud-protocol.js';
 
-type Waiter = { op: string; types: string[]; resolve: (msg: AppMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
-type RelayWaiter = { type: string; resolve: (msg: Record<string, unknown>) => void; timer: ReturnType<typeof setTimeout> };
 
 export class CloudClientError extends Error {}
+export const BUSY_PAUSE_MS = 1000; // after a "busy" refusal, before resuming
 
 /** §19.1 R6: what this client library speaks. */
 export const CLIENT_CAPS: ClientCaps = { proto: 1, ops: ['push', 'approval'], approvalKinds: [...APPROVAL_KINDS], logKinds: [...KNOWN_LOG_KINDS], journal: 1 };
-
-function sameKey(a: string, b: string | undefined): boolean {
-  const left = b64urlBytes(a, 32);
-  const right = b64urlBytes(b, 32);
-  return Boolean(left && right && equalBytes(left, right));
-}
 
 export class CloudClient {
   private ws: WebSocketLike | null = null;
@@ -179,7 +172,7 @@ export class CloudClient {
 
   private onRelay(msg: Record<string, unknown>): void {
     for (const waiter of [...this.relayWaiters]) {
-      if (waiter.type === msg.type || (msg.type === 'error' && waiter.type !== 'cloud_attached')) {
+      if (waiter.type === msg.type || (msg.type === 'error' && msg.message !== CLOUD_BUSY && waiter.type !== 'cloud_attached')) {
         clearTimeout(waiter.timer);
         this.relayWaiters = this.relayWaiters.filter((w) => w !== waiter);
         waiter.resolve(msg);
@@ -208,7 +201,16 @@ export class CloudClient {
       case 'cloud_frame':
         if (typeof msg.frame === 'string') this.onFrame(msg.frame);
         return;
+      case 'error':
+        if (msg.message === CLOUD_BUSY) this.onBusy();
+        return;
     }
+  }
+
+  /** §5.1: a refused frame never reached the host, so this session's counters disagree. Leave it (waiters fail "cloud host busy", retryable); with autoResume, resume after a pause (outbox replays by opId). */
+  private onBusy(): void {
+    this.abandon('cloud host busy');
+    if (this.opts.autoResume) setTimeout(() => void this.resume().catch((err) => this.note('resume-failed', { reason: err instanceof Error ? err.message : String(err) })), BUSY_PAUSE_MS);
   }
 
   private endSession(reason: string): void {
@@ -311,7 +313,7 @@ export class CloudClient {
       if (step.kind === 'send') this.sendRelay({ type: 'cloud_frame', frame: step.frame });
       else if (step.kind === 'refused-host-key') {
         const execCode = this.opts.execKey ? pairingCode(this.opts.execKey) : 'none';
-        const relayCode = b64urlBytes(step.hostKey, 32) ? pairingCode(step.hostKey) : 'invalid key';
+        const relayCode = isPublicKey(step.hostKey) ? pairingCode(step.hostKey) : 'invalid key';
         this.note('host-key-mismatch', { relayCode, execCode, mode: this.mode });
         this.opts.onEvent?.({ kind: 'host-key-mismatch', relayKey: step.hostKey, relayCode, execCode });
         this.endSession('host key mismatch');
@@ -327,10 +329,7 @@ export class CloudClient {
         }
       } else if (step.kind === 'close') {
         // A dropped or reordered frame: leave this channel, so the next session starts on a new one.
-        this.note('session-closed', { reason: step.reason });
-        this.sendRelay({ type: 'cloud_detach' });
-        this.attached = false;
-        this.endSession(step.reason);
+        this.abandon(step.reason);
       } else this.onApp(step.message);
     }
   }

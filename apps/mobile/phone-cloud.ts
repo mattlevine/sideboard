@@ -37,30 +37,58 @@ let cache: Stored = { state: emptyClientState(), deviceId: null, enrollPending: 
 /** The secret half last written to the keychain. */
 let savedSecret: string | null = null;
 
-export async function hydratePhoneCloud(): Promise<void> {
-  try {
-    const raw = await AsyncStorage.getItem(KEY);
-    if (raw) cache = { ...cache, ...(JSON.parse(raw) as Stored) };
-    const device = cache.state.device;
-    if (device?.secretKey) {
-      // An install from before the keychain: move the key there, then drop it from AsyncStorage.
-      persist();
-    } else if (device) {
-      savedSecret = await SecureStore.getItemAsync(SECRET_KEY, SECRET_OPTIONS);
-      // Without its secret half the key can sign nothing: start a new one (the phone is added again).
-      cache = { ...cache, state: { ...cache.state, device: savedSecret ? { ...device, secretKey: savedSecret } : null } };
-    }
-  } catch {
-    // First run, or unreadable: start empty.
-  }
+/**
+ * Set when this phone could not read its stored cloud state or key (a
+ * keychain or storage error, not a missing key). Shown to the person; while
+ * set, the phone neither signs nor makes a new key, so a transient error
+ * never replaces the key its cloud host knows.
+ */
+let readError: string | null = null;
+
+export function phoneCloudReadError(): string | null {
+  return readError;
 }
 
-let writing: Promise<void> = Promise.resolve();
+export async function hydratePhoneCloud(): Promise<void> {
+  readError = null;
+  let raw: string | null;
+  try {
+    raw = await AsyncStorage.getItem(KEY);
+  } catch {
+    readError = 'This phone could not read its cloud settings. Close and reopen the app to try again.';
+    return;
+  }
+  try {
+    if (raw) cache = { ...cache, ...(JSON.parse(raw) as Stored) };
+  } catch {
+    // Unparseable: start empty.
+  }
+  const device = cache.state.device;
+  if (device?.secretKey) {
+    // An install from before the keychain: move the key there, then drop it from AsyncStorage.
+    void persist();
+    return;
+  }
+  if (!device) return;
+  let secret: string | null;
+  try {
+    secret = await SecureStore.getItemAsync(SECRET_KEY, SECRET_OPTIONS);
+  } catch {
+    // A read error is not a missing key: keep the device and say so.
+    readError = 'This phone could not read its cloud key from the keychain. Unlock the phone, then close and reopen the app.';
+    return;
+  }
+  savedSecret = secret;
+  // Only a key the keychain confirms is gone resets the device (the phone is added again).
+  cache = { ...cache, state: { ...cache.state, device: secret ? { ...device, secretKey: secret } : null } };
+}
 
-/** The keychain first, then AsyncStorage without the secret, one write at a time. */
-function persist(): void {
-  writing = writing
-    .then(async () => {
+let writing: Promise<boolean> = Promise.resolve(true);
+
+/** The keychain first, then AsyncStorage without the secret, one write at a time. True once both are saved. */
+function persist(): Promise<boolean> {
+  writing = writing.then(async () => {
+    try {
       const secret = cache.state.device?.secretKey ?? null;
       if (secret && secret !== savedSecret) {
         await SecureStore.setItemAsync(SECRET_KEY, secret, SECRET_OPTIONS);
@@ -68,8 +96,12 @@ function persist(): void {
       }
       const device = cache.state.device ? { publicKey: cache.state.device.publicKey } : cache.state.device;
       await AsyncStorage.setItem(KEY, JSON.stringify({ ...cache, state: { ...cache.state, device } }));
-    })
-    .catch(() => undefined);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  return writing;
 }
 
 const store: CloudClientStore = {
@@ -77,7 +109,7 @@ const store: CloudClientStore = {
   load: () => ({ ...emptyClientState(), ...(JSON.parse(JSON.stringify(cache.state)) as CloudClientState) }),
   save: (state) => {
     cache = { ...cache, state: JSON.parse(JSON.stringify(state)) as CloudClientState };
-    persist();
+    void persist();
   },
 };
 
@@ -90,13 +122,18 @@ export function requestCloudEnroll(): void {
   const bytes = ExpoCrypto.getRandomBytes(16);
   const requestId = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   cache = { ...cache, enrollPending: true, requestId };
-  persist();
+  void persist();
 }
 
-/** The control message for the Mac, or null when nothing is pending. */
-export function pendingCloudEnrollCommand(label = 'Phone'): { type: 'prompt'; text: string } | null {
-  if (!cache.enrollPending) return null;
+/**
+ * The control message for the Mac, or null when nothing is pending. A new key
+ * goes to the Mac only once the phone has saved it (keychain and state), so
+ * the Mac never enrolls a key this phone could lose.
+ */
+export async function pendingCloudEnrollCommand(label = 'Phone'): Promise<{ type: 'prompt'; text: string } | null> {
+  if (!cache.enrollPending || readError) return null;
   if (!cache.state.device) store.save({ ...cache.state, device: generateSigningKeyPair() });
+  if (!(await persist())) return null;
   const payload = { op: 'cloud-enroll', publicKey: cache.state.device!.publicKey, label, requestId: cache.requestId };
   return { type: 'prompt', text: PHONE_CONTROL_PREFIX + JSON.stringify(payload) };
 }
@@ -115,7 +152,7 @@ export function applyCloudReply(control: Record<string, unknown>, sealed: boolea
   );
   if (!next) return true;
   cache = { ...cache, deviceId: next.deviceId, enrollPending: false, requestId: null, state: { ...cache.state, pinnedHostKey: next.pinnedHostKey, bootstrapKey: next.bootstrapKey } };
-  persist();
+  void persist();
   return true;
 }
 
@@ -146,6 +183,7 @@ export function listPhoneCloud(relayUrl: string, sessionTokens: string[]): Promi
 }
 
 function phoneClient(relayUrl: string, sessionTokens: string[]): CloudClient {
+  if (readError) throw new Error(readError);
   if (!cache.deviceId) throw new Error('This phone is not on your cloud host yet.');
   return new CloudClient({
     relayUrl,

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { WAITING_FOR_APPROVAL_TEXT } from '../../packages/core/src/cloud/client/approval-view';
-import { closePhoneCloud, hydratePhoneCloud, listPhoneCloud, lockFromPhone, openPhoneCloud, phoneCloudEnrolledFor, requestCloudEnroll, revokeFromPhone, type PhoneCloudRow } from './phone-cloud';
+import { closePhoneCloud, hydratePhoneCloud, listPhoneCloud, lockFromPhone, openPhoneCloud, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeFromPhone, type PhoneCloudRow } from './phone-cloud';
 import { styles } from './styles';
 
 /**
@@ -23,7 +23,11 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
   useEffect(() => {
     let live = true;
     void hydratePhoneCloud()
-      .then(() => listPhoneCloud(relayUrl, sessionTokens))
+      .then(() => {
+        const error = phoneCloudReadError();
+        if (error && live) setLines([error]);
+        return listPhoneCloud(relayUrl, sessionTokens);
+      })
       .then((next) => {
         if (!live) return;
         setRows(next);
