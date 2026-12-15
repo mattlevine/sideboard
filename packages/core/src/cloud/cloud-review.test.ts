@@ -117,10 +117,34 @@ describe('S1b review fixes', () => {
     expect(stack.host.binding).not.toBe('bound');
     expect(stack.host.ledger.entries.some((e) => e.kind === 'owner-final')).toBe(false);
     // Once the relay holds exactly that entry, the same client is admitted.
-    await mac.flushOutbox().catch(() => []);
     mac.state.outbox = [bound];
-    await mac.flushOutbox();
-    await until(() => stack.host.binding === 'bound', 10_000, 'bound from the relay copy'); // a host restart and relay merge; 3 s flaked under a full parallel run
+    // Right after the refusal: the relay's `cloud_closed` may still be on its way (see the next test).
+    expect(await mac.flushOutbox()).toEqual([bound.id]);
+    await until(() => stack.host.binding === 'bound', 3000, 'bound from the relay copy');
+  });
+
+  it('a log entry flushed right after a refused handshake reaches the relay, even before the relay’s cloud_closed arrives', async () => {
+    stack = await startCloudStack();
+    // Hold every cloud_closed to the client for 300 ms: the race the full parallel run hit now and then.
+    mitm = new MitmRelay(stack.relayUrl);
+    await mitm.start();
+    mitm.rules = [({ dir, msg, conn, text }) => {
+      if (dir === 'down' && msg.type === 'cloud_closed') {
+        setTimeout(() => conn.send('down', text), 300);
+        return 'drop';
+      }
+    }];
+    const mac = stack.client({ mode: 'enrolled', via: mitm.url });
+    const bound = signOwnerBound({ ownerSecretKey: mac.device.secretKey, ownerSecret: stack.ownerSecret, host: stack.execKey(), counter: 1, time: 1 });
+    mac.state.log = [bound];
+    mac.state.pinnedHostKey = stack.execKey();
+    await mac.connect();
+    await expect(mac.openSession()).rejects.toThrow('waiting for approval');
+    expect(mac.attached).toBe(true); // the relay already dropped the channel; this client does not know yet
+    mac.state.outbox = [bound];
+    expect(await mac.flushOutbox()).toEqual([bound.id]);
+    await until(() => stack.host.binding === 'bound', 3000, 'bound from the relay copy');
+    mac.close();
   });
 
   it('reapplies a persisted lock and revoke at boot after a crash before their effects (finding 3)', async () => {
