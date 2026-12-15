@@ -31,7 +31,7 @@ import {
   vanishedLiveThreadIds,
   withoutLiveThreads,
 } from './lib/thread-refresh';
-import { newOpenPrSyncIds, openPrWorktreesFromKey } from './lib/follow-thread-pr';
+import { PR_SYNC_INTERVAL_MS, PrStateSync } from './lib/pr-state-sync';
 import { useTicketBlockerSync } from './lib/ticket-blocker-sync';
 import { projectReviewLabelsFromSettings } from './lib/project-review-labels';
 import { isAgentDoneSound, playAgentDoneSound } from './lib/agent-done-sound';
@@ -108,7 +108,6 @@ export function App() {
   const archivedRef = useRef<Thread[]>([]);
   const archivedHydratedRef = useRef(false);
   const settingsOpenRef = useRef(false);
-  const seenOpenPrWorktrees = useRef(new Set<string>());
   // Do not copy state back onto these refs each render: an urgent
   // setSelectedId can re-render before startTransition commits and restore
   // the pre-refresh lists so a following refreshThread reapplies onto stale data.
@@ -717,66 +716,33 @@ export function App() {
     };
   }, [refresh, refreshThread, livePaintStore]);
 
-  // Conductor-style: lightly follow open PRs so external merges purple + auto-archive.
-  const openPrSyncKey = useMemo(() => {
-    return threads
-      .filter(
-        (t) =>
-          !isGlobalThread(t) &&
-          Boolean(t.prUrl?.trim()) &&
-          (t.prState ?? '').toUpperCase() !== 'MERGED' &&
-          (t.prState ?? '').toUpperCase() !== 'CLOSED',
-      )
-      .map((t) => `${t.id}:${(t.worktreePath || '').replace(/\/$/, '')}`)
-      .sort()
-      .join('|');
-  }, [threads]);
-
+  // Follow open PRs (external merges purple + auto-archive) and closed ones (a
+  // reopened PR leaves Closed and returns to the Board). See lib/pr-state-sync.
+  const prSync = useRef<PrStateSync | null>(null);
+  prSync.current ??= new PrStateSync({
+    getPrMeta: (id) => window.sideboard.getPrMeta(id),
+    isHidden: () => document.visibilityState === 'hidden',
+  });
   useEffect(() => {
-    if (!openPrSyncKey) {
-      // No open PRs — forget every worktree so a PR that reappears on the
-      // same path is treated as new instead of waiting for the 60s pass.
-      seenOpenPrWorktrees.current.clear();
-      return;
-    }
-    let cancelled = false;
-    let running = false;
-
-    async function syncOpenPrStates(mode: 'new' | 'all') {
-      if (cancelled || running) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      const ids =
-        mode === 'new'
-          ? newOpenPrSyncIds(openPrSyncKey, seenOpenPrWorktrees.current)
-          : openPrWorktreesFromKey(openPrSyncKey).map((row) => row.id);
-      if (ids.length === 0) return;
-      running = true;
-      try {
-        for (const id of ids) {
-          if (cancelled) break;
-          try {
-            await window.sideboard.getPrMeta(id);
-          } catch {
-            // ignore per-thread failures (offline / no PR)
-          }
-        }
-      } finally {
-        running = false;
-      }
-    }
-
-    void syncOpenPrStates('new');
-    const onVis = () => {
-      if (document.visibilityState === 'visible') void syncOpenPrStates('all');
+    void prSync.current!.setThreads(threads.filter((t) => !isGlobalThread(t)));
+  }, [threads]);
+  useEffect(() => {
+    const sync = prSync.current!;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void sync.syncAll();
     };
-    document.addEventListener('visibilitychange', onVis);
-    const interval = window.setInterval(() => void syncOpenPrStates('all'), 60_000);
+    const onFocus = () => void sync.syncAll();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    const timers = (['open', 'closed'] as const).map((kind) =>
+      window.setInterval(() => void sync.sync(kind, 'all'), PR_SYNC_INTERVAL_MS[kind]),
+    );
     return () => {
-      cancelled = true;
-      document.removeEventListener('visibilitychange', onVis);
-      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+      timers.forEach((id) => window.clearInterval(id));
     };
-  }, [openPrSyncKey]);
+  }, []);
 
   useTicketBlockerSync(threads);
 
@@ -1292,7 +1258,10 @@ export function App() {
           onOwnershipChange={onWorktreeOwnershipChange}
           githubLogin={githubLogin}
           projectReviewLabels={projectReviewLabels}
-          onRefresh={() => void refresh()}
+          onRefresh={() => {
+            void refresh();
+            void prSync.current?.syncAll();
+          }}
           onAddToBoard={() =>
             openCreate(repoPath || undefined, 'quick', { stayOnBoard: true })
           }

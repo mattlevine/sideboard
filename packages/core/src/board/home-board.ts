@@ -13,7 +13,8 @@ import { phoneArtifactAckText, phoneSchemaSubmitText } from '../remote/phone-out
 import { personNeedsYouBlock, threadCardBlockFields, worktreeBoardStatus } from './agent-block-view.js';
 import { issueBlockedByIds } from './issue-blocked-view.js';
 import { orchestratorErrorNeedsYou } from './needs-you-orchestrator.js';
-import { isApprovedOpenPr, isMergedPrState, isOpenPrState } from './pr-state.js';
+import { classifyThreadColumn, classifyWorktreeColumn } from './board-column.js';
+import { isClosedUnmergedGroup, isMergedPrState, isOpenPrState } from './pr-state.js';
 import {
   DEFAULT_BOARD_OWNERSHIP,
   classifyWorktreeOwnership,
@@ -129,24 +130,7 @@ export type HomeBoardLoaded = HomeBoardRemoteData & {
   pins: BoardPin[];
 };
 
-export { isMergedPrState, isOpenPrState };
-
-/**
- * Derived Home column. Path is PR state — not archive or live agent activity.
- * Archived chats leave the board (Settings → History). Queued/running stay on
- * the card (status icon) and the fleet bar.
- * Priority: merged → approved (open, not a draft) → open PR → draft PR → no PR.
- */
-export function classifyThreadColumn(
-  thread: Pick<Thread, 'prUrl' | 'prState' | 'prIsDraft' | 'prReviewDecision'>,
-): BoardColumnId {
-  if (isMergedPrState(thread.prUrl, thread.prState)) return 'done';
-  if (isApprovedOpenPr(thread)) return 'approved';
-  if (isOpenPrState(thread.prUrl, thread.prState)) {
-    return thread.prIsDraft ? 'draft' : 'review';
-  }
-  return 'new';
-}
+export { isClosedUnmergedGroup, isMergedPrState, isOpenPrState };
 
 /** How worktree rows/cards are ordered. Default `created` stays put while agents run. */
 export type WorktreeSortMode = 'created' | 'name' | 'activity';
@@ -252,20 +236,7 @@ export {
   type WorktreeOwnership,
 };
 
-/** Column for a worktree: merged → Merged, approved open PR → Approved, other open PR → Review, draft → Draft. */
-export function classifyWorktreeColumn(
-  group: Array<Pick<Thread, 'prUrl' | 'prState' | 'prIsDraft' | 'prReviewDecision'>>,
-): BoardColumnId {
-  if (group.some((t) => isMergedPrState(t.prUrl, t.prState))) return 'done';
-  if (group.some((t) => isApprovedOpenPr(t))) return 'approved';
-  if (group.some((t) => isOpenPrState(t.prUrl, t.prState) && !t.prIsDraft)) {
-    return 'review';
-  }
-  if (group.some((t) => isOpenPrState(t.prUrl, t.prState) && t.prIsDraft)) {
-    return 'draft';
-  }
-  return 'new';
-}
+export { classifyThreadColumn, classifyWorktreeColumn };
 
 export {
   classifyWorktreeListBadges,
@@ -1317,7 +1288,7 @@ export function assembleHomeBoard(input: {
     if (!group.some((t) => threadMatchesKind(t, kind))) continue;
     if (!worktreeMatchesOwnership(group, ownership, viewerLogin)) continue;
     const col = classifyWorktreeColumn(group);
-    if (col === 'backlog') continue;
+    if (!col || col === 'backlog') continue;
     const primary = group[0]!;
     if (!inWorkspace(primary.repoPath, repo)) continue;
     const hay = group.map((t) => threadSearchText(t, wsName(t.repoPath))).join(' ');

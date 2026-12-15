@@ -105,6 +105,7 @@ export function GlobalBoard({
       approved: [] as Thread[][], done: [] as Thread[][],
     };
     for (const group of worktrees) {
+      // null: PR closed without merging. Off the board; the sidebar labels it Closed.
       const col = classifyWorktreeColumn(group);
       if (col === 'new' || col === 'draft' || col === 'review' || col === 'approved' || col === 'done') {
         map[col].push(group);
@@ -125,7 +126,8 @@ export function GlobalBoard({
   // Assistant sign-ins and MCP Reconnects sit above the inbox (NeedsYouList) and count here like the sidebar badge.
   const needsYouCount = needsYouRows.length + reviewRows.length + useNeedsYouSignInCount();
 
-  const worktreeCount = worktrees.length;
+  // Cards on the board, so a closed-unmerged workspace (in no column) is not counted.
+  const worktreeCount = Object.values(byColumn).reduce((n, groups) => n + groups.length, 0);
   const hasBoardContent = allWorktrees.length > 0;
 
   function shownFor(col: BoardColumnId): number {

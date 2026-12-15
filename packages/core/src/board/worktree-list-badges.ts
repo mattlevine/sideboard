@@ -1,6 +1,11 @@
 import { classifyPrMergeIssue, mergeStateSuggestsCheckFailure } from '../git/pr-gates.js';
 import type { Thread } from '../types/thread.js';
-import { isApprovedOpenPr, isMergedPrState, isOpenPrState } from './pr-state.js';
+import {
+  isApprovedOpenPr,
+  isClosedUnmergedGroup,
+  isMergedPrState,
+  isOpenPrState,
+} from './pr-state.js';
 import {
   classifyWorktreeOwnership,
   normalizeViewerLogin,
@@ -12,7 +17,8 @@ export type WorktreeListBadgeId =
   | 'pending'
   | 'review'
   | 'approved'
-  | 'merged';
+  | 'merged'
+  | 'closed';
 
 export type WorktreeListBadge = {
   id: WorktreeListBadgeId;
@@ -94,14 +100,6 @@ function groupPrLabels(group: Array<Pick<Thread, 'prLabels'>>): string[] {
   return out;
 }
 
-function isClosedPrState(
-  prUrl: string | null | undefined,
-  prState: string | null | undefined,
-): boolean {
-  if (!prUrl?.trim()) return false;
-  return (prState ?? '').trim().toUpperCase() === 'CLOSED';
-}
-
 function listBadge(
   id: WorktreeListBadgeId,
   title: string,
@@ -162,7 +160,11 @@ function blockerNote(group: WorktreeListBadgeThread[]): string | undefined {
 
 /**
  * Sidebar / phone / board pills for where a checkout is on the path to merge.
- * Cowboy worktrees keep the separate cowboy badge. A closed PR stays unlabeled.
+ * Cowboy worktrees keep the separate cowboy badge. A closed PR stays unlabeled
+ * unless `opts.closed` is set: the desktop left sidebar passes it, so a PR
+ * closed without merging shows a muted Closed pill there. The phone leaves it
+ * off, and the Board has no card for it (`classifyWorktreeColumn` is null).
+ * A reopened PR (`OPEN` again) takes its normal pill.
  *
  * New is no pull request. Draft is your draft. Pending is your published PR
  * waiting for review. Review is someone else's open PR, including their drafts.
@@ -179,6 +181,7 @@ export function classifyWorktreeListBadges(
   group: WorktreeListBadgeThread[],
   viewerLogin = '',
   reviewLabel = '',
+  opts: { closed?: boolean } = {},
 ): WorktreeListBadge[] {
   if (group.length === 0 || group.some((t) => t.cowboy)) return [];
 
@@ -190,11 +193,11 @@ export function classifyWorktreeListBadges(
     return [listBadge('approved', 'Approved, not merged', note)];
   }
 
-  const open = group.filter((t) => isOpenPrState(t.prUrl, t.prState));
-  if (open.length === 0) {
-    if (group.some((t) => isClosedPrState(t.prUrl, t.prState))) return [];
-    return [listBadge('new', 'No pull request')];
+  if (isClosedUnmergedGroup(group)) {
+    return opts.closed ? [listBadge('closed', 'Closed without merging')] : [];
   }
+  const open = group.filter((t) => isOpenPrState(t.prUrl, t.prState));
+  if (open.length === 0) return [listBadge('new', 'No pull request')];
 
   const ownership = classifyWorktreeOwnership(group, viewerLogin);
   if (ownership === 'reviewing') {

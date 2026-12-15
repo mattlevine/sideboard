@@ -661,7 +661,8 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
           chats: group.map(summarize),
           ...(tags.length > 0 ? { tags } : {}),
           ...(blockedBy.length > 0 ? { blockedBy } : {}),
-          ...(badge ? { badge: { id: badge.id, label: badge.label, title: badge.title, ...(badge.conflict ? { conflict: true } : {}) } } : {}),
+          // Closed is a desktop-sidebar pill (`{ closed: true }`); the phone is not passed it.
+          ...(badge && badge.id !== 'closed' ? { badge: { id: badge.id, label: badge.label, title: badge.title, ...(badge.conflict ? { conflict: true } : {}) } } : {}),
         };
       }),
     }));

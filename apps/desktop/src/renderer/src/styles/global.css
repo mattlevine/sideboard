@@ -12259,6 +12259,14 @@ body:has(.update-banner) .team-toast-stack {
   color: #d2a8ff;
 }
 
+/* Left sidebar only: a PR closed without merging. Muted, a faint red edge so it
+   reads as an end state, not New (plain grey) and not Merged (purple). */
+.board-badge.is-closed {
+  border-color: color-mix(in srgb, var(--err) 28%, var(--border));
+  background: transparent;
+  color: color-mix(in srgb, var(--err) 40%, var(--muted));
+}
+
 .board-badge.has-conflict {
   position: relative;
 }
