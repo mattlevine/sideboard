@@ -35,7 +35,13 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
       row.chats[c.chatId] = chat;
     }
     for (const a of state?.asks ?? []) {
-      if (row.asks[a.askId]) continue;
+      // The journal's word on a question wins (its answer is newer than this read); the read fills what retention dropped.
+      const have = row.asks[a.askId];
+      if (have) {
+        if (!have.header) Object.assign(have, { header: a.header, options: a.options, chatId: have.chatId || a.chatId, at: a.at });
+        if (!have.resolvedBy && a.state === 'answered') Object.assign(have, { resolvedBy: a.by ?? 'unknown', answer: a.answer ?? null, resolvedAt: a.answeredAt ?? null });
+        continue;
+      }
       const ask: CloudAskView = { askId: a.askId, chatId: a.chatId, header: a.header, options: a.options, resolvedBy: a.state === 'answered' ? (a.by ?? 'unknown') : null, answer: a.state === 'answered' ? (a.answer ?? null) : null, at: a.at, resolvedAt: a.answeredAt ?? null };
       row.asks[a.askId] = ask;
     }

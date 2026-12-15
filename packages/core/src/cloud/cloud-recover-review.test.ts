@@ -1,4 +1,6 @@
-import { readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readRelayEvidence } from './cli/evidence.js';
 import { bundlePath, recover, type RecoverStep } from './cli/recover.js';
@@ -176,5 +178,62 @@ describe('S2d review: recovery', { timeout: 180_000 }, () => {
     const me = new MacClientStore(stack.dir).load().device!.publicKey;
     const { enrolledWithoutCheckpoint } = await import('./cli/recover-evidence.js');
     expect(enrolledWithoutCheckpoint(log, { host: lost.oldKey, bootstrapKey: null, me, collected: [phone.publicKey] })).toEqual([]);
+  });
+  it('follow-up 2. a workspaces app in another org or network is never touched: no host deleted, no token revoked', async () => {
+    stack = await startCliStack({ workspaceHosts: true });
+    await lostHost(stack);
+    const wsApp = stack.fly.apps.get(WS_APP)!;
+    Object.assign(wsApp, { org: 'someone-elses-org', network: 'someone-elses-net' });
+    updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), flyToken: undefined } }), stack.dir);
+    const tokens = stack.tokens.rows.filter((r) => r.app === WS_APP && !r.revoked).map((r) => r.id);
+    const { running } = await recoverWithApproval();
+    await expect(running).rejects.toThrow(/not this stack’s/);
+    expect(stack.fly.apps.has('matt-host')).toBe(true);
+    for (const id of tokens) expect(stack.tokens.rows.find((r) => r.id === id)!.revoked).toBe(false);
+  });
+
+  it('follow-up 4. an old volume that exists but cannot be read makes the result unavailable: nothing is adopted automatically', async () => {
+    stack = await startCliStack({ workspaceHosts: true });
+    const lost = await lostHost(stack);
+    // The old host machine is stopped: its volume is still there, but nothing reads it.
+    for (const m of stack.fly.apps.get('matt-host')!.machines) m.state = 'stopped';
+    const { running } = await recoverWithApproval();
+    const result = await running;
+    expect(result.verification).toMatchObject({ result: 'unavailable', volumeUnreadable: expect.stringMatching(/not running/) });
+    expect(result.adopted).toEqual([]);
+    expect(result.quarantined).toContain(lost.machineId);
+  });
+
+  it('follow-up 7. a bundle changed after it was written stops the recovery before it acts on it', async () => {
+    stack = await startCliStack({ workspaceHosts: true });
+    const lost = await lostHost(stack);
+    const first = await recoverWithApproval({}, false);
+    expect(await first.running).toMatchObject({ approved: false });
+    // Someone edits the evidence: the planted machine "joins" the inventory.
+    const path = bundlePath(stack.dir, lost.oldDevice);
+    const bundle = JSON.parse(readFileSync(path, 'utf8'));
+    bundle.verification.inventory.push({ workspaceId: 'ws_plantedplanted', opId: null, machines: [lost.plantedId] });
+    writeFileSync(path, `${JSON.stringify(bundle, null, 2)}\n`);
+    agents.push(await approveNewHost(stack));
+    const second = await recoverWithApproval({}, false);
+    await expect(second.running).rejects.toThrow(/changed after it was written/);
+    expect(stack.hosts.at(-1)!.host.machines.all()).toEqual([]);
+  });
+
+  it('follow-up 7. the bundle is written once: a second write keeps the original evidence', async () => {
+    const { writeBundleOnce } = await import('./cli/recover-evidence.js');
+    const dir = mkdtempSync(join(tmpdir(), 'bundle-'));
+    try {
+      const path = join(dir, 'recovery', 'cloud-x.json');
+      const make = (at: number) => ({ v: 1 as const, stack: 'matt', oldHost: { key: 'k', deviceId: 'cloud-x' }, at, verification: { result: 'verified' as const, seq: 1, head: 'h', inventory: [], sources: [], checkpoints: [], divergence: null }, log: [], ledgers: [] });
+      const first = writeBundleOnce(path, make(1));
+      const original = readFileSync(path, 'utf8');
+      const second = writeBundleOnce(path, make(2));
+      expect(first.created).toBe(true);
+      expect(second).toEqual({ hash: first.hash, created: false });
+      expect(readFileSync(path, 'utf8')).toBe(original);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

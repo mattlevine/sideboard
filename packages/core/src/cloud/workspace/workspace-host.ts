@@ -275,8 +275,8 @@ export class WorkspaceHost {
     const receipt = (state: WsReceipt['state'], outcome: Record<string, unknown>): WsReceipt => ({ opId, fp, owner, state, outcome, at: this.now() });
     let after: (() => void) | null = null;
     const events = this.store.commit(() => {
-      // Archive froze this workspace (archive-freeze.ts): nothing more happens here.
-      if (this.archiving) return { events: [], receipt: receipt('refused', { reason: 'archiving' }) };
+      // Archive froze this workspace (archive-freeze.ts): nothing more happens here, but Stop always answers.
+      if (this.archiving && kind !== 'stop') return { events: [], receipt: receipt('refused', { reason: 'archiving' }) };
       if (!chatId) return { events: [], receipt: receipt('refused', { reason: 'no chat' }) };
       let chat = this.store.chat(chatId);
       switch (kind) {

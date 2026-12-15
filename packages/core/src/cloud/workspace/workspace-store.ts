@@ -57,6 +57,15 @@ function fsyncFile(path: string): void {
   }
 }
 
+/** Cut a JSONL file back to its last complete line: what an append torn by a crash leaves is not an event. */
+function cutTornTail(path: string): void {
+  if (!existsSync(path)) return;
+  const text = readFileSync(path, 'utf8');
+  if (text === '' || text.endsWith('\n')) return;
+  writeFileSync(path, text.slice(0, text.lastIndexOf('\n') + 1), { mode: 0o600 });
+  fsyncFile(path);
+}
+
 function writeAtomic(path: string, body: string): void {
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, body, { mode: 0o600 });
@@ -126,6 +135,8 @@ export class WorkspaceStore {
       renameSync(wal, `${wal}.corrupt-${Date.now()}`);
       return;
     }
+    // An append the crash tore (a last line without its newline) is cut first; the record re-appends that event whole.
+    for (const wgen of new Set(record.events.map((e) => e.wgen))) cutTornTail(join(this.dir, `events-${wgen}.jsonl`));
     // Events already appended before the crash are not appended twice.
     const have = new Map<string, number>();
     for (const e of record.events) {

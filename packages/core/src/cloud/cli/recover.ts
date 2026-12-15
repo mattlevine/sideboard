@@ -2,7 +2,7 @@ import { lockCloud } from '../client/client-flows.js';
 import { CloudClient } from '../client/cloud-client.js';
 import { emptyClientState } from '../client/client-state.js';
 import { openNodeSocket } from '../client/node-socket.js';
-import { hostAppName, stackNetworkName, STACK_LABEL } from '../fly/fly-api.js';
+import { hostAppName, STACK_LABEL } from '../fly/fly-api.js';
 import { workspacesAppName } from '../fly/fly-workspaces.js';
 import { ADOPT_ENV, type AdoptList } from '../host/pool-adopt.js';
 import { macCloudDir, MacClientStore, readMacCloudState, updateMacCloudState, type MacCloudState } from '../mac-state.js';
@@ -10,8 +10,8 @@ import type { LogEntry } from '../revocation-log.js';
 import type { StackConfig } from '../stack-config.js';
 import { checkRelay, deploy, requireConfig, type CloudCliDeps } from './deploy.js';
 import { readRelayEvidence } from './evidence.js';
-import { adoptFromBundle, adoptOneByHand } from './recover-adopt.js';
-import { bundlePath, enrolledWithoutCheckpoint, mergeLogs, readBundle, verifyEvidence, writeBundleOnce, type ClientCopy, type RecoveryBundle, type Verification } from './recover-evidence.js';
+import { adoptFromBundle, adoptOneByHand, assertStackApp } from './recover-adopt.js';
+import { bundlePath, enrolledWithoutCheckpoint, mergeLogs, readBundle, readVerifiedBundle, verifyEvidence, writeBundleOnce, type ClientCopy, type RecoveryBundle, type Verification } from './recover-evidence.js';
 import { activeRecovery, lastRecovery, pointAt, progressPathFor, saveProgress, type RecoveryProgress } from './recover-progress.js';
 import type { FlyTokens } from './workspaces.js';
 
@@ -73,15 +73,17 @@ async function collect(deps: RecoverDeps, config: StackConfig, dir: string, opts
   copies.push({ source: 'relay', raw: 'error' in evidence ? null : evidence.ledger });
   if ('error' in evidence) deps.out(`The relay did not return its copies (${evidence.error}).`);
   const hostApp = hostAppName(config.name);
-  const readVolume =
-    opts.readVolumeLedger ??
-    (async () => {
-      const m = (await deps.fly.getApp(hostApp)) ? (await deps.fly.listMachines(hostApp)).find((x) => x.metadata[STACK_LABEL] === config.name && x.state === 'started') : undefined;
-      if (!m) return null;
-      const r = await deps.fly.exec(hostApp, m.id, ['cat', '/data/ledger.json']).catch(() => null);
-      return r && r.exitCode === 0 ? r.stdout : null;
-    });
-  copies.push({ source: 'volume', raw: await readVolume() });
+  // The old volume's copy. A volume that exists but cannot be read is missing evidence, not "no copy" (S2d review 4).
+  const volume: { raw: string | null; unreadable?: string } = opts.readVolumeLedger
+    ? { raw: await opts.readVolumeLedger() }
+    : await (async () => {
+        if (!(await deps.fly.getApp(hostApp)) || (await deps.fly.listVolumes(hostApp)).length === 0) return { raw: null };
+        const m = (await deps.fly.listMachines(hostApp)).find((x) => x.metadata[STACK_LABEL] === config.name && x.state === 'started');
+        if (!m) return { raw: null, unreadable: 'the old host machine is not running; its volume is read only through it (the exporter machine is not built)' };
+        const r = await deps.fly.exec(hostApp, m.id, ['cat', '/data/ledger.json']).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: String(err) }));
+        return r.exitCode === 0 ? { raw: r.stdout } : { raw: null, unreadable: `reading it through exec failed (${(r.stderr || `exit ${r.exitCode}`).slice(0, 120)})` };
+      })();
+  copies.push({ source: 'volume', raw: volume.raw });
   const clients = opts.clients ?? [];
   for (const c of clients) if (c.ledger !== undefined) copies.push({ source: `client:${c.label}`, raw: c.ledger });
   const checkpoints = [
@@ -94,7 +96,11 @@ async function collect(deps: RecoverDeps, config: StackConfig, dir: string, opts
   const log = mergeLogs('error' in evidence ? [] : (evidence.log as LogEntry[]), state.client.log, ...clients.map((c) => c.log));
   // Every enrolled device's checkpoint, or no automatic adoption (S2d review 4).
   const missing = enrolledWithoutCheckpoint(log, { host: oldKey, bootstrapKey: state.client.bootstrapKey, me: device.publicKey, collected: clients.flatMap((c) => (c.device && c.ledgerHead ? [c.device] : [])) });
-  const verification: Verification = checked.result === 'verified' && missing.length > 0 ? { ...checked, result: 'unavailable', inventory: [], missingCheckpoints: missing } : checked;
+  let verification: Verification = checked.result === 'verified' && missing.length > 0 ? { ...checked, result: 'unavailable', inventory: [], missingCheckpoints: missing } : checked;
+  if (volume.unreadable) {
+    verification = { ...verification, volumeUnreadable: volume.unreadable, ...(verification.result === 'verified' ? { result: 'unavailable' as const, inventory: [] } : {}) };
+    deps.out(`The old host's volume exists but was not read: ${volume.unreadable}. Nothing is re-adopted automatically; adopt machines by hand.`);
+  }
   deps.out(`Recovery evidence: ${verification.result} (chain to seq ${verification.seq}; ${verification.sources.map((s) => `${s.source} ${s.valid ? `seq ${s.seq}` : (s.note ?? 'invalid')}`).join(', ')}).`);
   if (verification.divergence) deps.out(`Diverged: ${verification.divergence.sources.join(' and ')} differ at seq ${verification.divergence.seq}. Nothing is re-adopted automatically.`);
   if (verification.missingCheckpoints) deps.out(`No ledger checkpoint from ${verification.missingCheckpoints.join(', ')}: nothing is re-adopted automatically. Export each device's checkpoint and pass --checkpoints <file>, or adopt machines by hand.`);
@@ -115,12 +121,12 @@ async function collect(deps: RecoverDeps, config: StackConfig, dir: string, opts
 
 /** Step 4. Each part can run again; the step is recorded only when all of it is done. */
 async function fence(deps: RecoverDeps, config: StackConfig, dir: string, progress: RecoveryProgress, opts: RecoverOpts): Promise<void> {
+  // Both apps are checked as this stack's before anything is deleted or revoked (S2d review 2).
   const hostApp = hostAppName(config.name);
-  const existing = await deps.fly.getApp(hostApp);
-  if (existing) {
-    const machines = await deps.fly.listMachines(hostApp);
-    const ours = existing.org === config.fly.org && existing.network === stackNetworkName(config.name) && machines.every((m) => m.metadata[STACK_LABEL] === config.name);
-    if (!ours) throw new Error(`${hostApp} is not this stack’s (org, network or machine labels differ). Nothing was deleted; the bundle is kept.`);
+  const wsApp = workspacesAppName(config.name);
+  const hostExists = await assertStackApp(deps, config, hostApp);
+  const wsExists = await assertStackApp(deps, config, wsApp);
+  if (hostExists) {
     await deps.fly.deleteApp(hostApp);
     for (let i = 0; (await deps.fly.getApp(hostApp)) !== null; i++) {
       if (i >= 60) throw new Error(`Fly is still deleting ${hostApp}. Run sideboard cloud deploy --recover again.`);
@@ -128,8 +134,7 @@ async function fence(deps: RecoverDeps, config: StackConfig, dir: string, progre
     }
   }
   // Every workspaces-app token: the one this Mac saved and every one Fly lists (the saved id may be missing). Confirmed, or stop.
-  const wsApp = workspacesAppName(config.name);
-  if (await deps.fly.getApp(wsApp)) {
+  if (wsExists) {
     const saved = (readMacCloudState(dir).stack?.flyToken as { id?: string } | undefined)?.id;
     const stop = (what: string, err: unknown) => new Error(`${what} (${err instanceof Error ? err.message : String(err)}). Recovery stopped before the Lock; the bundle is kept. Run sideboard cloud deploy --recover again.`);
     let listed: { id: string }[];
@@ -179,7 +184,7 @@ export async function recover(
   const resumed = activeRecovery(dir);
   if (resumed) deps.out(`Resuming the recovery of ${resumed.deviceId} (${Object.keys(resumed.steps).join(', ')} done), with the original evidence.`);
   const progress = resumed ?? (await collect(deps, config, dir, opts));
-  const verification = readBundle(progress.bundle).bundle.verification;
+  const verification = readVerifiedBundle(progress).verification;
   const mark = async (step: 'fenced' | 'deployed' | 'adopted') => {
     progress.steps[step] = now();
     saveProgress(progress);

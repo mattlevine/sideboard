@@ -28,6 +28,8 @@ export type Verification = {
   divergence: { sources: [string, string]; seq: number } | null;
   /** Enrolled devices whose ledger checkpoint was not collected: with any, the result cannot be `verified`. */
   missingCheckpoints?: string[];
+  /** The old host's volume exists but could not be read: evidence is missing, so the result cannot be `verified`. */
+  volumeUnreadable?: string;
 };
 
 /** Written once and never rewritten: retries resume from the progress file next to it (recover.ts). */
@@ -60,6 +62,13 @@ export function writeBundleOnce(path: string, bundle: RecoveryBundle): { hash: s
 export function readBundle(path: string): { bundle: RecoveryBundle; hash: string } {
   const body = readFileSync(path, 'utf8');
   return { bundle: JSON.parse(body) as RecoveryBundle, hash: sha256B64url(utf8(body)) };
+}
+
+/** The bundle, only if it is byte for byte what step 3 wrote (S2d review 7): recovery never acts on changed evidence. */
+export function readVerifiedBundle(progress: { bundle: string; bundleHash: string }): RecoveryBundle {
+  const { bundle, hash } = readBundle(progress.bundle);
+  if (hash !== progress.bundleHash) throw new Error(`The recovery bundle at ${progress.bundle} changed after it was written (its hash no longer matches). Nothing more was done: put the original back, or start a new recovery.`);
+  return bundle;
 }
 
 function firstDifference(a: Ledger, b: Ledger): number {

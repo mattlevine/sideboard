@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CloudClientSession } from './channel.js';
-import { archiveCloudWorkspace, createCloudWorkspace, keepArchiveCopy, workspaceOp } from './client/client-flows.js';
+import { answerWorkspaceAsk, archiveCloudWorkspace, createCloudWorkspace, keepArchiveCopy, workspaceOp } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { HostWorkspaces } from './host/host-workspaces.js';
 import { MacCloudAgent } from './mac-agent.js';
@@ -218,5 +218,60 @@ describe('S2d review', { timeout: 60_000 }, () => {
     await processCloudRows(client as never, { dir, leadId: () => 'lead-1' });
     expect(client.state.digestQueue).toEqual([]);
     expect(readOrchestratorSync('lead-1').events.map((e) => e.id)).toEqual(facts(50, 100).map((f) => f.id));
+  });
+  it('follow-up 3. a held pool forwards no new work, even to a machine already connected; Stop still goes through', async () => {
+    const { mac, p } = await pool();
+    const id = await created(mac, p);
+    expect((await workspaceOp(mac, id, 'send', { chatId: 'c', text: 'hold the line' })).view).toBe('applied');
+    await until(() => p.hostFor(id)?.store.chat('c')?.turns.at(-1)?.state === 'running', 10_000, 'turn running');
+    // Held, as while deploy --recover's adoption is pending: the machine is connected, the pool is not ready.
+    p.pool.ready = false;
+    const sent = await workspaceOp(mac, id, 'send', { chatId: 'c2', text: 'more work' });
+    expect(sent).toMatchObject({ view: 'refused', outcome: { reason: expect.stringMatching(/reconciling/) } });
+    expect(p.hostFor(id)!.store.chat('c2')).toBeNull();
+    const turnId = p.hostFor(id)!.store.chat('c')!.turns.at(-1)!.turnId;
+    expect((await workspaceOp(mac, id, 'stop', { chatId: 'c', turnId })).view).toBe('applied');
+    await until(() => p.hostFor(id)?.store.chat('c')?.turns.at(-1)?.state !== 'running', 10_000, 'turn stopped');
+    mac.close();
+  });
+
+  it('follow-up 8. Stop works while an archive waits for a device: the running turn stops before any copy is fetched', async () => {
+    const { mac, p } = await pool();
+    const id = await created(mac, p);
+    expect((await workspaceOp(mac, id, 'send', { chatId: 'c', text: 'hold the line' })).view).toBe('applied');
+    await until(() => p.hostFor(id)?.store.chat('c')?.turns.at(-1)?.state === 'running', 10_000, 'turn running');
+    expect((await archiveCloudWorkspace(mac, id)).view).toBe('applied');
+    const turnId = p.hostFor(id)!.store.chat('c')!.turns.at(-1)!.turnId;
+    expect((await workspaceOp(mac, id, 'stop', { chatId: 'c', turnId })).view).toBe('applied');
+    await until(() => p.hostFor(id)?.store.chat('c')?.turns.at(-1)?.state !== 'running', 10_000, 'turn stopped');
+    // New work stays refused while archiving.
+    expect(await workspaceOp(mac, id, 'send', { chatId: 'c', text: 'more' })).toMatchObject({ view: 'refused', outcome: { reason: 'archiving' } });
+    mac.close();
+  });
+
+  it('follow-up 12. a question restored after journal retention and then answered shows as answered on the host', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    const ws = await startWorkspaces(stack);
+    closers.push(() => ws.close());
+    const a = await ws.machine({ project: '/a' });
+    a.start();
+    await until(() => a.host.connected, 5000, 'connected');
+    await workspaceOp(mac, a.workspaceId, 'send', { chatId: 'c', text: 'x' });
+    await until(() => a.host.store.chat('c')?.turns.at(-1)?.state === 'done', 10_000, 'turn done');
+    const askId = a.host.raiseAsk('c', 'Ship?', ['yes', 'no']);
+    stack.host.journal.dropBefore(stack.host.journal.head!.seq + 1);
+    ws.workspaces.close();
+    const restarted = new HostWorkspaces(stack.host);
+    closers.push(async () => restarted.close());
+    await a.stop();
+    a.start();
+    const hostAsk = () => stack!.host.workspace!.rows().find((r) => r.workspaceId === a.workspaceId)?.asks[askId];
+    await until(() => hostAsk() !== undefined, 10_000, 'question restored');
+    expect(hostAsk()).toMatchObject({ header: 'Ship?', resolvedBy: null });
+    expect((await answerWorkspaceAsk(mac, a.workspaceId, 'c', askId, 'yes')).view).toBe('applied');
+    await until(() => (hostAsk()?.resolvedBy ?? null) !== null, 5000, 'answer on the host row');
+    expect(hostAsk()).toMatchObject({ header: 'Ship?', resolvedBy: mac.device.publicKey, answer: 'yes' });
+    mac.close();
   });
 });

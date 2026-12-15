@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -68,5 +68,23 @@ describe('a workspace commit is atomic (S2d review 10)', () => {
     const after = new WorkspaceStore(dir, ws);
     expect(after.receipt('op1')).toBeNull();
     expect(after.eventsAfter(store.wgen, 0)).toEqual([]);
+  });
+  it('follow-up 10. an event append torn by the crash is cut and re-applied from the record, never a SyntaxError', () => {
+    dir = mkdtempSync(join(tmpdir(), 'ws-commit-'));
+    const ws = 'ws_abcdefgh12';
+    const store = new WorkspaceStore(dir, ws);
+    store.commit(() => ({ events: [['row', { title: 'first' }]] }));
+    // The commit record is in place; the crash comes after the event append started.
+    failOn.names = ['state.json'];
+    expect(() => store.commit(() => ({ events: [['row', { title: 'second, torn' }]], receipt: { opId: 'op2', fp: 'f', owner: `workspace:${ws}`, state: 'applied', at: Date.now() } }))).toThrow(/ENOSPC/);
+    failOn.names = [];
+    const events = join(dir, `events-${store.wgen}.jsonl`);
+    const text = readFileSync(events, 'utf8');
+    writeFileSync(events, text.slice(0, text.length - 12)); // the last line loses its end and its newline
+    expect(existsSync(join(dir, 'commit.wal'))).toBe(true);
+    const after = new WorkspaceStore(dir, ws);
+    const titles = after.eventsAfter(store.wgen, 0).map((e) => e.body.title);
+    expect(titles).toEqual(['first', 'second, torn']);
+    expect(after.receipt('op2')).not.toBeNull();
   });
 });

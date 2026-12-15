@@ -4,6 +4,7 @@ import { ledgerFind } from '../host-ledger.js';
 import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
+import { forwardRefusal } from './forward-gate.js';
 import { mergedRows, type LiveState } from './host-rows.js';
 import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
@@ -42,6 +43,7 @@ export type WorkspaceDeps = {
   /** Tests: the preview switch. Default true (§1: preview releases only cloud-only keys). */
   preview?: boolean;
   forwardTimeoutMs?: number;
+  admitting?: () => boolean; // S2d: false while the pool is held (reconciling, adoption pending); then only Stop is forwarded
 };
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/;
@@ -381,17 +383,15 @@ export class HostWorkspaces {
    * reaches it). Waking happens only when the caller allows it.
    */
   async forward(workspaceId: string, op: Record<string, unknown>, opts: { wake: boolean }): Promise<Record<string, unknown>> {
-    const host = this.host;
-    // Work admitted: an idle report from before it says nothing about now (idle stop must ask again).
-    this.lastIdle.delete(workspaceId);
-    const row = host.machines.byWorkspace(workspaceId);
-    if (!row || !row.machineId || row.state === 'archived' || row.state === 'quarantined') return { state: 'refused', outcome: { reason: 'no such workspace' } };
-    if (row.archiving) return { state: 'refused', outcome: { reason: 'archiving' } };
-    let conn = host.router.control(row.machineId);
+    this.lastIdle.delete(workspaceId); // work admitted: an earlier idle report says nothing about now (idle stop asks again)
+    const row = this.host.machines.byWorkspace(workspaceId);
+    const refused = forwardRefusal(row, String(op.kind ?? ''), this.deps.admitting?.() ?? true); // forward-gate.ts: Stop always goes through
+    if (refused || !row) return refused ?? { state: 'refused' };
+    let conn = this.host.router.control(row.machineId);
     if (!conn) {
       if (!opts.wake || !this.deps.wake) return { state: 'owner-offline' };
       const woke = await this.deps.wake(workspaceId);
-      conn = woke ? host.router.control(row.machineId) : null;
+      conn = woke ? this.host.router.control(row.machineId) : null;
       if (!conn) return { state: 'owner-offline', outcome: { reason: 'the workspace did not wake' } };
     }
     const opId = String(op.opId);

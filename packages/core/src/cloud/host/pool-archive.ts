@@ -66,3 +66,14 @@ export async function acknowledgeArchive(pool: WorkspacePoolManager, workspaceId
   pool.host.audit('archive-kept', { workspace: workspaceId, by, hash });
   return { state: 'applied', outcome: { workspaceId, deleted: true } };
 }
+
+/** Delete a workspace's machine and volume (archive, preview recovery), and journal it in the ledger's inventory. */
+export async function destroyWorkspaceOf(pool: WorkspacePoolManager, workspaceId: string, reason: string): Promise<void> {
+  const row = pool.host.machines.byWorkspace(workspaceId);
+  if (!row) return;
+  if (row.machineId) await pool.fly.destroyMachine(pool.config.app, row.machineId);
+  if (row.volumeId) await pool.fly.destroyVolume(pool.config.app, row.volumeId);
+  pool.host.machines.update(workspaceId, { state: 'archived' });
+  pool.host.appendLedger('machine', { op: 'destroy', workspace: workspaceId, machine: row.machineId });
+  pool.host.audit('workspace-destroyed', { workspace: workspaceId, machine: row.machineId, volume: row.volumeId, reason });
+}

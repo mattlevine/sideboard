@@ -108,8 +108,11 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       return { id: e.id, workspaceId, fact: 'waits on the person' };
     }
     case 'ask-resolved': {
-      const ask = row.asks[str(b.askId, 64)];
-      if (ask && !ask.resolvedBy) Object.assign(ask, { resolvedBy: str(b.by, 100) || 'unknown', answer: str(b.answer, 200) || null, resolvedAt: e.at });
+      const askId = str(b.askId, 64);
+      if (!askId) return null;
+      // Kept even when the question's own entry is gone (journal retention): the answer must not be lost (S2d review 12).
+      const ask = (row.asks[askId] ??= { askId, chatId, header: '', options: [], resolvedBy: null, answer: null, at: e.at, resolvedAt: null });
+      if (!ask.resolvedBy) Object.assign(ask, { resolvedBy: str(b.by, 100) || 'unknown', answer: str(b.answer, 200) || null, resolvedAt: e.at });
       return null;
     }
     default:

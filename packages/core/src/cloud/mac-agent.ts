@@ -122,6 +122,7 @@ export class MacCloudAgent {
       onChange?: (status: MacCloudStatus) => void;
       /** How long one operation waits for the host before it stays queued (default 10 s). */
       opTimeoutMs?: number;
+      rowsPollMs?: number; // tests: the cloud-row poll (default 5 s)
     },
   ) {}
 
@@ -251,6 +252,9 @@ export class MacCloudAgent {
    * Every 5 s while connected, one pass at a time, and only with Settings → Advanced → Cloud workspaces on.
    */
   private async rows(): Promise<void> {
+    // The poll runs from the first call whatever the switch says; each pass checks it, so turning it on starts polling (S2d review 15).
+    this.rowsTimer ??= setInterval(() => void this.rows(), this.opts.rowsPollMs ?? 5000);
+    this.rowsTimer.unref?.();
     const c = this.client;
     if (!c?.role || c.hold || this.rowsBusy || !cloudWorkspacesEnabled()) return;
     this.rowsBusy = true;
@@ -261,8 +265,6 @@ export class MacCloudAgent {
       this.rowsBusy = false;
     }
     this.changed();
-    this.rowsTimer ??= setInterval(() => void this.rows(), 5000);
-    this.rowsTimer.unref?.();
   }
 
   /** Cloud workspaces for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered. */

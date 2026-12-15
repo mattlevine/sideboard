@@ -6,7 +6,7 @@ import { isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type 
 import type { CloudHost } from './cloud-host.js';
 import { createOnce, type CreateResult } from './pool-create.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
-import { acknowledgeArchive, requestArchive, serveArchive } from './pool-archive.js';
+import { acknowledgeArchive, destroyWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
 import { historyContinuous, isStopEvent, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
 import { raiseCard, resolveCard } from './host-journal-ops.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
@@ -100,6 +100,7 @@ export class WorkspacePoolManager {
     workspaces.deps.recordTaintMetadata = (row) => this.recordTaintMetadata(row);
     workspaces.hostOps = (kind, op, ctx) => this.hostOp(kind, op, ctx);
     workspaces.deps.serveArchive = (id, offset) => serveArchive(this, id, offset);
+    workspaces.deps.admitting = () => this.ready; // held pool: nothing but Stop reaches a machine (forward-gate.ts)
   }
 
   start(): void {
@@ -488,13 +489,8 @@ export class WorkspacePoolManager {
   }
 
   /** Archive's teardown, only after a device durably kept the chat record (§18.5, T12j). */
-  async destroyWorkspace(workspaceId: string, reason: string): Promise<void> {
-    const row = this.host.machines.byWorkspace(workspaceId);
-    if (!row) return;
-    if (row.machineId) await this.fly.destroyMachine(this.config.app, row.machineId);
-    if (row.volumeId) await this.fly.destroyVolume(this.config.app, row.volumeId);
-    this.host.machines.update(workspaceId, { state: 'archived' });
-    this.host.appendLedger('machine', { op: 'destroy', workspace: workspaceId, machine: row.machineId });
-    this.host.audit('workspace-destroyed', { workspace: workspaceId, machine: row.machineId, volume: row.volumeId, reason });
+  destroyWorkspace(workspaceId: string, reason: string): Promise<void> {
+    return destroyWorkspaceOf(this, workspaceId, reason);
   }
+
 }

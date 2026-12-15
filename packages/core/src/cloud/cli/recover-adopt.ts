@@ -1,11 +1,12 @@
-import { hostAppName, STACK_LABEL } from '../fly/fly-api.js';
+import { hostAppName, stackNetworkName, STACK_LABEL } from '../fly/fly-api.js';
+import type { StackConfig } from '../stack-config.js';
 import { LABELS, workspacesAppName, type WorkspaceFlyApi } from '../fly/fly-workspaces.js';
 import { newMachineToken } from '../host/launch-bearers.js';
 import { ADOPT_ENV, parseAdoptEnv, type AdoptEntry, type AdoptList, type RecoveryResult } from '../host/pool-adopt.js';
 import { readMacCloudState } from '../mac-state.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
 import { requireConfig, type CloudCliDeps } from './deploy.js';
-import { readBundle } from './recover-evidence.js';
+import { readVerifiedBundle } from './recover-evidence.js';
 import { saveProgress, type RecoveryProgress } from './recover-progress.js';
 
 /**
@@ -24,6 +25,21 @@ import { saveProgress, type RecoveryProgress } from './recover-progress.js';
  * - A retry mints new tokens and installs each hash with its token, in that
  *   order; the host takes the listed hash for a machine it already adopted.
  */
+
+/**
+ * Is `app` this stack's, as `deploy` and `destroy` decide it: the stack's org
+ * and network, and every machine labelled for this stack. Throws when it is
+ * not; false when there is no such app. Run before anything destructive
+ * touches it (delete, token revoke, stop) (S2d review 2).
+ */
+export async function assertStackApp(deps: CloudCliDeps, config: StackConfig, app: string): Promise<boolean> {
+  const found = await deps.fly.getApp(app);
+  if (!found) return false;
+  const machines = await deps.fly.listMachines(app);
+  const ours = found.org === config.fly.org && found.network === stackNetworkName(config.name) && machines.every((m) => m.metadata[STACK_LABEL] === config.name);
+  if (!ours) throw new Error(`${app} is not this stack’s (org "${found.org}", network "${found.network}", or machines labelled for another stack). Nothing was deleted, revoked or stopped; the bundle is kept.`);
+  return true;
+}
 
 function workspaceFly(deps: CloudCliDeps): WorkspaceFlyApi {
   const fly = deps.fly as unknown as Partial<WorkspaceFlyApi>;
@@ -81,11 +97,12 @@ async function adoptSet(deps: CloudCliDeps, stack: string, adopt: { entry: Adopt
 /** Step 6: adopt the verified inventory by machine id; quarantine every other machine labelled for this stack. */
 export async function adoptFromBundle(deps: CloudCliDeps, progress: RecoveryProgress): Promise<{ adopted: string[]; quarantined: string[] }> {
   const config = requireConfig(deps);
-  const { bundle } = readBundle(progress.bundle);
+  const bundle = readVerifiedBundle(progress);
   const newKey = readMacCloudState(deps.dir).execKey;
   if (!newKey) throw new Error('This Mac has not read the new host’s key yet. Run sideboard cloud deploy --recover again.');
   const fly = workspaceFly(deps);
   const app = workspacesAppName(config.name);
+  await assertStackApp(deps, config, app);
   const verified = progress.result === 'verified';
   const inventory = new Map(bundle.verification.inventory.map((i) => [i.workspaceId, i]));
   const machines = (await fly.listMachines(app)).filter((m) => m.metadata[LABELS.stack] === config.name && m.metadata[LABELS.role] === 'workspace' && m.state !== 'destroyed');
@@ -114,8 +131,10 @@ export async function adoptOneByHand(deps: CloudCliDeps, progress: RecoveryProgr
   const config = requireConfig(deps);
   const newKey = readMacCloudState(deps.dir).execKey;
   if (!newKey || !progress.steps.deployed) throw new Error('The new cloud host is not approved yet. Run sideboard cloud deploy --recover first.');
+  readVerifiedBundle(progress);
   const fly = workspaceFly(deps);
   const app = workspacesAppName(config.name);
+  await assertStackApp(deps, config, app);
   const m = (await fly.listMachines(app)).find((x) => x.id === machineId);
   if (!m || m.metadata[LABELS.stack] !== config.name || m.metadata[LABELS.role] !== 'workspace' || !m.metadata[LABELS.workspace]) throw new Error(`${machineId} is not a workspace machine of this stack.`);
   const a = await entryFor(fly, app, m, 'person');
