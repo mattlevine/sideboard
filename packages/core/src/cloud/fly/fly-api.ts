@@ -7,7 +7,8 @@
 
 export type FlyMachineState = 'created' | 'starting' | 'started' | 'stopping' | 'stopped' | 'destroying' | 'destroyed' | 'replacing' | 'suspended';
 
-export type FlyMachine = { id: string; state: FlyMachineState; image: string; region: string; metadata: Record<string, string> };
+/** `version` is the machine's current version (Fly's `instance_id`), which `wait` can be pinned to. */
+export type FlyMachine = { id: string; state: FlyMachineState; image: string; region: string; metadata: Record<string, string>; version?: string };
 
 export type FlyVolume = { id: string; name: string; region: string; sizeGb: number; autoBackupEnabled: boolean; snapshotRetention: number };
 

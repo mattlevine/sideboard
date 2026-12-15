@@ -150,6 +150,7 @@ export class FlyHttp implements FlyApi, WorkspaceFlyApi {
       state: String(raw.state) as FlyMachineState,
       image: String(config.image ?? ''),
       region: String(raw.region ?? ''),
+      ...(typeof raw.instance_id === 'string' && raw.instance_id ? { version: raw.instance_id } : {}),
       metadata: ((config.metadata as Record<string, string> | undefined) ?? {}),
     };
   }

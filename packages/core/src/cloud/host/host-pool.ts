@@ -6,6 +6,7 @@ import { FlyHttpError } from '../fly/fly-http.js';
 import { FLY_EVENTS_LIMIT, isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
 import { createOnce, type CreateResult } from './pool-create.js';
+import { startWhenStopped } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
 import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
@@ -246,7 +247,7 @@ export class WorkspacePoolManager {
     const admitted = this.admitStart(row);
     if (!admitted.ok) return false;
     try {
-      await this.fly.startMachine(this.config.app, row.machineId);
+      await startWhenStopped(this, workspaceId, row.machineId, this.opts.startTimeoutS ?? 60);
       this.states.set(row.machineId, 'starting');
       await this.fly.waitMachine(this.config.app, row.machineId, 'started', this.opts.startTimeoutS ?? 60);
     } catch (err) {

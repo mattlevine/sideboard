@@ -54,6 +54,8 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
   readonly holdEvents = new Map<string, Promise<void>>();
   /** Tests: machines whose event history is hidden (null) or has a gap. */
   readonly hideEvents = new Set<string>();
+  /** Tests: a stopped machine stays `stopping` this long, refusing a start (412) as Fly does. */
+  stopDelayMs = 0;
   /** Tests: every workspace machine create takes this long (concurrent creates overlap). */
   createDelayMs = 0;
 
@@ -145,12 +147,14 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
     this.guard('getMachine', app, { id });
     const m = this.app(app).machines.find((x) => x.id === id);
     if (!m) return null;
-    return { id: m.id, state: m.state, image: m.image, region: m.region, metadata: { ...(this.metadataOf.get(id) ?? m.metadata) } };
+    return { id: m.id, state: m.state, image: m.image, region: m.region, metadata: { ...(this.metadataOf.get(id) ?? m.metadata) }, version: `v${id}` };
   }
 
   async startMachine(app: string, id: string): Promise<void> {
     this.guard('startMachine', app, { id });
     const m = this.wsMachine(app, id);
+    // As Fly does mid-transition: a machine still stopping cannot be started yet.
+    if (m.state === 'stopping') throw new FlyHttpError(412, 'Fly POST start: 412 failed_precondition: machine is stopping');
     if (m.state !== 'started') await this.bootWs(app, id);
     if (this.startTimesOut.delete(id)) throw new FlyHttpError(504, 'Fly POST start: 504 timeout');
   }
@@ -158,8 +162,18 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
   async stopMachine(app: string, id: string): Promise<void> {
     this.guard('stopMachine', app, { id });
     const m = this.wsMachine(app, id);
-    if (m.state === 'stopped') return;
+    if (m.state === 'stopped' || m.state === 'stopping') return;
     await this.hooks.stopWorkspace?.(app, { id: m.id, state: m.state, image: m.image, region: m.region, metadata: m.metadata });
+    if (this.stopDelayMs > 0) {
+      // Fly answers the stop at once; the machine is `stopping` until its exit lands.
+      m.state = 'stopping';
+      setTimeout(() => {
+        if (m.state !== 'stopping') return;
+        m.state = 'stopped';
+        this.event(id, 'stopped');
+      }, this.stopDelayMs).unref?.();
+      return;
+    }
     m.state = 'stopped';
     this.event(id, 'stopped');
   }

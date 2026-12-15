@@ -324,22 +324,20 @@ await step('check 16 and stopped-to-ready', async () => {
   const vols = await api('GET', `/v1/apps/${WS}/volumes`);
   out.volumes = (vols.json ?? []).map((v) => ({ id: v.id, auto_backup_enabled: v.auto_backup_enabled, snapshot_retention: v.snapshot_retention, size_gb: v.size_gb, state: v.state }));
   results.volumeIds = [...new Set([...(results.volumeIds ?? []), ...out.volumes.map((v) => v.id)])];
-  // Idle stops through the pool's own path, each followed by a wake: never a snapshot.
+  // Idle stops through the pool's own path, each followed at once by both wakes (Fly may still be stopping): never a snapshot.
   for (let i = 0; i < 2; i++) {
     const idle = await control('/idle-stop', {});
     out.idleStops.push(idle.rows.map((r) => ({ ws: r.workspaceId, state: r.state })));
-    await sleep(3000);
-    for (const m of [A, B]) {
-      const before = (await control('/state')).rows.find((r) => r.workspaceId === m.workspaceId)?.state ?? null;
-      const w = await control('/wake', { workspaceId: m.workspaceId });
-      out.wakes.push({ before, ...w });
-    }
+    const before = (await control('/state')).rows;
+    const woke = await Promise.all([A, B].map((m) => control('/wake', { workspaceId: m.workspaceId })));
+    [A, B].forEach((m, k) => out.wakes.push({ before: before.find((r) => r.workspaceId === m.workspaceId)?.state ?? null, ...woke[k] }));
   }
+  out.startAudits = (await control('/audit', { events: 'start-retry,start-refused,start-unknown', limit: 50 })).map((e) => ({ event: e.event, ...e.data }));
   results.coldStarts.stoppedToReady = out.wakes.filter((w) => w.before === 'stopped').map((w) => w.readyMs);
   out.everyIdleStopStoppedAll = out.idleStops.every((pass) => pass.every((r) => r.state === 'stopped'));
   out.snapshots = {};
   for (const v of out.volumes) out.snapshots[v.id] = (await api('GET', `/v1/apps/${WS}/volumes/${v.id}/snapshots`)).json;
-  const ok = out.volumes.length >= 2 && out.volumes.every((v) => v.auto_backup_enabled === false && v.snapshot_retention === 1) && Object.values(out.snapshots).every((s) => Array.isArray(s) && s.length === 0) && out.wakes.every((w) => w.ok && w.readyMs !== null) && out.everyIdleStopStoppedAll;
+  const ok = out.volumes.length >= 2 && out.volumes.every((v) => v.auto_backup_enabled === false && v.snapshot_retention === 1) && Object.values(out.snapshots).every((s) => Array.isArray(s) && s.length === 0) && out.wakes.length === 4 && out.wakes.every((w) => w.ok && w.readyMs !== null) && out.everyIdleStopStoppedAll;
   results.checks['check 16'] = { result: verdict(ok), out };
 });
 await step('on-demand snapshot retention', async () => {

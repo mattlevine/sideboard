@@ -55,7 +55,8 @@ export interface WorkspaceFlyApi {
   startMachine(app: string, id: string): Promise<void>;
   stopMachine(app: string, id: string): Promise<void>;
   destroyMachine(app: string, id: string): Promise<void>;
-  waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number): Promise<void>;
+  /** Fly's `wait`, pinned to a machine `version` when given. */
+  waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number, version?: string): Promise<void>;
   /** The newest `limit` events, newest first; `limit` must be in (0, FLY_EVENTS_LIMIT]. */
   machineEvents(app: string, id: string, limit: number): Promise<MachineEvent[]>;
   setMetadata(app: string, id: string, key: string, value: string): Promise<void>;

@@ -265,3 +265,74 @@ describe('3. recovery releases the destroyed machine’s slot (S2 checks 7, 13 a
     expect(stack.host.store.audit().some((e) => e.event === 'workspace-recreate-failed')).toBe(true);
   });
 });
+
+describe('4. a wake right after a stop waits out Fly’s stopping, keeping its slot (S2 check 16, fixture run 7)', () => {
+  let stack: CloudStack | undefined;
+  let close: (() => Promise<void>) | undefined;
+  afterEach(async () => {
+    await close?.();
+    await stack?.close();
+    stack = undefined;
+    close = undefined;
+  });
+
+  it('FlyHttp reads a machine’s version (instance_id) and pins `wait` to it', async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string | URL) => {
+      const u = new URL(String(url));
+      urls.push(u.pathname + u.search);
+      if (u.pathname.endsWith('/wait')) return new Response('{"ok":true}', { status: 200 });
+      return new Response(JSON.stringify({ id: 'm1', state: 'stopping', region: 'sjc', instance_id: '01JVERSION', config: { image: 'i', metadata: {} } }), { status: 200 });
+    }) as typeof fetch;
+    const fly = new FlyHttp('t', { fetchImpl });
+    const m = await fly.getMachine('ws-app', 'm1');
+    expect(m).toMatchObject({ state: 'stopping', version: '01JVERSION' });
+    await fly.waitMachine('ws-app', 'm1', 'stopped', 30, m!.version);
+    expect(urls.at(-1)).toBe('/v1/apps/ws-app/machines/m1/wait?state=stopped&timeout=30&version=01JVERSION');
+  });
+
+  async function stoppedOnce(stopMs = 600) {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack, []);
+    const p = await startPool(stack, { limits: { maxRunning: 1 } });
+    close = () => p.close();
+    const made = await createCloudWorkspace(mac, spec());
+    const workspaceId = made.workspaceId!;
+    const machineId = stack.host.machines.byWorkspace(workspaceId)!.machineId;
+    // Fly answers the stop at once, and the machine stays `stopping` for a while, refusing a start with 412.
+    p.fly.stopDelayMs = stopMs;
+    expect(await p.pool.stop(workspaceId, 'idle')).toBe(true);
+    expect((await p.fly.getMachine(p.app, machineId))!.state).toBe('stopping');
+    return { p, stack, workspaceId, machineId };
+  }
+
+  it('stop, then wake at once: the wake waits for `stopped` (pinned to the version), starts, and holds the slot meanwhile', async () => {
+    const { p, stack, workspaceId, machineId } = await stoppedOnce();
+    const audits = (event: string) => stack.host.store.audit().filter((e) => e.event === event);
+    const waking = p.pool.wake(workspaceId);
+    await until(() => audits('start-retry').length > 0, 5000, 'the wake met a stopping machine');
+    // The slot is reserved while it waits: max_running 1 is full.
+    expect(p.pool.runningIds()).toEqual(new Set([machineId]));
+    expect(await waking).toBe(true);
+    expect((await p.fly.getMachine(p.app, machineId))!.state).toBe('started');
+    expect(audits('start-retry')[0]!.data).toMatchObject({ machine: machineId, attempt: 1, reason: 'stopping' });
+    expect(p.fly.calls.some((c) => c.method === 'waitMachine' && (c.args as { state?: string; version?: string }).state === 'stopped' && (c.args as { version?: string }).version === `v${machineId}`)).toBe(true);
+    expect(audits('start-refused')).toEqual([]);
+    expect(audits('start-unknown')).toEqual([]);
+  });
+
+  it('a machine that never finishes stopping is refused after the bound, with a clear reason, and the slot stays taken', async () => {
+    // Still `stopping` well past the start timeout.
+    const { p, stack, workspaceId, machineId } = await stoppedOnce(60_000);
+    (p.pool.opts as { startTimeoutS?: number }).startTimeoutS = 2;
+    const t0 = Date.now();
+    expect(await p.pool.wake(workspaceId)).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    const refused = stack.host.store.audit().filter((e) => e.event === 'start-refused');
+    expect(refused).toHaveLength(1);
+    expect(String(refused[0]!.data.reason)).toMatch(/still stopping after \d+ tries in 2 s/);
+    expect(stack.host.store.audit().filter((e) => e.event === 'start-retry').length).toBeGreaterThan(1);
+    // Like any failed start: the reservation stays until a Fly read decides.
+    expect(p.pool.runningIds().has(machineId)).toBe(true);
+  });
+});
