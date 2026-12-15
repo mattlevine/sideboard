@@ -51,7 +51,7 @@ export const S2_CHECKS = {
 };
 
 /**
- * The Fly halves, run on the disposable fixture (`scripts/cloud-sec/fly-fixture.sh`, 2026-12-15, runs 5–7 without stand-ins;
+ * The Fly halves, run on the disposable fixture (`scripts/cloud-sec/fly-fixture.sh`, 2026-12-15, runs 5–8 without stand-ins;
  * docs/system/self-hosted-cloud.md §16, "S2 on the Fly fixture"). A Fly row reads pass or
  * "FAIL on Fly" with its evidence. A Fly failure is a product finding the local run cannot reproduce,
  * so it does not fail the local run; it stays here until the fix and a fixture re-run change it.
@@ -65,7 +65,7 @@ export const FLY_RESULTS = {
   9: { fly: 'pass', note: 'runs 5–7, the product with the ND fix (#609; run 7 with ND out only to the link), A up 181 s: the agent gets only the stub (allowlisted 127.10.0.1, random label NXDOMAIN, TXT refused; fdaa::3 and 1.1.1.1 dropped); sideboard and egress resolve through fdaa::3 and no other resolver; a capture on eth0 saw 0 frames with the random label (control: 2). On the wire over 90 s: NS in from fe80::1, NA out to fe80::1, RS to ff02::2, no ICMPv6 drop. Runs 1–4 failed it: fdaa::3 timed out about 2 minutes after boot' },
   13: { fly: 'pass', note: 'recovery made a new volume and machine and re-cloned the branch in 28–36 s; the unpushed commit and file were gone; the old machine destroyed; both volumes’ snapshot lists empty. Run 5: then a create and two wakes fit max_running 3 (the destroyed machine no longer counts)' },
   15: { fly: 'pass', note: 'with three machines running at max_running 3 (run 5, after a recovery), Fly recorded each stop 227–263 ms after Lock, and the Machines API listed none started 1.3 s after it' },
-  16: { fly: 'pass', note: 'every workspace volume reports `auto_backup_enabled: false`, `snapshot_retention: 1`; no snapshot after two idle stops each. On-demand snapshots report the volume’s retention (`retention_days` 1, control 5)' },
+  16: { fly: 'pass', note: 'every workspace volume reports `auto_backup_enabled: false`, `snapshot_retention: 1`; no snapshot after two idle stops each. Run 8: each idle stop followed at once by both wakes, 4 of 4 ready in 6.1–6.9 s (Fly answered `stopping` and 412 failed_precondition; the wake waited, #609). On-demand snapshots report the volume’s retention (`retention_days` 1, control 5)' },
   17: { fly: 'pass', note: '`/.fly/api` is 0600 root; agent, sideboard and egress cannot connect; absent in the services’ mount namespace; the machine stays `started`. Control: on a plain machine the socket is live (403 without a token). On a workspace even root gets no answer once boot is over (its forward to _api.internal:4280 is dropped)' },
   19: { fly: 'pass', note: 'an impostor on the host’s address and 8791: 12 connections, each a ClientHello only; no handshake completed, 0 application bytes; every workspace reconnected to the real host' },
 };

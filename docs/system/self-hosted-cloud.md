@@ -1323,6 +1323,11 @@ What the S2 review changed:
     - The meter orders the whole window. Ties keep Fly's list order.
     - A millisecond holding both a start and a stop ends running when any of these says so: Fly's list, the events' ids (ULIDs), or the state before it. A running machine is stopped before it starts again; a state outside the window counts as running; a `created` event means it was not running.
     - Usage, the checkpoint split, the last stop and the machine's latest state all use that order.
+- **A wake right after a stop waits out Fly's `stopping` (decided 2026-12-15, `pool-start.ts`).**
+  - Fly refuses a start while a machine is still stopping: `412 failed_precondition: machine still active…` (fixture runs 7 and 8).
+  - When Fly reports `stopping`, or answers a start that way, the wake waits for `stopped` with Fly's `wait`, pinned to the machine's version (`instance_id`), then starts.
+  - Retries back off from 250 ms, doubling, to at most 4 s, within the start timeout. Each is audited `start-retry`, and the wake keeps its slot reservation throughout.
+  - Past the bound it audits `start-refused` with the reason, and the wake fails like any start: the reservation stays until a Fly read shows the state.
 - **A destroyed machine never counts again** (`MachineStates`, review of #609). A Fly answer in flight when the pool destroyed a machine, an events read, a list or a get, cannot set its state back. Fly never reuses a machine id.
 - **Usage in the ledger is bounded.** The ledger gets one checkpoint per finished run of a machine (`{m, at, ms, month}`), and one roll-up per month. Nothing is appended while nothing changes or a machine runs.
   - Measured (one machine, 8 h a day, 30 days): **30 entries, about 10 KB a month**, or about 0.5% of the relay's 2 MiB per-host cap.
@@ -1441,7 +1446,7 @@ What the S2 stack review of S2d changed. Each change has a regression test that 
 S2's "partial (needs Fly)" rows, run for real on the disposable fixture (`scripts/cloud-sec/fly-fixture.sh`, its checks in `fly-fixture-checks.mjs`). The person approved a short run on their Fly account. The per-row results are in `scripts/cloud-sec/s2-checks.mjs` (`FLY_RESULTS`), which the S2 table prints.
 
 **How it ran.**
-- **Where:** seven runs in `sjc`, in the org `personal` (see the fixture's org rule above). Each run's `down` was verified, leaving no `sbfx-` app.
+- **Where:** eight runs in `sjc`, in the org `personal` (see the fixture's org rule above). Each run's `down` was verified, leaving no `sbfx-` app.
 - **The stack:**
   - `<stack>-host` and `<stack>-workspaces` on their own custom network, and a probe app on the org's default network.
   - The host runs core's cloud host, pool and 8791 router from this commit (`testing/fly-fixture-host.ts`). A loopback relay and an in-process owner approve it with canary keys only, and its only Fly secret is the workspaces-app deploy token.
@@ -1466,7 +1471,13 @@ S2's "partial (needs Fly)" rows, run for real on the disposable fixture (`script
     - 1 RS out to `ff02::2`.
     - The kernel logged no ICMPv6 drop, so nothing else was needed.
   - Run 6's capture failed: check 16's wake reset `/tmp`. The fixture now reinstalls its probes first.
-  - **Check 16 in run 7:** every condition held (no backups, retention 1, empty snapshot lists, every idle stop stopped). One of its four wakes came back refused in 95 ms with no cap refusal audited, most likely Fly refusing a start while the machine was still stopping. Runs 5 and 6, on the same pool code, woke 4 of 4. The host's log went with the teardown, so the cause is not confirmed.
+  - **Run 8 (the wake fix):**
+    - Check 16 now wakes both workspaces at once, right after each idle stop: 4 of 4 wakes ready in 6.1–6.9 s.
+    - Fly answered one wake `stopping` and the other `412 failed_precondition: machine still active`. Both waited and started.
+    - Checks 2 and 9 passed again, at 236 s and 180 s of uptime.
+    - The wire capture also caught the unicast reachability probe: NS out to `fe80::1`, NA back.
+    - Every row passed; 0.47 cents.
+  - **Check 16 in run 7:** every condition held (no backups, retention 1, empty snapshot lists, every idle stop stopped). One of its four wakes came back refused in 95 ms with no cap refusal audited, which was Fly refusing a start while the machine was still stopping. Run 8 saw that answer and the wake fix, above.
 
 | S2 check | On Fly | Evidence |
 |---|---|---|
@@ -1507,7 +1518,7 @@ S2's "partial (needs Fly)" rows, run for real on the disposable fixture (`script
 - Fly takes no snapshot of a volume no machine has mounted.
 - On a workspace, `/.fly/api` gives even root no answer once boot is over (check 17, run 5). Nothing in the product calls it: the lease watchdog stops the machine by exiting.
 
-**Cost.** Runs 2–4 counted 0.71 cents at Fly's list prices, from Fly's own machine events and volume lifetimes (`fly-fixture/cost.mjs`). Run 1's count read no events (the first version of the counter hit failure 2's limit) and ran about as long as run 3. The two one-minute socket probes add almost nothing. Run 5: 0.49 cents (6 machines, 6 volumes); runs 6 and 7: 0.48 cents each. Run 5's snapshot step left two more canary-free on-demand snapshots of empty 1 GB volumes, which expire under their retention (1 and 5 days). Each run's snapshot step leaves two such snapshots. Total: about 2.5 cents; Fly's invoice is authoritative.
+**Cost.** Runs 2–4 counted 0.71 cents at Fly's list prices, from Fly's own machine events and volume lifetimes (`fly-fixture/cost.mjs`). Run 1's count read no events (the first version of the counter hit failure 2's limit) and ran about as long as run 3. The two one-minute socket probes add almost nothing. Run 5: 0.49 cents (6 machines, 6 volumes); runs 6 and 7: 0.48 cents each; run 8: 0.47 cents. Run 5's snapshot step left two more canary-free on-demand snapshots of empty 1 GB volumes, which expire under their retention (1 and 5 days). Each run's snapshot step leaves two such snapshots. Total: about 3 cents; Fly's invoice is authoritative.
 
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
