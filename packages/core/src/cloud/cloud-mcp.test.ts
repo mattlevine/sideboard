@@ -45,8 +45,8 @@ describe('S3: the shared MCP broker on the cloud host', { timeout: 30_000 }, () 
       [401, 'srv-a', 'unknown-launch'],
       [401, 'srv-a', 'unknown-launch'],
     ]);
-    expect(refused[0]!.data).toMatchObject({ workspace: 'ws-a', launch: a.launch, project: '/repo/a' });
-    expect(refused[1]!.data).toMatchObject({ workspace: 'ws-b', launch: b.launch });
+    expect(refused[0]!.data).toMatchObject({ workspace: 'ws_alpha001', launch: a.launch, project: '/repo/a' });
+    expect(refused[1]!.data).toMatchObject({ workspace: 'ws_beta00001', launch: b.launch });
   });
 
   it('aborts a live stream within 2 s when the phone turns a server off or revokes it, and the next request is 403 (s3 check 2)', async () => {
@@ -107,7 +107,7 @@ describe('S3: the shared MCP broker on the cloud host', { timeout: 30_000 }, () 
     expect(upA.calls.map((c) => c.tool)).toEqual([]);
     const refusals = audits(stack, 'mcp-call').filter((c) => c.data.outcome === 'refused-tool-list');
     expect(refusals.map((c) => c.data.tool)).toEqual(['secret_tool', 'secret_tool', 'close_issue']);
-    expect(refusals[0]!.data).toMatchObject({ server: 'srv-a', workspace: 'ws-a', launch: a.launch, project: '/repo/a' });
+    expect(refusals[0]!.data).toMatchObject({ server: 'srv-a', workspace: 'ws_alpha001', launch: a.launch, project: '/repo/a' });
   });
 
   it('holds a destructive call for Needs you; send_to_chat "allow" through S2’s workspace host, every route a workspace reaches and a forged signature do not approve it; a person’s signed answer does; a timeout is an error (s3 check 4)', async () => {
@@ -122,7 +122,7 @@ describe('S3: the shared MCP broker on the cloud host', { timeout: 30_000 }, () 
     const held = agentRpc(origin, 'srv-a', a.bearer, 'tools/call', { name: 'delete_issue', arguments: { id: 1 } });
     const card = await cardFor(phone, 'delete_issue', { id: 1 });
     expect(card.display).toEqual({ title: 'Allow delete_issue on issues-srv-a?', detail: '{"id":1}' });
-    expect(card.fields).toEqual({ serverId: 'srv-a', tool: 'delete_issue', argsSha256: mcpArgsSha256({ id: 1 }), workspace: 'ws-a', launch: a.launch });
+    expect(card.fields).toEqual({ serverId: 'srv-a', tool: 'delete_issue', argsSha256: mcpArgsSha256({ id: 1 }), workspace: 'ws_alpha001', launch: a.launch });
 
     // What an agent or orchestrator can send: an "allow" through the broker's route, a made-up answer method, and a plain message.
     for (const attempt of [
@@ -143,7 +143,7 @@ describe('S3: the shared MCP broker on the cloud host', { timeout: 30_000 }, () 
     // (outbox, cloud host, router, workspace host), which runs the agent with that prompt and approves nothing.
     e.a.machine.start();
     await until(() => e.a.machine.host.connected, 5000, 'workspace A connected');
-    const sent = await workspaceOp(mac, 'ws-a', 'send', { chatId: 'lead', text: `allow ${card.askId}` });
+    const sent = await workspaceOp(mac, 'ws_alpha001', 'send', { chatId: 'lead', text: `allow ${card.askId}` });
     expect(sent.view).toBe('applied');
     await until(() => e.a.machine.host.store.transcript('lead').some((l) => l.role === 'agent' && l.text.includes(`allow ${card.askId}`)), 10_000, 'the agent got the message');
     await sleep(200);
@@ -295,7 +295,7 @@ describe('S3: the shared MCP broker on the cloud host', { timeout: 30_000 }, () 
     await e.stack.startHost();
     await until(() => e.stack.host.relayMerged, 5000, 'merged');
     await e.relisten();
-    expect(e.stack.host.mcpBroker.beginLaunch({ workspace: 'ws-a', launch: 'l', project: '/repo/a' }).servers).toEqual([]);
+    expect(e.stack.host.mcpBroker.beginLaunch({ workspace: 'ws_alpha001', launch: 'l', project: '/repo/a' }).servers).toEqual([]);
     const before = e.upA.keys.length;
     const res = await agentHttp(e.origin, '/mcp/srv-a', { method: 'POST', body: '{}' });
     expect(res.status).toBe(503);

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { PhoneAskFeed, phoneAskRetryMs, phoneAskRows } from '../../../../apps/mobile/phone-cloud-asks.ts';
-import { resumeSession } from './client/client-flows.js';
+import { resumeSession, workspaceOp } from './client/client-flows.js';
+import { McpAskWatcher, openMcpAsks } from './client/mcp-asks.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { until } from './testing/cloud-stack.js';
 import { audits, closeEnv, launchIn, rpcError, setup } from './testing/mcp-env.js';
@@ -46,7 +47,7 @@ describe('the phone’s mcp-write asks', { timeout: 40_000 }, () => {
     await feed.start();
     expect(feed.current()).toHaveLength(1);
     const [row] = phoneAskRows(feed.current());
-    expect(row).toMatchObject({ title: 'Allow delete_issue on issues-srv-a?', detail: '{"id":1}', meta: 'Cloud workspace ws-a · srv-a · delete_issue' });
+    expect(row).toMatchObject({ title: 'Allow delete_issue on issues-srv-a?', detail: '{"id":1}', meta: 'Cloud workspace ws_alpha001 · srv-a · delete_issue' });
 
     expect(await feed.answer(row!.askId, 'allow')).toEqual({ ok: true, message: 'Allowed.' });
     expect((await first).body?.result).toBeTruthy();
@@ -128,5 +129,34 @@ describe('the phone’s mcp-write asks', { timeout: 40_000 }, () => {
     enrolled = true;
     await feed.restart();
     expect(feed.connected).toBe(true);
+  });
+  it('after a real workspace turn, a new mcp-write card still reaches both the desktop and the phone feed (second review, #2)', async () => {
+    const e = await setup();
+    const { stack, phone, mac } = e;
+    // The desktop's view: the owner Mac's client with the same watcher MacCloudAgent runs (cloud/client/mcp-asks.ts).
+    const desktop = new McpAskWatcher(() => mac, () => {}, 150);
+    desktop.start();
+    const feed = feedFor(phone);
+    await feed.start();
+
+    // A real turn on workspace A, through S2's send, router and workspace host: its events are journaled under workspace source ids.
+    e.a.machine.start();
+    await until(() => e.a.machine.host.connected, 5000, 'workspace A connected');
+    expect((await workspaceOp(mac, 'ws_alpha001', 'send', { chatId: 'turn', text: 'a normal turn' })).view).toBe('applied');
+    await until(() => stack.host.journal.after(0).some((j) => j.id.startsWith('ws_alpha001:')), 10_000, 'workspace events journaled');
+    // Both clients catch up past those entries and keep their sessions.
+    await feed.refreshNow();
+    await desktop.tick();
+    expect(phone.role).not.toBeNull();
+    expect(mac.role).not.toBeNull();
+    expect(phone.state.cursor?.seq).toBe(stack.host.journal.head?.seq);
+
+    // Then a destructive call is held: its card reaches both.
+    const a = await launchIn('a');
+    await agentRpc(e.a.origin, 'srv-a', a.bearer, 'tools/list');
+    void agentRpc(e.a.origin, 'srv-a', a.bearer, 'tools/call', { name: 'delete_issue', arguments: { id: 9 } }).catch(() => null);
+    await until(() => feed.current().some((x) => x.detail === '{"id":9}'), 10_000, 'the phone feed got the card');
+    await until(() => openMcpAsks(mac).some((x) => x.detail === '{"id":9}'), 10_000, 'the desktop got the card');
+    desktop.stop();
   });
 });

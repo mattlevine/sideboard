@@ -129,7 +129,7 @@ describe('review of #600: the broker on the cloud host', { timeout: 40_000 }, ()
       ['GET', [], 'forwarded'],
       ['POST', ['tools/call'], 'refused-invalid'],
     ]);
-    expect(audits(stack, 'mcp-request').every((e) => e.data.workspace === 'ws-a' && e.data.launch === a.launch)).toBe(true);
+    expect(audits(stack, 'mcp-request').every((e) => e.data.workspace === 'ws_alpha001' && e.data.launch === a.launch)).toBe(true);
   });
 
   it('counts conflicting hints (destructive and read-only) as destructive unless the person marked the tool (#9)', () => {
@@ -162,7 +162,7 @@ describe('review of #600: the Mac answers an mcp-write ask (#2)', { timeout: 40_
     s.host.store.saveVault({ ...vault, items: [...vault.items, { ...serverItem('srv-a', '/repo/a', up.url, key), cloudOnly: true }] });
     const wired = await wireWorkspaces(s);
     closers.push(wired.close);
-    const machine = await wired.add({ workspaceId: 'ws-a', project: '/repo/a' });
+    const machine = await wired.add({ workspaceId: 'ws_alpha001', project: '/repo/a' });
     const listener = { origin: machine.origin };
     const a = await launchOn({ workspaces: wired.workspaces, stack: s }, machine);
     await agentRpc(listener.origin, 'srv-a', a.bearer, 'tools/list');
@@ -170,7 +170,7 @@ describe('review of #600: the Mac answers an mcp-write ask (#2)', { timeout: 40_
     const held = agentRpc(listener.origin, 'srv-a', a.bearer, 'tools/call', { name: 'delete_issue', arguments: { id: 1 } });
     await until(() => agent.status().asks.length === 1, 10_000, 'the ask reached the Mac');
     const ask = agent.status().asks[0]!;
-    expect(ask).toMatchObject({ title: 'Allow delete_issue on issues-srv-a?', detail: '{"id":1}', server: 'srv-a', tool: 'delete_issue', workspace: 'ws-a', launch: a.launch });
+    expect(ask).toMatchObject({ title: 'Allow delete_issue on issues-srv-a?', detail: '{"id":1}', server: 'srv-a', tool: 'delete_issue', workspace: 'ws_alpha001', launch: a.launch });
     expect(await agent.answerAsk(ask.askId, 'allow')).toEqual({ ok: true, message: 'Allowed.' });
     expect((await held).body?.result).toBeTruthy();
     expect(up.calls.filter((c) => c.tool === 'delete_issue')).toHaveLength(1);

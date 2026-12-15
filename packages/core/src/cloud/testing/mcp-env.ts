@@ -19,7 +19,7 @@ import { startMcpUpstream, type McpUpstream } from './mcp-upstream.js';
  * real path: a real relay, cloud host, owner Mac and phone; two MCP upstreams
  * on loopback (servers `srv-a` in `/repo/a` and `srv-b` in `/repo/b`); S2's
  * 8791 router (pinned TLS, machine tokens) with this slice's broker installed
- * as `host.mcp`; workspace machines `ws-a` (`/repo/a`) and `ws-b` (`/repo/b`),
+ * as `host.mcp`; workspace machines `ws_alpha001` (`/repo/a`) and `ws_beta00001` (`/repo/b`),
  * each with its own egress proxy, which is the only way an agent reaches
  * `mcp.sideboard.internal`. Launches come from the router's launch-env route.
  * Tests only.
@@ -41,7 +41,7 @@ export type Env = {
   upB: McpUpstream;
   keyA: string;
   keyB: string;
-  /** Machine `ws-a`'s proxy origin. */
+  /** Machine `ws_alpha001`'s proxy origin. */
   origin: string;
   a: EnvMachine;
   b: EnvMachine;
@@ -105,7 +105,7 @@ export async function launchOn(e: Pick<Env, 'workspaces' | 'stack'>, m: EnvMachi
   };
 }
 
-/** A launch on machine `ws-a` (or `ws-b`) of the environment {@link setup} started. */
+/** A launch on machine `ws_alpha001` (or `ws_beta00001`) of the environment {@link setup} started. */
 export function launchIn(which: 'a' | 'b' = 'a', chatId = 'c'): Promise<EnvLaunch> {
   if (!env) throw new Error('setup() first');
   return launchOn(env, env[which], chatId);
@@ -127,8 +127,8 @@ export async function setup(): Promise<Env> {
   const pushed = await pushSecrets(mac, [serverItem('srv-a', '/repo/a', upA.url, keyA), serverItem('srv-b', '/repo/b', upB.url, keyB)]);
   expect(pushed.stored).toEqual(['mcp:srv-a', 'mcp:srv-b']);
   let wired = await wireWorkspaces(stack);
-  const a = await wired.add({ workspaceId: 'ws-a', project: '/repo/a' });
-  const b = await wired.add({ workspaceId: 'ws-b', project: '/repo/b' });
+  const a = await wired.add({ workspaceId: 'ws_alpha001', project: '/repo/a' });
+  const b = await wired.add({ workspaceId: 'ws_beta00001', project: '/repo/b' });
   const e: Env = {
     stack,
     mac,

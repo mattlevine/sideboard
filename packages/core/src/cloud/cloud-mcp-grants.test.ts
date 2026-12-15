@@ -66,7 +66,7 @@ afterEach(async () => {
 
 const server = (name: string): McpServerRecord => listMcpServers().find((s) => s.name === name)!;
 
-/** A cloud host approved by its owner Mac, on S2's router with S3's broker, and machines `ws-a` (repo A) and `ws-b` (repo B). */
+/** A cloud host approved by its owner Mac, on S2's router with S3's broker, and machines `ws_alpha001` (repo A) and `ws_beta00001` (repo B). */
 async function cloud(): Promise<{ mac: CloudClient; origin: string; a: EnvMachine; b: EnvMachine; launch: (m?: EnvMachine) => Promise<EnvLaunch> }> {
   stack = await startCloudStack();
   const { mac, result } = await approveAsOwner(stack);
@@ -74,8 +74,8 @@ async function cloud(): Promise<{ mac: CloudClient; origin: string; a: EnvMachin
   await until(() => !stack!.host.hold, 5000, 'attested');
   const wired = await wireWorkspaces(stack);
   closers.push(wired.close);
-  const a = await wired.add({ workspaceId: 'ws-a', project: store.repoA });
-  const b = await wired.add({ workspaceId: 'ws-b', project: store.repoB });
+  const a = await wired.add({ workspaceId: 'ws_alpha001', project: store.repoA });
+  const b = await wired.add({ workspaceId: 'ws_beta00001', project: store.repoB });
   const e = { workspaces: wired.workspaces, stack };
   return { mac, origin: a.origin, a, b, launch: (m = a) => launchOn(e, m) };
 }
@@ -182,7 +182,7 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     // (where S3's broker mints the launch's MCP servers) and spawns S2's recorder in place of the harness.
     a.machine.start();
     await until(() => a.machine.host.connected, 5000, 'workspace A connected');
-    expect((await workspaceOp(mac, 'ws-a', 'send', { chatId: 'c6', text: 'dump env' })).view).toBe('applied');
+    expect((await workspaceOp(mac, 'ws_alpha001', 'send', { chatId: 'c6', text: 'dump env' })).view).toBe('applied');
     const dumps = () =>
       a.machine.host.store
         .transcript('c6')
@@ -214,7 +214,7 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     expect(text).not.toContain(server('other').id);
 
     // The recorder exited, so its launch ended: the bearer is dead. A live launch works, the broker adding the credentials itself.
-    await until(() => stack!.host.store.audit().some((x) => x.event === 'mcp-launch-ended' && x.data.workspace === 'ws-a'), 5000, 'launch ended with the agent');
+    await until(() => stack!.host.store.audit().some((x) => x.event === 'mcp-launch-ended' && x.data.workspace === 'ws_alpha001'), 5000, 'launch ended with the agent');
     expect((await agentRpc(origin, server('keyed').id, bearer, 'tools/list')).status).toBe(401);
     const live = await launch();
     expect((await agentRpc(origin, server('keyed').id, live.bearer, 'tools/list')).status).toBe(200);
@@ -299,7 +299,7 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     // An agent in a cloud workspace lists the tools; the policy view shows them with the server's hints.
     const wired = await wireWorkspaces(s);
     closers.push(wired.close);
-    const a = await wired.add({ workspaceId: 'ws-a', project: store.repoA });
+    const a = await wired.add({ workspaceId: 'ws_alpha001', project: store.repoA });
     const launch = await launchOn({ workspaces: wired.workspaces, stack: s }, a);
     await agentRpc(a.origin, serverId, launch.bearer, 'tools/list');
     const view = (await agent.mcpPolicy())!;
