@@ -17,6 +17,9 @@ import { raiseBootCards, resolveCard } from './host-journal-ops.js';
 import { admission, type Admission, type HostState } from './host-admission.js';
 import { dispatch } from './host-dispatch.js';
 import { checkAuditAtBoot } from './host-audit-ops.js';
+import { WorkspaceRouter, type MachineRecord, type RouterHost } from './router.js';
+import { MachineRegistry } from './machine-registry.js';
+import type { LaunchEnvRequest } from '../workspace/wire.js';
 
 /**
  * The cloud host (docs/system/self-hosted-cloud.md §2.3, §2.7): a headless
@@ -97,6 +100,17 @@ export class CloudHost implements HostOpContext {
   readonly features: HostFeatures | null;
   readonly now: () => number;
   readonly say: (line: string) => void;
+  /** Workspace machines this host created (S2): the router binds every 8791 request through it. */
+  readonly machines: MachineRegistry;
+  /**
+   * The 8791 router (§2.4). S3 mounts the MCP proxy on it (`router.mount('mcp', …)`)
+   * and reads bindings with `router.bearers.resolve`; see router.ts.
+   */
+  readonly router: WorkspaceRouter;
+  /** Set by S2's workspace manager: what one launch may have. Until then every launch is refused. */
+  launchEnvProvider: RouterHost['releaseLaunchEnv'] | null = null;
+  /** Set by S2's workspace manager: a workspace host connected its control channel. */
+  controlHandler: RouterHost['onControl'] | null = null;
 
   constructor(readonly opts: CloudHostOptions) {
     this.now = opts.now ?? Date.now;
@@ -107,6 +121,8 @@ export class CloudHost implements HostOpContext {
     this.features = opts.features === undefined ? { proto: 1, journal: 1, logKinds: [...KNOWN_LOG_KINDS], connector: false } : opts.features;
     this.identity = store.identity();
     this.locked = store.locked();
+    this.machines = new MachineRegistry(store.dir);
+    this.router = new WorkspaceRouter(this.routerHost());
     const audit = store.audit();
     this.lastAudit = audit[audit.length - 1] ?? null;
     this.logEntries = store.log();
@@ -132,6 +148,22 @@ export class CloudHost implements HostOpContext {
     applyEffects(this, computeLogState([], { host: this.identity.publicKey, bootstrapKeys: new Set() }), { boot: true });
     raiseBootCards(this);
     checkAuditAtBoot(this);
+  }
+
+  private routerHost(): RouterHost {
+    return {
+      identity: this.identity,
+      now: () => this.now(),
+      audit: (event, data) => this.audit(event, data),
+      admission: (kind) => this.admission(kind),
+      machineByTokenHash: (h): MachineRecord | null => {
+        const row = this.machines.byTokenHash(h);
+        return row && row.machineId ? { machineId: row.machineId, workspaceId: row.workspaceId, project: row.project, address: row.address ?? null } : null;
+      },
+      releaseLaunchEnv: (machine: MachineRecord, req: LaunchEnvRequest) =>
+        this.launchEnvProvider ? this.launchEnvProvider(machine, req) : Promise.resolve({ refused: 'this host releases no launch env yet' }),
+      onControl: (conn) => this.controlHandler?.(conn),
+    };
   }
 
   /** §19.1 R4: `booting → hold → serving → (draining) → stopped`, and `locked`, terminal. */

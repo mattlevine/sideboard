@@ -1,0 +1,178 @@
+/**
+ * The 8791 contract between workspace machines and the cloud host
+ * (docs/system/self-hosted-cloud.md §2.4, §2.5, §6.3, §7, §18.2).
+ *
+ * 8791 is TLS with the cloud host's identity key (identity-tls.ts). Its whole
+ * surface is fixed, and the router refuses anything else (404, audited):
+ *
+ * | Route                       | Credential                         | What it is                                  |
+ * |-----------------------------|------------------------------------|---------------------------------------------|
+ * | `GET  /v1/control` (WS)     | machine token                      | operations, ready, idle report, events, lease |
+ * | `POST /v1/launch-env`       | machine token                      | the env for one launch, and its bearer      |
+ * | `POST /v1/audit`            | machine token                      | append-only audit events, tagged by machine |
+ * | `*    /mcp/<server>/…`      | machine token + launch bearer      | the MCP proxy (S3 mounts it)                |
+ * | `*    /inject/<host>/…`     | machine token + launch bearer      | secret injection (S4 mounts it)             |
+ *
+ * There is no git, file or blob endpoint: a workspace has nowhere on the cloud
+ * host to put data, and nothing of another workspace's to read (T9).
+ *
+ * Credentials:
+ * - The **machine token** is made by the cloud host at create and delivered in
+ *   the Machines API `files` field. The router stores only its hash. It binds
+ *   every connection and request to one machine, one workspace and one project.
+ *   Header: `Authorization: Machine <token>` on control, launch-env and audit;
+ *   `X-Sideboard-Machine: <token>` on proxied routes, which the egress proxy
+ *   adds (and strips from anything the agent sent).
+ * - A **launch bearer** is made per launch, returned with that launch's env,
+ *   and held by uid `agent`. It is valid only with its own machine's token,
+ *   and only until the launch ends, the machine disconnects, its project's
+ *   keys are revoked, or the host locks. Header: `Authorization: Bearer <bearer>`.
+ * - The source address is checked against the machine's private address when
+ *   the router knows it, as a second factor only.
+ *
+ * Changing these shapes is a `stackProtocol` bump (§9.3).
+ */
+
+export const STACK_PROTOCOL = 1;
+export const ROUTER_PORT = 8791;
+
+/** The name the agent uses for the MCP proxy; the egress proxy routes it to the pinned 8791, never to DNS. */
+export const MCP_HOSTNAME = 'mcp.sideboard.internal';
+
+export const ROUTES = {
+  control: '/v1/control',
+  launchEnv: '/v1/launch-env',
+  audit: '/v1/audit',
+  mcp: '/mcp/',
+  inject: '/inject/',
+} as const;
+
+/** §2.4's fixed list, as the inventory test (§16 S2 check 12) compares it. */
+export const FIXED_SURFACE = [
+  { method: 'GET', path: ROUTES.control, credential: 'machine', upgrade: 'websocket' },
+  { method: 'POST', path: ROUTES.launchEnv, credential: 'machine' },
+  { method: 'POST', path: ROUTES.audit, credential: 'machine' },
+  { method: '*', path: `${ROUTES.mcp}*`, credential: 'machine+bearer', mountedBy: 'S3' },
+  { method: '*', path: `${ROUTES.inject}*`, credential: 'machine+bearer', mountedBy: 'S4' },
+] as const;
+
+export const MACHINE_AUTH_SCHEME = 'Machine';
+/** Added by the egress proxy on routes the agent reaches (MCP, inject). */
+export const MACHINE_HEADER = 'x-sideboard-machine';
+export const BEARER_PREFIX = 'sbl_';
+export const MACHINE_TOKEN_PREFIX = 'sbm_';
+
+/** Paths inside the workspace image. Root writes `boot/` from the Machines API `files`. */
+export const WORKSPACE_PATHS = {
+  bootDir: '/run/sideboard/boot',
+  hostKey: '/run/sideboard/boot/host.pub',
+  machineToken: '/run/sideboard/boot/machine-token',
+  workspace: '/run/sideboard/boot/workspace.json',
+  /** tmpfs, 0700 `agent`: per-machine harness logins (§6.3). Never on /work. */
+  creds: '/run/sideboard/creds',
+  /** The signed lease the root watchdog enforces (§2.4). Written by uid `sideboard`; verified by root. */
+  lease: '/run/sideboard/lease/lease.json',
+  /** The volume. The taint marker is in a root-owned directory the agent cannot change (§7). */
+  work: '/work',
+  taint: '/work/.sideboard/taint',
+  store: '/work/.sideboard/host',
+  checkout: '/work/checkout',
+} as const;
+
+/** `workspace.json` in the Machines API `files`: everything here is non-secret. */
+export type WorkspaceBoot = {
+  workspaceId: string;
+  project: string;
+  repo: string;
+  branch: string;
+  /** The cloud host's private address (`<name>-host.internal` on Fly) and port. */
+  hostAddress: string;
+  hostPort: number;
+  stackProtocol: number;
+  /** The default allowlist plus the project's `egress_allow` (§2.5). */
+  egressAllow: string[];
+  harness: 'claude' | 'codex' | 'command';
+};
+
+// ── Control channel (WebSocket on /v1/control) ──────────────────────────────
+
+/** A workspace event, journaled by the cloud host under its source id `<workspaceId>:<wgen>:<seq>` (§18.2). */
+export type WorkspaceEvent = {
+  id: string;
+  wgen: string;
+  seq: number;
+  kind: 'row' | 'turn' | 'ask' | 'ask-resolved' | 'pr' | 'plan' | 'owner' | 'send' | 'archived';
+  at: number;
+  body: Record<string, unknown>;
+};
+
+export type IdleReport = { turns: number; scripts: number; terminals: number; clients: number; idleSinceMs: number | null };
+
+/** Workspace → cloud host. */
+export type WorkspaceToHost =
+  | {
+      type: 'hello';
+      workspaceId: string;
+      stackProtocol: number;
+      release: string;
+      /** `(wgen, lastSeq)` for the current generation and any earlier one not fully journaled. */
+      generations: { wgen: string; lastSeq: number }[];
+      /** What root found at `/work/.sideboard/taint` at this boot (§7). */
+      taintMarker: 'present' | 'absent' | 'unreadable';
+    }
+  | { type: 'ready' }
+  | ({ type: 'idle' } & IdleReport)
+  | { type: 'events'; events: WorkspaceEvent[] }
+  | { type: 'op-result'; opId: string; state: string; outcome?: Record<string, unknown> }
+  | { type: 'op-status'; id: string; results: { opId: string; owner: string; state: string; outcome?: Record<string, unknown> }[] }
+  | { type: 'launch-ended'; launchId: string }
+  | { type: 'reply'; id: string; body: Record<string, unknown> };
+
+/** Cloud host → workspace. */
+export type HostToWorkspace =
+  | { type: 'welcome'; workspaceId: string; project: string; machineId: string; boot: string; journaled: { wgen: string; lastSeq: number }[] }
+  | { type: 'lease'; lease: SignedLease }
+  | { type: 'op'; op: Record<string, unknown> }
+  | { type: 'op-status'; id: string; ops: { opId: string; owner: string }[] }
+  /** Ask for events the host never journaled (it crashed between commit and journal). */
+  | { type: 'replay'; wgen: string; afterSeq: number }
+  /** Revoke reached this machine: end every agent process now (§6.3, S2 check 14). */
+  | { type: 'kill-launches'; reason: string }
+  | { type: 'read'; id: string; what: 'row' | 'transcript' | 'chat-record'; chatId?: string; before?: number }
+  | { type: 'error'; message: string };
+
+/**
+ * A lease, signed by the cloud host's identity key (`sideboard-cloud/v1/lease`).
+ * The root watchdog verifies it against the pinned key and its own machine id,
+ * so uid `sideboard` relays it but cannot forge one, and uid `agent` cannot touch it.
+ */
+export type Lease = { machineId: string; until: number; boot: string };
+export type SignedLease = Lease & { sig: string };
+
+export const LEASE_MS = 5 * 60_000;
+export const LEASE_RENEW_MS = 60_000;
+
+// ── Launch env (POST /v1/launch-env) ────────────────────────────────────────
+
+export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string };
+export type LaunchEnvResponse = {
+  launchId: string;
+  env: Record<string, string>;
+  /** Names only, for the audit and the approval view. */
+  released: string[];
+  bearer: string;
+  mcpUrl: string;
+};
+
+/** What a launch bearer resolves to. S3's broker reads this; it never reads the token itself. */
+export type LaunchBinding = {
+  launchId: string;
+  machineId: string;
+  workspaceId: string;
+  project: string;
+  issuedAt: number;
+};
+
+export function isWorkspaceId(value: unknown): value is string {
+  return typeof value === 'string' && /^ws_[A-Za-z0-9_-]{8,40}$/.test(value);
+}

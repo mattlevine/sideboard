@@ -1,0 +1,354 @@
+import https from 'node:https';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Duplex } from 'node:stream';
+import type { AddressInfo } from 'node:net';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { identityCertificate } from '../identity-tls.js';
+import type { Admission } from './host-admission.js';
+import { LaunchBearers, machineTokenHash } from './launch-bearers.js';
+import {
+  MACHINE_AUTH_SCHEME,
+  MACHINE_HEADER,
+  MCP_HOSTNAME,
+  ROUTER_PORT,
+  ROUTES,
+  type HostToWorkspace,
+  type LaunchBinding,
+  type LaunchEnvRequest,
+  type LaunchEnvResponse,
+  type WorkspaceToHost,
+} from '../workspace/wire.js';
+
+/**
+ * The router on 8791 (docs/system/self-hosted-cloud.md §2.4, T9). The cloud
+ * host's only listener, on the private network: TLS with the identity key,
+ * and a fixed route table (workspace/wire.ts). Every request is bound to one
+ * machine, workspace and project by its machine token; every refusal is
+ * audited. It stores no workspace data: there is no git, file or blob route.
+ *
+ * S3 mounts the MCP proxy with {@link WorkspaceRouter.mount}('mcp', …) and S4
+ * the injection proxy with ('inject', …). A mounted handler is called only
+ * after the router has checked the machine token, the source address, the
+ * launch bearer (it belongs to this machine and its launch is live) and
+ * admission; it receives the {@link LaunchBinding} and a request whose
+ * `authorization` and machine headers are already removed.
+ */
+
+/** A machine the cloud host created, as the router needs it. */
+export type MachineRecord = {
+  machineId: string;
+  workspaceId: string;
+  project: string;
+  /** The machine's private address from the Machines API, when known: a second factor only. */
+  address?: string | null;
+};
+
+export type ProxiedHandler = (req: IncomingMessage, res: ServerResponse, ctx: { binding: LaunchBinding; machine: MachineRecord; path: string }) => void;
+
+export interface RouterHost {
+  readonly identity: { secretKey: string; publicKey: string };
+  now(): number;
+  audit(event: string, data: Record<string, string | number | boolean | null | string[]>): void;
+  /** §19.1 R4: `workspace-launch` for launch env and proxied routes; the control channel is always allowed so a held host can still stop machines. */
+  admission(kind: string): Admission;
+  /** Look a machine up by the hash of its token. */
+  machineByTokenHash(tokenHash: string): MachineRecord | null;
+  /** What this launch may have (§2.5 per-project release). The router adds the bearer and the MCP url. */
+  releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest): Promise<{ env: Record<string, string>; released: string[] } | { refused: string }>;
+  /** A workspace host connected (or reconnected) its control channel. */
+  onControl?(conn: ControlConnection): void;
+}
+
+const MAX_JSON = 64 * 1024;
+const MAX_AUDIT_EVENTS = 50;
+const AUDIT_EVENT = /^[a-z][a-z0-9-]{0,39}$/;
+
+function normalizeAddress(addr: string | undefined | null): string {
+  return (addr ?? '').replace(/^::ffff:/, '').toLowerCase();
+}
+
+function machineToken(req: IncomingMessage, scheme: 'authorization' | 'header'): string {
+  if (scheme === 'header') {
+    const raw = req.headers[MACHINE_HEADER];
+    return typeof raw === 'string' ? raw.trim() : '';
+  }
+  const m = new RegExp(`^${MACHINE_AUTH_SCHEME}\\s+(\\S+)$`, 'i').exec(req.headers.authorization?.trim() ?? '');
+  return m?.[1] ?? '';
+}
+
+function bearerOf(req: IncomingMessage): string {
+  return /^Bearer\s+(\S+)$/i.exec(req.headers.authorization?.trim() ?? '')?.[1] ?? '';
+}
+
+function readJson(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_JSON) {
+        reject(new Error('too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null'));
+      } catch {
+        reject(new Error('not JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function send(res: ServerResponse, status: number, body: Record<string, unknown>): void {
+  if (res.headersSent) return;
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+/** One workspace host's control channel, bound to its machine for life. */
+export class ControlConnection {
+  private readonly listeners = new Set<(msg: WorkspaceToHost) => void>();
+  private readonly closers = new Set<() => void>();
+  closed = false;
+
+  constructor(
+    readonly machine: MachineRecord,
+    private readonly ws: WebSocket,
+  ) {
+    ws.on('message', (data) => {
+      let msg: unknown;
+      try {
+        msg = JSON.parse(String(data));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object' || typeof (msg as { type?: unknown }).type !== 'string') return;
+      for (const l of this.listeners) l(msg as WorkspaceToHost);
+    });
+    ws.on('close', () => {
+      this.closed = true;
+      for (const c of this.closers) c();
+    });
+  }
+
+  send(msg: HostToWorkspace): boolean {
+    if (this.closed) return false;
+    this.ws.send(JSON.stringify(msg));
+    return true;
+  }
+
+  onMessage(listener: (msg: WorkspaceToHost) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  onClose(listener: () => void): void {
+    this.closers.add(listener);
+  }
+
+  close(reason = 'closed'): void {
+    if (!this.closed) this.ws.close(1000, reason);
+  }
+}
+
+export class WorkspaceRouter {
+  readonly bearers: LaunchBearers;
+  private server: https.Server | null = null;
+  private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  private readonly mounts: { mcp?: ProxiedHandler; inject?: ProxiedHandler } = {};
+  private readonly controls = new Map<string, ControlConnection>();
+
+  constructor(private readonly host: RouterHost) {
+    this.bearers = new LaunchBearers(() => host.now());
+  }
+
+  /** S3 mounts `mcp`, S4 `inject`. Until then those routes authenticate, then answer 503. */
+  mount(route: 'mcp' | 'inject', handler: ProxiedHandler): void {
+    this.mounts[route] = handler;
+  }
+
+  /** The route table the server dispatches on (S2 check 12 compares it with §2.4's list). */
+  routeTable(): { method: string; path: string; mounted: boolean }[] {
+    return [
+      { method: 'GET', path: ROUTES.control, mounted: true },
+      { method: 'POST', path: ROUTES.launchEnv, mounted: true },
+      { method: 'POST', path: ROUTES.audit, mounted: true },
+      { method: '*', path: `${ROUTES.mcp}*`, mounted: Boolean(this.mounts.mcp) },
+      { method: '*', path: `${ROUTES.inject}*`, mounted: Boolean(this.mounts.inject) },
+    ];
+  }
+
+  control(machineId: string): ControlConnection | null {
+    const c = this.controls.get(machineId);
+    return c && !c.closed ? c : null;
+  }
+
+  connectedMachines(): string[] {
+    return [...this.controls.entries()].filter(([, c]) => !c.closed).map(([id]) => id);
+  }
+
+  listen(opts: { port?: number; host?: string } = {}): Promise<{ port: number }> {
+    const { cert, key } = identityCertificate(this.host.identity.secretKey);
+    const server = https.createServer({ cert, key, minVersion: 'TLSv1.3', requestTimeout: 30_000 }, (req, res) => void this.onRequest(req, res));
+    server.on('upgrade', (req, socket, head) => this.onUpgrade(req, socket, head));
+    server.on('tlsClientError', () => {
+      // A peer that refused our key (a pin mismatch) or spoke something else. Nothing was sent to it.
+    });
+    this.server = server;
+    return new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(opts.port ?? ROUTER_PORT, opts.host ?? '::', () => resolve({ port: (server.address() as AddressInfo).port }));
+    });
+  }
+
+  async close(): Promise<void> {
+    for (const c of this.controls.values()) c.close('router stopping');
+    this.bearers.endAll('router stopping');
+    await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
+    this.server?.closeAllConnections?.();
+  }
+
+  private refuse(res: ServerResponse | null, status: number, reason: string, data: Record<string, string | number | boolean | null> = {}): void {
+    this.host.audit('router-refused', { status, reason, ...data });
+    if (res) send(res, status, { error: reason });
+  }
+
+  /** The machine a request is bound to, after the token and the address check. */
+  private authenticate(req: IncomingMessage, scheme: 'authorization' | 'header'): MachineRecord | { status: number; reason: string } {
+    const token = machineToken(req, scheme);
+    if (!token) return { status: 401, reason: 'no machine token' };
+    const machine = this.host.machineByTokenHash(machineTokenHash(token));
+    if (!machine) return { status: 401, reason: 'unknown machine token' };
+    if (machine.address && normalizeAddress(machine.address) !== normalizeAddress(req.socket.remoteAddress)) {
+      return { status: 401, reason: 'source address is not this machine’s' };
+    }
+    return machine;
+  }
+
+  private async onRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'https://router.invalid');
+    const path = url.pathname;
+    const route = path === ROUTES.launchEnv ? 'launch-env' : path === ROUTES.audit ? 'audit' : path.startsWith(ROUTES.mcp) ? 'mcp' : path.startsWith(ROUTES.inject) ? 'inject' : null;
+    if (!route) {
+      // Not on §2.4's list: a git ref, a file, a blob, anything else. Nothing to read or write here.
+      this.refuse(res, 404, 'no such route', { method: req.method ?? '', path: path.slice(0, 200) });
+      req.resume();
+      return;
+    }
+    if ((route === 'launch-env' || route === 'audit') && req.method !== 'POST') {
+      this.refuse(res, 405, 'method not allowed', { path });
+      req.resume();
+      return;
+    }
+    const machine = this.authenticate(req, route === 'mcp' || route === 'inject' ? 'header' : 'authorization');
+    if ('status' in machine) {
+      this.refuse(res, machine.status, machine.reason, { route });
+      req.resume();
+      return;
+    }
+    if (route === 'audit') return this.onAudit(req, res, machine);
+    const admitted = this.host.admission('workspace-launch');
+    if (!admitted.allow) {
+      this.refuse(null, 503, admitted.reason, { route, machine: machine.machineId });
+      res.setHeader('retry-after', String(admitted.retryAfter ?? 30));
+      send(res, 503, { error: admitted.reason });
+      req.resume();
+      return;
+    }
+    if (route === 'launch-env') return this.onLaunchEnv(req, res, machine);
+    const binding = this.bearers.resolve(bearerOf(req), machine.machineId);
+    if (!binding) {
+      this.refuse(res, 401, 'no live launch bearer for this machine', { route, machine: machine.machineId, workspace: machine.workspaceId });
+      req.resume();
+      return;
+    }
+    const handler = this.mounts[route];
+    if (!handler) {
+      this.refuse(res, 503, `${route} is not served by this release`, { route, machine: machine.machineId });
+      req.resume();
+      return;
+    }
+    // Neither credential travels further than the router.
+    delete req.headers.authorization;
+    delete req.headers[MACHINE_HEADER];
+    handler(req, res, { binding, machine, path: path.slice((route === 'mcp' ? ROUTES.mcp : ROUTES.inject).length) });
+  }
+
+  private async onAudit(req: IncomingMessage, res: ServerResponse, machine: MachineRecord): Promise<void> {
+    let body: unknown;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return this.refuse(res, 400, (err as Error).message, { route: 'audit', machine: machine.machineId });
+    }
+    const events = Array.isArray((body as { events?: unknown })?.events) ? (body as { events: unknown[] }).events : null;
+    if (!events || events.length > MAX_AUDIT_EVENTS) return this.refuse(res, 400, 'events must be a list of at most 50', { route: 'audit', machine: machine.machineId });
+    let accepted = 0;
+    for (const raw of events) {
+      const e = raw as { event?: unknown; data?: unknown };
+      if (typeof e?.event !== 'string' || !AUDIT_EVENT.test(e.event)) continue;
+      const data: Record<string, string | number | boolean | null> = {};
+      for (const [k, v] of Object.entries((e.data && typeof e.data === 'object' ? e.data : {}) as Record<string, unknown>).slice(0, 12)) {
+        if (!/^[a-zA-Z][a-zA-Z0-9]{0,30}$/.test(k) || k === 'machine' || k === 'workspace') continue;
+        if (typeof v === 'string') data[k] = v.slice(0, 300);
+        else if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' || v === null) data[k] = v;
+      }
+      // Append-only, and tagged by the connection, never by what the machine claims.
+      this.host.audit(`ws-${e.event}`.slice(0, 48), { ...data, machine: machine.machineId, workspace: machine.workspaceId });
+      accepted++;
+    }
+    send(res, 200, { accepted });
+  }
+
+  private async onLaunchEnv(req: IncomingMessage, res: ServerResponse, machine: MachineRecord): Promise<void> {
+    let body: LaunchEnvRequest;
+    try {
+      body = (await readJson(req)) as LaunchEnvRequest;
+    } catch (err) {
+      return this.refuse(res, 400, (err as Error).message, { route: 'launch-env', machine: machine.machineId });
+    }
+    if (!body || typeof body !== 'object' || typeof body.chatId !== 'string' || typeof body.harness !== 'string') {
+      return this.refuse(res, 400, 'malformed launch request', { route: 'launch-env', machine: machine.machineId });
+    }
+    // T9: a connection asks only for its own workspace's env.
+    if (body.workspaceId !== machine.workspaceId) {
+      return this.refuse(res, 403, 'not this machine’s workspace', { route: 'launch-env', machine: machine.machineId, workspace: machine.workspaceId, asked: String(body.workspaceId).slice(0, 80) });
+    }
+    const release = await this.host.releaseLaunchEnv(machine, body);
+    if ('refused' in release) return this.refuse(res, 403, release.refused, { route: 'launch-env', machine: machine.machineId, workspace: machine.workspaceId });
+    const { bearer, binding } = this.bearers.issue({ machineId: machine.machineId, workspaceId: machine.workspaceId, project: machine.project });
+    this.host.audit('launch-env-released', { machine: machine.machineId, workspace: machine.workspaceId, project: machine.project, launch: binding.launchId, names: release.released });
+    const out: LaunchEnvResponse = { launchId: binding.launchId, env: release.env, released: release.released, bearer, mcpUrl: `http://${MCP_HOSTNAME}${ROUTES.mcp}` };
+    send(res, 200, out as unknown as Record<string, unknown>);
+  }
+
+  private onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    const path = new URL(req.url ?? '/', 'https://router.invalid').pathname;
+    const reject = (status: number, reason: string, data: Record<string, string | number | boolean | null> = {}) => {
+      this.refuse(null, status, reason, { route: 'control', ...data });
+      socket.end(`HTTP/1.1 ${status} ${status === 404 ? 'Not Found' : 'Unauthorized'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    };
+    if (path !== ROUTES.control) return reject(404, 'no such route', { path: path.slice(0, 200) });
+    const machine = this.authenticate(req, 'authorization');
+    if ('status' in machine) return reject(machine.status, machine.reason);
+    this.wss.handleUpgrade(req, socket, head, (ws) => {
+      const prior = this.controls.get(machine.machineId);
+      const conn = new ControlConnection(machine, ws);
+      this.controls.set(machine.machineId, conn);
+      prior?.close('replaced by a new connection');
+      conn.onClose(() => {
+        if (this.controls.get(machine.machineId) === conn) {
+          this.controls.delete(machine.machineId);
+          this.bearers.endMachine(machine.machineId);
+        }
+      });
+      this.host.audit('control-connected', { machine: machine.machineId, workspace: machine.workspaceId });
+      this.host.onControl?.(conn);
+    });
+  }
+}
