@@ -658,7 +658,7 @@ Vault values never go into the Machines API config (`env` and `files` persist th
 | Snapshot lost (deploy, migration, maintenance) | A cold start, "about 2 seconds or more" | ~3–6 s |
 | First create (image pull, volume, clone, setup script) | "maybe low double digit seconds" | ~30 s – 3 min |
 
-Fly sources: [Machines overview](https://docs.fly.io/machines/overview), [autostop/autostart](https://docs.fly.io/launch/autostop-autostart), [suspend and resume](https://docs.fly.io/reference/suspend-resume). Suspend needs memory "≤ 2 GB", no swap and no schedule, and "Snapshots aren't guaranteed to persist". The Sideboard part of each figure is an estimate that S2 measures.
+Fly sources: [Machines overview](https://docs.fly.io/machines/overview), [autostop/autostart](https://docs.fly.io/launch/autostop-autostart), [suspend and resume](https://docs.fly.io/reference/suspend-resume). Suspend needs memory "≤ 2 GB", no swap and no schedule, and "Snapshots aren't guaranteed to persist". The Sideboard part of each figure is an estimate that S2 measures. Measured locally in S2b (§16, "S2b, as built"): 1.0 s from create to ready and 0.75 s from stopped to ready, before Fly's part and the clone.
 
 ## 8. Harness credentials and plan terms
 
@@ -1257,9 +1257,14 @@ The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wi
   - All three build the spec from the project's GitHub `origin`, and the payload may hold only `{project, repo, branch, title, harness, size?, pr?}`: anything else is refused.
   - **Not built:** a create from the phone with the Mac off. The phone does not yet know each project's GitHub repo without the Mac.
 - **The approval sheet, and a fix to S1.** S1 pushed every Settings → Environment key as `cloudOnly: true`, but those keys are shared with the Mac. The sheet now has a "Cloud-only key" mark under each chosen key, off by default; an unmarked key is pushed as shared and is never released to a launch in preview. The sheet also carries T7's plan-terms note: API keys only in the cloud, and separate spend-capped keys.
-- **Measured cold starts** (§7's table), on Docker Desktop for Mac with the test image (no harness CLIs). These are not Fly's numbers:
-  - first create and boot to the host's ready, two machines at once: see the S2b PR's `s2a-e2e-results.json` (`coldStart.firstBootToReadyMs`);
-  - a stopped workspace started again to ready: `coldStart.stoppedToReadyMs`.
+- **Measured cold starts** (§7's table), measured 2026-12-14 in the S2 Docker e2e on Docker Desktop for Mac, with the test image (no harness CLIs, no clone). The Sideboard part of each figure, not Fly's:
+
+  | Path | Measured to ready |
+  |---|---|
+  | Create and first boot (supervisor, firewall, egress, host, pinned TLS, `hello`, `ready`), two machines at once | 1.0 s |
+  | Stopped, then started again | 0.75 s |
+
+  Fly's own part (image pull, VM boot, volume attach) and the clone and setup script come on top, and only the fixture can measure them.
   - **Not measured on Fly:** every row of §7's table on a real machine, and whether Fly's on-demand snapshots follow `snapshot_retention: 1`, which §7 asks S2 to record. Both need the fixture. Until then, on-demand snapshots stay off.
 
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
