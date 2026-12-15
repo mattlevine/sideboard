@@ -42,7 +42,7 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('approveCloudHost', (_e, ids: unknown, cloudOnly: unknown) =>
     agent ? agent.approve(strings(ids), strings(cloudOnly)) : { ok: false, message: 'No cloud host on this Mac.' },
   );
-  ipcMain.handle('answerCloudAsk', (_e, askId: string, decision: string) =>
+  ipcMain.handle('answerCloudMcpAsk', (_e, askId: string, decision: string) =>
     agent && (decision === 'allow' || decision === 'deny')
       ? agent.answerAsk(String(askId), decision)
       : { ok: false, message: 'No cloud host on this Mac.' },
@@ -60,6 +60,10 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('revokeCloudSecret', (_e, id: string, version: number) => (agent ? agent.revoke(String(id), Number(version)) : 'not-recorded'));
   ipcMain.handle('getCloudStack', () => cloudStackView());
   ipcMain.handle('lockMyCloud', () => (agent ? agent.lockMyCloud() : null));
+  ipcMain.handle('listCloudRows', () => agent?.cloudRows() ?? []);
+  ipcMain.handle('answerCloudAsk', (_e, ws: unknown, chat: unknown, ask: unknown, answer: unknown) =>
+    agent ? agent.answerCloudAsk(String(ws), String(chat), String(ask), String(answer)) : { ok: false, reason: 'No cloud host on this Mac.' },
+  );
   ipcMain.handle('confirmCloudOnly', (_e, ids: unknown) => (agent ? agent.confirmCloudOnly(strings(ids)) : []));
   ipcMain.handle('createCloudWorkspace', async (_e, input: { repoPath?: unknown; sourceType?: unknown; sourceRef?: unknown; title?: unknown; prompt?: unknown; agent?: unknown; attachments?: unknown }) => {
     const sourceType = input?.sourceType === 'pr' || input?.sourceType === 'ticket' ? input.sourceType : 'branch';

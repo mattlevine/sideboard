@@ -87,23 +87,20 @@ export type StubDns = { close(): Promise<void>; port: number };
 
 export async function startStubDns(opts: {
   host: string;
+  /** 53 on Fly. 0: any free port, the same one for UDP and TCP. */
   port: number;
   allow: () => readonly string[];
   mode?: 'allowlist' | 'full';
   onQuery?: (d: DnsDecision) => void;
+  /** Tests: the port to try next when `port` is 0 (default 0: the system's choice for UDP, which TCP then takes). */
+  pickPort?: () => number;
 }): Promise<StubDns> {
-  const udp = dgram.createSocket(opts.host.includes(':') ? 'udp6' : 'udp4');
-  udp.on('message', (msg, rinfo) => {
+  const onUdp = (udp: dgram.Socket) => (msg: Buffer, rinfo: dgram.RemoteInfo) => {
     const { reply, decision } = answerQuery(msg, opts.allow(), opts.mode);
     opts.onQuery?.(decision);
     udp.send(reply, rinfo.port, rinfo.address);
-  });
-  await new Promise<void>((resolve, reject) => {
-    udp.once('error', reject);
-    udp.bind(opts.port, opts.host, () => resolve());
-  });
-  const port = udp.address().port;
-  const tcp = net.createServer((sock) => {
+  };
+  const onTcp = (sock: net.Socket) => {
     let buf = Buffer.alloc(0);
     sock.setTimeout(5000, () => sock.destroy());
     sock.on('data', (d: Buffer) => {
@@ -120,17 +117,42 @@ export async function startStubDns(opts: {
       }
     });
     sock.on('error', () => {});
-  });
-  await new Promise<void>((resolve, reject) => {
-    tcp.once('error', reject);
-    tcp.listen(port, opts.host, () => resolve());
-  });
+  };
+  // UDP and TCP on one port. With port 0, a port whose UDP or TCP side is taken is given
+  // up (both sockets closed) and another tried; a fixed port that is taken is an error.
+  let udp: dgram.Socket | null = null;
+  let tcp: net.Server | null = null;
+  let port = 0;
+  for (let attempt = 0; ; attempt++) {
+    const want = opts.port !== 0 ? opts.port : (opts.pickPort?.() ?? 0);
+    const u = dgram.createSocket(opts.host.includes(':') ? 'udp6' : 'udp4');
+    u.on('message', onUdp(u));
+    const t = net.createServer(onTcp);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        u.once('error', reject);
+        u.bind(want, opts.host, () => resolve());
+      });
+      const bound = u.address().port;
+      await new Promise<void>((resolve, reject) => {
+        t.once('error', reject);
+        t.listen(bound, opts.host, () => resolve());
+      });
+      [udp, tcp, port] = [u, t, bound];
+      break;
+    } catch (err) {
+      u.close();
+      t.close();
+      if (opts.port !== 0 || (err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || attempt >= 20) throw err;
+    }
+  }
+  const [boundUdp, boundTcp] = [udp!, tcp!];
   return {
     port,
     close: () =>
       new Promise((resolve) => {
-        udp.close();
-        tcp.close(() => resolve());
+        boundUdp.close();
+        boundTcp.close(() => resolve());
       }),
   };
 }

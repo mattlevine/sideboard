@@ -93,6 +93,7 @@ export class CloudHost implements HostOpContext {
   launchEnvProvider: RouterHost['releaseLaunchEnv'] | null = null;
   controlHandler: RouterHost['onControl'] | null = null;
   workspaceHooks: WorkspaceHooks | null = null;
+  workspace: { rows(): import('../workspace-rows.js').CloudRow[]; archive(id: string, offset: number): Promise<Record<string, unknown>> } | null = null; // S2d (host-workspaces.ts)
   mcp: CloudMcpBroker = stubMcpBroker(this);
   /** S3: the shared broker behind `mcp` (shared-broker.ts): card answers, Lock, revocation and hold reach it here. */
   readonly mcpBroker: SharedMcpBroker;

@@ -4,6 +4,9 @@ import { ledgerFind } from '../host-ledger.js';
 import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
+import { forwardRefusal } from './forward-gate.js';
+import { mergedRows, type LiveState } from './host-rows.js';
+import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
@@ -35,9 +38,12 @@ export type WorkspaceDeps = {
   wake?: (workspaceId: string) => Promise<boolean>;
   /** S2b: stop every machine (Lock, budget). Returns how many were stopped. */
   stopAll?: (reason: string) => Promise<number>;
+  /** S2d: the chat records a device keeps before an archive deletes anything (pool-archive.ts). */
+  serveArchive?: (workspaceId: string, offset: number) => Promise<Record<string, unknown>>;
   /** Tests: the preview switch. Default true (§1: preview releases only cloud-only keys). */
   preview?: boolean;
   forwardTimeoutMs?: number;
+  admitting?: () => boolean; // S2d: false while the pool is held (reconciling, adoption pending); then only Stop is forwarded
 };
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/;
@@ -74,6 +80,14 @@ export class HostWorkspaces {
       }
     });
     host.controlHandler = (conn) => this.onControl(conn);
+    // S2d: the rows every snapshot carries, rebuilt from the retained journal, then kept with each append.
+    for (const e of host.journal.all()) applyWorkspaceEntry(this.rows, e);
+    host.workspace = {
+      rows: () => mergedRows(this.rows, host.machines.all(), this.live),
+      archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
+    };
+    host.machines.onChange = (row, patch) =>
+      this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
     host.workspaceHooks = {
       revoked: (items) => this.onRevoked(items),
       lock: () => this.onLock(),
@@ -93,6 +107,18 @@ export class HostWorkspaces {
 
   /** What one launch on this machine may have. Write-before-deliver for the taint; then the project's cloud-only keys. */
   private readonly mcpEnds = new Map<string, () => void>();
+
+  private readonly live = new Map<string, LiveState>(); // each workspace's chats and asks, read when it connects (host-rows.ts)
+
+  /** The host's view of every workspace row (workspace-rows.ts), the same reducer clients run. */
+  readonly rows: Record<string, CloudRow> = {};
+
+  /** A host-side fact about a workspace (machine state, title, archive), journaled like the workspace's own events. */
+  journalRow(workspaceId: string, body: Record<string, unknown>, kind: 'row' | 'archived' = 'row'): void {
+    if (kind === 'row' && Object.keys(body).length === 0) return;
+    const entry = this.host.journal.append(kind, { ...body, workspace: workspaceId });
+    applyWorkspaceEntry(this.rows, entry);
+  }
 
   /**
    * The values one launch may have, as of now: the project's (and shared)
@@ -235,6 +261,7 @@ export class HostWorkspaces {
       }
       case 'ready': {
         host.machines.update(m.workspaceId, { state: 'started', lastActivity: host.now() });
+        void this.read(m.workspaceId, 'row').then((body) => body && Array.isArray(body.chats) && this.live.set(m.workspaceId, { chats: body.chats, asks: Array.isArray(body.asks) ? body.asks : [] } as LiveState));
         for (const fn of this.ready.get(m.workspaceId)?.splice(0) ?? []) fn();
         return;
       }
@@ -306,7 +333,8 @@ export class HostWorkspaces {
         this.refuse(conn, 'event body too large', { id: e.id });
         continue;
       }
-      host.journal.append(e.kind, { ...body, workspace: ws }, e.id);
+      const entry = host.journal.append(e.kind, { ...body, workspace: ws }, e.id);
+      applyWorkspaceEntry(this.rows, entry);
       if (e.kind === 'row' && typeof body.title === 'string') host.machines.update(ws, { title: String(body.title).slice(0, 200) });
       host.machines.update(ws, { lastActivity: host.now() });
     }
@@ -355,16 +383,15 @@ export class HostWorkspaces {
    * reaches it). Waking happens only when the caller allows it.
    */
   async forward(workspaceId: string, op: Record<string, unknown>, opts: { wake: boolean }): Promise<Record<string, unknown>> {
-    const host = this.host;
-    // Work admitted: an idle report from before it says nothing about now (idle stop must ask again).
-    this.lastIdle.delete(workspaceId);
-    const row = host.machines.byWorkspace(workspaceId);
-    if (!row || !row.machineId || row.state === 'archived' || row.state === 'quarantined') return { state: 'refused', outcome: { reason: 'no such workspace' } };
-    let conn = host.router.control(row.machineId);
+    this.lastIdle.delete(workspaceId); // work admitted: an earlier idle report says nothing about now (idle stop asks again)
+    const row = this.host.machines.byWorkspace(workspaceId);
+    const refused = forwardRefusal(row, String(op.kind ?? ''), this.deps.admitting?.() ?? true); // forward-gate.ts: Stop always goes through
+    if (refused || !row) return refused ?? { state: 'refused' };
+    let conn = this.host.router.control(row.machineId);
     if (!conn) {
       if (!opts.wake || !this.deps.wake) return { state: 'owner-offline' };
       const woke = await this.deps.wake(workspaceId);
-      conn = woke ? host.router.control(row.machineId) : null;
+      conn = woke ? this.host.router.control(row.machineId) : null;
       if (!conn) return { state: 'owner-offline', outcome: { reason: 'the workspace did not wake' } };
     }
     const opId = String(op.opId);
@@ -403,11 +430,11 @@ export class HostWorkspaces {
   }
 
   /** Read a row, a transcript page or the archived chat record from the workspace that owns it. */
-  async read(workspaceId: string, what: 'row' | 'transcript' | 'chat-record', chatId?: string): Promise<Record<string, unknown> | null> {
+  async read(workspaceId: string, what: 'row' | 'transcript' | 'chat-record' | 'freeze' | 'archive-page', chatId?: string, offset?: number): Promise<Record<string, unknown> | null> {
     const row = this.host.machines.byWorkspace(workspaceId);
     const conn = row?.machineId ? this.host.router.control(row.machineId) : null;
     if (!conn || !row?.machineId) return null;
-    const reply = await this.ask(row.machineId, (id) => conn.send({ type: 'read', id, what, ...(chatId ? { chatId } : {}) }));
+    const reply = await this.ask(row.machineId, (id) => conn.send({ type: 'read', id, what, ...(chatId ? { chatId } : {}), ...(offset !== undefined ? { offset } : {}) }));
     return (reply.body as Record<string, unknown>) ?? null;
   }
 

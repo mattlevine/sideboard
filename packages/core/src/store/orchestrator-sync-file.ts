@@ -32,6 +32,15 @@ export type SyncEvent = {
       /** The chat was waiting on the person's answer when they wrote. */
       answered?: boolean;
     }
+  | {
+      /**
+       * A cloud workspace's structured fact (self-hosted-cloud.md §17.3, T11i):
+       * `chatId` is the workspace id, `id` the source event id. Never a title,
+       * a reply or a question's text.
+       */
+      kind: 'cloud';
+      fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person';
+    }
 );
 
 export type OrchestratorSyncState = {
@@ -44,6 +53,17 @@ export type OrchestratorSyncState = {
 
 /** Oldest events drop past this; the digest says how many it cannot show. */
 export const MAX_SYNC_EVENTS = 100;
+
+/**
+ * The cap drops the oldest local events only. Cloud facts are admitted only
+ * while fewer than {@link MAX_SYNC_EVENTS} are pending (orchestrator-sync.ts),
+ * and the rest wait in the client's queue (§18.3), so the cap never drops one.
+ */
+function capEvents(events: SyncEvent[]): SyncEvent[] {
+  const local = events.filter((e) => e.kind !== 'cloud');
+  const keep = new Set(local.slice(-MAX_SYNC_EVENTS));
+  return events.filter((e) => e.kind === 'cloud' || keep.has(e));
+}
 
 function syncDir(): string {
   return join(appDataDir(), 'orchestrator-sync');
@@ -77,7 +97,7 @@ export function writeOrchestratorSync(orchestratorId: string, state: Orchestrato
   mkdirSync(syncDir(), { recursive: true });
   const path = syncPath(orchestratorId);
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ ...state, events: state.events.slice(-MAX_SYNC_EVENTS) }), 'utf8');
+  writeFileSync(tmp, JSON.stringify({ ...state, events: capEvents(state.events) }), 'utf8');
   renameSync(tmp, path);
 }
 

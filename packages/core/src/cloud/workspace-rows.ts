@@ -1,0 +1,134 @@
+import type { JournalEntry } from './op-envelope.js';
+
+/**
+ * Cloud workspace rows from the cloud host's journal (docs/system/self-hosted-cloud.md
+ * §18.1–18.3): one reducer, run by the cloud host (for snapshots) and by
+ * every client (for pages), so both arrive at the same view. No Node APIs:
+ * the phone imports it.
+ *
+ * - Workspace entries carry source ids `<workspaceId>:<wgen>:<seq>`. A jump
+ *   within one `wgen`, or a new `wgen` (every workspace start draws one),
+ *   marks the row out of date; the client fetches the row again.
+ * - What the Lead may hear (§17.3, T11i) is structured facts only: a turn's
+ *   outcome, an archive, a question waiting. Never a title, a reply or an
+ *   ask's text. Each fact carries its source id, so a digest takes it once.
+ */
+
+export type CloudChatView = { chatId: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number };
+export type CloudAskView = { askId: string; chatId: string; header: string; options: string[]; resolvedBy: string | null; answer: string | null; at: number; resolvedAt: number | null };
+export type CloudRow = {
+  workspaceId: string;
+  title: string;
+  machine: string | null;
+  /** `archiving`: waiting for a device to keep the chat record; `archived`: the machine and volume are gone. */
+  lifecycle: 'live' | 'archiving' | 'archived';
+  setup: string | null;
+  chats: Record<string, CloudChatView>;
+  asks: Record<string, CloudAskView>;
+  /** The newest source seq seen per workspace generation. */
+  sources: Record<string, number>;
+  outOfDate: boolean;
+  updatedAt: number;
+};
+
+export type CloudDigestFact = { id: string; workspaceId: string; fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person' };
+
+const SOURCE_ID = /^(ws_[A-Za-z0-9_-]+):([A-Za-z0-9_-]+):(\d+)$/;
+
+function rowFor(rows: Record<string, CloudRow>, workspaceId: string, at: number): CloudRow {
+  rows[workspaceId] ??= { workspaceId, title: '', machine: null, lifecycle: 'live', setup: null, chats: {}, asks: {}, sources: {}, outOfDate: false, updatedAt: at };
+  return rows[workspaceId]!;
+}
+
+function chatFor(row: CloudRow, chatId: string): CloudChatView {
+  row.chats[chatId] ??= { chatId, turn: null, archived: false, owner: null, queued: 0 };
+  return row.chats[chatId]!;
+}
+
+const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+/** Apply one journal entry. Returns the Lead's fact for it, if it has one. Applying an entry twice is harmless. */
+export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEntry): CloudDigestFact | null {
+  const b = e.body ?? {};
+  const workspaceId = typeof b.workspace === 'string' ? b.workspace : null;
+  if (!workspaceId) return null;
+  const row = rowFor(rows, workspaceId, e.at);
+  row.updatedAt = Math.max(row.updatedAt, e.at);
+  const src = SOURCE_ID.exec(e.id);
+  if (src) {
+    const [, , wgen, seqText] = src;
+    const seq = Number(seqText);
+    const last = row.sources[wgen!];
+    if (last !== undefined && seq <= last) return null; // seen
+    if ((last !== undefined && seq !== last + 1) || (last === undefined && Object.keys(row.sources).length > 0) || (last === undefined && seq !== 1)) row.outOfDate = true;
+    row.sources[wgen!] = seq;
+  }
+  const chatId = str(b.chatId, 64);
+  switch (e.kind) {
+    case 'row':
+      if (typeof b.title === 'string') row.title = str(b.title);
+      if (typeof b.machine === 'string') row.machine = str(b.machine, 40);
+      if (typeof b.setup === 'string') row.setup = str(b.setup, 40);
+      if (b.archiving === true && row.lifecycle === 'live') row.lifecycle = 'archiving';
+      if (chatId) chatFor(row, chatId);
+      return null;
+    case 'send': {
+      if (!chatId) return null;
+      const c = chatFor(row, chatId);
+      if (b.queued === true) c.queued += 1;
+      return null;
+    }
+    case 'turn': {
+      if (!chatId) return null;
+      const c = chatFor(row, chatId);
+      const state = str(b.state, 20);
+      if (state === 'running' && c.queued > 0 && c.turn && c.turn.turnId !== b.turnId) c.queued -= 1;
+      c.turn = { turnId: str(b.turnId, 40), state };
+      const fact = state === 'done' ? 'turn completed' : state === 'failed' ? 'turn failed' : state === 'stopped' || state === 'killed' ? 'turn stopped' : null;
+      return fact ? { id: e.id, workspaceId, fact } : null;
+    }
+    case 'archived':
+      if (chatId) {
+        chatFor(row, chatId).archived = true;
+        return null;
+      }
+      if (b.final === true) {
+        row.lifecycle = 'archived';
+        return { id: e.id, workspaceId, fact: 'archived' };
+      }
+      row.lifecycle = 'archiving';
+      return null;
+    case 'owner':
+      if (chatId) chatFor(row, chatId).owner = typeof b.owner === 'string' ? str(b.owner) : null;
+      return null;
+    case 'ask': {
+      const askId = str(b.askId, 64);
+      if (!askId) return null;
+      row.asks[askId] = { askId, chatId, header: str(b.header, 200), options: Array.isArray(b.options) ? (b.options as unknown[]).map((o) => str(o, 60)).slice(0, 8) : [], resolvedBy: null, answer: null, at: e.at, resolvedAt: null };
+      return { id: e.id, workspaceId, fact: 'waits on the person' };
+    }
+    case 'ask-resolved': {
+      const askId = str(b.askId, 64);
+      if (!askId) return null;
+      // Kept even when the question's own entry is gone (journal retention): the answer must not be lost (S2d review 12).
+      const ask = (row.asks[askId] ??= { askId, chatId, header: '', options: [], resolvedBy: null, answer: null, at: e.at, resolvedAt: null });
+      if (!ask.resolvedBy) Object.assign(ask, { resolvedBy: str(b.by, 100) || 'unknown', answer: str(b.answer, 200) || null, resolvedAt: e.at });
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** Rows to show: archived ones go, and asks already answered elsewhere leave Needs you (their note stays on the row). */
+export function visibleRows(rows: Record<string, CloudRow>): CloudRow[] {
+  return Object.values(rows).filter((r) => r.lifecycle !== 'archived');
+}
+
+/** "Answered on your phone at 10:42", for an ask a device other than this one answered. */
+export function answeredText(ask: CloudAskView, labels: Record<string, string>, me: string, at: (ms: number) => string): string | null {
+  if (!ask.resolvedBy || ask.resolvedBy === me) return null;
+  const label = labels[ask.resolvedBy];
+  const where = label ? (/phone/i.test(label) ? 'on your phone' : `on ${label}`) : 'on another device';
+  return `Answered ${where}${ask.resolvedAt ? ` at ${at(ask.resolvedAt)}` : ''}${ask.answer ? `: ${ask.answer}` : ''}`;
+}

@@ -23,10 +23,14 @@ export type WorkspaceRow = MachineRecord & {
   /** Root's marker at the last boot of this volume (§7). */
   taintMarker: 'present' | 'absent' | 'unreadable' | null;
   lastActivity: number | null;
+  /** S2d: archive requested; the hash of the chat record last served to a device (pool-archive.ts). */
+  archiving?: { at: number; servedHash: string | null };
 };
 
 export class MachineRegistry {
   private rows: WorkspaceRow[];
+  /** Told of every change to a row's machine state or title (S2: the journal's host-side row entries). */
+  onChange: ((row: WorkspaceRow, patch: Partial<WorkspaceRow>) => void) | null = null;
 
   constructor(private readonly dir: string | null) {
     // A row with an invalid workspace id (never minted; a hand-edited file) is not loaded, so it can never bind.
@@ -74,13 +78,16 @@ export class MachineRegistry {
     if (at >= 0) this.rows[at] = row;
     else this.rows.push(row);
     this.save();
+    if (at < 0) this.onChange?.(row, row);
   }
 
   update(workspaceId: string, patch: Partial<WorkspaceRow>): WorkspaceRow | null {
     const at = this.rows.findIndex((r) => r.workspaceId === workspaceId);
     if (at < 0) return null;
-    this.rows[at] = { ...this.rows[at]!, ...patch };
+    const before = this.rows[at]!;
+    this.rows[at] = { ...before, ...patch };
     this.save();
+    if ((patch.state !== undefined && patch.state !== before.state) || (patch.title !== undefined && patch.title !== before.title)) this.onChange?.(this.rows[at]!, patch);
     return this.rows[at]!;
   }
 

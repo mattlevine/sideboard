@@ -1,4 +1,5 @@
 import { signOwnerBound, type LogEntry } from '../revocation-log.js';
+import { sha256B64url, utf8 } from '../encoding.js';
 import { verifyHostStatement } from '../statements.js';
 import { revokeState, type LockResult, type RevokeState } from './client-state.js';
 import { CloudClient, CloudClientError } from './cloud-client.js';
@@ -249,7 +250,7 @@ export async function removeClient(client: CloudClient, publicKey: string): Prom
 export async function workspaceOp(
   client: CloudClient,
   workspaceId: string,
-  kind: 'send' | 'stop' | 'archive' | 'adopt',
+  kind: 'send' | 'stop' | 'archive' | 'adopt' | 'answer',
   payload: Record<string, unknown>,
   opts: { timeoutMs?: number; opId?: string } = {},
 ): Promise<{ view: string; outcome?: Record<string, unknown>; queued?: string; reason?: string; opId: string }> {
@@ -310,4 +311,60 @@ export async function setMcpPolicy(
     if (err instanceof QueuedError) return { opId: item.op.opId, view: 'queued' };
     throw err;
   }
+}
+
+/** Archive a cloud workspace: it waits until a device keeps its chat record (§7, §18.5). */
+export async function archiveCloudWorkspace(client: CloudClient, workspaceId: string, opts: { timeoutMs?: number } = {}): Promise<{ view: string; reason?: string }> {
+  const item = enqueue(client, 'archive-workspace', { workspaceId });
+  try {
+    const done = await sendOp(client, item, opts.timeoutMs ?? 30_000);
+    return { view: done.view, ...(done.note ? { reason: done.note } : {}) };
+  } catch (err) {
+    if (err instanceof QueuedError) return { view: 'queued', reason: err.reason };
+    throw err;
+  }
+}
+
+/**
+ * Keep an archiving workspace's chat record on this device, then tell the
+ * host. The first page freezes the workspace (pool-archive.ts); the copy
+ * comes in pages under the frame caps, and its hash is checked over the
+ * whole copy. `store` must have written the records durably before it
+ * resolves: only then is the acknowledgement sent, and only an
+ * acknowledgement of exactly the frozen copy lets the host delete the volume (T12j).
+ */
+export async function keepArchiveCopy(
+  client: CloudClient,
+  workspaceId: string,
+  store: (records: unknown[], hash: string) => Promise<void>,
+  opts: { timeoutMs?: number } = {},
+): Promise<{ kept: boolean; deleted: boolean; reason?: string; pages?: number }> {
+  let copy = '';
+  let hash: string | null = null;
+  let pages = 0;
+  for (;;) {
+    const reply = await client.request({ type: 'archive-fetch', workspaceId, offset: copy.length }, ['archive-records', 'held'], opts.timeoutMs ?? 120_000);
+    if (reply.type === 'held' || typeof reply.hash !== 'string' || typeof reply.chunk !== 'string' || typeof reply.total !== 'number') return { kept: false, deleted: false, reason: String(reply.error ?? 'held') };
+    if ((hash && reply.hash !== hash) || reply.offset !== copy.length) return { kept: false, deleted: false, reason: 'the copy changed while it was read' };
+    hash = reply.hash;
+    copy += reply.chunk;
+    pages++;
+    if (copy.length >= reply.total) break;
+    if (reply.chunk.length === 0) return { kept: false, deleted: false, reason: 'the copy ended early' };
+  }
+  if (sha256B64url(utf8(copy)) !== hash) return { kept: false, deleted: false, reason: 'the copy does not match its hash' };
+  await store(JSON.parse(copy) as unknown[], hash);
+  const item = enqueue(client, 'archive-ack', { workspaceId, hash });
+  try {
+    const done = await sendOp(client, item, opts.timeoutMs ?? 30_000);
+    return { kept: true, deleted: done.view === 'applied', pages, ...(done.note ? { reason: done.note } : {}) };
+  } catch (err) {
+    if (err instanceof QueuedError) return { kept: true, deleted: false, pages, reason: err.reason };
+    throw err;
+  }
+}
+
+/** Answer a cloud workspace's question: the first valid answer wins at the workspace (§18.4). */
+export function answerWorkspaceAsk(client: CloudClient, workspaceId: string, chatId: string, askId: string, answer: string): ReturnType<typeof workspaceOp> {
+  return workspaceOp(client, workspaceId, 'answer', { chatId, askId, answer });
 }

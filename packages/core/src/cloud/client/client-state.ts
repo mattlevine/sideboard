@@ -1,3 +1,4 @@
+import type { CloudDigestFact, CloudRow } from '../workspace-rows.js';
 import type { AuditEntry } from '../audit-log.js';
 import type { SigningKeyPair } from '../keys.js';
 import type { LogEntry } from '../revocation-log.js';
@@ -107,6 +108,12 @@ export type CloudClientState = {
   /** The last journal entry applied (§19.1 R1). */
   cursor: { gen: string; seq: number; hash: string } | null;
   cards: HostCard[];
+  /** S2: cloud workspace rows from the journal (workspace-rows.ts), saved with the cursor. */
+  rows?: Record<string, CloudRow>;
+  /** S2: facts for the Mac's Lead not yet handed to its digest, by source event id (§17.3). */
+  digestQueue?: CloudDigestFact[];
+  /** Source ids already queued, so a page applied twice is not reported twice (bounded). */
+  digestSeen?: string[];
   /** Operations not yet answered by the host (§19.1 R2). */
   ops: OutboxOp[];
   /** The latest outcomes, newest last (at most 100). */
@@ -136,6 +143,9 @@ export function emptyClientState(): CloudClientState {
     localAudit: [],
     cursor: null,
     cards: [],
+    rows: {},
+    digestQueue: [],
+    digestSeen: [],
     ops: [],
     opsDone: [],
   };

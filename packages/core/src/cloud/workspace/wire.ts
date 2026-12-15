@@ -145,7 +145,7 @@ export type HostToWorkspace =
   | { type: 'replay'; wgen: string; afterSeq: number }
   /** Revoke reached this machine: end every agent process now (§6.3, S2 check 14). */
   | { type: 'kill-launches'; reason: string }
-  | { type: 'read'; id: string; what: 'row' | 'transcript' | 'chat-record'; chatId?: string; before?: number }
+  | { type: 'read'; id: string; what: 'row' | 'transcript' | 'chat-record' | 'freeze' | 'archive-page'; chatId?: string; before?: number; offset?: number }
   | { type: 'error'; message: string };
 
 /**

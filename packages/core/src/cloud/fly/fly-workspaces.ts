@@ -48,6 +48,8 @@ export interface WorkspaceFlyApi {
   waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number): Promise<void>;
   machineEvents(app: string, id: string): Promise<MachineEvent[]>;
   setMetadata(app: string, id: string, key: string, value: string): Promise<void>;
+  /** `deploy --recover`: replace boot files (the new host's pin and a new machine token); the machine restarts on them. */
+  replaceMachineFiles(app: string, id: string, files: WorkspaceMachineSpec['files']): Promise<void>;
   getMetadata(app: string, id: string): Promise<Record<string, string>>;
 }
 
@@ -68,4 +70,13 @@ export function isWorkspaceSize(size: string): size is WorkspaceSize {
 }
 
 /** Fly machine labels (metadata) that identify a stack's workspace machines. */
-export const LABELS = { stack: 'sideboard-stack', role: 'sideboard-role', workspace: 'sideboard-workspace', op: 'sideboard-op', tainted: 'sideboard_tainted' } as const;
+export const LABELS = {
+  stack: 'sideboard-stack',
+  role: 'sideboard-role',
+  workspace: 'sideboard-workspace',
+  op: 'sideboard-op',
+  tainted: 'sideboard_tainted',
+  project: 'sideboard-project',
+  repo: 'sideboard-repo',
+  branch: 'sideboard-branch',
+} as const;

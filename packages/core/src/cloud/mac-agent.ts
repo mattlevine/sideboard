@@ -1,21 +1,20 @@
 import { listEnvKeys } from '../store/env-vars.js';
-import { loadAppSettings } from '../store/app-settings.js';
-import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
-import type { SecretSource } from './client/client-outbox.js';
 import type { SecretRef } from './client/client-state.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
-import { addClient, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, pushSecrets, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec, type PushItem } from './client/client-flows.js';
+import { cloudWorkspacesEnabled } from './cloud-create.js';
+import { boardRows, processCloudRows } from './mac-rows.js';
+import { type CloudRow } from './workspace-rows.js';
+import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
 import { lockResultText, revokeState, type LockResult, type RevokeState } from './client/client-state.js';
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
-import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpRef, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant, resolveCloudMcpRef } from './mac-mcp.js';
+import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
 import type { PolicyConfirmation } from './mcp-policy-widen.js';
-import { SerialSync, settlePushes, syncUntilSettled } from './serial-sync.js';
-import { readPushed, recordPushed, type Pushed } from './mac-pushed.js';
+import { MacPushes, MacSecretSource, type Pushed } from './mac-pushed.js';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from './client/mcp-asks.js';
 
 /**
@@ -60,27 +59,6 @@ const WATCH_MS = 1000;
 /** Before approval, a host the relay does not list yet (still booting, or a machine update a rerun just finished) is tried again this often. */
 const NOT_FOUND_RETRY_MS = 3000;
 
-/**
- * The Mac's protected store for the cloud outbox (§18.3): Settings →
- * Environment, behind the Keychain-held key. A reference resolves only while
- * the key's local revision is the one the person approved.
- */
-class MacSecretSource implements SecretSource {
-  constructor(private readonly agent: MacCloudAgent) {}
-  resolve(ref: SecretRef): PushItem | null {
-    if (ref.itemId.startsWith('mcp:')) {
-      return resolveCloudMcpRef(ref, (this.agent.pushedState()[ref.itemId]?.version ?? 0) + 1, this.agent.cloudDir);
-    }
-    const c = this.agent.candidates().find((x) => x.id === ref.itemId);
-    const value = c ? loadAppSettings().environment[c.key] : undefined;
-    if (!c || !value || envRevision(c.key) !== ref.localRevision) return null;
-    const prior = this.agent.pushedState()[c.id];
-    // Shared with this Mac unless the person marked it cloud-only (S1 marked every key cloud-only; S2 asks).
-    const cloudOnly = this.agent.isCloudOnly(c.id);
-    return { id: c.id, project: c.project, name: c.key, kind: 'env', version: (prior?.version ?? 0) + 1, value, cloudOnly, ...(cloudOnly ? { cloudOnlyConfirmed: true } : {}) };
-  }
-}
-
 export class MacCloudAgent {
   private client: CloudClient | null = null;
   private relayKey: string | null = null;
@@ -89,7 +67,7 @@ export class MacCloudAgent {
   private lock: MacCloudStatus['lock'] = null;
   private readonly asks = new McpAskWatcher(() => this.client, () => this.changed());
   private unwatchMcp: (() => void) | null = null;
-  private readonly serial = new SerialSync();
+  private readonly pushes = new MacPushes({ client: () => this.client, dir: () => this.dir, candidates: () => this.candidates(), timeoutMs: () => this.opts.opTimeoutMs });
 
   constructor(
     private readonly opts: {
@@ -102,6 +80,7 @@ export class MacCloudAgent {
       opTimeoutMs?: number;
       /** Opens the system browser for an MCP server's cloud sign-in (S3). */
       openUrl?: (url: string) => void | Promise<void>;
+      rowsPollMs?: number; // tests: the cloud-row poll (default 5 s)
     },
   ) {}
 
@@ -173,7 +152,11 @@ export class MacCloudAgent {
     this.watch ??= setInterval(() => {
       try {
         const notYet = this.error === 'cloud host not found' && !readMacCloudState(this.dir).ownerBound && Date.now() - this.startedAt >= NOT_FOUND_RETRY_MS;
-        if (this.fingerprint() === this.seen && !notYet) return;
+        if (this.fingerprint() === this.seen && !notYet) {
+          // A handshake that timed out across a host restart: try again while the host is online (no new host-online will come).
+          if (this.client && !this.client.role && this.client.hostOnline && this.error) void this.reconnect();
+          return;
+        }
       } catch {
         return;
       }
@@ -195,7 +178,7 @@ export class MacCloudAgent {
       deviceId: state.relay.deviceId,
       credentials: { accountToken: this.opts.accountToken },
       store: new MacClientStore(this.dir),
-      secrets: new MacSecretSource(this),
+      secrets: new MacSecretSource(this.pushes, { dir: () => this.dir, candidates: () => this.candidates() }),
       openSocket: this.opts.openSocket ?? openNodeSocket,
       mode: owner ? 'owner' : 'enrolled',
       // After approval, a host restart is resumed with no tap (sync, attest, audit).
@@ -205,8 +188,8 @@ export class MacCloudAgent {
       onEvent: (event) => {
         // A push the outbox finished, here or in the replay after a restart: record what the host stored.
         if (event.kind === 'op' && event.op.kind === 'push' && event.done.view === 'applied') {
-          this.recordPushed((event.op.payload.refs ?? []) as SecretRef[], (event.done.outcome?.stored ?? []) as string[]);
-          this.serial.kick();
+          this.pushes.record((event.op.payload.refs ?? []) as SecretRef[], (event.done.outcome?.stored ?? []) as string[]);
+          this.pushes.kick();
         }
         if (event.kind === 'host-key-mismatch') {
           this.mismatch = true;
@@ -218,7 +201,7 @@ export class MacCloudAgent {
       },
     });
     this.asks.start();
-    this.unwatchMcp ??= watchCloudMcpServers(this.resync);
+    this.unwatchMcp ??= watchCloudMcpServers(this.pushes.resync);
     try {
       await this.client.connect();
       if (owner) {
@@ -227,6 +210,7 @@ export class MacCloudAgent {
       } else {
         await resumeSession(this.client);
         await this.syncSecrets();
+        await this.rows();
       }
       this.error = null;
     } catch (err) {
@@ -236,6 +220,43 @@ export class MacCloudAgent {
   }
 
   private reconnecting = false;
+  private rowsTimer: ReturnType<typeof setInterval> | null = null;
+
+  private rowsBusy = false;
+
+  /**
+   * Cloud workspace rows (S2d): catch up, then refetch, digest and keep archive copies (mac-rows.ts).
+   * Every 5 s while connected, one pass at a time, and only with Settings → Advanced → Cloud workspaces on.
+   */
+  private async rows(): Promise<void> {
+    // The poll runs from the first call whatever the switch says; each pass checks it, so turning it on starts polling (S2d review 15).
+    this.rowsTimer ??= setInterval(() => void this.rows(), this.opts.rowsPollMs ?? 5000);
+    this.rowsTimer.unref?.();
+    const c = this.client;
+    if (!c?.role || c.hold || this.rowsBusy || !cloudWorkspacesEnabled()) return;
+    this.rowsBusy = true;
+    try {
+      await c.catchUp().catch(() => undefined);
+      await processCloudRows(c, { dir: this.dir }).catch(() => undefined);
+    } finally {
+      this.rowsBusy = false;
+    }
+    this.changed();
+  }
+
+  /** Cloud workspaces for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered. */
+  cloudRows(): (CloudRow & { answered: Record<string, string> })[] {
+    if (!cloudWorkspacesEnabled()) return [];
+    return boardRows(this.client?.state.rows ?? {}, Object.fromEntries(this.clients().map((c) => [c.publicKey, c.label])), this.client?.device.publicKey ?? '');
+  }
+
+  /** Answer a cloud workspace's question from this Mac; "Already answered" comes back when another device was first. */
+  async answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: string): Promise<{ ok: boolean; reason?: string }> {
+    if (!cloudWorkspacesEnabled()) return { ok: false, reason: 'Cloud workspaces are off (Settings → Advanced).' };
+    if (!this.client?.role) return { ok: false, reason: 'Your cloud host is not connected.' };
+    const done = await answerWorkspaceAsk(this.client, workspaceId, chatId, askId, answer);
+    return done.view === 'applied' ? { ok: true } : { ok: false, reason: done.reason ?? done.view };
+  }
 
   private async reconnect(): Promise<void> {
     const client = this.client;
@@ -246,6 +267,7 @@ export class MacCloudAgent {
       if (state.ownerBound) {
         await resumeSession(client);
         await this.syncSecrets();
+        await this.rows();
       } else {
         await client.openSession();
         this.relayKey = client.hostKey;
@@ -261,11 +283,13 @@ export class MacCloudAgent {
 
   stop(): void {
     this.asks.stop();
-    this.serial.stop();
+    this.pushes.stop();
     this.unwatchMcp?.();
     this.unwatchMcp = null;
     if (this.watch) clearInterval(this.watch);
     this.watch = null;
+    if (this.rowsTimer) clearInterval(this.rowsTimer);
+    this.rowsTimer = null;
     this.client?.close();
     this.client = null;
   }
@@ -310,55 +334,25 @@ export class MacCloudAgent {
   async addToCloud(ids: string[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
     if (!this.client?.role) throw new Error('Your cloud host is not connected.');
     await this.prepareMcp(ids);
-    const result = await this.serial.run(() => this.pushRefs(() => this.refs(ids, this.pushedState())));
+    const result = await this.pushes.add(ids);
     this.changed();
     return { stored: result.stored, refused: result.refused, ...(result.queued ? { queued: result.queued } : {}) };
   }
 
-  pushedState = (): Pushed => readPushed(this.dir);
-
-  /** Marked cloud-only on the approval sheet (kept with the push record, never with a value). */
-  private marking = new Set<string>();
-
-  isCloudOnly(id: string): boolean {
-    return this.marking.has(id) || this.pushedState()[id]?.cloudOnly === true;
-  }
-
-  /** References to the marked items whose local revision changed since their last push. */
-  private refs(ids: string[], pushed: Pushed): SecretRef[] {
-    const env = loadAppSettings().environment;
-    const out: SecretRef[] = [];
-    for (const c of this.candidates()) {
-      if (!ids.includes(c.id)) continue;
-      if (c.kind === 'mcp') {
-        const record = cloudMcpServers().find((s) => mcpItemId(s.id) === c.id);
-        const ref = record ? cloudMcpRef(record, this.dir, pushed[c.id]?.revision) : null;
-        if (ref) out.push(ref);
-        continue;
-      }
-      if (!env[c.key]) continue;
-      if (!envRevision(c.key)) stampEnvRevisions([c.key]);
-      const revision = envRevision(c.key)!;
-      if (pushed[c.id]?.revision === revision) continue;
-      out.push({ itemId: c.id, localRevision: revision, scope: c.project });
-    }
-    return out;
-  }
-
-  private recordPushed = (refs: SecretRef[], stored: string[], opts: { force?: boolean } = {}) => recordPushed(refs, stored, this.dir, { ...opts, cloudOnly: (id) => this.isCloudOnly(id) });
+  pushedState = (): Pushed => this.pushes.pushed();
 
   /** Approve your cloud host: refused unless the key comparison matched. */
   async approve(ids: string[], cloudOnly: string[] = []): Promise<{ ok: boolean; message: string }> {
     const view = this.status().view;
     if (view.kind !== 'approve' || !this.client) return { ok: false, message: 'Approve is off: the cloud host key did not match, or the session is not open.' };
     const state = readMacCloudState(this.dir);
-    this.marking = new Set(cloudOnly.filter((id) => ids.includes(id)));
+    this.pushes.mark(cloudOnly.filter((id) => ids.includes(id)));
     try {
       await this.prepareMcp(ids);
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) };
     }
-    const refs = this.refs(ids, {});
+    const refs = this.pushes.refs(ids, {});
     const result = await approveCloudHost(this.client, {
       ownerSecret: state.ownerSecret!,
       items: { refs },
@@ -369,7 +363,7 @@ export class MacCloudAgent {
       this.changed();
       return { ok: false, message: result.message };
     }
-    this.recordPushed(refs, result.stored);
+    this.pushes.record(refs, result.stored);
     updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir);
     this.changed();
     return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.` };
@@ -399,30 +393,12 @@ export class MacCloudAgent {
     if (!this.client?.role || this.client.hold) return [];
     const chosen = ids.filter((id) => id in this.pushedState() && !id.startsWith('mcp:'));
     if (chosen.length === 0) return [];
-    this.marking = new Set([...this.marking, ...chosen]);
-    return (await this.serial.run(() => this.pushRefs(() => this.refs(chosen, {}), { force: true }))).stored;
+    this.pushes.mark(chosen, true);
+    return this.pushes.confirm(chosen);
   }
 
   /** Versioned sync: marked items whose value changed go up with the next version, one push at a time, until settled. */
-  syncSecrets = (): Promise<string[]> => this.serial.run(() => syncUntilSettled(() => this.syncOnce()));
-  private readonly resync = () => void this.syncSecrets().catch(() => undefined);
-
-  private async syncOnce(): Promise<string[]> {
-    if (!this.client?.role || this.client.hold) return [];
-    return (await this.pushRefs(() => this.refs(Object.keys(this.pushedState()), this.pushedState()))).stored;
-  }
-
-  /** Third review of #600: refs are read, and a version assigned, only once every earlier push is settled with the host. */
-  private async pushRefs(read: () => SecretRef[], opts: { force?: boolean } = {}): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
-    const settled = await settlePushes(this.client!, this.opts.opTimeoutMs);
-    const pending = this.client!.state.ops.find((o) => o.op.kind === 'push')?.op.opId;
-    const refs = settled ? read() : [];
-    const done = refs.length ? await pushSecrets(this.client!, { refs }, this.opts.opTimeoutMs ? { timeoutMs: this.opts.opTimeoutMs } : {}) : null;
-    if (done) this.recordPushed(refs, done.stored, opts);
-    if (!settled || done?.queued) this.serial.retryLater(this.resync);
-    else this.serial.settled();
-    return done ?? { stored: [], refused: [], ...(settled ? {} : { queued: pending ?? 'unsettled' }) };
-  }
+  syncSecrets = (): Promise<string[]> => this.pushes.sync();
 
   /** The owner signs a phone onto the client list (§2.3). The phone gets the host key and the bootstrap anchor. */
   async enrollPhone(publicKey: string, label: string): Promise<{ deviceId: string; hostKey: string; bootstrapKey: string; label: string }> {

@@ -84,6 +84,7 @@
   margin-top: 8px;
   max-width: 60ch;
 }
+.cloud-ask { margin-top: 6px; }
 
 /* Cloud workspaces' MCP calls waiting for Allow or Deny (S3): at most about three cards tall, then it scrolls. */
 .cloud-asks {
@@ -129,11 +130,11 @@
 }
 
 /* A cloud workspace's destructive MCP call waiting for Allow or Deny (S3). */
-.cloud-ask {
+.cloud-mcp-ask {
   align-items: flex-start;
 }
 
-.cloud-ask-args {
+.cloud-mcp-ask-args {
   display: block;
   margin: 4px 0;
   font-family: var(--mono);

@@ -7,7 +7,7 @@ import '../styles/connectors.css';
  * (docs/system/self-hosted-cloud.md §2.6, S3): "Allow `<tool>` on
  * `<server>`?", the arguments summarized, and which workspace asked. Allow
  * and Deny are signed with this Mac's cloud key over the exact call
- * (`answerCloudAsk` → `answerCard`); nothing else approves it. A held call
+ * (`answerCloudMcpAsk` → `answerCard`); nothing else approves it. A held call
  * waits 10 minutes, then fails.
  */
 export function NeedsYouCloudAsks({ asks }: { asks: CloudMcpAsk[] }) {
@@ -17,7 +17,7 @@ export function NeedsYouCloudAsks({ asks }: { asks: CloudMcpAsk[] }) {
   const answer = (askId: string, decision: 'allow' | 'deny') => {
     setBusy(askId);
     void window.sideboard
-      .answerCloudAsk(askId, decision)
+      .answerCloudMcpAsk(askId, decision)
       .then((result) => {
         if (!result.ok) setMessages((prev) => ({ ...prev, [askId]: result.message }));
       })
@@ -27,12 +27,12 @@ export function NeedsYouCloudAsks({ asks }: { asks: CloudMcpAsk[] }) {
     // Bounded and scrolling: many asks never push the inbox (or each other's Allow and Deny) off-screen.
     <section className="needs-you-connectors cloud-asks" aria-label="Cloud tool calls waiting for you">
       {asks.map((ask) => (
-        <div key={ask.askId} className="connector-request cloud-ask">
+        <div key={ask.askId} className="connector-request cloud-mcp-ask">
           <div className="connector-request-text">
             <div>
               <strong>{ask.title}</strong>
             </div>
-            {ask.detail ? <code className="cloud-ask-args">{ask.detail}</code> : null}
+            {ask.detail ? <code className="cloud-mcp-ask-args">{ask.detail}</code> : null}
             <div className="settings-hint">
               Cloud workspace <span className="connector-code">{ask.workspace}</span> · server{' '}
               <span className="connector-code">{ask.server}</span> · tool <span className="connector-code">{ask.tool}</span>

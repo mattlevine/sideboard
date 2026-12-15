@@ -1,6 +1,14 @@
+import { loadAppSettings } from '../store/app-settings.js';
+import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
+import { pushSecrets, type PushItem } from './client/client-flows.js';
+import type { SecretSource } from './client/client-outbox.js';
 import type { SecretRef } from './client/client-state.js';
-import { forgetCloudMcpGrant, steadyMcpRevision } from './mac-mcp.js';
+import type { CloudClient } from './client/cloud-client.js';
+import type { CloudCandidate } from './mac-agent.js';
+import { cloudMcpRef, cloudMcpServers, forgetCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
 import { readMacCloudState, updateMacCloudState } from './mac-state.js';
+import { mcpItemId } from './mcp-item.js';
+import { SerialSync, settlePushes, syncUntilSettled } from './serial-sync.js';
 
 /**
  * What this Mac pushed: the version and the local revision it came from. Never
@@ -32,4 +40,111 @@ export function recordPushed(refs: SecretRef[], stored: string[], dir: string, o
     return { ...s, stack: { ...(s.stack ?? {}), pushed } };
   }, dir);
   for (const ref of refs) if (ref.itemId.startsWith('mcp:') && stored.includes(ref.itemId)) forgetCloudMcpGrant(ref, dir);
+}
+
+/**
+ * What the owner Mac pushes and how (S3): the references to push, one push
+ * at a time, settled with the host before a version is assigned, and the
+ * record of what the host stored, with S2b's cloud-only marks (§2.5).
+ */
+export class MacPushes {
+  private readonly serial = new SerialSync();
+  /** Marked cloud-only on the approval sheet (kept with the push record, never with a value). */
+  private marking = new Set<string>();
+
+  constructor(
+    private readonly ctx: {
+      client: () => CloudClient | null;
+      dir: () => string;
+      candidates: () => CloudCandidate[];
+      timeoutMs: () => number | undefined;
+    },
+  ) {}
+
+  pushed = (): Pushed => readPushed(this.ctx.dir());
+
+  isCloudOnly(id: string): boolean {
+    return this.marking.has(id) || this.pushed()[id]?.cloudOnly === true;
+  }
+
+  /** The person's cloud-only marks: replaced (the approval sheet) or added to (a confirmation). */
+  mark(ids: string[], add = false): void {
+    this.marking = new Set([...(add ? this.marking : []), ...ids]);
+  }
+
+  /** References to the marked items whose local revision changed since their last push. */
+  refs(ids: string[], pushed: Pushed): SecretRef[] {
+    const env = loadAppSettings().environment;
+    const out: SecretRef[] = [];
+    for (const c of this.ctx.candidates()) {
+      if (!ids.includes(c.id)) continue;
+      if (c.kind === 'mcp') {
+        const record = cloudMcpServers().find((s) => mcpItemId(s.id) === c.id);
+        const ref = record ? cloudMcpRef(record, this.ctx.dir(), pushed[c.id]?.revision) : null;
+        if (ref) out.push(ref);
+        continue;
+      }
+      if (!env[c.key]) continue;
+      if (!envRevision(c.key)) stampEnvRevisions([c.key]);
+      const revision = envRevision(c.key)!;
+      if (pushed[c.id]?.revision === revision) continue;
+      out.push({ itemId: c.id, localRevision: revision, scope: c.project });
+    }
+    return out;
+  }
+
+  record = (refs: SecretRef[], stored: string[], opts: { force?: boolean } = {}) => recordPushed(refs, stored, this.ctx.dir(), { ...opts, cloudOnly: (id) => this.isCloudOnly(id) });
+
+  /** Versioned sync: marked items whose value changed go up with the next version, one push at a time, until settled. */
+  sync = (): Promise<string[]> => this.serial.run(() => syncUntilSettled(() => this.once()));
+  readonly resync = () => void this.sync().catch(() => undefined);
+
+  /** "Also in my cloud": these items, in turn with every other push. */
+  add = (ids: string[]) => this.serial.run(() => this.pushRefs(() => this.refs(ids, this.pushed())));
+
+  /** S2b's cloud-only confirmation: the chosen keys again, each as a new version. */
+  confirm = async (ids: string[]) => (await this.serial.run(() => this.pushRefs(() => this.refs(ids, {}), { force: true }))).stored;
+
+  /** A push finished (a late reply): run a waiting retry now. */
+  kick = () => this.serial.kick();
+  stop = () => this.serial.stop();
+
+  private async once(): Promise<string[]> {
+    const client = this.ctx.client();
+    if (!client?.role || client.hold) return [];
+    return (await this.pushRefs(() => this.refs(Object.keys(this.pushed()), this.pushed()))).stored;
+  }
+
+  /** Third review of #600: refs are read, and a version assigned, only once every earlier push is settled with the host. */
+  private async pushRefs(read: () => SecretRef[], opts: { force?: boolean } = {}): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
+    const client = this.ctx.client()!;
+    const timeoutMs = this.ctx.timeoutMs();
+    const settled = await settlePushes(client, timeoutMs);
+    const pending = client.state.ops.find((o) => o.op.kind === 'push')?.op.opId;
+    const refs = settled ? read() : [];
+    const done = refs.length ? await pushSecrets(client, { refs }, timeoutMs ? { timeoutMs } : {}) : null;
+    if (done) this.record(refs, done.stored, opts);
+    if (!settled || done?.queued) this.serial.retryLater(this.resync);
+    else this.serial.settled();
+    return done ?? { stored: [], refused: [], ...(settled ? {} : { queued: pending ?? 'unsettled' }) };
+  }
+}
+
+/**
+ * The Mac's protected store for the cloud outbox (§18.3): Settings →
+ * Environment, behind the Keychain-held key. A reference resolves only while
+ * the key's local revision is the one the person approved.
+ */
+export class MacSecretSource implements SecretSource {
+  constructor(private readonly pushes: MacPushes, private readonly ctx: { dir: () => string; candidates: () => CloudCandidate[] }) {}
+  resolve(ref: SecretRef): PushItem | null {
+    if (ref.itemId.startsWith('mcp:')) return resolveCloudMcpRef(ref, (this.pushes.pushed()[ref.itemId]?.version ?? 0) + 1, this.ctx.dir());
+    const c = this.ctx.candidates().find((x) => x.id === ref.itemId);
+    const value = c ? loadAppSettings().environment[c.key] : undefined;
+    if (!c || !value || envRevision(c.key) !== ref.localRevision) return null;
+    const prior = this.pushes.pushed()[c.id];
+    // Shared with this Mac unless the person marked it cloud-only (S1 marked every key cloud-only; S2 asks).
+    const cloudOnly = this.pushes.isCloudOnly(c.id);
+    return { id: c.id, project: c.project, name: c.key, kind: 'env', version: (prior?.version ?? 0) + 1, value, cloudOnly, ...(cloudOnly ? { cloudOnlyConfirmed: true } : {}) };
+  }
 }

@@ -194,6 +194,20 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
     return [...(this.events.get(id) ?? [])].reverse();
   }
 
+  async replaceMachineFiles(app: string, id: string, files: WorkspaceMachineSpec['files']): Promise<void> {
+    this.guard('replaceMachineFiles', app, { id, paths: files.map((f) => f.guestPath) });
+    const spec = this.wsSpecs.get(id);
+    if (!spec) throw new FlyHttpError(404, 'Fly: machine not found');
+    const paths = new Set(files.map((f) => f.guestPath));
+    this.wsSpecs.set(id, { ...spec, files: [...spec.files.filter((f) => !paths.has(f.guestPath)), ...files] });
+    // Like Fly's update: a running machine restarts on its new config.
+    const m = this.wsMachine(app, id);
+    if (m.state === 'started') {
+      await this.hooks.stopWorkspace?.(app, { id: m.id, state: m.state, image: m.image, region: m.region, metadata: m.metadata });
+      await this.bootWs(app, id);
+    }
+  }
+
   async setMetadata(app: string, id: string, key: string, value: string): Promise<void> {
     this.guard('setMetadata', app, { id, key, value });
     this.metadataOf.set(id, { ...(this.metadataOf.get(id) ?? {}), [key]: value });

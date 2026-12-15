@@ -178,7 +178,7 @@ describe('since-your-last-turn digest', () => {
     expect(recordPersonSyncEvent(lead, 'hello lead')).toBe(false);
     expect(recordPersonSyncEvent(chat('Loose', null), 'hi')).toBe(false);
     const events = readOrchestratorSync(lead.id).events;
-    expect(events.map((e) => [e.text, e.kind === 'person' && e.answered ? true : false])).toEqual([
+    expect(events.map((e) => ['text' in e ? e.text : '', e.kind === 'person' && e.answered ? true : false])).toEqual([
       ['(pressed the merge button)', true],
       ['3000', true],
     ]);

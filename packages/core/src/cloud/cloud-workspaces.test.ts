@@ -65,7 +65,7 @@ describe('workspace machines (S2a, in-process)', () => {
     expect(dump).not.toContain('sbl_');
     expect(dump).not.toMatch(/FlyV1|fm[12]_/);
     // Nothing of the launch env is on the workspace volume except the agent's own output.
-    const onVolume = readFileSync(join(a.dir, 'store', 'chats.json'), 'utf8') + readFileSync(join(a.dir, 'store', 'receipts.json'), 'utf8');
+    const onVolume = readFileSync(join(a.dir, 'store', 'state.json'), 'utf8');
     expect(onVolume).not.toContain(a1);
     const released = stack.host.store.audit().find((e) => e.event === 'launch-released')!;
     expect(released.data.names).toEqual(['A_KEY', 'SHARED_KEY']);
