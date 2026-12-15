@@ -6,7 +6,8 @@
   "scripts": {
     "start": "EXPO_NO_METRO_WORKSPACE_ROOT=1 expo start",
     "ios": "expo run:ios",
-    "android": "expo run:android"
+    "android": "expo run:android",
+    "bundle": "EXPO_NO_METRO_WORKSPACE_ROOT=1 expo export --platform ios --platform android --output-dir dist/bundle-check"
   },
   "dependencies": {
     "@babel/runtime": "^7.20.0",
