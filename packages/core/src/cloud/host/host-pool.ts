@@ -131,6 +131,7 @@ export class WorkspacePoolManager {
 
   close(): void {
     if (this.tick) clearInterval(this.tick);
+    this.stateFile.closed = true;
   }
 
   // ── Admission ────────────────────────────────────────────────────────────

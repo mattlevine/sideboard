@@ -125,8 +125,9 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
   log(`cloud host ${host.identity.publicKey} (${host.binding}${host.locked ? ', locked' : ''}); connecting to the relay`);
   host.start();
   let pool: WorkspacePoolManager | null = null;
+  let workspaces: HostWorkspaces | null = null;
   if (flyToken && workspacesEnv && !host.locked) {
-    const workspaces = new HostWorkspaces(host);
+    workspaces = new HostWorkspaces(host);
     pool = new WorkspacePoolManager(host, workspaces, serve.flyFor ? serve.flyFor(flyToken) : new FlyHttp(flyToken), workspacesEnv.config, workspacesEnv.limits);
     pool.start();
     // The only listener, on the private network (§2.4).
@@ -141,6 +142,7 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
     pool,
     stop: () => {
       pool?.close();
+      workspaces?.close();
       host.stop();
     },
   };

@@ -96,7 +96,11 @@ export class PoolStateFile {
     return { v: 1, reservations: [], budgetStopped: null, warned80: null };
   }
 
+  /** Set when the pool closes: a stopped host writes nothing. */
+  closed = false;
+
   write(state: PoolState): void {
+    if (this.closed) return;
     const tmp = `${this.path}.tmp-${process.pid}`;
     writeFileSync(tmp, `${JSON.stringify(state)}\n`, { mode: 0o600 });
     renameSync(tmp, this.path);

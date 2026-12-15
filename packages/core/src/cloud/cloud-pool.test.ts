@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createCloudWorkspace, lockCloud, workspaceOp } from './client/client-flows.js';
 import { startedMs } from './host/host-pool.js';
@@ -294,5 +296,13 @@ describe('the workspace pool on Fly (S2b)', () => {
     const apps = new Set(p.fly.calls.filter((c) => c.method !== 'createApp').map((c) => c.app));
     expect(apps).toEqual(new Set([p.app]));
     expect(apps.has(hostAppName('test'))).toBe(false);
+  });
+  it('a closed pool writes no pool state, so a successor on the same volume keeps its own reservations', async () => {
+    await setup();
+    const file = join(stack.host.store.dir, 'pool-state.json');
+    p.pool.close();
+    const before = existsSync(file) ? readFileSync(file, 'utf8') : null;
+    expect(p.pool.admitCreate('large', 'create:late', 'late', null).ok).toBe(true);
+    expect(existsSync(file) ? readFileSync(file, 'utf8') : null).toBe(before);
   });
 });
