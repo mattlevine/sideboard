@@ -70,7 +70,7 @@ export function vaultKeyId(key: Buffer): string {
   return createHash('sha256').update('sideboard-cloud/v1/vault-key-id\0').update(key).digest('hex').slice(0, 16);
 }
 
-const SEALED_FILES = ['identity.key', 'relay.key', 'vault.json'] as const;
+const SEALED_FILES = ['identity.key', 'relay.key', 'relay-pending.key', 'vault.json'] as const;
 
 export class CloudHostStore {
   private vaultKey: Buffer;

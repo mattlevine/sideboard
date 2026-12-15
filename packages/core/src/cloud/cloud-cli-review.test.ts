@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { saveEnvironmentPatch } from '../store/env-vars.js';
 import { openJsonWithKey } from '../store/secure-file.js';
-import { deploy, OWNER_SECRET_ENV } from './cli/deploy.js';
+import { deploy, ENROLL_TOKEN_ENV, OWNER_SECRET_ENV } from './cli/deploy.js';
 import { destroy, rotateVaultKey, status } from './cli/manage.js';
 import { FlyHttp, FlyHttpError } from './fly/fly-http.js';
 import { readMacCloudState, updateMacCloudState } from './mac-state.js';
@@ -205,6 +205,34 @@ describe('sideboard cloud review fixes (S1c)', () => {
     const waits = stack.fly.calls.filter((c) => c.method === 'waitMachine').map((c) => c.args as { version?: string });
     expect(waits[waits.length - 1]!.version).toMatch(/^v\d+$/);
     expect(readMacCloudState(stack.dir).stack).toMatchObject({ secretsVersion: stack.fly.apps.get('matt-host')!.secretsVersion, machineSecretsVersion: stack.fly.apps.get('matt-host')!.secretsVersion });
+  }, 30_000);
+
+  it('follows a renewed enrollment after the first host reached the relay and was refused (#595 follow-up)', async () => {
+    stack = await startCliStack();
+    // Fly took the secrets, but the machine never came up.
+    stack.fly.failNext('createMachine');
+    await expect(deploy(stack.deps, { waitForApprovalMs: 0 })).rejects.toThrow();
+    const first = readMacCloudState(stack.dir).relay!;
+    // The host then boots with a token the relay refuses (as one that expired during a relay outage would be).
+    stack.fly.apps.get('matt-host')!.secrets.set(ENROLL_TOKEN_ENV, 'enrollment-token-the-relay-refuses');
+    await deploy(stack.deps, { waitForApprovalMs: 0 });
+    await until(() => stack.hostLog.some((l) => l.startsWith('relay error')), 5000, 'the relay refused the first host');
+    expect(existsSync(join(stack.dir, '..', 'fly-volumes', 'matt-host', 'relay.key'))).toBe(false);
+    // Its 10 minutes pass: deploy enrolls again, and the machine update fails once.
+    updateMacCloudState((s) => ({ ...s, relay: { ...s.relay!, enrollExpiresAt: Date.now() - 1 } }), stack.dir);
+    stack.fly.failNext('restartMachine');
+    await expect(deploy(stack.deps, { waitForApprovalMs: 0 })).rejects.toThrow(/restartMachine/);
+    const renewed = readMacCloudState(stack.dir).relay!;
+    expect(renewed.deviceId).not.toBe(first.deviceId);
+    // The rerun converges: the host registers as the renewed device, not the refused one, and Approve appears.
+    const agent = stack.agent();
+    agents.push(agent);
+    await agent.start();
+    const running = deploy(stack.deps, { waitForApprovalMs: 20_000 });
+    await until(() => agent.status().view.kind === 'approve', 10_000, 'Approve after the rerun');
+    expect((await agent.approve([])).ok).toBe(true);
+    expect((await running).approved).toBe(true);
+    expect(stack.hosts[stack.hosts.length - 1]!.host.state.owner).toBeTruthy();
   }, 30_000);
 
   it('reports a stopped host as stopped instead of failing on exec (review of #595, finding 3)', async () => {
