@@ -247,6 +247,71 @@ describe('journal and reconnect order (§19.1 R1)', () => {
     expect(stack.host.locked).toBe(true);
   }, 20_000);
 
+  it('catches a body altered on the host’s disk at the next boot and the next audit request, with both current heads (check 27)', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    while (stack.host.auditHead!.seq < 60) stack.host.audit('filler', { n: stack.host.auditHead!.seq });
+    expect((await mac.continueAudit()).ok).toBe(true);
+    // Entry 50's body changes; its hash field and the spine do not.
+    const file = join(stack.dataDir, 'audit.jsonl');
+    const lines = readFileSync(file, 'utf8').trim().split('\n');
+    const i = lines.findIndex((l) => (JSON.parse(l) as { seq: number }).seq === 50);
+    const edited = JSON.parse(lines[i]!) as { data: Record<string, unknown> };
+    edited.data = { ...edited.data, altered: true };
+    lines[i] = JSON.stringify(edited);
+    writeFileSync(file, `${lines.join('\n')}\n`);
+    await stack.startHost();
+    await until(() => stack.host.relayMerged, 5000, 'restarted');
+    expect(stack.host.store.audit().find((e) => e.event === 'audit-corrupt-found')?.data.seqs).toEqual(['50']);
+    mac.close();
+    await mac.openSession();
+    await mac.sync();
+    await mac.attest();
+    const res = await mac.continueAudit();
+    expect(res.brk).toMatchObject({ reason: 'corrupt', seqs: [50], clientHead: mac.state.auditTip, hostHead: stack.host.auditHead });
+    expect(mac.restricted).toBe(true);
+    await expect(pushSecrets(mac, [])).rejects.toBeInstanceOf(RestrictedError);
+  });
+
+  it('returns the same checkpoint to a retried acknowledgement after its reply was lost, and keeps the evidence once (check 27)', async () => {
+    stack = await startCloudStack();
+    mitm = new MitmRelay(stack.relayUrl);
+    await mitm.start();
+    let dropNext = false;
+    mitm.rules = [({ dir, msg }) => {
+      if (dir === 'down' && msg.type === 'cloud_frame' && dropNext) {
+        dropNext = false;
+        return 'drop';
+      }
+    }];
+    const { mac } = await approveAsOwner(stack, [], mitm.url);
+    await mac.continueAudit();
+    const snap = stack.snapshot();
+    for (let i = 0; i < 100; i++) stack.host.audit('lost', { i });
+    await mac.continueAudit();
+    mac.close();
+    stack.restore(snap);
+    await stack.startHost();
+    await until(() => stack.host.relayMerged, 5000, 'restored');
+    await resumeSession(mac);
+    expect(mac.state.auditBreak?.reason).toBe('shorter');
+    dropNext = true;
+    await expect(continueAfterAuditBreak(mac, 800)).rejects.toThrow();
+    const continues = () => stack.host.store.audit().filter((e) => e.event === 'audit-continue');
+    expect(continues()).toHaveLength(1);
+    mac.close();
+    await resumeSession(mac);
+    const checkpoint = await continueAfterAuditBreak(mac);
+    expect(continues()).toHaveLength(1);
+    expect(checkpoint).toEqual({ seq: continues()[0]!.seq, hash: continues()[0]!.hash });
+    expect(mac.state.auditEvidence).toHaveLength(1);
+    mac.close();
+    await resumeSession(mac);
+    expect(mac.state.auditBreak).toBeNull();
+    expect(mac.state.auditRoot).toEqual(checkpoint);
+    expect(mac.state.auditEvidence).toHaveLength(1);
+  }, 20_000);
+
   it('closes the session on a dropped or swapped journal page; the next resume continues from the last committed cursor (check 27)', async () => {
     stack = await startCloudStack();
     await stack.startHost({ journalPageMs: 10 });

@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
 import { bootstrapKeyPair, type SigningKeyPair } from '../keys.js';
-import { CloudHostSession } from '../channel.js';
-import { computeLogState, logHash, mergeLogs, parseLogEntry, type LogEntry, type LogState } from '../revocation-log.js';
+import { CloudHostSession, type HostFeatures } from '../channel.js';
+import { computeLogState, KNOWN_LOG_KINDS, logHash, mergeLogs, parseLogEntry, type LogEntry, type LogState } from '../revocation-log.js';
 import { appendLedger, emptyLedger, ledgerApplied, ledgerFind, mergeLedgers, parseLedgerBlob, type Ledger, type LedgerKind } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
 import type { CloudRelayMessage } from '../../relay/cloud-protocol.js';
@@ -16,8 +16,7 @@ import { HostJournal } from './host-journal.js';
 import { raiseBootCards, resolveCard } from './host-journal-ops.js';
 import { admission, type Admission, type HostState } from './host-admission.js';
 import { dispatch } from './host-dispatch.js';
-import { KNOWN_LOG_KINDS } from '../revocation-log.js';
-import type { HostFeatures } from '../channel.js';
+import { checkAuditAtBoot } from './host-audit-ops.js';
 
 /**
  * The cloud host (docs/system/self-hosted-cloud.md §2.3, §2.7): a headless
@@ -132,6 +131,7 @@ export class CloudHost implements HostOpContext {
     // and before its effects must not leave a revoked secret or an unapplied lock.
     applyEffects(this, computeLogState([], { host: this.identity.publicKey, bootstrapKeys: new Set() }), { boot: true });
     raiseBootCards(this);
+    checkAuditAtBoot(this);
   }
 
   /** §19.1 R4: `booting → hold → serving → (draining) → stopped`, and `locked`, terminal. */

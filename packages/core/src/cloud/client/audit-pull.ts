@@ -45,7 +45,13 @@ export async function continueAudit(client: AuditClient, timeoutMs = 10_000): Pr
   let gaps = 0;
   for (let round = 0; round < 10_000; round++) {
     const tip = client.state.auditTip;
-    const reply = await client.request({ type: 'audit', from: tip, head: tip }, ['audit-page', 'audit-gap', 'audit-chain-break'], timeoutMs);
+    const reply = await client.request({ type: 'audit', from: tip, head: tip }, ['audit-page', 'audit-gap', 'audit-chain-break', 'audit-corrupt'], timeoutMs);
+    if (reply.type === 'audit-corrupt') {
+      // The host's own check found retained bodies that no longer hash or link.
+      const seqs = Array.isArray(reply.seqs) ? (reply.seqs as number[]) : [];
+      const res = recordBreak(client, { reason: 'corrupt', at: seqs[0] ?? null, seqs, clientHead: (reply.clientHead as AuditPoint) ?? tip, hostHead: (reply.hostHead as AuditPoint) ?? null });
+      return { ...res, added, gaps };
+    }
     if (reply.type === 'audit-chain-break') {
       const at = reply.at as { seq: number } | undefined;
       const res = recordBreak(client, {
@@ -70,7 +76,7 @@ export async function continueAudit(client: AuditClient, timeoutMs = 10_000): Pr
       const from = client.state.auditTip;
       // Bodies are always checked: the hash is recomputed and the link to this copy's tip verified.
       if (auditBreakIndex([e], from) !== -1) {
-        const res = recordBreak(client, { reason: 'corrupt', at: e.seq, clientHead: from, hostHead: { seq: e.seq, hash: e.hash } });
+        const res = recordBreak(client, { reason: 'corrupt', at: e.seq, seqs: [e.seq], clientHead: from, hostHead: { seq: e.seq, hash: e.hash } });
         return { ...res, added, gaps };
       }
       client.state.audit.push(e);
@@ -87,21 +93,26 @@ export async function continueAudit(client: AuditClient, timeoutMs = 10_000): Pr
  * "Continue anyway" after a break: the person's decision on this device,
  * signed with its enrolled key. Returns the checkpoint the new copy segment starts at.
  */
-export async function continueAfterAuditBreak(client: AuditClient): Promise<AuditPoint> {
+export async function continueAfterAuditBreak(client: AuditClient, timeoutMs = 10_000): Promise<AuditPoint> {
   const brk = client.state.auditBreak;
   if (!brk) throw new Error('there is no audit break to continue past');
   if (!client.hostKey || !client.boot || !brk.hostHead) throw new Error('open a session first');
   const clientHead = brk.clientHead ?? client.state.auditTip ?? brk.hostHead;
-  const ack = signAuditContinue(client.device.secretKey, {
-    kind: 'audit-continue',
-    host: client.hostKey,
-    boot: client.boot,
-    reason: brk.reason as AuditContinueReason,
-    clientHead,
-    hostHead: brk.hostHead,
-    at: client.now(),
-  });
-  const reply = await client.request({ type: 'audit-continue', ack }, ['audit-checkpoint']);
+  // Signed once and kept: a retry after a lost reply sends the same signature, and the host returns the same checkpoint.
+  if (!brk.ack) {
+    brk.ack = signAuditContinue(client.device.secretKey, {
+      kind: 'audit-continue',
+      host: client.hostKey,
+      boot: client.boot,
+      reason: brk.reason as AuditContinueReason,
+      clientHead,
+      hostHead: brk.hostHead,
+      at: client.now(),
+    });
+    client.save();
+  }
+  const ack = brk.ack;
+  const reply = await client.request({ type: 'audit-continue', ack }, ['audit-checkpoint'], timeoutMs);
   const checkpoint = reply.checkpoint as AuditPoint;
   // The old chain is kept read-only with the break and the signed acknowledgement; never rewritten or deleted by sync.
   client.state.auditEvidence.push({

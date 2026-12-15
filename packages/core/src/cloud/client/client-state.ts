@@ -59,7 +59,17 @@ export type OpDone = { opId: string; at: number; attempts: number; view: OpView;
 export type AuditPoint = { seq: number; hash: string };
 
 /** A chain break or a corrupt host entry: the copy is never rewritten, and the device is restricted until the person decides. */
-export type AuditBreak = { reason: 'shorter' | 'diverged' | 'corrupt'; at: number | null; clientHead: AuditPoint | null; hostHead: AuditPoint | null; time: number };
+export type AuditBreak = {
+  reason: 'shorter' | 'diverged' | 'corrupt';
+  at: number | null;
+  /** `corrupt`: every affected `seq` the host or this client found. */
+  seqs?: number[];
+  clientHead: AuditPoint | null;
+  hostHead: AuditPoint | null;
+  time: number;
+  /** The signed "Continue anyway", kept until the host's checkpoint arrives, so a retry sends the same signature. */
+  ack?: unknown;
+};
 
 export type CloudClientState = {
   v: 1;

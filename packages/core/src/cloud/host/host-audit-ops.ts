@@ -1,5 +1,5 @@
 import type { AppMessage } from '../channel.js';
-import { auditBreakIndex } from '../audit-log.js';
+import { auditBreakIndex, type AuditEntry } from '../audit-log.js';
 import { verifyAuditContinue } from '../approvals.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { pageItems } from './host-journal.js';
@@ -16,7 +16,9 @@ import { pageItems } from './host-journal.js';
  *   after it were rotated away (verified history whose bodies are gone);
  * - `audit-chain-break { reason: "shorter" }`: the host's chain ends before
  *   the client's head (a restore);
- * - `audit-chain-break { reason: "diverged", at }`: the same `seq` has another hash.
+ * - `audit-chain-break { reason: "diverged", at }`: the same `seq` has another hash;
+ * - `audit-corrupt { seqs }`: the host's own check found retained bodies that
+ *   no longer hash or link (an entry edited on this volume).
  * Every break carries the host's head as of this answer.
  *
  * `audit-continue { ack }`: the person chose "Continue anyway" on a device
@@ -51,21 +53,15 @@ export function handleAuditOp(host: CloudHost, channel: string, row: HostSession
       return;
     }
   }
-  // The verifier (check 12): a retained body the client already holds that no longer hashes to its
-  // spine entry is history rewritten on this volume. The client's copy keeps the original.
-  // It starts after this device's own latest checkpoint: history it chose to continue past is not raised again.
+  // Host-side corruption (check 12): a retained body that no longer hashes or links. Answered on every
+  // audit request until it is repaired, or this device's person continued past it (their latest checkpoint).
   const all = host.store.audit();
-  const upTo = head?.seq ?? 0;
   let checkpoint = 0;
   for (const e of all) if (e.event === 'audit-continue' && e.data.client === row.client) checkpoint = e.seq;
-  for (const e of all) {
-    if (e.seq > upTo) break;
-    if (e.seq <= checkpoint) continue;
-    const spined = spine[e.seq - 1];
-    if (spined && (auditBreakIndex([e], { seq: e.seq - 1, hash: e.prev }) !== -1 || e.hash !== spined.hash)) {
-      host.reply(channel, { type: 'audit-chain-break', reason: 'diverged', at: { seq: e.seq, hostHash: 'body-does-not-hash', clientHash: spined.hash }, clientHead: head, hostHead });
-      return;
-    }
+  const seqs = corruptAuditSeqs(all, spine).filter((seq) => seq > checkpoint);
+  if (seqs.length > 0) {
+    host.reply(channel, { type: 'audit-corrupt', seqs, clientHead: head, hostHead });
+    return;
   }
   const start = from?.seq ?? 0;
   const bodies = all.filter((e) => e.seq > start);
@@ -85,6 +81,14 @@ function auditContinue(host: CloudHost, channel: string, row: HostSessionRow, me
   const checked = verifyAuditContinue(row.client!, message.ack);
   if (!checked.ok) return refuse(`acknowledgement ${checked.reason}`);
   const ack = checked.body;
+  // Idempotent: the same signed acknowledgement (a retry after a lost reply, even across a restart)
+  // gets the checkpoint it already committed, and nothing is appended.
+  const sig = String((message.ack as { sig?: unknown }).sig ?? '');
+  const earlier = host.store.audit().find((e) => e.event === 'audit-continue' && e.data.client === row.client && e.data.sig === sig);
+  if (earlier) {
+    host.reply(channel, { type: 'audit-checkpoint', checkpoint: { seq: earlier.seq, hash: earlier.hash } });
+    return;
+  }
   if (ack.host !== host.identity.publicKey || ack.boot !== host.boot) return refuse('acknowledgement is for another host or boot');
   // The acknowledged head must be on this host's current chain, even if the head has moved on since.
   const spine = host.store.auditSpine();
@@ -94,8 +98,33 @@ function auditContinue(host: CloudHost, channel: string, row: HostSessionRow, me
     reason: ack.reason,
     clientHead: `${ack.clientHead.seq}:${ack.clientHead.hash}`,
     hostHead: `${ack.hostHead.seq}:${ack.hostHead.hash}`,
-    sig: String((message.ack as { sig?: unknown }).sig ?? ''),
+    sig,
   });
   const checkpoint = host.auditHead!;
   host.reply(channel, { type: 'audit-checkpoint', checkpoint });
+}
+
+/**
+ * The host's own chain check over its retained bodies (§19.1 R1: at boot,
+ * before leaving `booting`, and before every `audit` answer): each body
+ * hashes to its entry, links to the one before, and matches the spine.
+ * Returns every affected `seq`.
+ */
+export function corruptAuditSeqs(all: ReadonlyArray<AuditEntry>, spine: ReadonlyArray<Head>): number[] {
+  const bad: number[] = [];
+  for (let i = 0; i < all.length; i++) {
+    const e = all[i]!;
+    const prev = all[i - 1];
+    const hashes = auditBreakIndex([e], { seq: e.seq - 1, hash: e.prev }) === -1;
+    const links = !prev || (prev.seq === e.seq - 1 && e.prev === prev.hash);
+    const spined = spine[e.seq - 1];
+    if (!hashes || !links || (spined && spined.hash !== e.hash)) bad.push(e.seq);
+  }
+  return bad;
+}
+
+/** At boot, before leaving `booting` (§19.1 R1): the host's own check, its finding recorded in its own log. */
+export function checkAuditAtBoot(host: CloudHost): void {
+  const corrupt = corruptAuditSeqs(host.store.audit(), host.store.auditSpine());
+  if (corrupt.length > 0) host.audit('audit-corrupt-found', { seqs: corrupt.map(String) });
 }

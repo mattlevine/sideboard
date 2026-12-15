@@ -74,7 +74,7 @@ describe('S1 checks on the client list', () => {
     expect(auditBreakIndex(parseAuditJsonl(readFileSync(file, 'utf8')))).toBe(mid);
     const pulled = await mac.continueAudit();
     expect(pulled.ok).toBe(false);
-    expect(mac.state.auditBreak).toMatchObject({ reason: 'diverged', at: mid + 1 });
+    expect(mac.state.auditBreak).toMatchObject({ reason: 'corrupt', at: mid + 1, seqs: [mid + 1] });
     expect(mac.state.audit).toEqual(original);
   });
 
