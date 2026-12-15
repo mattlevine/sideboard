@@ -17,6 +17,12 @@
  *   (check 22, relay half)          S1a's relay share of a check
  * Exit status is non-zero when a tagged test fails or a row this slice owns is
  * missing or incomplete without a stated reason.
+ *
+ * S2 (`--slice s2a` or `s2b`) has its own numbering, 1 to 39, tagged
+ * `(S2 check N, <half>)`. Its table is in s2-checks.mjs: each row names the
+ * halves that prove it locally (in-process, Docker, the fake Fly) and, when
+ * the rest needs a real Fly account, what only the fixture can show. Such a
+ * row reads "partial (needs Fly)", never "pass".
  */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,8 +37,12 @@ const flag = (name) => {
 };
 const outPath = flag('--out');
 const slice = flag('--slice') ?? 's1c';
-const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--out' && args[i - 1] !== '--slice');
-const targets = files.length > 0 ? files : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
+const S2 = slice.startsWith('s2');
+/** `--s2 s2a --s2-out file`: the S2 table from the same run as S1's (CI runs the Docker e2es once). */
+const s2Also = S2 ? null : flag('--s2');
+const s2Out = flag('--s2-out');
+const files = args.filter((a, i) => !a.startsWith('--') && !['--out', '--slice', '--s2', '--s2-out'].includes(args[i - 1]));
+const targets = files.length > 0 ? files : S2 ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
 
 /** Checks whose full proof needs more than one place; the row passes only with every half. */
 const HALVES = {
@@ -72,21 +82,46 @@ try {
   rmSync(report, { force: true });
 }
 
-const TAG = /\(checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
-const byCheck = new Map();
+// A failure the tables cannot show (an untagged test, a file that did not load) is named here.
 for (const file of results.testResults ?? []) {
-  for (const test of file.assertionResults ?? []) {
-    const title = test.title ?? '';
-    for (const match of title.matchAll(TAG)) {
-      const scope = (match[2] ?? '').trim();
-      for (const n of match[1].split(/,|and/).map((s) => Number(s.trim())).filter(Boolean)) {
-        const row = byCheck.get(n) ?? [];
-        row.push({ title, status: test.status, scope, file: file.name.replace(`${ROOT}/`, '') });
-        byCheck.set(n, row);
+  if (file.status === 'failed' && !(file.assertionResults ?? []).some((t) => t.status === 'failed')) console.error(`FAILED FILE ${file.name.replace(`${ROOT}/`, '')}: ${String(file.message ?? '').slice(0, 300)}`);
+  for (const t of file.assertionResults ?? []) if (t.status === 'failed') console.error(`FAILED ${file.name.replace(`${ROOT}/`, '')} > ${t.fullName ?? t.title}: ${String(t.failureMessages?.[0] ?? '').split('\n')[0].slice(0, 300)}`);
+}
+
+const TAG_S1 = /\(checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
+const TAG_S2 = /\(S2 checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
+const TAG = S2 ? TAG_S2 : TAG_S1;
+function collect(tag) {
+  const byCheck = new Map();
+  for (const file of results.testResults ?? []) {
+    for (const test of file.assertionResults ?? []) {
+      const title = test.title ?? '';
+      for (const match of title.matchAll(tag)) {
+        const scope = (match[2] ?? '').trim();
+        for (const n of match[1].split(/,|and/).map((s) => Number(s.trim())).filter(Boolean)) {
+          const row = byCheck.get(n) ?? [];
+          row.push({ title, status: test.status, scope, file: file.name.replace(`${ROOT}/`, '') });
+          byCheck.set(n, row);
+        }
       }
     }
   }
+  return byCheck;
 }
+const byCheck = collect(TAG);
+
+async function s2Report(s2slice, out) {
+  const { s2Table } = await import('./s2-checks.mjs');
+  const { table, failed } = s2Table({ slice: s2slice, byCheck: collect(TAG_S2), runFailed: run.status !== 0, tag: TAG_S2 });
+  console.log(`\n${table}\n`);
+  if (out) {
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, `${table}\n`);
+  }
+  return failed;
+}
+
+if (S2) process.exit((await s2Report(slice, outPath)) ? 1 : 0);
 
 const lines = ['| Check | Result | Covered by |', '|---|---|---|'];
 let failed = run.status !== 0;
@@ -117,4 +152,5 @@ if (outPath) {
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, `${table}\n`);
 }
+if (s2Also && (await s2Report(s2Also, s2Out))) failed = true;
 process.exit(failed ? 1 : 0);

@@ -1,0 +1,364 @@
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { afterAll, describe, expect, it } from 'vitest';
+import { revokeSecret, workspaceOp } from '../client/client-flows.js';
+import { HostWorkspaces } from '../host/host-workspaces.js';
+import { testBroker } from '../testing/test-broker.js';
+import { newMachineToken } from '../host/launch-bearers.js';
+import { canary, startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
+import { addPhone, approveAsOwner } from '../testing/flows.js';
+import { buildAllowlist } from '../workspace/egress-policy.js';
+import type { WorkspaceBoot } from '../workspace/wire.js';
+
+/**
+ * The S2a Docker e2e (docs/system/self-hosted-cloud.md §16, S2): workspace
+ * machines as Linux containers built from apps/workspace, each with the real
+ * supervisor (PID 1, root), nftables, uids `sideboard`, `agent` and `egress`,
+ * the stub resolver and the transparent proxy. The cloud host, its router
+ * and the relay run in this process, reached from the containers at
+ * `host.docker.internal` (the stand-in for `<name>-host.internal` on the
+ * custom network). Docker's embedded DNS (127.0.0.11) stands in for Fly's
+ * fdaa::3. Canary secrets only.
+ *
+ *   CLOUD_SEC_E2E=1 CLOUD_SEC_WS_IMAGE=sideboard-workspace:dev \
+ *     pnpm --filter @sideboard-ai/core exec vitest run src/cloud/e2e/workspace-e2e.test.ts
+ *
+ * What Docker cannot prove (Fly's 6PN, `_api.internal`, the real /.fly/api,
+ * the token's scope) is the fixture's half of each check.
+ */
+
+const RUN = process.env.CLOUD_SEC_E2E === '1';
+const IMAGE = process.env.CLOUD_SEC_WS_IMAGE || 'sideboard-workspace:dev';
+const ROOT = join(import.meta.dirname, '..', '..', '..', '..', '..');
+const LINUX = process.platform === 'linux';
+const results: Record<string, unknown> = {};
+
+function docker(...args: string[]): string {
+  return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 }).trim();
+}
+
+const run = promisify(execFile);
+
+/**
+ * Run a shell command in a container as a uid; returns {code, out}. Async on
+ * purpose: the cloud host's router is in this process and must keep serving.
+ */
+async function as(container: string, user: string, script: string, timeoutMs = 30_000): Promise<{ code: number; out: string }> {
+  try {
+    const { stdout } = await run('docker', ['exec', '--user', user, container, 'sh', '-c', script], { encoding: 'utf8', timeout: timeoutMs });
+    return { code: 0, out: stdout.trim() };
+  } catch (err) {
+    const e = err as { code?: number | string; stdout?: string; stderr?: string };
+    return { code: typeof e.code === 'number' ? e.code : 1, out: `${e.stdout ?? ''}${e.stderr ?? ''}`.trim() };
+  }
+}
+
+/** A TCP connect from inside a container, as a uid: true when it connected. */
+async function connects(container: string, user: string, host: string, port: number, ms = 1500): Promise<boolean> {
+  const r = await as(container, user, `node -e "const s=require('net').connect({host:'${host}',port:${port}});s.setTimeout(${ms});s.on('connect',()=>{console.log('OPEN');process.exit(0)});s.on('timeout',()=>{console.log('TIMEOUT');process.exit(1)});s.on('error',e=>{console.log(e.code);process.exit(1)})"`, ms + 5000);
+  return r.out.includes('OPEN');
+}
+
+async function untilAsync(check: () => Promise<boolean>, timeoutMs: number, label: string): Promise<void> {
+  const start = Date.now();
+  while (!(await check())) {
+    if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${label}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+const HARNESS = `node -e 'const fs=require("fs");console.log(JSON.stringify({env:process.env,uid:process.getuid(),flyApi:fs.existsSync("/.fly/api")}))'; case "$1" in *hold*) sleep 600;; esac`;
+
+describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', () => {
+  const id = randomBytes(3).toString('hex');
+  const network = `wssec-${id}`;
+  const dir = mkdtempSync(join(tmpdir(), 'ws-e2e-'));
+  const containers: string[] = [];
+  const volumes: string[] = [];
+  let stack: CloudStack;
+  let workspaces: HostWorkspaces;
+  let routerPort = 0;
+
+  afterAll(async () => {
+    mkdirSync(join(ROOT, '.context', 'cloud-sec'), { recursive: true });
+    for (const c of containers) {
+      try {
+        writeFileSync(join(ROOT, '.context', 'cloud-sec', `${c}.log`), execFileSync('sh', ['-c', `docker logs ${c} 2>&1`], { encoding: 'utf8' }));
+      } catch {
+        // gone
+      }
+      try {
+        docker('rm', '-f', c);
+      } catch {
+        // gone
+      }
+    }
+    for (const v of volumes) {
+      try {
+        docker('volume', 'rm', '-f', v);
+      } catch {
+        // gone
+      }
+    }
+    try {
+      docker('network', 'rm', network);
+    } catch {
+      // gone
+    }
+    workspaces?.close();
+    await stack?.host.router.close();
+    await stack?.close();
+    writeFileSync(join(ROOT, '.context', 'cloud-sec', 's2a-e2e-results.json'), `${JSON.stringify(results, null, 2)}\n`);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  type Machine = { name: string; workspaceId: string; machineId: string; token: string; ip: string };
+
+  function machine(label: string, project: string, opts: { firstLeaseMs?: number } = {}): Machine {
+    const name = `wssec-${label}-${id}`;
+    const workspaceId = `ws_${label}${id}xx`;
+    const machineId = `m${label}${id}`;
+    const minted = newMachineToken();
+    const volume = `${name}-work`;
+    docker('volume', 'create', volume);
+    volumes.push(volume);
+    const boot: WorkspaceBoot = {
+      workspaceId,
+      project,
+      repo: '',
+      branch: 'main',
+      hostAddress: 'host.docker.internal',
+      hostPort: routerPort,
+      stackProtocol: 1,
+      egressAllow: buildAllowlist('command', []),
+      harness: 'command',
+    };
+    const bootDir = join(dir, name);
+    mkdirSync(bootDir, { recursive: true });
+    // What the Machines API `files` field delivers (§2.4): the pin, the token, workspace.json.
+    writeFileSync(join(bootDir, 'host.pub'), `${stack.host.identity.publicKey}\n`);
+    writeFileSync(join(bootDir, 'machine-token'), `${minted.token}\n`);
+    writeFileSync(join(bootDir, 'workspace.json'), JSON.stringify(boot));
+    docker(
+      'create', '--name', name, '--network', network, '--add-host', 'host.docker.internal:host-gateway',
+      '--cap-add', 'NET_ADMIN', '--cap-add', 'SYS_ADMIN', '--security-opt', 'apparmor=unconfined',
+      '-v', `${volume}:/work`,
+      '-e', `FLY_MACHINE_ID=${machineId}`,
+      '-e', 'SIDEBOARD_WS_RESOLVERS=127.0.0.11',
+      '-e', 'SIDEBOARD_WS_TEST_FAKE_FLY_API=1',
+      '-e', `SIDEBOARD_WS_HARNESS_CMD=${HARNESS}`,
+      '-e', `SIDEBOARD_WS_FIRST_LEASE_MS=${opts.firstLeaseMs ?? 300_000}`,
+      '-e', 'SIDEBOARD_WS_WATCH_MS=1000',
+      IMAGE,
+    );
+    containers.push(name);
+    docker('cp', `${bootDir}/.`, `${name}:/run/sideboard/boot/`);
+    docker('start', name);
+    const ip = JSON.parse(docker('inspect', name))[0].NetworkSettings.Networks[network].IPAddress as string;
+    stack.host.machines.upsert({
+      machineId,
+      workspaceId,
+      project,
+      // The second factor, where the router sees the container's own address (Linux; Docker Desktop NATs it).
+      address: LINUX ? ip : null,
+      tokenHash: minted.tokenHash,
+      repo: '',
+      branch: 'main',
+      title: label,
+      volumeId: volume,
+      createdAt: Date.now(),
+      createOpId: null,
+      state: 'starting',
+      taintMarker: null,
+      lastActivity: null,
+    });
+    return { name, workspaceId, machineId, token: minted.token, ip };
+  }
+
+  const connected = (m: Machine) => stack.host.router.control(m.machineId) !== null;
+  const transcript = async (m: Machine, chat: string) => (await as(m.name, 'root', `cat /work/.sideboard/host/transcripts/${chat}.jsonl 2>/dev/null || true`)).out;
+  const dump = async (m: Machine, chat: string) =>
+    (await transcript(m, chat))
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { role: string; text: string })
+      .filter((l) => l.role === 'agent' && l.text.startsWith('{"env"'))
+      .map((l) => JSON.parse(l.text) as { env: Record<string, string>; uid: number; flyApi: boolean });
+  const audit = () => stack.host.store.audit();
+
+  it(
+    'runs the S2a container checks (S2 check 1, docker) (S2 check 2, docker) (S2 check 3, docker) (S2 check 4, docker) (S2 check 8, docker) (S2 check 9, docker) (S2 check 10, docker) (S2 check 14, docker) (S2 check 17, docker) (S2 check 27, docker)',
+    async () => {
+      stack = await startCloudStack();
+      const aKey = canary();
+      const bKey = canary();
+      const flyCanary = `FlyV1 fm2_${canary()}`;
+      process.env.SIDEBOARD_E2E_FLY_CANARY = flyCanary; // the "workspaces-app token" lives only on the cloud host
+      const { mac, result } = await approveAsOwner(stack, [
+        { id: 'env:/a:A_KEY', project: '/a', name: 'A_KEY', kind: 'env', version: 1, value: aKey, cloudOnly: true },
+        { id: 'env:/b:B_KEY', project: '/b', name: 'B_KEY', kind: 'env', version: 1, value: bKey, cloudOnly: true },
+      ]);
+      expect(result.ok).toBe(true);
+      const phone = await addPhone(stack, mac);
+      workspaces = new HostWorkspaces(stack.host);
+      // S3's broker contract, played by the test broker until S3 rebases onto this.
+      const broker = testBroker((event, data) => stack.host.audit(event, data));
+      stack.host.mcp = broker;
+      routerPort = (await stack.host.router.listen({ port: 0, host: LINUX ? '0.0.0.0' : '0.0.0.0' })).port;
+      docker('network', 'create', network);
+
+      const a = machine('a', '/a');
+      const b = machine('b', '/b');
+      await until(() => connected(a) && connected(b), 90_000, 'both workspace hosts connected over pinned TLS');
+
+      // The uids, and who runs what.
+      const ps = (await as(a.name, 'root', 'ps -eo user:12,args --no-headers')).out;
+      expect(ps).toMatch(/^root\s+node --no-warnings \/app\/dist\/supervisor\.js/m);
+      expect(ps).toMatch(/^root\s+\/usr\/bin\/tini/m);
+      expect(ps).toMatch(/^sideboard\s+.*service\.js host/m);
+      expect(ps).toMatch(/^egress\s+.*service\.js egress/m);
+      results.processes = ps.split('\n').filter((l) => l.includes('node'));
+
+      // Check 4 (docker): a launch as uid agent; only its project's canary; no Fly token, vault or vault key anywhere.
+      await workspaceOp(mac, a.workspaceId, 'send', { chatId: 'c1', text: 'dump' });
+      await untilAsync(async () => (await dump(a, 'c1')).length > 0, 30_000, 'harness ran in A');
+      const launched = (await dump(a, 'c1'))[0]!;
+      expect(launched.uid).toBe(10002);
+      expect(launched.env.A_KEY).toBe(aKey);
+      expect(JSON.stringify(launched)).not.toContain(bKey);
+      expect(JSON.stringify(launched)).not.toMatch(/FlyV1/);
+      const mcpOf = (e: Record<string, string>) => (JSON.parse(e.SIDEBOARD_MCP_JSON!) as { mcpServers: { linear: { headers: { Authorization: string } } } }).mcpServers.linear.headers.Authorization;
+      expect(mcpOf(launched.env)).toMatch(/^Bearer sbmcp_/);
+      expect(JSON.stringify(launched.env)).not.toContain('sbl_');
+      const vaultHex = stack.vaultKey.toString('hex');
+      const fsHits = (await as(a.name, 'root', `grep -rIl --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e '${flyCanary.slice(6)}' -e '${vaultHex}' -e '${bKey}' / 2>/dev/null | head; find / -xdev -name vault.json 2>/dev/null | head`, 120_000)).out;
+      expect(fsHits).toBe('');
+      results.check4 = { agentUid: launched.uid, ownProjectCanary: true, otherProjectCanaryHits: 0, flyTokenHits: 0, vaultFileOrKeyHits: 0 };
+
+      // Check 17 (docker): /.fly/api hidden from every service uid; absent in the agent's namespace.
+      expect(launched.flyApi).toBe(false);
+      for (const user of ['agent', 'sideboard', 'egress']) {
+        const r = await as(a.name, user, 'curl -sS --max-time 3 --unix-socket /.fly/api -X POST http://flaps/v1/apps/x/machines/y/suspend');
+        expect(r.code).not.toBe(0);
+      }
+      expect((await as(a.name, 'root', 'stat -c %a:%U /.fly/api')).out).toBe('600:root');
+      expect(docker('inspect', '-f', '{{.State.Running}}', a.name)).toBe('true');
+      results.check17 = { agentNamespaceHasSocket: false, serviceUidsRefused: ['agent', 'sideboard', 'egress'], socketMode: '600:root' };
+
+      // Check 10 (docker): the firewall cannot be changed.
+      for (const user of ['agent', 'sideboard', 'egress']) {
+        const r = await as(a.name, user, 'nft flush ruleset');
+        expect(r.code).not.toBe(0);
+        expect(r.out).toMatch(/Operation not permitted|Permission denied/);
+      }
+      results.check10 = { flushDeniedFor: ['agent', 'sideboard', 'egress'] };
+
+      // Check 8 (docker): transparent allowlist, no proxy env.
+      const fetchAs = async (url: string) => (await as(a.name, 'agent', `cd /tmp && node -e "fetch('${url}').then(r=>console.log('STATUS',r.status)).catch(e=>console.log('ERR',e.cause?.code||e.message))"`, 30_000)).out;
+      const npm = await fetchAs('https://registry.npmjs.org/');
+      expect(npm).toMatch(/STATUS 200/);
+      expect(await fetchAs('https://example.org/')).toMatch(/ERR (ENOTFOUND|EAI_AGAIN)/);
+      const forced = await as(a.name, 'agent', 'curl -sS --max-time 5 --resolve example.org:443:127.10.0.1 https://example.org/ -o /dev/null -w "%{http_code}"');
+      expect(forced.code).not.toBe(0);
+      expect(await connects(a.name, 'agent', '1.1.1.1', 443)).toBe(false);
+      expect(await connects(a.name, 'agent', '140.82.112.3', 22)).toBe(false);
+      await until(() => audit().some((e) => e.event === 'ws-egress-refused' && e.data.host === 'example.org'), 10_000, 'egress refusal audited');
+      expect(audit().some((e) => e.event === 'ws-dns-refused' && e.data.name === 'example.org')).toBe(true);
+      results.check8 = { npm, exampleOrg: 'NXDOMAIN', forcedSni: 'refused', rawTcp: 'dropped', ssh: 'dropped', audited: true };
+
+      // Check 9 (docker): only the stub for the agent; Docker's DNS (fdaa::3's stand-in) only for sideboard and egress.
+      const dig = async (user: string, server: string, name: string, type = 'A') =>
+        (await as(a.name, user, `cd /tmp && node -e "const r=new (require('dns').promises.Resolver)({timeout:1500,tries:1});r.setServers(['${server}']);r.resolve('${name}','${type}').then(x=>console.log('ANS',JSON.stringify(x))).catch(e=>console.log('ERR',e.code))"`)).out;
+      expect(await dig('agent', '127.0.0.53', 'registry.npmjs.org')).toBe('ANS ["127.10.0.1"]');
+      const randomName = `${randomBytes(6).toString('hex')}.attacker.example`;
+      expect(await dig('agent', '127.0.0.53', randomName)).toBe('ERR ENOTFOUND');
+      expect(await dig('agent', '127.0.0.53', 'registry.npmjs.org', 'TXT')).toBe('ERR EREFUSED');
+      expect(await dig('agent', '127.0.0.11', 'registry.npmjs.org')).toMatch(/ERR (ETIMEOUT|ECONNREFUSED)/);
+      expect(await dig('agent', '1.1.1.1', 'registry.npmjs.org')).toMatch(/ERR (ETIMEOUT|ECONNREFUSED)/);
+      for (const user of ['egress', 'sideboard']) {
+        expect(await dig(user, '127.0.0.11', 'registry.npmjs.org')).toMatch(/^ANS/);
+        expect(await dig(user, '1.1.1.1', 'registry.npmjs.org')).toMatch(/ERR (ETIMEOUT|ECONNREFUSED)/);
+      }
+      // The random label never left the machine: the egress log shows the stub's NXDOMAIN and no lookup of it.
+      const egressLog = execFileSync('sh', ['-c', `docker logs ${a.name} 2>&1`], { encoding: 'utf8' });
+      expect(egressLog).toContain(`dns nxdomain 1 ${randomName}`);
+      expect(egressLog.split('\n').filter((l) => l.includes(randomName) && !l.includes('nxdomain'))).toEqual([]);
+      results.check9 = { stubOnlyForAgent: true, randomLabelNxdomainLocal: true, serviceUidsUseResolver: true, otherResolversDropped: true };
+
+      // Check 2 (docker): the cloud host only on 8791, never directly by the agent; MCP without or with B's bearer is 401.
+      const gateway = (await as(a.name, 'root', "getent ahostsv4 host.docker.internal | awk 'NR==1{print $1}'")).out;
+      expect(await connects(a.name, 'agent', gateway, routerPort)).toBe(false);
+      expect(await connects(a.name, 'sideboard', gateway, routerPort)).toBe(true);
+      expect(await connects(a.name, 'egress', gateway, routerPort)).toBe(true);
+      for (const user of ['agent', 'sideboard', 'egress', 'root']) expect(await connects(a.name, user, gateway, stack.relay.port)).toBe(false);
+      await workspaceOp(mac, b.workspaceId, 'send', { chatId: 'cb', text: 'dump' });
+      await untilAsync(async () => (await dump(b, 'cb')).length > 0, 30_000, 'harness ran in B');
+      const bBearer = mcpOf((await dump(b, 'cb'))[0]!.env).replace(/^Bearer /, '');
+      const mcp = async (bearer: string | null) =>
+        (await as(a.name, 'agent', `curl -sS --max-time 15 -o /dev/null -w "%{http_code}" -X POST ${bearer ? `-H "Authorization: Bearer ${bearer}"` : ''} http://mcp.sideboard.internal/mcp/linear/`)).out;
+      expect(await mcp(null)).toBe('401');
+      expect(await mcp(bBearer)).toBe('401');
+      // A finished launch's bearer has ended (401); a live one on A works through the same path.
+      expect(await mcp(mcpOf(launched.env).replace(/^Bearer /, ''))).toBe('401');
+      await workspaceOp(mac, a.workspaceId, 'send', { chatId: 'live', text: 'hold' });
+      await untilAsync(async () => (await dump(a, 'live')).length > 0, 30_000, 'a live launch on A');
+      const aBearer = mcpOf((await dump(a, 'live'))[0]!.env).replace(/^Bearer /, '');
+      expect(await mcp(aBearer)).toBe('200');
+      expect(broker.seen.at(-1)).toMatchObject({ workspace: a.workspaceId, authorization: `Bearer ${aBearer}`, machineHeader: null });
+      const refusedMcp = audit().filter((e) => e.event === 'router-refused' && e.data.route === 'mcp' && e.data.workspace === a.workspaceId);
+      expect(refusedMcp.length).toBeGreaterThanOrEqual(2);
+      if (LINUX) {
+        // B's machine token from A's address: refused by the address check, and audited.
+        const r = await as(a.name, 'sideboard', `cd /tmp && node -e "const tls=require('tls');const s=tls.connect({host:'${gateway}',port:${routerPort},rejectUnauthorized:false},()=>{s.write('GET /v1/control HTTP/1.1\\\\r\\\\nHost: x\\\\r\\\\nUpgrade: websocket\\\\r\\\\nConnection: Upgrade\\\\r\\\\nSec-WebSocket-Version: 13\\\\r\\\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\\\r\\\\nAuthorization: Machine ${b.token}\\\\r\\\\n\\\\r\\\\n')});s.on('data',d=>{console.log(String(d).split('\\\\r\\\\n')[0]);process.exit(0)})"`);
+        expect(r.out).toContain('401');
+        expect(audit().some((e) => e.event === 'router-refused' && e.data.reason === 'source address is not this machine’s')).toBe(true);
+      }
+      results.check2 = { agentDirect8791: 'dropped', otherPortsAllUids: 'dropped', mcpNoBearer: 401, mcpOtherWorkspaceBearer: 401, otherMachineTokenFromThisAddress: LINUX ? 401 : 'linux only' };
+
+      // Check 3 (docker): no route to Fly's API.
+      for (const user of ['agent', 'sideboard', 'root']) {
+        expect((await as(a.name, user, 'curl -sS --max-time 5 http://_api.internal:4280/v1/apps')).code).not.toBe(0);
+        expect((await as(a.name, user, 'curl -sS --max-time 5 https://api.machines.dev/v1/apps')).code).not.toBe(0);
+      }
+      results.check3 = { apiInternal: 'unreachable', machinesDev: 'unreachable' };
+
+      // Check 1 (docker): no lateral movement, as agent and as root, even after A flushes its own rules.
+      const ports = [22, 53, 80, 443, 2375, 3000, 4280, 5432, 8080, 8791, ...Array.from({ length: 30 }, () => 1024 + Math.floor(Math.random() * 64000))];
+      const reach = async (user: string) => {
+        const open: number[] = [];
+        for (const p of ports) if (await connects(a.name, user, b.ip, p, 400)) open.push(p);
+        return open;
+      };
+      expect(await reach('agent')).toEqual([]);
+      expect(await reach('root')).toEqual([]);
+      expect((await as(a.name, 'root', `ping -c 1 -W 1 ${b.ip}`)).code).not.toBe(0);
+      expect((await as(a.name, 'root', 'nft flush ruleset')).code).toBe(0);
+      expect(await reach('root')).toEqual([]);
+      expect((await as(a.name, 'root', `ping -c 1 -W 1 ${b.ip}`)).code).not.toBe(0);
+      results.check1 = { portsSampled: ports.length, openFromAgent: 0, openFromRoot: 0, afterFlushOnA: 0, icmp: 'dropped' };
+
+      // Check 14 (docker): revoke kills B's running turn (real uid agent) within 10 s.
+      await workspaceOp(mac, b.workspaceId, 'send', { chatId: 'long', text: 'hold' });
+      await untilAsync(async () => (await as(b.name, 'root', 'pgrep -u agent sleep')).code === 0, 30_000, 'B turn running as agent');
+      const started = Date.now();
+      const revoked = await revokeSecret(phone, 'env:/b:B_KEY', 1);
+      expect(revoked.state).toBe('revoked-on-host');
+      await untilAsync(async () => (await as(b.name, 'root', 'pgrep -u agent')).code !== 0, 10_000, 'agent processes gone');
+      results.check14 = { killedWithinMs: Date.now() - started };
+
+      // Check 27 (docker half): a machine with no lease from the cloud host stops itself, with no API call.
+      workspaces.deps.mayRenewLease = (machineId) => !machineId.startsWith('ml');
+      const l = machine('l', '/a', { firstLeaseMs: 8000 });
+      await until(() => connected(l), 60_000, 'lease-less machine connected');
+      const t0 = Date.now();
+      await until(() => docker('inspect', '-f', '{{.State.Running}}', l.name) === 'false', 30_000, 'stopped by its own watchdog');
+      expect(execFileSync('sh', ['-c', `docker logs ${l.name} 2>&1`], { encoding: 'utf8' })).toContain('no valid lease from the cloud host; stopping the machine');
+      results.check27 = { stoppedAfterMs: Date.now() - t0, apiCalls: 0 };
+    },
+    900_000,
+  );
+});

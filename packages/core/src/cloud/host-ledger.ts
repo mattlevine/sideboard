@@ -14,7 +14,8 @@ import { SIGN_DOMAIN, signWith, verifySignature } from './keys.js';
  * diverge keep it in hold.
  */
 
-export type LedgerKind = 'bootstrap-key' | 'owner-provisional' | 'owner-final' | 'lock' | 'applied';
+/** S2 adds `taint` (a volume that received a raw credential, by volume id, §7), `usage` (metered machine time, §2.4) and `machine` (inventory). */
+export type LedgerKind = 'bootstrap-key' | 'owner-provisional' | 'owner-final' | 'lock' | 'applied' | 'taint' | 'usage' | 'machine';
 
 export type LedgerEntry = {
   seq: number;

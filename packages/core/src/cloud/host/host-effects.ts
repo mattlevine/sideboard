@@ -35,10 +35,11 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
   if (vault) {
     const keep = vault.items.filter((item) => !revoked.has(`${item.id}@${item.version}`));
     if (keep.length !== vault.items.length) {
-      for (const item of vault.items) {
-        if (!keep.includes(item)) host.audit('secret-revoked', { id: item.id, name: item.name, project: item.project, version: item.version });
-      }
+      const gone = vault.items.filter((item) => !keep.includes(item));
+      for (const item of gone) host.audit('secret-revoked', { id: item.id, name: item.name, project: item.project, version: item.version });
       host.store.saveVault({ v: 1, items: keep });
+      // §6.3: revoke reaches running machines; their launches end and the next launch lacks the key.
+      host.workspaceHooks?.revoked(gone.map((i) => ({ project: i.project, name: i.name })));
     }
   }
   const effective = host.logEntries.filter((e) => state.valid.has(e.id) && isRevocation(e.kind)).map((e) => e.id);
@@ -55,7 +56,8 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
 export function lockNow(host: CloudHost) {
   host.locked = true;
   host.hold = true;
-  const machinesStopped = 0; // S2 stops workspace machines here.
+  // S2: every launch ends, every machine is told to kill its agents and is stopped through the pool.
+  const machinesStopped = host.workspaceHooks?.lock() ?? 0;
   host.store.wipeSecrets();
   host.store.markLocked();
   resolveCards(host, 'locked');

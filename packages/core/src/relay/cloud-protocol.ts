@@ -226,3 +226,5 @@ export function parseCloudRelayMessage(raw: string): CloudRelayMessage | null {
  * no longer agree: the client closes that session and resumes (§5.1).
  */
 export const CLOUD_BUSY = 'cloud host is busy; slow down';
+/** A client message on a socket with no attachment (its channel was closed, or it never attached). */
+export const CLOUD_NOT_ATTACHED = 'attach to the cloud host first';

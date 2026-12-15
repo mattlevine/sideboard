@@ -6,7 +6,7 @@ import { computeLogState, KNOWN_LOG_KINDS, logHash, mergeLogs, parseLogEntry, ty
 import { appendLedger, emptyLedger, ledgerApplied, ledgerFind, mergeLedgers, parseLedgerBlob, type Ledger, type LedgerKind } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
 import type { CloudRelayMessage } from '../../relay/cloud-protocol.js';
-import { RelayLink } from './relay-link.js';
+import { fetchRelayCopies, RelayLink, type RelayLogCopy, type RelayLogWaiter } from './relay-link.js';
 import type { CloudHostStore } from './host-store.js';
 import type { HostStatement, LockConfirm } from '../statements.js';
 import { applyEffects, lockNow } from './host-effects.js';
@@ -17,6 +17,11 @@ import { raiseBootCards, resolveCard } from './host-journal-ops.js';
 import { admission, type Admission, type HostState } from './host-admission.js';
 import { dispatch } from './host-dispatch.js';
 import { checkAuditAtBoot } from './host-audit-ops.js';
+import type { RouterHost, WorkspaceRouter } from './router.js';
+import { createHostRouter } from './router-host.js';
+import { MachineRegistry } from './machine-registry.js';
+import type { WorkspaceHooks } from './host-workspaces.js';
+import { stubMcpBroker, type CloudMcpBroker } from './mcp-broker.js';
 
 /**
  * The cloud host (docs/system/self-hosted-cloud.md §2.3, §2.7): a headless
@@ -85,7 +90,7 @@ export class CloudHost implements HostOpContext {
   /** applied ids waiting for the relay merge before they go into the ledger. */
   private readonly pendingApplied = new Set<string>();
   private readonly queued: CloudRelayMessage[] = [];
-  private readonly fetchWaiters: Array<(msg: Extract<CloudRelayMessage, { type: 'cloud_log' }> | null) => void> = [];
+  private readonly fetchWaiters: RelayLogWaiter[] = [];
   private link: RelayLink | null = null;
   private registered = false;
   lockStatement: HostStatement<LockConfirm> | null = null;
@@ -97,6 +102,14 @@ export class CloudHost implements HostOpContext {
   readonly features: HostFeatures | null;
   readonly now: () => number;
   readonly say: (line: string) => void;
+  /** S2 (§2.4): the machines this host created, and the 8791 router. S3 mounts its broker on `router` (router.ts). */
+  readonly machines: MachineRegistry;
+  readonly router: WorkspaceRouter;
+  /** Set by S2's workspace manager (host-workspaces.ts): launch env, control connections, revoke and Lock. `mcp`: S3's broker (mcp-broker.ts). */
+  launchEnvProvider: RouterHost['releaseLaunchEnv'] | null = null;
+  controlHandler: RouterHost['onControl'] | null = null;
+  workspaceHooks: WorkspaceHooks | null = null;
+  mcp: CloudMcpBroker = stubMcpBroker(this);
 
   constructor(readonly opts: CloudHostOptions) {
     this.now = opts.now ?? Date.now;
@@ -107,6 +120,8 @@ export class CloudHost implements HostOpContext {
     this.features = opts.features === undefined ? { proto: 1, journal: 1, logKinds: [...KNOWN_LOG_KINDS], connector: false } : opts.features;
     this.identity = store.identity();
     this.locked = store.locked();
+    this.machines = new MachineRegistry(store.dir);
+    this.router = createHostRouter(this);
     const audit = store.audit();
     this.lastAudit = audit[audit.length - 1] ?? null;
     this.logEntries = store.log();
@@ -189,13 +204,13 @@ export class CloudHost implements HostOpContext {
 
   /** `drain` lets admitted work finish and admits nothing new; `stop` ends it. */
   stop(mode: 'draining' | 'stopped' = 'stopped'): void {
-    if (mode === 'draining') {
-      this.ending ??= 'draining';
-      return;
-    }
+    if (mode === 'draining') return void (this.ending ??= 'draining');
     this.ending = 'stopped';
     this.link?.stop();
     this.link = null;
+    // A stopped host writes nothing: a successor may already have loaded the same files (host-store.ts `close`).
+    for (const w of [this.store, this.journal, this.machines]) w.close();
+    void this.router.close();
   }
 
   compute(entries: LogEntry[] = this.logEntries): LogState {
@@ -251,23 +266,8 @@ export class CloudHost implements HostOpContext {
   }
 
   /** Ask the relay for its copies. Resolves null when the relay is gone. */
-  fetchRelayLog(): Promise<Extract<CloudRelayMessage, { type: 'cloud_log' }> | null> {
-    return new Promise((resolve) => {
-      if (!this.link?.send({ type: 'cloud_log_fetch' })) {
-        resolve(null);
-        return;
-      }
-      const timer = setTimeout(() => {
-        const at = this.fetchWaiters.indexOf(done);
-        if (at >= 0) this.fetchWaiters.splice(at, 1);
-        resolve(null);
-      }, 10_000);
-      const done = (msg: Extract<CloudRelayMessage, { type: 'cloud_log' }> | null) => {
-        clearTimeout(timer);
-        resolve(msg);
-      };
-      this.fetchWaiters.push(done);
-    });
+  fetchRelayLog(): Promise<RelayLogCopy | null> {
+    return fetchRelayCopies(this.link, this.fetchWaiters);
   }
 
   /**

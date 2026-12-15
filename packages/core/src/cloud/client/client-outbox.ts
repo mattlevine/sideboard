@@ -2,6 +2,7 @@ import { toB64url } from '../encoding.js';
 import { cloudRandomBytes } from '../keys.js';
 import type { AppMessage } from '../channel.js';
 import { opFingerprint } from '../op-envelope.js';
+import { CLOUD_NOT_ATTACHED } from '../../relay/cloud-protocol.js';
 import { OP_RETRY_MS, type CloudClientState, type OpDone, type OpView, type OutboxOp, type SecretRef } from './client-state.js';
 
 /**
@@ -104,9 +105,9 @@ function finish(client: OutboxClient, item: OutboxOp, view: OpView, note: string
   return done;
 }
 
-export function enqueue(client: OutboxClient, kind: string, payload: Record<string, unknown>, opts: { opId?: string } = {}): OutboxOp {
+export function enqueue(client: OutboxClient, kind: string, payload: Record<string, unknown>, opts: { opId?: string; target?: string } = {}): OutboxOp {
   const item: OutboxOp = {
-    op: { opId: opts.opId ?? newOpId(), kind, target: 'host', principal: client.device.publicKey, payload, createdAt: client.now() },
+    op: { opId: opts.opId ?? newOpId(), kind, target: opts.target ?? 'host', principal: client.device.publicKey, payload, createdAt: client.now() },
     transmitted: false,
     firstSentAt: null,
     lastSentAt: null,
@@ -168,6 +169,8 @@ export async function sendOp(client: OutboxClient, item: OutboxOp, timeoutMs = 1
   const state = String(reply.state ?? '');
   const outcome = (reply.outcome ?? undefined) as Record<string, unknown> | undefined;
   if (state === 'refused') return finish(client, item, 'refused', String(outcome?.reason ?? 'refused'), outcome);
+  // No receipt yet (an ambiguous create, a workspace that did not wake): it stays queued, and the retry reaches the owner.
+  if (state === 'unknown' || state === 'owner-offline') throw new QueuedError(item.op.opId, String(outcome?.reason ?? state));
   return finish(client, item, 'applied', null, outcome);
 }
 
@@ -213,8 +216,17 @@ export async function flushLogOutbox(
   if (client.state.outbox.length === 0) return [];
   // The outbox goes to the relay whether or not a session is open; a closed channel is attached again.
   if (!client.attached && client.isOpen()) await client.reattach(timeoutMs).catch(() => undefined);
-  if (!client.sendRelay({ type: 'cloud_log_append', entries: client.state.outbox })) return [];
-  const ack = await client.waitRelay('cloud_log_ack', timeoutMs);
+  // `undefined`: not sent (no open socket); `null`: no answer in time.
+  const send = async () => (client.sendRelay({ type: 'cloud_log_append', entries: client.state.outbox }) ? client.waitRelay('cloud_log_ack', timeoutMs) : undefined);
+  let ack = await send();
+  if (ack?.type === 'error' && ack.message === CLOUD_NOT_ATTACHED) {
+    // The relay dropped this channel (the host closed it, as after a refused handshake) before its
+    // `cloud_closed` reached this client: let that arrive, attach again, and send once more.
+    if (client.attached) await client.waitRelay('cloud_closed', Math.min(timeoutMs, 2000));
+    await client.reattach(timeoutMs).catch(() => undefined);
+    ack = await send();
+  }
+  if (ack === undefined) return [];
   const accepted = Array.isArray(ack?.accepted) ? (ack!.accepted as string[]) : [];
   client.lastRefused = Array.isArray(ack?.refused) ? (ack!.refused as { id: string; reason: string }[]) : [];
   client.state.relayAcked = [...new Set([...client.state.relayAcked, ...accepted])];

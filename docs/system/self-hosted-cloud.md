@@ -1165,6 +1165,62 @@ Checklist:
     - Archive with no device online keeps the volume and waits in Needs you. When a device durably acknowledges the chat record, the volume is deleted.
 39. **Create recovery after an ambiguous answer.** A test double makes `create` time out after Fly created the machine. The retry with the same `opId` finds the machine by its Fly label and records `applied`; no second machine exists. When the machine was not created, the retry creates exactly one.
 
+#### S2a, as built: the 8791 router and launch bearers
+
+The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wire.ts` (the contract), `cloud/host/router.ts`, `cloud/host/launch-bearers.ts`, `cloud/identity-tls.ts`, `cloud/workspace/host-link.ts` (the workspace side). Changing a shape here is a `stackProtocol` bump (§9.3).
+
+- **TLS with the identity key.** The router serves a self-signed X.509 certificate whose key is the cloud host's Ed25519 identity key, TLS 1.3 only. A workspace (`connectPinned`) checks that the presented key equals the pinned key before it writes any byte of its own; TLS 1.3's CertificateVerify proves the server holds the private half. Names and dates in the certificate are never checked.
+- **The fixed route table** (`FIXED_SURFACE`, `router.routeTable()`): `GET /v1/control` (WebSocket), `POST /v1/launch-env`, `POST /v1/audit`, `* /mcp/<server>/…` (S3), `* /inject/<host>/…` (S4). Anything else is 404 and audited (`router-refused`). The audit route accepts at most 50 events per request, flat data only, and the host tags each with the connection's machine and workspace, overriding whatever the machine claims.
+- **Credentials.** The machine token (`sbm_…`) is made at create and delivered in the Machines API `files`; the host keeps only its SHA-256 in `workspaces.json` (`machine-registry.ts`). Control, launch env and audit carry `Authorization: Machine <token>`. Proxied routes carry the machine token in `X-Sideboard-Machine` (the egress proxy sets it and strips any the agent sent) and the launch bearer (`sbl_…`) in `Authorization: Bearer`. The source address is checked against the machine's private address when the registry has one, as a second factor.
+- **Launch bearers** (`LaunchBearers`) are made with each launch's env, kept only as hashes in memory, and so die with the boot, like approvals. `resolve(bearer, machineId)` returns the `LaunchBinding {launchId, machineId, workspaceId, project, issuedAt}` only for the machine the request came from. They end on `launch-ended` (a control-channel message, not a route), on the machine's disconnect, on `endProject` (revoke) and `endAll` (Lock, router stop). `onEnd` tells listeners, so S3 can abort live streams.
+- **For S3 (changed 2026-12-14 at S3's request).** The broker is `host.mcp` (`cloud/host/mcp-broker.ts`, `CloudMcpBroker`); S3 replaces S2a's stub with its own.
+  - **`handle(req, res, { workspace })`** gets every request under `/mcp/` (POST, GET, DELETE), after the router has checked the machine token and the source address.
+    - `workspace` is the workspace the connection is bound to.
+    - `Authorization: Bearer <launch MCP bearer>` arrives unchanged; the router removes only its own `x-sideboard-machine`.
+    - The body arrives unread and streaming (8 MiB is the broker's cap), and the response may stream (SSE). The egress proxy and the router splice bytes. A client that goes away closes `res`.
+    - Admission is the broker's to ask first (S3's kind `mcp`: 503 with `Retry-After: 30` in hold).
+  - **`beginLaunch({ workspace, launch, project })`** runs on every launch-env fetch, with the router's launch id, after every other check of that launch.
+    - Its `servers` go back to the workspace host in `mcpServers`, which hands them to the harness through the Mac's own helpers (`workspace/harness-mcp.ts`): Claude gets an inline `--mcp-config` of `${SIDEBOARD_MCP_SECRET_…}` references with the values in its env, Codex gets `-c` overrides with `env_http_headers`, and anything else gets `SIDEBOARD_MCP_JSON` in the mcp.json shape.
+    - `end()` runs when the router's binding for that launch ends: `launch-ended` from the workspace, a dropped control connection, revoke, Lock.
+    - Workspace and launch ids match `^[A-Za-z0-9._:-]{1,128}$`, or the launch is refused.
+  - **The stub** returns no servers, and answers every request with 401 (audited), or 503 in hold.
+  - **401 or 403 for another workspace's bearer:** S2 check 2 asks for 401. S3's broker should answer 401 for a bearer that is missing, unknown, ended, or minted for another workspace, so the answer reveals nothing about other workspaces. It keeps 403 for a live bearer used on a server its project does not allow (S3 check 1). The Docker e2e asserts 401.
+  - The agent reaches the broker as `http://mcp.sideboard.internal/mcp/<id>`: the stub resolver answers with the sentinel, and the egress proxy opens a pinned TLS connection to 8791. The agent never connects to 8791 itself.
+  - The router's own launch bearer (`bearer` in the launch env) is now for S4's `/inject/` only, and no longer reaches the agent.
+- **Leases** are `{machineId, until, boot}` signed with the identity key (`sideboard-cloud/v1/lease`), so the root watchdog verifies them against the pinned key and its own machine id; uid `sideboard` only relays them.
+
+#### S2a, as built: the workspace image
+
+- **Image** `apps/workspace` (`sideboard-workspace`): `node:22-bookworm-slim` pinned by digest, nftables, sudo, git, Python, build tools, tini, and the `claude` (2.1.347) and `codex` (0.177.4) CLIs pinned by version (`HARNESSES=0` leaves them out of the test image). Uids `sideboard` 10001, `agent` 10002, `egress` 10003; group `sbsvc` (sideboard and egress) can read the machine token, `agent` cannot. No Fly credential and no flyctl config.
+- **PID 1 is tini**, which reaps orphans. Without it a killed harness's children stay as zombies of uid `agent`. The supervisor (`cloud/workspace/supervisor.ts`, root) runs under it, in order and failing closed:
+  1. It locks the boot files' modes.
+  2. It resolves the cloud host's address, then installs the ruleset (`nftables.ts`) before anything else runs. It replaces only `table inet sideboard`, so other tables (Docker's DNS NAT in the e2e) stay, and none of them can loosen a drop here.
+  3. It points `/etc/resolv.conf` at the stub.
+  4. It sets `/.fly/api` to 0600 root, and starts every service in a mount namespace (`unshare --mount`) where `/.fly` is an empty tmpfs.
+  5. It writes the taint marker (`/work/.sideboard/taint`, root-owned; in preview every volume is tainted at its first boot) and reports it in `/run/sideboard/taint-state`.
+  6. It mounts `/run/sideboard/creds` as tmpfs (0700 `agent`).
+  7. It starts `egress` (no new privileges, ambient `CAP_NET_BIND_SERVICE` only), then the workspace host.
+  8. It watches the lease every 5 s. With no valid lease after the first grace, it kills every process and exits, and the machine stops (`restart: no`).
+- **Agents run as `agent` through one sudo rule**, `sideboard ALL=(agent) NOPASSWD: /usr/bin/setpriv --no-new-privs -- /usr/local/bin/node /app/dist/agent-exec.js`. The helper reads `{argv, env, cwd}` from stdin, so no launch value is ever on a command line. `{killAll}` ends every process of uid `agent`; revoke, Lock and the budget use it.
+- **The single-workspace host** (`cloud/workspace/workspace-host.ts`, `workspace-store.ts`, uid `sideboard`, store at `/work/.sideboard/host`):
+  - It dials the control channel and sends `hello` with every source generation not yet journaled. It catches the cloud host up, then sends `ready`.
+  - It owns `send`, `stop`, `archive` and `adopt`, each decided under its chat lock, with its receipt in the same commit. A delayed Stop never stops a newer turn. Archive drops queued sends.
+  - Events are `<ws>:<wgen>:<seq>` with a new `wgen` each start.
+  - Each turn fetches its launch env, runs the harness as `agent` with that env plus `SIDEBOARD_MCP_URL`/`SIDEBOARD_MCP_BEARER`, and reports `launch-ended`.
+  - **Not yet the full core thread runner on Linux (roadmap 6.2):** a turn runs the harness CLI non-interactively (`claude -p`, `codex exec`) and keeps its output as the transcript. No S2 check depends on the richer runner.
+- **The cloud host's side** (`cloud/host/host-workspaces.ts`):
+  - Launch env is per project, cloud-only keys only in preview. A raw value goes out only after root's marker, the ledger's `taint` entry (by volume id) and the machine's `sideboard_tainted=1` metadata are all written.
+  - Each event is journaled once by source id, and a gap asks for a replay.
+  - Every message is judged by the connection's machine: results, replies and events for another workspace are refused and audited.
+  - Operations with target `workspace:<id>` are forwarded to that machine, woken when allowed. `op-status` asks the owner.
+  - Revoke ends the project's bearers and sends `kill-launches`. Lock ends every bearer, kills every machine's agents, closes every channel and stops the machines (S2b's pool).
+- **Egress** (`cloud/workspace/stub-dns.ts`, `sni-proxy.ts`, `egress-policy.ts`) is as §2.5. The default list is npm, Yarn, PyPI, GitHub (web, API, codeload, the three githubusercontent hosts), the harness's API and `mcp.sideboard.internal`, plus `egress_allow`. MCP is plain HTTP from the agent to the proxy on 127.10.0.1:80. The proxy opens the pinned TLS to 8791 and sends only `/mcp/…`, with `connection: close`. MCP on 443 is refused, because the proxy does not terminate TLS in S2. Refusals and NXDOMAINs are batched to `POST /v1/audit` as `ws-egress-refused` and `ws-dns-refused`.
+- **Not started in S2a:** the cloud host image listens on 8791 only once S2b's `deploy` configures the workspaces app. Until then it keeps S1's no-listener posture, which S1 check 9 asserts.
+- **Proposed amendments, from building it:**
+  1. §2.5 lists only the stub and the proxy as the agent's destinations. The ruleset also allows 127.0.0.1 and ::1, so the agent's own dev servers and test suites work; no other uid listens there. Other loopback addresses (Docker's 127.0.0.11, for one) stay dropped.
+  2. The supervisor needs tini (or another reaping init) as PID 1, or the agents that revoke kills linger as zombies.
+- **The Docker e2e** (`cloud/e2e/workspace-e2e.test.ts`, in CI's `cloud-sec` job) runs two workspace machines as containers. They have `NET_ADMIN` and `SYS_ADMIN`, which a Fly VM's root has anyway; seccomp keeps its default, and AppArmor is unconfined so the supervisor can mount. The cloud host, router and relay run in the test process, reached at `host.docker.internal`, and Docker's embedded DNS stands in for `fdaa::3`. It checks the uids, the firewall, the allowlist, the stub, lateral movement, the hidden socket, revoke killing a real `agent` process, and the lease watchdog. The probes run asynchronously, because the router is in the same process.
+
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
 This slice is separate, with its own checklist. S2's checklist does not wait for it, and it is not part of S1.
@@ -1709,6 +1765,14 @@ These are the shapes S1 implements now. The phone ships the shared client librar
   - `gen`: 22-character base64url (128-bit random), new when the journal is created.
   - `seq`: an integer ≥ 1 within `gen`.
   - `id`: the stable source event id. For S1 entries it is `host:<gen>:<seq>`. From S2, workspace entries use `<workspaceId>:<wgen>:<seq>` (§18.2).
+    - *Exactly (clarified 2026-12-15; the shapes above are unchanged):* an `id` is valid only if it is one of two forms.
+      - `host:<gen>:<seq>`, with this entry's own `gen` and `seq`.
+      - `<workspaceId>:<wgen>:<seq>`, where:
+        - `workspaceId` matches `^ws_[A-Za-z0-9_-]{8,40}$`;
+        - `wgen` matches `^[A-Za-z0-9_-]{1,32}$`;
+        - `seq` is a decimal integer ≥ 1 with no leading zero, and a safe integer;
+        - the entry's `body.workspace` equals `workspaceId`. The cloud host sets it from the connection's machine binding, so a workspace cannot name another.
+    - A client treats any other `id` as a broken chain, as it treats a bad `hash`: it abandons the session. Code: `journalIdValid` in `cloud/op-envelope.ts`.
   - `hash = H(canonicalJson({gen, seq, id, kind, at, body, prevHash}))`, with `prevHash` set to `""` for the first entry of a generation.
   - S1 kinds: `owner`, `ask`, `ask-resolved` (the stack's own cards: approval and consent), `log` (a pointer: entry ids) and `audit` (a pointer: the audit seq). Unknown kinds are stored and passed on by clients, and ignored for state.
 - **Resume:**

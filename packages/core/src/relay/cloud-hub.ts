@@ -3,6 +3,7 @@ import type { RemoteSocket } from '../remote/hub.js';
 import { CloudEvidenceReads } from './cloud-evidence.js';
 import {
   CLOUD_BUSY,
+  CLOUD_NOT_ATTACHED,
   MAX_CLOUD_CHANNELS,
   parseCloudMessage,
   type CloudClientMessage,
@@ -332,7 +333,7 @@ export class CloudRelayHub {
     }
     const attachment = this.attachments.get(socket);
     if (!attachment) {
-      send(socket, { type: 'error', message: 'attach to the cloud host first' });
+      send(socket, { type: 'error', message: CLOUD_NOT_ATTACHED });
       return;
     }
     if (!this.authorized(attachment)) return;

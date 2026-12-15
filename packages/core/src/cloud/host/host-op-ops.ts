@@ -68,8 +68,19 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     host.reply(channel, prior.fp === fp ? result(prior) : { type: 'op-result', opId, state: 'refused', outcome: { reason: 'opId-reused' } });
     return;
   }
+  if (target.startsWith('workspace:')) {
+    // §18.3: the workspace host owns this transition and its receipt. The router passes the opId through.
+    const hooks = host.workspaceHooks;
+    if (!hooks) return refuse(`no owner ${target} on this host`);
+    const wake = (payload as { wake?: unknown } | null)?.wake !== false;
+    void hooks.forward(target.slice('workspace:'.length), { opId, kind, target, principal, payload, fp, createdAt: message.createdAt }, wake).then((r) =>
+      host.reply(channel, { type: 'op-result', opId, state: String(r.state ?? 'unknown'), ...(r.outcome ? { outcome: r.outcome } : {}) }),
+    );
+    return;
+  }
   if (target !== 'host') return refuse(`no owner ${target} on this host`);
   const at = host.now();
+
   if (kind === 'push') {
     if (row.client !== host.state.owner) return refuse('only the owner Mac pushes secrets');
     const raws = Array.isArray((payload as { items?: unknown })?.items) ? ((payload as { items: unknown[] }).items).slice(0, MAX_PUSH) : [];
@@ -104,7 +115,17 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     return;
   }
   if (kind === 'approval') return answerCard(host, channel, row, opId, fp, payload, at);
-  return refuse(`unknown operation kind: ${kind}`);
+  // S2b's workspace operations the cloud host owns (`create`, `wake`): the receipt is written with the effect.
+  const workspaceOp = host.workspaceHooks?.hostOp(kind, { opId, fp, payload, principal }, { at });
+  if (!workspaceOp) return refuse(`unknown operation kind: ${kind}`);
+  void workspaceOp.then((done) => {
+    if (!done) return refuse(`unknown operation kind: ${kind}`);
+    // An ambiguous create keeps no receipt: the retry looks for the machine by its Fly label (§18.3).
+    if (done.state === 'unknown') return host.reply(channel, { type: 'op-result', opId, state: 'unknown', outcome: done.outcome });
+    const receipt: Receipt = { opId, fp, owner: 'host', state: done.state, outcome: done.outcome, at };
+    host.store.saveReceipts({ ...fresh(host, host.store.receipts()), [opId]: receipt });
+    host.reply(channel, result(receipt));
+  });
 }
 
 function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId: string, fp: string, payload: unknown, at: number): void {
@@ -137,9 +158,21 @@ function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId:
   save({ opId, fp, owner: 'host', state: 'applied', outcome: { decision: checked.decision, askId: card.askId }, at });
 }
 
-export function handleOpStatus(host: CloudHost, channel: string, message: AppMessage): void {
+export async function handleOpStatus(host: CloudHost, channel: string, message: AppMessage): Promise<void> {
   const asked = Array.isArray(message.ops) ? (message.ops as { opId?: unknown; owner?: unknown }[]).slice(0, 500) : [];
+  // Workspace owners are asked themselves (woken only with `wake: true`), never answered from memory.
+  const byWorkspace = new Map<string, { opId: string; owner: string }[]>();
+  for (const q of asked) {
+    const owner = String(q.owner ?? '');
+    if (owner.startsWith('workspace:')) byWorkspace.set(owner, [...(byWorkspace.get(owner) ?? []), { opId: String(q.opId ?? ''), owner }]);
+  }
+  const fromWorkspaces = new Map<string, Record<string, unknown>>();
+  for (const [owner, ops] of byWorkspace) {
+    const rows = host.workspaceHooks ? await host.workspaceHooks.opStatus(owner.slice('workspace:'.length), ops, message.wake === true) : ops.map((o) => ({ ...o, state: 'owner-offline' }));
+    for (const r of rows) fromWorkspaces.set(String(r.opId), r);
+  }
   const results = asked.map((q) => {
+    if (String(q.owner ?? '').startsWith('workspace:')) return fromWorkspaces.get(String(q.opId ?? '')) ?? { opId: String(q.opId ?? ''), owner: String(q.owner ?? ''), state: 'owner-offline' };
     const opId = String(q.opId ?? '');
     const owner = String(q.owner ?? '');
     if (owner !== 'host') return { opId, owner, state: 'owner-offline' };

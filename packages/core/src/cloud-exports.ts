@@ -25,3 +25,5 @@ export { FlyHttp } from './cloud/fly/fly-http.js';
 export { resolveCloudHostImage } from './cloud/fly/images.js';
 export { readStackConfig } from './cloud/stack-config.js';
 export { readMacCloudState } from './cloud/mac-state.js';
+export { startEgressFromEnv, startWorkspaceHostFromEnv } from './cloud/workspace/entry.js';
+export { runSupervisor, supervisorOptionsFromEnv } from './cloud/workspace/supervisor.js';

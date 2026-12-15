@@ -28,7 +28,7 @@ import { cloudRandomBytes } from '../keys.js';
  * Retention: 14 days or 50,000 entries, whichever keeps more.
  */
 
-export type JournalKind = 'owner' | 'ask' | 'ask-resolved' | 'log' | 'audit';
+export type JournalKind = 'owner' | 'ask' | 'ask-resolved' | 'log' | 'audit' | 'row' | 'turn' | 'send' | 'pr' | 'plan' | 'archived' | 'machine';
 
 export type { JournalEntry } from '../op-envelope.js';
 
@@ -44,7 +44,7 @@ const FILE = 'journal.jsonl';
 const META = 'journal-meta.json';
 
 type Acks = Record<string, { seq: number; time: number }>;
-type Meta = { gen: string; head: Cursor | null; acks: Acks };
+type Meta = { gen: string; head: Cursor | null; acks: Acks; sources?: Record<string, Record<string, number>> };
 
 export { journalHash };
 
@@ -69,6 +69,22 @@ export function pageItems<T>(items: readonly T[]): T[][] {
 
 export type ResumeCheck = { ok: true; after: number } | { ok: false; reason: 'unknown-gen' | 'hash-mismatch' | 'below-retention' | 'first-sync' };
 
+/**
+ * `<workspace>:<wgen>:<seq>`, split on its last two colons. Structural only:
+ * whether the workspace part is a valid id is checked where events come in
+ * (host-workspaces.ts); the journal records every source id it holds, so it
+ * never takes one twice.
+ */
+export function parseSourceId(id: string): { workspace: string; wgen: string; seq: number } | null {
+  const last = id.lastIndexOf(':');
+  const mid = last > 0 ? id.lastIndexOf(':', last - 1) : -1;
+  if (mid <= 0) return null;
+  const seqText = id.slice(last + 1);
+  if (!/^[1-9][0-9]*$/.test(seqText) || !Number.isSafeInteger(Number(seqText))) return null;
+  const wgen = id.slice(mid + 1, last);
+  return wgen ? { workspace: id.slice(0, mid), wgen, seq: Number(seqText) } : null;
+}
+
 export class HostJournal {
   private entries: JournalEntry[];
   private meta: Meta;
@@ -83,7 +99,7 @@ export class HostJournal {
     // The head survives a retention that dropped every entry, so `seq` never repeats in a generation.
     const last = this.entries[this.entries.length - 1];
     const head = last ? { gen, seq: last.seq, hash: last.hash } : (saved?.head ?? null);
-    this.meta = { gen, head, acks: saved?.acks ?? {} };
+    this.meta = { gen, head, acks: saved?.acks ?? {}, ...(saved?.sources ? { sources: saved.sources } : {}) };
     if (!saved) this.saveMeta();
   }
 
@@ -119,7 +135,15 @@ export class HostJournal {
     return out;
   }
 
+  /** Set when the host stops: a stopped host writes nothing (host-store.ts `close`). */
+  private closed = false;
+
+  close(): void {
+    this.closed = true;
+  }
+
   private saveMeta(): void {
+    if (this.closed) return;
     writeFileSync(join(this.dir, META), `${JSON.stringify(this.meta)}\n`, { mode: 0o600 });
   }
 
@@ -138,16 +162,23 @@ export class HostJournal {
   }
 
   /** Every append happens here, synchronously: this is the append lock a snapshot is taken under. */
-  append(kind: JournalKind, body: Record<string, unknown>): JournalEntry {
+  append(kind: JournalKind, body: Record<string, unknown>, sourceId?: string): JournalEntry {
     const prev = this.meta.head;
     const seq = (prev?.seq ?? 0) + 1;
-    const draft = { gen: this.meta.gen, seq, id: `host:${this.meta.gen}:${seq}`, kind, at: this.now(), body, prevHash: prev?.hash ?? '' };
+    const draft = { gen: this.meta.gen, seq, id: sourceId ?? `host:${this.meta.gen}:${seq}`, kind, at: this.now(), body, prevHash: prev?.hash ?? '' };
     const entry: JournalEntry = { ...draft, hash: journalHash(draft) };
     // Not fsynced: a journal the crash shortened is recoverable (a torn tail is cut at load, and a
     // client whose cursor is past the head takes a snapshot); the audit files are the durable record.
-    appendFileSync(join(this.dir, FILE), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    if (!this.closed) appendFileSync(join(this.dir, FILE), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     this.entries.push(entry);
     this.meta.head = { gen: entry.gen, seq: entry.seq, hash: entry.hash };
+    // Every source id journaled is recorded, whatever its workspace part looks like: an id the
+    // head did not record would look new on every replay and be journaled again (a loop).
+    const src = sourceId ? parseSourceId(sourceId) : null;
+    if (src) {
+      const ws = (this.meta.sources ??= {})[src.workspace] ??= {};
+      ws[src.wgen] = Math.max(ws[src.wgen] ?? 0, src.seq);
+    }
     this.saveMeta();
     if (this.entries.length > JOURNAL_KEEP_ENTRIES) this.trim();
     return entry;
@@ -163,6 +194,7 @@ export class HostJournal {
   /** Drop entries below `seq` (retention; tests move the boundary directly). */
   dropBefore(seq: number): void {
     this.entries = this.entries.filter((e) => e.seq >= seq);
+    if (this.closed) return;
     const path = join(this.dir, FILE);
     const tmp = `${path}.tmp-${process.pid}`;
     writeFileSync(tmp, this.entries.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
@@ -202,6 +234,21 @@ export class HostJournal {
     const latest = new Map<unknown, JournalEntry>();
     for (const e of this.entries) if (e.kind === 'ask') latest.set(e.body.askId, e);
     return [...latest.values()].filter((e) => (resolved.get(e.body.askId) ?? 0) < e.seq);
+  }
+
+  /**
+   * §18.2: the highest source seq journaled per workspace generation. A
+   * workspace event `<ws>:<wgen>:<seq>` is journaled once; a reconnecting
+   * workspace host is asked for anything above this.
+   */
+  sourceHeads(workspaceId: string): Record<string, number> {
+    return { ...(this.meta.sources?.[workspaceId] ?? {}) };
+  }
+
+  /** Has this source event id been journaled? Ids within one wgen are journaled in order. */
+  hasSource(id: string): boolean {
+    const src = parseSourceId(id);
+    return Boolean(src && (this.meta.sources?.[src.workspace]?.[src.wgen] ?? 0) >= src.seq);
   }
 
   /** Each client's last acknowledged `seq`: for status only ("last synced"); it never trims the journal. */

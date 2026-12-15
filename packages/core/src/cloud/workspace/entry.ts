@@ -1,0 +1,150 @@
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { createInterface } from 'node:readline';
+import { postAudit, type HostTarget } from './host-link.js';
+import { flyResolver, startSniProxy, type EgressDecision } from './sni-proxy.js';
+import { startStubDns, type DnsDecision } from './stub-dns.js';
+import { SENTINEL_V4, STUB_V4 } from './egress-policy.js';
+import { DirectSpawner, WorkspaceHost, type AgentProcess, type AgentSpawner } from './workspace-host.js';
+import { WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
+
+/**
+ * The processes of the workspace image (docs/system/self-hosted-cloud.md §7),
+ * each started by the root supervisor under its own uid:
+ * - `host` (uid `sideboard`): the single-workspace host;
+ * - `egress` (uid `egress`): the stub resolver and the transparent proxy;
+ * - `agent-exec` (uid `agent`, through sudo; apps/workspace/src/agent-exec.ts):
+ *   starts one harness process with the env it reads from stdin, so no launch
+ *   value is ever on a command line.
+ */
+
+export const AGENT_EXEC = '/app/dist/agent-exec.js';
+const NODE = process.execPath;
+
+function readBoot(): { boot: WorkspaceBoot; pin: string; token: string } {
+  const boot = JSON.parse(readFileSync(WORKSPACE_PATHS.workspace, 'utf8')) as WorkspaceBoot;
+  return { boot, pin: readFileSync(WORKSPACE_PATHS.hostKey, 'utf8').trim(), token: readFileSync(WORKSPACE_PATHS.machineToken, 'utf8').trim() };
+}
+
+function target(boot: WorkspaceBoot, pin: string): HostTarget {
+  // The supervisor resolved the host's address before the firewall went up.
+  const addr = process.env.SIDEBOARD_WS_HOST_ADDR?.trim() || boot.hostAddress;
+  return { host: addr, port: boot.hostPort, pin, onMismatch: (k) => console.error(`cloud host key mismatch (presented ${k ?? 'none'}); sent nothing`) };
+}
+
+/** Spawn as uid `agent`: sudo to the one fixed helper, env on stdin. */
+export class SudoAgentSpawner implements AgentSpawner {
+  private readonly live = new Set<ReturnType<typeof spawn>>();
+
+  private helper(spec: Record<string, unknown>, stdio: 'pipe' | 'ignore' = 'pipe') {
+    const child = spawn('sudo', ['-n', '-u', 'agent', '--', '/usr/bin/setpriv', '--no-new-privs', '--', NODE, AGENT_EXEC], { stdio: ['pipe', stdio, stdio] });
+    child.stdin!.end(JSON.stringify(spec));
+    return child;
+  }
+
+  spawn(spec: { argv: string[]; env: Record<string, string>; cwd: string }): AgentProcess {
+    const child = this.helper(spec);
+    this.live.add(child);
+    const exit = new Promise<number | null>((resolve) => {
+      child.once('exit', (code, signal) => {
+        this.live.delete(child);
+        resolve(signal ? null : code === 143 ? null : code);
+      });
+      child.once('error', () => resolve(127));
+    });
+    return { stdout: child.stdout!, stderr: child.stderr!, exit, kill: (signal = 'SIGTERM') => child.kill(signal) };
+  }
+
+  async killAll(): Promise<void> {
+    const killer = this.helper({ killAll: true }, 'ignore');
+    await new Promise((r) => killer.once('exit', r));
+    for (const c of this.live) c.kill('SIGKILL');
+  }
+}
+
+/** uid `sideboard`. */
+export function startWorkspaceHostFromEnv(): WorkspaceHost {
+  const { boot, pin, token } = readBoot();
+  const taint = (() => {
+    try {
+      return readFileSync('/run/sideboard/taint-state', 'utf8').trim() as 'present' | 'absent' | 'unreadable';
+    } catch {
+      return 'unreadable' as const;
+    }
+  })();
+  const command = process.env.SIDEBOARD_WS_HARNESS_CMD?.trim();
+  const host = new WorkspaceHost({
+    boot,
+    target: target(boot, pin),
+    machineToken: token,
+    storeDir: WORKSPACE_PATHS.store,
+    checkoutDir: WORKSPACE_PATHS.checkout,
+    spawner: process.env.SIDEBOARD_WS_DIRECT_SPAWN === '1' ? new DirectSpawner() : new SudoAgentSpawner(),
+    taintMarker: taint,
+    release: process.env.SIDEBOARD_RELEASE ?? 'dev',
+    ...(command ? { harness: (prompt: string) => ['/bin/sh', '-c', command, 'harness', prompt] } : {}),
+    baseEnv: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/work/home', LANG: 'C.UTF-8' },
+    writeLease: (lease) => {
+      mkdirSync(dirname(WORKSPACE_PATHS.lease), { recursive: true });
+      const tmp = `${WORKSPACE_PATHS.lease}.tmp`;
+      writeFileSync(tmp, JSON.stringify(lease), { mode: 0o644 });
+      renameSync(tmp, WORKSPACE_PATHS.lease);
+    },
+    log: (line) => console.log(line),
+  });
+  host.start();
+  return host;
+}
+
+/** uid `egress`: the stub on 127.0.0.53:53 and the proxy on 127.10.0.1:80/443, refusals audited through 8791. */
+export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> {
+  const { boot, pin, token } = readBoot();
+  const allow = boot.egressAllow;
+  const router = target(boot, pin);
+  const pending: { event: string; data: Record<string, unknown> }[] = [];
+  const flush = () => {
+    if (pending.length === 0) return;
+    const batch = pending.splice(0, 50);
+    void postAudit(router, token, batch).catch(() => {});
+  };
+  setInterval(flush, 2000).unref();
+  const onDns = (d: DnsDecision) => {
+    console.log(`dns ${d.answer} ${d.type} ${d.name}`);
+    if (d.answer !== 'sentinel' && d.answer !== 'empty') pending.push({ event: 'dns-refused', data: { name: d.name.slice(0, 200), type: d.type, answer: d.answer } });
+  };
+  const onEgress = (d: EgressDecision) => {
+    console.log(`egress ${d.allowed ? 'allow' : 'refuse'} ${d.port} ${d.host} ${d.reason}`);
+    if (!d.allowed) pending.push({ event: 'egress-refused', data: { host: d.host.slice(0, 200), port: d.port, reason: d.reason } });
+  };
+  const resolvers = (process.env.SIDEBOARD_WS_RESOLVERS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const dns = await startStubDns({ host: STUB_V4, port: 53, allow: () => allow, onQuery: onDns });
+  const proxy = await startSniProxy({
+    listenHost: SENTINEL_V4,
+    tlsPort: 443,
+    httpPort: 80,
+    allow: () => allow,
+    resolve: flyResolver(resolvers.length > 0 ? resolvers : undefined),
+    router,
+    machineToken: token,
+    onDecision: onEgress,
+  });
+  console.log('egress ready');
+  return {
+    close: async () => {
+      flush();
+      await proxy.close();
+      await dns.close();
+    },
+  };
+}
+
+/** For the supervisor's log: prefix each line of a child's output. */
+export function pipeLines(stream: NodeJS.ReadableStream | null, prefix: string): void {
+  if (!stream) return;
+  createInterface({ input: stream }).on('line', (l) => console.log(`${prefix} ${l}`));
+}
+
+export function bootFilesPresent(): boolean {
+  return existsSync(WORKSPACE_PATHS.workspace) && existsSync(WORKSPACE_PATHS.hostKey) && existsSync(WORKSPACE_PATHS.machineToken);
+}

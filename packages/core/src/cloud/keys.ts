@@ -28,6 +28,8 @@ export const SIGN_DOMAIN = {
   clientHandshake: 'sideboard-cloud/v1/handshake/client',
   attest: 'sideboard-cloud/v1/attest',
   hostStatement: 'sideboard-cloud/v1/host-statement',
+  /** A workspace machine's lease, verified by its root watchdog (§2.4). */
+  lease: 'sideboard-cloud/v1/lease',
 } as const;
 
 export type SignDomain = (typeof SIGN_DOMAIN)[keyof typeof SIGN_DOMAIN];
