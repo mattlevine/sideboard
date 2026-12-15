@@ -1378,6 +1378,17 @@ What the S2 stack review of S2d changed. Each change has a regression test that 
   - A fact leaves the client's queue only once the Lead's sidecar holds it.
   - Cloud facts are admitted while fewer than 100 are pending, and the sidecar's cap drops only local events.
 
+**Follow-up review (2026-12-15).** Each fix has a regression test that fails without it (`follow-up` in the same test files, plus `cloud-agent-preview.test.ts`).
+- **Recovery checks both apps before it touches either.** The host app and the workspaces app must be this stack's: its org, its network, and every machine labelled for it, the checks `deploy` and `destroy` use. Otherwise nothing is deleted, revoked or stopped.
+- **The forwarding gate** (`host/forward-gate.ts`).
+  - While the pool is held (reconciling, or recovery's adoption pending), no new work reaches a machine, even one already connected. The same applies while a workspace is archiving.
+  - **Stop always goes through**: held, archiving, or after the freeze (a no-op then, since nothing runs).
+- **Unreadable evidence is not "no copy".** An old host volume that exists but cannot be read (its machine stopped; exec failed) sets `volumeUnreadable`. The result is then `unavailable`, and only adoption by hand applies.
+- **The bundle is checked on every use.** Its hash must equal the one step 3 recorded, or recovery stops.
+- **A torn event append is cut** back to its last complete line before the commit record is replayed.
+- **A question's answer survives retention.** The reducer keeps an `ask-resolved` even when the question's own entry was dropped. The host row takes the answer from the journal and the header from the workspace's state.
+- **The Mac's cloud-row poll is installed whatever the preview switch says.** Each pass checks the switch, so turning it on starts polling.
+
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
 This slice is separate, with its own checklist. S2's checklist does not wait for it, and it is not part of S1.
