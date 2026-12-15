@@ -32,7 +32,7 @@ const flag = (name) => {
 const outPath = flag('--out');
 const slice = flag('--slice') ?? 's1c';
 const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--out' && args[i - 1] !== '--slice');
-const targets = files.length > 0 ? files : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-tombstones.test.ts', 'src/remote/phone-cloud.test.ts'];
+const targets = files.length > 0 ? files : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
 
 /** Checks whose full proof needs more than one place; the row passes only with every half. */
 const HALVES = {

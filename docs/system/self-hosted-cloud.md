@@ -528,12 +528,33 @@ The stack uses whichever relay this Mac uses (Settings → Remote). The relay on
 6. **The owner-binding commit point.** The first `owner-bound` entry stored for a cloud device is the commit; a later one from another owner is refused ("claimed by another device"), and the cloud host's identity key cannot change after it.
 7. **Lock's disconnect.** `cloud_forget` names a `lock` entry already in the relay's log. The relay forgets the cloud device only if that entry is valid and signed by an enrolled client (computed from the log it holds), so neither a stranger nor a removed device can trigger it. It carries the device id and the client's own credential, so it works after the host has closed every channel on locking. The relay keeps the forgotten host's copies as a tombstone (item 9).
 8. **Bounds on shared work.** `/remote` messages are capped at 8 MiB on arrival; a peer whose send queue passes 32 MiB is cut off; a socket may make 30 store requests (append, list, attach, forget, evidence challenge and read) per 10 s; a store error answers that socket and leaves the relay running.
-9. **Evidence survives forgetting.** (Added 2026-12-14, §19.1 R7 (#598); `cloud-tombstones.ts`.) A recovery needs the relay's copies after Lock or `destroy` has forgotten the host (§18.5 in #598).
+9. **Evidence survives forgetting.** (Added 2026-12-14, §19.1 R7 (#598); `cloud-tombstones.ts`, `cloud-evidence.ts`.) A recovery needs the relay's copies after Lock or `destroy` has forgotten the host (§18.5 in #598).
    - **The tombstone.** `forget()` writes `cloud_tombstones {deviceId, accountId, hostKey, ownerKey, enrolledKeys[], log, ledger, forgottenAt, expiresAt}` in the same transaction that deletes the device, its enrollment, log and ledger.
      - `accountId` comes from the device row. `ownerKey` is the committed `owner-bound` key (null if the host was never approved). `enrolledKeys` are the clients enrolled in the relay's computed state at that moment, the owner included.
      - It is kept 30 days, then deleted: on every read and forget, and by the hub's 30 s sweep.
      - The device row, the enrollment and the account's one cloud-host slot are freed at once. S1 gives a cloud host no edge name, so there is none to free yet.
-   - **Reading it back is on hold.** The `cloud_evidence` request (owner only) waits until R7's request format is frozen on #598, so the relay has no read path yet: a `cloud_evidence_challenge` or `cloud_evidence` message is an invalid cloud message. The implementation built to #598 at 067b2b5d is kept on the branch `matt/cloud-s1a-evidence-read`, ready to land once the format is confirmed. (2026-12-14)
+   - **`cloud_evidence`**, for a live or a tombstoned device, needs **no attachment** (2026-12-14, §19.1 R7 (#598)). After `forget()` there is no device row to `cloud_attach` to, and a phone does not know its `accountId`. Two steps, on one socket:
+     1. `cloud_evidence_challenge {deviceId, credential: {accountToken} | {sessionTokens}}`.
+        - The relay checks the credential itself, as `cloud_attach` does, with no live device required.
+        - It replies `{challenge, accountId, expiresAt}`. `accountId` is the **caller's** account. The challenge is 32 random bytes (base64url), 60 s, single use.
+        - It binds `{challenge, deviceId, accountId, credential}` to this socket.
+        - A missing credential, one with both fields, or one that does not authenticate gets `{type: "cloud_evidence_challenge", error: "forbidden"}`.
+        - Neither reply depends on `deviceId`, so step 1 says nothing about which devices exist.
+     2. `cloud_evidence {deviceId, challenge, keyId, sig}`, with no credential of its own. `sig` is Ed25519 by `keyId` over `"sideboard-cloud-evidence/v1\n" ‖ canonicalJson({deviceId, relayOrigin, accountId, challenge, keyId})` (`evidenceSigningBytes`, `LINE_PREFIX.evidence`). `accountId` is step 1's.
+   - **The socket's attachment plays no part.** Only what step 1 bound to the challenge authorizes step 2.
+   - **`relayOrigin`** is the relay's public origin as `new URL(origin).origin`: `relayPublicOrigin`, else `SIDEBOARD_RELAY_PUBLIC_ORIGIN` (required in production), else `http://127.0.0.1:<port>` in dev. It is the same origin OAuth redirects use. A signature for one relay is useless at another.
+   - **The answer** is `{deviceId, status: "live" | "tombstoned", log, ledger, forgottenAt?}` only when all hold:
+     - the bound credential still authenticates as the bound account. The relay checks it again at step 2, so a sign-out, a forgotten Mac or a replaced phone session between the steps is refused;
+     - the bound `accountId` is the tombstone's or the live device's;
+     - `keyId` is the owner key or an enrolled key (a live device's current computed state);
+     - the signature verifies over the bound `accountId`;
+     - the challenge is unexpired, unused and was issued to this socket for this device.
+   - **Refusals** are `{error: "challenge" | "not-found" | "forbidden"}` and nothing else.
+     - `challenge`: the challenge is unknown, spent, expired, or another socket's. A presented challenge is spent on any attempt from its own socket.
+     - `not-found`: no live device or tombstone, or one the bound account cannot see. Another account cannot learn which device ids exist.
+     - `forbidden`: the bound credential no longer authenticates, or the caller's own device with a key that is not enrolled or a bad signature (another `relayOrigin`, for one).
+     - `not-found` and `forbidden` do the same work (one credential check, one lookup, one signature check, against a dummy key when the key is not allowed). Every answer waits until 200 ms after the request (`EVIDENCE_ANSWER_MS`), so they take the same time.
+   - **Every read is logged** (`cloud evidence read #n: …`) with its outcome, never the log or ledger. The relay never interprets the copies; the CLI verifies them.
 
 ### 5.2 MCP edge
 
@@ -880,7 +901,7 @@ Each slice is one or more PRs, each tested without deploying (fake providers, re
 ### S1 Cloud host: verified pairing, one-time push, revoke-all, audit
 
 PRs:
-- **S1a, relay:** the `cloud` device kind, `device_enroll`, `/health` features (with `log-kinds-open`), the evidence tombstone (§5.1 item 9, §19.1 R7 (#598); the read request waits for R7's frozen format), Settings → Remote shows Cloud. Sideboard's relay deploy is a separate, person-approved step.
+- **S1a, relay:** the `cloud` device kind, `device_enroll`, `/health` features (with `log-kinds-open`), the evidence tombstone and `cloud_evidence` read (§5.1 item 9, §19.1 R7 (#598)), Settings → Remote shows Cloud. Sideboard's relay deploy is a separate, person-approved step.
 - **S1b, cloud host locally:** `sideboard serve --cloud` on Linux; the identity key, owner secret, code comparison, and Approve in Needs you; the desktop client role; message counters in the E2E channel; the one-time push and versioned sync; the hash-chained audit log with client copies; Lock my cloud from the phone and the Mac; owner-signed client list. Includes a local Docker e2e.
 - **S1c, `sideboard cloud init | plan | deploy | status | destroy | rotate vault-key` on Fly:** the cloud host only, on a custom network, with no services and no public IPs; GHCR images pinned by digest; a read-only Settings → Cloud (preview switch).
 - **S1a and S1b also implement the wire contract in §19.1 (R1–R7)**: the journal, snapshot and audit chain; receipts and the reference-only outbox; open log kinds with `revoke-connector`; the admission contract; approval payloads; capability negotiation; and the relay's evidence tombstone. Checks 25–34 cover them.

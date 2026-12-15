@@ -4,12 +4,10 @@ import type { LogEntry } from '../cloud/revocation-log.js';
 /**
  * Relay evidence survives forgetting (docs/system/self-hosted-cloud.md §5.1,
  * §19.1 R7). When the relay forgets a cloud host, it keeps the host's
- * revocation log and ledger copies here for 30 days, with the account, the
- * host key and the owner key (and the clients enrolled at that moment). The
- * device row, its enrollment and its account slot are freed at once. The
- * relay never interprets these copies; the CLI verifies them. Reading them
- * back (`cloud_evidence`, owner only) waits for R7's request format to be
- * frozen, so there is no read path yet.
+ * revocation log and ledger copies here for 30 days, with the account and the
+ * keys that may read them back through `cloud_evidence`. The device row, its
+ * enrollment and its account slot are freed at once. The relay never
+ * interprets these copies; the CLI verifies them.
  */
 
 export const CLOUD_TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -27,6 +25,17 @@ export type CloudTombstone = {
   ledger: string | null;
   forgottenAt: number;
   expiresAt: number;
+};
+
+/** What `cloud_evidence` may return for one device, and who may read it. */
+export type CloudEvidenceSource = {
+  status: 'live' | 'tombstoned';
+  accountId: string;
+  ownerKey: string | null;
+  enrolledKeys: string[];
+  log: LogEntry[];
+  ledger: string | null;
+  forgottenAt?: number;
 };
 
 type Row = {
