@@ -69,6 +69,22 @@ export function pageItems<T>(items: readonly T[]): T[][] {
 
 export type ResumeCheck = { ok: true; after: number } | { ok: false; reason: 'unknown-gen' | 'hash-mismatch' | 'below-retention' | 'first-sync' };
 
+/**
+ * `<workspace>:<wgen>:<seq>`, split on its last two colons. Structural only:
+ * whether the workspace part is a valid id is checked where events come in
+ * (host-workspaces.ts); the journal records every source id it holds, so it
+ * never takes one twice.
+ */
+export function parseSourceId(id: string): { workspace: string; wgen: string; seq: number } | null {
+  const last = id.lastIndexOf(':');
+  const mid = last > 0 ? id.lastIndexOf(':', last - 1) : -1;
+  if (mid <= 0) return null;
+  const seqText = id.slice(last + 1);
+  if (!/^[1-9][0-9]*$/.test(seqText) || !Number.isSafeInteger(Number(seqText))) return null;
+  const wgen = id.slice(mid + 1, last);
+  return wgen ? { workspace: id.slice(0, mid), wgen, seq: Number(seqText) } : null;
+}
+
 export class HostJournal {
   private entries: JournalEntry[];
   private meta: Meta;
@@ -156,10 +172,12 @@ export class HostJournal {
     if (!this.closed) appendFileSync(join(this.dir, FILE), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     this.entries.push(entry);
     this.meta.head = { gen: entry.gen, seq: entry.seq, hash: entry.hash };
-    const src = sourceId ? /^(ws_[A-Za-z0-9_-]+):([A-Za-z0-9_-]+):(\d+)$/.exec(sourceId) : null;
+    // Every source id journaled is recorded, whatever its workspace part looks like: an id the
+    // head did not record would look new on every replay and be journaled again (a loop).
+    const src = sourceId ? parseSourceId(sourceId) : null;
     if (src) {
-      const ws = (this.meta.sources ??= {})[src[1]!] ??= {};
-      ws[src[2]!] = Math.max(ws[src[2]!] ?? 0, Number(src[3]));
+      const ws = (this.meta.sources ??= {})[src.workspace] ??= {};
+      ws[src.wgen] = Math.max(ws[src.wgen] ?? 0, src.seq);
     }
     this.saveMeta();
     if (this.entries.length > JOURNAL_KEEP_ENTRIES) this.trim();
@@ -229,8 +247,8 @@ export class HostJournal {
 
   /** Has this source event id been journaled? Ids within one wgen are journaled in order. */
   hasSource(id: string): boolean {
-    const m = /^(ws_[A-Za-z0-9_-]+):([A-Za-z0-9_-]+):(\d+)$/.exec(id);
-    return Boolean(m && (this.meta.sources?.[m[1]!]?.[m[2]!] ?? 0) >= Number(m[3]));
+    const src = parseSourceId(id);
+    return Boolean(src && (this.meta.sources?.[src.workspace]?.[src.wgen] ?? 0) >= src.seq);
   }
 
   /** Each client's last acknowledged `seq`: for status only ("last synced"); it never trims the journal. */

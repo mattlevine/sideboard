@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MachineRecord } from './router.js';
+import { isWorkspaceId } from '../workspace/wire.js';
 
 /**
  * The cloud host's list of workspace machines (docs/system/self-hosted-cloud.md
@@ -28,7 +29,8 @@ export class MachineRegistry {
   private rows: WorkspaceRow[];
 
   constructor(private readonly dir: string | null) {
-    this.rows = dir && existsSync(this.file) ? (JSON.parse(readFileSync(this.file, 'utf8')) as WorkspaceRow[]) : [];
+    // A row with an invalid workspace id (never minted; a hand-edited file) is not loaded, so it can never bind.
+    this.rows = dir && existsSync(this.file) ? (JSON.parse(readFileSync(this.file, 'utf8')) as WorkspaceRow[]).filter((r) => isWorkspaceId(r.workspaceId)) : [];
   }
 
   private get file(): string {
@@ -66,6 +68,8 @@ export class MachineRegistry {
   }
 
   upsert(row: WorkspaceRow): void {
+    // Every workspace id is `ws_` and 8–40 base64url characters (wire.ts): the router binds and the journal keys by it.
+    if (!isWorkspaceId(row.workspaceId)) throw new Error(`invalid workspace id: ${String(row.workspaceId).slice(0, 60)}`);
     const at = this.rows.findIndex((r) => r.workspaceId === row.workspaceId);
     if (at >= 0) this.rows[at] = row;
     else this.rows.push(row);

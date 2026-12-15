@@ -7,7 +7,7 @@ import { MCP_ID } from './mcp-broker.js';
 import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
-import { LEASE_MS, LEASE_RENEW_MS, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
+import { isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
 /**
@@ -256,6 +256,8 @@ export class HostWorkspaces {
   private journalEvents(conn: ControlConnection, events: WorkspaceEvent[]): void {
     const host = this.host;
     const ws = conn.machine.workspaceId;
+    // A binding to an invalid workspace id journals nothing (the registry refuses such ids; this is the second check).
+    if (!isWorkspaceId(ws)) return this.refuse(conn, 'invalid workspace id');
     for (const e of events) {
       if (!e || typeof e !== 'object' || typeof e.wgen !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(e.wgen) || !Number.isSafeInteger(e.seq) || e.seq < 1) {
         this.refuse(conn, 'malformed event');
