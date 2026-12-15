@@ -65,7 +65,7 @@ export type PhoneChat = {
   role?: string;
 };
 
-export type PhonePrBadgeId = 'new' | 'draft' | 'pending' | 'review' | 'approved' | 'merged';
+export type PhonePrBadgeId = 'new' | 'draft' | 'pending' | 'review' | 'approved' | 'merged' | 'closed';
 
 export type PhonePrBadge = {
   id: PhonePrBadgeId;
@@ -82,6 +82,7 @@ const PHONE_PR_BADGE_IDS = new Set<PhonePrBadgeId>([
   'review',
   'approved',
   'merged',
+  'closed',
 ]);
 
 export type PhoneHistoryChat = {
@@ -426,6 +427,7 @@ const PR_BADGE_TONE: Record<PhonePrBadgeId, { box: ViewStyle; text: TextStyle }>
   review: { box: styles.prBadgeReview, text: styles.prBadgeTextReview },
   approved: { box: styles.prBadgeApproved, text: styles.prBadgeTextApproved },
   merged: { box: styles.prBadgeMerged, text: styles.prBadgeTextMerged },
+  closed: { box: styles.prBadgeClosed, text: styles.prBadgeTextClosed },
 };
 
 export function phonePrBadge(value: unknown): PhonePrBadge | undefined {

@@ -247,7 +247,8 @@ export type PhoneControlRequest =
   | { op: 'media'; chatId: string; path: string } | PhoneMcpUiRequest;
 
 export interface PhoneWorktreeBadge {
-  id: 'new' | 'draft' | 'pending' | 'review' | 'approved' | 'merged';
+  /** `closed`: PR closed without merging, as on the desktop sidebar. Older phone builds ignore an id they do not know. */
+  id: 'new' | 'draft' | 'pending' | 'review' | 'approved' | 'merged' | 'closed';
   label: string;
   title: string;
   /** Red dot: merge conflicts, failing checks, or changes requested. */
@@ -654,15 +655,17 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
       path,
       worktrees: groupHomeBoardWorktrees(repoThreads).map((group) => {
         const tags = workspaceTagsFromGroup(group);
-        const badge = classifyWorktreeListBadges(group, viewerLogin, resolveProjectReviewLabel(settings, path))[0];
+        // Same ladder as the desktop sidebar, Closed included (a closed PR is off the Board).
+        const badge = classifyWorktreeListBadges(group, viewerLogin, resolveProjectReviewLabel(settings, path), {
+          closed: true,
+        })[0];
         const blockedBy = issueBlockedByIds(group);
         return {
           ...workspaceRowLabel(group),
           chats: group.map(summarize),
           ...(tags.length > 0 ? { tags } : {}),
           ...(blockedBy.length > 0 ? { blockedBy } : {}),
-          // Closed is a desktop-sidebar pill (`{ closed: true }`); the phone is not passed it.
-          ...(badge && badge.id !== 'closed' ? { badge: { id: badge.id, label: badge.label, title: badge.title, ...(badge.conflict ? { conflict: true } : {}) } } : {}),
+          ...(badge ? { badge: { id: badge.id, label: badge.label, title: badge.title, ...(badge.conflict ? { conflict: true } : {}) } } : {}),
         };
       }),
     }));
