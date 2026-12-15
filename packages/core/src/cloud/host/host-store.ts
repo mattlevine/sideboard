@@ -78,8 +78,8 @@ export class CloudHostStore {
 
   /**
    * At boot, before the host's chain check (§19.1 R1): cut a torn last line
-   * from the bodies and the spine, then give the one body a crash left between
-   * the two writes their spine rows, as far as they chain from the spine's last hash.
+   * from the bodies and the spine, then give the bodies a crash left past the
+   * spine's tail their rows, as far as they chain from the spine's last hash.
    */
   private repairAudit(): string[] {
     const notes: string[] = [];
