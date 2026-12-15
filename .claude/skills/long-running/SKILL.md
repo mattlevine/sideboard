@@ -82,7 +82,7 @@ node scripts/detached-job.cjs wait --pid-file FILE --log-file FILE [--ok-pattern
 2. Loop `wait` (use `--timeout-ms 15000` for a livelier pane). The human should see **working** in the side column from the wait JSON — do not also dump the log in chat.
 3. After each slice, the same log pane appends `delta`. Optional: `present_artifact` the same id for a custom title.
 4. On `ok`, present once more (`status=ok`, last `delta`) and finish the task. On `failed`, fix from the log.
-5. **Stop** when the job is hanging, buffering forever, watching the wrong thing, or you already have the answer. MCP `stop_job` (same id, optional `reason`) or `node scripts/detached-job.cjs stop <id>`. Do **not** stop a pack/test/deploy that is clearly making progress.
+5. **Stop** when the job is hanging, buffering forever, watching the wrong thing, or you already have the answer. MCP `stop_job` (same id, optional `reason`) or `node scripts/detached-job.cjs stop <id>`. Do **not** stop a pack/test/deploy that is clearly making progress. A job whose cleanup runs from a shell trap (a teardown, `fly-fixture.sh all`) must not be stopped: the stop signals the whole process group and cuts the trap's cleanup short, so end it through its own release signal (a file it polls) and let the trap finish.
 
 Never tell the user “say status when it’s done.” You wait — unless you decided to stop.
 
