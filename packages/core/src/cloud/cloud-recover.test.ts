@@ -1,20 +1,13 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { workspaceOp } from './client/client-flows.js';
-import { CloudClient } from './client/cloud-client.js';
-import { openNodeSocket } from './client/node-socket.js';
-import { deploy } from './cli/deploy.js';
 import { readRelayEvidence } from './cli/evidence.js';
 import { adoptMachineByHand, bundlePath, recover, verifyEvidence, type RecoverStep } from './cli/recover.js';
-import { toB64url } from './encoding.js';
-import { LABELS } from './fly/fly-workspaces.js';
 import { appendLedger, emptyLedger, type Ledger } from './host-ledger.js';
 import { generateSigningKeyPair } from './keys.js';
 import { MacClientStore, readMacCloudState } from './mac-state.js';
 import { until } from './testing/cloud-stack.js';
 import { startCliStack, type CliStack } from './testing/cli-stack.js';
-import { STACK_PROTOCOL, WORKSPACE_PATHS } from './workspace/wire.js';
+import { approveNewHost, lostHost, WS_APP } from './testing/recover-stack.js';
 
 /**
  * S2 check 37: host-loss recovery, evidence first (docs/system/self-hosted-cloud.md
@@ -22,69 +15,6 @@ import { STACK_PROTOCOL, WORKSPACE_PATHS } from './workspace/wire.js';
  * in-process cloud hosts and whose workspace machines are real
  * single-workspace hosts. No real Fly account.
  */
-
-const WS_APP = 'matt-workspaces';
-const spec = { project: '/a', repo: 'owner/repo', branch: 'main', title: 'Recover me', harness: 'claude' as const };
-
-async function approveNewHost(stack: CliStack) {
-  await until(() => Boolean(readMacCloudState(stack.dir).execKey), 15_000, 'deploy read the key');
-  const agent = stack.agent();
-  await agent.start();
-  await until(() => agent.status().view.kind === 'approve', 10_000, 'approve view');
-  expect((await agent.approve([])).ok).toBe(true);
-  return agent;
-}
-
-/** A stack with one cloud workspace that ran a turn, and a stranger machine planted with this stack's labels. */
-async function lostHost(stack: CliStack) {
-  const deployed = deploy(stack.deps, { waitForApprovalMs: 20_000, workspaces: true });
-  const agent = await approveNewHost(stack);
-  expect((await deployed).approved).toBe(true);
-  await until(() => stack.hosts.at(-1)?.pool?.ready === true, 10_000, 'pool ready');
-  // The host restarts once after the approval (it drops the owner secret): create once it has settled.
-  const settled = () => {
-    const s = agent.status();
-    return s.online && s.role !== null && !s.hold && stack.hosts.at(-1)?.pool?.ready === true;
-  };
-  let hosts = -1;
-  while (hosts !== stack.hosts.length) {
-    hosts = stack.hosts.length;
-    await until(settled, 15_000, 'agent connected to the settled host');
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  const made = await agent.createWorkspace(spec, { prompt: 'do the work' });
-  if (!made.ok) throw new Error(made.reason);
-  const workspaceId = made.workspaceId;
-  const machineId = stack.hosts.at(-1)!.host.machines.byWorkspace(workspaceId)!.machineId;
-  await until(() => stack.wsHosts.get(machineId)?.store.transcript('main').some((l) => l.text.includes('did the work')) ?? false, 15_000, 'the turn ran');
-  const oldKey = readMacCloudState(stack.dir).execKey!;
-  const oldDevice = readMacCloudState(stack.dir).relay!.deviceId;
-  // A planted machine: this stack's labels, but in no inventory.
-  const planted = await stack.fly.createWorkspaceMachine(WS_APP, {
-    name: 'ws-planted',
-    region: 'sjc',
-    image: 'ghcr.io/x/sideboard-workspace@sha256:' + 'e'.repeat(64),
-    guest: { cpuKind: 'shared', cpus: 2, memoryMb: 4096 },
-    volumeId: 'vol_planted',
-    files: [
-      { guestPath: WORKSPACE_PATHS.hostKey, rawValue: `${oldKey}\n` },
-      { guestPath: WORKSPACE_PATHS.machineToken, rawValue: 'sbm_planted\n' },
-      { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify({ workspaceId: `ws_${toB64url(randomBytes(9))}`, project: '/a', repo: '', branch: '', hostAddress: 'x', hostPort: 8791, stackProtocol: STACK_PROTOCOL, egressAllow: [], harness: 'claude' }) },
-    ],
-    metadata: { [LABELS.stack]: 'matt', [LABELS.role]: 'workspace', [LABELS.workspace]: `ws_${toB64url(randomBytes(9))}`, [LABELS.op]: 'op-planted' },
-    env: {},
-  });
-  // This Mac remembers the checkpoint it last synced: the recovered chain must contain it.
-  expect(readMacCloudState(stack.dir).client.ledgerHead?.seq ?? 0).toBeGreaterThan(0);
-  agent.stop();
-  // An operation queued while the host is down, for the old identity: never transmitted.
-  stack.hosts.at(-1)!.stop();
-  const client = new CloudClient({ relayUrl: stack.relayUrl, deviceId: oldDevice, credentials: { accountToken: stack.macToken }, store: new MacClientStore(stack.dir), openSocket: openNodeSocket, mode: 'enrolled' });
-  const queued = await workspaceOp(client, workspaceId, 'send', { chatId: 'main', text: 'after the loss' }, { timeoutMs: 500 });
-  client.close();
-  expect(queued.view).toBe('queued');
-  return { workspaceId, machineId, plantedId: planted.id, oldKey, oldDevice, queuedOp: queued.opId };
-}
 
 describe('S2 check 37: deploy --recover', () => {
   let stack: CliStack;

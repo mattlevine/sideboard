@@ -48,6 +48,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
     if (existing) {
       host.machines.update(existing.workspaceId, { machineId: prior.id, state: 'starting' });
       pool.noteState(prior.id, prior.state);
+      host.appendLedger('machine', { op: 'created', workspace: existing.workspaceId, machine: prior.id, opId });
       host.audit('machine-created', { workspace: existing.workspaceId, machine: prior.id, opId, adopted: true });
       return { state: 'applied', outcome: { workspaceId: existing.workspaceId, machineId: prior.id } };
     }
@@ -140,6 +141,8 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
     pool.releaseReservation(key);
     tokens.delete(opId);
     host.machines.update(row.workspaceId, { machineId: machine.id, address: machine.privateIp ?? null, state: machine.state === 'started' ? 'starting' : 'stopped' });
+    // The inventory `deploy --recover` adopts from names the Fly machine, not only its labels (§18.5).
+    host.appendLedger('machine', { op: 'created', workspace: row.workspaceId, machine: machine.id, opId });
     host.audit('machine-created', { workspace: row.workspaceId, machine: machine.id, volume: volumeId, opId });
     return { state: 'applied', outcome: { workspaceId: row.workspaceId, machineId: machine.id } };
   } catch (err) {
@@ -150,6 +153,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       pool.releaseReservation(key);
       tokens.delete(opId);
       host.machines.update(row.workspaceId, { machineId: found.id, state: 'starting' });
+      host.appendLedger('machine', { op: 'created', workspace: row.workspaceId, machine: found.id, opId });
       host.audit('machine-created', { workspace: row.workspaceId, machine: found.id, opId, afterTimeout: true });
       return { state: 'applied', outcome: { workspaceId: row.workspaceId, machineId: found.id } };
     }

@@ -158,7 +158,7 @@ async function maybeWorkspaces(deps: CloudCliDeps, config: StackConfig, wanted: 
   await convergeWorkspaces({ ...deps, tokens: deps.tokens, resolveWorkspaceImage: deps.resolveWorkspaceImage }, config);
 }
 
-export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitForApprovalMs?: number; workspaces?: boolean } = {}): Promise<{ code: string; approved: boolean }> {
+export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitForApprovalMs?: number; workspaces?: boolean; hostEnv?: Record<string, string> } = {}): Promise<{ code: string; approved: boolean }> {
   const config = requireConfig(deps);
   await checkRelay(deps);
   const who = await deps.fly.whoami();
@@ -240,7 +240,8 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
       name: `${config.name}-host`,
       region: config.fly.region,
       image,
-      env: { ...env, SIDEBOARD_CLOUD_LABEL: config.name, SIDEBOARD_CLOUD_DATA_DIR: '/data' },
+      // `hostEnv`: `deploy --recover` boots the new host with its adoption pending, so it admits nothing yet (§18.5).
+      env: { ...env, ...(opts.hostEnv ?? {}), SIDEBOARD_CLOUD_LABEL: config.name, SIDEBOARD_CLOUD_DATA_DIR: '/data' },
       guest: { cpuKind: size.cpuKind, cpus: size.cpus, memoryMb: size.memoryMb },
       mount: { volume: VOLUME, path: '/data' },
       metadata: { [STACK_LABEL]: config.name, 'sideboard-role': 'host', 'sideboard-release': config.release },

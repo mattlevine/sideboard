@@ -111,7 +111,7 @@ export class WorkspacePoolManager {
   /** Reconcile with Fly before admitting anything or renewing a lease: machine states, kept reservations, then usage and the budget. */
   async init(): Promise<boolean> {
     try {
-      await adoptMachines(this, this.opts.adopt ?? null); // §18.5 step 6: rows for re-adopted machines first
+      if ((await adoptMachines(this, this.opts.adopt ?? null)) === 'pending') return false; // §18.5 step 6: closed until adoption ends
       const machines = await this.fly.listMachines(this.config.app);
       for (const m of machines) if (m.metadata[LABELS.stack] === this.config.stack) this.states.set(m.id, m.state);
       await this.reconcile();
@@ -494,6 +494,7 @@ export class WorkspacePoolManager {
     if (row.machineId) await this.fly.destroyMachine(this.config.app, row.machineId);
     if (row.volumeId) await this.fly.destroyVolume(this.config.app, row.volumeId);
     this.host.machines.update(workspaceId, { state: 'archived' });
+    this.host.appendLedger('machine', { op: 'destroy', workspace: workspaceId, machine: row.machineId });
     this.host.audit('workspace-destroyed', { workspace: workspaceId, machine: row.machineId, volume: row.volumeId, reason });
   }
 }
