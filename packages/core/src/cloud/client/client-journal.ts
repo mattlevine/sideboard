@@ -1,5 +1,5 @@
 import type { AppMessage } from '../channel.js';
-import { journalHash, type JournalEntry } from '../op-envelope.js';
+import { journalHash, journalIdValid, type JournalEntry } from '../op-envelope.js';
 import type { CloudClientState, HostCard } from './client-state.js';
 
 /**
@@ -92,7 +92,7 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
       let at = client.state.cursor;
       const seqs: number[] = [];
       for (const e of entries) {
-        const chains = at && e.gen === at.gen && e.seq === at.seq + 1 && e.prevHash === at.hash && e.id === `host:${e.gen}:${e.seq}` && journalHash(e) === e.hash;
+        const chains = at && e.gen === at.gen && e.seq === at.seq + 1 && e.prevHash === at.hash && journalIdValid(e) && journalHash(e) === e.hash;
         if (!chains) {
           client.abandon('a journal entry does not chain from this device’s cursor');
           throw new Error('a journal entry does not chain from this device’s cursor');

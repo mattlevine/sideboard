@@ -1765,6 +1765,14 @@ These are the shapes S1 implements now. The phone ships the shared client librar
   - `gen`: 22-character base64url (128-bit random), new when the journal is created.
   - `seq`: an integer ≥ 1 within `gen`.
   - `id`: the stable source event id. For S1 entries it is `host:<gen>:<seq>`. From S2, workspace entries use `<workspaceId>:<wgen>:<seq>` (§18.2).
+    - *Exactly (clarified 2026-12-15; the shapes above are unchanged):* an `id` is valid only if it is one of two forms.
+      - `host:<gen>:<seq>`, with this entry's own `gen` and `seq`.
+      - `<workspaceId>:<wgen>:<seq>`, where:
+        - `workspaceId` matches `^ws_[A-Za-z0-9_-]{8,40}$`;
+        - `wgen` matches `^[A-Za-z0-9_-]{1,32}$`;
+        - `seq` is a decimal integer ≥ 1 with no leading zero, and a safe integer;
+        - the entry's `body.workspace` equals `workspaceId`. The cloud host sets it from the connection's machine binding, so a workspace cannot name another.
+    - A client treats any other `id` as a broken chain, as it treats a bad `hash`: it abandons the session. Code: `journalIdValid` in `cloud/op-envelope.ts`.
   - `hash = H(canonicalJson({gen, seq, id, kind, at, body, prevHash}))`, with `prevHash` set to `""` for the first entry of a generation.
   - S1 kinds: `owner`, `ask`, `ask-resolved` (the stack's own cards: approval and consent), `log` (a pointer: entry ids) and `audit` (a pointer: the audit seq). Unknown kinds are stored and passed on by clients, and ignored for state.
 - **Resume:**
