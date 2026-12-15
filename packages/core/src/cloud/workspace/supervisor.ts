@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, chownSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { verifyLease } from '../host/launch-bearers.js';
@@ -190,6 +190,8 @@ export async function runSupervisor(opts: SupervisorOptions): Promise<void> {
 async function fakeFlyApi(): Promise<void> {
   const { createServer } = await import('node:http');
   mkdirSync('/.fly', { recursive: true });
+  // A restarted container keeps its rootfs (Fly's resets): a socket file from the last boot is stale.
+  rmSync('/.fly/api', { force: true });
   const server = createServer((req, res) => {
     say(`/.fly/api ${req.method} ${req.url}`);
     res.end('{"ok":true}');

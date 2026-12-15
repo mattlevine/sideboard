@@ -1,4 +1,5 @@
 import type { FlyApi, FlyExecResult, FlyMachine, FlyMachineSpec, FlyMachineState, FlyVolume } from './fly-api.js';
+import type { FlySnapshot, MachineEvent, WorkspaceFlyApi, WorkspaceMachineSpec } from './fly-workspaces.js';
 
 /**
  * Fly's Machines API over HTTPS (https://docs.fly.io/api/machines, OpenAPI read
@@ -29,7 +30,7 @@ export class FlyHttpError extends Error {
 
 type Json = Record<string, unknown>;
 
-export class FlyHttp implements FlyApi {
+export class FlyHttp implements FlyApi, WorkspaceFlyApi {
   constructor(
     private readonly token: string,
     private readonly opts: { base?: string; fetchImpl?: typeof fetch } = {},
@@ -229,5 +230,91 @@ export class FlyHttp implements FlyApi {
       const type = address.startsWith('fdaa:') ? 'private_v6' : r.egress ? 'egress' : r.shared ? 'shared_v4' : 'public';
       return { address, type };
     });
+  }
+
+  // ── The workspaces app (S2b; fly-workspaces.ts) ─────────────────────────
+
+  private path(app: string, rest = ''): string {
+    return `/v1/apps/${encodeURIComponent(app)}${rest}`;
+  }
+
+  async createWorkspaceVolume(app: string, input: { name: string; region: string; sizeGb: number }): Promise<FlyVolume> {
+    return this.createVolume(app, input);
+  }
+
+  async destroyVolume(app: string, volumeId: string): Promise<void> {
+    await this.call('DELETE', this.path(app, `/volumes/${encodeURIComponent(volumeId)}`));
+  }
+
+  async listSnapshots(app: string, volumeId: string): Promise<FlySnapshot[]> {
+    const { json } = await this.call('GET', this.path(app, `/volumes/${encodeURIComponent(volumeId)}/snapshots`));
+    return (Array.isArray(json) ? (json as Json[]) : []).map((s) => ({
+      id: String(s.id ?? ''),
+      createdAt: Date.parse(String(s.created_at ?? '')) || 0,
+      retentionDays: typeof s.retention_days === 'number' ? s.retention_days : null,
+    }));
+  }
+
+  async createSnapshot(app: string, volumeId: string): Promise<void> {
+    await this.call('POST', this.path(app, `/volumes/${encodeURIComponent(volumeId)}/snapshots`));
+  }
+
+  private withIp(raw: Json): FlyMachine & { privateIp?: string } {
+    const ip = typeof raw.private_ip === 'string' ? raw.private_ip : undefined;
+    return { ...this.machine(raw), ...(ip ? { privateIp: ip } : {}) };
+  }
+
+  async createWorkspaceMachine(app: string, spec: WorkspaceMachineSpec): Promise<FlyMachine & { privateIp?: string }> {
+    const { json } = await this.call('POST', this.path(app, '/machines'), {
+      name: spec.name,
+      region: spec.region,
+      config: {
+        image: spec.image,
+        env: spec.env,
+        guest: { cpu_kind: spec.guest.cpuKind, cpus: spec.guest.cpus, memory_mb: spec.guest.memoryMb },
+        mounts: [{ volume: spec.volumeId, path: '/work' }],
+        files: spec.files.map((f) => ({ guest_path: f.guestPath, raw_value: Buffer.from(f.rawValue).toString('base64') })),
+        metadata: spec.metadata,
+        // The lease watchdog stops the machine by exiting PID 1; it must stay stopped (§2.4).
+        restart: { policy: 'no' },
+      },
+    });
+    return this.withIp(json as Json);
+  }
+
+  async getMachine(app: string, id: string): Promise<(FlyMachine & { privateIp?: string }) | null> {
+    try {
+      const { json } = await this.call('GET', this.path(app, `/machines/${encodeURIComponent(id)}`));
+      return this.withIp(json as Json);
+    } catch (err) {
+      if (err instanceof FlyHttpError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  async startMachine(app: string, id: string): Promise<void> {
+    await this.call('POST', this.path(app, `/machines/${encodeURIComponent(id)}/start`));
+  }
+
+  async stopMachine(app: string, id: string): Promise<void> {
+    await this.call('POST', this.path(app, `/machines/${encodeURIComponent(id)}/stop`), {});
+  }
+
+  async destroyMachine(app: string, id: string): Promise<void> {
+    await this.call('DELETE', this.path(app, `/machines/${encodeURIComponent(id)}?force=true`));
+  }
+
+  async machineEvents(app: string, id: string): Promise<MachineEvent[]> {
+    const { json } = await this.call('GET', this.path(app, `/machines/${encodeURIComponent(id)}/events?limit=1000`));
+    return (Array.isArray(json) ? (json as Json[]) : []).map((e) => ({ type: String(e.type ?? ''), status: String(e.status ?? ''), timestamp: Number(e.timestamp ?? 0) }));
+  }
+
+  async setMetadata(app: string, id: string, key: string, value: string): Promise<void> {
+    await this.call('POST', this.path(app, `/machines/${encodeURIComponent(id)}/metadata/${encodeURIComponent(key)}`), { value });
+  }
+
+  async getMetadata(app: string, id: string): Promise<Record<string, string>> {
+    const { json } = await this.call('GET', this.path(app, `/machines/${encodeURIComponent(id)}/metadata`));
+    return json && typeof json === 'object' ? (json as Record<string, string>) : {};
   }
 }

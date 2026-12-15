@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FlyHttpError } from '../fly/fly-http.js';
 import type { FlyApi, FlyExecResult, FlyMachine, FlyMachineSpec, FlyMachineState, FlyVolume } from '../fly/fly-api.js';
+import type { FlySnapshot, MachineEvent, WorkspaceFlyApi, WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 
 /**
  * A fake Fly for the S1c checks: it keeps apps, secrets (names and values),
@@ -16,7 +17,7 @@ export type FlyCall = { method: string; app?: string; args: unknown; at: number 
 
 type App = { name: string; org: string; network: string; secretsVersion: number; secrets: Map<string, string>; volumes: FlyVolume[]; machines: (FlyMachine & { spec: FlyMachineSpec })[]; ips: { address: string; type: string }[] };
 
-export class FakeFly implements FlyApi {
+export class FakeFly implements FlyApi, WorkspaceFlyApi {
   readonly calls: FlyCall[] = [];
   readonly apps = new Map<string, App>();
   /** Every value ever passed to setSecrets, for leak searches. */
@@ -28,8 +29,185 @@ export class FakeFly implements FlyApi {
       boot?: (app: string, machine: FlyMachine, env: Record<string, string>) => Promise<string> | string;
       stop?: (app: string, machine: FlyMachine) => void;
       orgs?: string[];
+      /** Workspace machines: start a real workspace host for this machine (its files hold the boot). */
+      bootWorkspace?: (app: string, machine: FlyMachine, spec: WorkspaceMachineSpec) => Promise<void> | void;
+      stopWorkspace?: (app: string, machine: FlyMachine) => Promise<void> | void;
+      now?: () => number;
     } = {},
   ) {}
+
+  // ── The workspaces app (S2b) ──────────────────────────────────────────────
+
+  private readonly wsSpecs = new Map<string, WorkspaceMachineSpec>();
+  private readonly events = new Map<string, MachineEvent[]>();
+  readonly snapshots = new Map<string, FlySnapshot[]>();
+  private readonly metadataOf = new Map<string, Record<string, string>>();
+  /** Every volume ever created, by id (a deleted one keeps its row here, as Fly does for 24 h). */
+  readonly volumesEver = new Map<string, FlyVolume & { deleted: boolean }>();
+  /** Tests: a `start` sent to Fly that then times out (the machine still starts), once per id listed. */
+  readonly startTimesOut = new Set<string>();
+  /** Tests: a `create` sent to Fly that then times out; `created` says whether Fly made it. */
+  createTimesOut: { created: boolean } | null = null;
+  /** Tests: machines Fly holds in `starting`. */
+  readonly holdStarting = new Set<string>();
+  /** Tests: machines whose event history is hidden (null) or has a gap. */
+  readonly hideEvents = new Set<string>();
+  /** Tests: every workspace machine create takes this long (concurrent creates overlap). */
+  createDelayMs = 0;
+
+  /** Tests: Fly keeps only the newest `keep` events of a machine (a history with a gap). */
+  trimEvents(id: string, keep: number): void {
+    const list = this.events.get(id) ?? [];
+    this.events.set(id, list.slice(Math.max(0, list.length - keep)));
+  }
+
+  /** Tests: make every Machines API call fail (token expired, API down). */
+  down: string | null = null;
+  /** Tests: the token this fake accepts on the workspaces app; `useToken` sets the caller's. */
+  private clock(): number {
+    return (this.hooks.now ?? Date.now)();
+  }
+
+  private event(id: string, status: string): void {
+    const list = this.events.get(id) ?? [];
+    list.push({ type: status === 'created' ? 'launch' : status === 'started' ? 'start' : status === 'stopped' ? 'exit' : 'update', status, timestamp: this.clock() });
+    this.events.set(id, list);
+  }
+
+  private guard(method: string, app: string, args: unknown): void {
+    this.record(method, app, args);
+    if (this.down) throw new FlyHttpError(503, `Fly ${method}: ${this.down}`);
+  }
+
+  private wsMachine(app: string, id: string) {
+    const m = this.app(app).machines.find((x) => x.id === id);
+    if (!m) throw new FlyHttpError(404, `Fly: machine ${id} not found`);
+    return m;
+  }
+
+  async createWorkspaceVolume(app: string, input: { name: string; region: string; sizeGb: number }): Promise<FlyVolume> {
+    this.guard('createWorkspaceVolume', app, input);
+    const vol: FlyVolume = { id: `vol_${randomBytes(6).toString('hex')}`, ...input, autoBackupEnabled: false, snapshotRetention: 1 };
+    this.app(app).volumes.push(vol);
+    this.volumesEver.set(vol.id, { ...vol, deleted: false });
+    return vol;
+  }
+
+  async destroyVolume(app: string, volumeId: string): Promise<void> {
+    this.guard('destroyVolume', app, { volumeId });
+    const a = this.app(app);
+    a.volumes = a.volumes.filter((v) => v.id !== volumeId);
+    const ever = this.volumesEver.get(volumeId);
+    if (ever) ever.deleted = true;
+  }
+
+  async listSnapshots(app: string, volumeId: string): Promise<FlySnapshot[]> {
+    this.guard('listSnapshots', app, { volumeId });
+    return [...(this.snapshots.get(volumeId) ?? [])];
+  }
+
+  async createSnapshot(app: string, volumeId: string): Promise<void> {
+    this.guard('createSnapshot', app, { volumeId });
+    this.snapshots.set(volumeId, [...(this.snapshots.get(volumeId) ?? []), { id: `vs_${randomBytes(4).toString('hex')}`, createdAt: this.clock(), retentionDays: 1 }]);
+  }
+
+  async createWorkspaceMachine(app: string, spec: WorkspaceMachineSpec): Promise<FlyMachine & { privateIp?: string }> {
+    this.guard('createWorkspaceMachine', app, { ...spec, files: spec.files.map((f) => ({ guestPath: f.guestPath, bytes: f.rawValue.length })) });
+    const timeout = this.createTimesOut;
+    this.createTimesOut = null;
+    if (this.createDelayMs > 0) await new Promise((r) => setTimeout(r, this.createDelayMs));
+    if (timeout && !timeout.created) throw new FlyHttpError(504, 'Fly POST machines: 504 timeout');
+    const machine = { id: randomBytes(7).toString('hex'), state: 'created' as FlyMachineState, image: spec.image, region: spec.region, metadata: { ...spec.metadata }, spec: { name: spec.name, region: spec.region, image: spec.image, env: spec.env, guest: spec.guest, mount: { volume: spec.volumeId, path: '/work' }, metadata: spec.metadata, services: [] as [], restart: 'no' as const } };
+    this.app(app).machines.push(machine);
+    this.wsSpecs.set(machine.id, spec);
+    this.metadataOf.set(machine.id, { ...spec.metadata });
+    this.event(machine.id, 'created');
+    await this.bootWs(app, machine.id);
+    if (timeout) throw new FlyHttpError(504, 'Fly POST machines: 504 timeout');
+    const { spec: _s, ...out } = machine;
+    return out;
+  }
+
+  private async bootWs(app: string, id: string): Promise<void> {
+    const m = this.wsMachine(app, id);
+    if (this.holdStarting.has(id)) {
+      m.state = 'starting';
+      return;
+    }
+    m.state = 'started';
+    this.event(id, 'started');
+    await this.hooks.bootWorkspace?.(app, { id: m.id, state: m.state, image: m.image, region: m.region, metadata: m.metadata }, this.wsSpecs.get(id)!);
+  }
+
+  async getMachine(app: string, id: string): Promise<(FlyMachine & { privateIp?: string }) | null> {
+    this.guard('getMachine', app, { id });
+    const m = this.app(app).machines.find((x) => x.id === id);
+    if (!m) return null;
+    return { id: m.id, state: m.state, image: m.image, region: m.region, metadata: { ...(this.metadataOf.get(id) ?? m.metadata) } };
+  }
+
+  async startMachine(app: string, id: string): Promise<void> {
+    this.guard('startMachine', app, { id });
+    const m = this.wsMachine(app, id);
+    if (m.state !== 'started') await this.bootWs(app, id);
+    if (this.startTimesOut.delete(id)) throw new FlyHttpError(504, 'Fly POST start: 504 timeout');
+  }
+
+  async stopMachine(app: string, id: string): Promise<void> {
+    this.guard('stopMachine', app, { id });
+    const m = this.wsMachine(app, id);
+    if (m.state === 'stopped') return;
+    await this.hooks.stopWorkspace?.(app, { id: m.id, state: m.state, image: m.image, region: m.region, metadata: m.metadata });
+    m.state = 'stopped';
+    this.event(id, 'stopped');
+  }
+
+  /** Tests: the machine stopped on its own (the lease watchdog exited PID 1). */
+  async selfStop(app: string, id: string): Promise<void> {
+    const m = this.wsMachine(app, id);
+    await this.hooks.stopWorkspace?.(app, { id: m.id, state: m.state, image: m.image, region: m.region, metadata: m.metadata });
+    m.state = 'stopped';
+    this.event(id, 'stopped');
+  }
+
+  /** Tests: Fly finishes a held start. */
+  async releaseStarting(app: string, id: string): Promise<void> {
+    this.holdStarting.delete(id);
+    await this.bootWs(app, id);
+  }
+
+  async destroyMachine(app: string, id: string): Promise<void> {
+    this.guard('destroyMachine', app, { id });
+    const a = this.app(app);
+    const m = a.machines.find((x) => x.id === id);
+    if (!m) return;
+    if (m.state === 'started') await this.hooks.stopWorkspace?.(app, { id: m.id, state: m.state, image: m.image, region: m.region, metadata: m.metadata });
+    m.state = 'destroyed';
+    this.event(id, 'destroyed');
+    a.machines = a.machines.filter((x) => x.id !== id);
+  }
+
+  async machineEvents(app: string, id: string): Promise<MachineEvent[]> {
+    this.guard('machineEvents', app, { id });
+    if (this.hideEvents.has(id)) throw new FlyHttpError(404, 'Fly: no events');
+    // Fly returns newest first.
+    return [...(this.events.get(id) ?? [])].reverse();
+  }
+
+  async setMetadata(app: string, id: string, key: string, value: string): Promise<void> {
+    this.guard('setMetadata', app, { id, key, value });
+    this.metadataOf.set(id, { ...(this.metadataOf.get(id) ?? {}), [key]: value });
+  }
+
+  async getMetadata(app: string, id: string): Promise<Record<string, string>> {
+    this.guard('getMetadata', app, { id });
+    return { ...(this.metadataOf.get(id) ?? {}) };
+  }
+
+  /** Tests: what the Machines API config holds for a machine (files and env persist there). */
+  machineConfig(id: string): WorkspaceMachineSpec | undefined {
+    return this.wsSpecs.get(id);
+  }
 
   private volumeDirs = new Map<string, string>();
 
@@ -157,8 +335,16 @@ export class FakeFly implements FlyApi {
 
   private versions = 0;
 
-  async waitMachine(app: string, id: string, state: FlyMachineState, _timeoutSeconds: number, version?: string) {
+  async waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number, version?: string) {
     this.record('waitMachine', app, { id, state, ...(version ? { version } : {}) });
+    // Like Fly's `wait`: block until the machine is in that state, or answer 408.
+    const deadline = Date.now() + timeoutSeconds * 1000;
+    for (;;) {
+      const m = this.apps.get(app)?.machines.find((x) => x.id === id);
+      if (!m || m.state === state) return;
+      if (Date.now() >= deadline) throw new FlyHttpError(408, `Fly GET wait: 408 machine is ${m.state}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
   }
 
   async exec(app: string, id: string, cmd: string[]): Promise<FlyExecResult> {

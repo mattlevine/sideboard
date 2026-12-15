@@ -16,7 +16,7 @@ import { openControl, pinnedRequest } from './workspace/host-link.js';
  * Linux containers.
  */
 
-const env = (project: string, name: string, value: string, cloudOnly = true) => ({ id: `env:${project}:${name}`, project, name, kind: 'env' as const, version: 1, value, cloudOnly });
+const env = (project: string, name: string, value: string, cloudOnly = true) => ({ id: `env:${project}:${name}`, project, name, kind: 'env' as const, version: 1, value, cloudOnly, ...(cloudOnly ? { cloudOnlyConfirmed: true } : {}) });
 
 describe('workspace machines (S2a, in-process)', () => {
   let stack: CloudStack;

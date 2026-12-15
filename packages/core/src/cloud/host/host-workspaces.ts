@@ -94,21 +94,36 @@ export class HostWorkspaces {
   /** What one launch on this machine may have. Write-before-deliver for the taint; then the project's cloud-only keys. */
   private readonly mcpEnds = new Map<string, () => void>();
 
+  /**
+   * The values one launch may have, as of now: the project's (and shared)
+   * env, CLI and harness keys, not revoked, and in preview only those the
+   * person confirmed as cloud-only under S2b's approval sheet. A key S1 pushed
+   * as cloud-only without that confirmation is withheld (§2.5 condition 1).
+   */
+  private releasable(row: WorkspaceRow): { env: Record<string, string>; withheld: string[] } {
+    const items = (this.host.store.vault().items as VaultItem[]).filter((i) => i.project === row.project || i.project === '');
+    const revoked = new Set(this.host.state.revoked);
+    const envItems = items.filter((i) => (i.kind === 'env' || i.kind === 'cli' || i.kind === 'harness') && !revoked.has(`${i.id}@${i.version}`));
+    const ok = (i: VaultItem) => !this.deps.preview || (i.cloudOnly && i.cloudOnlyConfirmed === true);
+    const env: Record<string, string> = {};
+    for (const item of envItems) if (ok(item) && ENV_NAME.test(item.name)) env[item.name] = item.value;
+    return { env, withheld: envItems.filter((i) => !ok(i)).map((i) => i.name) };
+  }
+
+  /** Bumped by every revoke: a launch that began before it is cancelled, whatever it awaited meanwhile. */
+  private revokeEpoch = 0;
+
   async releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest, launchId: string): Promise<{ env: Record<string, string>; released: string[]; mcpServers: ResolvedMcpServer[] } | { refused: string }> {
     const host = this.host;
     if (host.locked) return { refused: 'locked' };
     const row = host.machines.byMachine(machine.machineId);
     if (!row || row.workspaceId !== machine.workspaceId) return { refused: 'unknown machine' };
     if (row.state === 'archived' || row.state === 'quarantined') return { refused: `workspace is ${row.state}` };
-    const items = (host.store.vault().items as VaultItem[]).filter((i) => i.project === row.project || i.project === '');
-    const revoked = new Set(host.state.revoked);
-    const envItems = items.filter((i) => (i.kind === 'env' || i.kind === 'cli' || i.kind === 'harness') && !revoked.has(`${i.id}@${i.version}`));
-    // §2.5 condition 1: in preview only keys marked cloud-only (and so revocable) are released.
-    const releasable = envItems.filter((i) => !this.deps.preview || i.cloudOnly);
-    const withheld = envItems.filter((i) => !releasable.includes(i)).map((i) => i.name);
-    const env: Record<string, string> = {};
-    for (const item of releasable) if (ENV_NAME.test(item.name)) env[item.name] = item.value;
-    if (Object.keys(env).length > 0) {
+    // Ids the broker signs into mcp-write approvals (§19.1 R5).
+    if (!MCP_ID.test(row.workspaceId) || !MCP_ID.test(launchId)) return { refused: 'workspace or launch id is not a valid MCP id' };
+    const epoch = this.revokeEpoch;
+    const planned = this.releasable(row);
+    if (Object.keys(planned.env).length > 0) {
       // §7 write before deliver: root's marker (reported at this boot), the Fly metadata, and the ledger, all before the first raw value.
       if (this.markers.get(machine.machineId) !== 'present') {
         host.audit('launch-withheld', { machine: machine.machineId, workspace: row.workspaceId, reason: 'taint marker not written on the volume' });
@@ -121,8 +136,6 @@ export class HostWorkspaces {
         return { refused: 'could not record the taint in the machine’s metadata' };
       }
     }
-    // Ids the broker signs into mcp-write approvals (§19.1 R5).
-    if (!MCP_ID.test(row.workspaceId) || !MCP_ID.test(launchId)) return { refused: 'workspace or launch id is not a valid MCP id' };
     let mcpServers: ResolvedMcpServer[] = [];
     try {
       const mcp = await host.mcp.beginLaunch({ workspace: row.workspaceId, launch: launchId, project: row.project });
@@ -132,7 +145,18 @@ export class HostWorkspaces {
       // No MCP for this launch, never a launch without its other checks.
       host.audit('mcp-launch-failed', { machine: machine.machineId, workspace: row.workspaceId, launch: launchId, error: (err as Error).message.slice(0, 200) });
     }
-    host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names: Object.keys(env), withheld, launch: launchId });
+    // Authorization again, right before delivery: a revoke, a Lock or hold during the awaits above cancels this launch.
+    const admitted = host.admission('workspace-launch');
+    if (host.locked || !admitted.allow || this.revokeEpoch !== epoch) {
+      const reason = host.locked ? 'locked' : !admitted.allow ? admitted.reason : 'a key changed while this launch was being prepared; it was cancelled';
+      host.audit('launch-cancelled', { machine: machine.machineId, workspace: row.workspaceId, launch: launchId, reason });
+      return { refused: reason };
+    }
+    // Only names the taint was written for, and only those still releasable now.
+    const now = this.releasable(row);
+    const env: Record<string, string> = {};
+    for (const name of Object.keys(planned.env)) if (name in now.env) env[name] = now.env[name]!;
+    host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names: Object.keys(env), withheld: now.withheld, launch: launchId });
     return { env, released: Object.keys(env), mcpServers };
   }
 
@@ -293,7 +317,8 @@ export class HostWorkspaces {
   private issueLease(conn: ControlConnection): void {
     const host = this.host;
     if (host.locked) return;
-    if (this.deps.mayRenewLease && !this.deps.mayRenewLease(conn.machine.machineId)) {
+    // A held host has not been attested since it booted: no lease until it serves (§2.7).
+    if (host.hostState !== 'serving' || (this.deps.mayRenewLease && !this.deps.mayRenewLease(conn.machine.machineId))) {
       host.audit('lease-withheld', { machine: conn.machine.machineId });
       return;
     }
@@ -331,6 +356,8 @@ export class HostWorkspaces {
    */
   async forward(workspaceId: string, op: Record<string, unknown>, opts: { wake: boolean }): Promise<Record<string, unknown>> {
     const host = this.host;
+    // Work admitted: an idle report from before it says nothing about now (idle stop must ask again).
+    this.lastIdle.delete(workspaceId);
     const row = host.machines.byWorkspace(workspaceId);
     if (!row || !row.machineId || row.state === 'archived' || row.state === 'quarantined') return { state: 'refused', outcome: { reason: 'no such workspace' } };
     let conn = host.router.control(row.machineId);
@@ -361,6 +388,18 @@ export class HostWorkspaces {
     if (!conn || !row?.machineId) return ops.map((o) => ({ ...o, state: 'owner-offline' }));
     const reply = await this.ask(row.machineId, (id) => conn!.send({ type: 'op-status', id, ops }));
     return Array.isArray(reply.results) ? (reply.results as Record<string, unknown>[]) : ops.map((o) => ({ ...o, state: 'unknown' }));
+  }
+
+  /**
+   * Idle stop's confirmation (§7): ask the workspace host itself, after any
+   * work the router forwarded, whether a turn runs or a send waits. No answer
+   * is not idle.
+   */
+  async confirmIdle(workspaceId: string): Promise<boolean> {
+    const body = await this.read(workspaceId, 'row');
+    const chats = Array.isArray(body?.chats) ? (body!.chats as { turn: { state: string } | null; queued: number }[]) : null;
+    if (!chats) return false;
+    return chats.every((c) => c.turn?.state !== 'running' && !(c.queued > 0));
   }
 
   /** Read a row, a transcript page or the archived chat record from the workspace that owns it. */
@@ -395,6 +434,7 @@ export class HostWorkspaces {
 
   /** A revoked env value: its project's launches end and their processes are killed; the next launch lacks it. */
   onRevoked(items: { project: string; name: string }[]): void {
+    this.revokeEpoch++;
     const projects = new Set(items.map((i) => i.project));
     const all = projects.has('');
     for (const row of this.host.machines.all()) {

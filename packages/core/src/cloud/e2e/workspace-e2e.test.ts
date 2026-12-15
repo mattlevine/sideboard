@@ -199,8 +199,8 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       const flyCanary = `FlyV1 fm2_${canary()}`;
       process.env.SIDEBOARD_E2E_FLY_CANARY = flyCanary; // the "workspaces-app token" lives only on the cloud host
       const { mac, result } = await approveAsOwner(stack, [
-        { id: 'env:/a:A_KEY', project: '/a', name: 'A_KEY', kind: 'env', version: 1, value: aKey, cloudOnly: true },
-        { id: 'env:/b:B_KEY', project: '/b', name: 'B_KEY', kind: 'env', version: 1, value: bKey, cloudOnly: true },
+        { id: 'env:/a:A_KEY', project: '/a', name: 'A_KEY', kind: 'env', version: 1, value: aKey, cloudOnly: true, cloudOnlyConfirmed: true },
+        { id: 'env:/b:B_KEY', project: '/b', name: 'B_KEY', kind: 'env', version: 1, value: bKey, cloudOnly: true, cloudOnlyConfirmed: true },
       ]);
       expect(result.ok).toBe(true);
       const phone = await addPhone(stack, mac);
@@ -211,9 +211,13 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       routerPort = (await stack.host.router.listen({ port: 0, host: LINUX ? '0.0.0.0' : '0.0.0.0' })).port;
       docker('network', 'create', network);
 
+      const bootStarted = Date.now();
       const a = machine('a', '/a');
       const b = machine('b', '/b');
-      await until(() => connected(a) && connected(b), 90_000, 'both workspace hosts connected over pinned TLS');
+      const ready = (m: Machine) => connected(m) && stack.host.machines.byMachine(m.machineId)?.state === 'started';
+      await until(() => ready(a) && ready(b), 90_000, 'both workspace hosts connected over pinned TLS');
+      // §7's table: container create and first boot to the host's ready, two at once (Docker Desktop, not Fly).
+      results.coldStart = { firstBootToReadyMs: Date.now() - bootStarted, where: `docker ${process.platform}` };
 
       // The uids, and who runs what.
       const ps = (await as(a.name, 'root', 'ps -eo user:12,args --no-headers')).out;
@@ -358,6 +362,14 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       await until(() => docker('inspect', '-f', '{{.State.Running}}', l.name) === 'false', 30_000, 'stopped by its own watchdog');
       expect(execFileSync('sh', ['-c', `docker logs ${l.name} 2>&1`], { encoding: 'utf8' })).toContain('no valid lease from the cloud host; stopping the machine');
       results.check27 = { stoppedAfterMs: Date.now() - t0, apiCalls: 0 };
+
+      // §7's table: a stopped workspace started again, to the host's ready (the rootfs persists in Docker; on Fly it resets).
+      docker('stop', '-t', '2', b.name);
+      await until(() => !connected(b), 30_000, 'B disconnected');
+      const t2 = Date.now();
+      docker('start', b.name);
+      await until(() => ready(b), 60_000, 'B ready again');
+      (results.coldStart as Record<string, unknown>).stoppedToReadyMs = Date.now() - t2;
     },
     900_000,
   );

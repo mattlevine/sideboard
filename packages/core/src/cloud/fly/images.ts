@@ -35,3 +35,10 @@ export async function resolveCloudHostImage(
   }
   return `ghcr.io/${repo}@${digest}`;
 }
+
+/** The workspace image (§7, §9.3): the same release tag, its own repository, pinned the same way. */
+export const WORKSPACE_REPO = 'mattlevine/sideboard-workspace';
+
+export function resolveWorkspaceImage(release: string, opts: { fetchImpl?: typeof fetch } = {}): Promise<string> {
+  return resolveCloudHostImage(release, { repo: process.env.SIDEBOARD_WORKSPACE_IMAGE_REPO?.trim() || WORKSPACE_REPO, ...opts });
+}

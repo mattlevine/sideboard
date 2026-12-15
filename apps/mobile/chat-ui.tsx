@@ -368,7 +368,11 @@ export function CreateChatSheet(props: {
     options: ComposerOptions;
     selection: CreateSelection;
     cowboy: boolean;
+    /** Where: Cloud (self-hosted-cloud.md §9.4); offered only when this phone is on a cloud host. */
+    cloud?: boolean;
   }) => void;
+  /** This phone is on a cloud host: offer Where: Cloud. */
+  cloudAvailable?: boolean;
   onRequestSources: (query: string) => void;
   models: Array<{ id: string; label: string }>;
   onNeedModels: (agent: AgentId) => void;
@@ -389,6 +393,7 @@ export function CreateChatSheet(props: {
   const [tab, setTab] = useState<'prs' | 'branches' | 'issues'>('prs');
   const [selection, setSelection] = useState<CreateSelection>({ kind: 'default' });
   const [cowboy, setCowboy] = useState(false);
+  const [cloud, setCloud] = useState(false);
   const [query, setQuery] = useState('');
   const project = props.mode.kind === 'project';
   const title =
@@ -421,10 +426,16 @@ export function CreateChatSheet(props: {
           <View style={styles.sourceBlock}>
             <View style={styles.sourceHead}>
               <Text style={styles.selected} numberOfLines={1}>{selectedLabel}</Text>
-              <Pressable style={[styles.chip, cowboy && styles.chipOn]} onPress={() => { setCowboy((v) => !v); setSelection({ kind: 'default' }); }}>
+              {props.cloudAvailable ? (
+                <Pressable style={[styles.chip, cloud && styles.chipOn]} onPress={() => { setCloud((v) => !v); setCowboy(false); }} accessibilityLabel="Create in your cloud">
+                  <Text style={styles.chipText}>Cloud</Text>
+                </Pressable>
+              ) : null}
+              <Pressable style={[styles.chip, cowboy && styles.chipOn]} onPress={() => { setCowboy((v) => !v); setCloud(false); setSelection({ kind: 'default' }); }}>
                 <Text style={styles.chipText}>Cowboy</Text>
               </Pressable>
             </View>
+            {cloud ? <Text style={styles.banner}>Cloud (preview): a new workspace on your cloud host from the pushed branch, with this message as its first prompt. Claude or Codex only; attachments stay on your Mac.</Text> : null}
             {cowboy ? (
               <Text style={styles.banner}>Cowboy edits the project folder on the default branch.</Text>
             ) : (
@@ -515,6 +526,7 @@ export function CreateChatSheet(props: {
               options: props.options,
               selection,
               cowboy,
+              ...(cloud ? { cloud: true } : {}),
             })
           }
           files={props.files}
