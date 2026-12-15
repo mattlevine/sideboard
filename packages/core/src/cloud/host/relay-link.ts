@@ -76,3 +76,26 @@ export class RelayLink {
     });
   }
 }
+
+export type RelayLogCopy = Extract<CloudRelayMessage, { type: 'cloud_log' }>;
+export type RelayLogWaiter = (msg: RelayLogCopy | null) => void;
+
+/** Ask the relay for its copies of the log and ledger. Resolves null when the relay is gone or does not answer in 10 s. */
+export function fetchRelayCopies(link: RelayLink | null, waiters: RelayLogWaiter[]): Promise<RelayLogCopy | null> {
+  return new Promise((resolve) => {
+    if (!link?.send({ type: 'cloud_log_fetch' })) {
+      resolve(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      const at = waiters.indexOf(done);
+      if (at >= 0) waiters.splice(at, 1);
+      resolve(null);
+    }, 10_000);
+    const done = (msg: RelayLogCopy | null) => {
+      clearTimeout(timer);
+      resolve(msg);
+    };
+    waiters.push(done);
+  });
+}

@@ -6,7 +6,7 @@ import { computeLogState, KNOWN_LOG_KINDS, logHash, mergeLogs, parseLogEntry, ty
 import { appendLedger, emptyLedger, ledgerApplied, ledgerFind, mergeLedgers, parseLedgerBlob, type Ledger, type LedgerKind } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
 import type { CloudRelayMessage } from '../../relay/cloud-protocol.js';
-import { RelayLink } from './relay-link.js';
+import { fetchRelayCopies, RelayLink, type RelayLogCopy, type RelayLogWaiter } from './relay-link.js';
 import type { CloudHostStore } from './host-store.js';
 import type { HostStatement, LockConfirm } from '../statements.js';
 import { applyEffects, lockNow } from './host-effects.js';
@@ -17,10 +17,10 @@ import { raiseBootCards, resolveCard } from './host-journal-ops.js';
 import { admission, type Admission, type HostState } from './host-admission.js';
 import { dispatch } from './host-dispatch.js';
 import { checkAuditAtBoot } from './host-audit-ops.js';
-import { WorkspaceRouter, type MachineRecord, type RouterHost } from './router.js';
+import type { RouterHost, WorkspaceRouter } from './router.js';
+import { createHostRouter } from './router-host.js';
 import { MachineRegistry } from './machine-registry.js';
 import type { WorkspaceHooks } from './host-workspaces.js';
-import type { LaunchEnvRequest } from '../workspace/wire.js';
 
 /**
  * The cloud host (docs/system/self-hosted-cloud.md §2.3, §2.7): a headless
@@ -89,7 +89,7 @@ export class CloudHost implements HostOpContext {
   /** applied ids waiting for the relay merge before they go into the ledger. */
   private readonly pendingApplied = new Set<string>();
   private readonly queued: CloudRelayMessage[] = [];
-  private readonly fetchWaiters: Array<(msg: Extract<CloudRelayMessage, { type: 'cloud_log' }> | null) => void> = [];
+  private readonly fetchWaiters: RelayLogWaiter[] = [];
   private link: RelayLink | null = null;
   private registered = false;
   lockStatement: HostStatement<LockConfirm> | null = null;
@@ -101,18 +101,12 @@ export class CloudHost implements HostOpContext {
   readonly features: HostFeatures | null;
   readonly now: () => number;
   readonly say: (line: string) => void;
-  /** Workspace machines this host created (S2): the router binds every 8791 request through it. */
+  /** S2 (§2.4): the machines this host created, and the 8791 router. S3 mounts its broker on `router` (router.ts). */
   readonly machines: MachineRegistry;
-  /**
-   * The 8791 router (§2.4). S3 mounts the MCP proxy on it (`router.mount('mcp', …)`)
-   * and reads bindings with `router.bearers.resolve`; see router.ts.
-   */
   readonly router: WorkspaceRouter;
-  /** Set by S2's workspace manager: what one launch may have. Until then every launch is refused. */
+  /** Set by S2's workspace manager (host-workspaces.ts): launch env, control connections, revoke and Lock. */
   launchEnvProvider: RouterHost['releaseLaunchEnv'] | null = null;
-  /** Set by S2's workspace manager: a workspace host connected its control channel. */
   controlHandler: RouterHost['onControl'] | null = null;
-  /** Set by S2's workspace manager: revoke and Lock reach running machines (§6.3, §2.7). */
   workspaceHooks: WorkspaceHooks | null = null;
 
   constructor(readonly opts: CloudHostOptions) {
@@ -125,7 +119,7 @@ export class CloudHost implements HostOpContext {
     this.identity = store.identity();
     this.locked = store.locked();
     this.machines = new MachineRegistry(store.dir);
-    this.router = new WorkspaceRouter(this.routerHost());
+    this.router = createHostRouter(this);
     const audit = store.audit();
     this.lastAudit = audit[audit.length - 1] ?? null;
     this.logEntries = store.log();
@@ -151,22 +145,6 @@ export class CloudHost implements HostOpContext {
     applyEffects(this, computeLogState([], { host: this.identity.publicKey, bootstrapKeys: new Set() }), { boot: true });
     raiseBootCards(this);
     checkAuditAtBoot(this);
-  }
-
-  private routerHost(): RouterHost {
-    return {
-      identity: this.identity,
-      now: () => this.now(),
-      audit: (event, data) => this.audit(event, data),
-      admission: (kind) => this.admission(kind),
-      machineByTokenHash: (h): MachineRecord | null => {
-        const row = this.machines.byTokenHash(h);
-        return row && row.machineId ? { machineId: row.machineId, workspaceId: row.workspaceId, project: row.project, address: row.address ?? null } : null;
-      },
-      releaseLaunchEnv: (machine: MachineRecord, req: LaunchEnvRequest) =>
-        this.launchEnvProvider ? this.launchEnvProvider(machine, req) : Promise.resolve({ refused: 'this host releases no launch env yet' }),
-      onControl: (conn) => this.controlHandler?.(conn),
-    };
   }
 
   /** §19.1 R4: `booting → hold → serving → (draining) → stopped`, and `locked`, terminal. */
@@ -287,23 +265,8 @@ export class CloudHost implements HostOpContext {
   }
 
   /** Ask the relay for its copies. Resolves null when the relay is gone. */
-  fetchRelayLog(): Promise<Extract<CloudRelayMessage, { type: 'cloud_log' }> | null> {
-    return new Promise((resolve) => {
-      if (!this.link?.send({ type: 'cloud_log_fetch' })) {
-        resolve(null);
-        return;
-      }
-      const timer = setTimeout(() => {
-        const at = this.fetchWaiters.indexOf(done);
-        if (at >= 0) this.fetchWaiters.splice(at, 1);
-        resolve(null);
-      }, 10_000);
-      const done = (msg: Extract<CloudRelayMessage, { type: 'cloud_log' }> | null) => {
-        clearTimeout(timer);
-        resolve(msg);
-      };
-      this.fetchWaiters.push(done);
-    });
+  fetchRelayLog(): Promise<RelayLogCopy | null> {
+    return fetchRelayCopies(this.link, this.fetchWaiters);
   }
 
   /**
