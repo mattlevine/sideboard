@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import { toB64url } from '../encoding.js';
 import { raiseCard, resolveCard } from './host-journal-ops.js';
 import type { WorkspacePoolManager } from './host-pool.js';
 
@@ -71,9 +73,34 @@ export async function acknowledgeArchive(pool: WorkspacePoolManager, workspaceId
 export async function destroyWorkspaceOf(pool: WorkspacePoolManager, workspaceId: string, reason: string): Promise<void> {
   const row = pool.host.machines.byWorkspace(workspaceId);
   if (!row) return;
-  if (row.machineId) await pool.fly.destroyMachine(pool.config.app, row.machineId);
+  if (row.machineId) await pool.destroyMachine(row.machineId);
   if (row.volumeId) await pool.fly.destroyVolume(pool.config.app, row.volumeId);
   pool.host.machines.update(workspaceId, { state: 'archived' });
   pool.host.appendLedger('machine', { op: 'destroy', workspace: workspaceId, machine: row.machineId });
   pool.host.audit('workspace-destroyed', { workspace: workspaceId, machine: row.machineId, volume: row.volumeId, reason });
+}
+
+/**
+ * Preview recovery (§7, S2 check 13): the machine or its volume is gone.
+ * A new volume and machine re-clone the pushed branch; the old volume is
+ * never snapshotted, so nothing else of it can come back. When the old
+ * machine's destroy fails it may still run: no second one is made, and its
+ * slot stays counted.
+ */
+export async function recreateWorkspaceOf(pool: WorkspacePoolManager, workspaceId: string): Promise<{ workspaceId: string; machineId: string } | null> {
+  const row = pool.host.machines.byWorkspace(workspaceId);
+  if (!row) return null;
+  if (row.machineId) {
+    try {
+      await pool.destroyMachine(row.machineId);
+    } catch (err) {
+      pool.host.audit('workspace-recreate-failed', { workspace: workspaceId, machine: row.machineId, error: (err as Error).message.slice(0, 120) });
+      return null;
+    }
+  }
+  if (row.volumeId) await pool.fly.destroyVolume(pool.config.app, row.volumeId).catch(() => {});
+  pool.host.machines.remove(workspaceId);
+  pool.host.audit('workspace-recreating', { workspace: workspaceId, oldMachine: row.machineId, oldVolume: row.volumeId });
+  const done = await pool.create(`re_${toB64url(randomBytes(16))}`.slice(0, 22), { project: row.project, repo: row.repo, branch: row.branch, title: row.title, harness: 'claude' });
+  return done.state === 'applied' ? { workspaceId: String(done.outcome.workspaceId), machineId: String(done.outcome.machineId) } : null;
 }

@@ -69,20 +69,6 @@ function asUser(user, script) {
 }
 const sh = (app, m, user, script, timeout) => exec(app, m, asUser(user, script), timeout);
 
-// FLY_FIXTURE_STANDINS=1 (test-time, never the product): the ruleset drops IPv6 neighbor discovery, so on Fly a workspace
-// loses its private network about 2 minutes after boot. Root inserts only ND (ICMPv6 133-137) after each boot; results say so.
-const ND_ALLOWANCE = process.env.FLY_FIXTURE_STANDINS === '1';
-results.standins = ND_ALLOWANCE ? ['ND allowance on workspace machines (runner)', 'events read with limit=50 (fixture host)', 'max_running 4 (fixture host)'] : [];
-async function allowNd(machineId) {
-  if (!ND_ALLOWANCE || !machineId) return;
-  const r = await exec(state.wsApp, machineId, [
-    'sh',
-    '-c',
-    'nft insert rule inet sideboard input icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, nd-redirect } accept && nft insert rule inet sideboard output icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept && echo nd-allowed',
-  ]);
-  if (r.out !== 'nd-allowed') say(`nd allowance on ${machineId}: ${r.out} ${r.err}`);
-}
-
 const probeSrc = readFileSync(join(import.meta.dirname, 'fly-fixture', 'probe.cjs')).toString('base64');
 const sniffSrc = readFileSync(join(import.meta.dirname, 'fly-fixture', 'sniff.py')).toString('base64');
 async function install(app, m) {
@@ -176,7 +162,6 @@ await step('cold starts: first create, two at once', async () => {
   results.coldStarts.firstCreateTwoAtOnce = [a.readyMs, b.readyMs];
   results.coldStarts.firstCreateOpMs = [a.createdMs, b.createdMs];
   if (!A?.connected || !B?.connected) throw new Error(`workspaces not ready: ${JSON.stringify({ a, b })}`);
-  for (const m of [A, B]) await allowNd(m.machineId);
   for (const m of [A, B]) await install(WS, m.machineId);
   // What is running, as which uid, and the firewall that is in force.
   const ps = await sh(WS, A.machineId, 'root', 'ps -eo user:12,args --no-headers | grep -v "ps -eo"; ip -o -6 addr show scope global; cat /etc/resolv.conf; nft list ruleset | head -5; ls -la /.fly/ 2>&1');
@@ -341,7 +326,6 @@ await step('check 16 and stopped-to-ready', async () => {
     for (const m of [A, B]) {
       const before = (await control('/state')).rows.find((r) => r.workspaceId === m.workspaceId)?.state ?? null;
       const w = await control('/wake', { workspaceId: m.workspaceId });
-      await allowNd(m.machineId);
       out.wakes.push({ before, ...w });
     }
   }
@@ -396,7 +380,6 @@ await step('check 13', async () => {
   out.readyMs = r.readyMs;
   results.coldStarts.recoveryRecreateToReady = r.readyMs;
   A = r.row;
-  await allowNd(A.machineId);
   await install(WS, A.machineId);
   // The new machine re-cloned the pushed branch; the unpushed commit and file are gone.
   for (let i = 0; i < 20; i++) {
@@ -430,13 +413,11 @@ await step('check 15', async () => {
   const out = {};
   const c = await control('/create', { project: '/a', title: 'C', repo: 'octocat/Hello-World', branch: 'master' });
   C = c.row;
-  await allowNd(C?.machineId);
   results.coldStarts.firstCreateSingle = c.readyMs;
   for (const m of [A, B]) {
     const row = (await control('/state')).rows.find((r) => r.workspaceId === m.workspaceId);
     if (row && !row.connected) {
       await control('/wake', { workspaceId: m.workspaceId });
-      await allowNd(m.machineId);
     }
   }
   const running = (await machines(WS)).filter((m) => m.state === 'started');

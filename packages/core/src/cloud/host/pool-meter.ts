@@ -18,6 +18,13 @@ import type { MachineEvent } from '../fly/fly-workspaces.js';
  * checkpoint (or to its creation when it has none). A history that does not,
  * or that Fly will not serve, is a gap: no lease is renewed until it closes.
  *
+ * **Fly serves only the newest 50 events** (`FLY_EVENTS_LIMIT`; no cursor),
+ * so a month's time is the latest checkpoint's (when it is this month's)
+ * plus the started time Fly's events show after it (`meteredMs`), never a
+ * sum over whatever history is still visible. Each pass checkpoints the
+ * finished run, so the events after a checkpoint are one run's: far fewer
+ * than 50. A machine that makes more than that between passes has a gap.
+ *
  * **Restart state** (`pool-state.json` on the host volume): reservations,
  * the budget stop and the 80% notice. After a restart the pool admits
  * nothing and renews no lease until a fresh Fly read and a metering pass
@@ -43,6 +50,23 @@ export function startedMs(events: MachineEvent[], since: number, now: number): n
 }
 
 export type UsageCheckpoint = { machine: string; at: number; ms: number; month: number };
+
+/**
+ * The month's started time up to `now`: the checkpoint's time when it is in
+ * this month, plus the started intervals after it. Null when the events do
+ * not reach back to the checkpoint (or to creation), or cannot be trusted.
+ */
+export function meteredMs(events: MachineEvent[], cp: UsageCheckpoint | undefined, since: number, now: number): number | null {
+  if (events.some((e) => !Number.isFinite(e.timestamp) || e.timestamp <= 0)) return null;
+  if (!historyContinuous(events, cp)) return null;
+  const upToNow = events.filter((e) => e.timestamp <= now);
+  if (!cp) return startedMs(upToNow, since, now);
+  // A checkpoint is a stop: the machine was stopped at `cp.at`, so only later events add time
+  // (an event in the same millisecond cannot be ordered against the stop).
+  const after = startedMs(upToNow.filter((e) => e.timestamp > cp.at), Math.max(since, cp.at), now);
+  if (after === null) return null;
+  return (cp.month === since ? cp.ms : 0) + after;
+}
 
 const STOPS = ['stopped', 'suspended', 'destroyed', 'exited', 'failed'];
 

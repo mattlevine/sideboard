@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FlyHttpError } from '../fly/fly-http.js';
 import type { FlyApi, FlyExecResult, FlyMachine, FlyMachineSpec, FlyMachineState, FlyVolume } from '../fly/fly-api.js';
-import type { FlySnapshot, MachineEvent, WorkspaceFlyApi, WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
+import { FLY_EVENTS_LIMIT, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 
 /**
  * A fake Fly for the S1c checks: it keeps apps, secrets (names and values),
@@ -187,11 +187,13 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
     a.machines = a.machines.filter((x) => x.id !== id);
   }
 
-  async machineEvents(app: string, id: string): Promise<MachineEvent[]> {
-    this.guard('machineEvents', app, { id });
+  async machineEvents(app: string, id: string, limit: number): Promise<MachineEvent[]> {
+    this.guard('machineEvents', app, { id, limit });
+    // As Fly answers (fixture, 2026-12-15): any other limit is a 400.
+    if (!Number.isInteger(limit) || limit <= 0 || limit > FLY_EVENTS_LIMIT) throw new FlyHttpError(400, `Fly: Limit: value must be inside range (0, ${FLY_EVENTS_LIMIT}]`);
     if (this.hideEvents.has(id)) throw new FlyHttpError(404, 'Fly: no events');
-    // Fly returns newest first.
-    return [...(this.events.get(id) ?? [])].reverse();
+    // Fly returns the newest `limit`, newest first.
+    return [...(this.events.get(id) ?? [])].reverse().slice(0, limit);
   }
 
   async replaceMachineFiles(app: string, id: string, files: WorkspaceMachineSpec['files']): Promise<void> {

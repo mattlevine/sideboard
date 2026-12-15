@@ -1,5 +1,5 @@
 import type { FlyApi, FlyExecResult, FlyMachine, FlyMachineSpec, FlyMachineState, FlyVolume } from './fly-api.js';
-import type { FlySnapshot, MachineEvent, WorkspaceFlyApi, WorkspaceMachineSpec } from './fly-workspaces.js';
+import { FLY_EVENTS_LIMIT, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from './fly-workspaces.js';
 
 /**
  * Fly's Machines API over HTTPS (https://docs.fly.io/api/machines, OpenAPI read
@@ -304,8 +304,9 @@ export class FlyHttp implements FlyApi, WorkspaceFlyApi {
     await this.call('DELETE', this.path(app, `/machines/${encodeURIComponent(id)}?force=true`));
   }
 
-  async machineEvents(app: string, id: string): Promise<MachineEvent[]> {
-    const { json } = await this.call('GET', this.path(app, `/machines/${encodeURIComponent(id)}/events?limit=1000`));
+  async machineEvents(app: string, id: string, limit: number): Promise<MachineEvent[]> {
+    if (!Number.isInteger(limit) || limit <= 0 || limit > FLY_EVENTS_LIMIT) throw new Error(`Fly serves 1 to ${FLY_EVENTS_LIMIT} machine events per request, not ${limit}`);
+    const { json } = await this.call('GET', this.path(app, `/machines/${encodeURIComponent(id)}/events?limit=${limit}`));
     return (Array.isArray(json) ? (json as Json[]) : []).map((e) => ({ type: String(e.type ?? ''), status: String(e.status ?? ''), timestamp: Number(e.timestamp ?? 0) }));
   }
 

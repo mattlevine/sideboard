@@ -29,9 +29,7 @@ import { addPhone, approveAsOwner } from './flows.js';
  * - every workspace machine is shared-cpu-1x with 1 GB (the stack's smallest
  *   size is 2 GB), to keep a fixture run cheap;
  * - a control API on 127.0.0.1:9790, reached only through Machines API exec,
- *   drives creates, wakes, stops, recovery, Lock and check 19's impostor;
- * - with FIXTURE_STANDINS=1 only, stand-ins for failures the fixture found
- *   (events read 50 at a time, one more running slot; see below).
+ *   drives creates, wakes, stops, recovery, Lock and check 19's impostor.
  *
  * No real API key, OAuth grant or GitHub credential ever enters it.
  */
@@ -42,35 +40,18 @@ delete env.SIDEBOARD_CLOUD_FLY_TOKEN;
 const stackName = env.FIXTURE_STACK?.trim() ?? '';
 const image = env.FIXTURE_WS_IMAGE?.trim() ?? '';
 const region = env.FIXTURE_REGION?.trim() || 'sjc';
-/**
- * FIXTURE_STANDINS=1: test-time stand-ins for failures the fixture found, never the product.
- * FlyHttp.machineEvents asks Fly for `?limit=1000`, which Fly refuses (400: limit must be in (0, 50]),
- * so the pool cannot meter and renews no lease. With this set, the pool here reads events with
- * `limit=50` so the other checks can run past the first lease. Results record that it was on.
- */
-const standins = env.FIXTURE_STANDINS === '1';
-/** With stand-ins, one more running slot: a recovery's destroyed machine keeps counting against `max_running` (recorded as a failure). */
-const maxRunning = standins ? 4 : 3;
+const maxRunning = 3;
 const CONTROL_PORT = 9790;
 
 function log(line: string): void {
   console.log(`[fixture-host] ${line}`);
 }
 
-/** The pool's Machines API, with every workspace machine at the fixture's size (and, with FIXTURE_STANDINS, events read 50 at a time). */
+/** The pool's Machines API, with every workspace machine at the fixture's size. */
 function fixtureFly(token: string): WorkspaceFlyApi {
   const http = new FlyHttp(token);
-  const auth = token.startsWith('FlyV1 ') ? token : `Bearer ${token}`;
   return new Proxy(http, {
     get(target, prop, receiver) {
-      if (prop === 'machineEvents' && standins) {
-        return async (app: string, id: string) => {
-          const res = await fetch(`https://api.machines.dev/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}/events?limit=50`, { headers: { Authorization: auth } });
-          if (!res.ok) throw new Error(`Fly events: ${res.status}`);
-          const rows = (await res.json()) as { type?: unknown; status?: unknown; timestamp?: unknown }[];
-          return rows.map((e) => ({ type: String(e.type ?? ''), status: String(e.status ?? ''), timestamp: Number(e.timestamp ?? 0) }));
-        };
-      }
       if (prop === 'createWorkspaceMachine') {
         return (app: string, spec: Parameters<WorkspaceFlyApi['createWorkspaceMachine']>[1]) =>
           target.createWorkspaceMachine(app, { ...spec, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 1024 } });
@@ -180,7 +161,7 @@ async function main(): Promise<void> {
   const pool = new WorkspacePoolManager(host, workspaces, fixtureFly(flyToken), config, limits, { meterMs: 20_000 });
   pool.start();
   await host.router.listen({ port: ROUTER_PORT, host: '::' });
-  log(`cloud host ${host.identity.publicKey}; router on [::]:${ROUTER_PORT}; pool for ${config.app}${standins ? '; stand-ins on' : ''}`);
+  log(`cloud host ${host.identity.publicKey}; router on [::]:${ROUTER_PORT}; pool for ${config.app}`);
 
   const ready = (workspaceId: string) => {
     const row = host.machines.byWorkspace(workspaceId);
@@ -198,7 +179,7 @@ async function main(): Promise<void> {
     host.machines.all().map((r) => ({ workspaceId: r.workspaceId, machineId: r.machineId, project: r.project, address: r.address, volumeId: r.volumeId, state: r.state, connected: Boolean(r.machineId && host.router.control(r.machineId)) }));
 
   const routes: Record<string, (body: Record<string, unknown>) => Promise<unknown>> = {
-    '/state': async () => ({ pin: host.identity.publicKey, standins, poolReady: pool.ready, hold: host.hold, rows: rows(), canaryPrefixes: { a: keys.a.slice(0, 16), b: keys.b.slice(0, 16) } }),
+    '/state': async () => ({ pin: host.identity.publicKey, poolReady: pool.ready, hold: host.hold, rows: rows(), canaryPrefixes: { a: keys.a.slice(0, 16), b: keys.b.slice(0, 16) } }),
     '/create': async (b) => {
       const t0 = Date.now();
       const made = await createCloudWorkspace(mac, { project: String(b.project), repo: String(b.repo ?? ''), branch: String(b.branch ?? 'main'), title: String(b.title ?? 'fixture'), harness: 'claude' }, { timeoutMs: 240_000 });

@@ -31,6 +31,15 @@ export type WorkspaceMachineSpec = {
 
 export type MachineEvent = { type: string; status: string; timestamp: number };
 
+/**
+ * The most events Fly's `GET …/machines/{id}/events?limit=` serves: it
+ * answers any other limit with `400 … value must be inside range (0, 50]`
+ * (found on the Fly fixture, 2026-12-15). The endpoint takes no cursor, so
+ * these are the newest 50; the meter needs only those after its last
+ * checkpoint (pool-meter.ts).
+ */
+export const FLY_EVENTS_LIMIT = 50;
+
 export type FlySnapshot = { id: string; createdAt: number; retentionDays: number | null };
 
 export interface WorkspaceFlyApi {
@@ -46,7 +55,8 @@ export interface WorkspaceFlyApi {
   stopMachine(app: string, id: string): Promise<void>;
   destroyMachine(app: string, id: string): Promise<void>;
   waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number): Promise<void>;
-  machineEvents(app: string, id: string): Promise<MachineEvent[]>;
+  /** The newest `limit` events, newest first; `limit` must be in (0, FLY_EVENTS_LIMIT]. */
+  machineEvents(app: string, id: string, limit: number): Promise<MachineEvent[]>;
   setMetadata(app: string, id: string, key: string, value: string): Promise<void>;
   /** `deploy --recover`: replace boot files (the new host's pin and a new machine token); the machine restarts on them. */
   replaceMachineFiles(app: string, id: string, files: WorkspaceMachineSpec['files']): Promise<void>;

@@ -2,12 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
 import { ledgerFind } from '../host-ledger.js';
 import type { FlyMachineState } from '../fly/fly-api.js';
-import { isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
+import { FlyHttpError } from '../fly/fly-http.js';
+import { FLY_EVENTS_LIMIT, isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
 import { createOnce, type CreateResult } from './pool-create.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
-import { acknowledgeArchive, destroyWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
-import { historyContinuous, isStopEvent, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
+import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
+import { isStopEvent, meteredMs, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
 import { raiseCard, resolveCard } from './host-journal-ops.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -131,6 +132,15 @@ export class WorkspacePoolManager {
   }
 
   readonly noteState = (machineId: string, state: FlyMachineState): void => void this.states.set(machineId, state);
+
+  /** Destroy a machine; once Fly confirms it is gone (or was), it leaves `max_running`. A failed destroy stays counted: it may still run. */
+  async destroyMachine(machineId: string): Promise<void> {
+    await this.fly.destroyMachine(this.config.app, machineId).catch((err: unknown) => {
+      if (!(err instanceof FlyHttpError && err.status === 404)) throw err;
+    });
+    this.states.delete(machineId);
+    this.release(machineId);
+  }
 
   close(): void {
     if (this.tick) clearInterval(this.tick);
@@ -381,13 +391,13 @@ export class WorkspacePoolManager {
       }
       let events: MachineEvent[];
       try {
-        events = await this.fly.machineEvents(this.config.app, row.machineId);
+        events = await this.fly.machineEvents(this.config.app, row.machineId, FLY_EVENTS_LIMIT);
       } catch {
         unreconciled.add(row.machineId);
         continue;
       }
-      const ms = startedMs(events, since, now);
-      if (ms === null || !historyContinuous(events, cp)) {
+      const ms = meteredMs(events, cp, since, now);
+      if (ms === null) {
         unreconciled.add(row.machineId);
         continue;
       }
@@ -398,7 +408,8 @@ export class WorkspacePoolManager {
       // One checkpoint per finished run: its last stop, and the month's started time up to it.
       const lastStop = events.filter(isStopEvent).sort((a, b) => b.timestamp - a.timestamp)[0];
       if (lastStop && (!cp || lastStop.timestamp > cp.at)) {
-        this.host.appendLedger('usage', { m: row.machineId, at: lastStop.timestamp, ms: Math.round(startedMs(events, monthStart(lastStop.timestamp), lastStop.timestamp) ?? 0), month: monthStart(lastStop.timestamp) });
+        const month = monthStart(lastStop.timestamp);
+        this.host.appendLedger('usage', { m: row.machineId, at: lastStop.timestamp, ms: Math.round(meteredMs(events, cp, month, lastStop.timestamp) ?? 0), month });
       }
     }
     // The month turned: one roll-up of the month before, from its checkpoints.
@@ -472,20 +483,9 @@ export class WorkspacePoolManager {
     return attempt;
   }
 
-  /**
-   * Preview recovery (§7, S2 check 13): the machine or its volume is gone.
-   * A new volume and machine re-clone the pushed branch; the old volume is
-   * never snapshotted, so nothing else of it can come back.
-   */
-  async recreate(workspaceId: string): Promise<{ workspaceId: string; machineId: string } | null> {
-    const row = this.host.machines.byWorkspace(workspaceId);
-    if (!row) return null;
-    if (row.machineId) await this.fly.destroyMachine(this.config.app, row.machineId).catch(() => {});
-    if (row.volumeId) await this.fly.destroyVolume(this.config.app, row.volumeId).catch(() => {});
-    this.host.machines.remove(workspaceId);
-    this.host.audit('workspace-recreating', { workspace: workspaceId, oldMachine: row.machineId, oldVolume: row.volumeId });
-    const done = await this.create(`re_${toB64url(randomBytes(16))}`.slice(0, 22), { project: row.project, repo: row.repo, branch: row.branch, title: row.title, harness: 'claude' });
-    return done.state === 'applied' ? { workspaceId: String(done.outcome.workspaceId), machineId: String(done.outcome.machineId) } : null;
+  /** Preview recovery (§7, S2 check 13): a new volume and machine re-clone the pushed branch (pool-archive.ts). */
+  recreate(workspaceId: string): Promise<{ workspaceId: string; machineId: string } | null> {
+    return recreateWorkspaceOf(this, workspaceId);
   }
 
   /** Archive's teardown, only after a device durably kept the chat record (§18.5, T12j). */
