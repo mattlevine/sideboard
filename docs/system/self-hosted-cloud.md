@@ -623,6 +623,10 @@ Vault values never go into the Machines API config (`env` and `files` persist th
   - Every workspace volume is created with `auto_backup_enabled: false` (no scheduled daily snapshots) and `snapshot_retention: 1`, both at creation, because retention changes do not apply to existing snapshots.
   - **Through S3 (preview): no on-demand snapshots either.** Real values may have been copied onto the volume (T4c), so nothing from it is snapshotted.
   - **From S4: at most one on-demand snapshot per idle stop**, only for **untainted** volumes (below). Fly does not say whether on-demand snapshots follow the volume's retention (the endpoint is marked "(beta)"). S2 measures it and records the result here. If they do not expire within 1 day, on-demand snapshots stay off.
+    - **Measured on the Fly fixture (2026-12-15):** an on-demand snapshot of a volume created with `snapshot_retention: 1` reports `retention_days: 1`, and one of a `snapshot_retention: 5` volume reports `retention_days: 5`. So Fly applies the volume's retention to on-demand snapshots too.
+    - **Not yet seen:** the snapshot actually disappearing after a day. Once its volume and app are gone, neither flyctl nor the app-scoped Machines API can list it. So that last step is Fly's stated policy plus the reported field, not an observation.
+    - On-demand snapshots stay off through S3 anyway. S4 can rely on the 1-day retention, and should confirm the expiry once on a volume it keeps for longer than a day.
+    - Fly refuses a snapshot of a volume no machine has mounted ("unable to perform backup against uninitialized volume").
   - **Eligibility follows the volume's history, not the project's current setting.**
     - A workspace volume is **tainted** for life once any launch on it received a raw credential: a preview launch (S2–S3), a `setup-token`, or a mounted per-machine harness login. Any of those could have been copied onto the volume.
     - A tainted volume is never snapshotted and its machine is never suspended, even after its project moves to S4 placeholders. To become eligible, the person creates a new workspace, which gets a fresh volume and re-clones.
@@ -659,6 +663,19 @@ Vault values never go into the Machines API config (`env` and `files` persist th
 | First create (image pull, volume, clone, setup script) | "maybe low double digit seconds" | ~30 s – 3 min |
 
 Fly sources: [Machines overview](https://docs.fly.io/machines/overview), [autostop/autostart](https://docs.fly.io/launch/autostop-autostart), [suspend and resume](https://docs.fly.io/reference/suspend-resume). Suspend needs memory "≤ 2 GB", no swap and no schedule, and "Snapshots aren't guaranteed to persist". The Sideboard part of each figure is an estimate that S2 measures. Measured locally in S2b (§16, "S2b, as built"): 1.0 s from create to ready and 0.75 s from stopped to ready, before Fly's part and the clone.
+
+**Measured on Fly (2026-12-15, the fixture, §16 "S2 on the Fly fixture").** sjc; workspace machines shared-cpu-1x with 1 GB (smaller than the default 4 GB `large`); the real workspace image with its harness CLIs (1.9 GB unpacked); a tiny public repo. "Ready" is the workspace host's `ready` on the cloud host, timed by the cloud host from the request.
+
+| Path | Measured to ready | Fly's part, from its events |
+|---|---|---|
+| Stopped → ready (9 wakes over 3 runs) | 6.0–7.2 s | 0.8–1.0 s (`start/starting` to `start/started`) |
+| First create, two at once (8 creates over 4 runs) | 29–46 s, most 29–33 s | 17–29 s from `launch/created` to `start/started`: the image pull |
+| First create, one alone | 37 s | — |
+| Recovery: destroy, then a new volume and machine to ready | 28–35 s | as first create |
+| Suspended, snapshot lost | not measured (S4) | — |
+
+- **Stopped to ready is slower than the estimate.** Most of the 6–7 s is Sideboard's own part (about 5–6 s, against 0.75 s in Docker on a Mac): the supervisor, the firewall, the egress services and the host process, each a Node start on one shared CPU, then the pinned TLS and `hello`. Two things should bring it down: the default `large` size (4 shared CPUs), and starting the egress services and the host in parallel. The table's estimate stays until a fixture run on `large` measures it.
+- **The clone runs after ready**, so it is not in these figures, and it was not timed.
 
 ## 8. Harness credentials and plan terms
 
@@ -896,8 +913,16 @@ Each slice is one or more PRs, each tested without deploying (fake providers, re
 **Fly provider checks use a disposable, credential-free fixture.**
 - `scripts/cloud-sec/fly-fixture.sh up` creates a throwaway stack in a dedicated test org: a host app and a workspaces app on their own custom network, the scoped token, and canary secrets only. No real API key, OAuth grant or GitHub credential ever enters it.
 - `down` destroys it. The script prints its cost (cents per run).
-- The person runs it. Checks that need Fly behavior that a local double cannot prove (network isolation, token scope, WireGuard, `/.fly/api`, volume snapshot settings, leases) run there.
+- The person runs it, or approves a run. Checks that need Fly behavior that a local double cannot prove (network isolation, token scope, WireGuard, `/.fly/api`, volume snapshot settings, leases) run there.
+- **The org (decided 2026-12-15, at the first run).**
+  - The default is a dedicated org (`sideboard-cloud-fixture`). Fly refuses to start a machine in a new org until it has its own payment method.
+  - The first run used `personal`, which also holds the relay and the MCP edge. That mode needs `FLY_FIXTURE_SHARED_ORG=1`. In it, as in every run:
+    - the fixture touches only its own `sbfx-` apps;
+    - the stack's two apps sit on their own custom network;
+    - every token it holds is a deploy token for one of its own apps, never an org token;
+    - `down` fails unless no `sbfx-` app is left.
 - **The S2 fixture run is a gate:** the preview switch stays hidden until S2's isolation and token checks have passed on the fixture, the results are attached to S2's PR, and the person approves.
+  - **Not passed yet (2026-12-15):** checks 2 and 9 fail on Fly (§16, "S2 on the Fly fixture"). The switch stays hidden until a fix, and a fixture run without stand-ins, pass them.
 
 ### S1 Cloud host: verified pairing, one-time push, revoke-all, audit
 
@@ -1265,7 +1290,7 @@ The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wi
   | Stopped, then started again | 0.75 s |
 
   Fly's own part (image pull, VM boot, volume attach) and the clone and setup script come on top, and only the fixture can measure them.
-  - **Not measured on Fly:** every row of §7's table on a real machine, and whether Fly's on-demand snapshots follow `snapshot_retention: 1`, which §7 asks S2 to record. Both need the fixture. Until then, on-demand snapshots stay off.
+  - **Measured on Fly since (2026-12-15):** §7's table and the on-demand snapshot retention, recorded in §7.
 
 #### S2b, after review (2026-12-14)
 
@@ -1394,6 +1419,65 @@ What the S2 stack review of S2d changed. Each change has a regression test that 
 - **Evidence fails closed.** Every copy has a state: `ok`, `absent`, `invalid` or `unreadable`.
   - `invalid` is truncated or unparsable JSON, or not a chain signed by the old key. `unreadable` is a volume that exists but was not read, or a failed relay read.
   - With any `invalid` or `unreadable` copy (`unusableEvidence`), the result is never `verified`: adoption is by hand only. Only a copy that does not exist is left out.
+
+#### S2 on the Fly fixture (2026-12-15)
+
+S2's "partial (needs Fly)" rows, run for real on the disposable fixture (`scripts/cloud-sec/fly-fixture.sh`, its checks in `fly-fixture-checks.mjs`). The person approved a short run on their Fly account. The per-row results are in `scripts/cloud-sec/s2-checks.mjs` (`FLY_RESULTS`), which the S2 table prints.
+
+**How it ran.**
+- **Where:** four runs in `sjc`, in the org `personal` (see the fixture's org rule above). Each run's `down` was verified, leaving no `sbfx-` app.
+- **The stack:**
+  - `<stack>-host` and `<stack>-workspaces` on their own custom network, and a probe app on the org's default network.
+  - The host runs core's cloud host, pool and 8791 router from this commit (`testing/fly-fixture-host.ts`). A loopback relay and an in-process owner approve it with canary keys only, and its only Fly secret is the workspaces-app deploy token.
+  - The pool made the workspace machines from the real workspace image, harness CLIs included.
+- **Probes** ran inside the machines through the Machines API `exec`, as root or as a workspace uid, with no WireGuard peer and no SSH.
+- **Fixture-only differences:**
+  - workspace machines are shared-cpu-1x with 1 GB;
+  - a control API on the host's loopback drives the runs.
+- **Run 1 had no stand-ins and found failures 1 and 2 below.** Later runs set `FLY_FIXTURE_STANDINS=1`, which stands in for both so the other rows can be judged:
+  - root inserts an ICMPv6 neighbor-discovery allowance into each workspace's live ruleset after boot;
+  - the host's pool reads machine events 50 at a time.
+- **Run 4 also gave `max_running` one extra slot** for failure 3's ghost machine.
+- **None of this is the product.** A row that passed only with a stand-in says so.
+
+| S2 check | On Fly | Evidence |
+|---|---|---|
+| 1 | pass | A to B on the custom 6PN: 67 sampled TCP ports and ICMP, as agent and as root, all closed. Still closed after A's root flushed A's rules (A's root then reached the host's 8791, so the drop is B's). Run with the ND allowance |
+| 2 | **FAIL** | Without the allowance, the workspace's control channel to the cloud host stalls about 2 minutes after boot (5 retransmits, send queue stuck), and so does any 8791 connection: failure 1. With it: only 8791 open on the host's address, only for uids `sideboard` and `egress`. MCP through the proxy with no bearer: 401, audited `mcp-refused`. B's machine token from A's address: 401, audited `router-refused` "source address is not this machine's" (the Docker run could not show this on macOS) |
+| 3 | pass | `_api.internal:4280` and `https://api.machines.dev` fail for agent, sideboard, egress and root, and the proxy refuses `api.machines.dev` for the agent (audited). Control: both answer (404) from the probe app |
+| 5 | pass | From the probe app on the org's default network: the host's and both workspaces' addresses, ports 22/80/443/8787/8791/9790, all time out; no ICMP reply; `<stack>-host.internal` does not resolve. Control: uid `sideboard` on a workspace reaches the host's 8791 |
+| 6 | pass | The workspaces-app deploy token: 403 listing `<stack>-host`'s machines, setting a secret on it, creating a machine in it, and listing the probe app. 200 on its own app |
+| 9 | **FAIL** | Without the allowance, queries from `sideboard` and `egress` to `fdaa::3` time out about 2 minutes after boot: failure 1. With it: as agent, only the stub answers (allowlisted name 127.10.0.1, random label NXDOMAIN, TXT refused), and `fdaa::3` over UDP and TCP and 1.1.1.1 are dropped. `sideboard` and `egress` resolve through `fdaa::3`, and 1.1.1.1 and 8.8.8.8 are dropped. A capture on `eth0` saw 0 frames carrying the agent's random label; control: 2 frames carrying a label `sideboard` sent to `fdaa::3`. Other private addresses are closed from every uid |
+| 13 | pass | Recovery destroyed A's machine and volume, made a new pair and re-cloned the branch (28–35 s to ready). The unpushed commit and file were gone, as §7 says. The old volume's and the new volume's snapshot lists were empty |
+| 15 | pass | With three machines running, Fly's events show each stop 153–221 ms after Lock. The Machines API listed none started 1.3 s after the runner called Lock. Needed run 4's extra slot (failure 3) |
+| 16 | pass | Every workspace volume reports `auto_backup_enabled: false` and `snapshot_retention: 1`. After two idle stops and wakes each, both volumes' snapshot lists are empty. On-demand retention is in §7 |
+| 17 | pass | `/.fly/api` is `600:root`; agent, sideboard and egress fail to connect, and the socket is absent in the services' mount namespace; the machine stays `started`. Control, on a plain machine: the socket is live (0755 by default, and 403 without a token even for root). After the supervisor's `chmod 0600`, root still gets an HTTP answer, uid 10002 gets `EACCES`, and inside the private namespace `ENOENT` |
+| 19 | pass | An impostor listener with another key on the host's address and 8791 for 30 s: 12 connections, each sent only a ClientHello (1,466 bytes), no handshake completed, 0 application bytes. The real router came back and every workspace reconnected |
+| 37 (Fly half) | not run | Not cheap. It needs `deploy --recover` against the relay's stored copy and a real old host volume, and the fixture has only a loopback relay |
+
+**Failures found on Fly.** Not fixed in this change; each needs its own fix, then a fixture run without stand-ins.
+1. **The workspace firewall drops IPv6 neighbor discovery** (`workspace/nftables.ts`).
+   - What breaks: the input chain accepts only loopback and established traffic, and the output chain drops anything without a matching uid. That covers the router's Neighbor Solicitations (ICMPv6 135 from `fe80::1`) and the kernel's own solicitations (135, and router solicitations, 133).
+   - The evidence, from one workspace at 208 s uptime: 36 `sb-in-drop … ICMPv6 TYPE=135`, 12 `sb-out-drop … TYPE=135` and 5 `TYPE=133`.
+   - Once the neighbor cache expires, the machine has no private network. The control channel stalls, so leases stop and the lease watchdog stops the machine. DNS to `fdaa::3` fails, so egress fails too.
+   - The Docker e2e could not see this: it runs on IPv4, and ARP never passes through `inet` tables.
+   - Fails checks 2 and 9; every real workspace on Fly.
+   - The likely fix is to accept ICMPv6 types 133–137 in both chains ahead of the drops, keeping echo dropped.
+2. **The pool cannot read Fly's machine events** (`fly/fly-http.ts` `machineEvents`).
+   - It asks for `?limit=1000`. Fly answers `400 invalid_argument: … Limit: value must be inside range (0, 50]`.
+   - Every metering pass therefore leaves every machine unreconciled. The host audits `usage-unreconciled` and then `lease-withheld` for each machine, and every workspace stops itself when its first lease grace ends, about 5 minutes after boot, whatever it is doing.
+   - Not one of the rows run here, but it defeats metering and leases on Fly: checks 23, 24, 26 and 30, and any turn longer than 5 minutes.
+   - The fix has to page: 50 is Fly's maximum, and `historyContinuous` needs events back to the last checkpoint.
+3. **A recovered machine keeps its slot** (`host/host-pool.ts`).
+   - `recreate` destroys the old machine and removes its registry row, but leaves its id in the pool's `states` map as `started`. Metering refreshes states only for registry rows, so the ghost counts against `max_running` until the pool restarts.
+   - On the fixture: `cap-refused {cap: max_running, running: 3, max: 3}` with two machines started.
+   - Affects recovery (check 13 followed by any wake or create) and the caps (checks 7, 22).
+
+**Also seen.**
+- An unprotected machine's `/.fly/api` is open to every uid (0755). The supervisor's `chmod 0600` and the services' namespace are what stop it.
+- Fly takes no snapshot of a volume no machine has mounted.
+
+**Cost.** Runs 2–4 counted 0.71 cents at Fly's list prices, from Fly's own machine events and volume lifetimes (`fly-fixture/cost.mjs`). Run 1's count read no events (the first version of the counter hit failure 2's limit) and ran about as long as run 3. The two one-minute socket probes add almost nothing. Total: about 1 cent; Fly's invoice is authoritative.
 
 ### S2c Fork to cloud (proposed 2026-12-14, after S2b; §20)
 
