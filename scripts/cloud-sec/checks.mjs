@@ -82,6 +82,12 @@ try {
   rmSync(report, { force: true });
 }
 
+// A failure the tables cannot show (an untagged test, a file that did not load) is named here.
+for (const file of results.testResults ?? []) {
+  if (file.status === 'failed' && !(file.assertionResults ?? []).some((t) => t.status === 'failed')) console.error(`FAILED FILE ${file.name.replace(`${ROOT}/`, '')}: ${String(file.message ?? '').slice(0, 300)}`);
+  for (const t of file.assertionResults ?? []) if (t.status === 'failed') console.error(`FAILED ${file.name.replace(`${ROOT}/`, '')} > ${t.fullName ?? t.title}: ${String(t.failureMessages?.[0] ?? '').split('\n')[0].slice(0, 300)}`);
+}
+
 const TAG_S1 = /\(checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
 const TAG_S2 = /\(S2 checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
 const TAG = S2 ? TAG_S2 : TAG_S1;
