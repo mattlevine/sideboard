@@ -1328,6 +1328,14 @@ What the S2 review changed:
   - When Fly reports `stopping`, or answers a start that way, the wake waits for `stopped` with Fly's `wait`, pinned to the machine's version (`instance_id`), then starts.
   - Retries back off from 250 ms, doubling, to at most 4 s, within the start timeout. Each is audited `start-retry`, and the wake keeps its slot reservation throughout.
   - Past the bound it audits `start-refused` with the reason, and the wake fails like any start: the reservation stays until a Fly read shows the state.
+- **A wake never starts a machine after Lock (review of #609).** The wake's gate (`wakeGate`) decides again right before every start, including after each wait and backoff. It refuses on:
+  - Lock or hold;
+  - the monthly budget stop;
+  - a `stopAll` (Lock, the budget) since the wake began, which is how Lock cancels pending wakes;
+  - a revoke of the machine's project, or of all projects, since then.
+  - A refused wake starts nothing and releases its reservation (`wake-cancelled`).
+  - If the start was already sent when Lock listed the machines, the wake checks again after it and stops the machine itself (`wake-raced-stopped`).
+  - A locked host stops writing its audit log moments after Lock, so the Lock-time entries may be missing; the machine's state is the evidence.
 - **A destroyed machine never counts again** (`MachineStates`, review of #609). A Fly answer in flight when the pool destroyed a machine, an events read, a list or a get, cannot set its state back. Fly never reuses a machine id.
 - **Usage in the ledger is bounded.** The ledger gets one checkpoint per finished run of a machine (`{m, at, ms, month}`), and one roll-up per month. Nothing is appended while nothing changes or a machine runs.
   - Measured (one machine, 8 h a day, 30 days): **30 entries, about 10 KB a month**, or about 0.5% of the relay's 2 MiB per-host cap.

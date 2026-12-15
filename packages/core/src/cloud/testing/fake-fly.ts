@@ -54,6 +54,8 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
   readonly holdEvents = new Map<string, Promise<void>>();
   /** Tests: machines whose event history is hidden (null) or has a gap. */
   readonly hideEvents = new Set<string>();
+  /** Tests: a start request reaches Fly only once this settles (Lock can list the machines meanwhile). */
+  readonly holdStart = new Map<string, Promise<void>>();
   /** Tests: a stopped machine stays `stopping` this long, refusing a start (412) as Fly does. */
   stopDelayMs = 0;
   /** Tests: every workspace machine create takes this long (concurrent creates overlap). */
@@ -152,6 +154,8 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
 
   async startMachine(app: string, id: string): Promise<void> {
     this.guard('startMachine', app, { id });
+    // Tests: the start request is in flight; Fly acts on it only once this settles.
+    await this.holdStart.get(id);
     const m = this.wsMachine(app, id);
     // As Fly does mid-transition: a machine still stopping cannot be started yet.
     if (m.state === 'stopping') throw new FlyHttpError(412, 'Fly POST start: 412 failed_precondition: machine is stopping');

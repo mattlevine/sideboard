@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createCloudWorkspace } from './client/client-flows.js';
+import { createCloudWorkspace, lockCloud } from './client/client-flows.js';
 import { FlyHttp } from './fly/fly-http.js';
 import { FLY_EVENTS_LIMIT } from './fly/fly-workspaces.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
-import { approveAsOwner } from './testing/flows.js';
+import { addPhone, approveAsOwner } from './testing/flows.js';
 import { startPool } from './testing/pool-stack.js';
 import { meteredMs } from './host/pool-meter.js';
+import { wakeGate } from './host/pool-start.js';
 import { ND_IN, ND_OUT, workspaceRuleset } from './workspace/nftables.js';
 
 /**
@@ -334,5 +335,109 @@ describe('4. a wake right after a stop waits out Fly’s stopping, keeping its s
     expect(stack.host.store.audit().filter((e) => e.event === 'start-retry').length).toBeGreaterThan(1);
     // Like any failed start: the reservation stays until a Fly read decides.
     expect(p.pool.runningIds().has(machineId)).toBe(true);
+  });
+});
+
+describe('5. a wake never starts a machine after Lock or the budget stop (review of #609)', () => {
+  let stack: CloudStack | undefined;
+  let close: (() => Promise<void>) | undefined;
+  afterEach(async () => {
+    await close?.();
+    await stack?.close();
+    stack = undefined;
+    close = undefined;
+  });
+
+  async function waitingWake(clock?: () => number) {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack, []);
+    const phone = await addPhone(stack, mac);
+    const p = await startPool(stack, { limits: { maxRunning: 2 }, ...(clock ? { now: clock } : {}) });
+    close = () => p.close();
+    const made = await createCloudWorkspace(mac, spec());
+    const workspaceId = made.workspaceId!;
+    const machineId = stack.host.machines.byWorkspace(workspaceId)!.machineId;
+    const audits = (event: string) => stack!.host.store.audit().filter((e) => e.event === event);
+    return { p, stack, phone, workspaceId, machineId, audits };
+  }
+
+  /** Stop the machine with Fly holding it in `stopping`, and start a wake that waits on it. */
+  async function wakeOnStopping(w: Awaited<ReturnType<typeof waitingWake>>) {
+    w.p.fly.stopDelayMs = 800;
+    expect(await w.p.pool.stop(w.workspaceId, 'idle')).toBe(true);
+    const waking = w.p.pool.wake(w.workspaceId);
+    await until(() => w.audits('start-retry').length > 0, 5000, 'the wake is waiting on stopping');
+    return { waking }; // not the promise itself: an async function would wait on it
+  }
+
+  const settled = async (w: Awaited<ReturnType<typeof waitingWake>>) => {
+    // Past Fly's stop, and past any start the wake could still have sent.
+    await new Promise((r) => setTimeout(r, 1500));
+    return (await w.p.fly.getMachine(w.p.app, w.machineId))!.state;
+  };
+
+  it('Lock while the wake waits on `stopping`: the wake is cancelled and the machine stays stopped', async () => {
+    const w = await waitingWake();
+    const { waking } = await wakeOnStopping(w);
+    const startsBefore = w.p.fly.calls.filter((c) => c.method === 'startMachine').length;
+    const locked = await lockCloud(w.phone);
+    expect(locked.hostConfirmed).toBe(true);
+    expect(await waking).toBe(false);
+    expect(await settled(w)).toBe('stopped');
+    // No start went to Fly after Lock. (A locked host stops writing its audit log moments later, by design.)
+    expect(w.p.fly.calls.filter((c) => c.method === 'startMachine').length).toBe(startsBefore);
+    expect(w.p.pool.runningIds().has(w.machineId)).toBe(false);
+  });
+
+  it('the budget stop while the wake waits on `stopping`: the wake is cancelled and the machine stays stopped', async () => {
+    let now = Date.UTC(2026, 11, 10, 12);
+    const w = await waitingWake(() => now);
+    now += 60 * 60_000;
+    const { waking } = await wakeOnStopping(w);
+    await new Promise((r) => setTimeout(r, 50));
+    // An hour on Fly's clock against a 30-minute budget: the metering pass stops everything.
+    w.p.pool.limits.maxMachineHours = 0.5;
+    await w.p.pool.meter();
+    expect(w.audits('budget-stop')).toHaveLength(1);
+    expect(await waking).toBe(false);
+    expect(await settled(w)).toBe('stopped');
+    expect(w.audits('wake-cancelled').map((e) => e.data.reason)).toEqual(['the monthly machine-hour budget is reached']);
+  });
+
+  it('the gate also refuses in hold, and after a revoke of the machine’s project (or of all), not of another', async () => {
+    const w = await waitingWake();
+    const row = w.stack.host.machines.byWorkspace(w.workspaceId)!;
+    const gate = wakeGate(w.p.pool, row);
+    expect(gate()).toBeNull();
+    w.stack.host.hold = true;
+    expect(gate()).toBe('the cloud host is in hold');
+    w.stack.host.hold = false;
+    w.p.workspaces.onRevoked([{ project: '/other', name: 'K' }]);
+    expect(gate()).toBeNull();
+    w.p.workspaces.onRevoked([{ project: row.project, name: 'K' }]);
+    expect(gate()).toBe('a key this project uses was revoked while this wake waited');
+    const allGate = wakeGate(w.p.pool, row);
+    w.p.workspaces.onRevoked([{ project: '', name: 'MCP' }]);
+    expect(allGate()).toBe('a key this project uses was revoked while this wake waited');
+  });
+
+  it('a start already sent when Lock lists the machines: the wake stops the machine again itself', async () => {
+    const w = await waitingWake();
+    expect(await w.p.pool.stop(w.workspaceId, 'idle')).toBe(true);
+    let send!: () => void;
+    w.p.fly.holdStart.set(w.machineId, new Promise<void>((r) => (send = r)));
+    const waking = w.p.pool.wake(w.workspaceId);
+    await until(() => w.p.fly.calls.some((c) => c.method === 'startMachine'), 5000, 'the start went out');
+    // Lock lists the machines while Fly has not acted on the start yet: this one is still stopped there.
+    expect((await lockCloud(w.phone)).hostConfirmed).toBe(true);
+    await until(() => w.audits('machines-stopped').length > 0, 5000, 'Lock stopped what was running');
+    const stopsBefore = w.p.fly.calls.filter((c) => c.method === 'stopMachine').length;
+    send();
+    expect(await waking).toBe(false);
+    expect(await settled(w)).toBe('stopped');
+    // The late start landed, and the wake stopped the machine again itself.
+    const after = w.p.fly.calls.slice(w.p.fly.calls.findIndex((c) => c.method === 'startMachine'));
+    expect(after.filter((c) => c.method === 'stopMachine').length).toBeGreaterThan(0);
+    expect(w.p.fly.calls.filter((c) => c.method === 'stopMachine').length).toBeGreaterThan(stopsBefore);
   });
 });

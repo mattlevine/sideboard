@@ -6,7 +6,7 @@ import { FlyHttpError } from '../fly/fly-http.js';
 import { FLY_EVENTS_LIMIT, isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
 import { createOnce, type CreateResult } from './pool-create.js';
-import { startWhenStopped } from './pool-start.js';
+import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
 import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
@@ -60,7 +60,7 @@ type Reservation = PersistedReservation;
 const HOUR = 60 * 60 * 1000;
 const RUNNING: FlyMachineState[] = ['started', 'starting'];
 
-function monthStart(now: number): number {
+export function monthStart(now: number): number {
   const d = new Date(now);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
 }
@@ -68,11 +68,14 @@ function monthStart(now: number): number {
 export { startedMs };
 
 export class WorkspacePoolManager {
-  private readonly reservations = new Map<string, Reservation>();
-  private readonly states = new MachineStates();
+  readonly reservations = new Map<string, Reservation>();
+  readonly states = new MachineStates();
+  /** Bumped by `stopAll` (Lock, the budget), and per project by a revoke: a wake begun before either does not start (pool-start.ts). */
+  stopEpoch = 0;
+  readonly revokes = new Map<string, number>();
   private readonly usageMs = new Map<string, number>();
   private unreconciled = new Set<string>();
-  private budgetStopped: number | null = null;
+  budgetStopped: number | null = null;
   private warned80: number | null = null;
   private tick: NodeJS.Timeout | null = null;
   /** False until a Fly read and a metering pass have reconciled this pool after its start (§2.4): nothing is admitted, no lease renewed. */
@@ -98,6 +101,7 @@ export class WorkspacePoolManager {
     for (const r of saved.reservations) this.reservations.set(r.key, { ...r, unknown: true });
     workspaces.deps.wake = (id) => this.wake(id);
     workspaces.deps.stopAll = (reason) => this.stopAll(reason);
+    workspaces.deps.revoked = (projects) => projects.forEach((p) => this.revokes.set(p, (this.revokes.get(p) ?? 0) + 1));
     workspaces.deps.mayRenewLease = (machineId) => this.mayRenewLease(machineId);
     workspaces.deps.recordTaintMetadata = (row) => this.recordTaintMetadata(row);
     workspaces.hostOps = (kind, op, ctx) => this.hostOp(kind, op, ctx);
@@ -166,7 +170,7 @@ export class WorkspacePoolManager {
   }
 
   /** One synchronous step: decide, and reserve. Nothing awaits between the count and the reservation. */
-  private admitStart(row: WorkspaceRow): { ok: true } | { ok: false; reason: string } {
+  admitStart(row: WorkspaceRow): { ok: true } | { ok: false; reason: string } {
     const machineId = row.machineId!;
     if (this.host.locked) return { ok: false, reason: 'locked' };
     if (!this.ready) return { ok: false, reason: 'your cloud host is reconciling with Fly; try again in a moment' };
@@ -240,29 +244,11 @@ export class WorkspacePoolManager {
 
   // ── Wake and stop (§7) ───────────────────────────────────────────────────
 
-  async wake(workspaceId: string): Promise<boolean> {
-    const row = this.host.machines.byWorkspace(workspaceId);
-    if (!row?.machineId || row.state === 'archived' || row.state === 'quarantined') return false;
-    if (this.host.router.control(row.machineId) && this.states.get(row.machineId) !== 'stopped') return true;
-    const admitted = this.admitStart(row);
-    if (!admitted.ok) return false;
-    try {
-      await startWhenStopped(this, workspaceId, row.machineId, this.opts.startTimeoutS ?? 60);
-      this.states.set(row.machineId, 'starting');
-      await this.fly.waitMachine(this.config.app, row.machineId, 'started', this.opts.startTimeoutS ?? 60);
-    } catch (err) {
-      // Ambiguous: the reservation stays until a read shows the machine's state.
-      const r = this.reservations.get(row.machineId);
-      if (r) r.unknown = true;
-      this.host.audit('start-unknown', { workspace: workspaceId, machine: row.machineId, error: (err as Error).message.slice(0, 120) });
-      return false;
-    }
-    this.states.set(row.machineId, 'started');
-    this.release(row.machineId);
-    this.host.machines.update(workspaceId, { state: 'starting' });
-    this.host.audit('machine-started', { workspace: workspaceId, machine: row.machineId });
-    return this.workspaces.waitReady(workspaceId, this.opts.readyTimeoutMs ?? 60_000);
+  /** Start a stopped machine (pool-start.ts): admitted, gated again before every start, and stopped again if Lock raced it. */
+  wake(workspaceId: string): Promise<boolean> {
+    return wakeOf(this, workspaceId);
   }
+
 
   async stop(workspaceId: string, reason: string, mode: 'stop' | 'suspend' = 'stop'): Promise<boolean> {
     // §2.5 condition 3 and §7: never suspend in preview, and never a tainted volume.
@@ -285,6 +271,7 @@ export class WorkspacePoolManager {
 
   /** Lock and the budget: every running machine, at once. Returns how many were stopped. */
   async stopAll(reason: string): Promise<number> {
+    this.stopEpoch++; // before the list: a wake waiting now never starts, and one that raced in stops itself
     const machines = await this.fly.listMachines(this.config.app).catch(() => []);
     const running = machines.filter((m) => RUNNING.includes(m.state) && m.metadata[LABELS.stack] === this.config.stack);
     const stopped: string[] = [];
