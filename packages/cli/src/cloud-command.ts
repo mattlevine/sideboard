@@ -1,0 +1,141 @@
+import { execFileSync } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import type { Command } from 'commander';
+import {
+  cloudDeploy,
+  cloudDestroy,
+  cloudInit,
+  cloudPlan,
+  cloudRotateVaultKey,
+  cloudStatus,
+  FlyHttp,
+  loadAppSettings,
+  remoteAccountHttpOrigin,
+  remoteRelayUrl,
+  resolveCloudHostImage,
+  type CloudCliDeps,
+} from '@sideboard-ai/core';
+import { CLI_VERSION } from './version.js';
+
+/**
+ * `sideboard cloud` (docs/system/self-hosted-cloud.md §9.1): the self-hosted
+ * cloud host on Fly. The stack uses this Mac's relay and its signed-in account
+ * (Settings → Remote). Fly calls use the person's own token: FLY_API_TOKEN, or
+ * `fly auth token`. `deploy`, `rotate` and `destroy` are human-only: they run
+ * only from a terminal, never from an agent or a tool.
+ */
+
+function flyToken(): string {
+  const fromEnv = process.env.FLY_API_TOKEN?.trim();
+  if (fromEnv) return fromEnv;
+  for (const bin of ['fly', 'flyctl']) {
+    try {
+      const out = execFileSync(bin, ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).trim();
+      if (out) return out.split('\n').pop()!.trim();
+    } catch {
+      // try the next name
+    }
+  }
+  throw new Error('No Fly token. Run `fly auth login`, or set FLY_API_TOKEN for this command.');
+}
+
+function deps(): CloudCliDeps {
+  const integrations = loadAppSettings().integrations;
+  const relayUrl = remoteRelayUrl(integrations.remoteRelayUrl);
+  return {
+    fly: new FlyHttp(flyToken()),
+    relay: { origin: remoteAccountHttpOrigin(relayUrl), relayUrl, accountToken: integrations.remoteAccountToken?.trim() ?? '' },
+    resolveImage: (release) => resolveCloudHostImage(release),
+    out: (line) => console.log(line),
+  };
+}
+
+function humanOnly(name: string): void {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new Error(`sideboard cloud ${name} is human-only: run it yourself in a terminal.`);
+  }
+}
+
+function ask(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => rl.question(question, (answer) => {
+    rl.close();
+    resolve(answer.trim());
+  }));
+}
+
+function run(fn: () => Promise<unknown>): () => Promise<void> {
+  return async () => {
+    try {
+      await fn();
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+  };
+}
+
+export function registerCloudCommand(program: Command): void {
+  const cloud = program.command('cloud').description('Your self-hosted cloud host on Fly (preview)');
+  cloud
+    .command('init')
+    .description('Write ~/.sideboard/cloud/stack.toml and print the plan and estimate')
+    .requiredOption('--name <name>', 'stack name: <name>-host on network <name>-cloud')
+    .requiredOption('--org <slug>', 'Fly org (a dedicated org for the stack is recommended)')
+    .option('--region <region>', 'Fly region', 'sjc')
+    .option('--release <version>', 'Sideboard release for the cloud host image')
+    .action((opts: { name: string; org: string; region: string; release?: string }) =>
+      run(() => cloudInit(deps(), { name: opts.name, org: opts.org, region: opts.region, release: opts.release ?? CLI_VERSION }))(),
+    );
+  cloud.command('plan').description('Desired against actual; changes nothing').action(run(() => cloudPlan(deps())));
+  cloud
+    .command('deploy')
+    .description('Create or converge the cloud host, then approve it on this Mac (human-only)')
+    .option('--re-pair', 'replace the one-time owner secret (only before the first approval)')
+    .action((opts: { rePair?: boolean }) =>
+      run(async () => {
+        humanOnly('deploy');
+        await cloudDeploy(deps(), { rePair: Boolean(opts.rePair) });
+      })(),
+    );
+  cloud
+    .command('status')
+    .description('Health, the pairing code re-read through Fly exec, relay state; finishes an interrupted approval')
+    .option('--json', 'print JSON')
+    .action((opts: { json?: boolean }) =>
+      run(async () => {
+        const s = await cloudStatus(deps());
+        if (opts.json) {
+          console.log(JSON.stringify(s, null, 2));
+          return;
+        }
+        console.log(`${s.app}: ${s.machine ? s.machine.state : 'no machine'} · release ${s.release}`);
+        if (s.code) console.log(`Code ${s.code}${s.keyMatches === false ? ' (does NOT match the key this Mac pinned)' : ''}`);
+        if (s.relay) console.log(`Relay: ${s.relay.online ? 'online' : 'offline'}, ${s.relay.ownerBound ? 'approved' : 'waiting for approval'}`);
+        console.log(`Owner secret: ${s.ownerSecret}`);
+        for (const p of s.problems) console.log(`Problem: ${p}`);
+        if (s.problems.length > 0) process.exitCode = 2;
+      })(),
+    );
+  cloud
+    .command('rotate <what>')
+    .description('rotate vault-key: re-encrypt the vault and drop the old key from Fly (human-only)')
+    .action((what: string) =>
+      run(async () => {
+        humanOnly('rotate');
+        if (what !== 'vault-key') throw new Error('Only `rotate vault-key` is available (fly-token comes with workspaces).');
+        await cloudRotateVaultKey(deps());
+      })(),
+    );
+  cloud
+    .command('destroy')
+    .description('Forget the cloud host on the relay and delete its Fly app (human-only, typed confirmation)')
+    .action(
+      run(async () => {
+        humanOnly('destroy');
+        const d = deps();
+        const answer = await ask('Type the stack name to destroy it: ');
+        await cloudDestroy(d, answer);
+      }),
+    );
+}

@@ -24,7 +24,8 @@ export type OwnerSecretState = 'set' | 'consumed';
 export type MacCloudState = {
   v: 1;
   name?: string;
-  relay?: { deviceId: string; relayUrl: string; origin: string };
+  /** `enrollExpiresAt`: until then the host may still spend its enrollment token, so `deploy` must not renew it. */
+  relay?: { deviceId: string; relayUrl: string; origin: string; enrollExpiresAt?: number };
   /** The cloud host's identity key, read by `deploy` / `status` through Fly exec. */
   execKey?: string;
   /** Present only between `deploy` and the owner commit. */
@@ -32,6 +33,12 @@ export type MacCloudState = {
   ownerSecretState?: OwnerSecretState;
   /** The commit point: this Mac's owner-bound entry and when the relay acknowledged it. */
   ownerBound?: { entryId: string; relayAckAt: number };
+  /**
+   * When the desktop finished the whole approval (bind, attest, the one push).
+   * The CLI restarts the host to drop the secret only after this, so it never
+   * cuts the approval short; or, if the desktop died mid-way, a while after the commit.
+   */
+  approvedAt?: number;
   /** Resource ids, release, digests: written by the CLI (S1c). */
   stack?: Record<string, unknown>;
   client: Omit<CloudClientState, 'device'>;

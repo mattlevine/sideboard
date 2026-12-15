@@ -110,6 +110,7 @@ const api: IpcApi = {
   removeCloudClient: (publicKey) => ipcRenderer.invoke('removeCloudClient', publicKey),
   listCloudSecrets: () => ipcRenderer.invoke('listCloudSecrets'),
   revokeCloudSecret: (id, version) => ipcRenderer.invoke('revokeCloudSecret', id, version),
+  getCloudStack: () => ipcRenderer.invoke('getCloudStack'),
   setSlackListen: (opts) => ipcRenderer.invoke('setSlackListen', opts),
   getCaffeinateHold: () => ipcRenderer.invoke('getCaffeinateHold'),
   onCaffeinateHoldChanged: (listener) => listen('caffeinate-hold:changed', listener),

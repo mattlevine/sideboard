@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, fsyncSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { openJsonWithKey, sealJsonWithKey } from '../../store/secure-file.js';
 import { generateSigningKeyPair, publicKeyFor, type SigningKeyPair } from '../keys.js';
 import { parseLogEntry, type LogEntry } from '../revocation-log.js';
@@ -64,12 +65,22 @@ export function parseVaultKey(raw: string | undefined): Buffer {
   throw new Error('SIDEBOARD_CLOUD_VAULT_KEY must be 32 bytes (64 hex characters or base64).');
 }
 
+/** A short, non-secret id for a vault key (`rotate vault-key` checks it through exec). */
+export function vaultKeyId(key: Buffer): string {
+  return createHash('sha256').update('sideboard-cloud/v1/vault-key-id\0').update(key).digest('hex').slice(0, 16);
+}
+
+const SEALED_FILES = ['identity.key', 'relay.key', 'relay-pending.key', 'vault.json'] as const;
+
 export class CloudHostStore {
+  private vaultKey: Buffer;
+
   constructor(
     readonly dir: string,
-    private readonly vaultKey: Buffer,
+    vaultKey: Buffer,
   ) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    this.vaultKey = vaultKey;
     this.auditRepairs = this.repairAudit();
   }
 
@@ -92,6 +103,42 @@ export class CloudHostStore {
       notes.push(`spine-rows:${missing[0]!.seq}-${missing[missing.length - 1]!.seq}`);
     }
     return notes;
+  }
+
+  /**
+   * `sideboard cloud rotate vault-key` (§6.3, §7). Vault keys carry a
+   * generation (`SIDEBOARD_CLOUD_VAULT_KEY` is 0, `…_KEY_<n>` is n); this store
+   * uses the highest. Any sealed file still under an older key present in env
+   * is re-encrypted with it, so a rotation interrupted at any point finishes on
+   * the next boot. A file no present key opens is a stop, never a silent loss.
+   */
+  adoptOlderKeys(older: Buffer[]): void {
+    for (const name of SEALED_FILES) {
+      const file = this.path(name);
+      if (!existsSync(file)) continue;
+      const text = readFileSync(file, 'utf8');
+      try {
+        openJsonWithKey(text, this.vaultKey);
+        continue;
+      } catch {
+        // Not under the current key.
+      }
+      const key = older.find((k) => {
+        try {
+          openJsonWithKey(text, k);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (!key) throw new Error(`${name} opens with no vault key this host has. Not starting.`);
+      writeAtomic(file, sealJsonWithKey(openJsonWithKey(text, key), this.vaultKey));
+    }
+  }
+
+  /** `<generation>:<id>`: what `rotate vault-key` checks through exec. Neither part is secret. */
+  publishKeyId(generation: number): void {
+    writeAtomic(this.path('vault-key-id'), `${generation}:${vaultKeyId(this.vaultKey)}\n`);
   }
 
   private path(name: string): string {

@@ -264,6 +264,8 @@ if (!app.isPackaged && !process.env.SIDEBOARD_APP_DATA?.trim()) {
     ? join(worktreeRoot, '.sideboard', 'dev-app-data')
     : join(app.getPath('appData'), 'sideboard-dev');
 }
+// Same for the cloud client's state: a dev build never reads the person's ~/.sideboard/cloud.
+if (!app.isPackaged && !process.env.SIDEBOARD_CLOUD_DIR?.trim()) process.env.SIDEBOARD_CLOUD_DIR = join(process.env.SIDEBOARD_APP_DATA!, 'cloud');
 
 let mainWindow: BrowserWindow | null = null;
 installDeepLinks(() => (showMainWindow(), mainWindow));

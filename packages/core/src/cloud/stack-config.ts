@@ -1,0 +1,182 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parse as parseToml } from 'smol-toml';
+import { macCloudDir } from './mac-state.js';
+
+/**
+ * `~/.sideboard/cloud/stack.toml` (docs/system/self-hosted-cloud.md §9.2).
+ * Secrets are never in this file. Preview rules are enforced here so neither
+ * the CLI nor Settings can write a stack the preview does not allow:
+ * `egress = "full"` and `idle_mode = "suspend"` are refused until S4.
+ */
+
+export type StackConfig = {
+  schema: 1;
+  name: string;
+  release: string;
+  provider: 'fly';
+  fly: { org: string; region: string; tokenExpiry: string };
+  host: { size: 'xs' | 's' };
+  workspaces: {
+    size: 'medium' | 'large';
+    volumeGb: number;
+    idleStop: string;
+    idleMode: 'stop';
+    archiveAfter: string;
+    egress: 'allowlist';
+    egressAllow: string[];
+  };
+  limits: {
+    maxRunning: number;
+    maxMachines: number;
+    sizes: string[];
+    maxMachineHours: number;
+    maxCreatesPerHour: number;
+  };
+};
+
+export const STACK_NAME_RE = /^[a-z][a-z0-9-]{1,20}[a-z0-9]$/;
+
+/** Fly guest sizes the stack names map to. */
+export const HOST_SIZES = { xs: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, s: { cpuKind: 'shared', cpus: 1, memoryMb: 512 } } as const;
+
+export function stackConfigPath(dir = macCloudDir()): string {
+  return join(dir, 'stack.toml');
+}
+
+export function defaultStackConfig(input: { name: string; release: string; org: string; region?: string }): StackConfig {
+  return {
+    schema: 1,
+    name: input.name,
+    release: input.release,
+    provider: 'fly',
+    fly: { org: input.org, region: input.region ?? 'sjc', tokenExpiry: '2160h' },
+    host: { size: 'xs' },
+    workspaces: { size: 'large', volumeGb: 10, idleStop: '15m', idleMode: 'stop', archiveAfter: '14d', egress: 'allowlist', egressAllow: [] },
+    limits: { maxRunning: 3, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6 },
+  };
+}
+
+function fail(message: string): never {
+  throw new Error(`stack.toml: ${message}`);
+}
+
+function section(raw: Record<string, unknown>, key: string): Record<string, unknown> {
+  const value = raw[key];
+  if (value === undefined) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`[${key}] must be a table`);
+  return value as Record<string, unknown>;
+}
+
+function str(t: Record<string, unknown>, key: string, fallback: string): string {
+  const v = t[key];
+  if (v === undefined) return fallback;
+  if (typeof v !== 'string' || !v.trim()) fail(`${key} must be a string`);
+  return v.trim();
+}
+
+function num(t: Record<string, unknown>, key: string, fallback: number, min: number, max: number): number {
+  const v = t[key];
+  if (v === undefined) return fallback;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) fail(`${key} must be an integer from ${min} to ${max}`);
+  return v;
+}
+
+export function parseStackConfig(text: string): StackConfig {
+  let raw: Record<string, unknown>;
+  try {
+    raw = parseToml(text) as Record<string, unknown>;
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err));
+  }
+  if (raw.schema !== undefined && raw.schema !== 1) fail('this CLI reads schema 1');
+  const name = str(raw, 'name', '');
+  if (!STACK_NAME_RE.test(name)) fail('name must be 3–22 lowercase letters, digits or dashes, starting with a letter');
+  const release = str(raw, 'release', '');
+  if (!/^\d+\.\d+\.\d+$/.test(release)) fail('release must be a Sideboard version like 0.1.392');
+  if (str(raw, 'provider', 'fly') !== 'fly') fail('provider must be "fly" (the only provider so far)');
+  const fly = section(raw, 'fly');
+  const host = section(raw, 'host');
+  const ws = section(raw, 'workspaces');
+  const limits = section(raw, 'limits');
+  const base = defaultStackConfig({ name, release, org: str(fly, 'org', ''), region: str(fly, 'region', 'sjc') });
+  if (!base.fly.org) fail('[fly] org is required');
+  const hostSize = str(host, 'size', 'xs');
+  if (hostSize !== 'xs' && hostSize !== 's') fail('[host] size must be "xs" or "s"');
+  const wsSize = str(ws, 'size', 'large');
+  if (wsSize !== 'medium' && wsSize !== 'large') fail('[workspaces] size must be "medium" or "large"');
+  const idleMode = str(ws, 'idle_mode', 'stop');
+  if (idleMode !== 'stop') fail('[workspaces] idle_mode "suspend" is not available in the preview (it needs S4 and an untainted volume)');
+  const egress = str(ws, 'egress', 'allowlist');
+  if (egress !== 'allowlist') fail(`[workspaces] egress "${egress}" is not available in the preview; only "allowlist" until S4`);
+  const allow = ws.egress_allow ?? [];
+  if (!Array.isArray(allow) || !allow.every((h) => typeof h === 'string' && /^[a-z0-9.-]+$/i.test(h))) fail('[workspaces] egress_allow must be a list of host names');
+  const sizes = limits.sizes ?? base.limits.sizes;
+  if (!Array.isArray(sizes) || !sizes.every((s) => s === 'medium' || s === 'large')) fail('[limits] sizes may list only "medium" and "large"');
+  return {
+    ...base,
+    fly: { ...base.fly, tokenExpiry: str(fly, 'token_expiry', '2160h') },
+    host: { size: hostSize },
+    workspaces: {
+      size: wsSize,
+      volumeGb: num(ws, 'volume_gb', 10, 1, 500),
+      idleStop: str(ws, 'idle_stop', '15m'),
+      idleMode: 'stop',
+      archiveAfter: str(ws, 'archive_after', '14d'),
+      egress: 'allowlist',
+      egressAllow: allow as string[],
+    },
+    limits: {
+      maxRunning: num(limits, 'max_running', 3, 1, 20),
+      maxMachines: num(limits, 'max_machines', 10, 1, 50),
+      sizes: sizes as string[],
+      maxMachineHours: num(limits, 'max_machine_hours', 300, 1, 5000),
+      maxCreatesPerHour: num(limits, 'max_creates_per_hour', 6, 1, 60),
+    },
+  };
+}
+
+export function formatStackConfig(c: StackConfig): string {
+  const list = (items: string[]) => `[${items.map((i) => JSON.stringify(i)).join(', ')}]`;
+  return `# ~/.sideboard/cloud/stack.toml (docs/system/self-hosted-cloud.md §9.2). No secrets here.
+schema   = 1
+name     = ${JSON.stringify(c.name)}
+release  = ${JSON.stringify(c.release)}
+provider = "fly"
+# The relay is not configured here: the stack uses this Mac's relay (Settings → Remote).
+
+[fly]
+org    = ${JSON.stringify(c.fly.org)}
+region = ${JSON.stringify(c.fly.region)}
+token_expiry = ${JSON.stringify(c.fly.tokenExpiry)}
+
+[host]
+size = ${JSON.stringify(c.host.size)}
+
+[workspaces]
+size          = ${JSON.stringify(c.workspaces.size)}
+volume_gb     = ${c.workspaces.volumeGb}
+idle_stop     = ${JSON.stringify(c.workspaces.idleStop)}
+idle_mode     = "stop"
+archive_after = ${JSON.stringify(c.workspaces.archiveAfter)}
+egress        = "allowlist"
+egress_allow  = ${list(c.workspaces.egressAllow)}
+
+[limits]
+max_running          = ${c.limits.maxRunning}
+max_machines         = ${c.limits.maxMachines}
+sizes                = ${list(c.limits.sizes)}
+max_machine_hours    = ${c.limits.maxMachineHours}
+max_creates_per_hour = ${c.limits.maxCreatesPerHour}
+`;
+}
+
+export function readStackConfig(dir = macCloudDir()): StackConfig | null {
+  const path = stackConfigPath(dir);
+  return existsSync(path) ? parseStackConfig(readFileSync(path, 'utf8')) : null;
+}
+
+export function writeStackConfig(config: StackConfig, dir = macCloudDir()): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(stackConfigPath(dir), formatStackConfig(config), { mode: 0o600 });
+}

@@ -1,0 +1,213 @@
+import { randomBytes } from 'node:crypto';
+import { forgetRemoteCloudHost, listRemoteCloudHosts } from '../../relay/cloud-http.js';
+import { pairingCode } from '../keys.js';
+import { readMacCloudState, updateMacCloudState, type MacCloudState } from '../mac-state.js';
+import { vaultKeyId } from '../host/host-store.js';
+import { defaultStackConfig, readStackConfig, writeStackConfig, type StackConfig } from '../stack-config.js';
+import { hostAppName, stackNetworkName, STACK_LABEL } from '../fly/fly-api.js';
+import { checkRelay, finishBootstrap, hostMachine, isVaultKeyName, OWNER_SECRET_ENV, readIdentityKey, requireConfig, restartWithPending, VAULT_KEY_ENV, type CloudCliDeps } from './deploy.js';
+
+/**
+ * `sideboard cloud init | plan | status | destroy | rotate vault-key`
+ * (docs/system/self-hosted-cloud.md §9.1). `deploy`, `rotate` and `destroy`
+ * are human-only: the CLI wiring refuses them without a TTY.
+ */
+
+export const HOST_MONTHLY_USD = 2.34;
+
+export async function init(
+  deps: CloudCliDeps,
+  input: { name: string; org: string; region?: string; release: string },
+): Promise<StackConfig> {
+  await checkRelay(deps);
+  const who = await deps.fly.whoami();
+  if (!who.orgs.includes(input.org)) throw new Error(`Your Fly token cannot use org "${input.org}". Orgs: ${who.orgs.join(', ')}`);
+  if (input.org === 'personal') {
+    // T3d: a deploy token can manage the org's WireGuard tunnels. A dedicated org holds only the stack.
+    deps.out('Warning: "personal" is a shared org. A stolen host token might reach its WireGuard network (T3d). A dedicated Fly org for the stack is recommended.');
+  }
+  const config = defaultStackConfig(input);
+  writeStackConfig(config, deps.dir);
+  deps.out(`Wrote ~/.sideboard/cloud/stack.toml for ${input.name}.`);
+  await plan(deps);
+  return config;
+}
+
+export type PlanRow = { step: string; done: boolean };
+
+export async function plan(deps: CloudCliDeps): Promise<PlanRow[]> {
+  const config = requireConfig(deps);
+  const app = hostAppName(config.name);
+  const exists = await deps.fly.getApp(app);
+  const state = readMacCloudState(deps.dir);
+  const secrets = exists ? await deps.fly.listSecrets(app) : [];
+  const volumes = exists ? await deps.fly.listVolumes(app) : [];
+  const machine = exists ? await hostMachine(deps, config) : null;
+  const rows: PlanRow[] = [
+    { step: `App ${app} on network ${stackNetworkName(config.name)}`, done: Boolean(exists) },
+    { step: 'Relay enrollment (cloud device)', done: Boolean(state.relay?.deviceId) },
+    { step: 'Vault key (Fly secret)', done: secrets.some(isVaultKeyName) },
+    { step: 'Volume host_data (1 GB, no scheduled snapshots)', done: volumes.some((v) => v.name === 'host_data') },
+    { step: `Cloud host machine (${config.host.size}, release ${config.release}, no public port)`, done: Boolean(machine) },
+    { step: 'Approved from this Mac', done: Boolean(state.ownerBound) },
+  ];
+  for (const row of rows) deps.out(`${row.done ? '✓' : '·'} ${row.step}`);
+  deps.out(`Estimate: $${HOST_MONTHLY_USD.toFixed(2)} a month for the cloud host (shared-cpu-1x 256 MB and its volume).`);
+  return rows;
+}
+
+export type CloudStatus = {
+  name: string;
+  release: string;
+  app: string;
+  machine: { id: string; state: string; image: string } | null;
+  publicIps: string[];
+  relay: { deviceId: string; online: boolean; ownerBound: boolean } | null;
+  code: string | null;
+  keyMatches: boolean | null;
+  ownerSecret: 'set' | 'consumed' | 'none';
+  vaultKeyId: string | null;
+  problems: string[];
+};
+
+/** Health and pairing, from Fly and the relay. Also finishes an interrupted bootstrap (§2.3). */
+export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
+  const config = requireConfig(deps);
+  const app = hostAppName(config.name);
+  const problems: string[] = [];
+  const machine = (await deps.fly.getApp(app)) ? await hostMachine(deps, config) : null;
+  const ips = machine ? await deps.fly.listIps(app) : [];
+  const publicIps = ips.filter((ip) => !/private/i.test(ip.type)).map((ip) => ip.address);
+  if (publicIps.length > 0) problems.push(`${app} has public IPs (${publicIps.join(', ')}); the cloud host must have none.`);
+  let code: string | null = null;
+  let keyMatches: boolean | null = null;
+  let keyId: string | null = null;
+  const before = readMacCloudState(deps.dir);
+  if (machine && machine.state !== 'started') {
+    // Exec needs a running machine (Fly answers 412): report the state instead of failing.
+    problems.push(`The cloud host machine is ${machine.state}. Its identity key can be read once it is started again.`);
+  } else if (machine) {
+    try {
+      const key = await readIdentityKey(deps, app, machine.id, 3);
+      code = pairingCode(key);
+      keyMatches = before.execKey ? before.execKey === key : null;
+      if (keyMatches === false) problems.push(`The identity key read through Fly exec (${code}) is not the one this Mac pinned (${pairingCode(before.execKey!)}).`);
+      const id = await deps.fly.exec(app, machine.id, ['cat', '/data/vault-key-id']);
+      keyId = id.exitCode === 0 ? id.stdout.trim() : null;
+    } catch (err) {
+      if ((err as { status?: unknown }).status !== 412) throw err;
+      problems.push('The cloud host machine is restarting (Fly exec answered 412). Run sideboard cloud status again in a moment.');
+    }
+  }
+  let relay: CloudStatus['relay'] = null;
+  if (before.relay?.deviceId) {
+    const rows = await listRemoteCloudHosts({ accountToken: deps.relay.accountToken, origin: deps.relay.origin, fetchImpl: deps.relay.fetchImpl });
+    const row = rows.find((r) => r.deviceId === before.relay!.deviceId);
+    relay = row ? { deviceId: row.deviceId, online: row.online, ownerBound: row.ownerBound } : null;
+    if (!row) problems.push('The relay no longer lists this cloud host (locked or destroyed).');
+  }
+  if (machine && (await finishBootstrap(deps, config)) === 'waiting') deps.out('Waiting for approval on the Mac that deployed it.');
+  const after = readMacCloudState(deps.dir);
+  return {
+    name: config.name,
+    release: config.release,
+    app,
+    machine: machine ? { id: machine.id, state: machine.state, image: machine.image } : null,
+    publicIps,
+    relay,
+    code,
+    keyMatches,
+    ownerSecret: after.ownerSecretState ?? 'none',
+    vaultKeyId: keyId,
+    problems,
+  };
+}
+
+/**
+ * `destroy` (§9.1). Typed confirmation, then only if the app is this stack's
+ * (same org, same network, and every machine labelled for this stack): delete
+ * the Fly app and wait until Fly has (it answers 202 Accepted), then forget the
+ * device on the relay, then reset local state. Each step can be retried: the
+ * state is kept until the relay has forgotten the device.
+ */
+export async function destroy(deps: CloudCliDeps, confirm: string): Promise<void> {
+  const config = requireConfig(deps);
+  if (confirm !== config.name) throw new Error(`Type the stack name (${config.name}) to destroy it.`);
+  const app = hostAppName(config.name);
+  const existing = await deps.fly.getApp(app);
+  if (existing) {
+    const machines = await deps.fly.listMachines(app);
+    const ours = existing.org === config.fly.org && existing.network === stackNetworkName(config.name) && machines.every((m) => m.metadata[STACK_LABEL] === config.name);
+    if (!ours) throw new Error(`${app} in org "${existing.org}" is not this stack’s (org, network or machine labels differ). Nothing was deleted.`);
+    await deps.fly.deleteApp(app);
+    for (let i = 0; (await deps.fly.getApp(app)) !== null; i++) {
+      if (i >= 60) throw new Error(`Fly is still deleting ${app}. Run sideboard cloud destroy again.`);
+      await (deps.sleep ?? ((t: number) => new Promise((r) => setTimeout(r, t))))(1000);
+    }
+  }
+  const state = readMacCloudState(deps.dir);
+  if (state.relay?.deviceId) {
+    try {
+      await forgetRemoteCloudHost({ accountToken: deps.relay.accountToken, origin: deps.relay.origin, deviceId: state.relay.deviceId, fetchImpl: deps.relay.fetchImpl });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/cloud host not found/.test(message)) throw new Error(`Deleted ${app}, but the relay did not forget the cloud device (${message}). Run sideboard cloud destroy again.`);
+    }
+  }
+  updateMacCloudState((s): MacCloudState => ({ v: 1, client: { ...s.client, pinnedHostKey: null, outbox: [] } }), deps.dir);
+  deps.out(`Destroyed ${app}. The relay forgot the cloud device. Fly keeps the volume's snapshots only until their retention ends (§7).`);
+}
+
+export const vaultKeyName = (generation: number) => (generation === 0 ? VAULT_KEY_ENV : `${VAULT_KEY_ENV}_${generation}`);
+const generationOf = (name: string) => Number(/_(\d+)$/.exec(name)?.[1] ?? 0);
+
+/**
+ * `rotate vault-key` (§6.3, §7). Keys carry a generation; the host uses the
+ * highest and re-encrypts from any older one present. Steps: set generation
+ * n+1, update the machine, check through exec that the host runs on it, then
+ * unset every older generation and update again. A rotation interrupted at any
+ * step is finished by the next run (two generations present means: finish,
+ * never add a third). The old key then exists nowhere, so vault copies in
+ * older host snapshots cannot be read. This Mac never holds a vault key.
+ */
+export async function rotateVaultKey(deps: CloudCliDeps): Promise<string> {
+  const config = requireConfig(deps);
+  const app = hostAppName(config.name);
+  if (!(await hostMachine(deps, config))) throw new Error('No cloud host machine to rotate.');
+  const sleep = deps.sleep ?? ((t: number) => new Promise((r) => setTimeout(r, t)));
+  const waitFor = async (generation: number, id?: string) => {
+    for (let i = 0; i < 60; i++) {
+      const machine = await hostMachine(deps, config);
+      try {
+        const got = machine ? await deps.fly.exec(app, machine.id, ['cat', '/data/vault-key-id']) : null;
+        const [gen, keyId] = (got?.stdout.trim() ?? '').split(':');
+        if (got?.exitCode === 0 && Number(gen) === generation && (!id || keyId === id)) return keyId!;
+      } catch {
+        // 412 while the machine restarts: try again.
+      }
+      await sleep(1000);
+    }
+    throw new Error(`The cloud host did not come up on vault key generation ${generation}. Nothing older was removed; run rotate again.`);
+  };
+  const present = (await deps.fly.listSecrets(app)).filter(isVaultKeyName).map(generationOf).sort((a, b) => a - b);
+  let target = present[present.length - 1] ?? 0;
+  let expected: string | undefined;
+  if (present.length <= 1) {
+    // Start a rotation. With two generations present, finish the one in progress instead.
+    target += 1;
+    const next = randomBytes(32);
+    expected = vaultKeyId(next);
+    await restartWithPending(deps, config, await deps.fly.setSecrets(app, { [vaultKeyName(target)]: next.toString('hex') }));
+  } else {
+    await restartWithPending(deps, config, undefined);
+  }
+  const id = await waitFor(target, expected);
+  const older = present.filter((g) => g !== target).map(vaultKeyName);
+  if (older.length > 0) await restartWithPending(deps, config, await deps.fly.unsetSecrets(app, older));
+  await waitFor(target, id);
+  deps.out(`Rotated the vault key (generation ${target}, id ${id}). Copies of the vault in older host snapshots can no longer be read.`);
+  // The same `generation:id` form status reports from /data/vault-key-id.
+  return `${target}:${id}`;
+}
+
+export { readStackConfig, OWNER_SECRET_ENV };

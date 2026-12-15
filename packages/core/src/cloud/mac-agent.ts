@@ -10,6 +10,8 @@ import { lockResultText, revokeState, type LockResult, type RevokeState } from '
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
+import { readStackConfig } from './stack-config.js';
+import { pairingCode } from './keys.js';
 
 /**
  * The desktop's client role for the cloud host (docs/system/self-hosted-cloud.md
@@ -22,6 +24,40 @@ import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, upda
  *   by version, adds phones, and runs Lock my cloud.
  * Values go only to the cloud host inside the E2E session; the renderer sees names.
  */
+
+/** Settings → Cloud (read-only): the stack, as stack.toml and state.json describe it. Never a secret. */
+export type CloudStackView = {
+  name: string;
+  release: string;
+  org: string;
+  region: string;
+  hostSize: string;
+  image: string | null;
+  code: string | null;
+  approved: boolean;
+  ownerSecret: 'set' | 'consumed' | 'none';
+  secretsInCloud: number;
+  limits: { maxRunning: number; maxMachines: number; maxMachineHours: number };
+};
+
+export function cloudStackView(dir = macCloudDir()): CloudStackView | null {
+  const config = readStackConfig(dir);
+  if (!config) return null;
+  const state = readMacCloudState(dir);
+  return {
+    name: config.name,
+    release: config.release,
+    org: config.fly.org,
+    region: config.fly.region,
+    hostSize: config.host.size,
+    image: typeof state.stack?.image === 'string' ? state.stack.image : null,
+    code: state.execKey ? pairingCode(state.execKey) : null,
+    approved: Boolean(state.ownerBound),
+    ownerSecret: state.ownerSecretState ?? 'none',
+    secretsInCloud: Object.keys((state.stack?.pushed ?? {}) as Record<string, unknown>).length,
+    limits: { maxRunning: config.limits.maxRunning, maxMachines: config.limits.maxMachines, maxMachineHours: config.limits.maxMachineHours },
+  };
+}
 
 export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean };
 
@@ -38,6 +74,11 @@ export type MacCloudStatus = {
 
 /** What this Mac pushed: the version and the local revision it came from. Never a value, nor a hash of one (T12k). */
 type Pushed = Record<string, { version: number; revision: string }>;
+
+/** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
+const WATCH_MS = 1000;
+/** Before approval, a host the relay does not list yet (still booting, or a machine update a rerun just finished) is tried again this often. */
+const NOT_FOUND_RETRY_MS = 3000;
 
 /**
  * The Mac's protected store for the cloud outbox (§18.3): Settings →
@@ -104,7 +145,42 @@ export class MacCloudAgent {
   }
 
   /** Connect and run whatever the state calls for: the owner handshake, or resume. */
+  private watch: ReturnType<typeof setInterval> | null = null;
+  private seen = '';
+  private startedAt = 0;
+
+  /**
+   * What `deploy` writes that changes this Mac's role: a new device or identity
+   * key, or (only before approval) a new owner secret from a re-pair. Approval
+   * itself and the secret's removal after it are not changes of role.
+   */
+  private fingerprint(): string {
+    const s = readMacCloudState(this.dir);
+    return [s.relay?.deviceId ?? '', s.execKey ?? '', s.ownerBound ? this.seen.split('|')[2] ?? '' : (s.ownerSecret ?? '')].join('|');
+  }
+
   async start(): Promise<void> {
+    // An already-open desktop picks up a deploy (or a re-pair) without a restart.
+    this.seen = '';
+    this.seen = this.fingerprint();
+    this.startedAt = Date.now();
+    this.watch ??= setInterval(() => {
+      try {
+        const notYet = this.error === 'cloud host not found' && !readMacCloudState(this.dir).ownerBound && Date.now() - this.startedAt >= NOT_FOUND_RETRY_MS;
+        if (this.fingerprint() === this.seen && !notYet) return;
+      } catch {
+        return;
+      }
+      this.client?.close();
+      this.client = null;
+      this.mismatch = false;
+      this.relayKey = null;
+      this.error = null;
+      this.start().catch((err: unknown) => {
+        this.error = err instanceof Error ? err.message : String(err);
+      });
+    }, WATCH_MS);
+    this.watch.unref?.();
     const state = readMacCloudState(this.dir);
     if (!state.relay?.deviceId || !this.opts.accountToken) return;
     const owner = !state.ownerBound && Boolean(state.ownerSecret && state.execKey);
@@ -129,6 +205,8 @@ export class MacCloudAgent {
           this.mismatch = true;
           this.relayKey = event.relayKey;
         }
+        // The host restarted (an unset secret, a rotation, an upgrade): resume on our own.
+        if (event.kind === 'host-online' && event.online) void this.reconnect();
         this.changed();
       },
     });
@@ -148,7 +226,33 @@ export class MacCloudAgent {
     this.changed();
   }
 
+  private reconnecting = false;
+
+  private async reconnect(): Promise<void> {
+    const client = this.client;
+    if (!client || client.role || this.reconnecting || this.mismatch) return;
+    this.reconnecting = true;
+    try {
+      const state = readMacCloudState(this.dir);
+      if (state.ownerBound) {
+        await resumeSession(client);
+        await this.syncSecrets();
+      } else {
+        await client.openSession();
+        this.relayKey = client.hostKey;
+      }
+      this.error = null;
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.reconnecting = false;
+      this.changed();
+    }
+  }
+
   stop(): void {
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
     this.client?.close();
     this.client = null;
   }
@@ -211,6 +315,7 @@ export class MacCloudAgent {
       return { ok: false, message: result.message };
     }
     this.recordPushed(refs, result.stored);
+    updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir);
     this.changed();
     return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.` };
   }

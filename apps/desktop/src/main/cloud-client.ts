@@ -1,5 +1,5 @@
 import { ipcMain, Notification, type BrowserWindow } from 'electron';
-import { loadAppSettings, MacCloudAgent, remoteRelayUrl, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
+import { cloudStackView, loadAppSettings, MacCloudAgent, remoteRelayUrl, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -41,6 +41,7 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('removeCloudClient', (_e, publicKey: string) => agent?.removeClient(String(publicKey)));
   ipcMain.handle('listCloudSecrets', () => agent?.cloudSecrets() ?? []);
   ipcMain.handle('revokeCloudSecret', (_e, id: string, version: number) => (agent ? agent.revoke(String(id), Number(version)) : 'not-recorded'));
+  ipcMain.handle('getCloudStack', () => cloudStackView());
   ipcMain.handle('lockMyCloud', () => (agent ? agent.lockMyCloud() : null));
   start(getWindow);
 }
