@@ -18,7 +18,7 @@ import { rekeyHandler } from '../testing/sprites-guest.js';
 import { canary, startCloudStack, type CloudStack } from '../testing/cloud-stack.js';
 import { startGatewayRoute } from '../workspace/gateway-route.js';
 import { connectorItemId, connectorsFor, connectorLaunchEnv } from './connectors.js';
-import { connectSpritesKeys } from '../cli/sprites-connectors.js';
+import { connectorKindFor, connectSpritesKeys } from '../cli/sprites-connectors.js';
 import { revokeSecret } from '../client/client-flows.js';
 import { MemoryClientStore } from '../client/client-state.js';
 import { generateSigningKeyPair } from '../keys.js';
@@ -78,6 +78,8 @@ describe('the Mac’s approval on Sprites (SP-d)', () => {
     agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir, spritesMac: macDeps(server) });
     await agent.start();
     const ids = agent.candidates().filter((c) => c.key === 'ANTHROPIC_API_KEY' || c.key === 'OTHER_TOKEN').map((c) => c.id);
+    // The approval sheet shows the Connector key without a cloud-only mark, and the other key with one.
+    expect(agent.candidates().filter((c) => ids.includes(c.id)).map((c) => [c.key, c.connector])).toEqual(expect.arrayContaining([['ANTHROPIC_API_KEY', true], ['OTHER_TOKEN', false]]));
     const approved = await agent.approve(ids);
     expect(approved).toMatchObject({ ok: true });
     expect(approved.message).toMatch(/1 key went to Sprites Connectors .*deploy --workspaces/);
@@ -97,6 +99,14 @@ describe('the Mac’s approval on Sprites (SP-d)', () => {
     expect(server.fake.connections.get(conn!.id)!.credential).toBe(second);
     expect(server.fake.connections.size).toBe(1);
     expect(JSON.stringify(s.host.store.vault())).not.toContain(second);
+
+    // docs/cloud-preview.md: deleting the key from this Mac afterwards (so local agents stop getting it) keeps the Connector and its record.
+    saveEnvironmentPatch({ ANTHROPIC_API_KEY: null });
+    await agent.syncSecrets();
+    expect(server.fake.connections.get(conn!.id)!.credential).toBe(second);
+    expect((readMacCloudState(dir).stack?.sprites as { connectors: Record<string, { id: string }[]> }).connectors['']).toMatchObject([{ id: conn!.id }]);
+    // A project-scoped key is stored under the project's prefix, so it is not a Connector key in the preview (it takes the vault path).
+    expect(connectorKindFor(dir, 'SBSP_ANTHROPIC_API_KEY')).toBeNull();
   });
 });
 

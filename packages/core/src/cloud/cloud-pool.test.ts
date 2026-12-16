@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createCloudWorkspace, lockCloud, workspaceOp } from './client/client-flows.js';
+import { openCards } from './host/host-journal-ops.js';
 import { startedMs } from './host/host-pool.js';
 import { hostAppName } from './fly/fly-api.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -62,7 +63,7 @@ describe('the workspace pool on Fly (S2b)', () => {
     expect(p.fly.calls.filter((c) => c.method === 'createWorkspaceMachine').every((c) => (c.args as { guest: { cpuKind: string } }).guest.cpuKind === 'shared')).toBe(true);
   });
 
-  it('ten simultaneous wakes of ten stopped workspaces leave at most 3 started; the rest are refused with Needs you rows (S2 check 22)', async () => {
+  it('ten simultaneous wakes of ten stopped workspaces leave at most 3 started; the rest are refused, each audited, under one Needs you row (S2 check 22)', async () => {
     const mac = await setup({ limits: { maxCreatesPerHour: 60 } });
     const ids: string[] = [];
     for (let i = 0; i < 10; i++) {
@@ -77,7 +78,21 @@ describe('the workspace pool on Fly (S2b)', () => {
     expect(started).toBe(3);
     expect(audits(stack, 'start-admitted').length).toBeGreaterThanOrEqual(3);
     expect(audits(stack, 'cap-refused').filter((e) => e.data.cap === 'max_running').length).toBe(7);
-    expect(cards(stack).length - before).toBe(7);
+    // One open Needs you card per cap, not one per refusal (third review of #626); each refusal is still audited above.
+    expect(cards(stack).length - before).toBe(1);
+    const openCap = () => Object.values(openCards(stack.host)).filter((c) => c.kind === 'notice' && c.fields.cap === 'max_running');
+    expect(openCap().length).toBe(1);
+
+    // The cap admits again (one stops, another starts): its card closes, so the next burst raises a new one (fourth review of #626).
+    const startedIds = ids.filter((_, i) => results[i]);
+    const waiting = ids.filter((_, i) => !results[i]);
+    await p.pool.stop(startedIds[0]!, 'test');
+    expect(await p.pool.wake(waiting[0]!)).toBeTruthy();
+    expect(openCap()).toEqual([]);
+    const second = await Promise.all(waiting.slice(1).map((id) => p.pool.wake(id)));
+    expect(second.some(Boolean)).toBe(false);
+    expect(cards(stack).length - before).toBe(2);
+    expect(openCap().length).toBe(1);
   });
 
   it('slow starts hold their reservations: at most max_running starting or started at any sampled moment (S2 check 25)', async () => {

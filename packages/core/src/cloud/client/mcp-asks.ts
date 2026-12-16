@@ -44,6 +44,19 @@ export function openMcpAsks(client: CloudClient | null): CloudMcpAsk[] {
     }));
 }
 
+/** A host notice (docs/cloud-preview.md): the spend or machine-hour budget at 80% or reached, a cap hit, an archive waiting for a device. Information only, nothing to sign. */
+export type CloudNotice = { askId: string; title: string };
+
+/** Open notices of any boot: a budget warning is still true after a restart. A device may hide one it has seen (the desktop keeps that locally). */
+export function openNotices(client: CloudClient | null): CloudNotice[] {
+  return (client?.state.cards ?? []).filter((c) => c.kind === 'notice' && !c.resolvedBy).map((c) => ({ askId: c.askId, title: String(c.fields.title ?? 'A notice from your cloud host') }));
+}
+
+/** What Needs you shows from the host's cards: the asks to answer and the notices to read. */
+export function openCloudCards(client: CloudClient | null): { asks: CloudMcpAsk[]; notices: CloudNotice[] } {
+  return { asks: openMcpAsks(client), notices: openNotices(client) };
+}
+
 /** Sign and send the person's answer. */
 export async function answerMcpAsk(client: CloudClient | null, askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {
   if (!client?.role) return { ok: false, message: 'Your cloud host is not connected.' };

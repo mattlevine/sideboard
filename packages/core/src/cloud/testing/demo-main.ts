@@ -15,10 +15,13 @@ import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
  * in the dev app's cloud dir. Prints the relay URL and an account token for
  * the dev store. Canary values only.
  *
- *   node <bundle> --dir <scratch> --cloud-dir <dev store>/cloud --port 47920
+ *   node <bundle> --dir <scratch> --cloud-dir <dev store>/cloud --port 47920 [--sprites-org <slug>]
+ *
+ * With `--sprites-org`, the stack runs its workspaces on Sprites (§21), as a new stack does.
  */
 const args = process.argv.slice(2);
 const arg = (n: string) => args[args.indexOf(n) + 1]!;
+const spritesOrg = args.includes('--sprites-org') ? arg('--sprites-org') : null;
 const dir = arg('--dir');
 const cloudDir = arg('--cloud-dir');
 const port = Number(arg('--port'));
@@ -45,7 +48,7 @@ startCloudHostFromEnv(
   () => {},
 );
 while (!existsSync(join(data, 'identity.pub'))) await new Promise((r) => setTimeout(r, 50));
-writeStackConfig(defaultStackConfig({ name: 'demo', release: '0.1.392', org: 'demo-stack', provider: 'machines' }), cloudDir);
+writeStackConfig(defaultStackConfig({ name: 'demo', release: '0.1.392', org: 'demo-stack', ...(spritesOrg ? { provider: 'sprites' as const, spritesOrg } : { provider: 'machines' as const }) }), cloudDir);
 updateMacCloudState(
   (s) => ({ ...s, relay: { deviceId: enrollment.deviceId, relayUrl, origin }, execKey: readFileSync(join(data, 'identity.pub'), 'utf8').trim(), ownerSecret, ownerSecretState: 'set' }),
   cloudDir,

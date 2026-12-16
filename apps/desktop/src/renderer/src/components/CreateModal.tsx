@@ -46,6 +46,8 @@ import {
 import { createModalHasDraft } from '../lib/create-modal-draft';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useSpeechDictation } from '../lib/use-speech-dictation';
+import { cloudPreviewOn } from './CloudPreviewSetting';
+import { CLOUD_NO_PLAN, createInCloud } from '../lib/create-in-cloud';
 
 type Mode = 'create' | 'orchestration';
 
@@ -197,6 +199,8 @@ export function CreateModal({
   });
   const [createDragOver, setCreateDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** A finished cloud create: said once, in the hint color, not as an error. */
+  const [notice, setNotice] = useState<string | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const repoBtnRef = useRef<HTMLButtonElement>(null);
@@ -274,7 +278,7 @@ export function CreateModal({
         const allowed = Boolean(s.advanced?.cowboyMode);
         setCowboyAllowed(allowed);
         setCowboy(false);
-        setCloudAllowed(Boolean(s.advanced?.cloudWorkspacesPreview));
+        setCloudAllowed(cloudPreviewOn(s.advanced));
         setWhere('mac');
       })
       .catch(() => {
@@ -351,7 +355,9 @@ export function CreateModal({
       ? s.agent === 'acp' && s.acpHarness === (options.acpHarness ?? 'gemini')
       : s.agent === options.agent,
   );
-  const agentOk = Boolean(agentStatus?.installed && agentStatus.authenticated);
+  /** Where: Cloud runs the harness on the cloud host, so this Mac's sign-in for it does not gate Create. */
+  const inCloud = where === 'cloud' && cloudAllowed && mode !== 'orchestration';
+  const agentOk = inCloud || Boolean(agentStatus?.installed && agentStatus.authenticated);
 
   async function addWorkspace() {
     setError(null);
@@ -417,32 +423,16 @@ export function CreateModal({
       return;
     }
     setError(null);
+    setNotice(null);
 
-    if (where === 'cloud' && cloudAllowed && mode !== 'orchestration') {
-      // A cloud workspace clones the pushed branch on your cloud host. Nothing local goes with it (§18.6).
+    if (inCloud) {
       setBusy(true);
-      try {
-        const made = await window.sideboard.createCloudWorkspace({
-          repoPath,
-          sourceType: selection?.kind === 'pr' ? 'pr' : selection?.kind === 'ticket' ? 'ticket' : 'branch',
-          sourceRef: selection ? selection.ref : 'default',
-          ...(selection && 'title' in selection && selection.title ? { title: selection.title } : {}),
-          // The draft goes with it: the prompt as the first send, the agent as the harness. Attachments are refused, not dropped.
-          ...((dictated ?? prompt).trim() ? { prompt: (dictated ?? prompt).trim() } : {}),
-          agent: options.agent,
-          attachments: attachments.length,
-        });
-        // A refusal keeps the draft; only a create that carried it clears it.
-        if (!made.ok) setError(made.reason);
-        else {
-          setError(`Created in your cloud (${made.workspaceId}). It starts on your cloud host and stops when idle.`);
-          resetDraft();
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
+      const made = await createInCloud({ repoPath, selection, prompt: dictated ?? prompt, agent: options.agent, attachments: attachments.length, planMode: options.planMode });
+      setBusy(false);
+      // A refusal keeps the draft; only a create that carried it clears it.
+      if (!made.ok) return void setError(made.error);
+      setNotice(made.notice);
+      resetDraft();
       return;
     }
 
@@ -857,7 +847,7 @@ export function CreateModal({
         <div
           className={`create-body${createDragOver ? ' drag-over' : ''}`}
         >
-          {where === 'cloud' && cloudAllowed && mode !== 'orchestration' && (
+          {inCloud && (
             <div className="composer-plan-banner">
               Cloud (preview): a new workspace on your cloud host from the pushed branch, with this prompt as its first message. Claude or Codex only; attachments, local changes, chats and env stay on this Mac.
             </div>
@@ -870,7 +860,7 @@ export function CreateModal({
           )}
           {options.planMode && (
             <div className="composer-plan-banner">
-              Plan mode stays on until you turn it off (no file edits).
+              {inCloud ? CLOUD_NO_PLAN : 'Plan mode stays on until you turn it off (no file edits).'}
             </div>
           )}
           <ComposerAttachmentChips
@@ -953,12 +943,12 @@ export function CreateModal({
           </div>
         </div>
 
-        {(agentsLoaded && !agentOk) || error ? (
+        {(agentsLoaded && !agentOk) || error || notice ? (
           <div className="create-errors">
             {agentsLoaded && !agentOk && (
               <p>{agentStatus?.reason ?? 'Agent unavailable'}</p>
             )}
-            {error && <p>{error}</p>}
+            {error ? <p>{error}</p> : notice ? <p className="create-notice">{notice}</p> : null}
           </div>
         ) : null}
 

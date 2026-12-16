@@ -18,7 +18,7 @@ export type CloudSource = { repoPath: string; sourceType: 'branch' | 'pr' | 'tic
 
 /** The spec for a cloud create, from a registered project's GitHub origin. Only these fields leave this Mac. */
 export async function cloudSpecFor(input: CloudSource): Promise<{ ok: true; spec: Record<string, unknown> } | { ok: false; text: string }> {
-  if (input.sourceType === 'ticket') return { ok: false, text: 'A cloud workspace starts from a pushed branch or a PR, not a ticket. Push a branch first.' };
+  if (input.sourceType === 'ticket') return { ok: false, text: 'A cloud workspace starts from a pushed branch, not a ticket. Push a branch first.' };
   let remote = '';
   try {
     remote = (await run('git', ['-C', input.repoPath, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 10_000 })).stdout.trim();
@@ -53,7 +53,7 @@ export async function createCloudWorkspaceFromTool(input: CloudSource): Promise<
   }
   try {
     const result = (await client.call('cloud.createWorkspace', spec)) as CloudCreateResult;
-    return result.ok ? { ok: true, text: JSON.stringify({ ok: true, host: 'cloud', workspaceId: result.workspaceId }) } : { ok: false, text: result.reason };
+    return result.ok ? { ok: true, text: JSON.stringify({ ok: true, host: 'cloud', workspaceId: result.workspaceId, ...(result.note ? { note: result.note } : {}) }) } : { ok: false, text: result.reason };
   } finally {
     client.close?.();
   }

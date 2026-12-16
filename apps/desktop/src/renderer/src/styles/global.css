@@ -13939,6 +13939,10 @@ body:has(.update-banner) .team-toast-stack {
   font-size: var(--text-sm);
 }
 
+.create-errors p.create-notice {
+  color: var(--muted);
+}
+
 .create-footer {
   padding: 8px 12px 12px;
   container-type: inline-size;
@@ -15001,6 +15005,15 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .settings-switch.on {
+  background: var(--accent);
+}
+
+/* The global button:hover outranks .on; a switch keeps its on or off color under the pointer. */
+.settings-switch:hover:not(:disabled) {
+  background: var(--control-off);
+}
+
+.settings-switch.on:hover:not(:disabled) {
   background: var(--accent);
 }
 

@@ -20,7 +20,7 @@ export type CreateFromTab = 'prs' | 'branches' | 'issues';
 
 export type CreateFromSelection =
   | { kind: 'branch'; ref: string; title?: string }
-  | { kind: 'pr'; ref: string; title: string; url?: string; headRefName?: string; author?: string }
+  | { kind: 'pr'; ref: string; title: string; url?: string; headRefName?: string; author?: string; isCrossRepository?: boolean }
   | {
       kind: 'ticket';
       ref: string;
@@ -367,7 +367,7 @@ export function CreateFromPicker({
                       ref: String(p.number),
                       title: p.title,
                       url: p.url,
-                      headRefName: p.headRefName,
+                      headRefName: p.headRefName, isCrossRepository: p.isCrossRepository,
                       author: p.author?.login,
                     });
                     if (closeOnSelect) onClose();
