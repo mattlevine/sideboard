@@ -18,29 +18,44 @@ export async function detectAgents(): Promise<AgentStatus[]> {
  */
 const REQUIRE_AGENT_TIMEOUT_MS = 8_000;
 
+/** One agent's install and sign-in status, bounded by the same timeout. Throws only on timeout. */
+export async function detectAgent(
+  agent: AgentKind,
+  opts?: { acpHarness?: AcpHarnessId },
+): Promise<AgentStatus> {
+  ensureAgentPath();
+  enrichPathWithNpmGlobalBin();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      agent === 'acp'
+        ? detectAcpHarness(opts?.acpHarness ?? defaultAcpHarness())
+        : getAdapter(agent).detect(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${agent} detect timed out after ${REQUIRE_AGENT_TIMEOUT_MS / 1000}s`));
+        }, REQUIRE_AGENT_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Why an agent cannot run: not installed and signed out read differently, since the fixes differ. */
+export function agentUnavailableMessage(agent: AgentKind, status: Pick<AgentStatus, 'installed' | 'authenticated' | 'reason'>): string | null {
+  if (!status.installed) return status.reason ?? `${agent} is not installed`;
+  if (!status.authenticated) return status.reason ?? `${agent} is installed but signed out`;
+  return null;
+}
+
 export async function requireAgent(
   agent: AgentKind,
   opts?: { requireLinear?: boolean; acpHarness?: AcpHarnessId },
 ): Promise<AgentStatus> {
-  ensureAgentPath();
-  enrichPathWithNpmGlobalBin();
-  const status = await Promise.race([
-    agent === 'acp'
-      ? detectAcpHarness(opts?.acpHarness ?? defaultAcpHarness())
-      : getAdapter(agent).detect(),
-    new Promise<never>((_, reject) => {
-      setTimeout(() => {
-        reject(
-          new Error(
-            `${agent} detect timed out after ${REQUIRE_AGENT_TIMEOUT_MS / 1000}s`,
-          ),
-        );
-      }, REQUIRE_AGENT_TIMEOUT_MS);
-    }),
-  ]);
-  if (!status.installed || !status.authenticated) {
-    throw new Error(status.reason ?? `${agent} is not available`);
-  }
+  const status = await detectAgent(agent, opts);
+  const unavailable = agentUnavailableMessage(agent, status);
+  if (unavailable) throw new Error(unavailable);
   if (opts?.requireLinear && !status.linearMcp) {
     throw new Error(
       `${agent} has no Linear MCP server configured — ticket sources require it`,

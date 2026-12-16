@@ -1,6 +1,6 @@
 import {
   extractPendingPlanQuestions,
-  isAskUserToolName,
+  isQuestionCardPart,
   lastTopLevelToolIsAskUser,
 } from '../plan/ask-user.js';
 import type { AgentBlockSource } from '../types/agent-block.js';
@@ -68,7 +68,7 @@ export function turnWaitingOnAskUser(
   let ask: MessagePart | null = null;
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]!;
-    if (part.type === 'tool' && !part.parentId && isAskUserToolName(part.name)) {
+    if (isQuestionCardPart(part)) {
       ask = part;
       break;
     }

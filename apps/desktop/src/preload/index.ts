@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { IpcApi } from '@sideboard-ai/core';
 import { attentionApi } from './attention-api';
+import { connectorApi, leadSettingsApi } from './settings-apis';
 
 /** Subscribe to one main-process channel; returns the unsubscribe. */
 function listen<T>(channel: string, listener: (payload: T) => void): () => void {
@@ -123,11 +124,8 @@ const api: IpcApi = {
   setSlackListen: (opts) => ipcRenderer.invoke('setSlackListen', opts),
   getCaffeinateHold: () => ipcRenderer.invoke('getCaffeinateHold'),
   onCaffeinateHoldChanged: (listener) => listen('caffeinate-hold:changed', listener),
-  getConnectorStatus: () => ipcRenderer.invoke('getConnectorStatus'),
-  approveConnector: (code) => ipcRenderer.invoke('approveConnector', code),
-  denyConnector: (code) => ipcRenderer.invoke('denyConnector', code),
-  revokeConnector: (grantId) => ipcRenderer.invoke('revokeConnector', grantId),
-  onConnectorChanged: (listener) => listen('connector:changed', listener),
+  ...connectorApi,
+  ...leadSettingsApi,
   listIssues: (repoPath, opts) => ipcRenderer.invoke('listIssues', repoPath, opts),
   loadHomeBoard: (opts) => ipcRenderer.invoke('loadHomeBoard', opts),
   needsYouReviewPrs: (opts) => ipcRenderer.invoke('needsYouReviewPrs', opts),

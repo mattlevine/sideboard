@@ -1,5 +1,5 @@
 import { ipcMain, Notification, type BrowserWindow } from 'electron';
-import { ConnectorHost, type ConnectorHostStatus } from '@sideboard-ai/core';
+import { ConnectorHost, writeConnectorStatusSnapshot, type ConnectorHostStatus } from '@sideboard-ai/core';
 
 /**
  * Settings → Remote → Assistants: the desktop owns the HTTP MCP child
@@ -16,6 +16,8 @@ export function registerConnectorIpc(getWindow: () => BrowserWindow | null): voi
   let seen = new Set<string>();
   host.onChange((status: ConnectorHostStatus) => {
     getWindow()?.webContents.send('connector:changed', status);
+    // Non-secret state for the Lead's ai-assistant guide check (settings-control/guides.ts).
+    writeConnectorStatusSnapshot(status);
     // The person is in a browser waiting on this Mac: say so outside the window too.
     for (const p of status.pending) {
       if (seen.has(p.code) || !Notification.isSupported()) continue;

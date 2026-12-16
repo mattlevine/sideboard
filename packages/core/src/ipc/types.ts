@@ -74,6 +74,7 @@ import type { ListIssuesOptions, ListIssuesResult } from '../integrations/issues
 import type { RelayAccountProvider } from '../relay/account-oauth.js';
 import type { RemoteAccountIpc } from './remote-account-api.js';
 import type { ConnectorIpc } from './connector-api.js';
+import type { LeadSettingsIpc } from './lead-settings-api.js';
 import type { LeadAgentInfo, LeadMemoryResult } from '../store/lead-agent.js';
 /** Live status of the Brightsy cloud connect daemon in the desktop app. */
 export interface CloudConnectStatus {
@@ -91,7 +92,7 @@ import type { SlackOrgIpc } from './slack-org.js';
 import type { WorktreeOpener, WorktreeOpenerId } from './worktree-opener.js';
 export type { WorktreeOpener, WorktreeOpenerId };
 export interface IpcApi
-  extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc, ConnectorIpc, HistorySearchIpc,
+  extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc, ConnectorIpc, LeadSettingsIpc, HistorySearchIpc,
     ListenersIpc, WindowDragIpc, WorktreeFilesIpc, McpServersIpc {
   detectAgents(): Promise<AgentStatus[]>;
   /** Install recipe + docs for Settings → Agents. */

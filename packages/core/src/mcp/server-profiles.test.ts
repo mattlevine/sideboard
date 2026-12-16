@@ -26,7 +26,7 @@ const ORCHESTRATION_TOOLS = [
   'clear_dependency', 'computer_use', 'create_follow_up', 'create_orchestrator', 'create_pr_stack',
   'create_schedule', 'create_workspace', 'delete_env', 'delete_follow_up', 'delete_schedule',
   'execute_plan', 'fanout', 'fork_chat', 'fork_workspace', 'get_chat', 'get_diff', 'get_pr_checks',
-  'get_pr_stack', 'get_run_log', 'get_turn_result', 'get_viewer_context', 'github_comment',
+  'get_pr_stack', 'get_run_log', 'get_settings', 'get_setup_guide', 'get_turn_result', 'get_viewer_context', 'github_comment',
   'github_create_issue', 'github_download_attachment', 'github_get_issue', 'github_list_projects',
   'github_search_issues', 'github_update_issue', 'list_archive', 'list_board', 'list_branches',
   'list_chats', 'list_env', 'list_follow_ups', 'list_issues', 'list_mcp_servers', 'list_models', 'list_order', 'list_org',
@@ -34,7 +34,7 @@ const ORCHESTRATION_TOOLS = [
   'open_pr_stack_layers', 'present_artifact', 'present_files', 'present_plan', 'present_schema',
   'remove_project', 'request_review', 'restore_chat', 'restore_workspace', 'run_dev_script',
   'run_schedule', 'run_setup', 'satisfy_dependency', 'search_chats', 'send_to_chat', 'set_caffeinate',
-  'set_dependency', 'set_env', 'set_plan', 'set_wake_on_github_edges', 'set_workspace_tags',
+  'set_dependency', 'set_env', 'set_plan', 'set_setting', 'set_wake_on_github_edges', 'set_workspace_tags',
   'show_plan', 'start_board_card', 'stop_chat', 'stop_dev_script', 'stop_job', 'update_schedule',
   'update_viewer_context', 'wait_for_job', 'wait_for_turn',
 ];

@@ -32,6 +32,7 @@ import {
 } from './artifact-preview';
 import { bindUpdaterEvents, checkForUpdatesManual, setupApplicationMenu } from './app-menu';
 import { applyNativeTheme, syncWindowBackgrounds, windowBackground } from './native-theme';
+import { registerLeadSettings } from './lead-settings';
 import { setupTextContextMenu } from './text-context-menu';
 import { askMicrophoneAccess, setupMicrophonePermissions } from './microphone-access';
 import {
@@ -1436,6 +1437,7 @@ function registerIpc(): void {
   ipcMain.handle('listConductor', () => orch.listConductor());
   ipcMain.handle('adoptFromConductor', (_e, id: string) => orch.adoptFromConductor(id));
   registerPersonSendIpc(orch);
+  registerLeadSettings({ setMaxConcurrent: (n) => orch.setMaxConcurrent(n), syncCaffeinate });
   ipcMain.handle('answerToolPermission', (_e, id: string, decision: 'allow' | 'deny' | 'allow_session') => answerToolPermission(id, decision));
   ipcMain.handle('editQueuedMessage', (_e, ref: string, index: number, text: string) =>
     orch.editQueuedMessage(ref, index, text),

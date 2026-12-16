@@ -364,9 +364,13 @@ export function SettingsModal({
   }
 
   useEffect(() => {
-    void reload().catch((err) =>
-      setError(err instanceof Error ? err.message : String(err)),
-    );
+    const load = () =>
+      void reload().catch((err) =>
+        setError(err instanceof Error ? err.message : String(err)),
+      );
+    load();
+    // A settings card the person answered changed something while this is open.
+    return window.sideboard.onAppSettingsChanged(load);
   }, []);
 
   useEffect(() => {

@@ -78,6 +78,12 @@ every `runtime.progress` slice also bumps that guard via
 so the log pane updates during the hold. MCP `wait_for_job` / `wait_for_turn`
 stay 45s for unmigrated harnesses.
 
+Follow-up: the Lead's settings tools (`get_settings`, `set_setting`,
+`get_setup_guide`; [safety.md](safety.md) "Settings the Lead changes") are
+orchestration MCP only. They move here once a call carries a verified
+orchestrator identity: `set_setting` raises its card on the calling chat, and
+`ctx.threadId` is not set on RPC calls today.
+
 A harness hook that cannot reach the socket returns `{ ok: false, error }`
 as the tool result; it never throws into the runner.
 

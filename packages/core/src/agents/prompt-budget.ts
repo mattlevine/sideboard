@@ -56,10 +56,11 @@ import {
  * lowered 2026-12-12 after cutting rules stated in more than one surface, and
  * 2026-12-14 after cutting procedure, steering, and UI trivia from the prompts
  * and tool descriptions (Unhobble the harness). lead.turn-block is mostly the
- * person's memory at its cap.
+ * person's memory at its cap. coordinator.agents-md raised 2026-12-16 for the
+ * "Setting things up" lines (guided setup, person-confirmed settings cards).
  */
 export const PROMPT_WORD_BUDGETS = {
-  'coordinator.agents-md': 933,
+  'coordinator.agents-md': 960,
   'coordinator.system-prompt': 39,
   'coordinator.turn-reminder': 38,
   'lead.turn-block': 489,

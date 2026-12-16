@@ -131,6 +131,17 @@ export function isAskUserToolName(name: string | undefined | null): boolean {
   return ASK_USER_TOOL_RE.test(name) || /^ask_user$/i.test(base);
 }
 
+/**
+ * `set_setting` raises the same card as ask_user: its result carries the
+ * question (forPerson). Only a result with questions counts, so a refused call
+ * never marks the chat as waiting. Names as each harness shows them: Claude
+ * `mcp__sideboard__set_setting`, OpenCode `sideboard_set_setting`, bare.
+ */
+export function isSettingsCardToolName(name: string | undefined | null): boolean {
+  if (!name) return false;
+  return /^set_setting$/i.test(name.replace(/^(?:mcp__sideboard(?:_rpc)?__|sideboard_)/i, ''));
+}
+
 export type ToolPartLike = {
   type: string;
   id?: string;
@@ -150,10 +161,20 @@ export function lastTopLevelToolIsAskUser(
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]!;
     if (part.type === 'tool' && !part.parentId) {
-      return isAskUserToolName(part.name);
+      return isQuestionCardPart(part);
     }
   }
   return false;
+}
+
+function questionsFromToolResult(part: ToolPartLike): PlanQuestion[] {
+  const raw = part.result?.trim();
+  if (!raw || !raw.startsWith('{')) return [];
+  try {
+    return parsePlanQuestionsInput(JSON.parse(raw) as unknown);
+  } catch {
+    return [];
+  }
 }
 
 function questionsFromToolPart(part: ToolPartLike): PlanQuestion[] {
@@ -168,6 +189,16 @@ function questionsFromToolPart(part: ToolPartLike): PlanQuestion[] {
   }
 }
 
+/**
+ * A top-level tool part that leaves a question card for the person: ask_user,
+ * or a set_setting whose result carries its card.
+ */
+export function isQuestionCardPart(part: ToolPartLike): boolean {
+  if (part.type !== 'tool' || part.parentId) return false;
+  if (isAskUserToolName(part.name)) return true;
+  return isSettingsCardToolName(part.name) && questionsFromToolResult(part).length > 0;
+}
+
 /** Newest top-level ask-user tool with parseable questions. Nested calls do not count. */
 export function extractPendingPlanQuestions(
   parts: ToolPartLike[] | undefined | null,
@@ -175,8 +206,10 @@ export function extractPendingPlanQuestions(
   if (!parts?.length) return null;
   for (let i = parts.length - 1; i >= 0; i--) {
     const p = parts[i]!;
-    if (p.type !== 'tool' || p.parentId || !isAskUserToolName(p.name)) continue;
-    const questions = questionsFromToolPart(p);
+    if (p.type !== 'tool' || p.parentId) continue;
+    const card = isSettingsCardToolName(p.name);
+    if (!card && !isAskUserToolName(p.name)) continue;
+    const questions = card ? questionsFromToolResult(p) : questionsFromToolPart(p);
     if (!questions.length) continue;
     return {
       id: p.id || `ask-${i}`,

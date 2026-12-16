@@ -8,6 +8,7 @@ import {
   type FilePathLink,
 } from '../lib/file-path-link';
 import { parseArtifactLink, parseSideboardFileLink } from '../lib/chat-open-link';
+import { parseSettingsLink, requestOpenSettings } from '../lib/settings-link';
 import {
   linkifyThreadUrls,
   markdownUrlTransform,
@@ -151,6 +152,24 @@ function MarkdownMessageInner({
                 e.preventDefault();
                 e.stopPropagation();
                 handlersRef.current.onThreadLinkClick?.(threadRef);
+              }}
+            >
+              {children}
+            </a>
+          );
+        }
+        const settingsPane = parseSettingsLink(url);
+        if (settingsPane) {
+          return (
+            <a
+              {...props}
+              href={url}
+              className="md-artifact-link"
+              title="Open Settings"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                requestOpenSettings(settingsPane);
               }}
             >
               {children}
