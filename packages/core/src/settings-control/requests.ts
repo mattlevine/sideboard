@@ -189,14 +189,17 @@ function buildQuestion(changes: SettingChange[], why: string | undefined): {
   const risks = changes.map((c) => c.risk).filter((r): r is string => Boolean(r));
   const risky = risks.length > 0;
   const lines = changes.map(changeLine);
-  const head =
-    changes.length === 1 ? `Change ${lines[0]}?` : `Change these ${changes.length} settings? ${lines.join('; ')}.`;
+  const only = changes.length === 1 ? changes[0]! : null;
+  const show = (c: SettingChange, v: SettingValue) => formatSettingValue(findSetting(c.key)!, v);
+  const head = only
+    ? `Change ${only.label} from ${show(only, only.from)} to ${show(only, only.to)}?`
+    : `Change these ${changes.length} settings? ${lines.join('; ')}.`;
   const what =
     changes.length === 1 ? ` ${findSetting(changes[0]!.key)!.description}` : '';
   const reason = why?.trim() ? ` Asked because: ${why.trim().slice(0, 200)}` : '';
   const riskText = risky ? ` Risk: ${risks.join(' ')}` : '';
   const applyLabel =
-    (changes.length === 1 ? `Apply: ${lines[0]}` : `Apply all ${changes.length} changes`) +
+    (only ? `Apply: ${only.label} → ${show(only, only.to)}` : `Apply all ${changes.length} changes`) +
     (risky ? ' (I accept the risk)' : '');
   const keepLabel = changes.length === 1 ? 'Keep it as it is' : 'Keep them as they are';
   return {

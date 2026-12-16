@@ -104,9 +104,9 @@ describe('settings the Lead changes', () => {
       updateAdvancedSettings({ theme: 'dark' });
       const out = ask([{ key: 'appearance.theme', value: 'light' }]);
       const question = out.questions[0];
-      expect(question.question).toMatch(/Theme: dark → light/);
+      expect(question.question).toMatch(/^Change Theme from dark to light\?/);
       expect(question.forPerson).toBe(true);
-      expect(question.options.map((o) => o.label)).toEqual(['Apply: Theme: dark → light', 'Keep it as it is']);
+      expect(question.options.map((o) => o.label)).toEqual(['Apply: Theme → light', 'Keep it as it is']);
       // Asking wrote no setting.
       expect(loadAppSettings().advanced.theme).toBe('dark');
 
@@ -268,7 +268,7 @@ describe('settings the Lead changes', () => {
       ];
       const pending = latestPendingPlanQuestions({ messages: [{ role: 'agent', parts }], status: 'idle' });
       expect(pending?.questions[0]).toMatchObject({ forPerson: true, header: 'Setting' });
-      expect(pending?.questions[0]!.options[0]!.label).toBe('Apply: Theme: system → light');
+      expect(pending?.questions[0]!.options[0]!.label).toBe('Apply: Theme → light');
       // A refused call raises no card.
       const refused = [{ ...parts[0]!, result: JSON.stringify({ ok: false, error: 'nope' }) }];
       expect(latestPendingPlanQuestions({ messages: [{ role: 'agent', parts: refused }], status: 'idle' })).toBeNull();
