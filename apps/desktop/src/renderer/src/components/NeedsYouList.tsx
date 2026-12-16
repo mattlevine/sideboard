@@ -125,8 +125,7 @@ export function NeedsYouList({
   onRefresh,
 }: {
   rows: NeedsYouChat<Thread>[];
-  /** Ready for review rows, with their shared label (`needsYouReviewItems`). */
-  reviews: NeedsYouReviewItem[];
+  reviews: NeedsYouReviewItem[]; // Ready for review rows with their shared label (`needsYouReviewItems`)
   reviewsReady: boolean;
   reviewsError?: string;
   workspaces: Workspace[];
