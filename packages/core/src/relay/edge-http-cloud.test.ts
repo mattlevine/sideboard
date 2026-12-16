@@ -79,7 +79,7 @@ describe('relay: a cloud host’s own assistant address (S3b)', () => {
     expect(s.mcpHostRows()).toEqual([]);
   });
 
-  it('(s3b check 5) the credential is good for its own name only: the TXT route writes only that name, the edge credential names only it', async () => {
+  it('(s3b check 5, partial: the relay half) the credential is good for its own name only: the TXT route writes only that name, the edge credential names only it', async () => {
     const s = await stack();
     const cloud = (await (await s.session(s.host)).json()) as EdgeSessionResponse;
     const mac = (await (await s.session(s.mac)).json()) as EdgeSessionResponse;
