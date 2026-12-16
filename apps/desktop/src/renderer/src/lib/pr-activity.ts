@@ -306,13 +306,27 @@ export function unwrapIndentedHtml(text: string): string {
   return out.join('\n');
 }
 
-function pickPictureSrc(pictureHtml: string): { src: string; alt: string } {
-  const dark = pictureHtml.match(
-    /prefers-color-scheme:\s*dark[\s\S]{0,120}?srcset=["']([^"']+)/i,
-  );
+/** A `<picture>` source for the active theme, then `<img src>`, then the other scheme. */
+function pickPictureSrc(
+  pictureHtml: string,
+  theme: 'light' | 'dark',
+): { src: string; alt: string } {
+  // Each <source> on its own, so attribute order (srcset before media) never
+  // lets one source's media match the next one's srcset.
+  const sources = [...pictureHtml.matchAll(/<source\b[^>]*>/gi)].map((m) => ({
+    media: htmlAttr(m[0], 'media') ?? '',
+    srcset: htmlAttr(m[0], 'srcset'),
+  }));
+  const forScheme = (scheme: 'light' | 'dark') =>
+    sources.find((s) => new RegExp(`prefers-color-scheme:\\s*${scheme}\\b`, 'i').test(s.media))?.srcset;
   const img = pictureHtml.match(/<img\b([^>]*)>/i)?.[0] ?? '';
+  const other = theme === 'dark' ? 'light' : 'dark';
   return {
-    src: firstSrcsetUrl(dark?.[1]) ?? htmlAttr(img, 'src') ?? '',
+    src:
+      firstSrcsetUrl(forScheme(theme)) ??
+      htmlAttr(img, 'src') ??
+      firstSrcsetUrl(forScheme(other)) ??
+      '',
     alt: htmlAttr(img, 'alt') ?? '',
   };
 }
@@ -326,14 +340,14 @@ function mdImage(src: string, alt: string, href?: string | null): string {
 }
 
 /** Turn GitHub/Vercel HTML fragments into markdown so the local PR page can render them. */
-export function htmlFragmentsToMarkdown(text: string): string {
+export function htmlFragmentsToMarkdown(text: string, theme: 'light' | 'dark' = 'dark'): string {
   let s = stripHtmlComments(unwrapIndentedHtml(text));
   s = s.replace(
     /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,
     (full, attrs: string, inner: string) => {
       const href = htmlAttr(`<a ${attrs}>`, 'href');
       if (/<picture/i.test(inner)) {
-        const pic = pickPictureSrc(inner);
+        const pic = pickPictureSrc(inner, theme);
         return mdImage(pic.src, pic.alt, href);
       }
       if (/<img\b/i.test(inner)) {
@@ -346,7 +360,7 @@ export function htmlFragmentsToMarkdown(text: string): string {
     },
   );
   s = s.replace(/<picture\b[\s\S]*?<\/picture>/gi, (picture) => {
-    const pic = pickPictureSrc(picture);
+    const pic = pickPictureSrc(picture, theme);
     return mdImage(pic.src, pic.alt);
   });
   s = s.replace(/<img\b([^>]*)>/gi, (img) =>
@@ -415,12 +429,16 @@ export type PreparedPrComment =
   | { mode: 'markdown'; text: string }
   | { mode: 'html'; html: string };
 
-export function preparePrCommentBody(text: string): PreparedPrComment {
+/** `theme` picks each `<picture>` source (markdown path); the HTML path keeps `<picture>`. */
+export function preparePrCommentBody(
+  text: string,
+  theme: 'light' | 'dark' = 'dark',
+): PreparedPrComment {
   const unwrapped = stripHtmlComments(unwrapIndentedHtml(text));
   if (/<table\b/i.test(unwrapped)) {
     return { mode: 'html', html: sanitizePrHtml(unwrapped) };
   }
-  const converted = htmlFragmentsToMarkdown(unwrapped);
+  const converted = htmlFragmentsToMarkdown(unwrapped, theme);
   if (HTML_TAG.test(converted)) {
     return { mode: 'html', html: sanitizePrHtml(unwrapped) };
   }

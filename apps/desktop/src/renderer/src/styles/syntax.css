@@ -1,0 +1,114 @@
+/*
+ * Code highlighting for highlight.js classes (chat code blocks, tool output).
+ * Replaces highlight.js's fixed vs2015 theme: every color is a --syntax-*
+ * token from theme.css, so code follows Light and Dark.
+ */
+pre code.hljs {
+  display: block;
+  overflow-x: auto;
+  padding: 1em;
+}
+
+code.hljs {
+  padding: 3px 5px;
+}
+
+.hljs {
+  background: var(--bg);
+  color: var(--syntax-text);
+}
+
+.hljs-keyword,
+.hljs-literal,
+.hljs-symbol,
+.hljs-name,
+.hljs-link {
+  color: var(--syntax-keyword);
+}
+
+.hljs-link {
+  text-decoration: underline;
+}
+
+.hljs-built_in,
+.hljs-type,
+.hljs-title.class_ {
+  color: var(--syntax-type);
+}
+
+.hljs-number,
+.hljs-class {
+  color: var(--syntax-number);
+}
+
+.hljs-string,
+.hljs-meta .hljs-string {
+  color: var(--syntax-string);
+}
+
+.hljs-regexp,
+.hljs-template-tag {
+  color: var(--syntax-regexp);
+}
+
+.hljs-subst,
+.hljs-function,
+.hljs-title,
+.hljs-params,
+.hljs-formula {
+  color: var(--syntax-text);
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-doctag {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+
+.hljs-meta,
+.hljs-meta .hljs-keyword,
+.hljs-tag {
+  color: var(--syntax-meta);
+}
+
+.hljs-variable,
+.hljs-template-variable {
+  color: var(--syntax-variable);
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-property {
+  color: var(--syntax-attr);
+}
+
+.hljs-section,
+.hljs-bullet,
+.hljs-selector-tag,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+  color: var(--syntax-selector);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
+.hljs-addition {
+  display: inline-block;
+  width: 100%;
+  background: var(--diff-add-bg);
+}
+
+.hljs-deletion {
+  display: inline-block;
+  width: 100%;
+  background: var(--diff-del-bg);
+}

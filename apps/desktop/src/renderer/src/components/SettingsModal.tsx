@@ -29,15 +29,11 @@ import {
   isAgentDoneSound,
   playAgentDoneSound,
 } from '../lib/agent-done-sound';
-import {
-  CHAT_TEXT_SCALE_OPTIONS,
-  isChatTextScale,
-  resolveChatTextScale,
-} from '../lib/chat-text-scale';
 import { emptyPublicIntegrations } from '../lib/optional-services';
 import { agentKindLabel, isAcpHarness } from '../lib/agent-kind-label';
 import { orchestratorDefaultsFromSettings } from '../lib/thread-defaults';
 import { SettingsSwitchRow } from './SettingsSwitchRow';
+import { AppearanceSettings } from './AppearanceSettings';
 import { TicketAssignSetting } from './TicketAssignSetting';
 import { RepoListenersSetting } from './RepoListenersSetting';
 import { ConnectorsSettings } from './ConnectorsSettings';
@@ -69,6 +65,7 @@ export type SettingsNavId =
   | 'issues'
   | 'remote'
   | 'notifications'
+  | 'appearance'
   | 'cloud'
   | 'collaboration'
   | 'connectors'
@@ -82,6 +79,7 @@ const SETTINGS_NAV_TITLES: Record<Exclude<SettingsNavId, 'agents'>, string> = {
   issues: 'Issues',
   remote: 'Remote',
   notifications: 'Notifications',
+  appearance: 'Appearance',
   cloud: 'Cloud',
   collaboration: 'Collaboration',
   connectors: 'Connectors',
@@ -817,6 +815,7 @@ export function SettingsModal({
                 ['issues', 'Issues'],
                 ['remote', 'Remote'],
                 ['notifications', 'Notifications'],
+                ['appearance', 'Appearance'],
                 ...(settings.advanced?.cloudWorkspacesPreview ? ([['cloud', 'Cloud']] as const) : []),
                 ['collaboration', 'Collaboration'],
                 ['connectors', 'Connectors'],
@@ -1629,6 +1628,14 @@ export function SettingsModal({
               </div>
             )}
 
+            {nav === 'appearance' && (
+              <AppearanceSettings
+                advanced={advanced}
+                busy={busy}
+                onPatch={(patch) => void saveAdvancedPatch(patch)}
+              />
+            )}
+
             {nav === 'advanced' && (
               <div className="settings-body">
                 <p className="settings-lead">
@@ -1870,31 +1877,6 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                <div className="settings-section">
-                  <div className="settings-section-title">Chat text size</div>
-                  <p className="settings-hint">Chat and composer text, relative to the sidebar.</p>
-                  <div className="settings-key-row" style={{ marginTop: '0.5rem', gap: '0.75rem' }}>
-                    <label className="settings-hint" htmlFor="chat-text-scale">
-                      Size
-                    </label>
-                    <select
-                      id="chat-text-scale"
-                      value={String(resolveChatTextScale(advanced.chatTextScale))}
-                      disabled={busy}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (!isChatTextScale(v)) return;
-                        void saveAdvancedPatch({ chatTextScale: v });
-                      }}
-                    >
-                      {CHAT_TEXT_SCALE_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={String(opt.value)}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
                 <SettingsSwitchRow
                   title="Computer use"
                   hint="Let an agent screenshot, click, and type on this Mac to test a running app, including how the screen looks. Off by default. Turning this on asks macOS to allow Sideboard to control this Mac and record the screen. Allow Sideboard. This is not design mode."

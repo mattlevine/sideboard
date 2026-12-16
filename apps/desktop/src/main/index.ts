@@ -31,6 +31,7 @@ import {
   registerArtifactPreviewScheme,
 } from './artifact-preview';
 import { bindUpdaterEvents, checkForUpdatesManual, setupApplicationMenu } from './app-menu';
+import { applyNativeTheme, syncWindowBackgrounds, windowBackground } from './native-theme';
 import { setupTextContextMenu } from './text-context-menu';
 import { askMicrophoneAccess, setupMicrophonePermissions } from './microphone-access';
 import {
@@ -647,6 +648,7 @@ function createWindow(): void {
     title: 'Sideboard',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 12 },
+    backgroundColor: windowBackground(),
     ...(icon ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -1028,6 +1030,7 @@ function registerIpc(): void {
       armDesktopHostWatchers();
     }
     syncComputerUseFromPatch(patch);
+    if ('theme' in patch) applyNativeTheme(saved.advanced.theme);
     return toPublicAppSettings(saved);
   });
   ipcMain.handle('importAgentDoneSound', async () => {
@@ -1873,6 +1876,10 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(async () => {
+  // Before the first window: Settings → Appearance → Theme drives
+  // prefers-color-scheme, native menus, and the window background.
+  applyNativeTheme(loadAppSettings().advanced.theme);
+  syncWindowBackgrounds(() => [mainWindow]);
   // Chromium networking — Node undici `fetch` fails as "fetch failed" on many VPNs.
   setHttpFetchImpl(net.fetch.bind(net) as typeof fetch);
   // Chromium (`net.fetch`, GitHub login) already trusts Keychain CAs. The

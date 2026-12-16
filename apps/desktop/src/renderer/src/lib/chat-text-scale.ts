@@ -9,7 +9,7 @@ export function resolveChatTextScale(value: unknown): ChatTextScale {
   return isChatTextScale(value) ? value : 1.2;
 }
 
-/** Labels for Settings → Advanced → Chat text size. */
+/** Labels for Settings → Appearance → Chat text size. */
 export const CHAT_TEXT_SCALE_OPTIONS: ReadonlyArray<{
   value: ChatTextScale;
   label: string;

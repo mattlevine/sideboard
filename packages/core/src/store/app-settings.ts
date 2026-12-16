@@ -55,6 +55,10 @@ import {
   type ManagedAccountsState,
 } from './managed-accounts.js';
 
+import { isAppTheme, resolveAppTheme, type AppTheme } from './app-theme.js';
+
+export * from './app-theme.js';
+
 export {
   isUsageOnLimit,
   resolveUsageOnLimit,
@@ -435,6 +439,8 @@ export interface AdvancedAppSettings {
    * Omitted = {@link CHAT_TEXT_SCALE_DEFAULT} (1.2).
    */
   chatTextScale?: ChatTextScale;
+  /** Settings → Appearance → Theme. Omitted = `system`. */
+  theme?: AppTheme;
   /**
    * Unified over-limit policy. Default `keep_going`.
    * @see UsageOnLimit
@@ -978,6 +984,7 @@ function normalizeAdvanced(raw: unknown): AdvancedAppSettings {
   if (isChatTextScale(source.chatTextScale)) {
     out.chatTextScale = source.chatTextScale;
   }
+  if (isAppTheme(source.theme)) out.theme = source.theme;
   if (isUsageOnLimit(source.usageOnLimit)) {
     out.usageOnLimit = source.usageOnLimit;
   }
@@ -2134,6 +2141,7 @@ export function updateAdvancedSettings(
   if (isChatTextScale(patch.chatTextScale)) {
     advanced.chatTextScale = patch.chatTextScale;
   }
+  if (isAppTheme(patch.theme)) advanced.theme = patch.theme;
   if (isUsageOnLimit(patch.usageOnLimit)) {
     advanced.usageOnLimit = patch.usageOnLimit;
     advanced.confirmClaudeUsageOverLimit = patch.usageOnLimit === 'confirm';
@@ -2316,6 +2324,11 @@ export function chatTextScale(
   return isChatTextScale(settings.advanced.chatTextScale)
     ? settings.advanced.chatTextScale
     : CHAT_TEXT_SCALE_DEFAULT;
+}
+
+/** Settings → Appearance → Theme (default `system`). */
+export function appTheme(settings: AppSettings = loadAppSettings()): AppTheme {
+  return resolveAppTheme(settings.advanced.theme);
 }
 
 /** Settings → Advanced → Confirm with user when usage is over the limit. */

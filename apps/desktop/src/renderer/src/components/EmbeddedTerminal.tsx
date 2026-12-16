@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useResolvedTheme, xtermTheme } from '../lib/app-theme';
 import { shouldApplyPtyResize } from '../lib/pty-resize';
 import { xtermHostVisibility } from '../lib/xterm-host-visibility';
 import {
@@ -43,7 +44,13 @@ export function EmbeddedTerminal({
     write: (d: string) => void;
     dispose: () => void;
     refresh: () => void;
+    retheme: () => void;
   } | null>(null);
+  const theme = useResolvedTheme();
+
+  useEffect(() => {
+    termRef.current?.retheme();
+  }, [theme]);
 
   useEffect(() => {
     if (!active) return;
@@ -129,12 +136,7 @@ export function EmbeddedTerminal({
             fontSize: 12,
             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
             cursorBlink: true,
-            theme: {
-              background: '#141210',
-              foreground: '#e8e4df',
-              cursor: '#e8e4df',
-              selectionBackground: '#3a3530',
-            },
+            theme: xtermTheme(),
           });
           const fit = new FitAddon();
           term.loadAddon(fit);
@@ -185,6 +187,9 @@ export function EmbeddedTerminal({
             },
             refresh: () => {
               applyFit(true);
+            },
+            retheme: () => {
+              term.options.theme = xtermTheme();
             },
           };
           const writeScrollback = (data: string) =>

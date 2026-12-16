@@ -1,0 +1,7 @@
+// Each line below must be caught: 7 colors.
+const a = <span style={{ color: 'white' }} />;
+const b = <div style={{ backgroundColor: "cyan" }} />;
+const c = <svg><path stroke="black" fill="#fff" /></svg>;
+const d = { border: '1px solid red' };
+const e = `.x{background-color:navy}`;
+const f = { boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.2)' };

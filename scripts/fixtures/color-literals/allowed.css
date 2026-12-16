@@ -1,0 +1,12 @@
+/* Nothing here is a raw color: tokens, keywords, data URIs, comments (#fff, white). */
+.tokens {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: currentColor;
+  white-space: nowrap;
+  font-family: "Segoe UI", sans-serif;
+  transform: rotate(tan(1deg));
+  mask: url("data:image/svg+xml,%3Csvg fill='white' stroke='%23000'%3E%3C/svg%3E") center / 10px;
+  transition: color 120ms ease, background-color 120ms ease;
+  font-size: var(--text-sm);
+}
