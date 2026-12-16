@@ -3,7 +3,7 @@ import type { AgentDecision, Thread, Workspace } from '@sideboard-ai/core';
 import { workspaceNameLabel, worktreeAnchorLabel } from '@sideboard/worktree-labels';
 import { threadDisplayTitle } from '../lib/global-workspace';
 import { relativeAge } from '../lib/chat-preview-model';
-import type { NeedsYouChat, NeedsYouReviewPr } from '../lib/home-board';
+import { ATTENTION_LABEL, NEEDS_YOU_GROUPS, type NeedsYouChat, type NeedsYouReviewPr } from '../lib/home-board';
 import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from '../lib/composer-send';
 import { loadThreadDefaults } from '../lib/thread-defaults';
 import { useConnectorPending } from '../lib/connector-status';
@@ -29,19 +29,20 @@ function workspaceName(path: string, workspaces: Workspace[]): string {
     || path;
 }
 
+/** What kind of thing the row is, inside its group (the group says the state). */
 function needsYouKindLabel(source: NeedsYouChat<Thread>['source']): string {
   switch (source) {
     case 'permission':
       return 'Permission';
-    case 'reported':
-      return 'Blocked';
     case 'plan':
       return 'Plan';
     case 'ask_user':
       return 'Question';
     case 'decision':
       return 'Decision';
-    case 'error':
+    case 'ci':
+      return 'CI';
+    default:
       return 'Error';
   }
 }
@@ -214,7 +215,7 @@ export function NeedsYouList({
             <span className="chat-empty-cube" />
           </div>
           <h3>Nothing needs you</h3>
-          <p>Questions, permissions, and pull requests waiting on you land here.</p>
+          <p>Chats that need input or failed, and pull requests ready for your review, land here.</p>
         </div>
       </div>
     );
@@ -233,35 +234,42 @@ export function NeedsYouList({
       <NeedsYouMcpSignIns servers={mcpSignIns} />
       <div className="needs-you-inbox" hidden={reviewsReady && !reviewsError && rows.length + reviews.length === 0}>
         <nav className="needs-you-index" aria-label="Waiting on you">
-          {rows.length > 0 ? (
-            <>
-              <div className="needs-you-group">Needs you now</div>
-              {rows.map((row) => {
-                const place = needsYouPlace(row.thread, workspaces);
-                return (
-                  <NeedsYouIndexItem
-                    key={row.thread.id}
-                    kind={needsYouKindLabel(row.source)}
-                    title={place.worktree}
-                    subtitle={needsYouSubject(row) || place.chat}
-                    markdown={isPlainAsk(row)}
-                    time={relativeAge(row.at, Date.now())}
-                    selected={row.thread.id === selectedKey}
-                    onSelect={() => setSelectedKey(row.thread.id)}
-                    onOpen={() => onOpenThread(row.thread.id)}
-                  />
-                );
-              })}
-            </>
-          ) : null}
+          {NEEDS_YOU_GROUPS.map((group) => {
+            const inGroup = rows.filter((row) => row.attention === group);
+            if (inGroup.length === 0) return null;
+            return (
+              <div key={group} role="group" aria-label={ATTENTION_LABEL[group]}>
+                <div className="needs-you-group">{ATTENTION_LABEL[group]}</div>
+                {inGroup.map((row) => {
+                  const place = needsYouPlace(row.thread, workspaces, row.orchestrator);
+                  return (
+                    <NeedsYouIndexItem
+                      key={row.thread.id}
+                      kind={needsYouKindLabel(row.source)}
+                      tone={row.attention}
+                      // The sidebar's name for the row: an orchestrator's title (never the internal
+                      // workspace id), or the workspace's label.
+                      title={row.orchestrator ? place.chat : worktreeAnchorLabel([row.thread]).title}
+                      subtitle={needsYouSubject(row) || place.chat}
+                      markdown={isPlainAsk(row)}
+                      time={relativeAge(row.at, Date.now())}
+                      selected={row.thread.id === selectedKey}
+                      onSelect={() => setSelectedKey(row.thread.id)}
+                      onOpen={() => onOpenThread(row.thread.id)}
+                    />
+                  );
+                })}
+              </div>
+            );
+          })}
           {reviews.length > 0 || checking || noReviews || reviewsError ? (
-            <div className="needs-you-group">Can wait</div>
+            <div className="needs-you-group">{ATTENTION_LABEL.ready_for_review}</div>
           ) : null}
           {reviews.map((pr) => (
             <NeedsYouIndexItem
               key={pr.url}
               kind="Review"
-              review
+              tone="ready_for_review"
               title={`${pr.repoName} #${pr.number}`}
               subtitle={pr.title}
               selected={pr.url === selectedKey}
@@ -395,10 +403,10 @@ function NeedsYouRow({
       : '';
 
   return (
-    <article className={`board-card needs-you-card is-blocked${row.orchestrator ? ' is-orchestrator' : ''}${row.source === 'error' ? ' is-error' : ''}`}>
+    <article className={`board-card needs-you-card${row.attention === 'failed' ? ' is-error' : ' is-blocked'}${row.orchestrator ? ' is-orchestrator' : ''}`}>
       <div className="needs-you-kicker">
         {row.orchestrator ? <span className="needs-you-orchestrator">Orchestrator</span> : null}
-        <span className={`needs-you-kind${row.source === 'error' ? ' is-error' : ''}`}>{needsYouKindLabel(row.source)}</span>
+        <span className={`needs-you-kind is-${row.attention}`}>{needsYouKindLabel(row.source)}</span>
         <span className="needs-you-sep" aria-hidden>·</span>
         <span>{relativeAge(row.at, Date.now())}</span>
         <button type="button" className="needs-you-open" {...previewProps} onClick={open}>

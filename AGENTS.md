@@ -8,6 +8,7 @@ Read [docs/system/README.md](docs/system/README.md) before changing code. Then o
 - [docs/system/architecture.md](docs/system/architecture.md) — packages, phone remote, MCP, desktop
 - [docs/system/agent-rpc.md](docs/system/agent-rpc.md) — agent WebSocket JSON-RPC (Cursor worktree pilot; not an MCP shim)
 - [docs/system/agent-orchestration.md](docs/system/agent-orchestration.md) — `taskState`, A2A fit
+- [docs/system/attention.md](docs/system/attention.md) — one attention state per chat: Needs you, glyphs, dock, phone, notifications
 - [docs/system/conventions.md](docs/system/conventions.md) — build, test, PRs
 - [docs/system/safety.md](docs/system/safety.md) — land/purge, secrets, remote control
 - [docs/system/deploy.md](docs/system/deploy.md) — marketing site + relay (Fly)

@@ -1269,7 +1269,7 @@ describe('listNeedsYouChats', () => {
     });
   });
 
-  it('keeps each blocked sibling and drops chats that are not waiting', () => {
+  it('keeps each blocked sibling, lists a failed chat, and drops chats that are not waiting', () => {
     const rows = listNeedsYouChats([
       thread({
         id: 'perm',
@@ -1354,7 +1354,8 @@ describe('listNeedsYouChats', () => {
         },
       }),
     ]);
-    expect(rows.map((row) => row.thread.id)).toEqual(['ask', 'perm']);
+    // A worktree chat that errored is in the Failed group (failed workers land in Needs you).
+    expect(rows.map((row) => [row.thread.id, row.attention])).toEqual([['ask', 'needs_input'], ['perm', 'needs_input'], ['errored', 'failed']]);
   });
 });
 

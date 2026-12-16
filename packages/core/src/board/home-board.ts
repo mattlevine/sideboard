@@ -12,7 +12,7 @@ import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import { phoneArtifactAckText, phoneSchemaSubmitText } from '../remote/phone-outbound.js';
 import { personNeedsYouBlock, threadCardBlockFields, worktreeBoardStatus } from './agent-block-view.js';
 import { issueBlockedByIds } from './issue-blocked-view.js';
-import { orchestratorErrorNeedsYou } from './needs-you-orchestrator.js';
+import { chatAttention, type Attention, type AttentionCause } from './attention.js';
 import { classifyThreadColumn, classifyWorktreeColumn } from './board-column.js';
 import { isClosedUnmergedGroup, isMergedPrState, isOpenPrState } from './pr-state.js';
 import {
@@ -247,6 +247,7 @@ export {
 } from './worktree-list-badges.js';
 
 export { issueBlockedByIds, issueBlockedLabel } from './issue-blocked-view.js';
+export * from './attention.js';
 
 export {
   isPersonNeedsYouSource,
@@ -285,18 +286,25 @@ export type NeedsYouAnswer =
   | { kind: 'plan'; text: string }
   | { kind: 'decision'; decision: AgentDecision };
 
-/** One blocked chat on Home. `thread.id` is the chat a row can answer. */
+/** One chat in Needs you. `thread.id` is the chat a row can answer. */
 export type NeedsYouChat<T extends { id: string }> = {
   thread: T;
+  /** Its attention state: Needs you lists chats that need input or failed. */
+  attention: NeedsYouAttention;
+  /** Why (ask_user, plan, permission, decision, error, ci, turn, review_requested). */
+  source: AttentionCause;
   reason: string;
-  /** `error`: an orchestrator that failed (workspace errors wake their orchestrator instead). */
-  source: AgentBlockSource | 'error';
   at: string;
   /** Question / plan / permission / decision payload; null when only the chat can answer it. */
   answer: NeedsYouAnswer | null;
   /** An orchestration chat. Listed in Needs you only — never on the Home board columns. */
   orchestrator?: boolean;
 };
+
+export type NeedsYouAttention = Extract<Attention, 'needs_input' | 'failed'>;
+
+/** Needs you chat groups, in order. Each is an attention state and uses its label. */
+export const NEEDS_YOU_GROUPS: readonly NeedsYouAttention[] = ['needs_input', 'failed'];
 
 /**
  * One open pull request waiting on this person's review.
@@ -321,31 +329,43 @@ export type NeedsYouReviewSnapshot = {
 type NeedsYouThread = Pick<
   Thread,
   'id' | 'title' | 'status' | 'sourceType' | 'repoPath' | 'parentThreadId' | 'createdAt' | 'quotaContinuationIds'
-  | 'agentBlock' | 'dismissedQuestionSignature' | 'lastError' | 'updatedAt'
+  | 'agentBlock' | 'dismissedQuestionSignature' | 'lastError' | 'updatedAt' | 'subOrchestrator'
+  | 'prUrl' | 'prState' | 'prChecksFailed'
 > & {
   messages?: Thread['messages'];
 };
 
 /**
- * Person-attention chats (ask / plan / permission / decision), newest first —
- * workspaces and orchestrators alike, plus top-level orchestrators that errored.
- * Excludes `reported` wakes; hides in-flight / dismissed / archived (`archived`: parent lookups only).
+ * Needs you, from each chat's attention state: every chat that needs input,
+ * then every chat that failed (workers too — the orchestrator is woken as
+ * well, but the person sees it). Newest first within a group.
+ * Ready-for-review pull requests are separate rows (`NeedsYouReviewPr`).
+ * `archived`: unused, kept for callers that pass parents.
  */
-export function listNeedsYouChats<T extends NeedsYouThread>(threads: T[], archived: readonly T[] = []): NeedsYouChat<T>[] {
+export function listNeedsYouChats<T extends NeedsYouThread>(
+  threads: T[],
+  _archived: readonly T[] = [],
+): NeedsYouChat<T>[] {
   const rows: NeedsYouChat<T>[] = [];
-  let byId: Map<string, T> | null = null;
-  const find = (id: string) => (byId ??= new Map([...archived, ...threads].map((t) => [t.id, t]))).get(id);
   for (const thread of threads) {
+    const state = chatAttention(thread);
+    const attention = state.attention;
+    if (attention !== 'needs_input' && attention !== 'failed') continue;
     const orchestrator = !isHomeBoardThread(thread) ? { orchestrator: true } : {};
-    const block = personNeedsYouBlock(thread);
-    const failed = !block && 'orchestrator' in orchestrator ? orchestratorErrorNeedsYou(thread, find) : null;
-    if (block) {
-      rows.push({ thread, reason: block.reason, source: block.source, at: block.at, answer: needsYouAnswer(thread, block), ...orchestrator });
-    } else if (failed) {
-      rows.push({ thread, ...failed, source: 'error', answer: null, orchestrator: true });
-    }
+    const block = attention === 'needs_input' ? personNeedsYouBlock(thread) : null;
+    rows.push({
+      thread,
+      attention,
+      source: state.cause,
+      reason: block?.reason ?? state.reason,
+      at: state.at,
+      answer: block ? needsYouAnswer(thread, block) : null,
+      ...orchestrator,
+    });
   }
   rows.sort((a, b) => {
+    const group = NEEDS_YOU_GROUPS.indexOf(a.attention) - NEEDS_YOU_GROUPS.indexOf(b.attention);
+    if (group !== 0) return group;
     const at = b.at.localeCompare(a.at);
     if (at !== 0) return at;
     return a.thread.id.localeCompare(b.thread.id);
@@ -380,6 +400,11 @@ export function needsYouReviewChatId<T extends LiveCreateMatchThread>(
   if (!hinted) return undefined;
   const thread = threads.find((row) => row.id === hinted && row.status !== 'archived');
   return thread?.id;
+}
+
+/** Chats whose pull request waits on your review: `chatAttention`'s `reviewRequested`, from the shared review snapshot. */
+export function reviewRequestedChatIds<T extends LiveCreateMatchThread>(prs: NeedsYouReviewPr[], threads: T[]): Set<string> {
+  return new Set(prs.map((pr) => needsYouReviewChatId(pr, threads)).filter((id): id is string => Boolean(id)));
 }
 
 function needsYouAnswer(thread: NeedsYouThread, block: AgentBlock): NeedsYouAnswer | null {

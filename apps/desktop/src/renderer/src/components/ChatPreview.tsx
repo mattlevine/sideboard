@@ -18,6 +18,7 @@ import { HoverCard } from './HoverCard';
 import { InlineMarkdown } from './InlineMarkdown';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
+import { chatAttentionView } from '../lib/attention-view';
 import { isGlobalThread } from '../lib/global-workspace';
 import { WorktreeCardPrButton, WorktreeCardTopLive } from './WorktreeCardParts';
 import '../styles/chat-preview.css';
@@ -307,7 +308,7 @@ export function ChatPreviewCardBody({
       }}
     >
       <div className="chat-preview-head">
-        <ThreadStatusIcon status={model.status} blockedReason={model.blockedReason} />
+        <ThreadStatusIcon state={chatAttentionView(thread)} />
         <span className="chat-preview-title" title={model.title}>
           {model.title}
         </span>

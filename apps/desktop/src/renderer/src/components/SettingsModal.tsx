@@ -68,6 +68,7 @@ export type SettingsNavId =
   | 'git'
   | 'issues'
   | 'remote'
+  | 'notifications'
   | 'cloud'
   | 'collaboration'
   | 'connectors'
@@ -80,6 +81,7 @@ const SETTINGS_NAV_TITLES: Record<Exclude<SettingsNavId, 'agents'>, string> = {
   git: 'Git',
   issues: 'Issues',
   remote: 'Remote',
+  notifications: 'Notifications',
   cloud: 'Cloud',
   collaboration: 'Collaboration',
   connectors: 'Connectors',
@@ -814,6 +816,7 @@ export function SettingsModal({
               [
                 ['issues', 'Issues'],
                 ['remote', 'Remote'],
+                ['notifications', 'Notifications'],
                 ...(settings.advanced?.cloudWorkspacesPreview ? ([['cloud', 'Cloud']] as const) : []),
                 ['collaboration', 'Collaboration'],
                 ['connectors', 'Connectors'],
@@ -1478,6 +1481,154 @@ export function SettingsModal({
               </div>
             )}
 
+            {nav === 'notifications' && (
+              <div className="settings-body">
+                <p className="settings-lead">Desktop notifications. Clicking one opens the chat.</p>
+                <div className="settings-section">
+                  <div className="settings-toggle-row">
+                    <div>
+                      <div className="settings-section-title">Needs input</div>
+                      <p className="settings-hint">A chat asks a question, or waits on a plan or a permission.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className={`settings-switch${advanced.notifyNeedsInput !== false ? ' on' : ''}`}
+                      role="switch"
+                      aria-checked={advanced.notifyNeedsInput !== false}
+                      disabled={busy}
+                      onClick={() => void saveAdvancedPatch({ notifyNeedsInput: advanced.notifyNeedsInput === false })}
+                    >
+                      <span className="settings-switch-knob" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="settings-section">
+                  <div className="settings-toggle-row">
+                    <div>
+                      <div className="settings-section-title">Failed</div>
+                      <p className="settings-hint">An agent stops with an error, or a pull request's CI fails.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className={`settings-switch${advanced.notifyFailed !== false ? ' on' : ''}`}
+                      role="switch"
+                      aria-checked={advanced.notifyFailed !== false}
+                      disabled={busy}
+                      onClick={() => void saveAdvancedPatch({ notifyFailed: advanced.notifyFailed === false })}
+                    >
+                      <span className="settings-switch-knob" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="settings-section">
+                  <div className="settings-toggle-row">
+                    <div>
+                      <div className="settings-section-title">Finished</div>
+                      <p className="settings-hint">A turn finishes while Sideboard is in the background.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className={`settings-switch${advanced.notifyFinished !== false ? ' on' : ''}`}
+                      role="switch"
+                      aria-checked={advanced.notifyFinished !== false}
+                      disabled={busy}
+                      onClick={() => void saveAdvancedPatch({ notifyFinished: advanced.notifyFinished === false })}
+                    >
+                      <span className="settings-switch-knob" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="settings-section">
+                  <div className="settings-section-title">Sound</div>
+                  <p className="settings-hint">Play a sound when an agent finishes a turn.</p>
+                  <div className="settings-key-row" style={{ marginTop: '0.5rem', gap: '0.75rem' }}>
+                    <select
+                      id="agent-done-sound"
+                      aria-label="Sound when an agent finishes"
+                      value={
+                        isAgentDoneSound(advanced.agentDoneSound)
+                          ? advanced.agentDoneSound
+                          : 'none'
+                      }
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (!isAgentDoneSound(v)) return;
+                        const current = isAgentDoneSound(advanced.agentDoneSound)
+                          ? advanced.agentDoneSound
+                          : 'none';
+                        if (v === 'custom' && !advanced.agentDoneCustomSoundName) {
+                          // Keep the previous selection until a file is chosen.
+                          e.currentTarget.value = current;
+                          void importCustomAgentDoneSound();
+                          return;
+                        }
+                        void saveAdvancedPatch({ agentDoneSound: v });
+                      }}
+                    >
+                      {AGENT_DONE_SOUND_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                          {opt.value === 'custom' && advanced.agentDoneCustomSoundName
+                            ? ` — ${advanced.agentDoneCustomSoundName}`
+                            : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="settings-inline-btn"
+                      onClick={() => {
+                        void importCustomAgentDoneSound();
+                      }}
+                    >
+                      Import…
+                    </button>
+                    <button
+                      type="button"
+                      className="settings-inline-btn"
+                      disabled={
+                        !isAgentDoneSound(advanced.agentDoneSound) ||
+                        advanced.agentDoneSound === 'none' ||
+                        (advanced.agentDoneSound === 'custom' &&
+                          !advanced.agentDoneCustomSoundName)
+                      }
+                      onClick={() => {
+                        const sound: AgentDoneSound = isAgentDoneSound(advanced.agentDoneSound)
+                          ? advanced.agentDoneSound
+                          : 'none';
+                        playAgentDoneSound(sound);
+                      }}
+                    >
+                      Preview
+                    </button>
+                    {advanced.agentDoneCustomSoundName ? (
+                      <button
+                        type="button"
+                        className="settings-inline-btn"
+                        onClick={() => {
+                          void (async () => {
+                            setError(null);
+                            try {
+                              const next = await window.sideboard.clearAgentDoneCustomSound();
+                              applySettings(next);
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : String(err));
+                            }
+                          })();
+                        }}
+                      >
+                        Clear custom
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+              </div>
+            )}
+
             {nav === 'advanced' && (
               <div className="settings-body">
                 <p className="settings-lead">
@@ -1557,93 +1708,6 @@ export function SettingsModal({
                     >
                       <span className="settings-switch-knob" />
                     </button>
-                  </div>
-                </div>
-
-                <div className="settings-section">
-                  <div className="settings-section-title">Agent done sound</div>
-                  <p className="settings-hint">Play a sound when an agent finishes a turn.</p>
-                  <div className="settings-key-row" style={{ marginTop: '0.5rem', gap: '0.75rem' }}>
-                    <label className="settings-hint" htmlFor="agent-done-sound">
-                      Sound
-                    </label>
-                    <select
-                      id="agent-done-sound"
-                      value={
-                        isAgentDoneSound(advanced.agentDoneSound)
-                          ? advanced.agentDoneSound
-                          : 'none'
-                      }
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (!isAgentDoneSound(v)) return;
-                        const current = isAgentDoneSound(advanced.agentDoneSound)
-                          ? advanced.agentDoneSound
-                          : 'none';
-                        if (v === 'custom' && !advanced.agentDoneCustomSoundName) {
-                          // Keep the previous selection until a file is chosen.
-                          e.currentTarget.value = current;
-                          void importCustomAgentDoneSound();
-                          return;
-                        }
-                        void saveAdvancedPatch({ agentDoneSound: v });
-                      }}
-                    >
-                      {AGENT_DONE_SOUND_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                          {opt.value === 'custom' && advanced.agentDoneCustomSoundName
-                            ? ` — ${advanced.agentDoneCustomSoundName}`
-                            : ''}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      className="settings-inline-btn"
-                      onClick={() => {
-                        void importCustomAgentDoneSound();
-                      }}
-                    >
-                      Import…
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-inline-btn"
-                      disabled={
-                        !isAgentDoneSound(advanced.agentDoneSound) ||
-                        advanced.agentDoneSound === 'none' ||
-                        (advanced.agentDoneSound === 'custom' &&
-                          !advanced.agentDoneCustomSoundName)
-                      }
-                      onClick={() => {
-                        const sound: AgentDoneSound = isAgentDoneSound(advanced.agentDoneSound)
-                          ? advanced.agentDoneSound
-                          : 'none';
-                        playAgentDoneSound(sound);
-                      }}
-                    >
-                      Preview
-                    </button>
-                    {advanced.agentDoneCustomSoundName ? (
-                      <button
-                        type="button"
-                        className="settings-inline-btn"
-                        onClick={() => {
-                          void (async () => {
-                            setError(null);
-                            try {
-                              const next = await window.sideboard.clearAgentDoneCustomSound();
-                              applySettings(next);
-                            } catch (err) {
-                              setError(err instanceof Error ? err.message : String(err));
-                            }
-                          })();
-                        }}
-                      >
-                        Clear custom
-                      </button>
-                    ) : null}
                   </div>
                 </div>
 

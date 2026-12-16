@@ -2,14 +2,13 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   classifyWorktreeListBadges,
   sidebarParentSelectId,
-  sidebarRowAgentBlock,
-  worktreeBoardStatus,
 } from '@sideboard/home-board';
 import { worktreeAnchorLabel, workspaceTagsFromGroup } from '@sideboard/worktree-labels';
 import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { loadThreadDefaults } from '../lib/thread-defaults';
 import { isChatUnread, unreadWorktreeKey } from '../lib/unread-worktrees';
+import { attentionOpenChatId, attentionText, groupAttentionView } from '../lib/attention-view';
 import {
   resolveSidebarChatExpanded,
   SIDEBAR_NEST_MIN_CHATS,
@@ -174,7 +173,9 @@ export function WorktreeSidebarRow({
   const preview = useChatPreview();
   const chatPreviewProps = orch ? preview.trigger(primary.id, { prefer: 'right' }) : {};
   const dirty = !orch && loaded && Boolean(stat?.dirty);
-  const block = sidebarRowAgentBlock(group, { active, selectedId });
+  // One attention state for the row (docs/system/attention.md): glyph, stripe and reason line.
+  const state = groupAttentionView(group, { active, selectedId });
+  const urgent = state.attention === 'needs_input' || state.attention === 'failed';
   // Same badge as this row's title pill; the workspace card and each chat's hover card show it too.
   const prBadge =
     classifyWorktreeListBadges(group, githubLogin ?? '', reviewLabel ?? '', { closed: true })[0] ?? null;
@@ -244,7 +245,7 @@ export function WorktreeSidebarRow({
         className={`thread-item worktree-parent${expanded ? ' is-open' : ''}${
           active && !expanded ? ' active' : ''
         }${archiving ? ' archiving' : ''}${unread ? ' unread' : ''}${
-          block ? ' is-blocked' : ''
+          state.attention === 'needs_input' ? ' is-blocked' : state.attention === 'failed' ? ' is-failed' : ''
         }${gitCardOpen ? ' has-hover-card' : ''}`}
         aria-busy={archiving}
         {...chatPreviewProps}
@@ -278,7 +279,8 @@ export function WorktreeSidebarRow({
             else if (collapsedWhileSelected) setCollapsedWhileSelected(false);
             return;
           }
-          onSelect(sidebarParentSelectId(group, primary.id, { active }), additive);
+          // A closed row opens the chat behind its state (the one that failed or asks), not a healthy sibling.
+          onSelect(active ? sidebarParentSelectId(group, primary.id, { active }) : attentionOpenChatId(state, primary.id), additive);
         }}
         onContextMenu={(e) => {
           if (!onMarkUnread || archiving) return;
@@ -291,13 +293,11 @@ export function WorktreeSidebarRow({
             <span className="thread-archive-spinner" aria-hidden />
           ) : (
             <ThreadStatusIcon
-              status={worktreeBoardStatus(group)}
+              state={state}
               dirty={dirty}
               dirtyLoaded={loaded}
               additions={stat?.additions ?? 0}
               deletions={stat?.deletions ?? 0}
-              unread={unread}
-              blockedReason={block?.reason}
             />
           )}
           <div className="thread-item-body">
@@ -315,9 +315,9 @@ export function WorktreeSidebarRow({
               )}
             </div>
             <IssueBlockedLine group={group} />
-            {block ? (
-              <div className="thread-blocked-reason" title={block.reason}>
-                {block.reason}
+            {urgent && state.reason ? (
+              <div className="thread-blocked-reason" title={attentionText(state)}>
+                {state.reason}
               </div>
             ) : null}
             {showMetaRow ? (
@@ -401,7 +401,7 @@ export function WorktreeSidebarRow({
               group={group}
               label={parentTitle}
               chatOrderKey={expandKey}
-              blockedReason={block?.reason}
+              state={state}
               prBadge={prBadge}
               dirty={dirty}
               loaded={loaded}

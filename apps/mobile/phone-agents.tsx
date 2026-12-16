@@ -181,7 +181,7 @@ export function PhoneAgentsScreen({
           />
         ))}
         {shownReviews.length > 0 ? (
-          <Text style={styles.subsectionLabel}>Can wait</Text>
+          <Text style={styles.subsectionLabel}>Ready for review</Text>
         ) : null}
         {shownReviews.map((pr) => (
           <PhoneReviewPrRow

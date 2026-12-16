@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
 import type { WorktreeListBadge } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
-import { personNeedsYouBlock } from '@sideboard/home-board';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { nestedChatDisplayTitle } from '../lib/nested-chat-title';
 import { isChatUnread } from '../lib/unread-worktrees';
+import { chatAttentionView } from '../lib/attention-view';
 import {
   dropPlaceFromMidpoint,
   orderWorktreeChats,
@@ -149,7 +149,7 @@ export function WorktreeNestedChats({
         const chatUnread = isChatUnread(chat, { active: chatActive });
         const renaming = editingId === chat.id;
         const chatTitle = nestedChatDisplayTitle(chat, parentTitle);
-        const block = personNeedsYouBlock(chat);
+        const state = chatAttentionView(chat, { active: chatActive });
         const dragging = draggingId === chat.id;
         const dropClass =
           dropHint?.id === chat.id
@@ -164,7 +164,9 @@ export function WorktreeNestedChats({
               multiSelected.size > 1 && multiSelected.has(chat.id)
                 ? ' selected'
                 : ''
-            }${chatUnread ? ' unread' : ''}${block ? ' is-blocked' : ''}${
+            }${chatUnread ? ' unread' : ''}${
+              state.attention === 'needs_input' ? ' is-blocked' : state.attention === 'failed' ? ' is-failed' : ''
+            }${
               canReorder && !renaming ? ' is-reorderable' : ''
             }${dragging ? ' is-dragging' : ''}${dropClass}${depth ? ' is-indented' : ''}`}
             style={depth ? ({ '--nested-chat-depth': depth } as CSSProperties) : undefined}
@@ -197,11 +199,7 @@ export function WorktreeNestedChats({
             }}
           >
             {depth ? <span className="nested-chat-reports" aria-hidden>↳</span> : null}
-            <ThreadStatusIcon
-              status={chat.status}
-              unread={chatUnread}
-              blockedReason={block?.reason}
-            />
+            <ThreadStatusIcon state={state} />
             <AgentKindIcon agent={chat.agent} acpHarness={chat.acpHarness} />
             {renaming ? (
               <input

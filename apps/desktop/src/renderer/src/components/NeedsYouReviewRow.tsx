@@ -26,7 +26,7 @@ export function NeedsYouReviewRow({
       aria-busy={busy}
     >
       <div className="needs-you-kicker">
-        <span className="needs-you-kind is-review">Review</span>
+        <span className="needs-you-kind is-ready_for_review">Review</span>
         <span className="needs-you-sep" aria-hidden>·</span>
         <span className="board-badge is-review">{`#${pr.number}`}</span>
         <button type="button" className="needs-you-open" disabled={busy || disabled} onClick={onOpen}>

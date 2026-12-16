@@ -3,6 +3,7 @@ import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { outboundReplyFromTurn } from '../orchestrator/outbound-turn-reply.js';
 import { latestPendingPlanQuestions } from '../plan/ask-user.js';
 import { readThread } from '../store/thread-store.js';
+import { markChatSeen } from '../store/chat-seen.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
 import type { RemoteAskQuestion } from './protocol.js';
 import { encodePhoneControl, phoneAskQuestions, readPhoneThread, type PhoneControlReply } from './phone-chats.js';
@@ -31,6 +32,8 @@ let phoneOpenChatId: string | null = null;
 
 export function setPhoneOpenChat(id: string | null): void {
   phoneOpenChatId = id?.trim() || null;
+  // Opening a chat on the phone is seeing it, as on the desktop (store/chat-seen.ts).
+  if (phoneOpenChatId) markChatSeen(phoneOpenChatId, new Date().toISOString());
 }
 
 export function getPhoneOpenChat(): string | null {
@@ -148,6 +151,10 @@ export function emitChatTurn(
     emitControl(opts, { op: 'error', chatId, message: 'That agent is not on this Mac.' });
     return;
   }
+  // The shared delivery path (a watched turn, or the reply to a phone prompt). The reply is seen
+  // only while the chat is still open on a connected phone: a disconnect or a step back to the
+  // chat list clears the open chat, and the reply then waits as ready for review.
+  if (phoneOpenChatId === thread.id) markChatSeen(thread.id, new Date().toISOString());
   if (thread.status === 'stopped') {
     emitControl(opts, { op: 'stopped', chatId });
     return;

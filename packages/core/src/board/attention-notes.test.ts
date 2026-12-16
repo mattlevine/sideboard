@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import type { Attention } from './attention.js';
+import { attentionNotes } from './attention-notes.js';
+
+const map = (entries: Array<[string, Attention]>) => new Map<string, Attention>(entries);
+
+describe('attentionNotes', () => {
+  it('notes a chat that newly needs input once', () => {
+    const before = map([['a', 'working']]);
+    const after = map([['a', 'needs_input']]);
+    const first = attentionNotes({ event: null, before, after });
+    expect(first.notes).toEqual([{ chatId: 'a', kind: 'needs_input' }]);
+    expect(attentionNotes({ event: null, before: first.next, after }).notes).toEqual([]);
+  });
+
+  it('notes a chat that newly failed, a worker as much as an orchestrator', () => {
+    const { notes } = attentionNotes({ event: null, before: map([['w', 'working']]), after: map([['w', 'failed']]) });
+    expect(notes).toEqual([{ chatId: 'w', kind: 'failed' }]);
+  });
+
+  it('a new chat that appears already needing input is news', () => {
+    expect(attentionNotes({ event: null, before: map([]), after: map([['n', 'needs_input']]) }).notes).toEqual([
+      { chatId: 'n', kind: 'needs_input' },
+    ]);
+  });
+
+  it('notes a clean finish', () => {
+    const { notes } = attentionNotes({
+      event: { type: 'turn_finished', threadId: 'a', exitCode: 0 },
+      before: map([['a', 'working']]),
+      after: map([['a', 'idle']]),
+    });
+    expect(notes).toEqual([{ chatId: 'a', kind: 'finished' }]);
+  });
+
+  it('skips the finish when the turn ended on a question (that note is the one that matters)', () => {
+    const { notes } = attentionNotes({
+      event: { type: 'turn_finished', threadId: 'a', exitCode: 0 },
+      before: map([['a', 'working']]),
+      after: map([['a', 'needs_input']]),
+    });
+    expect(notes).toEqual([{ chatId: 'a', kind: 'needs_input' }]);
+  });
+
+  it('is quiet when the person stopped the turn, including by sending the next message', () => {
+    for (const exitCode of [0, 143]) {
+      const { notes } = attentionNotes({
+        event: { type: 'turn_finished', threadId: 'a', exitCode, routineStop: true },
+        before: map([['a', 'working']]),
+        after: map([['a', 'idle']]),
+      });
+      expect(notes).toEqual([]);
+    }
+  });
+
+  it('an error event is a failure before the store catches up, and the later flip does not repeat it', () => {
+    const first = attentionNotes({
+      event: { type: 'error', threadId: 'a', message: 'boom' },
+      before: map([['a', 'working']]),
+      after: map([['a', 'working']]),
+    });
+    expect(first.notes).toEqual([{ chatId: 'a', kind: 'failed' }]);
+    const later = attentionNotes({ event: null, before: first.next, after: map([['a', 'failed']]) });
+    expect(later.notes).toEqual([]);
+  });
+
+  it('a non-zero exit is a failure; one already showing is not repeated', () => {
+    const exit = { type: 'turn_finished' as const, threadId: 'a', exitCode: 1 };
+    expect(attentionNotes({ event: exit, before: map([['a', 'working']]), after: map([['a', 'failed']]) }).notes).toEqual([
+      { chatId: 'a', kind: 'failed' },
+    ]);
+    expect(attentionNotes({ event: exit, before: map([['a', 'failed']]), after: map([['a', 'failed']]) }).notes).toEqual([]);
+  });
+
+  it('ignores moves into the quiet states', () => {
+    const { notes } = attentionNotes({
+      event: null,
+      before: map([['a', 'needs_input'], ['b', 'failed']]),
+      after: map([['a', 'working'], ['b', 'idle'], ['c', 'ready_for_review'], ['d', 'done']]),
+    });
+    expect(notes).toEqual([]);
+  });
+
+  it('reports a burst as separate notes (the desktop batches them)', () => {
+    const { notes } = attentionNotes({
+      event: null,
+      before: map([]),
+      after: map([['a', 'needs_input'], ['b', 'needs_input'], ['c', 'failed']]),
+    });
+    expect(notes.map((n) => n.chatId)).toEqual(['a', 'b', 'c']);
+  });
+});

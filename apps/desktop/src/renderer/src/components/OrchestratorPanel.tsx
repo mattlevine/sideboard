@@ -13,13 +13,15 @@ import {
   type OrderBoard,
   type WaterfallChain,
 } from '@sideboard/order-view';
-import { personNeedsYouBlock, visibleAgentBlock } from '../lib/home-board';
+import { ATTENTION_LABEL, chatAttention, countAttention, visibleAgentBlock } from '../lib/home-board';
+import { chatAttentionView } from '../lib/attention-view';
+import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { useLiveThread } from '../lib/live-paint-context';
 import { useChatPreview } from '../lib/chat-preview-context';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
 import { ownedPlanPane } from '../lib/live-waterfall';
 import { ThreadPanel } from './ThreadPanel';
-import { OrgChart } from './OrgChart';
+import { fleetEntryState, OrgChart } from './OrgChart';
 import { buildOrgTree, findOrgNode, nestOrgRoster } from '../lib/org-chart';
 
 interface Props {
@@ -54,10 +56,6 @@ interface Props {
   onSelectPrPage?: () => void;
   onClosePrPage?: () => void;
   onScheduleThis?: (prefill: ScheduleThisPrefill) => void;
-}
-
-function countStatus(threads: Thread[], status: Thread['status']): number {
-  return threads.filter((t) => t.status === status).length;
 }
 
 /** Small plan badge: prefer a distinct label; if it matches the title, show state. */
@@ -110,6 +108,8 @@ function ChildAgentChip({
   const previewProps = useChatPreview().trigger(child.id);
   const streaming = child.status === 'running' || child.status === 'queued';
   const block = visibleAgentBlock(child);
+  // The chip's glyph, stripe and word are the chat's attention state; a reported wake is the orchestrator's, shown neutral.
+  const state = chatAttentionView(child);
   const needsYou = agentsRosterNeedsYouLine(block?.reason, undefined, block?.source);
   const preview = agentsRosterActivityPreview(child, streaming ? live.parts : undefined);
   const badge = planBadgeLabel(planStep, child.title);
@@ -122,14 +122,14 @@ function ChildAgentChip({
   return (
     <button
       type="button"
-      className={`child-chip${block ? ' is-blocked' : ''}${detail ? ' is-detail' : ''}${depth ? ' is-nested' : ''}`}
+      className={`child-chip${state.attention === 'needs_input' ? ' is-blocked' : state.attention === 'failed' ? ' is-failed' : ''}${detail ? ' is-detail' : ''}${depth ? ' is-nested' : ''}`}
       style={depth ? ({ '--roster-depth': depth } as CSSProperties) : undefined}
       aria-label={chipTooltip(child, planStep, needsYou, preview)}
       {...previewProps}
       onClick={() => onSelect(child.id)}
     >
       {depth ? <span className="child-chip-fork" aria-hidden>↳</span> : null}
-      <span className={`dot ${block ? 'blocked' : child.status}`} aria-hidden />
+      <ThreadStatusIcon state={state} />
       {detail ? (
         <span className="child-chip-body">
           <span className="child-chip-top">
@@ -158,9 +158,13 @@ function ChildAgentChip({
       ) : (
         <>
           <span className="child-chip-title">{child.title}</span>
-          {block ? (
-            <span className="child-chip-needs" title={block.reason}>
-              {block.source === 'reported' ? 'Blocked' : 'Needs you'}
+          {state.attention === 'needs_input' || state.attention === 'failed' ? (
+            <span className={`child-chip-needs is-${state.attention}`} title={state.reason}>
+              {ATTENTION_LABEL[state.attention]}
+            </span>
+          ) : block?.source === 'reported' ? (
+            <span className="child-chip-needs is-neutral" title={block.reason}>
+              Blocked
             </span>
           ) : null}
         </>
@@ -259,11 +263,12 @@ export function OrchestratorPanel({
     return map;
   }, [rosterChildren, ownerChains]);
 
-  // Person asks only — reported notify_orchestrator wakes stay off "Needs you".
-  const needsYouCount = useMemo(
-    () => rosterChildren.filter((c) => personNeedsYouBlock(c)).length,
+  // One attention model (docs/system/attention.md): reported notify_orchestrator wakes are not "needs input".
+  const counts = useMemo(
+    () => countAttention(rosterChildren.map((c) => chatAttention(c).attention)),
     [rosterChildren],
   );
+  const needsYouCount = counts.needs_input;
   const blockedCount = useMemo(
     () =>
       rosterChildren.filter((c) => visibleAgentBlock(c)?.source === 'reported').length,
@@ -284,17 +289,13 @@ export function OrchestratorPanel({
 
   const childSummary = useMemo(() => {
     if (rosterChildren.length === 0) return null;
-    const running = countStatus(rosterChildren, 'running');
-    const queued = countStatus(rosterChildren, 'queued');
-    const error = countStatus(rosterChildren, 'error');
-    // Needs you / Blocked show as the highlighted chip beside this text, not here too.
+    // Needs input shows as the highlighted chip beside this text, not here too.
     const parts = [
-      running ? `${running} running` : null,
-      queued ? `${queued} queued` : null,
-      error ? `${error} failed` : null,
+      counts.working ? `${counts.working} working` : null,
+      counts.failed ? `${counts.failed} failed` : null,
     ].filter(Boolean);
     return parts.join(' · ');
-  }, [rosterChildren]);
+  }, [rosterChildren, counts]);
 
   const org = useMemo(() => {
     const roots = buildOrgTree(orgThreads ?? []);
@@ -302,6 +303,15 @@ export function OrchestratorPanel({
     const reportsTo = node?.parentId ? findOrgNode(roots, node.parentId) : null;
     return { node, reportsTo };
   }, [orgThreads, thread.id]);
+
+  // The org chart's rows read each chat's attention state, not the fleet's urgency.
+  const orgStateOf = useMemo(() => {
+    const byId = new Map((orgThreads ?? []).map((t) => [t.id, t]));
+    return (entry: Parameters<typeof fleetEntryState>[0]) => {
+      const chat = byId.get(entry.id);
+      return chat ? chatAttentionView(chat) : fleetEntryState(entry);
+    };
+  }, [orgThreads]);
 
   const parentQueueCount = thread.queue.length;
   const childList = (
@@ -323,11 +333,11 @@ export function OrchestratorPanel({
               {childSummary ? ` · ${childSummary}` : ''}
             </span>
             {needsYouCount > 0 ? (
-              <span className="child-chip-needs" title="Agents waiting on you">
-                {needsYouCount} need{needsYouCount === 1 ? 's' : ''} you
+              <span className="child-chip-needs" title="Agents waiting on your input">
+                {needsYouCount} need{needsYouCount === 1 ? 's' : ''} input
               </span>
             ) : blockedCount > 0 ? (
-              <span className="child-chip-needs" title="Agents that notified the orchestrator">
+              <span className="child-chip-needs is-neutral" title="Agents that notified the orchestrator">
                 {blockedCount} blocked
               </span>
             ) : null}
@@ -401,7 +411,7 @@ export function OrchestratorPanel({
           onScheduleThis={onScheduleThis} planPane={planPane}
           belowTabs={
             <>
-              <OrgChart node={org.node} reportsTo={org.reportsTo} onSelect={onSelectChild} onOpenOrgChart={onShowOrgChart} />
+              <OrgChart node={org.node} reportsTo={org.reportsTo} onSelect={onSelectChild} onOpenOrgChart={onShowOrgChart} stateOf={orgStateOf} />
               {childList}
             </>
           }

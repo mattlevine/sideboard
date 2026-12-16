@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { IpcApi } from '@sideboard-ai/core';
+import { attentionApi } from './attention-api';
 
 /** Subscribe to one main-process channel; returns the unsubscribe. */
 function listen<T>(channel: string, listener: (payload: T) => void): () => void {
@@ -27,6 +28,7 @@ const api: IpcApi = {
   renameManagedAccount: (id, label) => ipcRenderer.invoke('renameManagedAccount', id, label),
   loginManagedAccount: (id) => ipcRenderer.invoke('loginManagedAccount', id),
   setDockBadge: (count, visibleThreadId) => ipcRenderer.invoke('setDockBadge', count, visibleThreadId),
+  ...attentionApi,
   getAppSettings: () => ipcRenderer.invoke('getAppSettings'),
   saveAppSettings: (settings) => ipcRenderer.invoke('saveAppSettings', settings),
   updateAppEnvironment: (patch) => ipcRenderer.invoke('updateAppEnvironment', patch),

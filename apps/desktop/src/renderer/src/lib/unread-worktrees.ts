@@ -1,163 +1,145 @@
 /**
- * Conductor-style unread worktrees: a sidebar row looks unread when an agent
- * response arrived after you last opened that worktree. Clicking in marks it seen.
- * Client-only (localStorage) — project headers stay visually separate.
+ * When the person last saw each chat, shared with the phone and the main
+ * process (core `store/chat-seen.ts`, over IPC). A chat whose latest finished
+ * turn is newer than its mark is "ready for review" (`chatAttention`); the
+ * sidebar draws that as the solid dot. Opening a chat marks it seen.
  *
- * Nested chat rows use a per-chat last-seen key (`chat:<id>`). The worktree row
- * is unread when any sibling chat is unread.
+ * The renderer keeps a copy of the marks so rows render synchronously, and
+ * updates it optimistically when it marks a chat.
  */
 
+import { useSyncExternalStore } from 'react';
 import type { Thread } from '@sideboard-ai/core';
+import { hasUnseenTurn, latestAgentReplyAt } from '@sideboard/home-board';
 
-const STORAGE_KEY = 'sideboard.lastSeenByWorktree';
+/** The pre-shared localStorage map (`chat:<id>` and worktree keys). Imported once, then removed. */
+const LEGACY_STORAGE_KEY = 'sideboard.lastSeenByWorktree';
 
-function normalizeKey(key: string): string {
-  return key.replace(/\/+$/, '') || key;
+let marks: Record<string, string> = {};
+let loaded = false;
+const listeners = new Set<() => void>();
+
+let epoch = 0;
+
+function emit(): void {
+  epoch += 1;
+  for (const fn of listeners) fn();
 }
 
-function readMap(): Record<string, string> {
+/** Changes whenever the marks change; a memo that reads them depends on it. */
+export function useChatSeenEpoch(): number {
+  return useSyncExternalStore(subscribeChatSeen, () => epoch);
+}
+
+/** Re-render when marks change (load, mark, phone opened a chat). */
+export function subscribeChatSeen(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+function legacyChatMarks(): Record<string, string> | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
+    const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === 'string' && v.trim()) out[normalizeKey(k)] = v.trim();
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (key.startsWith('chat:') && typeof value === 'string' && value.trim()) out[key.slice(5)] = value.trim();
+      }
     }
     return out;
   } catch {
-    return {};
+    return null;
   }
 }
 
-function writeMap(map: Record<string, string>): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore quota / private mode
+/** Load the shared marks (and import the old localStorage ones once). Safe to call again to refresh. */
+export async function loadChatSeen(): Promise<void> {
+  const api = window.sideboard;
+  if (!api?.getChatSeen) return;
+  const legacy = legacyChatMarks();
+  if (legacy) {
+    try {
+      await api.importChatSeen(legacy);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      // Keep the old map for the next launch.
+    }
   }
+  try {
+    marks = { ...(await api.getChatSeen()) };
+    loaded = true;
+    emit();
+  } catch {
+    // Without marks no turn counts as unseen.
+  }
+}
+
+let reviewRequested = new Set<string>();
+
+/**
+ * Chats whose pull request waits on your review, from the shared review
+ * snapshot (`reviewRequestedChatIds`). They read as ready for review.
+ */
+export function setReviewRequestedChatIds(ids: Set<string>): void {
+  const same = ids.size === reviewRequested.size && [...ids].every((id) => reviewRequested.has(id));
+  if (same) return;
+  reviewRequested = new Set(ids);
+  emit();
+}
+
+export function isReviewRequestedChat(id: string): boolean {
+  return reviewRequested.has(id);
 }
 
 export function unreadWorktreeKey(thread: Pick<Thread, 'worktreePath' | 'repoPath'>): string {
-  const wt = thread.worktreePath?.trim();
-  if (wt) return normalizeKey(wt);
-  return normalizeKey(thread.repoPath || '');
+  const key = thread.worktreePath?.trim() || thread.repoPath || '';
+  return key.replace(/\/+$/, '') || key;
 }
 
-export function unreadChatKey(threadId: string): string {
-  return `chat:${threadId.trim()}`;
-}
-
-/** Latest agent message timestamp in the group (Conductor: “responses you haven’t seen”). */
+/** Newest agent reply in a group. */
 export function latestAgentResponseAt(threads: Thread[]): string | null {
   let max = '';
   for (const t of threads) {
-    for (const m of t.messages ?? []) {
-      if (m.role === 'agent' && typeof m.ts === 'string' && m.ts > max) max = m.ts;
-    }
+    const at = latestAgentReplyAt(t);
+    if (at && at > max) max = at;
   }
   return max || null;
 }
 
-export function getWorktreeLastSeen(key: string): string | null {
-  const v = readMap()[normalizeKey(key)];
-  return v ?? null;
-}
-
-export function markWorktreeSeen(key: string, at: string = new Date().toISOString()): boolean {
-  const k = normalizeKey(key);
-  if (!k) return false;
-  const map = readMap();
-  if (map[k] === at) return false;
-  map[k] = at;
-  writeMap(map);
-  return true;
+/** The chat's seen mark. Before the marks load, null: nothing counts as unseen yet. */
+export function chatSeenAt(thread: Pick<Thread, 'id' | 'createdAt'>): string | null {
+  if (!loaded) return null;
+  return marks[thread.id] ?? thread.createdAt;
 }
 
 export function markChatSeen(thread: Thread, at?: string): boolean {
-  const activity = at ?? latestAgentResponseAt([thread]) ?? new Date().toISOString();
-  return markWorktreeSeen(unreadChatKey(thread.id), activity);
+  const value = at ?? latestAgentReplyAt(thread) ?? new Date().toISOString();
+  const prior = marks[thread.id];
+  if (prior && prior >= value) return false;
+  marks = { ...marks, [thread.id]: value };
+  void window.sideboard?.markChatSeen?.(thread.id, value);
+  emit();
+  return true;
 }
 
-/** Mark unread by parking last-seen just before the latest agent response. */
+/** Mark unread by parking the mark just before the latest agent reply. */
 export function markChatUnread(thread: Thread): boolean {
-  const activity = latestAgentResponseAt([thread]);
-  if (!activity) return false;
-  const prior = new Date(Date.parse(activity) - 1).toISOString();
-  return markWorktreeSeen(unreadChatKey(thread.id), prior);
+  const reply = latestAgentReplyAt(thread);
+  if (!reply) return false;
+  marks = { ...marks, [thread.id]: new Date(Date.parse(reply) - 1).toISOString() };
+  void window.sideboard?.markChatUnseen?.(thread.id);
+  emit();
+  return true;
 }
 
-/**
- * Seed last-seen for worktrees that have never been recorded so historical
- * rows don’t all flash unread on first launch — only future responses do.
- * @returns true when any key was written
- */
-export function baselineUnreadWorktrees(threads: Thread[]): boolean {
-  if (threads.length === 0) return false;
-  const byKey = new Map<string, Thread[]>();
-  for (const t of threads) {
-    const key = unreadWorktreeKey(t);
-    if (!key) continue;
-    const list = byKey.get(key) ?? [];
-    list.push(t);
-    byKey.set(key, list);
-  }
-  const map = readMap();
-  let changed = false;
-  for (const [key, group] of byKey) {
-    if (!map[key]) {
-      const activity = latestAgentResponseAt(group);
-      if (activity) {
-        map[key] = activity;
-        changed = true;
-      }
-    }
-    for (const t of group) {
-      const chatKey = unreadChatKey(t.id);
-      if (map[chatKey]) continue;
-      const activity = latestAgentResponseAt([t]);
-      if (!activity) continue;
-      map[chatKey] = activity;
-      changed = true;
-    }
-  }
-  if (changed) writeMap(map);
-  return changed;
-}
-
-export function isWorktreeUnread(
-  key: string,
-  activityAt: string | null,
-  opts: { active: boolean },
-): boolean {
-  if (opts.active || !activityAt || !key) return false;
-  const seen = getWorktreeLastSeen(key);
-  if (seen == null) return false;
-  return activityAt > seen;
-}
-
+/** The latest finished turn is unseen, and the chat is not the one on screen. */
 export function isChatUnread(thread: Thread, opts: { active: boolean }): boolean {
-  return isWorktreeUnread(
-    unreadChatKey(thread.id),
-    latestAgentResponseAt([thread]),
-    opts,
-  );
+  if (opts.active) return false;
+  return hasUnseenTurn(thread, chatSeenAt(thread));
 }
 
 export function isGroupUnread(group: Thread[], opts: { activeChatId: string | null }): boolean {
   return group.some((t) => isChatUnread(t, { active: t.id === opts.activeChatId }));
-}
-
-/** Unread chats the user is not currently looking at (Dock badge). */
-export function countUnreadChats(
-  threads: Thread[],
-  opts: { activeChatId: string | null; viewIsThread: boolean },
-): number {
-  let n = 0;
-  for (const t of threads) {
-    const active = opts.viewIsThread && t.id === opts.activeChatId;
-    if (isChatUnread(t, { active })) n += 1;
-  }
-  return n;
 }

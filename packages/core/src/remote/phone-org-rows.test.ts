@@ -35,13 +35,13 @@ describe('phone org tree rows', () => {
   };
   const rows = () => listPhoneSidebar().orchestration;
 
-  it('keeps an errored sub-orchestrator out of Needs you while its parent is live', () => {
+  it('lists an errored sub-orchestrator in Needs you as failed, whether or not its parent is live', () => {
     const top = orch('Release');
     const sub = orch('Notes', { parentThreadId: top.id, subOrchestrator: true });
     updateThread(sub.id, { status: 'error', lastError: 'codex exited 1' });
-    expect(rows().find((r) => r.id === sub.id)?.needsYou).toBeUndefined();
+    expect(rows().find((r) => r.id === sub.id)).toMatchObject({ attention: 'failed', needsYou: true, blockedReason: 'codex exited 1' });
     updateThread(top.id, { status: 'archived' });
-    expect(rows().find((r) => r.id === sub.id)).toMatchObject({ needsYou: true, blockedReason: 'codex exited 1' });
+    expect(rows().find((r) => r.id === sub.id)).toMatchObject({ attention: 'failed', needsYou: true, blockedReason: 'codex exited 1' });
   });
 
   it('lists a sub-orchestrator right under its parent; a fork stays top level', () => {

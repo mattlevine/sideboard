@@ -3,7 +3,7 @@ import {
   lastAssistantMessageText,
 } from '../agents/message-parts.js';
 import { sumUsageList } from '../agents/usage.js';
-import { latestVisibleMessageText, markdownPreviewSource } from '../board/home-board.js';
+import { latestVisibleMessageText, markdownPreviewSource, recoveredFailure } from '../board/home-board.js';
 import type { Thread, ThreadMessage, TokenUsage } from '../types/thread.js';
 
 /** Enough text for a board card / sidebar hover; not a full transcript. */
@@ -26,8 +26,21 @@ export function slimThreadForUiList(thread: Thread): Thread {
     queueAttachments: [],
     messages: slimMessagesForUiList(messages, thread.updatedAt),
     compactedMessages: undefined,
+    ...listCopyFailure(thread),
     listPreview: true,
   };
+}
+
+/**
+ * The list copy keeps only a preview of the last reply, which drops a failure
+ * appended to it. A failed chat whose lastError was cleared (the message
+ * explains it) carries that failure as the copy's lastError, so rows read the
+ * same reason as the full thread (`failureReason`). Never stored.
+ */
+function listCopyFailure(thread: Thread): Pick<Thread, 'lastError'> | Record<string, never> {
+  if ((thread.status !== 'error' && thread.status !== 'broken') || thread.lastError?.trim()) return {};
+  const recovered = recoveredFailure(thread);
+  return recovered ? { lastError: recovered } : {};
 }
 
 export function slimMessagesForUiList(

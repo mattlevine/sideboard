@@ -5,6 +5,8 @@ import {
   MAX_ORCHESTRATOR_ANCESTOR_HOPS,
 } from '@sideboard/orchestrator-ancestor';
 import { useChatPreview } from '../lib/chat-preview-context';
+import { chatAttentionView } from '../lib/attention-view';
+import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { isOrchestratorThread } from '../lib/global-workspace';
 
 /**
@@ -86,7 +88,7 @@ export function ConnectedOrchestratorBar({
         {...preview.trigger(parent.id)}
         onClick={() => onOpen(parent.id)}
       >
-        <span className={`dot ${parent.status}`} />
+        <ThreadStatusIcon state={chatAttentionView(parent)} />
         <span className="child-chip-title">Back to {title}</span>
         {archivedParent ? <span className="thread-meta">archived</span> : null}
       </button>

@@ -5,11 +5,11 @@ import {
   expoPushMessage,
   hostedPushRelay,
   isExpoPushToken,
-  pushNotes,
   sendExpoPushes,
 } from './push.js';
 import { startPhonePushWatch } from './phone-push-watch.js';
 import type { OrchestratorEvent } from '../types/thread.js';
+import type { Attention } from '../board/attention.js';
 
 const TOKEN = 'ExponentPushToken[abcdefghijklmnop]';
 
@@ -51,49 +51,6 @@ describe('push alerts', () => {
     expect(hostedPushRelay('wss://relay.sideboard.build/remote')).toBe(true);
     expect(hostedPushRelay('ws://192.168.1.8:8787/remote')).toBe(false);
     expect(hostedPushRelay('wss://relay.example.com/remote')).toBe(false);
-  });
-
-  it('notifies a new needs-you once, and a clean finish separately', () => {
-    const before = new Set<string>();
-    const after = new Set(['chat-1234']);
-    expect(pushNotes({ event: null, before, after })).toEqual([{ chatId: 'chat-1234', kind: 'needs_you' }]);
-    expect(
-      pushNotes({
-        event: { type: 'turn_finished', threadId: 'chat-9999', exitCode: 0 },
-        before: after,
-        after,
-      }),
-    ).toEqual([{ chatId: 'chat-9999', kind: 'finished' }]);
-    expect(
-      pushNotes({
-        event: { type: 'error', threadId: 'chat-9999', message: 'boom' },
-        before: after,
-        after,
-      }),
-    ).toEqual([{ chatId: 'chat-9999', kind: 'failed' }]);
-  });
-
-  it('stays quiet when the user stopped the turn, including to send the next message', () => {
-    const ids = new Set(['chat-1234']);
-    expect(
-      pushNotes({
-        event: { type: 'turn_finished', threadId: 'chat-9999', exitCode: 143, routineStop: true },
-        before: ids,
-        after: ids,
-      }),
-    ).toEqual([]);
-    expect(
-      pushNotes({
-        event: { type: 'turn_finished', threadId: 'chat-9999', exitCode: 0, routineStop: true },
-        before: ids,
-        after: ids,
-      }),
-    ).toEqual([]);
-  });
-
-  it('does not repeat a needs-you that is already showing', () => {
-    const ids = new Set(['chat-1234']);
-    expect(pushNotes({ event: null, before: ids, after: ids })).toEqual([]);
   });
 
   it('posts the messages to Expo and surfaces a rejection', async () => {
@@ -153,11 +110,11 @@ describe('startPhonePushWatch', () => {
   it('sends a finish only while the relay socket is open', () => {
     const notes: Array<{ chatId: string; kind: string }> = [];
     let listener: ((event: OrchestratorEvent) => void) | null = null;
-    const needing = new Set<string>();
+    const states = new Map<string, Attention>();
     const stop = startPhonePushWatch({
       enabled: () => true,
       send: (note) => notes.push(note),
-      needsYou: () => [...needing],
+      states: () => new Map(states),
       events: (fn) => {
         listener = fn;
         return () => {
@@ -171,5 +128,38 @@ describe('startPhonePushWatch', () => {
     listener?.({ type: 'turn_finished', threadId: 'chat-9999', exitCode: 143, routineStop: true });
     expect(notes).toEqual([{ chatId: 'chat-9999', kind: 'finished' }]);
     stop();
+  });
+
+  it('pushes a chat that newly needs input as needs_you, and nothing while the relay is closed', () => {
+    vi.useFakeTimers();
+    try {
+      const notes: Array<{ chatId: string; kind: string }> = [];
+      let open = true;
+      let notify = null as (() => void) | null;
+      const states = new Map<string, Attention>([['chat-1', 'working']]);
+      const stop = startPhonePushWatch({
+        enabled: () => open,
+        send: (note) => notes.push(note),
+        states: () => new Map(states),
+        events: () => () => undefined,
+        subscribe: (fn) => {
+          notify = fn;
+          return () => undefined;
+        },
+        debounceMs: 10,
+      });
+      states.set('chat-1', 'needs_input');
+      notify?.();
+      vi.advanceTimersByTime(20);
+      expect(notes).toEqual([{ chatId: 'chat-1', kind: 'needs_you' }]);
+      open = false;
+      states.set('chat-2', 'failed');
+      notify?.();
+      vi.advanceTimersByTime(20);
+      expect(notes).toHaveLength(1);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
