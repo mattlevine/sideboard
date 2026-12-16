@@ -128,7 +128,7 @@ export type EnqueueSendHost = {
   crashContinued: { delete(id: string): void };
   jobContinueCount: { delete(id: string): void };
   jobContinueNudged: { delete(id: string): void };
-  haltDrain: { delete(id: string): void };
+  haltDrain: { delete(id: string): void; has(id: string): boolean };
   emit(event: OrchestratorEvent): void;
   armDrain(threadId: string): void;
   requireThread(ref: string): Thread;
@@ -407,14 +407,16 @@ export async function enqueueWake(
       queueAttachments = [...aligned, []];
       index = queue.length - 1;
     }
-    clearSendBookkeeping(host, thread.id);
+    // No clearSendBookkeeping: a wake is not the person's intent. It must not lift a
+    // Stop's drain guard (`haltDrain`) or reset continue counters.
     const inFlight =
       host.activeTurns.has(thread.id) ||
       host.startingTurns.has(thread.id) ||
       current.status === 'running';
-    // The person's Stop parks the parent: the wake waits in its queue for their next message.
+    // The person's Stop parks the parent, also while the stopped turn is still unwinding
+    // or its queue waits for a slot: the wake waits in its queue for their next message.
     // A crash stop is not theirs; that wake still runs (`crashStrandedWake`).
-    const parked = !inFlight && current.status === 'stopped' && current.stop?.kind === 'stop';
+    const parked = (current.status === 'stopped' && current.stop?.kind === 'stop') || host.haltDrain.has(thread.id);
     const patch: Partial<Thread> = { queue, queueAttachments, queuedWake: wake };
     if (!inFlight && !parked) patch.status = 'queued';
     const pid = current.agentPid;

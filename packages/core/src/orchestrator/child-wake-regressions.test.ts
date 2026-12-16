@@ -217,26 +217,132 @@ describe('coalesced wake regressions', () => {
     }
   });
 
-  it('2c. a child that reports after Stop does not restart the stopped parent', async () => {
-    asDesktopHost();
-    const parent = lead({ status: 'running' });
-    const child = worker('panel', parent.id);
-    const host = busyHost(parent.id);
-    const tw = turnWakes(host.orch, (id) => id === parent.id);
-    host.orch.stop(parent.id, { clearQueue: false, notifyParent: false }); // the Stop button
-    host.internal.activeTurns.delete(parent.id);
-    host.drains.mockClear();
-    await tw.turn(child.id, 'Finished after the Stop');
-    await tw.closeWindow();
-    await notifyOrchestrator({ child, reason: 'blocked', message: 'Need creds', send: send(host.orch) });
-    host.orch.adoptPersistedQueues(); // what the desktop's store watcher runs
-    await tick(WAKE_STEER_RETRY_MS + 300);
-    const after = readThread(parent.id)!;
-    expect(after.status).toBe('stopped');
-    expect(after.queue).toHaveLength(1); // kept for the person's next message
-    expect(after.queue[0]).toContain('Need creds');
-    expect(host.drains).not.toHaveBeenCalled();
-    expect(host.kill).toHaveBeenCalledTimes(1); // only the Stop itself
+  /**
+   * Agent turns for the real drain loop: `runTurn` is the only stand-in. Each
+   * turn counts its slot, registers a handle whose kill unwinds it a beat
+   * later (as a real agent does), and settles like runTurn's finally.
+   */
+  function agentTurns(orch: Orchestrator) {
+    const internal = internalOf(orch);
+    const turns: Array<{ id: string; prompt: string; kill: ReturnType<typeof vi.fn>; end: () => void }> = [];
+    internal.runTurn = vi.fn(async (id: string, prompt: string) => {
+      internal.runningCount += 1;
+      let end!: () => void;
+      const done = new Promise<void>((r) => (end = r));
+      const kill = vi.fn(() => void setTimeout(end, 30));
+      internal.activeTurns.set(id, { pid: process.pid, kill, done });
+      updateThread(id, { status: 'running' });
+      turns.push({ id, prompt, kill, end });
+      try {
+        await done;
+      } finally {
+        internal.activeTurns.delete(id);
+        internal.runningCount -= 1;
+        if (readThread(id)?.status === 'running') updateThread(id, { status: 'idle' });
+      }
+    });
+    return turns;
+  }
+  const turnsOf = (turns: ReturnType<typeof agentTurns>, id: string) => turns.filter((t) => t.id === id);
+
+  describe('2c. the person’s Stop holds against a wake (real drain loop)', () => {
+    it('a wake that arrives while the stopped turn is still unwinding runs nothing', async () => {
+      asDesktopHost();
+      const parent = lead({ status: 'queued', queue: ['Ship it', 'Then tag v2'] });
+      const child = worker('panel', parent.id);
+      const orch = new Orchestrator();
+      const turns = agentTurns(orch);
+      const drain = realDrain(orch, parent.id);
+      await tick(50);
+      expect(turnsOf(turns, parent.id).map((t) => t.prompt)).toEqual(['Ship it']);
+      orch.stop(parent.id, { clearQueue: false, notifyParent: false }); // the Stop button
+      // The killed agent has not exited yet when the child reports.
+      await notifyOrchestrator({ child, reason: 'blocked', message: 'Need creds', send: send(orch) });
+      await drain;
+      await tick(300);
+      const after = readThread(parent.id)!;
+      expect(turnsOf(turns, parent.id)).toHaveLength(1);
+      expect(after.status).toBe('stopped');
+      expect(after.queue).toHaveLength(2);
+      expect(after.queue[0]).toBe('Then tag v2');
+      expect(after.queue[1]).toContain('Need creds');
+    });
+
+    it('a wake that arrives while the stopped queue waits for a slot runs nothing', async () => {
+      asDesktopHost();
+      const orch = new Orchestrator({ maxConcurrent: 1 });
+      const turns = agentTurns(orch);
+      const other = worker('other', lead().id, { status: 'queued', queue: ['Hold the slot'] });
+      const parent = lead({ status: 'queued', queue: ['Then tag v2'] });
+      const child = worker('panel', parent.id);
+      void realDrain(orch, other.id);
+      await tick(50);
+      const drain = realDrain(orch, parent.id); // waits for the slot
+      await tick(50);
+      expect(turnsOf(turns, parent.id)).toHaveLength(0);
+      orch.stop(parent.id, { clearQueue: false, notifyParent: false });
+      await notifyOrchestrator({ child, reason: 'blocked', message: 'Need creds', send: send(orch) });
+      turnsOf(turns, other.id)[0]!.end(); // the slot frees
+      await drain;
+      await tick(600);
+      const after = readThread(parent.id)!;
+      expect(turnsOf(turns, parent.id)).toHaveLength(0);
+      expect(after.status).toBe('stopped');
+      expect(after.queue).toHaveLength(2);
+    });
+  });
+
+  describe('2d. a deferred question interrupt is rechecked right before the stop (real drain loop)', () => {
+    let liveId = '';
+    afterEach(() => clearTurnLive(liveId));
+
+    async function deferredQuestion() {
+      asDesktopHost();
+      updateDefaultsSettings({ orchestratorsAnswerAsks: true });
+      const parent = lead({ status: 'queued', queue: ['Ship it'] });
+      liveId = parent.id;
+      const child = worker('panel', parent.id);
+      const orch = new Orchestrator();
+      const turns = agentTurns(orch);
+      const drain = realDrain(orch, parent.id);
+      await tick(50);
+      noteTurnLiveEvent(parent.id, { type: 'tool_use', id: 'push', name: 'Bash', input: { command: 'git push' } });
+      await askUser(orch, child, [{ question: 'Use pnpm?' }]);
+      const first = turnsOf(turns, parent.id)[0]!;
+      expect(first.kill).not.toHaveBeenCalled(); // deferred while the push runs
+      expect(readThread(parent.id)!.steerRequest?.wakeId).toBeTruthy();
+      return { parent, child, orch, turns, drain, first };
+    }
+
+    it('a question answered while the steer waited does not stop the turn, and no stale turn runs', async () => {
+      const { parent, child, turns, drain, first } = await deferredQuestion();
+      clearAgentBlock(child.id); // the person answered it in the worker's chat
+      noteTurnLiveEvent(parent.id, { type: 'tool_result', id: 'push', content: 'ok' });
+      await tick(WAKE_STEER_RETRY_MS + 500);
+      expect(first.kill).not.toHaveBeenCalled();
+      first.end(); // the parent's turn ends on its own
+      await drain;
+      await tick(100);
+      expect(turnsOf(turns, parent.id)).toHaveLength(1);
+      expect(readThread(parent.id)!.queue).toEqual([]);
+    });
+
+    it('a question replaced by a forPerson one does not stop the turn; the news runs after it', async () => {
+      const { parent, child, orch, turns, drain, first } = await deferredQuestion();
+      resetNotifyOrchestratorForTests();
+      await askUser(orch, child, [{ question: 'Your preferred name?', forPerson: true }]);
+      noteTurnLiveEvent(parent.id, { type: 'tool_result', id: 'push', content: 'ok' });
+      await tick(WAKE_STEER_RETRY_MS + 500);
+      expect(first.kill).not.toHaveBeenCalled();
+      first.end();
+      await tick(200);
+      const ran = turnsOf(turns, parent.id);
+      expect(ran).toHaveLength(2);
+      expect(ran[1]!.prompt).toContain('Your preferred name?');
+      expect(ran[1]!.prompt).not.toContain('Use pnpm?');
+      ran[1]!.end();
+      await drain;
+    });
   });
 
   it('3. two chat queues never pass maxConcurrent while a drain awaits', async () => {

@@ -12,7 +12,9 @@ import {
   pruneQueuedWake,
   wakeSteerVerdict,
   type QueuedWake,
+  type WakeItem,
 } from './queued-wake.js';
+import { orchestratorsAnswerAsks } from '../store/app-settings.js';
 import { isUnclaimedSteerRequest, nextSteerRequest } from './steer-request.js';
 
 /**
@@ -58,7 +60,39 @@ export function wakeSteerGate(
   if (fromRequest && thread && req?.wakeId && isUnclaimedSteerRequest(req) && !frontWake(thread, req.wakeId)) return 'lapsed';
   const wake = frontWake(thread);
   if (!wake || !inFlight) return 'now';
-  return wakeSteerVerdict(readTurnLiveParts(threadId), wake, resolveRef);
+  // Judge only what still justifies stopping the turn now: a question that was
+  // answered, replaced, or became forPerson while the steer waited no longer does.
+  return wakeSteerVerdict(readTurnLiveParts(threadId), urgentNow(wake), resolveRef);
+}
+
+/**
+ * Whether an item that asked to interrupt still should, checked right before
+ * the stop: a question must still be pending on the child and still be one an
+ * orchestrator may answer (Settings allows it, no question is forPerson).
+ * Blocked children and halts stay urgent.
+ */
+export function stillUrgent(childId: string, item: WakeItem): boolean {
+  if (!item.interrupt) return false;
+  if (item.kind !== 'input-required') return true;
+  const child = readThread(childId);
+  if (!item.askKey || !askStillPending(child, item.askKey)) return false;
+  if (child?.agentBlock?.questions?.some((q) => q.forPerson)) return false;
+  try {
+    return orchestratorsAnswerAsks();
+  } catch {
+    return false;
+  }
+}
+
+/** The wake with the interrupt flag kept only on items that are still urgent. */
+function urgentNow(wake: QueuedWake): QueuedWake {
+  return {
+    ...wake,
+    children: wake.children.map((c) => ({
+      ...c,
+      items: c.items.map((i) => (i.interrupt && !stillUrgent(c.childId, i) ? { ...i, interrupt: undefined } : i)),
+    })),
+  };
 }
 
 /** Deferred wake steers: one retry timer per parent, bound to one wake. */
