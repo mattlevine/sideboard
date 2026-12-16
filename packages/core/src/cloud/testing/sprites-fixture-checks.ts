@@ -296,14 +296,17 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     const before = await Promise.all(live.map(async (n) => (await org.getSprite(n))?.status));
     const real = Number((await control(s, dir, '/meter')).cents);
     const m1 = await control(s, dir, '/meter', { maxMonthlyCents: 100, offsetCents: 100 - real + 0.05 });
+    // §21.13: stopped within one metering interval plus the usage lag (about a minute). The reading this call makes may
+    // fail closed (a workspace just created has no usage row yet); the pool's own next reading then makes the stop.
     let states: (string | undefined)[] = [];
     const t23 = Date.now();
-    while (Date.now() - t23 < 60_000) {
+    while (Date.now() - t23 < 90_000) {
       states = await Promise.all(live.map(async (n) => (await org.getSprite(n))?.status));
       if (states.every((x) => x !== 'running')) break;
       await new Promise((r) => setTimeout(r, 2000));
     }
-    record('S2-23', Number(m1.budgetStopped) > 0 && before.includes('running') && states.every((x) => x !== 'running'), `real /v1/usage ${real.toFixed(2)} cents plus a fixture offset of ${(100 - real + 0.05).toFixed(2)} (the month's earlier spend) against a 100-cent budget: stopped in ${Math.round((Date.now() - t23) / 1000)} s; before ${before.join(', ')}; after ${live.map((n, i) => `${n.slice(-6)} ${states[i]}`).join(', ')}`);
+    const stopRecorded = Number((await control(s, dir, '/state')).budgetStopped ?? m1.budgetStopped) > 0;
+    record('S2-23', stopRecorded && before.includes('running') && states.every((x) => x !== 'running') && Date.now() - t23 <= 90_000, `real /v1/usage ${real.toFixed(2)} cents plus a fixture offset of ${(100 - real + 0.05).toFixed(2)} (the month's earlier spend) against a 100-cent budget: stopped in ${Math.round((Date.now() - t23) / 1000)} s; before ${before.join(', ')}; after ${live.map((n, i) => `${n.slice(-6)} ${states[i]}`).join(', ')}`);
     // The person raises the budget: the next reading lifts the stop by itself (review blocker 8), and a wake works again.
     const lifted = await control(s, dir, '/meter', { maxMonthlyCents: 150, offsetCents: 0 });
     const bRow = ((await control(s, dir, '/state')).rows as { machineId: string; workspaceId: string }[]).find((r) => r.machineId === B)!;
