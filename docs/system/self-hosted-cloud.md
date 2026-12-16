@@ -3179,3 +3179,55 @@ Two fixture bugs were fixed on the way. Neither is a product finding:
 | S4-16 | Recovery from the Mac: a one-workspace token forked A's checkpoint into `…-r01`, then was revoked. The host token reads the fork |
 
 **Cost and teardown.** All of phase 3 cost 10.27¢ of Sprites usage at list prices (`/v1/usage`, every `sbsp-` Sprite since the first run): 13 stacks, the platform experiments and the probes. The Fly host machines added well under 1¢. The cap was $3. Every `down` was verified: no `sbsp-` Sprite, connector, `sbsp fixture` org token or app was left.
+
+### 21.22a Review of the stack (2026-12-16): ten blockers, fixed
+
+The review of #616 at `50997cdd` requested changes with ten blockers. Each is fixed on the stack. Each fix has a regression test on the production path that fails without it (mutation-checked), and the fake enforces any platform rule involved.
+
+1. **Deploy rejected its own public route.** `exposeRoute` adds the 443 service, then `FlyHttp.restartMachine` refused any machine with services. Now `restartMachine(…, { allowSpritesRoute })`, which `convergeMachine` passes on a Sprites stack only, accepts exactly the route (`isSpritesRouteService`: TCP 443 with TLS and HTTP to 8080, nothing else). A Machines host, or any other service, is still refused. The fake Fly refuses the same way.
+2. **Template setup blocked its own package installs.** `ensureTemplate` set the deny-all base before `apt-get`. It now applies `TEMPLATE_SETUP_POLICY` (`os-packages`, then deny) while `prepare` runs, and restores the base before the checkpoint. The fake models the preset.
+   - The rerun then found the setup could also *pass* with no packages: `apt-get update && apt-get install` hid a failed update from `set -e`. The install is now its own retried step, and the setup checks that `nft`, `setpriv`, `visudo` and `sudo` exist.
+3. **Fixture teardown could destroy another stack.** `sprites-fixture-down.ts` removes only this run's resources:
+   - the Sprites under its random stack prefix;
+   - its recorded connector;
+   - the tokens that name its stack;
+   - its own host app.
+
+   `all` arms its `EXIT` trap only after a preflight (a Fly login, and no other run recorded). A finished `down` archives the run's state.
+4. **Lock and destroy left Sprites credentials live.** `cli/sprites-mac.ts`:
+   - The desktop's Lock (`MacCloudAgent.lockMyCloud`) now runs the Mac's half with the person's Fly login. It cold-stops running workspaces in Lock's order, deletes the stack's Connectors, and revokes the stack root, which ends the host, fork and usage tokens.
+   - `destroy` destroys the stack's Sprites, Connectors and roots before local state goes.
+   - Root ids move to `pendingRevoke` first, so a failure is retried.
+   - **Limit:** a Lock from the phone ends the relay and host halves at once. The relay then forgets the cloud device, so the Mac never sees that Lock. The Sprites credentials end at the Mac's next Lock or `destroy`.
+5. **Recovery assumed Machines.** Decided: `deploy --recover` **refuses on a Sprites stack**, before any relay, Fly or Sprites call. §18.5's fence-and-re-adopt is built on Machines labels and Fly tokens. On Sprites, a lost host is: Lock from the Mac (it revokes the root), then `deploy --workspaces`. Workspaces re-clone their pushed branches (S2-13), and a checkpoint is recovered from the Mac (S4-16).
+6. **A late deploy error revoked the new root.** The cutover is `setSecrets`:
+   - Before it, a failure revokes the run's own root.
+   - After it, the new root is never revoked by `deploy`. The previous root waits in `pendingRevoke` until the host runs on the new tokens. Spend limits and the token audit are retried by `status`.
+   - A test with this found a second bug: the new root was chosen as the newest with its description, which ties when two mints share a timestamp. It is now the one live root no earlier deploy recorded.
+7. **Checkpoint cleanup could blow Lock's deadline.** `lock-order.ts`, which the host's pool and the Mac's Lock share, bounds every request by the budget's remainder (`capMs`) and always reaches the cold stop.
+8. **A raised dollar budget left workspaces blocked.** Each reading reconciles machine-hours and dollars, and lifts this month's stop once both are under (`liftBudgetIfUnder`). The fixture's manual reset is gone.
+9. **A failed real-Sprites check still passed CI.** Any result starting `FAIL`, `MISSING` or `INCOMPLETE`, `FAIL on Sprites: …` included, fails the `spc` table.
+10. **The fixture overstated evidence.**
+    - S2-15 now locks three running workspaces holding two checkpoints each. It requires a stopped fourth not to be woken, and runs the Mac's half through the production `lockSpritesStack`.
+    - S2-27 requires B, with no session, to be asleep within hold + 30 s, and neither workspace to run again after the thaw.
+    - The thaw check found a real one: `renewHold` called `keepAwake`, which starts a stopped Sprite. It now renews only a running one.
+    - New rows X-5 (the template's policy after setup) and X-6 (the real host restarted with its route by `FlyHttp`) carry blockers 2 and 1 to real Sprites.
+
+**The rerun on real Sprites** (`sprites-fixture.sh all`, stack `sbsp-df307b`): 32 of 32 rows passed, X-5 and X-6 included. Teardown was scoped and verified: none of the run's Sprites, connectors, tokens or app was left. Three earlier attempts were stopped by real faults, and each led to a fix:
+- one by the template's silent install;
+- one by the S2-23 check, stricter than §21.13's window (a real recorded failure, which the fixed table failed in CI as blocker 9 asks);
+- one by a dropped exec stream, which broke S2-27's precondition, so the session now reopens.
+
+The rows the review changed:
+
+| Row | Measured on Sprites |
+|---|---|
+| S2-15 | Three running workspaces holding 2 checkpoints each: Lock answered in 81 ms, and all were cold with no checkpoint within 3 s. The stopped fourth was not woken. The Mac's Lock (`lockSpritesStack`) revoked the root and deleted the connector |
+| S2-21 | After the Mac's Lock, the host, fork and usage tokens each got 401 |
+| S2-23, S2-24 | Real `/v1/usage` (1.06¢) plus a stated 98.99¢ offset against a 100¢ budget: both running workspaces cold in 33 s. Raising the budget lifted the stop at the next reading, and a workspace woke |
+| S2-27 | Host frozen, one exec session held on A with no gap: A cold at 289 s as its session ended. B, with no session, was also cold at 289 s. A minute after the thaw, both were still cold |
+| S2-19 | Every control channel closed (0 still connected 1 s later), then an impostor for 30 s: 12 streams, 0 application bytes. All were back on the real host 6 s after it returned |
+| X-5 | The template's setup ran its installs under the `os-packages` preset. Its policy after setup: `deny *` only |
+| X-6 | The real host's services are exactly the route (TCP 443, TLS and HTTP, to 8080). `FlyHttp` refused a plain restart and restarted it with `allowSpritesRoute` |
+
+**Spend:** 5.74¢ of Sprites usage for the review's reruns, from `/v1/usage` (four stacks, plus two probe Sprites for the install fault). The Fly host machines added well under 1¢. The cap was $2.
