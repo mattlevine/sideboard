@@ -23,6 +23,8 @@ import { isPublicKey } from '../keys.js';
  */
 
 export const REKEY_COMMAND = ['/usr/local/bin/sideboard-rekey'];
+/** Non-secret boot files the host writes to the Sprite's disk at create: the host's pin and workspace.json. */
+export const SPRITE_BOOT_DIR = '/var/lib/sideboard/boot';
 export const BOOT_KEY_PATH = '/run/sideboard/boot/boot.key';
 export const BOOT_TOKEN_PATH = '/run/sideboard/boot/machine-token';
 

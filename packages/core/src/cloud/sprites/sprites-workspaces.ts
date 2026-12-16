@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 import type { FlyMachine, FlyMachineState, FlyVolume } from '../fly/fly-api.js';
 import { LABELS, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
-import { parseRekey, REKEY_COMMAND, type BootPin } from './boot-key.js';
+import { parseRekey, REKEY_COMMAND, SPRITE_BOOT_DIR, type BootPin } from './boot-key.js';
+import { workspacePolicy } from './egress.js';
 import { templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
 import { isNotFound, type Sprite, type SpritesApi } from './sprites-api.js';
 import type { SpritesMetaStore } from './sprites-meta.js';
@@ -27,7 +28,7 @@ import type { SpritesMetaStore } from './sprites-meta.js';
  * - **Metadata** lives on the host (sprites-meta.ts); restricted tokens cannot label Sprites.
  */
 
-export const SPRITE_BOOT_DIR = '/var/lib/sideboard/boot';
+export { SPRITE_BOOT_DIR };
 const DISK_PATH: Record<string, string> = {
   [WORKSPACE_PATHS.hostKey]: `${SPRITE_BOOT_DIR}/host.pub`,
   [WORKSPACE_PATHS.workspace]: `${SPRITE_BOOT_DIR}/workspace.json`,
@@ -129,6 +130,9 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
     this.o.meta.put(name, spec.metadata, spec.volumeId);
     if (!existing) this.o.meta.event(name, { type: 'launch', status: 'created', timestamp: this.now() });
     await this.writeBootFiles(name, spec.files);
+    // The outer egress layer, before the first start: the project's allowlist and the host's route, then deny (§21.5).
+    const boot = JSON.parse(spec.files.find((f) => f.guestPath === WORKSPACE_PATHS.workspace)?.rawValue ?? '{}') as { egressAllow?: string[]; hostUrl?: string };
+    await this.o.host.setPolicy(name, workspacePolicy(boot.egressAllow ?? [], boot.hostUrl));
     await this.startMachine('', name);
     const s = await this.o.host.getSprite(name);
     return this.machineOf(s ?? { ...(existing as Sprite), name, status: 'running' });

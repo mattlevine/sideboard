@@ -187,6 +187,21 @@ describe('Sprites creates (§21.3)', () => {
     expect([...sprite.disk.values()].some((v) => v.startsWith('sbm_'))).toBe(false);
   });
 
+  it('each workspace gets a names-only policy before its first start, and the platform refuses private addresses (SP check S2-18, fake sprites)', async () => {
+    const s = await stack();
+    const spec = createSpec('/repo/a', 'op-1', 'ws_aaaaaaaaaaaa');
+    spec.files[2] = { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify({ workspaceId: 'ws_aaaaaaaaaaaa', egressAllow: ['registry.npmjs.org', 'mcp.sideboard.internal'], hostUrl: 'wss://sbsp-host.fly.dev/v1/ws' }) };
+    const m = await compute(s).createWorkspaceMachine('', spec);
+    expect(s.server.fake.get(m.id).policy).toEqual([
+      { action: 'allow', domain: 'registry.npmjs.org' },
+      { action: 'allow', domain: 'sbsp-host.fly.dev' },
+      { action: 'deny', domain: '*' },
+    ]);
+    for (const address of ['10.0.0.1', '169.254.169.254', '127.0.0.2', 'fdaa::3']) {
+      expect(await denied(s.host.setPolicy(m.id, [{ address, protocol: 'tcp', port: 443 }]), 400)).toMatch(/invalid_policy_address/);
+    }
+  });
+
   it('a retried create finds its Sprite by name, even with the host’s own records gone (SP check S2-13, fake sprites)', async () => {
     const s = await stack();
     const first = await compute(s).createWorkspaceMachine('', createSpec('/repo/a', 'op-1', 'ws_aaaaaaaaaaaa'));

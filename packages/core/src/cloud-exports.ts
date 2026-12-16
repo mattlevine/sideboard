@@ -30,7 +30,10 @@ export { resolveCloudHostImage, resolveWorkspaceImage } from './cloud/fly/images
 export { cloudRotateFlyToken, cloudWorkspacesStatus, FlyctlTokens } from './cloud/cli/workspaces.js';
 export { readStackConfig } from './cloud/stack-config.js';
 export { readMacCloudState } from './cloud/mac-state.js';
-export { startEgressFromEnv, startWorkspaceHostFromEnv } from './cloud/workspace/entry.js';
+export { startEgressFromEnv, startGatewayFromEnv, startWorkspaceHostFromEnv } from './cloud/workspace/entry.js';
+export { runSpritesSupervisor } from './cloud/workspace/sprites-supervisor.js';
+export { realSpritesSys } from './cloud/workspace/sprites-sys.js';
+export { rekey } from './cloud/workspace/rekey.js';
 export { runSupervisor, supervisorOptionsFromEnv } from './cloud/workspace/supervisor.js';
 export { cloudWorkspacesEnabled, createCloudFromDraft, createWorkspaceInCloud, setCloudWorkspaceCreator } from './cloud/cloud-create.js';
 export type { CloudWorkspaceSpec } from './cloud/client/client-flows.js';

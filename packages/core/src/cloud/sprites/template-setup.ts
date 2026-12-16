@@ -1,0 +1,60 @@
+import { createHash } from 'node:crypto';
+import { SPRITE_BOOT_DIR } from './boot-key.js';
+
+/**
+ * What `deploy` runs as root on a new release template, with the person's org
+ * login, before its checkpoint (docs/system/self-hosted-cloud.md §21.3). Every
+ * workspace forks that checkpoint, so this is the Sprites counterpart of the
+ * workspace image's Dockerfile:
+ *
+ * - nftables and the uids: `sideboard` 10001, `agent` 10002, `egress` 10003,
+ *   `sbgw` 10004 (the gateway route), group `sbsvc` (sideboard and egress);
+ * - the workspace bundle at `/app`, from an archive whose SHA-256 the release
+ *   pins (T10); a mismatch stops the setup;
+ * - the one sudo rule the workspace host needs (the agent helper as `agent`);
+ * - `sideboard-rekey` and the supervisor as root-owned wrappers;
+ * - the Sprite service `sideboard`, which starts the supervisor as root on
+ *   every wake (Sprites restart services on wake; nothing in the VM can keep
+ *   one from starting).
+ *
+ * Nothing here is a credential: the template is forked by every workspace.
+ */
+
+export type TemplateBundle = { path: string; sha256: string };
+
+export function bundleDigest(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+export function templateSetupScript(bundle: TemplateBundle): string {
+  if (!/^[0-9a-f]{64}$/.test(bundle.sha256)) throw new Error('the bundle needs a pinned SHA-256');
+  if (!/^\/[A-Za-z0-9/._-]+$/.test(bundle.path)) throw new Error('bad bundle path');
+  return `set -eu
+export DEBIAN_FRONTEND=noninteractive
+echo "${bundle.sha256}  ${bundle.path}" | sha256sum -c - >/dev/null
+apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends nftables util-linux sudo >/dev/null
+getent group sbsvc >/dev/null || groupadd --system --gid 10010 sbsvc
+for spec in sideboard:10001:/nonexistent:/usr/sbin/nologin agent:10002:/work/home:/bin/bash egress:10003:/nonexistent:/usr/sbin/nologin sbgw:10004:/nonexistent:/usr/sbin/nologin; do
+  IFS=: read -r name uid home shell <<EOF_SPEC
+$spec
+EOF_SPEC
+  getent group "$name" >/dev/null || groupadd --system --gid "$uid" "$name"
+  id -u "$name" >/dev/null 2>&1 || useradd --system --uid "$uid" --gid "$name" --home-dir "$home" --shell "$shell" "$name"
+done
+usermod -aG sbsvc sideboard && usermod -aG sbsvc egress
+NODE="$(command -v node || true)"; [ -n "$NODE" ] || NODE="$(ls -d /usr/local/share/mise/installs/node/*/bin/node | tail -1)"
+[ "$NODE" = /usr/local/bin/node ] || ln -sf "$(readlink -f "$NODE")" /usr/local/bin/node
+rm -rf /app && mkdir -p /app && tar -xzf "${bundle.path}" -C /app && chown -R root:root /app && chmod -R go-w /app
+test -f /app/dist/service.js && test -f /app/dist/sprites-supervisor.js && test -f /app/dist/rekey.js
+mkdir -p /work "${SPRITE_BOOT_DIR}" && chmod 0755 /work "${SPRITE_BOOT_DIR}"
+printf '%s\\n' 'Defaults:sideboard !use_pty, !syslog, !lecture, env_reset' 'sideboard ALL=(agent) NOPASSWD: /usr/bin/setpriv --no-new-privs -- /usr/local/bin/node /app/dist/agent-exec.js' > /etc/sudoers.d/sideboard
+chmod 0440 /etc/sudoers.d/sideboard && visudo -cf /etc/sudoers.d/sideboard >/dev/null
+printf '#!/bin/sh\\nexec /usr/local/bin/node /app/dist/rekey.js "$@"\\n' > /usr/local/bin/sideboard-rekey
+printf '#!/bin/sh\\nexec /usr/local/bin/node --no-warnings /app/dist/sprites-supervisor.js\\n' > /usr/local/bin/sideboard-sprites-supervisor
+chown root:root /usr/local/bin/sideboard-rekey /usr/local/bin/sideboard-sprites-supervisor && chmod 0755 /usr/local/bin/sideboard-rekey /usr/local/bin/sideboard-sprites-supervisor
+SPRITE_ENV_SOCKET=/.sprite/api.sock /.sprite/bin/sprite-env services delete sideboard >/dev/null 2>&1 || true
+SPRITE_ENV_SOCKET=/.sprite/api.sock /.sprite/bin/sprite-env services create sideboard --restart always -- sudo -n /usr/local/bin/sideboard-sprites-supervisor >/dev/null
+rm -f "${bundle.path}"
+echo template-ready
+`;
+}

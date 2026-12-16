@@ -3016,3 +3016,37 @@ Code: `cloud/sprites/` and three small hooks in the host. Checklist: `scripts/cl
   - the workspace image's `sideboard-rekey`, the supervisor, `sbgw`, nftables and the self-stop lease (SP-b);
   - dollars from `/v1/usage`, changefeed-driven invalidation (a resume this host did not start), Connectors, Lock, recovery from the Mac, and the token audit (SP-c).
   - Until SP-c, metering uses the transitions this host made or saw, reconciled with each Sprite's `last_start`.
+
+### 21.20 SP-b, as built: the workspace inside a Sprite (phase 2)
+
+Code: `cloud/workspace/` (the in-VM half) and `cloud/sprites/egress.ts` and `template-setup.ts` (the host and deploy half). Checklist: `checks.mjs --slice spb`.
+
+- **The template** (`template-setup.ts`) is the Sprites counterpart of the workspace Dockerfile. `deploy` runs it as root on the release template before its checkpoint:
+  - it checks the bundle's pinned SHA-256 first, then installs nftables;
+  - it makes uids `sideboard` 10001, `agent` 10002, `egress` 10003 and **`sbgw` 10004**, with group `sbsvc` for sideboard and egress;
+  - it unpacks `/app`, adds the one sudo rule (the agent helper as `agent`), and the root-owned `sideboard-rekey` and supervisor wrappers;
+  - it registers the Sprite service `sideboard`, which starts the supervisor as root on every wake.
+- **The supervisor** (`sprites-supervisor.ts`, with its system calls behind `Sys`, `sprites-sys.ts`), in order, failing closed:
+  1. `swapoff -a`.
+  2. It reads the platform's loopback listeners (`ss -Hltnu`) and its DNAT targets (`s2dial`, `s2fly`), refusing to start without the `sprite.internal` target to fence, and installs the firewall.
+  3. It sets the control socket to 0600, and gives every service an empty tmpfs over `/.sprite`.
+  4. It points `/etc/resolv.conf` at the stub. The host's route is resolved by root first, and services dial it by that address; the platform's proxy routes by name anyway.
+  5. It waits for this boot's key (the host's rekey), then starts `egress`, `sbgw` (the gateway route) and the workspace host under their uids. `sbgw` has no group, so it cannot read the boot credentials.
+  6. A new key restarts the services on it. With no valid lease signed by the pinned host key, it kills the services and runs `sprite-env stop --cold` through the root-only socket (finding 6).
+- **The firewall** (`sprites-firewall.ts`):
+  - `agent`: the stub, the proxy, the gateway route, and its own loopback;
+  - `sideboard` and `egress`: the platform resolver and HTTPS, plus HTTP for `egress`;
+  - `sbgw`: only `sprite.internal`, matched by the **original** tuple (`ct original ip daddr 198.18.0.0/15 ct original proto-dst 80`), because the platform DNATs it to `127.0.0.1:<dial>` before the filter hook;
+  - every service uid: nothing in `198.18.0.0/15`, `fdaa::/16`, or on any loopback listener the platform had at boot (its resolver on 127.0.0.1:53, the `s2dial` and `s2fly` targets, others);
+  - root: unrestricted, because the Sprite's disk is NBD served to root;
+  - input: loopback and replies only, so the default `http` service routes the URL to nothing (T14).
+
+  Tests evaluate the generated rules with `testing/nft-eval.ts`, which reads exactly this subset of nft and throws on anything else. Writing those tests caught a real bug in a first draft: `tcp dport 80` on the `sbgw` rule, which never matches after the DNAT.
+- **The gateway route** (`gateway-route.ts`, uid `sbgw`, 127.10.0.2:80): it forwards `/v1/gateway/<provider>/<id>/…` for the project's connections only, with `Host: sprite.internal`. It refuses everything else before `sprite.internal`: control paths, `/v1/gateway/list`, any `%`, backslash, `//`, `.` or `..` segment, and another connection id.
+- **`sideboard-rekey`** (`rekey.ts`): it refuses unless the boot dir is tmpfs (by `/proc/self/mounts`), writes the key and token 0640 root:`sbsvc` by rename (the key last), and prints only the public key and the token's hash.
+- **The platform policy** (`egress.ts`): set by the host token at create, before the first start.
+  - The project's allowlist and the host's route as domain rules, then `deny *`.
+  - No address rules; an IP literal in an allowlist is refused, and `.internal` names stay with our proxy.
+  - The fake refuses private addresses as the API does.
+- **The workspace entry** reads Sprites boot files from disk and this boot's key and token from tmpfs. It dials the route with the boot key as its client certificate, and `service.js gateway` runs the route.
+- **Needs a real Sprite** (phase 3): every row marked "partial (needs Sprites)" in the `spb` table.
