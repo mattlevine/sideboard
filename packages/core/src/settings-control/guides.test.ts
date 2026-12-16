@@ -7,7 +7,7 @@ import { defaultStackConfig, writeStackConfig } from '../cloud/stack-config.js';
 import { agentUnavailableMessage } from '../detect/detect.js';
 import type { AppSettings } from '../store/app-settings.js';
 import { setupGuideForAgent } from './agent-api.js';
-import { checkSetupGuide, cloudSnapshot, findSetupGuide, sameResource, SETUP_GUIDES, type CloudSnapshot, type GuideContext } from './guides.js';
+import { checkSetupGuide, cloudSnapshot, findSetupGuide, localModelKeyHint, sameResource, SETUP_GUIDES, type CloudSnapshot, type GuideContext } from './guides.js';
 import { findSetting } from './registry.js';
 
 function settings(patch: { advanced?: AppSettings['advanced']; integrations?: AppSettings['integrations']; defaults?: AppSettings['defaults'] } = {}): AppSettings {
@@ -91,6 +91,21 @@ describe('setup guides', () => {
       ctx({ settings: () => on, cloud: () => cloud({ locked: true, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }),
     );
     expect(locked.steps.find((s) => s.id === 'key')?.status).toBe('todo');
+  });
+
+  it('the key step says where the person is, by key name and scope only', () => {
+    const withEnv = (environment: Record<string, string>, owners?: AppSettings['environmentOwners']) => ({
+      ...settings(),
+      environment,
+      ...(owners ? { environmentOwners: owners } : {}),
+    });
+    const secret = 'sk-ant-SECRET';
+    expect(localModelKeyHint(withEnv({}))).toMatch(/^No cloud key yet/);
+    const account = localModelKeyHint(withEnv({ ANTHROPIC_API_KEY: secret }));
+    expect(account).toMatch(/^ANTHROPIC_API_KEY is in Settings → Environment for all projects/);
+    expect(localModelKeyHint(withEnv({ SIDEBOARD_ANTHROPIC_API_KEY: secret }))).toMatch(/project-scoped key \(SIDEBOARD_ANTHROPIC_API_KEY\)/);
+    expect(localModelKeyHint(withEnv({ ANTHROPIC_API_KEY: secret }, { ANTHROPIC_API_KEY: '/repo' as never }))).toMatch(/project-scoped/);
+    for (const text of [account]) expect(text).not.toContain(secret);
   });
 
   describe('which cloud keys count', () => {

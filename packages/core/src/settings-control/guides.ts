@@ -134,9 +134,27 @@ export function sameResource(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-// --- Guides ---------------------------------------------------------------
-
 const MODEL_KEY_NAMES = new Set(['ANTHROPIC_API_KEY', 'OPENAI_API_KEY']);
+
+/**
+ * Where the person is on the key step when nothing usable is in the cloud yet:
+ * key names and scope only, never a value.
+ */
+export function localModelKeyHint(settings: AppSettings): string {
+  const names = Object.keys(settings.environment);
+  const owners = settings.environmentOwners ?? {};
+  const accountScope = names.filter((n) => MODEL_KEY_NAMES.has(n) && !owners[n]);
+  if (accountScope.length) {
+    return `${accountScope.join(', ')} is in Settings → Environment for all projects but not in the cloud yet: check it on the approval sheet (Needs you → Approve your cloud host), or run sideboard cloud deploy --workspaces again to approve a new key.`;
+  }
+  const scoped = names.filter((n) => [...MODEL_KEY_NAMES].some((k) => n.endsWith(`_${k}`)) || (MODEL_KEY_NAMES.has(n) && owners[n]));
+  if (scoped.length) {
+    return `Only a project-scoped key (${scoped.join(', ')}) is set. The cloud needs one named exactly ANTHROPIC_API_KEY, for all projects, in Settings → Environment.`;
+  }
+  return 'No cloud key yet: add a separate, spend-capped ANTHROPIC_API_KEY for all projects in Settings → Environment.';
+}
+
+// --- Guides ---------------------------------------------------------------
 
 const CLOUD_GUIDE: SetupGuide = {
   id: 'cloud-preview',
@@ -157,7 +175,7 @@ const CLOUD_GUIDE: SetupGuide = {
     {
       id: 'init',
       title: 'Write the stack file',
-      how: `The person runs, in their terminal: sideboard cloud init --name <name> --org <fly-org>. It writes ~/.sideboard/cloud/stack.toml and prints the plan and estimate. Before it: Fly login and the workspace bundle (${CLOUD_PREVIEW_DOC}).`,
+      how: `The person runs, in their terminal: sideboard cloud init --name <name> --org <fly-org>. It writes ~/.sideboard/cloud/stack.toml and prints the plan and estimate. A Sprites stack also needs its Sprites org in [sprites] org of that file (${CLOUD_PREVIEW_DOC} says how). Before it: Fly login and the workspace bundle.`,
       action: { kind: 'person', link: settingsPaneLink('cloud'), command: 'sideboard cloud init --name <name> --org <fly-org>' },
       check: (ctx) => (ctx.cloud()?.configured ? done('The stack file is written.') : todo('No stack file on this Mac yet.')),
     },
@@ -179,13 +197,13 @@ const CLOUD_GUIDE: SetupGuide = {
     {
       id: 'key',
       title: 'A spend-capped, cloud-only model key',
-      how: 'The person makes a separate Anthropic (or OpenAI) key with a spend limit, adds it in Settings → Environment, and checks it on the approval sheet (on a Sprites stack it goes to a Sprites Connector; otherwise they mark it Cloud-only key). Never ask for the key in chat.',
+      how: 'The person makes a separate, spend-capped Anthropic key, adds it in Settings → Environment for all projects, named exactly ANTHROPIC_API_KEY (a project-scoped key keeps its prefix and the cloud never finds it), and checks it on the approval sheet (Needs you → Approve your cloud host): on a Sprites stack it becomes a Sprites Connector; otherwise they mark it Cloud-only key. Never ask for the key in chat.',
       action: { kind: 'person', link: settingsPaneLink('environment') },
       check: (ctx) => {
         const cloud = ctx.cloud();
         if (cloud?.locked) return todo('The cloud was locked; no key is usable until a new deploy.');
         const keys = cloud?.modelKeys ?? [];
-        if (!keys.length) return todo('No active, cloud-only Anthropic or OpenAI key in the cloud yet.');
+        if (!keys.length) return todo(localModelKeyHint(ctx.settings()));
         return done(
           keys.map((k) => `${k.key} (${k.where === 'connector' ? 'Sprites Connector' : 'cloud-only, in the host vault'})`).join(', ') +
             '. Values not shown.',
