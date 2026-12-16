@@ -32,8 +32,8 @@ function start(getWindow: () => BrowserWindow | null): void {
   // Where: Cloud and the Lead's create_workspace host:"cloud" both end here (§9.4).
   setCloudWorkspaceCreator((spec, opts) => agent!.createWorkspace(spec, opts));
   // S3b (§17.3): the Lead's adopt_chat ends here too.
-  setCloudChatAdopter((input) => agent!.adoptChat(input));
-  setCloudChatLister(() => agent!.cloudChats());
+  setCloudChatAdopter((input) => agent!.assistants.adoptChat(input));
+  setCloudChatLister(() => agent!.assistants.chats());
   void agent.start();
 }
 
@@ -52,7 +52,7 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   );
   // S3b: Settings → Cloud → Assistants. Assistants' consent, merge and archive are answered on the phone.
   const none = { ok: false, message: 'No cloud host on this Mac.' };
-  ipcMain.handle('getCloudAssistants', () => (agent ? agent.assistants() : null));
+  ipcMain.handle('getCloudAssistants', () => (agent ? agent.assistants.view() : null));
   ipcMain.handle('setCloudAssistants', (_e, change: unknown) => {
     const c = (change ?? {}) as Record<string, unknown>;
     const clean = {
@@ -60,9 +60,9 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
       ...(Array.isArray(c.projects) ? { projects: strings(c.projects) } : {}),
       ...(typeof c.dailyCreates === 'number' ? { dailyCreates: c.dailyCreates } : {}),
     };
-    return agent ? agent.setAssistants(clean) : none;
+    return agent ? agent.assistants.set(clean) : none;
   });
-  ipcMain.handle('revokeCloudAssistant', (_e, grantId: unknown) => (agent ? agent.revokeAssistant(String(grantId)) : 'not-recorded'));
+  ipcMain.handle('revokeCloudAssistant', (_e, grantId: unknown) => (agent ? agent.assistants.revoke(String(grantId)) : 'not-recorded'));
   ipcMain.handle('getCloudMcpPolicy', () => (agent ? agent.mcpPolicy().catch(() => null) : null));
   // The agent checks `confirmed` against the host's current policy; a call without it is refused, never applied.
   ipcMain.handle('setCloudMcpPolicy', (_e, change: unknown, confirmed: unknown) =>

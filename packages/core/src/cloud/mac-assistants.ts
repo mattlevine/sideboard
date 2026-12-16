@@ -1,4 +1,5 @@
 import type { CloudClient } from './client/cloud-client.js';
+import { adoptWithClient, cloudChatOwners, type CloudAdoptInput } from './cloud-adopt.js';
 import {
   openConsentAsks,
   openWriteAsks,
@@ -43,3 +44,15 @@ export async function macRevokeAssistant(client: CloudClient | null, grantId: st
   return (await revokeConnector(client, grantId)).state;
 }
 
+
+/** `MacCloudAgent.assistants`: Settings → Cloud → Assistants, and the Lead's adopt_chat (§17.3, cloud-adopt.ts). */
+export function macAssistantsApi(client: () => CloudClient | null, changed: () => void) {
+  return {
+    status: (c: CloudClient | null) => assistantsStatus(c),
+    view: () => macAssistants(client()),
+    set: (change: AssistantsChange) => macSetAssistants(client(), change).finally(changed),
+    revoke: (grantId: string) => macRevokeAssistant(client(), grantId),
+    adoptChat: (input: CloudAdoptInput) => adoptWithClient(client(), input),
+    chats: () => cloudChatOwners(client()),
+  };
+}

@@ -1,7 +1,5 @@
 import { listEnvKeys } from '../store/env-vars.js';
-import { adoptWithClient, cloudChatOwners, type CloudAdoptInput } from './cloud-adopt.js';
-import { assistantsStatus, macAssistants, macRevokeAssistant, macSetAssistants, type MacAssistantsStatus } from './mac-assistants.js';
-import type { AssistantsChange } from './client/assistants.js';
+import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { cloudWorkspacesEnabled } from './cloud-create.js';
 import { boardRows, processCloudRows } from './mac-rows.js';
@@ -108,18 +106,11 @@ export class MacCloudAgent {
       online: c?.hostOnline ?? false,
       role: c?.role ?? null,
       hold: c?.hold ?? true,
-      view: cloudApprovalView({
-        ownerBound: Boolean(state.ownerBound),
-        execKey: state.execKey ?? null,
-        hasOwnerSecret: Boolean(state.ownerSecret),
-        relayKey: this.relayKey,
-        mismatch: this.mismatch,
-      }),
+      view: cloudApprovalView({ ownerBound: Boolean(state.ownerBound), execKey: state.execKey ?? null, hasOwnerSecret: Boolean(state.ownerSecret), relayKey: this.relayKey, mismatch: this.mismatch }),
       error: this.error,
       lock: this.lock,
       ...openCloudCards(c),
-      // S3b: assistants' consent, merge and archive cards, answered with this Mac's key.
-      ...assistantsStatus(c),
+      ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
     };
   }
 
@@ -127,14 +118,8 @@ export class MacCloudAgent {
   mcpPolicy = () => readCloudMcpPolicy(this.client);
   setMcpPolicy = (change: CloudMcpPolicyChange, confirmed?: PolicyConfirmation | null) => changeCloudMcpPolicy(this.client, change, confirmed);
 
-  /** S3b, Settings → Cloud → Assistants (mac-assistants.ts). Assistants' consent, merge and archive are answered on the phone. */
-  assistants = () => macAssistants(this.client);
-  setAssistants = (change: AssistantsChange) => macSetAssistants(this.client, change).finally(() => this.changed());
-  revokeAssistant = (grantId: string) => macRevokeAssistant(this.client, grantId);
-
-  /** S3b (§17.3): the Lead's adopt_chat, a compare-and-set on the workspace host (cloud-adopt.ts). */
-  adoptChat = (input: CloudAdoptInput) => adoptWithClient(this.client, input);
-  cloudChats = () => cloudChatOwners(this.client);
+  /** S3b: Settings → Cloud → Assistants, Needs you's info-only rows, and the Lead's adopt_chat (mac-assistants.ts). */
+  readonly assistants = macAssistantsApi(() => this.client, () => this.changed());
 
   /** The person's Allow or Deny for an `mcp-write` ask, signed with this Mac's key (§4). */
   async answerAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {
