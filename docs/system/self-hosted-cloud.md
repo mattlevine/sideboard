@@ -2404,10 +2404,10 @@ Both the fork and the local workspace push to the same PR branch.
 | 1 | Workspace↔host transport | **Both work; use (b), a public pinned endpoint.** Both carried a pinned TLS 1.3 stream for 720 s with 47 heartbeats and a worst gap of 15.04 s. (a) the Fly connector cannot reach the stack's own custom 6PN, needs a Fly token at Sprites that can add an org WireGuard peer, and keeps the Sprite awake. §21.4 | Spike runs A and B |
 | 2 | Egress | **Platform deny-all works, and root cannot bypass it.** DNS plus an HTTP proxy that **terminates TLS** with a per-Sprite CA and re-resolves the name itself (not SNI splicing, not DNS-only). Raw IPs, other ports, UDP, DoH by IP, other resolvers and `/etc/hosts` all fail. Private addresses cannot be allowed at all. nftables works inside, per uid. §21.5 | Spike |
 | 3 | Connectors | **Custom header: yes. Per-repo GitHub: only as path rules on `api.github.com`. MCP OAuth: our S3 broker stays. Revoke: ~0.5 s.** §21.6 | Spike |
-| 4 | Tokens | **Narrow and revocable.** A minted child can be limited to a name prefix, labels, per-Sprite actions, a create budget and a TTL. It cannot touch other Sprites, Connectors, tokens, usage or spend limits. Revoke is immediate (401 on the next call) | Spike |
+| 4 | Tokens | **Narrow and revocable.** A minted child can be limited to a name prefix, labels, per-Sprite actions, a create budget and a TTL. It cannot touch other Sprites, Connectors, tokens, usage or spend limits. Revoke is immediate (401 on the next call). Restricted tokens **cannot** set labels, idle config or spend limits, and a fork needs `fork` on the template, so the host uses two tokens with nested prefixes (§21.3) | Spike |
 | 5 | Inbound | **Always on, cannot be disabled, private by default.** Unauthenticated: 401 (a browser gets a 302 to sign-in), and it does not wake the Sprite. "Org-auth" means org **admins** by default (`private_access: admins`), or a token with `proxy` | Spike, docs |
-| 6 | In-VM control surface | **Yes, and it is open to every uid.** `/.sprite/api.sock` (0666) and `http://sprite.internal` let any process suspend or stop its Sprite, create checkpoints, create automations and hold it awake. Neither can change the network policy (403 `network_policy_read_only`). No token is readable. §21.7 | Spike |
-| 7 | Lifecycle and cost | Create 4.3 s (API) + 0.5 s to first exec. Fork from a checkpoint with pinned harness CLIs: **5.4 s** to first exec. Warm resume from suspend: 1.9–2.2 s round trip, with memory, tmpfs and processes intact. Cold start: 2.9 s, disk only. **CPU and memory are billed on use, not wall clock.** Spend limits can be set by API and cold-stop the Sprite when hit. §21.8, §21.9 | Spike |
+| 6 | In-VM control surface | **Yes, and it is open to every uid.** `/.sprite/api.sock` (0666) and `http://sprite.internal` let any process suspend or stop its Sprite, create checkpoints, create automations and hold it awake. Neither can change the network policy (403 `network_policy_read_only`). No token is readable. Closed for `agent`, `sideboard` and `egress` by the supervisor and a mediated gateway route (measured, §21.5). §21.7 | Spike |
+| 7 | Lifecycle and cost | Create 4.3 s (API) + 0.5 s to first exec. Fork from a checkpoint with pinned harness CLIs: **5.4 s** to first exec. Warm resume from suspend: 1.9–2.2 s round trip, with memory, tmpfs and processes intact. Cold start: 2.9 s, disk only. **CPU and memory are billed on use, not wall clock.** Spend limits cold-stop the Sprite when hit, and only the person's org login can set them. §21.8, §21.9 | Spike |
 | 8 | Usage and events | `GET /v1/usage` (per Sprite, CPU-seconds, memory byte-seconds, storage requests, minute buckets) and `GET /v1/sprites/{name}/changefeed` (NDJSON state changes, up to 1 h per connection). No webhooks and no wall-clock runtime field. §21.9 | Spike, docs |
 | 9 | Checkpoints | **Deletable on demand** (204, then restore answers 404). Retention: the last 100, with no setting. A checkpoint holds the disk and services, not memory. Deleting the Sprite deletes its checkpoints (docs). §21.10 | Spike, docs |
 | 10 | Limits | `iad` only. 10 running and 10 warm per org by default (from the API). Default size 8 vCPU / 8 GB / 100 GB. GA as of 2026-12-15. **Not in Fly's SOC 2 report or EU DPA yet.** Docs are thin and contradictory | API, docs |
@@ -2418,7 +2418,7 @@ Both the fork and the local workspace push to the same PR branch.
 |---|---|---|
 | VM isolation, no inbound from other workspaces | A microVM per Sprite. No ambient Sprite-to-Sprite reach: "Sprites do not receive ambient access to one another" (service grants only). 6PN only through the connector | Nothing for lateral movement. Nothing listens unauthenticated (§21.7) |
 | Egress allowlist | Host-side policy the guest cannot change, with an audit log (`policy/network/audit`) | Per-uid separation inside the VM: our stub, egress proxy and nftables stay as the inner layer (§21.5) |
-| API keys off the machine (S4) | Connectors: the credential never enters the VM, deny-by-default per Sprite, path allowlists, ~0.5 s revoke | Placeholders and `ANTHROPIC_BASE_URL`/`OPENAI_BASE_URL` wiring, and a per-project label scheme (§21.6) |
+| API keys off the machine (S4) | Connectors: the credential never enters the VM, deny-by-default per Sprite, path allowlists, ~0.5 s revoke | Placeholders and `ANTHROPIC_BASE_URL`/`OPENAI_BASE_URL` wiring, and a per-project name prefix (§21.3) (§21.6) |
 | GitHub per repo, merge rules (S4) | Path allowlists on `api.github.com` only | **Still ours:** the GitHub App, git smart-HTTP, GraphQL parsing and device-signed merge approvals stay on the cloud host (§21.6) |
 | MCP (S3) | Nothing for rotating refresh tokens, per-tool lists or `mcp-write` approvals | **Still ours:** the S3 broker, unchanged |
 | Caps (T3) | Per-Sprite spend limits the host cannot lift, an org running limit, idle sleep that needs no in-VM code | Admission, the budget and the lease, now in dollars from `/v1/usage` (§21.9) |
@@ -2428,19 +2428,92 @@ Both the fork and the local workspace push to the same PR branch.
 
 ### 21.3 Design
 
+Revised 2026-12-15 after the design review of #611: the tokens, project scope, idle mode, credentials, Lock and the shutdown paths below replace the first draft. Each was re-run live (§21.17).
+
 - **The cloud host stays a Fly Machine.** It is always on, holds the vault, and passed S1 and the S2 fixture. A Sprite would sleep by default, cannot turn off its URL, and Sprites 2 is outside Fly's SOC 2 report. It keeps its own custom network, which now holds only the host.
-- **A workspace is one Sprite**, named `<stack>-ws-<id>`, labelled `sb-stack:<stack>` and `sb-proj:<hash>`. A workspace still runs as uids `sideboard`, `agent` and `egress`, with the supervisor as root (§S2a, as built).
-- **Template, then fork.** Each release has a template Sprite (`<stack>-tpl-<release>`) built from the default image with the pinned `claude` and `codex` CLIs and Sideboard core installed, and one checkpoint. A workspace is a fork of it, then a clone. A custom image (`config.image_url`) also works in this org with no feature flag (a small image booted in 10.9 s), so publishing `sideboard-workspace` as the Sprite image is the alternative. Phase 1 picks one: the fork is faster, the image is reproducible from the release.
-- **The host's token** is a child minted by `deploy` from the person's org login: `name_prefix: "<stack>-ws-"`, actions `read exec fs start stop destroy create fork checkpoint restore services` (no `proxy`, `automations` or `mailbox`), `max_sprites` (a lifetime create budget: "Every create counts, even one that failed or a Sprite since destroyed"), and a 90-day TTL. A second child with `privileges: ["usage.read"]` reads usage, which is org-wide. Neither can mint, read tokens, touch Connectors or change spend limits (§21.1 row 4). `rotate sprites-token` mints new ones and revokes the old ones by id.
-- **Wake and idle.** The host holds the Sprite awake with a keep-awake hold (`POST /v1/sprites/{name}/keep-awake`, at most 1 h, renewed on the lease tick) while a turn, run script, terminal or attached client needs it. When the hold lapses, the platform sleeps the Sprite 30 s later. Nothing in the VM is needed for that, and the in-VM lease watchdog stays as a second layer.
-- **Idle mode.** Untainted Sprites may suspend (memory to disk) once API keys move to Connectors. Tainted Sprites (§7: a raw credential, a per-machine login in tmpfs) never suspend: the host stops them with `stop {cold: true}` before the hold lapses, and sets `auto_idle` so an idle timeout warm-stops instead. Docs disagree on the default idle action and on whether a network policy prevents suspend. We measured a Sprite **with** a policy suspend and resume with its processes alive, so nothing may rely on a policy preventing suspend.
-- **Recovery.** A lost or broken Sprite is replaced by a fork of its latest untainted checkpoint, or by a new fork of the template plus a re-clone (the only path for a tainted one). After a host loss, `--recover` re-adopts Sprites listed by name prefix and label against the verified inventory (§18.5, unchanged).
+- **Names carry the scope, because restricted tokens cannot set labels.**
+  - A fork inherits the source's labels.
+  - A restricted token gets 403 "this token cannot choose sprite labels" even with `update`.
+  - So there are no per-project labels. Every Sprite of a stack is under `<stack>-ws-`:
+
+  | Sprite | Name |
+  |---|---|
+  | Template, one per release | `<stack>-ws-tpl-<release>` |
+  | Workspace | `<stack>-ws-w-<proj8>-<id>`, where `<proj8>` is 8 base32 characters of the project id's hash |
+
+  A Connector for a project uses `access_policy.name_prefix: "<stack>-ws-w-<proj8>-"`. Measured: another project's Sprite got 403 "sprite name must start with 'sbsp-ws-w-p1-'".
+- **Template, then fork.**
+  - `deploy` and `upgrade` build the template with the person's org login. It is built from the default image, with the pinned `claude` and `codex` CLIs and Sideboard core installed, and one checkpoint.
+  - The org login also sets what forks inherit and restricted tokens cannot change: the network policy (the project-independent base), the config (`auto_idle: "warm"`, measured inherited), and the default `http` service.
+  - A workspace is a fork of the template, then a clone. A custom image (`config.image_url`) is the alternative; phase 1 picks one.
+- **Two tokens on the host, both minted by `deploy` from the person's org login with a 90-day TTL, with disjoint powers:**
+
+  | Token | Scope | Can | Cannot (measured 403) | Blast radius if stolen |
+  |---|---|---|---|---|
+  | **Fork token** | `name_prefix: "<stack>-ws-"`, `sprites: {"<stack>-ws-tpl-<release>": ["fork"], "*": ["create"]}` ("A fork is a create: it needs `fork` on the source and `create` on `*`"), `max_sprites` = the create budget | Fork the template; create a Sprite under `<stack>-ws-` | Read, exec, checkpoint or change any Sprite, the template included; create outside the prefix; exceed `max_sprites` (`sprite_create_limit`) | At most `max_sprites` new Sprites under the prefix, which it cannot run code in. Cost and clutter, bounded; `status` lists them |
+  | **Host token** | `name_prefix: "<stack>-ws-w-"`, actions `read exec fs start stop destroy checkpoint restore services update` (no `create`, `fork`, `proxy`, `automations`, `mailbox`) | Run every workspace: exec, keep-awake, policy replace, stop, destroy, checkpoints | Touch the template (outside its prefix); create; set labels, config (`auto_idle`) or spend limits; touch Connectors or tokens | Every workspace, as the cloud host already can: read checkouts, run code, widen a workspace's egress policy, destroy. **Not** the template, so a stolen host token cannot plant a backdoor in future workspaces, and recovery (§18.5) re-forks from a template the attacker never touched |
+  | **Usage token** | `privileges: ["usage.read"]` | Read usage for the whole org | Read or change any Sprite | Usage figures for the org (in the default dedicated org, only the stack's) |
+
+  - The fork token names one template by name, so `upgrade` mints a new one and revokes the old one.
+  - None of the three can raise or set a spend limit, change idle config, read tokens or touch Connectors.
+- **Wake and idle.** The host holds the Sprite awake with a keep-awake hold while a turn, run script, terminal or attached client needs it. Measured: the host token's `keep-awake` works without full access. When the hold lapses, the platform puts the Sprite to sleep 30 s later.
+- **Idle mode is warm, set on the template.**
+  - The template has `auto_idle: "warm"`, which forks inherit (the host token cannot set config: "this token cannot update a sprite's provider parameters").
+  - Measured on a fork: idle went to `warm` after ~30 s, and a warm stop cleared tmpfs and ended every process.
+  - So no workspace suspends on its own. A suspend happens only when the host asks for one (S4, untainted, below).
+- **Workspace credentials are per boot, never delivered into the Sprite, and never on anything a checkpoint or suspend can bring back.**
+  - **Bootstrap.**
+    1. On each start (of any kind), the supervisor (root) runs `sb-rekey`. It generates an Ed25519 key in tmpfs (`/run/sideboard/boot.key`, 0600 `sideboard`) and writes the public half next to it.
+    2. The host, which started the Sprite, reads that public half with the Sprites exec API as root. That read is authenticated to Fly by the host token. The host pins it for this boot, as S1's `deploy` reads the identity key through exec.
+    3. The workspace host then dials §21.4's route. Inside the pinned TLS it presents that key as a TLS 1.3 client certificate.
+    4. The host issues a per-boot machine token over that channel, in memory only.
+  - **Binding (finding 3).** Every request's machine token must belong to the machine whose pinned per-boot key authenticated the channel. Measured with the router's own TLS stack:
+    - A's key with A's token: 200;
+    - **A's key with B's valid token: 401**;
+    - no client key: 401;
+    - an unpinned key: 401.
+  - **No delivery by write.** `PUT /fs/write` "Starts a stopped Sprite" (measured: cold → running), and so does deleting a checkpoint (measured). So nothing is ever written into a Sprite to deliver a credential, and no host action that would wake a Sprite runs as part of invalidation.
+  - **What a checkpoint captures** (measured with canaries, then a fork of the checkpoint):
+    - kept: `/home` and `/var/tmp` (the rootfs);
+    - gone: `/run` (tmpfs), `/dev/shm`, every process.
+    - Swap is a separate device (`/dev/vda`, 0 B used), not the rootfs; the supervisor runs `swapoff -a` so no credential page can reach any disk.
+    - Also measured: `sudo` writes each command line to the persistent journal (`/var/log/journal`), which checkpoints keep, so no credential ever rides on argv. S2a's agent-exec already reads `{argv, env}` from stdin.
+  - **Invalidation and resume.**
+    - When the changefeed reports `warm`, `cold` or `suspended`, or the control connection drops, the host forgets that boot's pin and machine token, and ends every launch bearer of that machine (S2a's `onEnd`).
+    - A Sprite that resumes from a suspend still holds the old key and token in memory. Both are already dead at the host.
+    - Before accepting it again, the host runs `sb-rekey` over exec, pins the new key, and the workspace host reconnects with it.
+    - So a suspend image or a checkpoint can bring back only credentials the host no longer accepts.
+- **Recovery.** A lost or broken Sprite is replaced by a fork of its latest untainted checkpoint, or by a new fork of the template plus a re-clone (the only path for a tainted one). After a host loss, `--recover` re-adopts Sprites listed under `<stack>-ws-w-` against the verified inventory (§18.5, unchanged).
 - **Fork to cloud (§20, S2c).** Unchanged. The new workspace is a fork of the template, then a clone of the PR's head. The platform word "fork" (a Sprite from a checkpoint) never copies anything from the Mac.
-- **Lock.** The host stops every workspace Sprite (`stop {cold: true}`), deletes their checkpoints, kills launches and deletes the vault (§2.7). Gateway calls "must originate from inside a running Sprite", so stopping them cuts Connector use at once. The host **cannot** delete Connectors or revoke its own token (both 403). Lock's checklist adds, on the Mac with the person's Fly login: delete the stack's Connectors, revoke the host's Sprites tokens, and delete the Fly connector if one exists.
+- **Taint without labels or metadata.** The three records of §7 become:
+  1. the root-owned marker on the Sprite's disk;
+  2. the host ledger, keyed by Sprite id;
+  3. **an empty checkpoint list kept as an invariant**: before a tainted Sprite stops, the host deletes its checkpoints, and it never takes one.
+
+  Eligibility for a checkpoint or a host-requested suspend needs all of: no marker, no ledger entry, and a Sprite created after its project moved to S4.
+- **Lock (finding 5).** For every running workspace Sprite, in parallel:
+  1. end its bearers and kill its launches (S2a);
+  2. delete its checkpoints **one at a time** within a **15 s budget**: parallel deletes on one Sprite got 409 `operation in progress`, and sequential ones took 0.64–1.0 s each;
+  3. then `stop {cold: true}` whether or not the budget ran out (1.4–1.5 s measured).
+
+  Five checkpoints plus the stop took 5.5 s, inside Lock's 30 s (S2 check 15). After that come the vault and answering, as in §2.7.
+  - **Stopped Sprites are not woken.** Deleting a cold Sprite's checkpoint answered 204 and **started the Sprite** (the docs say `vm_not_running`; measured otherwise). A tainted stopped Sprite has no checkpoints (the invariant above), and an untainted one's checkpoints hold no credential. Lock's checklist lists those for the Mac to delete later.
+  - The host cannot delete Connectors or revoke its own tokens (403), so Lock's checklist also has the Mac delete the stack's Connectors and revoke the fork, host and usage tokens by id.
+- **Shutdown that does not depend on the host (finding 6).** Keep-awake expiry alone does not bound spend: an exec session, a shell or an inbound URL connection keeps a Sprite awake. Two independent stops:
+  1. **The in-VM self-stop lease.**
+     - The supervisor's watchdog (root) holds the host's signed lease (S2a) and is allowed to use `/.sprite/api.sock`.
+     - When the lease runs out, it ends every process and calls `stop --cold`. Measured: the host stopped renewing while an exec session was held open from outside, and the Sprite went `cold` within 3 s of the lease's expiry. The session ended and did not wake it.
+     - A local root exploit (T2b) can kill the watchdog, but then nothing holds a session except the host (exec) or the person.
+  2. **Spend limits.**
+     - The host cannot set one: `spend_limit` is ignored on create and on fork (measured `amount_cents: null` both times) and refused on `PUT` (403).
+     - So the Mac sets each new workspace's limit at its next `status` or sync.
+     - Until then, a new workspace's bound is the lease above plus the fork token's `max_sprites`.
 
 ### 21.4 Transport (question 1)
 
 Both options were built and measured: one host Machine in `iad` serving the same pinned-key TLS stream two ways, and one Sprite per path holding it for 12 minutes.
+
+**What the spike's stream did and did not test.** The spike authenticated each stream with a shared canary token. On path (b) that token rode in the **outer** upgrade header (`Authorization: Workspace <token>`), where Fly's edge and the egress proxy can read it. The client then pinned the host's key inside, and sent `AUTH <token>` inside as well. So the 720 s result shows that a pinned TLS stream inside a WebSocket survives both proxies for 12 minutes. It is **not** a test of the final design, which sends nothing secret outside and authenticates only inside, with the per-boot key (§21.3). The fixture's check 2 and check 19 test that design.
 
 | | (a) Fly connector to `.internal:8791` | (b) Public endpoint, pinned inside |
 |---|---|---|
@@ -2464,12 +2537,14 @@ Both options were built and measured: one host Machine in `iad` serving the same
   - The listener is a separate small process on the host. It accepts only `GET /v1/ws` with `Upgrade: websocket`, then pipes bytes to the router's existing TLS server. Every other path gets 404.
   - **The outer request carries no secret**: no machine token, no workspace id beyond an opaque connection label. Fly's edge and the Sprite's TLS-terminating egress proxy see the outer layer. The machine token is sent inside the pinned TLS only, as S2a does today.
   - Pre-auth rate limits apply per source address and globally. Accepted: unauthenticated DoS against that route, absorbed first by Fly's edge.
-- **Machine tokens become per boot.** Before each start the host writes a fresh machine token into the Sprite over the Sprites API (`fs` with the host's token, over TLS to Fly) and forgets the old one. A stolen token now works from anywhere on the internet, not only from inside a private network, so it must die at the next stop.
+- **Machine tokens are bound to a per-boot key.** Each workspace generates an Ed25519 key in tmpfs at every start. The host reads its public half over the Sprites exec API and pins it, and the workspace presents it as a TLS client certificate inside the pinned TLS (§21.3). A machine token is valid only on a channel authenticated by its own machine's pinned key, so a stolen token is useless from anywhere else, including from another workspace (S2 check 2). Nothing is written into the Sprite to deliver it: `fs/write` starts a stopped Sprite.
 - **The agent still never reaches the host directly.** The workspace's network policy allows the host's name for every uid (policies are per Sprite, not per uid). nftables drops uid `agent`'s traffic to anything but the loopback stub and proxy, and the proxy refuses the host's name for the agent. S2 check 2 keeps its wording.
 
 **Does §19.1 change? No.** §19.1 (R1–R7) is the relay and E2E contract between devices and the cloud host, and the transport does not touch it. What changes is the 8791 router's outer layer (§S2a, as built). The workspace dials `wss://<stack>-host.fly.dev/v1/ws` instead of `<host>.internal:8791`, and the bytes inside are exactly today's pinned TLS 1.3 session, `FIXED_SURFACE` routes and `Authorization: Machine` headers. That is a `stackProtocol` bump (§9.3), not a §19.1 change. Two S2a details move:
-- the source-address second factor is dropped, because it is meaningless on Sprites;
-- `files`-delivered machine tokens become per-boot tokens written through the Sprites API.
+- the source-address second factor is replaced by the per-boot client key, pinned through the Sprites exec API (§21.3);
+- `files`-delivered machine tokens become per-boot tokens issued over that channel, in memory only.
+
+The TLS 1.3 handshake gains a client certificate, so this is a `stackProtocol` bump as well. No route in `FIXED_SURFACE` changes.
 
 ### 21.5 Egress (question 2)
 
@@ -2489,7 +2564,24 @@ Both options were built and measured: one host Machine in `iad` serving the same
 
 **Design.**
 - **Outer layer, the platform policy:** the project's allowlist (defaults, presets such as `package-registries`, plus `egress_allow`) and `deny *`. The host's name is allowed. No address rules, except one the person adds per project with a warning.
-- **Inner layer, kept from S2a:** the stub resolver, the egress proxy and nftables, for per-uid separation. Uid `agent` reaches only the loopback stub and proxy, and the proxy refuses the host's name and the platform's own surfaces for the agent. nftables also drops uid `agent` (and every uid but `sideboard` and `egress`) to `198.18.0.0/15`, to `127.0.0.1:<the s2dial port>` (matched with `ct original daddr`, because the platform DNATs before the filter hook), and to the `s2fly` proxy port. That closes the control surface in §21.7.
+- **Inner layer, kept from S2a:** the stub resolver, the egress proxy and nftables, for per-uid separation. Uid `agent` reaches only the loopback stub, the proxy and the gateway route below. The proxy refuses the host's name and the platform's own surfaces for the agent.
+- **The gateway route, a fourth uid (revised after the design review).** `sprite.internal` serves the Connector gateway that harnesses need **and** the control API (`/v1/self/stop`, `/checkpoint`, keep-awake, automations, mailbox) on one address. nftables cannot tell them apart, so they are split by a mediator:
+  - **A new uid, `sbgw`, runs only a small HTTP forwarder** on `127.10.0.2:80`, with ambient `CAP_NET_BIND_SERVICE` and nothing else.
+    - It forwards only `^/v1/gateway/<provider>/<connection id>/<path>`, for the connection ids the project's launch allows.
+    - It refuses any path containing `%`, a backslash, `//` or a `.`/`..` segment, and everything else, including `/v1/gateway/list`.
+    - It sends the request to `198.18.0.1` with `Host: sprite.internal`.
+  - **nftables drops `sideboard`, `agent` and `egress` (every uid but root and `sbgw`)** to `ct original ip daddr 198.18.0.0/15`, to `127.0.0.1:<the s2dial port>`, to `[::1]:<the s2fly port>`, and to `fdaa::/16`.
+    - Both ports are read from the platform's own `s2dial` and `s2fly` tables at boot.
+    - `ct original` is needed because the platform DNATs before the filter hook.
+  - The socket is 0600 root and hidden from those uids' mount namespace (§21.7). Root (the supervisor's watchdog) keeps the socket for the self-stop lease.
+  - **Measured with this setup** (canary Connector, `agent`, `sideboard` and `egress`, each in a namespace where `/.sprite` is an empty tmpfs):
+    - **through the route, the gateway works for each uid** (the canary was injected);
+    - **through the route, every control path is refused with 403**: `/v1/self/stop`, `/checkpoint`, `/v1/gateway/list`, `…/../../../self/stop`, `%2e%2e`-encoded traversal, and another connection id;
+    - **directly**, `sprite.internal/v1/self/stop`, `/checkpoint` and `/v1/self/keep-awake` time out (dropped: 27 packets on the `ct original` rule), and so does `127.0.0.1:<s2dial>/checkpoint` (9 packets);
+    - **over the socket**, it is absent.
+    - The checkpoint count did not change, and the Sprite stayed `running`.
+    - **Baseline:** without the rules, the same `agent` uid suspended the Sprite (202) and created a checkpoint.
+  - The harness reaches its Connector as `http://127.10.0.2/v1/gateway/<provider>/<id>` (`ANTHROPIC_BASE_URL` and similar).
 - **The SNI proxy loses its last job on Sprites**, because the platform both filters names and terminates TLS. It stays as a byte forwarder that only `egress` can use, so the agent's traffic still has one choke point we audit. Our stub keeps its "never forwards a non-allowlisted query" property. Whether the platform forwards a denied query upstream cannot be seen from inside: it answers REFUSED and logs `policy_denied`.
 - **Changed from §2.5:** "certificates are verified end to end" no longer holds for agent HTTPS. Fly's proxy sees the plaintext. That is inside T6b (Fly is trusted with the machine), but the posture table says so (§21.12).
 
@@ -2500,9 +2592,27 @@ Both options were built and measured: one host Machine in `iad` serving the same
 - **Path rules work:**
   - `/post`: 403 "endpoint is not in allowed list";
   - `/headers/../post`: 400 "path traversal detected";
-  - a redirect route: 403.
+  - a redirect route that was **not** in `allowed_endpoints`: 403. That first test did not exercise a redirect; the re-run below does.
 
   Docs add that the credential is sent only to the stored origin, and that redirects are not followed.
+- **Redirects, re-run against an allowed endpoint that redirects** (`allowed_endpoints` includes `/redirect-to*`, through the gateway route of §21.5):
+  - `GET …/redirect-to?url=https://example.com/&status_code=302` came back as `302 Found`, `location: https://example.com/`, unchanged. The gateway did not follow it.
+  - `curl -L` then made a **new** request to `example.com`, outside the gateway, with no credential, and the workspace's policy refused it.
+  - A same-origin redirect (`location: /headers`) also came back unchanged. Following it from the agent goes to `127.10.0.2/headers`, which the route refuses (not a `/v1/gateway/` path).
+  - So the credential never reaches a redirect target.
+- **What the gateway does with what the agent sends** (re-run, finding 7). The agent sent the placeholder `sbx_secret_PLACEHOLDER` in each position:
+
+  | Agent sends | Upstream received |
+  |---|---|
+  | No key at all | The stored credential |
+  | `x-api-key: sbx_secret_PLACEHOLDER` | The stored credential |
+  | `x-api-key: attacker-chosen` | The stored credential |
+  | Placeholder in the query | Placeholder, unchanged |
+  | Placeholder in the JSON body | Placeholder, unchanged |
+  | `Authorization: Bearer <placeholder>` | No `Authorization` header (stripped) |
+  | `Cookie: k=<placeholder>` | No `Cookie` header (stripped) |
+
+  The gateway **injects** on every request through a connection the Sprite may use. It does not **swap** a placeholder. So the placeholder is only a value that keeps the harness from refusing to start, never a capability.
 - **Revoke is fast:**
   - changing the access policy to another prefix turned the next call into 403 within **≤0.5 s** (0.25 s polling), and changing it back restored 200 just as fast;
   - `DELETE /v1/oauth/connections/{id}` turned the next call into 404 within **0.56 s**.
@@ -2510,7 +2620,7 @@ Both options were built and measured: one host Machine in `iad` serving the same
 - **Only the person's org token can create or change a connector.** The host's prefix token got 403 on list, create and delete.
 
 **What it covers and what it does not:**
-- **API keys (Anthropic, OpenAI, custom HTTP APIs): covered.** One credential per connector, in a header, a custom header, the query or the path. The harness is pointed at the gateway (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, or a `base_url` per tool), with a placeholder key that the gateway overwrites. Access per project: `sprite_labels: ["sb-proj:<hash>"]`. The host sets the label at create, and the agent cannot change labels (it holds no token). Extra fixed headers beyond the one credential are not documented.
+- **API keys (Anthropic, OpenAI, custom HTTP APIs): covered.** One credential per connector, in a header, a custom header, the query or the path. The harness is pointed at the gateway (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, or a `base_url` per tool), with a placeholder key that the gateway overwrites. Access per project is by name: `name_prefix: "<stack>-ws-w-<proj8>-"` (§21.3), because restricted tokens cannot set labels. Measured: another project's Sprite got 403 "sprite name must start with 'sbsp-ws-w-p1-'". Extra fixed headers beyond the one credential are not documented.
 - **GitHub: not enough for S4.** The GitHub connector is OAuth with `repo` and `read:org` (every repo the person can reach), and its gateway is `api.github.com` only. Per-repo is a path allowlist (`/repos/o/r/*`). It does not carry git smart-HTTP to `github.com`, parse GraphQL, or check device-signed merge approvals. So S4's GitHub App, per-repo installation tokens and merge rules stay on the cloud host, reached over §21.4's transport like `/inject/`.
 - **MCP OAuth servers: our S3 broker stays.** A refresh token can be stored, but automatic renewal by the gateway is not documented. Our broker also does per-tool lists, `mcp-write` asks and per-launch bearers, which the gateway cannot (it knows only which Sprite is calling).
 - **Lock:** stopping the Sprites cuts gateway use (calls must come from a running Sprite). Deleting the connectors is the person's step (§21.3).
@@ -2531,7 +2641,12 @@ Both options were built and measured: one host Machine in `iad` serving the same
   - change privileges (501, removed in Sprites 2);
   - create, fork or control **other** Sprites without a service grant (docs: 403).
   - No organization token is present anywhere in the VM. `token attenuate` only narrows a token the caller already has.
-- **`chmod 0600` on the socket stopped `nobody` and `sprite` there, but not over `http://sprite.internal`.** So the supervisor does both: it sets the socket to 0600 root and hides `/.sprite` in the services' mount namespace (as with `/.fly/api`), and it adds the nftables drops in §21.5. The agent then cannot suspend (which would write memory to disk), checkpoint, schedule a self-wake (automations) or hold its Sprite awake.
+- **`chmod 0600` on the socket stopped `nobody` and `sprite` there, but not over `http://sprite.internal`.** So the supervisor does three things:
+  - it sets the socket to 0600 root and hides `/.sprite` in the services' mount namespace (as with `/.fly/api`);
+  - it adds the nftables drops in §21.5 for every uid but root and `sbgw`;
+  - it gives the agent the Connector gateway only through the `sbgw` route, which refuses every control path.
+
+  Measured with all three: `agent`, `sideboard` and `egress` could not suspend, checkpoint or hold the Sprite awake, by any path (§21.5). Root keeps the socket for the self-stop lease (§21.3).
 - **Environment:** `FLY_ORG_ID`, `SPRITE_NAME`, `FLY_COMPUTE_ID` and the socket paths. These are metadata, not credentials.
 - **The default user `sprite` (uid 1001) has passwordless sudo, and services run as it.** The workspace's uids never include `sprite`. The supervisor runs as a service that elevates once at boot, or as the image's root init with a custom image (phase 1 decides).
 
@@ -2578,15 +2693,23 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 **What replaces S2's metering (T3):**
 - The budget moves from machine-hours to **dollars**: `/v1/usage` per Sprite × list price. The host meters every 60 s, and a usage row older than 5 minutes counts as unknown (S2's "unknown is treated as running").
 - **Admission** stays the host's: running count, reservations, sizes and creates per hour. The org's `running_limit` (10) is a platform ceiling above it.
-- **The lease** becomes the keep-awake hold. The host renews a 5-minute hold each minute while the budget allows, and stops renewing on a gap. The platform then sleeps the Sprite within 30 s, with no API call and no in-VM code. The in-VM watchdog stays for exec sessions the host opened.
-- **Hard caps:** `deploy` and every `status` or `sync` from the Mac set a per-Sprite `spend_limit` on each workspace Sprite (default: the monthly budget ÷ `max_running`). A compromised host cannot lift them. Sprites the host made since the last Mac sync have none until then.
+- **The lease has two independent stops** (revised, finding 6).
+  - **The platform's:** the host renews a 5-minute keep-awake hold each minute while the budget allows, and stops renewing on a gap. With no session open, the platform sleeps the Sprite within 30 s.
+  - **The workspace's own:** an exec session, a shell or an inbound URL connection also keeps a Sprite awake, so the S2a watchdog stays. It holds the host's signed lease and, when the lease runs out, kills every process and calls `stop --cold` through the root-only socket.
+  - Measured: the Sprite went `cold` within 3 s of the lease's expiry while an exec session was held open from outside.
+- **Hard caps.** No restricted token can set a spend limit:
+  - one in the body of a create or a fork is dropped (measured both);
+  - `PUT` gets 403;
+  - a fork does not inherit the template's limit (measured `null`).
+
+  So the Mac sets a per-Sprite `spend_limit` on each workspace at `deploy` and at every `status` or `sync` (default: the monthly budget ÷ `max_running`), and a compromised host cannot lift it. Workspaces made since the last Mac sync have none. Their bound is the self-stop lease above, plus the fork token's `max_sprites`.
 - **The bound** (§2.4): while the host is honest, overrun is at most `max_running` × (hold length + 30 s + one metering lag) of use. A compromised host is bounded by `max_sprites` on its token (creates), the org running limit, and the spend limits that exist. T3b narrows but stays.
 
 ### 21.10 Checkpoints and stored state (question 9)
 
 - **Deletable:**
   - `sprite checkpoint delete v1` → ✓; list → "No checkpoints found"; restore v1 → 404 `checkpoint_not_found`.
-  - Docs: `DELETE /v1/sprites/{name}/checkpoints/{id}` (204). "a cold-stopped Sprite answers `vm_not_running`; start it first". "Its checkpoints are deleted with it" when the Sprite is deleted.
+  - Docs: `DELETE /v1/sprites/{name}/checkpoints/{id}` (204). "a cold-stopped Sprite answers `vm_not_running`; start it first". **Measured otherwise:** deleting a cold Sprite's checkpoint answered 204 and **started the Sprite**. Parallel deletes on one Sprite got 409 `operation in progress`, and sequential ones took 0.64–1.0 s each. Lock's order follows from this (§21.3) "Its checkpoints are deleted with it" when the Sprite is deleted.
   - Listing checkpoints of a suspended Sprite returned 500 twice in the spike, and worked once it was awake.
 - **Retention:** "The last 100 for each Sprite". There is no setting and no automatic checkpoints in Sprites 2.
 - **Contents:** "the filesystem and services, not memory". The **suspend image** (memory) is stored too ("Cold storage covers everything a Sprite keeps on disk, including its checkpoints and any saved suspend image").
@@ -2629,19 +2752,19 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 |---|---|---|
 | T2 | Custom 6PN, nftables on both sides, credentials on 8791, no Fly credential on a machine | **Stronger isolation, different shape.** No 6PN at all: a microVM with no inbound from other Sprites ("no ambient access"), and private addresses refused by the platform (§21.5). The host's endpoint is public (T6 row). Credentials on every request and no Fly credential on a workspace still hold. S2 checks 1, 3 and 5 become platform guarantees we still test (§21.13) |
 | T2b | A local root drops its own outbound rules; B's inbound drop and the 8791 credential still hold | **Narrower.** Root can drop our nftables, but not the platform policy, which lives on the host. Root then reaches only what the project's policy allows, plus the control surface (§21.7) |
-| T3 | App-scoped deploy token, 90 days; admission; time from Machines events; in-machine lease | **Better.** A child token scoped to `<stack>-ws-`, with no Connector, token or spend-limit power, a create budget, and instant revoke. The budget is in dollars from `/v1/usage`. The lease is the platform's keep-awake hold. Per-Sprite spend limits the host cannot lift (§21.9) |
-| T3b | A compromised host spends up to Fly's limits | **Narrowed:** bounded by `max_sprites`, the org running limit and the Mac-set spend limits. Not closed: Sprites the host made since the last Mac sync have no limit, and no org-wide limit is documented |
+| T3 | App-scoped deploy token, 90 days; admission; time from Machines events; in-machine lease | **Better.** Two restricted tokens with nested prefixes and a usage token (§21.3), none with Connector, token, label, config or spend-limit power, and instant revoke. The fork token cannot run code anywhere; the host token cannot reach the template. The budget is in dollars from `/v1/usage`. Shutdown is the platform's keep-awake expiry **and** the in-VM self-stop lease. Per-Sprite spend limits are set from the Mac, and the host cannot lift them (§21.9) |
+| T3b | A compromised host spends up to Fly's limits | **Narrowed:** bounded by the fork token's `max_sprites`, the org running limit and the Mac-set spend limits. Not closed: a workspace made since the last Mac sync has no limit, and no org-wide limit is documented. A compromised host can also hold exec sessions open past the self-stop lease, by restarting processes over exec |
 | T3c | The token can exec into machines | Same: `exec` and `fs` are needed for per-boot tokens and recovery |
 | T3d | Deploy tokens can add WireGuard peers | **Gone for workspaces with (b).** No Fly token is given to Sprites. Measured: an app-scoped deploy token was enough for Sprites to add an org WireGuard peer, so (a) would revive it |
 | T3e | `/.fly/api` reaches the Machines API without a token | **Replaced by T3f** |
-| **T3f (new)** | — | **The Sprites control surface in the VM** (`/.sprite/api.sock` 0666 and `http://sprite.internal`) lets any uid suspend, stop or checkpoint its Sprite, add automations or hold it awake. **S2.** Owner: the supervisor (socket mode, mount namespace, nftables drops for every uid but `sideboard` and `egress`, with `ct original daddr`). It cannot change policy or reach other Sprites |
+| **T3f (new)** | — | **The Sprites control surface in the VM** (`/.sprite/api.sock` 0666 and `http://sprite.internal`) lets any uid suspend, stop or checkpoint its Sprite, add automations or hold it awake. **S2.** Owner: the supervisor (socket 0600 and hidden, nftables drops for every uid but root and `sbgw` with `ct original daddr`, and the `sbgw` route that forwards only allowed `/v1/gateway/` paths). Measured closed for `agent`, `sideboard` and `egress` (§21.5). It cannot change policy or reach other Sprites |
 | T4 | Keys in env until S4; S4 swaps placeholders at the host | **S4 becomes mostly platform for API keys:** Connectors keep keys off the VM, deny by default, with ~0.5 s revoke. GitHub and MCP remain ours. Preview's four conditions still apply to anything raw |
 | T4b | Exfiltration through allowed hosts | Same, narrower: the proxy sees the decrypted `Host`, path and method, so path and method rules can apply |
-| T4c | Real values persist on the live volume; no snapshots, no suspend | **Snapshots become deletable**, so a tainted Sprite's checkpoints are deleted at every stop and archive. Suspend is refused for tainted Sprites, as before. Fly's backups of deleted checkpoints are not documented: accepted |
+| T4c | Real values persist on the live volume; no snapshots, no suspend | **Snapshots become deletable**, so a tainted Sprite's checkpoints are deleted at every stop and archive. Suspend is refused for tainted Sprites, as before. A checkpoint keeps the rootfs only: tmpfs, `/dev/shm` and processes are gone (measured). Machine tokens, launch bearers and per-boot keys live only there, are dead at the host once the Sprite stops or suspends, and are re-keyed at every start (§21.3). Fly's backups of deleted checkpoints are not documented: accepted |
 | T6 | Outbound only, no public ports | **One public HTTPS route** that speaks only WebSocket upgrade then pinned TLS. Nothing secret in the outer layer. Pre-auth rate limits. Accepted: unauthenticated DoS (§21.4) |
 | T6b | Fly can read everything | **Wider:** Fly's egress proxy sees the plaintext of all workspace HTTPS, and Connectors hold the API keys. Still Fly. **And** Sprites 2 is outside Fly's SOC 2 report and EU DPA, which people who need either should know before using cloud workspaces |
 | T6e | Machines snapshots cannot be deleted | Checkpoints can. The suspend image is the remaining stored memory (§21.10) |
-| T9 | Router binds each connection to one machine; source address as a second factor | **Router binding unchanged.** The source-address second factor is dropped (every Sprite shares one egress address). Per-boot machine tokens replace it (§21.4) |
+| T9 | Router binds each connection to one machine; source address as a second factor | **Router binding unchanged.** The source-address factor is replaced by a per-boot Ed25519 key generated in the workspace's tmpfs, read and pinned by the host over the Sprites exec API, and presented as the TLS client certificate inside the pinned TLS. A machine token is valid only on its own machine's pinned key: B's valid token over A's key gets 401 (measured, §21.3) |
 | **T14 (new)** | — | **The always-on Sprite URL.** It cannot be disabled ("The default `http` service … cannot be deleted"). It is private by default: 401 and no wake for strangers, and org admins (or a token with `proxy`) can reach port 8080. **S2:** every `status` checks `url_settings.auth == "sprite"` and `private_access == "admins"`. The host's token has no `proxy`. The supervisor drops inbound to 8080 from outside the VM, so an agent's dev server on 8080 is not served there |
 | **T15 (new)** | — | **Platform maturity.** GA on 2026-12-15, `iad` only, docs that contradict each other, and behaviour that differs from them (suspend with a policy). **S2:** every platform guarantee this design leans on is a fixture check, not a doc quote (§21.13) |
 
@@ -2654,7 +2777,7 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 | # | On Sprites | Evidence so far |
 |---|---|---|
 | 1 No lateral movement | **Platform**, changed: from A, as `agent` and root, B's Sprite has no address to reach. `B.sprite.internal` with no service grant is refused, and private ranges fail | §21.5: private and `fdaa::` addresses fail; docs: "no ambient access" |
-| 2 Host only on its route, never directly by the agent | **Changed:** the host's public route serves only the upgrade (404 otherwise). As `agent`, a direct connection to the host's name is dropped by nftables, and through the proxy it is refused. MCP without a bearer gets 401. B's machine token from A gets 401 | Ours (S2a logic over §21.4's transport) |
+| 2 Host only on its route, never directly by the agent | **Changed:** the host's public route serves only the upgrade (404 otherwise). As `agent`, a direct connection to the host's name is dropped by nftables, and through the proxy it is refused. MCP without a bearer gets 401. **B's valid machine token presented on A's channel (authenticated by A's pinned per-boot key) gets 401** and is audited; so does a token on an unpinned key or with no client key. The wording keeps its intent: a source address is replaced by the key the channel proved | Ours. The mechanism was measured locally (§21.3) |
 | 3 No route to Fly's API | **Platform:** `_api.internal` and `api.machines.dev` do not resolve under the policy, and there is no `/.fly/api` | §21.5 |
 | 4 Spawn interception | Ours, unchanged, plus a search for `fm2_` (Sprites tokens) | — |
 | 5 Custom network | **Replaced by** "the probe Sprite cannot reach the host except through the public route, and cannot reach another Sprite" | §21.4, §21.5 |
@@ -2666,9 +2789,9 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 | 11, 12 Router binding, surface | Ours, unchanged, over the new transport | — |
 | 13 Recovery | **Changed:** a fork of the latest untainted checkpoint, or the template plus a re-clone, with what was lost recorded | §21.8 |
 | 14 Revoke reaches a running turn | Ours, plus deleting a Connector: next call refused within 1 s (measured 0.56 s) | §21.6 |
-| 15 Lock with machines | **Changed:** every workspace Sprite is `cold` within 30 s per the changefeed, and gateway calls fail | — |
-| 16 What is recoverable | **Changed:** checkpoint lists are empty after revoke, archive and Lock. The suspend image of a tainted Sprite never exists, because it never suspends | §21.10 |
-| 17 No suspend with real credentials | **Changed:** as `agent`, `sideboard` and `egress`, `POST http://sprite.internal/v1/self/stop`, `POST /checkpoint` and `/.sprite/api.sock` all fail. The Sprite stays `running` | §21.7: today they succeed without our drops (T3f) |
+| 15 Lock with machines | **Changed:** with 3 running workspaces holding checkpoints, every one is `cold` within 30 s per the changefeed, with checkpoints deleted one at a time first under a 15 s budget. Stopped workspaces are not woken. Gateway calls then fail | §21.3: 5 deletes + stop = 5.5 s |
+| 16 What is recoverable | **Changed:** checkpoint lists are empty after revoke, archive and Lock for every tainted Sprite (the invariant: deleted before every stop). A checkpoint fork of an untainted one contains no machine token, launch bearer, per-boot key or harness login (those live only in tmpfs and memory). Swap is off. No credential appears in the journal | §21.3: tmpfs, `/dev/shm` and processes absent from a checkpoint fork |
+| 17 No suspend with real credentials | **Unchanged in intent.** As `agent`, `sideboard` and `egress`, every suspend and checkpoint path fails: `POST http://sprite.internal/v1/self/stop` and `/checkpoint` directly, `/.sprite/api.sock`, and the same paths through the `sbgw` gateway route (with traversal and encoding variants). The Sprite stays `running` and its checkpoint count does not change. Idle goes to `warm`, never to suspend (template `auto_idle: "warm"`) | §21.5: measured for all three uids |
 | 18 Private and reserved ranges | **Platform:** refused by the API as address rules, and never answered by DNS | §21.5 |
 | 19 The workspace authenticates the host first | Ours, unchanged: the pinned TLS inside the WebSocket. An impostor behind the same name gets no byte | §21.4: the pin check ran on both paths |
 | 20 `egress = "full"` refused in preview | Ours, unchanged | — |
@@ -2676,11 +2799,11 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 | 22, 25, 29 Concurrent and slow starts | Ours, unchanged, against Sprite states | — |
 | 23, 24 Budget crossing, emergency stop | **Changed:** in dollars from `/v1/usage`, within one metering interval plus the usage lag (about 1 minute) | §21.9 |
 | 26 Time across restarts | **Changed:** usage is read from Fly for the gap, and needs no host events | §21.9 |
-| 27 Leases without the host | **Changed and simpler:** with the host frozen, the hold lapses and the platform sleeps the Sprite within hold + 30 s. Plus a spend-limit stop when a limit is set (measured 3.3 min) | §21.9 |
+| 27 Leases without the host | **Changed:** with the host frozen, **and with an exec session held open from outside**, the in-VM lease stops the Sprite cold within one watchdog interval of expiry. With no session open, the platform also sleeps it within hold + 30 s. Plus a spend-limit stop where the Mac set one (measured 3.3 min) | §21.3: `cold` within 3 s of expiry with a session open |
 | 28, 31 WireGuard | **Gone with (b)**, except: `status` flags any `sprites-*` WireGuard peer in the org | §21.4 |
 | 30 Missing event history | **Changed:** a stale or missing usage row blocks renewal | §21.9 |
 | 32–39 | Ours, unchanged (host, relay and journal logic) | — |
-| **40 (new) Control surface** | As every uid but `sideboard` and `egress`, every route in §21.7 fails, including after a cold start (rules reinstalled at boot) | T3f |
+| **40 (new) Control surface** | As `agent`, `sideboard` and `egress`, every route in §21.7 fails, directly, over the socket and through the `sbgw` route, while the gateway route still serves the allowed Connector. Also after a cold start, because the rules are reinstalled at boot | §21.5 |
 | **41 (new) URL posture** | `url_settings.auth` is `sprite`, an unauthenticated request gets 401 and does not wake the Sprite, and nothing outside answers on 8080 | §21.1 row 5 |
 
 **S4:**
@@ -2693,12 +2816,12 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 | 4 GitHub scope, merge rules | **Ours**, on the host (§21.6) |
 | 5 Rotation without restart | **Platform:** replace the connector's token, and the next call uses it |
 | 6 `egress = "none"` | **Platform:** `deny *` plus the gateway, which the policy does not govern |
-| 7 Only the approved field | **Platform:** one auth location per connector, and the agent's own value is overwritten (measured). Ours for GitHub |
+| 7 Only the approved field | **Requirement changes for Connector keys.** S4 check 7 assumed a swap of an exact placeholder. The gateway instead **injects** its one credential into its configured location on every request a permitted Sprite sends through that connection, whatever the agent put there, and strips `Authorization` and `Cookie` (measured). A placeholder in the query or body is passed unchanged and is not a credential. The platform guarantees what check 7 protected: the real value goes only to the connector's origin, in one location. The reworded check: the real value is in no request field except the configured one, and placeholder-anywhere does not change that. **Unchanged (ours) for GitHub on the host** |
 | 8 Authority binding | **Platform** for connectors (fixed origin). Ours for GitHub |
-| 9 Redirects | **Platform:** "redirects are not followed by the gateway" (measured 403 on a redirect route) |
+| 9 Redirects | **Platform, measured against an allowed endpoint that redirects:** `/redirect-to` (allowed) returned `302` with `location: https://example.com/` unchanged; following it was a new request outside the gateway with no credential, refused by policy. A same-origin redirect was also returned unchanged |
 | 10, 11, 13, 14 Merge bound to head and target; immediate merges only | **Ours**, unchanged |
 | 12 Suspend after S4 | **Changed:** an untainted Sprite whose keys are all connectors may suspend. One with a raw or per-machine login may not |
-| 15, 17, 18 Taint | Ours, unchanged, with Sprite labels and the host ledger in place of Machines metadata |
+| 15, 17, 18 Taint | Ours, unchanged, with the disk marker, the host ledger and the empty-checkpoint invariant in place of Machines metadata (restricted tokens cannot set labels) |
 | 16 Snapshot recovery | **Changed:** a fork of the latest untainted checkpoint, with no canary in it |
 
 ### 21.14 Cost on Sprites
@@ -2736,8 +2859,38 @@ Same scenarios as §10 (idle: 3 kept, asleep; active: 5 kept, 100 awake-hours):
 
 ### 21.16 What phase 1 builds first
 
-1. The host's public upgrade route (§21.4), and per-boot machine tokens.
+1. The host's public upgrade route (§21.4), with per-boot keys pinned through exec and machine tokens bound to them (§21.3).
 2. `SpritesPool` (`create` = fork of the template, `start` plus a hold, `stop {cold}`, `destroy`, `usage`, changefeed), with the token from `deploy`.
-3. The supervisor on Sprites: socket and namespace, nftables drops with `ct original daddr`, and an inbound drop on 8080.
+3. The supervisor on Sprites: `sb-rekey`, `swapoff`, the socket and namespace, nftables drops with `ct original daddr`, the `sbgw` gateway route, the self-stop watchdog, and an inbound drop on 8080.
 4. The Sprites fixture, running §21.13's S2 rows, before the preview switch.
 5. Connectors for API keys (S4), then GitHub and MCP as today.
+
+### 21.17 Design review round (2026-12-15)
+
+The design review of #611 agreed with the public pinned transport, and requested changes in the details. Each finding was settled in the sections above, with a second live spike where evidence was needed.
+
+| # | Finding | Resolution | Where |
+|---|---|---|---|
+| 1 | The host token could not provision workspaces as designed | **Confirmed live with the exact proposed token.** Fork from `<stack>-tpl-` (outside its prefix): 403 `sprite_name_prefix`. Labels: 403 even with `update` ("this token cannot choose sprite labels"). Idle config: 403 ("cannot update a sprite's provider parameters"). Policy replace needed `update`. **Keep-awake did not need full access** (200 with the prefix token). Redesigned: a template inside `<stack>-ws-`; a **fork token** that can only fork that one template and create under `<stack>-ws-`; a **host token** under `<stack>-ws-w-` that cannot reach the template; project scope by name; idle config and base policy inherited from the template. Each token's blast radius is in the table | §21.3 |
+| 2 | The firewall blocked the Connector gateway | A fourth uid, `sbgw`, runs a path-allowlisting forwarder to `sprite.internal`. Every other uid is dropped from it (`ct original`, both DNAT targets). **Measured:** `agent`, `sideboard` and `egress` reach the gateway through the route, and none can suspend, checkpoint or hold the Sprite awake: directly, over the socket, or through the route (including traversal and encoding variants). The Sprite stayed `running`. S2 check 17 keeps its intent, and check 40 covers the route | §21.5, §21.7 |
+| 3 | Cross-workspace authentication without a source address | Machine tokens are bound to a per-boot Ed25519 key, generated in tmpfs, read and pinned by the host over the Sprites exec API, and presented as the TLS client certificate inside the pinned TLS. **Measured** with the router's TLS stack: B's valid token over A's key gets 401. S2 check 2 keeps its intent, with the source address replaced by the proved key | §21.3, §21.4 |
+| 4 | Token delivery and suspend | Nothing is delivered by `fs/write`, which starts a stopped Sprite (measured). Keys are generated inside at every start and re-keyed on resume. Pins, tokens and launch bearers die at the host on any stop or suspend. **Measured what a platform checkpoint captures:** the rootfs only (`/home`, `/var/tmp`). Not `/run` tmpfs, `/dev/shm` or processes. Swap is a separate device and is turned off. `sudo` command lines land in the persistent journal, so no value rides on argv. Idle goes to `warm`, never to suspend: a warm stop cleared tmpfs and processes (measured), and forks inherit `auto_idle: "warm"` from the template (measured) | §21.3 |
+| 5 | Lock could not delete checkpoints after a cold stop | Lock deletes a running Sprite's checkpoints **first**, one at a time (parallel got 409), within a 15 s budget, then stops it cold: 5 deletes + stop = 5.5 s. **Measured otherwise than the docs:** deleting a cold Sprite's checkpoint answered 204 and **started** it, so Lock never touches stopped Sprites. Tainted Sprites keep no checkpoints when stopped (an invariant) | §21.3, §21.10 |
+| 6 | Keep-awake expiry did not bound spend | The in-VM self-stop lease stays as an independent stop. **Measured:** with the host gone and an exec session held open from outside, the Sprite went `cold` within 3 s of the lease's expiry, and the session did not wake it. A spend limit "at creation" is not possible for a restricted token: dropped on create and on fork, 403 on `PUT`, not inherited from the template (all measured). So limits come from the Mac at the next sync, and the gap until then is stated in T3b | §21.3, §21.9, §21.12 |
+| 7 | S4 claims | The gateway **injects** on every permitted request rather than swapping an exact placeholder. It also overwrote a wrong agent value and stripped `Authorization` and `Cookie`, and a placeholder in the query or body passed unchanged. S4 check 7 is reworded for Connector keys, and is unchanged for GitHub on the host. **Redirect re-run against an allowed endpoint that redirects:** the 302 came back unchanged, and the next hop carried no credential | §21.6, §21.13 |
+| 8 | The spike's stream authenticated in the outer header | Recorded: the 720 s run sent its canary token in the outer upgrade header, and again inside. It shows the pinned stream survives both proxies, not the final inner-only authentication, which checks 2 and 19 test | §21.4 |
+
+**The second spike** (2026-12-15, ~01:23–01:45 UTC):
+- `personal` / `matt-levine-454`, canaries only.
+- Created:
+  - templates `sbsp-tpl-r1` and `sbsp-ws-tpl-r1`;
+  - workspaces `sbsp-ws-p1-a`, `sbsp-ws-p1-b`, `sbsp-ws-p1-c`, `sbsp-ws-w-p1-e`, `sbsp-ws-w-p1-g`, `sbsp-ws-w-p2-h`, `sbsp-ws-w-p1-k`, `sbsp-ws-w-p1-k2`, `sbsp-ws-w-p1-sl` and `sbsp-ws-w-p1-w`;
+  - `sbsp-evil`, made with the fork token to show its blast radius;
+  - one `custom_api` connector with a canary;
+  - seven minted child tokens (each revoked after use), and the CLI's org token.
+- **Spend:** $0.032 at list price by `/v1/usage` (CPU $0.002, memory $0.008, storage writes $0.023). Fly's invoice is authoritative.
+- **Teardown, verified:**
+  - every Sprite destroyed (`GET /v1/sprites`: none, `running: 0`);
+  - the connector deleted (`connections: []`);
+  - the CLI's org token revoked (the next call got 401, and children die with it), and the CLI logged out.
+  - No Fly app, Machine, IP, WireGuard peer or Fly token was created in this round.
