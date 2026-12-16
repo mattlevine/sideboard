@@ -122,6 +122,27 @@ describe('phone review prs', () => {
     expect(snap.ready).toBe(true);
   });
 
+  it('names the projects that failed, not just a count', async () => {
+    const names = ['zeta', 'billing', 'phone', 'docs', 'ok'];
+    const listFrom = (failing: string[]) =>
+      deps({
+        repos: () => names.map((name) => ({ path: `/tmp/${name}`, name })),
+        listMine: async (repoPath) => {
+          if (failing.some((name) => repoPath.endsWith(name))) throw new Error('gh pr list failed');
+          return [];
+        },
+      });
+    expect((await refreshPhoneReviewPrs(listFrom(['phone', 'billing']))).error).toBe(
+      "Couldn't load reviews for billing and phone.",
+    );
+    expect((await refreshPhoneReviewPrs(listFrom(['phone', 'billing', 'docs']))).error).toBe(
+      "Couldn't load reviews for billing, docs and phone.",
+    );
+    expect((await refreshPhoneReviewPrs(listFrom(['zeta', 'phone', 'billing', 'docs']))).error).toBe(
+      "Couldn't load reviews for billing, docs, phone and 1 more.",
+    );
+  });
+
   it('surfaces an error when every project fails', async () => {
     const snap = await refreshPhoneReviewPrs(
       deps({

@@ -13,6 +13,7 @@ import { NeedsYouCloudRows, useCloudRows } from './NeedsYouCloudRows';
 import { needsYouSettledEmpty, useCloudStatus } from '../lib/cloud-status';
 import { NeedsYouMcpSignIns } from './McpServersSettings';
 import { useMcpSignInsNeeded } from '../lib/mcp-servers-status';
+import { pullNeedsYouReviews } from '../lib/needs-you-reviews';
 import { NeedsYouAsk } from './NeedsYouAsk';
 import { InlineMarkdown } from './InlineMarkdown';
 import { MarkdownMessage } from './MarkdownMessage';
@@ -277,7 +278,14 @@ export function NeedsYouList({
               onOpen={() => void openReview(pr)}
             />
           ))}
-          {reviewsError ? <p className="needs-you-error">{reviewsError}</p> : null}
+          {reviewsError ? (
+            <p className="needs-you-error">
+              {reviewsError}{' '}
+              <button type="button" className="needs-you-retry" onClick={() => pullNeedsYouReviews(true)}>
+                Retry
+              </button>
+            </p>
+          ) : null}
           {checking ? <p className="needs-you-status">Checking GitHub…</p> : null}
           {noReviews ? <p className="needs-you-status">No pull requests waiting on your review</p> : null}
         </nav>
