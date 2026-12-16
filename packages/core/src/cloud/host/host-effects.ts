@@ -48,6 +48,14 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
       if (onMachines.length > 0) host.workspaceHooks?.revoked(onMachines.map((i) => ({ project: i.project, name: i.name })));
     }
   }
+  // Sprites connector keys (§21.23): not in the vault, so a newly revoked one ends its project's running launches here,
+  // as a vault key does, whether or not the Mac (which deletes the connection) is online.
+  if (!host.locked && !opts.boot) {
+    const before = new Set(prior.revoked);
+    const goneConnectors = host.connectorItems.filter((c) => revoked.has(`${c.id}@1`) && !before.has(`${c.id}@1`));
+    for (const c of goneConnectors) host.audit('secret-revoked', { id: c.id, name: c.name, project: c.project, version: 1 });
+    if (goneConnectors.length > 0) host.workspaceHooks?.revoked(goneConnectors.map((c) => ({ project: c.project, name: c.name })));
+  }
   const effective = host.logEntries.filter((e) => state.valid.has(e.id) && isRevocation(e.kind)).map((e) => e.id);
   const known = host.appliedIds();
   const fresh = effective.filter((id) => !known.has(id));

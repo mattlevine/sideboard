@@ -1,5 +1,5 @@
 import { GATEWAY_ROUTE } from '../workspace/gateway-route.js';
-import { projectLabel } from './naming.js';
+import { projectLabel, stackLabel } from './naming.js';
 import type { Connection, CustomApiConnection, SpritesApi } from './sprites-api.js';
 
 /**
@@ -28,7 +28,10 @@ export const CONNECTOR_KINDS: Record<ConnectorKind, { baseApiUrl: string; auth: 
 /** What the harness holds where the key used to be. Never a credential: the gateway overwrites whatever is sent. */
 export const CONNECTOR_PLACEHOLDER = 'sbx_connector_placeholder';
 
-export type ProjectConnector = { kind: ConnectorKind; id: string };
+export type ProjectConnector = { kind: ConnectorKind; id: string; key?: string };
+
+/** A connector key as a revocable item: one connection, one id (a re-approved key is a new connection, never hidden by an old revoke). */
+export const connectorItemId = (connectionId: string): string => `sprites:${connectionId}`;
 
 export async function connectProjectKey(admin: SpritesApi, o: { stack: string; project: string; kind: ConnectorKind; credential: string; baseApiUrl?: string }): Promise<Connection> {
   const k = CONNECTOR_KINDS[o.kind];
@@ -38,7 +41,8 @@ export async function connectProjectKey(admin: SpritesApi, o: { stack: string; p
     credential: o.credential,
     auth: k.auth,
     // Labels, never a name prefix: a prefix would cover the project's workspace names, and the host's fork token could then create none (measured).
-    accessPolicy: { spriteLabels: [projectLabel(o.stack, o.project)] },
+    // A key with no project (`''`) is the stack's: every workspace carries the stack's label (SP-d).
+    accessPolicy: { spriteLabels: [o.project ? projectLabel(o.stack, o.project) : stackLabel(o.stack)] },
   });
 }
 
@@ -71,11 +75,29 @@ export function applyConnectors(released: { env: Record<string, string>; release
   return { env, released: [...new Set([...released.released.filter((n) => !c.withhold.includes(n)), ...Object.keys(c.env)])] };
 }
 
+/** The connectors a project's launches use: its own, then the stack's (`''`) for any kind it has none of. */
+export function connectorsFor(map: Record<string, ProjectConnector[]>, project: string): ProjectConnector[] {
+  const own = map[project] ?? [];
+  const shared = project ? (map[''] ?? []).filter((c) => !own.some((o) => o.kind === c.kind)) : [];
+  return [...own, ...shared];
+}
+
+/** The env var name each connector kind takes the key from (Settings → Environment). */
+export const CONNECTOR_KEY_NAMES: Record<string, ConnectorKind> = { ANTHROPIC_API_KEY: 'anthropic', OPENAI_API_KEY: 'openai' };
+
 /** Lock and `destroy`, from the Mac: every connection scoped under this stack, deleted. Returns the ids that failed. */
 export async function deleteStackConnectors(admin: SpritesApi, stack: string): Promise<{ deleted: string[]; failed: string[] }> {
-  const mine = (await admin.listConnections()).filter((c) => c.name.startsWith(`sideboard ${stack} `) || (c.accessPolicy.spriteLabels ?? []).some((l) => l.startsWith(`${stack}-p-`)));
+  const mine = (await admin.listConnections()).filter((c) => c.name.startsWith(`sideboard ${stack} `) || (c.accessPolicy.spriteLabels ?? []).some((l) => isStackLabel(stack, l)));
   const deleted: string[] = [];
   const failed: string[] = [];
   for (const c of mine) await admin.deleteConnection(c.id).then(() => deleted.push(c.id), () => failed.push(c.id));
   return { deleted, failed };
+}
+
+/**
+ * This stack's own labels, exactly: `<stack>-all`, or `<stack>-p-` and an 8-character project id (naming.ts).
+ * A prefix match would also take another stack's (stack `foo` would catch `foo-p`'s `foo-p-all`).
+ */
+export function isStackLabel(stack: string, label: string): boolean {
+  return label === stackLabel(stack) || new RegExp(`^${stack.replace(/[^a-z0-9]/g, (c) => `\\${c}`)}-p-[a-z2-7]{8}$`).test(label);
 }

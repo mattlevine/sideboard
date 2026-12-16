@@ -3257,3 +3257,43 @@ Each fix has a production-path test that fails without it.
     - **A product gap.** The budget stop (S2-23) once missed §21.13's minute: a workspace re-cloned moments before had no usage row yet, so every reading failed closed as "stale". A Sprite started within the staleness window now counts as recorded, because its unrecorded spend is bounded by that window. Past it, a missing row still fails the reading. With the fix the stop landed in 1 s.
     - **A fixture race.** The host signalled ready before its control API listened.
   - **Spend:** 3.0¢ of Sprites usage across the three runs, plus under 1¢ of Fly.
+
+### 21.23 SP-d: API keys as Connectors, wired (2026-12-16)
+
+§21.22 item 10 decided label-scoped connectors with per-project templates. This wires that into the Mac's approval and into `deploy`. Code: `cli/sprites-connectors.ts`, `cli/deploy-sprites.ts`, `sprites/connectors.ts`, `sprites/provision.ts`, `mac-agent.ts`.
+
+- **Labels.**
+  - The release template carries the stack's label, `<stack>-all`. So does every fork of it: all of the stack's workspaces.
+  - A project template carries `<stack>-all` and `<stack>-p-<proj8>`.
+  - A key with no project goes to a connector requiring `<stack>-all`, so it reaches every workspace.
+  - A project's key goes to a connector requiring the project's label, so it reaches only Sprites forked from that project's template.
+  - When a project has its own connector for a kind, it uses that one instead of the stack's (`connectorsFor`).
+- **Approval** (`MacCloudAgent.approve`), on a Sprites stack:
+  - An approved `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is never pushed to the host's vault. The Mac, with the person's Fly login, creates its `custom_api` connector, and records `{kind, id, key, revision}` under `state.json` → `stack.sprites.connectors`, by project. Any other key is pushed as before.
+  - A new connector sets `needsDeploy`, and the approval message says to run `deploy --workspaces`.
+  - A key whose value changes on the Mac is rotated in place on the next sync (`PUT …/custom_api/{id}`), with no deploy.
+- **`deploy --workspaces`:**
+  - Each project with a recorded connector gets its labeled project template (`ensureProjectTemplate`).
+  - The fork token names each of those templates. Keys must be existing Sprites, so the token is minted after them.
+  - The host's `SIDEBOARD_CLOUD_SPRITES` carries `connectors` (ids only) and `projectTemplates`.
+  - The deploy clears `needsDeploy`.
+  - The bundle is read only when the release's template is built, so a redeploy to add a key needs none.
+- **Tested end to end against the fake** (`sprites-connect.test.ts`):
+  - Through the agent's `approve`: the canary key is in the connector and in neither the vault nor `state.json`, and a changed value rotates on sync.
+  - Through `deploy`, and the host's own parser and pool code: a `/repo/a` workspace forks its project's template and reaches its project's key and the stack's. A `/repo/b` workspace reaches only the stack's.
+  - Mutation-checked: pushing every key, or minting the fork token without the project templates, fails them.
+- **Not built:** the desktop does not run `deploy` itself after an approval, so the person runs `sideboard cloud deploy --workspaces`. Until then, that project's launches carry neither the key nor the connector's address.
+- **Second review (#621).**
+  - **One key, revoked on its own, from either device.** A connector key is a cloud secret with the item id `sprites:<connection id>`, version 1. A re-approved key is a new connection, so an old revoke never hides it.
+    - The desktop lists recorded connectors in `cloudSecrets()`. The host lists them in `status` from its env (key names and projects only), so the phone sees them too.
+    - Either device signs `revoke-secret`. The host withholds that connector from every launch at once.
+    - The Mac deletes the connection with a short-lived org token (`DELETE …/connections/{id}`) and drops the record: at once when the desktop revokes, or, for a phone's revoke, when its poll syncs the log.
+  - **Lock is final for connectors.**
+    - The Mac's Lock deletes the stack's connectors and drops their records.
+    - `connectSpritesKeys` refuses once the stack is locked, until a deploy clears the mark.
+    - The sync path only rotates (`PUT`) a connector that is still live, and never creates one. Creating a connector takes an approval.
+  - **"Also in my cloud"** routes connector keys to Sprites the same way approval does.
+  - Each is tested through the agent and a real phone client against the cloud stack and the fake platform, and mutation-checked.
+- **Third review (#621).**
+  - **A phone's revoke ends running launches.** Even with the Mac offline, a revoked connector key now ends its project's running launches, exactly as a revoked vault key does: the host calls the workspace hook for every newly revoked connector item. Every later launch lacks the gateway address and the placeholder (`installSpritesConnectors`). Tested with a real phone revoke and the Mac offline.
+  - **Lock and `destroy` match this stack's connector labels exactly:** `<stack>-all`, or `<stack>-p-` plus an 8-character project id (`isStackLabel`). A stack `foo` no longer catches `foo-p`'s connectors.

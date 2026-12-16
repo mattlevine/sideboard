@@ -1,4 +1,4 @@
-import { forkTokenSpec, hostTokenSpec, projectLabel, projectTemplateName, templateName, usageTokenSpec } from './naming.js';
+import { forkTokenSpec, hostTokenSpec, projectLabel, projectTemplateName, stackLabel, templateName, usageTokenSpec } from './naming.js';
 import type { MintedToken, NetworkRule, SpritesApi } from './sprites-api.js';
 
 /**
@@ -38,7 +38,8 @@ export async function ensureTemplate(admin: SpritesApi, o: { stack: string; rele
   } else {
     await admin.createSprite({ name, config: { autoIdle: TEMPLATE_IDLE } });
   }
-  await admin.updateSprite(name, { config: { autoIdle: TEMPLATE_IDLE } });
+  // The stack's label (SP-d): a stack-wide key's connector requires it, and every fork inherits it.
+  await admin.updateSprite(name, { config: { autoIdle: TEMPLATE_IDLE }, labels: [stackLabel(o.stack)] });
   if (o.prepare) {
     await admin.setPolicy(name, o.setupPolicy ?? TEMPLATE_SETUP_POLICY);
     await o.prepare(name);
@@ -69,7 +70,8 @@ export async function ensureProjectTemplate(admin: SpritesApi, o: { stack: strin
   } else {
     await admin.forkSprite(o.template.name, o.template.checkpoint, name);
   }
-  await admin.updateSprite(name, { labels: [label] });
+  // The stack's label and the project's: the project's workspaces reach stack-wide keys and their own.
+  await admin.updateSprite(name, { labels: [stackLabel(o.stack), label] });
   const cp = await admin.createCheckpoint(name, comment);
   await admin.stopSprite(name, { cold: true });
   return { name, checkpoint: cp.id };

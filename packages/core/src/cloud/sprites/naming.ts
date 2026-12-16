@@ -72,6 +72,11 @@ export function projectPrefix(stack: string, project: string): string {
   return `${workspacePrefix(stack)}${projectSlug(project)}-`;
 }
 
+/** The label a stack-wide key's connector requires: the release template carries it, so every workspace of the stack does (SP-d). */
+export function stackLabel(stack: string): string {
+  return `${stack}-all`;
+}
+
 /** The label a project's connectors require (§21.6): only Sprites forked from its project template carry it. */
 export function projectLabel(stack: string, project: string): string {
   return `${stack}-p-${projectSlug(project)}`;

@@ -51,7 +51,7 @@ const spritesState = (dir: string) => (readMacCloudState(dir).stack?.sprites ?? 
 const setSprites = (dir: string, patch: Partial<SpritesState> & Record<string, unknown>) =>
   updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), ...patch } } }), dir);
 
-async function withOrgToken<T>(deps: SpritesMacDeps, config: StackConfig, what: string, fn: (admin: SpritesApi) => Promise<T>): Promise<T> {
+export async function withOrgToken<T>(deps: SpritesMacDeps, config: StackConfig, what: string, fn: (admin: SpritesApi) => Promise<T>): Promise<T> {
   const description = `sideboard ${config.name} ${what}`;
   const admin = deps.api(await deps.mintOrgToken(await deps.flyLoginToken(), config.sprites.org, description));
   try {
@@ -102,7 +102,8 @@ export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defau
       await deleteCheckpointsWhileRunning(admin, s.name, 15_000);
       await admin.stopSprite(s.name, { cold: true }).then(() => stopped.push(s.name), () => {});
     }
-    setSprites(dir, { lockedAt: Date.now() });
+    // The deleted connectors' records go too: nothing recorded survives Lock to be rotated or revived (§21.23).
+    setSprites(dir, { lockedAt: Date.now(), connectors: {} });
     return { stopped, connectorsDeleted: connectors.deleted, failed: [...revokeFailed, ...connectors.failed] };
   });
 }
