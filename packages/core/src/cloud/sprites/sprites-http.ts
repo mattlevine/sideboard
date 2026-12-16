@@ -87,7 +87,8 @@ export class SpritesHttp implements SpritesApi {
     private readonly opts: { timeoutMs?: number } = {},
   ) {}
 
-  private async call(method: string, path: string, body?: unknown, extra: { raw?: string; contentType?: string; timeoutMs?: number } = {}): Promise<{ status: number; text: string }> {
+  /** `timeoutMs` lengthens this request (a long exec); `capMs` shortens it (Lock's budget, review blocker 7). */
+  private async call(method: string, path: string, body?: unknown, extra: { raw?: string; contentType?: string; timeoutMs?: number; capMs?: number } = {}): Promise<{ status: number; text: string }> {
     const headers: Record<string, string> = { authorization: `Bearer ${this.token}`, 'sprites-api-version': SPRITES_API_VERSION };
     let payload: string | undefined;
     if (extra.raw !== undefined) {
@@ -97,14 +98,14 @@ export class SpritesHttp implements SpritesApi {
       payload = JSON.stringify(body);
       headers['content-type'] = 'application/json';
     }
-    const res = await fetch(`${this.base}${path}`, { method, headers, body: payload, signal: AbortSignal.timeout(Math.max(this.opts.timeoutMs ?? 120_000, extra.timeoutMs ?? 0)) });
+    const res = await fetch(`${this.base}${path}`, { method, headers, body: payload, signal: AbortSignal.timeout(Math.max(1, Math.min(Math.max(this.opts.timeoutMs ?? 120_000, extra.timeoutMs ?? 0), extra.capMs ?? Infinity))) });
     const text = await res.text();
     if (res.status >= 400) throw errorOf(res.status, text);
     return { status: res.status, text };
   }
 
-  private async json(method: string, path: string, body?: unknown): Promise<Raw> {
-    const { text } = await this.call(method, path, body);
+  private async json(method: string, path: string, body?: unknown, extra: { capMs?: number } = {}): Promise<Raw> {
+    const { text } = await this.call(method, path, body, extra);
     return text ? (JSON.parse(text) as Raw) : {};
   }
 
@@ -119,9 +120,9 @@ export class SpritesHttp implements SpritesApi {
     return data.map(spriteFromRecord);
   }
 
-  async getSprite(name: string): Promise<Sprite | null> {
+  async getSprite(name: string, opts: { capMs?: number } = {}): Promise<Sprite | null> {
     try {
-      return spriteFromRecord(await this.json('GET', this.sprite(name)));
+      return spriteFromRecord(await this.json('GET', this.sprite(name), undefined, opts));
     } catch (err) {
       if (err instanceof SpritesApiError && err.status === 404) return null;
       throw err;
@@ -188,8 +189,8 @@ export class SpritesHttp implements SpritesApi {
     await this.call('POST', `${this.sprite(name)}/policy/network`, { rules });
   }
 
-  async listCheckpoints(name: string): Promise<SpriteCheckpoint[]> {
-    const { text } = await this.call('GET', `${this.sprite(name)}/checkpoints`);
+  async listCheckpoints(name: string, opts: { capMs?: number } = {}): Promise<SpriteCheckpoint[]> {
+    const { text } = await this.call('GET', `${this.sprite(name)}/checkpoints`, undefined, opts);
     const r = JSON.parse(text || '[]') as unknown;
     const list = (Array.isArray(r) ? r : ((r as Raw).checkpoints ?? (r as Raw).data ?? [])) as Raw[];
     return list
@@ -206,8 +207,8 @@ export class SpritesHttp implements SpritesApi {
     return { id, createdAt: Date.now(), comment };
   }
 
-  async deleteCheckpoint(name: string, id: string): Promise<void> {
-    await this.call('DELETE', `${this.sprite(name)}/checkpoints/${encodeURIComponent(id)}`);
+  async deleteCheckpoint(name: string, id: string, opts: { capMs?: number } = {}): Promise<void> {
+    await this.call('DELETE', `${this.sprite(name)}/checkpoints/${encodeURIComponent(id)}`, undefined, opts);
   }
 
   async restoreCheckpoint(name: string, id: string): Promise<void> {

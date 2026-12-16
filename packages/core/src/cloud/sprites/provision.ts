@@ -21,7 +21,14 @@ export const TEMPLATE_IDLE = 'warm';
 
 export type Template = { name: string; checkpoint: string };
 
-export async function ensureTemplate(admin: SpritesApi, o: { stack: string; release: string; policy: NetworkRule[]; prepare?: (name: string) => Promise<void> }): Promise<Template> {
+/**
+ * While `prepare` runs: the OS package mirrors and nothing else, so the setup's
+ * `apt-get` works (review blocker 2: under the deny-all base it could not).
+ * Measured: the template setup's installs succeeded under this preset.
+ */
+export const TEMPLATE_SETUP_POLICY: NetworkRule[] = [{ include: 'os-packages' }, { action: 'deny', domain: '*' }];
+
+export async function ensureTemplate(admin: SpritesApi, o: { stack: string; release: string; policy: NetworkRule[]; setupPolicy?: NetworkRule[]; prepare?: (name: string) => Promise<void> }): Promise<Template> {
   const name = templateName(o.stack, o.release);
   const comment = `release ${o.release}`;
   const existing = await admin.getSprite(name);
@@ -32,8 +39,12 @@ export async function ensureTemplate(admin: SpritesApi, o: { stack: string; rele
     await admin.createSprite({ name, config: { autoIdle: TEMPLATE_IDLE } });
   }
   await admin.updateSprite(name, { config: { autoIdle: TEMPLATE_IDLE } });
+  if (o.prepare) {
+    await admin.setPolicy(name, o.setupPolicy ?? TEMPLATE_SETUP_POLICY);
+    await o.prepare(name);
+  }
+  // The base policy, before the checkpoint every workspace forks: the setup's package access is not inherited.
   await admin.setPolicy(name, o.policy);
-  await o.prepare?.(name);
   const cp = await admin.createCheckpoint(name, comment);
   await admin.stopSprite(name, { cold: true });
   return { name, checkpoint: cp.id };

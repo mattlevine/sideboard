@@ -94,7 +94,8 @@ const ORDER = ['spa', 'spb', 'spc'];
 /** A fixture note as one table cell: no line breaks, no column separators. */
 const cell = (t) => String(t).replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|');
 
-export function spTable({ slice, byCheck, runFailed }) {
+/** `results`: the fixture's answers (SPRITES_RESULTS unless a test passes its own). */
+export function spTable({ slice, byCheck, runFailed, results = SPRITES_RESULTS }) {
   const owned = (id) => ORDER.indexOf(slice) >= ORDER.indexOf(SP_CHECKS[id].owner);
   const lines = ['| Check | Result | Covered by |', '|---|---|---|'];
   let failed = runFailed;
@@ -102,7 +103,7 @@ export function spTable({ slice, byCheck, runFailed }) {
     const rows = byCheck.get(id) ?? [];
     const passing = rows.filter((r) => r.status === 'passed');
     const haveHalves = (row.local ?? []).every((h) => passing.some((r) => r.scope.toLowerCase() === h));
-    const fixture = SPRITES_RESULTS[id];
+    const fixture = results[id];
     let result;
     if (rows.some((r) => r.status === 'failed')) result = 'FAIL';
     else if (row.notBuilt) result = `not built: ${row.notBuilt}`;
@@ -111,7 +112,8 @@ export function spTable({ slice, byCheck, runFailed }) {
     else if (row.inherits && row.local.length === 0) result = `inherited: S2 check ${row.inherits} (provider-independent host logic, s2-checks.mjs)`;
     else if (row.sprites && fixture?.sprites !== 'pass') result = fixture?.sprites ? `FAIL on Sprites: ${cell(fixture.note)}` : 'partial (needs Sprites)';
     else result = row.inherits ? `pass (and S2 check ${row.inherits})` : 'pass';
-    if (result === 'FAIL' || result === 'MISSING' || result === 'INCOMPLETE') failed = true;
+    // Any failure, a recorded one on real Sprites included ("FAIL on Sprites: …"), fails the run.
+    if (/^(FAIL|MISSING|INCOMPLETE)\b/.test(result)) failed = true;
     const covered = [...new Set(rows.map((r) => `${r.status === 'passed' ? '✓' : r.status === 'failed' ? '✗' : '(not run)'} \`${r.file.split('/').pop()}\` ${r.title.replace(/\(SP checks? [^)]*\)/gi, '').trim()}${r.scope ? ` (${r.scope})` : ''}`))].join('<br>');
     const why = row.sprites && result.startsWith('partial (needs') ? ` Needs: ${row.sprites}.` : fixture?.note && fixture.sprites === 'pass' ? ` Sprites: ${cell(fixture.note)}` : '';
     lines.push(`| ${id} | ${result}${why} | ${covered || '—'} |`);

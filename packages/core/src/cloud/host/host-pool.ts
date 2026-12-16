@@ -10,8 +10,8 @@ import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
 import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
-import { raiseCard, resolveCard } from './host-journal-ops.js';
-import { meterCost } from './pool-cost.js';
+import { raiseCard } from './host-journal-ops.js';
+import { liftBudgetIfUnder, meterCost } from './pool-cost.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
@@ -420,7 +420,8 @@ export class WorkspacePoolManager {
       const total = [...usageCheckpoints(this.host.ledger).values()].filter((c) => c.month === prev).reduce((a, c) => a + c.ms, 0);
       if (total > 0) this.host.appendLedger('usage', { rollup: prev, ms: Math.round(total) });
     }
-    if (!(await meterCost(this, since))) unreconciled.add('spend'); // Sprites: dollars from /v1/usage, or no lease (pool-cost.ts)
+    const costRead = await meterCost(this, since); // Sprites: dollars from /v1/usage, or no lease (pool-cost.ts)
+    if (!costRead) unreconciled.add('spend');
     if (unreconciled.size > 0 && this.unreconciled.size === 0) this.host.audit('usage-unreconciled', { machines: [...unreconciled] });
     if (unreconciled.size === 0 && this.unreconciled.size > 0) this.host.audit('usage-reconciled', { minutes: Math.round(this.hoursThisMonth() * 60) });
     this.unreconciled = unreconciled;
@@ -439,17 +440,15 @@ export class WorkspacePoolManager {
       this.host.audit('budget-stop', { minutes: Math.round(hours * 60), maxMinutes: Math.round(this.limits.maxMachineHours * 60), machines: before, stopped });
       raiseCard(this.host, { askId: `budget-100-${since}`, kind: 'notice', fields: { title: 'Monthly machine-hour budget reached', machines: before } });
     }
+    // Both limits are reconciled on every reading: a stop lifts once hours and dollars are both under (a raised limit, a new reading).
+    if (costRead) liftBudgetIfUnder(this, since, hours);
     await this.reconcile();
   }
 
-  /** The person raised the budget: stops are lifted. */
+  /** The person raised the machine-hour budget: the stop lifts if the dollar budget is under too. */
   setBudget(maxMachineHours: number): void {
     this.limits.maxMachineHours = maxMachineHours;
-    if (this.hoursThisMonth() < maxMachineHours) {
-      this.budgetStopped = null;
-      this.persist();
-      resolveCard(this.host, `budget-100-${monthStart(this.now())}`, 'budget-raised');
-    }
+    liftBudgetIfUnder(this, monthStart(this.now()), this.hoursThisMonth());
   }
 
   // ── Create (§7, §18.3) ───────────────────────────────────────────────────

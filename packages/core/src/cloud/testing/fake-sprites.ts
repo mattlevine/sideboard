@@ -70,6 +70,9 @@ export type ExecHandler = (sprite: FakeSprite, argv: string[], user: string) => 
 export const IDLE_MS = 30_000;
 const MAX_HOLD_MS = 3_600_000;
 
+/** Platform presets for `{ include }`: the OS package mirrors a Sprite's `apt-get` uses (Ubuntu 26.04, measured working in phase 3). */
+export const POLICY_PRESETS: Record<string, string[]> = { 'os-packages': ['archive.ubuntu.com', 'security.ubuntu.com', 'ports.ubuntu.com'] };
+
 export class FakeSprites {
   readonly sprites = new Map<string, FakeSprite>();
   readonly tokens = new Map<string, FakeToken>();
@@ -79,6 +82,8 @@ export class FakeSprites {
   private execHandlers: ExecHandler[] = [];
   /** How long an exec takes to answer (a template setup runs for minutes). */
   execLatencyMs = 0;
+  /** How long a checkpoint delete takes to answer (a slow or stuck platform; Lock must not wait on it). */
+  checkpointDeleteLatencyMs = 0;
   clock = 1_800_000_000_000;
   /** The person's Fly login, as the mint endpoint accepts it. */
   flyLogin = `fm2_fly_login_${randomBytes(8).toString('hex')}`;
@@ -376,10 +381,18 @@ export class FakeSprites {
 
   /** The platform policy's verdict for a name: the first domain rule that matches, or open when there are no rules. */
   allowsHost(name: string, host: string): boolean {
-    const rules = this.get(name).policy.filter((r): r is { action: 'allow' | 'deny'; domain: string } => 'domain' in r);
+    const rules = this.get(name).policy.filter((r) => 'domain' in r || 'include' in r);
     if (rules.length === 0) return true;
-    const hit = rules.find((r) => r.domain === '*' || r.domain === host || (r.domain.startsWith('*.') && host.endsWith(r.domain.slice(1))));
-    return hit?.action === 'allow';
+    // In order, first match: a preset (`include`) allows its hosts; a domain rule allows or denies.
+    for (const r of rules) {
+      if ('include' in r) {
+        if ((POLICY_PRESETS[r.include] ?? []).includes(host)) return true;
+        continue;
+      }
+      const d = (r as { domain: string }).domain;
+      if (d === '*' || d === host || (d.startsWith('*.') && host.endsWith(d.slice(1)))) return (r as { action: string }).action === 'allow';
+    }
+    return false;
   }
 
   /** Advance the clock; idle Sprites go to sleep 30 s after the last hold, session or exec. */

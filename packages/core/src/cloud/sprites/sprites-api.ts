@@ -113,7 +113,8 @@ export function isNotFound(err: unknown): boolean {
 /** One client, bound to one token. Every call is checked by the platform against that token. */
 export interface SpritesApi {
   listSprites(): Promise<Sprite[]>;
-  getSprite(name: string): Promise<Sprite | null>;
+  /** `capMs`: give up after that long (Lock's budget). */
+  getSprite(name: string, opts?: { capMs?: number }): Promise<Sprite | null>;
   createSprite(input: { name: string; labels?: string[]; config?: Sprite['config'] }): Promise<Sprite>;
   /** A new Sprite from a checkpoint: it gets the source's labels, config and network policy, not its spend limit (§21.17). */
   forkSprite(source: string, checkpointId: string, newName: string): Promise<Sprite>;
@@ -128,9 +129,9 @@ export interface SpritesApi {
   writeFile(name: string, path: string, data: string, mode?: string): Promise<void>;
   getPolicy(name: string): Promise<NetworkRule[]>;
   setPolicy(name: string, rules: NetworkRule[]): Promise<void>;
-  listCheckpoints(name: string): Promise<SpriteCheckpoint[]>;
+  listCheckpoints(name: string, opts?: { capMs?: number }): Promise<SpriteCheckpoint[]>;
   createCheckpoint(name: string, comment?: string): Promise<SpriteCheckpoint>;
-  deleteCheckpoint(name: string, id: string): Promise<void>;
+  deleteCheckpoint(name: string, id: string, opts?: { capMs?: number }): Promise<void>;
   restoreCheckpoint(name: string, id: string): Promise<void>;
   /** Labels, config and spend limits need the org login; a restricted token gets 403 (§21.3). */
   updateSprite(name: string, patch: { labels?: string[]; config?: Sprite['config']; spendLimitCents?: number | null }): Promise<void>;

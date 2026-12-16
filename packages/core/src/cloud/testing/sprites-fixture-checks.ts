@@ -293,7 +293,7 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     }
     record('S2-23', Number(m1.budgetStopped) > 0 && before.includes('running') && states.every((x) => x !== 'running'), `real /v1/usage ${real.toFixed(2)} cents plus a fixture offset of ${(100 - real + 0.05).toFixed(2)} (the month's earlier spend) against a 100-cent budget: stopped in ${Math.round((Date.now() - t23) / 1000)} s; before ${before.join(', ')}; after ${live.map((n, i) => `${n.slice(-6)} ${states[i]}`).join(', ')}`);
     results['S2-24'] = { ...results['S2-23']! };
-    await control(s, dir, '/meter', { maxMonthlyCents: 250, offsetCents: 0, reset: true });
+    await control(s, dir, '/meter', { maxMonthlyCents: 250, offsetCents: 0 });
 
     // S2-28 / S2-31: no Sprites-made WireGuard peer.
     const peers = spritesPeers(execFileSync('fly', ['wireguard', 'list', 'personal'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));

@@ -91,7 +91,6 @@ async function main(): Promise<void> {
         const offset = b.offsetCents;
         pool.fly.monthCents = offset ? async (app, since) => (await realMonthCents!(app, since)) + offset : realMonthCents;
       }
-      if (b.reset) pool.budgetStopped = null; // the person raised the budget
       await pool.meter();
       return { cents: pool.centsThisMonth, budgetStopped: pool.budgetStopped, rows: rows() };
     },

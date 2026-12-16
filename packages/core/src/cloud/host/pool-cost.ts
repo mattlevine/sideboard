@@ -1,4 +1,4 @@
-import { raiseCard } from './host-journal-ops.js';
+import { raiseCard, resolveCard } from './host-journal-ops.js';
 import type { WorkspacePoolManager } from './host-pool.js';
 
 /**
@@ -35,4 +35,25 @@ export async function meterCost(pool: WorkspacePoolManager, since: number): Prom
     raiseCard(pool.host, { askId: `spend-100-${since}`, kind: 'notice', fields: { title: 'Monthly spend budget reached', machines: before } });
   }
   return true;
+}
+
+/** Over either monthly limit: machine-hours, or dollars where the compute prices its usage. */
+export function budgetOver(pool: WorkspacePoolManager, hours: number): boolean {
+  const max = pool.limits.maxMonthlyCents;
+  return hours >= pool.limits.maxMachineHours || Boolean(max && pool.centsThisMonth >= max);
+}
+
+/**
+ * Lift this month's budget stop once both limits are under (review blocker 8):
+ * a person who raises either limit, by `setBudget` or by a redeploy whose
+ * env carries the new `maxMonthlyCents`, gets their workspaces back at the
+ * next reading, with no manual reset.
+ */
+export function liftBudgetIfUnder(pool: WorkspacePoolManager, since: number, hours: number): void {
+  if (pool.budgetStopped !== since || budgetOver(pool, hours)) return;
+  pool.budgetStopped = null;
+  pool.persist();
+  resolveCard(pool.host, `budget-100-${since}`, 'budget-raised');
+  resolveCard(pool.host, `spend-100-${since}`, 'budget-raised');
+  pool.host.audit('budget-lifted', { minutes: Math.round(hours * 60), cents: Math.round(pool.centsThisMonth) });
 }

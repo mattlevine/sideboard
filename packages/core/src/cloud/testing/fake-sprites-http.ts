@@ -157,7 +157,10 @@ async function route(fake: FakeSprites, method: string, path: string, query: URL
     const cp = fake.checkpoint(t, name, (json() as { comment?: string }).comment);
     return { status: 200, ndjson: [{ type: 'info', data: `  ID: ${cp.id}` }, { type: 'complete', data: 'checkpoint created' }] };
   }
-  if (p[3] === 'checkpoints' && p[4] && method === 'DELETE') return (await fake.deleteCheckpoint(t, name, p[4]), { status: 204 });
+  if (p[3] === 'checkpoints' && p[4] && method === 'DELETE') {
+    if (fake.checkpointDeleteLatencyMs) await new Promise((res) => setTimeout(res, fake.checkpointDeleteLatencyMs));
+    return (await fake.deleteCheckpoint(t, name, p[4]), { status: 204 });
+  }
   if (sub === 'restore' && method === 'POST') return (fake.restore(t, name, String((json() as { id?: string }).id ?? '')), { status: 200, json: record(fake.view(fake.get(name))) });
   return { status: 404, json: { error: 'not found' } };
 }

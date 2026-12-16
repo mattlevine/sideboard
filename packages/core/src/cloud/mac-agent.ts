@@ -9,6 +9,7 @@ import { lockResultText, revokeState, type LockResult, type RevokeState } from '
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
+import { lockSpritesStack, type SpritesMacDeps } from './cli/sprites-mac.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
@@ -47,7 +48,8 @@ export type MacCloudStatus = {
   hold: boolean;
   view: CloudApprovalView;
   error: string | null;
-  lock: (LockResult & { text: string[] }) | null;
+  /** `sprites`: the Mac's half of Lock on a Sprites stack (cli/sprites-mac.ts), or why it did not finish. */
+  lock: (LockResult & { text: string[]; sprites?: string }) | null;
   /** Open `mcp-write` asks from cloud workspaces, for Needs you (S3). */
   asks: CloudMcpAsk[];
 };
@@ -80,6 +82,8 @@ export class MacCloudAgent {
       /** Opens the system browser for an MCP server's cloud sign-in (S3). */
       openUrl?: (url: string) => void | Promise<void>;
       rowsPollMs?: number; // tests: the cloud-row poll (default 5 s)
+      /** The Mac's logins for the Sprites half of Lock (default: `fly auth token`); tests point it at a fake. */
+      spritesMac?: SpritesMacDeps;
     },
   ) {}
 
@@ -464,6 +468,16 @@ export class MacCloudAgent {
     const result = await lockCloud(this.client, { startedAt });
     this.lock = { ...result, text: lockResultText(result) };
     this.changed();
+    // On Sprites, the credentials end here, with the person's Fly login: the stack root, its Connectors, and any
+    // workspace a frozen host left running (review blocker 4). A failure is kept for the next Lock to retry.
+    const sprites = await lockSpritesStack(this.dir, this.opts.spritesMac).then(
+      (r) => (r ? (r.failed.length ? `Sprites: could not revoke or delete ${r.failed.join(', ')}; Lock again to retry.` : `Sprites: stack tokens revoked, ${r.connectorsDeleted.length} connector(s) deleted, ${r.stopped.length} workspace(s) stopped.`) : undefined),
+      (err: unknown) => `Sprites: not locked (${err instanceof Error ? err.message : String(err)}); Lock again to retry.`,
+    );
+    if (sprites) {
+      this.lock = { ...this.lock, sprites, text: [...this.lock.text, sprites] };
+      this.changed();
+    }
     return this.lock;
   }
 }

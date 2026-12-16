@@ -201,6 +201,18 @@ describe('Lock, stored state and recovery on Sprites (§21.3, §21.10)', () => {
     await expect(s.host.listSprites()).rejects.toMatchObject({ status: 401 });
   });
 
+  it('a platform that answers slowly cannot hold Lock past its budget: every request is bounded, and the cold stop always follows (review blocker 7)', async () => {
+    const s = await stack();
+    const ws = await s.workspace('/repo/a', 'op1');
+    for (let i = 0; i < 3; i++) await s.admin.createCheckpoint(ws);
+    s.fake.checkpointDeleteLatencyMs = 5_000; // each delete would hold the real client up to its 120 s timeout
+    const lock = new SpritesWorkspaceApi({ stack: STACK, release: '1', templateCheckpoint: s.template.checkpoint, host: s.host, fork: s.host, meta: new SpritesMetaStore(null), hooks: { onBoot: () => {}, onInvalidate: () => {} }, checkpointBudgetMs: 400, pollMs: 1 });
+    const t0 = Date.now();
+    await lock.stopMachine('', ws);
+    expect(Date.now() - t0).toBeLessThan(2_000);
+    expect(s.fake.get(ws).status).toBe('cold');
+  });
+
   it('a stopped tainted Sprite keeps no checkpoint, and a checkpoint of a running one holds no boot key or token (SP check S2-16, fake sprites)', async () => {
     const s = await stack();
     const ws = await s.workspace('/repo/a', 'op1');
@@ -275,7 +287,8 @@ describe('the audits (§21.12)', () => {
     const server = await startFakeSprites();
     cleanup.push(() => server.close());
     server.fake.onExec(rekeyHandler());
-    server.fake.onExec((_s, argv) => (argv[0] === 'sh' && /sha256sum|base64 -d/.test(argv[2] ?? '') ? { exitCode: 0, stdout: 'template-ready\n', stderr: '' } : null));
+    // The setup script's apt-get needs the package mirrors; under a deny-all policy it fails, as on a real Sprite (review blocker 2).
+    server.fake.onExec((sp, argv) => (argv[0] === 'sh' && /sha256sum|base64 -d/.test(argv[2] ?? '') ? (/apt-get/.test(argv[2] ?? '') && !server.fake.allowsHost(sp.name, 'archive.ubuntu.com') ? { exitCode: 100, stdout: '', stderr: 'E: Failed to fetch http://archive.ubuntu.com/ubuntu' } : { exitCode: 0, stdout: 'template-ready\n', stderr: '' }) : null));
     const stray = server.fake.orgToken('Sprite SDK Token');
     const dir = mkdtempSync(join(tmpdir(), 'sbsp-deploy-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -296,10 +309,15 @@ describe('the audits (§21.12)', () => {
         mintOrgToken: async (_fly: string, _org: string, description: string) => (await import('./sprites-http.js')).mintOrgToken(server.fake.flyLogin, 'matt-levine-454', description, server.url),
         api: (t: string) => new SpritesHttp(t, server.url),
         bundle: async () => Buffer.from('bundle'),
-        exposeRoute: async () => 'sbsp-host.fly.dev',
+        // As flyctl's `machine update --port 443:8080/tcp:tls:http` does: the host now has one service (review blocker 1).
+        exposeRoute: async (_app: string, machineId: string) => {
+          fly.services.set(machineId, [{ protocol: 'tcp', internal_port: 8080, ports: [{ port: 443, handlers: ['tls', 'http'] }] }]);
+          return 'sbsp-host.fly.dev';
+        },
       },
     };
     const r = await convergeSpritesWorkspaces(deps as never, config);
+    expect(fly.calls.filter((c) => c.method === 'restartMachine').length).toBeGreaterThan(0); // restarted with its route
     expect(r.unexpectedTokens).toEqual([server.fake.tokens.get([...server.fake.tokens.values()].find((t) => t.token === stray)!.id)!.id]);
     const secrets = fly.secretHistory.at(-1)!;
     expect(Object.keys(secrets).sort()).toEqual(['SIDEBOARD_CLOUD_SPRITES', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN']);
@@ -307,9 +325,70 @@ describe('the audits (§21.12)', () => {
     const host = new SpritesHttp(secrets.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN!, server.url);
     await host.listSprites(); // alive after deploy: its root was kept
     expect((readMacCloudState(dir).stack?.sprites as { root: string }).root).toBe(r.root);
+    // The setup's package access is gone before the checkpoint: the template, and so every fork, has the deny-all base.
+    expect(server.fake.get(r.template).policy).toEqual([{ action: 'deny', domain: '*' }]);
     // Lock's revoke of that root ends every stack token.
     await lockSprites(new SpritesHttp(server.fake.orgToken(), server.url), { stack: 'sbsp', tokenIds: [r.root] });
     await expect(host.listSprites()).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('deploy’s cutover (review blocker 6)', () => {
+  it('a failure after the host has the new tokens never revokes them: the new root lives, and status finishes the rest', async () => {
+    const server = await startFakeSprites();
+    cleanup.push(() => server.close());
+    server.fake.onExec(rekeyHandler());
+    server.fake.onExec((_s, argv) => (argv[0] === 'sh' && /sha256sum|base64 -d/.test(argv[2] ?? '') ? { exitCode: 0, stdout: 'template-ready\n', stderr: '' } : null));
+    const dir = mkdtempSync(join(tmpdir(), 'sbsp-cutover-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const config = defaultStackConfig({ name: 'sbsp', release: '0.9.1', org: 'personal', spritesOrg: 'matt-levine-454' });
+    writeStackConfig(config, dir);
+    const fly = new FakeFly({});
+    await fly.createApp({ name: 'sbsp-host', org: 'personal', network: 'sbsp-cloud' });
+    await fly.createMachine('sbsp-host', { name: 'sbsp-host', region: 'iad', image: 'x', env: {}, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, mount: { volume: 'v', path: '/data' }, metadata: { 'sideboard-stack': 'sbsp', 'sideboard-role': 'host' }, services: [], restart: 'always' });
+    // The Sprites API fails transiently from the moment the host's secrets change until the run ends (spend limits list the Sprites; the audit lists tokens).
+    let cutover = false;
+    const setSecrets = fly.setSecrets.bind(fly);
+    fly.setSecrets = async (app, values) => ((cutover = true), setSecrets(app, values));
+    const flaky = (t: string) => {
+      const api = new SpritesHttp(t, server.url);
+      const after = () => cutover;
+      return new Proxy(api, {
+        get(target, prop, recv) {
+          const v = Reflect.get(target, prop, recv) as unknown;
+          if ((prop === 'listSprites' || prop === 'listTokens' || prop === 'revokeToken') && after()) return async () => Promise.reject(new SpritesApiError(503, 'unavailable', 'try again'));
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+    };
+    const out: string[] = [];
+    const deps = {
+      fly,
+      relay: { origin: '', relayUrl: '', accountToken: '' },
+      resolveImage: async () => '',
+      dir,
+      out: (l: string) => out.push(l),
+      sprites: {
+        flyLoginToken: async () => server.fake.flyLogin,
+        mintOrgToken: async (_fly: string, _org: string, description: string) => ((cutover = false), (await import('./sprites-http.js')).mintOrgToken(server.fake.flyLogin, 'matt-levine-454', description, server.url)),
+        api: flaky,
+        bundle: async () => Buffer.from('bundle'),
+        exposeRoute: async () => 'sbsp-host.fly.dev',
+      },
+    };
+    const first = await convergeSpritesWorkspaces(deps as never, config);
+    const second = await convergeSpritesWorkspaces(deps as never, config); // a redeploy: the first root becomes pending
+    expect(second.root).not.toBe(first.root);
+    expect(out.some((l) => /failed .*status retries it/.test(l))).toBe(true);
+    const host = new SpritesHttp(fly.secretHistory.at(-1)!.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN!, server.url);
+    await host.listSprites(); // the active host's token is alive
+    const st = readMacCloudState(dir).stack?.sprites as { root: string; pendingRevoke: string[] };
+    expect(st.root).toBe(second.root);
+    expect(st.pendingRevoke).toEqual([first.root]);
+    // A failure before the cutover still revokes its own root.
+    const broken = { ...deps, sprites: { ...deps.sprites, api: (t: string) => new SpritesHttp(t, server.url), exposeRoute: async () => Promise.reject(new Error('no IPv4')) } };
+    await expect(convergeSpritesWorkspaces(broken as never, config)).rejects.toThrow('no IPv4');
+    await host.listSprites(); // still the second deploy's, untouched
   });
 });
 
