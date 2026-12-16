@@ -5329,8 +5329,8 @@ mark.chat-search-hit.chat-search-current {
 /* One agent chat in the workspace: the card shows that chat (ChatHoverTranscript). */
 .worktree-hover-card.has-chat {
   width: 420px;
-  /* Same height as the chat hover card (chat-preview.css). */
-  height: min(var(--chat-hover-card-height), calc(100vh - 24px));
+  /* Same cap as the chat hover card (chat-preview.css); a short chat sizes the card to itself. */
+  max-height: min(var(--chat-hover-card-height), calc(100vh - 24px));
   /* The transcript runs to the bottom edge; clip it to the rounded corners. */
   overflow: hidden;
 }

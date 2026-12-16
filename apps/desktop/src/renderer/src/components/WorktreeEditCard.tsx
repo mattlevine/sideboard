@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   issueBlockedByIds,
@@ -18,7 +18,7 @@ import { WorktreeCardPrButton, WorktreeCardTop } from './WorktreeCardParts';
 
 /** Same as the chat hover delay: the transcript loads once the pointer settles on the row. */
 const WORKTREE_CARD_TRANSCRIPT_DELAY_MS = 300;
-/** A card with a chat is always this tall: `--chat-hover-card-height` (chat-preview.css), shared with the chat hover card. Placement only. */
+/** A card with a chat grows to at most this: `--chat-hover-card-height` (chat-preview.css). Placement before the card measures. */
 const WORKTREE_CHAT_CARD_HEIGHT = 380;
 
 function chatCardHeight(): number {
@@ -82,6 +82,8 @@ export function WorktreeEditCard({
   // Tool details from the transcript open in their own card: reaching it does not leave this one.
   const nested = useNestedHoverLeave(() => onKeepOpen(false), () => anchorRef.current);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const placeRef = useRef<(() => void) | null>(null);
   const preview = previewSnippet(thread);
   const blockedBy = issueBlockedByIds(group);
   // The first agent chat in the nested list's order, shown as the chat hover card shows it
@@ -105,7 +107,7 @@ export function WorktreeEditCard({
       if (!el) return;
       const rect = el.getBoundingClientRect();
       const width = hasChat ? 420 : 320;
-      const height = hasChat ? chatCardHeight() : 200;
+      const height = cardRef.current?.offsetHeight || (hasChat ? chatCardHeight() : 200);
       let left = rect.right + 10;
       if (left + width > window.innerWidth - 12) {
         left = Math.max(12, rect.left - width - 10);
@@ -116,14 +118,26 @@ export function WorktreeEditCard({
       }
       setPos({ top, left });
     };
+    placeRef.current = place;
     place();
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => {
+      placeRef.current = null;
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
   }, [open, anchorRef, thread.id, hasChat]);
+
+  // The card sizes to its chat, which loads after the hover delay: re-place as it grows.
+  const placed = pos != null;
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!placed || !card || typeof ResizeObserver === 'undefined') return;
+    const grow = new ResizeObserver(() => placeRef.current?.());
+    grow.observe(card);
+    return () => grow.disconnect();
+  }, [placed]);
 
   if (!open || !pos) return null;
 
@@ -135,6 +149,7 @@ export function WorktreeEditCard({
 
   return createPortal(
     <div
+      ref={cardRef}
       className={`worktree-hover-card${hasChat ? ' has-chat' : ''}`}
       style={{ top: pos.top, left: pos.left }}
       role="dialog"
