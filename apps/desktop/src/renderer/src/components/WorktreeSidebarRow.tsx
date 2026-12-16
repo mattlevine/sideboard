@@ -1,15 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  classifyWorktreeListBadges,
-  sidebarParentSelectId,
-} from '@sideboard/home-board';
+import { sidebarParentSelectId } from '@sideboard/home-board';
 import { worktreeAnchorLabel, workspaceTagsFromGroup } from '@sideboard/worktree-labels';
 import type { Thread } from '@sideboard-ai/core';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { worktreeMainChat } from '../lib/worktree-tabs';
 import { DEFAULTS_LOAD_ERROR, loadThreadDefaults, type ThreadDefaults } from '../lib/thread-defaults';
 import { isChatUnread, unreadWorktreeKey } from '../lib/unread-worktrees';
-import { attentionOpenChatId, attentionText, groupAttentionView } from '../lib/attention-view';
+import { attentionOpenChatId, attentionReasonLine, attentionText, groupAttentionView } from '../lib/attention-view';
 import {
   resolveSidebarChatExpanded,
   SIDEBAR_NEST_MIN_CHATS,
@@ -21,7 +18,8 @@ import type { NewChatTabOptions } from './ChatTabs';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { WorktreeEditCard } from './WorktreeEditCard';
 import { WorktreeNestedChats } from './WorktreeNestedChats';
-import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
+import { IssueBlockedLine, WorktreePrBadge } from './WorktreePrBadges';
+import { workspacePrBadge } from '../lib/pr-viewer';
 import { WorkspaceTagEditor, WorkspaceTags } from './WorkspaceTags';
 
 function TagIcon() {
@@ -163,10 +161,11 @@ export function WorktreeSidebarRow({
   const dirty = !orch && loaded && Boolean(stat?.dirty);
   // One attention state for the row (docs/system/attention.md): glyph, stripe and reason line.
   const state = groupAttentionView(group, { active, selectedId });
-  const urgent = state.attention === 'needs_input' || state.attention === 'failed';
   // Same badge as this row's title pill; the workspace card and each chat's hover card show it too.
   const prBadge =
-    classifyWorktreeListBadges(group, githubLogin ?? '', reviewLabel ?? '', { closed: true })[0] ?? null;
+    workspacePrBadge(group, githubLogin, reviewLabel, { closed: true });
+  // The PR label says "CI failing" itself; the reason line does not repeat it.
+  const reasonLine = attentionReasonLine(state, prBadge?.id);
   const expandKey = groupKey?.trim() || unreadWorktreeKey(primary);
   const nestMin = orch ? 1 : SIDEBAR_NEST_MIN_CHATS;
   const expanded = resolveSidebarChatExpanded({
@@ -301,19 +300,12 @@ export function WorktreeSidebarRow({
               <span className="thread-title-text">{parentTitle}</span>
               {titleAction}
               {primary.cowboy ? <span className="board-badge">cowboy</span> : null}
-              {orch ? null : (
-                <WorktreePrBadges
-                  group={group}
-                  viewerLogin={githubLogin}
-                  reviewLabel={reviewLabel}
-                  showClosed
-                />
-              )}
+              {orch ? null : <WorktreePrBadge badge={prBadge} />}
             </div>
             <IssueBlockedLine group={group} />
-            {urgent && state.reason ? (
+            {reasonLine ? (
               <div className="thread-blocked-reason" title={attentionText(state)}>
-                {state.reason}
+                {reasonLine}
               </div>
             ) : null}
             {showMetaRow ? (

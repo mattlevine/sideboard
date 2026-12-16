@@ -34,6 +34,7 @@ import {
 import { PR_SYNC_INTERVAL_MS, PrStateSync } from './lib/pr-state-sync';
 import { useTicketBlockerSync } from './lib/ticket-blocker-sync';
 import { projectReviewLabelsFromSettings } from './lib/project-review-labels';
+import { PrViewerProvider } from './lib/pr-viewer';
 import { isAgentDoneSound, playAgentDoneSound } from './lib/agent-done-sound';
 import { applyChatTextScale, resolveChatTextScale } from './lib/chat-text-scale';
 import { ShowCostProvider } from './lib/show-cost';
@@ -1190,6 +1191,7 @@ export function App() {
     <ShowCostProvider showCost={showCost}>
     <FollowUpBehaviorProvider followUpBehavior={followUpBehavior}>
     <LivePaintProvider store={livePaintStore}>
+    <PrViewerProvider login={githubLogin} reviewLabels={projectReviewLabels}>
     <ChatPreviewProvider threads={threads} archived={archived} onOpen={openThreadByRef} onOpenPr={openPrForThread}>
     <div className={appClass} style={appStyle}>
       {leftSidebarOpen && (
@@ -1682,6 +1684,7 @@ export function App() {
       />
     </div>
     </ChatPreviewProvider>
+    </PrViewerProvider>
     </LivePaintProvider>
     </FollowUpBehaviorProvider>
     </ShowCostProvider>

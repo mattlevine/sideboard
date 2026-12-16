@@ -5,9 +5,8 @@ import {
   compactPreview,
   latestVisibleMessageText,
   markdownPreviewSource,
-  ATTENTION_LABEL,
 } from '../lib/home-board';
-import { chatAttentionView } from '../lib/attention-view';
+import { attentionReasonLine, chatAttentionView, chatMetaStateWord } from '../lib/attention-view';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { useLiveThread } from '../lib/live-paint-context';
 import { useChatPreview } from '../lib/chat-preview-context';
@@ -55,13 +54,16 @@ export function ChatCard({
   onRefresh,
   solo = false,
   workspaceTitle,
+  prLabelId = null,
 }: {
   thread: Thread;
   archiving: boolean;
-  /** Only chat in its workspace: the workspace card already shows its block. */
+  /** Only chat in its workspace: its title is skipped when it repeats the workspace's. */
   solo?: boolean;
   /** The workspace card's label. A solo chat skips its own title only when it says the same thing. */
   workspaceTitle?: string;
+  /** The workspace's pull request label: a chat's "CI failing" reason is not repeated under it. */
+  prLabelId?: string | null;
   onOpenThread: (id: string) => void;
   onRefresh: () => void;
 }) {
@@ -79,7 +81,10 @@ export function ChatCard({
     : '';
   const canStop = t.status === 'running' || t.status === 'queued';
   const state = chatAttentionView(t);
-  const urgent = state.attention === 'needs_input' || state.attention === 'failed';
+  // Why it needs you or failed, unless the preview below already says it (an error usually does).
+  const reasonText = attentionReasonLine(state, prLabelId);
+  const flat = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/…$/, '');
+  const reason = reasonText && !flat(previewText).startsWith(flat(reasonText).slice(0, 40)) ? reasonText : '';
   const title = threadDisplayTitle(t);
   const repeatsTitle = solo && sameTitle(title, workspaceTitle);
   return (
@@ -108,17 +113,14 @@ export function ChatCard({
           <div className="thread-meta">
             {[
               t.agent,
-              // Idle and done are the default; only a state worth noticing earns its word.
-              state.attention === 'idle' || state.attention === 'done' ? null : ATTENTION_LABEL[state.attention].toLowerCase(),
+              chatMetaStateWord(state.attention, solo),
               t.queue.length ? `q${t.queue.length}` : null,
               relativeTime(t.updatedAt),
             ]
               .filter(Boolean)
               .join(' · ')}
           </div>
-          {urgent && !solo && state.reason ? (
-            <div className="thread-blocked-reason">{state.reason}</div>
-          ) : null}
+          {reason ? <div className="thread-blocked-reason">{reason}</div> : null}
         </div>
       </div>
       {preview ? (

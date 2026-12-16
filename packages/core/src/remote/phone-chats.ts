@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { classifyWorktreeListBadges, groupHomeBoardWorktrees, issueBlockedByIds, personNeedsYouBlock, type Attention } from '../board/home-board.js';
+import { classifyWorktreeListBadges, groupHomeBoardWorktrees, needsYouReviewRows, issueBlockedByIds, personNeedsYouBlock, type Attention } from '../board/home-board.js';
 import { chatAttentionSeen } from '../store/chat-seen.js';
 import { workspaceRowLabel, workspaceTagsFromGroup, worktreeAnchorLabel } from '../git/worktree-labels.js';
 import {
@@ -47,7 +47,8 @@ import {
   type PhonePaneRequest,
 } from './phone-panes.js';
 import { phoneAccountDefaults, type PhoneAccountDefaults } from './phone-defaults.js';
-import { phonePrPill } from './phone-header.js';
+import type { PrLabelId } from '../board/pr-label.js';
+import { phoneHeaderViewer, phonePrPill, type PhoneHeaderViewer } from './phone-header.js';
 import { phoneReviewChatIds, phoneReviewPrFields, type PhoneReviewPr } from './phone-review-prs.js';
 import type { PhoneProofReply } from './phone-proof.js';
 import { phoneViewerLogin } from './phone-viewer-login.js';
@@ -247,13 +248,11 @@ export type PhoneControlRequest =
   | PhoneOpenArtifact
   | { op: 'media'; chatId: string; path: string } | PhoneMcpUiRequest;
 
+/** The workspace's one pull request label (`prLabel`). Older phone builds ignore an id they do not know. */
 export interface PhoneWorktreeBadge {
-  /** `closed`: PR closed without merging, as on the desktop sidebar. Older phone builds ignore an id they do not know. */
-  id: 'new' | 'draft' | 'pending' | 'review' | 'approved' | 'merged' | 'closed';
+  id: PrLabelId;
   label: string;
   title: string;
-  /** Red dot: merge conflicts, failing checks, or changes requested. */
-  conflict?: boolean;
 }
 
 export interface PhoneWorktree {
@@ -599,8 +598,8 @@ function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'attention' | 'n
   return base;
 }
 
-function summarize(thread: Thread): PhoneChatSummary {
-  const pr = phonePrPill(thread);
+function summarize(thread: Thread, viewer?: PhoneHeaderViewer): PhoneChatSummary {
+  const pr = phonePrPill(thread, viewer ?? phoneHeaderViewer(thread));
   return {
     id: thread.id,
     title: thread.title?.trim() || 'Untitled',
@@ -658,26 +657,25 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
       worktrees: groupHomeBoardWorktrees(repoThreads).map((group) => {
         const tags = workspaceTagsFromGroup(group);
         // Same ladder as the desktop sidebar, Closed included (a closed PR is off the Board).
-        const badge = classifyWorktreeListBadges(group, viewerLogin, resolveProjectReviewLabel(settings, path), {
-          closed: true,
-        })[0];
+        const reviewRequested = group.some((t) => phoneReviewChatIds().has(t.id));
+        const viewer = { login: viewerLogin, reviewLabel: resolveProjectReviewLabel(settings, path), reviewRequested };
+        const badge = classifyWorktreeListBadges(group, viewerLogin, viewer.reviewLabel, { closed: true, reviewRequested })[0];
         const blockedBy = issueBlockedByIds(group);
         return {
           ...workspaceRowLabel(group),
-          chats: group.map(summarize),
+          chats: group.map((chat) => summarize(chat, viewer)),
           ...(tags.length > 0 ? { tags } : {}),
           ...(blockedBy.length > 0 ? { blockedBy } : {}),
-          ...(badge ? { badge: { id: badge.id, label: badge.label, title: badge.title, ...(badge.conflict ? { conflict: true } : {}) } } : {}),
+          ...(badge ? { badge: { id: badge.id, label: badge.label, title: badge.title } } : {}),
         };
       }),
     }));
-  return {
-    orchestration: listPhoneChats(everything),
-    projects,
-    leadSupported: true,
-    defaults: phoneAccountDefaults(),
-    ...phoneReviewPrFields(),
-  };
+  const orchestration = listPhoneChats(everything);
+  // Review rows follow label precedence (`needsYouReviewRows`): a chat already in Needs you is not listed twice.
+  const listed = new Set([...orchestration, ...projects.flatMap((p) => p.worktrees.flatMap((w) => w.chats))].filter((c) => c.needsYou).map((c) => c.id));
+  const reviewFields = phoneReviewPrFields();
+  const reviews = reviewFields.reviews && needsYouReviewRows(reviewFields.reviews, threads, listed).map(({ label: _label, ...pr }) => pr);
+  return { orchestration, projects, leadSupported: true, defaults: phoneAccountDefaults(), ...reviewFields, ...(reviews ? { reviews } : {}) };
 }
 
 export { listPhoneHistory } from './phone-history.js';

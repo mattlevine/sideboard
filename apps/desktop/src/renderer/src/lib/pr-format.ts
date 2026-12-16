@@ -1,4 +1,5 @@
 import type { PrCheckRun } from '@sideboard-ai/core';
+import { prLabel, type PrLabel, type PrLabelId, type PrViewerRole } from '@sideboard/home-board';
 
 /** True when GitHub reports an approving review (`reviewDecision === APPROVED`). */
 export function isPrApproved(decision: string | null | undefined): boolean {
@@ -20,71 +21,63 @@ export function formatReviewDecision(decision: string | null | undefined): strin
   }
 }
 
-/** CSS modifier for the top-right PR pill based on lifecycle + review state. */
-export function prPillModifier(opts: {
+/**
+ * The chat header's pull request label, from live `gh` data: the same
+ * `prLabel` words and precedence as the sidebar and Board
+ * (docs/system/attention.md, "Pull request label"). Behind base, pending
+ * checks and the merge queue are not labels; the git button says Update,
+ * Checks pending or Queued.
+ */
+export function prPillLabel(opts: {
   merged: boolean;
   closed: boolean;
   draft: boolean;
   reviewDecision: string | null | undefined;
   /** Open PR cannot merge until conflicts are resolved. */
   mergeConflicts?: boolean;
-  /** Head is behind the PR base (needs update before merge). */
-  branchBehind?: boolean;
   /** Open PR is waiting in a GitHub merge queue. */
   inMergeQueue?: boolean;
   /** CI failed (from `gh pr checks`). */
   checksFailed?: boolean;
-  /** CI still running; no failures yet. */
-  checksPending?: boolean;
-  /** At least one CI check passed and none are failing/pending. */
-  checksPassed?: boolean;
-}): string {
-  if (opts.merged) return 'merged';
-  if (opts.closed) return 'closed';
-  if (opts.inMergeQueue) return 'queued';
-  if (opts.mergeConflicts) return 'conflicts';
-  if (opts.branchBehind) return 'behind';
-  if (opts.draft) return 'draft';
-  if (opts.checksFailed) return 'rejected';
-  const decision = (opts.reviewDecision ?? '').toUpperCase();
-  if (decision === 'CHANGES_REQUESTED') return 'rejected';
-  // REVIEW_REQUIRED, empty, or unknown — not yet approved.
-  if (!isPrApproved(decision)) return 'needs-approval';
-  if (opts.checksPending) return 'needs-approval';
-  return 'approved';
+  /** The viewer's part: author, requested reviewer, or unknown (null). */
+  viewerRole?: PrViewerRole | null;
+  /** False when the project's ready-for-review label is set and missing. */
+  inReview?: boolean;
+}): PrLabel {
+  return prLabel({
+    hasPr: true,
+    merged: opts.merged,
+    closed: opts.closed,
+    draft: opts.draft,
+    inMergeQueue: opts.inMergeQueue,
+    ciFailing: opts.checksFailed,
+    conflicts: opts.mergeConflicts,
+    reviewDecision: opts.reviewDecision,
+    viewerRole: opts.viewerRole ?? null,
+    inReview: opts.inReview,
+  });
 }
 
-/** Status badge text for the top-right PR pill. */
-export function prPillStatusLabel(opts: {
-  merged: boolean;
-  closed: boolean;
-  draft: boolean;
-  reviewDecision: string | null | undefined;
-  mergeConflicts?: boolean;
-  branchBehind?: boolean;
-  inMergeQueue?: boolean;
-  baseRefName?: string | null;
-  checksFailed?: boolean;
-  checksPending?: boolean;
-  checksPassed?: boolean;
-}): string {
-  if (opts.merged) return 'Merged';
-  if (opts.closed) return 'Closed';
-  if (opts.inMergeQueue) return 'Queued';
-  if (opts.mergeConflicts) return 'Merge conflicts';
-  if (opts.branchBehind) {
-    const base = (opts.baseRefName ?? '').replace(/^refs\/heads\//, '').trim();
-    return base ? `Behind ${base}` : 'Behind base';
+/** CSS tone for the chat header pill and the hover card's PR button, by label. */
+export function prPillTone(id: PrLabelId | null | undefined): string {
+  switch (id) {
+    case 'pending':
+    case 'open':
+      return 'neutral';
+    case 'draft':
+    case 'approved':
+    case 'merged':
+    case 'closed':
+    case 'conflicts':
+      return id;
+    case 'review':
+      return 'open';
+    case 'ci_failing':
+    case 'changes_requested':
+      return 'rejected';
+    default:
+      return '';
   }
-  if (opts.draft) return 'Draft';
-  if (opts.checksFailed) return 'Checks failing';
-  const review = formatReviewDecision(opts.reviewDecision);
-  if (review === 'Changes requested') return review;
-  if (!isPrApproved(opts.reviewDecision)) return 'Needs approval';
-  if (opts.checksPending) return 'Checks pending';
-  if (review) return review;
-  if (opts.checksPassed) return 'Checks passing';
-  return 'Approved';
 }
 
 export function classifyMergeIssue(opts: {
@@ -239,6 +232,22 @@ export function checksFromRuns(checks: PrCheckRun[] | null | undefined): {
     checksPending: s.failed === 0 && s.pending > 0,
     checksPassed: s.failed === 0 && s.pending === 0 && s.passed > 0,
   };
+}
+
+/**
+ * The chat header's one CI state, for both its label and its git button: the
+ * live `gh pr checks` rows once they load, else the last synced
+ * `prChecksFailed`. Pending is only known live.
+ */
+export function chatHeaderCi(
+  liveChecks: PrCheckRun[] | null | undefined,
+  syncedFailed: boolean | null | undefined,
+): { checksFailed: boolean; checksPending: boolean } {
+  if (liveChecks) {
+    const live = checksFromRuns(liveChecks);
+    return { checksFailed: live.checksFailed, checksPending: live.checksPending };
+  }
+  return { checksFailed: Boolean(syncedFailed), checksPending: false };
 }
 
 /** Compact Checks tab label (narrow right sidebar). CI only — not behind/conflicts/review. */

@@ -19,6 +19,7 @@ import {
 import { TagChip } from './phone-tag-chip';
 import { PhoneReviewPrRow, type PhoneReviewPr } from './phone-prompts';
 import { usePhoneCloudAskCount } from './phone-cloud-asks-view';
+import { chatUnderWorktreeLabel } from './phone-display';
 import { palette, styles } from './styles';
 
 export type PhoneWorktree = {
@@ -361,7 +362,7 @@ export function PhoneAgentsScreen({
                   {worktree.chats.map((chat) => (
                     <ChatRow
                       key={chat.id}
-                      chat={chat}
+                      chat={chatUnderWorktreeLabel(chat, worktree.badge)}
                       onOpen={() => onOpenChat(chat.id)}
                       onArchive={() => onArchiveChat(chat.id)}
                       {...answerHere(chat)}

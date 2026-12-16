@@ -32,7 +32,13 @@ export function PhoneRightTop({
     <View style={styles.top}>
       <View style={styles.topRow}>
         {showPr ? (
-          <PrChip number={header.prNumber} status={header.prStatus} url={header.prUrl} />
+          // One label per PR: when the action already says it (CI failing, Pending, …), the pill does not.
+          <PrChip
+            number={header.prNumber}
+            status={header.prStatus === header.actionLabel ? undefined : header.prStatus}
+            tone={header.prStatus}
+            url={header.prUrl}
+          />
         ) : null}
         <View style={styles.topGap} />
         {header.actionLabel ? (
@@ -46,8 +52,8 @@ export function PhoneRightTop({
 }
 
 /** Desktop PR pill: #N | status | ↗. Status color matches the right sidebar. */
-function PrChip({ number, status, url }: { number?: string; status?: string; url?: string }) {
-  const tone = prTone(status ?? '');
+function PrChip({ number, status, tone: toneWord, url }: { number?: string; status?: string; tone?: string; url?: string }) {
+  const tone = prTone(toneWord ?? status ?? '');
   const open = () => {
     if (url) void Linking.openURL(url);
   };
@@ -91,13 +97,13 @@ function PrChip({ number, status, url }: { number?: string; status?: string; url
   );
 }
 
-function prTone(status: string): { border: string; color: string; dashed: boolean } {
+/** Pill color by the pull request label's word (core `prLabel`), as on the desktop chat header. */
+export function prTone(status: string): { border: string; color: string; dashed: boolean } {
   if (status === 'Merged') return { border: 'rgba(210, 168, 255, 0.55)', color: '#e8d4ff', dashed: false };
   if (status === 'Closed') return { border: 'rgba(154, 160, 166, 0.5)', color: '#b0b5ba', dashed: false };
-  if (status === 'Queued') return { border: 'rgba(111, 219, 212, 0.55)', color: '#9ee8e2', dashed: false };
   if (status === 'Approved') return { border: 'rgba(111, 207, 151, 0.55)', color: '#8fd9a8', dashed: false };
-  if (status === 'Needs approval') return { border: 'rgba(226, 179, 64, 0.55)', color: '#f0c14d', dashed: false };
-  if (status === 'Changes requested' || status === 'Merge conflicts' || status === 'Checks failing') {
+  if (status === 'Pending' || status === 'Open') return { border: palette.border, color: palette.secondary, dashed: false };
+  if (status === 'Changes requested' || status === 'Conflicts' || status === 'CI failing') {
     return { border: 'rgba(255, 123, 114, 0.55)', color: '#ffa198', dashed: false };
   }
   return { border: 'rgba(117, 190, 255, 0.55)', color: '#9cdcfe', dashed: status === 'Draft' };

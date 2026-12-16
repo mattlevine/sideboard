@@ -3,12 +3,8 @@ import type { Thread } from '@sideboard-ai/core';
 import type { WorktreeListBadge } from '@sideboard/home-board';
 import { agentKindLabel } from '../lib/agent-kind-label';
 import { AgentKindIcon } from './AgentKindIcon';
-import {
-  followThreadPrMeta,
-  sidebarPrHasKnownStatus,
-  type SidebarPrMeta,
-} from '../lib/follow-thread-pr';
-import { classifyMergeIssue, prPillModifier, prPillStatusLabel } from '../lib/pr-format';
+import { followThreadPrMeta, type SidebarPrMeta } from '../lib/follow-thread-pr';
+import { prBadgeFor, usePrViewer } from '../lib/pr-viewer';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
 
 /**
@@ -48,30 +44,6 @@ function hoverPrFromIpc(meta: {
     mergeable: meta.mergeable ?? null,
     mergeStateStatus: meta.mergeStateStatus ?? null,
     baseRefName: meta.baseRefName ?? '',
-  };
-}
-
-function hoverPillOpts(prMeta: SidebarPrMeta | null) {
-  const prState = (prMeta?.state ?? '').toUpperCase();
-  const prMerged = prState === 'MERGED';
-  const prClosed = prState === 'CLOSED';
-  const prIsOpen = Boolean(prMeta) && !prMerged && !prClosed;
-  const prDraft = Boolean(prMeta?.isDraft) && prIsOpen;
-  const inMergeQueue = prIsOpen && Boolean(prMeta?.isInMergeQueue);
-  const mergeIssue = classifyMergeIssue({
-    mergeable: prMeta?.mergeable,
-    mergeStateStatus: prMeta?.mergeStateStatus,
-    inMergeQueue,
-  });
-  return {
-    merged: prMerged,
-    closed: prClosed,
-    draft: prDraft,
-    reviewDecision: prIsOpen && !prDraft ? (prMeta?.reviewDecision ?? null) : null,
-    inMergeQueue,
-    mergeConflicts: mergeIssue === 'conflicts',
-    branchBehind: mergeIssue === 'behind',
-    baseRefName: prMeta?.baseRefName,
   };
 }
 
@@ -198,6 +170,7 @@ export function WorktreeCardPrButton({
   onPrRequested,
   compact = false,
   badge = null,
+  openLabel,
 }: {
   /** The chat whose PR the button opens (and whose branch Create PR pushes). */
   thread: Thread;
@@ -212,6 +185,8 @@ export function WorktreeCardPrButton({
    * it opens the PR, or creates a draft PR when there is none.
    */
   badge?: WorktreeListBadge | null;
+  /** What a click on an existing PR does, when `onOpenPr` is not "open the PR" (e.g. "Open Checks"). */
+  openLabel?: string;
 }) {
   const [prBusy, setPrBusy] = useState(false);
   const [prMeta, setPrMeta] = useState<SidebarPrMeta | null>(null);
@@ -264,38 +239,31 @@ export function WorktreeCardPrButton({
     }
   }
 
-  const pillOpts = hoverPillOpts(prMeta);
-  const prStatusLabel = sidebarPrHasKnownStatus(prMeta) ? prPillStatusLabel(pillOpts) : null;
-  const prStatusMod = sidebarPrHasKnownStatus(prMeta) ? prPillModifier(pillOpts) : '';
+  // The workspace's one PR label (`prLabel`): the sidebar row's when given, else this chat's.
+  const viewer = usePrViewer();
+  const shown = badge ?? prBadgeFor([thread], viewer);
   const base = `worktree-hover-card-btn${compact ? ' is-compact' : ''}`;
 
-  if (badge) {
-    const action = prNum ? `Open #${prNum}` : prBusy ? 'Creating a draft PR…' : 'Create a draft PR';
+  if (shown) {
+    const action = prNum ? (openLabel ?? `Open #${prNum}`) : prBusy ? 'Creating a draft PR…' : 'Create a draft PR';
     return (
       <button
         type="button"
-        className={`board-badge ${badge.mod}${badge.conflict ? ' has-conflict' : ''} worktree-hover-card-badge`}
-        title={`${badge.title} · ${action}`}
-        aria-label={`${badge.label}: ${action}`}
+        className={`board-badge ${shown.mod} worktree-hover-card-badge`}
+        title={`${shown.title} · ${action}`}
+        aria-label={`${shown.label}: ${action}`}
         disabled={prBusy}
         onClick={prNum ? onOpenPr : () => void createPr()}
       >
-        {badge.label}
-        {badge.conflict ? <span className="board-badge-conflict" aria-hidden /> : null}
+        {shown.label}
       </button>
     );
   }
 
   return prNum ? (
-    <button
-      type="button"
-      className={`${base}${prStatusMod ? ` ${prStatusMod}` : ''}`}
-      title={prStatusLabel ? `Open #${prNum} · ${prStatusLabel}` : `Open #${prNum}`}
-      onClick={onOpenPr}
-    >
+    <button type="button" className={base} title={`Open #${prNum}`} onClick={onOpenPr}>
       <span aria-hidden>⎇</span>
       #{prNum}
-      {prStatusLabel ? <span className="worktree-hover-card-btn-status">{prStatusLabel}</span> : null}
     </button>
   ) : (
     <button type="button" className={`${base} is-create`} disabled={prBusy} onClick={() => void createPr()}>

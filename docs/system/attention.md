@@ -36,6 +36,49 @@ First match wins.
 - **Phone:** each chat summary carries `attention`. `needsYou` is set for needs input and failed, and the row's status line and workspace glyph use the same words and order.
 - **Orchestrator roster:** "N agents · 2 working · 1 failed", with an "N needs input" chip.
 
+## Pull request label
+
+Decided 2026-12-16. A workspace's pull request has one label, `prLabel()` in `packages/core/src/board/pr-label.ts`. The sidebar row, the Board card, the hover cards, the chat header pill and git button, Needs you and the phone all show it, with the same words. It replaced the yellow "pending" chip with a red dot, which meant both "waiting for review" and "CI failing".
+
+| Label | Meaning |
+|---|---|
+| New | No pull request yet. |
+| Draft | A draft, yours or someone else's: not asking for review yet. |
+| Pending | You are the author, and it waits for someone else's review. |
+| Review | Your review is requested on it, by name or through a team. |
+| Open | An open pull request when neither is known: the author or the review requests are missing, the login has not loaded, or you are neither. |
+| Changes requested | A reviewer sent it back. |
+| CI failing | A check failed: the synced check result (`prChecksFailed`), the signal the state table reads. A merge state (`BLOCKED`, `UNSTABLE`) is not CI evidence: branch rules and pending checks cause those too. |
+| Conflicts | It cannot merge until the branch is updated. |
+| Approved | Approved, not merged. |
+| Merged | Merged. |
+| Closed | Closed without merging. The sidebar only; the Board has no card for it. |
+
+**Precedence.** First match: New, Merged, Closed, **CI failing**, Conflicts, Draft, Changes requested, Approved, then Review, Pending, or Open.
+- CI failing outranks Pending and Review, and every other open state. The glyph already calls that chat failed (the state table above), so a label saying Pending beside a red triangle would disagree with it, and a review of a red build is wasted: the next move is a fix, whoever's pull request it is.
+- Conflicts come next: they block the merge too.
+- A pull request in the merge queue skips CI failing, Conflicts and Changes requested. The queue reports them.
+- The other open problems go in the label's tooltip ("CI is failing · also merge conflicts"), never in a second element.
+
+**Pending and Review are never guessed** (`PrViewerRole`, `worktreePrLabelFacts`).
+- **Pending**: the PR's author is the viewer's GitHub login (`gh`, `getGitHubStatus().login`). An unknown author is not the viewer.
+- **Review**: the viewer's login is among the requested reviewers (`prReviewerLogins`, GitHub's review requests), or the shared review-requested:@me snapshot lists the PR, which covers team requests (`reviewRequestedChatIds` on the desktop, `phoneReviewChatIds` on the phone). Someone else's pull request that asked someone else is Open, and so is a checkout made from a PR with no request for you.
+- Otherwise **Open**, including before the login loads. The other labels do not depend on who you are.
+- When the project's ready-for-review GitHub label is set (Settings → Projects), your published pull request is Pending only once it carries that label; before that it is Open.
+- The Mine / Reviewing sidebar filter (`classifyWorktreeOwnership`) is a looser sort and is not the label.
+
+**Colors.** Blue is your move to review (Review, as Ready for review). Neutral is waiting on someone else or not known (Pending, Open, New). Red is something to change before merge (CI failing, Conflicts, Changes requested). Green is Approved, purple Merged; Draft is dashed. No label is yellow: amber is only Needs input.
+
+**No repeats.** The label is the only place a surface says it:
+- The reason line under a sidebar row or a Board chat row drops "CI failing" when the label says it (`attentionReasonLine`).
+- The chat header's git button says the label's word when it only opens the checks or the PR (CI failing, Pending, Review, Open, Changes requested), and the pill beside it then shows just the number. One CI state drives both (`chatHeaderCi`): the live checks once loaded, else the synced failure, so a CI failing button opens Checks. Behind base, pending checks and the merge queue are not labels; the git button says Update, Checks pending or Queued.
+- The phone's header reads the evidence once (`prSnapshot`): its label and its action never disagree (no CI failing beside Merge).
+- With the right column closed, the header shows the label as the PR chip. A CI failing chip opens Checks; there is no separate Checks chip.
+- Needs you names a CI row "CI failing" and does not repeat it underneath. Its Ready for review rows follow the same precedence (`needsYouReviewRows`): a PR whose chat is already a Needs you row, or whose label is CI failing, is not listed again, so the counts match; each row is named by its label (Review, or Conflicts, Changes requested, … when those win). The phone's review list is filtered the same way.
+- The phone's pill hides its word when the action button already says it, and a chat row under a workspace drops a reason that is the workspace's label word (`chatUnderWorktreeLabel`); Needs you rows keep it.
+
+**Board card.** The first line is the workspace's state word and, at its right, the pull request label; in a column too narrow for both, the label wraps under the word, and neither truncates. The title follows and wraps to two lines. Then chats · project · age. The chat rows carry the reason (the error or the question), unless the row's preview already says it. A workspace's only chat does not repeat the state word in its meta (`chatMetaStateWord`). The branch is in each chat's hover card, not on the card. The open, published column is **Open**, not Review: it holds your Pending pull requests and the ones you Review.
+
 ## Glyphs and colors
 
 Each glyph and color means exactly one state, everywhere. The glyph's accessible label and tooltip are the state word and the reason, so state is never color alone.

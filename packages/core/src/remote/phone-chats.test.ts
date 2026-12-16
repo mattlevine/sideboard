@@ -341,7 +341,7 @@ describe('phone orchestration chats', () => {
     });
   });
 
-  it('sends review and pending labels for pull requests in review', () => {
+  it('sends one pull request label: CI failing, Review, Draft', () => {
     updateProjectProfileSettings('/tmp/sideboard', { reviewLabel: 'eng-review' });
     const mine = createEmptyThread({
       title: 'mine',
@@ -369,7 +369,10 @@ describe('phone orchestration chats', () => {
       prUrl: 'https://github.com/acme/app/pull/5',
       prState: 'OPEN',
       prAuthorLogin: 'sam',
+      prReviewerLogins: ['matt'],
     });
+    // Sam's PR that asked only Lee: not Matt's to review.
+    const lees = createEmptyThread({ ...theirs, title: 'lees', sourceRef: '7', branchName: 'thread/lees', worktreePath: '/tmp/sideboard-lees', prUrl: 'https://github.com/acme/app/pull/7', prReviewerLogins: ['lee'] });
     const draft = createEmptyThread({
       title: 'draft',
       sourceType: 'branch',
@@ -385,39 +388,38 @@ describe('phone orchestration chats', () => {
     });
     writeThread(mine);
     writeThread(theirs);
+    writeThread(lees);
     writeThread(draft);
 
     const labeled = listPhoneSidebar('matt').projects.find((row) => row.path === '/tmp/sideboard');
     const badge = (id: string) =>
       labeled?.worktrees.find((worktree) => worktree.chats.some((chat) => chat.id === id))?.badge;
+    // CI failing outranks Pending; the conflicts go in the title, not a dot.
     expect(badge(mine.id)).toEqual({
-      id: 'pending',
-      label: 'pending',
-      title: 'Waiting for review · checks failing · merge conflicts',
-      conflict: true,
+      id: 'ci_failing',
+      label: 'CI failing',
+      title: 'CI is failing · also merge conflicts',
     });
     expect(badge(theirs.id)).toEqual({
       id: 'review',
-      label: 'review',
-      title: "Someone else's PR",
+      label: 'Review',
+      title: 'Your review is requested',
     });
-    expect(badge(draft.id)).toEqual({
-      id: 'draft',
-      label: 'draft',
-      title: 'Draft pull request',
-    });
+    expect(badge(lees.id)?.id).toBe('open');
+    expect(badge(draft.id)).toEqual({ id: 'draft', label: 'Draft', title: 'Draft pull request' });
     const mineChat = labeled?.worktrees.flatMap((worktree) => worktree.chats).find((chat) => chat.id === mine.id);
     expect(mineChat).toMatchObject({
       prUrl: 'https://github.com/acme/app/pull/4',
       prNumber: '4',
-      prStatus: 'Merge conflicts',
+      prStatus: 'CI failing',
     });
     const unlabeled = listPhoneSidebar().projects.find((row) => row.path === '/tmp/sideboard');
     const quiet = (id: string) =>
       unlabeled?.worktrees.find((worktree) => worktree.chats.some((chat) => chat.id === id))?.badge;
-    expect(quiet(mine.id)).toBeUndefined();
-    expect(quiet(theirs.id)).toBeUndefined();
-    expect(quiet(draft.id)).toBeUndefined();
+    // Without the viewer's login there is no Pending or Review; labels that do not say whose stay.
+    expect(quiet(mine.id)?.id).toBe('ci_failing');
+    expect(quiet(theirs.id)?.id).toBe('open');
+    expect(quiet(draft.id)?.id).toBe('draft');
   });
 
   it('adds an agent onto an existing project worktree', () => {

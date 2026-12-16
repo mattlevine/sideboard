@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import {
   attentionGlyph,
   attentionOpenChatId,
+  attentionReasonLine,
+  chatMetaStateWord,
   attentionText,
   boardMetaParts,
   chatAttentionView,
@@ -190,5 +192,33 @@ describe('desktop attention view', () => {
     // The fleet's "blocked" (an orchestrator-only wake) is not drawn as needs input.
     expect(html()).not.toContain('is-needs_input');
     expect(html(() => ({ attention: 'failed', cause: 'error', reason: 'boom' }))).toContain('is-failed');
+  });
+});
+
+describe('attentionReasonLine', () => {
+  const ci = { attention: 'failed' as const, cause: 'ci' as const, reason: 'CI failing' };
+  it('drops "CI failing" when the pull request label already says it', () => {
+    expect(attentionReasonLine(ci, 'ci_failing')).toBe('');
+    // In the merge queue the label is not CI failing, so the reason stays.
+    expect(attentionReasonLine(ci, 'approved')).toBe('CI failing');
+    expect(attentionReasonLine(ci, null)).toBe('CI failing');
+  });
+  it('keeps an agent error or a question, and shows nothing for calm states', () => {
+    expect(attentionReasonLine({ attention: 'failed', cause: 'error', reason: 'gh: auth' }, 'ci_failing')).toBe('gh: auth');
+    expect(attentionReasonLine({ attention: 'needs_input', cause: 'ask_user', reason: 'Which base?' }, 'pending')).toBe('Which base?');
+    expect(attentionReasonLine({ attention: 'ready_for_review', cause: 'turn', reason: 'Done.' }, 'pending')).toBe('');
+  });
+});
+
+describe('chatMetaStateWord', () => {
+  it('says the state once on a single-chat card: the card header has it', () => {
+    expect(chatMetaStateWord('working', true)).toBeNull();
+    expect(chatMetaStateWord('failed', true)).toBeNull();
+  });
+  it('keeps it on each chat of a multi-chat card, and never for idle or done', () => {
+    expect(chatMetaStateWord('working', false)).toBe('working');
+    expect(chatMetaStateWord('failed', false)).toBe('failed');
+    expect(chatMetaStateWord('idle', false)).toBeNull();
+    expect(chatMetaStateWord('done', false)).toBeNull();
   });
 });

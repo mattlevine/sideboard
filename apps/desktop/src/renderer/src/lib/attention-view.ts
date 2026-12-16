@@ -98,6 +98,29 @@ export function attentionText(state: Pick<ChatAttention, 'attention' | 'cause' |
 }
 
 /**
+ * The reason line under a sidebar row or Board card: needs input and failed
+ * only, and never when the pull request label already says it ("CI failing").
+ */
+export function attentionReasonLine(
+  state: Pick<ChatAttention, 'attention' | 'cause' | 'reason'>,
+  prLabelId?: string | null,
+): string {
+  if (state.attention !== 'needs_input' && state.attention !== 'failed') return '';
+  if (state.cause === 'ci' && prLabelId === 'ci_failing') return '';
+  return state.reason.trim();
+}
+
+/**
+ * A Board chat row's state word in its meta line. Idle and done are the
+ * default; only a state worth noticing earns its word. A workspace's only chat
+ * skips it: the card's first line already says it.
+ */
+export function chatMetaStateWord(attention: Attention, solo: boolean): string | null {
+  if (solo || attention === 'idle' || attention === 'done') return null;
+  return ATTENTION_LABEL[attention].toLowerCase();
+}
+
+/**
  * Board header, in the shared words: "2 need input · 1 failed · 3 working ·
  * 10 workspaces". Zeros drop out; the urgent parts carry their state's color.
  */

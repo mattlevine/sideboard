@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   canAnswerInline,
+  chatUnderWorktreeLabel,
   headerHasWork,
   rowReason,
   rowShowsAsk,
@@ -60,5 +61,18 @@ describe('canAnswerInline', () => {
     expect(canAnswerInline({ ask: { questions: [{ options: [{}] }] } })).toBe(true);
     expect(canAnswerInline({ ask: { questions: [{ options: [] }] } })).toBe(false);
     expect(canAnswerInline({})).toBe(false);
+  });
+});
+
+describe('chatUnderWorktreeLabel', () => {
+  const chat = { id: 'c', needsYou: true, blockedReason: 'CI failing' };
+  it('drops a reason the workspace label already says', () => {
+    expect(chatUnderWorktreeLabel(chat, { label: 'CI failing' }).blockedReason).toBeUndefined();
+    expect(chatUnderWorktreeLabel(chat, { label: 'CI failing' }).needsYou).toBe(true);
+  });
+  it('keeps any other reason, and keeps it with no label (Needs you lists the chat as is)', () => {
+    expect(chatUnderWorktreeLabel({ ...chat, blockedReason: 'gh: auth' }, { label: 'CI failing' }).blockedReason).toBe('gh: auth');
+    expect(chatUnderWorktreeLabel(chat, { label: 'Pending' }).blockedReason).toBe('CI failing');
+    expect(chatUnderWorktreeLabel(chat, undefined).blockedReason).toBe('CI failing');
   });
 });

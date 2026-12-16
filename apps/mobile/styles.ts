@@ -194,22 +194,10 @@ export const styles = StyleSheet.create({
   projectName: { flex: 1, color: palette.text, fontSize: 16, fontWeight: '600' },
   worktreeName: { flexShrink: 1, color: palette.secondary, fontSize: 13 },
   prBadge: {
-    position: 'relative',
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 7,
     paddingVertical: 1,
-  },
-  prBadgeConflictDot: {
-    position: 'absolute',
-    top: -3,
-    right: -3,
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: palette.err,
-    borderWidth: 1.5,
-    borderColor: palette.bg,
   },
   prBadgeNew: {
     borderColor: palette.border,
@@ -219,13 +207,18 @@ export const styles = StyleSheet.create({
     borderColor: 'rgba(117, 190, 255, 0.55)',
     backgroundColor: 'rgba(117, 190, 255, 0.1)',
   },
+  // Pull request labels, as on the desktop (docs/system/attention.md): blue is yours to
+  // review, neutral is waiting on someone else, red is something to change before merge.
   prBadgeReview: {
-    borderColor: 'rgba(204, 167, 0, 0.45)',
-    backgroundColor: 'rgba(204, 167, 0, 0.16)',
+    borderColor: 'rgba(0, 127, 212, 0.6)',
+    backgroundColor: 'rgba(0, 127, 212, 0.16)',
   },
   prBadgePending: {
-    borderColor: 'rgba(210, 153, 34, 0.5)',
-    backgroundColor: 'rgba(210, 153, 34, 0.12)',
+    borderColor: palette.border,
+  },
+  prBadgeFix: {
+    borderColor: 'rgba(248, 113, 113, 0.5)',
+    backgroundColor: 'rgba(248, 113, 113, 0.12)',
   },
   prBadgeApproved: {
     borderColor: 'rgba(111, 207, 151, 0.55)',
@@ -244,8 +237,9 @@ export const styles = StyleSheet.create({
   prBadgeText: { fontSize: 10, fontWeight: '600', letterSpacing: 0.2 },
   prBadgeTextNew: { color: palette.muted },
   prBadgeTextDraft: { color: '#9cdcfe' },
-  prBadgeTextReview: { color: palette.warn },
-  prBadgeTextPending: { color: '#e2b340' },
+  prBadgeTextReview: { color: '#7fbde8' },
+  prBadgeTextPending: { color: palette.secondary },
+  prBadgeTextFix: { color: palette.err },
   prBadgeTextApproved: { color: '#8fd9a8' },
   prBadgeTextMerged: { color: '#d2a8ff' },
   prBadgeTextClosed: { color: '#c08a8a' },

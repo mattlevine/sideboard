@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrCheckRun } from '@sideboard-ai/core';
+import { primaryGitAction } from './primary-git-action';
 import {
   checkStatusLabel,
   classifyMergeIssue,
@@ -7,8 +8,9 @@ import {
   hasBranchBehindChecks,
   hasMergeConflictChecks,
   isPrApproved,
-  prPillModifier,
-  prPillStatusLabel,
+  chatHeaderCi,
+  prPillLabel,
+  prPillTone,
   checksFromRuns,
   checksTabShortLabel,
   summarizeChecks,
@@ -34,215 +36,70 @@ describe('checkStatusLabel', () => {
   });
 });
 
-describe('pr pill status', () => {
+describe('chat header PR label', () => {
+  const open = { merged: false, closed: false, draft: false, reviewDecision: null };
+  const word = (opts: Parameters<typeof prPillLabel>[0]) => prPillLabel(opts)?.word ?? null;
+
+  it('uses the sidebar words: Pending is mine, Review when asked, Open otherwise', () => {
+    expect(word({ ...open, viewerRole: 'author' })).toBe('Pending');
+    expect(word({ ...open, viewerRole: 'reviewer' })).toBe('Review');
+    expect(word({ ...open, reviewDecision: 'REVIEW_REQUIRED', viewerRole: 'author' })).toBe('Pending');
+    // Unknown author or review requests: the neutral word, not a guess.
+    expect(word({ ...open, viewerRole: null })).toBe('Open');
+    expect(word({ ...open, viewerRole: 'author', inReview: false })).toBe('Open');
+  });
+
   it('prefers lifecycle over review decision', () => {
-    expect(
-      prPillStatusLabel({
-        merged: true,
-        closed: false,
-        draft: false,
-        reviewDecision: 'REVIEW_REQUIRED',
-      }),
-    ).toBe('Merged');
-    expect(
-      prPillModifier({
-        merged: false,
-        closed: true,
-        draft: false,
-        reviewDecision: 'APPROVED',
-      }),
-    ).toBe('closed');
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: true,
-        reviewDecision: 'REVIEW_REQUIRED',
-      }),
-    ).toBe('Draft');
+    expect(word({ ...open, merged: true, reviewDecision: 'REVIEW_REQUIRED' })).toBe('Merged');
+    expect(word({ ...open, closed: true, reviewDecision: 'APPROVED' })).toBe('Closed');
+    expect(word({ ...open, draft: true, reviewDecision: 'REVIEW_REQUIRED', viewerRole: 'author' })).toBe('Draft');
   });
 
-  it('surfaces merge conflicts over draft / review decision', () => {
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: true,
-        reviewDecision: 'APPROVED',
-        mergeConflicts: true,
-      }),
-    ).toBe('Merge conflicts');
-    expect(
-      prPillModifier({
-        merged: false,
-        closed: false,
-        draft: true,
-        reviewDecision: 'APPROVED',
-        mergeConflicts: true,
-      }),
-    ).toBe('conflicts');
+  it('says CI failing first, then Conflicts, then Changes requested', () => {
+    expect(word({ ...open, reviewDecision: 'APPROVED', checksFailed: true, mergeConflicts: true })).toBe('CI failing');
+    expect(word({ ...open, draft: true, mergeConflicts: true })).toBe('Conflicts');
+    expect(word({ ...open, reviewDecision: 'CHANGES_REQUESTED', mergeConflicts: true })).toBe('Conflicts');
+    expect(word({ ...open, reviewDecision: 'CHANGES_REQUESTED', viewerRole: 'author' })).toBe('Changes requested');
+    expect(word({ ...open, reviewDecision: 'APPROVED', viewerRole: 'reviewer' })).toBe('Approved');
   });
 
-  it('surfaces behind-base over draft without the conflicts (red) modifier', () => {
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: true,
-        reviewDecision: 'APPROVED',
-        branchBehind: true,
-        baseRefName: 'main',
-      }),
-    ).toBe('Behind main');
-    expect(
-      prPillModifier({
-        merged: false,
-        closed: false,
-        draft: true,
-        reviewDecision: 'APPROVED',
-        branchBehind: true,
-      }),
-    ).toBe('behind');
-    expect(
-      prPillModifier({
-        merged: false,
-        closed: false,
-        draft: true,
-        reviewDecision: 'APPROVED',
-        mergeConflicts: true,
-        branchBehind: true,
-      }),
-    ).toBe('conflicts');
+  it('keeps the merge queue out of the label; the git button says Queued', () => {
+    expect(word({ ...open, reviewDecision: 'APPROVED', checksFailed: true, mergeConflicts: true, inMergeQueue: true })).toBe(
+      'Approved',
+    );
   });
 
-  it('shows needs approval / open / approved for open PRs', () => {
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'CHANGES_REQUESTED',
-      }),
-    ).toBe('Changes requested');
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'REVIEW_REQUIRED',
-      }),
-    ).toBe('Needs approval');
-    expect(
-      prPillModifier({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'REVIEW_REQUIRED',
-      }),
-    ).toBe('needs-approval');
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: null,
-      }),
-    ).toBe('Needs approval');
-    expect(
-      prPillModifier({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: null,
-      }),
-    ).toBe('needs-approval');
-    expect(
-      prPillModifier({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'APPROVED',
-      }),
-    ).toBe('approved');
+  it('maps each label to one pill tone', () => {
+    expect(prPillTone('draft')).toBe('draft');
+    expect(prPillTone('pending')).toBe('neutral');
+    expect(prPillTone('open')).toBe('neutral');
+    expect(prPillTone('review')).toBe('open');
+    expect(prPillTone('ci_failing')).toBe('rejected');
+    expect(prPillTone('changes_requested')).toBe('rejected');
+    expect(prPillTone('conflicts')).toBe('conflicts');
+    expect(prPillTone('approved')).toBe('approved');
+    expect(prPillTone('merged')).toBe('merged');
+    expect(prPillTone('closed')).toBe('closed');
+    expect(prPillTone(null)).toBe('');
+  });
+});
+
+describe('chatHeaderCi', () => {
+  const pr = { prMerged: false, prClosed: false, cowboy: false, hasPr: true, prDraft: false, inMergeQueue: false, mergeConflicts: false, branchBehind: false, hasLocalChanges: false, originInSync: true, reviewDecision: null };
+
+  it('drives the label and the git button from one CI state: a cached failure opens Checks', () => {
+    // Live checks not loaded (null), last sync said CI failed.
+    const ci = chatHeaderCi(null, true);
+    expect(prPillLabel({ merged: false, closed: false, draft: false, reviewDecision: null, checksFailed: ci.checksFailed })?.word).toBe('CI failing');
+    expect(primaryGitAction({ ...pr, ...ci })).toBe('checks-failing');
   });
 
-  it('surfaces CI check status when review is not the blocker', () => {
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'APPROVED',
-        checksPassed: true,
-      }),
-    ).toBe('Approved');
-    expect(
-      prPillModifier({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'APPROVED',
-        checksPassed: true,
-      }),
-    ).toBe('approved');
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: null,
-        checksPassed: true,
-      }),
-    ).toBe('Needs approval');
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'APPROVED',
-        checksFailed: true,
-      }),
-    ).toBe('Checks failing');
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'REVIEW_REQUIRED',
-        checksPassed: true,
-      }),
-    ).toBe('Needs approval');
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'APPROVED',
-        checksPending: true,
-      }),
-    ).toBe('Checks pending');
-  });
-
-  it('shows Queued when the PR is in a GitHub merge queue', () => {
-    expect(
-      prPillStatusLabel({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'APPROVED',
-        inMergeQueue: true,
-      }),
-    ).toBe('Queued');
-    expect(
-      prPillModifier({
-        merged: false,
-        closed: false,
-        draft: false,
-        reviewDecision: 'APPROVED',
-        mergeConflicts: true,
-        inMergeQueue: true,
-      }),
-    ).toBe('queued');
+  it('prefers the live checks once loaded', () => {
+    const pass = [{ name: 'test', bucket: 'pass', state: 'SUCCESS', kind: 'ci' }] as PrCheckRun[];
+    expect(chatHeaderCi(pass, true)).toEqual({ checksFailed: false, checksPending: false });
+    const pending = [{ name: 'test', bucket: 'pending', state: 'PENDING', kind: 'ci' }] as PrCheckRun[];
+    expect(chatHeaderCi(pending, false)).toEqual({ checksFailed: false, checksPending: true });
+    expect(chatHeaderCi(null, false)).toEqual({ checksFailed: false, checksPending: false });
   });
 });
 

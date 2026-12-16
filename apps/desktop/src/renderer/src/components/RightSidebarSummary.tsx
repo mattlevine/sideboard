@@ -1,5 +1,6 @@
 import type { Thread } from '@sideboard-ai/core';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
+import { prBadgeFor, usePrViewer } from '../lib/pr-viewer';
 import type { RightSidebarFocus } from './RightSidebar';
 import { WorktreeCardPrButton } from './WorktreeCardParts';
 
@@ -8,8 +9,8 @@ export type WorkspaceSetupState = 'running' | 'failed' | null;
 /**
  * The workspace state the right sidebar would show, as chips in the chat header
  * while that sidebar is closed: setup, a running script, uncommitted changes,
- * failing checks, and the pull request. Each chip opens the sidebar on its tab.
- * Nothing to report → nothing drawn.
+ * and the pull request's one label. Each chip opens the sidebar on its tab; a
+ * PR whose label is CI failing opens Checks. Nothing to report → nothing drawn.
  */
 export function RightSidebarSummary({
   thread,
@@ -36,6 +37,8 @@ export function RightSidebarSummary({
   const port = thread.devPort || runs[0]?.port || 0;
   const runLabel = port > 0 ? `:${port}` : (runs[0]?.scriptName ?? 'Running');
   const showPr = Boolean(thread.prUrl) || (hasChanges && !thread.cowboy);
+  const prBadge = prBadgeFor([thread], usePrViewer());
+  const ciFailing = prBadge?.id === 'ci_failing';
 
   return (
     <div className="right-summary" role="group" aria-label="Workspace status">
@@ -78,23 +81,14 @@ export function RightSidebarSummary({
           )}
         </button>
       ) : null}
-      {thread.prChecksFailed ? (
-        <button
-          type="button"
-          className="right-summary-chip is-err"
-          title="Checks failing — open Checks"
-          onClick={() => onOpen({ upper: 'checks' })}
-        >
-          <span className="right-summary-dot is-err" aria-hidden />
-          Checks
-        </button>
-      ) : null}
       {showPr ? (
         <WorktreeCardPrButton
           thread={thread}
           open
           compact
-          onOpenPr={onOpenPr}
+          badge={prBadge}
+          onOpenPr={ciFailing ? () => onOpen({ upper: 'checks' }) : onOpenPr}
+          openLabel={ciFailing ? 'Open Checks' : undefined}
           onPrRequested={() => {}}
         />
       ) : null}

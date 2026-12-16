@@ -1,15 +1,22 @@
 import type { Thread, Workspace } from '@sideboard-ai/core';
 import { workspaceTagsFromGroup, worktreeDisplayLabelForGroup } from '@sideboard/worktree-labels';
 import { unreadWorktreeKey } from '../lib/unread-worktrees';
+import { ATTENTION_LABEL } from '@sideboard/home-board';
+import { workspacePrBadge } from '../lib/pr-viewer';
 import { attentionOpenChatId, attentionText, groupAttentionView } from '../lib/attention-view';
 import { orderWorktreeChatsForKey, pickWorktreeChat } from '../lib/worktree-tabs';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
 import { ChatCard } from './BoardChatCard';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { WorkspaceTags } from './WorkspaceTags';
-import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
+import { IssueBlockedLine } from './WorktreePrBadges';
 
-/** One workspace on the Board: status, title, PR state, tags, then its chats as rows. */
+/**
+ * One workspace on the Board. The first line is its state: the attention word
+ * and the pull request label. Then the title, up to two lines, then chats ·
+ * project · age, tags, and its chats as rows, which carry the reason (the
+ * error, the question). The branch is in each chat's hover card, not on the card.
+ */
 
 function relativeTime(iso: string, now = Date.now()): string {
   const ms = now - new Date(iso).getTime();
@@ -28,10 +35,11 @@ function workspaceName(path: string, workspaces: Workspace[]): string {
     || path;
 }
 
+/** Where the workspace came from, when that is not just a branch (the branch is in the hover card). */
 function worktreeSourceLabel(t: Thread): string | null {
   if (t.sourceType === 'ticket' || t.sourceType === 'pr') return `${t.sourceType}:${t.sourceRef}`;
   if (t.sourceType === 'adopt' || t.cowboy) return t.sourceType === 'adopt' ? 'adopt' : 'cowboy';
-  return t.sourceType === 'branch' && t.branchName ? t.branchName : null;
+  return null;
 }
 
 export function WorktreeCard({
@@ -63,7 +71,8 @@ export function WorktreeCard({
   const chats = orderWorktreeChatsForKey(group, unreadWorktreeKey(oldest));
   // Same attention state as the sidebar row (docs/system/attention.md).
   const state = groupAttentionView(group);
-  const urgent = state.attention === 'needs_input' || state.attention === 'failed';
+  const badge = workspacePrBadge(group, githubLogin, reviewLabel);
+  const statusWord = state.cause === 'queued' ? 'Queued' : ATTENTION_LABEL[state.attention];
   const repo = workspaceName(oldest.repoPath, workspaces);
   const label = worktreeDisplayLabelForGroup(group);
   const { stat, loaded } = useWorktreeDirtyStat(
@@ -110,13 +119,18 @@ export function WorktreeCard({
             }
           }}
         >
-          <div className="thread-title">
-            <span className="thread-title-text">{label}</span>
-            <WorktreePrBadges
-              group={group}
-              viewerLogin={githubLogin}
-              reviewLabel={reviewLabel}
-            />
+          <div className="board-card-status">
+            <span className={`board-card-status-word is-${state.attention}`} title={attentionText(state)}>
+              {statusWord}
+            </span>
+            {badge ? (
+              <span className={`board-badge ${badge.mod}`} title={badge.title}>
+                {badge.label}
+              </span>
+            ) : null}
+          </div>
+          <div className="board-card-title" title={label}>
+            {label}
           </div>
           <IssueBlockedLine group={group} />
           <div className="thread-meta">
@@ -131,7 +145,6 @@ export function WorktreeCard({
                   .filter(Boolean)
                   .join(' · ')}
           </div>
-          {urgent && state.reason ? <div className="thread-blocked-reason" title={attentionText(state)}>{state.reason}</div> : null}
           <WorkspaceTags tags={workspaceTagsFromGroup(group)} board />
         </div>
       </div>
@@ -144,6 +157,7 @@ export function WorktreeCard({
             onOpenThread={onOpenThread}
             onRefresh={onRefresh}
             solo={group.length === 1}
+            prLabelId={badge?.id ?? null}
             workspaceTitle={label}
           />
         ))}

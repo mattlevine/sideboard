@@ -2803,8 +2803,7 @@ button.workspace-tag.is-selected:hover:not(:disabled) {
   color: var(--text-secondary);
 }
 
-.thread-item .thread-title,
-.board-card-worktree .thread-title {
+.thread-item .thread-title {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2820,8 +2819,7 @@ button.workspace-tag.is-selected:hover:not(:disabled) {
   min-width: 0;
 }
 
-.thread-item .thread-title .board-badge,
-.board-card-worktree .thread-title .board-badge {
+.thread-item .thread-title .board-badge {
   flex-shrink: 0;
 }
 
@@ -5489,13 +5487,8 @@ button.chat-preview-title.is-button:hover {
   cursor: default;
 }
 
-.worktree-hover-card-btn-status {
-  font-weight: 500;
-  color: #9cdcfe;
-}
-
 /* Hover cards: the PR pill sits at the right of the git line. It shrinks before
-   the slug does; a long status (`Behind <base>`) ellipsizes (full text in title). */
+   the slug does. */
 .worktree-hover-card-btn.is-compact {
   flex: 0 1 auto;
   min-width: 0;
@@ -5505,12 +5498,6 @@ button.chat-preview-title.is-button:hover {
   padding: 2px 8px;
   font-size: var(--text-xs);
   white-space: nowrap;
-}
-
-.worktree-hover-card-btn.is-compact .worktree-hover-card-btn-status {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .worktree-hover-card-btn.is-compact + .worktree-hover-card-status {
@@ -5547,92 +5534,6 @@ button.chat-preview-title.is-button:hover {
 .worktree-hover-card-btn.is-create:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--text);
-}
-
-/* PR lifecycle colors on the same Create-PR-shaped button. */
-.worktree-hover-card-btn.open,
-.worktree-hover-card-btn.behind {
-  border-color: var(--accent-dim);
-  background: var(--accent-soft);
-  color: #75beff;
-}
-
-.worktree-hover-card-btn.open .worktree-hover-card-btn-status,
-.worktree-hover-card-btn.behind .worktree-hover-card-btn-status {
-  color: #9cdcfe;
-}
-
-.worktree-hover-card-btn.draft {
-  border-style: dashed;
-  border-color: var(--accent-dim);
-  background: var(--accent-soft);
-  color: #75beff;
-}
-
-.worktree-hover-card-btn.draft .worktree-hover-card-btn-status {
-  color: #9cdcfe;
-}
-
-.worktree-hover-card-btn.merged {
-  background: rgba(163, 113, 247, 0.14);
-  border-color: rgba(163, 113, 247, 0.45);
-  color: #d2a8ff;
-}
-
-.worktree-hover-card-btn.merged .worktree-hover-card-btn-status {
-  color: #e2c5ff;
-}
-
-.worktree-hover-card-btn.queued {
-  background: rgba(57, 192, 201, 0.14);
-  border-color: rgba(57, 192, 201, 0.45);
-  color: #6fdbd4;
-}
-
-.worktree-hover-card-btn.queued .worktree-hover-card-btn-status {
-  color: #9ee8e2;
-}
-
-.worktree-hover-card-btn.closed {
-  background: rgba(139, 148, 158, 0.12);
-  border-color: rgba(139, 148, 158, 0.4);
-  color: #9aa0a6;
-}
-
-.worktree-hover-card-btn.closed .worktree-hover-card-btn-status {
-  color: #b0b5ba;
-}
-
-.worktree-hover-card-btn.needs-approval {
-  background: rgba(210, 153, 34, 0.12);
-  border-color: rgba(210, 153, 34, 0.5);
-  color: #e2b340;
-}
-
-.worktree-hover-card-btn.needs-approval .worktree-hover-card-btn-status {
-  color: #f0c14d;
-}
-
-.worktree-hover-card-btn.approved {
-  background: rgba(63, 185, 80, 0.1);
-  border-color: rgba(63, 185, 80, 0.35);
-  color: #6fcf97;
-}
-
-.worktree-hover-card-btn.approved .worktree-hover-card-btn-status {
-  color: #8fd9a8;
-}
-
-.worktree-hover-card-btn.rejected,
-.worktree-hover-card-btn.conflicts {
-  background: rgba(248, 81, 73, 0.12);
-  border-color: rgba(248, 81, 73, 0.5);
-  color: #ff7b72;
-}
-
-.worktree-hover-card-btn.rejected .worktree-hover-card-btn-status,
-.worktree-hover-card-btn.conflicts .worktree-hover-card-btn-status {
-  color: #ffa198;
 }
 
 .worktree-hover-card-pr,
@@ -7965,14 +7866,14 @@ button.chat-earlier-toggle:hover {
   color: #75beff;
 }
 
-.right-top.needs-approval .pr-pill {
+.right-top.neutral .pr-pill {
   background: transparent;
-  border-color: rgba(226, 179, 64, 0.55);
-  color: #f0c14d;
+  border-color: var(--border);
+  color: var(--text-secondary);
 }
 
-.right-top.needs-approval .pr-status {
-  color: #e2b340;
+.right-top.neutral .pr-status {
+  color: var(--text-secondary);
 }
 
 .right-top.approved .pr-pill {
@@ -8904,14 +8805,14 @@ button.chat-earlier-toggle:hover {
   color: #9cdcfe;
 }
 
-.pr-link.needs-approval .pr-pill {
-  background: rgba(210, 153, 34, 0.12);
-  border-color: rgba(210, 153, 34, 0.5);
-  color: #e2b340;
+.pr-link.neutral .pr-pill {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-secondary);
 }
 
-.pr-link.needs-approval .pr-status {
-  color: #f0c14d;
+.pr-link.neutral .pr-status {
+  color: var(--text-secondary);
 }
 
 .pr-link.approved .pr-pill {
@@ -12291,16 +12192,28 @@ body:has(.update-banner) .team-toast-stack {
   color: #9cdcfe;
 }
 
+/* Pull request labels (docs/system/attention.md, "Pull request label"). One label,
+   one color per meaning: blue is your move to review (as Ready for review), neutral is
+   waiting on someone else or not known (Pending, Open), red is something to change before merge. No yellow: amber
+   is only Needs input. */
 .board-badge.is-review {
-  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
-  background: color-mix(in srgb, var(--warn) 16%, var(--bg));
-  color: var(--warn);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
 }
 
-.board-badge.is-pending {
-  border-color: rgba(210, 153, 34, 0.5);
-  background: rgba(210, 153, 34, 0.12);
-  color: #e2b340;
+.board-badge.is-pending,
+.board-badge.is-open {
+  border-color: var(--border);
+  color: var(--text-secondary, var(--muted));
+}
+
+.board-badge.is-ci_failing,
+.board-badge.is-conflicts,
+.board-badge.is-changes_requested {
+  border-color: color-mix(in srgb, var(--err) 50%, var(--border));
+  background: color-mix(in srgb, var(--err) 12%, var(--bg));
+  color: var(--err);
 }
 
 .board-badge.is-approved {
@@ -12321,22 +12234,6 @@ body:has(.update-banner) .team-toast-stack {
   border-color: color-mix(in srgb, var(--err) 28%, var(--border));
   background: transparent;
   color: color-mix(in srgb, var(--err) 40%, var(--muted));
-}
-
-.board-badge.has-conflict {
-  position: relative;
-}
-
-.board-badge-conflict {
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--err);
-  box-shadow: 0 0 0 1.5px var(--bg);
-  pointer-events: none;
 }
 
 .board-row .thread-title {
@@ -13374,6 +13271,54 @@ body:has(.update-banner) .team-toast-stack {
 .board-card-top .board-open {
   flex: 1;
   min-width: 0;
+}
+
+/* A Board card's first line: the workspace's state word, then its pull request label. */
+.board-card-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 8px;
+  min-width: 0;
+  min-height: 18px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.board-card-status-word {
+  color: var(--muted);
+}
+
+.board-card-status-word.is-needs_input {
+  color: var(--blocked);
+}
+
+.board-card-status-word.is-failed {
+  color: var(--err);
+}
+
+.board-card-status-word.is-ready_for_review {
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
+}
+
+.board-card-status .board-badge {
+  margin-left: 0;
+}
+
+/* The workspace title wraps to two lines instead of truncating at the pill. */
+.board-card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+  color: var(--text);
+  font-size: var(--font-size-ui);
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: var(--letter-tight);
 }
 
 .board-archive-row {

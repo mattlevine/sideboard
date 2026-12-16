@@ -85,17 +85,62 @@ describe('phoneHeaderFrom', () => {
     });
   });
 
-  it('updates a branch that is behind its base', () => {
+  it('updates a branch that is behind its base; behind is not a label', () => {
+    const behind = thread({
+      prUrl: 'https://github.com/acme/app/pull/4',
+      prState: 'OPEN',
+      prMergeStateStatus: 'BEHIND',
+      prAuthorLogin: 'matt',
+    });
+    const header = phoneHeaderFrom(behind, clean, { login: 'matt', reviewLabel: '' });
+    expect(header).toMatchObject({ prStatus: 'Pending', action: 'resolve-conflicts', actionLabel: 'Update' });
+    // Before the login loads: no Pending or Review guess.
+    expect(phoneHeaderFrom(behind, clean).prStatus).toBe('Open');
+  });
+
+  it('uses the sidebar words: Pending is mine, Review when asked, Open otherwise, CI failing first', () => {
+    const open = { prUrl: 'https://github.com/acme/app/pull/7', prState: 'OPEN' as const };
+    const viewer = { login: 'matt', reviewLabel: '' };
+    expect(phoneHeaderFrom(thread({ ...open, prAuthorLogin: 'matt' }), clean, viewer)).toMatchObject({
+      prStatus: 'Pending',
+      action: 'open-pr',
+      actionLabel: 'Pending',
+    });
     expect(
-      phoneHeaderFrom(
-        thread({
-          prUrl: 'https://github.com/acme/app/pull/4',
-          prState: 'OPEN',
-          prMergeStateStatus: 'BEHIND',
-        }),
-        clean,
-      ),
-    ).toMatchObject({ prStatus: 'Behind base', action: 'resolve-conflicts', actionLabel: 'Update' });
+      phoneHeaderFrom(thread({ ...open, prAuthorLogin: 'sam', sourceType: 'pr', prReviewerLogins: ['matt'] }), clean, viewer),
+    ).toMatchObject({ prStatus: 'Review', actionLabel: 'Review' });
+    // Someone else's PR that did not ask for the viewer: Open.
+    expect(
+      phoneHeaderFrom(thread({ ...open, prAuthorLogin: 'sam', sourceType: 'pr', prReviewerLogins: ['lee'] }), clean, viewer),
+    ).toMatchObject({ prStatus: 'Open', actionLabel: 'Open' });
+    // A team request reaches the phone through the review snapshot.
+    expect(
+      phoneHeaderFrom(thread({ ...open, prAuthorLogin: 'sam', sourceType: 'pr' }), clean, { ...viewer, reviewRequested: true }),
+    ).toMatchObject({ prStatus: 'Review' });
+    expect(
+      phoneHeaderFrom(thread({ ...open, prAuthorLogin: 'matt', prChecksFailed: true }), clean, viewer),
+    ).toMatchObject({ prStatus: 'CI failing', action: 'open-checks', actionLabel: 'CI failing' });
+  });
+
+  it('reads CI once: an approved, blocked PR with passing checks is Approved and offers Merge', () => {
+    const approved = thread({
+      prUrl: 'https://github.com/acme/app/pull/8',
+      prState: 'OPEN',
+      prAuthorLogin: 'matt',
+      prReviewDecision: 'APPROVED',
+      prMergeStateStatus: 'BLOCKED',
+      prChecksFailed: false,
+    });
+    expect(phoneHeaderFrom(approved, clean, { login: 'matt', reviewLabel: '' })).toMatchObject({
+      prStatus: 'Approved',
+      action: 'merge',
+      actionLabel: 'Merge',
+    });
+    // The same PR with a failed check: the label and the action both say CI.
+    expect(phoneHeaderFrom({ ...approved, prChecksFailed: true }, clean, { login: 'matt', reviewLabel: '' })).toMatchObject({
+      prStatus: 'CI failing',
+      action: 'open-checks',
+    });
   });
 
   it('labels a clean cowboy checkout as push', () => {
