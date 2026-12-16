@@ -213,6 +213,16 @@ describe('Lock, stored state and recovery on Sprites (§21.3, §21.10)', () => {
     expect(s.fake.get(ws).status).toBe('cold');
   });
 
+  it('a lease renewal never wakes a workspace that stopped itself (a host that thaws with a stale view; SP check S2-27)', async () => {
+    const s = await stack();
+    const ws = await s.workspace('/repo/a', 'op1');
+    await s.host.stopSprite(ws, { cold: true }); // its lease ran out while the host was frozen
+    const startedAt = s.fake.get(ws).lastStartAt;
+    await s.compute.renewHold('', ws, 300_000);
+    expect(s.fake.get(ws).status).toBe('cold');
+    expect(s.fake.get(ws).lastStartAt).toBe(startedAt);
+  });
+
   it('a stopped tainted Sprite keeps no checkpoint, and a checkpoint of a running one holds no boot key or token (SP check S2-16, fake sprites)', async () => {
     const s = await stack();
     const ws = await s.workspace('/repo/a', 'op1');
@@ -283,7 +293,7 @@ describe('the audits (§21.12)', () => {
     expect(urlPosture(await s.admin.listSprites(), STACK)).toEqual([{ name: ws, auth: 'public', privateAccess: 'admins' }]);
   });
 
-  it('deploy keeps one stack root, mints the host’s tokens under it, sets limits, and flags org tokens it did not make (SP check X-4, fake sprites)', async () => {
+  it('deploy keeps one stack root, mints the host’s tokens under it, sets limits, flags org tokens it did not make, builds the template under the setup policy and restarts the host with its route (SP checks X-4, X-5 and X-6, fake sprites)', async () => {
     const server = await startFakeSprites();
     cleanup.push(() => server.close());
     server.fake.onExec(rekeyHandler());

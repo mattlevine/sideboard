@@ -7,6 +7,7 @@ import { ensureProjectTemplate, ensureTemplate, mintStackTokens } from '../sprit
 import { mintOrgToken, SpritesHttp } from '../sprites/sprites-http.js';
 import { bundleDigest, templateSetupScript } from '../sprites/template-setup.js';
 import { runSpritesChecks } from './sprites-fixture-checks.js';
+import { downScoped } from './sprites-fixture-down.js';
 
 /**
  * The Sprites side of the fixture (scripts/cloud-sec/sprites-fixture.sh,
@@ -79,7 +80,8 @@ async function up(dir: string): Promise<void> {
   const template = await ensureTemplate(api, {
     stack: s.stack,
     release: s.release,
-    policy: [{ include: 'os-packages' }, { action: 'deny', domain: '*' }],
+    // As deploy does: the deny-all base; ensureTemplate opens the package mirrors only while the setup runs (review blocker 2).
+    policy: [{ action: 'deny', domain: '*' }],
     prepare: async (name) => {
       const parts: string[] = [];
       for (let i = 0; i * PART < bundle.length; i++) {
@@ -111,35 +113,21 @@ async function up(dir: string): Promise<void> {
   writeState(dir, s);
 }
 
-/** Everything under `sbsp`: Sprites (template, workspaces, probes), connections, and every `sbsp fixture` token. */
+/** This run's Sprites, connections and tokens only (sprites-fixture-down.ts; review blocker 3), verified with a fresh token. */
 async function down(dir: string): Promise<void> {
   const s = readState(dir);
   const api = await admin(s, 'down');
   // The run's spend, from /v1/usage at list prices, before anything is destroyed (cost.ts).
   const cents = await api.usage(s.startedAt).then((rows) => stackCents(rows, `${s.stack}-`), (e: Error) => (console.log(`[sprites-fixture] usage: ${e.message}`), null));
   console.log(`[sprites-fixture] this run's Sprites usage: ${cents === null ? 'unread' : `${cents.toFixed(2)} cents`} at list prices`);
-  for (const sp of await api.listSprites()) if (sp.name.startsWith('sbsp-')) await api.destroySprite(sp.name).then(() => console.log(`[sprites-fixture] destroyed ${sp.name}`), (e) => console.log(`[sprites-fixture] ${sp.name}: ${e.message}`));
-  for (const c of await api.listConnections()) if (c.name.includes(s.stack) || (c.accessPolicy.spriteLabels ?? []).some((l) => l.startsWith('sbsp-')) || (c.accessPolicy.namePrefix ?? '').startsWith('sbsp-')) await api.deleteConnection(c.id).then(() => console.log(`[sprites-fixture] deleted connection ${c.id}`));
-  // The fixture's own (`sbsp fixture …`), and the stack's (`sideboard <stack> …`, children of the root, and recovery tokens).
-  const ours = (d: string) => d.startsWith(FIXTURE_DESC) || d.includes(s.stack);
-  const others = (await api.listTokens()).filter((t) => !t.revoked && ours(t.description) && !t.description.endsWith(' down'));
-  for (const t of others) await api.revokeToken(t.id).then(() => console.log(`[sprites-fixture] revoked ${t.description}`));
-  // Verify with a fresh token, then revoke both.
   const verify = await admin(s, 'verify');
-  // The list lags a destroy by some seconds (measured): poll up to 180 s before calling anything left (once over 90 s).
-  let leftSprites: string[] = [];
-  for (const t0 = Date.now(); Date.now() - t0 < 180_000; await new Promise((r) => setTimeout(r, 5000))) {
-    leftSprites = (await verify.listSprites()).filter((x) => x.name.startsWith('sbsp-')).map((x) => x.name);
-    if (leftSprites.length === 0) break;
-  }
-  const leftConns = (await verify.listConnections()).filter((c) => c.name.includes('sbsp-') || (c.accessPolicy.spriteLabels ?? []).some((l) => l.startsWith('sbsp-')) || (c.accessPolicy.namePrefix ?? '').startsWith('sbsp-')).map((c) => c.id);
-  await revokeByDescription(verify, `${FIXTURE_DESC} ${s.stack} down`);
-  const leftTokens = (await verify.listTokens()).filter((t) => !t.revoked && (t.description.startsWith(FIXTURE_DESC) || t.description.includes('sbsp-')) && !t.description.endsWith(' verify')).map((t) => t.description);
-  await revokeByDescription(verify, `${FIXTURE_DESC} ${s.stack} verify`);
-  const ok = leftSprites.length === 0 && leftConns.length === 0 && leftTokens.length === 0;
-  writeFileSync(join(dir, 'sprites-down.json'), JSON.stringify({ cents, leftSprites, leftConns, leftTokens, ok, at: new Date().toISOString() }, null, 2));
-  console.log(`[sprites-fixture] verify: sprites ${leftSprites.length}, connections ${leftConns.length}, fixture tokens ${leftTokens.length}`);
-  if (!ok) process.exit(1);
+  const self = [`${FIXTURE_DESC} ${s.stack} down`, `${FIXTURE_DESC} ${s.stack} verify`];
+  const report = await downScoped(api, verify, { stack: s.stack, connectorIds: s.connector ? [s.connector.id] : [] }, { self, log: (l) => console.log(`[sprites-fixture] ${l}`) });
+  await revokeByDescription(api, self[0]!);
+  await revokeByDescription(verify, self[1]!);
+  writeFileSync(join(dir, 'sprites-down.json'), JSON.stringify({ cents, ...report, at: new Date().toISOString() }, null, 2));
+  console.log(`[sprites-fixture] verify: ${s.stack}'s sprites ${report.leftSprites.length}, connections ${report.leftConns.length}, tokens ${report.leftTokens.length}`);
+  if (!report.ok) process.exit(1);
 }
 
 const [cmd, dir] = process.argv.slice(2);

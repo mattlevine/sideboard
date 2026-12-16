@@ -20,15 +20,16 @@
 # No real API key, OAuth grant or GitHub credential enters any of it.
 #
 # State, tokens (0600) and results are kept under .context/cloud-sec/sprites-fixture/ (gitignored).
-# `down` is idempotent: it destroys every `sbsp-` Sprite and app, deletes every `sbsp-` connector,
-# revokes every `sbsp fixture` org token (verifying with a fresh one, revoked last), revokes the
-# host app's deploy token, and fails unless the org then lists none of them.
+# `down` removes only this run's resources (review blocker 3): the Sprites under its random stack
+# prefix, its recorded connector, the tokens that name its stack (verifying with a fresh one, revoked
+# last), and its host app and that app's deploy token; it fails unless none of them is left. Another
+# `sbsp-` stack in the same org is never touched. `all` arms its trap only after the preflight.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT="$PWD"
 ORG="${FLY_FIXTURE_ORG:-personal}"
 REGION="${FLY_FIXTURE_REGION:-iad}"
-STATE="$ROOT/.context/cloud-sec/sprites-fixture"
+STATE="${SPRITES_FIXTURE_STATE:-$ROOT/.context/cloud-sec/sprites-fixture}"
 BIN="$STATE/bin"
 SPRITES_ORG="${SPRITES_ORG:-}"
 mkdir -p "$STATE" "$BIN"
@@ -47,7 +48,6 @@ state_get() { json_get "$STATE/sprites-state.json" "$1"; }
 state_set() {
   node -e 'const fs=require("fs");const f=process.argv[1];const s=fs.existsSync(f)?JSON.parse(fs.readFileSync(f,"utf8")):{};s[process.argv[2]]=process.argv[3];fs.writeFileSync(f,JSON.stringify(s,null,2)+"\n",{mode:0o600})' "$STATE/sprites-state.json" "$1" "$2"
 }
-fixture_apps() { flyq apps list -o "$ORG" --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const a of JSON.parse(s||"[]"))console.log(a.Name??a.name)})'; }
 ops() { node "$BIN/sprites-fixture-ops.cjs" "$1" "$STATE"; }
 
 estimate() {
@@ -58,7 +58,7 @@ estimate() {
   workspaces       2-3 Sprites, ~45 min running each (CPU, memory, disk)    $0.30
   probes, forks    3 short-lived Sprites                                    $0.02
   connector calls  a dozen requests to postman-echo.com                     $0
-  total            about $0.35; the run stops itself (fixture cap $3) if usage passes $2.50
+  total            about $0.35; the run stops itself (fixture cap $2) if usage passes $1.50
 EOF
 }
 
@@ -81,12 +81,16 @@ build() {
   say "workspace bundle $(du -h "$STATE/workspace-bundle.tgz" | cut -f1), sha256 $(shasum -a 256 "$STATE/workspace-bundle.tgz" | cut -c1-16)…"
 }
 
-up() {
-  flyq auth whoami > /dev/null
-  if [ -n "$(fixture_apps | grep '^sbsp-' || true)" ]; then
-    echo "sprites-fixture: $ORG already has sbsp- apps; run down first" >&2
+# Before anything is made, and before `all` arms its trap (review blocker 3): a failure here tears nothing down.
+preflight() {
+  flyq auth whoami > /dev/null || { echo "sprites-fixture: not signed in to Fly (fly auth login)" >&2; exit 2; }
+  if [ -n "$(state_get stack)" ]; then
+    echo "sprites-fixture: $(state_get stack) is still recorded here; run down first (it removes only that run's resources)" >&2
     exit 2
   fi
+}
+
+up() {
   estimate
   rm -f "$STATE/sprites-state.json" "$STATE/sprites-results.json" "$STATE/sprites-down.json"
   local stack host
@@ -146,14 +150,16 @@ down() {
   # Also to a file: a trap's output can outlive the job's log.
   exec > >(tee -a "$STATE/down.log") 2>&1
   say "down: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  local app hostApp
+  # Only what this run recorded (review blocker 3): its stack, its host app. Another sbsp- stack is never touched.
+  local stack hostApp
+  stack="$(state_get stack)"
   hostApp="$(state_get hostApp)"
-  if [ -n "$hostApp" ] && [ -n "$(state_get hostMachine)" ]; then
+  if [ -z "$stack" ]; then say "nothing recorded here; nothing to tear down"; return 0; fi
+  case "$hostApp" in "$stack"-host) ;; *) echo "sprites-fixture: recorded host app '$hostApp' is not $stack's; not touching it" >&2; exit 1 ;; esac
+  if [ -n "$(state_get hostMachine)" ]; then
     flyq logs -a "$hostApp" --no-tail > "$STATE/host.log" 2>&1 || true
   fi
-  for app in $( { fixture_apps | grep '^sbsp-' || true; echo "$hostApp"; } | grep . | sort -u); do
-    if flyq apps destroy "$app" -y > /dev/null 2>&1; then say "destroyed $app"; else say "$app: already gone"; fi
-  done
+  if flyq apps destroy "$hostApp" -y > /dev/null 2>&1; then say "destroyed $hostApp"; else say "$hostApp: already gone"; fi
   if [ -f "$STATE/host-token" ]; then
     FLY_API_TOKEN="$(cat "$STATE/host-token")" fly tokens revoke supplied < /dev/null > /dev/null 2>&1 || true
     rm -f "$STATE/host-token"
@@ -171,21 +177,24 @@ down() {
     echo "sprites-fixture: could not list $ORG's apps; run down again" >&2
     exit 1
   fi
-  left="$(printf '%s' "$listing" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const a of JSON.parse(s||"[]"))console.log(a.Name??a.name)})' | grep '^sbsp-' || true)"
+  left="$(printf '%s' "$listing" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const a of JSON.parse(s||"[]"))console.log(a.Name??a.name)})' | grep -x "$hostApp" || true)"
   if [ -n "$left" ]; then
-    echo "sprites-fixture: fixture apps still in $ORG:" >&2
-    echo "$left" >&2
+    echo "sprites-fixture: $hostApp is still in $ORG; run down again" >&2
     exit 1
   fi
-  say "verified: no sbsp- app in $ORG; $(node -e 'const d=require(process.argv[1]);console.log(`Sprites org: ${d.leftSprites.length} sbsp- Sprites, ${d.leftConns.length} sbsp- connectors, ${d.leftTokens.length} sbsp fixture tokens left`)' "$STATE/sprites-down.json" 2>/dev/null || echo 'Sprites org not checked')"
+  say "verified: $hostApp is gone; $(node -e 'const d=require(process.argv[1]);console.log(`${d.leftSprites.length} of this run’s Sprites, ${d.leftConns.length} connectors and ${d.leftTokens.length} tokens left`)' "$STATE/sprites-down.json" 2>/dev/null || echo 'Sprites org not checked')"
+  # Done: the run is no longer recorded, so the next preflight passes. Its results stay.
+  mv "$STATE/sprites-state.json" "$STATE/sprites-state.$stack.done.json"
 }
 
 case "${1:-}" in
-  up) up ;;
+  up) preflight; up ;;
   run) run ;;
   down) down ;;
   all)
-    # down runs however this ends: success, failure, or TERM/INT to this shell (exit through the EXIT trap).
+    # The trap is armed only after preflight: a stale state or a missing login stops here, tearing nothing down.
+    # down then runs however this ends: success, failure, or TERM/INT to this shell (exit through the EXIT trap).
+    preflight
     trap down EXIT
     trap 'exit 143' TERM INT
     up

@@ -60,6 +60,8 @@ export const SP_CHECKS = {
   'X-2': { owner: 'spa', local: ['fake sprites'] },
   'X-3': { owner: 'spa', local: ['fake sprites'], sprites: 'the host token’s 403 on the real template' },
   'X-4': { owner: 'spc', local: ['fake sprites'] },
+  'X-5': { owner: 'spc', local: ['fake sprites'], sprites: 'the release template built under the setup policy, its checkpoint with only the deny-all base (review blocker 2)' },
+  'X-6': { owner: 'spc', local: ['fake sprites'], sprites: 'the real host, with its one public route, restarted by FlyHttp (review blocker 1)' },
   'S4-1': { owner: 'spc', local: ['fake sprites'], sprites: 'the harness through a real Connector' },
   'S4-2': { owner: 'spc', local: ['fake sprites'] },
   'S4-3': { owner: 'spc', local: ['fake sprites'] },

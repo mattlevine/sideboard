@@ -192,8 +192,14 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
     this.o.hooks.onBoot(id, this.ws(id), pin);
   }
 
-  /** The lease tick: renew the platform's hold with the lease (§21.9). */
+  /**
+   * The lease tick: renew the platform's hold with the lease (§21.9). Only for a
+   * running Sprite: `keepAwake` starts a stopped one (measured), so a host that
+   * thaws with a stale view must not restart a workspace that stopped itself
+   * when its lease ran out (S2-27; review blocker 10).
+   */
   async renewHold(_app: string, id: string, ms: number): Promise<void> {
+    if ((await this.o.host.getSprite(id))?.status !== 'running') return;
     await this.o.host.keepAwake(id, ms);
   }
 

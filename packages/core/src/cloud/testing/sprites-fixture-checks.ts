@@ -4,9 +4,17 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOT_TOKEN_PATH } from '../sprites/boot-key.js';
 import { stackCents } from '../sprites/cost.js';
-import { lockSprites, recoverFromCheckpoint, spritesPeers } from '../sprites/mac-ops.js';
+import { recoverFromCheckpoint, spritesPeers } from '../sprites/mac-ops.js';
+import { mkdtempSync } from 'node:fs';
+import { isSpritesRouteService } from '../fly/fly-api.js';
+import { FlyHttp } from '../fly/fly-http.js';
+import { tmpdir } from 'node:os';
+import { lockSpritesStack } from '../cli/sprites-mac.js';
+import { updateMacCloudState } from '../mac-state.js';
+import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
+import { mintOrgToken } from '../sprites/sprites-http.js';
 import { SpritesHttp } from '../sprites/sprites-http.js';
-import { admin, readState, revokeByDescription, FIXTURE_DESC, type FixtureState } from './sprites-fixture-ops.js';
+import { admin, flyLogin, readState, revokeByDescription, FIXTURE_DESC, type FixtureState } from './sprites-fixture-ops.js';
 
 /**
  * The checks of the Sprites fixture (docs/system/self-hosted-cloud.md §21.13),
@@ -74,11 +82,11 @@ export async function runSpritesChecks(dir: string): Promise<void> {
   const host = new SpritesHttp(s.tokens!.host);
   const org = await admin(s, 'checks');
   const t0 = Date.now();
-  // The run's cap is $3: stop at $2.50 of this stack's usage, before the next step spends more.
+  // The run's cap is $2 (Sprites and the Fly host): stop at $1.50 of this stack's Sprites usage, before the next step spends more.
   const guard = async (step: string) => {
     const c = stackCents(await org.usage(s.startedAt), `${s.stack}-`);
     console.log(`[check] spend before ${step}: ${c.toFixed(2)} cents`);
-    if (c > 250) throw new Error(`spend guard: ${c.toFixed(0)} cents before ${step}`);
+    if (c > 150) throw new Error(`spend guard: ${c.toFixed(0)} cents before ${step}`);
   };
   try {
     // Boot: two workspaces in two projects, through the real product path.
@@ -259,14 +267,18 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
       for (const n of [A, B]) if (!seen[n] && (await org.getSprite(n))?.status !== 'running') seen[n] = Date.now() - freezeAt;
     }
     const aState = (await org.getSprite(A))?.status;
+    const bState = (await org.getSprite(B))?.status;
     await flyExec(s, dir, ['sh', '-c', 'kill -CONT "$(cat /tmp/host.pid)"']);
     // S2-26: the frozen host wrote no event; the spend while it was frozen still reaches the budget, from /v1/usage alone.
     await new Promise((r) => setTimeout(r, 60_000));
     const centsAfter = Number((await control(s, dir, '/meter')).cents);
     record('S2-26', centsAfter > centsBefore, `the host frozen ${Math.round((Date.now() - freezeAt) / 60_000)} min with two workspaces running; the meter read ${centsBefore.toFixed(3)} cents before and ${centsAfter.toFixed(3)} cents after, from /v1/usage, with no host event in between`);
-    await new Promise((r) => setTimeout(r, 3000));
     const sessionOk = heldUntil === null || heldUntil >= (seen[A] ?? Infinity) - 5000; // the session lasted until A stopped
-    record('S2-27', sessionOk && aState === 'cold' && seen[A] !== undefined && seen[A]! < 5 * 60_000 + 60_000, `host frozen; A's exec session ${held} at ${heldUntil === null ? 'never' : `${Math.round(heldUntil / 1000)} s`}; A left running after ${Math.round((seen[A] ?? NaN) / 1000)} s and is ${aState}; B (no session) after ${Math.round((seen[B] ?? NaN) / 1000)} s, ${(await org.getSprite(B))?.status}`);
+    // §21.13: A cold within one watchdog interval of lease expiry (5 min); B, with no session, asleep within hold (6 min) + 30 s;
+    // and a thawed host never starts either again (review blocker 10): both still not running a minute after the thaw.
+    const afterThaw = await Promise.all([A, B].map(async (n) => (await org.getSprite(n))?.status));
+    const ok27 = sessionOk && aState === 'cold' && seen[A] !== undefined && seen[A]! < 5 * 60_000 + 60_000 && seen[B] !== undefined && seen[B]! <= 6.5 * 60_000 && bState !== 'running' && afterThaw.every((x) => x !== 'running');
+    record('S2-27', ok27, `host frozen; A's exec session ${held} at ${heldUntil === null ? 'never' : `${Math.round(heldUntil / 1000)} s`}; A left running after ${Math.round((seen[A] ?? NaN) / 1000)} s and was ${aState}; B (no session) left running after ${Math.round((seen[B] ?? NaN) / 1000)} s and was ${bState}; a minute after the thaw: A ${afterThaw[0]}, B ${afterThaw[1]}`);
 
     await guard('S2-13');
     // S2-13: A's Sprite lost; the host re-clones onto a new fork of the template.
@@ -292,8 +304,13 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
       await new Promise((r) => setTimeout(r, 2000));
     }
     record('S2-23', Number(m1.budgetStopped) > 0 && before.includes('running') && states.every((x) => x !== 'running'), `real /v1/usage ${real.toFixed(2)} cents plus a fixture offset of ${(100 - real + 0.05).toFixed(2)} (the month's earlier spend) against a 100-cent budget: stopped in ${Math.round((Date.now() - t23) / 1000)} s; before ${before.join(', ')}; after ${live.map((n, i) => `${n.slice(-6)} ${states[i]}`).join(', ')}`);
+    // The person raises the budget: the next reading lifts the stop by itself (review blocker 8), and a wake works again.
+    const lifted = await control(s, dir, '/meter', { maxMonthlyCents: 150, offsetCents: 0 });
+    const bRow = ((await control(s, dir, '/state')).rows as { machineId: string; workspaceId: string }[]).find((r) => r.machineId === B)!;
+    const woke = await control(s, dir, '/wake', { workspaceId: bRow.workspaceId });
+    if (results['S2-23']!.sprites === 'pass' && (lifted.budgetStopped !== null || !woke.ok)) record('S2-23', false, `${results['S2-23']!.note}; but raising the budget did not lift the stop (budgetStopped ${lifted.budgetStopped}, wake ${woke.ok})`);
+    else results['S2-23']!.note += `; raising the budget lifted the stop at the next reading, and B woke in ${woke.readyMs} ms`;
     results['S2-24'] = { ...results['S2-23']! };
-    await control(s, dir, '/meter', { maxMonthlyCents: 250, offsetCents: 0 });
 
     // S2-28 / S2-31: no Sprites-made WireGuard peer.
     const peers = spritesPeers(execFileSync('fly', ['wireguard', 'list', 'personal'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
@@ -301,10 +318,18 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     results['S2-31'] = { ...results['S2-28']! };
 
     await guard('Lock');
-    // S2-15: Lock with the workspaces awake and holding checkpoints; then the Mac's half (connectors, tokens).
-    const now = ((await control(s, dir, '/state')).rows as { machineId: string; workspaceId: string; state: string }[]).filter((r) => r.machineId && r.state !== 'archived');
+    // S2-15 (§21.13): three running workspaces holding checkpoints, and a stopped one that Lock must not wake.
+    const c = await control(s, dir, '/create', { project: '/c', title: 'C' });
+    if (!c.workspaceId) throw new Error(`the third workspace did not come up: ${JSON.stringify(c).slice(0, 160)}`);
+    const d = await control(s, dir, '/create', { project: '/c', title: 'D' });
+    await control(s, dir, '/stop', { workspaceId: d.workspaceId });
+    const D = (d.row as { machineId: string } | null)?.machineId ?? '';
+    for (let i = 0; i < 30 && D && (await org.getSprite(D))?.status === 'running'; i++) await new Promise((r) => setTimeout(r, 1000));
+    const stoppedBefore = D ? await org.getSprite(D) : null;
+    const now = ((await control(s, dir, '/state')).rows as { machineId: string; workspaceId: string; state: string }[]).filter((r) => r.machineId && r.state !== 'archived' && r.machineId !== D);
     for (const r of now) await control(s, dir, '/wake', { workspaceId: r.workspaceId });
-    for (const r of now) await org.createCheckpoint(r.machineId, 'before lock').catch(() => {});
+    for (const r of now) for (let i = 0; i < 2; i++) await org.createCheckpoint(r.machineId, 'before lock').catch(() => {});
+    const runningBefore = (await Promise.all(now.map(async (r) => (await org.getSprite(r.machineId))?.status))).filter((x) => x === 'running').length;
     const cpsBeforeLock = await Promise.all(now.map(async (r) => (await org.listCheckpoints(r.machineId).catch(() => [])).length));
     const lock = await control(s, dir, '/lock');
     // Lock's stops run after it answers: wait up to 30 s for every workspace to be cold with no checkpoint.
@@ -315,8 +340,15 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
       after = await look();
     }
     const coldMs = Date.now() - Number(lock.at);
-    const macLock = await lockSprites(org, { stack: s.stack, tokenIds: [s.tokens!.hostId, s.tokens!.forkId, s.tokens!.usageId] });
-    record('S2-15', cpsBeforeLock.every((n) => n > 0) && after.every((x) => x.status === 'cold' && x.cps === 0) && coldMs < 30_000, `Lock answered in ${Number(lock.doneAt) - Number(lock.at)} ms; checkpoints before ${cpsBeforeLock.join(', ')}; every workspace cold with none left within ${Math.round(coldMs / 1000)} s: ${JSON.stringify(after)}; the Mac deleted ${macLock.connectorsDeleted.length} connector(s), failed ${macLock.failed.length}`);
+    const stoppedAfter = D ? await org.getSprite(D) : null;
+    const notWoken = Boolean(stoppedBefore && stoppedAfter && stoppedBefore.status !== 'running' && stoppedAfter.status !== 'running' && stoppedAfter.lastStartAt === stoppedBefore.lastStartAt);
+    // The Mac's half, through the production path (cli/sprites-mac.ts, what the desktop's Lock runs): this stack's root and connectors.
+    const macDir = mkdtempSync(join(tmpdir(), 'sbsp-mac-'));
+    writeStackConfig(defaultStackConfig({ name: s.stack, release: '0.9.1', org: 'personal', spritesOrg: s.org }), macDir);
+    updateMacCloudState((st) => ({ ...st, stack: { sprites: { root: s.root } } }), macDir);
+    const macLock = await lockSpritesStack(macDir, { flyLoginToken: async () => flyLogin(), mintOrgToken: (f, o, desc) => mintOrgToken(f, o, desc), api: (t) => new SpritesHttp(t) });
+    const gatewayGone = !(await org.listConnections()).some((x) => x.id === s.connector!.id);
+    record('S2-15', runningBefore === 3 && cpsBeforeLock.every((n) => n >= 2) && after.every((x) => x.status === 'cold' && x.cps === 0) && coldMs < 30_000 && notWoken && Boolean(macLock && macLock.failed.length === 0) && gatewayGone, `three running workspaces holding ${cpsBeforeLock.join(', ')} checkpoints; Lock answered in ${Number(lock.doneAt) - Number(lock.at)} ms and every one was cold with none left within ${Math.round(coldMs / 1000)} s: ${JSON.stringify(after)}; the stopped fourth (${D.slice(-6)}) was not woken: ${notWoken}; the Mac's Lock revoked the root and deleted ${macLock?.connectorsDeleted.length ?? 0} connector(s) (failed: ${macLock?.failed.length ?? 'not run'}), so gateway calls end: ${gatewayGone}`);
 
     // S2-21: the real tokens' expiry, and the revoked host token's 401.
     // The token list shows roots only (measured), so each revoked child is asked directly.
@@ -324,6 +356,19 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     const ttlOk = days.length === 3 && days.every((d) => d > 0 && d <= 90.01);
     const asked = await Promise.all([s.tokens!.host, s.tokens!.fork, s.tokens!.usage].map((t) => new SpritesHttp(t).listSprites().then(() => 'allowed', (e: Error) => e.message)));
     record('S2-21', ttlOk && asked.every((a) => /401/.test(a)), `the API's expiries at mint: ${days.map((d) => `${d.toFixed(1)} d`).join(', ')}; after the Mac's half of Lock, host, fork and usage tokens → ${asked.map((a) => a.slice(0, 40)).join(' | ')}`);
+
+    // X-5 (review blocker 2): the template's setup reached the package mirrors, and the checkpoint every workspace forks has only the deny-all base.
+    const tplPolicy = await org.getPolicy(s.template!);
+    record('X-5', JSON.stringify(tplPolicy) === JSON.stringify([{ action: 'deny', domain: '*' }]), `template ${s.template} built (its setup's apt-get ran under the os-packages preset); its policy now: ${JSON.stringify(tplPolicy)}`);
+
+    // X-6 (review blocker 1): the host with its one public route restarts through the production client; a Machines-stack restart is still refused.
+    const fly = new FlyHttp(readFileSync(join(dir, 'host-token'), 'utf8').trim());
+    const machine = (await (await fetch(`https://api.machines.dev/v1/apps/${s.hostApp}/machines/${s.hostMachine}`, { headers: { authorization: `Bearer ${readFileSync(join(dir, 'host-token'), 'utf8').trim()}` } })).json()) as { config?: { services?: unknown } };
+    const shape = isSpritesRouteService(machine.config?.services);
+    const plain = await fly.restartMachine(s.hostApp, s.hostMachine!).then(() => 'restarted', (e: Error) => e.message);
+    const version = await fly.restartMachine(s.hostApp, s.hostMachine!, undefined, undefined, { allowSpritesRoute: true });
+    await fly.waitMachine(s.hostApp, s.hostMachine!, 'started', 120, version);
+    record('X-6', shape && /has services/.test(plain) && Boolean(version), `the real host's services ${JSON.stringify(machine.config?.services).slice(0, 160)} are exactly the Sprites route: ${shape}; without allowSpritesRoute: ${plain.slice(0, 60)}; with it: restarted to ${version} and started`);
   } finally {
     writeFileSync(join(dir, 'sprites-results.json'), JSON.stringify({ at: new Date().toISOString(), minutes: Math.round((Date.now() - t0) / 60_000), results }, null, 2));
     await revokeByDescription(org, `${FIXTURE_DESC} ${s.stack} checks`);
