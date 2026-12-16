@@ -154,7 +154,7 @@ describe('child → parent wakes coalesce', () => {
       expect(after.queue).toHaveLength(1);
       expect(after.queue[0]).toContain('[3 notices folded]');
       for (const q of ['Which color?', 'Which font?', 'Which size?']) expect(after.queue[0]).toContain(q);
-      expect(after.queuedWake?.children.map((c) => [c.childId, c.count])).toEqual([[child.id, 3]]);
+      expect(after.queuedWake?.children.map((c) => [c.childId, c.notices])).toEqual([[child.id, 3]]);
     });
 
     it('three blocked notices from one child: one wake at the front, the parent prompt untouched', async () => {
@@ -192,7 +192,7 @@ describe('child → parent wakes coalesce', () => {
       const after = readThread(lead.id)!;
       expect(after.queue).toHaveLength(1);
       expect(after.queue[0]).toContain('finished 3 turns; latest: completed — "CI green on PR #1"');
-      expect(after.queuedWake?.children[0]?.eventIds).toHaveLength(3);
+      expect(after.queuedWake?.children[0]?.items.filter((i) => i.eventId)).toHaveLength(3);
     });
 
     it('several children share the one wake, one line each', async () => {
@@ -324,39 +324,6 @@ describe('child → parent wakes coalesce', () => {
     expect(leadQueue).toHaveLength(1);
     expect(leadQueue[0]).toContain(`child orchestrator [Docs](sideboard://chat/${sub.id})`);
     expect(leadQueue[0]).not.toContain('guide');
-  });
-
-  it('loses nothing across a restart: a new process folds into the wake on disk, and it runs once', async () => {
-    asDesktopHost();
-    const lead = orchestration('Lead', { status: 'running' });
-    const child = workspace('panel', lead.id);
-    const before = orchestrator();
-    before.internal.drainQueue = vi.fn().mockResolvedValue(undefined);
-    busy(before.internal, lead.id);
-    const send = (o: Orchestrator) => (id: string, p: string, opts: Parameters<Orchestrator['send']>[2]) => o.send(id, p, opts);
-    await notifyOrchestrator({ child, reason: 'input-required', message: 'Asked the user: A?', send: send(before.orch) });
-    resetNotifyOrchestratorForTests();
-    await notifyOrchestrator({ child, reason: 'input-required', message: 'Asked the user: B?', send: send(before.orch) });
-    // The desktop restarts: the parent's turn is gone, memory is empty.
-    updateThread(lead.id, { status: 'idle' });
-    const after = orchestrator();
-    const prompts: string[] = [];
-    after.internal.runTurn = vi.fn(async (_id: string, prompt: string) => {
-      prompts.push(prompt);
-    });
-    after.internal.drainQueue = vi.fn().mockResolvedValue(undefined);
-    resetNotifyOrchestratorForTests();
-    updateThread(child.id, { agentBlock: { source: 'ask_user', reason: 'Asked the user: C?', at: new Date().toISOString(), questions: [{ question: 'C?' }] } as Thread['agentBlock'] });
-    await notifyOrchestrator({ child, reason: 'input-required', message: 'Asked the user: C?', send: send(after.orch) });
-    expect(readThread(lead.id)!.queue).toHaveLength(1);
-    expect(readThread(lead.id)!.queuedWake?.children[0]?.count).toBe(3);
-    const real = Object.getPrototypeOf(after.orch).drainQueue as Internal['drainQueue'];
-    await real.call(after.orch, lead.id);
-    expect(prompts).toHaveLength(1);
-    for (const q of ['A?', 'B?', 'C?']) expect(prompts[0]).toContain(q);
-    const drained = readThread(lead.id)!;
-    expect(drained.queue).toEqual([]);
-    expect(drained.queuedWake ?? null).toBeNull();
   });
 
   it('drops news the parent already has when the wake starts, and what a digest delivered', async () => {

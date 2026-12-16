@@ -20,31 +20,39 @@ export type WakeNotice = {
   prompt?: string;
   /** Digest event this notice reports (turn ends), so a digest that delivered it drops it. */
   eventId?: string | null;
-  /** ISO time of the notice. */
+  /** The question an `input-required` notice is about (`askWakeKey`): a digest that showed it, or an answer, drops it. */
+  askKey?: string | null;
+  /** ISO time the child's event happened. Folding orders by this, not by arrival. */
   at: string;
+};
+
+/** One folded notice. Pruning works per item, so news that was not delivered stays. */
+export type WakeItem = {
+  kind: WakeKind;
+  text: string;
+  at: string;
+  eventId?: string;
+  askKey?: string;
+  prompt?: string;
+  /** This notice may interrupt the parent's running turn (`wakeFollowUp`). */
+  interrupt?: boolean;
 };
 
 /** One child's folded news. */
 export type QueuedWakeChild = {
   childId: string;
   label: string;
-  /** Notices folded into this entry. */
-  count: number;
-  /** Turn ends among them. */
-  turns: number;
-  latest: { kind: WakeKind; text: string; at: string };
-  /** Earlier blocked / input-required messages (oldest first, newest few), so nothing the child wrote is lost. */
-  earlier: string[];
-  /** Messages dropped from `earlier` past its cap. */
-  dropped: number;
-  eventIds: string[];
-  /** Verbatim prompt when this is the only notice. */
-  prompt?: string;
-  /** A notice folded here may interrupt the parent's running turn (`wakeFollowUp`). */
-  interrupt?: boolean;
+  /** Notices folded into this entry, including repeats and items dropped past the cap. */
+  notices: number;
+  /** Oldest first by `at`. */
+  items: WakeItem[];
+  /** Items dropped past the cap, by kind group. */
+  dropped: { turns: number; messages: number };
 };
 
 export type QueuedWake = {
+  /** Stable for this wake: a deferred interrupt (`SteerRequest.wakeId`) is bound to it. */
+  id: string;
   /** The queue item this record renders to. */
   text: string;
   children: QueuedWakeChild[];

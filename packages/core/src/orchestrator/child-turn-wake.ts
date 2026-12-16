@@ -268,8 +268,8 @@ export class ChildTurnWakes {
 
   private add(owner: string, entry: Entry): void {
     if (owner === entry.childId) return;
-    const list = (this.pending.get(owner) ?? []).filter((e) => e.childId !== entry.childId);
-    list.push(entry);
+    // Every notice in the window stays: the wake folds them by event time and keeps each count and event id.
+    const list = [...(this.pending.get(owner) ?? []), entry];
     this.pending.set(owner, list);
     if (!this.timers.has(owner)) this.schedule(owner, CHILD_WAKE_COALESCE_MS);
   }

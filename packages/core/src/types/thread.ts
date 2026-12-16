@@ -691,7 +691,7 @@ export interface RunScriptRequest {
 export interface SteerRequest {
   requestId: string;
   requestedAt: string;
-  claimedAt?: string | null;
+  claimedAt?: string | null; wakeId?: string; // wakeId: only steers that queued wake (`QueuedWake.id`); Stop, removal, or an edit cancels it
 }
 
 /** True when desktop should first-claim this persisted request. */

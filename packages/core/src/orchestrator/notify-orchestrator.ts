@@ -4,7 +4,7 @@ import { SIDEBOARD_THREAD_ID_ENV } from '../mcp/profile.js';
 import type { Thread } from '../types/thread.js';
 import { orchestratorsAnswerAsks } from '../store/app-settings.js';
 import { childWorktreeLabel } from './child-halt.js';
-import { wakeFollowUp, type WakeNotice } from './queued-wake.js';
+import { askWakeKey, wakeFollowUp, type WakeNotice } from './queued-wake.js';
 import {
   connectedOrchestrator,
   MAX_ORCHESTRATOR_ANCESTOR_HOPS,
@@ -208,16 +208,22 @@ export async function notifyOrchestrator(input: {
     message: input.message,
   });
   try {
+    // The question as just stamped on the child (ask_user / stampNotifyBlock run first):
+    // its key lets an answer or a digest drop it, and forPerson keeps it from interrupting.
+    const block = input.reason === 'input-required' ? (readThread(input.child.id)?.agentBlock ?? null) : null;
+    const asks = block?.source === 'ask_user' ? block : null;
     const wake: WakeNotice = {
       childId: input.child.id,
       label: childWorktreeLabel(input.child, ancestor.via),
       kind: input.reason,
       text: clampMessage(input.message),
       prompt,
+      askKey: askWakeKey(input.child.id, asks),
       at: new Date().toISOString(),
     };
+    const forPerson = Boolean(asks?.questions?.some((q) => q.forPerson));
     await input.send(parentId, prompt, {
-      followUp: wakeFollowUp(input.reason, { haltFollowUp: () => 'queue', answerAsks: answersAsks }),
+      followUp: wakeFollowUp(input.reason, { haltFollowUp: () => 'queue', answerAsks: answersAsks, forPerson }),
       wake: [wake],
     });
   } catch (err) {

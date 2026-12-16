@@ -1,8 +1,9 @@
-import type { QueuedWake, QueuedWakeChild, WakeKind, WakeNotice } from '../types/queued-wake.js';
+import { randomUUID } from 'node:crypto';
+import type { QueuedWake, QueuedWakeChild, WakeItem, WakeKind, WakeNotice } from '../types/queued-wake.js';
 import type { MessagePart } from '../types/thread.js';
 import { clipOneLine } from '../threads/clip-text.js';
 
-export type { QueuedWake, QueuedWakeChild, WakeKind, WakeNotice } from '../types/queued-wake.js';
+export type { QueuedWake, QueuedWakeChild, WakeItem, WakeKind, WakeNotice } from '../types/queued-wake.js';
 
 /**
  * Child → parent news, folded. Every upward notice (a child's turn end or
@@ -11,65 +12,91 @@ export type { QueuedWake, QueuedWakeChild, WakeKind, WakeNotice } from '../types
  * with a long turn used to come back to one queued turn per notice, oldest
  * last, often several from the same child. Like Orca's coordinator inbox
  * (a working chat's later mail folds into its one waiting card), the parent
- * holds at most one pending wake, with one entry per child: the latest state,
- * how many notices and turns it folded, and the child's earlier messages.
+ * holds at most one pending wake, with one entry per child.
+ *
+ * An entry keeps each notice as an item, ordered by when the child's event
+ * happened (not when the notice arrived), so the latest state is the newest
+ * event, counts and digest event ids survive every fold, and pruning (a digest
+ * that delivered an event, a question since answered) drops only that item.
  *
  * Which notices may interrupt a running parent (`wakeFollowUp`) and when an
  * interrupt is safe (`wakeSteerVerdict`) live here too. Pure: no store reads.
  */
 
-/** Earlier blocked / input-required messages kept per child. */
-export const WAKE_EARLIER_MAX = 4;
+/** Items kept per child; past it the oldest turn end goes first, then the oldest message. */
+export const WAKE_ITEMS_MAX = 24;
+/** Earlier messages shown per child line. */
+export const WAKE_EARLIER_SHOWN = 4;
 const TEXT_MAX = 200;
 
 const TURN_KINDS = new Set<WakeKind>(['completed', 'failed', 'canceled']);
-const MESSAGE_KINDS = new Set<WakeKind>(['blocked', 'input-required']);
 
 export function isTurnEndKind(kind: WakeKind): boolean {
   return TURN_KINDS.has(kind);
 }
 
+/**
+ * The identity of the question a child is waiting on, from its ask block: the
+ * question signature, or the block's stamp when it has none (an explicit
+ * `notify_orchestrator` input-required). The digest and the wake use the same key.
+ */
+export function askWakeKey(
+  chatId: string,
+  block: { questionSignature?: string | null; at?: string | null } | null | undefined,
+): string | null {
+  const id = block?.questionSignature?.trim() || block?.at?.trim();
+  return id ? `ask:${chatId}:${id}` : null;
+}
+
 /** A notice as folded, with whether it asked to interrupt. */
 export type FoldNotice = WakeNotice & { interrupt?: boolean };
 
-function foldOne(prev: QueuedWakeChild | undefined, n: FoldNotice): QueuedWakeChild {
-  const text = clipOneLine(n.text ?? '', TEXT_MAX);
-  if (!prev) {
-    return {
-      childId: n.childId,
-      label: n.label,
-      count: 1,
-      turns: isTurnEndKind(n.kind) ? 1 : 0,
-      latest: { kind: n.kind, text, at: n.at },
-      earlier: [],
-      dropped: 0,
-      eventIds: n.eventId ? [n.eventId] : [],
-      ...(n.prompt ? { prompt: n.prompt } : {}),
-      ...(n.interrupt ? { interrupt: true } : {}),
-    };
-  }
-  const earlier = prev.earlier.slice();
-  let dropped = prev.dropped;
-  const last = prev.latest;
-  // Keep what the child wrote: a turn end is in get_turn_result, a message is not.
-  if (MESSAGE_KINDS.has(last.kind) && last.text && !(last.kind === n.kind && last.text === text)) {
-    earlier.push(last.text);
-    while (earlier.length > WAKE_EARLIER_MAX) {
-      earlier.shift();
-      dropped += 1;
-    }
-  }
+const ms = (at: string) => {
+  const t = Date.parse(at);
+  return Number.isFinite(t) ? t : 0;
+};
+
+function toItem(n: FoldNotice): WakeItem {
   return {
-    childId: prev.childId,
-    label: n.label || prev.label,
-    count: prev.count + 1,
-    turns: prev.turns + (isTurnEndKind(n.kind) ? 1 : 0),
-    latest: { kind: n.kind, text, at: n.at },
-    earlier,
-    dropped,
-    eventIds: n.eventId && !prev.eventIds.includes(n.eventId) ? [...prev.eventIds, n.eventId] : prev.eventIds,
-    ...(prev.interrupt || n.interrupt ? { interrupt: true } : {}),
+    kind: n.kind,
+    text: clipOneLine(n.text ?? '', TEXT_MAX),
+    at: n.at,
+    ...(n.eventId ? { eventId: n.eventId } : {}),
+    ...(n.askKey ? { askKey: n.askKey } : {}),
+    ...(n.prompt ? { prompt: n.prompt } : {}),
+    ...(n.interrupt ? { interrupt: true } : {}),
   };
+}
+
+function foldOne(prev: QueuedWakeChild | undefined, n: FoldNotice): QueuedWakeChild {
+  const child: QueuedWakeChild = prev
+    ? { ...prev, label: n.label || prev.label, items: prev.items.slice(), dropped: { ...prev.dropped } }
+    : { childId: n.childId, label: n.label, notices: 0, items: [], dropped: { turns: 0, messages: 0 } };
+  child.notices += 1;
+  const item = toItem(n);
+  // The same event or question again: keep one item, with the newest wording.
+  const same = child.items.findIndex(
+    (i) =>
+      (item.eventId && i.eventId === item.eventId) ||
+      (item.askKey && i.askKey === item.askKey) ||
+      (!isTurnEndKind(item.kind) && i.kind === item.kind && i.text === item.text && !i.eventId && !i.askKey),
+  );
+  if (same >= 0) {
+    const old = child.items[same]!;
+    child.items[same] = { ...old, ...item, at: ms(item.at) >= ms(old.at) ? item.at : old.at, interrupt: old.interrupt || item.interrupt || undefined };
+    if (!child.items[same]!.interrupt) delete child.items[same]!.interrupt;
+  } else {
+    child.items.push(item);
+  }
+  child.items.sort((a, b) => ms(a.at) - ms(b.at));
+  while (child.items.length > WAKE_ITEMS_MAX) {
+    const turn = child.items.findIndex((i) => isTurnEndKind(i.kind));
+    const drop = turn >= 0 && turn < child.items.length - 1 ? turn : 0;
+    const [gone] = child.items.splice(drop, 1);
+    if (gone && isTurnEndKind(gone.kind)) child.dropped.turns += 1;
+    else child.dropped.messages += 1;
+  }
+  return child;
 }
 
 const LATEST: Record<WakeKind, string> = {
@@ -84,34 +111,49 @@ function quote(text: string): string {
   return `"${text.replace(/"/g, "'")}"`;
 }
 
-/** One line for one child. */
+export function wakeChildTurns(c: QueuedWakeChild): number {
+  return c.items.filter((i) => isTurnEndKind(i.kind)).length + c.dropped.turns;
+}
+
+/** Whether any notice folded for this child asked to interrupt. */
+export function wakeChildInterrupts(c: QueuedWakeChild): boolean {
+  return c.items.some((i) => i.interrupt);
+}
+
+/** One line for one child: the newest event's state, the turn count, the child's earlier messages. */
 export function wakeChildLine(c: QueuedWakeChild): string {
-  const { kind, text } = c.latest;
+  const latest = c.items.at(-1);
+  if (!latest) return `- ${c.label}: (no news)`;
+  const turns = wakeChildTurns(c);
+  const { kind, text } = latest;
   const state = isTurnEndKind(kind)
-    ? c.turns > 1
-      ? `finished ${c.turns} turns; latest: ${LATEST[kind]}`
+    ? turns > 1
+      ? `finished ${turns} turns; latest: ${LATEST[kind]}`
       : `finished its turn (${LATEST[kind]})`
-    : c.turns > 0
-      ? `${LATEST[kind]} (after ${c.turns === 1 ? '1 turn' : `${c.turns} turns`})`
+    : turns > 0
+      ? `${LATEST[kind]} (after ${turns === 1 ? '1 turn' : `${turns} turns`})`
       : LATEST[kind];
   const body = text ? ` — ${quote(text)}` : '';
-  const earlier = c.earlier.length
-    ? `; earlier: ${c.earlier.map(quote).join('; ')}${c.dropped ? ` (+${c.dropped} older)` : ''}`
+  const messages = c.items.slice(0, -1).filter((i) => !isTurnEndKind(i.kind) && i.text);
+  const shown = messages.slice(-WAKE_EARLIER_SHOWN);
+  const older = messages.length - shown.length + c.dropped.messages;
+  const earlier = shown.length
+    ? `; earlier: ${shown.map((i) => quote(i.text)).join('; ')}${older ? ` (+${older} older)` : ''}`
     : '';
-  const count = c.count > 1 ? ` [${c.count} notices folded]` : '';
+  const count = c.notices > 1 ? ` [${c.notices} notices folded]` : '';
   return `- ${c.label}: ${state}${body}${earlier}${count}`;
 }
 
 /** The prompt a wake renders to: a lone notice verbatim, else one line per child. */
 export function renderWake(children: readonly QueuedWakeChild[]): string {
   const only = children.length === 1 ? children[0]! : null;
-  if (only && only.count === 1 && only.prompt) return only.prompt;
+  if (only && only.notices === 1 && only.items.length === 1 && only.items[0]!.prompt) return only.items[0]!.prompt;
   // Several chats that each ended one turn: the turn-end wake's usual list.
-  if (children.every((c) => c.count === 1 && isTurnEndKind(c.latest.kind))) {
+  if (children.every((c) => c.notices === 1 && c.items.length === 1 && isTurnEndKind(c.items[0]!.kind))) {
     return [
       `Sideboard: ${children.length} chats you own finished their turns:`,
       ...children.map((c) => {
-        const { kind, text } = c.latest;
+        const { kind, text } = c.items[0]!;
         const why = kind !== 'completed' && text ? ` (lastError: ${clipOneLine(text, 160)})` : '';
         return `- ${c.label} ${LATEST[kind]}${why}`;
       }),
@@ -133,52 +175,64 @@ export function renderWake(children: readonly QueuedWakeChild[]): string {
 
 /** Fold `notices` into `prev` (the parent's still-queued wake, or null for a new one). */
 export function buildQueuedWake(prev: QueuedWake | null, notices: readonly FoldNotice[]): QueuedWake {
-  const children = (prev?.children ?? []).map((c) => ({ ...c }));
+  const children = (prev?.children ?? []).slice();
   for (const n of notices) {
     const i = children.findIndex((c) => c.childId === n.childId);
     if (i >= 0) children[i] = foldOne(children[i], n);
     else children.push(foldOne(undefined, n));
   }
-  return { text: renderWake(children), children };
-}
-
-/** Drop children `drop` says the parent already has. Null when nothing is left. */
-export function pruneQueuedWake(
-  wake: QueuedWake,
-  drop: (child: QueuedWakeChild) => boolean,
-): QueuedWake | null {
-  const children = wake.children.filter((c) => !drop(c));
-  if (children.length === 0) return null;
-  if (children.length === wake.children.length) return wake;
-  return { text: renderWake(children), children };
+  return { id: prev?.id ?? randomUUID(), text: renderWake(children), children };
 }
 
 /**
- * A digest that delivered these events already told the parent about the
- * turns: drop a child whose latest news is a turn end and whose every event
- * was delivered. A message (blocked / input-required) is not in the digest.
+ * Drop the items `drop` says the parent already has; a child with none left
+ * goes. Null when nothing is left; the same object when nothing changed.
  */
-export function deliveredByDigest(child: QueuedWakeChild, delivered: ReadonlySet<string>): boolean {
-  return (
-    isTurnEndKind(child.latest.kind) &&
-    child.eventIds.length > 0 &&
-    child.eventIds.every((id) => delivered.has(id))
-  );
+export function pruneQueuedWake(
+  wake: QueuedWake,
+  drop: (child: QueuedWakeChild, item: WakeItem) => boolean,
+): QueuedWake | null {
+  let changed = false;
+  const children: QueuedWakeChild[] = [];
+  for (const c of wake.children) {
+    const items = c.items.filter((i) => !drop(c, i));
+    if (items.length === c.items.length) {
+      children.push(c);
+      continue;
+    }
+    changed = true;
+    if (items.length === 0) continue;
+    const gone = c.items.length - items.length;
+    children.push({ ...c, items, notices: Math.max(items.length, c.notices - gone) });
+  }
+  if (!changed) return wake;
+  if (children.length === 0) return null;
+  return { id: wake.id, text: renderWake(children), children };
+}
+
+/**
+ * A digest delivered this item: a turn end whose event it carried, or a
+ * question it listed as still waiting on the person. Everything else — a
+ * blocked message, an event it did not carry — stays.
+ */
+export function deliveredByDigest(item: WakeItem, delivered: ReadonlySet<string>): boolean {
+  return Boolean((item.eventId && delivered.has(item.eventId)) || (item.askKey && delivered.has(item.askKey)));
 }
 
 /**
  * Follow-up for a notice of `kind`. Interrupt only when the parent must act
  * now and nothing it is doing will surface it: a child blocked on the
  * coordinator, a halt (failed / stopped, per Settings → Follow-up), and a
- * question the orchestrator may answer itself. Turn ends, and questions only
- * the person can answer, queue (folded into the one pending wake).
+ * question the orchestrator may answer itself (Settings allows it and no
+ * question is marked forPerson). Turn ends, and questions only the person can
+ * answer, queue (folded into the one pending wake).
  */
 export function wakeFollowUp(
   kind: WakeKind,
-  opts: { halt?: boolean; haltFollowUp: () => 'queue' | 'steer'; answerAsks: () => boolean },
+  opts: { halt?: boolean; haltFollowUp: () => 'queue' | 'steer'; answerAsks: () => boolean; forPerson?: boolean },
 ): 'queue' | 'steer' {
   if (kind === 'blocked') return 'steer';
-  if (kind === 'input-required') return opts.answerAsks() ? 'steer' : 'queue';
+  if (kind === 'input-required') return !opts.forPerson && opts.answerAsks() ? 'steer' : 'queue';
   if (opts.halt) return opts.haltFollowUp();
   return 'queue';
 }
@@ -202,7 +256,7 @@ export function wakeSteerVerdict(
   wake: QueuedWake,
   resolveRef: (ref: string) => string | null,
 ): 'now' | 'wait' | 'after-turn' {
-  const urgent = wake.children.filter((c) => c.interrupt);
+  const urgent = wake.children.filter(wakeChildInterrupts);
   if (urgent.length === 0) return 'after-turn';
   const replied = parts.some(
     (p) => p.type === 'tool' || ((p.type === 'text' || p.type === 'thinking') && p.text.trim()),
