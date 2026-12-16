@@ -23,7 +23,6 @@ export type { CloudClientEvent, CloudClientOptions, WebSocketLike } from './clie
 import { parseRelayJson, sameKey, type CloudClientEvent, type CloudClientOptions, type RelayWaiter, type Waiter, type WebSocketLike } from './client-types.js';
 import { CLOUD_BUSY } from '../../relay/cloud-protocol.js';
 
-
 export class CloudClientError extends Error {}
 export const BUSY_PAUSE_MS = 1000; // after a "busy" refusal, before resuming
 
@@ -129,6 +128,7 @@ export class CloudClient {
         }
         this.onRelay(msg);
       });
+      ws.addEventListener('error', () => void (this.ws === ws && !this.attached && (clearTimeout(timer), reject(new CloudClientError('relay unreachable'))))); // unlistened, ws throws it in main (relay down); 'close' ends the session
       ws.addEventListener('close', () => {
         // A socket this client already replaced must not end the new session.
         if (this.ws !== ws) return;
