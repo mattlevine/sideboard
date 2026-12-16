@@ -12,7 +12,7 @@ The design, threat model and checklists are in [system/self-hosted-cloud.md](sys
 - **The `sideboard` CLI:** `npm i -g @sideboard-ai/cli`, at the same version as Sideboard.app.
 - **A spend-capped Anthropic API key used only for the cloud.** Make a separate key in an Anthropic Console workspace with a monthly limit. Do not reuse the key this Mac uses. Signing in with a Claude plan inside a cloud workspace is not supported. An OpenAI project key with a hard limit works the same way for Codex.
 - **A fine-grained GitHub token for the repos you want in the cloud**, if those repos are private: only those repos, and only the permissions the work needs. See [What is enforced today](#what-is-enforced-today) for why branch protection matters.
-- **Docker**, while the preview builds its own workspace bundle (below).
+- **Docker**, while the preview builds its own workspace and host bundles (below).
 
 ## Turn it on
 
@@ -27,12 +27,15 @@ Settings → Advanced → **Cloud workspaces (preview)**. It is off by default. 
    **Not as project keys.** A project key is stored as `<PROJECT>_ANTHROPIC_API_KEY`, and it reaches the cloud under that name. So it is not turned into a Connector, the clone does not find a prefixed GitHub token, and the harness does not find a prefixed Anthropic key. Per-project keys come later.
 
    **While an account key is in Settings → Environment, every agent on this Mac gets it too.** A local Claude Code run bills the cloud key, and a local agent can read the GitHub token. Step 7 covers the trade-off.
-2. **Build the workspace bundle** from a Sideboard checkout at your release's tag. Releases do not publish it yet:
+2. **Build the workspace and host bundles** from a Sideboard checkout at your release's tag. Releases do not publish them yet. The cloud host runs on a Sprite too, from the second bundle:
 
    ```bash
    docker buildx build --platform linux/amd64 --load --target build -f apps/workspace/Dockerfile -t sideboard-workspace-build .
    docker run --rm --platform linux/amd64 sideboard-workspace-build tar -czf - -C /out . > ~/sideboard-workspace-bundle.tgz
    export SIDEBOARD_SPRITES_BUNDLE=~/sideboard-workspace-bundle.tgz
+   docker buildx build --platform linux/amd64 --load --target build -f apps/cloud-host/Dockerfile -t sideboard-cloud-host-build .
+   docker run --rm --platform linux/amd64 sideboard-cloud-host-build tar -czf - -C /out . > ~/sideboard-cloud-host-bundle.tgz
+   export SIDEBOARD_SPRITES_HOST_BUNDLE=~/sideboard-cloud-host-bundle.tgz
    ```
 
 3. **Write the stack file:**
@@ -49,8 +52,8 @@ Settings → Advanced → **Cloud workspaces (preview)**. It is off by default. 
    sideboard cloud deploy --workspaces
    ```
 
-   It creates the cloud host on its own private network, enrolls it on your relay, and prints `Approve when your Mac shows XXXX-XXXX-XXXX-XXXX`. Then it waits for you.
-5. **Approve on this Mac.** Needs you shows **Approve your cloud host**, with the same code. Approve is enabled only when the key the relay delivered equals, byte for byte, the key `deploy` read through Fly. A phone cannot be the first approver.
+   It creates the cloud host as a Sprite, `<name>-host`, with no route from the internet, enrolls it on your relay, and prints `Approve when your Mac shows XXXX-XXXX-XXXX-XXXX`. Then it waits for you. Your workspaces reach the host only through one Sprites service grant, which `deploy` creates.
+5. **Approve on this Mac.** Needs you shows **Approve your cloud host**, with the same code. Approve is enabled only when the key the relay delivered equals, byte for byte, the key `deploy` read through the Sprites exec API. A phone cannot be the first approver.
    - The sheet lists your Settings → Environment keys and MCP servers. Everything is off. Check `ANTHROPIC_API_KEY`. It goes to a Sprites Connector, never into a workspace: the workspace gets a placeholder, and Fly's gateway adds the key on the way to Anthropic.
    - Check `GH_TOKEN` and mark it **Cloud-only key**. It goes to the cloud host's vault and is released into each workspace's environment. During the preview, a workspace gets only keys marked cloud-only.
 6. **`deploy` finishes on its own.** After the approval it builds the workspace template from your bundle, mints the stack's Sprites tokens, and gives them to the host. If you approve after it stopped waiting, or approve a new key later, run `sideboard cloud deploy --workspaces` again.
@@ -76,7 +79,7 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 
 ## What to expect
 
-- **Cost.** The host is about $2.34 a month. A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget, Needs you shows a notice from your cloud (Dismiss hides it on this Mac). At 100% the host stops every running workspace until the month turns, and Needs you says so. A per-workspace spend limit is set only from the Mac (above).
+- **Cost.** The host is a Sprite that never sleeps: about $12–16 a month, mostly the memory it uses ([§21.24](system/self-hosted-cloud.md)). A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget, Needs you shows a notice from your cloud (Dismiss hides it on this Mac). At 100% the host stops every running workspace until the month turns, and Needs you says so. A per-workspace spend limit is set only from the Mac (above).
 - **Egress is an allowlist.** Workspaces reach GitHub, the model APIs and package registries, not the whole internet.
 
 ## What is enforced today

@@ -222,7 +222,7 @@ describe('deploy with connectors (SP-d)', () => {
     const fly = new FakeFly({});
     await fly.createApp({ name: 'sbsp-host', org: 'personal', network: 'sbsp-cloud' });
     await fly.createMachine('sbsp-host', { name: 'sbsp-host', region: 'iad', image: 'x', env: {}, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, mount: { volume: 'v', path: '/data' }, metadata: { 'sideboard-stack': 'sbsp', 'sideboard-role': 'host' }, services: [], restart: 'always' });
-    const deps = { fly, relay: { origin: '', relayUrl: '', accountToken: '' }, resolveImage: async () => '', dir, out: () => {}, sprites: { ...macDeps(server), bundle: async () => Buffer.from('bundle'), exposeRoute: async () => 'sbsp-host.fly.dev' } };
+    const deps = { fly, relay: { origin: '', relayUrl: '', accountToken: '' }, resolveImage: async () => '', dir, out: () => {}, sprites: { ...macDeps(server), bundle: async () => Buffer.from('bundle') } };
     await convergeSpritesWorkspaces(deps as never, config);
     expect((readMacCloudState(dir).stack?.sprites as { needsDeploy: boolean }).needsDeploy).toBe(false);
 

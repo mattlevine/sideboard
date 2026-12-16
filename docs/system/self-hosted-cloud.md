@@ -3520,4 +3520,6 @@ What the runs found, each fixed with a test that fails without the fix:
 | H-4 | From workspace A, the router answered `sideboard` and `egress` with 404 (an unknown path); `agent` timed out at the firewall. From the unlabelled Sprite: reset, as in S2-5 |
 | H-5 | The Mac's Lock cut the link (the grant was gone) and left the host cold |
 
-**Spend for this change:** 6.25¢ for the spike and 5.91¢ for the five fixture runs (0.03, 0.92, 1.67, 1.54 and 1.75), so 12.16¢ in all, at list prices.
+**The real host bundle on a Sprite.** The fixture runs its own harness bundle, so the `apps/cloud-host` bundle `deploy` installs (225 MB, from the image's build stage) was also loaded once on a throwaway Sprite with Node v26. It stopped at the config check (`SIDEBOARD_CLOUD_VAULT_KEY is required`), so every module loads. A full `deploy` against the real relay needs the person's approval on the Mac and is theirs to run.
+
+**Spend for this change:** 6.25¢ for the spike and 5.91¢ for the five fixture runs (0.03, 0.92, 1.67, 1.54 and 1.75), plus under 0.1¢ for the bundle check: about 12.2¢ in all, at list prices.
