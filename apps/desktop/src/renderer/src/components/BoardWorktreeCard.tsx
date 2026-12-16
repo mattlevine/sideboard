@@ -135,6 +135,19 @@ export function WorktreeCard({
           <WorkspaceTags tags={workspaceTagsFromGroup(group)} board />
         </div>
       </div>
+      <div className={`board-card-chats${group.length > 3 ? ' is-scrollable' : ''}`}>
+        {chats.map((chat) => (
+          <ChatCard
+            key={chat.id}
+            thread={chat}
+            archiving={archiving}
+            onOpenThread={onOpenThread}
+            onRefresh={onRefresh}
+            solo={group.length === 1}
+            workspaceTitle={label}
+          />
+        ))}
+      </div>
       {canArchive && (
         <div className="board-archive-row" onClick={(e) => e.stopPropagation()}>
           <button
@@ -151,19 +164,6 @@ export function WorktreeCard({
           </button>
         </div>
       )}
-      <div className={`board-card-chats${group.length > 3 ? ' is-scrollable' : ''}`}>
-        {chats.map((chat) => (
-          <ChatCard
-            key={chat.id}
-            thread={chat}
-            archiving={archiving}
-            onOpenThread={onOpenThread}
-            onRefresh={onRefresh}
-            solo={group.length === 1}
-            workspaceTitle={label}
-          />
-        ))}
-      </div>
     </article>
   );
 }
