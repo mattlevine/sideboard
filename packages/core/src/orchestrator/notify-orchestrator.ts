@@ -4,6 +4,7 @@ import { SIDEBOARD_THREAD_ID_ENV } from '../mcp/profile.js';
 import type { Thread } from '../types/thread.js';
 import { orchestratorsAnswerAsks } from '../store/app-settings.js';
 import { childWorktreeLabel } from './child-halt.js';
+import { wakeFollowUp, type WakeNotice } from './queued-wake.js';
 import {
   connectedOrchestrator,
   MAX_ORCHESTRATOR_ANCESTOR_HOPS,
@@ -20,7 +21,7 @@ export const MAX_NOTIFY_ORCHESTRATOR_MESSAGE_CHARS = 1_500;
 export type NotifyOrchestratorSend = (
   threadId: string,
   prompt: string,
-  opts: { followUp: 'queue' | 'steer' },
+  opts: { followUp: 'queue' | 'steer'; wake?: WakeNotice[] },
 ) => Promise<unknown>;
 
 export type NotifyOrchestratorResult =
@@ -48,6 +49,15 @@ export function waitingChildNext(whenOff: string): string {
 
 export function resetNotifyOrchestratorForTests(): void {
   inputRequiredNotified.clear();
+}
+
+/** Whether this orchestrator may answer its workers' plain questions (Settings → Agents). */
+function answersAsks(): boolean {
+  try {
+    return orchestratorsAnswerAsks();
+  } catch {
+    return false;
+  }
 }
 
 function clampMessage(raw: string): string {
@@ -165,11 +175,14 @@ const SKIP_REASONS: Record<OrchestratorAncestorSkip, string> = {
  * Wake the nearest orchestration ancestor (see `resolveOrchestratorAncestor`)
  * so it notices input-required / blocked without polling `wait_for_turn`.
  * A forked workspace or stack layer whose parent is a worktree chat still
- * reaches the orchestrator, and a quota continuation of it wins. `blocked` steers: the
- * coordinator must act, and a queued notice waits for a turn that may never
- * end (a long wait_for_turn loop on another child). `input-required` queues —
- * the coordinator can only wait for the user, so stopping it on every
- * `ask_user` is noise.
+ * reaches the orchestrator, and a quota continuation of it wins. The notice
+ * folds into the orchestrator's one queued wake (`queued-wake.ts`), so a
+ * child that reports several times while its orchestrator is busy costs one
+ * turn, not one each. `blocked` may interrupt: the coordinator must act, and
+ * a queued notice waits for a turn that may never end (a long wait_for_turn
+ * loop on another child); the desktop interrupts only at a safe point
+ * (`wakeSteerVerdict`). `input-required` queues, since the coordinator can only wait
+ * for the user, unless Settings lets orchestrators answer their workers' asks.
  * `input-required` is once per child per process so `ask_user` plus an
  * explicit call do not double-wake.
  */
@@ -195,8 +208,17 @@ export async function notifyOrchestrator(input: {
     message: input.message,
   });
   try {
+    const wake: WakeNotice = {
+      childId: input.child.id,
+      label: childWorktreeLabel(input.child, ancestor.via),
+      kind: input.reason,
+      text: clampMessage(input.message),
+      prompt,
+      at: new Date().toISOString(),
+    };
     await input.send(parentId, prompt, {
-      followUp: input.reason === 'blocked' ? 'steer' : 'queue',
+      followUp: wakeFollowUp(input.reason, { haltFollowUp: () => 'queue', answerAsks: answersAsks }),
+      wake: [wake],
     });
   } catch (err) {
     if (input.reason === 'input-required') {

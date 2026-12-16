@@ -214,6 +214,8 @@ import { expandComposerPrompt } from '../composer/expand.js';
 import {
   beginOpenSteerDraft,
   enqueueThreadSend,
+  enqueueWake,
+  type EnqueueSendHost,
   type SendFollowUp,
   openSteerTurnAttachments,
   promptAfterJoinedSteer,
@@ -224,7 +226,6 @@ import {
   moveQueuedItemToFront,
   prependQueuedItem,
   removeQueuedItem,
-  shiftQueuedItem,
   takePendingTurnAttachments,
 } from '../composer/consume-attachments.js';
 import {
@@ -301,6 +302,8 @@ import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
 import { peekOrchestratorTurnInbox } from './sync-digest.js';
 import { createChildTurnWakes } from './child-turn-wake.js';
+import type { WakeNotice } from './queued-wake.js';
+import { pruneWakeForDigest, takeQueuedPrompt, wakeSteerGate, WakeSteerRetry } from './wake-drain.js';
 import { armSchedules } from './schedule-runner.js'; import { armChatFollowUps } from './chat-follow-up-runner.js';
 import {
   coordinatorSystemPrompt,
@@ -392,6 +395,7 @@ export class Orchestrator {
    * queue). Cleared when the user sends or promotes a queued message again.
    */
   private readonly haltDrain = new Set<string>();
+  private readonly wakeSteerRetry = new WakeSteerRetry();
   /** Coalesced wakes when an owned chat's turn ends (`child-turn-wake.ts`). */
   private readonly childWakes = createChildTurnWakes(this, (id) => this.activeTurns.has(id) || this.startingTurns.has(id));
   /** WIP snapshot SHA at the start of the latest agent turn (per thread). */
@@ -1140,36 +1144,28 @@ export class Orchestrator {
     return thread;
   }
 
+  /** `wake`: child → parent notices, folded into the parent's one queued wake (`queued-wake.ts`) instead of queueing `prompt`. */
   async send(
     threadRef: string,
     prompt: string,
-    opts?: { followUp?: SendFollowUp; attachments?: Thread['attachments'] },
+    opts?: { followUp?: SendFollowUp; attachments?: Thread['attachments']; wake?: readonly WakeNotice[] },
   ): Promise<Thread> {
-    const sent = await enqueueThreadSend(
-      {
-        activeTurns: this.activeTurns,
-        startingTurns: this.startingTurns,
-        openSteerPrompt: this.openSteerPrompt,
-        reusedUserPrompt: this.reusedUserPrompt,
-        crashContinued: this.crashContinued,
-        jobContinueCount: this.jobContinueCount,
-        jobContinueNudged: this.jobContinueNudged,
-        haltDrain: this.haltDrain,
-        emit: (event) => this.emit(event),
-        armDrain: (id) => this.armDrain(id),
-        requireThread: (ref) => this.requireThread(ref),
-        pidAlive: (pid) => isPidAlive(pid),
-      },
-      threadRef,
-      prompt,
-      opts,
-    );
+    if (opts?.wake?.length) {
+      const sent = await enqueueWake(this.sendHost(), threadRef, opts.wake, { followUp: opts.followUp === 'steer' ? 'steer' : 'queue' });
+      return sent.steerIndex !== null ? this.sendQueuedMessageNow(sent.thread.id, sent.steerIndex) : sent.thread;
+    }
+    const sent = await enqueueThreadSend(this.sendHost(), threadRef, prompt, opts);
     if (sent.shouldSteer && sent.thread.queue.length > 0) {
       return this.sendQueuedMessageNow(sent.thread.id, sent.thread.queue.length - 1);
     }
     return sent.thread;
   }
 
+  private sendHost(): EnqueueSendHost {
+    const { activeTurns, startingTurns, openSteerPrompt, reusedUserPrompt, crashContinued, jobContinueCount, jobContinueNudged, haltDrain } = this;
+    return { activeTurns, startingTurns, openSteerPrompt, reusedUserPrompt, crashContinued, jobContinueCount, jobContinueNudged, haltDrain,
+      emit: (event) => this.emit(event), armDrain: (id) => this.armDrain(id), requireThread: (ref) => this.requireThread(ref), pidAlive: (pid) => isPidAlive(pid) };
+  }
 
   async fanOut(
     threadRefs: string[],
@@ -1246,7 +1242,12 @@ export class Orchestrator {
 
   /** Desktop host: interrupt the live turn and start the front-of-queue prompt. */
   private finishSteer(threadId: string, notifyParent = true): Thread {
+    // A queued wake interrupts only at a safe point (`wake-drain.ts`); `after-turn`: the turn already watches that child.
+    const verdict = wakeSteerGate(threadId, this.activeTurns.has(threadId) || this.startingTurns.has(threadId));
+    if (verdict === 'wait') return this.wakeSteerRetry.hold(threadId, () => this.finishSteer(threadId)), this.requireThread(threadId);
+    this.wakeSteerRetry.clear(threadId);
     claimSteerRequest(threadId);
+    if (verdict === 'after-turn') return this.armDrain(threadId), this.requireThread(threadId);
     this.haltDrain.delete(threadId);
     const current = this.requireThread(threadId);
     const inFlight = this.activeTurns.has(threadId) || this.startingTurns.has(threadId);
@@ -1323,17 +1324,11 @@ export class Orchestrator {
           }
         }
 
-        const shifted = shiftQueuedItem(thread.queue, thread.queueAttachments);
-        if (!shifted) break;
-        updateThread(threadId, {
-          queue: shifted.queue,
-          queueAttachments: shifted.queueAttachments,
-          // Always write the snapshot, including [] for text-only, so
-          // takePending cannot fall back to leftover pending or composer files.
-          pendingTurnAttachments: shifted.attachments,
-        });
-        this.emit({ type: 'queue_changed', threadId, queue: shifted.queue });
-        await this.runTurn(threadId, shifted.prompt);
+        const taken = await takeQueuedPrompt(threadId, { looksLive: (t) => this.threadLooksLive(t), emit: (e) => this.emit(e) });
+        if (!taken) break;
+        // Everything in the wake was already known: no turn for it.
+        if (taken.prompt === null) continue;
+        await this.runTurn(threadId, taken.prompt);
       }
     } finally {
       this.draining.delete(threadId);
@@ -1474,7 +1469,10 @@ export class Orchestrator {
     );
     // Peer notes ride on this reminder; they never start a turn themselves. They are
     // marked delivered once the agent process exists, so a failed spawn keeps them.
-    const peerNotes = peekOrchestratorTurnInbox(thread, (delivered) => this.childWakes.turnStarted(threadId, delivered));
+    const peerNotes = peekOrchestratorTurnInbox(thread, (delivered) => {
+      this.childWakes.turnStarted(threadId, delivered);
+      void pruneWakeForDigest(threadId, delivered, (e) => this.emit(e)).catch(() => undefined);
+    });
     const orchestrationReminder = isOrchestratorThread(thread)
       ? [
           coordinatorTurnReminderFor(thread, (id) => this.getThread(id), peerNotes?.block),

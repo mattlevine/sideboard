@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createEmptyThread } from '../store/thread-store.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import type { MessagePart, Thread } from '../types/thread.js';
@@ -164,7 +164,9 @@ describe('child turn wakes', () => {
     expect(h.wakes.pendingFor(lead.id)).toEqual([]);
   });
 
-  it('holds a completed turn while the orchestrator runs, then wakes only if its turn did not read it', () => {
+  it('queues a completed turn behind a running orchestrator (on disk) instead of holding it in memory', () => {
+    // Whether the orchestrator's turn read it is checked when the wake starts
+    // (Orchestrator.drainQueue → pruneWakeAtStart; child-wake-coalesce.test.ts).
     const lead = orch('Lead');
     const a = worker('alpha', lead);
     const b = worker('bravo', lead);
@@ -173,30 +175,14 @@ describe('child turn wakes', () => {
     h.ended(a.id);
     h.ended(b.id);
     h.fire();
-    expect(h.sends).toHaveLength(0);
-    expect(h.wakes.pendingFor(lead.id)).toEqual([a.id, b.id]);
-    h.running.delete(lead.id);
-    h.tick(1_000);
-    h.put({
-      ...lead,
-      messages: [
-        {
-          role: 'agent',
-          text: 'Alpha is done.',
-          ts: '2026-12-13T10:06:00.000Z',
-          parts: [waitPart(a.id, { result: '{"id":"x","stillRunning":false}', updatedAt: h.now() })],
-        },
-      ],
-    });
-    h.ended(lead.id);
-    h.fire();
+    expect(h.wakes.pendingFor(lead.id)).toEqual([]);
     expect(h.sends).toHaveLength(1);
+    expect(h.sends[0]!.followUp).toBe('queue');
+    expect(h.sends[0]!.prompt).toContain(`sideboard://chat/${a.id}`);
     expect(h.sends[0]!.prompt).toContain(`sideboard://chat/${b.id}`);
-    expect(h.sends[0]!.prompt).not.toContain(`sideboard://chat/${a.id}`);
-    expect(h.sends[0]!.prompt).toContain('finished its turn (completed)');
   });
 
-  it('sends a halt now with the halt follow-up unless the wait loop is on that child, and records it once', () => {
+  it('sends a halt now with the halt follow-up unless the wait loop is on that child, and records it once', async () => {
     const lead = orch('Lead');
     const a = worker('alpha', lead, { status: 'error', lastError: 'exit 1' });
     const b = worker('bravo', lead, { status: 'error', lastError: 'quota' });
@@ -208,10 +194,14 @@ describe('child turn wakes', () => {
     void h.wakes.childHalted(b, lead.id, 'Sideboard: child worktree bravo error before finishing');
     expect(h.recorded).toEqual([]); // the turns are still unwinding
     h.fire();
+    await vi.waitFor(() => expect(h.sends).toHaveLength(2));
+    // bravo's wait loop will show it: folded into the queued wake, no interrupt.
+    // alpha's halt interrupts.
     expect(h.sends).toEqual([
+      { id: lead.id, prompt: 'Sideboard: child worktree bravo error before finishing', followUp: 'queue' },
       { id: lead.id, prompt: 'Sideboard: child worktree alpha error before finishing', followUp: 'steer' },
     ]);
-    expect(h.wakes.pendingFor(lead.id)).toEqual([b.id]);
+    expect(h.wakes.pendingFor(lead.id)).toEqual([]);
     // Each turn's end records its outcome and adds no second wake.
     h.inFlight.clear();
     h.ended(a.id);
@@ -220,7 +210,7 @@ describe('child turn wakes', () => {
       [a.id, 'failed', 'exit 1'],
       [b.id, 'failed', 'quota'],
     ]);
-    expect(h.wakes.pendingFor(lead.id)).toEqual([b.id]);
+    expect(h.wakes.pendingFor(lead.id)).toEqual([]);
   });
 
   it('sends a force-stop notice immediately', () => {

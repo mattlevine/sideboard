@@ -21,6 +21,7 @@ import { readTurnLiveParts } from '../store/turn-live.js';
 import { followUpBehavior, type FollowUpBehavior } from '../store/app-settings.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
 import type { OrchestratorEvent, Thread, ThreadAttachment, ThreadMessage } from '../types/thread.js';
+import { buildQueuedWake, type WakeNotice } from './queued-wake.js';
 
 /** `join` waits behind a running turn. Settings still use `queue` or `steer`. */
 export type SendFollowUp = FollowUpBehavior | 'join';
@@ -356,4 +357,77 @@ export async function enqueueThreadSend(
     return host.requireThread(thread.id);
   });
   return { thread: sent, shouldSteer };
+}
+
+/**
+ * Fold child → parent notices into the parent's one queued wake
+ * (`queued-wake.ts`), or queue a new wake when none is waiting. Never joins
+ * onto another prompt: a wake is its own queue item, so the parent's own
+ * prompt is never rewritten (from an MCP process the parent's live turn is
+ * not visible, and a steer used to glue each notice onto it again). Returns
+ * the wake's queue index when the caller should interrupt the running turn
+ * for it (`followUp: 'steer'` and the parent is busy).
+ */
+export async function enqueueWake(
+  host: EnqueueSendHost,
+  threadRef: string,
+  notices: readonly WakeNotice[],
+  opts: { followUp: 'queue' | 'steer' },
+): Promise<{ thread: Thread; steerIndex: number | null }> {
+  const thread = host.requireThread(threadRef);
+  if (thread.status === 'archived') {
+    throw new Error(`Thread is archived: ${thread.id}`);
+  }
+  let steerIndex: number | null = null;
+  const sent = await withThreadLock(thread.id, async () => {
+    const current = host.requireThread(thread.id);
+    if (current.status === 'archived') {
+      throw new Error(`Thread is archived: ${thread.id}`);
+    }
+    const interrupt = opts.followUp === 'steer';
+    const prev = current.queuedWake ?? null;
+    // The record only counts while its text is still a queued item: once that
+    // item started, or the person edited or removed it, a new wake starts.
+    const at = prev ? current.queue.indexOf(prev.text) : -1;
+    const wake = buildQueuedWake(
+      at >= 0 ? prev : null,
+      notices.map((n) => ({ ...n, interrupt })),
+    );
+    const aligned = alignQueueAttachments(current.queue.length, current.queueAttachments);
+    let queue: string[];
+    let queueAttachments: ThreadAttachment[][];
+    let index: number;
+    if (at >= 0) {
+      queue = current.queue.slice();
+      queue[at] = wake.text;
+      queueAttachments = aligned;
+      index = at;
+    } else {
+      queue = [...current.queue, wake.text];
+      queueAttachments = [...aligned, []];
+      index = queue.length - 1;
+    }
+    clearSendBookkeeping(host, thread.id);
+    const inFlight =
+      host.activeTurns.has(thread.id) ||
+      host.startingTurns.has(thread.id) ||
+      current.status === 'running';
+    const patch: Partial<Thread> = { queue, queueAttachments, queuedWake: wake };
+    if (!inFlight) patch.status = 'queued';
+    const pid = current.agentPid;
+    if (typeof pid === 'number' && pid > 0 && !host.pidAlive(pid)) {
+      patch.agentPid = null;
+    }
+    updateThread(thread.id, patch);
+    host.emit({ type: 'queue_changed', threadId: thread.id, queue });
+    if (!inFlight) {
+      host.emit({ type: 'status_changed', threadId: thread.id, status: 'queued' });
+    }
+    if (interrupt && (inFlight || index > 0)) steerIndex = index;
+    if (thisProcessShouldDrainAgentQueues() && steerIndex === null) {
+      host.armDrain(thread.id);
+    }
+    return host.requireThread(thread.id);
+  });
+  return { thread: sent, steerIndex };
 }

@@ -10,6 +10,7 @@ import type { MessagePart, Thread } from '../types/thread.js';
 import { chatLink, childWorktreeLabel, forgetChildHalt } from './child-halt.js';
 import { reportTargetOf } from './report-target.js';
 import { threadTaskState } from './task-state.js';
+import { buildQueuedWake, type WakeNotice } from './queued-wake.js';
 
 /**
  * Wake an orchestrator when a chat it hears about (`reportTargetOf`) settles a
@@ -21,10 +22,11 @@ import { threadTaskState } from './task-state.js';
  * wake. An orchestrator already watching the child (`wait_for_turn` /
  * `get_turn_result` in flight, or one that returned the finished turn; for a
  * canceled turn, its own stop or archive of that chat) is not woken. A
- * completed or canceled turn never interrupts a running orchestrator: it waits
- * for that turn to end, then wakes only if the turn did not read it. Desktop
- * host only (the process that runs turns); pending wakes are in memory, the
- * events are on disk.
+ * completed or canceled turn never interrupts a running orchestrator: it is
+ * folded into the orchestrator's one queued wake (`queued-wake.ts`, on disk
+ * with its queue), which runs after that turn unless the turn read it first
+ * (checked when the wake starts). Desktop host only (the process that runs
+ * turns); only the coalescing window is in memory.
  */
 
 /** Children settling within this window share one wake. */
@@ -44,6 +46,8 @@ type Entry = {
   viaId?: string;
   /** Halt notices are sent verbatim when they are the only news. */
   notice?: string;
+  /** One line for a folded wake: the turn's last reply line, or its error. */
+  text?: string;
 };
 
 export type Observation = 'in-flight' | 'seen' | 'looping' | null;
@@ -156,7 +160,8 @@ export type ChildTurnWakeHost = {
   turnInFlight(threadId: string): boolean;
   /** Live tool parts of a running turn (empty when not running here). */
   liveParts(threadId: string): MessagePart[];
-  send(threadId: string, prompt: string, opts: { followUp: 'queue' | 'steer' }): Promise<unknown>;
+  /** `prompt` is the wake on its own; `wake` lets the orchestrator fold it into its queued wake. */
+  send(threadId: string, prompt: string, opts: { followUp: 'queue' | 'steer'; wake?: WakeNotice[] }): Promise<unknown>;
   /** Follow-up for halt notices (Settings → Follow-up, default steer). */
   haltFollowUp(): 'queue' | 'steer';
   /** Record a settled turn for the digest; returns its event id. */
@@ -210,6 +215,7 @@ export class ChildTurnWakes {
       at: this.now(),
       eventId,
       viaId: target.via?.id,
+      text: settled.text,
     });
   }
 
@@ -226,6 +232,7 @@ export class ChildTurnWakes {
       outcome,
       at: this.now(),
       notice,
+      text: child.lastError?.trim() ?? '',
       viaId: reportTargetOf(child, this.find)?.via?.id,
       // A crash found by reconcile has no turn ending here: record it now.
       eventId: inFlight
@@ -277,7 +284,11 @@ export class ChildTurnWakes {
     this.timers.set(owner, (this.host.setTimer ?? setTimeout)(fire, ms));
   }
 
-  /** Send what is still news to `owner`, or hold it until the owner's turn ends. */
+  /**
+   * Send what is still news to `owner`. A running owner hears a halt now
+   * (unless its wait loop is on that child); everything else is folded into
+   * its queued wake, which runs after the turn.
+   */
   private flush(owner: string): void {
     const entries = this.pending.get(owner) ?? [];
     this.pending.delete(owner);
@@ -295,26 +306,45 @@ export class ChildTurnWakes {
     for (const e of entries) {
       const seen = observeChild(parts, e.childId, e.at, resolve, { canceled: e.outcome === 'canceled' });
       if (seen === 'in-flight' || seen === 'seen') continue;
-      // A running orchestrator hears a halt now (unless its wait loop is on
-      // that child); any other turn end waits for its turn to end.
       if (!running || (e.notice && seen !== 'looping')) now.push(e);
       else later.push(e);
     }
-    if (later.length) this.pending.set(owner, later);
-    const ready = now.flatMap((e) => {
-      const child = this.host.find(e.childId);
-      return child ? [{ ...e, child, via: e.viaId ? this.host.find(e.viaId) ?? null : null }] : [];
-    });
-    if (ready.length === 0) return;
-    const followUp = ready.some((e) => e.notice) ? this.host.haltFollowUp() : 'queue';
-    void this.host.send(owner, formatChildTurnWake(ready), { followUp }).catch(() => undefined);
+    const ready = (list: Entry[]) =>
+      list.flatMap((e) => {
+        const child = this.host.find(e.childId);
+        return child ? [{ ...e, child, via: e.viaId ? this.host.find(e.viaId) ?? null : null }] : [];
+      });
+    const queued = ready(later);
+    const urgent = ready(now);
+    const notices = (list: ReturnType<typeof ready>): WakeNotice[] =>
+      list.map((e) => ({
+        childId: e.childId,
+        label: e.child.reviewRequestedBy ? `review ${chatLink(e.child)} you requested` : childWorktreeLabel(e.child, e.via),
+        kind: e.outcome,
+        text: e.text ?? '',
+        prompt: formatChildTurnWake([e]),
+        eventId: e.eventId ?? null,
+        at: new Date(e.at).toISOString(),
+      }));
+    const send = (list: ReturnType<typeof ready>, followUp: 'queue' | 'steer') => {
+      const wake = notices(list);
+      return this.host.send(owner, buildQueuedWake(null, wake).text, { followUp, wake });
+    };
+    // In order, so the second folds into the wake the first queued.
+    void (async () => {
+      if (queued.length) await send(queued, 'queue').catch(() => undefined);
+      if (urgent.length) {
+        const followUp = urgent.some((e) => e.notice) ? this.host.haltFollowUp() : 'queue';
+        await send(urgent, followUp).catch(() => undefined);
+      }
+    })();
   }
 }
 
 /** The desktop host's coalescer, bound to its orchestrator. */
 export function createChildTurnWakes(
   orch: {
-    send(threadId: string, prompt: string, opts: { followUp: 'queue' | 'steer' }): Promise<unknown>;
+    send(threadId: string, prompt: string, opts: { followUp: 'queue' | 'steer'; wake?: WakeNotice[] }): Promise<unknown>;
     threadLooksLive(thread: Thread): boolean;
   },
   turnInFlight: (threadId: string) => boolean,
