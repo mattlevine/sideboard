@@ -54,3 +54,43 @@ export async function adoptWithClient(client: CloudClient | null, input: CloudAd
   const outcome = (done.outcome ?? {}) as { reason?: unknown; owner?: unknown };
   return { ok: false, reason: String(outcome.reason ?? done.reason ?? done.view), ...(typeof outcome.owner === 'string' || outcome.owner === null ? { owner: outcome.owner as string | null } : {}) };
 }
+
+/**
+ * What `adopt_chat` needs to know, and nothing else (security review, finding 15): each cloud
+ * chat's workspace id, chat id, owner and turn state, from this Mac's copy of the rows. Ids
+ * and owners are checked against their patterns; an owner of another shape reads `other`.
+ * No title, message or question text.
+ */
+export type CloudChatOwner = { workspaceId: string; chatId: string; owner: string | null; turn: string | null };
+
+const OWNER = /^(connector:[A-Za-z0-9._:-]{1,128}|mac:[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]{1,100}|phone:[A-Za-z0-9_-]{1,100}|desktop:[A-Za-z0-9_-]{1,100})$/;
+const TURN = new Set(['running', 'stopping', 'done', 'failed', 'stopped', 'killed']);
+
+export function cloudChatOwners(client: CloudClient | null): CloudChatOwner[] {
+  const out: CloudChatOwner[] = [];
+  for (const row of Object.values(client?.state.rows ?? {})) {
+    if (!/^ws_[A-Za-z0-9_-]{8,40}$/.test(row.workspaceId) || row.lifecycle === 'archived') continue;
+    for (const chat of Object.values(row.chats)) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId) || chat.archived) continue;
+      const owner = chat.owner === null ? null : OWNER.test(chat.owner) ? chat.owner : 'other';
+      const turn = chat.turn && TURN.has(chat.turn.state) ? chat.turn.state : chat.turn ? 'unknown' : null;
+      out.push({ workspaceId: row.workspaceId, chatId: chat.chatId, owner, turn });
+    }
+  }
+  return out.slice(0, 500);
+}
+
+type Lister = () => CloudChatOwner[];
+let lister: Lister | null = null;
+
+/** The desktop registers its MacCloudAgent's lookup here. */
+export function setCloudChatLister(fn: Lister | null): void {
+  lister = fn;
+}
+
+/** Agent RPC `cloud.chats`. */
+export function listCloudChats(): { ok: true; chats: CloudChatOwner[] } | { ok: false; reason: string } {
+  if (!cloudWorkspacesEnabled()) return { ok: false, reason: 'Cloud workspaces are off. Turn on Settings → Advanced → Cloud workspaces (preview).' };
+  if (!lister) return { ok: false, reason: 'No cloud host on this Mac.' };
+  return { ok: true, chats: lister() };
+}

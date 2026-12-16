@@ -11,6 +11,16 @@ const REVOKE_TEXT = {
 
 const when = (ms: number | null) => (ms ? new Date(ms).toLocaleString() : '—');
 
+/** The connector's state from the host (S3b-c), in plain words; its error as the host gave it. */
+export function runnerText(runner: CloudAssistantsView['runner'] | undefined): string {
+  if (!runner) return 'Waiting for your cloud host';
+  if (runner.state === 'error') return `Not serving: ${runner.error ?? 'the connector stopped'}`;
+  if (runner.state === 'certificate') return 'Getting a certificate…';
+  if (runner.state === 'starting') return 'Starting…';
+  if (runner.state === 'serving') return runner.tunnel === 'connected' || runner.tunnel === null ? 'Serving' : 'Serving, connecting to the edge…';
+  return 'Off';
+}
+
 /**
  * Settings → Cloud → Assistants (docs/system/self-hosted-cloud.md §17.1, S3b). Off by default.
  * Turning it on gives the cloud host its own assistant address (claude.ai, ChatGPT reach your
@@ -27,6 +37,13 @@ export function CloudAssistants() {
   const [copied, setCopied] = useState(false);
   const reload = useCallback(() => void window.sideboard.getCloudAssistants().then(setView), []);
   useEffect(reload, [reload, status?.online, status?.hold]);
+  // While the address is being set up (or failing), look again every 2 s, so its progress and any error show (security review, finding 14).
+  const settling = Boolean(view?.on && (!view.url || (view.runner && view.runner.state !== 'serving')));
+  useEffect(() => {
+    if (!settling) return;
+    const id = window.setInterval(reload, 2000);
+    return () => window.clearInterval(id);
+  }, [settling, reload]);
   if (view === undefined) return null;
   const change = (c: { on?: boolean; projects?: string[]; dailyCreates?: number }) => {
     setBusy(true);
@@ -70,6 +87,10 @@ export function CloudAssistants() {
       {message ? <p className="settings-hint cloud-assistants-error">{message}</p> : null}
       {view.on ? (
         <>
+          <div className="settings-mac-row">
+            <span>Address</span>
+            <span className={`settings-hint${view.runner?.state === 'error' ? ' cloud-assistants-error' : ''}`}>{runnerText(view.runner)}</span>
+          </div>
           <div className="settings-mac-row">
             <span>Connector URL</span>
             {view.url ? (

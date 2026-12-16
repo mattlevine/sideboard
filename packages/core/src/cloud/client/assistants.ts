@@ -147,6 +147,8 @@ export type CloudAssistantsView = {
   dailyCreates: number;
   grants: { id: string; clientName: string; verified: boolean; redirectHost: string; scopes: string[]; projects: string[]; createdAt: number; lastUsedAt: number | null; revokedAt: number | null }[];
   url: string | null;
+  /** The connector child's state on the host, and why it is not serving (S3b-c). */
+  runner?: { state: 'off' | 'starting' | 'certificate' | 'serving' | 'error'; error: string | null; tunnel: string | null } | null;
 };
 
 export async function readAssistants(client: CloudClient | null): Promise<CloudAssistantsView | null> {

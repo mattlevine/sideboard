@@ -195,17 +195,37 @@ export type LockResult = {
   elapsedMs: number;
   /** The host confirmed a Sprites stack: its Sprites credentials end on the Mac (§21.22a). */
   macHalf?: 'sprites';
+  /** S3b (§17.5): when the assistant address's last edge credential runs out (relay); null: none live; absent: unknown. */
+  edgeReachableUntil?: number | null;
+  /** S3b: the host-signed connector result in `lock-confirm`, when the host confirmed. */
+  connector?: { grantsRevoked: number; tunnelClosed: boolean } | null;
 };
 
 /** Shown with a Lock from a device without the Fly login (the phone): the Mac ends the Sprites credentials. */
 export const SPRITES_MAC_HALF_TEXT = 'Sprites tokens end when your Mac next connects.';
 
 export function lockResultText(result: LockResult): string[] {
-  const lines = lockResultLines(result);
-  return result.macHalf === 'sprites' ? [...lines, SPRITES_MAC_HALF_TEXT] : lines;
+  return [...lockCoreText(result), ...(result.macHalf === 'sprites' ? [SPRITES_MAC_HALF_TEXT] : []), ...assistantAddressText(result)];
 }
 
-function lockResultLines(result: LockResult): string[] {
+/**
+ * The third result, the assistant address (§17.5), never merged with the other two: closed only on
+ * the host's signed word; otherwise how long the edge may still route to it (its credential's expiry).
+ */
+function assistantAddressText(result: LockResult): string[] {
+  if (result.connector === undefined && result.edgeReachableUntil === undefined) return [];
+  const revoked = result.connector?.grantsRevoked ?? 0;
+  // No address was live and nothing was revoked: Assistants were not in use, so there is nothing to say.
+  if (result.edgeReachableUntil === null && revoked === 0) return [];
+  if (result.connector?.tunnelClosed) return [`Assistant address closed, confirmed by your cloud host${revoked ? `; ${revoked} assistant ${revoked === 1 ? 'grant' : 'grants'} revoked` : ''}.`];
+  const until = result.edgeReachableUntil;
+  const when = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (typeof until === 'number') return [`Your assistant address can stay reachable until ${when(until)}, when its edge credential runs out.`];
+  if (until === null) return ['Your assistant address has no live edge credential.'];
+  return ['Your assistant address can stay reachable for up to 10 minutes, until its edge credential runs out.'];
+}
+
+function lockCoreText(result: LockResult): string[] {
   const exposed = 'Treat its keys as exposed: revoke them at each vendor first.';
   if (result.relayDisconnect && result.hostConfirmed) {
     return ['Relay disconnected your cloud host.', 'Your cloud host confirmed the lock: machines stopped, vault deleted.'];

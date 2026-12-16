@@ -1,7 +1,5 @@
 import type { CloudClient } from './client/cloud-client.js';
 import {
-  answerConsent,
-  answerWriteAsk,
   openConsentAsks,
   openWriteAsks,
   readAssistants,
@@ -16,9 +14,9 @@ import type { RevokeState } from './client/client-state.js';
 
 /**
  * The owner Mac's side of S3b (docs/system/self-hosted-cloud.md §17): Settings →
- * Cloud → Assistants and the consent, merge and archive rows in Needs you.
- * Every answer is this Mac's signature over the exact card; nothing here
- * decides for the host.
+ * Cloud → Assistants, and the consent, merge and archive rows in Needs you as
+ * information only. Those are signed on the phone (§17.4); the host refuses the
+ * owner Mac's signature on them.
  */
 
 /** Optional: a status from before S3b (or a test fixture) has neither. */
@@ -45,5 +43,3 @@ export async function macRevokeAssistant(client: CloudClient | null, grantId: st
   return (await revokeConnector(client, grantId)).state;
 }
 
-export const macAnswerConsent = (client: CloudClient | null, askId: string, decision: 'allow' | 'deny', code: string | null) => answerConsent(client, askId, decision, code);
-export const macAnswerWriteAsk = (client: CloudClient | null, askId: string, decision: 'allow' | 'deny') => answerWriteAsk(client, askId, decision);

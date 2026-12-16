@@ -48,10 +48,6 @@ export interface RemoteAccountIpc {
   setCloudAssistants(change: { on?: boolean; projects?: string[]; dailyCreates?: number }): Promise<{ ok: boolean; message: string }>;
   /** A `revoke-connector` entry: three states, never merged; "Revoked on your cloud host" only with the host's signed acknowledgement. */
   revokeCloudAssistant(grantId: string): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
-  /** The person picks the browser's code among three, then allows or denies; a wrong pick signs nothing. */
-  answerCloudConsent(askId: string, decision: 'allow' | 'deny', code: string | null): Promise<{ ok: boolean; message: string }>;
-  /** An assistant's merge or archive request, signed over its exact target. */
-  answerCloudWriteAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }>;
   /** Lock my cloud: two results, never merged. */
   lockMyCloud(): Promise<MacCloudStatus['lock']>;
 }

@@ -24,6 +24,7 @@ import { challTestSrvDns, type DnsProvider } from '../src/relay/dns-provider.js'
 import { pushSecrets, resumeSession, lockCloud } from '../src/cloud/client/client-flows.js';
 import { answerConsent, openConsentAsks, revokeConnector, setAssistants } from '../src/cloud/client/assistants.js';
 import type { CloudClient } from '../src/cloud/client/cloud-client.js';
+import { lockResultText } from '../src/cloud/client/client-state.js';
 import { ConnectorRunner, directLauncher } from '../src/cloud/host/connector-launch.js';
 import type { CloudHost } from '../src/cloud/host/cloud-host.js';
 import { startCloudStack, until as untilSync } from '../src/cloud/testing/cloud-stack.js';
@@ -303,8 +304,16 @@ async function main(): Promise<void> {
   const locked = await lockCloud(phone, { hostWaitMs: 5000 });
   // Closed before Lock returns: the host signs "tunnel closed" only after the child exited (no waiting here).
   const closedAtReturn = !edge.tunnelHosts().includes(hostname);
+  const lockText = lockResultText(locked);
+  check('12: Lock reports the assistant address as its own, third result: the host-signed closure, and the relay’s credential expiry', typeof locked.edgeReachableUntil === 'number' && locked.connector?.tunnelClosed === true && /Assistant address closed, confirmed by your cloud host; 1 assistant grant revoked/.test(lockText.join(' ')), {
+    connector: locked.connector,
+    edgeReachableUntil: locked.edgeReachableUntil,
+    text: lockText,
+  });
   check('Lock closes the tunnel before it returns, and the host-confirmed statement says so', locked.hostConfirmed && closedAtReturn && Boolean((phone.lockStatement as { connector?: { tunnelClosed?: boolean } } | null)?.connector?.tunnelClosed), {
     closedAtReturn,
+    third: lockText[lockText.length - 1],
+    edgeReachableUntil: locked.edgeReachableUntil ?? null,
     hostConfirmed: locked.hostConfirmed,
     tunnelClosedInMs: Date.now() - lockAt,
     statement: (phone.lockStatement as { connector?: unknown } | null)?.connector ?? null,

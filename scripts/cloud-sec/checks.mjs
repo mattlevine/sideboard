@@ -53,7 +53,7 @@ const S3B = slice === 's3b' || slice.startsWith('s3b-');
 const s2Also = S2 ? null : flag('--s2');
 const s2Out = flag('--s2-out');
 const files = args.filter((a, i) => !a.startsWith('--') && !['--out', '--slice', '--s2', '--s2-out'].includes(args[i - 1]));
-const targets = files.length > 0 ? files : S3B ? ['src/cloud/s3b-connector.test.ts', 'src/cloud/s3b-shapes.test.ts', 'src/cloud/s3b-runner.test.ts', 'src/cloud/s3b-review.test.ts', 'src/cloud/s3b-phone.test.ts', 'src/cloud/s3b-lead.test.ts', 'src/cloud/e2e/connector-isolation-e2e.test.ts', 'src/cloud/e2e/s3b-edge-result.test.ts', 'src/relay/edge-http-cloud.test.ts'] : S2 || S3 || SP ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
+const targets = files.length > 0 ? files : S3B ? ['src/cloud/s3b-connector.test.ts', 'src/cloud/s3b-shapes.test.ts', 'src/cloud/s3b-runner.test.ts', 'src/cloud/s3b-review.test.ts', 'src/cloud/s3b-phone.test.ts', 'src/cloud/s3b-lead.test.ts', 'src/cloud/s3b-lock-text.test.ts', 'src/cloud/e2e/connector-isolation-e2e.test.ts', 'src/cloud/e2e/s3b-edge-result.test.ts', 'src/relay/edge-http-cloud.test.ts'] : S2 || S3 || SP ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
 
 /** Checks whose full proof needs more than one place; the row passes only with every half. */
 const HALVES = {

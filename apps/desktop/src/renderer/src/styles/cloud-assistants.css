@@ -3,35 +3,6 @@
   align-items: flex-start;
 }
 
-.cloud-consent-label {
-  margin-top: 6px;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-.cloud-consent-codes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 4px 0 8px;
-}
-
-.cloud-consent-code {
-  font-family: var(--mono);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  padding: 6px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-elevated);
-  color: var(--text);
-}
-
-.cloud-consent-code.picked {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
 .cloud-consent-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -86,4 +57,13 @@
 
 .cloud-assistants-error {
   color: var(--text);
+  font-weight: 600;
+}
+
+/* Assistants' consent, merge and archive are answered on the phone (§17.4): the Mac says so in place of buttons. */
+.cloud-on-phone {
+  align-self: center;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
 }

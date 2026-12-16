@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resumeSession } from './client/client-flows.js';
-import { adoptWithClient, parseAdoptInput } from './cloud-adopt.js';
+import { adoptWithClient, cloudChatOwners, parseAdoptInput } from './cloud-adopt.js';
 import { processCloudRows } from './mac-rows.js';
 import { canary, until } from './testing/cloud-stack.js';
 import { call, connectorEnv, mcpClient, signIn, type ConnectorEnv } from './testing/connector-env.js';
@@ -52,8 +52,7 @@ describe('S3b: the Lead learns facts, and adopts by compare-and-set', () => {
     const ws = ((await call(c, 'create_workspace', { project: projects[0]!.id, repo: 'acme/app', title: TITLE })).structuredContent as { id: string }).id;
     await call(c, 'send_to_chat', { workspaceId: ws, text: `${TITLE} please` });
     await call(c, 'wait_for_turn', { workspaceId: ws, timeoutSeconds: 20 });
-    const principal = `connector:${s.grantId}`;
-    await until(() => env!.stack.host.workspace?.rows().find((r) => r.workspaceId === ws)?.chats.main?.owner === principal, 5000, 'owned by the grant');
+    await until(() => env!.stack.host.workspace?.rows().find((r) => r.workspaceId === ws)?.chats.main?.owner?.startsWith('connector:') === true, 5000, 'owned by the grant');
 
     // The Mac comes back: its Lead's next digest has the facts, with the origin as an enum and no title.
     const theLead = lead();
@@ -68,10 +67,14 @@ describe('S3b: the Lead learns facts, and adopts by compare-and-set', () => {
     expect(block).not.toContain(TITLE);
     expect(block).not.toMatch(/Test assistant/);
 
-    // adopt_chat: from the grant, once; a second adopt that still expects the grant is stale and refused.
-    const first = await adoptWithClient(env.mac, { workspaceId: ws, chatId: 'main', expectedOwner: principal, lead: theLead.id });
+    // adopt_chat, as a Lead does it: list_cloud_chats gives the owner (no grant id from the fixture), then the compare-and-set.
+    const seen = cloudChatOwners(env.mac).find((c) => c.workspaceId === ws && c.chatId === 'main');
+    expect(seen?.owner).toMatch(/^connector:/);
+    expect(JSON.stringify(cloudChatOwners(env.mac))).not.toContain(TITLE);
+    const first = await adoptWithClient(env.mac, { workspaceId: ws, chatId: 'main', expectedOwner: seen!.owner, lead: theLead.id });
     expect(first).toMatchObject({ ok: true, owner: `mac:${env.mac.device.publicKey}/${theLead.id}` });
-    const stale = await adoptWithClient(env.mac, { workspaceId: ws, chatId: 'main', expectedOwner: principal, lead: 'another-lead' });
+    // A second Lead that read the owner before the first adopted is stale and refused.
+    const stale = await adoptWithClient(env.mac, { workspaceId: ws, chatId: 'main', expectedOwner: seen!.owner, lead: 'another-lead' });
     expect(stale).toMatchObject({ ok: false, reason: 'owner changed' });
     // Another Lead's chat is never taken.
     expect(parseAdoptInput({ workspaceId: ws, chatId: 'main', expectedOwner: first.ok ? first.owner : '', lead: 'x' })).toMatch(/belongs to a Lead/);

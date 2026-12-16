@@ -1,4 +1,4 @@
-import { adoptCloudChat } from '../cloud/cloud-adopt.js';
+import { adoptCloudChat, listCloudChats } from '../cloud/cloud-adopt.js';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import {
@@ -286,5 +286,6 @@ export function createAgentRpcDispatcher(): Record<string, AgentRpcHandler> {
     'cloud.createWorkspace': (params) => createWorkspaceInCloud(params),
     // S3b (§17.3): the Lead's adopt_chat, a compare-and-set on the cloud workspace host.
     'cloud.adoptChat': (params) => adoptCloudChat(params),
+    'cloud.chats': async () => listCloudChats(),
   };
 }

@@ -12,6 +12,25 @@ import type { CloudAdoptResult } from '../cloud/cloud-adopt.js';
  */
 export function registerAdoptChatTool(server: McpServer, callerOrchestratorId: () => string | null | undefined): void {
   server.tool(
+    'list_cloud_chats',
+    'Cloud workspace chats and who owns each: an assistant ("connector:<grant>"), a Lead ("mac:…"), the person ("phone:…", "desktop:…"), or null. Ids, owners and turn states only. Use it to pick expectedOwner for adopt_chat.',
+    {},
+    async () => {
+      let client: AgentRpcClient;
+      try {
+        client = new AgentRpcClient();
+      } catch {
+        return { content: [{ type: 'text' as const, text: 'Sideboard desktop is not running; it holds the connection to your cloud host.' }], isError: true };
+      }
+      try {
+        const result = (await client.call('cloud.chats', {})) as { ok: true; chats: unknown[] } | { ok: false; reason: string };
+        return result.ok ? { content: [{ type: 'text' as const, text: JSON.stringify({ chats: result.chats }) }] } : { content: [{ type: 'text' as const, text: result.reason }], isError: true };
+      } finally {
+        client.close?.();
+      }
+    },
+  );
+  server.tool(
     'adopt_chat',
     'Take over a cloud workspace chat (owner becomes this orchestrator). Pass the owner you last saw as expectedOwner: an assistant’s "connector:<grant>", or null for an unowned chat. Refused if it changed since, or if another Lead owns it.',
     {

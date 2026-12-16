@@ -217,10 +217,22 @@ export async function lockCloud(client: CloudClient, opts: { hostWaitMs?: number
   } catch {
     // Not confirmed in time: reported as such.
   }
-  const relayDisconnect = await client.forget(entry.id);
-  const confirmed = client.lockStatement as { kind?: string; lockIds?: string[]; macHalf?: string } | null;
+  const forgotten = await client.forget(entry.id);
+  const relayDisconnect = forgotten !== null;
+  const confirmed = client.lockStatement as { kind?: string; lockIds?: string[]; macHalf?: string; connector?: { grantsRevoked?: unknown; tunnelClosed?: unknown } } | null;
   const hostConfirmed = confirmed?.kind === 'lock-confirm' && Array.isArray(confirmed.lockIds) && confirmed.lockIds.includes(entry.id);
-  const result: LockResult = { relayDisconnect, hostConfirmed, elapsedMs: client.now() - started, ...(hostConfirmed && confirmed?.macHalf === 'sprites' ? { macHalf: 'sprites' as const } : {}) };
+  // S3b (§17.5): the assistant address, the third result: the host's signed connector result and the relay's credential expiry.
+  const c = hostConfirmed ? confirmed?.connector : undefined;
+  const until = forgotten?.edgeReachableUntil;
+  const edgeReachableUntil = typeof until === 'number' && Number.isFinite(until) ? until : until === null ? null : undefined;
+  const connector = c && typeof c.grantsRevoked === 'number' && typeof c.tunnelClosed === 'boolean' ? { grantsRevoked: c.grantsRevoked, tunnelClosed: c.tunnelClosed } : null;
+  const result: LockResult = {
+    relayDisconnect,
+    hostConfirmed,
+    elapsedMs: client.now() - started,
+    ...(hostConfirmed && confirmed?.macHalf === 'sprites' ? { macHalf: 'sprites' as const } : {}),
+    ...(connector || edgeReachableUntil !== undefined ? { connector, ...(edgeReachableUntil !== undefined ? { edgeReachableUntil } : {}) } : {}),
+  };
   client.state.localAudit.push({ time: client.now(), event: 'lock', data: { ...result, lockId: entry.id } });
   if (relayDisconnect) client.state.relayAcked = [...new Set([...client.state.relayAcked, entry.id])];
   return result;
