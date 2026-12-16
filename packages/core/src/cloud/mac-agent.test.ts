@@ -83,6 +83,20 @@ describe('the desktop client role (MacCloudAgent)', () => {
     expect(s.host.state.revoked).toContain(`${candidate.id}@1`);
   });
 
+  it('never syncs a revoked key back: a replacement added locally waits for a new approval (third review of #626)', async () => {
+    const leaked = canary();
+    saveEnvironmentPatch({ GH_TOKEN: leaked });
+    const s = await setup();
+    const candidate = agent!.candidates().find((c) => c.key === 'GH_TOKEN')!;
+    expect((await agent!.approve([candidate.id], [candidate.id])).ok).toBe(true);
+    expect(await agent!.revoke(candidate.id, 1)).toBe('revoked-on-host');
+    const replacement = canary();
+    saveEnvironmentPatch({ GH_TOKEN: replacement });
+    expect(await agent!.syncSecrets()).toEqual([]);
+    expect(JSON.stringify(s.host.store.vault())).not.toContain(replacement);
+    expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, version: 1, revoke: 'revoked-on-host' }]);
+  });
+
   it('keeps Approve off when the relay key does not match the exec key (check 1, desktop half)', async () => {
     const s = await setup(generateSigningKeyPair().publicKey);
     const status = agent!.status();

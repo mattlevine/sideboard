@@ -1,4 +1,5 @@
-import type { MacCloudStatus } from '@sideboard-ai/core';
+import { useSyncExternalStore } from 'react';
+import type { CloudNotice, MacCloudStatus } from '@sideboard-ai/core';
 import { ipcSnapshotStore } from './ipc-snapshot-store';
 
 /**
@@ -21,6 +22,49 @@ export function cloudNeedsYou(status: MacCloudStatus | null): boolean {
   return status?.view.kind === 'approve' || status?.view.kind === 'mismatch' || (status?.asks?.length ?? 0) > 0;
 }
 
+/** Notices this Mac dismissed (the host keeps them): one store, so Needs you and the notices row agree. */
+const DISMISSED_KEY = 'sideboard.cloud.dismissedNotices';
+let dismissed: readonly string[] = readDismissed();
+const dismissedListeners = new Set<() => void>();
+
+function readDismissed(): string[] {
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(DISMISSED_KEY) ?? '[]') as unknown;
+    return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function useDismissedNotices(): readonly string[] {
+  return useSyncExternalStore((fn) => (dismissedListeners.add(fn), () => void dismissedListeners.delete(fn)), () => dismissed, () => dismissed);
+}
+
+/** Hide one notice on this Mac. Only ids the host still lists are kept, so the list does not grow forever. */
+export function dismissNotice(askId: string, live: readonly CloudNotice[]): void {
+  dismissed = [...dismissed.filter((id) => live.some((n) => n.askId === id)), askId];
+  globalThis.localStorage?.setItem(DISMISSED_KEY, JSON.stringify(dismissed));
+  for (const fn of dismissedListeners) fn();
+}
+
+/** Tests: start from what localStorage holds. */
+export function reloadDismissedNotices(): void {
+  dismissed = readDismissed();
+}
+
+export function visibleNotices(notices: readonly CloudNotice[], hidden: readonly string[]): CloudNotice[] {
+  return notices.filter((n) => !hidden.includes(n.askId));
+}
+
+/**
+ * The cloud section has something to show in Needs you: something that needs this person,
+ * or a notice not dismissed here (information, so it does not count in the badge). Shared
+ * by every cloud card kind, so none hides behind "Nothing needs you".
+ */
+export function cloudHasRows(status: MacCloudStatus | null, hidden: readonly string[] = []): boolean {
+  return cloudNeedsYou(status) || visibleNotices(status?.notices ?? [], hidden).length > 0;
+}
+
 type CloudBoardRow = { asks: Record<string, { resolvedBy: string | null }> };
 
 /** Open questions from cloud workspaces: each one needs this person, so the board is not empty while one waits. */
@@ -28,7 +72,7 @@ export function openCloudQuestions(rows: readonly CloudBoardRow[]): number {
   return rows.reduce((n, r) => n + Object.values(r.asks).filter((a) => !a.resolvedBy).length, 0);
 }
 
-/** The board's "Nothing needs you": no chat, review, connector or sign-in waits, the cloud host needs nothing, and no cloud question is open. */
+/** The board's "Nothing needs you": no chat, review, connector or sign-in waits, the cloud section has nothing to show, and no cloud question is open. */
 export function needsYouSettledEmpty(input: {
   reviewsReady: boolean;
   reviewsError: unknown;
@@ -38,7 +82,9 @@ export function needsYouSettledEmpty(input: {
   mcpSignIns: number;
   cloud: MacCloudStatus | null;
   cloudRows: readonly CloudBoardRow[];
+  /** Notices dismissed on this Mac (useDismissedNotices). */
+  dismissedNotices?: readonly string[];
 }): boolean {
-  const { reviewsReady, reviewsError, rows, reviews, connectorPending, mcpSignIns, cloud, cloudRows } = input;
-  return reviewsReady && !reviewsError && rows === 0 && reviews === 0 && connectorPending === 0 && mcpSignIns === 0 && !cloudNeedsYou(cloud) && openCloudQuestions(cloudRows) === 0;
+  const { reviewsReady, reviewsError, rows, reviews, connectorPending, mcpSignIns, cloud, cloudRows, dismissedNotices } = input;
+  return reviewsReady && !reviewsError && rows === 0 && reviews === 0 && connectorPending === 0 && mcpSignIns === 0 && !cloudHasRows(cloud, dismissedNotices) && openCloudQuestions(cloudRows) === 0;
 }

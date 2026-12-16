@@ -57,6 +57,7 @@ Settings → Advanced → **Cloud workspaces (preview)**. It is off by default. 
 7. **Know what stays in sync.** An approved key follows Settings → Environment: when you change its value here, the next sync updates the Connector in place or pushes a new vault version, without asking again.
    - **Keeping the keys here** means local agents get them too (above).
    - **Deleting them here** keeps the cloud's copies, still listed under Settings → Remote → Cloud, where Revoke works. But a key with the same name added here later, even a different one, goes to the cloud at the next sync without asking ([#629](https://github.com/mattlevine/sideboard/issues/629)). Delete one only if you won't reuse that name for another key, or revoke the cloud copy first.
+   - **Revoking** a key under Settings → Remote → Cloud ends it in the cloud for good. A new value you add here under the same name, such as the replacement for a leaked token, stays on this Mac.
 
 `sideboard cloud status` shows health, the code, the relay state and any problem.
 

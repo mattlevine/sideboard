@@ -10,7 +10,7 @@ import { useConnectorPending } from '../lib/connector-status';
 import { NeedsYouConnectors } from './AssistantsSettings';
 import { NeedsYouCloud } from './NeedsYouCloud';
 import { NeedsYouCloudRows, useCloudRows } from './NeedsYouCloudRows';
-import { needsYouSettledEmpty, useCloudStatus } from '../lib/cloud-status';
+import { needsYouSettledEmpty, useCloudStatus, useDismissedNotices } from '../lib/cloud-status';
 import { NeedsYouMcpSignIns } from './McpServersSettings';
 import { useMcpSignInsNeeded } from '../lib/mcp-servers-status';
 import { pullNeedsYouReviews, type NeedsYouReviewItem } from '../lib/needs-you-reviews';
@@ -173,7 +173,7 @@ export function NeedsYouList({
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   });
-  const settledEmpty = needsYouSettledEmpty({ reviewsReady, reviewsError, rows: rows.length, reviews: reviews.length, connectorPending: connectorPending.length, mcpSignIns: mcpSignIns.length, cloud, cloudRows: cloudRows.rows });
+  const settledEmpty = needsYouSettledEmpty({ reviewsReady, reviewsError, rows: rows.length, reviews: reviews.length, connectorPending: connectorPending.length, mcpSignIns: mcpSignIns.length, cloud, cloudRows: cloudRows.rows, dismissedNotices: useDismissedNotices() });
 
   async function openReview(pr: NeedsYouReviewPr) {
     if (busyUrl) return;

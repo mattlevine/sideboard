@@ -10,8 +10,8 @@ import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
 import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
-import { raiseCard } from './host-journal-ops.js';
-import { liftBudgetIfUnder, meterCost } from './pool-cost.js';
+import { openCards, raiseCard } from './host-journal-ops.js';
+import { closeLastMonthNotices, liftBudgetIfUnder, meterCost } from './pool-cost.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
@@ -177,8 +177,8 @@ export class WorkspacePoolManager {
 
   private refuse(cap: string, data: Record<string, string | number | boolean | null>, title: string): { ok: false; reason: string } {
     this.host.audit('cap-refused', { cap, ...data });
-    const askId = `cap-${cap}-${toB64url(randomBytes(6))}`;
-    raiseCard(this.host, { askId, kind: 'notice', fields: { title, cap, ...data } });
+    const askId = `cap-${cap}-${toB64url(randomBytes(6))}`; // one open card per cap, not one per refusal
+    if (!Object.values(openCards(this.host)).some((c) => c.kind === 'notice' && c.fields.cap === cap)) raiseCard(this.host, { askId, kind: 'notice', fields: { title, cap, ...data } });
     return { ok: false, reason: title };
   }
 
@@ -380,6 +380,7 @@ export class WorkspacePoolManager {
   async meter(): Promise<void> {
     const now = this.now();
     const since = monthStart(now);
+    closeLastMonthNotices(this.host, since);
     const unreconciled = new Set<string>();
     const checkpoints = usageCheckpoints(this.host.ledger);
     for (const row of this.host.machines.all()) {

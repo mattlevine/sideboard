@@ -1,4 +1,5 @@
-import { raiseCard, resolveCard } from './host-journal-ops.js';
+import type { CloudHost } from './cloud-host.js';
+import { openCards, raiseCard, resolveCard } from './host-journal-ops.js';
 import type { WorkspacePoolManager } from './host-pool.js';
 
 /**
@@ -56,4 +57,15 @@ export function liftBudgetIfUnder(pool: WorkspacePoolManager, since: number, hou
   resolveCard(pool.host, `budget-100-${since}`, 'budget-raised');
   resolveCard(pool.host, `spend-100-${since}`, 'budget-raised');
   pool.host.audit('budget-lifted', { minutes: Math.round(hours * 60), cents: Math.round(pool.centsThisMonth) });
+}
+
+/**
+ * The month turned: last month's budget notices (`spend-*`, `budget-*`, keyed by the
+ * month's start) are history, so they close instead of staying in Needs you.
+ */
+export function closeLastMonthNotices(host: CloudHost, since: number): void {
+  for (const askId of Object.keys(openCards(host))) {
+    const m = /^(?:spend|budget)-(?:80|100)-(\d+)$/.exec(askId);
+    if (m && Number(m[1]) !== since) resolveCard(host, askId, 'month-ended');
+  }
 }
