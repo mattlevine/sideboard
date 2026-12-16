@@ -39,7 +39,7 @@ export type SyncEvent = {
        * a reply or a question's text.
        */
       kind: 'cloud';
-      fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person';
+      fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person' | 'started by an assistant';
     }
 );
 

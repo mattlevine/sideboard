@@ -3,12 +3,14 @@ import type { CloudStackView, MacCloudStatus } from '@sideboard-ai/core';
 import { useCloudStatus } from '../lib/cloud-status';
 import { CloudMcpPolicy } from './CloudMcpPolicy';
 import { CLOUD_PREVIEW_DOCS } from './CloudPreviewSetting';
+import { CloudAssistants } from './CloudAssistants';
 
 /**
  * Settings → Cloud, read-only (docs/system/self-hosted-cloud.md §9.4, S1c).
  * Shown only while Settings → Advanced → Cloud workspaces (preview) is on. Changes go
  * through `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
- * Below it, the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable.
+ * Below it, the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
+ * Assistants (CloudAssistants, S3b).
  */
 /**
  * Health says only what is true now: an approval is asked for only while one is pending
@@ -31,16 +33,18 @@ export function CloudSettings() {
   if (stack === undefined) return null;
   if (stack === null) {
     return (
-      <div className="settings-section settings-section-card">
-        <div className="settings-section-title">My cloud</div>
-        <p className="settings-hint">
-          No cloud host yet. In a terminal, run <code>sideboard cloud init</code>, then <code>sideboard cloud deploy --workspaces</code>, and approve it in
-          Needs you.{' '}
-          <button type="button" className="settings-link" onClick={() => void window.sideboard.openExternal(CLOUD_PREVIEW_DOCS)}>
-            Try the cloud preview
-          </button>{' '}
-          has the steps.
-        </p>
+      <div className="settings-body">
+        <div className="settings-section settings-section-card">
+          <div className="settings-section-title">My cloud</div>
+          <p className="settings-hint">
+            No cloud host yet. In a terminal, run <code>sideboard cloud init</code>, then <code>sideboard cloud deploy --workspaces</code>, and approve it in
+            Needs you.{' '}
+            <button type="button" className="settings-link" onClick={() => void window.sideboard.openExternal(CLOUD_PREVIEW_DOCS)}>
+              Try the cloud preview
+            </button>{' '}
+            has the steps.
+          </p>
+        </div>
       </div>
     );
   }
@@ -60,8 +64,9 @@ export function CloudSettings() {
         : `${stack.limits.maxRunning} running · ${stack.limits.maxMachines} machines · ${stack.limits.maxMachineHours} machine-hours a month`,
     ],
   ];
+  // A scrolling body like every other pane: with Assistants (S3b) the cards outgrow the window.
   return (
-    <>
+    <div className="settings-body">
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">My cloud</div>
         <p className="settings-hint">Your own cloud host on Fly. Change it with sideboard cloud in a terminal.</p>
@@ -75,6 +80,7 @@ export function CloudSettings() {
         </div>
       </div>
       {stack.approved ? <CloudMcpPolicy /> : null}
-    </>
+      {stack.approved ? <CloudAssistants /> : null}
+    </div>
   );
 }

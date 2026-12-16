@@ -1,0 +1,89 @@
+/* Assistants on the cloud host (S3b): Settings → Cloud → Assistants, and the consent row in Needs you. */
+.cloud-consent {
+  align-items: flex-start;
+}
+
+.cloud-consent-label {
+  margin-top: 6px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.cloud-consent-codes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.cloud-consent-code {
+  font-family: var(--mono);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  padding: 6px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
+.cloud-consent-code.picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.cloud-consent-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.cloud-consent-facts dt {
+  color: var(--text-secondary);
+}
+
+.cloud-consent-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cloud-assistants-subtitle {
+  margin-top: 12px;
+  font-weight: 600;
+  font-size: var(--text-sm);
+}
+
+.cloud-assistants-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cloud-assistants-projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 6px;
+}
+
+.cloud-assistants-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cloud-assistants-limit {
+  width: 72px;
+}
+
+.cloud-assistants-meta {
+  display: block;
+}
+
+.cloud-assistants-error {
+  color: var(--text);
+}

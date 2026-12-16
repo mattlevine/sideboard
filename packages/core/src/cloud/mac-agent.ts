@@ -1,4 +1,7 @@
 import { listEnvKeys } from '../store/env-vars.js';
+import { adoptWithClient, type CloudAdoptInput } from './cloud-adopt.js';
+import { assistantsStatus, macAnswerConsent, macAnswerWriteAsk, macAssistants, macRevokeAssistant, macSetAssistants, type MacAssistantsStatus } from './mac-assistants.js';
+import type { AssistantsChange } from './client/assistants.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { cloudWorkspacesEnabled } from './cloud-create.js';
 import { boardRows, processCloudRows } from './mac-rows.js';
@@ -54,7 +57,7 @@ export type MacCloudStatus = {
   /** For Needs you: open `mcp-write` asks from cloud workspaces (S3), and the host's notices (budgets, caps). */
   asks: CloudMcpAsk[];
   notices: CloudNotice[];
-};
+} & MacAssistantsStatus;
 
 /** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
 const WATCH_MS = 1000;
@@ -115,12 +118,24 @@ export class MacCloudAgent {
       error: this.error,
       lock: this.lock,
       ...openCloudCards(c),
+      // S3b: assistants' consent, merge and archive cards, answered with this Mac's key.
+      ...assistantsStatus(c),
     };
   }
 
   /** Settings → Cloud (S3, preview only): the MCP policy, and one change to it. */
   mcpPolicy = () => readCloudMcpPolicy(this.client);
   setMcpPolicy = (change: CloudMcpPolicyChange, confirmed?: PolicyConfirmation | null) => changeCloudMcpPolicy(this.client, change, confirmed);
+
+  /** S3b, Settings → Cloud → Assistants, and the person's answers to assistants' cards (mac-assistants.ts). */
+  assistants = () => macAssistants(this.client);
+  setAssistants = (change: AssistantsChange) => macSetAssistants(this.client, change).finally(() => this.changed());
+  revokeAssistant = (grantId: string) => macRevokeAssistant(this.client, grantId);
+  answerConsent = (askId: string, decision: 'allow' | 'deny', code: string | null) => macAnswerConsent(this.client, askId, decision, code).finally(() => this.changed());
+  answerWriteAsk = (askId: string, decision: 'allow' | 'deny') => macAnswerWriteAsk(this.client, askId, decision).finally(() => this.changed());
+
+  /** S3b (§17.3): the Lead's adopt_chat, a compare-and-set on the workspace host (cloud-adopt.ts). */
+  adoptChat = (input: CloudAdoptInput) => adoptWithClient(this.client, input);
 
   /** The person's Allow or Deny for an `mcp-write` ask, signed with this Mac's key (§4). */
   async answerAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {

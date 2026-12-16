@@ -71,7 +71,12 @@ export async function answerMcpAsk(client: CloudClient | null, askId: string, de
   }
 }
 
-const key = (asks: CloudMcpAsk[]) => asks.map((a) => a.askId).join(',');
+/** Every open card of this boot a person answers here (S3's mcp-write, S3b's consent, merge and archive). */
+const key = (client: CloudClient) =>
+  client.state.cards
+    .filter((c) => !c.resolvedBy && c.boot === client.boot && ['mcp-write', 'connector-consent', 'merge', 'archive'].includes(c.kind))
+    .map((c) => c.askId)
+    .join(',');
 
 /** Catches up on the journal while a session is open, and reports when the open asks change. */
 export class McpAskWatcher {
@@ -107,7 +112,7 @@ export class McpAskWatcher {
     } finally {
       this.busy = false;
     }
-    const now = key(openMcpAsks(client));
+    const now = key(client);
     if (now !== this.last) {
       this.last = now;
       this.onChange();

@@ -22,7 +22,7 @@ import { SIDEBOARD_TOOL_ANNOTATIONS } from './tool-annotations.js';
  * external profile must not change them.
  */
 const ORCHESTRATION_TOOLS = [
-  'add_project', 'add_stack_layer', 'archive_chat', 'archive_workspace', 'ask_git', 'ask_user',
+  'add_project', 'add_stack_layer', 'adopt_chat', 'archive_chat', 'archive_workspace', 'ask_git', 'ask_user',
   'clear_dependency', 'computer_use', 'create_follow_up', 'create_orchestrator', 'create_pr_stack',
   'create_schedule', 'create_workspace', 'delete_env', 'delete_follow_up', 'delete_schedule',
   'execute_plan', 'fanout', 'fork_chat', 'fork_workspace', 'get_chat', 'get_diff', 'get_pr_checks',

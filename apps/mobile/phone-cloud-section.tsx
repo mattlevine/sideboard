@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { WAITING_FOR_APPROVAL_TEXT } from '../../packages/core/src/cloud/client/approval-view';
-import { hydratePhoneCloud, listPhoneCloud, lockFromPhone, openPhoneCloud, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeFromPhone, type PhoneCloudRow } from './phone-cloud';
+import { hydratePhoneCloud, listPhoneCloud, lockFromPhone, openPhoneCloud, phoneAssistants, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeAssistantFromPhone, revokeFromPhone, type PhoneCloudRow } from './phone-cloud';
 import { PhoneCloudAsks } from './phone-cloud-asks-view';
 import { styles } from './styles';
 
@@ -21,6 +21,8 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
   const [asked, setAsked] = useState(false);
   const [secrets, setSecrets] = useState<{ id: string; name: string; version: number }[]>([]);
   const [revokes, setRevokes] = useState<Record<string, string>>({});
+  // S3b: assistants connected to the cloud host, with Revoke (a revoke-connector entry).
+  const [assistants, setAssistants] = useState<{ id: string; clientName: string; redirectHost: string; revokedAt: number | null }[]>([]);
   const tokens = sessionTokens.join(',');
   useEffect(() => {
     let live = true;
@@ -36,6 +38,7 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
         // An added phone keeps a session here, so it attests a restarted host and can revoke.
         if (next.some((r) => r.ownerBound && r.deviceId === phoneCloudEnrolledFor())) {
           void openPhoneCloud(relayUrl, sessionTokens).then((list) => live && setSecrets(list), () => undefined);
+          void phoneAssistants(relayUrl, sessionTokens).then((view) => live && setAssistants(view?.grants ?? []), () => undefined);
         }
       });
     // The session stays open for the mcp-write asks feed (phone-cloud-asks-view.tsx), which closes it in the background.
@@ -122,6 +125,31 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
                     text: 'Revoke',
                     style: 'destructive',
                     onPress: () => void revokeFromPhone(relayUrl, sessionTokens, s.id, s.version).then((text) => setRevokes((prev) => ({ ...prev, [s.id]: text }))),
+                  },
+                ])
+              }
+            >
+              <Text style={styles.hint}>Revoke</Text>
+            </Pressable>
+          )}
+        </View>
+      ))}
+      {assistants.map((g) => (
+        <View key={g.id} style={styles.row}>
+          <View style={styles.rowMain}>
+            <Text style={styles.rowTitle}>Assistant “{g.clientName}” (self-reported)</Text>
+            <Text style={styles.hint}>{revokes[g.id] ?? (g.revokedAt ? 'Revoked' : `Returns to ${g.redirectHost}`)}</Text>
+          </View>
+          {revokes[g.id] || g.revokedAt ? null : (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                Alert.alert(`Revoke “${g.clientName}”?`, 'It loses access to your cloud workspaces at once.', [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Revoke',
+                    style: 'destructive',
+                    onPress: () => void revokeAssistantFromPhone(relayUrl, sessionTokens, g.id).then((text) => setRevokes((prev) => ({ ...prev, [g.id]: text }))),
                   },
                 ])
               }

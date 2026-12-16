@@ -1,5 +1,5 @@
 import { ipcMain, Notification, shell, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudChatAdopter, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -31,6 +31,8 @@ function start(getWindow: () => BrowserWindow | null): void {
   setPhoneCloudEnroller((publicKey, label) => agent!.enrollPhone(publicKey, label));
   // Where: Cloud and the Lead's create_workspace host:"cloud" both end here (§9.4).
   setCloudWorkspaceCreator((spec, opts) => agent!.createWorkspace(spec, opts));
+  // S3b (§17.3): the Lead's adopt_chat ends here too.
+  setCloudChatAdopter((input) => agent!.adoptChat(input));
   void agent.start();
 }
 
@@ -47,6 +49,24 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
       ? agent.answerAsk(String(askId), decision)
       : { ok: false, message: 'No cloud host on this Mac.' },
   );
+  // S3b: Settings → Cloud → Assistants and the assistants' cards in Needs you.
+  const decision = (d: unknown): 'allow' | 'deny' | null => (d === 'allow' || d === 'deny' ? d : null);
+  const none = { ok: false, message: 'No cloud host on this Mac.' };
+  ipcMain.handle('getCloudAssistants', () => (agent ? agent.assistants() : null));
+  ipcMain.handle('setCloudAssistants', (_e, change: unknown) => {
+    const c = (change ?? {}) as Record<string, unknown>;
+    const clean = {
+      ...(typeof c.on === 'boolean' ? { on: c.on } : {}),
+      ...(Array.isArray(c.projects) ? { projects: strings(c.projects) } : {}),
+      ...(typeof c.dailyCreates === 'number' ? { dailyCreates: c.dailyCreates } : {}),
+    };
+    return agent ? agent.setAssistants(clean) : none;
+  });
+  ipcMain.handle('revokeCloudAssistant', (_e, grantId: unknown) => (agent ? agent.revokeAssistant(String(grantId)) : 'not-recorded'));
+  ipcMain.handle('answerCloudConsent', (_e, askId: unknown, d: unknown, code: unknown) =>
+    agent && decision(d) ? agent.answerConsent(String(askId), decision(d)!, typeof code === 'string' ? code : null) : none,
+  );
+  ipcMain.handle('answerCloudWriteAsk', (_e, askId: unknown, d: unknown) => (agent && decision(d) ? agent.answerWriteAsk(String(askId), decision(d)!) : none));
   ipcMain.handle('getCloudMcpPolicy', () => (agent ? agent.mcpPolicy().catch(() => null) : null));
   // The agent checks `confirmed` against the host's current policy; a call without it is refused, never applied.
   ipcMain.handle('setCloudMcpPolicy', (_e, change: unknown, confirmed: unknown) =>

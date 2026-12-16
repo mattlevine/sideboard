@@ -1743,6 +1743,16 @@ Checklist (run on the local edge end-to-end test: `scripts/mcp-edge-local-e2e.sh
     - `src/cloud/e2e/connector-isolation-e2e.test.ts` runs the real image with the real launcher, as Docker on Linux, and inspects the child from outside: environment, descriptors, uid and capabilities, canaries on `/data`, a listening `/.fly/api`, mounts, `/dev`, and sudo's limits (check 5).
     - `scripts/mcp-edge-local-e2e.sh --cloud` (Pebble, challtestsrv, a real edge and relay, the cloud host, the child process, a phone client, the MCP SDK client and the MCP Inspector) covers checks 1, 3, 7, 8, 10 and 13 through the edge, and Lock's tunnel close.
     - CI's `cloud-sec` job runs both, and `checks.mjs --slice s3b-c` reads the e2e's `result.json` (`s3b-edge-result.test.ts`).
+- **Desktop, phone, `adopt_chat` and the Lead's facts (S3b-d).**
+  - **Settings → Cloud → Assistants** (`CloudAssistants.tsx`, behind the preview switch like the rest of Settings → Cloud): on or off (off by default; a refusal shows its reason), the connector URL with Copy, the projects a consent proposes, the daily create limit, and the connected assistants with Revoke. The revoke shows the three states of §2.7. Settings → Cloud now scrolls like every other pane (`settings-body`); it did not before.
+  - **Needs you, on the Mac** (`NeedsYouCloudAssistants.tsx`). A consent row:
+    - the person picks one of three codes, and Allow stays disabled until one is picked;
+    - "Returns to", "Identified by" and "Calls itself … (self-reported)" are separate lines, with the access and the projects.
+
+    Merge and archive requests are rows signed over their exact target.
+  - **The phone** (`phone-cloud-asks.ts` and its view): the same consent and write rows in Needs you, and the assistants with Revoke in its cloud section (`revokeAssistantFromPhone`). The client library (`client/assistants.ts`) is shared: `openWriteAsks` and `answerWriteAsk` join the consent helpers. The asks watcher now notices any open card the person answers (mcp-write, consent, merge, archive). The phone app's own feed is tested against a real relay and host (`s3b-phone.test.ts`); the native rows need the simulator.
+  - **`adopt_chat`** (orchestration profile only, never the assistants' profile): the agent-RPC method `cloud.adoptChat`, then the Mac's cloud client, then the workspace host's `adopt`, a compare-and-set. The new owner is `mac:<this Mac's cloud key>/<lead chat id>`. A stale `expectedOwner` is refused ("owner changed"), and another Lead's chat (`mac:…`) is refused before anything is sent.
+  - **The Lead's facts.** When a chat's owner becomes `connector:<grant>`, the journal's `owner` entry yields the digest fact "started by an assistant". It carries the origin and never the assistant's name or the title. The Lead's next digest line for that workspace reads, for example, "started by an assistant; turn completed".
 
 ### S4 Egress placeholder injection and the GitHub App
 

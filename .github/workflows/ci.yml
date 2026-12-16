@@ -81,7 +81,7 @@ jobs:
         run: E2E_OUT="$PWD/.context/cloud-sec/s3b-edge" bash scripts/mcp-edge-local-e2e.sh --cloud
       - name: S3b checks (assistants on the cloud host)
         if: always()
-        run: CLOUD_SEC_E2E=1 CLOUD_SEC_IMAGE=sideboard-cloud-host:dev S3B_EDGE_RESULT="$PWD/.context/cloud-sec/s3b-edge/cloud/result.json" node scripts/cloud-sec/checks.mjs --slice s3b-c --out .context/cloud-sec/s3b-checks.md
+        run: CLOUD_SEC_E2E=1 CLOUD_SEC_IMAGE=sideboard-cloud-host:dev S3B_EDGE_RESULT="$PWD/.context/cloud-sec/s3b-edge/cloud/result.json" node scripts/cloud-sec/checks.mjs --slice s3b-d --out .context/cloud-sec/s3b-checks.md
       - name: Checklist tables
         if: always()
         run: |

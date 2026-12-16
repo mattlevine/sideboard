@@ -53,7 +53,7 @@ const S3B = slice === 's3b' || slice.startsWith('s3b-');
 const s2Also = S2 ? null : flag('--s2');
 const s2Out = flag('--s2-out');
 const files = args.filter((a, i) => !a.startsWith('--') && !['--out', '--slice', '--s2', '--s2-out'].includes(args[i - 1]));
-const targets = files.length > 0 ? files : S3B ? ['src/cloud/s3b-connector.test.ts', 'src/cloud/s3b-shapes.test.ts', 'src/cloud/s3b-review.test.ts', 'src/cloud/s3b-runner.test.ts', 'src/cloud/e2e/connector-isolation-e2e.test.ts', 'src/cloud/e2e/s3b-edge-result.test.ts', 'src/relay/edge-http-cloud.test.ts'] : S2 || S3 || SP ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
+const targets = files.length > 0 ? files : S3B ? ['src/cloud/s3b-connector.test.ts', 'src/cloud/s3b-shapes.test.ts', 'src/cloud/s3b-runner.test.ts', 'src/cloud/s3b-review.test.ts', 'src/cloud/s3b-phone.test.ts', 'src/cloud/s3b-lead.test.ts', 'src/cloud/e2e/connector-isolation-e2e.test.ts', 'src/cloud/e2e/s3b-edge-result.test.ts', 'src/relay/edge-http-cloud.test.ts'] : S2 || S3 || SP ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
 
 /** Checks whose full proof needs more than one place; the row passes only with every half. */
 const HALVES = {
@@ -199,10 +199,10 @@ if (SP) {
 /**
  * S3b's fourteen rows. The stacked PR that completes each (a: relay, b: host
  * connector, c: child, launcher and edge e2e, d: desktop, phone and the Lead's
- * companion). Row 14 is S4's (transcripts after egress rules).
+ * phone, adopt_chat and the digest, e: the Lead's cloud companion). Row 14 is S4's (transcripts after egress rules).
  */
-const S3B_OWNER = { 1: 's3b-c', 2: 's3b-b', 3: 's3b-b', 4: 's3b-b', 5: 's3b-c', 6: 's3b-b', 7: 's3b-c', 8: 's3b-c', 9: 's3b-b', 10: 's3b-c', 11: 's3b-b', 12: 's3b-d', 13: 's3b-b', 14: 'S4' };
-const S3B_ORDER = ['s3b-a', 's3b-b', 's3b-c', 's3b-d'];
+const S3B_OWNER = { 1: 's3b-c', 2: 's3b-b', 3: 's3b-b', 4: 's3b-b', 5: 's3b-c', 6: 's3b-b', 7: 's3b-c', 8: 's3b-c', 9: 's3b-b', 10: 's3b-c', 11: 's3b-b', 12: 's3b-e', 13: 's3b-b', 14: 'S4' };
+const S3B_ORDER = ['s3b-a', 's3b-b', 's3b-c', 's3b-d', 's3b-e'];
 function s3bReport(out) {
   const at = slice === 's3b' ? S3B_ORDER.length - 1 : S3B_ORDER.indexOf(slice);
   const rowsByCheck = collect(TAG_S3B);

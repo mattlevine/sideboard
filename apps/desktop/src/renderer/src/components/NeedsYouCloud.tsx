@@ -3,6 +3,7 @@ import type { CloudCandidate, MacCloudStatus } from '@sideboard-ai/core';
 import '../styles/connectors.css';
 import { NeedsYouCloudAsks } from './NeedsYouCloudAsks';
 import { NeedsYouCloudNotices } from './NeedsYouCloudNotices';
+import { NeedsYouCloudAssistants } from './NeedsYouCloudAssistants';
 
 /**
  * "Approve your cloud host" above the Needs you inbox
@@ -24,6 +25,7 @@ export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
     <>
       <NeedsYouCloudAsks asks={status?.asks ?? []} />
       <NeedsYouCloudNotices notices={status?.notices ?? []} />
+      <NeedsYouCloudAssistants consents={status?.consents ?? []} writeAsks={status?.writeAsks ?? []} />
       <CloudApproval status={status} />
     </>
   );
