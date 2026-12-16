@@ -69,6 +69,16 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: TEMP diagnose Docker Hub credentials (names only)
+        run: |
+          set +e
+          echo "DOCKER_CONFIG=${DOCKER_CONFIG:-unset}"; env | cut -d= -f1 | grep -iE 'docker|registry' || true
+          for c in "${DOCKER_CONFIG:-$HOME/.docker}/config.json" /root/.docker/config.json /etc/docker/daemon.json; do
+            echo "== $c"; sudo test -f "$c" && sudo jq '{credsStore, credHelpers, auths: ((.auths // {}) | keys), mirrors: ."registry-mirrors"}' "$c"
+          done
+          ls -la /usr/bin/docker-credential-* /usr/local/bin/docker-credential-* 2>/dev/null
+          docker info --format '{{json .RegistryConfig.Mirrors}} {{.ServerVersion}}'
+          docker buildx version
       - name: S1 and S2 checks (in-process + Docker e2e)
         run: bash scripts/cloud-sec/e2e.sh --slice s1c --s2 s2d
       - name: S3 checks (the shared MCP broker)
