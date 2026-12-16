@@ -267,6 +267,21 @@ describe('the dollar budget and usage (§21.9)', () => {
     await expect(meterOnly.monthCents('', 0)).rejects.toThrow(/no usage token/);
   });
 
+  it('a workspace started moments ago, with no usage row yet, does not fail the reading, so a budget stop is not held back (rerun, SP check S2-23)', async () => {
+    const s = await stack();
+    const old = await s.workspace('/repo/a', 'op1');
+    s.fake.get(old).keepAwakeUntil = s.fake.now() + 3_600_000;
+    s.fake.tick(10 * 60_000); // `old` has a fresh row
+    const fresh = await s.workspace('/repo/b', 'op2'); // just made: no row yet
+    expect(s.fake.usage.get(fresh)).toBeUndefined();
+    expect(await s.compute.monthCents('', 0)).toBeGreaterThan(0);
+    // Past the window, a running workspace with no fresh row is still unknown, and the reading fails (§2.4).
+    s.fake.get(fresh).keepAwakeUntil = s.fake.now() + 3_600_000;
+    s.fake.tick(6 * 60_000);
+    s.fake.usage.get(fresh)!.at = s.fake.now() - 6 * 60_000;
+    await expect(s.compute.monthCents('', 0)).rejects.toThrow(/stale/);
+  });
+
   it('usage comes from the platform, so a host that lost its own records still counts it (SP check S2-26, fake sprites)', async () => {
     const s = await stack();
     const ws = await s.workspace('/repo/a', 'op1');

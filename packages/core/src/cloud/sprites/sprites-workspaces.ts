@@ -223,6 +223,9 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
     const prefix = stackPrefix(this.o.stack);
     const running = (await this.o.host.listSprites()).filter((s) => this.owned(s.name) && s.status === 'running');
     for (const s of running) {
+      // A Sprite started (or made) within the window has no fresh row yet (platform lag): its unrecorded spend is at
+      // most that window's, so it does not fail the reading. Failing it held a budget stop back past §21.13's minute.
+      if (this.now() - Math.max(s.lastStartAt ?? 0, s.createdAt ?? 0) < USAGE_STALE_MS) continue;
       const row = rows.find((r) => r.sprite === s.name);
       if (!row?.lastRecordedAt || this.now() - row.lastRecordedAt > USAGE_STALE_MS) throw new Error(`usage for ${s.name} is stale`);
     }
