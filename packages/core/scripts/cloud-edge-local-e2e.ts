@@ -62,7 +62,7 @@ async function consentOnPhone(phone: CloudClient, authUrl: string, origin: strin
   const page = await fetch(authUrl, { redirect: 'manual' });
   const cookie = (page.headers.get('set-cookie') ?? '').split(';')[0]!;
   const html = await page.text();
-  const code = html.match(/[A-Z2-9]{4}-[A-Z2-9]{4}/)?.[0];
+  const code = html.match(/letter-spacing:\.1em">([A-Z2-9]{4}-[A-Z2-9]{4})</)?.[1];
   const wait = html.match(/url=([^"]+)"/)?.[1]?.replace(/&amp;/g, '&');
   if (!code || !wait) throw new Error(`no sign-in code on the page (HTTP ${page.status}): ${html.slice(0, 200)}`);
   const askId = decodeURIComponent(wait.split('request=')[1] ?? '');
@@ -300,9 +300,11 @@ async function main(): Promise<void> {
   runner = runnerFor(host);
   await until(() => (runner.status.state === 'serving' && edge.tunnelHosts().includes(hostname) ? true : null), 120_000, 'connector serving again');
   const lockAt = Date.now();
-  const locked = await lockCloud(phone);
-  await until(() => (!edge.tunnelHosts().includes(hostname) ? true : null), 5000, 'tunnel closed after Lock').catch(() => null);
-  check('Lock closes the tunnel and the host-confirmed statement says so', locked.hostConfirmed && !edge.tunnelHosts().includes(hostname) && Boolean((phone.lockStatement as { connector?: { tunnelClosed?: boolean } } | null)?.connector?.tunnelClosed), {
+  const locked = await lockCloud(phone, { hostWaitMs: 5000 });
+  // Closed before Lock returns: the host signs "tunnel closed" only after the child exited (no waiting here).
+  const closedAtReturn = !edge.tunnelHosts().includes(hostname);
+  check('Lock closes the tunnel before it returns, and the host-confirmed statement says so', locked.hostConfirmed && closedAtReturn && Boolean((phone.lockStatement as { connector?: { tunnelClosed?: boolean } } | null)?.connector?.tunnelClosed), {
+    closedAtReturn,
     hostConfirmed: locked.hostConfirmed,
     tunnelClosedInMs: Date.now() - lockAt,
     statement: (phone.lockStatement as { connector?: unknown } | null)?.connector ?? null,

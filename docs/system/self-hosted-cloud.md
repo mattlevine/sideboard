@@ -1734,6 +1734,11 @@ Checklist (run on the local edge end-to-end test: `scripts/mcp-edge-local-e2e.sh
     It then `setpriv`s to uid and gid `connector` (10004), with no groups, no capabilities and `no_new_privs`, and runs Node under `env -i PATH=… CONNECTOR_IPC_FD=3`.
 
     Without that script (not Linux, or an older image) the connector does not start, and turning Assistants on is refused with the reason. The direct launcher is for tests and the Mac-run e2e only (`SIDEBOARD_CONNECTOR_LAUNCH=direct` with test hooks).
+  - **Security review of #627 (2026-12-16).**
+    - *The launcher fails closed.* It detaches and rebuilds `/proc` and `/dev` first. Then every other mount is remounted read-only or startup stops (exit 78, no child). Before privileges drop, it reads the mount inventory and refuses if any writable mount is left besides its own `/tmp`, `/dev` and `/proc`, or if `/data` or `/.fly` is not empty. Docker test: a mount point the loop cannot remount stops startup.
+    - *Lock reports what happened.* `lock-confirm`'s `connector.tunnelClosed` is true only once the child has exited, since its tunnel died with it, within a 2 s wait; otherwise false. The host signs after that wait. A locked host answers a client's `lock` once the statement is signed (`lockSigned`). The edge e2e asserts the tunnel is gone the moment `lockCloud` returns.
+    - *The relay capability is checked on every start.* That includes after a restart: `featureCheck()` (R3) runs before the edge session. A relay without `log-kinds-open` keeps the child down, with the reason audited.
+    - *Bounded renewal.* A failed renewal is retried after 1, 5, 15, 30, 60 and 120 minutes while the current certificate is valid, each attempt audited. Past its expiry the child stops.
   - **Checks.**
     - `src/cloud/e2e/connector-isolation-e2e.test.ts` runs the real image with the real launcher, as Docker on Linux, and inspects the child from outside: environment, descriptors, uid and capabilities, canaries on `/data`, a listening `/.fly/api`, mounts, `/dev`, and sudo's limits (check 5).
     - `scripts/mcp-edge-local-e2e.sh --cloud` (Pebble, challtestsrv, a real edge and relay, the cloud host, the child process, a phone client, the MCP SDK client and the MCP Inspector) covers checks 1, 3, 7, 8, 10 and 13 through the edge, and Lock's tunnel close.

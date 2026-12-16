@@ -191,6 +191,26 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
     expect(procs.length).toBeLessThanOrEqual(2);
   });
 
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) the launcher fails closed: a mount it cannot make read-only stops startup, and no child runs', async () => {
+    // A mount point the remount loop cannot name (a space, escaped in mountinfo): the old launcher skipped it and left it writable.
+    sh('root', "mkdir -p '/mnt/a b' && mount -t tmpfs tmpfs '/mnt/a b'");
+    try {
+      sh('root', 'rm -f /tmp/driver2.log');
+      docker('exec', '-d', '-u', 'sideboard', name, 'node', '-e', DRIVER.replaceAll('/tmp/driver.log', '/tmp/driver2.log'));
+      let log = '';
+      for (let i = 0; i < 50 && !log.includes('exit'); i++) {
+        await sleep(200);
+        log = sh('root', 'cat /tmp/driver2.log 2>/dev/null').out;
+      }
+      expect(log).toMatch(/exit 78/);
+      const after = JSON.parse(docker('exec', '-u', 'root', name, 'node', '-e', INSPECT)) as { pid: string | null };
+      // Only the first, healthy child (started before the bad mount) is running.
+      expect(after.pid).toBe(info.pid);
+    } finally {
+      sh('root', "umount '/mnt/a b'");
+    }
+  });
+
   it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) the launcher takes no arguments and the host cannot run anything else as root', () => {
     expect(sh('sideboard', 'sudo -n -C 4 /usr/local/bin/sideboard-connector-launch --evil').ok).toBe(false);
     expect(sh('sideboard', 'sudo -n /bin/sh -c id').ok).toBe(false);

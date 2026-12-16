@@ -86,6 +86,8 @@ export class CloudConnector {
   private readonly tools: ConnectorAccess;
   /** Told when the child should change (on/off, lock); S3b-c's launcher listens. */
   onChange: (() => void) | null = null;
+  /** Set by the runner (connector-launch.ts): stop the child and wait at most `ms` for it to exit. */
+  closeTunnel: ((ms: number) => Promise<boolean>) | null = null;
   /** Why the child cannot run on this host (no isolated launcher), or null. Turning Assistants on is refused with it. */
   launchBlocked: string | null = null;
 
@@ -169,18 +171,23 @@ export class CloudConnector {
    * enforcement rule: this host enforces `revoke-connector` and its relay
    * preserves unknown log kinds (`log-kinds-open`); otherwise it is refused with why.
    */
+  /** R3's enforcement rule, checked now: this host enforces `revoke-connector`, and its relay preserves new log kinds. */
+  async featureCheck(): Promise<{ ok: true } | { ok: false; why: string }> {
+    let relay: string[] = [];
+    try {
+      relay = await (this.opts.relayFeatures ?? (() => relayCloudFeatures(this.relayOrigin(), this.opts.fetchImpl)))();
+    } catch {
+      return { ok: false, why: 'could not read the relay’s features; try again' };
+    }
+    return featureAllowed('connector', { logKinds: this.host.features?.logKinds ?? [] }, relay);
+  }
+
   async change(change: AssistantsChange, by: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (this.host.locked) return { ok: false, reason: 'locked' };
     const next = { ...this.auth.settings };
     if (change.on === true && !next.on) {
       if (this.launchBlocked) return { ok: false, reason: this.launchBlocked };
-      let relay: string[] = [];
-      try {
-        relay = await (this.opts.relayFeatures ?? (() => relayCloudFeatures(this.relayOrigin(), this.opts.fetchImpl)))();
-      } catch {
-        return { ok: false, reason: 'could not read the relay’s features; try again' };
-      }
-      const allowed = featureAllowed('connector', { logKinds: this.host.features?.logKinds ?? [] }, relay);
+      const allowed = await this.featureCheck();
       if (!allowed.ok) {
         this.host.audit('assistants-refused', { by, reason: allowed.why });
         return { ok: false, reason: allowed.why };
@@ -353,13 +360,17 @@ export class CloudConnector {
     }
   }
 
-  /** Lock: every grant revoked and every call ended; the child stops (S3b-c). */
-  lock(): { grantsRevoked: number; tunnelClosed: boolean } {
+  /**
+   * Lock: every grant revoked and every call ended, then the child stops. `tunnel` says true only
+   * once the child has exited (its tunnel died with it), within a bounded wait; otherwise false.
+   * With no child ever started there is no tunnel: true.
+   */
+  lock(waitMs = 2000): { grantsRevoked: number; tunnel: Promise<boolean> } {
     const grantsRevoked = this.auth.revokeAll('lock');
     this.abortAll();
     this.setOrigin(null);
     this.onChange?.();
-    return { grantsRevoked, tunnelClosed: true };
+    return { grantsRevoked, tunnel: this.closeTunnel ? this.closeTunnel(waitMs).catch(() => false) : Promise.resolve(true) };
   }
 
   private sweep(): void {

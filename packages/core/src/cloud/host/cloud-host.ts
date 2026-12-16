@@ -83,6 +83,7 @@ export class CloudHost implements HostOpContext {
   spritesStack = false;
   /** Sprites: connector keys as revocable items (host-ops.ts status; serve-sprites.ts withholds a revoked one). */
   connectorItems: { id: string; name: string; project: string }[] = [];
+  lockSigned: Promise<void> | null = null; // S3b: Lock waits (bounded) for the connector's tunnel before it signs
   readonly journal: HostJournal;
   readonly journalPageMs: number;
   /** R4: `booted` once the relay's copies are first merged; `ending` from drain() and stop(). R6: `features`, in the signed `ready`. */
@@ -466,8 +467,9 @@ export class CloudHost implements HostOpContext {
     }
     if (this.locked) {
       this.audit('handshake-refused', { reason: 'locked' });
-      if (row.role !== 'pending' && this.lockStatement) this.reply(channel, { type: 'lock-confirmed', statement: this.lockStatement });
-      this.closeChannel(channel, 'locked');
+      const answer = () => (row.role !== 'pending' && this.lockStatement && this.reply(channel, { type: 'lock-confirmed', statement: this.lockStatement }), this.closeChannel(channel, 'locked'));
+      if (!this.lockStatement && this.lockSigned) void this.lockSigned.then(answer); // signed after the connector's tunnel closed
+      else answer();
       return;
     }
     for (const step of row.session.receive(msg.frame)) {

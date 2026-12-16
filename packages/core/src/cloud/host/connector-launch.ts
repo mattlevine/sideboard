@@ -41,6 +41,8 @@ export const CONNECTOR_LAUNCH_SCRIPT = '/usr/local/bin/sideboard-connector-launc
 const EDGE_REFRESH_LEAD_MS = 3 * 60 * 1000;
 const RETRY_MS = 30_000;
 const RESTART_WINDOW_MS = 5 * 60 * 1000;
+/** Renewal retries while the current certificate still works: 1, 5, 15, 30, 60 and 120 minutes. */
+export const RENEW_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000, 120 * 60_000];
 const MAX_RESTARTS = 3;
 
 export type ConnectorLauncher = { mode: 'isolated' | 'direct'; launch(): ChildProcess };
@@ -71,6 +73,8 @@ export type ConnectorRunnerOptions = {
   /** Default: POST `/mcp-edge/session` with the host's device id and host secret. */
   edgeSession?: () => Promise<EdgeSessionView>;
   issue?: IssueEdgeCertificate;
+  /** Renewal retry waits (default RENEW_RETRY_MS; tests shorten them). */
+  renewRetryMs?: readonly number[];
   /** How often the runner looks at the host's state (hold, serving, locked). */
   pollMs?: number;
   log?: (line: string) => void;
@@ -97,6 +101,10 @@ export class ConnectorRunner {
   private starting = false;
   /** Stopped too often in a short time: stays down until Assistants is turned off and on, or the host restarts. */
   private failed = false;
+  /** Resolves when the last stopped child has exited (its tunnel socket died with it). */
+  private exiting: Promise<void> | null = null;
+  /** The last start's R3 check; a failed one stops the child until the next try (begin re-checks). */
+  private featureOk = true;
   status: ConnectorRunnerStatus = { state: 'off', url: null, error: null, tunnel: null };
   private readonly log: (line: string) => void;
   private readonly dir: string;
@@ -108,6 +116,23 @@ export class ConnectorRunner {
     this.log = opts.log ?? (() => {});
     this.dir = join(host.store.dir, 'connector-acme');
     host.connector.onChange = () => this.sync();
+    // Lock waits (bounded) for the child to exit before the host says "tunnel closed" (security review of #627).
+    host.connector.closeTunnel = (ms) => this.closed(ms);
+  }
+
+  /** The child is gone, so its tunnel is closed. True when no child ran; false if it has not exited within `ms`. */
+  closed(ms: number): Promise<boolean> {
+    if (this.child) this.stopChild('stopped');
+    const exiting = this.exiting;
+    if (!exiting) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const t = setTimeout(() => resolve(false), ms);
+      t.unref?.();
+      void exiting.then(() => {
+        clearTimeout(t);
+        resolve(true);
+      });
+    });
   }
 
   start(): void {
@@ -128,7 +153,7 @@ export class ConnectorRunner {
 
   /** Match the child to the host's state. Synchronous for Lock and off: the tunnel closes before this returns. */
   sync(): void {
-    const target = connectorTarget(this.host.hostState, { assistantsOn: this.host.connector.on, featureOk: true, childReady: Boolean(this.child && this.cert && this.session) });
+    const target = connectorTarget(this.host.hostState, { assistantsOn: this.host.connector.on, featureOk: this.featureOk, childReady: Boolean(this.child && this.cert && this.session) });
     if (target === 'off' || target === 'stopped') {
       if (this.child || this.starting) this.stopChild(target === 'stopped' ? 'stopped' : 'off');
       return;
@@ -154,6 +179,11 @@ export class ConnectorRunner {
     const gen = ++this.generation;
     this.set({ state: 'starting', error: null });
     try {
+      // On every start, including after a restart: the host enforces revoke-connector and the relay preserves new log kinds (R3).
+      const feature = await this.host.connector.featureCheck();
+      this.featureOk = feature.ok;
+      if (!feature.ok) throw new Error(feature.why);
+      if (gen !== this.generation) return;
       const session = await this.fetchSession();
       if (gen !== this.generation) return;
       this.session = session;
@@ -204,7 +234,7 @@ export class ConnectorRunner {
   }
 
   /** The saved certificate for this name and CA, or a new one from ACME. Kept on the host only. */
-  private async ensureCert(gen: number): Promise<CertFiles | null> {
+  private async ensureCert(gen: number, renewing = false): Promise<CertFiles | null> {
     const session = this.session!;
     const dir = join(this.dir, session.host, createHash('sha256').update(session.acmeDirectory).digest('hex').slice(0, 12));
     let files: CertFiles | null = null;
@@ -213,7 +243,7 @@ export class ConnectorRunner {
     } catch {
       files = null;
     }
-    if (!files || Date.now() >= files.renewAt) {
+    if (!files || renewing || Date.now() >= files.renewAt) {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const issued = await (this.opts.issue ?? issueEdgeCertificate)(() => this.session!, join(this.dir, 'acme-account.pem'), this.log);
       if (gen !== this.generation) return null;
@@ -224,13 +254,30 @@ export class ConnectorRunner {
     }
     this.cert = files;
     // Renew at two thirds of the lifetime, and hand the child the new one.
-    this.later(gen, files.renewAt - Date.now(), () => {
-      void this.ensureCert(gen).then(
-        (c) => c && this.send({ type: 'cert', chain: c.cert, key: c.key }),
-        (err: unknown) => this.log(`certificate renewal failed: ${err instanceof Error ? err.message : String(err)}`),
-      );
-    });
+    this.later(gen, files.renewAt - Date.now(), () => this.renew(gen, 0));
     return files;
+  }
+
+  /**
+   * A renewal, retried with backoff while the current certificate is still valid
+   * (security review of #627): at most RENEW_RETRY_MS.length tries, each well
+   * inside the relay's 40 TXT writes an hour. Past its expiry the connector starts over.
+   */
+  private renew(gen: number, attempt: number): void {
+    const current = this.cert;
+    void this.ensureCert(gen, true).then(
+      (c) => c && this.send({ type: 'cert', chain: c.cert, key: c.key }),
+      (err: unknown) => {
+        if (gen !== this.generation) return;
+        const why = err instanceof Error ? err.message : String(err);
+        const wait = (this.opts.renewRetryMs ?? RENEW_RETRY_MS)[attempt];
+        const validTo = current ? Date.parse(new X509Certificate(current.cert).validTo) : 0;
+        this.log(`certificate renewal failed (${attempt + 1}): ${why}`);
+        this.host.audit('connector-renewal-failed', { attempt: attempt + 1, retry: wait !== undefined && Date.now() + wait < validTo });
+        if (wait !== undefined && Date.now() + wait < validTo) this.later(gen, wait, () => this.renew(gen, attempt + 1));
+        else this.later(gen, Math.max(1000, validTo - Date.now()), () => this.stopChild('off'));
+      },
+    );
   }
 
   /** A fresh tunnel credential before the current one runs out; refused (forgotten host): close now. */
@@ -334,6 +381,8 @@ export class ConnectorRunner {
       this.send({ type: 'shutdown' });
       this.ipc?.destroy();
       this.ipc = null;
+      const exited = child.exitCode !== null || child.signalCode !== null;
+      this.exiting = exited ? Promise.resolve() : new Promise<void>((resolve) => child.once('exit', () => resolve()));
       child.kill('SIGTERM');
       const hard = setTimeout(() => child.kill('SIGKILL'), 3000);
       hard.unref?.();
