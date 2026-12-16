@@ -50,6 +50,8 @@ export type AssistantsView = {
   }[];
   /** The public address, once the edge gave one (S3b-c). */
   url: string | null;
+  /** S3b-c: where the connector child is (starting, getting a certificate, serving, error) and why it is not serving. */
+  runner: { state: 'off' | 'starting' | 'certificate' | 'serving' | 'error'; error: string | null; tunnel: string | null } | null;
 };
 
 
@@ -86,6 +88,8 @@ export class CloudConnector {
   private readonly tools: ConnectorAccess;
   /** Told when the child should change (on/off, lock); S3b-c's launcher listens. */
   onChange: (() => void) | null = null;
+  /** Set by the runner (connector-launch.ts): its state for Settings → Cloud → Assistants. */
+  runnerStatus: (() => AssistantsView['runner']) | null = null;
   /** Set by the runner (connector-launch.ts): stop the child and wait at most `ms` for it to exit. */
   closeTunnel: ((ms: number) => Promise<boolean>) | null = null;
   /** Why the child cannot run on this host (no isolated launcher), or null. Turning Assistants on is refused with it. */
@@ -236,6 +240,7 @@ export class CloudConnector {
         revokedAt: g.revokedAt ?? (this.host.state.revokedConnectors.includes(g.id) ? this.host.now() : null),
       })),
       url: this.url,
+      runner: this.runnerStatus?.() ?? (this.launchBlocked ? { state: 'error', error: this.launchBlocked, tunnel: null } : null),
     };
   }
 

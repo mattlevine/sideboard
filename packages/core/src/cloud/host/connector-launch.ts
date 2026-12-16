@@ -118,6 +118,7 @@ export class ConnectorRunner {
     host.connector.onChange = () => this.sync();
     // Lock waits (bounded) for the child to exit before the host says "tunnel closed" (security review of #627).
     host.connector.closeTunnel = (ms) => this.closed(ms);
+    host.connector.runnerStatus = () => ({ state: this.status.state, error: this.status.error, tunnel: this.status.tunnel });
   }
 
   /** The child is gone, so its tunnel is closed. True when no child ran; false if it has not exited within `ms`. */

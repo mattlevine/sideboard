@@ -98,6 +98,8 @@ describe('S3b review of #627: the runner', () => {
     await until(() => runner!.status.state === 'error', 10_000, 'refused');
     expect(runner.status.error).toMatch(/log-kinds-open/);
     expect(runner.childPid).toBeUndefined();
+    // Settings → Cloud → Assistants shows why (security review, finding 14).
+    expect(env.stack.host.connector.view().runner).toMatchObject({ state: 'error', error: expect.stringMatching(/log-kinds-open/) });
     expect(env.stack.host.store.audit().filter((a) => a.event === 'connector-start-failed').at(-1)?.data.reason).toMatch(/log-kinds-open/);
   }, 30_000);
 
