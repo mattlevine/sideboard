@@ -95,7 +95,8 @@ describe('S3b review: expired consent on every path (#624, 5)', () => {
     // No sweep: the browser's poll is what notices.
     expect(await follow(env, a, 1)).toBeNull();
     expect(env.stack.host.journal.openAsks().some((x) => x.body.askId === a.authRequestId)).toBe(false);
-    await env.phone.catchUp();
+    // catchUp() joins a catch-up already in flight, which can predate the resolution: catch up until it arrives.
+    for (const end = Date.now() + 5000; openConsentAsks(env.phone).length > 0 && Date.now() < end; ) await env.phone.catchUp().then(() => new Promise((r) => setTimeout(r, 50)));
     expect(openConsentAsks(env.phone)).toEqual([]);
     expect(await answerConsent(env.phone, a.authRequestId, 'allow', a.code)).toMatchObject({ ok: false });
     expect(env.stack.host.connector.auth.listGrants()).toEqual([]);
