@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { deleteStackConnectors } from '../sprites/connectors.js';
 import { deleteCheckpointsWhileRunning } from '../sprites/lock-order.js';
+import { applySpendLimits } from '../sprites/mac-ops.js';
 import { stackPrefix, workspacePrefix } from '../sprites/naming.js';
 import { revokeTokens } from '../sprites/provision.js';
 import { isNotFound, type SpritesApi } from '../sprites/sprites-api.js';
@@ -59,6 +60,23 @@ export async function withOrgToken<T>(deps: SpritesMacDeps, config: StackConfig,
   } finally {
     // Its own token last: revoking it ends this client.
     for (const t of await admin.listTokens().catch(() => [])) if (t.description === description && !t.revoked) await admin.revokeToken(t.id).catch(() => {});
+  }
+}
+
+/**
+ * After a create from this Mac (Where: Cloud, the Lead), set the stack's spend limit on
+ * its new workspace at once: the host's tokens cannot (§21.9), so it was otherwise
+ * unlimited until the next `cloud status` or `deploy --workspaces`. A phone's create still
+ * waits for those. Returns what to tell the person when it did not happen, else null.
+ */
+export async function limitNewWorkspaces(dir: string, deps: SpritesMacDeps): Promise<string | null> {
+  const config = readStackConfig(dir);
+  if (!config || config.workspaces.provider !== 'sprites' || !config.sprites.org || spritesState(dir).lockedAt) return null;
+  try {
+    await withOrgToken(deps, config, 'spend limit', (admin) => applySpendLimits(admin, config.name, config.sprites.spendLimitCents));
+    return null;
+  } catch (err) {
+    return `Its spend limit is not set yet (${String(err instanceof Error ? err.message : err).replace(/\.$/, '')}). Run sideboard cloud status to set it.`;
   }
 }
 

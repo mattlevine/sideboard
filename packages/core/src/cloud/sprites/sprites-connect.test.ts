@@ -18,7 +18,7 @@ import { rekeyHandler } from '../testing/sprites-guest.js';
 import { canary, startCloudStack, type CloudStack } from '../testing/cloud-stack.js';
 import { startGatewayRoute } from '../workspace/gateway-route.js';
 import { connectorItemId, connectorsFor, connectorLaunchEnv } from './connectors.js';
-import { connectSpritesKeys } from '../cli/sprites-connectors.js';
+import { connectorKindFor, connectSpritesKeys } from '../cli/sprites-connectors.js';
 import { revokeSecret } from '../client/client-flows.js';
 import { MemoryClientStore } from '../client/client-state.js';
 import { generateSigningKeyPair } from '../keys.js';
@@ -99,6 +99,14 @@ describe('the Mac’s approval on Sprites (SP-d)', () => {
     expect(server.fake.connections.get(conn!.id)!.credential).toBe(second);
     expect(server.fake.connections.size).toBe(1);
     expect(JSON.stringify(s.host.store.vault())).not.toContain(second);
+
+    // docs/cloud-preview.md: deleting the key from this Mac afterwards (so local agents stop getting it) keeps the Connector and its record.
+    saveEnvironmentPatch({ ANTHROPIC_API_KEY: null });
+    await agent.syncSecrets();
+    expect(server.fake.connections.get(conn!.id)!.credential).toBe(second);
+    expect((readMacCloudState(dir).stack?.sprites as { connectors: Record<string, { id: string }[]> }).connectors['']).toMatchObject([{ id: conn!.id }]);
+    // A project-scoped key is stored under the project's prefix, so it is not a Connector key in the preview (it takes the vault path).
+    expect(connectorKindFor(dir, 'SBSP_ANTHROPIC_API_KEY')).toBeNull();
   });
 });
 

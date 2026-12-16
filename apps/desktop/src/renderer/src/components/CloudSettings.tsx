@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { CloudStackView } from '@sideboard-ai/core';
+import type { CloudStackView, MacCloudStatus } from '@sideboard-ai/core';
 import { useCloudStatus } from '../lib/cloud-status';
 import { CloudMcpPolicy } from './CloudMcpPolicy';
 import { CLOUD_PREVIEW_DOCS } from './CloudPreviewSetting';
@@ -10,6 +10,18 @@ import { CLOUD_PREVIEW_DOCS } from './CloudPreviewSetting';
  * through `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
  * Below it, the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable.
  */
+/**
+ * Health says only what is true now: an approval is asked for only while one is pending
+ * (after `init` alone, nothing is deployed yet), and a key mismatch is never "waiting".
+ */
+export function cloudHealth(stack: Pick<CloudStackView, 'approved' | 'code'>, status: Pick<MacCloudStatus, 'online' | 'hold' | 'view'> | null): string {
+  if (stack.approved) return status?.online ? (status.hold ? 'Online, waiting for one of your devices' : 'Online') : 'Offline';
+  if (status?.view.kind === 'approve') return 'Waiting for your approval in Needs you';
+  if (status?.view.kind === 'mismatch') return 'The key did not match. Do not approve; run sideboard cloud status';
+  if (!stack.code) return 'Not deployed. Run sideboard cloud deploy --workspaces in a terminal';
+  return 'Deployed; waiting for your cloud host to reach the relay';
+}
+
 export function CloudSettings() {
   const [stack, setStack] = useState<CloudStackView | null | undefined>(undefined);
   const status = useCloudStatus();
@@ -32,13 +44,7 @@ export function CloudSettings() {
       </div>
     );
   }
-  const health = !stack.approved
-    ? 'Waiting for your approval in Needs you'
-    : status?.online
-      ? status.hold
-        ? 'Online, waiting for one of your devices'
-        : 'Online'
-      : 'Offline';
+  const health = cloudHealth(stack, status);
   const rows: [string, string][] = [
     ['Health', health],
     ['Stack', `${stack.name} · ${stack.org} · ${stack.region}`],
@@ -50,7 +56,7 @@ export function CloudSettings() {
     [
       'Limits',
       stack.sprites
-        ? `${stack.limits.maxRunning} running · $${stack.sprites.maxMonthlyCents / 100} a month · $${stack.sprites.spendLimitCents / 100} per workspace`
+        ? `${stack.limits.maxRunning} running · $${stack.sprites.maxMonthlyCents / 100} a month · $${stack.sprites.spendLimitCents / 100} per workspace, set by this Mac`
         : `${stack.limits.maxRunning} running · ${stack.limits.maxMachines} machines · ${stack.limits.maxMachineHours} machine-hours a month`,
     ],
   ];

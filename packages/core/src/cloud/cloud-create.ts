@@ -9,7 +9,7 @@ import type { CloudWorkspaceSpec } from './client/client-flows.js';
  * Behind Settings → Advanced → Cloud workspaces (preview) until S5.
  */
 
-export type CloudCreateResult = { ok: true; workspaceId: string } | { ok: false; reason: string };
+export type CloudCreateResult = { ok: true; workspaceId: string; note?: string } | { ok: false; reason: string };
 type Creator = (spec: CloudWorkspaceSpec, opts: { prompt?: string }) => Promise<CloudCreateResult>;
 
 let creator: Creator | null = null;

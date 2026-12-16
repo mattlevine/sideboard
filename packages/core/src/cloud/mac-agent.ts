@@ -9,7 +9,7 @@ import { lockResultText, revokeState, SPRITES_MAC_HALF_TEXT, type LockResult, ty
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
-import { defaultSpritesMacDeps, followForgottenDevice, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
+import { defaultSpritesMacDeps, followForgottenDevice, limitNewWorkspaces, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
 import { connectionOfItem, connectorKindFor, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
@@ -384,14 +384,14 @@ export class MacCloudAgent {
   }
 
   /** Where: Cloud (§9.4). The cloud host owns the create; a lost answer is retried by the outbox under the same opId. */
-  async createWorkspace(spec: CloudWorkspaceSpec, opts: { prompt?: string } = {}): Promise<{ ok: true; workspaceId: string } | { ok: false; reason: string }> {
+  async createWorkspace(spec: CloudWorkspaceSpec, opts: { prompt?: string } = {}): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }> {
     if (!this.client?.role) return { ok: false, reason: 'Your cloud host is not connected.' };
     if (this.client.hold) return { ok: false, reason: 'Your cloud host is waiting for one of your devices.' };
     const done = await createCloudWorkspace(this.client, spec);
     if (done.view === 'applied' && done.workspaceId) {
-      // The draft's prompt is the first send (it goes through the outbox, so a lost answer is retried).
-      if (opts.prompt) await workspaceOp(this.client, done.workspaceId, 'send', { chatId: 'main', text: opts.prompt, title: spec.title });
-      return { ok: true, workspaceId: done.workspaceId };
+      const note = await limitNewWorkspaces(this.dir, this.mac); // its spend limit before its first turn: the host cannot set one (§21.9)
+      if (opts.prompt) await workspaceOp(this.client, done.workspaceId, 'send', { chatId: 'main', text: opts.prompt, title: spec.title }); // the first send, through the outbox
+      return { ok: true, workspaceId: done.workspaceId, ...(note ? { note } : {}) };
     }
     return { ok: false, reason: done.reason ?? (done.view === 'queued' ? 'Queued; it goes when your cloud host answers.' : 'Refused') };
   }

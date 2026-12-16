@@ -11,7 +11,7 @@ The design, threat model and checklists are in [system/self-hosted-cloud.md](sys
 - **Sideboard signed in under Settings → Remote.** The cloud host enrolls on that account and talks to your devices through its relay, end to end encrypted.
 - **The `sideboard` CLI:** `npm i -g @sideboard-ai/cli`, at the same version as Sideboard.app.
 - **A spend-capped Anthropic API key used only for the cloud.** Make a separate key in an Anthropic Console workspace with a monthly limit. Do not reuse the key this Mac uses. Signing in with a Claude plan inside a cloud workspace is not supported. An OpenAI project key with a hard limit works the same way for Codex.
-- **A fine-grained GitHub token for the repos you want in the cloud**, if those repos are private.
+- **A fine-grained GitHub token for the repos you want in the cloud**, if those repos are private: only those repos, and only the permissions the work needs. See [What is enforced today](#what-is-enforced-today) for why branch protection matters.
 - **Docker**, while the preview builds its own workspace bundle (below).
 
 ## Turn it on
@@ -20,7 +20,13 @@ Settings → Advanced → **Cloud workspaces (preview)**. It is off by default. 
 
 ## Deploy
 
-1. **Put the cloud key in Sideboard.** Settings → Environment: add `ANTHROPIC_API_KEY` with the cloud-only key, for all projects or for one project.
+1. **Put the cloud keys in Sideboard.** Settings → Environment, as **account** keys (all projects), under these exact names:
+   - `ANTHROPIC_API_KEY`: the cloud-only Anthropic key. On Sprites it becomes a Connector (step 5).
+   - `GH_TOKEN`: the GitHub token, if the repos are private. The clone reads `GH_TOKEN` or `GITHUB_TOKEN`.
+
+   **Not as project keys.** A project key is stored as `<PROJECT>_ANTHROPIC_API_KEY`, and it reaches the cloud under that name. So it is not turned into a Connector, the clone does not find a prefixed GitHub token, and the harness does not find a prefixed Anthropic key. Per-project keys come later.
+
+   **While an account key is in Settings → Environment, every agent on this Mac gets it too.** A local Claude Code run would bill the cloud key. Step 7 removes the Mac's copies once the cloud has them.
 2. **Build the workspace bundle** from a Sideboard checkout at your release's tag. Releases do not publish it yet:
 
    ```bash
@@ -45,38 +51,53 @@ Settings → Advanced → **Cloud workspaces (preview)**. It is off by default. 
 
    It creates the cloud host on its own private network, enrolls it on your relay, and prints `Approve when your Mac shows XXXX-XXXX-XXXX-XXXX`. Then it waits for you.
 5. **Approve on this Mac.** Needs you shows **Approve your cloud host**, with the same code. Approve is enabled only when the key the relay delivered equals, byte for byte, the key `deploy` read through Fly. A phone cannot be the first approver.
-   - The sheet lists your Settings → Environment keys and MCP servers. Everything is off. Check `ANTHROPIC_API_KEY`. On Sprites it goes to a Sprites Connector, never into a workspace: the workspace gets a placeholder, and Fly's gateway adds the key on the way to Anthropic.
-   - Another key you check goes to the cloud host's vault. Mark it **Cloud-only key** only if this Mac does not use the same key. During the preview, a workspace gets only cloud-only keys.
+   - The sheet lists your Settings → Environment keys and MCP servers. Everything is off. Check `ANTHROPIC_API_KEY`. It goes to a Sprites Connector, never into a workspace: the workspace gets a placeholder, and Fly's gateway adds the key on the way to Anthropic.
+   - Check `GH_TOKEN` and mark it **Cloud-only key**. It goes to the cloud host's vault and is released into each workspace's environment. During the preview, a workspace gets only keys marked cloud-only.
 6. **`deploy` finishes on its own.** After the approval it builds the workspace template from your bundle, mints the stack's Sprites tokens, and gives them to the host. If you approve after it stopped waiting, or approve a new key later, run `sideboard cloud deploy --workspaces` again.
+7. **Take the cloud keys off this Mac.** Once `deploy` has finished, delete `ANTHROPIC_API_KEY` and `GH_TOKEN` from Settings → Environment, so local agents stop getting them. The Connector and the vault copy stay. Revoke them in Settings → Remote → Cloud. To change a key later, put the new value back in Settings → Environment: at the next sync the Connector is updated in place, and the vault gets a new version. Then delete it again.
 
 `sideboard cloud status` shows health, the code, the relay state and any problem.
 
 ## Create a cloud workspace
 
-New workspace → ⋯ → **Where: Cloud**. Pick a branch or a pull request that is pushed to GitHub, write the first message, and Create. The workspace is a fresh clone on your cloud host. Nothing local goes with it: no uncommitted changes, attachments, chats or env. Claude or Codex only.
+New workspace → ⋯ → **Where: Cloud**. Pick a **branch** that is pushed to GitHub, write the first message, and Create. The workspace is a fresh clone of that branch on your cloud host. Nothing local goes with it: no uncommitted changes, attachments, chats or env. Claude or Codex only.
+
+- **A pull request starts from its head branch.** The host does not start from a PR itself yet (that is Fork to cloud, later). A PR from a fork cannot start in the cloud, because its branch is not on your repo.
+- **Creating from this Mac sets the workspace's spend limit at once**, before its first turn. That needs your Fly login on this Mac. If it could not, the notice says so: run `sideboard cloud status`. A workspace created from the phone gets its limit at the next `sideboard cloud status` or `deploy --workspaces`.
 
 It shows under **Cloud workspaces** in Needs you. Its questions and approvals wait there and on your phone. It stops when idle.
 
-The Lead can create one too, with `create_workspace` and `host: "cloud"`.
+The Lead can create one too, with `create_workspace`, `host: "cloud"` and a branch.
 
 ## What to expect
 
-- **Cost.** The host is about $2.34 a month. A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace has a $20 spend limit, and the stack a $30 monthly budget (`stack.toml`). A new workspace's limit is set at the Mac's next sync.
+- **Cost.** The host is about $2.34 a month. A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget Needs you warns you; at 100% the host stops every running workspace until the month turns. A per-workspace spend limit is set only from the Mac (above).
 - **Egress is an allowlist.** Workspaces reach GitHub, the model APIs and package registries, not the whole internet.
-- **Merges wait for you.** A merge, a post, or an MCP call that changes data needs your signed answer, from this Mac or your phone.
+
+## What is enforced today
+
+- **The first approval comes from the Mac that deployed**, and only when the key matches byte for byte.
+- **MCP calls that change data ask you**: a tool you marked destructive, or one its server flags as destructive. Your answer is signed by this Mac or your phone, and covers that exact call once. That holds only while the project's setting is **Ask me** (the default). A project set to **Allow without asking** runs those calls with no answer. A tool the server does not flag, and you did not mark, never asks. Settings → Cloud lists the servers, their tools and each project's setting.
+- **GitHub is not gated yet.** A workspace holds the GitHub token you released, and anything that token can do, the agent can do without asking: push, open a pull request, merge. Signed merges come later (S4). Until then, keep the token to the cloud repos. Turn on branch protection that requires a review, so a merge to your default branch still needs a person.
+- **The Anthropic and OpenAI keys never enter a workspace.** They are Connectors. Any other released key is in the agent's environment, where a prompt injection can read it.
 
 ## Lock and destroy
 
-- **Lock my cloud** (Settings → Remote → Cloud, or the phone) is the emergency stop. The host stops every workspace, deletes its checkpoints and its vault, and stops answering. The Mac deletes the stack's Connectors and revokes its Sprites tokens. Lock is final: afterwards, destroy and deploy again.
-- **`sideboard cloud destroy`** (in a terminal, type the stack name) deletes the Sprites, Connectors and tokens, then the host's Fly app, and makes the relay forget the cloud device.
-- **Revoke the cloud key at Anthropic** after either. Revoking at the vendor is what makes a leaked key useless.
+- **Lock my cloud** (Settings → Remote → Cloud, or the phone) is the emergency stop, and it is final: afterwards, destroy and deploy again.
+  - **The host's half, at once:** it ends every launch, wipes its vault, and stops answering. For each running workspace it deletes checkpoints for up to 15 seconds, then stops the Sprite cold. Checkpoint deletion is best effort. A stopped workspace's checkpoints are left alone, because deleting them would wake it.
+  - **The Mac's half:** it deletes the stack's Connectors and revokes its Sprites tokens. From the phone, that waits until this Mac next connects. Until then the host's Sprites tokens still work. If this Mac is away, revoke the org token named `sideboard <name> stack root` in the Sprites dashboard: that ends all of the stack's tokens.
+  - **A cold stop keeps the disk.** The workspace's checkout, and anything the agent wrote under `/home`, stays on the stopped Sprite until it is destroyed.
+- **`sideboard cloud destroy`** (in a terminal, type the stack name) destroys every Sprite of the stack, disks included. It deletes the Connectors, revokes the tokens, deletes the host's Fly app, and makes the relay forget the cloud device.
+- **When to destroy, not just Lock:** when a workspace may have been steered by injected content, or a key may have leaked. Lock stops it; only destroy removes the disks.
+- **Revoke the keys at the vendor** after either: the Anthropic key in the Anthropic Console, and the GitHub token on GitHub. Revoking at the vendor is what makes a leaked key useless.
 
 ## What the preview does not protect yet
 
-- **A key in the vault is in the agent's environment.** A prompt injection can read it. That is why only cloud-only, spend-capped keys reach a workspace, and why the Anthropic and OpenAI keys go to Connectors instead. Swapping every secret outside the workspace comes later (S4).
-- **A compromised host can spend money** up to the Sprites tokens' create budget and the spend limits, and a workspace made since the last Mac sync has no limit yet.
-- **No snapshots and no suspend.** A workspace stops instead, and its disk keeps only what was pushed or committed.
-- **Repo content is untrusted input.** A README or a PR comment can try to steer the agent. Egress rules, cloud-only keys and signed approvals limit what that can do.
+- **A key in the vault is in the agent's environment.** A prompt injection can read it, the GitHub token included. Swapping every secret outside the workspace comes later (S4).
+- **Keys are account-wide.** Every cloud workspace gets the same keys. Per-project keys in the cloud come later.
+- **A compromised host can spend money** up to the Sprites tokens' create budget and the spend limits. A workspace it creates has no limit until the Mac's next `status` or deploy.
+- **No suspend, and the disk persists.** A workspace stops cold when idle, which ends every process, but its disk keeps the checkout and anything written there.
+- **Repo content is untrusted input.** A README or a PR comment can try to steer the agent. Egress rules, Connectors and the MCP ask limit what that can do. GitHub writes are not gated (above).
 - **Sprites 2 is outside Fly's SOC 2 report** today.
 
 ## Before a real deploy
