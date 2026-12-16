@@ -90,7 +90,8 @@ export async function beginAuth(env: ConnectorEnv, opts: { scope?: string; name?
   const page = await fetch(`${env.origin}/authorize?${q}`, { redirect: 'manual' });
   const html = await page.clone().text();
   const cookie = (page.headers.get('set-cookie') ?? '').split(';')[0]!;
-  const code = html.match(/[A-Z2-9]{4}-[A-Z2-9]{4}/)?.[0] ?? '';
+  // The code's own element: the wait URL's random request id can contain a code-shaped run too.
+  const code = html.match(/letter-spacing:\.1em">([A-Z2-9]{4}-[A-Z2-9]{4})</)?.[1] ?? '';
   const waitUrl = html.match(/url=([^"]+)"/)?.[1]?.replace(/&amp;/g, '&') ?? '';
   const authRequestId = decodeURIComponent(waitUrl.split('request=')[1] ?? '');
   return { clientId, verifier, cookie, code, authRequestId, page, waitUrl };
