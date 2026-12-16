@@ -3453,5 +3453,71 @@ The question was whether the cloud host itself can run on a Sprite, reached by i
 - **T6 goes back to "no public ports".** The host has no route from the internet. Its one service is internal TCP, reachable only by Sprites carrying `<stack>-all`. A grant and a label can be created only with a full-access token: the person's login, through the Mac.
 - **T14 now covers the host's URL too.** It cannot be removed. It stays `sprite`/`admins`, with nothing on 8080.
 - **New, T15: grants are org-wide.** Any full-access token in the org can grant itself `sprite.exec` or a service on the host. This is the same authority that could already exec into it. `status` flags any grant naming the host other than `<stack>-link`.
-- **Egress from the host goes through Sprites' TLS-terminating proxy** (relay, edge, Sprites API, GitHub). Fly runs the VM either way. The relay channel's own end-to-end layer (§19.1) is above that TLS, and the edge tunnel's assistant TLS is inside it.
+- **The host's egress is not proxied.** A Sprite with no network policy has no egress proxy and no egress CA (measured on the host Sprite, fixture run 2), so the relay, edge, Sprites API and GitHub see the host's own TLS. Fly runs the VM either way, and the relay channel's own end-to-end layer (§19.1) is above that TLS.
 - **Residual: a platform re-home of an always-on Sprite was not observed.** If one used a suspend image, memory and tmpfs would be at rest for its duration. 36 minutes is not 24 hours; the fixture's host runs for the whole checklist.
+
+### 21.24a SP-e, as built (#630)
+
+Code: `sprites/host-sprite.ts` (setup, wrapper, launcher, env tool, grant, posture), `sprites/host-fly.ts` (the adapter), `cli/deploy-sprites.ts`, `cli/sprites-mac.ts`, `sprites/serve-sprites.ts`, `workspace/sprites-firewall.ts`, `workspace/sprites-supervisor.ts`, `workspace/entry.ts`.
+
+- **Names.**
+  - The host Sprite is `<stack>-host`, and its service is `link`.
+  - The grant is `<stack>-link`, from `<stack>-all` to `sprite.sprite:<stack>-host`.
+  - The address is `link--<stack>-host--default.sprite.internal`.
+  - A stack name may no longer contain `--`, because the address splits on it.
+- **One converge for both providers.**
+  - `deploy`, `status`, `rotate vault-key` and `destroy` drive the host through `SpritesHostFly`, a `FlyApi` over the Sprite. The Machines host code path is unchanged.
+  - A release's host "image" is `sideboard-cloud-host-bundle@sha256:<hex>`, the digest of the `apps/cloud-host` bundle (`SIDEBOARD_SPRITES_HOST_BUNDLE` until the release workflow publishes one). The adapter refuses a bundle with any other digest before it uploads anything.
+  - The adapter holds one org token, `sideboard <stack> host access`, which is revoked when the command ends. The token audits skip only this command's own tokens.
+- **The host Sprite.**
+  - Created with `auto_idle: false` and caps of 2 GiB and 2 vCPU (billed on use).
+  - URL `sprite`/`admins`, no labels, and its own spend limit, sent in an update of its own: the API refuses a spend limit combined with any other field (400 `spend_limit_cannot_be_combined_with_other_fields`, fixture run 1).
+  - The root wrapper reinstalls the `sbhost` firewall and closes the control socket on every start.
+  - The launcher drops to `sbhost` with no groups and no new privileges. It passes the egress CA paths only if they exist.
+- **Credentials.**
+  - The env file is `{version, env, secrets}`, 0400 root. A root-only tool changes it: `names`, `env`, or `apply` of a patch file, which it deletes on read. Values travel only from the Mac to the Sprite.
+  - Nothing is ever put in a service env.
+- **The link.**
+  - The router listens on `::`:8791 with a 10 s handshake timeout.
+  - The supervisor resolves the link's name through the platform resolver, refuses to start unless the answer is in `198.18.0.0/15`, and lets `sideboard` and `egress` reach exactly that address on 8791 (`ct original`).
+  - Workspace egress policies no longer list the host.
+  - `stackProtocol` is 3.
+- **Idle.** On Sprites the pool stops an idle workspace after 6 minutes, the old hold, because an open link keeps it awake.
+- **Lock** deletes the grant, revokes the root, deletes the connectors, cold-stops the workspaces, then deletes any host checkpoint and cold-stops the host. `destroy` removes the grant and the host Sprite with the host app.
+- **Removed:** `PublicRoute`, `exposeRoute`, `allowSpritesRoute`/`isSpritesRouteService`, `hostUrl` in the boot and env, and the outer WebSocket in `connectPinned`.
+- **The fake platform** models services (env in plain text, in checkpoints), org-only grants with explicit ids, built-in labels, links that keep their caller awake and end with their grant, `auto_idle: false`, and the spend-limit rule.
+
+**Fixture (`sprites-fixture.sh`).** The harness (`testing/sprites-fixture-host.ts`) now runs on a real host Sprite. The production adapter deploys it, and the real setup, wrapper, firewall and env tool run it. The checks reach it through Sprites exec. X-6, the public route's restart, is gone. Rows H-1 to H-5 are new:
+
+| Row | What the real run checks |
+|---|---|
+| H-1 | `hostPosture` is clean, and a stranger's GET of the host's URL is refused |
+| H-2 | The host ran the whole run with no stop or wake and no checkpoint; its cost per hour |
+| H-3 | The host runs as uid 10020. The env file is `400 root`, and `sbhost` cannot read it. `sbhost` cannot reach `sprite.internal`. No credential is in the services API's answer. The host's egress is recorded |
+| H-4 | From a workspace, the router answers `sideboard` and `egress` and never `agent`. From a Sprite without the stack's label, the name resolves but the router never answers |
+| H-5 | The Mac's Lock deleted the link grant and left the host cold |
+
+What the runs found, each fixed with a test that fails without the fix:
+1. **Run 1:** the spend-limit rule above.
+2. **Run 2:**
+   - the host has no egress CA, so the launcher passes only paths that exist;
+   - the harness's loopback relay needs `NODE_ENV=test`.
+3. **Run 3:** a default Sprite has no `/usr/local/bin/node`, so the probe's name never resolved and its refusal proved nothing. A refusal now counts only after the name resolved to the service proxy.
+4. **Run 4:** a bare TCP connect to the link succeeds from any Sprite, because the service proxy is local to the VM and resets an ungranted caller after accepting. "Reached" now means the router answered over HTTPS.
+
+**Run 5 (`sbsp-242f41`, 2026-12-16): 36 of 36 rows pass on real Sprites, in 10 minutes of checks, for 1.75¢.** Teardown was verified: none of the run's Sprites, grants, connectors or tokens were left, and a final org-wide check found no Sprite, grant or connector. The only live token was the check's own, which it revoked.
+
+| Row | Real Sprites |
+|---|---|
+| boot, S2-2 | Two workspaces up in under 7 s, pinned and connected through the grant. A's token on A's key got 200; B's valid token on A's key got 401 |
+| S2-5 | From a Sprite without the stack's label, the link's name resolves (`198.18.0.1`), but TLS is reset (curl 35) and the router never answers. The host's URL gives 302 to sign-in, and its `http` service is unreachable |
+| S2-19 | With an impostor on the link's port for 30 s: 12 streams and 0 application bytes. All workspaces were back on the real host 5.8 s after it returned |
+| S2-27 | With the host frozen and their links open, A (with an exec session held from outside) and B (with none) both cold-stopped at about 287 s on their own leases, and stayed stopped after the thaw |
+| S2-15 | Lock: three running workspaces were cold with no checkpoints within 3 s |
+| H-1 | `hostPosture` was clean; a stranger's GET of the host's URL got 302 |
+| H-2 | The host ran the whole run with no stop or wake and no checkpoint: 0.41¢ in 11 min, about $15.79 a month at that rate (this includes setup; the spike's quiet window gave $12.19) |
+| H-3 | The host process ran as uid 10020. The env file was `400 root`, and `sbhost` got "Permission denied" reading it. `sbhost`'s request to `sprite.internal/checkpoint` timed out. No credential was in the services API's answer. Egress was direct |
+| H-4 | From workspace A, the router answered `sideboard` and `egress` with 404 (an unknown path); `agent` timed out at the firewall. From the unlabelled Sprite: reset, as in S2-5 |
+| H-5 | The Mac's Lock cut the link (the grant was gone) and left the host cold |
+
+**Spend for this change:** 6.25¢ for the spike and 5.91¢ for the five fixture runs (0.03, 0.92, 1.67, 1.54 and 1.75), so 12.16¢ in all, at list prices.
