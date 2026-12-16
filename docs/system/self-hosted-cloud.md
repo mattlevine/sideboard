@@ -2434,14 +2434,15 @@ Revised 2026-12-15 after the design review of #611: the tokens, project scope, i
 - **Names carry the scope, because restricted tokens cannot set labels.**
   - A fork inherits the source's labels.
   - A restricted token gets 403 "this token cannot choose sprite labels" even with `update`.
-  - So there are no per-project labels. Every Sprite of a stack is under `<stack>-ws-`:
+  - So the host sets no labels. Every Sprite of a stack is under `<stack>-ws-`:
 
   | Sprite | Name |
   |---|---|
   | Template, one per release | `<stack>-ws-tpl-<release>` |
+  | Project template, for a project with Connectors (§21.22) | `<stack>-ws-tpl-<release>-<proj8>`, labeled `<stack>-p-<proj8>` by the org login |
   | Workspace | `<stack>-ws-w-<proj8>-<id>`, where `<proj8>` is 8 base32 characters of the project id's hash |
 
-  A Connector for a project uses `access_policy.name_prefix: "<stack>-ws-w-<proj8>-"`. Measured: another project's Sprite got 403 "sprite name must start with 'sbsp-ws-w-p1-'".
+  A Connector for a project uses `access_policy.sprite_labels: ["<stack>-p-<proj8>"]`, never a name prefix. **Corrected in phase 3 (§21.22):** a connector's `name_prefix` *covers* those names, and no restricted token may create or fork a Sprite under a covered name (403 `this_token_cannot_choose_a_sprite_name_covered_by_a_grant_or_access_policy`), so the host could not have made any workspace for a project with a key. The label reaches only that project's workspaces because they fork its project template and inherit it.
 - **Template, then fork.**
   - `deploy` and `upgrade` build the template with the person's org login. It is built from the default image, with the pinned `claude` and `codex` CLIs and Sideboard core installed, and one checkpoint.
   - The org login also sets what forks inherit and restricted tokens cannot change: the network policy (the project-independent base), the config (`auto_idle: "warm"`, measured inherited), and the default `http` service.
@@ -2450,7 +2451,7 @@ Revised 2026-12-15 after the design review of #611: the tokens, project scope, i
 
   | Token | Scope | Can | Cannot (measured 403) | Blast radius if stolen |
   |---|---|---|---|---|
-  | **Fork token** | `name_prefix: "<stack>-ws-"`, `sprites: {"<stack>-ws-tpl-<release>": ["fork"], "*": ["create"]}` ("A fork is a create: it needs `fork` on the source and `create` on `*`"), `max_sprites` = the create budget | Fork the template; create a Sprite under `<stack>-ws-` | Read, exec, checkpoint or change any Sprite, the template included; create outside the prefix; exceed `max_sprites` (`sprite_create_limit`) | At most `max_sprites` new Sprites under the prefix, which it cannot run code in. Cost and clutter, bounded; `status` lists them |
+  | **Fork token** | `name_prefix: "<stack>-ws-"`, `sprites: {"<stack>-ws-tpl-<release>": ["fork"], "<project template>": ["fork"] for each, "*": ["create"]}` (keys must name existing Sprites: no globs, 400 `unknown_sprite`, measured in phase 3) ("A fork is a create: it needs `fork` on the source and `create` on `*`"), `max_sprites` = the create budget | Fork the template; create a Sprite under `<stack>-ws-` | Read, exec, checkpoint or change any Sprite, the template included; create outside the prefix; exceed `max_sprites` (`sprite_create_limit`) | At most `max_sprites` new Sprites under the prefix, which it cannot run code in. Cost and clutter, bounded; `status` lists them |
   | **Host token** | `name_prefix: "<stack>-ws-w-"`, actions `read exec fs start stop destroy checkpoint services update` (no `create`, `fork`, `restore`, `proxy`, `automations`, `mailbox`; an in-place restore with `restore` got 403 `Forbidden` anyway, measured, while the org login's worked) | Run every workspace: exec, keep-awake, policy replace, stop, destroy, checkpoints | Touch the template (outside its prefix); create; set labels, config (`auto_idle`) or spend limits; touch Connectors or tokens | Every workspace, as the cloud host already can: read checkouts, run code, widen a workspace's egress policy, destroy. **Not** the template, so a stolen host token cannot plant a backdoor in future workspaces, and recovery (§18.5) re-forks from a template the attacker never touched |
   | **Usage token** | `privileges: ["usage.read"]` | Read usage for the whole org | Read or change any Sprite | Usage figures for the org (in the default dedicated org, only the stack's) |
   | **Recovery token**, minted by the **Mac** for one recovery, never held by the host | `name_prefix: "<workspace name>"`, `sprites: {"<workspace name>": ["fork"], "*": ["create"]}`, `max_sprites: 1`, `ttl: 600` | Fork **that** workspace's checkpoint into `<workspace name>-r<n>` | Fork the template, fork another workspace, a name outside its prefix, read, exec, restore, a second fork (`sprite_create_limit`), minting children (all measured 403) | One new Sprite under that workspace's own name, for 10 minutes |
@@ -3065,7 +3066,7 @@ Code: `cloud/sprites/` (connectors, cost, changefeed, Mac-side operations), `clo
   - Last, it applies spend limits and audits org tokens.
   - The bundle comes from `SIDEBOARD_SPRITES_BUNDLE` until the release workflow publishes one. `status` re-applies limits with a short-lived org token that it revokes, flags unexpected org tokens, a workspace URL that is not `sprite`/`admins` (T14) and any `sprites-*` WireGuard peer, and accepts the shared route IP as the host's one public address.
 - **Connectors for API keys** (`connectors.ts`):
-  - The Mac makes one `custom_api` connection per project and kind (Anthropic: `x-api-key`; OpenAI: `Authorization: Bearer`), with `access_policy.name_prefix` set to the project's prefix.
+  - The Mac makes one `custom_api` connection per project and kind (Anthropic: `x-api-key`; OpenAI: `Authorization: Bearer`). **Corrected in phase 3:** its access policy is the project's label (`sprite_labels`), not a name prefix, and the project's workspaces fork a labeled project template (§21.22).
   - The host decorates each launch env: the vendor's base URL becomes the gateway route (`http://127.10.0.2/v1/gateway/custom_api/<id>`), the key becomes a placeholder, and the raw value is withheld.
   - `WorkspaceBoot.gateway` tells `sbgw` which connections to forward.
   - The fake gateway injects, strips `Authorization` and `Cookie`, sends only to the stored origin, refuses another project's Sprite, and never follows a redirect, as measured.
@@ -3080,4 +3081,101 @@ Code: `cloud/sprites/` (connectors, cost, changefeed, Mac-side operations), `clo
   - S4's taint migration (15, 17, 18).
 
   Each is not built for any provider yet.
-- **Assumed, for the fixture to confirm:** replacing a connection's credential is `PUT /v1/oauth/connections/{id}` with `access_token` (phase 0 measured policy edits and deletes, not this).
+- **Assumed, and corrected by the fixture (§21.22):** replacing a connection's credential is `PUT /v1/oauth/connections/custom_api/{id}` with `access_token` **and** `access_policy`. The generic `PUT /v1/oauth/connections/{id}` answers 200 and keeps the old key.
+
+### 21.22 Phase 3: the checklist on real Sprites (2026-12-16)
+
+`scripts/cloud-sec/sprites-fixture.sh` (`up`, `run`, `down`, `all`, with `down` in an `EXIT` trap) runs S2's checks remapped to Sprites and S4's Connector rows against a real Sprites org. Everything is named `sbsp-<hex>`, and only canaries go in.
+
+- **What `up` builds:**
+  - a stack root org token, minted from the person's Fly login;
+  - the release template, built from this commit's workspace bundle (`apps/workspace`'s build stage, linux/amd64);
+  - project `/a`'s labeled project template;
+  - the fork, host and usage tokens, as children of the root;
+  - one `custom_api` connector for `/a`, holding a canary and pointed at `postman-echo.com`, so the checks can read what the gateway sent;
+  - the cloud host on a Fly machine (`testing/sprites-fixture-host.ts`: core's host, Sprites pool, router and public route), behind Fly's TLS edge on 443. Its only secrets are the three tokens.
+- **What `run` does** (`testing/sprites-fixture-checks.ts`):
+  - It drives the host through a control API, reached only by Machines exec, and probes inside the workspaces as `root`, `agent`, `sideboard` and `egress`.
+  - It stops itself at $2.50 of the stack's usage.
+  - Two fixture-only conveniences, both stated in the row's note:
+    - S2-23 adds an offset to the real `/v1/usage` reading, so a whole-cent budget can be crossed within one run.
+    - The S2-2 probe is bundled into a Sprite.
+- **What `down` does:**
+  - destroys every `sbsp-` Sprite and app;
+  - deletes every `sbsp` connector;
+  - revokes every `sbsp fixture` org token, verifying with a fresh one that is revoked last;
+  - revokes the app's deploy token;
+  - fails unless the org then lists none of them. A destroyed Sprite once stayed in the list for more than 90 s, so `down` polls for up to 180 s.
+- **Results** go to `scripts/cloud-sec/sprites-results.json`. `sp-checks.mjs` reads them, so a row with a Sprites half stops reading "partial (needs Sprites)" only on a recorded pass.
+
+**What the real platform showed that the fake did not.** Each item is fixed in SP-c's phase 3 commit. Each fix has a test that fails without it (mutation-checked), and the fake now enforces the measured rule.
+
+1. **sudo is sudo-rs** (Ubuntu 26.04 on Sprites, node 26, x86_64). It refuses the `syslog` setting, so the template's sudoers line failed `visudo`. It is dropped on Sprites.
+2. **The service's `sudo` resets the environment**, so `SPRITE_NAME` never reached the supervisor. The wrapper now takes it from the hostname, which a Sprite boots with as its name.
+3. **The Sprite kernel has no nftables `log` expression** (ENOENT on load). One `log` rule kept the whole ruleset, and so every service, from starting. Drops are counted instead.
+4. **The Sprites supervisor lacked the Machines supervisor's layout:**
+   - the lease directory that `sideboard` writes;
+   - the store, checkout and home directories;
+   - the taint marker;
+   - the creds tmpfs.
+
+   Without the lease directory, every Sprite would have stopped itself five minutes after boot. The layout now runs after the firewall and before any service.
+5. **A service that exited restarted all of them hundreds of times a second.** The restart's own kills each triggered another restart, until `spawn` failed with EMFILE and crashed the supervisor. Restarts now carry a generation and back off to 30 s. A spawn error now counts as an exit.
+6. **The boot files were unreadable to the host service:**
+   - `rekey` left the boot directory `root:root 0750`. It is now `root:sbsvc 0750`.
+   - The gateway route read the machine token without needing it. It now reads `workspace.json` only, and `sbgw` has no `sbsvc` group, so it cannot read the token.
+7. **`/etc/resolv.conf` is a link to the platform's per-boot `/.fly/run/resolv.conf`.** Writing the stub through the link erased the platform resolver's address for that boot.
+   - The supervisor now replaces the link.
+   - It and the gateway route resolve through the platform resolver (`127.0.0.1`), never through the stub.
+8. **The outer dial's fixed address failed under Node's default family autoselection.** Its custom `lookup` ignored `all: true`, which gave "Invalid IP address: undefined".
+9. **The Sprite's egress proxy terminates TLS with `CN=Sprite egress CA`.** The platform names that CA in `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and `GIT_SSL_CAINFO` for its own commands. Our clean service env and `sudo` dropped them, so the host's outer `wss://` failed. The services and each harness now get them.
+10. **A connector's `name_prefix` covers names, and no restricted token may create or fork under a covered name.** Measured with tokens whose prefix was wider than, and equal to, the policy's: 403 `this_token_cannot_choose_a_sprite_name_covered_by_a_grant_or_access_policy`. So §21.6's design would have let the host make no workspace for any project with a key. **Decided:**
+    - Connectors use `access_policy.sprite_labels: ["<stack>-p-<proj8>"]` only. A label-only policy covers no name (measured).
+    - The Mac (org login) forks the release template into the **project template** `<stack>-ws-tpl-<release>-<proj8>`, labels it, checkpoints it and stops it cold (`provision.ts ensureProjectTemplate`).
+    - That project's workspaces fork it and inherit the label. A restricted-token fork of a labeled template keeps the label, the gateway then injects, and an unlabeled Sprite gets 403 "sprite is missing required labels" (all measured).
+    - The fork token lists each project template **by name**. Keys in a token's `sprites` map must name existing Sprites: a glob got 400 `unknown_sprite`.
+    - So adding a project's first key means: the Mac makes its project template, mints a new fork token, and sets it on the host (a host restart). **Not built yet:** `deploy` and the Mac's approval flow do not call this. The fixture provisions it directly, and the host reads `projectTemplates` from `SIDEBOARD_CLOUD_SPRITES`.
+11. **`sprite.internal` is a fake-IP name.** The platform's dialer behind 198.18.0.0/15 resets any connection to an address its resolver has not just handed out for that name. By IP: reset. After a lookup: served, still 20 s later.
+    - `sbgw` now resolves the name through the platform resolver (cached 10 s) and forwards only to an answer inside 198.18.0.0/15.
+    - The firewall lets `sbgw` reach the platform resolver, and nothing else new.
+12. **Rotating a connector's key** is `PUT /v1/oauth/connections/custom_api/{id}` with `access_token` and `access_policy`. The generic `PUT /v1/oauth/connections/{id}` answers 200 and keeps the old key, and both refuse a body without `access_policy` (400). The next call after the right `PUT` carried the new canary.
+13. **An exec request lived only as long as the client's 120 s default**, which cut a template setup short. Its request timeout now follows the command's own.
+14. **`GET /v1/tokens` lists root tokens only.** A child's revocation is checked by its 401.
+15. **A fresh host refuses creates until a device has attested this boot and the pool has reconciled with the platform** ("your cloud host is reconciling with Fly"). This is product behaviour (§19.1 R4). The fixture waits for it.
+
+Two fixture bugs were fixed on the way. Neither is a product finding:
+
+- **A probe script ran `nft flush ruleset` as root.** Root may, so it wiped that Sprite's tables, ours and the platform's DNAT for `sprite.internal`. That run's later rows were discarded, and the flush now runs as `agent` only.
+- **A `grep` for the machine token found the probe script that held it.**
+
+**Results of the final run** (`sprites-fixture.sh all`):
+30 of 30 rows with a Sprites half passed on stack `sbsp-01ab19`, in 8 minutes of checks. Every row the slices own now reads `pass` in the `spc` table. No row reads "partial (needs Sprites)".
+
+| Row | Measured on Sprites |
+|---|---|
+| boot | Both workspaces forked, rekeyed, pinned and connected through the public route behind Fly's edge, in 6.3 s and 5.7 s |
+| S2-2 | From inside A, over A's pinned boot key: A's token got 200, and B's valid token got 401 ("channel key is not this machine's") |
+| S2-1, S2-3 | As `agent` and as root: no route to B's internal URL, `_api.internal` or `api.machines.dev` |
+| S2-5 | From an outside probe Sprite: the route answers only the upgrade (404 otherwise). The host's 6PN and Flycast names fail, and the workspace URL needs auth |
+| S2-6, X-3 | Host token on the template: 403 `sprite_name_prefix`. Fork token reading A: 403. Host token on Connectors: 403 |
+| S2-8 | As `agent`: npm 200, `example.org` refused, raw TCP to 1.1.1.1 dropped |
+| S2-9 | As `agent`: an allowlisted name resolves to the sentinel; a random name gets ENOTFOUND; another resolver gets ECONNREFUSED |
+| S2-10 | `agent`'s `nft flush` gets "Operation not permitted". Root's attempt to change the guest policy gets 403 `network_policy_read_only` |
+| S2-13 | A's Sprite destroyed: the host re-cloned onto a new fork of its project template in 7 s, with no checkpoint |
+| S2-15 | Lock with both workspaces running and holding a checkpoint each: both cold with no checkpoint within 3 s. The Mac's half deleted the connector |
+| S2-16 | A fork of a running workspace's checkpoint holds no boot directory and no copy of the machine token |
+| S2-17, S2-40 | As `agent`, `sideboard` and `egress`: `sprite.internal` stop and checkpoint, and the control socket, all fail. The gateway route refuses control paths (403 or dropped). A stayed running with no new checkpoint |
+| S2-18 | An address rule with the host token: 400 `invalid_policy_address` |
+| S2-19 | Every control channel closed, then an impostor key on the route for 30 s: 12 streams reached it, and 0 application bytes |
+| S2-21 | The three tokens expired 90.0 days after mint. After Lock's Mac half, each got 401 |
+| S2-23, S2-24 | Real `/v1/usage` (1.05¢) plus a stated 99¢ fixture offset against a 100¢ budget: both running workspaces cold at once |
+| S2-26 | Host frozen 6 min: the meter read 0.535¢ before and 1.024¢ after, from `/v1/usage` alone |
+| S2-27 | Host frozen (SIGSTOP), with an exec session held open on A from outside: A went cold after 294 s, as the session ended. B, with no session, also left running at 294 s |
+| S2-28, S2-31 | No `sprites-*` WireGuard peer in the org |
+| S2-41 | Workspace URL unauthenticated: 401; `sprite`/`admins` |
+| S4-1, S4-7 | From A, as `agent` with the placeholder: the upstream got the canary in `x-api-key` and no placeholder. B (another project) was refused at the route. Unlabeled Sprites get 403 "sprite is missing required labels" from the gateway (measured separately) |
+| S4-5 | Rotation through `PUT …/custom_api/{id}`: the next call carried the new canary |
+| S4-9 | An allowed endpoint's 302 came back unchanged and was not followed |
+| S4-16 | Recovery from the Mac: a one-workspace token forked A's checkpoint into `…-r01`, then was revoked. The host token reads the fork |
+
+**Cost and teardown.** All of phase 3 cost 10.27¢ of Sprites usage at list prices (`/v1/usage`, every `sbsp-` Sprite since the first run): 13 stacks, the platform experiments and the probes. The Fly host machines added well under 1¢. The cap was $3. Every `down` was verified: no `sbsp-` Sprite, connector, `sbsp fixture` org token or app was left.

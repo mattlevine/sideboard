@@ -49,6 +49,8 @@ export type SpritesComputeOptions = {
   templateCheckpoint: string;
   /** Host token: `<stack>-ws-w-` (naming.ts hostTokenSpec). */
   host: SpritesApi;
+  /** Project templates (labeled for the project's connectors, §21.6), by project: its workspaces fork these instead. */
+  projectTemplates?: Record<string, { name: string; checkpoint: string }>;
   /** Fork token: fork the template, create under `<stack>-ws-` (forkTokenSpec). */
   fork: SpritesApi;
   meta: SpritesMetaStore;
@@ -135,7 +137,8 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
     if (!project || !op) throw new Error('a Sprite workspace needs its project and create op');
     const name = workspaceSpriteName(this.o.stack, project, op);
     const existing = await this.o.host.getSprite(name);
-    if (!existing) await this.o.fork.forkSprite(this.template, this.o.templateCheckpoint, name);
+    const tpl = this.o.projectTemplates?.[project];
+    if (!existing) await this.o.fork.forkSprite(tpl?.name ?? this.template, tpl?.checkpoint ?? this.o.templateCheckpoint, name);
     this.o.meta.put(name, spec.metadata, spec.volumeId);
     if (!existing) this.o.meta.event(name, { type: 'launch', status: 'created', timestamp: this.now() });
     await this.writeBootFiles(name, spec.files);

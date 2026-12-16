@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -10,10 +10,12 @@ import { BOOT_KEY_PATH, parseRekey, SPRITE_BOOT_DIR } from '../sprites/boot-key.
 import { workspacePolicy } from '../sprites/egress.js';
 import { bundleDigest, templateSetupScript } from '../sprites/template-setup.js';
 import { verdict, type Packet } from '../testing/nft-eval.js';
-import { gatewayPath, startGatewayRoute } from './gateway-route.js';
+import { cachedResolve, gatewayPath, inFakeRange, startGatewayRoute } from './gateway-route.js';
 import { fsTypeOf, rekey } from './rekey.js';
 import { dnatPort, parseLoopbackListeners, spritesRuleset } from './sprites-firewall.js';
-import { runSpritesSupervisor, SPRITES_UIDS, type Child, type Sys } from './sprites-supervisor.js';
+import { runSpritesSupervisor, SPRITE_CA_ENV, spritesLayoutScript, SPRITES_UIDS, type Child, type Sys } from './sprites-supervisor.js';
+import { platformCaEnv } from './entry.js';
+import { platformResolvers } from './sprites-sys.js';
 import { WORKSPACE_PATHS } from './wire.js';
 
 /**
@@ -35,6 +37,29 @@ const S2DIAL = 'table ip s2dial {\n\tchain output {\n\t\ttype nat hook output pr
 const S2FLY = 'table ip6 s2fly {\n\tchain output {\n\t\ttype nat hook output priority dstnat; policy accept;\n\t\toifname "lo" ip6 saddr != fdaa::/16 ip6 daddr fdaa::/16 meta l4proto tcp dnat to [::1]:35311\n\t}\n}';
 
 describe('the gateway route (uid sbgw, §21.5)', () => {
+  it('looks sprite.internal up before forwarding, and forwards only to an answer in 198.18.0.0/15 (phase 3: the dialer resets an address it did not just hand out)', async () => {
+    let hits = 0;
+    const upstream = http.createServer((_req, res) => void (hits++, res.writeHead(200).end('{}')));
+    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', () => r()));
+    cleanup.push(() => new Promise((r) => upstream.close(() => r())));
+    let lookups = 0;
+    const route = await startGatewayRoute({ allowed: () => new Set([`custom_api/${CID}`]), upstream: { host: '127.0.0.1', port: (upstream.address() as AddressInfo).port }, resolve: async () => (lookups++, '127.0.0.1') }, { host: '127.0.0.1', port: 0 });
+    cleanup.push(() => route.close());
+    expect((await fetch(`http://127.0.0.1:${route.port}/v1/gateway/custom_api/${CID}/headers`)).status).toBe(502);
+    expect([lookups, hits]).toEqual([1, 0]);
+    expect(['198.18.0.1', '198.19.255.254'].map(inFakeRange)).toEqual([true, true]);
+    expect(['198.20.0.1', '127.0.0.1', '10.0.0.1', '198.18.0.1.evil'].map(inFakeRange)).toEqual([false, false, false, false]);
+    let t = 0;
+    let asked = 0;
+    const cached = cachedResolve(async () => (asked++, '198.18.0.1'), () => t);
+    await cached();
+    t = 5_000;
+    await cached();
+    t = 11_000;
+    await cached();
+    expect(asked).toBe(2);
+  });
+
   it('forwards only allowed gateway paths; every control path, traversal and other connection is refused before sprite.internal (SP checks S2-17 and S2-40, in-process half)', async () => {
     const seen: string[] = [];
     const upstream = http.createServer((req, res) => {
@@ -102,6 +127,9 @@ describe('the firewall inside a Sprite (§21.5, T3f)', () => {
     expect(out(sbgw, '127.0.0.1', 44199, { origDaddr: '198.18.0.1', origDport: 8080 })).toBe('drop'); // a service grant's port
     expect(out(sbgw, '1.1.1.1', 443)).toBe('drop');
     expect(out(sbgw, '127.0.0.1', 3000, { oif: 'lo' })).toBe('drop');
+    // The platform resolver, to look sprite.internal up (a fake-IP name); no other resolver.
+    expect(verdict(rules, { uid: sbgw, daddr: '127.0.0.1', proto: 'udp', dport: 53 })).toBe('accept');
+    expect(verdict(rules, { uid: sbgw, daddr: '1.1.1.1', proto: 'udp', dport: 53 })).toBe('drop');
   });
 
   it('agent: only the stub, the proxy, the gateway route and its own loopback; never the platform resolver or the network (SP checks S2-8 and S2-10, in-process half)', () => {
@@ -127,7 +155,7 @@ describe('the firewall inside a Sprite (§21.5, T3f)', () => {
 
 function fakeSys(over: Partial<Sys> & { files?: Map<string, string>; mtimes?: Map<string, number> } = {}) {
   const runs: string[] = [];
-  const spawned: { service: string; uid: number; caps: string[]; env: Record<string, string>; killed: boolean }[] = [];
+  const spawned: { service: string; uid: number; caps: string[]; env: Record<string, string>; killed: boolean; exit(code: number | null): void }[] = [];
   const ticks: (() => void)[] = [];
   let exited: number | null = null;
   let clock = 1_000_000;
@@ -148,10 +176,12 @@ function fakeSys(over: Partial<Sys> & { files?: Map<string, string>; mtimes?: Ma
     now: () => clock,
     resolve: async () => '3.231.209.127',
     spawn: (service, uid, caps, env): Child => {
-      const s = { service, uid, caps, env, killed: false };
+      const exits: ((code: number | null) => void)[] = [];
+      const s = { service, uid, caps, env, killed: false, exit: (code: number | null) => exits.forEach((fn) => fn(code)) };
       spawned.push(s);
       runs.push(`spawn ${service}`);
-      return { kill: () => void (s.killed = true), onExit: () => {} };
+      // As with SIGKILL, the exit arrives after the kill returns.
+      return { kill: () => void ((s.killed = true), queueMicrotask(() => s.exit(null))), onExit: (fn) => void exits.push(fn) };
     },
     every: (_ms, fn) => void ticks.push(fn),
     sleep: async (ms) => void (clock += ms),
@@ -224,6 +254,63 @@ describe('the supervisor inside a Sprite (§21.3, §21.9)', () => {
   });
 });
 
+describe('the supervisor on a real Sprite (phase 3 findings)', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('a service that keeps failing restarts with backoff, and the restart’s own kills restart nothing', async () => {
+    const host = generateSigningKeyPair();
+    const f = fakeSys({ files: bootFiles(host.publicKey) });
+    await runSpritesSupervisor(f.sys, { firstLeaseMs: 600_000 });
+    const t0 = f.sys.now();
+    for (let i = 0; i < 6; i++) {
+      f.spawned.at(-1)!.exit(1);
+      await settle();
+    }
+    // One generation per crash: without the guard, each killed sibling's exit started another (hundreds a second).
+    expect(f.spawned).toHaveLength(3 * 7);
+    expect(f.sys.now() - t0).toBeGreaterThanOrEqual(2000 + 4000 + 8000 + 16000);
+  });
+
+  it('makes the lease dir `sideboard` writes, the store, checkout and home, the taint marker and the creds tmpfs before any service', async () => {
+    const host = generateSigningKeyPair();
+    const f = fakeSys({ files: bootFiles(host.publicKey) });
+    await runSpritesSupervisor(f.sys, { firstLeaseMs: 600_000 });
+    const layout = f.runs.findIndex((r) => r.startsWith('sh -c set -eu'));
+    expect(layout).toBeGreaterThan(f.runs.findIndex((r) => r.startsWith('nft -f -')));
+    expect(layout).toBeLessThan(f.runs.findIndex((r) => r.startsWith('spawn')));
+    // The stub replaces the resolv.conf link; writing through it once wiped the platform's own per-boot file.
+    expect(f.runs).toContain('sh -c rm -f /etc/resolv.conf && printf "nameserver 127.0.0.53\\noptions ndots:0\\n" > /etc/resolv.conf');
+    const script = spritesLayoutScript(SPRITES_UIDS, 1);
+    expect(script).toContain(`/run/sideboard/lease:${SPRITES_UIDS.sideboard}:755`);
+    expect(script).toContain(`${WORKSPACE_PATHS.store}:${SPRITES_UIDS.sideboard}:700`);
+    expect(script).toContain(`mount -t tmpfs -o size=16m,mode=0700,uid=${SPRITES_UIDS.agent},gid=${SPRITES_UIDS.agent} tmpfs ${WORKSPACE_PATHS.creds}`);
+    expect(script).toContain(WORKSPACE_PATHS.taint);
+  });
+
+  it('hands the platform CA variables to the services and, on Sprites only, to each harness (the outer wss:// failed without them)', async () => {
+    const host = generateSigningKeyPair();
+    const f = fakeSys({ files: bootFiles(host.publicKey) });
+    await runSpritesSupervisor(f.sys, { firstLeaseMs: 600_000 });
+    for (const sp of f.spawned) expect(sp.env.NODE_EXTRA_CA_CERTS).toBe('/.fly/run/egress/extra-ca.pem');
+    expect(platformCaEnv({ SIDEBOARD_WS_SPRITES: '1', ...SPRITE_CA_ENV, FLY_API_TOKEN: 'x' })).toEqual(SPRITE_CA_ENV);
+    expect(platformCaEnv({ ...SPRITE_CA_ENV })).toEqual({});
+  });
+
+  it('resolves the host through the platform’s resolver, never the stub resolv.conf it wrote', () => {
+    expect(platformResolvers('nameserver 127.0.0.1\n')).toEqual(['127.0.0.1']);
+    expect(platformResolvers('nameserver 10.1.2.3\n')).toEqual(['10.1.2.3']);
+    expect(platformResolvers('nameserver 127.0.0.53\noptions ndots:0\n')).toEqual(['127.0.0.1']);
+  });
+
+  it('rekey leaves the boot dir 0750, so only group sbsvc reaches the key and token', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sbsp-rekey-dir-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    chmodSync(dir, 0o700);
+    rekey({ sprite: 'sbsp-ws-w-a', bootDir: dir, chown: false, mounts: `tmpfs ${dir} tmpfs rw 0 0\n` });
+    expect(statSync(dir).mode & 0o777).toBe(0o750);
+  });
+});
+
 describe('sideboard-rekey (§21.3)', () => {
   it('writes this boot’s key and token to tmpfs only, 0640, and prints only the public key and the token’s hash (SP check S2-16, in-process half)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sbsp-rekey-'));
@@ -259,5 +346,14 @@ describe('the platform policy and the template (§21.3, §21.5)', () => {
     for (const u of ['sideboard:10001', 'agent:10002', 'egress:10003', 'sbgw:10004']) expect(script).toContain(u);
     expect(script).not.toMatch(/fm2_|FlyV1|sbm_/);
     expect(() => templateSetupScript({ path: '/tmp/x.tgz', sha256: 'unpinned' })).toThrow(/pinned/);
+  });
+
+  it('what a real Sprite refuses or drops is not in the template or the ruleset (phase 3): no nft `log`, no sudo `syslog`, SPRITE_NAME set past sudo', () => {
+    // The Sprite kernel has no nft log expression (the whole ruleset fails to load), sudo-rs refuses `syslog`, and the service's sudo resets the env.
+    expect(spritesRuleset({ uids: SPRITES_UIDS, platformLoopback: parseLoopbackListeners(SS), dialPort: dnatPort(S2DIAL) })).not.toMatch(/\blog\b/);
+    const script = templateSetupScript({ path: '/tmp/sideboard-workspace.tgz', sha256: bundleDigest(Buffer.from('bundle')) });
+    expect(script).not.toMatch(/!syslog/);
+    expect(script).toContain('export SPRITE_NAME="$(cat /proc/sys/kernel/hostname)"');
+    expect(script).toMatch(/installs\/node\/\*\/bin\/node/);
   });
 });

@@ -98,6 +98,14 @@ async function stack(opts: { rekeyOutput?: Parameters<typeof rekeyHandler>[0] } 
 const ok = (status: number) => status >= 200 && status < 300;
 
 describe('Sprites transport and binding (§21.3, §21.4)', () => {
+  it('dials the route by name at the address root resolved, under Node’s default family autoselection (phase 3: “Invalid IP address: undefined”)', async () => {
+    const s = await stack();
+    const a = await s.workspace('/repo/a', 'op-a', 'ws_aaaaaaaaaaaa');
+    const ca = a.creds();
+    const named = { ...s.target(ca.secretKey), outerUrl: s.url.replace('127.0.0.1', 'sbsp-route.invalid'), outerAddress: '127.0.0.1' };
+    expect(ok(await postAudit(named, ca.token, [{ event: 'hello', data: {} }]))).toBe(true);
+  });
+
   it('over the public route a machine token counts only on its own boot key: B’s valid token over A’s channel gets 401 (SP check S2-2, in-process half)', async () => {
     const s = await stack();
     const a = await s.workspace('/repo/a', 'op-a', 'ws_aaaaaaaaaaaa');

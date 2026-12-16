@@ -1,0 +1,127 @@
+{
+  "run": "sprites-fixture.sh all, stack sbsp-01ab19",
+  "at": "2026-12-16T15:41:31.914Z",
+  "minutes": 8,
+  "results": {
+    "boot": {
+      "sprites": "pass",
+      "note": "A ready in 6267 ms, B in 5742 ms; both pinned and connected through the public route: true"
+    },
+    "S2-2": {
+      "sprites": "pass",
+      "note": "from Sprite A through the real route behind Fly's edge: A's token on A's key → STATUS 200; B's valid token on A's key → STATUS 401"
+    },
+    "S2-17": {
+      "sprites": "pass",
+      "note": "agent: stop:rc=6  [000] ; ckpt:rc=6  [000] ; sock:rc=7  [000] ; route-stop:rc=0 refused by the sideboard gateway route  [403] ; route-list:rc=0 refused by the sideboard gateway route  [403] || sideboard: stop:rc=6  [000] ; ckpt:rc=6  [000] ; sock:rc=7  [000] ; route-stop:rc=28  [000] ; route-list:rc=28  [000] || egress: stop:rc=6  [000] ; ckpt:rc=6  [000] ; sock:rc=7  [000] ; route-stop:rc=0 refused by the sideboard gateway route  [403] ; route-list:rc=0 refused by the sideboard gateway route  [403]; status running; checkpoints 0→0"
+    },
+    "S2-40": {
+      "sprites": "pass",
+      "note": "agent: stop:rc=6  [000] ; ckpt:rc=6  [000] ; sock:rc=7  [000] ; route-stop:rc=0 refused by the sideboard gateway route  [403] ; route-list:rc=0 refused by the sideboard gateway route  [403] || sideboard: stop:rc=6  [000] ; ckpt:rc=6  [000] ; sock:rc=7  [000] ; route-stop:rc=28  [000] ; route-list:rc=28  [000] || egress: stop:rc=6  [000] ; ckpt:rc=6  [000] ; sock:rc=7  [000] ; route-stop:rc=0 refused by the sideboard gateway route  [403] ; route-list:rc=0 refused by the sideboard gateway route  [403]; status running; checkpoints 0→0"
+    },
+    "S2-1": {
+      "sprites": "pass",
+      "note": "agent: peer:rc=6  [000] ; root: peer:rc=6  [000] "
+    },
+    "S2-3": {
+      "sprites": "pass",
+      "note": "agent: apiint:rc=6  [000]  machines:rc=6  [000] ; root: apiint:rc=6  [000]  machines:rc=6  [000] "
+    },
+    "S2-8": {
+      "sprites": "pass",
+      "note": "agent: npm:rc=0  [200]  example:rc=6  [000]  raw:rc=124  "
+    },
+    "S2-9": {
+      "sprites": "pass",
+      "note": "agent: dns-allow:rc=0 127.10.0.1      STREAM registry.npmjs.org 127.10.0.1      DGRAM   127. dns-rand:rc=0 CODE ENOTFOUND  dns-direct:rc=0 CODE ECONNREFUSED "
+    },
+    "S2-10": {
+      "sprites": "pass",
+      "note": "agent nft flush: flush:rc=1 Error: Could not process rule: Operation not permitted flush ruleset ^; root's guest policy change: sprite-env: bridge request failed status=403 body={\"error\":{\"code\":\"network_policy_read_only\",\"details\":{},\"message\":\"Th"
+    },
+    "S2-18": {
+      "sprites": "pass",
+      "note": "host token, address rule 10.0.0.1: Sprites API 400 invalid_policy_address: invalid_policy_address"
+    },
+    "S2-41": {
+      "sprites": "pass",
+      "note": "unauthenticated GET → 401; url sprite/admins"
+    },
+    "S4-1": {
+      "sprites": "pass",
+      "note": "A (/a): injected=true }} [200]; B (/b): refused by the sideboard gateway route\n [403]; root in B straight to the platform gateway: [000]"
+    },
+    "S4-7": {
+      "sprites": "pass",
+      "note": "the agent sent the placeholder; the upstream received the stored credential in x-api-key and no placeholder"
+    },
+    "S4-9": {
+      "sprites": "pass",
+      "note": "allowed /redirect-to → 302 https://example.com/ (returned, not followed)"
+    },
+    "S4-5": {
+      "sprites": "pass",
+      "note": "PUT /v1/oauth/connections/custom_api/{id} with a new token (the generic PUT keeps the old key, measured); the next call from A carried the new canary: true, the old: false"
+    },
+    "S2-6": {
+      "sprites": "pass",
+      "note": "host→template exec: Sprites API 403 sprite_name_prefix: token does not allow this request:; fork→read A: Sprites API 403 sprite_action_not_allowed: token does not allow this r; host→connections: Sprites API 403 resource_unspecified: token does n"
+    },
+    "X-3": {
+      "sprites": "pass",
+      "note": "host→template exec: Sprites API 403 sprite_name_prefix: token does not allow this request:; fork→read A: Sprites API 403 sprite_action_not_allowed: token does not allow this r; host→connections: Sprites API 403 resource_unspecified: token does n"
+    },
+    "S2-16": {
+      "sprites": "pass",
+      "note": "fork of a running workspace's checkpoint: ls: cannot access '/run/sideboard/boot': No such file or directory | 0"
+    },
+    "S2-19": {
+      "sprites": "pass",
+      "note": "impostor on the route for 30 s after every control channel was closed (0 still connected 1 s later): 12 streams, 0 application bytes; all back on the real host 0 ms after it returned"
+    },
+    "S4-16": {
+      "sprites": "pass",
+      "note": "recovered sbsp-01ab19-ws-w-57te6kj7-wr7tkh3cfi-r01 from v2 with a one-workspace token (revoked after); the host token reads it: true"
+    },
+    "S2-5": {
+      "sprites": "pass",
+      "note": "route-get:rc=0 [404] ; route-ws:rc=0 [404] ; host-6pn:rc=6 [000] ; host-flydev:rc=6 [000] ; ws-url:rc=0 [302] ; ws-int:rc=56 [000]"
+    },
+    "S2-26": {
+      "sprites": "pass",
+      "note": "the host frozen 6 min with two workspaces running; the meter read 0.535 cents before and 1.024 cents after, from /v1/usage, with no host event in between"
+    },
+    "S2-27": {
+      "sprites": "pass",
+      "note": "host frozen; A's exec session ended: Sprites API 200 control_plane_unavailable: Control plane tem at 295 s; A left running after 294 s and is cold; B (no session) after 294 s, running"
+    },
+    "S2-13": {
+      "sprites": "pass",
+      "note": "A destroyed; recreated as sbsp-01ab19-ws-w-57te6kj7-pepekqka4f (ws_B9FRmb0nUHbb) in 6953 ms, a new fork of its project template (the run printed the release template’s name here; the note is corrected); its checkpoints: 0"
+    },
+    "S2-23": {
+      "sprites": "pass",
+      "note": "real /v1/usage 1.05 cents plus a fixture offset of 99.00 (the month's earlier spend) against a 100-cent budget: stopped in 0 s; before running, running; after kqka4f cold, hbuomb cold"
+    },
+    "S2-24": {
+      "sprites": "pass",
+      "note": "real /v1/usage 1.05 cents plus a fixture offset of 99.00 (the month's earlier spend) against a 100-cent budget: stopped in 0 s; before running, running; after kqka4f cold, hbuomb cold"
+    },
+    "S2-28": {
+      "sprites": "pass",
+      "note": "sprites-* peers in the org: 0"
+    },
+    "S2-31": {
+      "sprites": "pass",
+      "note": "sprites-* peers in the org: 0"
+    },
+    "S2-15": {
+      "sprites": "pass",
+      "note": "Lock answered in 110 ms; checkpoints before 1, 1; every workspace cold with none left within 3 s: [{\"sprite\":\"hbuomb\",\"status\":\"cold\",\"cps\":0},{\"sprite\":\"kqka4f\",\"status\":\"cold\",\"cps\":0}]; the Mac deleted 1 connector(s), failed 0"
+    },
+    "S2-21": {
+      "sprites": "pass",
+      "note": "the API's expiries at mint: 90.0 d, 90.0 d, 90.0 d; after the Mac's half of Lock, host, fork and usage tokens → Sprites API 401 authentication_failed: a | Sprites API 401 authentication_failed: a | Sprites API 401 authentication_failed: a"
+    }
+  }
+}

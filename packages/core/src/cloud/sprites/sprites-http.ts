@@ -87,7 +87,7 @@ export class SpritesHttp implements SpritesApi {
     private readonly opts: { timeoutMs?: number } = {},
   ) {}
 
-  private async call(method: string, path: string, body?: unknown, extra: { raw?: string; contentType?: string } = {}): Promise<{ status: number; text: string }> {
+  private async call(method: string, path: string, body?: unknown, extra: { raw?: string; contentType?: string; timeoutMs?: number } = {}): Promise<{ status: number; text: string }> {
     const headers: Record<string, string> = { authorization: `Bearer ${this.token}`, 'sprites-api-version': SPRITES_API_VERSION };
     let payload: string | undefined;
     if (extra.raw !== undefined) {
@@ -97,7 +97,7 @@ export class SpritesHttp implements SpritesApi {
       payload = JSON.stringify(body);
       headers['content-type'] = 'application/json';
     }
-    const res = await fetch(`${this.base}${path}`, { method, headers, body: payload, signal: AbortSignal.timeout(this.opts.timeoutMs ?? 120_000) });
+    const res = await fetch(`${this.base}${path}`, { method, headers, body: payload, signal: AbortSignal.timeout(Math.max(this.opts.timeoutMs ?? 120_000, extra.timeoutMs ?? 0)) });
     const text = await res.text();
     if (res.status >= 400) throw errorOf(res.status, text);
     return { status: res.status, text };
@@ -167,7 +167,8 @@ export class SpritesHttp implements SpritesApi {
   async exec(name: string, argv: string[], opts: { user?: string; timeoutMs?: number } = {}): Promise<ExecResult> {
     const body: Raw = { argv, timeout_ms: opts.timeoutMs ?? 60_000 };
     if (opts.user) body.user = opts.user;
-    const { status, text } = await this.call('POST', `${this.sprite(name)}/exec`, body);
+    // The request lives as long as the command may: the client's own 120 s cut a 10-minute template setup short (measured in phase 3).
+    const { status, text } = await this.call('POST', `${this.sprite(name)}/exec`, body, { timeoutMs: (opts.timeoutMs ?? 60_000) + 30_000 });
     const done = lines(text, status).find((l) => l.type === 'exec');
     if (!done) throw new SpritesApiError(502, 'exec_incomplete', 'the exec stream ended without a result');
     if (done.error !== undefined) throw errorOf(status, JSON.stringify({ error: done.error }));
@@ -259,13 +260,19 @@ export class SpritesHttp implements SpritesApi {
     return connectionOf((r.connection ?? r) as Raw);
   }
 
-  /** Assumed shape (phase 0 measured policy edits and deletes, not this); the fixture confirms it. */
+  /**
+   * Measured in phase 3: only `PUT /v1/oauth/connections/custom_api/{id}` replaces a custom API
+   * key; the generic `PUT /v1/oauth/connections/{id}` answers 200 and keeps the old one. Both need
+   * `access_policy` (400 without it), so the current one is sent back with the new token.
+   */
   async replaceConnectionCredential(id: string, credential: string): Promise<void> {
-    await this.call('PUT', `/v1/oauth/connections/${encodeURIComponent(id)}`, { access_token: credential });
+    const c = (await this.listConnections()).find((x) => x.id === id);
+    if (!c) throw new SpritesApiError(404, 'connection_not_found', 'no such connection');
+    await this.call('PUT', `/v1/oauth/connections/custom_api/${encodeURIComponent(id)}`, { access_token: credential, access_policy: policyBody(c.accessPolicy) });
   }
 
   async updateConnectionPolicy(id: string, accessPolicy: Connection['accessPolicy']): Promise<void> {
-    await this.call('PATCH', `/v1/oauth/connections/${encodeURIComponent(id)}`, { access_policy: policyBody(accessPolicy) });
+    await this.call('PUT', `/v1/oauth/connections/${encodeURIComponent(id)}`, { access_policy: policyBody(accessPolicy) });
   }
 
   async deleteConnection(id: string): Promise<void> {
@@ -325,6 +332,7 @@ export async function mintOrgToken(flyToken: string, org: string, description: s
 function policyBody(p: Connection['accessPolicy']): Raw {
   const out: Raw = {};
   if (p.namePrefix) out.name_prefix = p.namePrefix;
+  if (p.spriteLabels) out.sprite_labels = p.spriteLabels;
   if (p.allowedEndpoints) out.allowed_endpoints = p.allowedEndpoints;
   if (p.blockedEndpoints) out.blocked_endpoints = p.blockedEndpoints;
   return out;
@@ -340,6 +348,7 @@ function connectionOf(c: Raw): Connection {
     baseApiUrl: typeof info.base_api_url === 'string' ? info.base_api_url : null,
     accessPolicy: {
       namePrefix: typeof policy.name_prefix === 'string' ? policy.name_prefix : undefined,
+      spriteLabels: Array.isArray(policy.sprite_labels) ? policy.sprite_labels.map(String) : undefined,
       allowedEndpoints: Array.isArray(policy.allowed_endpoints) ? policy.allowed_endpoints.map(String) : undefined,
       blockedEndpoints: Array.isArray(policy.blocked_endpoints) ? policy.blocked_endpoints.map(String) : undefined,
     },

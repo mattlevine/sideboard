@@ -11,8 +11,13 @@ import { SPRITE_BOOT_DIR } from './boot-key.js';
  *   `sbgw` 10004 (the gateway route), group `sbsvc` (sideboard and egress);
  * - the workspace bundle at `/app`, from an archive whose SHA-256 the release
  *   pins (T10); a mismatch stops the setup;
- * - the one sudo rule the workspace host needs (the agent helper as `agent`);
- * - `sideboard-rekey` and the supervisor as root-owned wrappers;
+ * - the one sudo rule the workspace host needs (the agent helper as `agent`).
+ *   Sprites run Ubuntu 26.04, whose sudo is sudo-rs: it refuses the `syslog`
+ *   setting the Machines image's sudoers uses (measured in phase 3), so it is left out;
+ * - `sideboard-rekey` and the supervisor as root-owned wrappers. The service's
+ *   `sudo` resets the environment, so `SPRITE_NAME` does not survive it; the
+ *   wrapper sets it from the hostname, which a Sprite boots with as its name
+ *   (both measured in phase 3);
  * - the Sprite service `sideboard`, which starts the supervisor as root on
  *   every wake (Sprites restart services on wake; nothing in the VM can keep
  *   one from starting).
@@ -42,15 +47,16 @@ EOF_SPEC
   id -u "$name" >/dev/null 2>&1 || useradd --system --uid "$uid" --gid "$name" --home-dir "$home" --shell "$shell" "$name"
 done
 usermod -aG sbsvc sideboard && usermod -aG sbsvc egress
-NODE="$(command -v node || true)"; [ -n "$NODE" ] || NODE="$(ls -d /usr/local/share/mise/installs/node/*/bin/node | tail -1)"
+# mise's installed binary, not its shim (first on PATH on a Sprite, and it needs mise's env); else whatever node is on PATH.
+NODE="$(ls -d /usr/local/share/mise/installs/node/*/bin/node 2>/dev/null | sort -V | tail -1)"; [ -n "$NODE" ] || NODE="$(command -v node)"
 [ "$NODE" = /usr/local/bin/node ] || ln -sf "$(readlink -f "$NODE")" /usr/local/bin/node
 rm -rf /app && mkdir -p /app && tar -xzf "${bundle.path}" -C /app && chown -R root:root /app && chmod -R go-w /app
 test -f /app/dist/service.js && test -f /app/dist/sprites-supervisor.js && test -f /app/dist/rekey.js
 mkdir -p /work "${SPRITE_BOOT_DIR}" && chmod 0755 /work "${SPRITE_BOOT_DIR}"
-printf '%s\\n' 'Defaults:sideboard !use_pty, !syslog, !lecture, env_reset' 'sideboard ALL=(agent) NOPASSWD: /usr/bin/setpriv --no-new-privs -- /usr/local/bin/node /app/dist/agent-exec.js' > /etc/sudoers.d/sideboard
+printf '%s\\n' 'Defaults:sideboard !use_pty, !lecture, env_reset' 'sideboard ALL=(agent) NOPASSWD: /usr/bin/setpriv --no-new-privs -- /usr/local/bin/node /app/dist/agent-exec.js' > /etc/sudoers.d/sideboard
 chmod 0440 /etc/sudoers.d/sideboard && visudo -cf /etc/sudoers.d/sideboard >/dev/null
 printf '#!/bin/sh\\nexec /usr/local/bin/node /app/dist/rekey.js "$@"\\n' > /usr/local/bin/sideboard-rekey
-printf '#!/bin/sh\\nexec /usr/local/bin/node --no-warnings /app/dist/sprites-supervisor.js\\n' > /usr/local/bin/sideboard-sprites-supervisor
+printf '#!/bin/sh\\nexport SPRITE_NAME="$(cat /proc/sys/kernel/hostname)"\\nexec /usr/local/bin/node --no-warnings /app/dist/sprites-supervisor.js\\n' > /usr/local/bin/sideboard-sprites-supervisor
 chown root:root /usr/local/bin/sideboard-rekey /usr/local/bin/sideboard-sprites-supervisor && chmod 0755 /usr/local/bin/sideboard-rekey /usr/local/bin/sideboard-sprites-supervisor
 SPRITE_ENV_SOCKET=/.sprite/api.sock /.sprite/bin/sprite-env services delete sideboard >/dev/null 2>&1 || true
 SPRITE_ENV_SOCKET=/.sprite/api.sock /.sprite/bin/sprite-env services create sideboard --restart always -- sudo -n /usr/local/bin/sideboard-sprites-supervisor >/dev/null

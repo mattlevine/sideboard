@@ -77,6 +77,8 @@ export async function startFakeGateway(fake: FakeSprites, sprite: string): Promi
       const s = fake.sprites.get(sprite);
       if (!s || s.status !== 'running') return deny(403, 'gateway calls must come from a running Sprite');
       if (c.accessPolicy.namePrefix && !sprite.startsWith(c.accessPolicy.namePrefix)) return deny(403, `sprite name must start with '${c.accessPolicy.namePrefix}'`);
+      const missing = (c.accessPolicy.spriteLabels ?? []).filter((l) => !s.labels.includes(l));
+      if (missing.length) return deny(403, `sprite is missing required labels: ${missing.join(', ')}`); // measured
       if (!endpointAllowed(c, path)) return deny(403, 'endpoint is not in allowed list');
       const base = new URL(c.baseApiUrl);
       const headers: http.OutgoingHttpHeaders = {};

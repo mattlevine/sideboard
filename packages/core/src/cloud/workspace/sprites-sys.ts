@@ -1,7 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
-import { lookup } from 'node:dns/promises';
+import { lookup, Resolver } from 'node:dns/promises';
 import { pipeLines } from './entry.js';
+import { platformResolvers } from './sprites-firewall.js';
 import { CONTROL_SOCKET, SPRITES_UIDS, type Child, type Sys } from './sprites-supervisor.js';
 
 /**
@@ -33,7 +34,19 @@ export function realSpritesSys(): Sys {
       }
     },
     now: () => Date.now(),
-    resolve: async (host) => (await lookup(host, { family: 4 })).address,
+    // The platform's resolver, from its own per-boot file (/.fly/run is tmpfs): /etc/resolv.conf names our stub once the supervisor has run.
+    resolve: async (host) => {
+      let servers: string[] = [];
+      try {
+        servers = platformResolvers(readFileSync('/.fly/run/resolv.conf', 'utf8'));
+      } catch {}
+      if (servers.length === 0) return (await lookup(host, { family: 4 })).address;
+      const r = new Resolver({ timeout: 5000, tries: 2 });
+      r.setServers(servers);
+      const [addr] = await r.resolve4(host);
+      if (!addr) throw new Error(`no address for ${host}`);
+      return addr;
+    },
     spawn: (service, uid, caps, env): Child => {
       const inner = [
         'setpriv',
@@ -55,7 +68,9 @@ export function realSpritesSys(): Sys {
       });
       pipeLines(child.stdout, `[${service}]`);
       pipeLines(child.stderr, `[${service}!]`);
-      return { kill: () => void child.kill('SIGKILL'), onExit: (fn) => void child.on('exit', (code) => fn(code)) };
+      // A spawn that fails (EMFILE, ENOENT) is an exit, never an unhandled 'error' that ends the supervisor.
+      child.on('error', (err) => console.log(`[supervisor] ${service}: ${err.message}`));
+      return { kill: () => void child.kill('SIGKILL'), onExit: (fn) => void child.once('close', (code) => fn(code)) };
     },
     every: (ms, fn) => void setInterval(fn, ms),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -63,3 +78,5 @@ export function realSpritesSys(): Sys {
     log: (line) => console.log(`[supervisor] ${line}`),
   };
 }
+
+export { platformResolvers } from './sprites-firewall.js';

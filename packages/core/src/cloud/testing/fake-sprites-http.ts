@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NetworkRule, Sprite, TokenSpec } from '../sprites/sprites-api.js';
-import { FakeSprites, FakeSpritesError } from './fake-sprites.js';
+import { FakeSprites, FakeSpritesError, type FakeConnection } from './fake-sprites.js';
 import { connectionOrThrow, createConnection, usageRows, viewConnection } from './fake-sprites-gateway.js';
 
 /**
@@ -69,16 +69,26 @@ async function route(fake: FakeSprites, method: string, path: string, query: URL
         baseApiUrl: String(b.base_api_url ?? ''),
         credential: String(b.access_token ?? ''),
         auth: b.auth_method === 'custom_header' ? { method: 'custom_header', header: String(b.auth_custom_header_name ?? 'X-Api-Key') } : { method: 'header', prefix: String(b.auth_header_prefix ?? 'Bearer') },
-        accessPolicy: { namePrefix: policy.name_prefix as string | undefined, allowedEndpoints: policy.allowed_endpoints as string[] | undefined, blockedEndpoints: policy.blocked_endpoints as string[] | undefined },
+        accessPolicy: policyOf(policy),
       });
       return { status: 201, json: { connection: connectionJson(c) } };
     }
+    if (method === 'PUT' && p[3] === 'custom_api' && p[4]) {
+      // Measured: this, not the generic PUT, replaces a custom API key; it too needs `access_policy`.
+      const c = connectionOrThrow(fake, p[4]);
+      const b = json() as { access_token?: string; access_policy?: Record<string, unknown> };
+      if (!b.access_policy) return { status: 400, json: { error: "missing 'access_policy' in request body" } };
+      c.accessPolicy = policyOf(b.access_policy);
+      if (typeof b.access_token === 'string') c.credential = b.access_token;
+      return { status: 200, json: { connection: connectionJson(viewConnection(c)) } };
+    }
     const c = p[3] ? connectionOrThrow(fake, p[3]) : null;
     if (c && method === 'DELETE') return (fake.connections.delete(c.id), { status: 204 });
-    if (c && method === 'PUT') return ((c.credential = String((json() as { access_token?: string }).access_token ?? c.credential)), { status: 200, json: { connection: connectionJson(viewConnection(c)) } });
-    if (c && method === 'PATCH') {
-      const policy = ((json() as { access_policy?: Record<string, unknown> }).access_policy ?? {}) as Record<string, unknown>;
-      c.accessPolicy = { namePrefix: policy.name_prefix as string | undefined, allowedEndpoints: policy.allowed_endpoints as string[] | undefined, blockedEndpoints: policy.blocked_endpoints as string[] | undefined };
+    if (c && method === 'PUT') {
+      // Measured: the body must carry `access_policy`, which replaces the old one; a token here is ignored (200, old key kept).
+      const b = json() as { access_policy?: Record<string, unknown> };
+      if (!b.access_policy) return { status: 400, json: { error: { code: 'missing_access_policy_in_request_body', message: "missing 'access_policy' in request body" } } };
+      c.accessPolicy = policyOf(b.access_policy);
       return { status: 200, json: { connection: connectionJson(viewConnection(c)) } };
     }
   }
@@ -133,6 +143,7 @@ async function route(fake: FakeSprites, method: string, path: string, query: URL
   if (sub === 'exec' && method === 'POST') {
     const b = json() as { argv?: string[]; user?: string };
     const r = fake.exec(t, name, b.argv ?? [], b.user ?? 'sprite');
+    if (fake.execLatencyMs) await new Promise((res) => setTimeout(res, fake.execLatencyMs));
     return { status: 200, ndjson: [{ accepted: 'exec', argv: b.argv }, { type: 'exec', exit_status: r.exitCode, stdout: r.stdout, stderr: r.stderr }] };
   }
   if (sub === 'fs/write' && method === 'PUT') return (fake.writeFile(t, name, query.get('path') ?? '', body.toString('utf8')), { status: 200, json: { ok: true } });
@@ -184,12 +195,16 @@ export async function startFakeSprites(fake = new FakeSprites()): Promise<FakeSp
   return { url: `http://127.0.0.1:${port}`, fake, close: () => new Promise((resolve) => server.close(() => resolve())) };
 }
 
+function policyOf(p: Record<string, unknown>): FakeConnection['accessPolicy'] {
+  return { namePrefix: p.name_prefix as string | undefined, spriteLabels: p.sprite_labels as string[] | undefined, allowedEndpoints: p.allowed_endpoints as string[] | undefined, blockedEndpoints: p.blocked_endpoints as string[] | undefined };
+}
+
 function connectionJson(c: ReturnType<typeof viewConnection>): Record<string, unknown> {
   return {
     id: c.id,
     provider: c.provider,
     provider_account_name: c.name,
     provider_info: { base_api_url: c.baseApiUrl },
-    access_policy: { name_prefix: c.accessPolicy.namePrefix, allowed_endpoints: c.accessPolicy.allowedEndpoints, blocked_endpoints: c.accessPolicy.blockedEndpoints },
+    access_policy: { name_prefix: c.accessPolicy.namePrefix, sprite_labels: c.accessPolicy.spriteLabels, allowed_endpoints: c.accessPolicy.allowedEndpoints, blocked_endpoints: c.accessPolicy.blockedEndpoints },
   };
 }

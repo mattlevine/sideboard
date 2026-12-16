@@ -2,14 +2,17 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
+import { Resolver } from 'node:dns/promises';
 import { postAudit, type HostTarget } from './host-link.js';
 import { flyResolver, startSniProxy, type EgressDecision } from './sni-proxy.js';
 import { startStubDns, type DnsDecision } from './stub-dns.js';
 import { SENTINEL_V4, STUB_V4 } from './egress-policy.js';
 import { DirectSpawner, WorkspaceHost, type AgentProcess, type AgentSpawner } from './workspace-host.js';
 import { WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
+import { SPRITE_CA_ENV } from './sprites-supervisor.js';
 import { BOOT_KEY_PATH, BOOT_TOKEN_PATH, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
-import { startGatewayRoute } from './gateway-route.js';
+import { cachedResolve, SPRITE_INTERNAL, startGatewayRoute } from './gateway-route.js';
+import { platformResolvers } from './sprites-firewall.js';
 
 /**
  * The processes of the workspace image (docs/system/self-hosted-cloud.md §7),
@@ -44,6 +47,14 @@ function target(boot: WorkspaceBoot, pin: string, bootKey?: string): HostTarget 
   return { host: addr, port: boot.hostPort, pin, onMismatch };
 }
 
+/** On Sprites, the platform CA variables the supervisor handed this host (sprites-supervisor.ts SPRITE_CA_ENV), for each harness; elsewhere none. */
+export function platformCaEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  if (env.SIDEBOARD_WS_SPRITES !== '1') return {};
+  const out: Record<string, string> = {};
+  for (const k of Object.keys(SPRITE_CA_ENV)) if (env[k]) out[k] = env[k]!;
+  return out;
+}
+
 /** Spawn as uid `agent`: sudo to the one fixed helper, env on stdin. */
 export class SudoAgentSpawner implements AgentSpawner {
   private readonly live = new Set<ReturnType<typeof spawn>>();
@@ -55,7 +66,7 @@ export class SudoAgentSpawner implements AgentSpawner {
   }
 
   spawn(spec: { argv: string[]; env: Record<string, string>; cwd: string }): AgentProcess {
-    const child = this.helper(spec);
+    const child = this.helper({ ...spec, env: { ...platformCaEnv(process.env), ...spec.env } });
     this.live.add(child);
     const exit = new Promise<number | null>((resolve) => {
       child.once('exit', (code, signal) => {
@@ -162,7 +173,15 @@ export function bootFilesPresent(): boolean {
 
 /** uid `sbgw` (Sprites, §21.5): the only route to the Connector gateway, for this project's connections. */
 export async function startGatewayFromEnv(): Promise<{ close(): Promise<void> }> {
-  const { boot } = readBoot();
+  // workspace.json only: uid sbgw has no group sbsvc and must never read this boot's key or token.
+  const boot = JSON.parse(readFileSync(`${SPRITE_BOOT_DIR}/workspace.json`, 'utf8')) as WorkspaceBoot;
   const allowed = new Set(boot.gateway ?? []);
-  return startGatewayRoute({ allowed: () => allowed, onRefuse: (m, p) => console.log(`gateway refused ${m} ${p}`) });
+  const lookup = async () => {
+    const r = new Resolver({ timeout: 3000, tries: 2 });
+    r.setServers(platformResolvers(readFileSync('/.fly/run/resolv.conf', 'utf8')));
+    const [addr] = await r.resolve4(SPRITE_INTERNAL.name);
+    if (!addr) throw new Error('sprite.internal did not resolve');
+    return addr;
+  };
+  return startGatewayRoute({ allowed: () => allowed, resolve: cachedResolve(lookup), onRefuse: (m, p) => console.log(`gateway refused ${m} ${p}`) });
 }

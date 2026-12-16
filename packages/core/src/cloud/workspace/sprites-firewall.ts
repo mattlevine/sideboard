@@ -55,6 +55,11 @@ export function dnatPort(nftTable: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/**
+ * No `log` statement: the Sprite kernel has no nftables log expression (ENOENT
+ * on load, measured in phase 3), so one would keep the whole ruleset, and with
+ * it the supervisor, from starting. Drops are counted instead.
+ */
 export function spritesRuleset(spec: SpritesFirewallSpec): string {
   const { sideboard, agent, egress, sbgw } = spec.uids;
   const svc = `{ ${sideboard}, ${agent}, ${egress} }`;
@@ -69,7 +74,7 @@ export function spritesRuleset(spec: SpritesFirewallSpec): string {
     '    type filter hook input priority 0; policy drop;',
     '    iif "lo" accept',
     '    ct state established,related accept',
-    '    limit rate 5/second log prefix "sb-in-drop " drop',
+    '    counter drop',
     '  }',
     '  chain forward {',
     '    type filter hook forward priority 0; policy drop;',
@@ -82,6 +87,8 @@ export function spritesRuleset(spec: SpritesFirewallSpec): string {
     // After the platform's DNAT the hook sees 127.0.0.1:<dial>; only the original tuple says sprite.internal:80.
     `    meta skuid ${sbgw} ct original ip daddr 198.18.0.0/15 ct original proto-dst 80 accept`,
     `    meta skuid ${sbgw} oif "lo" ip daddr ${GATEWAY_ROUTE.host} accept`,
+    // The platform resolver, so the route can look `sprite.internal` up before each use (a fake-IP name, gateway-route.ts).
+    `    meta skuid ${sbgw} ip daddr 127.0.0.1 meta l4proto { tcp, udp } th dport 53 accept`,
     `    meta skuid ${sbgw} drop`,
     // Every service uid: never sprite.internal, service grants, the 6PN proxy, or a platform loopback listener.
     `    meta skuid ${svc} ct original ip daddr 198.18.0.0/15 counter drop`,
@@ -97,16 +104,21 @@ export function spritesRuleset(spec: SpritesFirewallSpec): string {
     `    meta skuid ${agent} ip daddr ${GATEWAY_ROUTE.host} tcp dport ${GATEWAY_ROUTE.port} accept`,
     `    meta skuid ${agent} ip daddr 127.0.0.1 accept`,
     `    meta skuid ${agent} ip6 daddr ::1 accept`,
-    `    meta skuid ${agent} limit rate 5/second log prefix "sb-agent-drop " drop`,
-    `    meta skuid ${agent} drop`,
+    `    meta skuid ${agent} counter drop`,
     // sideboard and egress: HTTPS out (the platform policy decides which names).
     `    meta skuid ${net} tcp dport 443 accept`,
     `    meta skuid ${egress} tcp dport 80 accept`,
     `    meta skuid ${egress} oif "lo" accept`,
-    '    limit rate 5/second log prefix "sb-out-drop " drop',
+    '    counter drop',
     '  }',
     '}',
     '',
   );
   return lines.join('\n');
+}
+
+/** Nameservers from a resolv.conf, without the egress stub (a resolv.conf this supervisor already rewrote). */
+export function platformResolvers(conf: string): string[] {
+  const servers = conf.split('\n').map((l) => /^\s*nameserver\s+(\S+)/.exec(l)?.[1]).filter((x): x is string => Boolean(x) && x !== '127.0.0.53');
+  return servers.length ? servers : ['127.0.0.1']; // the platform resolver on every Sprite measured
 }

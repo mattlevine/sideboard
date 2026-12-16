@@ -70,6 +70,18 @@ function createSpec(project: string, opId: string, workspaceId: string) {
   };
 }
 
+describe('the Sprites client (phase 3)', () => {
+  it('keeps an exec request open as long as the command may run, past the client’s default request timeout (a template setup was cut short)', async () => {
+    const server = await startFakeSprites();
+    servers.push(server);
+    const admin = new SpritesHttp(server.fake.orgToken(), server.url, { timeoutMs: 100 });
+    await admin.createSprite({ name: 'sbsp-x' });
+    server.fake.execLatencyMs = 400;
+    await expect(admin.exec('sbsp-x', ['true'], { user: 'root', timeoutMs: 1000 })).resolves.toMatchObject({ exitCode: expect.any(Number) });
+    await expect(admin.getSprite('sbsp-x')).resolves.toBeTruthy();
+  });
+});
+
 describe('Sprites names (§21.3)', () => {
   it('derive scope from the name: fixed lengths, so no workspace’s name is a prefix of another’s', () => {
     const a = workspaceSpriteName(STACK, '/repo/a', 'op-1');

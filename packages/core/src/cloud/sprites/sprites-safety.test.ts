@@ -17,8 +17,8 @@ import { applyConnectors, CONNECTOR_PLACEHOLDER, connectorLaunchEnv, connectProj
 import { rowCents } from './cost.js';
 import { workspacePolicy } from './egress.js';
 import { lockSprites, recoverFromCheckpoint, spritesPeers, urlPosture } from './mac-ops.js';
-import { projectPrefix, recoveryName } from './naming.js';
-import { ensureTemplate, mintStackTokens } from './provision.js';
+import { forkTokenSpec, projectLabel, projectPrefix, recoveryName } from './naming.js';
+import { ensureProjectTemplate, ensureTemplate, mintStackTokens } from './provision.js';
 import { SpritesApiError } from './sprites-api.js';
 import { SpritesHttp } from './sprites-http.js';
 import { SpritesMetaStore } from './sprites-meta.js';
@@ -44,14 +44,16 @@ async function stack() {
   server.fake.onExec(rekeyHandler());
   const admin = new SpritesHttp(server.fake.orgToken(), server.url);
   const template = await ensureTemplate(admin, { stack: STACK, release: '1', policy: [{ action: 'deny', domain: '*' }] });
-  const tokens = await mintStackTokens(admin, { stack: STACK, release: '1', maxSprites: 10 });
+  // Project /repo/a has connectors: its workspaces fork its labeled template (§21.6); /repo/b's fork the release template.
+  const projectA = await ensureProjectTemplate(admin, { stack: STACK, release: '1', template, project: '/repo/a' });
+  const tokens = await mintStackTokens(admin, { stack: STACK, release: '1', maxSprites: 10, projectTemplates: [projectA.name] });
   const host = new SpritesHttp(tokens.host.token, server.url);
-  const compute = new SpritesWorkspaceApi({ stack: STACK, release: '1', templateCheckpoint: template.checkpoint, host, fork: new SpritesHttp(tokens.fork.token, server.url), usage: new SpritesHttp(tokens.usage.token, server.url), meta: new SpritesMetaStore(null), hooks: { onBoot: () => {}, onInvalidate: () => {} }, now: () => server.fake.now(), pollMs: 1 });
+  const compute = new SpritesWorkspaceApi({ stack: STACK, release: '1', templateCheckpoint: template.checkpoint, projectTemplates: { '/repo/a': projectA }, host, fork: new SpritesHttp(tokens.fork.token, server.url), usage: new SpritesHttp(tokens.usage.token, server.url), meta: new SpritesMetaStore(null), hooks: { onBoot: () => {}, onInvalidate: () => {} }, now: () => server.fake.now(), pollMs: 1 });
   const workspace = async (project: string, op: string) => {
     const m = await compute.createWorkspaceMachine('', { name: '', region: 'iad', image: '', guest: { cpuKind: 'shared', cpus: 1, memoryMb: 1 }, volumeId: '', files: [], metadata: { [LABELS.project]: project, [LABELS.op]: op, [LABELS.workspace]: `ws_${op}xxxxxxxx` }, env: {} });
     return m.id;
   };
-  return { server, fake: server.fake, admin, template, tokens, host, compute, workspace };
+  return { server, fake: server.fake, admin, template, projectA, tokens, host, compute, workspace };
 }
 
 /** An upstream that records what it was sent, standing in for api.anthropic.com. */
@@ -81,12 +83,25 @@ async function agentPath(s: Awaited<ReturnType<typeof stack>>, sprite: string, i
 }
 
 describe('Connectors for API keys (§21.6, S4 on Sprites)', () => {
+  it('a connector covers no workspace name, so the host still creates them; a name-prefix policy would have stopped every create (measured in phase 3)', async () => {
+    const s = await stack();
+    await connectProjectKey(s.admin, { stack: STACK, project: '/repo/a', kind: 'anthropic', credential: CANARY });
+    expect(s.fake.get(await s.workspace('/repo/a', 'op1')).labels).toEqual([projectLabel(STACK, '/repo/a')]);
+    expect(s.fake.get(await s.workspace('/repo/b', 'op2')).labels).toEqual([]);
+    // The design phase 3 replaced: a policy by name prefix covers the names, and no restricted token may create there.
+    await s.admin.createCustomApiConnection({ name: 'by prefix', baseApiUrl: 'https://api.anthropic.com', credential: CANARY, auth: { method: 'custom_header', header: 'x-api-key' }, accessPolicy: { namePrefix: projectPrefix(STACK, '/repo/c') } });
+    await expect(s.workspace('/repo/c', 'op3')).rejects.toThrow(/covered by a grant or access policy/);
+    // And the fork token names each template it may fork: the platform takes no glob.
+    await expect(s.admin.mintToken({ ...forkTokenSpec(STACK, '1', 1), sprites: { [`${s.template.name}-*`]: ['fork'] } })).rejects.toThrow(/unknown sprite/);
+  });
+
   it('the key reaches the vendor and never the workspace: the launch env holds a placeholder and the gateway address (SP checks S4-1 and S4-7, fake sprites)', async () => {
     const s = await stack();
     const up = await echo();
     const ws = await s.workspace('/repo/a', 'op1');
     const c = await connectProjectKey(s.admin, { stack: STACK, project: '/repo/a', kind: 'anthropic', credential: CANARY, baseApiUrl: up.url });
-    expect(c.accessPolicy.namePrefix).toBe(projectPrefix(STACK, '/repo/a'));
+    expect(c.accessPolicy).toMatchObject({ spriteLabels: [projectLabel(STACK, '/repo/a')], namePrefix: undefined });
+    expect(s.fake.get(ws).labels).toEqual([projectLabel(STACK, '/repo/a')]);
     const launch = applyConnectors({ env: { ANTHROPIC_API_KEY: CANARY, OTHER: 'x' }, released: ['ANTHROPIC_API_KEY', 'OTHER'] }, [{ kind: 'anthropic', id: c.id }]);
     expect(JSON.stringify(launch)).not.toContain(CANARY);
     expect(launch.env).toMatchObject({ ANTHROPIC_API_KEY: CONNECTOR_PLACEHOLDER, ANTHROPIC_BASE_URL: `http://127.10.0.2/v1/gateway/custom_api/${c.id}`, OTHER: 'x' });

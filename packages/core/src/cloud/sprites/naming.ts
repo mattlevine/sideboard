@@ -63,6 +63,16 @@ export function projectPrefix(stack: string, project: string): string {
   return `${workspacePrefix(stack)}${projectSlug(project)}-`;
 }
 
+/** The label a project's connectors require (§21.6): only Sprites forked from its project template carry it. */
+export function projectLabel(stack: string, project: string): string {
+  return `${stack}-p-${projectSlug(project)}`;
+}
+
+/** `<stack>-ws-tpl-<release>-<proj8>`: the release template, labeled for one project's connectors, made by the Mac. */
+export function projectTemplateName(stack: string, release: string, project: string): string {
+  return `${templateName(stack, release)}-${projectSlug(project)}`;
+}
+
 export function templateName(stack: string, release: string): string {
   const r = release.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   if (!r) throw new Error('empty release');
@@ -91,15 +101,18 @@ export const RECOVERY_TOKEN_TTL = 600;
 /** The host token's actions: run every workspace, never create, fork or restore (an in-place restore is refused to it anyway). */
 export const HOST_ACTIONS: SpriteAction[] = ['read', 'exec', 'fs', 'start', 'stop', 'destroy', 'checkpoint', 'services', 'update'];
 
-/** Fork the release template, and create (a fork is a create) under `<stack>-ws-`; read, exec or change nothing. */
-export function forkTokenSpec(stack: string, release: string, maxSprites: number): TokenSpec {
-  return {
-    description: `sideboard ${stack} fork token (${release})`,
-    ttl: STACK_TOKEN_TTL,
-    namePrefix: stackPrefix(stack),
-    sprites: { [templateName(stack, release)]: ['fork'], '*': ['create'] },
-    maxSprites,
-  };
+/**
+ * Fork the release template and the project templates named (each by name: the
+ * platform takes no globs and refuses a name that does not exist), and create
+ * (a fork is a create) under `<stack>-ws-`; read, exec or change nothing.
+ */
+export function forkTokenSpec(stack: string, release: string, maxSprites: number, projectTemplates: string[] = []): TokenSpec {
+  const sprites: Record<string, SpriteAction[]> = { [templateName(stack, release)]: ['fork'], '*': ['create'] };
+  for (const t of projectTemplates) {
+    if (!t.startsWith(`${templateName(stack, release)}-`)) throw new Error(`${t} is not a project template of this release`);
+    sprites[t] = ['fork'];
+  }
+  return { description: `sideboard ${stack} fork token (${release})`, ttl: STACK_TOKEN_TTL, namePrefix: stackPrefix(stack), sprites, maxSprites };
 }
 
 export function hostTokenSpec(stack: string): TokenSpec {

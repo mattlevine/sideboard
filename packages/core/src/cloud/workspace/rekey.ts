@@ -41,6 +41,10 @@ export function rekey(o: RekeyOptions): string {
   const key = generateSigningKeyPair();
   const token = newMachineToken();
   mkdirSync(dirname(keyPath), { recursive: true, mode: 0o750 });
+  // The boot dir root:sbsvc 0750, so `sideboard` and `egress` reach the files and `agent` and `sbgw` do not (measured: mkdir alone left it root:root).
+  if (o.chown !== false) chownSync(dirname(keyPath), 0, o.gid ?? 10010);
+  chmodSync(dirname(keyPath), 0o750);
+  if (!o.bootDir) chmodSync(dirname(dirname(keyPath)), 0o755);
   for (const [path, value] of [
     [tokenPath, token.token],
     [keyPath, key.secretKey],

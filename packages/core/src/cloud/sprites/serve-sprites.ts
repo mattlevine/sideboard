@@ -20,7 +20,8 @@ import { SpritesWorkspaceApi } from './sprites-workspaces.js';
  *   SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN  the host token (`<stack>-ws-w-`), a Fly secret on the host app only
  *   SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN  the fork token (the release template only)
  *   SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN the usage token (`usage.read`): the dollar budget
- *   SIDEBOARD_CLOUD_SPRITES             JSON, no secrets: stack, release, templateCheckpoint,
+ *   SIDEBOARD_CLOUD_SPRITES             JSON, no secrets: stack, release, templateCheckpoint, projectTemplates
+ *                                       (project → {name, checkpoint}: its labeled template, §21.6),
  *                                       hostUrl (`wss://<stack>-host.fly.dev/v1/ws`), limits, and
  *                                       connectors: project → [{kind, id}] (ids only; the keys stay at the gateway)
  *
@@ -31,7 +32,7 @@ import { SpritesWorkspaceApi } from './sprites-workspaces.js';
 
 export const SPRITES_SECRET_ENV = ['SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN'] as const;
 
-export type SpritesEnv = { stack: string; release: string; templateCheckpoint: string; hostUrl: string; routePort: number; connectors: Record<string, ProjectConnector[]>; config: PoolConfig; limits: PoolLimits };
+export type SpritesEnv = { stack: string; release: string; templateCheckpoint: string; hostUrl: string; routePort: number; connectors: Record<string, ProjectConnector[]>; projectTemplates: Record<string, { name: string; checkpoint: string }>; config: PoolConfig; limits: PoolLimits };
 
 export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
   if (!raw?.trim()) return null;
@@ -52,9 +53,15 @@ export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
     if (!Array.isArray(list)) continue;
     connectors[project] = list.filter((c): c is ProjectConnector => !!c && typeof c === 'object' && ['anthropic', 'openai'].includes((c as { kind?: string }).kind as ConnectorKind) && /^[A-Za-z0-9_-]{1,64}$/.test(String((c as { id?: string }).id)));
   }
+  // project → its labeled template (§21.6): names only under this release's template, checkpoints as `deploy` recorded them.
+  const projectTemplates: SpritesEnv['projectTemplates'] = {};
+  for (const [project, t] of Object.entries((v.projectTemplates ?? {}) as Record<string, { name?: unknown; checkpoint?: unknown }>)) {
+    if (typeof t?.name === 'string' && t.name.startsWith(`${templateName(stack, release)}-`) && typeof t.checkpoint === 'string' && t.checkpoint) projectTemplates[project] = { name: t.name, checkpoint: t.checkpoint };
+  }
   return {
     stack,
     connectors,
+    projectTemplates,
     release,
     templateCheckpoint,
     hostUrl,
@@ -103,6 +110,7 @@ export function startSpritesPool(
     stack: env.stack,
     release: env.release,
     templateCheckpoint: env.templateCheckpoint,
+    projectTemplates: env.projectTemplates,
     host: hostApi,
     fork: api(tokens.fork),
     ...(tokens.usage ? { usage: api(tokens.usage) } : {}),

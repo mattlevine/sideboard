@@ -74,7 +74,11 @@ export class PinMismatchError extends Error {
 export function openOuterStream(url: string, timeoutMs: number, address?: string): Promise<Duplex> {
   return new Promise((resolve, reject) => {
     // `address`: the route's address, resolved by root at boot; inside a Sprite the agent's stub never answers that name (§21.5).
-    const lookup = address ? (_h: string, _o: unknown, cb: (e: null, a: string, f: number) => void) => cb(null, address, address.includes(':') ? 6 : 4) : undefined;
+    // Node's default autoSelectFamily asks with `all: true` and wants a list; answering one address there gave "Invalid IP address: undefined" (measured in phase 3).
+    const family = address?.includes(':') ? 6 : 4;
+    const lookup = address
+      ? (_h: string, o: { all?: boolean } | undefined, cb: (e: null, a: string | { address: string; family: number }[], f?: number) => void) => (o?.all ? cb(null, [{ address, family }]) : cb(null, address, family))
+      : undefined;
     const ws = new WebSocket(url, { perMessageDeflate: false, handshakeTimeout: timeoutMs, maxPayload: 1024 * 1024, ...(lookup ? { lookup: lookup as never } : {}) });
     ws.once('open', () => resolve(createWebSocketStream(ws)));
     ws.once('unexpected-response', (_req, res) => {

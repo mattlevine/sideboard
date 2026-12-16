@@ -1,12 +1,14 @@
 import { GATEWAY_ROUTE } from '../workspace/gateway-route.js';
-import { projectPrefix, workspacePrefix } from './naming.js';
+import { projectLabel } from './naming.js';
 import type { Connection, CustomApiConnection, SpritesApi } from './sprites-api.js';
 
 /**
  * API keys as Sprites Connectors (docs/system/self-hosted-cloud.md §21.6, S4 on
  * Sprites). The key never enters a workspace: the Mac, with the person's org
  * login, puts it in a `custom_api` connection whose access policy is the
- * project's name prefix, so only that project's Sprites reach it. A launch
+ * project's label (`projectLabel`), which only Sprites forked from the
+ * project's template carry (provision.ts ensureProjectTemplate), so only that
+ * project's Sprites reach it. A launch
  * gets the gateway's address (through `sbgw`, 127.10.0.2) and a placeholder;
  * the raw value is withheld from the launch env.
  *
@@ -35,7 +37,8 @@ export async function connectProjectKey(admin: SpritesApi, o: { stack: string; p
     baseApiUrl: o.baseApiUrl ?? k.baseApiUrl,
     credential: o.credential,
     auth: k.auth,
-    accessPolicy: { namePrefix: projectPrefix(o.stack, o.project) },
+    // Labels, never a name prefix: a prefix would cover the project's workspace names, and the host's fork token could then create none (measured).
+    accessPolicy: { spriteLabels: [projectLabel(o.stack, o.project)] },
   });
 }
 
@@ -70,7 +73,7 @@ export function applyConnectors(released: { env: Record<string, string>; release
 
 /** Lock and `destroy`, from the Mac: every connection scoped under this stack, deleted. Returns the ids that failed. */
 export async function deleteStackConnectors(admin: SpritesApi, stack: string): Promise<{ deleted: string[]; failed: string[] }> {
-  const mine = (await admin.listConnections()).filter((c) => c.accessPolicy.namePrefix?.startsWith(workspacePrefix(stack)));
+  const mine = (await admin.listConnections()).filter((c) => c.name.startsWith(`sideboard ${stack} `) || (c.accessPolicy.spriteLabels ?? []).some((l) => l.startsWith(`${stack}-p-`)));
   const deleted: string[] = [];
   const failed: string[] = [];
   for (const c of mine) await admin.deleteConnection(c.id).then(() => deleted.push(c.id), () => failed.push(c.id));

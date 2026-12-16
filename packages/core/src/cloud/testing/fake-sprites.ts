@@ -77,6 +77,8 @@ export class FakeSprites {
   /** Every `fs/write` from outside, as sent: what a check searches for a credential. */
   readonly writes: { sprite: string; path: string; data: string }[] = [];
   private execHandlers: ExecHandler[] = [];
+  /** How long an exec takes to answer (a template setup runs for minutes). */
+  execLatencyMs = 0;
   clock = 1_800_000_000_000;
   /** The person's Fly login, as the mint endpoint accepts it. */
   flyLogin = `fm2_fly_login_${randomBytes(8).toString('hex')}`;
@@ -174,6 +176,8 @@ export class FakeSprites {
       throw new FakeSpritesError(403, { error: 'a token with a create limit cannot mint children: each would get the limit anew' });
     }
     if (this.restricted(t)) throw deny('resource_unspecified');
+    // Measured: every key but `*` must name a Sprite that exists (no globs, no prefixes).
+    for (const k of Object.keys(spec.sprites ?? {})) if (k !== '*' && !this.sprites.has(k)) throw new FakeSpritesError(400, { error: `unknown sprite "${k}"` });
     if (!Number.isInteger(spec.ttl) || spec.ttl <= 0 || spec.ttl > 365 * 86_400) throw new FakeSpritesError(400, { error: 'ttl must be 1 s to a year' });
     const child = this.addToken(t.id, spec, spec.description);
     return { id: `${t.id}:${child.id}`, token: child.token, expiresAt: new Date(this.now() + spec.ttl * 1000).toISOString() };
@@ -222,9 +226,18 @@ export class FakeSprites {
     return { name, status: 'running', labels: [], config: {}, spendLimitCents: null, url: { auth: 'sprite', privateAccess: 'admins' }, createdAt: this.now(), lastStartAt: this.now(), lastRunningAt: null, policy: [], disk: new Map(), tmpfs: new Map(), checkpoints: [], nextCheckpoint: 1, keepAwakeUntil: 0, lastActivity: this.now(), sessions: 0, busy: false };
   }
 
+  /** Measured: no restricted token may create or fork into a name a connection's `name_prefix` covers, whatever its own prefix. */
+  private covered(t: FakeToken, name: string): void {
+    if (!this.restricted(t)) return;
+    if ([...this.connections.values()].some((c) => c.accessPolicy.namePrefix && name.startsWith(c.accessPolicy.namePrefix))) {
+      throw new FakeSpritesError(403, { error: 'this token cannot choose a sprite name covered by a grant or access policy' });
+    }
+  }
+
   create(t: FakeToken, input: { name: string; labels?: string[]; config?: Sprite['config']; spend_limit?: unknown }): Sprite {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.name)) throw new FakeSpritesError(400, { error: 'invalid sprite name' });
     this.check(t, 'create', input.name);
+    this.covered(t, input.name);
     if (this.restricted(t) && input.labels && input.labels.length > 0) throw new FakeSpritesError(403, { error: 'this token cannot choose sprite labels' });
     if (this.restricted(t) && input.config && Object.keys(input.config).length > 0) throw new FakeSpritesError(403, { error: "this token cannot update a sprite's provider parameters" });
     if (this.sprites.has(input.name)) throw new FakeSpritesError(409, { error: 'sprite already exists' });
@@ -240,6 +253,7 @@ export class FakeSprites {
   fork(t: FakeToken, source: string, checkpointId: string, newName: string): Sprite {
     this.check(t, 'fork', source);
     this.check(t, 'create', newName);
+    this.covered(t, newName);
     const src = this.get(source);
     const cp = src.checkpoints.find((c) => c.id === checkpointId);
     if (!cp) throw new FakeSpritesError(404, { error: { code: 'checkpoint_not_found', message: 'Checkpoint not found.' } });

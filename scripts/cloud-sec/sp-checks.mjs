@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+
 /**
  * The Sprites provider's checklist (docs/system/self-hosted-cloud.md §21.13):
  * S2's checks remapped to Sprites, S4's Connector rows, and the extra rows the
@@ -78,10 +80,19 @@ export const SP_CHECKS = {
   'S4-18': { owner: 'spc', notBuilt: 'S4’s taint migration is not built for any provider yet (see S4-15)' },
 };
 
-/** Filled from the fixture (phase 3); a row with `sprites: 'pass'` stops reading "partial". */
-export const SPRITES_RESULTS = {};
+/**
+ * The fixture's answers (phase 3), copied from its sprites-results.json into
+ * sprites-results.json next to this file: `{ results: { 'S2-2': { sprites: 'pass' | 'fail', note } }, run, at }`.
+ * A row with `sprites: 'pass'` stops reading "partial"; a `fail` reads "FAIL on Sprites".
+ */
+export const SPRITES_RESULTS = (() => {
+  const file = new URL('./sprites-results.json', import.meta.url);
+  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).results ?? {}) : {};
+})();
 
 const ORDER = ['spa', 'spb', 'spc'];
+/** A fixture note as one table cell: no line breaks, no column separators. */
+const cell = (t) => String(t).replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|');
 
 export function spTable({ slice, byCheck, runFailed }) {
   const owned = (id) => ORDER.indexOf(slice) >= ORDER.indexOf(SP_CHECKS[id].owner);
@@ -98,11 +109,11 @@ export function spTable({ slice, byCheck, runFailed }) {
     else if (!owned(id)) result = passing.length ? `partial (rest in ${row.owner})` : `not in ${slice} (${row.owner})`;
     else if (row.local.length > 0 && !haveHalves) result = passing.length ? 'INCOMPLETE' : 'MISSING';
     else if (row.inherits && row.local.length === 0) result = `inherited: S2 check ${row.inherits} (provider-independent host logic, s2-checks.mjs)`;
-    else if (row.sprites && fixture?.sprites !== 'pass') result = fixture?.sprites ? `FAIL on Sprites: ${fixture.note}` : 'partial (needs Sprites)';
+    else if (row.sprites && fixture?.sprites !== 'pass') result = fixture?.sprites ? `FAIL on Sprites: ${cell(fixture.note)}` : 'partial (needs Sprites)';
     else result = row.inherits ? `pass (and S2 check ${row.inherits})` : 'pass';
     if (result === 'FAIL' || result === 'MISSING' || result === 'INCOMPLETE') failed = true;
     const covered = [...new Set(rows.map((r) => `${r.status === 'passed' ? '✓' : r.status === 'failed' ? '✗' : '(not run)'} \`${r.file.split('/').pop()}\` ${r.title.replace(/\(SP checks? [^)]*\)/gi, '').trim()}${r.scope ? ` (${r.scope})` : ''}`))].join('<br>');
-    const why = row.sprites && result.startsWith('partial (needs') ? ` Needs: ${row.sprites}.` : fixture?.note && fixture.sprites === 'pass' ? ` Sprites: ${fixture.note}` : '';
+    const why = row.sprites && result.startsWith('partial (needs') ? ` Needs: ${row.sprites}.` : fixture?.note && fixture.sprites === 'pass' ? ` Sprites: ${cell(fixture.note)}` : '';
     lines.push(`| ${id} | ${result}${why} | ${covered || '—'} |`);
   }
   return { table: lines.join('\n'), failed };

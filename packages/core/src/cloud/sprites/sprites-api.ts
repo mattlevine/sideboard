@@ -80,7 +80,8 @@ export type Connection = {
   provider: string;
   name: string;
   baseApiUrl: string | null;
-  accessPolicy: { namePrefix?: string; allowedEndpoints?: string[]; blockedEndpoints?: string[] };
+  /** `spriteLabels`: every listed label is required. `namePrefix` also **covers** names: no restricted token may create or fork into one (measured in phase 3), so Sideboard's connectors use labels only. */
+  accessPolicy: { namePrefix?: string; spriteLabels?: string[]; allowedEndpoints?: string[]; blockedEndpoints?: string[] };
 };
 
 export type CustomApiConnection = {
