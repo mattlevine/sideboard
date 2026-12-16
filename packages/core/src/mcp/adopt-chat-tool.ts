@@ -13,7 +13,7 @@ import type { CloudAdoptResult } from '../cloud/cloud-adopt.js';
 export function registerAdoptChatTool(server: McpServer, callerOrchestratorId: () => string | null | undefined): void {
   server.tool(
     'list_cloud_chats',
-    'Cloud workspace chats and who owns each: an assistant ("connector:<grant>"), a Lead ("mac:…"), the person ("phone:…", "desktop:…"), or null. Ids, owners and turn states only. Use it to pick expectedOwner for adopt_chat.',
+    'Cloud chats and their owners, for adopt_chat.',
     {},
     async () => {
       let client: AgentRpcClient;
@@ -32,11 +32,11 @@ export function registerAdoptChatTool(server: McpServer, callerOrchestratorId: (
   );
   server.tool(
     'adopt_chat',
-    'Take over a cloud workspace chat (owner becomes this orchestrator). Pass the owner you last saw as expectedOwner: an assistant’s "connector:<grant>", or null for an unowned chat. Refused if it changed since, or if another Lead owns it.',
+    'Take over a cloud chat. expectedOwner: its owner from list_cloud_chats.',
     {
-      workspaceId: z.string().describe('Cloud workspace id (ws_…)'),
-      chatId: z.string().describe('Chat id in that workspace'),
-      expectedOwner: z.string().nullable().describe('The owner you last saw, or null'),
+      workspaceId: z.string(),
+      chatId: z.string(),
+      expectedOwner: z.string().nullable(),
     },
     async (args) => {
       const lead = callerOrchestratorId();
