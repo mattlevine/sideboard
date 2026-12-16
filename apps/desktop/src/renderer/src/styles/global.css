@@ -13195,6 +13195,49 @@ body:has(.update-banner) .team-toast-stack {
   text-decoration: underline;
 }
 
+/* Add agent (+) could not read Settings → Agents: say so where the + is, offer Retry. */
+.add-agent-error {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--err);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.add-agent-error-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-agent-error-retry {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* The row narrows while its hover actions show: wrap rather than clip the reason. */
+.add-agent-error.is-row {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  row-gap: 0;
+  font-size: var(--font-size-tiny);
+}
+
+.add-agent-error.is-row .add-agent-error-text {
+  white-space: normal;
+}
+
 .needs-you-card.needs-you-review {
   box-shadow: inset 3px 0 0 var(--accent);
 }

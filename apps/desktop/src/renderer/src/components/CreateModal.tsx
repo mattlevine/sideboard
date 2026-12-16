@@ -38,7 +38,11 @@ import {
 } from '../lib/composer-file-drop';
 import { attachmentsFromLargePaste } from '../lib/paste-attachment';
 import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
-import { loadOrchestratorDefaults, loadThreadDefaults } from '../lib/thread-defaults';
+import {
+  DEFAULTS_LOAD_ERROR,
+  loadOrchestratorDefaults,
+  loadThreadDefaults,
+} from '../lib/thread-defaults';
 import { createModalHasDraft } from '../lib/create-modal-draft';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useSpeechDictation } from '../lib/use-speech-dictation';
@@ -119,6 +123,8 @@ function firstProjectPath(
   }
   return list[0]?.path ?? '';
 }
+
+const DEFAULTS_NOT_LOADED_NOTE = `${DEFAULTS_LOAD_ERROR} Check the agent options before you create.`;
 
 const DEFAULT_OPTIONS: ComposerDraftOptions = {
   agent: 'claude',
@@ -257,7 +263,9 @@ export function CreateModal({
           initialMode === 'orchestration' ? 'orchestration' : 'create',
         ),
       );
-    });
+    })
+      // Prefill only: keep the chips, but say they are not the person's defaults before Create.
+      .catch(() => setError(DEFAULTS_NOT_LOADED_NOTE));
     void window.sideboard
       .getAppSettings()
       .then((s) => {
@@ -384,7 +392,7 @@ export function CreateModal({
           ),
         );
       },
-    );
+    ).catch(() => setError(DEFAULTS_NOT_LOADED_NOTE));
   }
 
   function resetDraft() {

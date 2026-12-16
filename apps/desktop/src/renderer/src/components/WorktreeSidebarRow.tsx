@@ -7,7 +7,7 @@ import { worktreeAnchorLabel, workspaceTagsFromGroup } from '@sideboard/worktree
 import type { Thread } from '@sideboard-ai/core';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { worktreeMainChat } from '../lib/worktree-tabs';
-import { loadThreadDefaults } from '../lib/thread-defaults';
+import { DEFAULTS_LOAD_ERROR, loadThreadDefaults, type ThreadDefaults } from '../lib/thread-defaults';
 import { isChatUnread, unreadWorktreeKey } from '../lib/unread-worktrees';
 import { attentionOpenChatId, attentionText, groupAttentionView } from '../lib/attention-view';
 import {
@@ -16,6 +16,7 @@ import {
   worktreeSidebarMeta,
 } from '../lib/sidebar-chat-expand';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
+import { AddAgentError } from './AddAgentError';
 import type { NewChatTabOptions } from './ChatTabs';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { WorktreeEditCard } from './WorktreeEditCard';
@@ -109,6 +110,8 @@ export function WorktreeSidebarRow({
   const [gitCardOpen, setGitCardOpenState] = useState(false);
   const [collapsedWhileSelected, setCollapsedWhileSelected] = useState(false);
   const [tagEditorOpen, setTagEditorOpen] = useState(false);
+  /** Settings → Agents could not be read on +: shown under the row, nothing created. */
+  const [addError, setAddError] = useState<string | null>(null);
   const tagBtnRef = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const gitCloseTimer = useRef<number | null>(null);
@@ -209,7 +212,14 @@ export function WorktreeSidebarRow({
   /** New chat on this workspace with the Settings → Agents default. No picker. */
   async function addDefaultAgent() {
     setGitCardOpen(false);
-    const defaults = await loadThreadDefaults();
+    setAddError(null);
+    let defaults: ThreadDefaults;
+    try {
+      defaults = await loadThreadDefaults();
+    } catch (err) {
+      setAddError(err instanceof Error && err.message ? err.message : DEFAULTS_LOAD_ERROR);
+      return;
+    }
     onAddAgent?.(primary.id, {
       agent: defaults.agent,
       acpHarness: defaults.agent === 'acp' ? (defaults.acpHarness ?? 'gemini') : null,
@@ -321,6 +331,14 @@ export function WorktreeSidebarRow({
                   </button>
                 ) : null}
               </div>
+            ) : null}
+            {addError ? (
+              <AddAgentError
+                className="is-row"
+                message={addError}
+                label="Defaults didn't load."
+                onRetry={() => void addDefaultAgent()}
+              />
             ) : null}
           </div>
           {!archiving && (showWorktreeActions || onSetTags) ? (

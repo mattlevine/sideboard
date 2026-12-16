@@ -24,8 +24,19 @@ function autonomyFrom(value: unknown, fallback: Autonomy = 'full'): Autonomy {
   return value === 'default' || value === 'full' ? value : fallback;
 }
 
-function fallbackDefaults(): ThreadDefaults {
-  return { agent: 'claude', model: null, effort: 'high', fast: false, autonomy: 'full' };
+/**
+ * Shown when Settings → Agents cannot be read. The loaders reject with it
+ * instead of guessing an agent, so nothing starts on the wrong agent or with
+ * more autonomy than the person set.
+ */
+export const DEFAULTS_LOAD_ERROR = "Couldn't load your default agent from Settings → Agents.";
+
+async function readAppSettings(): Promise<Pick<PublicAppSettings, 'defaults'>> {
+  try {
+    return await window.sideboard.getAppSettings();
+  } catch (err) {
+    throw new Error(DEFAULTS_LOAD_ERROR, { cause: err });
+  }
 }
 
 function coerceOrchestratorAgent(agent: AgentKind): AgentKind {
@@ -73,20 +84,12 @@ export function orchestratorDefaultsFromSettings(
   };
 }
 
-/** App defaults for Create / new chat tabs (Settings → Agents). */
+/** App defaults for Create / new chat tabs (Settings → Agents). Rejects with {@link DEFAULTS_LOAD_ERROR}. */
 export async function loadThreadDefaults(): Promise<ThreadDefaults> {
-  try {
-    return threadDefaultsFromSettings(await window.sideboard.getAppSettings());
-  } catch {
-    return fallbackDefaults();
-  }
+  return threadDefaultsFromSettings(await readAppSettings());
 }
 
-/** Settings → Default orchestrator (else account defaults). */
+/** Settings → Default orchestrator (else account defaults). Rejects with {@link DEFAULTS_LOAD_ERROR}. */
 export async function loadOrchestratorDefaults(): Promise<ThreadDefaults> {
-  try {
-    return orchestratorDefaultsFromSettings(await window.sideboard.getAppSettings());
-  } catch {
-    return fallbackDefaults();
-  }
+  return orchestratorDefaultsFromSettings(await readAppSettings());
 }
