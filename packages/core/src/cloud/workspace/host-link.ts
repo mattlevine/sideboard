@@ -11,7 +11,11 @@ import { MACHINE_AUTH_SCHEME, MACHINE_HEADER, ROUTES, type HostToWorkspace, type
  * workspace host (uid `sideboard`) and the egress proxy (uid `egress`).
  */
 
-export type HostTarget = { host: string; port: number; pin: string; onMismatch?: (presented: string | null) => void };
+/**
+ * Where the router is, and how to prove both ends. Sprites (§21.4): `outerUrl`
+ * is the host's public route and `clientSecretKey` the boot's key from tmpfs.
+ */
+export type HostTarget = { host: string; port: number; pin: string; onMismatch?: (presented: string | null) => void; outerUrl?: string; clientSecretKey?: string };
 
 export type PinnedResponse = { status: number; headers: http.IncomingHttpHeaders; body: Buffer };
 

@@ -1,3 +1,4 @@
+import { STACK_PROTOCOL } from './workspace/wire.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -107,7 +108,7 @@ describe('workspace machines (S2a, in-process)', () => {
     const evil = await openControl(ws.target, a.token);
     const got: string[] = [];
     evil.onMessage((m) => got.push(m.type));
-    evil.send({ type: 'hello', workspaceId: b.workspaceId, stackProtocol: 1, release: 'x', generations: [], taintMarker: 'present' });
+    evil.send({ type: 'hello', workspaceId: b.workspaceId, stackProtocol: STACK_PROTOCOL, release: 'x', generations: [], taintMarker: 'present' });
     await until(() => got.includes('welcome'), 3000, 'welcome');
     evil.send({ type: 'events', events: [{ id: `${b.workspaceId}:g1:1`, wgen: 'g1', seq: 1, kind: 'row', at: 1, body: { title: 'forged' } }] });
     // B's operation: A answers it before B can.

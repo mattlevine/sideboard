@@ -13,6 +13,7 @@ import { canary, startCloudStack, until, type CloudStack } from '../testing/clou
 import { addPhone, approveAsOwner } from '../testing/flows.js';
 import { buildAllowlist } from '../workspace/egress-policy.js';
 import type { WorkspaceBoot } from '../workspace/wire.js';
+import { STACK_PROTOCOL } from '../workspace/wire.js';
 
 /**
  * The S2a Docker e2e (docs/system/self-hosted-cloud.md §16, S2): workspace
@@ -135,7 +136,7 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       branch: 'main',
       hostAddress: 'host.docker.internal',
       hostPort: routerPort,
-      stackProtocol: 1,
+      stackProtocol: STACK_PROTOCOL,
       egressAllow: buildAllowlist('command', []),
       harness: 'command',
     };

@@ -2,9 +2,10 @@ import https from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { AddressInfo } from 'node:net';
+import { TLSSocket } from 'node:tls';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
-import { identityCertificate } from '../identity-tls.js';
+import { identityCertificate, peerIdentityKey } from '../identity-tls.js';
 import type { Admission } from './host-admission.js';
 import { LaunchBearers, machineTokenHash } from './launch-bearers.js';
 import {
@@ -44,6 +45,13 @@ export type MachineRecord = {
   project: string;
   /** The machine's private address from the Machines API, when known: a second factor only. */
   address?: string | null;
+  /**
+   * Sprites (§21.3, §21.4): the boot's Ed25519 key, pinned through the exec
+   * API. When present (even `null`, not yet pinned or forgotten at a stop), a
+   * machine token counts only on a TLS channel whose client key equals it.
+   * Absent for Machines, whose second factor is the address.
+   */
+  bootKey?: string | null;
 };
 
 export type ProxiedHandler = (req: IncomingMessage, res: ServerResponse, ctx: { binding: LaunchBinding; machine: MachineRecord; path: string }) => void;
@@ -207,7 +215,8 @@ export class WorkspaceRouter {
 
   listen(opts: { port?: number; host?: string } = {}): Promise<{ port: number }> {
     const { cert, key } = identityCertificate(this.host.identity.secretKey);
-    const server = https.createServer({ cert, key, minVersion: 'TLSv1.3', requestTimeout: 30_000 }, (req, res) => void this.onRequest(req, res));
+    // A client certificate is asked for, never required here: Sprites workspaces present their boot key; Machines present none.
+    const server = https.createServer({ cert, key, minVersion: 'TLSv1.3', requestTimeout: 30_000, requestCert: true, rejectUnauthorized: false }, (req, res) => void this.onRequest(req, res));
     server.on('upgrade', (req, socket, head) => this.onUpgrade(req, socket, head));
     server.on('tlsClientError', () => {
       // A peer that refused our key (a pin mismatch) or spoke something else. Nothing was sent to it.
@@ -217,6 +226,16 @@ export class WorkspaceRouter {
       server.once('error', reject);
       server.listen(opts.port ?? ROUTER_PORT, opts.host ?? '::', () => resolve({ port: (server.address() as AddressInfo).port }));
     });
+  }
+
+  /**
+   * A byte stream the public route (public-route.ts) took from the outer
+   * WebSocket: the router's own TLS server runs on it, exactly as on 8791.
+   */
+  acceptStream(stream: Duplex): boolean {
+    if (!this.server) return false;
+    this.server.emit('connection', stream);
+    return true;
   }
 
   async close(): Promise<void> {
@@ -245,6 +264,11 @@ export class WorkspaceRouter {
     if (!machine) return { status: 401, reason: 'unknown machine token' };
     if (machine.address && normalizeAddress(machine.address) !== normalizeAddress(req.socket.remoteAddress)) {
       return { status: 401, reason: 'source address is not this machine’s' };
+    }
+    if (machine.bootKey !== undefined) {
+      // Sprites share one egress address, so the channel's key is the binding: B's token over A's key is refused (§21.3).
+      const presented = req.socket instanceof TLSSocket ? peerIdentityKey(req.socket) : null;
+      if (!machine.bootKey || presented !== machine.bootKey) return { status: 401, reason: 'channel key is not this machine’s' };
     }
     return machine;
   }

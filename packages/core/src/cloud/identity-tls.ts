@@ -1,5 +1,7 @@
 import { createPrivateKey, sign as edSign, X509Certificate, type KeyObject } from 'node:crypto';
+import type { Duplex } from 'node:stream';
 import tls from 'node:tls';
+import WebSocket, { createWebSocketStream } from 'ws';
 import { fromB64url, toB64url } from './encoding.js';
 import { publicKeyFor } from './keys.js';
 
@@ -64,30 +66,65 @@ export class PinMismatchError extends Error {
 }
 
 /**
+ * The outer hop of the Sprites transport (§21.4): a WebSocket to the cloud
+ * host's public route, as a byte stream. It carries **no credential**: Fly's
+ * edge and the Sprite's TLS-terminating egress proxy both see this request.
+ * Everything that authenticates runs inside, in the pinned TLS.
+ */
+export function openOuterStream(url: string, timeoutMs: number): Promise<Duplex> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url, { perMessageDeflate: false, handshakeTimeout: timeoutMs, maxPayload: 1024 * 1024 });
+    ws.once('open', () => resolve(createWebSocketStream(ws)));
+    ws.once('unexpected-response', (_req, res) => {
+      ws.terminate();
+      reject(new Error(`cloud host route refused the upgrade (${res.statusCode})`));
+    });
+    ws.once('error', reject);
+  });
+}
+
+/**
  * Open TLS 1.3 to the cloud host and check the pin before returning. The
  * socket is returned only when the server's key equals `pin`; otherwise it is
  * destroyed and nothing was written on it but the ClientHello.
+ *
+ * Sprites (§21.3, §21.4): `outerUrl` runs that same TLS inside the public
+ * route's WebSocket, and `clientSecretKey` (the boot's Ed25519 key) is
+ * presented as the client certificate, which the router binds tokens to.
  */
-export function connectPinned(opts: { host: string; port: number; pin: string; timeoutMs?: number; onMismatch?: (presented: string | null) => void }): Promise<tls.TLSSocket> {
+export async function connectPinned(opts: {
+  host: string;
+  port: number;
+  pin: string;
+  timeoutMs?: number;
+  onMismatch?: (presented: string | null) => void;
+  outerUrl?: string;
+  clientSecretKey?: string;
+}): Promise<tls.TLSSocket> {
+  const timeoutMs = opts.timeoutMs ?? 10_000;
+  const outer = opts.outerUrl ? await openOuterStream(opts.outerUrl, timeoutMs) : null;
+  const client = opts.clientSecretKey ? identityCertificate(opts.clientSecretKey) : null;
   return new Promise((resolve, reject) => {
     const socket = tls.connect({
-      host: opts.host,
-      port: opts.port,
+      ...(outer ? { socket: outer } : { host: opts.host, port: opts.port }),
       // The pin replaces the CA check: the certificate is self-signed on purpose.
       rejectUnauthorized: false,
       minVersion: 'TLSv1.3',
       ALPNProtocols: ['http/1.1'],
       servername: '',
+      ...(client ? { cert: client.cert, key: client.key } : {}),
     });
     const timer = setTimeout(() => {
       socket.destroy();
+      outer?.destroy();
       reject(new Error('cloud host did not answer'));
-    }, opts.timeoutMs ?? 10_000);
+    }, timeoutMs);
     socket.once('secureConnect', () => {
       clearTimeout(timer);
       const presented = peerIdentityKey(socket);
       if (presented !== opts.pin) {
         socket.destroy();
+        outer?.destroy();
         opts.onMismatch?.(presented);
         reject(new PinMismatchError(presented));
         return;
@@ -96,6 +133,7 @@ export function connectPinned(opts: { host: string; port: number; pin: string; t
     });
     socket.once('error', (err) => {
       clearTimeout(timer);
+      outer?.destroy();
       reject(err);
     });
   });

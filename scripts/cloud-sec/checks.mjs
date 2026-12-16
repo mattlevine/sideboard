@@ -40,11 +40,13 @@ const slice = flag('--slice') ?? 's1c';
 const S2 = slice.startsWith('s2');
 /** `--slice s3`: S3's checklist (§16 S3, checks 1–8) from tests tagged `(s3 check N…)`. */
 const S3 = slice === 's3';
+/** `--slice spa|spb|spc`: the Sprites provider's table (§21.13) from tests tagged `(SP check S2-2, <half>)`. */
+const SP = /^sp[abc]$/.test(slice);
 /** `--s2 s2a --s2-out file`: the S2 table from the same run as S1's (CI runs the Docker e2es once). */
 const s2Also = S2 ? null : flag('--s2');
 const s2Out = flag('--s2-out');
 const files = args.filter((a, i) => !a.startsWith('--') && !['--out', '--slice', '--s2', '--s2-out'].includes(args[i - 1]));
-const targets = files.length > 0 ? files : S2 || S3 ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
+const targets = files.length > 0 ? files : S2 || S3 || SP ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
 
 /** Checks whose full proof needs more than one place; the row passes only with every half. */
 const HALVES = {
@@ -155,6 +157,36 @@ function s3Report(out) {
 }
 
 if (S3) process.exit(s3Report(outPath) ? 1 : 0);
+
+/** Tags with string ids: `(SP check S2-2, fake sprites)`, `(SP checks X-1 and X-2, fake sprites)`. */
+function collectSp() {
+  const TAG_SP = /\(SP checks? ((?:S2|S4|X)-\d+(?:\s*(?:,|and)\s*(?:S2|S4|X)-\d+)*)(?:,\s*([^)]*))?\)/gi;
+  const byId = new Map();
+  for (const file of results.testResults ?? []) {
+    for (const test of file.assertionResults ?? []) {
+      const title = test.title ?? '';
+      for (const match of title.matchAll(TAG_SP)) {
+        for (const id of match[1].split(/,|and/).map((x) => x.trim()).filter(Boolean)) {
+          const row = byId.get(id) ?? [];
+          row.push({ title, status: test.status, scope: (match[2] ?? '').trim(), file: file.name.replace(`${ROOT}/`, '') });
+          byId.set(id, row);
+        }
+      }
+    }
+  }
+  return byId;
+}
+
+if (SP) {
+  const { spTable } = await import('./sp-checks.mjs');
+  const { table, failed: spFailed } = spTable({ slice, byCheck: collectSp(), runFailed: run.status !== 0 });
+  console.log(`\n${table}\n`);
+  if (outPath) {
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, `${table}\n`);
+  }
+  process.exit(spFailed ? 1 : 0);
+}
 
 const lines = ['| Check | Result | Covered by |', '|---|---|---|'];
 let failed = run.status !== 0;

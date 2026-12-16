@@ -40,7 +40,13 @@ import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
  * Changing these shapes is a `stackProtocol` bump (§9.3).
  */
 
-export const STACK_PROTOCOL = 1;
+/**
+ * 2 (Sprites, §21.4): a workspace may reach the router through the host's
+ * public route (an outer WebSocket with the same pinned TLS inside), and
+ * present its per-boot key as the TLS client certificate; the router binds
+ * machine tokens to that key instead of a source address. Routes unchanged.
+ */
+export const STACK_PROTOCOL = 2;
 export const ROUTER_PORT = 8791;
 
 /** The name the agent uses for the MCP proxy; the egress proxy routes it to the pinned 8791, never to DNS. */
@@ -95,6 +101,8 @@ export type WorkspaceBoot = {
   /** The cloud host's private address (`<name>-host.internal` on Fly) and port. */
   hostAddress: string;
   hostPort: number;
+  /** Sprites (§21.4): `wss://<stack>-host.fly.dev/v1/ws`; the pinned TLS runs inside it. Absent on Machines. */
+  hostUrl?: string;
   stackProtocol: number;
   /** The default allowlist plus the project's `egress_allow` (§2.5). */
   egressAllow: string[];

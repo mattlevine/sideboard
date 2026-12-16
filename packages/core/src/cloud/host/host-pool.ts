@@ -50,6 +50,10 @@ export type PoolConfig = {
   hostPort: number;
   egressAllow: string[];
   preview: boolean;
+  /** Sprites (§21.3): rows bind to a per-boot key pinned over exec instead of a token in `files` and an address. */
+  channelKeys?: boolean;
+  /** Sprites (§21.4): the host's public route, written into each workspace's boot config. */
+  hostUrl?: string;
 };
 
 export type CreateSpec = { project: string; repo: string; branch: string; title: string; harness: 'claude' | 'codex' | 'command'; size?: string; pr?: number };
@@ -107,6 +111,11 @@ export class WorkspacePoolManager {
     workspaces.hostOps = (kind, op, ctx) => this.hostOp(kind, op, ctx);
     workspaces.deps.serveArchive = (id, offset) => serveArchive(this, id, offset);
     workspaces.deps.admitting = () => this.ready; // held pool: nothing but Stop reaches a machine (forward-gate.ts)
+    // Sprites: the platform's hold lasts as long as the lease, so a host that stops renewing lets the Sprite sleep (§21.9).
+    if (fly.renewHold) {
+      workspaces.deps.leaseIssued = (machineId, until) =>
+        void fly.renewHold!(config.app, machineId, Math.max(0, until - this.now()) + 30_000).catch((err: unknown) => host.audit('hold-renew-failed', { machine: machineId, error: String((err as Error).message ?? err).slice(0, 120) }));
+    }
   }
 
   start(): void {
