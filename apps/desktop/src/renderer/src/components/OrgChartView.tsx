@@ -8,17 +8,13 @@ import {
 } from '../lib/org-chart-layout';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { OrgChartCanvas } from './OrgChartCanvas';
+import { ThreadStatusIcon } from './ThreadStatusIcon';
+import { orgCardAttention } from '../lib/attention-view';
 import { SidebarToggle } from './SidebarToggle';
 
-const STATUS_TITLE: Record<OrgCardStatus, string> = {
-  blocked: 'Blocked',
-  error: 'Error',
-  running: 'Running',
-  idle: 'Idle',
-};
-
+/** Same glyph and color as the sidebar for each state (docs/system/attention.md). */
 function Dot({ status, title }: { status: OrgCardStatus; title?: string | null }) {
-  return <span className={`dot ${status}`} title={title || STATUS_TITLE[status]} />;
+  return <ThreadStatusIcon state={orgCardAttention(status, title)} />;
 }
 
 /**

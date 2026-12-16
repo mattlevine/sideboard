@@ -11857,6 +11857,10 @@ body:has(.update-banner) .team-toast-stack {
   box-shadow: inset 3px 0 0 var(--blocked);
 }
 
+.child-chip.is-failed {
+  box-shadow: inset 3px 0 0 var(--err);
+}
+
 .child-chip.is-detail {
   width: 100%;
   max-width: none;
@@ -11918,6 +11922,20 @@ body:has(.update-banner) .team-toast-stack {
   color: var(--blocked);
   border: 1px solid color-mix(in srgb, var(--blocked) 35%, var(--border));
   background: color-mix(in srgb, var(--blocked) 12%, var(--bg));
+}
+
+/* Failed is red, like every failed mark. */
+.child-chip-needs.is-failed {
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 35%, var(--border));
+  background: color-mix(in srgb, var(--err) 12%, var(--bg));
+}
+
+/* Not one attention state (an orchestrator-only wake, or a count that mixes states): neutral. */
+.child-chip-needs.is-neutral {
+  color: var(--muted);
+  border-color: var(--border);
+  background: var(--bg);
 }
 
 .child-chip-plan {
@@ -11995,6 +12013,10 @@ body:has(.update-banner) .team-toast-stack {
   box-shadow: inset 3px 0 0 var(--blocked);
 }
 
+.org-row.is-failed {
+  box-shadow: inset 3px 0 0 var(--err);
+}
+
 .org-caret {
   width: 14px;
   flex: 0 0 14px;
@@ -12035,6 +12057,10 @@ body:has(.update-banner) .team-toast-stack {
 
 .org-workspace.is-blocked {
   box-shadow: inset 3px 0 0 var(--blocked);
+}
+
+.org-workspace.is-failed {
+  box-shadow: inset 3px 0 0 var(--err);
 }
 
 .org-name {
@@ -13130,7 +13156,7 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .needs-you-card.needs-you-review {
-  box-shadow: inset 3px 0 0 var(--warn);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .needs-you-kind.is-ready_for_review {

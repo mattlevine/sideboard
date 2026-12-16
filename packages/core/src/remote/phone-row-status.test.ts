@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rowStatus, showsStopNotice, worktreeStatusKind } from '../../../../apps/mobile/labels.ts';
+import { rowStatus, rowStripe, showsStopNotice, worktreeStatusKind } from '../../../../apps/mobile/labels.ts';
 
 describe('phone chat row status', () => {
   it('shows why a chat was stopped', () => {
@@ -55,5 +55,15 @@ describe('phone workspace glyph', () => {
   it('falls back to raw status for an older Mac', () => {
     expect(worktreeStatusKind([{ status: 'running' }, { status: 'idle', needsYou: true }])).toBe('needs_input');
     expect(worktreeStatusKind([{ status: 'error' }, { status: 'running' }])).toBe('failed');
+  });
+});
+
+describe('phone Needs you stripe', () => {
+  it('is red for a failed row and amber for one that needs input, as on the desktop', () => {
+    expect(rowStripe({ needsYou: true, attention: 'failed', status: 'error' })).toBe('failed');
+    expect(rowStripe({ needsYou: true, attention: 'failed', status: 'idle' })).toBe('failed');
+    expect(rowStripe({ needsYou: true, status: 'broken' })).toBe('failed');
+    expect(rowStripe({ needsYou: true, attention: 'needs_input', status: 'idle' })).toBe('needs_input');
+    expect(rowStripe({ attention: 'ready_for_review', status: 'idle' })).toBeNull();
   });
 });

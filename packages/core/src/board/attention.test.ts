@@ -186,6 +186,30 @@ describe('chatAttention: edge cases', () => {
   });
 });
 
+describe('chatAttention: review fixes', () => {
+  it('a recorded crash is failed, with its note; an intentional stop stays idle', () => {
+    const crash = chat({ status: 'stopped', stop: { kind: 'crash', reason: 'Process died (agent exited)', at: T2 } });
+    expect(chatAttention(crash)).toEqual({ attention: 'failed', cause: 'error', reason: 'Process died (agent exited)', at: T2 });
+    const stopped = chat({ status: 'stopped', lastError: 'Stopped by the Lead', stop: { kind: 'stop', reason: 'Stopped by the Lead', at: T2 } });
+    expect(chatAttention(stopped).attention).toBe('idle');
+  });
+
+  it('a failure whose lastError was cleared (the reply explains it) keeps the reply as its reason', () => {
+    const explained = chat({
+      status: 'error',
+      lastError: null,
+      messages: [
+        { role: 'user', text: 'go', ts: T1 },
+        { role: 'agent', text: "You've hit your session limit · resets 3pm", ts: T2 },
+      ],
+    });
+    expect(chatAttention(explained).reason).toBe("You've hit your session limit · resets 3pm");
+    // A reply from an earlier turn is not this failure's explanation.
+    const older = chat({ status: 'error', messages: [{ role: 'agent', text: 'Done earlier', ts: T1 }, { role: 'user', text: 'again', ts: T2 }] });
+    expect(chatAttention(older).reason).toBe('Stopped with an error');
+  });
+});
+
 describe('attention helpers', () => {
   it('has one label per state, in urgency order', () => {
     expect(ATTENTION_ORDER).toEqual(['needs_input', 'failed', 'ready_for_review', 'working', 'idle', 'done']);

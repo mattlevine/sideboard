@@ -34,6 +34,13 @@ export function rowStatus(chat: RowStatusChat): { text: string; dot: 'dotReady' 
   return chat.status === 'stopped' && chat.lastError ? { text: `Stopped · ${chat.lastError}`, dot: 'dotOff' } : null;
 }
 
+/** A Needs you row's stripe: red when it failed, amber when it needs input (the desktop's colors). */
+export function rowStripe(chat: { needsYou?: boolean; attention?: string; status: string }): 'failed' | 'needs_input' | null {
+  if (!chat.needsYou) return null;
+  if (chat.attention === 'failed' || (!chat.attention && (chat.status === 'error' || chat.status === 'broken'))) return 'failed';
+  return 'needs_input';
+}
+
 /** The red Stopped note at the end of a chat: only while it is still failed or stopped, never over a new reply. */
 export function showsStopNotice(chat: { status: string; lastError?: string }): boolean {
   return Boolean(chat.lastError) && ['error', 'broken', 'stopped'].includes(chat.status);

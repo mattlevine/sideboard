@@ -76,6 +76,23 @@ export async function loadChatSeen(): Promise<void> {
   }
 }
 
+let reviewRequested = new Set<string>();
+
+/**
+ * Chats whose pull request waits on your review, from the shared review
+ * snapshot (`reviewRequestedChatIds`). They read as ready for review.
+ */
+export function setReviewRequestedChatIds(ids: Set<string>): void {
+  const same = ids.size === reviewRequested.size && [...ids].every((id) => reviewRequested.has(id));
+  if (same) return;
+  reviewRequested = new Set(ids);
+  emit();
+}
+
+export function isReviewRequestedChat(id: string): boolean {
+  return reviewRequested.has(id);
+}
+
 export function unreadWorktreeKey(thread: Pick<Thread, 'worktreePath' | 'repoPath'>): string {
   const key = thread.worktreePath?.trim() || thread.repoPath || '';
   return key.replace(/\/+$/, '') || key;

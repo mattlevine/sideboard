@@ -74,6 +74,7 @@ export type AttentionThread = Pick<
   | 'prUrl'
   | 'prState'
   | 'prChecksFailed'
+  | 'stop'
 > & {
   messages?: Array<{ role: string; ts?: string; text?: string; origin?: string; parts?: MessagePart[] }>;
 };
@@ -116,6 +117,26 @@ export function latestAgentReplyText(thread: Pick<AttentionThread, 'messages'>):
 }
 
 /**
+ * Why a chat failed, in one line. `lastError` when it is set; when the
+ * orchestrator cleared it because the agent's own final message already
+ * explains the failure, that message (the failed turn's reply, after the
+ * last user message).
+ */
+export function failureReason(thread: Pick<AttentionThread, 'lastError' | 'messages'>): string {
+  const recorded = thread.lastError?.trim();
+  if (recorded) return attentionOneLine(recorded);
+  const messages = thread.messages ?? [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role === 'user') break;
+    if (m.role !== 'agent') continue;
+    const text = lastAssistantMessageText(m.parts) || m.text?.trim() || '';
+    if (text) return attentionOneLine(text);
+  }
+  return 'Stopped with an error';
+}
+
+/**
  * True when the latest finished turn has a reply the person has not seen:
  * its newest agent message is later than `seenAt`. A turn still running is
  * never unseen (it has not finished).
@@ -134,7 +155,9 @@ export function hasUnseenTurn(thread: AttentionThread, seenAt: string | null | u
  * 2. `needs_input`: the person must answer (ask_user, plan approval, a
  *    permission prompt, an artifact/form decision). A `reported` wake is for
  *    the orchestrator, not the person, and does not count.
- * 3. `failed`: the agent stopped with an error (`status` error / broken).
+ * 3. `failed`: the agent stopped with an error (`status` error / broken),
+ *    or its process died (`stopped` with a `crash` stop record). An
+ *    intentional stop (`stop.kind` 'stop') is not a failure.
  * 4. `working`: running or queued.
  * 5. `failed`: the open pull request's CI is failing (`prChecksFailed`).
  * 6. `done`: the pull request merged or closed.
@@ -151,12 +174,11 @@ export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {
   }
 
   if (thread.status === 'error' || thread.status === 'broken') {
-    return {
-      attention: 'failed',
-      cause: 'error',
-      reason: attentionOneLine(thread.lastError?.trim() || 'Stopped with an error'),
-      at: thread.updatedAt,
-    };
+    return { attention: 'failed', cause: 'error', reason: failureReason(thread), at: thread.updatedAt };
+  }
+  if (thread.status === 'stopped' && thread.stop?.kind === 'crash') {
+    const reason = thread.stop.reason?.trim() || thread.lastError?.trim() || '';
+    return { attention: 'failed', cause: 'error', reason: attentionOneLine(reason || 'The agent process died'), at: thread.stop.at || thread.updatedAt };
   }
 
   if (thread.status === 'running' || thread.status === 'queued') {
@@ -174,7 +196,8 @@ export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {
     return { attention: 'done', cause: 'closed', reason: '', at: thread.updatedAt };
   }
 
-  if (ctx.reviewRequested && isOpenPrState(thread.prUrl, thread.prState)) {
+  // The review snapshot only lists open PRs; the chat's own PR fields may not have synced yet.
+  if (ctx.reviewRequested) {
     return { attention: 'ready_for_review', cause: 'review_requested', reason: 'Review requested', at: thread.updatedAt };
   }
   if (hasUnseenTurn(thread, ctx.seenAt)) {

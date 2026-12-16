@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '../types/thread.js';
-import { isHomeBoardThread, listNeedsYouChats } from './home-board.js';
+import { isHomeBoardThread, listNeedsYouChats, reviewRequestedChatIds } from './home-board.js';
 
 const at = '2026-12-01T00:00:00.000Z';
 
@@ -92,5 +92,17 @@ describe('Needs you: from attention', () => {
     expect(listNeedsYouChats([blocked])).toHaveLength(1);
     expect(isHomeBoardThread(blocked)).toBe(false);
     expect(isHomeBoardThread(chat('ws'))).toBe(true);
+  });
+
+  it('maps the review snapshot to the chats it names, so they read as ready for review', () => {
+    const review = chat('review', { sourceType: 'pr', sourceRef: '212', prUrl: 'https://github.com/o/r/pull/212', prState: 'OPEN' });
+    const ids = reviewRequestedChatIds(
+      [
+        { repoPath: '/repo', repoName: 'r', number: 212, title: 'billing', url: 'https://github.com/o/r/pull/212' },
+        { repoPath: '/repo', repoName: 'r', number: 999, title: 'no chat', url: 'https://github.com/o/r/pull/999' },
+      ],
+      [review, chat('other')],
+    );
+    expect([...ids]).toEqual(['review']);
   });
 });

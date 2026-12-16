@@ -75,8 +75,8 @@ export function chatSeenAt(thread: Pick<Thread, 'id' | 'createdAt'>, map: SeenMa
 }
 
 /** A chat's attention state with its stored seen mark (the phone list reads this). */
-export function chatAttentionSeen(thread: AttentionThread & Pick<Thread, 'createdAt'>): ChatAttention {
-  return chatAttention(thread, { seenAt: chatSeenAt(thread) });
+export function chatAttentionSeen(thread: AttentionThread & Pick<Thread, 'createdAt'>, opts: { reviewRequested?: boolean } = {}): ChatAttention {
+  return chatAttention(thread, { seenAt: chatSeenAt(thread), reviewRequested: opts.reviewRequested });
 }
 
 /** Record that the person has seen this chat up to `at`. Never moves a mark backward unless `force`. */

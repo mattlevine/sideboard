@@ -67,6 +67,8 @@ function chatKey(row: PhoneChatSummary): string {
     row.agent,
     row.acpHarness ?? '',
     row.preview,
+    // Attention state: a seen mark or a review request changes only this (ready for review ↔ idle).
+    row.attention ?? '',
     row.needsYou ? '1' : '0',
     row.blockedReason ?? '',
     // Why it failed or stopped: a stop_chat reason can land on a chat already `stopped`.
@@ -139,7 +141,8 @@ function isRunningChat(
 }
 
 /** App-data files the phone list reads: workspaces, settings, and the Lead record (who the Lead is, its role). */
-const PHONE_BOARD_DATA_FILES = new Set(['workspaces.json', 'removed-workspaces.json', 'settings.json', 'lead-agent.json']);
+// chat-seen.json: seen marks (store/chat-seen.ts) move chats between ready for review and idle.
+const PHONE_BOARD_DATA_FILES = new Set(['workspaces.json', 'removed-workspaces.json', 'settings.json', 'lead-agent.json', 'chat-seen.json']);
 
 export function isPhoneBoardDataFile(path: string): boolean {
   return PHONE_BOARD_DATA_FILES.has(basename(path));

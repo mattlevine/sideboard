@@ -1,8 +1,7 @@
 import type { Thread, Workspace } from '@sideboard-ai/core';
 import { workspaceTagsFromGroup, worktreeDisplayLabelForGroup } from '@sideboard/worktree-labels';
-import { sidebarQuestionThreadId } from '../lib/home-board';
 import { unreadWorktreeKey } from '../lib/unread-worktrees';
-import { attentionText, groupAttentionView } from '../lib/attention-view';
+import { attentionOpenChatId, attentionText, groupAttentionView } from '../lib/attention-view';
 import { orderWorktreeChatsForKey, pickWorktreeChat } from '../lib/worktree-tabs';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
 import { ChatCard } from './BoardChatCard';
@@ -77,7 +76,8 @@ export function WorktreeCard({
   const dirty = loaded && Boolean(stat?.dirty);
 
   function openWorktree() {
-    if (!archiving) onOpenThread(sidebarQuestionThreadId(group, primary.id));
+    // The chat behind the card's state (the one that failed or asks), not a healthy sibling.
+    if (!archiving) onOpenThread(attentionOpenChatId(state, primary.id));
   }
 
   return (

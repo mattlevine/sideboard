@@ -13,7 +13,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
-import { rowStatus, type PhoneAttention } from './labels';
+import { rowStatus, rowStripe, type PhoneAttention } from './labels';
 import { ToolImage } from './markdown';
 import { InlineMarkdownText } from './inline-markdown-text';
 import { canAnswerInline, needsYouRowReason, rowShowsAsk } from './phone-display';
@@ -278,7 +278,7 @@ export function ChatRow({
     const timer = setTimeout(() => setHeld(null), 700);
     return () => clearTimeout(timer);
   }, [held]);
-  const status = rowStatus(chat);
+  const status = rowStatus(chat); const stripe = rowStripe(chat);
   const reason = needsYou && !(inline && rowShowsAsk(view)) ? needsYouRowReason(chat) : '';
   const main = (
     <Pressable
@@ -329,14 +329,14 @@ export function ChatRow({
   const inset = indent > 0 ? { marginLeft: 16 * indent } : null;
   if (!inline || !onAnswer || !onDecide) {
     return (
-      <View style={[styles.row, inset, shot ? rowStyle.stack : null, needsYou && rowStyle.blocked]}>
+      <View style={[styles.row, inset, shot ? rowStyle.stack : null, stripe ? rowStyle[stripe] : null]}>
         {main}
         {shot}
       </View>
     );
   }
   return (
-    <View style={[styles.row, inset, rowStyle.stack, rowStyle.blocked]}>
+    <View style={[styles.row, inset, rowStyle.stack, rowStyle[stripe ?? 'needs_input']]}>
       {main}
       {shot}
       <PhoneListNeedsYou
@@ -362,16 +362,10 @@ export function ChatRow({
 
 const rowStyle = StyleSheet.create({
   nested: { color: palette.muted, fontSize: 14 },
-  stack: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    gap: 10,
-  },
-  // Same as the desktop: the yellow stripe says "waits on you" once; the reason is plain text.
-  blocked: {
-    borderLeftWidth: 3,
-    borderLeftColor: palette.warn,
-  },
+  stack: { flexDirection: 'column', alignItems: 'stretch', gap: 10 },
+  // Same as the desktop: the stripe says the state once (amber needs input, red failed); the reason is plain text.
+  needs_input: { borderLeftWidth: 3, borderLeftColor: palette.blocked },
+  failed: { borderLeftWidth: 3, borderLeftColor: palette.err },
 });
 
 export function HistoryRow({

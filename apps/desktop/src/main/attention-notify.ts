@@ -1,6 +1,7 @@
 import {
   attentionOneLine,
   chatAttention,
+  failureReason,
   isGlobalThread,
   latestAgentReplyText,
   latestPendingPlanQuestions,
@@ -57,9 +58,7 @@ export function noticeText(thread: Thread, kind: AttentionNote['kind']): string 
   if (kind === 'finished') return attentionOneLine(latestAgentReplyText(thread), 160) || 'Finished';
   const state = chatAttention(thread);
   // An error event can arrive before the store records the error.
-  if (kind === 'failed' && state.attention !== 'failed') {
-    return attentionOneLine(thread.lastError?.trim() || 'Stopped with an error', 160);
-  }
+  if (kind === 'failed' && state.attention !== 'failed') return attentionOneLine(failureReason(thread), 160);
   return attentionOneLine(state.reason || (kind === 'failed' ? 'Failed' : 'Needs input'), 160);
 }
 
@@ -135,5 +134,29 @@ export class AttentionNotifier {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.pending = [];
+  }
+}
+
+/** Where a clicked notification should land: a chat, or Needs you (`chatId: null`). */
+export type AttentionOpen = { chatId: string | null };
+
+/**
+ * A clicked notification's destination, held until the renderer takes it.
+ * The click may recreate a closed window whose renderer is not listening
+ * yet, so the request always waits here; the `app:open-attention` event only
+ * tells a live renderer to take it now, and a renderer that mounts later
+ * takes it on start (the same handoff as `deep-link:take`).
+ */
+export class AttentionOpenQueue {
+  private pending: AttentionOpen | null = null;
+
+  push(request: AttentionOpen): void {
+    this.pending = request;
+  }
+
+  take(): AttentionOpen | null {
+    const request = this.pending;
+    this.pending = null;
+    return request;
   }
 }

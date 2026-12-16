@@ -11,7 +11,7 @@ import {
   readThread,
   startAttentionWatch,
 } from '@sideboard-ai/core';
-import { AttentionNotifier, type DesktopNotice } from './attention-notify';
+import { AttentionNotifier, AttentionOpenQueue, type DesktopNotice } from './attention-notify';
 
 /**
  * The main process's part of the attention model (docs/system/attention.md):
@@ -41,6 +41,10 @@ export function installAttention(opts: {
     importChatSeen(map && typeof map === 'object' ? map : {}),
   );
 
+  // A click's destination waits here until the renderer takes it (a closed window is recreated first).
+  const opens = new AttentionOpenQueue();
+  ipcMain.handle('attention:take-open', () => opens.take());
+
   // Live notifications, so a click handler is not collected before it fires.
   const shown = new Set<Notification>();
   const showNotice = (notice: DesktopNotice) => {
@@ -49,8 +53,10 @@ export function installAttention(opts: {
     shown.add(note);
     note.on('click', () => {
       shown.delete(note);
+      opens.push({ chatId: notice.chatId });
       opts.show();
-      opts.window()?.webContents.send('app:open-attention', { chatId: notice.chatId });
+      const win = opts.window();
+      if (win && !win.isDestroyed() && !win.webContents.isLoading()) win.webContents.send('app:open-attention');
     });
     note.on('close', () => shown.delete(note));
     note.show();

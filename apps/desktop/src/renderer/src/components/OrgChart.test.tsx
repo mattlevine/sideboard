@@ -51,7 +51,7 @@ describe('OrgChart', () => {
     expect(html).toContain('Reviews orchestrator');
     expect(html).toContain('Release orchestrator');
     expect(html).not.toContain('Nits orchestrator');
-    expect(html).toContain('1 blocked');
+    expect(html).toContain('1 needs you');
     // Quota chain collapses: Release shows once.
     expect(html.match(/>Release orchestrator</g)?.length).toBe(1);
   });

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GLOBAL_WORKSPACE_ID, type NotificationPrefs, type Thread } from '@sideboard-ai/core';
-import { AttentionNotifier, composeNotice, noteWanted, noticePlace, noticeText, type DesktopNotice } from './attention-notify';
+import { AttentionNotifier, AttentionOpenQueue, composeNotice, noteWanted, noticePlace, noticeText, type DesktopNotice } from './attention-notify';
 
 const T0 = '2026-12-01T00:00:00.000Z';
 const T1 = '2026-12-01T00:01:00.000Z';
@@ -154,5 +154,32 @@ describe('AttentionNotifier', () => {
     notifier.push([{ chatId: 'a', kind: 'needs_input' }, { chatId: 'a', kind: 'finished' }]);
     vi.advanceTimersByTime(50);
     expect(show).not.toHaveBeenCalled();
+  });
+});
+
+describe('review fixes', () => {
+  it('a click waits for the renderer: the destination is kept until it is taken, once', () => {
+    const opens = new AttentionOpenQueue();
+    expect(opens.take()).toBeNull();
+    opens.push({ chatId: 'a' });
+    opens.push({ chatId: 'b' });
+    expect(opens.take()).toEqual({ chatId: 'b' });
+    expect(opens.take()).toBeNull();
+    opens.push({ chatId: null });
+    expect(opens.take()).toEqual({ chatId: null });
+  });
+
+  it('a failure explained by the reply (lastError cleared) notifies with that reply, before and after the store catches up', () => {
+    const messages = [
+      { role: 'user' as const, text: 'go', ts: T0 },
+      { role: 'agent' as const, text: "You've hit your session limit", ts: T1 },
+    ];
+    expect(noticeText(chat('a', { status: 'error', lastError: null, messages }), 'failed')).toBe("You've hit your session limit");
+    expect(noticeText(chat('a', { status: 'running', lastError: null, messages }), 'failed')).toBe("You've hit your session limit");
+  });
+
+  it('a crash notifies as failed with its note', () => {
+    const crash = chat('c', { status: 'stopped', lastError: 'Process died (agent exited)', stop: { kind: 'crash', reason: 'Process died (agent exited)', at: T1 } });
+    expect(noticeText(crash, 'failed')).toBe('Process died (agent exited)');
   });
 });

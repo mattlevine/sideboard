@@ -39,6 +39,7 @@ import { applyChatTextScale, resolveChatTextScale } from './lib/chat-text-scale'
 import { ShowCostProvider } from './lib/show-cost';
 import { usePhoneOpenFile, usePhoneSelectArtifact } from './lib/phone-open-file';
 import { useDeepLinkChat } from './lib/deep-link-chat';
+import { useOpenAttention } from './lib/open-attention';
 import { useReadAloudSession } from './lib/use-read-aloud-session';
 import { FollowUpBehaviorProvider } from './lib/follow-up-behavior';
 import { Sidebar } from './components/Sidebar';
@@ -71,10 +72,12 @@ import {
   loadChatSeen,
   markChatSeen,
   markChatUnread,
+  setReviewRequestedChatIds,
   subscribeChatSeen,
   unreadWorktreeKey,
 } from './lib/unread-worktrees';
-import { useNeedsYouCount } from './lib/needs-you-reviews';
+import { useNeedsYouCount, useNeedsYouReviews } from './lib/needs-you-reviews';
+import { reviewRequestedChatIds } from './lib/home-board';
 import { readWorktreeSort, writeWorktreeSort } from './lib/worktree-sort';
 import { readWorktreeOwnership, writeWorktreeOwnership } from './lib/worktree-ownership';
 import type { AppView } from './lib/app-view';
@@ -109,9 +112,6 @@ export function App() {
   const archivedRef = useRef<Thread[]>([]);
   const archivedHydratedRef = useRef(false);
   const settingsOpenRef = useRef(false);
-  // Notification clicks arrive in a mount-time listener; these follow the latest handlers.
-  const openThreadRef = useRef<(id: string) => void>(() => undefined);
-  const showPageRef = useRef<(page: AppView) => void>(() => undefined);
   // Do not copy state back onto these refs each render: an urgent
   // setSelectedId can re-render before startTransition commits and restore
   // the pre-refresh lists so a following refreshThread reapplies onto stale data.
@@ -696,11 +696,6 @@ export function App() {
     const offUpdateError = window.sideboardUpdate.onError(() => {
       setAppUpdate((prev) => (prev?.phase === 'available' ? null : prev));
     });
-    // A desktop notification was clicked: open its chat, or Needs you for a burst.
-    const offOpenAttention = window.sideboard.onOpenAttention?.(({ chatId }) => {
-      if (chatId) openThreadRef.current(chatId);
-      else showPageRef.current('needs-you');
-    });
     const offOpenSettings = window.sideboardUpdate.onOpenSettings(() => {
       openSettings('agents', settingsFocusProjectRef.current);
     });
@@ -720,7 +715,6 @@ export function App() {
       offReady();
       offUpdateError();
       offOpenSettings();
-      offOpenAttention?.();
       offQuoteSelection?.();
       offFindChat?.();
     };
@@ -926,6 +920,12 @@ export function App() {
     if (!selectedThread) return;
     markChatSeen(selectedThread);
   }, [view, selectedId, threads, archived]);
+
+  // A PR waiting on your review makes its chat ready for review on every surface.
+  const reviewSnapshot = useNeedsYouReviews();
+  useEffect(() => {
+    setReviewRequestedChatIds(reviewRequestedChatIds(reviewSnapshot.prs, threads));
+  }, [reviewSnapshot.prs, threads]);
 
   // The dock badge is the Needs you count: the same number as the sidebar's Needs you row.
   const needsYouCount = useNeedsYouCount(threads, archived);
@@ -1177,8 +1177,8 @@ export function App() {
     setView(page);
     setSelectedId(null);
   };
-  openThreadRef.current = openThread;
-  showPageRef.current = showPage;
+  // A clicked desktop notification: its chat, or Needs you for a burst.
+  useOpenAttention(threads.length > 0, openThread, () => showPage('needs-you'));
 
   const chatNav = useChatHistoryNav({ selectedId, inChat: view === 'thread', exists: (id) => threads.some((t) => t.id === id), open: openThreadByRef });
   const appStyle = {

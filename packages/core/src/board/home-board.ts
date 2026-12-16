@@ -402,6 +402,11 @@ export function needsYouReviewChatId<T extends LiveCreateMatchThread>(
   return thread?.id;
 }
 
+/** Chats whose pull request waits on your review: `chatAttention`'s `reviewRequested`, from the shared review snapshot. */
+export function reviewRequestedChatIds<T extends LiveCreateMatchThread>(prs: NeedsYouReviewPr[], threads: T[]): Set<string> {
+  return new Set(prs.map((pr) => needsYouReviewChatId(pr, threads)).filter((id): id is string => Boolean(id)));
+}
+
 function needsYouAnswer(thread: NeedsYouThread, block: AgentBlock): NeedsYouAnswer | null {
   if (block.source === 'permission') {
     const permission = block.permission;

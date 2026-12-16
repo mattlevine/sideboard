@@ -151,6 +151,8 @@ export function emitChatTurn(
     emitControl(opts, { op: 'error', chatId, message: 'That agent is not on this Mac.' });
     return;
   }
+  // Every turn the phone is sent (a watched turn, or the reply to a phone prompt) is seen there.
+  markChatSeen(thread.id, new Date().toISOString());
   if (thread.status === 'stopped') {
     emitControl(opts, { op: 'stopped', chatId });
     return;
@@ -233,7 +235,5 @@ export function deliverPhoneTurn(
     finishPhoneTurn(id, generation);
     if (chatGeneration.get(id) !== generation) return;
     emitChatTurn(opts, id, id);
-    // The phone watched this turn land: it is seen there, as on the desktop.
-    if (phoneOpenChatId === id) markChatSeen(id, new Date().toISOString());
   });
 }

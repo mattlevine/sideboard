@@ -8,7 +8,7 @@ import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort, Thread } from '
 import { useChatPreview } from '../lib/chat-preview-context';
 import { loadThreadDefaults } from '../lib/thread-defaults';
 import { isChatUnread, unreadWorktreeKey } from '../lib/unread-worktrees';
-import { attentionText, groupAttentionView } from '../lib/attention-view';
+import { attentionOpenChatId, attentionText, groupAttentionView } from '../lib/attention-view';
 import {
   resolveSidebarChatExpanded,
   SIDEBAR_NEST_MIN_CHATS,
@@ -279,7 +279,8 @@ export function WorktreeSidebarRow({
             else if (collapsedWhileSelected) setCollapsedWhileSelected(false);
             return;
           }
-          onSelect(sidebarParentSelectId(group, primary.id, { active }), additive);
+          // A closed row opens the chat behind its state (the one that failed or asks), not a healthy sibling.
+          onSelect(active ? sidebarParentSelectId(group, primary.id, { active }) : attentionOpenChatId(state, primary.id), additive);
         }}
         onContextMenu={(e) => {
           if (!onMarkUnread || archiving) return;

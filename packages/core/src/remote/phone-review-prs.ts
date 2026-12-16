@@ -63,6 +63,18 @@ export async function ensurePhoneReviewPrs(opts?: {
   return refreshPhoneReviewPrs(opts?.deps);
 }
 
+let chatIdsFor: PhoneReviewPrSnapshot | null = null;
+let chatIds = new Set<string>();
+
+/** Chats whose pull request waits on your review (each poll's `chatId`): `ready_for_review` on the phone. */
+export function phoneReviewChatIds(): Set<string> {
+  if (chatIdsFor !== snapshot) {
+    chatIdsFor = snapshot;
+    chatIds = new Set(snapshot.prs.map((pr) => pr.chatId).filter((id): id is string => Boolean(id)));
+  }
+  return chatIds;
+}
+
 /** Fields `listPhoneSidebar` spreads. Omitted until the first poll so a file change is not a false empty. */
 export function phoneReviewPrFields(): {
   reviews?: PhoneReviewPr[];

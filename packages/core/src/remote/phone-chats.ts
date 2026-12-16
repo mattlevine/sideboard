@@ -48,7 +48,7 @@ import {
 } from './phone-panes.js';
 import { phoneAccountDefaults, type PhoneAccountDefaults } from './phone-defaults.js';
 import { phonePrPill } from './phone-header.js';
-import { phoneReviewPrFields, type PhoneReviewPr } from './phone-review-prs.js';
+import { phoneReviewChatIds, phoneReviewPrFields, type PhoneReviewPr } from './phone-review-prs.js';
 import type { PhoneProofReply } from './phone-proof.js';
 import { phoneViewerLogin } from './phone-viewer-login.js';
 import { permissionViewFromBlock, type PhonePermissionView } from './phone-permission.js';
@@ -570,7 +570,7 @@ function parsePhoneCreate(value: object): PhoneControlRequest | 'invalid' {
 
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
 function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'attention' | 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
-  const { attention, reason } = chatAttentionSeen(thread);
+  const { attention, reason } = chatAttentionSeen(thread, { reviewRequested: phoneReviewChatIds().has(thread.id) });
   if (attention === 'failed') return { attention, needsYou: true, blockedReason: reason };
   const block = attention === 'needs_input' ? personNeedsYouBlock(thread) : null;
   if (!block) return { attention };

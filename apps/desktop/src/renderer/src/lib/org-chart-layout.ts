@@ -1,7 +1,7 @@
 import type { Thread } from '@sideboard-ai/core';
 import { orgDisplayName } from '@sideboard/org-tree';
 import { agentKindLabel } from './agent-kind-label';
-import { visibleAgentBlock } from './home-board';
+import { chatAttention, type AttentionThread } from './home-board';
 import { buildOrgTree, orgRollupBadge, type OrgTreeNode } from './org-chart';
 
 /**
@@ -11,7 +11,11 @@ import { buildOrgTree, orgRollupBadge, type OrgTreeNode } from './org-chart';
  * draws what this returns.
  */
 
-/** Card dot, most urgent first. */
+/**
+ * Card state, most urgent first: the attention state (docs/system/attention.md)
+ * as the chart groups it. blocked = needs input, error = failed, running =
+ * working; everything else draws as idle.
+ */
 export type OrgCardStatus = 'blocked' | 'error' | 'running' | 'idle';
 
 const STATUS_RANK: Record<OrgCardStatus, number> = { blocked: 3, error: 2, running: 1, idle: 0 };
@@ -77,17 +81,14 @@ export const ORG_CHART_WORKSPACE_PREVIEW = 3;
 /** Orchestrators at this depth or deeper start with their reports collapsed. */
 export const ORG_CHART_COLLAPSED_DEPTH = 1;
 
-type ChatFields = Pick<Thread, 'id' | 'title' | 'agent' | 'acpHarness' | 'status' | 'lastError'> &
-  Parameters<typeof visibleAgentBlock>[0];
+type ChatFields = Pick<Thread, 'id' | 'title' | 'agent' | 'acpHarness' | 'status' | 'lastError'> & AttentionThread;
 
-/** blocked (a person or the orchestrator is asked) > error > running > idle. */
+/** From the chat's attention state: needs input > failed > working > the rest. */
 export function orgCardStatus(thread: ChatFields): { status: OrgCardStatus; reason: string | null } {
-  const block = visibleAgentBlock(thread);
-  if (block) return { status: 'blocked', reason: block.reason };
-  if (thread.status === 'error' || thread.status === 'broken') {
-    return { status: 'error', reason: thread.lastError?.trim() || null };
-  }
-  if (thread.status === 'running' || thread.status === 'queued') return { status: 'running', reason: null };
+  const state = chatAttention(thread);
+  if (state.attention === 'needs_input') return { status: 'blocked', reason: state.reason || null };
+  if (state.attention === 'failed') return { status: 'error', reason: state.reason || null };
+  if (state.attention === 'working') return { status: 'running', reason: null };
   return { status: 'idle', reason: null };
 }
 

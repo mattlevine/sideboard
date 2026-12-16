@@ -146,8 +146,10 @@ export interface IpcApi
   markChatUnseen(id: string): Promise<boolean>;
   /** One-time import of the desktop's older localStorage marks. */
   importChatSeen(map: Record<string, string>): Promise<number>;
-  /** A desktop notification was clicked: open that chat, or Needs you when `chatId` is null. */
-  onOpenAttention(listener: (request: { chatId: string | null }) => void): () => void;
+  /** A desktop notification was clicked: call `takeOpenAttention` now. */
+  onOpenAttention(listener: () => void): () => void;
+  /** The clicked notification's destination (a chat, or Needs you when `chatId` is null), once. Null when none waits. */
+  takeOpenAttention(): Promise<{ chatId: string | null } | null>;
   /** Brightsy login + connected teams (shared by CLI, Brightsy agent, and Claude MCP). */
   getBrightsySession(): Promise<BrightsySession>;
   /**
