@@ -42,6 +42,29 @@ export function recordPushed(refs: SecretRef[], stored: string[], dir: string, o
   for (const ref of refs) if (ref.itemId.startsWith('mcp:') && stored.includes(ref.itemId)) forgetCloudMcpGrant(ref, dir);
 }
 
+/** A pushed item's name and project from its id (`env:<project>:<KEY>`, `mcp:<id>`), for a row whose local copy is gone. */
+export function pushedItemName(id: string): { key: string; project: string } {
+  if (!id.startsWith('env:')) return { key: id, project: '' };
+  const rest = id.slice(4);
+  const at = rest.lastIndexOf(':');
+  return { key: rest.slice(at + 1), project: rest.slice(0, Math.max(at, 0)) };
+}
+
+/**
+ * Items whose pushed version was revoked, from this Mac or a phone (the signed
+ * `revoke-secret` entries this device holds). They never sync back: a new local
+ * value under the same name is not this key, and goes up only by a new approval
+ * ("Also in my cloud", a confirmation), which pushes a newer version.
+ */
+export function revokedPushes(client: CloudClient | null, pushed: Pushed): Set<string> {
+  const out = new Set<string>();
+  for (const e of client?.state.log ?? []) {
+    const t = e.target as { secret?: unknown; version?: unknown };
+    if (e.kind === 'revoke-secret' && typeof t.secret === 'string' && pushed[t.secret] && Number(t.version) >= pushed[t.secret]!.version) out.add(t.secret);
+  }
+  return out;
+}
+
 /**
  * What the owner Mac pushes and how (S3): the references to push, one push
  * at a time, settled with the host before a version is assigned, and the
@@ -124,7 +147,9 @@ export class MacPushes {
   private async once(): Promise<string[]> {
     const client = this.ctx.client();
     if (!client?.role || client.hold) return [];
-    return (await this.pushRefs(() => this.refs(Object.keys(this.pushed()), this.pushed()))).stored;
+    const pushed = this.pushed();
+    const revoked = revokedPushes(client, pushed);
+    return (await this.pushRefs(() => this.refs(Object.keys(pushed).filter((id) => !revoked.has(id)), this.pushed()))).stored;
   }
 
   /** Third review of #600: refs are read, and a version assigned, only once every earlier push is settled with the host. */

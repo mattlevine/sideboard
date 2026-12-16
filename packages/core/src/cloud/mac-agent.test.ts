@@ -70,6 +70,33 @@ describe('the desktop client role (MacCloudAgent)', () => {
     expect(s.host.locked).toBe(true);
   });
 
+  it('keeps a pushed key listed and revocable after its local copy is deleted (review of #626)', async () => {
+    saveEnvironmentPatch({ GH_TOKEN: canary() });
+    const s = await setup();
+    const candidate = agent!.candidates().find((c) => c.key === 'GH_TOKEN')!;
+    expect((await agent!.approve([candidate.id], [candidate.id])).ok).toBe(true);
+    saveEnvironmentPatch({ GH_TOKEN: null });
+    expect(agent!.candidates().some((c) => c.key === 'GH_TOKEN')).toBe(false);
+    expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, key: 'GH_TOKEN', project: '', version: 1, revoke: null, cloudOnly: true }]);
+    expect(await agent!.revoke(candidate.id, 1)).toBe('revoked-on-host');
+    expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, key: 'GH_TOKEN', revoke: 'revoked-on-host' }]);
+    expect(s.host.state.revoked).toContain(`${candidate.id}@1`);
+  });
+
+  it('never syncs a revoked key back: a replacement added locally waits for a new approval (third review of #626)', async () => {
+    const leaked = canary();
+    saveEnvironmentPatch({ GH_TOKEN: leaked });
+    const s = await setup();
+    const candidate = agent!.candidates().find((c) => c.key === 'GH_TOKEN')!;
+    expect((await agent!.approve([candidate.id], [candidate.id])).ok).toBe(true);
+    expect(await agent!.revoke(candidate.id, 1)).toBe('revoked-on-host');
+    const replacement = canary();
+    saveEnvironmentPatch({ GH_TOKEN: replacement });
+    expect(await agent!.syncSecrets()).toEqual([]);
+    expect(JSON.stringify(s.host.store.vault())).not.toContain(replacement);
+    expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, version: 1, revoke: 'revoked-on-host' }]);
+  });
+
   it('keeps Approve off when the relay key does not match the exec key (check 1, desktop half)', async () => {
     const s = await setup(generateSigningKeyPair().publicKey);
     const status = agent!.status();

@@ -18,8 +18,10 @@ export const HOST_MONTHLY_USD = 2.34;
 
 export async function init(
   deps: CloudCliDeps,
-  input: { name: string; org: string; region?: string; release: string },
+  input: { name: string; org: string; region?: string; release: string; spritesOrg?: string },
 ): Promise<StackConfig> {
+  // The Sprites org slug is not always the Fly org's name; `deploy --workspaces` needs it (§21.3).
+  if (input.spritesOrg !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.spritesOrg)) throw new Error(`"${input.spritesOrg}" is not a Sprites org slug.`);
   await checkRelay(deps);
   const who = await deps.fly.whoami();
   if (!who.orgs.includes(input.org)) throw new Error(`Your Fly token cannot use org "${input.org}". Orgs: ${who.orgs.join(', ')}`);
@@ -31,6 +33,7 @@ export async function init(
   writeStackConfig(config, deps.dir);
   deps.out(`Wrote ~/.sideboard/cloud/stack.toml for ${input.name}.`);
   await plan(deps);
+  deps.out(config.sprites.org ? 'Next: sideboard cloud deploy --workspaces, then approve in Needs you on this Mac.' : 'Next: run init again with --sprites-org <slug> (shown in the Sprites dashboard), then sideboard cloud deploy --workspaces.');
   return config;
 }
 
