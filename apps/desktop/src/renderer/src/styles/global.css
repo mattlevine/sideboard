@@ -13258,7 +13258,9 @@ body:has(.update-banner) .team-toast-stack {
   min-width: 0;
 }
 
+/* A plain text title (the workspace card's flex title row would drop the ellipsis). */
 .board-card-chat .thread-title {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
