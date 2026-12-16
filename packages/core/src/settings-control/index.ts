@@ -24,6 +24,7 @@ export type SettingView = {
   section: SettingSection;
   label: string;
   description: string;
+  short: string;
   value: SettingValue;
   shown: string;
   kind: string;
@@ -59,6 +60,7 @@ export function readSettingsView(opts: { section?: SettingSection; chatId?: stri
       section: d.section,
       label: d.label,
       description: d.description,
+      short: d.short,
       value,
       shown: formatSettingValue(d, value),
       kind: d.kind,

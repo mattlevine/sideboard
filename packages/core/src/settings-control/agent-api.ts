@@ -11,7 +11,7 @@ import { SETTING_SECTIONS, settingsPaneLink } from './registry.js';
 import { createSettingsRequest } from './requests.js';
 
 export const GET_SETTINGS_DESCRIPTION =
-  "Allowlisted settings with values, what each does, and sideboard://settings/<pane> links; credentials as set / not set only; this chat's pending card and recent outcomes.";
+  "Allowlisted settings, one line each: value · options · label: what it does · pane. Credentials as set / not set only. This chat's pending card and recent outcomes.";
 
 export const SET_SETTING_DESCRIPTION =
   'Ask the person to change up to 6 allowlisted settings on a confirmation card (old → new, what it does, any risk). Only their answer on the card applies it. Stop and wait, then get_settings to confirm. Never for keys or tokens: link the pane.';
@@ -19,14 +19,53 @@ export const SET_SETTING_DESCRIPTION =
 export const GET_SETUP_GUIDE_DESCRIPTION =
   'Setup guides. No id lists them; an id checks every step and returns status, what to do, and next. Recheck after each step.';
 
-export function getSettingsForAgent(params: { section?: unknown }, chatId?: string): SettingsReadView | { error: string } {
+/**
+ * What get_settings returns: compact, so the whole of it stays under the MCP
+ * result clip (TOOL_RESULT_STORE_MAX_CHARS). One line per setting, keyed by its
+ * id: value · options · label: what it does · pane (· read-only).
+ */
+export type CompactSettingsView = {
+  settings: Record<string, string>;
+  credentials: Record<string, string>;
+  open: string;
+  pending: SettingsReadView['pending'];
+  recent: string[];
+};
+
+const RECENT_MAX = 3;
+const RECENT_LINE_MAX = 240;
+
+export function compactSettingsView(view: SettingsReadView): CompactSettingsView {
+  const settings: Record<string, string> = {};
+  for (const row of view.settings) {
+    const options = row.values ? row.values.join('|') : row.range ?? (row.kind === 'boolean' ? 'true|false' : 'text');
+    const pane = row.link.replace('sideboard://settings/', '');
+    settings[row.key] = `${String(row.value)} · ${options} · ${row.label}: ${row.short} · ${pane}${row.writable ? '' : ' · read-only'}`;
+  }
+  const credentials: Record<string, string> = {};
+  for (const c of view.credentials) credentials[c.label] = `${c.status} · ${c.pane}`;
+  return {
+    settings,
+    credentials,
+    open: 'sideboard://settings/<pane>, the last field of each line. Values for set_setting are the first field.',
+    pending: view.pending ? { ...view.pending, question: view.pending.question.slice(0, 300) } : null,
+    recent: view.recent.slice(-RECENT_MAX).map((r) => {
+      const line = `${r.at} ${r.outcome}: ${r.changes.join('; ')}${r.note ? ` (${r.note})` : ''}`;
+      return line.length > RECENT_LINE_MAX ? `${line.slice(0, RECENT_LINE_MAX - 1)}…` : line;
+    }),
+  };
+}
+
+export function getSettingsForAgent(params: { section?: unknown }, chatId?: string): CompactSettingsView | { error: string } {
   if (params.section != null && params.section !== '' && !isSettingSection(params.section)) {
     return { error: `section is one of: ${SETTING_SECTIONS.join(', ')}` };
   }
-  return readSettingsView({
-    ...(isSettingSection(params.section) ? { section: params.section } : {}),
-    ...(chatId ? { chatId } : {}),
-  });
+  return compactSettingsView(
+    readSettingsView({
+      ...(isSettingSection(params.section) ? { section: params.section } : {}),
+      ...(chatId ? { chatId } : {}),
+    }),
+  );
 }
 
 export type RequestSettingResult =

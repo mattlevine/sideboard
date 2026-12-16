@@ -4,6 +4,7 @@
  */
 import { sanitizeGitBranchPrefix } from '../git/branch-prefix.js';
 import { AGENT_DONE_SOUNDS, notificationPrefs, type AppSettings } from '../store/app-settings.js';
+import { resolveOrchestratorDefaults } from '../store/thread-option-defaults.js';
 import { APP_THEMES, resolveAppTheme } from '../store/app-theme.js';
 import type { AgentKind, Autonomy } from '../types/thread.js';
 import { THINKING_EFFORTS, type ThinkingEffort } from '../types/thinking-effort.js';
@@ -18,11 +19,6 @@ const defs = (s: AppSettings, patch: Partial<AppSettings['defaults']>): AppSetti
   const defaults = { ...s.defaults, ...patch };
   for (const k of Object.keys(defaults) as Array<keyof typeof defaults>) if (defaults[k] === undefined) delete defaults[k];
   return { ...s, defaults };
-};
-const orch = (s: AppSettings, patch: NonNullable<AppSettings['defaults']['orchestrator']>): AppSettings => {
-  const next = { ...(s.defaults.orchestrator ?? {}), ...patch };
-  for (const k of Object.keys(next) as Array<keyof typeof next>) if (next[k] === undefined) delete next[k];
-  return defs(s, { orchestrator: Object.keys(next).length ? next : undefined });
 };
 
 /** What the agent picker resets when the agent changes (AgentOptionsPicker `selectAgent`). */
@@ -55,6 +51,8 @@ const whenTurnedOff =
 
 const DEFAULT_AGENT_VALUES = ['claude', 'codex', 'opencode', 'cursor', 'brightsy', 'acp'] as const;
 const ORCH_AGENT_VALUES = ['claude', 'codex', 'opencode', 'cursor'] as const;
+const PUBLIC_ADDRESS_RISK =
+  'Opens a public internet address to Sideboard on this Mac. Only sign-ins you approve get in, but anyone can reach the address, and an approved cloud assistant can start agents as you.';
 const FULL_AUTONOMY_RISK =
   'Full autonomy: new chats run commands, edit files, and use the network without asking you first.';
 
@@ -226,7 +224,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     label: 'Orchestrator agent',
     short: 'agent the Lead uses',
     description:
-      'The agent the Lead and other orchestrator chats use. "inherit" follows the default agent. Switching resets the orchestrator model to Auto.',
+      'The agent the Lead and other orchestrator chats use. "inherit" follows the default agent, model, and Fast. Choosing one resets the orchestrator model to Auto, as the picker does.',
     kind: 'enum',
     values: ['inherit', ...ORCH_AGENT_VALUES],
     writable: true,
@@ -234,21 +232,44 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     apply: (s, v) => {
       const current = s.defaults.orchestrator?.agent ?? 'inherit';
       if (current === v) return s;
-      if (v === 'inherit') return orch(s, { agent: undefined, model: undefined, fast: undefined });
+      // "Same as default" in Settings clears the whole override.
+      if (v === 'inherit') return defs(s, { orchestrator: undefined });
       const agent = v as AgentKind;
-      return orch(s, { agent, model: modelAfterAgentSwitch(agent), fast: agent === 'cursor' ? s.defaults.orchestrator?.fast : undefined });
+      const was = resolveOrchestratorDefaults(s);
+      // The picker starts from the effective values, so effort and permissions carry over.
+      return defs(s, {
+        orchestrator: {
+          ...(s.defaults.orchestrator ?? { effort: was.effort, autonomy: was.autonomy }),
+          agent,
+          model: modelAfterAgentSwitch(agent),
+          // The picker stores Fast off for any agent but Cursor; unset would fall back to the account's Fast.
+          fast: agent === 'cursor' ? was.fast : false,
+        },
+      });
     },
   },
   {
     key: 'agents.orchestratorModel',
     section: 'agents',
     pane: 'agents',
-    label: 'Orchestrator model',
+    label: 'Orchestrator model (in effect)',
     short: 'model the Lead uses',
-    description: 'Model id for orchestrator chats. Empty means Auto. Changes only with the orchestrator agent.',
+    description: 'The model orchestrator chats use, inherited or chosen. Empty means Auto. Changes with the orchestrator or default agent.',
     kind: 'text',
     writable: false,
-    read: (s) => s.defaults.orchestrator?.model ?? '',
+    read: (s) => resolveOrchestratorDefaults(s).model ?? '',
+    apply: (s) => s,
+  },
+  {
+    key: 'agents.orchestratorFast',
+    section: 'agents',
+    pane: 'agents',
+    label: 'Orchestrator Fast (in effect)',
+    short: 'Cursor fast variant for the Lead',
+    description: 'Whether orchestrator chats use Cursor’s fast variant, inherited or chosen. Changes with the orchestrator or default agent.',
+    kind: 'boolean',
+    writable: false,
+    read: (s) => resolveOrchestratorDefaults(s).fast,
     apply: (s) => s,
   },
   bool(
@@ -432,13 +453,24 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     'assistants',
     'remote',
     'Public address',
-    'an internet address for Assistants',
-    'Gives Assistants an internet address for claude.ai, ChatGPT, and other cloud assistants. Needs Assistants on. Works while this Mac is awake.',
-    (s) => s.integrations.mcpHttpEnabled === true && s.integrations.mcpEdgeEnabled === true,
+    'the stored switch',
+    'The stored Public address switch. It gives Assistants an internet address for claude.ai, ChatGPT, and other cloud assistants, but only while Assistants is on (see the row below). Turning it on turns Assistants on.',
+    (s) => s.integrations.mcpEdgeEnabled === true,
     (s, v) => integ(s, v ? { mcpHttpEnabled: true, mcpEdgeEnabled: true } : { mcpEdgeEnabled: false }),
-    whenTurnedOn(
-      'Opens a public internet address to Sideboard on this Mac. Only sign-ins you approve get in, but anyone can reach the address, and an approved cloud assistant can start agents as you.',
-    ),
+    whenTurnedOn(PUBLIC_ADDRESS_RISK),
   ),
+  {
+    key: 'assistants.publicAddressLive',
+    section: 'assistants',
+    pane: 'remote',
+    label: 'Public address (in effect)',
+    short: 'reachable from the internet now',
+    description: 'Whether the Public address is open: its switch and Assistants are both on. Changes with either switch.',
+    kind: 'boolean',
+    writable: false,
+    read: (s) => s.integrations.mcpHttpEnabled === true && s.integrations.mcpEdgeEnabled === true,
+    apply: (s) => s,
+    risk: whenTurnedOn(PUBLIC_ADDRESS_RISK),
+  },
 ];
 

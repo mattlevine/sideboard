@@ -43,6 +43,7 @@ const cloud = (patch: Partial<CloudSnapshot> = {}): CloudSnapshot => ({
   approved: true,
   locked: false,
   modelKeys: [],
+  pendingConnectors: [],
   workspaces: 0,
   ...patch,
 });
@@ -64,33 +65,45 @@ describe('setup guides', () => {
   it('cloud preview: the commands are the CLI’s, and the person runs them', () => {
     const guide = findSetupGuide('cloud-preview')!;
     expect(guide.source).toBe('docs/cloud-preview.md');
-    const commands = guide.steps.flatMap((s) => (s.action.kind === 'person' && s.action.command ? [s.action.command] : []));
+    expect(guide.steps.map((s) => s.id)).toEqual(['switch', 'keys', 'init', 'deploy', 'approve', 'key', 'workspace', 'local-copies']);
+    const commands = [...new Set(guide.steps.flatMap((s) => (s.action.kind === 'person' && s.action.command ? [s.action.command] : [])))];
     expect(commands).toEqual(['sideboard cloud init --name <name> --org <fly-org>', 'sideboard cloud deploy --workspaces']);
     expect(JSON.stringify(guide)).not.toMatch(/sprites-org/);
     expect(guide.steps.find((s) => s.id === 'deploy')?.how).toMatch(/human-only; agents cannot run it/);
+    expect(guide.steps.find((s) => s.id === 'local-copies')?.optional).toBe(true);
   });
 
-  it('cloud preview: checks follow the real state, step by step', async () => {
+  it('cloud preview: keys before deploy, then each step from the real state', async () => {
     const guide = findSetupGuide('cloud-preview')!;
     const fresh = await checkSetupGuide(guide, ctx());
-    expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo', 'todo']);
-    expect(fresh).toMatchObject({ next: 'switch', done: 0, total: 6 });
+    expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo', 'todo', 'todo', 'done']);
+    expect(fresh).toMatchObject({ next: 'switch', done: 0, total: 7 });
     const on = settings({ advanced: { cloudWorkspacesPreview: true } });
-    expect((await checkSetupGuide(guide, ctx({ settings: () => on }))).next).toBe('init');
-    expect((await checkSetupGuide(guide, ctx({ settings: () => on, cloud: () => cloud({ deployed: false }) }))).next).toBe('deploy');
-    const noKey = await checkSetupGuide(guide, ctx({ settings: () => on, cloud: () => cloud() }));
-    expect(noKey.next).toBe('key');
-    const keyed = await checkSetupGuide(
-      guide,
-      ctx({ settings: () => on, cloud: () => cloud({ modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }),
-    );
+    expect((await checkSetupGuide(guide, ctx({ settings: () => on }))).next).toBe('keys');
+    const withKey = { ...on, environment: { ANTHROPIC_API_KEY: 'sk-ant-SECRET', GH_TOKEN: 'ghp_SECRET' } };
+    const keysDone = await checkSetupGuide(guide, ctx({ settings: () => withKey }));
+    expect(keysDone.steps[1]).toMatchObject({ status: 'done', detail: 'In Settings → Environment for all projects: ANTHROPIC_API_KEY, GH_TOKEN (values not shown).' });
+    expect(keysDone.next).toBe('init');
+    expect(JSON.stringify(keysDone)).not.toMatch(/SECRET/);
+    expect((await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ deployed: false }) }))).next).toBe('deploy');
+    expect((await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ approved: false }) }))).next).toBe('approve');
+    // Approved, but the Connector is newer than the host's last deploy: not ready, deploy again.
+    const pending = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ pendingConnectors: ['ANTHROPIC_API_KEY'] }) }));
+    expect(pending.next).toBe('key');
+    expect(pending.steps.find((s) => s.id === 'key')?.detail).toMatch(/host does not know yet: run sideboard cloud deploy --workspaces again/);
+    const keyed = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }));
     expect(keyed.steps.find((s) => s.id === 'key')).toMatchObject({ status: 'done', detail: 'ANTHROPIC_API_KEY (Sprites Connector). Values not shown.' });
     expect(keyed.next).toBe('workspace');
-    const locked = await checkSetupGuide(
+    expect(keyed.steps.find((s) => s.id === 'local-copies')?.detail).toMatch(/^Kept here: ANTHROPIC_API_KEY, GH_TOKEN/);
+    const locked = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ locked: true }) }));
+    expect(locked.steps.find((s) => s.id === 'key')?.detail).toMatch(/locked/);
+    // After deploy the person may delete the local copies: the keys step stays done from the cloud's copy.
+    const deletedHere = await checkSetupGuide(
       guide,
-      ctx({ settings: () => on, cloud: () => cloud({ locked: true, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }),
+      ctx({ settings: () => on, cloud: () => cloud({ workspaces: 1, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }),
     );
-    expect(locked.steps.find((s) => s.id === 'key')?.status).toBe('todo');
+    expect(deletedHere).toMatchObject({ next: null, done: 7 });
+    expect(deletedHere.steps.find((s) => s.id === 'local-copies')?.detail).toMatch(/^Not kept here/);
   });
 
   it('the key step says where the person is, by key name and scope only', () => {
@@ -144,7 +157,10 @@ describe('setup guides', () => {
         (s) => ({ ...s, stack: { sprites: { connectors: { '': [{ kind: 'anthropic', id: 'c1', key: 'ANTHROPIC_API_KEY', revision: 'r' }] } } } }),
         dir,
       );
-      expect(cloudSnapshot(dir)).toMatchObject({ locked: false, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] });
+      expect(cloudSnapshot(dir)).toMatchObject({ locked: false, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }], pendingConnectors: [] });
+      updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), sprites: { ...(s.stack?.sprites as object), needsDeploy: true } } }), dir);
+      expect(cloudSnapshot(dir)).toMatchObject({ modelKeys: [], pendingConnectors: ['ANTHROPIC_API_KEY'] });
+      updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), sprites: { ...(s.stack?.sprites as object), needsDeploy: false } } }), dir);
       updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), sprites: { ...(s.stack?.sprites as object), lockedAt: 1 } } }), dir);
       expect(cloudSnapshot(dir)).toMatchObject({ locked: true, modelKeys: [] });
     });

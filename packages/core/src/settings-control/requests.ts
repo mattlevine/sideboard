@@ -22,7 +22,16 @@
  * old → new, the risk named, and the answer that decided it.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
-import { PLAN_QUESTION_ANSWERS_PREFIX, type PlanQuestion } from '../plan/ask-user.js';
+import {
+  isSettingsCardToolName,
+  latestPendingPlanQuestions,
+  PLAN_QUESTION_ANSWERS_PREFIX,
+  type PlanQuestion,
+  type ToolPartLike,
+} from '../plan/ask-user.js';
+import { readThread } from '../store/thread-store.js';
+import { readTurnLiveParts } from '../store/turn-live.js';
+import type { Thread } from '../types/thread.js';
 import { loadAppSettings, saveAppSettings, type AppSettings } from '../store/app-settings.js';
 import {
   coerceSettingValue,
@@ -231,15 +240,59 @@ export function parseCardAnswer(message: string): { questionLine: string; picked
   return picked ? { questionLine: rest[0]!, picked } : null;
 }
 
-/** True when the answer's question line is this request's card (its header, with its code). */
+/** True when the answer's question line is exactly this request's card: header, code, and question. */
 function answersThisCard(request: SettingsRequest, questionLine: string): boolean {
   const header = request.question.header ?? '';
-  return questionLine.startsWith(`1. **${header}** — `);
+  return questionLine.trimEnd() === `1. **${header}** — ${request.question.question}`.trimEnd();
+}
+
+/** The chat as `cardOnScreen` needs it. */
+export type ScreenChat = Pick<Thread, 'messages' | 'agentBlock' | 'dismissedQuestionSignature' | 'status'>;
+
+/**
+ * The tool part behind the question the person is looking at in this chat:
+ * the same newest unanswered question the composer, Needs you, and the phone
+ * show (`latestPendingPlanQuestions`), found in the transcript or the live turn.
+ * Null when that question has no tool part here (only a stamp, or nothing).
+ */
+export function cardOnScreen(chat: ScreenChat | null | undefined, liveParts: ToolPartLike[] = []): ToolPartLike | null {
+  if (!chat) return null;
+  const pending = latestPendingPlanQuestions({
+    messages: chat.messages,
+    liveParts,
+    agentBlock: chat.agentBlock,
+    dismissedQuestionSignature: chat.dismissedQuestionSignature,
+    status: chat.status,
+  });
+  if (!pending) return null;
+  const last = chat.messages[chat.messages.length - 1];
+  const parts = [...liveParts, ...(last?.role === 'agent' ? (last.parts ?? []) : [])] as ToolPartLike[];
+  return parts.find((p) => p.type === 'tool' && p.id === pending.id) ?? null;
+}
+
+/**
+ * True when the question on screen is this request's own card: a set_setting
+ * tool part whose stored result names this request. The agent writes neither a
+ * tool part's name nor its result, so a copy of the card made with ask_user (or
+ * any other tool) never approves, even with the same header, code, and labels.
+ */
+export function isThisRequestsCard(part: ToolPartLike | null, request: Pick<SettingsRequest, 'id'>): boolean {
+  if (!part || !isSettingsCardToolName(part.name) || !part.result?.trim().startsWith('{')) return false;
+  try {
+    return (JSON.parse(part.result) as { ok?: boolean; requestId?: string }).requestId === request.id;
+  } catch {
+    return false;
+  }
+}
+
+function defaultScreenPart(chatId: string): ToolPartLike | null {
+  return cardOnScreen(readThread(chatId), readTurnLiveParts(chatId) as ToolPartLike[]);
 }
 
 export type SettingsOutcomeEvent = {
   request: SettingsRequest;
   outcome: SettingsAuditEntry['outcome'];
+  /** The settings that actually changed (read back after the save): side effects run for these. */
   keys: string[];
   note?: string;
 };
@@ -247,10 +300,10 @@ type OutcomeListener = (event: SettingsOutcomeEvent) => void;
 const outcomeListeners = new Set<OutcomeListener>();
 
 /**
- * Outcomes in the process that decided them (the desktop): an applied change
- * runs its side effects (native theme, connector host, caffeinate, a settings
- * refresh), and a confirmed change that could not be applied (`failed`,
- * `stale`) is shown to the person. Returns the unsubscribe.
+ * Outcomes in the process that decided them (the desktop): whatever was
+ * actually saved runs its side effects (native theme, connector host,
+ * caffeinate, a settings refresh), and a confirmed change that was not fully
+ * applied (`failed`, `stale`) is shown to the person. Returns the unsubscribe.
  */
 export function onSettingsOutcome(listener: OutcomeListener): () => void {
   outcomeListeners.add(listener);
@@ -277,16 +330,19 @@ export type SettingsAnswerOutcome = {
 /**
  * Decide the chat's pending request from what the person sent. Call only from
  * the person's own send paths (see `recordPersonSend`). The card's Apply,
- * answered on this card, applies (each old value re-read first; a change made
- * meanwhile makes the request stale and nothing is written). Keep declines.
- * Anything else the person sends, including an answer to an earlier card,
- * dismisses it: the card is no longer on screen. Never throws.
+ * answered on this card while it is the card on screen, applies (each old value
+ * re-read first; a change made meanwhile makes the request stale and nothing is
+ * written). Keep declines. Anything else the person sends, an answer to an
+ * earlier card, or an answer to a copy of the card from another tool dismisses
+ * it. Never throws.
  */
 export function resolveSettingsAnswer(input: {
   chatId: string;
   message: string;
   via: PersonAnswerVia;
   now?: Date;
+  /** The tool part behind the question on screen. Default: the chat's transcript and live turn. */
+  screen?: (chatId: string) => ToolPartLike | null;
   /** Tests only: the one save. */
   save?: (settings: AppSettings) => void;
 }): SettingsAnswerOutcome | null {
@@ -299,26 +355,38 @@ export function resolveSettingsAnswer(input: {
   }
 }
 
-function resolveLocked(input: { chatId: string; message: string; via: PersonAnswerVia; now?: Date; save?: (settings: AppSettings) => void }): SettingsAnswerOutcome | null {
+/** How a request's changes landed: every one as the card said, none, or only some. */
+function landed(request: SettingsRequest, before: SettingSnapshot, after: SettingSnapshot): { all: boolean; changed: string[] } {
+  const changed = SETTINGS_REGISTRY.map((d) => d.key).filter((k) => !sameSnapshotEntry(before[k], after[k]));
+  const all =
+    changed.length === request.changes.length &&
+    request.changes.every((c) => after[c.key]?.value === c.to && (c.from !== c.to || after[c.key]?.explicit === true));
+  return { all, changed };
+}
+
+function resolveLocked(input: Parameters<typeof resolveSettingsAnswer>[0]): SettingsAnswerOutcome | null {
   const now = input.now ?? new Date();
   const requests = readRequests();
   const request = requests.find((r) => r.chatId === input.chatId && r.status === 'pending');
   if (!request) return null;
   const parsed = parseCardAnswer(input.message);
   const answer = { via: input.via, picked: parsed ? [parsed.picked] : [] };
-  const finish = (outcome: SettingsAuditEntry['outcome'], note?: string): SettingsAnswerOutcome => {
+  const finish = (outcome: SettingsAuditEntry['outcome'], note?: string, keys: string[] = []): SettingsAnswerOutcome => {
     request.status = outcome;
     request.answer = outcome === 'expired' ? null : answer;
     writeRequests(requests);
     audit(request, outcome, request.answer ?? null, now, note);
-    if (outcome === 'stale') emit({ request, outcome, keys: request.changes.map((c) => c.key), ...(note ? { note } : {}) });
+    if (outcome === 'stale' || outcome === 'failed' || keys.length) emit({ request, outcome, keys, ...(note ? { note } : {}) });
     return { requestId: request.id, outcome, changes: request.changes, ...(note ? { note } : {}) };
   };
   if (now.getTime() > Date.parse(request.expiresAt)) return finish('expired');
   if (!parsed) return finish('dismissed');
-  if (!answersThisCard(request, parsed.questionLine)) return finish('dismissed', 'The answer was for an earlier card.');
+  if (!answersThisCard(request, parsed.questionLine)) return finish('dismissed', 'The answer was not to this card.');
   if (parsed.picked === request.keepLabel) return finish('declined');
   if (parsed.picked !== request.applyLabel) return finish('dismissed');
+  if (!isThisRequestsCard((input.screen ?? defaultScreenPart)(input.chatId), request)) {
+    return finish('dismissed', 'The card on screen was not this set_setting card. Nothing was changed.');
+  }
 
   // Re-check against what the card showed: the same before, and the same after on today's settings.
   const current = loadAppSettings();
@@ -338,10 +406,20 @@ function resolveLocked(input: { chatId: string; message: string; via: PersonAnsw
   request.applyingAt = now.toISOString();
   request.answer = answer;
   writeRequests(requests);
+  let saveError = '';
   try {
     (input.save ?? saveAppSettings)(next);
   } catch (err) {
-    return finishFailed(requests, request, now, `Saving settings failed: ${err instanceof Error ? err.message : String(err)}. Nothing was changed.`);
+    saveError = err instanceof Error ? err.message : String(err);
+  }
+  // What was actually saved decides the outcome and the side effects, not whether save threw.
+  const result = landed(request, before, snapshotSettings(loadAppSettings()));
+  if (!result.all) {
+    const label = (k: string) => findSetting(k)?.label ?? k;
+    const note = result.changed.length
+      ? `Only part was saved: ${result.changed.map(label).join(', ')} changed${saveError ? ` (${saveError})` : ''}. Check them on the pane.`
+      : `Saving settings failed${saveError ? `: ${saveError}` : ''}. Nothing was changed.`;
+    return finish('failed', note, result.changed);
   }
   request.status = 'applied';
   try {
@@ -352,20 +430,8 @@ function resolveLocked(input: { chatId: string; message: string; via: PersonAnsw
     request.status = 'applying';
     console.error('[sideboard] settings audit:', err instanceof Error ? err.message : err);
   }
-  emit({ request, outcome: 'applied', keys: request.changes.map((c) => c.key) });
+  emit({ request, outcome: 'applied', keys: result.changed });
   return { requestId: request.id, outcome: 'applied', changes: request.changes };
-}
-
-function finishFailed(requests: SettingsRequest[], request: SettingsRequest, now: Date, note: string): SettingsAnswerOutcome {
-  request.status = 'failed';
-  writeRequests(requests);
-  try {
-    audit(request, 'failed', request.answer ?? null, now, note);
-  } catch {
-    /* the request record still says failed */
-  }
-  emit({ request, outcome: 'failed', keys: request.changes.map((c) => c.key), note });
-  return { requestId: request.id, outcome: 'failed', changes: request.changes, note };
 }
 
 /**
@@ -388,10 +454,11 @@ export function recoverSettingsRequests(now: Date = new Date()): void {
         if (isAfter) {
           r.status = 'applied';
           audit(r, 'applied', r.answer ?? null, now, 'Recorded after an interruption; the change had been saved.');
+          emit({ request: r, outcome: 'applied', keys: r.changes.map((c) => c.key) });
         } else if (isBefore) {
           r.status = 'failed';
           audit(r, 'failed', r.answer ?? null, now, 'Interrupted before the save. Nothing was changed.');
-          emit({ request: r, outcome: 'failed', keys: r.changes.map((c) => c.key), note: 'Interrupted before the save.' });
+          emit({ request: r, outcome: 'failed', keys: [], note: 'Interrupted before the save. Nothing was changed.' });
         } else {
           r.status = 'stale';
           audit(r, 'stale', r.answer ?? null, now, 'Interrupted, and the settings changed since. Check them on the pane.');

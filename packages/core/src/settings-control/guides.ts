@@ -11,81 +11,25 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { recordedConnectors } from '../cloud/cli/sprites-connectors.js';
-import { cloudStackView } from '../cloud/mac-stack-view.js';
-import { macCloudDir, readMacCloudState } from '../cloud/mac-state.js';
-import { readStackConfig } from '../cloud/stack-config.js';
 import { fileConnectorStateStore } from '../mcp/http/connector-store.js';
-import { loadAppSettings, type AppSettings } from '../store/app-settings.js';
+import { loadAppSettings } from '../store/app-settings.js';
 import { appDataDir } from '../store/paths.js';
 import { writePrivateFile } from '../store/private-file.js';
-import type { AgentKind, AgentStatus } from '../types/thread.js';
+import { CLOUD_GUIDE, cloudSnapshot } from './guide-cloud.js';
+import {
+  done,
+  todo,
+  type ConnectorStatusSnapshot,
+  type GuideAction,
+  type GuideContext,
+  type SetupGuide,
+  type StepCheck,
+  type StepStatus,
+} from './guide-types.js';
 import { settingsPaneLink } from './registry.js';
 
-export const CLOUD_PREVIEW_DOC = 'docs/cloud-preview.md';
-
-export type StepStatus = 'done' | 'todo' | 'unavailable';
-export type StepCheck = { status: StepStatus; detail: string };
-
-export type GuideAction =
-  /** Propose with set_setting; the person's answer on the card applies it. */
-  | { kind: 'setting'; changes: Array<{ key: string; value: string | number | boolean }> }
-  /** The person does it: on a pane or approval sheet (secrets, sign-ins, approvals), or in their own terminal. */
-  | { kind: 'person'; link: string; command?: string };
-
-export type GuideStep = {
-  id: string;
-  title: string;
-  how: string;
-  action: GuideAction;
-  optional?: boolean;
-  check: (ctx: GuideContext) => StepCheck | Promise<StepCheck>;
-};
-
-export type SetupGuide = {
-  id: string;
-  title: string;
-  summary: string;
-  /** The product doc the steps come from, when there is one. */
-  source?: string;
-  steps: GuideStep[];
-};
-
-/** Non-secret connector state the desktop writes on every change (connector-host.ts). */
-export type ConnectorStatusSnapshot = {
-  at: string;
-  state: 'off' | 'starting' | 'listening' | 'error';
-  mcpUrl: string | null;
-  edge: { state: string; url: string | null };
-};
-
-/** A model key the cloud can use: never its value, only where it is and that it is usable. */
-export type CloudModelCredential = { key: string; where: 'connector' | 'vault' };
-
-export type CloudSnapshot = {
-  configured: boolean;
-  deployed: boolean;
-  approved: boolean;
-  locked: boolean;
-  /** Eligible, active, cloud-only model keys (Anthropic / OpenAI). */
-  modelKeys: CloudModelCredential[];
-  workspaces: number;
-};
-
-/** What checks read. Injected so tests need no Fly stack, desktop, or network. */
-export type GuideContext = {
-  settings: () => AppSettings;
-  cloud: () => CloudSnapshot | null;
-  connector: () => ConnectorStatusSnapshot | null;
-  /** Approved assistant sign-ins: client name and the resource (address) each grant is for. Never tokens. */
-  connectorGrants: () => Array<{ clientName: string; resource: string }>;
-  agent: (kind: AgentKind) => Promise<Pick<AgentStatus, 'installed' | 'authenticated' | 'reason'>>;
-  /** True when the URL answers HTTP at all (any status). */
-  reachable: (url: string) => Promise<boolean>;
-};
-
-const done = (detail: string): StepCheck => ({ status: 'done', detail });
-const todo = (detail: string): StepCheck => ({ status: 'todo', detail });
+export * from './guide-types.js';
+export { CLOUD_GUIDE, cloudSnapshot, localModelKeyHint } from './guide-cloud.js';
 
 // --- Connector status snapshot (desktop → file → MCP process) -------------
 
@@ -133,95 +77,6 @@ export function sameResource(a: string, b: string): boolean {
   };
   return norm(a) === norm(b);
 }
-
-const MODEL_KEY_NAMES = new Set(['ANTHROPIC_API_KEY', 'OPENAI_API_KEY']);
-
-/**
- * Where the person is on the key step when nothing usable is in the cloud yet:
- * key names and scope only, never a value.
- */
-export function localModelKeyHint(settings: AppSettings): string {
-  const names = Object.keys(settings.environment);
-  const owners = settings.environmentOwners ?? {};
-  const accountScope = names.filter((n) => MODEL_KEY_NAMES.has(n) && !owners[n]);
-  if (accountScope.length) {
-    return `${accountScope.join(', ')} is in Settings → Environment for all projects but not in the cloud yet: check it on the approval sheet (Needs you → Approve your cloud host), or run sideboard cloud deploy --workspaces again to approve a new key.`;
-  }
-  const scoped = names.filter((n) => [...MODEL_KEY_NAMES].some((k) => n.endsWith(`_${k}`)) || (MODEL_KEY_NAMES.has(n) && owners[n]));
-  if (scoped.length) {
-    return `Only a project-scoped key (${scoped.join(', ')}) is set. The cloud needs one named exactly ANTHROPIC_API_KEY, for all projects, in Settings → Environment.`;
-  }
-  return 'No cloud key yet: add a separate, spend-capped ANTHROPIC_API_KEY for all projects in Settings → Environment.';
-}
-
-// --- Guides ---------------------------------------------------------------
-
-const CLOUD_GUIDE: SetupGuide = {
-  id: 'cloud-preview',
-  title: 'Cloud workspaces (preview)',
-  summary: `Run workspaces on a cloud host in the person's own Fly account. ${CLOUD_PREVIEW_DOC} has the details of each step (Fly login, Sprites, the workspace bundle, cost); this guide adds the checks.`,
-  source: CLOUD_PREVIEW_DOC,
-  steps: [
-    {
-      id: 'switch',
-      title: 'Turn on Cloud workspaces (preview)',
-      how: 'Propose the switch with set_setting. The card names the risk; the person answers it.',
-      action: { kind: 'setting', changes: [{ key: 'cloud.workspacesPreview', value: true }] },
-      check: (ctx) =>
-        ctx.settings().advanced.cloudWorkspacesPreview === true
-          ? done('The preview switch is on.')
-          : todo('The preview switch is off.'),
-    },
-    {
-      id: 'init',
-      title: 'Write the stack file',
-      how: `The person runs, in their terminal: sideboard cloud init --name <name> --org <fly-org>. It writes ~/.sideboard/cloud/stack.toml and prints the plan and estimate. A Sprites stack also needs its Sprites org in [sprites] org of that file (${CLOUD_PREVIEW_DOC} says how). Before it: Fly login and the workspace bundle.`,
-      action: { kind: 'person', link: settingsPaneLink('cloud'), command: 'sideboard cloud init --name <name> --org <fly-org>' },
-      check: (ctx) => (ctx.cloud()?.configured ? done('The stack file is written.') : todo('No stack file on this Mac yet.')),
-    },
-    {
-      id: 'deploy',
-      title: 'Deploy the cloud host',
-      how: 'The person runs, in their own terminal (deploy is human-only; agents cannot run it): sideboard cloud deploy --workspaces. It prints a code and waits for the approval on this Mac.',
-      action: { kind: 'person', link: settingsPaneLink('cloud'), command: 'sideboard cloud deploy --workspaces' },
-      check: (ctx) => (ctx.cloud()?.deployed ? done('A cloud host is deployed.') : todo('No cloud host deployed from this Mac yet.')),
-    },
-    {
-      id: 'approve',
-      title: 'Approve the cloud host on this Mac',
-      how: 'The person checks that the code matches and approves it on Needs you ("Approve your cloud host"). The approval sheet is also where the cloud key is chosen (next step).',
-      action: { kind: 'person', link: settingsPaneLink('cloud') },
-      check: (ctx) =>
-        ctx.cloud()?.approved ? done('This Mac approved the cloud host.') : todo('Waiting for the person to approve the host on this Mac.'),
-    },
-    {
-      id: 'key',
-      title: 'A spend-capped, cloud-only model key',
-      how: 'The person makes a separate, spend-capped Anthropic key, adds it in Settings → Environment for all projects, named exactly ANTHROPIC_API_KEY (a project-scoped key keeps its prefix and the cloud never finds it), and checks it on the approval sheet (Needs you → Approve your cloud host): on a Sprites stack it becomes a Sprites Connector; otherwise they mark it Cloud-only key. Never ask for the key in chat.',
-      action: { kind: 'person', link: settingsPaneLink('environment') },
-      check: (ctx) => {
-        const cloud = ctx.cloud();
-        if (cloud?.locked) return todo('The cloud was locked; no key is usable until a new deploy.');
-        const keys = cloud?.modelKeys ?? [];
-        if (!keys.length) return todo(localModelKeyHint(ctx.settings()));
-        return done(
-          keys.map((k) => `${k.key} (${k.where === 'connector' ? 'Sprites Connector' : 'cloud-only, in the host vault'})`).join(', ') +
-            '. Values not shown.',
-        );
-      },
-    },
-    {
-      id: 'workspace',
-      title: 'Create a cloud workspace',
-      how: 'create_workspace with host "cloud", or the person picks New workspace → ⋯ → Where: Cloud. A pushed branch or pull request; Claude or Codex.',
-      action: { kind: 'person', link: settingsPaneLink('cloud') },
-      check: (ctx) => {
-        const n = ctx.cloud()?.workspaces ?? 0;
-        return n > 0 ? done(`${n} cloud workspace${n === 1 ? '' : 's'}.`) : todo('No cloud workspace yet.');
-      },
-    },
-  ],
-};
 
 const ASSISTANT_GUIDE: SetupGuide = {
   id: 'ai-assistant',
@@ -438,56 +293,3 @@ export function defaultGuideContext(): GuideContext {
     reachable: probe,
   };
 }
-
-type LogLike = { kind: string; target?: { secret?: string; version?: number } };
-
-/**
- * The Mac's view of the cloud (~/.sideboard/cloud): never a value. A model key
- * counts only when it is usable by a workspace now: on Sprites, a recorded
- * Connector (cloud-only by design; a revoke deletes the record); otherwise a
- * pushed model key the person marked Cloud-only whose version was not revoked.
- * Lock voids both.
- */
-export function cloudSnapshot(dir: string = macCloudDir()): CloudSnapshot | null {
-  const config = readStackConfig(dir);
-  if (!config) return null;
-  const view = cloudStackView(dir);
-  const state = readMacCloudState(dir);
-  const log = (state.client.log ?? []) as unknown as LogLike[];
-  const locked =
-    log.some((e) => e.kind === 'lock') || Boolean((state.stack?.sprites as { lockedAt?: number } | undefined)?.lockedAt);
-  const modelKeys: CloudModelCredential[] = [];
-  if (!locked) {
-    if (config.workspaces.provider === 'sprites') {
-      for (const list of Object.values(recordedConnectors(dir))) {
-        for (const c of list) if (MODEL_KEY_NAMES.has(c.key)) modelKeys.push({ key: c.key, where: 'connector' });
-      }
-    } else {
-      const pushed = (state.stack?.pushed ?? {}) as Record<string, { version: number; cloudOnly?: boolean }>;
-      const revoked = new Set(
-        log.filter((e) => e.kind === 'revoke-secret' && e.target?.secret).map((e) => `${e.target!.secret}@${e.target!.version}`),
-      );
-      for (const [id, p] of Object.entries(pushed)) {
-        const key = id.startsWith('env:') ? id.slice(id.lastIndexOf(':') + 1) : '';
-        if (MODEL_KEY_NAMES.has(key) && p.cloudOnly === true && !revoked.has(`${id}@${p.version}`)) {
-          modelKeys.push({ key, where: 'vault' });
-        }
-      }
-    }
-  }
-  const rows = state.client.rows ?? {};
-  return {
-    configured: true,
-    deployed: Boolean(view?.code || view?.image),
-    approved: Boolean(view?.approved),
-    locked,
-    modelKeys: dedupeKeys(modelKeys),
-    workspaces: Object.values(rows).filter((r) => r.lifecycle === 'live').length,
-  };
-}
-
-function dedupeKeys(keys: CloudModelCredential[]): CloudModelCredential[] {
-  const seen = new Set<string>();
-  return keys.filter((k) => (seen.has(`${k.key}:${k.where}`) ? false : (seen.add(`${k.key}:${k.where}`), true)));
-}
-
