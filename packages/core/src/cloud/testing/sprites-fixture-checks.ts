@@ -46,7 +46,14 @@ async function flyExec(s: FixtureState, dir: string, command: string[], timeout 
 /** A control API route on the fixture host (testing/sprites-fixture-host.ts): start the job, then poll it. */
 const POST = `const [p,b]=process.argv.slice(1);const q=require('http').request({host:'127.0.0.1',port:9790,path:p,method:'POST'},(res)=>{let s='';res.on('data',d=>s+=d);res.on('end',()=>console.log(s))});q.on('error',e=>console.log(JSON.stringify({error:String(e)})));q.end(b)`;
 async function control(s: FixtureState, dir: string, path: string, body: Record<string, unknown> = {}, timeoutMs = 600_000): Promise<Record<string, unknown>> {
-  const post = async (p: string, b: unknown) => JSON.parse((await flyExec(s, dir, ['node', '-e', POST, p, JSON.stringify(b)])).out.trim().split('\n').at(-1) || '{}') as Record<string, unknown>;
+  const post = async (p: string, b: unknown) => {
+    // A refused connection (the host still starting) is retried for up to a minute.
+    for (let i = 0; ; i++) {
+      const r = JSON.parse((await flyExec(s, dir, ['node', '-e', POST, p, JSON.stringify(b)])).out.trim().split('\n').at(-1) || '{}') as Record<string, unknown>;
+      if (!/ECONNREFUSED/.test(String(r.error ?? '')) || i >= 20) return r;
+      await new Promise((x) => setTimeout(x, 3000));
+    }
+  };
   const started = await post(path, body);
   if (!started.job) throw new Error(`${path}: ${JSON.stringify(started).slice(0, 200)}`);
   const t0 = Date.now();

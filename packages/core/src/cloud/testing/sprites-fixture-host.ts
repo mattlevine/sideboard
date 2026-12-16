@@ -50,7 +50,6 @@ async function main(): Promise<void> {
   let impostor: { accept(s: Duplex): void; stats: { streams: number; appBytes: number } } | null = null;
   const realAccept = (s: Duplex) => host.router.acceptStream(s);
   (served.route as unknown as { o: { accept(s: Duplex): boolean } }).o.accept = (s) => (impostor ? (impostor.accept(s), true) : realAccept(s));
-  writeFileSync('/tmp/host.pid', String(process.pid)); // check 27 freezes this process with SIGSTOP
   log(`cloud host ${host.identity.publicKey}; route on :${env.routePort}`);
 
   const rows = () => host.machines.all().map((r) => ({ workspaceId: r.workspaceId, machineId: r.machineId, project: r.project, state: r.state, pinned: Boolean(r.bootKey), connected: Boolean(r.machineId && host.router.control(r.machineId)) }));
@@ -152,7 +151,11 @@ async function main(): Promise<void> {
       );
       reply({ job: id });
     });
-  }).listen(CONTROL_PORT, '127.0.0.1', () => log(`control on 127.0.0.1:${CONTROL_PORT}`));
+  }).listen(CONTROL_PORT, '127.0.0.1', () => {
+    // Written once the control API listens: `up` waits for this file, and the checks call the API straight after.
+    writeFileSync('/tmp/host.pid', String(process.pid)); // check 27 also freezes this process with SIGSTOP
+    log(`control on 127.0.0.1:${CONTROL_PORT}`);
+  });
 }
 
 main().catch((err: unknown) => {
