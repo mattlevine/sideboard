@@ -8,6 +8,7 @@ import { RelayCloudStore } from './cloud-store.js';
 export { assertRelayPublicOrigin, relayClientIp, startRelaySocketPing };
 import { WebSocketServer, type WebSocket } from 'ws';
 import { relayEdgeHttp, type RelayEdgeConfig } from './edge-http.js';
+import { EdgeExpiry } from './edge-expiry.js';
 import { SLACK_RELAY_DESKTOP_PATH } from '../slack/oauth-redirect.js';
 import {
   SlackOAuthPendingStore,
@@ -129,7 +130,8 @@ export async function startRelayServer(
   const accountStore = accountsPath ? new RelayAccountStore(accountsPath) : null;
   // Cloud hosts need accounts: enrollment and attaching are per account (self-hosted-cloud.md §5.1).
   const cloudStore = accountsPath && accountStore ? new RelayCloudStore(accountsPath, opts.cloudLimits ?? {}) : null;
-  const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log, cloudStore) : null;
+  const edgeExpiry = new EdgeExpiry();
+  const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log, cloudStore, edgeExpiry) : null;
   const slackTokenKey = (opts.slackTokenKey ?? process.env.SIDEBOARD_SLACK_TOKEN_KEY ?? '').trim();
   const slackApps =
     accountsPath && slackTokenKey
@@ -188,6 +190,7 @@ export async function startRelayServer(
         onAuthorized: (socket) => authMarks.get(socket)?.(),
         onLog: log,
         relayOrigin: publicOrigin,
+        edgeExpiry,
         ...(opts.cloudClock ? { now: opts.cloudClock } : {}),
         ...(opts.cloudHubTimings ? { timings: opts.cloudHubTimings } : {}),
       })

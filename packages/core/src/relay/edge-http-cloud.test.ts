@@ -12,6 +12,7 @@ import { RelayAccountStore } from './accounts.js';
 import { RelayCloudStore } from './cloud-store.js';
 import type { DnsProvider } from './dns-provider.js';
 import { relayEdgeHttp, type EdgeSessionResponse } from './edge-http.js';
+import { EdgeExpiry } from './edge-expiry.js';
 
 /**
  * S3b relay PR (docs/system/self-hosted-cloud.md §16 S3b, §17.1): a `cloud`
@@ -35,7 +36,8 @@ async function stack() {
   closers.push(() => accounts.close(), () => cloud.close());
   const records = new Map<string, string>();
   const dns: DnsProvider = { setTxt: async (n, v) => void records.set(n, v), clearTxt: async (n) => void records.delete(n) };
-  const handle = relayEdgeHttp({ zone: 'mcp.example.test', tunnelUrl: 'wss://edge.example.test/tunnel', signingKey, acmeDirectory: 'https://acme.example.test/dir', dns }, accounts, () => {}, cloud);
+  const edgeExpiry = new EdgeExpiry();
+  const handle = relayEdgeHttp({ zone: 'mcp.example.test', tunnelUrl: 'wss://edge.example.test/tunnel', signingKey, acmeDirectory: 'https://acme.example.test/dir', dns }, accounts, () => {}, cloud, edgeExpiry);
   const server: Server = createServer((req, res) => void handle(req, res).then((handled) => handled || res.writeHead(404).end()));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   closers.push(() => new Promise<void>((r) => server.close(() => r())));
@@ -53,7 +55,7 @@ async function stack() {
   const txt = (method: 'PUT' | 'DELETE', credential: string, value?: string) =>
     fetch(`${base}/mcp-edge/acme-txt`, { method, headers: { authorization: `Bearer ${credential}` }, body: value ? JSON.stringify({ value }) : undefined });
   const mcpHostRows = () => (accounts as unknown as { db: { prepare(q: string): { all(): unknown[] } } }).db.prepare('SELECT device_id FROM mcp_hosts').all();
-  return { accounts, cloud, mac, host, session, txt, records, mcpHostRows, ownerSecret, identity };
+  return { accounts, cloud, mac, host, session, txt, records, mcpHostRows, ownerSecret, identity, edgeExpiry };
 }
 
 const DIGEST = 'Wq9H0w7d7mJ8w1mY8x0b4m6m2O2kq0rVwR9W1gQ8cHk';
@@ -133,6 +135,18 @@ describe('relay: a cloud host’s own assistant address (S3b)', () => {
     const accountId = s.cloud.device(s.host.deviceId)!.accountId;
     s.accounts.revokeAccount(accountId);
     expect(s.mcpHostRows()).toEqual([]);
+  });
+
+  it('(s3b check 3, relay half) the relay remembers the last edge credential’s expiry for a cloud host, which Lock reports', async () => {
+    const s = await stack();
+    expect(s.edgeExpiry.reachableUntil(s.host.deviceId)).toBeNull();
+    const issued = (await (await s.session(s.host)).json()) as EdgeSessionResponse;
+    expect(s.edgeExpiry.reachableUntil(s.host.deviceId)).toBe(issued.expiresAt);
+    // A Mac's credential is not a cloud host's.
+    await s.session(s.mac);
+    expect(s.edgeExpiry.reachableUntil(s.mac.deviceId)).toBeNull();
+    // Once it has run out there is nothing left to report.
+    expect(s.edgeExpiry.reachableUntil(s.host.deviceId, issued.expiresAt + 1)).toBeNull();
   });
 
   it('a relay without a cloud store refuses cloud devices and still serves Macs', async () => {

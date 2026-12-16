@@ -88,7 +88,8 @@ export type CloudRelayMessage =
   | { type: 'cloud_log_added'; entries: unknown[] }
   | { type: 'cloud_log_ack'; accepted: string[]; refused: { id: string; reason: string }[]; committed: boolean }
   | { type: 'cloud_ledger_ack'; result: 'stored' | 'kept' | 'invalid' }
-  | { type: 'cloud_forgotten'; deviceId: string }
+  /** S3b: `edgeReachableUntil` is the last edge credential's expiry (ms), or null when none is live (§17.5). */
+  | { type: 'cloud_forgotten'; deviceId: string; edgeReachableUntil?: number | null }
   /** `accountId` is the authenticated caller's account, which the step-2 signature names. */
   | { type: 'cloud_evidence_challenge'; challenge: string; accountId: string; expiresAt: number }
   /** Step 1 refused: the credential is missing, has both fields, or does not authenticate. Says nothing about `deviceId`. */

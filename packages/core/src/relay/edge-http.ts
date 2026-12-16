@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { bearerToken, EDGE_CREDENTIAL_TTL_MS, hostInZone, signEdgeCredential, verifyEdgeCredential } from '../edge/protocol.js';
 import type { RelayAccountStore } from './accounts.js';
 import { CLOUD_DEVICE_PREFIX, type RelayCloudStore } from './cloud-store.js';
+import type { EdgeExpiry } from './edge-expiry.js';
 import type { DnsProvider } from './dns-provider.js';
 
 /**
@@ -88,6 +89,8 @@ export function relayEdgeHttp(
   log: (line: string) => void = () => {},
   /** S3b: cloud hosts get their own `m-…` name, keyed by the cloud device (§17.1). */
   cloud: RelayCloudStore | null = null,
+  /** S3b: the last credential's expiry per cloud host, which Lock reports (§17.5). */
+  edgeExpiry: EdgeExpiry | null = null,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<boolean> {
   const privateKey: KeyObject = createPrivateKey(cfg.signingKey);
   const publicKey: KeyObject = createPublicKey(privateKey);
@@ -124,6 +127,7 @@ export function relayEdgeHttp(
         dnsCredential: signEdgeCredential(privateKey, { host, deviceId, exp: expiresAt }, 'dns'),
         expiresAt,
       };
+      if (deviceId.startsWith(CLOUD_DEVICE_PREFIX)) edgeExpiry?.note(deviceId, expiresAt);
       send(res, 200, out);
       return true;
     }
