@@ -116,7 +116,7 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
   const workspacesEnv = parseWorkspacesEnv(env.SIDEBOARD_CLOUD_WORKSPACES);
   const adopt = parseAdoptEnv(env[ADOPT_ENV]);
   const spritesEnv = parseSpritesEnv(env.SIDEBOARD_CLOUD_SPRITES);
-  const spritesTokens = { host: env.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN?.trim() || '', fork: env.SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN?.trim() || '' };
+  const spritesTokens = { host: env.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN?.trim() || '', fork: env.SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN?.trim() || '', usage: env.SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN?.trim() || undefined };
   for (const key of SECRET_ENV) delete env[key];
   for (const k of keys) delete env[k.name];
 
@@ -159,6 +159,7 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
     pool,
     stop: () => {
       void sprites?.route.close();
+      sprites?.watcher.close();
       pool?.close();
       workspaces?.close();
       host.stop();

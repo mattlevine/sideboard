@@ -1,0 +1,38 @@
+import { raiseCard } from './host-journal-ops.js';
+import type { WorkspacePoolManager } from './host-pool.js';
+
+/**
+ * The budget in dollars (docs/system/self-hosted-cloud.md §21.9), next to the
+ * machine-hour budget, for a compute that can price its own usage (Sprites:
+ * `/v1/usage` at list prices). At 80% a Needs you row; at 100% every running
+ * workspace is stopped and nothing starts until the month turns or the person
+ * raises the budget. A usage read that fails or is stale returns false: the
+ * meter then counts usage as unreconciled and renews no lease, so the
+ * workspaces stop on their own (§2.4: unknown is treated as running).
+ */
+export async function meterCost(pool: WorkspacePoolManager, since: number): Promise<boolean> {
+  const max = pool.limits.maxMonthlyCents;
+  if (!pool.fly.monthCents || !max) return true;
+  let cents: number;
+  try {
+    cents = await pool.fly.monthCents(pool.config.app, since);
+  } catch (err) {
+    pool.host.audit('usage-read-failed', { error: String((err as Error).message ?? err).slice(0, 160) });
+    return false;
+  }
+  pool.centsThisMonth = cents;
+  if (cents >= max * 0.8 && cents < max && pool.costWarned !== since) {
+    pool.costWarned = since;
+    raiseCard(pool.host, { askId: `spend-80-${since}`, kind: 'notice', fields: { title: `Cloud workspaces spent $${(cents / 100).toFixed(2)} of $${(max / 100).toFixed(2)} this month` } });
+    pool.host.audit('spend-warning', { cents: Math.round(cents), max });
+  }
+  if (cents >= max && pool.budgetStopped !== since) {
+    pool.budgetStopped = since;
+    pool.persist();
+    const before = [...pool.runningIds()];
+    const stopped = await pool.stopAll('Monthly spend budget reached');
+    pool.host.audit('spend-stop', { cents: Math.round(cents), max, machines: before, stopped });
+    raiseCard(pool.host, { askId: `spend-100-${since}`, kind: 'notice', fields: { title: 'Monthly spend budget reached', machines: before } });
+  }
+  return true;
+}

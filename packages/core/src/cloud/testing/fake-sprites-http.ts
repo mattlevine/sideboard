@@ -2,6 +2,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NetworkRule, Sprite, TokenSpec } from '../sprites/sprites-api.js';
 import { FakeSprites, FakeSpritesError } from './fake-sprites.js';
+import { connectionOrThrow, createConnection, usageRows, viewConnection } from './fake-sprites-gateway.js';
 
 /**
  * The fake Sprites platform (fake-sprites.ts) over HTTP, in the real API's
@@ -18,6 +19,7 @@ function record(s: Sprite): Record<string, unknown> {
     labels: s.labels,
     config: { auto_idle: s.config.autoIdle ?? true, image_url: s.config.imageUrl ?? null },
     spend_limit: { amount_cents: s.spendLimitCents, reached: false },
+    url_settings: { auth: s.url.auth, private_access: s.url.privateAccess },
     created_at_ms: s.createdAt,
     last_start: s.lastStartAt === null ? null : { at_ms: s.lastStartAt },
     last_running_at: s.lastRunningAt === null ? null : new Date(s.lastRunningAt).toISOString(),
@@ -35,9 +37,15 @@ function specFrom(body: Record<string, unknown>): TokenSpec {
   };
 }
 
-type Out = { status: number; json?: unknown; ndjson?: unknown[] };
+type Out = { status: number; json?: unknown; ndjson?: unknown[]; stream?: (res: http.ServerResponse) => void };
 
-async function route(fake: FakeSprites, method: string, path: string, query: URLSearchParams, bearer: string | undefined, body: Buffer): Promise<Out> {
+async function route(fake: FakeSprites, method: string, path: string, query: URLSearchParams, bearer: string | undefined, body: Buffer, flyV1?: string): Promise<Out> {
+  // `sprite org auth`'s mint: a Fly login (`Authorization: FlyV1 …`) makes an org (root) token (§21.18).
+  const org = /^\/v1\/organizations\/([^/]+)\/tokens$/.exec(path);
+  if (org && method === 'POST') {
+    if (!flyV1 || flyV1 !== fake.flyLogin) return { status: 401, json: { error: 'missing or invalid authorization header - expected FlyV1' } };
+    return { status: 201, json: { token: fake.orgToken(String((JSON.parse(body.toString('utf8') || '{}') as { description?: string }).description ?? 'Sprite SDK Token')) } };
+  }
   const t = fake.auth(bearer);
   const json = (): Record<string, unknown> => (body.length ? (JSON.parse(body.toString('utf8')) as Record<string, unknown>) : {});
   const p = path.split('/').filter(Boolean).map(decodeURIComponent); // ['v1', 'sprites', name, ...]
@@ -48,6 +56,31 @@ async function route(fake: FakeSprites, method: string, path: string, query: URL
       return { status: 200, json: { tokens: fake.listTokens(t).map((x) => ({ id: x.id, description: x.description, inserted_at: x.createdAt, last_used_at: x.lastUsedAt, revoked_at_ms: x.revoked ? 1 : null })) } };
     }
     if (method === 'DELETE' && p.length === 3) return (fake.revoke(t, p[2]), { status: 204 });
+  }
+  if (p[1] === 'usage' && method === 'GET') return { status: 200, json: { usage: usageRows(fake, bearer) } };
+  if (p[1] === 'oauth' && p[2] === 'connections') {
+    fake.orgOnly(t); // measured: a restricted token gets 403 on list, create and delete
+    if (method === 'GET' && p.length === 3) return { status: 200, json: { connections: [...fake.connections.values()].map((c) => connectionJson(viewConnection(c))) } };
+    if (method === 'POST' && p[3] === 'custom_api') {
+      const b = json() as Record<string, unknown>;
+      const policy = (b.access_policy ?? {}) as Record<string, unknown>;
+      const c = createConnection(fake, {
+        name: String(b.name ?? ''),
+        baseApiUrl: String(b.base_api_url ?? ''),
+        credential: String(b.access_token ?? ''),
+        auth: b.auth_method === 'custom_header' ? { method: 'custom_header', header: String(b.auth_custom_header_name ?? 'X-Api-Key') } : { method: 'header', prefix: String(b.auth_header_prefix ?? 'Bearer') },
+        accessPolicy: { namePrefix: policy.name_prefix as string | undefined, allowedEndpoints: policy.allowed_endpoints as string[] | undefined, blockedEndpoints: policy.blocked_endpoints as string[] | undefined },
+      });
+      return { status: 201, json: { connection: connectionJson(c) } };
+    }
+    const c = p[3] ? connectionOrThrow(fake, p[3]) : null;
+    if (c && method === 'DELETE') return (fake.connections.delete(c.id), { status: 204 });
+    if (c && method === 'PUT') return ((c.credential = String((json() as { access_token?: string }).access_token ?? c.credential)), { status: 200, json: { connection: connectionJson(viewConnection(c)) } });
+    if (c && method === 'PATCH') {
+      const policy = ((json() as { access_policy?: Record<string, unknown> }).access_policy ?? {}) as Record<string, unknown>;
+      c.accessPolicy = { namePrefix: policy.name_prefix as string | undefined, allowedEndpoints: policy.allowed_endpoints as string[] | undefined, blockedEndpoints: policy.blocked_endpoints as string[] | undefined };
+      return { status: 200, json: { connection: connectionJson(viewConnection(c)) } };
+    }
   }
   if (p[1] !== 'sprites') return { status: 404, json: { error: 'not found' } };
   const name = p[2];
@@ -71,6 +104,19 @@ async function route(fake: FakeSprites, method: string, path: string, query: URL
     if (!b.id) return { status: 400, json: { error: { code: 'missing_checkpoint_id', message: 'Missing checkpoint id: pass the checkpoint as "id".' } } };
     const s = fake.fork(t, name, b.id, String(b.new_sprite_name ?? ''));
     return { status: 200, ndjson: [{ type: 'info', data: 'forking' }, { type: 'fork', sprite: record(s), sprite_name: s.name }] };
+  }
+  if (sub === 'changefeed' && method === 'GET') {
+    fake.check(t, 'read', name);
+    fake.get(name);
+    return {
+      status: 200,
+      stream: (res) => {
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        res.write(`${JSON.stringify({ type: 'changefeed_status', status: 'following', sprite: `default/${name}` })}\n`);
+        const stop = fake.watch(name, (sp) => res.write(`${JSON.stringify({ type: 'sprite', sprite: record(sp) })}\n`));
+        res.on('close', stop);
+      },
+    };
   }
   if (sub === 'start' && method === 'POST') return (fake.check(t, 'start', name), fake.wake(fake.get(name)), { status: 200, json: record(fake.view(fake.get(name))) });
   if (sub === 'stop' && method === 'POST') {
@@ -114,11 +160,12 @@ export async function startFakeSprites(fake = new FakeSprites()): Promise<FakeSp
     req.on('end', () => {
       const url = new URL(req.url ?? '/', 'http://fake.sprites');
       const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
-      route(fake, req.method ?? 'GET', url.pathname, url.searchParams, bearer, Buffer.concat(chunks))
+      route(fake, req.method ?? 'GET', url.pathname, url.searchParams, bearer, Buffer.concat(chunks), /^FlyV1 (.+)$/.exec(req.headers.authorization ?? '')?.[1])
         .catch((err: unknown): Out => (err instanceof FakeSpritesError ? { status: err.status, json: err.body } : { status: 500, json: { error: String(err) } }))
         .then((out) => {
           const op = `${req.method} ${url.pathname}`;
           fake.calls.push({ token: (bearer ?? '').slice(0, 12), op, status: out.status });
+          if (out.stream) return out.stream(res);
           if (out.ndjson) {
             res.writeHead(out.status, { 'content-type': 'application/x-ndjson' });
             res.end(out.ndjson.map((l: unknown) => JSON.stringify(l)).join('\n') + '\n');
@@ -135,4 +182,14 @@ export async function startFakeSprites(fake = new FakeSprites()): Promise<FakeSp
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const { port } = server.address() as AddressInfo;
   return { url: `http://127.0.0.1:${port}`, fake, close: () => new Promise((resolve) => server.close(() => resolve())) };
+}
+
+function connectionJson(c: ReturnType<typeof viewConnection>): Record<string, unknown> {
+  return {
+    id: c.id,
+    provider: c.provider,
+    provider_account_name: c.name,
+    provider_info: { base_api_url: c.baseApiUrl },
+    access_policy: { name_prefix: c.accessPolicy.namePrefix, allowed_endpoints: c.accessPolicy.allowedEndpoints, blocked_endpoints: c.accessPolicy.blockedEndpoints },
+  };
 }

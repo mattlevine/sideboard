@@ -39,3 +39,5 @@ export { cloudWorkspacesEnabled, createCloudFromDraft, createWorkspaceInCloud, s
 export type { CloudWorkspaceSpec } from './cloud/client/client-flows.js';
 export { cloudSpecFor } from './mcp/create-cloud-workspace.js';
 export type { CloudRow } from './cloud/workspace-rows.js';
+export { SpritesHttp, mintOrgToken } from './cloud/sprites/sprites-http.js';
+export type { SpritesApi } from './cloud/sprites/sprites-api.js';

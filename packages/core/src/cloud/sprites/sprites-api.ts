@@ -41,6 +41,8 @@ export type Sprite = {
   /** `autoIdle`: `warm` stops idle Sprites without saving memory (§21.3: what workspaces inherit from the template). */
   config: { autoIdle?: string | boolean; imageUrl?: string };
   spendLimitCents: number | null;
+  /** The always-on `*.sprites.app` URL (T14): `sprite` (org-auth) by default; `public` must never be set on a workspace. */
+  url: { auth: string; privateAccess: string };
   createdAt: number;
   lastStartAt: number | null;
   lastRunningAt: number | null;
@@ -71,6 +73,27 @@ export type MintedToken = { id: string; token: string; expiresAt: string | null 
 export type TokenInfo = { id: string; description: string; revoked: boolean; createdAt: string; lastUsedAt: string | null };
 
 export type ExecResult = { exitCode: number; stdout: string; stderr: string };
+
+/** A Connector (§21.6): the credential stays at the gateway; Sprites reach it at `http://sprite.internal/v1/gateway/<provider>/<id>/…`. */
+export type Connection = {
+  id: string;
+  provider: string;
+  name: string;
+  baseApiUrl: string | null;
+  accessPolicy: { namePrefix?: string; allowedEndpoints?: string[]; blockedEndpoints?: string[] };
+};
+
+export type CustomApiConnection = {
+  name: string;
+  baseApiUrl: string;
+  /** The one credential. Sent only to `baseApiUrl`'s origin, in the one location `auth` names. */
+  credential: string;
+  auth: { method: 'header'; prefix?: string } | { method: 'custom_header'; header: string };
+  accessPolicy: Connection['accessPolicy'];
+};
+
+/** `GET /v1/usage?group_by=sprite`: quantities; costs are computed from list prices (§21.9). */
+export type UsageRow = { sprite: string; cpuSec: number; memoryByteSec: number; hotStorageByteSec: number; writeRequests: number; lastRecordedAt: number | null };
 
 export class SpritesApiError extends Error {
   constructor(
@@ -113,4 +136,15 @@ export interface SpritesApi {
   mintToken(spec: TokenSpec): Promise<MintedToken>;
   revokeToken(id: string): Promise<void>;
   listTokens(): Promise<TokenInfo[]>;
+  /** Connectors: the org login only (a restricted token gets 403). */
+  listConnections(): Promise<Connection[]>;
+  createCustomApiConnection(input: CustomApiConnection): Promise<Connection>;
+  /** Replaces the credential in place: the next gateway call uses it (S4 check 5). */
+  replaceConnectionCredential(id: string, credential: string): Promise<void>;
+  updateConnectionPolicy(id: string, accessPolicy: Connection['accessPolicy']): Promise<void>;
+  deleteConnection(id: string): Promise<void>;
+  /** Needs a token with `usage.read`, which a name-prefixed token cannot hold. */
+  usage(startIso: string): Promise<UsageRow[]>;
+  /** One Sprite's changes as they happen, until `signal` aborts or the platform ends the stream (an hour at most). */
+  followChanges(name: string, onChange: (s: Sprite) => void, signal: AbortSignal): Promise<void>;
 }

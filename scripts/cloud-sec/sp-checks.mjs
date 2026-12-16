@@ -69,13 +69,13 @@ export const SP_CHECKS = {
   'S4-9': { owner: 'spc', local: ['fake sprites'], sprites: 'a real allowed endpoint that redirects' },
   'S4-10': { owner: 'spc', notBuilt: 'S4’s GitHub App and merge rules are not built for any provider yet' },
   'S4-11': { owner: 'spc', notBuilt: 'S4’s GitHub App and merge rules are not built for any provider yet' },
-  'S4-12': { owner: 'spc', local: ['fake sprites'] },
+  'S4-12': { owner: 'spc', notBuilt: 'suspend stays refused through the preview (§1); S4 lifts it for untainted Sprites' },
   'S4-13': { owner: 'spc', notBuilt: 'S4’s GitHub App and merge rules are not built for any provider yet' },
   'S4-14': { owner: 'spc', notBuilt: 'S4’s GitHub App and merge rules are not built for any provider yet' },
-  'S4-15': { owner: 'spc', local: ['fake sprites'] },
+  'S4-15': { owner: 'spc', notBuilt: 'S4’s taint migration (preview → placeholders) is not built for any provider yet; on Sprites every preview workspace is tainted, keeps no checkpoint and never suspends (S2-16, S2-17)' },
   'S4-16': { owner: 'spc', local: ['fake sprites'], sprites: 'a recovery fork from the Mac on a real org' },
-  'S4-17': { owner: 'spc', local: ['fake sprites'] },
-  'S4-18': { owner: 'spc', local: ['fake sprites'] },
+  'S4-17': { owner: 'spc', notBuilt: 'S4’s taint migration is not built for any provider yet (see S4-15)' },
+  'S4-18': { owner: 'spc', notBuilt: 'S4’s taint migration is not built for any provider yet (see S4-15)' },
 };
 
 /** Filled from the fixture (phase 3); a row with `sprites: 'pass'` stops reading "partial". */

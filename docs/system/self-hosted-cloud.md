@@ -2446,7 +2446,7 @@ Revised 2026-12-15 after the design review of #611: the tokens, project scope, i
   - `deploy` and `upgrade` build the template with the person's org login. It is built from the default image, with the pinned `claude` and `codex` CLIs and Sideboard core installed, and one checkpoint.
   - The org login also sets what forks inherit and restricted tokens cannot change: the network policy (the project-independent base), the config (`auto_idle: "warm"`, measured inherited), and the default `http` service.
   - A workspace is a fork of the template, then a clone. A custom image (`config.image_url`) is the alternative; phase 1 picks one.
-- **Tokens with disjoint powers.** The host holds three, minted by `deploy` from the person's org login with a 90-day TTL: the fork, host and usage tokens. The Mac mints a fourth for each checkpoint recovery, and the host never holds it:
+- **Tokens with disjoint powers.** The host holds three, each with a 90-day TTL: the fork, host and usage tokens. `deploy` mints them as children of a **stack root** org token, minted from the person's Fly login. Children die with their root (§21.18), so `deploy` never revokes that root: it drops the root's value after the run and keeps only its id. Lock and `destroy` revoke the root, which ends all three at once (built in SP-c, §21.21). The Mac mints a fourth for each checkpoint recovery, and the host never holds it:
 
   | Token | Scope | Can | Cannot (measured 403) | Blast radius if stolen |
   |---|---|---|---|---|
@@ -2455,7 +2455,7 @@ Revised 2026-12-15 after the design review of #611: the tokens, project scope, i
   | **Usage token** | `privileges: ["usage.read"]` | Read usage for the whole org | Read or change any Sprite | Usage figures for the org (in the default dedicated org, only the stack's) |
   | **Recovery token**, minted by the **Mac** for one recovery, never held by the host | `name_prefix: "<workspace name>"`, `sprites: {"<workspace name>": ["fork"], "*": ["create"]}`, `max_sprites: 1`, `ttl: 600` | Fork **that** workspace's checkpoint into `<workspace name>-r<n>` | Fork the template, fork another workspace, a name outside its prefix, read, exec, restore, a second fork (`sprite_create_limit`), minting children (all measured 403) | One new Sprite under that workspace's own name, for 10 minutes |
 
-  - The fork token names one template by name, so `upgrade` mints a new one and revokes the old one.
+  - The fork token names one template by name, so `upgrade` mints a new root and new children, and revokes the old root only after the host runs on the new ones.
   - None of the four can raise or set a spend limit, change idle config, read tokens or touch Connectors.
   - **Workspace ids have a fixed length** (10 base32 characters), so no workspace's name is a prefix of another's. That is what makes a recovery token's `name_prefix` cover one workspace and its own recoveries only.
 - **Wake and idle.** The host holds the Sprite awake with a keep-awake hold while a turn, run script, terminal or attached client needs it. Measured: the host token's `keep-awake` works without full access. When the hold lapses, the platform puts the Sprite to sleep 30 s later.
@@ -2511,7 +2511,7 @@ Revised 2026-12-15 after the design review of #611: the tokens, project scope, i
 
   Five checkpoints plus the stop took 5.5 s, inside Lock's 30 s (S2 check 15). After that come the vault and answering, as in §2.7.
   - **Stopped Sprites are not woken.** Deleting a cold Sprite's checkpoint answered 204 and **started the Sprite** (the docs say `vm_not_running`; measured otherwise). A tainted stopped Sprite has no checkpoints (the invariant above), and an untainted one's checkpoints hold no credential. Lock's checklist lists those for the Mac to delete later.
-  - The host cannot delete Connectors or revoke its own tokens (403), so Lock's checklist also has the Mac delete the stack's Connectors and revoke the fork, host and usage tokens by id.
+  - The host cannot delete Connectors or revoke its own tokens (403), so Lock's checklist also has the Mac delete the stack's Connectors and revoke the stack root by id, which ends the fork, host and usage tokens with it.
 - **Shutdown that does not depend on the host (finding 6).** Keep-awake expiry alone does not bound spend: an exec session, a shell or an inbound URL connection keeps a Sprite awake. Two independent stops:
   1. **The in-VM self-stop lease.**
      - The supervisor's watchdog (root) holds the host's signed lease (S2a) and is allowed to use `/.sprite/api.sock`.
@@ -3050,3 +3050,34 @@ Code: `cloud/workspace/` (the in-VM half) and `cloud/sprites/egress.ts` and `tem
   - The fake refuses private addresses as the API does.
 - **The workspace entry** reads Sprites boot files from disk and this boot's key and token from tmpfs. It dials the route with the boot key as its client certificate, and `service.js gateway` runs the route.
 - **Needs a real Sprite** (phase 3): every row marked "partial (needs Sprites)" in the `spb` table.
+
+### 21.21 SP-c, as built: money and safety (phase 2)
+
+Code: `cloud/sprites/` (connectors, cost, changefeed, Mac-side operations), `cloud/host/pool-cost.ts`, `cloud/cli/deploy-sprites.ts`, and `stack.toml`'s provider. Checklist: `checks.mjs --slice spc`.
+
+- **The stack root (a correction to the first draft).** Revoking a root revokes everything minted from it (§21.18), so a `deploy` that revoked its own org token would have killed the host's tokens. `deploy` mints a **stack root** from the Fly login and mints the fork, host and usage tokens as its children. It keeps only the root's id (`state.json` → `stack.sprites.root`) and drops its value.
+  - Lock and `destroy` revoke that id, which ends every stack token at once.
+  - A redeploy revokes the previous root only after the host restarts on the new tokens.
+  - A failed run revokes its own root.
+- **`deploy --workspaces` on Sprites** (`deploy-sprites.ts`):
+  - It uploads the workspace bundle in parts and checks its SHA-256 before the template script runs, then builds the template.
+  - It mints the tokens and gives the host its one route (flyctl: a shared IPv4, and 443 with TLS and HTTP to 8080). It then sets the host's secrets (three tokens and the non-secret `SIDEBOARD_CLOUD_SPRITES`) and restarts the host.
+  - Last, it applies spend limits and audits org tokens.
+  - The bundle comes from `SIDEBOARD_SPRITES_BUNDLE` until the release workflow publishes one. `status` re-applies limits with a short-lived org token that it revokes, flags unexpected org tokens, a workspace URL that is not `sprite`/`admins` (T14) and any `sprites-*` WireGuard peer, and accepts the shared route IP as the host's one public address.
+- **Connectors for API keys** (`connectors.ts`):
+  - The Mac makes one `custom_api` connection per project and kind (Anthropic: `x-api-key`; OpenAI: `Authorization: Bearer`), with `access_policy.name_prefix` set to the project's prefix.
+  - The host decorates each launch env: the vendor's base URL becomes the gateway route (`http://127.10.0.2/v1/gateway/custom_api/<id>`), the key becomes a placeholder, and the raw value is withheld.
+  - `WorkspaceBoot.gateway` tells `sbgw` which connections to forward.
+  - The fake gateway injects, strips `Authorization` and `Cookie`, sends only to the stored origin, refuses another project's Sprite, and never follows a redirect, as measured.
+- **The dollar budget** (`cost.ts`, `pool-cost.ts`): `/v1/usage` with the usage token, priced at §21.14's list rates across every Sprite under `<stack>-ws-`, with 80% and 100% as in §2.4. A reading older than 5 minutes for a running workspace, or a failed read, renews no lease.
+- **Pins follow the platform** (`changefeed.ts`): each workspace's changefeed is followed, with reconnects. A Sprite that goes warm, cold or suspended without this host forgets its pin.
+- **Lock's order** (`sprites-workspaces.ts`): before any cold stop, a running tainted Sprite's checkpoints are deleted one at a time within 15 s. A stopped Sprite is never touched, because a delete would start it.
+- **Recovery from the Mac** (`mac-ops.ts`): `recoverFromCheckpoint` mints the one-workspace token, forks into `<name>-rNN` and revokes the token. The host cannot mint one.
+- **`stack.toml`**: `[workspaces] provider` is `"sprites"` for a new stack. A file without the key keeps `"machines"`, so an upgrade never switches a running stack. `[sprites]` holds `org` (the Sprites org slug, not the Fly org's), `max_sprites` and `spend_limit_cents`; `[limits] max_monthly_cents` is the dollar budget.
+- **Not built (stated in the `spc` table):**
+  - S4's GitHub App and merge rules (rows 4, 10, 11, 13, 14);
+  - suspend after S4 (12);
+  - S4's taint migration (15, 17, 18).
+
+  Each is not built for any provider yet.
+- **Assumed, for the fixture to confirm:** replacing a connection's credential is `PUT /v1/oauth/connections/{id}` with `access_token` (phase 0 measured policy edits and deletes, not this).

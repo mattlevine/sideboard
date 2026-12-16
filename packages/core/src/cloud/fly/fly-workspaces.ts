@@ -69,6 +69,8 @@ export interface WorkspaceFlyApi {
    * have no such hold; their lease is enforced in the machine.
    */
   renewHold?(app: string, id: string, ms: number): Promise<void>;
+  /** Sprites only (§21.9): this stack's spend this month, in cents at list prices. Throws when usage is unknown or stale. */
+  monthCents?(app: string, sinceMs: number): Promise<number>;
 }
 
 export function workspacesAppName(stack: string): string {

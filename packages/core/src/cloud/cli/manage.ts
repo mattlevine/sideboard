@@ -78,7 +78,10 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
   const machine = (await deps.fly.getApp(app)) ? await hostMachine(deps, config) : null;
   const ips = machine ? await deps.fly.listIps(app) : [];
   const publicIps = ips.filter((ip) => !/private/i.test(ip.type)).map((ip) => ip.address);
-  if (publicIps.length > 0) problems.push(`${app} has public IPs (${publicIps.join(', ')}); the cloud host must have none.`);
+  // On Sprites the host has one route, on the shared IPv4 (§21.4, T6); anything else public is a problem.
+  const sprites = config.workspaces.provider === 'sprites';
+  const unexpectedIps = ips.filter((ip) => !/private/i.test(ip.type) && !(sprites && /shared/i.test(ip.type))).map((ip) => ip.address);
+  if (unexpectedIps.length > 0) problems.push(`${app} has public IPs (${unexpectedIps.join(', ')}); the cloud host must have ${sprites ? 'only its shared route' : 'none'}.`);
   let code: string | null = null;
   let keyMatches: boolean | null = null;
   let keyId: string | null = null;
@@ -107,6 +110,7 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
     if (!row) problems.push('The relay no longer lists this cloud host (locked or destroyed).');
   }
   if (machine && (await finishBootstrap(deps, config)) === 'waiting') deps.out('Waiting for approval on the Mac that deployed it.');
+  if (sprites && deps.sprites) problems.push(...(await (await import('./deploy-sprites.js')).spritesStatusProblems({ ...deps, sprites: deps.sprites }, config)));
   const after = readMacCloudState(deps.dir);
   return {
     name: config.name,

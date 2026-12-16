@@ -74,7 +74,7 @@ jobs:
       - name: S3 checks (the shared MCP broker)
         run: node scripts/cloud-sec/checks.mjs --slice s3 --out .context/cloud-sec/s3-checks.md src/cloud
       - name: Sprites provider checks (fake Sprites; §21.13)
-        run: node scripts/cloud-sec/checks.mjs --slice spb --out .context/cloud-sec/sp-checks.md src/cloud/sprites src/cloud/workspace/sprites-workspace.test.ts
+        run: node scripts/cloud-sec/checks.mjs --slice spc --out .context/cloud-sec/sp-checks.md src/cloud/sprites src/cloud/workspace/sprites-workspace.test.ts
       - name: Checklist tables
         if: always()
         run: |

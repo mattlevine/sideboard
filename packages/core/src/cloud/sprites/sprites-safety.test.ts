@@ -1,0 +1,309 @@
+import http from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { LABELS } from '../fly/fly-workspaces.js';
+import { FakeFly } from '../testing/fake-fly.js';
+import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
+import { startFakeGateway } from '../testing/fake-sprites-gateway.js';
+import { bootCredentials, rekeyHandler } from '../testing/sprites-guest.js';
+import { startGatewayRoute } from '../workspace/gateway-route.js';
+import { defaultStackConfig, formatStackConfig, parseStackConfig, writeStackConfig } from '../stack-config.js';
+import { readMacCloudState } from '../mac-state.js';
+import { BOOT_KEY_PATH, BOOT_TOKEN_PATH } from './boot-key.js';
+import { applyConnectors, CONNECTOR_PLACEHOLDER, connectorLaunchEnv, connectProjectKey } from './connectors.js';
+import { rowCents } from './cost.js';
+import { workspacePolicy } from './egress.js';
+import { lockSprites, recoverFromCheckpoint, spritesPeers, urlPosture } from './mac-ops.js';
+import { projectPrefix, recoveryName } from './naming.js';
+import { ensureTemplate, mintStackTokens } from './provision.js';
+import { SpritesApiError } from './sprites-api.js';
+import { SpritesHttp } from './sprites-http.js';
+import { SpritesMetaStore } from './sprites-meta.js';
+import { SpritesWorkspaceApi } from './sprites-workspaces.js';
+import { convergeSpritesWorkspaces } from '../cli/deploy-sprites.js';
+
+/**
+ * SP-c, money and safety on Sprites (docs/system/self-hosted-cloud.md §21.3,
+ * §21.6, §21.9): Connectors for API keys, Lock's order, the dollar budget and
+ * usage, recovery from the Mac, the audits, and `deploy` with a kept stack root.
+ */
+
+const STACK = 'sbsp';
+const CANARY = 'SBX_CANARY_connector_key_7f3a';
+let cleanup: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanup.splice(0).reverse()) await c();
+});
+
+async function stack() {
+  const server: FakeSpritesServer = await startFakeSprites();
+  cleanup.push(() => server.close());
+  server.fake.onExec(rekeyHandler());
+  const admin = new SpritesHttp(server.fake.orgToken(), server.url);
+  const template = await ensureTemplate(admin, { stack: STACK, release: '1', policy: [{ action: 'deny', domain: '*' }] });
+  const tokens = await mintStackTokens(admin, { stack: STACK, release: '1', maxSprites: 10 });
+  const host = new SpritesHttp(tokens.host.token, server.url);
+  const compute = new SpritesWorkspaceApi({ stack: STACK, release: '1', templateCheckpoint: template.checkpoint, host, fork: new SpritesHttp(tokens.fork.token, server.url), usage: new SpritesHttp(tokens.usage.token, server.url), meta: new SpritesMetaStore(null), hooks: { onBoot: () => {}, onInvalidate: () => {} }, now: () => server.fake.now(), pollMs: 1 });
+  const workspace = async (project: string, op: string) => {
+    const m = await compute.createWorkspaceMachine('', { name: '', region: 'iad', image: '', guest: { cpuKind: 'shared', cpus: 1, memoryMb: 1 }, volumeId: '', files: [], metadata: { [LABELS.project]: project, [LABELS.op]: op, [LABELS.workspace]: `ws_${op}xxxxxxxx` }, env: {} });
+    return m.id;
+  };
+  return { server, fake: server.fake, admin, template, tokens, host, compute, workspace };
+}
+
+/** An upstream that records what it was sent, standing in for api.anthropic.com. */
+async function echo() {
+  const seen: { host: string; path: string; headers: http.IncomingHttpHeaders; body: string }[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      seen.push({ host: String(req.headers.host), path: req.url ?? '', headers: req.headers, body: Buffer.concat(chunks).toString() });
+      if (req.url?.startsWith('/redirect')) return void res.writeHead(302, { location: 'https://example.com/' }).end();
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  cleanup.push(() => new Promise((r) => server.close(() => r())));
+  return { seen, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+
+/** The in-VM path: the agent → sbgw's route → this Sprite's gateway → the upstream. */
+async function agentPath(s: Awaited<ReturnType<typeof stack>>, sprite: string, ids: string[]) {
+  const gw = await startFakeGateway(s.fake, sprite);
+  cleanup.push(() => gw.close());
+  const route = await startGatewayRoute({ allowed: () => new Set(ids.map((id) => `custom_api/${id}`)), upstream: { host: '127.0.0.1', port: gw.port } }, { host: '127.0.0.1', port: 0 });
+  cleanup.push(() => route.close());
+  return (path: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${route.port}${path}`, { redirect: 'manual', ...init });
+}
+
+describe('Connectors for API keys (§21.6, S4 on Sprites)', () => {
+  it('the key reaches the vendor and never the workspace: the launch env holds a placeholder and the gateway address (SP checks S4-1 and S4-7, fake sprites)', async () => {
+    const s = await stack();
+    const up = await echo();
+    const ws = await s.workspace('/repo/a', 'op1');
+    const c = await connectProjectKey(s.admin, { stack: STACK, project: '/repo/a', kind: 'anthropic', credential: CANARY, baseApiUrl: up.url });
+    expect(c.accessPolicy.namePrefix).toBe(projectPrefix(STACK, '/repo/a'));
+    const launch = applyConnectors({ env: { ANTHROPIC_API_KEY: CANARY, OTHER: 'x' }, released: ['ANTHROPIC_API_KEY', 'OTHER'] }, [{ kind: 'anthropic', id: c.id }]);
+    expect(JSON.stringify(launch)).not.toContain(CANARY);
+    expect(launch.env).toMatchObject({ ANTHROPIC_API_KEY: CONNECTOR_PLACEHOLDER, ANTHROPIC_BASE_URL: `http://127.10.0.2/v1/gateway/custom_api/${c.id}`, OTHER: 'x' });
+    const agent = await agentPath(s, ws, connectorLaunchEnv([{ kind: 'anthropic', id: c.id }]).gateway.map((g) => g.split('/')[1]!));
+    const base = `/v1/gateway/custom_api/${c.id}`;
+    const res = await agent(`${base}/v1/messages?k=${CONNECTOR_PLACEHOLDER}`, { method: 'POST', headers: { 'x-api-key': CONNECTOR_PLACEHOLDER, authorization: `Bearer ${CONNECTOR_PLACEHOLDER}`, cookie: `k=${CONNECTOR_PLACEHOLDER}` }, body: JSON.stringify({ k: CONNECTOR_PLACEHOLDER }) });
+    expect(res.status).toBe(200);
+    const got = up.seen.at(-1)!;
+    // Injected into its one field; the agent's own values elsewhere pass unchanged; Authorization and Cookie are stripped.
+    expect(got.headers['x-api-key']).toBe(CANARY);
+    expect(got.headers.authorization).toBeUndefined();
+    expect(got.headers.cookie).toBeUndefined();
+    expect(got.path).toContain(`k=${CONNECTOR_PLACEHOLDER}`);
+    expect(got.body).toContain(CONNECTOR_PLACEHOLDER);
+    const sprite = s.fake.get(ws);
+    expect([...sprite.disk.values(), ...sprite.tmpfs.values(), ...s.fake.writes.map((w) => w.data)].join('\n')).not.toContain(CANARY);
+  });
+
+  it('the credential goes only to the connection’s origin, and only for its project’s Sprites (SP checks S4-2 and S4-8, fake sprites)', async () => {
+    const s = await stack();
+    const up = await echo();
+    const mine = await s.workspace('/repo/a', 'op1');
+    const other = await s.workspace('/repo/b', 'op2');
+    const c = await connectProjectKey(s.admin, { stack: STACK, project: '/repo/a', kind: 'anthropic', credential: CANARY, baseApiUrl: up.url });
+    const agent = await agentPath(s, mine, [c.id]);
+    await agent(`/v1/gateway/custom_api/${c.id}/v1/messages`, { headers: { host: 'evil.example' } });
+    expect(up.seen.at(-1)!.host).toBe(new URL(up.url).host);
+    expect((await agent(`/v1/gateway/custom_api/${c.id}//evil.example/x`)).status).toBe(403);
+    const theirs = await agentPath(s, other, [c.id]);
+    expect((await theirs(`/v1/gateway/custom_api/${c.id}/v1/messages`)).status).toBe(403);
+    expect(up.seen.every((r) => r.host === new URL(up.url).host)).toBe(true);
+  });
+
+  it('a redirect from an allowed endpoint comes back unchanged and is not followed (SP check S4-9, fake sprites)', async () => {
+    const s = await stack();
+    const up = await echo();
+    const ws = await s.workspace('/repo/a', 'op1');
+    const c = await connectProjectKey(s.admin, { stack: STACK, project: '/repo/a', kind: 'anthropic', credential: CANARY, baseApiUrl: up.url });
+    const res = await (await agentPath(s, ws, [c.id]))(`/v1/gateway/custom_api/${c.id}/redirect`);
+    expect([res.status, res.headers.get('location')]).toEqual([302, 'https://example.com/']);
+    expect(up.seen).toHaveLength(1);
+  });
+
+  it('rotation reaches the next request without a restart; with egress "none" the gateway still serves; a deleted connector ends at once (SP checks S4-5, S4-6 and S2-14, fake sprites)', async () => {
+    const s = await stack();
+    const up = await echo();
+    const ws = await s.workspace('/repo/a', 'op1');
+    await s.host.setPolicy(ws, [{ action: 'deny', domain: '*' }]); // egress "none"
+    const startedAt = s.fake.get(ws).lastStartAt;
+    const c = await connectProjectKey(s.admin, { stack: STACK, project: '/repo/a', kind: 'anthropic', credential: CANARY, baseApiUrl: up.url });
+    const agent = await agentPath(s, ws, [c.id]);
+    await agent(`/v1/gateway/custom_api/${c.id}/a`);
+    await s.admin.replaceConnectionCredential(c.id, `${CANARY}_rotated`);
+    await agent(`/v1/gateway/custom_api/${c.id}/b`);
+    expect(up.seen.map((r) => r.headers['x-api-key'])).toEqual([CANARY, `${CANARY}_rotated`]);
+    expect(s.fake.get(ws).lastStartAt).toBe(startedAt);
+    await s.admin.deleteConnection(c.id);
+    expect((await agent(`/v1/gateway/custom_api/${c.id}/c`)).status).toBe(404);
+    expect(up.seen).toHaveLength(2);
+  });
+
+  it('an unlisted host is refused by the platform policy whatever the request carries (SP check S4-3, fake sprites)', async () => {
+    const s = await stack();
+    const ws = await s.workspace('/repo/a', 'op1');
+    await s.host.setPolicy(ws, workspacePolicy(['registry.npmjs.org'], 'wss://sbsp-host.fly.dev/v1/ws'));
+    expect(['registry.npmjs.org', 'sbsp-host.fly.dev', 'evil.example', 'api.anthropic.com'].map((h) => s.fake.allowsHost(ws, h))).toEqual([true, true, false, false]);
+  });
+
+  it('a restricted token cannot read, create or delete a connector (SP check S2-6, fake sprites)', async () => {
+    const s = await stack();
+    for (const call of [() => s.host.listConnections(), () => connectProjectKey(s.host, { stack: STACK, project: '/repo/a', kind: 'openai', credential: CANARY })]) {
+      await expect(call()).rejects.toMatchObject({ status: 403 });
+    }
+  });
+});
+
+
+describe('Lock, stored state and recovery on Sprites (§21.3, §21.10)', () => {
+  it('Lock deletes a running tainted Sprite’s checkpoints one at a time, then stops it cold; a stopped Sprite is never woken (SP check S2-15, fake sprites)', async () => {
+    const s = await stack();
+    const running = [await s.workspace('/repo/a', 'op1'), await s.workspace('/repo/a', 'op2'), await s.workspace('/repo/b', 'op3')];
+    const cold = await s.workspace('/repo/b', 'op4');
+    for (const n of [...running, cold]) for (let i = 0; i < 3; i++) await s.admin.createCheckpoint(n);
+    await s.host.stopSprite(cold, { cold: true });
+    const t0 = Date.now();
+    const coldStartedAt = s.fake.get(cold).lastStartAt;
+    // Lock stops everything it lists, the already-stopped Sprite included.
+    await Promise.all([...running, cold].map((n) => s.compute.stopMachine('', n)));
+    expect(Date.now() - t0).toBeLessThan(30_000);
+    for (const n of running) expect([s.fake.get(n).status, s.fake.get(n).checkpoints.length]).toEqual(['cold', 0]);
+    expect([s.fake.get(cold).status, s.fake.get(cold).checkpoints.length]).toEqual(['cold', 3]); // untouched: a delete would have started it
+    expect(s.fake.get(cold).lastStartAt).toBe(coldStartedAt);
+    // The Mac's half: connectors deleted, and the root revoked ends every stack token.
+    await connectProjectKey(s.admin, { stack: STACK, project: '/repo/a', kind: 'anthropic', credential: CANARY });
+    const locked = await lockSprites(s.admin, { stack: STACK, tokenIds: [s.tokens.host.id] });
+    expect(locked.connectorsDeleted).toHaveLength(1);
+    await expect(s.host.listSprites()).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('a stopped tainted Sprite keeps no checkpoint, and a checkpoint of a running one holds no boot key or token (SP check S2-16, fake sprites)', async () => {
+    const s = await stack();
+    const ws = await s.workspace('/repo/a', 'op1');
+    expect(bootCredentials(s.fake.get(ws)).token).toMatch(/^sbm_/);
+    const cp = await s.admin.createCheckpoint(ws);
+    await s.admin.forkSprite(ws, cp.id, recoveryName(ws, 1));
+    const fork = s.fake.get(recoveryName(ws, 1));
+    expect([fork.disk.has(BOOT_KEY_PATH), fork.disk.has(BOOT_TOKEN_PATH), fork.tmpfs.size]).toEqual([false, false, 0]);
+    await s.compute.stopMachine('', ws);
+    expect(s.fake.get(ws).checkpoints).toHaveLength(0);
+  });
+
+  it('recovery from a checkpoint runs from the Mac with a one-workspace token, revoked after; the host adopts the result (SP check S4-16, fake sprites)', async () => {
+    const s = await stack();
+    const ws = await s.workspace('/repo/a', 'op1');
+    s.fake.get(ws).disk.set('/work/checkout/x', 'work');
+    await s.admin.createCheckpoint(ws);
+    const minted: string[] = [];
+    const r = await recoverFromCheckpoint(s.admin, { stack: STACK, workspace: ws, api: (t) => (minted.push(t), new SpritesHttp(t, s.server.url)) });
+    expect(r.recovered).toBe(recoveryName(ws, 1));
+    expect(s.fake.get(r.recovered).disk.get('/work/checkout/x')).toBe('work');
+    await expect(new SpritesHttp(minted[0]!, s.server.url).listSprites()).rejects.toMatchObject({ status: 401 });
+    expect(await s.host.getSprite(r.recovered)).not.toBeNull();
+    await expect(recoverFromCheckpoint(s.host, { stack: STACK, workspace: ws })).rejects.toBeInstanceOf(SpritesApiError); // the host cannot mint it
+  });
+});
+
+describe('the dollar budget and usage (§21.9)', () => {
+  it('prices usage at list rates and refuses a stale reading for a running workspace, so no lease is renewed (SP checks S2-23, S2-24 and S2-30, fake sprites)', async () => {
+    const s = await stack();
+    const ws = await s.workspace('/repo/a', 'op1');
+    s.fake.get(ws).keepAwakeUntil = s.fake.now() + 3_600_000;
+    s.fake.tick(10 * 60_000);
+    const cents = await s.compute.monthCents('', s.fake.now() - 86_400_000);
+    // 10 awake idle minutes: about half a cent, mostly storage writes (§21.9).
+    expect(cents).toBeGreaterThan(0.3);
+    expect(cents).toBeLessThan(0.8);
+    expect(rowCents({ sprite: 'x', cpuSec: 3600, memoryByteSec: 0, hotStorageByteSec: 0, writeRequests: 0, lastRecordedAt: 0 })).toBeCloseTo(3.85, 5);
+    s.fake.usage.get(ws)!.at = s.fake.now() - 10 * 60_000; // the platform stopped reporting
+    await expect(s.compute.monthCents('', 0)).rejects.toThrow(/stale/);
+    const meterOnly = new SpritesWorkspaceApi({ stack: STACK, release: '1', templateCheckpoint: 'v1', host: s.host, fork: s.host, meta: new SpritesMetaStore(null), hooks: { onBoot: () => {}, onInvalidate: () => {} } });
+    await expect(meterOnly.monthCents('', 0)).rejects.toThrow(/no usage token/);
+  });
+
+  it('usage comes from the platform, so a host that lost its own records still counts it (SP check S2-26, fake sprites)', async () => {
+    const s = await stack();
+    const ws = await s.workspace('/repo/a', 'op1');
+    s.fake.get(ws).keepAwakeUntil = s.fake.now() + 3_600_000;
+    s.fake.tick(5 * 60_000);
+    const before = await s.compute.monthCents('', 0);
+    const fresh = new SpritesWorkspaceApi({ stack: STACK, release: '1', templateCheckpoint: 'v1', host: s.host, fork: s.host, usage: new SpritesHttp(s.tokens.usage.token, s.server.url), meta: new SpritesMetaStore(null), hooks: { onBoot: () => {}, onInvalidate: () => {} }, now: () => s.fake.now() });
+    expect(await fresh.monthCents('', 0)).toBeCloseTo(before, 6);
+    await expect(new SpritesHttp(s.tokens.host.token, s.server.url).usage('2026-01-01T00:00:00Z')).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('the audits (§21.12)', () => {
+  it('flags only Sprites-made WireGuard peers (SP checks S2-28 and S2-31, fake sprites)', () => {
+    const list = ['│ NAME                          │ REGION │ PEER IP │', '│ sprites-47e94f6d1ea7          │ iad    │ fdaa::1 │', '│ interactive-MacBook-Pro-01M5  │ sjc    │ fdaa::2 │'].join('\n');
+    expect(spritesPeers(list)).toEqual(['sprites-47e94f6d1ea7']);
+  });
+
+  it('flags a workspace URL that is not private (SP check S2-41, fake sprites)', async () => {
+    const s = await stack();
+    const ws = await s.workspace('/repo/a', 'op1');
+    expect(urlPosture(await s.admin.listSprites(), STACK)).toEqual([]);
+    s.fake.get(ws).url = { auth: 'public', privateAccess: 'admins' };
+    expect(urlPosture(await s.admin.listSprites(), STACK)).toEqual([{ name: ws, auth: 'public', privateAccess: 'admins' }]);
+  });
+
+  it('deploy keeps one stack root, mints the host’s tokens under it, sets limits, and flags org tokens it did not make (SP check X-4, fake sprites)', async () => {
+    const server = await startFakeSprites();
+    cleanup.push(() => server.close());
+    server.fake.onExec(rekeyHandler());
+    server.fake.onExec((_s, argv) => (argv[0] === 'sh' && /sha256sum|base64 -d/.test(argv[2] ?? '') ? { exitCode: 0, stdout: 'template-ready\n', stderr: '' } : null));
+    const stray = server.fake.orgToken('Sprite SDK Token');
+    const dir = mkdtempSync(join(tmpdir(), 'sbsp-deploy-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const config = { ...defaultStackConfig({ name: 'sbsp', release: '0.9.1', org: 'personal', spritesOrg: 'matt-levine-454' }) };
+    writeStackConfig(config, dir);
+    const fly = new FakeFly({});
+    await fly.createApp({ name: 'sbsp-host', org: 'personal', network: 'sbsp-cloud' });
+    await fly.createMachine('sbsp-host', { name: 'sbsp-host', region: 'iad', image: 'x', env: {}, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, mount: { volume: 'v', path: '/data' }, metadata: { 'sideboard-stack': 'sbsp', 'sideboard-role': 'host' }, services: [], restart: 'always' });
+    const out: string[] = [];
+    const deps = {
+      fly,
+      relay: { origin: '', relayUrl: '', accountToken: '' },
+      resolveImage: async () => '',
+      dir,
+      out: (l: string) => out.push(l),
+      sprites: {
+        flyLoginToken: async () => server.fake.flyLogin,
+        mintOrgToken: async (_fly: string, _org: string, description: string) => (await import('./sprites-http.js')).mintOrgToken(server.fake.flyLogin, 'matt-levine-454', description, server.url),
+        api: (t: string) => new SpritesHttp(t, server.url),
+        bundle: async () => Buffer.from('bundle'),
+        exposeRoute: async () => 'sbsp-host.fly.dev',
+      },
+    };
+    const r = await convergeSpritesWorkspaces(deps as never, config);
+    expect(r.unexpectedTokens).toEqual([server.fake.tokens.get([...server.fake.tokens.values()].find((t) => t.token === stray)!.id)!.id]);
+    const secrets = fly.secretHistory.at(-1)!;
+    expect(Object.keys(secrets).sort()).toEqual(['SIDEBOARD_CLOUD_SPRITES', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN']);
+    expect(JSON.parse(secrets.SIDEBOARD_CLOUD_SPRITES!).hostUrl).toBe('wss://sbsp-host.fly.dev/v1/ws');
+    const host = new SpritesHttp(secrets.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN!, server.url);
+    await host.listSprites(); // alive after deploy: its root was kept
+    expect((readMacCloudState(dir).stack?.sprites as { root: string }).root).toBe(r.root);
+    // Lock's revoke of that root ends every stack token.
+    await lockSprites(new SpritesHttp(server.fake.orgToken(), server.url), { stack: 'sbsp', tokenIds: [r.root] });
+    await expect(host.listSprites()).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('stack.toml provider (§21.15)', () => {
+  it('new stacks default to Sprites; a file deployed before the setting keeps Machines', () => {
+    expect(defaultStackConfig({ name: 'matt', release: '0.1.0', org: 'o' }).workspaces.provider).toBe('sprites');
+    const old = formatStackConfig(defaultStackConfig({ name: 'matt', release: '0.1.0', org: 'o' })).replace(/^provider\s+=\s+"sprites".*$/m, '');
+    expect(parseStackConfig(old).workspaces.provider).toBe('machines');
+    expect(parseStackConfig(formatStackConfig(defaultStackConfig({ name: 'matt', release: '0.1.0', org: 'o', spritesOrg: 'org-1' }))).sprites.org).toBe('org-1');
+  });
+});
+

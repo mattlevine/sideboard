@@ -15,6 +15,8 @@ import {
   cloudWorkspacesStatus,
   FlyctlTokens,
   FlyHttp,
+  mintOrgToken,
+  SpritesHttp,
   loadAppSettings,
   remoteAccountHttpOrigin,
   remoteRelayUrl,
@@ -46,6 +48,31 @@ function flyToken(): string {
   throw new Error('No Fly token. Run `fly auth login`, or set FLY_API_TOKEN for this command.');
 }
 
+/**
+ * Sprites (§21.3): the workspace bundle comes from SIDEBOARD_SPRITES_BUNDLE (a
+ * `pnpm deploy --prod` of apps/workspace, as a .tgz) until the release
+ * workflow publishes one; the host's public route is two flyctl calls.
+ */
+function spritesDeps(): NonNullable<CloudCliDeps['sprites']> {
+  return {
+    flyLoginToken: async () => flyToken(),
+    mintOrgToken: (fly, org, description) => mintOrgToken(fly, org, description),
+    api: (token) => new SpritesHttp(token),
+    bundle: async () => {
+      const path = process.env.SIDEBOARD_SPRITES_BUNDLE?.trim();
+      if (!path) throw new Error('Set SIDEBOARD_SPRITES_BUNDLE to the workspace bundle (.tgz) for this release.');
+      return readFileSync(path);
+    },
+    exposeRoute: async (app, machineId) => {
+      const fly = (args: string[]) => execFileSync('fly', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 });
+      if (!/v4\s.*shared/.test(fly(['ips', 'list', '-a', app]))) fly(['ips', 'allocate-v4', '--shared', '-a', app]);
+      fly(['machine', 'update', machineId, '-a', app, '--port', '443:8080/tcp:tls:http', '--yes']);
+      return `${app}.fly.dev`;
+    },
+    wireguardList: async (org) => execFileSync('fly', ['wireguard', 'list', org], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 }),
+  };
+}
+
 function deps(): CloudCliDeps {
   const integrations = loadAppSettings().integrations;
   const relayUrl = remoteRelayUrl(integrations.remoteRelayUrl);
@@ -55,6 +82,7 @@ function deps(): CloudCliDeps {
     resolveImage: (release) => resolveCloudHostImage(release),
     tokens: new FlyctlTokens(),
     resolveWorkspaceImage: (release) => resolveWorkspaceImage(release),
+    sprites: spritesDeps(),
     out: (line) => console.log(line),
   };
 }

@@ -225,14 +225,14 @@ describe('Sprites creates (§21.3)', () => {
 
 
 describe('serve --cloud on Sprites (§21.4)', () => {
-  it('takes the route only as wss://…/v1/ws, and treats both tokens as secrets (SP check S2-2, in-process half)', async () => {
+  it('takes the route only as wss://…/v1/ws, and treats the host, fork and usage tokens as secrets (SP check S2-2, in-process half)', async () => {
     const { parseSpritesEnv, SPRITES_SECRET_ENV } = await import('./serve-sprites.js');
     const base = { stack: STACK, release: RELEASE, templateCheckpoint: 'v1' };
     expect(() => parseSpritesEnv(JSON.stringify({ ...base, hostUrl: 'ws://sbsp-host.fly.dev/v1/ws' }))).toThrow(/wss/);
     expect(() => parseSpritesEnv(JSON.stringify({ ...base, hostUrl: 'wss://sbsp-host.fly.dev/v1/control' }))).toThrow(/wss/);
     const env = parseSpritesEnv(JSON.stringify({ ...base, hostUrl: 'wss://sbsp-host.fly.dev/v1/ws' }))!;
     expect(env.config).toMatchObject({ channelKeys: true, hostUrl: 'wss://sbsp-host.fly.dev/v1/ws', image: templateName(STACK, RELEASE) });
-    expect(SPRITES_SECRET_ENV).toEqual(['SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN']);
+    expect(SPRITES_SECRET_ENV).toEqual(['SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN']);
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(new URL('../host/serve-cloud.ts', import.meta.url), 'utf8')).toMatch(/SECRET_ENV = \[[^\]]*\.\.\.SPRITES_SECRET_ENV\]/);
   });

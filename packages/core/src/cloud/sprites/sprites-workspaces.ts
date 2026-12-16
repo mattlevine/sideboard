@@ -3,8 +3,9 @@ import type { FlyMachine, FlyMachineState, FlyVolume } from '../fly/fly-api.js';
 import { LABELS, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
 import { parseRekey, REKEY_COMMAND, SPRITE_BOOT_DIR, type BootPin } from './boot-key.js';
+import { stackCents, USAGE_STALE_MS } from './cost.js';
 import { workspacePolicy } from './egress.js';
-import { templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
+import { stackPrefix, templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
 import { isNotFound, type Sprite, type SpritesApi } from './sprites-api.js';
 import type { SpritesMetaStore } from './sprites-meta.js';
 
@@ -54,6 +55,14 @@ export type SpritesComputeOptions = {
   hooks: SpritesHooks;
   /** The keep-awake hold each start and lease renewal asks for. */
   holdMs?: number;
+  /** Usage token (`usage.read`): the dollar budget (§21.9). */
+  usage?: SpritesApi;
+  /**
+   * Preview: every workspace is tainted (§7), so each stop first deletes its
+   * checkpoints, one at a time, within `checkpointBudgetMs` (Lock's order, §21.3).
+   */
+  tainted?: (sprite: string) => boolean;
+  checkpointBudgetMs?: number;
   now?: () => number;
   pollMs?: number;
 };
@@ -186,8 +195,40 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
 
   async stopMachine(_app: string, id: string): Promise<void> {
     this.o.hooks.onInvalidate(id, this.ws(id), 'stop');
+    await this.deleteCheckpointsWhileRunning(id);
     await this.o.host.stopSprite(id, { cold: true });
     this.o.meta.event(id, { type: 'exit', status: 'stopped', timestamp: this.now() });
+  }
+
+  /**
+   * Lock's order (§21.3, finding 5): a running tainted Sprite's checkpoints are
+   * deleted first, one at a time (parallel deletes get 409), within the budget,
+   * then it stops whether or not the budget ran out. A stopped Sprite is never
+   * touched: deleting its checkpoint would start it (measured).
+   */
+  private async deleteCheckpointsWhileRunning(id: string): Promise<void> {
+    if (!(this.o.tainted?.(id) ?? true)) return;
+    const s = await this.o.host.getSprite(id).catch(() => null);
+    if (s?.status !== 'running') return;
+    const deadline = this.now() + (this.o.checkpointBudgetMs ?? 15_000);
+    const checkpoints = await this.o.host.listCheckpoints(id).catch(() => []);
+    for (const cp of checkpoints) {
+      if (this.now() >= deadline) break;
+      await this.o.host.deleteCheckpoint(id, cp.id).catch(() => {});
+    }
+  }
+
+  /** This stack's spend this month, from the usage token; stale or missing usage throws (the meter then renews no lease). */
+  async monthCents(_app: string, sinceMs: number): Promise<number> {
+    if (!this.o.usage) throw new Error('no usage token');
+    const rows = await this.o.usage.usage(new Date(sinceMs).toISOString());
+    const prefix = stackPrefix(this.o.stack);
+    const running = (await this.o.host.listSprites()).filter((s) => this.owned(s.name) && s.status === 'running');
+    for (const s of running) {
+      const row = rows.find((r) => r.sprite === s.name);
+      if (!row?.lastRecordedAt || this.now() - row.lastRecordedAt > USAGE_STALE_MS) throw new Error(`usage for ${s.name} is stale`);
+    }
+    return stackCents(rows, prefix);
   }
 
   async destroyMachine(_app: string, id: string): Promise<void> {
