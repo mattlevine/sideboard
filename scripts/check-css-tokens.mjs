@@ -24,6 +24,7 @@
  */
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { countCssLiterals, countTsLiterals } from './color-literals.mjs';
 import { contrastFailures, paletteMismatches, parseThemeCss } from './theme-contrast.mjs';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -33,47 +34,29 @@ const PALETTE_FILE = join(STYLES, 'theme.css');
 const BASELINE_PATH = join(ROOT, 'scripts/css-tokens-baseline.json');
 const WRITE = process.argv.includes('--write');
 
-const COLOR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/g;
-// CSS named colors that show up in hand-written styles. `transparent`,
-// `currentColor`, and `inherit` are fine.
-const NAMED =
-  /(?<![-\w])(?:white|black|red|green|blue|gray|grey|silver|yellow|orange|purple|pink|gold|navy|teal|maroon|olive|lime|aqua|fuchsia|brown|crimson|tomato|coral|salmon|beige|ivory|khaki)(?![-\w])/gi;
-const FONT_PX = /(?<![-\w])font-size:\s*\d+(?:\.\d+)?px/g;
-const CONSTANT = /theme-constant:/;
+/** Scanner regression fixtures: expected counts, checked before the real scan. */
+const FIXTURES = join(ROOT, 'scripts/fixtures/color-literals');
+const FIXTURE_EXPECT = {
+  'flagged.css': { colors: 6, fontPx: 1 },
+  'allowed.css': { colors: 0, fontPx: 0 },
+  'flagged.tsx.txt': { colors: 7, fontPx: 0 },
+  'allowed.tsx.txt': { colors: 0, fontPx: 0 },
+};
 
-/** Only declaration values count (`prop: value;`), not selectors, comments, or data URIs. */
-function declarationValues(css) {
-  const noComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  return noComments
-    .split('\n')
-    .filter((line) => /:\s*\S/.test(line) && !/[{,]\s*$/.test(line))
-    .map((line) => line.replace(/url\((["'])[\s\S]*?\1\)|url\([^)]*\)/g, 'url()'))
-    .filter((line) => /:\s*\S/.test(line))
-    .map((line) => line.slice(line.indexOf(':') + 1));
+function selfTest() {
+  const out = [];
+  for (const [name, want] of Object.entries(FIXTURE_EXPECT)) {
+    const text = readFileSync(join(FIXTURES, name), 'utf8');
+    const got = name.endsWith('.css') ? countCssLiterals(text) : countTsLiterals(text);
+    if (got.colors !== want.colors || got.fontPx !== want.fontPx) {
+      out.push(`scanner fixture ${name}: found ${got.colors} colors / ${got.fontPx} px, expected ${want.colors} / ${want.fontPx}`);
+    }
+  }
+  return out;
 }
 
-function countCss(file) {
-  const values = declarationValues(readFileSync(file, 'utf8'));
-  const joined = values.join('\n');
-  // Declarations keep their property for the font-size rule.
-  const decl = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  return {
-    colors: (joined.match(COLOR) ?? []).length + (joined.match(NAMED) ?? []).length,
-    fontPx: (decl.match(FONT_PX) ?? []).length,
-  };
-}
-
-function countTs(file) {
-  const lines = readFileSync(file, 'utf8').split('\n');
-  let colors = 0;
-  lines.forEach((line, i) => {
-    if (CONSTANT.test(line) || (i > 0 && CONSTANT.test(lines[i - 1]))) return;
-    // Skip comment-only lines: issue numbers (`#600`) and prose are not colors.
-    if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
-    colors += (line.match(COLOR) ?? []).length;
-  });
-  return { colors, fontPx: 0 };
-}
+const countCss = (file) => countCssLiterals(readFileSync(file, 'utf8'));
+const countTs = (file) => countTsLiterals(readFileSync(file, 'utf8'));
 
 function walk(dir) {
   const out = [];
@@ -114,7 +97,7 @@ try {
   baseline = {};
 }
 
-const failures = [];
+const failures = selfTest();
 for (const [rel, now] of Object.entries(current)) {
   const was = baseline[rel] ?? { colors: 0, fontPx: 0 };
   if (now.colors > was.colors) {

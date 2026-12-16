@@ -2822,7 +2822,7 @@ button.workspace-tag.is-selected:hover:not(:disabled) {
 }
 
 .thread-meta {
-  color: var(--muted-dim);
+  color: var(--muted);
   font-size: var(--font-size-tiny);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4617,7 +4617,7 @@ mark.chat-search-hit.chat-search-current {
 }
 
 .tool-diff-line.selected {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--diff-select-bg);
 }
 
 .tool-diff-line.selected.del {
@@ -4682,7 +4682,7 @@ mark.chat-search-hit.chat-search-current {
 .tool-diff-lineno {
   padding: 0 8px 0 10px;
   text-align: right;
-  color: var(--muted-dim);
+  color: var(--muted);
   user-select: none;
 }
 
@@ -5037,7 +5037,7 @@ mark.chat-search-hit.chat-search-current {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--muted-dim);
+  color: var(--muted);
   font-weight: 500;
 }
 
@@ -6119,7 +6119,7 @@ button.chat-earlier-toggle:hover {
   font-size: var(--font-size-tiny);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--muted-dim);
+  color: var(--muted);
   margin-bottom: 6px;
   font-weight: 500;
 }
@@ -6638,7 +6638,7 @@ button.chat-earlier-toggle:hover {
   font-size: var(--font-size-tiny);
   font-weight: 500;
   letter-spacing: 0.02em;
-  color: var(--muted-dim);
+  color: var(--muted);
   padding: 0 4px;
 }
 
@@ -7672,7 +7672,7 @@ button.chat-earlier-toggle:hover {
 }
 
 .dictation-mic.listening {
-  color: var(--accent);
+  color: var(--on-accent);
   background: var(--accent-dim);
   border-color: var(--accent);
 }
@@ -8936,7 +8936,7 @@ button.chat-earlier-toggle:hover {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--muted-dim);
+  color: var(--muted);
 }
 
 .tree-glyph svg {
@@ -11444,6 +11444,7 @@ a.pr-commit-sha.pr-commit-link {
 }
 
 .md-file-ref:hover {
+  color: var(--text);
   background: var(--selection);
   border-color: var(--accent-dim);
 }
@@ -12783,7 +12784,7 @@ body:has(.update-banner) .team-toast-stack {
 
 .needs-you-item-time {
   flex-shrink: 0;
-  color: var(--muted-dim);
+  color: var(--muted);
   font-size: var(--text-xs);
 }
 
@@ -14710,8 +14711,8 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .automation-day-row button.is-on {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-dim);
+  border-color: var(--accent-dim);
   color: var(--on-accent);
 }
 

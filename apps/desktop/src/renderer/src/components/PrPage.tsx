@@ -11,6 +11,7 @@ import {
   uniquePrLogins,
 } from '../lib/pr-activity';
 import { MarkdownMessage } from './MarkdownMessage';
+import { useResolvedTheme } from '../lib/app-theme';
 
 interface Props {
   threadId: string;
@@ -28,7 +29,9 @@ function openHtmlLink(e: MouseEvent<HTMLElement>) {
 }
 
 function PrCommentBody({ text }: { text: string }) {
-  const prepared = preparePrCommentBody(text);
+  // Re-renders on a Light / Dark flip, so `<picture>` badges switch source.
+  const theme = useResolvedTheme();
+  const prepared = preparePrCommentBody(text, theme);
   if (prepared.mode === 'html') {
     return (
       <div

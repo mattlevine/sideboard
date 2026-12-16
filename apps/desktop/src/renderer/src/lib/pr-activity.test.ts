@@ -260,6 +260,19 @@ describe('htmlFragmentsToMarkdown', () => {
     expect(md).not.toContain('<picture');
     expect(md).not.toContain('<a href');
   });
+  it('picks the <picture> source for the active theme', () => {
+    const pic = [
+      '<picture>',
+      '  <source media="(prefers-color-scheme: dark)" srcset="https://img.example/badge-dark.png">',
+      '  <source media="(prefers-color-scheme: light)" srcset="https://img.example/badge-light.png 1x, https://img.example/badge-light@2x.png 2x">',
+      '  <img src="https://img.example/badge.png" alt="Badge">',
+      '</picture>',
+    ].join('\n');
+    expect(htmlFragmentsToMarkdown(pic, 'dark')).toBe('![Badge](https://img.example/badge-dark.png)');
+    expect(htmlFragmentsToMarkdown(pic, 'light')).toBe('![Badge](https://img.example/badge-light.png)');
+    const darkOnly = pic.replace(/\s*<source media="\(prefers-color-scheme: light\)"[^>]*>/, '');
+    expect(htmlFragmentsToMarkdown(darkOnly, 'light')).toBe('![Badge](https://img.example/badge.png)');
+  });
 });
 
 describe('preparePrCommentBody', () => {

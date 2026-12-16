@@ -35,9 +35,9 @@
   --text: #ededed;
   --text-secondary: #c6c6c6;
   --muted: #9b9b9b;
-  --muted-dim: #6b6b6b;
+  --muted-dim: #7a7a7a;
 
-  --accent: #007fd4;
+  --accent: #3794ff;
   --accent-dim: #0e639c;
   /* Primary button on hover: one step brighter than --accent-dim, white still AA. */
   --accent-hover: #1270b3;
@@ -89,8 +89,10 @@
   --diff-del-bg: rgba(180, 60, 50, 0.18);
   --diff-add-bg-strong: rgba(60, 140, 70, 0.3);
   --diff-del-bg-strong: rgba(180, 60, 50, 0.3);
+  /* A diff line picked for a comment. */
+  --diff-select-bg: rgba(56, 139, 253, 0.2);
   --diff-add-gutter: #4a9a58;
-  --diff-del-gutter: #a05048;
+  --diff-del-gutter: #c0605a;
   --git-modified: #c4a574;
 
   /* Composer chips: Fast / effort (amber) and Plan (blue). */
@@ -112,7 +114,7 @@
   --term-bg: #141210;
   --term-fg: #e8e4df;
   --term-muted: #9a9590;
-  --term-dim: #6f6a65;
+  --term-dim: #8f8983;
   --term-faint: #4a4540;
   --term-border: #3a3530;
   --term-border-hover: #5a554f;
@@ -141,12 +143,12 @@
 
   /* Code highlighting (highlight.js classes and the diff tokenizer). */
   --syntax-text: #dcdcdc;
-  --syntax-keyword: #569cd6;
+  --syntax-keyword: #6aaae3;
   --syntax-type: #4ec9b0;
   --syntax-number: #b5cea8;
   --syntax-string: #ce9178;
-  --syntax-regexp: #d16969;
-  --syntax-comment: #6a9955;
+  --syntax-regexp: #e5827f;
+  --syntax-comment: #7fae6a;
   --syntax-meta: #9b9b9b;
   --syntax-variable: #c586c0;
   --syntax-attr: #9cdcfe;
@@ -195,58 +197,59 @@
     --border-strong: #c9c9cf;
     --text: #1d1d1f;
     --text-secondary: #3c3c43;
-    --muted: #6b6b72;
-    --muted-dim: #8e8e95;
+    --muted: #5e5e65;
+    --muted-dim: #828288;
 
-    --accent: #0969da;
+    --accent: #0a5cc2;
     --accent-dim: #0860ca;
     --accent-hover: #0757b8;
     --accent-soft: #d6e8fc;
     --on-accent: #ffffff;
-    --link: #0969da;
+    --link: #0a5cc2;
     --code-bg: #f2f2f4;
     --selection: #b6d6fb;
-    --info: #0969da;
+    --info: #0a5cc2;
     --info-strong: #0550ae;
 
-    --ok: #1a7f37;
-    --warn: #8a6100;
-    --blocked: #b45309;
-    --err: #cf222e;
+    --ok: #16702f;
+    --warn: #7b5700;
+    --blocked: #9f4706;
+    --err: #bf1e2b;
     --awake: #f5b400;
     --awake-ink: #1a1208;
     /* Yellow alone disappears on white: a deep gold for the glyph. */
     --awake-glyph: #a16207;
 
-    --state-review: #0969da;
+    --state-review: #0a5cc2;
 
     --pr-draft: var(--info);
     --pr-draft-strong: var(--info-strong);
-    --pr-pending: #8a6100;
+    --pr-pending: #7b5700;
     --pr-pending-strong: #6e4d00;
-    --pr-approved: #1a7f37;
+    --pr-approved: #16702f;
     --pr-approved-strong: #116329;
-    --pr-conflict: #cf222e;
+    --pr-conflict: #bf1e2b;
     --pr-conflict-strong: #a40e26;
     --pr-closed: #59636e;
     --pr-closed-strong: #424a53;
-    --pr-merged: #8250df;
+    --pr-merged: #6e3fc4;
     --pr-merged-strong: #6639ba;
-    --pr-queued: #17747b;
+    --pr-queued: #136970;
     --pr-queued-strong: #0f5b61;
 
-    --diff-add: #1a7f37;
-    --diff-del: #cf222e;
+    --diff-add: #16702f;
+    --diff-del: #bf1e2b;
     --diff-add-bg: #e8f6ec;
     --diff-del-bg: #fdecea;
     --diff-add-bg-strong: #c8ecd2;
     --diff-del-bg-strong: #fbd2cd;
-    --diff-add-gutter: #2da44e;
-    --diff-del-gutter: #e5534b;
-    --git-modified: #8a6116;
+    --diff-select-bg: #e3edfb;
+    --diff-add-gutter: #1f883d;
+    --diff-del-gutter: #cf3a37;
+    --git-modified: #7c5612;
 
     --fast: #7a5200;
-    --fast-icon: #a06d00;
+    --fast-icon: #8f5604;
     --fast-base: #c99442;
     --plan: #0b5cad;
     --plan-icon: #1f6fd1;
@@ -260,15 +263,15 @@
 
     --term-bg: #fbfaf8;
     --term-fg: #2a2723;
-    --term-muted: #6b665f;
-    --term-dim: #8c867e;
+    --term-muted: #5f5a54;
+    --term-dim: #6e6861;
     --term-faint: #cfc9c1;
     --term-border: #ddd7cf;
     --term-border-hover: #c3bcb3;
     --term-rule: #ece7e1;
     --term-menu-bg: #ffffff;
     --term-menu-border: #e3ddd5;
-    --term-accent: #8a6a46;
+    --term-accent: #7a5b39;
     --term-selection: #e6dfd5;
     /* GitHub's light terminal palette: every color reads on a light page. */
     --ansi-black: #24292f;
@@ -289,14 +292,14 @@
     --ansi-bright-white: #8c959f;
 
     --syntax-text: #1f2328;
-    --syntax-keyword: #cf222e;
+    --syntax-keyword: #b31d28;
     --syntax-type: #953800;
     --syntax-number: #0550ae;
     --syntax-string: #0a3069;
     --syntax-regexp: #116329;
-    --syntax-comment: #6e7781;
+    --syntax-comment: #57606a;
     --syntax-meta: #57606a;
-    --syntax-variable: #8250df;
+    --syntax-variable: #6639ba;
     --syntax-attr: #0550ae;
     --syntax-selector: #116329;
 

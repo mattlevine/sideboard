@@ -1,0 +1,22 @@
+/* Each declaration below must be caught: 6 colors, 1 font size. */
+.named {
+  color: cyan;
+}
+.full-list {
+  border: 1px solid rebeccapurple;
+}
+.multiline-gradient {
+  background: linear-gradient(
+    to bottom,
+    #fff 0%,
+    rgba(0, 0, 0, 0.4) 100%
+  );
+}
+.multiline-shadow {
+  box-shadow:
+    0 1px 2px hsl(0 0% 0% / 0.3),
+    0 0 0 1px oklch(0.7 0.1 200);
+}
+.font {
+  font-size: 13px;
+}

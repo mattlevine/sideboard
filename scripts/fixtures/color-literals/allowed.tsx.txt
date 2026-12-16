@@ -1,0 +1,7 @@
+// Fixed in #600: nothing here is a raw color.
+const a = <span style={{ color: 'var(--text)' }} />;
+const kind = { type: 'red', label: 'White paper' };
+const tone = { color: 'var(--accent)', fill: 'currentColor' };
+// theme-constant: a brand mark keeps its color in both themes.
+const brand = <path fill="#D97757" />;
+const qr = { dark: '#111111' }; // theme-constant: QR modules
