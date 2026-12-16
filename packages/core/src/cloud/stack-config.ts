@@ -8,6 +8,10 @@ import { macCloudDir } from './mac-state.js';
  * Secrets are never in this file. Preview rules are enforced here so neither
  * the CLI nor Settings can write a stack the preview does not allow:
  * `egress = "full"` and `idle_mode = "suspend"` are refused until S4.
+ *
+ * `[workspaces] provider` (§21.15): `"sprites"` is the default for a new stack;
+ * a file without the key keeps `"machines"`, what it was deployed with, so an
+ * upgrade never switches a running stack's provider. Machines stay until S5.
  */
 
 export type StackConfig = {
@@ -18,6 +22,7 @@ export type StackConfig = {
   fly: { org: string; region: string; tokenExpiry: string };
   host: { size: 'xs' | 's' };
   workspaces: {
+    provider: 'sprites' | 'machines';
     size: 'medium' | 'large';
     volumeGb: number;
     idleStop: string;
@@ -26,12 +31,16 @@ export type StackConfig = {
     egress: 'allowlist';
     egressAllow: string[];
   };
+  /** Sprites (§21.3, §21.9): the Sprites org slug, the fork token's create budget, each workspace's spend limit. */
+  sprites: { org: string; maxSprites: number; spendLimitCents: number };
   limits: {
     maxRunning: number;
     maxMachines: number;
     sizes: string[];
     maxMachineHours: number;
     maxCreatesPerHour: number;
+    /** The monthly dollar budget on Sprites, in cents (pool-cost.ts). */
+    maxMonthlyCents: number;
   };
 };
 
@@ -44,7 +53,7 @@ export function stackConfigPath(dir = macCloudDir()): string {
   return join(dir, 'stack.toml');
 }
 
-export function defaultStackConfig(input: { name: string; release: string; org: string; region?: string }): StackConfig {
+export function defaultStackConfig(input: { name: string; release: string; org: string; region?: string; provider?: 'sprites' | 'machines'; spritesOrg?: string }): StackConfig {
   return {
     schema: 1,
     name: input.name,
@@ -52,8 +61,9 @@ export function defaultStackConfig(input: { name: string; release: string; org: 
     provider: 'fly',
     fly: { org: input.org, region: input.region ?? 'sjc', tokenExpiry: '2160h' },
     host: { size: 'xs' },
-    workspaces: { size: 'large', volumeGb: 10, idleStop: '15m', idleMode: 'stop', archiveAfter: '14d', egress: 'allowlist', egressAllow: [] },
-    limits: { maxRunning: 3, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6 },
+    workspaces: { provider: input.provider ?? 'sprites', size: 'large', volumeGb: 10, idleStop: '15m', idleMode: 'stop', archiveAfter: '14d', egress: 'allowlist', egressAllow: [] },
+    sprites: { org: input.spritesOrg ?? '', maxSprites: 50, spendLimitCents: 2000 },
+    limits: { maxRunning: 3, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6, maxMonthlyCents: 3000 },
   };
 }
 
@@ -92,6 +102,8 @@ export function parseStackConfig(text: string): StackConfig {
   if (raw.schema !== undefined && raw.schema !== 1) fail('this CLI reads schema 1');
   const name = str(raw, 'name', '');
   if (!STACK_NAME_RE.test(name)) fail('name must be 3–22 lowercase letters, digits or dashes, starting with a letter');
+  // Sprites prefixes and labels append these; a name with one could fall under another stack's (sprites/naming.ts).
+  for (const seg of ['-ws', '-p-', '-all']) if (name.includes(seg)) fail(`name must not contain "${seg}"`);
   const release = str(raw, 'release', '');
   if (!/^\d+\.\d+\.\d+$/.test(release)) fail('release must be a Sideboard version like 0.1.392');
   if (str(raw, 'provider', 'fly') !== 'fly') fail('provider must be "fly" (the only provider so far)');
@@ -99,6 +111,12 @@ export function parseStackConfig(text: string): StackConfig {
   const host = section(raw, 'host');
   const ws = section(raw, 'workspaces');
   const limits = section(raw, 'limits');
+  const sprites = section(raw, 'sprites');
+  const provider = str(ws, 'provider', 'machines');
+  if (provider !== 'sprites' && provider !== 'machines') fail('[workspaces] provider must be "sprites" or "machines"');
+  // Empty until known: `deploy --workspaces` on Sprites asks for it (the Sprites org slug is not the Fly org's).
+  const spritesOrg = typeof sprites.org === 'string' ? sprites.org.trim() : '';
+  if (spritesOrg && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(spritesOrg)) fail('[sprites] org must be a Sprites org slug');
   const base = defaultStackConfig({ name, release, org: str(fly, 'org', ''), region: str(fly, 'region', 'sjc') });
   if (!base.fly.org) fail('[fly] org is required');
   const hostSize = str(host, 'size', 'xs');
@@ -118,6 +136,7 @@ export function parseStackConfig(text: string): StackConfig {
     fly: { ...base.fly, tokenExpiry: str(fly, 'token_expiry', '2160h') },
     host: { size: hostSize },
     workspaces: {
+      provider,
       size: wsSize,
       volumeGb: num(ws, 'volume_gb', 10, 1, 500),
       idleStop: str(ws, 'idle_stop', '15m'),
@@ -126,12 +145,14 @@ export function parseStackConfig(text: string): StackConfig {
       egress: 'allowlist',
       egressAllow: allow as string[],
     },
+    sprites: { org: spritesOrg, maxSprites: num(sprites, 'max_sprites', 50, 1, 10_000), spendLimitCents: num(sprites, 'spend_limit_cents', 2000, 100, 10_000_000) },
     limits: {
       maxRunning: num(limits, 'max_running', 3, 1, 20),
       maxMachines: num(limits, 'max_machines', 10, 1, 50),
       sizes: sizes as string[],
       maxMachineHours: num(limits, 'max_machine_hours', 300, 1, 5000),
       maxCreatesPerHour: num(limits, 'max_creates_per_hour', 6, 1, 60),
+      maxMonthlyCents: num(limits, 'max_monthly_cents', 3000, 100, 10_000_000),
     },
   };
 }
@@ -154,6 +175,7 @@ token_expiry = ${JSON.stringify(c.fly.tokenExpiry)}
 size = ${JSON.stringify(c.host.size)}
 
 [workspaces]
+provider      = ${JSON.stringify(c.workspaces.provider)}  # "sprites" (§21) or "machines" (until S5)
 size          = ${JSON.stringify(c.workspaces.size)}
 volume_gb     = ${c.workspaces.volumeGb}
 idle_stop     = ${JSON.stringify(c.workspaces.idleStop)}
@@ -162,12 +184,18 @@ archive_after = ${JSON.stringify(c.workspaces.archiveAfter)}
 egress        = "allowlist"
 egress_allow  = ${list(c.workspaces.egressAllow)}
 
+[sprites]
+org               = ${JSON.stringify(c.sprites.org)}
+max_sprites       = ${c.sprites.maxSprites}
+spend_limit_cents = ${c.sprites.spendLimitCents}
+
 [limits]
 max_running          = ${c.limits.maxRunning}
 max_machines         = ${c.limits.maxMachines}
 sizes                = ${list(c.limits.sizes)}
 max_machine_hours    = ${c.limits.maxMachineHours}
 max_creates_per_hour = ${c.limits.maxCreatesPerHour}
+max_monthly_cents    = ${c.limits.maxMonthlyCents}
 `;
 }
 

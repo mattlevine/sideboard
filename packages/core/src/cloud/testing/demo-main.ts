@@ -45,7 +45,7 @@ startCloudHostFromEnv(
   () => {},
 );
 while (!existsSync(join(data, 'identity.pub'))) await new Promise((r) => setTimeout(r, 50));
-writeStackConfig(defaultStackConfig({ name: 'demo', release: '0.1.392', org: 'demo-stack' }), cloudDir);
+writeStackConfig(defaultStackConfig({ name: 'demo', release: '0.1.392', org: 'demo-stack', provider: 'machines' }), cloudDir);
 updateMacCloudState(
   (s) => ({ ...s, relay: { deviceId: enrollment.deviceId, relayUrl, origin }, execKey: readFileSync(join(data, 'identity.pub'), 'utf8').trim(), ownerSecret, ownerSecretState: 'set' }),
   cloudDir,

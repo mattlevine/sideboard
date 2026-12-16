@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { forgetRemoteCloudHost, listRemoteCloudHosts } from '../../relay/cloud-http.js';
 import { pairingCode } from '../keys.js';
-import { readMacCloudState, updateMacCloudState, type MacCloudState } from '../mac-state.js';
+import { macCloudDir, readMacCloudState, updateMacCloudState, type MacCloudState } from '../mac-state.js';
+import { defaultSpritesMacDeps, destroySpritesStack } from './sprites-mac.js';
 import { vaultKeyId } from '../host/host-store.js';
 import { defaultStackConfig, readStackConfig, writeStackConfig, type StackConfig } from '../stack-config.js';
 import { hostAppName, stackNetworkName, STACK_LABEL } from '../fly/fly-api.js';
@@ -78,7 +79,10 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
   const machine = (await deps.fly.getApp(app)) ? await hostMachine(deps, config) : null;
   const ips = machine ? await deps.fly.listIps(app) : [];
   const publicIps = ips.filter((ip) => !/private/i.test(ip.type)).map((ip) => ip.address);
-  if (publicIps.length > 0) problems.push(`${app} has public IPs (${publicIps.join(', ')}); the cloud host must have none.`);
+  // On Sprites the host has one route, on the shared IPv4 (§21.4, T6); anything else public is a problem.
+  const sprites = config.workspaces.provider === 'sprites';
+  const unexpectedIps = ips.filter((ip) => !/private/i.test(ip.type) && !(sprites && /shared/i.test(ip.type))).map((ip) => ip.address);
+  if (unexpectedIps.length > 0) problems.push(`${app} has public IPs (${unexpectedIps.join(', ')}); the cloud host must have ${sprites ? 'only its shared route' : 'none'}.`);
   let code: string | null = null;
   let keyMatches: boolean | null = null;
   let keyId: string | null = null;
@@ -107,6 +111,7 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
     if (!row) problems.push('The relay no longer lists this cloud host (locked or destroyed).');
   }
   if (machine && (await finishBootstrap(deps, config)) === 'waiting') deps.out('Waiting for approval on the Mac that deployed it.');
+  if (sprites && deps.sprites) problems.push(...(await (await import('./deploy-sprites.js')).spritesStatusProblems({ ...deps, sprites: deps.sprites }, config)));
   const after = readMacCloudState(deps.dir);
   return {
     name: config.name,
@@ -133,6 +138,10 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
 export async function destroy(deps: CloudCliDeps, confirm: string): Promise<void> {
   const config = requireConfig(deps);
   if (confirm !== config.name) throw new Error(`Type the stack name (${config.name}) to destroy it.`);
+  // Sprites first (review blocker 4): the stack's Sprites, Connectors and roots, while the root ids are still on this
+  // Mac. A failure stops here with everything kept, so `destroy` again retries.
+  const gone = await destroySpritesStack(deps.dir ?? macCloudDir(), deps.sprites ?? defaultSpritesMacDeps());
+  if (gone.destroyed.length) deps.out(`Destroyed ${gone.destroyed.length} Sprite(s); the stack's Sprites tokens and Connectors are revoked.`);
   const app = hostAppName(config.name);
   const existing = await deps.fly.getApp(app);
   if (existing) {

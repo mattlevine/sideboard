@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { ExecResult, NetworkRule, Sprite, SpriteAction, SpriteCheckpoint, SpriteStatus, TokenInfo, TokenSpec } from '../sprites/sprites-api.js';
+import type { CustomApiConnection, ExecResult, NetworkRule, Sprite, SpriteAction, SpriteCheckpoint, SpriteStatus, TokenInfo, TokenSpec } from '../sprites/sprites-api.js';
 
 /**
  * A fake Sprites platform that enforces what the phase 0 spikes measured on a
@@ -43,6 +43,7 @@ export type FakeSprite = {
   labels: string[];
   config: Sprite['config'];
   spendLimitCents: number | null;
+  url: Sprite['url'];
   createdAt: number;
   lastStartAt: number | null;
   lastRunningAt: number | null;
@@ -59,10 +60,18 @@ export type FakeSprite = {
   busy: boolean;
 };
 
+export type FakeConnection = { id: string; provider: 'custom_api'; name: string; baseApiUrl: string; credential: string; auth: CustomApiConnection['auth']; accessPolicy: CustomApiConnection['accessPolicy'] };
+
+/** Measured on an awake, idle default Sprite (§21.9): ~0.3 CPU-s and ~80 storage writes a minute, ~380 MB. */
+export const IDLE_RATES = { cpuPerSec: 0.005, memoryBytes: 380e6, writesPerSec: 80 / 60 };
+
 export type ExecHandler = (sprite: FakeSprite, argv: string[], user: string) => ExecResult | null;
 
 export const IDLE_MS = 30_000;
 const MAX_HOLD_MS = 3_600_000;
+
+/** Platform presets for `{ include }`: the OS package mirrors a Sprite's `apt-get` uses (Ubuntu 26.04, measured working in phase 3). */
+export const POLICY_PRESETS: Record<string, string[]> = { 'os-packages': ['archive.ubuntu.com', 'security.ubuntu.com', 'ports.ubuntu.com'] };
 
 export class FakeSprites {
   readonly sprites = new Map<string, FakeSprite>();
@@ -71,9 +80,30 @@ export class FakeSprites {
   /** Every `fs/write` from outside, as sent: what a check searches for a credential. */
   readonly writes: { sprite: string; path: string; data: string }[] = [];
   private execHandlers: ExecHandler[] = [];
+  /** How long an exec takes to answer (a template setup runs for minutes). */
+  execLatencyMs = 0;
+  /** How long a checkpoint delete takes to answer (a slow or stuck platform; Lock must not wait on it). */
+  checkpointDeleteLatencyMs = 0;
   clock = 1_800_000_000_000;
+  /** The person's Fly login, as the mint endpoint accepts it. */
+  flyLogin = `fm2_fly_login_${randomBytes(8).toString('hex')}`;
   /** How long a checkpoint delete holds the Sprite's one operation slot. */
   deleteMs = 5;
+  readonly connections = new Map<string, FakeConnection>();
+  /** Usage per Sprite name, kept after a destroy (the real usage API reports deleted Sprites). */
+  readonly usage = new Map<string, { cpuSec: number; memoryByteSec: number; writes: number; at: number }>();
+  private readonly watchers = new Map<string, Set<(s: Sprite) => void>>();
+
+  watch(name: string, fn: (s: Sprite) => void): () => void {
+    const set = this.watchers.get(name) ?? new Set();
+    set.add(fn);
+    this.watchers.set(name, set);
+    return () => set.delete(fn);
+  }
+
+  private notify(s: FakeSprite): void {
+    for (const fn of this.watchers.get(s.name) ?? []) fn(this.view(s));
+  }
 
   now(): number {
     return this.clock;
@@ -108,6 +138,11 @@ export class FakeSprites {
     const out = [t];
     for (let p = t.parent; p; p = this.tokens.get(p)?.parent ?? null) out.push(this.tokens.get(p)!);
     return out;
+  }
+
+  /** The specs along a token's chain, nearest first (none for the org login). */
+  specs(t: FakeToken): TokenSpec[] {
+    return this.chain(t).flatMap((x) => (x.spec ? [x.spec] : []));
   }
 
   restricted(t: FakeToken): boolean {
@@ -146,6 +181,8 @@ export class FakeSprites {
       throw new FakeSpritesError(403, { error: 'a token with a create limit cannot mint children: each would get the limit anew' });
     }
     if (this.restricted(t)) throw deny('resource_unspecified');
+    // Measured: every key but `*` must name a Sprite that exists (no globs, no prefixes).
+    for (const k of Object.keys(spec.sprites ?? {})) if (k !== '*' && !this.sprites.has(k)) throw new FakeSpritesError(400, { error: `unknown sprite "${k}"` });
     if (!Number.isInteger(spec.ttl) || spec.ttl <= 0 || spec.ttl > 365 * 86_400) throw new FakeSpritesError(400, { error: 'ttl must be 1 s to a year' });
     const child = this.addToken(t.id, spec, spec.description);
     return { id: `${t.id}:${child.id}`, token: child.token, expiresAt: new Date(this.now() + spec.ttl * 1000).toISOString() };
@@ -175,7 +212,7 @@ export class FakeSprites {
   }
 
   view(s: FakeSprite): Sprite {
-    return { name: s.name, status: s.status, labels: [...s.labels], config: { ...s.config }, spendLimitCents: s.spendLimitCents, createdAt: s.createdAt, lastStartAt: s.lastStartAt, lastRunningAt: s.lastRunningAt };
+    return { name: s.name, status: s.status, labels: [...s.labels], config: { ...s.config }, spendLimitCents: s.spendLimitCents, url: { ...s.url }, createdAt: s.createdAt, lastStartAt: s.lastStartAt, lastRunningAt: s.lastRunningAt };
   }
 
   list(t: FakeToken): Sprite[] {
@@ -191,12 +228,21 @@ export class FakeSprites {
   }
 
   private blank(name: string): FakeSprite {
-    return { name, status: 'running', labels: [], config: {}, spendLimitCents: null, createdAt: this.now(), lastStartAt: this.now(), lastRunningAt: null, policy: [], disk: new Map(), tmpfs: new Map(), checkpoints: [], nextCheckpoint: 1, keepAwakeUntil: 0, lastActivity: this.now(), sessions: 0, busy: false };
+    return { name, status: 'running', labels: [], config: {}, spendLimitCents: null, url: { auth: 'sprite', privateAccess: 'admins' }, createdAt: this.now(), lastStartAt: this.now(), lastRunningAt: null, policy: [], disk: new Map(), tmpfs: new Map(), checkpoints: [], nextCheckpoint: 1, keepAwakeUntil: 0, lastActivity: this.now(), sessions: 0, busy: false };
+  }
+
+  /** Measured: no restricted token may create or fork into a name a connection's `name_prefix` covers, whatever its own prefix. */
+  private covered(t: FakeToken, name: string): void {
+    if (!this.restricted(t)) return;
+    if ([...this.connections.values()].some((c) => c.accessPolicy.namePrefix && name.startsWith(c.accessPolicy.namePrefix))) {
+      throw new FakeSpritesError(403, { error: 'this token cannot choose a sprite name covered by a grant or access policy' });
+    }
   }
 
   create(t: FakeToken, input: { name: string; labels?: string[]; config?: Sprite['config']; spend_limit?: unknown }): Sprite {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.name)) throw new FakeSpritesError(400, { error: 'invalid sprite name' });
     this.check(t, 'create', input.name);
+    this.covered(t, input.name);
     if (this.restricted(t) && input.labels && input.labels.length > 0) throw new FakeSpritesError(403, { error: 'this token cannot choose sprite labels' });
     if (this.restricted(t) && input.config && Object.keys(input.config).length > 0) throw new FakeSpritesError(403, { error: "this token cannot update a sprite's provider parameters" });
     if (this.sprites.has(input.name)) throw new FakeSpritesError(409, { error: 'sprite already exists' });
@@ -212,6 +258,7 @@ export class FakeSprites {
   fork(t: FakeToken, source: string, checkpointId: string, newName: string): Sprite {
     this.check(t, 'fork', source);
     this.check(t, 'create', newName);
+    this.covered(t, newName);
     const src = this.get(source);
     const cp = src.checkpoints.find((c) => c.id === checkpointId);
     if (!cp) throw new FakeSpritesError(404, { error: { code: 'checkpoint_not_found', message: 'Checkpoint not found.' } });
@@ -235,6 +282,7 @@ export class FakeSprites {
     s.status = 'running';
     s.lastStartAt = this.now();
     s.lastActivity = this.now();
+    this.notify(s);
   }
 
   stopNow(s: FakeSprite, mode: 'warm' | 'cold' | 'suspend'): void {
@@ -243,6 +291,7 @@ export class FakeSprites {
     s.keepAwakeUntil = 0;
     s.sessions = 0;
     if (mode !== 'suspend') s.tmpfs.clear();
+    this.notify(s);
   }
 
   keepAwake(t: FakeToken, name: string, ms: number): { until: number } {
@@ -330,10 +379,32 @@ export class FakeSprites {
     return this.view(s);
   }
 
+  /** The platform policy's verdict for a name: the first domain rule that matches, or open when there are no rules. */
+  allowsHost(name: string, host: string): boolean {
+    const rules = this.get(name).policy.filter((r) => 'domain' in r || 'include' in r);
+    if (rules.length === 0) return true;
+    // In order, first match: a preset (`include`) allows its hosts; a domain rule allows or denies.
+    for (const r of rules) {
+      if ('include' in r) {
+        if ((POLICY_PRESETS[r.include] ?? []).includes(host)) return true;
+        continue;
+      }
+      const d = (r as { domain: string }).domain;
+      if (d === '*' || d === host || (d.startsWith('*.') && host.endsWith(d.slice(1)))) return (r as { action: string }).action === 'allow';
+    }
+    return false;
+  }
+
   /** Advance the clock; idle Sprites go to sleep 30 s after the last hold, session or exec. */
   tick(ms: number): void {
     this.clock += ms;
     for (const s of this.sprites.values()) {
+      if (s.status === 'running') {
+        const u = this.usage.get(s.name) ?? { cpuSec: 0, memoryByteSec: 0, writes: 0, at: 0 };
+        const sec = ms / 1000;
+        Object.assign(u, { cpuSec: u.cpuSec + sec * IDLE_RATES.cpuPerSec, memoryByteSec: u.memoryByteSec + sec * IDLE_RATES.memoryBytes, writes: u.writes + sec * IDLE_RATES.writesPerSec, at: this.now() });
+        this.usage.set(s.name, u);
+      }
       if (s.status !== 'running' || s.sessions > 0 || s.keepAwakeUntil > this.now()) continue;
       if (this.now() - Math.max(s.lastActivity, s.keepAwakeUntil) < IDLE_MS) continue;
       this.stopNow(s, s.config.autoIdle === 'warm' ? 'warm' : 'suspend');

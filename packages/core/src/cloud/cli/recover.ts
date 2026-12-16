@@ -176,6 +176,7 @@ export async function recover(
   opts: RecoverOpts,
 ): Promise<{ bundle: string; verification: Verification; approved: boolean; adopted: string[]; quarantined: string[]; resumed: boolean }> {
   const config = requireConfig(deps);
+  refuseOnSprites(config);
   if (opts.confirm !== config.name) throw new Error(`Type the stack name (${config.name}) to recover it.`);
   await checkRelay(deps);
   const dir = deps.dir ?? macCloudDir();
@@ -209,8 +210,27 @@ export async function recover(
   return { bundle: progress.bundle, verification, approved: true, ...done, resumed: Boolean(resumed) };
 }
 
+/**
+ * `--recover` is §18.5's Machines procedure: it fences the old host's Fly
+ * tokens and re-adopts machines from a verified inventory of Fly labels. A
+ * Sprites stack has neither: its credential is the Sprites stack root, and its
+ * workspaces are rekeyed per boot (§21.3). Run there, it would deploy a new
+ * host while the old root (and every token the lost host held) stayed live,
+ * and the Sprites pool would ignore the pending adoption. So it refuses, before
+ * any relay, Fly or Sprites call (review blocker 5, §21.22). On Sprites a lost
+ * host is: Lock from the Mac (revokes the root), `destroy`, then `deploy --workspaces`;
+ * workspaces re-clone their pushed branches (S2-13), and a checkpoint is
+ * recovered from the Mac (S4-16).
+ */
+function refuseOnSprites(config: StackConfig): void {
+  if (config.workspaces.provider === 'sprites') {
+    throw new Error('deploy --recover is not available for cloud workspaces on Sprites. Lock your cloud from this Mac (it revokes the Sprites stack root), run sideboard cloud destroy, then deploy again (sideboard cloud deploy --workspaces); workspaces re-clone their pushed branches. Nothing was changed.');
+  }
+}
+
 /** `--recover --adopt <machine>`: one quarantined machine, by hand, audited with the recovery's result. */
 export async function adoptMachineByHand(deps: CloudCliDeps, machineId: string): Promise<void> {
+  refuseOnSprites(requireConfig(deps));
   const progress = lastRecovery(deps.dir ?? macCloudDir());
   if (!progress) throw new Error('No recovery on this Mac. Run sideboard cloud deploy --recover first.');
   await adoptOneByHand(deps, progress, machineId);

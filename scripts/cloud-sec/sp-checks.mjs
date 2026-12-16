@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+
 /**
  * The Sprites provider's checklist (docs/system/self-hosted-cloud.md §21.13):
  * S2's checks remapped to Sprites, S4's Connector rows, and the extra rows the
@@ -58,6 +60,8 @@ export const SP_CHECKS = {
   'X-2': { owner: 'spa', local: ['fake sprites'] },
   'X-3': { owner: 'spa', local: ['fake sprites'], sprites: 'the host token’s 403 on the real template' },
   'X-4': { owner: 'spc', local: ['fake sprites'] },
+  'X-5': { owner: 'spc', local: ['fake sprites'], sprites: 'the release template built under the setup policy, its checkpoint with only the deny-all base (review blocker 2)' },
+  'X-6': { owner: 'spc', local: ['fake sprites'], sprites: 'the real host, with its one public route, restarted by FlyHttp (review blocker 1)' },
   'S4-1': { owner: 'spc', local: ['fake sprites'], sprites: 'the harness through a real Connector' },
   'S4-2': { owner: 'spc', local: ['fake sprites'] },
   'S4-3': { owner: 'spc', local: ['fake sprites'] },
@@ -69,21 +73,31 @@ export const SP_CHECKS = {
   'S4-9': { owner: 'spc', local: ['fake sprites'], sprites: 'a real allowed endpoint that redirects' },
   'S4-10': { owner: 'spc', notBuilt: 'S4’s GitHub App and merge rules are not built for any provider yet' },
   'S4-11': { owner: 'spc', notBuilt: 'S4’s GitHub App and merge rules are not built for any provider yet' },
-  'S4-12': { owner: 'spc', local: ['fake sprites'] },
+  'S4-12': { owner: 'spc', notBuilt: 'suspend stays refused through the preview (§1); S4 lifts it for untainted Sprites' },
   'S4-13': { owner: 'spc', notBuilt: 'S4’s GitHub App and merge rules are not built for any provider yet' },
   'S4-14': { owner: 'spc', notBuilt: 'S4’s GitHub App and merge rules are not built for any provider yet' },
-  'S4-15': { owner: 'spc', local: ['fake sprites'] },
+  'S4-15': { owner: 'spc', notBuilt: 'S4’s taint migration (preview → placeholders) is not built for any provider yet; on Sprites every preview workspace is tainted, keeps no checkpoint and never suspends (S2-16, S2-17)' },
   'S4-16': { owner: 'spc', local: ['fake sprites'], sprites: 'a recovery fork from the Mac on a real org' },
-  'S4-17': { owner: 'spc', local: ['fake sprites'] },
-  'S4-18': { owner: 'spc', local: ['fake sprites'] },
+  'S4-17': { owner: 'spc', notBuilt: 'S4’s taint migration is not built for any provider yet (see S4-15)' },
+  'S4-18': { owner: 'spc', notBuilt: 'S4’s taint migration is not built for any provider yet (see S4-15)' },
 };
 
-/** Filled from the fixture (phase 3); a row with `sprites: 'pass'` stops reading "partial". */
-export const SPRITES_RESULTS = {};
+/**
+ * The fixture's answers (phase 3), copied from its sprites-results.json into
+ * sprites-results.json next to this file: `{ results: { 'S2-2': { sprites: 'pass' | 'fail', note } }, run, at }`.
+ * A row with `sprites: 'pass'` stops reading "partial"; a `fail` reads "FAIL on Sprites".
+ */
+export const SPRITES_RESULTS = (() => {
+  const file = new URL('./sprites-results.json', import.meta.url);
+  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).results ?? {}) : {};
+})();
 
 const ORDER = ['spa', 'spb', 'spc'];
+/** A fixture note as one table cell: no line breaks, no column separators. */
+const cell = (t) => String(t).replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|');
 
-export function spTable({ slice, byCheck, runFailed }) {
+/** `results`: the fixture's answers (SPRITES_RESULTS unless a test passes its own). */
+export function spTable({ slice, byCheck, runFailed, results = SPRITES_RESULTS }) {
   const owned = (id) => ORDER.indexOf(slice) >= ORDER.indexOf(SP_CHECKS[id].owner);
   const lines = ['| Check | Result | Covered by |', '|---|---|---|'];
   let failed = runFailed;
@@ -91,18 +105,20 @@ export function spTable({ slice, byCheck, runFailed }) {
     const rows = byCheck.get(id) ?? [];
     const passing = rows.filter((r) => r.status === 'passed');
     const haveHalves = (row.local ?? []).every((h) => passing.some((r) => r.scope.toLowerCase() === h));
-    const fixture = SPRITES_RESULTS[id];
+    const fixture = results[id];
     let result;
     if (rows.some((r) => r.status === 'failed')) result = 'FAIL';
     else if (row.notBuilt) result = `not built: ${row.notBuilt}`;
     else if (!owned(id)) result = passing.length ? `partial (rest in ${row.owner})` : `not in ${slice} (${row.owner})`;
     else if (row.local.length > 0 && !haveHalves) result = passing.length ? 'INCOMPLETE' : 'MISSING';
     else if (row.inherits && row.local.length === 0) result = `inherited: S2 check ${row.inherits} (provider-independent host logic, s2-checks.mjs)`;
-    else if (row.sprites && fixture?.sprites !== 'pass') result = fixture?.sprites ? `FAIL on Sprites: ${fixture.note}` : 'partial (needs Sprites)';
+    // A row the fixture must answer and did not is missing, and fails like a failure (second review).
+    else if (row.sprites && fixture?.sprites !== 'pass') result = fixture?.sprites ? `FAIL on Sprites: ${cell(fixture.note)}` : 'MISSING on Sprites: no recorded fixture result';
     else result = row.inherits ? `pass (and S2 check ${row.inherits})` : 'pass';
-    if (result === 'FAIL' || result === 'MISSING' || result === 'INCOMPLETE') failed = true;
+    // Any failure, a recorded one on real Sprites included ("FAIL on Sprites: …"), fails the run.
+    if (/^(FAIL|MISSING|INCOMPLETE)\b/.test(result)) failed = true;
     const covered = [...new Set(rows.map((r) => `${r.status === 'passed' ? '✓' : r.status === 'failed' ? '✗' : '(not run)'} \`${r.file.split('/').pop()}\` ${r.title.replace(/\(SP checks? [^)]*\)/gi, '').trim()}${r.scope ? ` (${r.scope})` : ''}`))].join('<br>');
-    const why = row.sprites && result.startsWith('partial (needs') ? ` Needs: ${row.sprites}.` : fixture?.note && fixture.sprites === 'pass' ? ` Sprites: ${fixture.note}` : '';
+    const why = row.sprites && result.startsWith('partial (needs') ? ` Needs: ${row.sprites}.` : fixture?.note && fixture.sprites === 'pass' ? ` Sprites: ${cell(fixture.note)}` : '';
     lines.push(`| ${id} | ${result}${why} | ${covered || '—'} |`);
   }
   return { table: lines.join('\n'), failed };

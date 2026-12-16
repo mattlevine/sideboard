@@ -94,12 +94,12 @@ describe('S2 review fixes', () => {
     await fresh.init();
     expect(fresh.runningIds().size).toBe(2);
     expect(await fresh.wake(made[2]!)).toBe(false); // two run already: max_running 2
-    // A budget stop survives the restart.
+    // A budget stop survives the restart while usage is still over the limit (a raised limit lifts it: review blocker 8, cloud-pool.test.ts).
     fresh.limits.maxRunning = 3;
     fresh.limits.maxMachineHours = 0.000001;
     await fresh.meter();
     fresh.close();
-    const third = new WorkspacePoolManager(stack.host, p.workspaces, p.fly, p.pool.config, { ...p.pool.limits, maxMachineHours: 300 });
+    const third = new WorkspacePoolManager(stack.host, p.workspaces, p.fly, p.pool.config, { ...p.pool.limits, maxMachineHours: 0.000001 });
     await third.init();
     expect(await third.wake(made[2]!)).toBe(false);
     third.close();

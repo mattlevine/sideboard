@@ -159,7 +159,7 @@ export async function startCliStack(opts: { orgs?: string[]; workspaceHosts?: bo
     await deleteApp(name);
     rmSync(join(dir, 'fly-volumes', name), { recursive: true, force: true });
   };
-  writeStackConfig(defaultStackConfig({ name: 'matt', release: '0.1.392', org: 'sideboard-stack' }), cloudDir);
+  writeStackConfig(defaultStackConfig({ name: 'matt', release: '0.1.392', org: 'sideboard-stack', provider: 'machines' }), cloudDir);
   const tokens = new FakeTokens(() => Date.now());
   const deps: CloudCliDeps = {
     fly,

@@ -163,6 +163,38 @@ describe('the workspace pool on Fly (S2b)', () => {
     expect(p.pool.mayRenewLease(stack.host.machines.byWorkspace(ids[0]!)!.machineId)).toBe(false);
   });
 
+  it('a raised dollar budget lifts the stop at the next reading, with no manual reset; hours and dollars are reconciled apart (review blocker 8)', async () => {
+    const mac = await setup();
+    const made = await createCloudWorkspace(mac, spec());
+    const id = made.workspaceId!;
+    await until(() => Boolean(p.hostFor(id)?.connected), 5000, 'host connected');
+    let cents = 150;
+    (p.fly as { monthCents?: () => Promise<number> }).monthCents = async () => cents; // a compute that prices its usage, as Sprites does
+    p.pool.limits.maxMonthlyCents = 100;
+    await p.pool.meter();
+    expect(audits(stack, 'spend-stop').length).toBe(1);
+    expect(await p.pool.wake(id)).toBe(false);
+    // The person raises the dollar budget (a redeploy carries it in the host's env): the next reading lifts the stop.
+    p.pool.limits.maxMonthlyCents = 500;
+    await p.pool.meter();
+    expect(p.pool.budgetStopped).toBeNull();
+    expect(audits(stack, 'budget-lifted').length).toBe(1);
+    expect(await p.pool.wake(id)).toBe(true);
+    // Over on dollars again; raising only the machine-hour budget does not lift a dollar stop.
+    cents = 600;
+    await p.pool.meter();
+    expect(p.pool.budgetStopped).not.toBeNull();
+    p.pool.setBudget(10_000);
+    expect(p.pool.budgetStopped).not.toBeNull();
+    // Dollars back under, hours over: still stopped.
+    cents = 10;
+    p.pool.limits.maxMachineHours = 0;
+    await p.pool.meter();
+    expect(p.pool.budgetStopped).not.toBeNull();
+    p.pool.setBudget(10_000);
+    expect(p.pool.budgetStopped).toBeNull();
+  });
+
   it('metered time is the sum of started intervals in Fly’s events, in any order and from the month’s start (S2 check 26, partial: the arithmetic only; a host frozen and restored mid-run is not exercised)', async () => {
     const t = Date.UTC(2026, 11, 10, 12);
     const ev = (status: string, min: number) => ({ type: status, status, timestamp: t + min * 60_000 });

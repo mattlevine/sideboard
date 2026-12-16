@@ -15,6 +15,12 @@ import type { AddressInfo } from 'node:net';
  * `/v1/gateway/list`. Measured on a real Sprite (§21.5): through this route
  * agent, sideboard and egress reached the gateway, and every control path,
  * traversal and other connection id was refused.
+ *
+ * `sprite.internal` is a fake-IP name: the platform's dialer behind
+ * 198.18.0.0/15 resets any connection to an address its resolver has not just
+ * handed out for that name (measured in phase 3: by IP, reset; after a lookup,
+ * served). So the route resolves it through the platform resolver
+ * (`resolve`) and forwards only to an answer inside 198.18.0.0/15.
  */
 
 export const GATEWAY_ROUTE = { host: '127.10.0.2', port: 80 } as const;
@@ -38,11 +44,30 @@ export function gatewayPath(rawUrl: string, allowed: ReadonlySet<string>): strin
   return rawUrl;
 }
 
+/** 198.18.0.0/15, the platform's fake-IP range for `sprite.internal`. */
+export function inFakeRange(addr: string): boolean {
+  const m = /^198\.(18|19)\.(\d{1,3})\.(\d{1,3})$/.exec(addr);
+  return Boolean(m && Number(m[2]) < 256 && Number(m[3]) < 256);
+}
+
+/** A resolver for `sprite.internal` that asks again after `ttlMs` (the dialer's mapping outlives a lookup by at least 20 s, measured). */
+export function cachedResolve(lookup: () => Promise<string>, now: () => number = Date.now, ttlMs = 10_000): () => Promise<string> {
+  let last: { addr: string; at: number } | null = null;
+  return async () => {
+    if (last && now() - last.at < ttlMs) return last.addr;
+    const addr = await lookup();
+    last = { addr, at: now() };
+    return addr;
+  };
+}
+
 const HOP = ['connection', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'upgrade', 'keep-alive', 'transfer-encoding'];
 
 export type GatewayRouteOptions = {
   allowed: () => ReadonlySet<string>;
   upstream?: { host: string; port: number };
+  /** The address of `sprite.internal` from the platform resolver; one outside 198.18.0.0/15 is refused. */
+  resolve?: () => Promise<string>;
   onRefuse?: (method: string, path: string) => void;
 };
 
@@ -59,16 +84,23 @@ export function startGatewayRoute(o: GatewayRouteOptions, listen: { host: string
     }
     const headers: http.OutgoingHttpHeaders = { ...req.headers, host: SPRITE_INTERNAL.name };
     for (const h of HOP) delete headers[h];
-    const proxied = http.request({ host: up.host, port: up.port, method: req.method, path, headers }, (r) => {
+    const fail = () => {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    };
+    void (o.resolve ? o.resolve() : Promise.resolve(up.host)).then((host) => {
+      if (o.resolve && !inFakeRange(host)) return fail();
+      forward(host);
+    }, fail);
+    const forward = (host: string) => {
+    const proxied = http.request({ host, port: up.port, method: req.method, path, headers }, (r) => {
       // Redirects come back unchanged and are not followed (§21.6): a client that follows one leaves this route.
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
     });
-    proxied.on('error', () => {
-      if (!res.headersSent) res.writeHead(502);
-      res.end();
-    });
+    proxied.on('error', fail);
     req.pipe(proxied);
+    };
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);

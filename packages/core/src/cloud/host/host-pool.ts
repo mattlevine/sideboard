@@ -10,7 +10,8 @@ import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
 import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
-import { raiseCard, resolveCard } from './host-journal-ops.js';
+import { raiseCard } from './host-journal-ops.js';
+import { liftBudgetIfUnder, meterCost } from './pool-cost.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
@@ -34,7 +35,8 @@ import type { WorkspaceRow } from './machine-registry.js';
  * the Fly label `sideboard-op` (§18.3).
  */
 
-export type PoolLimits = { maxRunning: number; maxMachines: number; sizes: string[]; maxMachineHours: number; maxCreatesPerHour: number };
+/** `maxMonthlyCents`: the dollar budget, for a compute that prices its own usage (Sprites, §21.9; pool-cost.ts). */
+export type PoolLimits = { maxRunning: number; maxMachines: number; sizes: string[]; maxMachineHours: number; maxCreatesPerHour: number; maxMonthlyCents?: number };
 
 export type PoolConfig = {
   stack: string;
@@ -52,8 +54,8 @@ export type PoolConfig = {
   preview: boolean;
   /** Sprites (§21.3): rows bind to a per-boot key pinned over exec instead of a token in `files` and an address. */
   channelKeys?: boolean;
-  /** Sprites (§21.4): the host's public route, written into each workspace's boot config. */
-  hostUrl?: string;
+  hostUrl?: string; // Sprites (§21.4): the host's public route, in each workspace's boot config
+  connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 
 export type CreateSpec = { project: string; repo: string; branch: string; title: string; harness: 'claude' | 'codex' | 'command'; size?: string; pr?: number };
@@ -80,6 +82,8 @@ export class WorkspacePoolManager {
   private readonly usageMs = new Map<string, number>();
   private unreconciled = new Set<string>();
   budgetStopped: number | null = null;
+  centsThisMonth = 0;
+  costWarned: number | null = null;
   private warned80: number | null = null;
   private tick: NodeJS.Timeout | null = null;
   /** False until a Fly read and a metering pass have reconciled this pool after its start (§2.4): nothing is admitted, no lease renewed. */
@@ -141,7 +145,7 @@ export class WorkspacePoolManager {
     return true;
   }
 
-  private persist(): void {
+  persist(): void {
     this.stateFile.write({ v: 1, reservations: [...this.reservations.values()], budgetStopped: this.budgetStopped, warned80: this.warned80 });
   }
 
@@ -416,6 +420,8 @@ export class WorkspacePoolManager {
       const total = [...usageCheckpoints(this.host.ledger).values()].filter((c) => c.month === prev).reduce((a, c) => a + c.ms, 0);
       if (total > 0) this.host.appendLedger('usage', { rollup: prev, ms: Math.round(total) });
     }
+    const costRead = await meterCost(this, since); // Sprites: dollars from /v1/usage, or no lease (pool-cost.ts)
+    if (!costRead) unreconciled.add('spend');
     if (unreconciled.size > 0 && this.unreconciled.size === 0) this.host.audit('usage-unreconciled', { machines: [...unreconciled] });
     if (unreconciled.size === 0 && this.unreconciled.size > 0) this.host.audit('usage-reconciled', { minutes: Math.round(this.hoursThisMonth() * 60) });
     this.unreconciled = unreconciled;
@@ -434,17 +440,15 @@ export class WorkspacePoolManager {
       this.host.audit('budget-stop', { minutes: Math.round(hours * 60), maxMinutes: Math.round(this.limits.maxMachineHours * 60), machines: before, stopped });
       raiseCard(this.host, { askId: `budget-100-${since}`, kind: 'notice', fields: { title: 'Monthly machine-hour budget reached', machines: before } });
     }
+    // Both limits are reconciled on every reading: a stop lifts once hours and dollars are both under (a raised limit, a new reading).
+    if (costRead) liftBudgetIfUnder(this, since, hours);
     await this.reconcile();
   }
 
-  /** The person raised the budget: stops are lifted. */
+  /** The person raised the machine-hour budget: the stop lifts if the dollar budget is under too. */
   setBudget(maxMachineHours: number): void {
     this.limits.maxMachineHours = maxMachineHours;
-    if (this.hoursThisMonth() < maxMachineHours) {
-      this.budgetStopped = null;
-      this.persist();
-      resolveCard(this.host, `budget-100-${monthStart(this.now())}`, 'budget-raised');
-    }
+    liftBudgetIfUnder(this, monthStart(this.now()), this.hoursThisMonth());
   }
 
   // ── Create (§7, §18.3) ───────────────────────────────────────────────────

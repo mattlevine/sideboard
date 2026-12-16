@@ -5,10 +5,11 @@ import { boardRows, processCloudRows } from './mac-rows.js';
 import { type CloudRow } from './workspace-rows.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
-import { lockResultText, revokeState, type LockResult, type RevokeState } from './client/client-state.js';
+import { lockResultText, revokeState, SPRITES_MAC_HALF_TEXT, type LockResult, type RevokeState } from './client/client-state.js';
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
+import { followForgottenDevice, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
@@ -47,7 +48,8 @@ export type MacCloudStatus = {
   hold: boolean;
   view: CloudApprovalView;
   error: string | null;
-  lock: (LockResult & { text: string[] }) | null;
+  /** `sprites`: the Mac's half of Lock on a Sprites stack (cli/sprites-mac.ts), or why it did not finish. */
+  lock: (LockResult & { text: string[]; sprites?: string }) | null;
   /** Open `mcp-write` asks from cloud workspaces, for Needs you (S3). */
   asks: CloudMcpAsk[];
 };
@@ -80,6 +82,8 @@ export class MacCloudAgent {
       /** Opens the system browser for an MCP server's cloud sign-in (S3). */
       openUrl?: (url: string) => void | Promise<void>;
       rowsPollMs?: number; // tests: the cloud-row poll (default 5 s)
+      /** The Mac's logins for the Sprites half of Lock (default: `fly auth token`); tests point it at a fake. */
+      spritesMac?: SpritesMacDeps;
     },
   ) {}
 
@@ -196,6 +200,7 @@ export class MacCloudAgent {
         }
         // The host restarted (an unset secret, a rotation, an upgrade): resume on our own.
         if (event.kind === 'host-online' && event.online) void this.reconnect();
+        if (event.kind === 'forgotten') this.followForgotten();
         this.changed();
       },
     });
@@ -214,8 +219,17 @@ export class MacCloudAgent {
       this.error = null;
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
+      if (this.error === 'cloud host not found' && readMacCloudState(this.dir).ownerBound) this.followForgotten();
     }
     this.changed();
+  }
+
+  /** The relay forgot this cloud device (a Lock from the phone): the Sprites half of Lock, once (cli/sprites-mac.ts). */
+  private following: Promise<void> | null = null;
+  private followForgotten(): void {
+    this.following ??= followForgottenDevice(this.dir, this.opts.spritesMac)
+      .then((text) => void (text && ((this.error = text), this.changed())))
+      .finally(() => (this.following = null));
   }
 
   private reconnecting = false;
@@ -274,6 +288,7 @@ export class MacCloudAgent {
       this.error = null;
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
+      if (this.error === 'cloud host not found' && readMacCloudState(this.dir).ownerBound) this.followForgotten();
     } finally {
       this.reconnecting = false;
       this.changed();
@@ -462,8 +477,16 @@ export class MacCloudAgent {
     const startedAt = Date.now();
     if (!this.client.isOpen()) await this.client.connect().catch(() => undefined);
     const result = await lockCloud(this.client, { startedAt });
-    this.lock = { ...result, text: lockResultText(result) };
+    // This Mac does the Sprites half itself, so the phone's "when your Mac next connects" line is replaced by its outcome.
+    this.lock = { ...result, text: lockResultText(result).filter((l) => l !== SPRITES_MAC_HALF_TEXT) };
     this.changed();
+    // On Sprites, the credentials end here, with the person's Fly login: the stack root, its Connectors, and any
+    // workspace a frozen host left running (review blocker 4). A failure is kept for the next Lock to retry.
+    const sprites = await lockSpritesText(this.dir, this.opts.spritesMac);
+    if (sprites) {
+      this.lock = { ...this.lock, sprites, text: [...this.lock.text, sprites] };
+      this.changed();
+    }
     return this.lock;
   }
 }

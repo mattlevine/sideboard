@@ -193,9 +193,19 @@ export type LockResult = {
   relayDisconnect: boolean;
   hostConfirmed: boolean;
   elapsedMs: number;
+  /** The host confirmed a Sprites stack: its Sprites credentials end on the Mac (§21.22a). */
+  macHalf?: 'sprites';
 };
 
+/** Shown with a Lock from a device without the Fly login (the phone): the Mac ends the Sprites credentials. */
+export const SPRITES_MAC_HALF_TEXT = 'Sprites tokens end when your Mac next connects.';
+
 export function lockResultText(result: LockResult): string[] {
+  const lines = lockResultLines(result);
+  return result.macHalf === 'sprites' ? [...lines, SPRITES_MAC_HALF_TEXT] : lines;
+}
+
+function lockResultLines(result: LockResult): string[] {
   const exposed = 'Treat its keys as exposed: revoke them at each vendor first.';
   if (result.relayDisconnect && result.hostConfirmed) {
     return ['Relay disconnected your cloud host.', 'Your cloud host confirmed the lock: machines stopped, vault deleted.'];

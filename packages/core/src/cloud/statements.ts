@@ -33,6 +33,8 @@ export type LockConfirm = {
   upstreamRevocations: number;
   answering: false;
   time: number;
+  /** `sprites`: the stack's Sprites credentials end only on the Mac, with its Fly login (§21.22a). */
+  macHalf?: 'sprites';
 };
 
 export type HostStatementBody = LogAck | LockConfirm;

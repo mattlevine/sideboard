@@ -117,6 +117,24 @@ describe('FlyHttp against recorded Machines API responses', () => {
     await expect(fly.restartMachine('matt-host', 'm2', 9)).rejects.toThrow('has services');
   });
 
+  it('restarts a Sprites host that has exactly its one public route, keeping the route; any other service is still refused (review blocker 1)', async () => {
+    // What `fly machine update --port 443:8080/tcp:tls:http` leaves in the config (deploy's exposeRoute).
+    const route = [{ protocol: 'tcp', internal_port: 8080, ports: [{ port: 443, handlers: ['tls', 'http'] }], autostart: false, autostop: 'off' }];
+    const { seen, fetchImpl } = recorded({
+      'GET /v1/apps/matt-host/machines/m1': { body: { id: 'm1', config: { image: SPEC.image, services: route } } },
+      'POST /v1/apps/matt-host/machines/m1': { body: { id: 'm1', version: 'v2' } },
+      'GET /v1/apps/matt-host/machines/m3': { body: { id: 'm3', config: { image: SPEC.image, services: [{ ...route[0], ports: [...route[0]!.ports, { port: 80, handlers: ['http'] }] }] } } },
+      'GET /v1/apps/matt-host/machines/m4': { body: { id: 'm4', config: { image: SPEC.image, services: [...route, { protocol: 'tcp', internal_port: 8791, ports: [{ port: 8791 }] }] } } },
+    });
+    const fly = new FlyHttp('t', { fetchImpl });
+    // A Machines stack still refuses it.
+    await expect(fly.restartMachine('matt-host', 'm1', 9)).rejects.toThrow('has services');
+    expect(await fly.restartMachine('matt-host', 'm1', 9, undefined, { allowSpritesRoute: true })).toBe('v2');
+    expect((seen.find((r) => r.method === 'POST')!.body as { config: { services: unknown } }).config.services).toEqual(route);
+    await expect(fly.restartMachine('matt-host', 'm3', 9, undefined, { allowSpritesRoute: true })).rejects.toThrow('has services');
+    await expect(fly.restartMachine('matt-host', 'm4', 9, undefined, { allowSpritesRoute: true })).rejects.toThrow('has services');
+  });
+
   it('reads the identity key through the exec endpoint with `command`', async () => {
     const { seen, fetchImpl } = recorded({
       'POST /v1/apps/matt-host/machines/m1/exec': { body: { stdout: 'KEY\n', stderr: '', exit_code: 0, exit_signal: 0 } },

@@ -29,6 +29,8 @@ export type CloudCliDeps = {
   /** S2b: token mint, list and revoke through flyctl, and the workspace image for a release. */
   tokens?: FlyTokens;
   resolveWorkspaceImage?: (release: string) => Promise<string>;
+  /** Sprites (§21.3, cli/deploy-sprites.ts): the person's Fly login, the Sprites API and the workspace bundle. */
+  sprites?: import('./deploy-sprites.js').SpritesDeployDeps;
 };
 
 export const OWNER_SECRET_ENV = 'SIDEBOARD_CLOUD_OWNER_SECRET';
@@ -112,7 +114,8 @@ export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, o
   const have = want ? await deps.fly.getMachineEnv(app, machine.id) : {};
   const envDiffers = want !== null && Object.entries(want).some(([k, v]) => have[k] !== v);
   if (!opts.force && !envDiffers && target <= num(state.stack?.machineSecretsVersion)) return;
-  const version = await deps.fly.restartMachine(app, machine.id, target || undefined, envDiffers ? want! : undefined);
+  // A Sprites stack's host has its one public route (§21.4); a Machines stack's host has no service at all.
+  const version = await deps.fly.restartMachine(app, machine.id, target || undefined, envDiffers ? want! : undefined, { allowSpritesRoute: config.workspaces.provider === 'sprites' });
   await deps.fly.waitMachine(app, machine.id, 'started', 120, version);
   updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), machineSecretsVersion: target } }), deps.dir);
 }
@@ -153,6 +156,13 @@ export const isVaultKeyName = (name: string) => /^SIDEBOARD_CLOUD_VAULT_KEY(?:_\
 /** S2b, opt-in (`deploy --workspaces`): after approval, the workspaces app and its token. */
 async function maybeWorkspaces(deps: CloudCliDeps, config: StackConfig, wanted: boolean | undefined): Promise<void> {
   if (!wanted) return;
+  if (config.workspaces.provider === 'sprites') {
+    if (!deps.sprites) throw new Error('Cloud workspaces on Sprites need the Sprites setup on this Mac.');
+    if (!config.sprites.org) throw new Error('Set [sprites] org in stack.toml to your Sprites org slug (it is not the Fly org name).');
+    const { convergeSpritesWorkspaces } = await import('./deploy-sprites.js');
+    await convergeSpritesWorkspaces({ ...deps, sprites: deps.sprites }, config);
+    return;
+  }
   if (!deps.tokens || !deps.resolveWorkspaceImage) throw new Error('Cloud workspaces need flyctl on this Mac (fly tokens).');
   const { convergeWorkspaces } = await import('./workspaces.js');
   await convergeWorkspaces({ ...deps, tokens: deps.tokens, resolveWorkspaceImage: deps.resolveWorkspaceImage }, config);

@@ -47,8 +47,12 @@ export interface FlyApi {
    * Update the machine with its own config and `min_secrets_version`, which
    * restarts it with the current secrets (Fly does not push them to a running machine).
    */
-  /** Update the machine (POST …/machines/{id}); returns its new `version`, for `waitMachine`. */
-  restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>): Promise<string | undefined>;
+  /**
+   * Update the machine (POST …/machines/{id}); returns its new `version`, for `waitMachine`.
+   * A machine with any service is refused, except, with `allowSpritesRoute`, exactly the
+   * Sprites stack's one public route (`isSpritesRouteService`, §21.4).
+   */
+  restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>, opts?: { allowSpritesRoute?: boolean }): Promise<string | undefined>;
   /** The machine's env (no secrets live there): how a second Mac learns the relay device id. */
   getMachineEnv(app: string, id: string): Promise<Record<string, string>>;
   /** With `version`, waits for that machine version, not the one being replaced. */
@@ -67,4 +71,18 @@ export function hostAppName(stack: string): string {
 
 export function stackNetworkName(stack: string): string {
   return `${stack}-cloud`;
+}
+
+/**
+ * The one public route a Sprites stack's host has (§21.4): `fly machine update
+ * --port 443:8080/tcp:tls:http`, which is TCP 443 with TLS and HTTP handlers to
+ * 8080. Exactly that and nothing more: no other port, handler or service.
+ */
+export function isSpritesRouteService(services: unknown): boolean {
+  if (!Array.isArray(services) || services.length !== 1) return false;
+  const s = services[0] as { protocol?: unknown; internal_port?: unknown; ports?: unknown };
+  if (s.protocol !== 'tcp' || s.internal_port !== 8080 || !Array.isArray(s.ports) || s.ports.length !== 1) return false;
+  const p = s.ports[0] as { port?: unknown; start_port?: unknown; end_port?: unknown; handlers?: unknown };
+  if (p.port !== 443 || p.start_port !== undefined || p.end_port !== undefined || !Array.isArray(p.handlers)) return false;
+  return [...p.handlers].map(String).sort().join(',') === 'http,tls';
 }

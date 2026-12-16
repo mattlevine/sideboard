@@ -2,6 +2,8 @@ import {
   SPRITES_API,
   SPRITES_API_VERSION,
   SpritesApiError,
+  type Connection,
+  type CustomApiConnection,
   type ExecResult,
   type MintedToken,
   type NetworkRule,
@@ -11,6 +13,7 @@ import {
   type SpriteStatus,
   type TokenInfo,
   type TokenSpec,
+  type UsageRow,
 } from './sprites-api.js';
 
 /**
@@ -38,6 +41,7 @@ export function spriteFromRecord(r: Raw): Sprite {
     labels: Array.isArray(r.labels) ? r.labels.map(String) : [],
     config: { autoIdle: config.auto_idle as string | boolean | undefined, imageUrl: typeof config.image_url === 'string' ? config.image_url : undefined },
     spendLimitCents: typeof spend.amount_cents === 'number' ? spend.amount_cents : null,
+    url: { auth: String(((r.url_settings ?? {}) as Raw).auth ?? 'sprite'), privateAccess: String(((r.url_settings ?? {}) as Raw).private_access ?? 'admins') },
     createdAt: created,
     lastStartAt: lastStart && typeof lastStart.at_ms === 'number' ? lastStart.at_ms : null,
     lastRunningAt: lastRunning !== null && Number.isFinite(lastRunning) ? lastRunning : null,
@@ -83,7 +87,8 @@ export class SpritesHttp implements SpritesApi {
     private readonly opts: { timeoutMs?: number } = {},
   ) {}
 
-  private async call(method: string, path: string, body?: unknown, extra: { raw?: string; contentType?: string } = {}): Promise<{ status: number; text: string }> {
+  /** `timeoutMs` lengthens this request (a long exec); `capMs` shortens it (Lock's budget, review blocker 7). */
+  private async call(method: string, path: string, body?: unknown, extra: { raw?: string; contentType?: string; timeoutMs?: number; capMs?: number } = {}): Promise<{ status: number; text: string }> {
     const headers: Record<string, string> = { authorization: `Bearer ${this.token}`, 'sprites-api-version': SPRITES_API_VERSION };
     let payload: string | undefined;
     if (extra.raw !== undefined) {
@@ -93,14 +98,14 @@ export class SpritesHttp implements SpritesApi {
       payload = JSON.stringify(body);
       headers['content-type'] = 'application/json';
     }
-    const res = await fetch(`${this.base}${path}`, { method, headers, body: payload, signal: AbortSignal.timeout(this.opts.timeoutMs ?? 120_000) });
+    const res = await fetch(`${this.base}${path}`, { method, headers, body: payload, signal: AbortSignal.timeout(Math.max(1, Math.min(Math.max(this.opts.timeoutMs ?? 120_000, extra.timeoutMs ?? 0), extra.capMs ?? Infinity))) });
     const text = await res.text();
     if (res.status >= 400) throw errorOf(res.status, text);
     return { status: res.status, text };
   }
 
-  private async json(method: string, path: string, body?: unknown): Promise<Raw> {
-    const { text } = await this.call(method, path, body);
+  private async json(method: string, path: string, body?: unknown, extra: { capMs?: number } = {}): Promise<Raw> {
+    const { text } = await this.call(method, path, body, extra);
     return text ? (JSON.parse(text) as Raw) : {};
   }
 
@@ -115,9 +120,9 @@ export class SpritesHttp implements SpritesApi {
     return data.map(spriteFromRecord);
   }
 
-  async getSprite(name: string): Promise<Sprite | null> {
+  async getSprite(name: string, opts: { capMs?: number } = {}): Promise<Sprite | null> {
     try {
-      return spriteFromRecord(await this.json('GET', this.sprite(name)));
+      return spriteFromRecord(await this.json('GET', this.sprite(name), undefined, opts));
     } catch (err) {
       if (err instanceof SpritesApiError && err.status === 404) return null;
       throw err;
@@ -163,7 +168,8 @@ export class SpritesHttp implements SpritesApi {
   async exec(name: string, argv: string[], opts: { user?: string; timeoutMs?: number } = {}): Promise<ExecResult> {
     const body: Raw = { argv, timeout_ms: opts.timeoutMs ?? 60_000 };
     if (opts.user) body.user = opts.user;
-    const { status, text } = await this.call('POST', `${this.sprite(name)}/exec`, body);
+    // The request lives as long as the command may: the client's own 120 s cut a 10-minute template setup short (measured in phase 3).
+    const { status, text } = await this.call('POST', `${this.sprite(name)}/exec`, body, { timeoutMs: (opts.timeoutMs ?? 60_000) + 30_000 });
     const done = lines(text, status).find((l) => l.type === 'exec');
     if (!done) throw new SpritesApiError(502, 'exec_incomplete', 'the exec stream ended without a result');
     if (done.error !== undefined) throw errorOf(status, JSON.stringify({ error: done.error }));
@@ -183,8 +189,8 @@ export class SpritesHttp implements SpritesApi {
     await this.call('POST', `${this.sprite(name)}/policy/network`, { rules });
   }
 
-  async listCheckpoints(name: string): Promise<SpriteCheckpoint[]> {
-    const { text } = await this.call('GET', `${this.sprite(name)}/checkpoints`);
+  async listCheckpoints(name: string, opts: { capMs?: number } = {}): Promise<SpriteCheckpoint[]> {
+    const { text } = await this.call('GET', `${this.sprite(name)}/checkpoints`, undefined, opts);
     const r = JSON.parse(text || '[]') as unknown;
     const list = (Array.isArray(r) ? r : ((r as Raw).checkpoints ?? (r as Raw).data ?? [])) as Raw[];
     return list
@@ -201,8 +207,8 @@ export class SpritesHttp implements SpritesApi {
     return { id, createdAt: Date.now(), comment };
   }
 
-  async deleteCheckpoint(name: string, id: string): Promise<void> {
-    await this.call('DELETE', `${this.sprite(name)}/checkpoints/${encodeURIComponent(id)}`);
+  async deleteCheckpoint(name: string, id: string, opts: { capMs?: number } = {}): Promise<void> {
+    await this.call('DELETE', `${this.sprite(name)}/checkpoints/${encodeURIComponent(id)}`, undefined, opts);
   }
 
   async restoreCheckpoint(name: string, id: string): Promise<void> {
@@ -241,6 +247,67 @@ export class SpritesHttp implements SpritesApi {
       lastUsedAt: typeof t.last_used_at === 'string' ? t.last_used_at : null,
     }));
   }
+
+  async listConnections(): Promise<Connection[]> {
+    const r = await this.json('GET', '/v1/oauth/connections');
+    return ((r.connections ?? []) as Raw[]).map(connectionOf);
+  }
+
+  async createCustomApiConnection(c: CustomApiConnection): Promise<Connection> {
+    const body: Raw = { name: c.name, base_api_url: c.baseApiUrl, access_token: c.credential, access_policy: policyBody(c.accessPolicy) };
+    if (c.auth.method === 'header') Object.assign(body, { auth_method: 'header', auth_header_prefix: c.auth.prefix ?? 'Bearer' });
+    else Object.assign(body, { auth_method: 'custom_header', auth_custom_header_name: c.auth.header });
+    const r = await this.json('POST', '/v1/oauth/connections/custom_api', body);
+    return connectionOf((r.connection ?? r) as Raw);
+  }
+
+  /**
+   * Measured in phase 3: only `PUT /v1/oauth/connections/custom_api/{id}` replaces a custom API
+   * key; the generic `PUT /v1/oauth/connections/{id}` answers 200 and keeps the old one. Both need
+   * `access_policy` (400 without it), so the current one is sent back with the new token.
+   */
+  async replaceConnectionCredential(id: string, credential: string): Promise<void> {
+    const c = (await this.listConnections()).find((x) => x.id === id);
+    if (!c) throw new SpritesApiError(404, 'connection_not_found', 'no such connection');
+    await this.call('PUT', `/v1/oauth/connections/custom_api/${encodeURIComponent(id)}`, { access_token: credential, access_policy: policyBody(c.accessPolicy) });
+  }
+
+  async updateConnectionPolicy(id: string, accessPolicy: Connection['accessPolicy']): Promise<void> {
+    await this.call('PUT', `/v1/oauth/connections/${encodeURIComponent(id)}`, { access_policy: policyBody(accessPolicy) });
+  }
+
+  async deleteConnection(id: string): Promise<void> {
+    await this.call('DELETE', `/v1/oauth/connections/${encodeURIComponent(id)}`);
+  }
+
+  async usage(startIso: string): Promise<UsageRow[]> {
+    const r = await this.json('GET', `/v1/usage?start=${encodeURIComponent(startIso)}&group_by=sprite`);
+    return ((r.usage ?? []) as Raw[]).map((u) => ({
+      sprite: String(u.sprite_ref ?? '').split('/').pop() ?? '',
+      cpuSec: Number(u.cpu_time_sec ?? 0),
+      memoryByteSec: Number(u.reserved_memory_byte_sec ?? 0),
+      hotStorageByteSec: Number(u.hot_storage_byte_sec ?? 0),
+      writeRequests: Number(u.storage_write_requests ?? 0),
+      lastRecordedAt: typeof u.last_recorded_at === 'string' ? Date.parse(u.last_recorded_at) : null,
+    }));
+  }
+
+  async followChanges(name: string, onChange: (s: Sprite) => void, signal: AbortSignal): Promise<void> {
+    const res = await fetch(`${this.base}${this.sprite(name)}/changefeed`, { headers: { authorization: `Bearer ${this.token}`, 'sprites-api-version': SPRITES_API_VERSION }, signal });
+    if (res.status >= 400) throw errorOf(res.status, await res.text());
+    const decoder = new TextDecoder();
+    let buf = '';
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      buf += decoder.decode(chunk, { stream: true });
+      for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const ev = JSON.parse(line) as Raw;
+        if (ev.type === 'sprite' && ev.sprite && typeof ev.sprite === 'object') onChange(spriteFromRecord(ev.sprite as Raw));
+      }
+    }
+  }
 }
 
 /**
@@ -261,4 +328,30 @@ export async function mintOrgToken(flyToken: string, org: string, description: s
   const token = (JSON.parse(text) as { token?: unknown }).token;
   if (typeof token !== 'string' || !token.startsWith('fm2_')) throw new SpritesApiError(502, 'no_token', 'the org token mint returned no token');
   return token;
+}
+
+function policyBody(p: Connection['accessPolicy']): Raw {
+  const out: Raw = {};
+  if (p.namePrefix) out.name_prefix = p.namePrefix;
+  if (p.spriteLabels) out.sprite_labels = p.spriteLabels;
+  if (p.allowedEndpoints) out.allowed_endpoints = p.allowedEndpoints;
+  if (p.blockedEndpoints) out.blocked_endpoints = p.blockedEndpoints;
+  return out;
+}
+
+function connectionOf(c: Raw): Connection {
+  const policy = (c.access_policy ?? {}) as Raw;
+  const info = (c.provider_info ?? {}) as Raw;
+  return {
+    id: String(c.id ?? ''),
+    provider: String(c.provider ?? ''),
+    name: String(c.provider_account_name ?? c.name ?? ''),
+    baseApiUrl: typeof info.base_api_url === 'string' ? info.base_api_url : null,
+    accessPolicy: {
+      namePrefix: typeof policy.name_prefix === 'string' ? policy.name_prefix : undefined,
+      spriteLabels: Array.isArray(policy.sprite_labels) ? policy.sprite_labels.map(String) : undefined,
+      allowedEndpoints: Array.isArray(policy.allowed_endpoints) ? policy.allowed_endpoints.map(String) : undefined,
+      blockedEndpoints: Array.isArray(policy.blocked_endpoints) ? policy.blocked_endpoints.map(String) : undefined,
+    },
+  };
 }

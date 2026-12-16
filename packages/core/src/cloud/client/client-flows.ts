@@ -218,9 +218,9 @@ export async function lockCloud(client: CloudClient, opts: { hostWaitMs?: number
     // Not confirmed in time: reported as such.
   }
   const relayDisconnect = await client.forget(entry.id);
-  const confirmed = client.lockStatement as { kind?: string; lockIds?: string[] } | null;
+  const confirmed = client.lockStatement as { kind?: string; lockIds?: string[]; macHalf?: string } | null;
   const hostConfirmed = confirmed?.kind === 'lock-confirm' && Array.isArray(confirmed.lockIds) && confirmed.lockIds.includes(entry.id);
-  const result: LockResult = { relayDisconnect, hostConfirmed, elapsedMs: client.now() - started };
+  const result: LockResult = { relayDisconnect, hostConfirmed, elapsedMs: client.now() - started, ...(hostConfirmed && confirmed?.macHalf === 'sprites' ? { macHalf: 'sprites' as const } : {}) };
   client.state.localAudit.push({ time: client.now(), event: 'lock', data: { ...result, lockId: entry.id } });
   if (relayDisconnect) client.state.relayAcked = [...new Set([...client.state.relayAcked, entry.id])];
   return result;

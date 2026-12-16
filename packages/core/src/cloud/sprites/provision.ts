@@ -1,4 +1,4 @@
-import { forkTokenSpec, hostTokenSpec, templateName, usageTokenSpec } from './naming.js';
+import { forkTokenSpec, hostTokenSpec, projectLabel, projectTemplateName, templateName, usageTokenSpec } from './naming.js';
 import type { MintedToken, NetworkRule, SpritesApi } from './sprites-api.js';
 
 /**
@@ -21,7 +21,14 @@ export const TEMPLATE_IDLE = 'warm';
 
 export type Template = { name: string; checkpoint: string };
 
-export async function ensureTemplate(admin: SpritesApi, o: { stack: string; release: string; policy: NetworkRule[]; prepare?: (name: string) => Promise<void> }): Promise<Template> {
+/**
+ * While `prepare` runs: the OS package mirrors and nothing else, so the setup's
+ * `apt-get` works (review blocker 2: under the deny-all base it could not).
+ * Measured: the template setup's installs succeeded under this preset.
+ */
+export const TEMPLATE_SETUP_POLICY: NetworkRule[] = [{ include: 'os-packages' }, { action: 'deny', domain: '*' }];
+
+export async function ensureTemplate(admin: SpritesApi, o: { stack: string; release: string; policy: NetworkRule[]; setupPolicy?: NetworkRule[]; prepare?: (name: string) => Promise<void> }): Promise<Template> {
   const name = templateName(o.stack, o.release);
   const comment = `release ${o.release}`;
   const existing = await admin.getSprite(name);
@@ -32,8 +39,12 @@ export async function ensureTemplate(admin: SpritesApi, o: { stack: string; rele
     await admin.createSprite({ name, config: { autoIdle: TEMPLATE_IDLE } });
   }
   await admin.updateSprite(name, { config: { autoIdle: TEMPLATE_IDLE } });
+  if (o.prepare) {
+    await admin.setPolicy(name, o.setupPolicy ?? TEMPLATE_SETUP_POLICY);
+    await o.prepare(name);
+  }
+  // The base policy, before the checkpoint every workspace forks: the setup's package access is not inherited.
   await admin.setPolicy(name, o.policy);
-  await o.prepare?.(name);
   const cp = await admin.createCheckpoint(name, comment);
   await admin.stopSprite(name, { cold: true });
   return { name, checkpoint: cp.id };
@@ -41,8 +52,31 @@ export async function ensureTemplate(admin: SpritesApi, o: { stack: string; rele
 
 export type StackTokens = { fork: MintedToken; host: MintedToken; usage: MintedToken };
 
-export async function mintStackTokens(admin: SpritesApi, o: { stack: string; release: string; maxSprites: number }): Promise<StackTokens> {
-  const fork = await admin.mintToken(forkTokenSpec(o.stack, o.release, o.maxSprites));
+/**
+ * A project's template, for its connectors (§21.6): a fork of the release
+ * template that the org login labels `projectLabel`, checkpointed and stopped.
+ * Workspaces of that project fork it and inherit the label; a restricted token
+ * can neither set a label nor create under a name a connector covers (both
+ * measured), so this is how a label reaches only that project's Sprites.
+ */
+export async function ensureProjectTemplate(admin: SpritesApi, o: { stack: string; release: string; template: Template; project: string }): Promise<Template> {
+  const name = projectTemplateName(o.stack, o.release, o.project);
+  const label = projectLabel(o.stack, o.project);
+  const comment = `release ${o.release} project ${label}`;
+  if (await admin.getSprite(name)) {
+    const cp = (await admin.listCheckpoints(name)).find((c) => c.comment === comment);
+    if (cp) return { name, checkpoint: cp.id };
+  } else {
+    await admin.forkSprite(o.template.name, o.template.checkpoint, name);
+  }
+  await admin.updateSprite(name, { labels: [label] });
+  const cp = await admin.createCheckpoint(name, comment);
+  await admin.stopSprite(name, { cold: true });
+  return { name, checkpoint: cp.id };
+}
+
+export async function mintStackTokens(admin: SpritesApi, o: { stack: string; release: string; maxSprites: number; projectTemplates?: string[] }): Promise<StackTokens> {
+  const fork = await admin.mintToken(forkTokenSpec(o.stack, o.release, o.maxSprites, o.projectTemplates));
   const host = await admin.mintToken(hostTokenSpec(o.stack));
   const usage = await admin.mintToken(usageTokenSpec(o.stack));
   return { fork, host, usage };

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { defaultStackConfig, formatStackConfig, parseStackConfig } from '../stack-config.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
 import { rekeyHandler } from '../testing/sprites-guest.js';
 import { LABELS } from '../fly/fly-workspaces.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
 import { BOOT_TOKEN_PATH } from './boot-key.js';
-import { forkTokenSpec, hostTokenSpec, opSlug, parseWorkspaceSpriteName, projectPrefix, recoveryName, recoveryTokenSpec, STACK_TOKEN_TTL, templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
+import { assertStackName, forkTokenSpec, hostTokenSpec, opSlug, parseWorkspaceSpriteName, projectPrefix, recoveryName, recoveryTokenSpec, STACK_TOKEN_TTL, templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
 import { ensureTemplate, mintStackTokens } from './provision.js';
 import { SpritesApiError } from './sprites-api.js';
 import { SpritesHttp } from './sprites-http.js';
@@ -70,7 +71,26 @@ function createSpec(project: string, opId: string, workspaceId: string) {
   };
 }
 
+describe('the Sprites client (phase 3)', () => {
+  it('keeps an exec request open as long as the command may run, past the client’s default request timeout (a template setup was cut short)', async () => {
+    const server = await startFakeSprites();
+    servers.push(server);
+    const admin = new SpritesHttp(server.fake.orgToken(), server.url, { timeoutMs: 100 });
+    await admin.createSprite({ name: 'sbsp-x' });
+    server.fake.execLatencyMs = 400;
+    await expect(admin.exec('sbsp-x', ['true'], { user: 'root', timeoutMs: 1000 })).resolves.toMatchObject({ exitCode: expect.any(Number) });
+    await expect(admin.getSprite('sbsp-x')).resolves.toBeTruthy();
+  });
+});
+
 describe('Sprites names (§21.3)', () => {
+  it('no stack name may contain a segment Sideboard appends, so no stack’s prefix or label covers another’s (second review)', () => {
+    for (const bad of ['foo-ws', 'foo-ws-x', 'foo-p-1', 'foo-all', 'a-allison']) {
+      expect(() => assertStackName(bad)).toThrow(/Sideboard appends/);
+      expect(() => parseStackConfig(formatStackConfig({ ...defaultStackConfig({ name: 'okname', release: '0.9.1', org: 'o' }), name: bad }))).toThrow(/must not contain/);
+    }
+    for (const good of ['foo', 'sbsp-df307b', 'my-work']) expect(() => assertStackName(good)).not.toThrow();
+  });
   it('derive scope from the name: fixed lengths, so no workspace’s name is a prefix of another’s', () => {
     const a = workspaceSpriteName(STACK, '/repo/a', 'op-1');
     const b = workspaceSpriteName(STACK, '/repo/a', 'op-2');
@@ -225,14 +245,14 @@ describe('Sprites creates (§21.3)', () => {
 
 
 describe('serve --cloud on Sprites (§21.4)', () => {
-  it('takes the route only as wss://…/v1/ws, and treats both tokens as secrets (SP check S2-2, in-process half)', async () => {
+  it('takes the route only as wss://…/v1/ws, and treats the host, fork and usage tokens as secrets (SP check S2-2, in-process half)', async () => {
     const { parseSpritesEnv, SPRITES_SECRET_ENV } = await import('./serve-sprites.js');
     const base = { stack: STACK, release: RELEASE, templateCheckpoint: 'v1' };
     expect(() => parseSpritesEnv(JSON.stringify({ ...base, hostUrl: 'ws://sbsp-host.fly.dev/v1/ws' }))).toThrow(/wss/);
     expect(() => parseSpritesEnv(JSON.stringify({ ...base, hostUrl: 'wss://sbsp-host.fly.dev/v1/control' }))).toThrow(/wss/);
     const env = parseSpritesEnv(JSON.stringify({ ...base, hostUrl: 'wss://sbsp-host.fly.dev/v1/ws' }))!;
     expect(env.config).toMatchObject({ channelKeys: true, hostUrl: 'wss://sbsp-host.fly.dev/v1/ws', image: templateName(STACK, RELEASE) });
-    expect(SPRITES_SECRET_ENV).toEqual(['SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN']);
+    expect(SPRITES_SECRET_ENV).toEqual(['SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN']);
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(new URL('../host/serve-cloud.ts', import.meta.url), 'utf8')).toMatch(/SECRET_ENV = \[[^\]]*\.\.\.SPRITES_SECRET_ENV\]/);
   });

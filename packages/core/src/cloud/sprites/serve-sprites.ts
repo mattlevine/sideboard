@@ -4,6 +4,8 @@ import { WorkspacePoolManager, type PoolConfig, type PoolLimits } from '../host/
 import type { HostWorkspaces } from '../host/host-workspaces.js';
 import { PublicRoute, PUBLIC_ROUTE_PATH } from '../host/public-route.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
+import { ChangeWatcher } from './changefeed.js';
+import { applyConnectors, connectorLaunchEnv, type ConnectorKind, type ProjectConnector } from './connectors.js';
 import { assertStackName, templateName } from './naming.js';
 import { pinHooks } from './pin-hooks.js';
 import type { SpritesApi } from './sprites-api.js';
@@ -17,17 +19,20 @@ import { SpritesWorkspaceApi } from './sprites-workspaces.js';
  *
  *   SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN  the host token (`<stack>-ws-w-`), a Fly secret on the host app only
  *   SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN  the fork token (the release template only)
- *   SIDEBOARD_CLOUD_SPRITES             JSON, no secrets: stack, release, templateCheckpoint,
- *                                       hostUrl (`wss://<stack>-host.fly.dev/v1/ws`), limits
+ *   SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN the usage token (`usage.read`): the dollar budget
+ *   SIDEBOARD_CLOUD_SPRITES             JSON, no secrets: stack, release, templateCheckpoint, projectTemplates
+ *                                       (project → {name, checkpoint}: its labeled template, §21.6),
+ *                                       hostUrl (`wss://<stack>-host.fly.dev/v1/ws`), limits, and
+ *                                       connectors: project → [{kind, id}] (ids only; the keys stay at the gateway)
  *
  * The pool is the same one Machines use, over SpritesWorkspaceApi, with rows
  * bound to per-boot keys. The router keeps its TLS listener (loopback only
  * here) and the public route hands it the streams from the outer WebSocket.
  */
 
-export const SPRITES_SECRET_ENV = ['SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN'] as const;
+export const SPRITES_SECRET_ENV = ['SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN'] as const;
 
-export type SpritesEnv = { stack: string; release: string; templateCheckpoint: string; hostUrl: string; routePort: number; config: PoolConfig; limits: PoolLimits };
+export type SpritesEnv = { stack: string; release: string; templateCheckpoint: string; hostUrl: string; routePort: number; connectors: Record<string, ProjectConnector[]>; projectTemplates: Record<string, { name: string; checkpoint: string }>; config: PoolConfig; limits: PoolLimits };
 
 export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
   if (!raw?.trim()) return null;
@@ -43,8 +48,20 @@ export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
   const url = new URL(hostUrl);
   if (url.protocol !== 'wss:' || url.pathname !== PUBLIC_ROUTE_PATH) throw new Error(`SIDEBOARD_CLOUD_SPRITES hostUrl must be wss://…${PUBLIC_ROUTE_PATH}`);
   const l = v.limits ?? {};
+  const connectors: Record<string, ProjectConnector[]> = {};
+  for (const [project, list] of Object.entries((v.connectors ?? {}) as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    connectors[project] = list.filter((c): c is ProjectConnector => !!c && typeof c === 'object' && ['anthropic', 'openai'].includes((c as { kind?: string }).kind as ConnectorKind) && /^[A-Za-z0-9_-]{1,64}$/.test(String((c as { id?: string }).id)));
+  }
+  // project → its labeled template (§21.6): names only under this release's template, checkpoints as `deploy` recorded them.
+  const projectTemplates: SpritesEnv['projectTemplates'] = {};
+  for (const [project, t] of Object.entries((v.projectTemplates ?? {}) as Record<string, { name?: unknown; checkpoint?: unknown }>)) {
+    if (typeof t?.name === 'string' && t.name.startsWith(`${templateName(stack, release)}-`) && typeof t.checkpoint === 'string' && t.checkpoint) projectTemplates[project] = { name: t.name, checkpoint: t.checkpoint };
+  }
   return {
     stack,
+    connectors,
+    projectTemplates,
     release,
     templateCheckpoint,
     hostUrl,
@@ -63,6 +80,7 @@ export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
       egressAllow: Array.isArray(v.egressAllow) ? v.egressAllow.filter((h): h is string => typeof h === 'string') : [],
       preview: true,
       channelKeys: true,
+      connectors: Object.fromEntries(Object.entries(connectors).map(([p, list]) => [p, connectorLaunchEnv(list).gateway])),
     },
     limits: {
       maxRunning: int(l.maxRunning, 1, 10) ?? 3,
@@ -70,30 +88,53 @@ export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
       sizes: ['large'],
       maxMachineHours: int(l.maxMachineHours, 1, 5000) ?? 300,
       maxCreatesPerHour: int(l.maxCreatesPerHour, 1, 60) ?? 6,
+      maxMonthlyCents: int(l.maxMonthlyCents, 100, 10_000_000) ?? 3000,
     },
   };
 }
 
-export type SpritesServe = { pool: WorkspacePoolManager; route: PublicRoute };
+export type SpritesServe = { pool: WorkspacePoolManager; route: PublicRoute; watcher: ChangeWatcher };
 
 export function startSpritesPool(
   host: CloudHost,
   workspaces: HostWorkspaces,
   env: SpritesEnv,
-  tokens: { host: string; fork: string },
+  tokens: { host: string; fork: string; usage?: string },
   log: (line: string) => void,
   opts: { api?: (token: string) => SpritesApi; routerPort?: number } = {},
 ): SpritesServe {
   const api = opts.api ?? ((t: string) => new SpritesHttp(t));
+  const hooks = pinHooks({ machines: host.machines, router: host.router, audit: (event, data) => host.audit(event, data) });
+  const hostApi = api(tokens.host);
   const compute = new SpritesWorkspaceApi({
     stack: env.stack,
     release: env.release,
     templateCheckpoint: env.templateCheckpoint,
-    host: api(tokens.host),
+    projectTemplates: env.projectTemplates,
+    host: hostApi,
     fork: api(tokens.fork),
+    ...(tokens.usage ? { usage: api(tokens.usage) } : {}),
     meta: new SpritesMetaStore(join(host.store.dir, 'sprites')),
-    hooks: pinHooks({ machines: host.machines, router: host.router, audit: (event, data) => host.audit(event, data) }),
+    hooks,
+    // Preview (§1, §7): every launch carries raw credentials, so every workspace is tainted.
+    tainted: () => true,
   });
+  // API keys as Connectors (§21.6): those kinds' raw values never reach the workspace.
+  const release = host.launchEnvProvider;
+  if (release) {
+    host.launchEnvProvider = async (machine, req, launchId) => {
+      const r = await release(machine, req, launchId);
+      if ('refused' in r) return r;
+      const list = env.connectors[machine.project] ?? [];
+      return list.length ? { ...r, ...applyConnectors(r, list) } : r;
+    };
+  }
+  // Stops the host did not make (idle, a spend limit, the self-stop, a suspend) forget the pin too (§21.3).
+  const watcher = new ChangeWatcher({ api: hostApi, stack: env.stack, onStopped: (sprite, status) => hooks.onInvalidate(sprite, null, `changefeed ${status}`) });
+  const sync = () => void watcher.sync().catch(() => {});
+  sync();
+  setInterval(sync, 60_000).unref?.();
+  host.spritesStack = true;
   const pool = new WorkspacePoolManager(host, workspaces, compute, env.config, env.limits);
   pool.start();
   const route = new PublicRoute({ accept: (s) => host.router.acceptStream(s), audit: (event, data) => host.audit(event, data) });
@@ -102,5 +143,5 @@ export function startSpritesPool(
     () => route.listen({ port: env.routePort }).then(({ port }) => log(`workspace route on :${port}${PUBLIC_ROUTE_PATH}`)),
     (err: unknown) => log(`workspace router did not start: ${err instanceof Error ? err.message : String(err)}`),
   );
-  return { pool, route };
+  return { pool, route, watcher };
 }

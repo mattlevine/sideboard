@@ -3,8 +3,10 @@ import type { FlyMachine, FlyMachineState, FlyVolume } from '../fly/fly-api.js';
 import { LABELS, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
 import { parseRekey, REKEY_COMMAND, SPRITE_BOOT_DIR, type BootPin } from './boot-key.js';
+import { stackCents, USAGE_STALE_MS } from './cost.js';
 import { workspacePolicy } from './egress.js';
-import { templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
+import { deleteCheckpointsWhileRunning } from './lock-order.js';
+import { stackPrefix, templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
 import { isNotFound, type Sprite, type SpritesApi } from './sprites-api.js';
 import type { SpritesMetaStore } from './sprites-meta.js';
 
@@ -48,12 +50,22 @@ export type SpritesComputeOptions = {
   templateCheckpoint: string;
   /** Host token: `<stack>-ws-w-` (naming.ts hostTokenSpec). */
   host: SpritesApi;
+  /** Project templates (labeled for the project's connectors, §21.6), by project: its workspaces fork these instead. */
+  projectTemplates?: Record<string, { name: string; checkpoint: string }>;
   /** Fork token: fork the template, create under `<stack>-ws-` (forkTokenSpec). */
   fork: SpritesApi;
   meta: SpritesMetaStore;
   hooks: SpritesHooks;
   /** The keep-awake hold each start and lease renewal asks for. */
   holdMs?: number;
+  /** Usage token (`usage.read`): the dollar budget (§21.9). */
+  usage?: SpritesApi;
+  /**
+   * Preview: every workspace is tainted (§7), so each stop first deletes its
+   * checkpoints, one at a time, within `checkpointBudgetMs` (Lock's order, §21.3).
+   */
+  tainted?: (sprite: string) => boolean;
+  checkpointBudgetMs?: number;
   now?: () => number;
   pollMs?: number;
 };
@@ -126,7 +138,8 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
     if (!project || !op) throw new Error('a Sprite workspace needs its project and create op');
     const name = workspaceSpriteName(this.o.stack, project, op);
     const existing = await this.o.host.getSprite(name);
-    if (!existing) await this.o.fork.forkSprite(this.template, this.o.templateCheckpoint, name);
+    const tpl = this.o.projectTemplates?.[project];
+    if (!existing) await this.o.fork.forkSprite(tpl?.name ?? this.template, tpl?.checkpoint ?? this.o.templateCheckpoint, name);
     this.o.meta.put(name, spec.metadata, spec.volumeId);
     if (!existing) this.o.meta.event(name, { type: 'launch', status: 'created', timestamp: this.now() });
     await this.writeBootFiles(name, spec.files);
@@ -179,15 +192,44 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
     this.o.hooks.onBoot(id, this.ws(id), pin);
   }
 
-  /** The lease tick: renew the platform's hold with the lease (§21.9). */
+  /**
+   * The lease tick: renew the platform's hold with the lease (§21.9). Only for a
+   * running Sprite: `keepAwake` starts a stopped one (measured), so a host that
+   * thaws with a stale view must not restart a workspace that stopped itself
+   * when its lease ran out (S2-27; review blocker 10).
+   */
   async renewHold(_app: string, id: string, ms: number): Promise<void> {
+    if ((await this.o.host.getSprite(id))?.status !== 'running') return;
     await this.o.host.keepAwake(id, ms);
   }
 
   async stopMachine(_app: string, id: string): Promise<void> {
     this.o.hooks.onInvalidate(id, this.ws(id), 'stop');
+    await this.deleteCheckpointsWhileRunning(id);
     await this.o.host.stopSprite(id, { cold: true });
     this.o.meta.event(id, { type: 'exit', status: 'stopped', timestamp: this.now() });
+  }
+
+  /** Lock's order (lock-order.ts): bounded checkpoint deletes while running, then the cold stop. */
+  private async deleteCheckpointsWhileRunning(id: string): Promise<void> {
+    if (!(this.o.tainted?.(id) ?? true)) return;
+    await deleteCheckpointsWhileRunning(this.o.host, id, this.o.checkpointBudgetMs ?? 15_000);
+  }
+
+  /** This stack's spend this month, from the usage token; stale or missing usage throws (the meter then renews no lease). */
+  async monthCents(_app: string, sinceMs: number): Promise<number> {
+    if (!this.o.usage) throw new Error('no usage token');
+    const rows = await this.o.usage.usage(new Date(sinceMs).toISOString());
+    const prefix = stackPrefix(this.o.stack);
+    const running = (await this.o.host.listSprites()).filter((s) => this.owned(s.name) && s.status === 'running');
+    for (const s of running) {
+      // A Sprite started (or made) within the window has no fresh row yet (platform lag): its unrecorded spend is at
+      // most that window's, so it does not fail the reading. Failing it held a budget stop back past §21.13's minute.
+      if (this.now() - Math.max(s.lastStartAt ?? 0, s.createdAt ?? 0) < USAGE_STALE_MS) continue;
+      const row = rows.find((r) => r.sprite === s.name);
+      if (!row?.lastRecordedAt || this.now() - row.lastRecordedAt > USAGE_STALE_MS) throw new Error(`usage for ${s.name} is stale`);
+    }
+    return stackCents(rows, prefix);
   }
 
   async destroyMachine(_app: string, id: string): Promise<void> {
