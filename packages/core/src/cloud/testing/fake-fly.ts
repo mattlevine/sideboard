@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FlyHttpError } from '../fly/fly-http.js';
 import type { FlyApi, FlyExecResult, FlyMachine, FlyMachineSpec, FlyMachineState, FlyVolume } from '../fly/fly-api.js';
-import type { FlySnapshot, MachineEvent, WorkspaceFlyApi, WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
+import { FLY_EVENTS_LIMIT, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 
 /**
  * A fake Fly for the S1c checks: it keeps apps, secrets (names and values),
@@ -50,8 +50,14 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
   createTimesOut: { created: boolean } | null = null;
   /** Tests: machines Fly holds in `starting`. */
   readonly holdStarting = new Set<string>();
+  /** Tests: an events read for this machine is answered as of the call, but only once this settles (a slow response). */
+  readonly holdEvents = new Map<string, Promise<void>>();
   /** Tests: machines whose event history is hidden (null) or has a gap. */
   readonly hideEvents = new Set<string>();
+  /** Tests: a start request reaches Fly only once this settles (Lock can list the machines meanwhile). */
+  readonly holdStart = new Map<string, Promise<void>>();
+  /** Tests: a stopped machine stays `stopping` this long, refusing a start (412) as Fly does. */
+  stopDelayMs = 0;
   /** Tests: every workspace machine create takes this long (concurrent creates overlap). */
   createDelayMs = 0;
 
@@ -143,12 +149,16 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
     this.guard('getMachine', app, { id });
     const m = this.app(app).machines.find((x) => x.id === id);
     if (!m) return null;
-    return { id: m.id, state: m.state, image: m.image, region: m.region, metadata: { ...(this.metadataOf.get(id) ?? m.metadata) } };
+    return { id: m.id, state: m.state, image: m.image, region: m.region, metadata: { ...(this.metadataOf.get(id) ?? m.metadata) }, version: `v${id}` };
   }
 
   async startMachine(app: string, id: string): Promise<void> {
     this.guard('startMachine', app, { id });
+    // Tests: the start request is in flight; Fly acts on it only once this settles.
+    await this.holdStart.get(id);
     const m = this.wsMachine(app, id);
+    // As Fly does mid-transition: a machine still stopping cannot be started yet.
+    if (m.state === 'stopping') throw new FlyHttpError(412, 'Fly POST start: 412 failed_precondition: machine is stopping');
     if (m.state !== 'started') await this.bootWs(app, id);
     if (this.startTimesOut.delete(id)) throw new FlyHttpError(504, 'Fly POST start: 504 timeout');
   }
@@ -156,8 +166,18 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
   async stopMachine(app: string, id: string): Promise<void> {
     this.guard('stopMachine', app, { id });
     const m = this.wsMachine(app, id);
-    if (m.state === 'stopped') return;
+    if (m.state === 'stopped' || m.state === 'stopping') return;
     await this.hooks.stopWorkspace?.(app, { id: m.id, state: m.state, image: m.image, region: m.region, metadata: m.metadata });
+    if (this.stopDelayMs > 0) {
+      // Fly answers the stop at once; the machine is `stopping` until its exit lands.
+      m.state = 'stopping';
+      setTimeout(() => {
+        if (m.state !== 'stopping') return;
+        m.state = 'stopped';
+        this.event(id, 'stopped');
+      }, this.stopDelayMs).unref?.();
+      return;
+    }
     m.state = 'stopped';
     this.event(id, 'stopped');
   }
@@ -187,11 +207,15 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
     a.machines = a.machines.filter((x) => x.id !== id);
   }
 
-  async machineEvents(app: string, id: string): Promise<MachineEvent[]> {
-    this.guard('machineEvents', app, { id });
+  async machineEvents(app: string, id: string, limit: number): Promise<MachineEvent[]> {
+    this.guard('machineEvents', app, { id, limit });
+    // As Fly answers (fixture, 2026-12-15): any other limit is a 400.
+    if (!Number.isInteger(limit) || limit <= 0 || limit > FLY_EVENTS_LIMIT) throw new FlyHttpError(400, `Fly: Limit: value must be inside range (0, ${FLY_EVENTS_LIMIT}]`);
     if (this.hideEvents.has(id)) throw new FlyHttpError(404, 'Fly: no events');
-    // Fly returns newest first.
-    return [...(this.events.get(id) ?? [])].reverse();
+    // Fly returns the newest `limit`, newest first.
+    const answer = [...(this.events.get(id) ?? [])].reverse().slice(0, limit);
+    await this.holdEvents.get(id);
+    return answer;
   }
 
   async replaceMachineFiles(app: string, id: string, files: WorkspaceMachineSpec['files']): Promise<void> {

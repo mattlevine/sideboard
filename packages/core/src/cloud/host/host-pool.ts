@@ -2,12 +2,14 @@ import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
 import { ledgerFind } from '../host-ledger.js';
 import type { FlyMachineState } from '../fly/fly-api.js';
-import { isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
+import { FlyHttpError } from '../fly/fly-http.js';
+import { FLY_EVENTS_LIMIT, isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
 import { createOnce, type CreateResult } from './pool-create.js';
+import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
-import { acknowledgeArchive, destroyWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
-import { historyContinuous, isStopEvent, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
+import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
+import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
 import { raiseCard, resolveCard } from './host-journal-ops.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -58,7 +60,7 @@ type Reservation = PersistedReservation;
 const HOUR = 60 * 60 * 1000;
 const RUNNING: FlyMachineState[] = ['started', 'starting'];
 
-function monthStart(now: number): number {
+export function monthStart(now: number): number {
   const d = new Date(now);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
 }
@@ -66,11 +68,14 @@ function monthStart(now: number): number {
 export { startedMs };
 
 export class WorkspacePoolManager {
-  private readonly reservations = new Map<string, Reservation>();
-  private readonly states = new Map<string, FlyMachineState>();
+  readonly reservations = new Map<string, Reservation>();
+  readonly states = new MachineStates();
+  /** Bumped by `stopAll` (Lock, the budget), and per project by a revoke: a wake begun before either does not start (pool-start.ts). */
+  stopEpoch = 0;
+  readonly revokes = new Map<string, number>();
   private readonly usageMs = new Map<string, number>();
   private unreconciled = new Set<string>();
-  private budgetStopped: number | null = null;
+  budgetStopped: number | null = null;
   private warned80: number | null = null;
   private tick: NodeJS.Timeout | null = null;
   /** False until a Fly read and a metering pass have reconciled this pool after its start (§2.4): nothing is admitted, no lease renewed. */
@@ -96,6 +101,7 @@ export class WorkspacePoolManager {
     for (const r of saved.reservations) this.reservations.set(r.key, { ...r, unknown: true });
     workspaces.deps.wake = (id) => this.wake(id);
     workspaces.deps.stopAll = (reason) => this.stopAll(reason);
+    workspaces.deps.revoked = (projects) => projects.forEach((p) => this.revokes.set(p, (this.revokes.get(p) ?? 0) + 1));
     workspaces.deps.mayRenewLease = (machineId) => this.mayRenewLease(machineId);
     workspaces.deps.recordTaintMetadata = (row) => this.recordTaintMetadata(row);
     workspaces.hostOps = (kind, op, ctx) => this.hostOp(kind, op, ctx);
@@ -132,6 +138,15 @@ export class WorkspacePoolManager {
 
   readonly noteState = (machineId: string, state: FlyMachineState): void => void this.states.set(machineId, state);
 
+  /** Destroy a machine; once Fly confirms it is gone (or was), it leaves `max_running`. A failed destroy stays counted: it may still run. */
+  async destroyMachine(machineId: string): Promise<void> {
+    await this.fly.destroyMachine(this.config.app, machineId).catch((err: unknown) => {
+      if (!(err instanceof FlyHttpError && err.status === 404)) throw err;
+    });
+    this.states.destroyed(machineId);
+    this.release(machineId);
+  }
+
   close(): void {
     if (this.tick) clearInterval(this.tick);
     this.stateFile.closed = true;
@@ -155,7 +170,7 @@ export class WorkspacePoolManager {
   }
 
   /** One synchronous step: decide, and reserve. Nothing awaits between the count and the reservation. */
-  private admitStart(row: WorkspaceRow): { ok: true } | { ok: false; reason: string } {
+  admitStart(row: WorkspaceRow): { ok: true } | { ok: false; reason: string } {
     const machineId = row.machineId!;
     if (this.host.locked) return { ok: false, reason: 'locked' };
     if (!this.ready) return { ok: false, reason: 'your cloud host is reconciling with Fly; try again in a moment' };
@@ -229,29 +244,11 @@ export class WorkspacePoolManager {
 
   // ── Wake and stop (§7) ───────────────────────────────────────────────────
 
-  async wake(workspaceId: string): Promise<boolean> {
-    const row = this.host.machines.byWorkspace(workspaceId);
-    if (!row?.machineId || row.state === 'archived' || row.state === 'quarantined') return false;
-    if (this.host.router.control(row.machineId) && this.states.get(row.machineId) !== 'stopped') return true;
-    const admitted = this.admitStart(row);
-    if (!admitted.ok) return false;
-    try {
-      await this.fly.startMachine(this.config.app, row.machineId);
-      this.states.set(row.machineId, 'starting');
-      await this.fly.waitMachine(this.config.app, row.machineId, 'started', this.opts.startTimeoutS ?? 60);
-    } catch (err) {
-      // Ambiguous: the reservation stays until a read shows the machine's state.
-      const r = this.reservations.get(row.machineId);
-      if (r) r.unknown = true;
-      this.host.audit('start-unknown', { workspace: workspaceId, machine: row.machineId, error: (err as Error).message.slice(0, 120) });
-      return false;
-    }
-    this.states.set(row.machineId, 'started');
-    this.release(row.machineId);
-    this.host.machines.update(workspaceId, { state: 'starting' });
-    this.host.audit('machine-started', { workspace: workspaceId, machine: row.machineId });
-    return this.workspaces.waitReady(workspaceId, this.opts.readyTimeoutMs ?? 60_000);
+  /** Start a stopped machine (pool-start.ts): admitted, gated again before every start, and stopped again if Lock raced it. */
+  wake(workspaceId: string): Promise<boolean> {
+    return wakeOf(this, workspaceId);
   }
+
 
   async stop(workspaceId: string, reason: string, mode: 'stop' | 'suspend' = 'stop'): Promise<boolean> {
     // §2.5 condition 3 and §7: never suspend in preview, and never a tainted volume.
@@ -274,6 +271,7 @@ export class WorkspacePoolManager {
 
   /** Lock and the budget: every running machine, at once. Returns how many were stopped. */
   async stopAll(reason: string): Promise<number> {
+    this.stopEpoch++; // before the list: a wake waiting now never starts, and one that raced in stops itself
     const machines = await this.fly.listMachines(this.config.app).catch(() => []);
     const running = machines.filter((m) => RUNNING.includes(m.state) && m.metadata[LABELS.stack] === this.config.stack);
     const stopped: string[] = [];
@@ -381,24 +379,26 @@ export class WorkspacePoolManager {
       }
       let events: MachineEvent[];
       try {
-        events = await this.fly.machineEvents(this.config.app, row.machineId);
+        events = await this.fly.machineEvents(this.config.app, row.machineId, FLY_EVENTS_LIMIT);
       } catch {
         unreconciled.add(row.machineId);
         continue;
       }
-      const ms = startedMs(events, since, now);
-      if (ms === null || !historyContinuous(events, cp)) {
+      const ms = meteredMs(events, cp, since, now);
+      if (ms === null) {
         unreconciled.add(row.machineId);
         continue;
       }
       this.usageMs.set(row.machineId, ms);
       // Fly's newest event is the machine's state, unless an admitted start is still in flight.
-      const latest = [...events].sort((a, b) => b.timestamp - a.timestamp)[0];
+      const ordered = orderEvents(events);
+      const latest = ordered.at(-1);
       if (latest && !this.reservations.has(row.machineId)) this.states.set(row.machineId, latest.status as FlyMachineState);
       // One checkpoint per finished run: its last stop, and the month's started time up to it.
-      const lastStop = events.filter(isStopEvent).sort((a, b) => b.timestamp - a.timestamp)[0];
+      const lastStop = ordered[lastIndex(ordered, isStopEvent)];
       if (lastStop && (!cp || lastStop.timestamp > cp.at)) {
-        this.host.appendLedger('usage', { m: row.machineId, at: lastStop.timestamp, ms: Math.round(startedMs(events, monthStart(lastStop.timestamp), lastStop.timestamp) ?? 0), month: monthStart(lastStop.timestamp) });
+        const month = monthStart(lastStop.timestamp);
+        this.host.appendLedger('usage', { m: row.machineId, at: lastStop.timestamp, ms: Math.round(meteredMs(events, cp, month, lastStop.timestamp) ?? 0), month });
       }
     }
     // The month turned: one roll-up of the month before, from its checkpoints.
@@ -472,20 +472,9 @@ export class WorkspacePoolManager {
     return attempt;
   }
 
-  /**
-   * Preview recovery (§7, S2 check 13): the machine or its volume is gone.
-   * A new volume and machine re-clone the pushed branch; the old volume is
-   * never snapshotted, so nothing else of it can come back.
-   */
-  async recreate(workspaceId: string): Promise<{ workspaceId: string; machineId: string } | null> {
-    const row = this.host.machines.byWorkspace(workspaceId);
-    if (!row) return null;
-    if (row.machineId) await this.fly.destroyMachine(this.config.app, row.machineId).catch(() => {});
-    if (row.volumeId) await this.fly.destroyVolume(this.config.app, row.volumeId).catch(() => {});
-    this.host.machines.remove(workspaceId);
-    this.host.audit('workspace-recreating', { workspace: workspaceId, oldMachine: row.machineId, oldVolume: row.volumeId });
-    const done = await this.create(`re_${toB64url(randomBytes(16))}`.slice(0, 22), { project: row.project, repo: row.repo, branch: row.branch, title: row.title, harness: 'claude' });
-    return done.state === 'applied' ? { workspaceId: String(done.outcome.workspaceId), machineId: String(done.outcome.machineId) } : null;
+  /** Preview recovery (§7, S2 check 13): a new volume and machine re-clone the pushed branch (pool-archive.ts). */
+  recreate(workspaceId: string): Promise<{ workspaceId: string; machineId: string } | null> {
+    return recreateWorkspaceOf(this, workspaceId);
   }
 
   /** Archive's teardown, only after a device durably kept the chat record (§18.5, T12j). */

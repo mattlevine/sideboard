@@ -21,6 +21,17 @@ import { ROUTER_PORT } from './wire.js';
  * Input: loopback and replies only. A workspace accepts no connection on
  * the private network, so a neighbour that flushed its own rules still
  * cannot reach it (T2b).
+ *
+ * IPv6 neighbor discovery, both ways, and nothing else of ICMPv6: Fly's 6PN
+ * is IPv6, and without ND the neighbor cache expires about two minutes after
+ * boot and the machine loses its private network (§16, "S2 on the Fly
+ * fixture"). Only router solicitation and advertisement and neighbor
+ * solicitation and advertisement (types 133–136), each with hop limit 255,
+ * which RFC 4861 §6.1, §7.1 requires and which no routed packet can carry,
+ * so each one is from or to this link. Router advertisements also need a
+ * link-local source (RFC 4861 §6.1.2), and what goes out goes only to
+ * link-local or link-scope multicast addresses (`fe80::/10`, `ff02::/16`).
+ * Redirects (137), echo and every other type stay dropped.
  */
 
 export type FirewallSpec = {
@@ -36,6 +47,17 @@ export type FirewallSpec = {
 
 const V4_PRIVATE = '{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 }';
 const V6_PRIVATE = '{ ::/128, ::1/128, ::ffff:0:0/96, 64:ff9b::/96, fc00::/7, fe80::/10, ff00::/8 }';
+
+/**
+ * Neighbor discovery in (RA, NS, NA) and out (RS, NS, NA), link-scoped by hop limit 255. An RA must come from
+ * a link-local router. Out, only to link-local and link-scope multicast addresses: solicited-node and
+ * all-routers multicast, and unicast probes and answers to a link-local neighbor (Fly's router is `fe80::1`).
+ */
+export const ND_IN = [
+  '    ip6 saddr fe80::/10 ip6 hoplimit 255 icmpv6 type nd-router-advert accept',
+  '    ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept',
+];
+export const ND_OUT = ['    ip6 daddr { fe80::/10, ff02::/16 } ip6 hoplimit 255 icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept'];
 
 function family(addr: string): 'ip' | 'ip6' {
   return addr.includes(':') ? 'ip6' : 'ip';
@@ -54,6 +76,7 @@ export function workspaceRuleset(spec: FirewallSpec): string {
     '    type filter hook input priority 0; policy drop;',
     '    iif "lo" accept',
     '    ct state established,related accept',
+    ...ND_IN,
     '    limit rate 5/second log prefix "sb-in-drop " drop',
     '  }',
     '  chain forward {',
@@ -62,6 +85,7 @@ export function workspaceRuleset(spec: FirewallSpec): string {
     '  chain output {',
     '    type filter hook output priority 0; policy drop;',
     '    ct state established,related accept',
+    ...ND_OUT,
     // agent: the stub and the proxy, and loopback among its own processes.
     `    meta skuid ${agent} ip daddr ${STUB_V4} udp dport 53 accept`,
     `    meta skuid ${agent} ip daddr ${STUB_V4} tcp dport 53 accept`,

@@ -36,12 +36,11 @@ export type WorkspaceDeps = {
   mayRenewLease?: (machineId: string) => boolean;
   /** S2b: start a stopped machine so an operation can reach it; resolves when its host is ready, or false. */
   wake?: (workspaceId: string) => Promise<boolean>;
-  /** S2b: stop every machine (Lock, budget). Returns how many were stopped. */
-  stopAll?: (reason: string) => Promise<number>;
+  stopAll?: (reason: string) => Promise<number>; // S2b: stop every machine (Lock, budget); how many were stopped
+  revoked?: (projects: string[]) => void; // S2b: a revoke reached these projects ('' is all); a wake begun before it does not start
   /** S2d: the chat records a device keeps before an archive deletes anything (pool-archive.ts). */
   serveArchive?: (workspaceId: string, offset: number) => Promise<Record<string, unknown>>;
-  /** Tests: the preview switch. Default true (§1: preview releases only cloud-only keys). */
-  preview?: boolean;
+  preview?: boolean; // tests: the preview switch, default true (§1: preview releases only cloud-only keys)
   forwardTimeoutMs?: number;
   admitting?: () => boolean; // S2d: false while the pool is held (reconciling, adoption pending); then only Stop is forwarded
 };
@@ -459,10 +458,11 @@ export class HostWorkspaces {
 
   // ── Revoke and Lock reach running machines (§6.3, §2.7) ──────────────────
 
-  /** A revoked env value: its project's launches end and their processes are killed; the next launch lacks it. */
+  /** A revoked env value: its project's launches end and their processes are killed; the next launch lacks it (and a pending wake does not start). */
   onRevoked(items: { project: string; name: string }[]): void {
     this.revokeEpoch++;
     const projects = new Set(items.map((i) => i.project));
+    this.deps.revoked?.([...projects]);
     const all = projects.has('');
     for (const row of this.host.machines.all()) {
       if (!row.machineId || (!all && !projects.has(row.project))) continue;

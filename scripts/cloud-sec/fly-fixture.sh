@@ -8,11 +8,6 @@
 #   bash scripts/cloud-sec/fly-fixture.sh down   # destroy it, print the cost, verify the org is empty
 #   bash scripts/cloud-sec/fly-fixture.sh all    # up, run, and always down (trap)
 #
-# FLY_FIXTURE_STANDINS=1 turns on test-time stand-ins for the failures this fixture found
-# (docs/system/self-hosted-cloud.md §16, "S2 on the Fly fixture"), so the other checks can be
-# evaluated past them: an IPv6 neighbor-discovery allowance on each workspace (runner), machine
-# events read 50 at a time, and one more running slot (fixture host). Never the product; results record it.
-#
 # The stack, in a dedicated org (FLY_FIXTURE_ORG, default sideboard-cloud-fixture). An org that
 # holds other apps (`personal`) only with FLY_FIXTURE_SHARED_ORG=1: the fixture then touches
 # only its own `sbfx-` apps, as it always does, and every token it holds is a per-app deploy token.
@@ -117,8 +112,7 @@ up() {
 
   say "fixture host (shared-cpu-1x, 512 MB, no IPs, no services)"
   flyq machine run "$host_image" -a "$host" --name fixture-host --region "$REGION" --vm-size shared-cpu-1x --vm-memory 512 --restart no \
-    --env "FIXTURE_STACK=$stack" --env "FIXTURE_WS_IMAGE=$ws_image" --env "FIXTURE_REGION=$REGION" \
-    --env "FIXTURE_STANDINS=${FLY_FIXTURE_STANDINS:-0}" --detach > /dev/null
+    --env "FIXTURE_STACK=$stack" --env "FIXTURE_WS_IMAGE=$ws_image" --env "FIXTURE_REGION=$REGION" --detach > /dev/null
   say "probe (shared-cpu-1x, 256 MB, default network)"
   flyq machine run "$NODE_IMAGE" sleep 10800 -a "$probe" --name probe --region "$REGION" --vm-size shared-cpu-1x --vm-memory 256 --restart no --detach > /dev/null
   state_set hostMachine "$(flyq machines list -a "$host" --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[0].id))')"

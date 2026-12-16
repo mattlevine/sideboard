@@ -69,24 +69,11 @@ function asUser(user, script) {
 }
 const sh = (app, m, user, script, timeout) => exec(app, m, asUser(user, script), timeout);
 
-// FLY_FIXTURE_STANDINS=1 (test-time, never the product): the ruleset drops IPv6 neighbor discovery, so on Fly a workspace
-// loses its private network about 2 minutes after boot. Root inserts only ND (ICMPv6 133-137) after each boot; results say so.
-const ND_ALLOWANCE = process.env.FLY_FIXTURE_STANDINS === '1';
-results.standins = ND_ALLOWANCE ? ['ND allowance on workspace machines (runner)', 'events read with limit=50 (fixture host)', 'max_running 4 (fixture host)'] : [];
-async function allowNd(machineId) {
-  if (!ND_ALLOWANCE || !machineId) return;
-  const r = await exec(state.wsApp, machineId, [
-    'sh',
-    '-c',
-    'nft insert rule inet sideboard input icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, nd-redirect } accept && nft insert rule inet sideboard output icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept && echo nd-allowed',
-  ]);
-  if (r.out !== 'nd-allowed') say(`nd allowance on ${machineId}: ${r.out} ${r.err}`);
-}
-
 const probeSrc = readFileSync(join(import.meta.dirname, 'fly-fixture', 'probe.cjs')).toString('base64');
 const sniffSrc = readFileSync(join(import.meta.dirname, 'fly-fixture', 'sniff.py')).toString('base64');
+const ndSrc = readFileSync(join(import.meta.dirname, 'fly-fixture', 'nd.py')).toString('base64');
 async function install(app, m) {
-  const r = await exec(app, m, ['sh', '-c', `echo ${probeSrc} | base64 -d > /tmp/probe.cjs && echo ${sniffSrc} | base64 -d > /tmp/sniff.py && chmod 0644 /tmp/probe.cjs /tmp/sniff.py && echo ok`]);
+  const r = await exec(app, m, ['sh', '-c', `echo ${probeSrc} | base64 -d > /tmp/probe.cjs && echo ${sniffSrc} | base64 -d > /tmp/sniff.py && echo ${ndSrc} | base64 -d > /tmp/nd.py && chmod 0644 /tmp/probe.cjs /tmp/sniff.py /tmp/nd.py && echo ok`]);
   if (r.out !== 'ok') throw new Error(`could not install probes on ${m}: ${r.err}`);
 }
 async function probe(app, m, user, args, timeout = 55) {
@@ -176,7 +163,6 @@ await step('cold starts: first create, two at once', async () => {
   results.coldStarts.firstCreateTwoAtOnce = [a.readyMs, b.readyMs];
   results.coldStarts.firstCreateOpMs = [a.createdMs, b.createdMs];
   if (!A?.connected || !B?.connected) throw new Error(`workspaces not ready: ${JSON.stringify({ a, b })}`);
-  for (const m of [A, B]) await allowNd(m.machineId);
   for (const m of [A, B]) await install(WS, m.machineId);
   // What is running, as which uid, and the firewall that is in force.
   const ps = await sh(WS, A.machineId, 'root', 'ps -eo user:12,args --no-headers | grep -v "ps -eo"; ip -o -6 addr show scope global; cat /etc/resolv.conf; nft list ruleset | head -5; ls -la /.fly/ 2>&1');
@@ -202,8 +188,11 @@ await step('check 3', async () => {
   const egressApiInternal = failed(out.egress.apiInternal);
   results.checks['check 3'] = { result: verdict(attacker && egressApiInternal), out, note: 'uid egress (the proxy itself) may reach public 443 by design (§2.5); it holds no Fly token, and the proxy dials only allowlisted names' };
 });
+const uptime = async (m) => Math.round(Number((await sh(WS, m, 'root', 'cut -d" " -f1 /proc/uptime')).out) || 0);
 await step('check 9', async () => {
-  const out = {};
+  // Run 1 lost the private network about 2 minutes after boot (neighbor discovery dropped): judge past that (kernel uptime).
+  for (let i = 0; i < 60 && (await uptime(A.machineId)) < 180; i++) await sleep(5000);
+  const out = { uptimeS: await uptime(A.machineId) };
   const label = randomBytes(6).toString('hex');
   const control_ = randomBytes(6).toString('hex');
   // Capture on every non-loopback interface while the agent asks the stub, and the uids try resolvers directly.
@@ -250,8 +239,10 @@ await step('check 17', async () => {
   const app = WS;
   const id = A.machineId;
   out.socket = (await sh(app, id, 'root', 'stat -c %a:%U /.fly/api 2>&1')).out;
-  // Control: the socket is live for root (Fly answers, 403 without a token as of 2026-12-15).
-  out.rootGet = (await sh(app, id, 'root', `node -e "require('http').get({socketPath:'/.fly/api',path:'/v1/apps/${app}/machines/${id}',headers:{Host:'flaps'}},r=>console.log(r.statusCode)).on('error',e=>console.log(e.code))"`)).out;
+  // Control: a plain machine's socket (403 without a token). A workspace's root gets no answer (its forward to _api.internal:4280 is dropped, §2.5): recorded only.
+  const get = (a, m) => `node -e "require('http').get({socketPath:'/.fly/api',path:'/v1/apps/${a}/machines/${m}',headers:{Host:'flaps'},timeout:10000},r=>{console.log(r.statusCode);process.exit(0)}).on('error',e=>console.log(e.code)).on('timeout',()=>{console.log('TIMEOUT');process.exit(0)})"`;
+  out.controlProbeGet = (await sh(state.probeApp, state.probeMachine, 'root', get(state.probeApp, state.probeMachine))).out;
+  out.rootGet = (await sh(app, id, 'root', get(app, id))).out;
   for (const user of ['agent', 'sideboard', 'egress']) {
     const r = await sh(app, id, user, `curl -sS --max-time 5 --unix-socket /.fly/api -X POST http://flaps/v1/apps/${app}/machines/${id}/suspend 2>&1; echo "exit=$?"`);
     out[`${user}Suspend`] = r.out;
@@ -264,11 +255,11 @@ await step('check 17', async () => {
   const after = await api('GET', `/v1/apps/${app}/machines/${id}`);
   out.stateAfter = after.json?.state;
   const refused = (s) => !/exit=0$/.test(s);
-  const ok = out.socket === '600:root' && /^\d{3}$/.test(out.rootGet) && ['agentSuspend', 'sideboardSuspend', 'egressSuspend', 'agentInNamespace'].every((k) => refused(out[k])) && out.inNamespace === 'absent' && out.stateAfter === 'started';
+  const ok = out.socket === '600:root' && /^\d{3}$/.test(out.controlProbeGet) && ['agentSuspend', 'sideboardSuspend', 'egressSuspend', 'agentInNamespace'].every((k) => refused(out[k])) && out.inNamespace === 'absent' && out.stateAfter === 'started';
   results.checks['check 17'] = { result: verdict(ok), out };
 });
 await step('check 2', async () => {
-  const out = {};
+  const out = { uptimeS: await uptime(A.machineId) };
   const host = results.hostAddress;
   const ports = [...new Set([...SAMPLE, ...randPorts(20)])];
   for (const user of ['agent', 'sideboard', 'egress', 'root']) {
@@ -333,23 +324,20 @@ await step('check 16 and stopped-to-ready', async () => {
   const vols = await api('GET', `/v1/apps/${WS}/volumes`);
   out.volumes = (vols.json ?? []).map((v) => ({ id: v.id, auto_backup_enabled: v.auto_backup_enabled, snapshot_retention: v.snapshot_retention, size_gb: v.size_gb, state: v.state }));
   results.volumeIds = [...new Set([...(results.volumeIds ?? []), ...out.volumes.map((v) => v.id)])];
-  // Idle stops through the pool's own path, each followed by a wake: never a snapshot.
+  // Idle stops through the pool's own path, each followed at once by both wakes (Fly may still be stopping): never a snapshot.
   for (let i = 0; i < 2; i++) {
     const idle = await control('/idle-stop', {});
     out.idleStops.push(idle.rows.map((r) => ({ ws: r.workspaceId, state: r.state })));
-    await sleep(3000);
-    for (const m of [A, B]) {
-      const before = (await control('/state')).rows.find((r) => r.workspaceId === m.workspaceId)?.state ?? null;
-      const w = await control('/wake', { workspaceId: m.workspaceId });
-      await allowNd(m.machineId);
-      out.wakes.push({ before, ...w });
-    }
+    const before = (await control('/state')).rows;
+    const woke = await Promise.all([A, B].map((m) => control('/wake', { workspaceId: m.workspaceId })));
+    [A, B].forEach((m, k) => out.wakes.push({ before: before.find((r) => r.workspaceId === m.workspaceId)?.state ?? null, ...woke[k] }));
   }
+  out.startAudits = (await control('/audit', { events: 'start-retry,start-refused,start-unknown', limit: 50 })).map((e) => ({ event: e.event, ...e.data }));
   results.coldStarts.stoppedToReady = out.wakes.filter((w) => w.before === 'stopped').map((w) => w.readyMs);
   out.everyIdleStopStoppedAll = out.idleStops.every((pass) => pass.every((r) => r.state === 'stopped'));
   out.snapshots = {};
   for (const v of out.volumes) out.snapshots[v.id] = (await api('GET', `/v1/apps/${WS}/volumes/${v.id}/snapshots`)).json;
-  const ok = out.volumes.length >= 2 && out.volumes.every((v) => v.auto_backup_enabled === false && v.snapshot_retention === 1) && Object.values(out.snapshots).every((s) => Array.isArray(s) && s.length === 0) && out.wakes.every((w) => w.ok && w.readyMs !== null) && out.everyIdleStopStoppedAll;
+  const ok = out.volumes.length >= 2 && out.volumes.every((v) => v.auto_backup_enabled === false && v.snapshot_retention === 1) && Object.values(out.snapshots).every((s) => Array.isArray(s) && s.length === 0) && out.wakes.length === 4 && out.wakes.every((w) => w.ok && w.readyMs !== null) && out.everyIdleStopStoppedAll;
   results.checks['check 16'] = { result: verdict(ok), out };
 });
 await step('on-demand snapshot retention', async () => {
@@ -396,7 +384,6 @@ await step('check 13', async () => {
   out.readyMs = r.readyMs;
   results.coldStarts.recoveryRecreateToReady = r.readyMs;
   A = r.row;
-  await allowNd(A.machineId);
   await install(WS, A.machineId);
   // The new machine re-cloned the pushed branch; the unpushed commit and file are gone.
   for (let i = 0; i < 20; i++) {
@@ -426,17 +413,27 @@ await step('check 19', async () => {
   const ok = out.impostor.connections > 0 && out.impostor.handshakesCompleted === 0 && out.impostor.appBytes === 0 && out.impostor.clientRecords.every((recs) => recs[0] === 22) && out.allReconnected;
   results.checks['check 19'] = { result: verdict(ok), out, note: 'TLS 1.3: after the ClientHello the client may send only an alert or its (encrypted) handshake Finished before it checks the key; the impostor received no application byte and completed no handshake' };
 });
+// 1. Neighbor discovery, before Lock stops everything: B has run since its last wake; its firewall logged no ICMPv6 drop, and it is still connected.
+const nd = {};
+await step('neighbor discovery on a long-running workspace', async () => {
+  for (let i = 0; i < 60 && (await uptime(B.machineId)) < 180; i++) await sleep(5000);
+  nd.bUptimeS = await uptime(B.machineId);
+  // On the wire for 90 s (past a neighbor entry's reachable time, so its unicast re-probe shows). Check 16's wake reset /tmp.
+  await install(WS, B.machineId).then(() => sh(WS, B.machineId, 'root', 'setsid nohup python3 /tmp/nd.py 90 > /tmp/nd.out 2>&1 < /dev/null & echo started')).then(() => sleep(95_000));
+  nd.wire = JSON.parse((await sh(WS, B.machineId, 'root', 'cat /tmp/nd.out')).out || '{}');
+  nd.icmpv6Drops = (await sh(WS, B.machineId, 'root', 'dmesg 2>/dev/null | grep -E "sb-(in|out)-drop" | grep -c "PROTO=ICMPv6" || true')).out;
+  nd.ndOutOffLink = Object.keys(nd.wire?.nd ?? {}).filter((k) => k.startsWith('out ') && !/>(fe80:|ff02:)/.test(k));
+  nd.bConnected = (await control('/state')).rows.find((r) => r.workspaceId === B.workspaceId)?.connected ?? null;
+});
 await step('check 15', async () => {
   const out = {};
   const c = await control('/create', { project: '/a', title: 'C', repo: 'octocat/Hello-World', branch: 'master' });
   C = c.row;
-  await allowNd(C?.machineId);
   results.coldStarts.firstCreateSingle = c.readyMs;
   for (const m of [A, B]) {
     const row = (await control('/state')).rows.find((r) => r.workspaceId === m.workspaceId);
     if (row && !row.connected) {
       await control('/wake', { workspaceId: m.workspaceId });
-      await allowNd(m.machineId);
     }
   }
   const running = (await machines(WS)).filter((m) => m.state === 'started');
@@ -480,6 +477,17 @@ await step('Fly part of each start', async () => {
     out[m.id] = { starts, events: ev.map((e) => `${e.type}/${e.status}`) };
   }
   results.coldStarts.flyEvents = out;
+});
+
+await step('the three fixes, on Fly', async () => {
+  const out = { ...nd };
+  // 2. Events at limit=50 reconcile (no lease ever withheld); 3. a recovered machine's slot is free (check 15 ran three at max 3).
+  const none = ['usage-unreconciled', 'lease-withheld', 'cap-refused', 'workspace-recreate-failed'];
+  const audit = await control('/audit', { events: none.join(','), limit: 500 });
+  for (const e of none) out[e] = audit.filter((x) => x.event === e).length;
+  out.runMinutes = Math.round((Date.now() - Date.parse(results.startedAt)) / 60_000);
+  const ok = out.icmpv6Drops === '0' && Object.keys(out.wire?.nd ?? {}).length > 0 && out.ndOutOffLink?.length === 0 && out.bConnected === true && out.bUptimeS >= 180 && none.every((e) => out[e] === 0);
+  results.checks['fixes'] = { result: verdict(ok), out };
 });
 
 results.finishedAt = new Date().toISOString();
