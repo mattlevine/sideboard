@@ -415,9 +415,9 @@ export interface AdvancedAppSettings {
    */
   cowboyMode?: boolean;
   /**
-   * Cloud workspaces (preview): shows Settings → Cloud (docs/system/self-hosted-cloud.md §9.4).
-   * Hidden: no control sets it until S2's isolation checks pass on the Fly fixture
-   * and the person approves. Off by default.
+   * Cloud workspaces (preview): Settings → Advanced. Shows Settings → Cloud and
+   * Where: This Mac / Cloud (docs/system/self-hosted-cloud.md §9.4). Off by default;
+   * shown since S2's fixture checks passed and the person approved (2026-12-16).
    */
   cloudWorkspacesPreview?: boolean;
   /**
@@ -2128,6 +2128,7 @@ export function updateAdvancedSettings(
   if (typeof patch.cowboyMode === 'boolean') {
     advanced.cowboyMode = patch.cowboyMode;
   }
+  if (typeof patch.cloudWorkspacesPreview === 'boolean') advanced.cloudWorkspacesPreview = patch.cloudWorkspacesPreview;
   if (typeof patch.wakeOrchestratorOnGithubEdges === 'boolean') {
     advanced.wakeOrchestratorOnGithubEdges = patch.wakeOrchestratorOnGithubEdges;
   }

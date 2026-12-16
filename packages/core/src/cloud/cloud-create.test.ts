@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createAgentRpcDispatcher } from '../agent-rpc/handlers.js';
 import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 
-/** Nothing in the app sets the preview switch until S2's fixture passes; tests write it directly. */
+/** Settings → Advanced sets the preview switch (cloud-preview-setting.test.ts); these tests write it directly. */
 function preview(on: boolean): void {
   const s = loadAppSettings();
   saveAppSettings({ ...s, advanced: { ...s.advanced, cloudWorkspacesPreview: on } });

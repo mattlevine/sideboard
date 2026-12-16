@@ -784,7 +784,7 @@ There is one pane with three choices: **Off**, **Sideboard Cloud** (hosted, late
   - `create_workspace host: "cloud"` for the Lead.
   - Cloud as an option in the phone's New workspace.
   - **Fork to cloud** on a local workspace's row, on the phone and on the desktop, for a workspace with a PR or a pushed branch (§20, S2c).
-  - While in preview (until S5), the whole page sits behind Settings → Advanced → Cloud workspaces (preview).
+  - While in preview (until S5), the whole page sits behind Settings → Advanced → Cloud workspaces (preview), off by default (shown since 2026-12-16, §16).
 
 ## 10. Cost on Fly (monthly, USD, one stack per person)
 
@@ -927,7 +927,11 @@ Each slice is one or more PRs, each tested without deploying (fake providers, re
     - every token it holds is a deploy token for one of its own apps, never an org token;
     - `down` fails unless no `sbfx-` app is left.
 - **The S2 fixture run is a gate:** the preview switch stays hidden until S2's isolation and token checks have passed on the fixture, the results are attached to S2's PR, and the person approves.
-  - **Status (2026-12-15):** runs 1–4 failed checks 2 and 9 (§16, "S2 on the Fly fixture"). With the fixes (#609), run 5, which had no stand-ins, passed both and every other row it ran. The switch stays hidden until the person approves those results.
+  - **Status (2026-12-15):** runs 1–4 failed checks 2 and 9 (§16, "S2 on the Fly fixture"). With the fixes (#609), run 5, which had no stand-ins, passed both and every other row it ran.
+  - **Shown (2026-12-16).** The person approved those results and asked to test, so Settings → Advanced shows **Cloud workspaces (preview)**, off by default, with "Preview. Runs in your own Fly account; see the docs for the security limits." The docs are [Try the cloud preview](../cloud-preview.md). Turning it on shows Settings → Cloud and Where: This Mac / Cloud; nothing deploys until the person runs `sideboard cloud deploy` in a terminal.
+    - **The first run on Sprites, reviewed the same day** (fake and local stacks only, nothing deployed):
+      - Fixed: the switch's save dropped the field (`updateAdvancedSettings` lists each field); `init` takes `--sprites-org`, so `deploy --workspaces` no longer stops for a hand edit, and says what to run next; a Connector key on the approval sheet says Sprites keeps it, with no cloud-only mark that would do nothing; Settings → Cloud shows Sprites' dollar caps and counts Connector keys as secrets in the cloud; a host deployed without `--workspaces` refuses Where: Cloud with that command, not "unknown operation kind"; a finished cloud create is a notice, not an error.
+      - Open, not built: releases up to 0.1.390 publish no cloud host image (the jobs come with the next release, and each GHCR package must be made public once); the Sprites workspace bundle is built by hand (`SIDEBOARD_SPRITES_BUNDLE`) until the release publishes one; the approval's own message (for example "run deploy --workspaces") disappears with the card; the desktop never runs `deploy` itself.
 
 ### S1 Cloud host: verified pairing, one-time push, revoke-all, audit
 
