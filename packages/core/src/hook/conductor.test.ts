@@ -2,7 +2,21 @@ import { mkdirSync, mkdtempSync, writeFileSync, existsSync, lstatSync, readFileS
 import { execFileSync, spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// These tests are about what a setup / run script does in the worktree, not
+// the host. Without the stubs, the file's first spawn also ran the host's
+// login shell (`captureLoginEnv`, its own 5s timeout) and `gh auth token`
+// (8s), cold, while every worker was starting; on a loaded CI runner that
+// alone passed the 5s test timeout. `conductor-env.test.ts` covers the real
+// login-shell capture. The script itself still runs through `bash -lc`/`zsh -lc`.
+vi.mock('./login-env.js', () => ({
+  captureLoginEnv: async () => ({ ...process.env }),
+}));
+vi.mock('../git/git-auth-mode.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../git/git-auth-mode.js')>()),
+  resolveAgentGitAuthEnv: async () => ({}),
+}));
 import {
   buildWorkspaceScriptEnv,
   copyConfiguredFiles,
@@ -20,6 +34,7 @@ import {
   stripNestedElectronEnv,
 } from './conductor.js';
 import { loadWorktreeRunPorts } from './worktree-run-ports.js';
+import { DEV_PORT_BAND } from './port-range.js';
 import {
   classifyListener,
   isUnderWorktree,
@@ -499,8 +514,12 @@ describe('killDetachedRunTree', () => {
   it('SIGTERMs leftover process-group children after wrap exits', async () => {
     const wt = mkdtempSync(join(tmpdir(), 'sideboard-reap-wrap-'));
     const childPidFile = join(wt, 'child.pid');
+    // Write then rename: the test polls for the file, and a plain writeFileSync
+    // is visible (empty) before its bytes land.
     const childCode =
-      `require('fs').writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));` +
+      `const fs = require('fs');` +
+      `fs.writeFileSync(${JSON.stringify(childPidFile + '.tmp')}, String(process.pid));` +
+      `fs.renameSync(${JSON.stringify(childPidFile + '.tmp')}, ${JSON.stringify(childPidFile)});` +
       'setInterval(() => {}, 1000);';
     const wrapCode = `
       const { spawn } = require('child_process');
@@ -544,17 +563,26 @@ describe('killDetachedRunTree', () => {
 });
 
 /**
- * Spawn a listener in `cwd` on a port the child picks itself (`listen(0)`) and
- * holds for the whole test — never a port this test released back to the OS,
- * which anything on the Mac could have taken by the time the reap runs.
+ * Spawn a listener in `cwd` on a port the child picks and holds for the whole
+ * test — never a port this test released back to the OS. Like a leftover Dev
+ * server, it binds in DEV_PORT_BAND, not the ephemeral range: a reclaim test
+ * frees the port and rebinds it, and other workers' `listen(0)` cannot land
+ * there in between.
  */
 async function occupyPort(cwd: string) {
+  const { first, last } = DEV_PORT_BAND;
+  const listenCode = `
+    const net = require('net');
+    const tryListen = () => {
+      const port = ${first} + Math.floor(Math.random() * ${last - first + 1});
+      const s = net.createServer();
+      s.once('error', tryListen);
+      s.listen(port, '127.0.0.1', () => process.stdout.write(port + '\\n'));
+    };
+    tryListen();`;
   const child = spawn(
     process.execPath,
-    [
-      '-e',
-      `const s = require('net').createServer().listen(0, '127.0.0.1', () => process.stdout.write(String(s.address().port) + '\\n'));`,
-    ],
+    ['-e', listenCode],
     { cwd, stdio: ['ignore', 'pipe', 'ignore'] },
   );
   let ready = false;
@@ -697,9 +725,9 @@ describe('reservePortRange sticky ports', () => {
     const { child, port: siblingPort } = await occupyPort(other);
     // SIDEBOARD_PORT is free (we only just released our own hold on it); the
     // later slot is the sibling's live listener.
-    const first = await reservePort();
-    const ports = [first.port, siblingPort];
-    await first.release();
+    const [first] = await reservePortRange(1);
+    const ports = [first!.port, siblingPort];
+    await first!.release();
     try {
       const held = await reservePortRange(2, { preferred: ports, worktreePath: here });
       expect(held[0]!.port).toBe(ports[0]);
@@ -708,6 +736,20 @@ describe('reservePortRange sticky ports', () => {
       expect(await stillAlive(child)).toBe(true);
     } finally {
       child.kill('SIGKILL');
+    }
+  });
+
+  it('allocates a fresh range as a contiguous block outside the ephemeral range', async () => {
+    const held = await reservePortRange(10);
+    try {
+      const ports = held.map((h) => h.port);
+      expect(ports).toEqual(ports.map((_, i) => ports[0]! + i));
+      expect(ports[0]!).toBeGreaterThanOrEqual(DEV_PORT_BAND.first);
+      expect(ports[9]!).toBeLessThanOrEqual(DEV_PORT_BAND.last);
+      // Below Linux's 32768 and macOS/Windows's 49152 ephemeral floors.
+      expect(DEV_PORT_BAND.last).toBeLessThan(32768);
+    } finally {
+      await Promise.all(held.map((h) => h.release()));
     }
   });
 

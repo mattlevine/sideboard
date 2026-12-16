@@ -5,6 +5,19 @@ export const PORT_RANGE_SIZE = 10;
 const RECLAIM_RETRY_DELAY_MS = 40;
 const RECLAIM_TRIES = 8;
 
+/**
+ * Fresh Dev ranges come from this band, below every OS ephemeral range
+ * (macOS and Windows 49152+, Linux 32768+). `listen(0)` and outbound
+ * connections draw from the ephemeral range, so a stopped worktree's sticky
+ * SIDEBOARD_PORT there could be handed to any process before the next Start,
+ * and Start would move to a new range. Linux hands out ephemeral ports in
+ * sequence, which made a released contiguous block an easy target.
+ */
+export const DEV_PORT_BAND = { first: 20_000, last: 29_999 } as const;
+/** Fixed ports of common local services inside the band (Vite 2 HMR, MongoDB). */
+const BAND_SKIP: ReadonlySet<number> = new Set([24678, 27017, 27018, 27019]);
+const BAND_TRIES = 64;
+
 export type PortReservation = {
   port: number;
   /** Stop holding the port so a child can bind it. Idempotent. */
@@ -117,6 +130,37 @@ function portSet(ports: readonly number[] | undefined): Set<number> {
   return out;
 }
 
+function randomBandBase(size: number): number {
+  const span = DEV_PORT_BAND.last - DEV_PORT_BAND.first - size + 2;
+  return DEV_PORT_BAND.first + Math.floor(Math.random() * Math.max(1, span));
+}
+
+/**
+ * Hold `size` contiguous ports in {@link DEV_PORT_BAND}, none in `avoid`.
+ * Null when no random block was free after {@link BAND_TRIES} picks.
+ */
+async function reserveBandBlock(
+  size: number,
+  avoid: ReadonlySet<number>,
+): Promise<PortReservation[] | null> {
+  for (let i = 0; i < BAND_TRIES; i++) {
+    const base = randomBandBase(size);
+    const ports = Array.from({ length: size }, (_, k) => base + k);
+    if (ports.some((p) => avoid.has(p) || BAND_SKIP.has(p) || p > DEV_PORT_BAND.last)) {
+      continue;
+    }
+    const held = await tryReservePorts(ports);
+    if (held) return held;
+  }
+  return null;
+}
+
+/** One port for a slot another process holds: the band first, then ephemeral. */
+async function reserveFreshPort(avoid: ReadonlySet<number>): Promise<PortReservation> {
+  const [band] = (await reserveBandBlock(1, avoid)) ?? [];
+  return band ?? reservePortOutside(avoid);
+}
+
 /**
  * Ephemeral port that is not in `avoid` (another script's saved range).
  * Holds rejected ports until one sticks so the kernel does not hand the same
@@ -160,9 +204,9 @@ async function fillPortRange(
       offset += 1;
       if (candidate != null && (taken.has(candidate) || candidate > 65535)) {
         if (candidate > 65535) {
-          const ephemeral = await reservePortOutside(avoid);
-          held.push(ephemeral);
-          taken.add(ephemeral.port);
+          const fresh = await reserveFreshPort(taken);
+          held.push(fresh);
+          taken.add(fresh.port);
         }
         continue;
       }
@@ -173,9 +217,9 @@ async function fillPortRange(
         taken.add(next.port);
       } else {
         if (next) await next.release();
-        const ephemeral = await reservePortOutside(avoid);
-        held.push(ephemeral);
-        taken.add(ephemeral.port);
+        const fresh = await reserveFreshPort(taken);
+        held.push(fresh);
+        taken.add(fresh.port);
       }
     }
     return held;
@@ -251,7 +295,9 @@ export type ReservePortRangeOpts = {
  * Callers must `release()` immediately before spawning the child that binds them.
  * When `preferred` is set, reuse those ports — reclaim a leftover Dev instance
  * on them instead of allocating a new range. SIDEBOARD_PORT is preferred[0];
- * a sibling holding a later slot must not force a new block.
+ * a sibling holding a later slot must not force a new block. A fresh range is
+ * a contiguous block in {@link DEV_PORT_BAND}, so other processes' ephemeral
+ * ports never land on it between Stop and Start.
  */
 export async function reservePortRange(
   size = PORT_RANGE_SIZE,
@@ -269,7 +315,9 @@ export async function reservePortRange(
     if (reused) return fillPortRange(reused, size, avoid);
   }
 
-  const held: PortReservation[] = [await reservePortOutside(avoid)];
+  const block = await reserveBandBlock(size, avoid);
+  if (block) return block;
+  const held: PortReservation[] = [await reserveFreshPort(avoid)];
   return fillPortRange(held, size, avoid);
 }
 
