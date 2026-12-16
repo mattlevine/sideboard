@@ -26,11 +26,7 @@ import type { WorkspaceRow } from './machine-registry.js';
  */
 
 export type WorkspaceDeps = {
-  /**
-   * Record the taint in the machine's Fly metadata (§7: `sideboard_tainted=1`).
-   * Return false when the write failed or the metadata cannot be read: then
-   * no raw credential is delivered. S2b's Fly pool provides it.
-   */
+  /** Record the taint in the machine's metadata (§7: `sideboard_tainted=1`); false when the write or read-back failed: then no raw credential is delivered. */
   recordTaintMetadata?: (row: WorkspaceRow) => Promise<boolean>;
   /** S2b: may this machine's lease be renewed now (budget, reconciled usage)? */
   mayRenewLease?: (machineId: string) => boolean;
@@ -43,6 +39,7 @@ export type WorkspaceDeps = {
   preview?: boolean; // tests: the preview switch, default true (§1: preview releases only cloud-only keys)
   forwardTimeoutMs?: number;
   admitting?: () => boolean; // S2d: false while the pool is held (reconciling, adoption pending); then only Stop is forwarded
+  leaseIssued?: (machineId: string, untilMs: number) => void; // Sprites (§21.9): renew the platform's hold with each lease, never a withheld one
 };
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/;
@@ -349,7 +346,9 @@ export class HostWorkspaces {
       host.audit('lease-withheld', { machine: conn.machine.machineId });
       return;
     }
-    conn.send({ type: 'lease', lease: signLease(host.identity.secretKey, { machineId: conn.machine.machineId, until: host.now() + LEASE_MS, boot: host.boot }) });
+    const until = host.now() + LEASE_MS;
+    conn.send({ type: 'lease', lease: signLease(host.identity.secretKey, { machineId: conn.machine.machineId, until, boot: host.boot }) });
+    this.deps.leaseIssued?.(conn.machine.machineId, until);
   }
 
   renewLeases(): void {

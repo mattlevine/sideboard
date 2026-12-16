@@ -6,7 +6,7 @@ import { identityCertificate } from './identity-tls.js';
 import { WorkspaceRouter, type MachineRecord, type RouterHost } from './host/router.js';
 import { newMachineToken, signLease, verifyLease } from './host/launch-bearers.js';
 import { fetchLaunchEnv, openControl, pinnedRequest, postAudit, proxiedHeaders, type HostTarget } from './workspace/host-link.js';
-import { FIXED_SURFACE, ROUTES } from './workspace/wire.js';
+import { STACK_PROTOCOL, FIXED_SURFACE, ROUTES } from './workspace/wire.js';
 import { testBroker } from './testing/test-broker.js';
 import type { Admission } from './host/host-admission.js';
 
@@ -102,7 +102,7 @@ describe('8791 router', () => {
     const seen: string[] = [];
     h.host.onControl = (conn) => seen.push(conn.machine.machineId);
     const ctl = await openControl(h.target, h.a.token);
-    ctl.send({ type: 'hello', workspaceId: 'ws_bbbbbbbbbb', stackProtocol: 1, release: 't', generations: [], taintMarker: 'present' });
+    ctl.send({ type: 'hello', workspaceId: 'ws_bbbbbbbbbb', stackProtocol: STACK_PROTOCOL, release: 't', generations: [], taintMarker: 'present' });
     await new Promise((r) => setTimeout(r, 50));
     expect(seen).toEqual(['m-a']);
     expect(h.router.control('m-a')?.machine.workspaceId).toBe('ws_aaaaaaaaaa');

@@ -22,6 +22,8 @@ export type WorkspaceRow = MachineRecord & {
   state: 'creating' | 'stopped' | 'starting' | 'started' | 'stopping' | 'archived' | 'quarantined' | 'failed';
   /** Root's marker at the last boot of this volume (§7). */
   taintMarker: 'present' | 'absent' | 'unreadable' | null;
+  /** Sprites only (§21.3): this boot's pinned key; `null` before the first rekey and after a stop. Absent on Machines. */
+  bootKey?: string | null;
   lastActivity: number | null;
   /** S2d: archive requested; the hash of the chat record last served to a device (pool-archive.ts). */
   archiving?: { at: number; servedHash: string | null };

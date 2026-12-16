@@ -63,6 +63,12 @@ export interface WorkspaceFlyApi {
   /** `deploy --recover`: replace boot files (the new host's pin and a new machine token); the machine restarts on them. */
   replaceMachineFiles(app: string, id: string, files: WorkspaceMachineSpec['files']): Promise<void>;
   getMetadata(app: string, id: string): Promise<Record<string, string>>;
+  /**
+   * Sprites only (§21.9): renew the platform's keep-awake hold with each lease,
+   * so a Sprite whose host stops renewing goes to sleep on its own. Machines
+   * have no such hold; their lease is enforced in the machine.
+   */
+  renewHold?(app: string, id: string, ms: number): Promise<void>;
 }
 
 export function workspacesAppName(stack: string): string {

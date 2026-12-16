@@ -95,6 +95,8 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       state: 'creating',
       taintMarker: null,
       lastActivity: null,
+      // Sprites: no token in `files`; the router demands the boot's pinned key from the first request on (§21.3).
+      ...(pool.config.channelKeys ? { bootKey: null } : {}),
     };
     host.machines.upsert(row);
     host.appendLedger('machine', { op: 'create', workspace: workspaceId, opId });
@@ -116,6 +118,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       branch: row.branch,
       hostAddress: pool.config.hostAddress,
       hostPort: pool.config.hostPort,
+      ...(pool.config.hostUrl ? { hostUrl: pool.config.hostUrl } : {}),
       stackProtocol: STACK_PROTOCOL,
       egressAllow: buildAllowlist(spec.harness, pool.config.egressAllow),
       harness: spec.harness,

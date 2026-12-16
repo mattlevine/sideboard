@@ -8,6 +8,7 @@ import type { WorkspaceRow } from '../host/machine-registry.js';
 import { DirectSpawner, WorkspaceHost, type HarnessCommand } from '../workspace/workspace-host.js';
 import type { HostTarget } from '../workspace/host-link.js';
 import type { WorkspaceBoot } from '../workspace/wire.js';
+import { STACK_PROTOCOL } from '../workspace/wire.js';
 import type { CloudStack } from './cloud-stack.js';
 import { testBroker } from './test-broker.js';
 
@@ -72,7 +73,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {
     const dir = join(root, workspaceId);
     mkdirSync(join(dir, 'checkout'), { recursive: true });
     // No repo: these hosts start with an empty checkout and never clone (the clone has its own test).
-    const boot: WorkspaceBoot = { workspaceId, project: opts.project, repo: '', branch: 'main', hostAddress: '127.0.0.1', hostPort: port, stackProtocol: 1, egressAllow: [], harness: 'command' };
+    const boot: WorkspaceBoot = { workspaceId, project: opts.project, repo: '', branch: 'main', hostAddress: '127.0.0.1', hostPort: port, stackProtocol: STACK_PROTOCOL, egressAllow: [], harness: 'command' };
     const leases: string[] = [];
     const m: TestMachine = {
       workspaceId,

@@ -6,6 +6,8 @@ import { FlyHttp } from '../fly/fly-http.js';
 import { isWorkspaceSize, type WorkspaceFlyApi } from '../fly/fly-workspaces.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
 import { ADOPT_ENV, parseAdoptEnv } from './pool-adopt.js';
+import { parseSpritesEnv, SPRITES_SECRET_ENV, startSpritesPool, type SpritesServe } from '../sprites/serve-sprites.js';
+import type { SpritesApi } from '../sprites/sprites-api.js';
 
 /**
  * `sideboard serve --cloud`: the cloud host process (docs/system/self-hosted-cloud.md
@@ -28,10 +30,13 @@ import { ADOPT_ENV, parseAdoptEnv } from './pool-adopt.js';
  *   SIDEBOARD_CLOUD_ADOPT          JSON adoption list after deploy --recover (pool-adopt.ts): machine ids and token hashes only
  * With both, the host listens on 8791 (the router) and runs the pool; without them it keeps S1's no-listener posture.
  *
+ * Sprites (§21, sprites/serve-sprites.ts): SIDEBOARD_CLOUD_SPRITES and its two tokens run
+ * the pool on Sprites instead, with the router on loopback behind the one public route.
+ *
  * Every secret is read once and removed from `process.env`.
  */
 
-const SECRET_ENV = ['SIDEBOARD_CLOUD_ENROLL_TOKEN', 'SIDEBOARD_CLOUD_OWNER_SECRET', 'SIDEBOARD_CLOUD_FLY_TOKEN'] as const;
+const SECRET_ENV = ['SIDEBOARD_CLOUD_ENROLL_TOKEN', 'SIDEBOARD_CLOUD_OWNER_SECRET', 'SIDEBOARD_CLOUD_FLY_TOKEN', ...SPRITES_SECRET_ENV] as const;
 
 export type WorkspacesEnv = { config: PoolConfig; limits: PoolLimits };
 
@@ -89,6 +94,8 @@ export type ServeOptions = {
   /** Tests: the Machines API for the workspaces app (default: FlyHttp with the token). */
   flyFor?: (token: string) => WorkspaceFlyApi;
   router?: { port: number; host: string };
+  /** Tests: the Sprites API for a token (default: SpritesHttp). */
+  spritesFor?: (token: string) => SpritesApi;
 };
 
 export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log: (line: string) => void = console.log, serve: ServeOptions = {}): CloudServeHandle {
@@ -108,6 +115,8 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
   const flyToken = env.SIDEBOARD_CLOUD_FLY_TOKEN?.trim() || undefined;
   const workspacesEnv = parseWorkspacesEnv(env.SIDEBOARD_CLOUD_WORKSPACES);
   const adopt = parseAdoptEnv(env[ADOPT_ENV]);
+  const spritesEnv = parseSpritesEnv(env.SIDEBOARD_CLOUD_SPRITES);
+  const spritesTokens = { host: env.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN?.trim() || '', fork: env.SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN?.trim() || '' };
   for (const key of SECRET_ENV) delete env[key];
   for (const k of keys) delete env[k.name];
 
@@ -129,7 +138,12 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
   host.start();
   let pool: WorkspacePoolManager | null = null;
   let workspaces: HostWorkspaces | null = null;
-  if (flyToken && workspacesEnv && !host.locked) {
+  let sprites: SpritesServe | null = null;
+  if (spritesEnv && spritesTokens.host && spritesTokens.fork && !host.locked) {
+    workspaces = new HostWorkspaces(host);
+    sprites = startSpritesPool(host, workspaces, spritesEnv, spritesTokens, log, serve.spritesFor ? { api: serve.spritesFor } : {});
+    pool = sprites.pool;
+  } else if (flyToken && workspacesEnv && !host.locked) {
     workspaces = new HostWorkspaces(host);
     pool = new WorkspacePoolManager(host, workspaces, serve.flyFor ? serve.flyFor(flyToken) : new FlyHttp(flyToken), workspacesEnv.config, workspacesEnv.limits, { adopt });
     pool.start();
@@ -144,6 +158,7 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
     host,
     pool,
     stop: () => {
+      void sprites?.route.close();
       pool?.close();
       workspaces?.close();
       host.stop();

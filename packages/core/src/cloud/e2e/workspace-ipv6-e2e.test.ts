@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { generateSigningKeyPair } from '../keys.js';
 import { newMachineToken } from '../host/launch-bearers.js';
 import type { WorkspaceBoot } from '../workspace/wire.js';
+import { STACK_PROTOCOL } from '../workspace/wire.js';
 
 /**
  * The workspace firewall over IPv6 (docs/system/self-hosted-cloud.md §16,
@@ -141,7 +142,7 @@ describe.skipIf(!RUN)('workspace firewall over IPv6: neighbor discovery, and not
     // stand-in is reached at its link-local address, so every ND exchange is with a link-local neighbor, as on Fly.
     const hostLl = await linkLocal(listener);
 
-    const boot: WorkspaceBoot = { workspaceId: `ws_v6${id}xxxx`, project: '/a', repo: '', branch: 'main', hostAddress: hostLl, hostPort: PORT, stackProtocol: 1, egressAllow: [], harness: 'command' };
+    const boot: WorkspaceBoot = { workspaceId: `ws_v6${id}xxxx`, project: '/a', repo: '', branch: 'main', hostAddress: hostLl, hostPort: PORT, stackProtocol: STACK_PROTOCOL, egressAllow: [], harness: 'command' };
     writeFileSync(join(dir, 'host.pub'), `${generateSigningKeyPair().publicKey}\n`);
     writeFileSync(join(dir, 'machine-token'), `${newMachineToken().token}\n`);
     writeFileSync(join(dir, 'workspace.json'), JSON.stringify(boot));

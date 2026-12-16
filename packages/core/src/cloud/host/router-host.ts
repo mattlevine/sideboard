@@ -16,7 +16,11 @@ export function createHostRouter(host: CloudHost): WorkspaceRouter {
     admission: (kind) => host.admission(kind),
     machineByTokenHash: (h): MachineRecord | null => {
       const row = host.machines.byTokenHash(h);
-      return row && row.machineId ? { machineId: row.machineId, workspaceId: row.workspaceId, project: row.project, address: row.address ?? null } : null;
+      if (!row || !row.machineId) return null;
+      const rec: MachineRecord = { machineId: row.machineId, workspaceId: row.workspaceId, project: row.project, address: row.address ?? null };
+      // A Sprites row carries `bootKey` from its create on (null until the first rekey): the router then demands that key (§21.3).
+      if (row.bootKey !== undefined) rec.bootKey = row.bootKey;
+      return rec;
     },
     releaseLaunchEnv: (machine, req, launchId) =>
       host.launchEnvProvider ? host.launchEnvProvider(machine, req, launchId) : Promise.resolve({ refused: 'this host releases no launch env yet' }),

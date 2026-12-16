@@ -2977,3 +2977,42 @@ watchdog pid 54; lease expires at 02:01:31
 - **Stray tokens, caught and revoked.** After an earlier `sprite logout`, each `sprite org auth` minted an org token server-side but saved nothing locally, so five unused "Sprite SDK Token"s were left active (`last_used: null`).
   - A token minted directly through `POST /v1/organizations/{org}/tokens` with the Fly login listed and revoked all five, then revoked itself; the next call got 401.
   - `deploy` and `rotate` must list and revoke by id the tokens they mint, and `status` should flag unexpected org tokens.
+
+### 21.19 SP-a, as built: the provider core (phase 2)
+
+Code: `cloud/sprites/` and three small hooks in the host. Checklist: `scripts/cloud-sec/sp-checks.mjs`, run by `checks.mjs --slice spa` in CI's `cloud-sec` job. Tests are tagged `(SP check S2-2, …)`, and every row that needs a real org reads "partial (needs Sprites)" until the fixture (phase 3) answers it.
+
+- **The API.**
+  - `SpritesApi` (`sprites-api.ts`) is one client per token. `SpritesHttp` speaks the measured shapes: snake_case records, NDJSON for exec, fork, stop and checkpoint, and both error styles.
+  - `mintOrgToken` mints an org token from the Fly login (`Authorization: FlyV1 …`) without the CLI's local state (§21.18).
+- **The fake** (`testing/fake-sprites.ts`, served over HTTP by `fake-sprites-http.ts`) enforces the measured limits:
+  - name prefixes on both ends of a fork;
+  - per-Sprite actions and the create budget (forks count, and a budgeted token cannot mint);
+  - no labels, idle config, spend limits, token listing or in-place restore for restricted tokens;
+  - forks start `cold` and inherit labels, config and policy, not the spend limit;
+  - exec, `fs/write`, keep-awake and **deleting a checkpoint of a stopped Sprite** all start it (measured 204, not the docs' `vm_not_running`), and parallel deletes get 409;
+  - idle goes `warm` or `suspended`, and warm and cold stops clear tmpfs.
+- **Names and tokens** (`naming.ts`, `provision.ts`): §21.3's layout and the four token specs.
+  - `ensureTemplate` builds `<stack>-ws-tpl-<release>` with the org login: `auto_idle: "warm"`, a deny-by-default policy, and one checkpoint commented `release <release>`.
+  - `mintStackTokens` mints the fork, host and usage tokens.
+- **Compute** (`sprites-workspaces.ts`): `SpritesWorkspaceApi` implements the pool's `WorkspaceFlyApi` seam. Admission, reservations, caps, leases and `opId`-idempotent creates stay one implementation.
+  - **Create** forks the template with the fork token into `<stack>-ws-w-<proj8>-<id10>`. `<id10>` comes from the `opId`, so a retry finds the Sprite by name even without the host's records.
+  - It writes only the host's pin and `workspace.json` to `/var/lib/sideboard/boot`, and **drops the machine token from `files`**.
+  - Every other call uses the host token. Metadata the platform will not hold lives on the host (`sprites-meta.ts`).
+  - The Sprite's own disk stands in for a volume.
+- **The per-boot pin** (`boot-key.ts`, `pin-hooks.ts`):
+  - **Every start:** forget the old pin, hold the Sprite awake, run `sideboard-rekey` as root over exec, and pin the printed key and token hash. A malformed answer, or one for another Sprite, pins nothing and stops the Sprite.
+  - **Every stop or destroy** first forgets the pin (a dead token hash, `bootKey: null`), closes the control channel and ends the machine's launch bearers.
+- **The router** (`router.ts`): asks for, but does not require, a client certificate. A row with `bootKey` (Sprites) is served only on a channel whose client key equals it. `acceptStream` runs the router's TLS on a stream from the public route.
+- **The transport.**
+  - `public-route.ts` accepts only `GET /v1/ws` upgrades, rate-limits per source and globally before upgrading, and caps open streams.
+  - `connectPinned` gains `outerUrl` (the outer WebSocket, which carries no credential) and `clientSecretKey` (the boot key as the TLS client certificate).
+  - `STACK_PROTOCOL` is 2, and `WorkspaceBoot.hostUrl` names the route.
+- **Leases:** each issued lease renews the Sprite's keep-awake hold for its length plus 30 s (`renewHold`). A withheld lease renews nothing, so the platform sleeps the Sprite.
+- **`serve --cloud`** (`serve-sprites.ts`):
+  - It reads `SIDEBOARD_CLOUD_SPRITES` (no secrets) and the host and fork tokens, which are removed from the environment like the other secrets.
+  - It runs the pool with per-boot keys, keeps the router's TLS listener on loopback, and opens the public route.
+- **Not in SP-a:**
+  - the workspace image's `sideboard-rekey`, the supervisor, `sbgw`, nftables and the self-stop lease (SP-b);
+  - dollars from `/v1/usage`, changefeed-driven invalidation (a resume this host did not start), Connectors, Lock, recovery from the Mac, and the token audit (SP-c).
+  - Until SP-c, metering uses the transitions this host made or saw, reconciled with each Sprite's `last_start`.
