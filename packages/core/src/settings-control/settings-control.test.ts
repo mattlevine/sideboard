@@ -387,6 +387,33 @@ describe('settings the Lead changes', () => {
       ]);
     });
 
+    it('returning to inherit shows the permissions and effort the Lead gets, with the full-autonomy risk', () => {
+      // The reviewer's repro: an override that asks first and thinks little, then inherit (account: full, high).
+      updateDefaultsSettings({ orchestrator: { agent: 'cursor', autonomy: 'default', effort: 'low', fast: true } });
+      const back = ask([{ key: 'agents.orchestratorAgent', value: 'inherit' }]);
+      expect(back.changes.map((c) => [c.key, c.from, c.to, c.requested])).toEqual([
+        ['agents.orchestratorAgent', 'cursor', 'inherit', true],
+        ['agents.orchestratorFast', true, false, false],
+        ['agents.orchestratorEffort', 'low', 'high', false],
+        ['agents.orchestratorAutonomy', 'default', 'full', false],
+      ]);
+      expect(back.changes.find((c) => c.key === 'agents.orchestratorAutonomy')?.risk).toMatch(/^Full autonomy/);
+      expect(back.card.header).toMatch(/^Risky setting · #/);
+      expect(back.card.question).toMatch(/Orchestrator permissions \(in effect\): default → full/);
+      expect(apply(back.card)).toBe('Apply all 4 changes (I accept the risk)');
+      answer(back, back.card, apply(back.card));
+      expect(loadAppSettings().defaults.orchestrator).toBeUndefined();
+      expect(readSettingsAudit().at(-1)?.changes.find((c) => c.key === 'agents.orchestratorAutonomy')).toMatchObject({
+        from: 'default',
+        to: 'full',
+        requested: false,
+        risk: expect.stringMatching(/^Full autonomy/),
+      });
+      // When the override already matches the account, inherit changes nothing the Lead gets.
+      updateDefaultsSettings({ orchestrator: { agent: 'claude', autonomy: 'full', effort: 'high' } });
+      expect(ask([{ key: 'agents.orchestratorAgent', value: 'inherit' }]).changes.map((c) => c.key)).toEqual(['agents.orchestratorAgent']);
+    });
+
     it('choosing the current default stores the choice, so a guide step can finish', () => {
       const asked = ask([{ key: 'agents.defaultAgent', value: 'claude' }]);
       expect(asked.card.question).toMatch(/^Change Default agent from claude \(default\) to claude\?/);
