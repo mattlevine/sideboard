@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -35,9 +35,16 @@ function stub(stubborn: boolean): string {
 ${stubborn ? "process.on('SIGTERM', () => {});" : ''}
 s.on('data', (d) => { if (${stubborn ? 'false' : 'true'} && String(d).includes('"shutdown"')) process.exit(0); });
 s.on('error', () => {});
-setInterval(() => {}, 1 << 30);`,
+setInterval(() => {}, 1 << 30);
+require('fs').writeFileSync(${JSON.stringify(join(dir, 'ready'))}, String(process.pid));`,
   );
   return file;
+}
+
+/** The stub's pid once it has set up (its SIGTERM handler included): a Lock before that would just kill it. */
+async function stubReady(r: ConnectorRunner): Promise<number> {
+  await until(() => Boolean(r.childPid) && existsSync(join(dir, 'ready')) && readFileSync(join(dir, 'ready'), 'utf8') === String(r.childPid), 10_000, 'stub ready');
+  return r.childPid!;
 }
 
 /** A self-signed certificate and key, as ACME would hand back. */
@@ -69,8 +76,7 @@ describe('S3b review of #627: the runner', () => {
   it('(s3b check 3, partial: a stub child; the real tunnel is the edge e2e’s) Lock says the tunnel closed only after the child exited', async () => {
     env = await connectorEnv();
     runner = start(env, stub(false));
-    await until(() => Boolean(runner!.childPid), 10_000, 'child');
-    const pid = runner.childPid!;
+    const pid = await stubReady(runner);
     await lockCloud(env.phone, { hostWaitMs: 5000 });
     expect(env.phone.lockStatement).toMatchObject({ kind: 'lock-confirm', connector: { tunnelClosed: true } });
     // The child was gone before the host signed.
@@ -80,7 +86,7 @@ describe('S3b review of #627: the runner', () => {
   it('(s3b check 3, partial: a stub child) a child that does not exit within the bound makes Lock say tunnelClosed: false', async () => {
     env = await connectorEnv();
     runner = start(env, stub(true));
-    await until(() => Boolean(runner!.childPid), 10_000, 'child');
+    await stubReady(runner);
     await lockCloud(env.phone, { hostWaitMs: 5000 });
     expect(env.phone.lockStatement).toMatchObject({ kind: 'lock-confirm', connector: { tunnelClosed: false } });
     expect(env.stack.host.store.audit().find((a) => a.event === 'locked')?.data).toMatchObject({ tunnelClosed: false });
