@@ -15,7 +15,7 @@ const RECLAIM_TRIES = 8;
  */
 export const DEV_PORT_BAND = { first: 20_000, last: 29_999 } as const;
 /** Fixed ports of common local services inside the band (Vite 2 HMR, MongoDB). */
-const BAND_SKIP: ReadonlySet<number> = new Set([24678, 27017, 27018, 27019]);
+export const BAND_SKIP: ReadonlySet<number> = new Set([24678, 27017, 27018, 27019]);
 const BAND_TRIES = 64;
 
 export type PortReservation = {
@@ -189,14 +189,20 @@ async function reservePortOutside(
   );
 }
 
-async function fillPortRange(
+/**
+ * Grow `held` (a reclaimed SIDEBOARD_PORT, maybe partial) to `size` ports:
+ * the next ports after the primary, skipping `avoid` and {@link BAND_SKIP}.
+ * Exported for tests.
+ */
+export async function fillPortRange(
   held: PortReservation[],
   size: number,
   avoid: ReadonlySet<number>,
 ): Promise<PortReservation[]> {
   if (held.length >= size) return held;
   const base = held[0]?.port;
-  const taken = new Set<number>([...held.map((h) => h.port), ...avoid]);
+  // BAND_SKIP is never assigned as a fill slot, as in reserveBandBlock.
+  const taken = new Set<number>([...held.map((h) => h.port), ...avoid, ...BAND_SKIP]);
   try {
     let offset = 0;
     while (held.length < size) {
