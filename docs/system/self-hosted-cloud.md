@@ -3541,4 +3541,42 @@ What SP-e does with this (`sprites/host-sprite.ts`):
 
 **Run 6 (`sbsp-cf85e6`): 37 of 37 rows pass, for 1.58¢.** H-6 was `host-ns: uid=10020 pids=5` (a fresh proc showing only the sandbox's own processes). The default namespace gave `Can't mount proc on /newroot/proc`, as expected for the control. The host's setup, including its fail-closed probe, ran on a real Sprite. Teardown was verified.
 
-The connector's own uid and its launch belong to S3b (`serve-cloud.ts`'s connector launcher). SP-e changes neither. When S3b lands, its uid is created in the host Sprite's setup next to `sbhost`.
+The connector's own uid and its launch belong to S3b (`serve-cloud.ts`'s connector launcher), and SP-e changes neither. Its uid goes in `HOST_CHILD_UIDS` (`sprites/host-sprite.ts`), which is empty until S3b fixes its name and number. For each child uid listed there:
+- the setup creates it, with no login and no home;
+- the wrapper's firewall drops its traffic to the service proxy and the control API, exactly as for `sbhost`;
+- the setup fails closed unless that uid passes the same bubblewrap probe.
+
+Root, `sprite`, `sbhost` and the workspace uids are refused, as are numbers outside 10021–10099.
+
+### 21.24c Decisions: the host's cost, and idle stop (approved 2026-12-16)
+
+**1. A Sprites stack's host is a Sprite, at about $12 a month instead of $2.34.**
+- **Decision.** The host runs on `<stack>-host` with `auto_idle: false`. A Machines stack keeps its $2.34 Machine host.
+- **What it costs.**
+  - The spike's quiet window measured $12.19 a month, and the fixture runs measured $13.89–$15.79 with setup included.
+  - About three quarters of it is memory in use (about 0.6 GiB, the VM included). Storage writes are about $3.
+  - A smaller VM did not help: 0.5 GiB halved the memory and nearly tripled the writes ($13.10).
+- **Why it is worth that:**
+  - **No public listener.** On a Machine, a Sprites stack's host needed a public HTTPS route so its workspaces could reach it (§21.4). On a Sprite it has none: its one service is internal and reached through a grant only the person's login can create (T6 back to "no public ports").
+  - **One platform and one login.** A Sprites stack no longer needs a Fly app, an IP, Fly secrets or a deploy token. Every credential it holds is a Sprites token on a name prefix.
+  - **The vault invariant is enforceable.** Sprites checkpoints can be deleted on demand, where Fly volume snapshots cannot. No checkpoint is ever automatic, so "the host has no checkpoint and never suspends" is checked by `status` and restored by Lock (T6e).
+  - **Workspaces lose their extra rules.** They no longer need the host's route in their egress policy or an outer WebSocket, and the router binds them by the per-boot key alone.
+  - **It is what the person is testing**: claude.ai (S3b) through a Sprites-based host.
+- **Rejected.**
+  - *An ephemeral disk*: it has no checkpoints at all, but a cold start or re-home wipes it, and the host's identity key with it.
+  - *A custom image*: `image_url` is fixed at creation, so every upgrade would need a new Sprite and a new identity.
+- **Revisit** if Sprites pricing changes, if the host's memory in use grows, or if a cheaper always-on mode appears.
+
+**2. The host stops idle workspaces; the platform's idle sleep no longer does.**
+- **Decision.**
+  - On Sprites, the pool stops a workspace that has had no turn, run script, terminal or attached client for `idle_stop` (default **6 minutes**, the old keep-awake hold), with a stop through the API.
+  - The in-VM lease (§21.20) still stops a workspace whose host is gone.
+  - The per-Sprite spend limit and the dollar budget still cap all of it.
+- **Why.**
+  - An open link keeps a Sprite awake: measured, a workspace holding its link stayed running for 31 minutes and slept within 30 s of the link closing. So with the host reached through a grant, the platform's sleep 30 s after the hold lapses never comes.
+  - Closing the channel when idle would take away the host's way to reach the workspace. A raw connection reopened by code in the VM keeps it awake just as well (measured: 4 minutes, until stopped).
+  - A stop through the API is the one thing code in the VM cannot block. Measured: a warm stop ended a held, raw-connection workspace at once, and it stayed stopped.
+  - 6 minutes keeps an idle workspace awake about as long as the old hold did.
+- **What changes.**
+  - The guarantee that an idle workspace stops moves from "the platform, with no host" to "the host, or the lease when the host is gone". Real Sprites confirmed the second half: with the host frozen and both links open, each workspace stopped itself on its lease at about 290 s (S2-27).
+  - An idle episode costs at most about 6 minutes awake, about $0.003.

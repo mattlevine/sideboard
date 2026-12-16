@@ -9,7 +9,7 @@ import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprite
 import { hostGuest } from '../testing/sprites-host-guest.js';
 import { SPRITE_CA_ENV } from '../workspace/sprites-supervisor.js';
 import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from './host-fly.js';
-import { ensureLinkGrant, SANDBOX_PROBE, hostEnvToolScript, hostLauncherScript, hostPosture, hostSetupScript, hostWrapperScript, HOST_ENV_PATH, HOST_UID, linkGrant } from './host-sprite.js';
+import { ensureLinkGrant, SANDBOX_PROBE, sandboxProbe, hostEnvToolScript, hostLauncherScript, hostPosture, hostSetupScript, hostWrapperScript, HOST_ENV_PATH, HOST_UID, linkGrant } from './host-sprite.js';
 import { bundleDigest } from './template-setup.js';
 import { SpritesHttp } from './sprites-http.js';
 
@@ -87,6 +87,24 @@ describe('the host Sprite’s scripts (§21.24)', () => {
     expect(probe).toBeGreaterThan(0);
     expect(probe).toBeLessThan(setup.indexOf('echo host-ready'));
     expect(SANDBOX_PROBE).toMatch(/^unshare --mount .* setpriv --reuid=10020 .* bwrap --unshare-user --unshare-pid .* --proc \/proc /);
+  });
+
+  it('a child uid (S3b’s connector) is created without a login, firewalled like sbhost, and must pass the sandbox probe; reserved names and numbers are refused (SP check H-6, in-process half)', () => {
+    const child = [{ name: 'connector', uid: HOST_UID + 1 }];
+    const setup = hostSetupScript({ path: '/tmp/sideboard-cloud-host.tgz', sha256: bundleDigest(Buffer.from('b')) }, child);
+    expect(setup).toContain(`useradd --system --uid ${HOST_UID + 1} --gid connector --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin connector`);
+    const probe = setup.indexOf(sandboxProbe(HOST_UID + 1));
+    expect(probe).toBeGreaterThan(setup.indexOf(SANDBOX_PROBE));
+    expect(probe).toBeLessThan(setup.indexOf('echo host-ready'));
+    const w = hostWrapperScript(child);
+    const rules = w.slice(w.indexOf('<<EOF_NFT\n') + 10, w.indexOf('\nEOF_NFT')).replace(/\$\{DIAL:\+(.*)\}/, (_m, line: string) => line.replace('$DIAL', '44199'));
+    for (const uid of [HOST_UID, HOST_UID + 1]) expect(verdict(rules, { uid, daddr: '127.0.0.1', dport: 44199, proto: 'tcp', origDaddr: '198.18.0.2', origDport: 80 })).toBe('drop');
+    expect(verdict(rules, { uid: HOST_UID + 1, daddr: '3.231.209.127', dport: 443, proto: 'tcp' })).toBe('accept'); // the edge tunnel dials out
+    // With no child listed, nothing changes for sbhost.
+    expect(hostWrapperScript([])).toBe(hostWrapperScript());
+    for (const bad of [[{ name: 'sprite', uid: HOST_UID + 1 }], [{ name: 'connector', uid: 0 }], [{ name: 'connector', uid: 10002 }], [{ name: 'a', uid: HOST_UID + 1 }, { name: 'b', uid: HOST_UID + 1 }]]) {
+      expect(() => hostSetupScript({ path: '/tmp/x.tgz', sha256: bundleDigest(Buffer.from('b')) }, bad)).toThrow(/reserved|must be in|twice|invalid/);
+    }
   });
 
   it('the launcher drops to sbhost with no groups and no new privileges, and passes the platform CA paths sudo dropped, only those that exist (SP check H-3, in-process half)', () => {
