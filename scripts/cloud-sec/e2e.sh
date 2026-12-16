@@ -9,6 +9,15 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 IMAGE="${CLOUD_SEC_IMAGE:-sideboard-cloud-host:dev}"
 WS_IMAGE="${CLOUD_SEC_WS_IMAGE:-sideboard-workspace:dev}"
+# Base images come from ECR Public, pinned by digest, never Docker Hub
+# (docs/system/self-hosted-cloud.md §9.3, "Base image registry").
+for f in apps/cloud-host/Dockerfile apps/workspace/Dockerfile scripts/cloud-sec/fly-fixture/*.Dockerfile; do
+  if bad="$(grep -nE '^[[:space:]]*FROM[[:space:]]' "$f" | grep -vE 'FROM[[:space:]]+public\.ecr\.aws/[^[:space:]]+@sha256:[0-9a-f]{64}([[:space:]]|$)')"; then
+    echo "$f: base image must be public.ecr.aws/...@sha256:<digest>:" >&2
+    echo "$bad" >&2
+    exit 1
+  fi
+done
 docker build -f apps/cloud-host/Dockerfile -t "$IMAGE" .
 # The harness CLIs are left out of the test image: the checks run a recorder in their place.
 docker build --build-arg HARNESSES=0 -f apps/workspace/Dockerfile -t "$WS_IMAGE" .

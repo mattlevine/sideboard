@@ -3,7 +3,7 @@
 # packages/core/src/cloud/testing/sprites-fixture-host.ts with a loopback relay and an
 # in-process owner. Canary secrets only. Build context is the monorepo root:
 #   docker buildx build --platform linux/amd64 -f scripts/cloud-sec/fly-fixture/sprites-host.Dockerfile .
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@9.12.3 --activate
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
