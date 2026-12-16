@@ -12804,6 +12804,7 @@ body:has(.update-banner) .team-toast-stack {
 
 .needs-you-inbox {
   flex: 1;
+  align-self: stretch;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
