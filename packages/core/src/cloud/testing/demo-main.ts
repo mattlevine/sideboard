@@ -15,7 +15,7 @@ import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
  * in the dev app's cloud dir. Prints the relay URL and an account token for
  * the dev store. Canary values only.
  *
- *   node <bundle> --dir <scratch> --cloud-dir <dev store>/cloud --port 47920 [--sprites-org <slug>] [--assistants]
+ *   node <bundle> --dir <scratch> --cloud-dir <dev store>/cloud --port 47920 [--sprites-org <slug>] [--assistants [--runner-file <path>]]
  *
  * With `--sprites-org`, the stack runs its workspaces on Sprites (§21), as a new stack does.
  * `--assistants` (S3b): the connector's HTTP front on 127.0.0.1:<port + 1>,
@@ -68,5 +68,18 @@ if (args.includes('--assistants')) {
   // The demo host has no workspaces or pushed keys yet: two fixed projects so a consent can be raised.
   const { projectRef } = await import('../connector/policy.js');
   served.host.connector.knownProjects = () => new Map(['/demo/alpha', '/demo/beta'].map((p) => [projectRef(p), p]));
+  // `--runner-file <path>`: what the connector child reports, read on every status, so the Address row's line can be looked at
+  // in each state. The file holds `{ "state": "serving" | "starting" | "certificate" | "error", "error"?: string }`.
+  const runnerFile = args.includes('--runner-file') ? arg('--runner-file') : null;
+  if (runnerFile) {
+    served.host.connector.runnerStatus = () => {
+      try {
+        const r = JSON.parse(readFileSync(runnerFile, 'utf8')) as { state: 'serving' | 'starting' | 'certificate' | 'error'; error?: string };
+        return { state: r.state, error: r.state === 'error' ? (r.error ?? 'the connector stopped') : null, tunnel: r.state === 'serving' ? 'connected' : null };
+      } catch {
+        return null;
+      }
+    };
+  }
   console.log(JSON.stringify({ assistants: `http://127.0.0.1:${port + 1}/mcp` }));
 }
