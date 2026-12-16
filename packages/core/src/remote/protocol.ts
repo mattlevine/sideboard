@@ -59,6 +59,8 @@ export interface RemoteAskQuestion {
   question: string;
   /** Short label above the question. Older Macs never sent it. */
   header?: string;
+  /** Several options may be picked. Older Macs never sent it. */
+  multiSelect?: boolean;
   options: RemoteAskOption[];
 }
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type {
   DiffCommit,
@@ -9,6 +9,7 @@ import type {
   WorktreeDirtyStat,
 } from '../types/thread.js';
 import { git } from '../git/run.js';
+import { untrackedStubs } from './untracked-stubs.js';
 import { isDirty, resolveDefaultBranch, resolveDiffBaseRef, isSideboardScratchPath } from '../git/worktree.js';
 
 /** Stable codes for the Changes panel (Cursor-style empty states). */
@@ -194,7 +195,8 @@ async function untrackedPatch(
 ): Promise<DiffFile> {
   const abs = join(worktreePath, path);
   try {
-    const st = statSync(abs);
+    // lstat: a symlink is its own one-line blob (git below); its target is never read.
+    const st = lstatSync(abs);
     if (st.isFile() && st.size > maxHunk) {
       const buf = readFileSync(abs).subarray(0, maxHunk);
       return syntheticAddPatch(path, buf.toString('utf8'), maxHunk);
@@ -244,16 +246,6 @@ async function listUntrackedFiles(
   const list = paths ?? (await listUntrackedPaths(worktreePath));
   if (list.length === 0) return [];
   return Promise.all(list.map((path) => untrackedPatch(worktreePath, path, maxHunk)));
-}
-
-function untrackedStubs(paths: string[]): DiffFile[] {
-  return paths.map((path) => ({
-    path,
-    status: 'A',
-    patch: '',
-    additions: 0,
-    deletions: 0,
-  }));
 }
 
 function pathspec(path: string | null): string[] {
@@ -583,7 +575,7 @@ async function getPathDiff(
     if (maybe.length > 0) {
       const extra = includePatches
         ? await listUntrackedFiles(worktreePath, maxHunk, maybe)
-        : untrackedStubs(maybe);
+        : await untrackedStubs(worktreePath, maybe);
       for (const file of extra) filesMap.set(file.path, file);
     }
   }
@@ -676,7 +668,7 @@ export async function getDiff(
           ? (await listUntrackedFiles(worktreePath, maxHunk, untrackedPaths)).sort(
               (a, b) => a.path.localeCompare(b.path),
             )
-          : untrackedStubs(untrackedPaths).sort((a, b) =>
+          : (await untrackedStubs(worktreePath, untrackedPaths)).sort((a, b) =>
               a.path.localeCompare(b.path),
             );
     const untrackedStat: DiffScopeStat = {
@@ -813,7 +805,7 @@ export async function getDiff(
   if (includeUntracked) {
     const extra = includePatches
       ? await listUntrackedFiles(worktreePath, maxHunk, untrackedPaths)
-      : untrackedStubs(untrackedPaths);
+      : await untrackedStubs(worktreePath, untrackedPaths);
     for (const file of extra) {
       if (!filesMap.has(file.path)) filesMap.set(file.path, file);
     }
@@ -823,7 +815,7 @@ export async function getDiff(
     if (maybe.length > 0) {
       const extra = includePatches
         ? await listUntrackedFiles(worktreePath, maxHunk, maybe)
-        : untrackedStubs(maybe);
+        : await untrackedStubs(worktreePath, maybe);
       for (const file of extra) filesMap.set(file.path, file);
     }
   }

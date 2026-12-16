@@ -1,8 +1,7 @@
 import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { showsStopNotice } from './labels';
-import { InlineMarkdownText, inlineMarkdownPlain } from './inline-markdown-text';
-import { MarkdownText } from './markdown';
+import { PhoneAskForm } from './phone-ask-form';
 import { DecisionFields } from './phone-decision';
 import { palette, styles } from './styles';
 
@@ -72,38 +71,30 @@ export type PhoneListAnswer = {
   decision?: PhoneListDecision;
 };
 
+/** The open chat's ask: per-question answers sent together, as on the desktop card (`PhoneAskForm`). */
 export function PhoneAsks({
   questions,
   chatId,
   onChatLink,
-  onPick,
+  onAnswer,
 }: {
   questions: AskQuestion[] | null;
   chatId: string;
   onChatLink: (id: string) => void;
-  onPick: (label: string) => void;
+  /** The ask's answer message. Not the composer: it sends no draft or attachment and reads no command. */
+  onAnswer: (text: string) => void;
 }) {
   if (!questions?.length) return null;
   return (
-    <>
-      {questions.map((question) => (
-        <View key={question.question} style={styles.ask}>
-          {question.header ? <InlineMarkdownText style={list.header} text={question.header} /> : null}
-          <MarkdownText text={question.question} tone="ask" chatId={chatId} onChatLink={onChatLink} />
-          {question.options.map((option, index) => (
-            <Pressable key={option.label} style={styles.option} onPress={() => onPick(option.label)}>
-              <View style={styles.optionNum}>
-                <Text style={styles.optionNumText}>{index + 1}</Text>
-              </View>
-              <View style={styles.optionBody}>
-                <InlineMarkdownText style={styles.optionLabel} text={option.label} />
-                {option.description ? <InlineMarkdownText style={styles.optionDesc} text={option.description} /> : null}
-              </View>
-            </Pressable>
-          ))}
-        </View>
-      ))}
-    </>
+    <PhoneAskForm
+      key={questions.map((q) => q.question).join('\n')}
+      variant="card"
+      questions={questions}
+      chatId={chatId}
+      onChatLink={onChatLink}
+      headerStyle={list.header}
+      onSubmit={onAnswer}
+    />
   );
 }
 
@@ -210,7 +201,7 @@ function shownText(reason: string | undefined, value: string | undefined): strin
 
 /**
  * Choices on a Needs you row. A tap answers that chat and does not open it.
- * Ask picks send the option label, the same prompt PhoneAsks sends.
+ * An ask collects one answer per question (an option or Other…) and sends them together, as PhoneAsks does.
  * Approve sends the plan text and the caller turns plan mode off.
  * Allow / Deny uses the same decision PhonePermissionBar sends.
  * An artifact acknowledge or a schema submit sends that prompt too.
@@ -314,34 +305,19 @@ export function PhoneListNeedsYou({
       </View>
     );
   } else if (chat.ask?.questions.some((question) => question.options.length > 0)) {
+    // The row hides its reason line for this ask, so the questions always render here, as chat does.
     body = (
-      <>
-        {chat.ask.questions.map((question) => {
-          // The row hides its reason line for this ask, so the question always renders here, as chat does.
-          return (
-            <View key={question.question} style={list.questionBlock}>
-              {question.header ? <InlineMarkdownText style={list.header} text={question.header} /> : null}
-              <MarkdownText text={question.question} tone="ask" chatId={chat.id} />
-              {question.options.map((option) => (
-                <Pressable
-                  key={option.label}
-                  style={({ pressed }) => [list.choice, pressed && !busy ? styles.pressedRow : null]}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel={inlineMarkdownPlain(option.label)}
-                  accessibilityHint={inlineMarkdownPlain(option.description)}
-                  onPress={() => onAnswer(chat.id, option.label)}
-                >
-                  <InlineMarkdownText style={styles.optionLabel} text={option.label} />
-                  {option.description ? (
-                    <InlineMarkdownText style={styles.optionDesc} numberOfLines={2} text={option.description} />
-                  ) : null}
-                </Pressable>
-              ))}
-            </View>
-          );
-        })}
-      </>
+      <PhoneAskForm
+        key={chat.ask.questions.map((q) => q.question).join('\n')}
+        variant="row"
+        questions={chat.ask.questions}
+        chatId={chat.id}
+        busy={busy}
+        rowStyle={list.choice}
+        headerStyle={list.header}
+        blockStyle={list.questionBlock}
+        onSubmit={(text) => onAnswer(chat.id, text)}
+      />
     );
   } else if (chat.decision && (chat.decision.text || chat.decision.fields?.length)) {
     body = (

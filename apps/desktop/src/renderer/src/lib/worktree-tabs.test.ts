@@ -8,6 +8,7 @@ import {
   readWorktreeTabPrefs,
   reorderChatIds,
   writeLastWorktreeChatId,
+  worktreeMainChat,
   writeWorktreeChatOrder,
 } from './worktree-tabs';
 
@@ -135,6 +136,16 @@ describe('worktree-tabs', () => {
     expect(pickWorktreeChat(group, 'missing')?.id).toBe('new');
     writeLastWorktreeChatId('/wt/monaco', 'gone');
     expect(pickWorktreeChat(group, null)?.id).toBe('old');
+  });
+
+  it('takes the main chat from creation order, not the open tab', () => {
+    const group = [
+      thread({ id: 'second', agent: 'codex', worktreePath: '/wt/monaco', createdAt: '2026-01-02T00:00:00.000Z' }),
+      thread({ id: 'first', agent: 'claude', worktreePath: '/wt/monaco', createdAt: '2026-01-01T00:00:00.000Z' }),
+    ];
+    writeLastWorktreeChatId('/wt/monaco', 'second');
+    expect(pickWorktreeChat(group, null)?.agent).toBe('codex');
+    expect(worktreeMainChat(group)?.agent).toBe('claude');
   });
 
   it('uses an explicit tab key for last-open orchestration chats', () => {

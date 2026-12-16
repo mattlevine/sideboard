@@ -63,10 +63,11 @@ export function RunScriptActions({
           type="button"
           className={`dev-open-port${terminalSplit ? ' is-live' : ''}`}
           title={terminalSplit ? 'Merge terminal panes' : 'Split terminal'}
+          aria-label={terminalSplit ? 'Merge terminal panes' : 'Split terminal'}
           aria-pressed={terminalSplit}
           onClick={onToggleTerminalSplit}
         >
-          Split
+          <RunScriptIcon name="split" />
         </button>
       ) : null}
       {/* Pinned with Stop on every lower tab. An agent start does not switch to Run. */}

@@ -5329,8 +5329,8 @@ mark.chat-search-hit.chat-search-current {
 /* One agent chat in the workspace: the card shows that chat (ChatHoverTranscript). */
 .worktree-hover-card.has-chat {
   width: 420px;
-  /* Same height as the chat hover card (chat-preview.css). */
-  height: min(var(--chat-hover-card-height), calc(100vh - 24px));
+  /* Same cap as the chat hover card (chat-preview.css); a short chat sizes the card to itself. */
+  max-height: min(var(--chat-hover-card-height), calc(100vh - 24px));
   /* The transcript runs to the bottom edge; clip it to the rounded corners. */
   overflow: hidden;
 }
@@ -5915,10 +5915,12 @@ button.chat-preview-title.is-button:hover {
 }
 
 /* Agent picker stacks these as column rows — don't share/shrink height when
-   Cursor adds the Fast row (would squash agents / permissions / effort). */
+   Cursor adds the Fast row (would squash agents / permissions / effort).
+   The rows wrap, so every agent shows; the composer strip above scrolls. */
 .agent-options-picker > .composer-picker-team-chips {
   flex: 0 0 auto;
   min-height: auto;
+  flex-wrap: wrap;
 }
 
 .composer-picker-team-chips::-webkit-scrollbar {
@@ -9228,6 +9230,13 @@ button.chat-earlier-toggle:hover {
   padding: 0;
 }
 
+/* A panel's explanatory line (no PR yet, no checks) is a sentence, not a clipped meta row. */
+.pr-panel > p.thread-meta {
+  margin: 0;
+  white-space: normal;
+  line-height: 1.4;
+}
+
 .pr-panel-header {
   display: flex;
   align-items: flex-start;
@@ -9754,6 +9763,22 @@ button.linkish:hover {
 .right-file:hover,
 .right-file.active {
   background: var(--bg-hover);
+}
+
+/* In Changes, the row and its @ (add to chat) share one fill, so the @ sits inside its row
+   instead of past the fill's end at the panel edge. */
+.right-file-wrap {
+  border-radius: var(--radius-sm);
+}
+
+.right-file-wrap:hover,
+.right-file-wrap:has(> .right-file.active) {
+  background: var(--bg-hover);
+}
+
+.right-file-wrap > .right-file:hover,
+.right-file-wrap > .right-file.active {
+  background: transparent;
 }
 
 .right-file-path {
@@ -12804,6 +12829,7 @@ body:has(.update-banner) .team-toast-stack {
 
 .needs-you-inbox {
   flex: 1;
+  align-self: stretch;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
@@ -13155,6 +13181,20 @@ body:has(.update-banner) .team-toast-stack {
   line-height: 1.4;
 }
 
+.needs-you-retry {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.needs-you-retry:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
 .needs-you-card.needs-you-review {
   box-shadow: inset 3px 0 0 var(--accent);
 }
@@ -13234,7 +13274,9 @@ body:has(.update-banner) .team-toast-stack {
   min-width: 0;
 }
 
+/* A plain text title (the workspace card's flex title row would drop the ellipsis). */
 .board-card-chat .thread-title {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

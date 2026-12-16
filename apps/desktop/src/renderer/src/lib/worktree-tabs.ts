@@ -129,6 +129,16 @@ export function orderWorktreeChatsForKey<T extends { id: string; createdAt: stri
 }
 
 /**
+ * The workspace's main chat: the one that started it (the oldest), whatever
+ * tab is open. Its agent is the workspace's agent on the sidebar row.
+ */
+export function worktreeMainChat<T extends { id: string; createdAt: string }>(
+  group: readonly T[],
+): T | undefined {
+  return orderWorktreeChats(group, null)[0];
+}
+
+/**
  * Chat to open for a worktree row/card: the current selection if it is in the
  * group, else the last tab you had open, else the oldest chat.
  */

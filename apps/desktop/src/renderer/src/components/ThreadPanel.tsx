@@ -2131,7 +2131,7 @@ export function ThreadPanel({
     requestForkWorkspace,
   };
 
-  const chrome = workspaceChromeLabels(thread);
+  const chrome = workspaceChromeLabels(thread, worktreeChats);
   const triggerOpener = pickTriggerOpener(worktreeOpeners, lastWorktreeOpener);
   const navigateOpenUrl = useCallback(
     (to: string) => {

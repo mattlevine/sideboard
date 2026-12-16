@@ -1,7 +1,7 @@
 /* Hover cards (chat-reference preview). Dark-only, :root tokens. */
 
-/* Chat hover card and workspace hover card (with a chat) are this tall. The transcript fills
-   what the header leaves. WorktreeEditCard places itself with the same number. */
+/* Chat hover card and workspace hover card (with a chat) grow with their chat up to this
+   height; past it the transcript scrolls. Both place themselves by their measured height. */
 :root {
   --chat-hover-card-height: 380px;
 }
@@ -29,8 +29,9 @@
   padding: 12px 12px 10px;
 }
 
-.hover-card.chat-preview-card {
-  height: var(--chat-hover-card-height);
+/* The cap sits on the content: HoverCard's inline max-height is the room on screen. */
+.chat-preview-card > .chat-preview {
+  max-height: var(--chat-hover-card-height);
 }
 
 .chat-preview-card > .chat-preview {
@@ -130,8 +131,8 @@
   cursor: pointer;
 }
 
-/* The chat itself (same .chat-scroll > .chat as the chat view). Fills the fixed-height card; a long
-   chat opens scrolled to its end, a short one reads from the top with the spare room below it. Text is a step under the chat view's (follows the chat text scale) so it
+/* The chat itself (same .chat-scroll > .chat as the chat view). A long chat fills the card up to
+   its cap and opens scrolled to its end; a short one sizes the card to itself. Text is a step under the chat view's (follows the chat text scale) so it
    never outranks the card's title. */
 .chat-scroll.chat-preview-transcript {
   flex: 1 1 auto;

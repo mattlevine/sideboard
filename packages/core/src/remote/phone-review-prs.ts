@@ -140,8 +140,15 @@ function defaultDeps(): PhoneReviewPrDeps {
 function reviewError(failed: string[], total: number): string | undefined {
   if (failed.length === 0 || total === 0) return undefined;
   if (failed.length === total) return "Couldn't load pull requests waiting on your review.";
-  if (failed.length === 1) return `Couldn't load reviews for ${failed[0]}.`;
-  return `Couldn't load reviews for ${failed.length} projects.`;
+  return `Couldn't load reviews for ${projectList(failed)}.`;
+}
+
+/** `a`, `a and b`, `a, b and c`, then `a, b, c and 2 more`, in name order. */
+function projectList(names: string[]): string {
+  const sorted = [...names].sort((a, b) => a.localeCompare(b));
+  if (sorted.length === 1) return sorted[0]!;
+  if (sorted.length <= 3) return `${sorted.slice(0, -1).join(', ')} and ${sorted[sorted.length - 1]}`;
+  return `${sorted.slice(0, 3).join(', ')} and ${sorted.length - 3} more`;
 }
 
 export async function refreshPhoneReviewPrs(

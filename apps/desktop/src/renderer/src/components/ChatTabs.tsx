@@ -42,7 +42,7 @@ interface Props {
   projectName?: string | null;
   /** PR title, or branch name when there is no PR. */
   taskName?: string | null;
-  /** Current agent purpose name (`New agent` until the first prompt names it). */
+  /** Current chat's name: its purpose, role, or agent (`nestedChatDisplayTitle`). */
   agentName?: string | null;
   /** Branch selector (`…`) next to the crumb. */
   branchMenu?: ReactNode;

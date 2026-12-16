@@ -69,6 +69,45 @@ describe('nestedChatDisplayTitle', () => {
     ).toBe('Add dark mode to settings');
   });
 
+  it('names the chat whose prompt named the workspace by its agent', () => {
+    expect(
+      nestedChatDisplayTitle(
+        { title: 'Codex second opinion', userSetTitle: true, worktreePath: '/wt/review-212', agent: 'codex' },
+        'Codex second opinion',
+      ),
+    ).toBe('Codex');
+    expect(
+      nestedChatDisplayTitle(
+        { title: 'Untitled', userSetTitle: false, worktreePath: '/wt/lens', agent: 'claude' },
+        'Lens',
+      ),
+    ).toBe('Claude');
+  });
+
+  it('names the chat by its agent, not the soccer nickname of its worktree', () => {
+    expect(
+      nestedChatDisplayTitle(
+        { title: 'Fix the billing form', userSetTitle: false, worktreePath: '/wt/kashiwa-reysol', agent: 'claude' },
+        'Fix the billing form',
+      ),
+    ).toBe('Claude');
+    expect(
+      nestedChatDisplayTitle(
+        { title: 'Fix the billing form', userSetTitle: false, worktreePath: '/wt/lens', agent: 'claude' },
+        'Fix the billing form',
+      ),
+    ).toBe('Claude');
+  });
+
+  it('keeps a first-prompt purpose that differs from the workspace over the agent', () => {
+    expect(
+      nestedChatDisplayTitle(
+        { title: 'Review #212 billing schema', userSetTitle: true, worktreePath: '/wt/review-212', agent: 'claude' },
+        'Codex second opinion',
+      ),
+    ).toBe('Review #212 billing schema');
+  });
+
   it('treats Untitled as an unnamed first chat', () => {
     expect(
       nestedChatDisplayTitle(

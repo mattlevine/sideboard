@@ -1,4 +1,4 @@
-import { threadDisplayLabel } from '@sideboard/worktree-labels';
+import { threadDisplayLabel, worktreeAnchorLabel } from '@sideboard/worktree-labels';
 import { GLOBAL_WORKSPACE_ID } from './global-workspace';
 import { nestedChatDisplayTitle } from './nested-chat-title';
 
@@ -27,12 +27,7 @@ function isOrchestrationChrome(thread: {
   return thread.sourceType === 'orchestration' || thread.repoPath === GLOBAL_WORKSPACE_ID;
 }
 
-/**
- * Titlebar: `project > task > agent` for git worktrees.
- * Task is the PR, the first-prompt purpose while the branch is still a placeholder, or the renamed branch.
- * Orchestration has no worktree, so it is only `Orchestration > agent`.
- */
-export function workspaceChromeLabels(thread: {
+type ChromeThread = {
   repoPath: string;
   worktreePath: string;
   title?: string | null;
@@ -40,7 +35,21 @@ export function workspaceChromeLabels(thread: {
   sourceType?: string;
   branchName?: string;
   prTitle?: string | null;
-}): WorkspaceChromeLabels {
+  agent?: string | null;
+  acpHarness?: string | null;
+};
+
+/**
+ * Titlebar: `project > task > agent` for git worktrees.
+ * Task is the PR, the first-prompt purpose while the branch is still a placeholder, or the renamed branch.
+ * With the workspace's chats, task is the sidebar row's name (`worktreeAnchorLabel`), so opening a
+ * second chat does not rename the workspace after it.
+ * Orchestration has no worktree, so it is only `Orchestration > agent`.
+ */
+export function workspaceChromeLabels(
+  thread: ChromeThread,
+  workspaceChats?: readonly (ChromeThread & { createdAt: string; branchName: string })[],
+): WorkspaceChromeLabels {
   if (isOrchestrationChrome(thread)) {
     return {
       project: 'Orchestration',
@@ -49,7 +58,9 @@ export function workspaceChromeLabels(thread: {
     };
   }
   const project = repoBasename(thread.repoPath);
+  const anchor = workspaceChats?.length ? worktreeAnchorLabel([...workspaceChats]).title : '';
   const task =
+    anchor ||
     threadDisplayLabel({
       branchName: thread.branchName ?? '',
       worktreePath: thread.worktreePath,

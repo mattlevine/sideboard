@@ -345,13 +345,7 @@ export function OrchestratorPanel({
         ) : (
           <>
             <span className="thread-meta">Agents</span>
-            {rosterChildren.length === 0 ? (
-              <span className="thread-meta">
-                none yet
-              </span>
-            ) : (
-              childSummary && <span className="thread-meta">{childSummary}</span>
-            )}
+            {childSummary && <span className="thread-meta">{childSummary}</span>}
           </>
         )}
         {parentQueueCount > 0 ? (
@@ -412,7 +406,9 @@ export function OrchestratorPanel({
           belowTabs={
             <>
               <OrgChart node={org.node} reportsTo={org.reportsTo} onSelect={onSelectChild} onOpenOrgChart={onShowOrgChart} stateOf={orgStateOf} />
-              {childList}
+              {/* No row until this orchestrator has workspace agents or queued follow-ups;
+                  its sub-orchestrators are in the org chart and the sidebar tree. */}
+              {rosterChildren.length > 0 || parentQueueCount > 0 ? childList : null}
             </>
           }
         />

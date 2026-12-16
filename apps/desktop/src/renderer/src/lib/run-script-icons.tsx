@@ -102,6 +102,14 @@ export function RunScriptIcon({ name }: { name?: string | null }) {
           <line x1="11" y1="18" x2="13" y2="18" {...stroke} />
         </Svg>
       );
+    case 'columns-2':
+    case 'split':
+      return (
+        <Svg>
+          <rect x="3" y="4" width="18" height="16" rx="2" {...stroke} />
+          <line x1="12" y1="4" x2="12" y2="20" {...stroke} />
+        </Svg>
+      );
     case 'square':
     case 'stop':
       return (

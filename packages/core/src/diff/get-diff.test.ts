@@ -45,6 +45,20 @@ describe('getDiff', () => {
     }
     const a = diff.files.find((f) => f.path === 'a.txt');
     expect(a?.additions).toBeGreaterThan(0);
+    // A new file still gets its +N, as it would with its patch.
+    expect(diff.files.find((f) => f.path === 'new.txt')?.additions).toBe(1);
+  });
+
+  it('counts a new file the way git counts its added lines, and skips binaries', async () => {
+    await repoWithTwoEdits();
+    writeFileSync(join(root, 'three.txt'), 'one\ntwo\nthree');
+    writeFileSync(join(root, 'blob.bin'), Buffer.from([1, 0, 2, 10]));
+    const stubs = await getDiff(root, root, { base: 'main', scope: 'uncommitted', includePatches: false });
+    const full = await getDiff(root, root, { base: 'main', scope: 'uncommitted', includePatches: true });
+    const adds = (d: typeof stubs, path: string) => d.files.find((f) => f.path === path)?.additions;
+    expect(adds(stubs, 'three.txt')).toBe(3);
+    expect(adds(stubs, 'three.txt')).toBe(adds(full, 'three.txt'));
+    expect(adds(stubs, 'blob.bin')).toBe(0);
   });
 
   it('loads a single file patch with path', async () => {

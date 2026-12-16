@@ -113,6 +113,28 @@ describe('workspaceChromeLabels', () => {
     });
   });
 
+  it("names the workspace for the chat that started it, not the open chat", () => {
+    const review = {
+      repoPath: '/Users/me/Projects/billing',
+      worktreePath: '/wt/review-212',
+      sourceType: 'branch',
+      branchName: 'thread/review-212',
+      title: 'Review #212 billing schema',
+      userSetTitle: true,
+      agent: 'claude',
+      createdAt: '2026-12-16T14:00:00.000Z',
+    };
+    const second = { ...review, title: 'Codex second opinion', agent: 'codex', createdAt: '2026-12-16T14:10:00.000Z' };
+    expect(workspaceChromeLabels(second, [review, second])).toMatchObject({
+      task: 'Review #212 billing schema',
+      agent: 'Codex second opinion',
+    });
+    expect(workspaceChromeLabels(review, [review, second])).toMatchObject({
+      task: 'Review #212 billing schema',
+      agent: 'Claude',
+    });
+  });
+
   it('labels orchestration chats under Orchestration with no worktree', () => {
     expect(
       workspaceChromeLabels({

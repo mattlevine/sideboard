@@ -184,6 +184,33 @@ export function usePhoneOutbound<T extends SendTranscript>(input: {
     );
   };
 
+  /**
+   * An ask's answer in the open chat. Unlike `sendText` it is not the composer:
+   * the draft and its attachments stay, and the text is never read as a command
+   * ("stop" is an answer like any other).
+   */
+  const sendAnswer = (text: string) => {
+    const body = text.trim();
+    const id = input.activeChatIdRef.current;
+    if (!body || !id) return;
+    input.pinTranscriptRef.current = true;
+    input.setTranscripts((prev) => {
+      const current = prev[id] ?? (EMPTY as T);
+      return {
+        ...prev,
+        [id]: {
+          ...current,
+          bubbles: pushBubble(settleBubbles(current.bubbles), 'user', body),
+          questions: null,
+          working: true,
+          activity: '',
+        },
+      } as Record<string, T>;
+    });
+    input.patchChat(id, { status: 'running', updatedAt: new Date().toISOString() });
+    deliver(input.command({ op: 'prompt', chatId: id, text: body, ...(input.chatOptions[id] ?? {}) }));
+  };
+
   /** `sendId` asks the Mac for a `received` ack (Proof's Sending… state). */
   const answerFromList = (chatId: string, text: string, opts?: { planMode?: false; sendId?: string }) => {
     const body = text.trim();
@@ -207,7 +234,7 @@ export function usePhoneOutbound<T extends SendTranscript>(input: {
     deliver(input.command({ op: 'permission', chatId, id, decision }));
   };
 
-  return { sendText, answerFromList, decideFromList };
+  return { sendText, sendAnswer, answerFromList, decideFromList };
 }
 
 /**

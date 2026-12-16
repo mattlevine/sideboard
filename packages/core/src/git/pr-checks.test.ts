@@ -81,6 +81,20 @@ describe('getPrCiChecks', () => {
   });
 });
 
+describe('getPrCiChecks without a remote', () => {
+  beforeEach(() => {
+    ghMock.mockReset();
+    gitMock.mockReset();
+    gitMock.mockResolvedValue({ stdout: '', stderr: '', exitCode: 2 });
+  });
+
+  it('reads a checkout with no git remote as no PR, not an error', async () => {
+    ghMock.mockResolvedValue({ stdout: '', stderr: 'no git remotes found', exitCode: 1 });
+    await expect(getPrCiChecks('/tmp/wt', 'HEAD')).resolves.toBeNull();
+    await expect(getPrChecks('/tmp/wt', 'HEAD')).resolves.toBeNull();
+  });
+});
+
 describe('listPrs strict', () => {
   beforeEach(() => {
     ghMock.mockReset();

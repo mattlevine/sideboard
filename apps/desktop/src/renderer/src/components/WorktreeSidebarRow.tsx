@@ -6,6 +6,7 @@ import {
 import { worktreeAnchorLabel, workspaceTagsFromGroup } from '@sideboard/worktree-labels';
 import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
 import { useChatPreview } from '../lib/chat-preview-context';
+import { worktreeMainChat } from '../lib/worktree-tabs';
 import { loadThreadDefaults } from '../lib/thread-defaults';
 import { isChatUnread, unreadWorktreeKey } from '../lib/unread-worktrees';
 import { attentionOpenChatId, attentionText, groupAttentionView } from '../lib/attention-view';
@@ -191,7 +192,8 @@ export function WorktreeSidebarRow({
   const parentTitle = orch ? worktreeLabel : (anchor?.title || worktreeLabel);
   const branchLine = !orch ? (anchor?.subtitle ?? null) : null;
   const metaLine = worktreeSidebarMeta({
-    agent: primary.agent,
+    // The workspace's agent, not whichever chat was opened last.
+    agent: (worktreeMainChat(group) ?? primary).agent,
     chatCount: group.length,
     branch: branchLine,
     port: orch ? null : (group.find((t) => t.devPort != null)?.devPort ?? null),
