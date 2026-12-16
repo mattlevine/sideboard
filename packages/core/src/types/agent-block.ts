@@ -72,6 +72,8 @@ export interface AgentBlock {
     header?: string;
     multiSelect?: boolean;
     options: Array<{ label: string; description?: string }>;
+    /** Only the person answers it (`answer_ask` refuses; its wake never interrupts). */
+    forPerson?: boolean;
   }>;
   /**
    * True once ask_user is in the live stream or the finished turn.

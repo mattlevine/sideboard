@@ -18,6 +18,7 @@ import { chatLink } from './child-halt.js';
 import { isWaitForTurnToolName, observeChild } from './child-turn-wake.js';
 import { markPeerNotesDelivered, peekPeerNotesForTurn } from './peer-notes.js';
 import { reportTargetOf } from './report-target.js';
+import { askWakeKey } from './queued-wake.js';
 
 /**
  * "Since your last turn": what changed in the chats an orchestrator hears
@@ -147,7 +148,9 @@ export function buildSyncDigest(input: SyncDigestInput): SyncDigest {
     if (c.status === 'archived' && (prev ? prev.status !== 'archived' : after(c.archivedAt))) facts.push('archived');
     if (facts.length) items.push({ line: `- ${chatLink(c)} — ${facts.join('; ')}`, eventIds: ev.map((e) => e.id), chatId: c.id });
     const waiting = c.status === 'archived' ? null : personNeedsYouBlock(c);
-    if (waiting) asks.push({ line: `- ${chatLink(c)} waits on the person: ${clipOneLine(waiting.reason, PREVIEW_CHARS)}`, eventIds: [] });
+    // The question's key counts as delivered, so a queued wake drops that question (not a newer one).
+    const askKey = waiting ? askWakeKey(c.id, waiting) : null;
+    if (waiting) asks.push({ line: `- ${chatLink(c)} waits on the person: ${clipOneLine(waiting.reason, PREVIEW_CHARS)}`, eventIds: askKey ? [askKey] : [] });
   }
   // Cloud workspaces: structured facts only, one line each (§17.3, T11i).
   for (const [ws, ev] of cloud) {

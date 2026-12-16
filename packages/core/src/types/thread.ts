@@ -217,7 +217,7 @@ export interface Thread {
    * Remove / reorder / Send now must move these with the text so a later
    * turn does not inherit images from a discarded follow-up.
    */
-  queueAttachments?: ThreadAttachment[][];
+  queueAttachments?: ThreadAttachment[][]; queuedWake?: import('./queued-wake.js').QueuedWake | null; // child → parent news folded into one `queue` item (orchestrator/queued-wake.ts)
   lastError?: string | null;
   stop?: { kind: 'stop' | 'crash'; reason: string; at: string } | null; // why it stopped: Stop / stop_chat / archive, or crash cleanup. Cleared on the next status.
   /** Live agent pid, and its `ps` lstart so Stop skips a recycled pid. */
@@ -691,7 +691,7 @@ export interface RunScriptRequest {
 export interface SteerRequest {
   requestId: string;
   requestedAt: string;
-  claimedAt?: string | null;
+  claimedAt?: string | null; wakeId?: string; // wakeId: only steers that queued wake (`QueuedWake.id`); Stop, removal, or an edit cancels it
 }
 
 /** True when desktop should first-claim this persisted request. */

@@ -1,3 +1,4 @@
+import { noteTurnLiveEvent } from '../store/turn-live.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -263,6 +264,8 @@ describe('Orchestrator.stop force-stop', () => {
     runningParent.status = 'running';
     runningParent.queue = ['later'];
     writeThread(runningParent);
+    // The parent's turn has replied, so interrupting it is safe (`wakeSteerVerdict`).
+    noteTurnLiveEvent(parent.id, { type: 'stdout', data: 'Checking the fleet.' });
 
     orch.stop(child.id);
     await vi.waitFor(() => {
