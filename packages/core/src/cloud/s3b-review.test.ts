@@ -40,13 +40,24 @@ describe('S3b review: revoke during a wake (#624, 3)', () => {
     const forward = hooks.forward.bind(hooks);
     const forwarded: string[] = [];
     let wakes = 0;
+    // The fake machine's agent can reconnect after the stop and mark the row started again; until the wake,
+    // this workspace reads stopped, so the send always takes the wake path.
+    const machines = env.stack.host.machines;
+    const byWorkspace = machines.byWorkspace.bind(machines);
+    machines.byWorkspace = (id) => {
+      const row = byWorkspace(id);
+      return id === ws && row && wakes === 0 ? { ...row, state: 'stopped' } : row;
+    };
     hooks.forward = async (id, op, wake) => (forwarded.push(String(op.kind)), forward(id, op, wake));
     // The revoke lands while the machine wakes.
     hooks.hostOp = async (kind, op, ctx) => {
-      const r = await hostOp(kind, op, ctx);
-      if (kind === 'wake') wakes += 1;
-      if (kind === 'wake') env!.stack.host.mergeEntries([env!.phone.sign('revoke-connector', { grantId: s.grantId })], 'client');
-      return r;
+      if (kind !== 'wake') return hostOp(kind, op, ctx);
+      wakes += 1;
+      try {
+        return await hostOp(kind, op, ctx);
+      } finally {
+        env!.stack.host.mergeEntries([env!.phone.sign('revoke-connector', { grantId: s.grantId })], 'client');
+      }
     };
     const res = await rawMcp(env, s.access, { id: 1, method: 'tools/call', params: { name: 'send_to_chat', arguments: { workspaceId: ws, text: 'start work' } } });
     expect(wakes).toBe(1);
