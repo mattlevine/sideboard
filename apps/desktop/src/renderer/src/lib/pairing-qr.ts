@@ -6,6 +6,7 @@ export function pairingQrDataUrl(value: string): Promise<string> {
     errorCorrectionLevel: 'M',
     margin: 2,
     width: 280,
+    // theme-constant: scanners need dark modules on a white field, in either theme.
     color: { dark: '#111111', light: '#ffffff' },
   });
 }

@@ -30,6 +30,17 @@ export function toolInputNotification(args: Record<string, unknown> | undefined)
   };
 }
 
+/** Tell a running MCP App the host changed (Sideboard: the Light / Dark theme). */
+export function hostContextChangedNotification(
+  context: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    jsonrpc: '2.0',
+    method: 'ui/notifications/host-context-changed',
+    params: context,
+  };
+}
+
 export function toolResultNotification(result: Record<string, unknown>): Record<string, unknown> {
   return {
     jsonrpc: '2.0',

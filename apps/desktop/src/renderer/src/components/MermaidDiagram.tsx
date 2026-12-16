@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useResolvedTheme } from '../lib/app-theme';
 import { HOVER_CARD_ATTR } from '../lib/use-hover-intent';
 import { useOverlayEscape } from '../lib/use-overlay-escape';
 
@@ -86,6 +87,7 @@ export function MermaidDiagram({ chart, className = '' }: MermaidDiagramProps) {
   const renderAttemptRef = useRef(0);
   const lastSuccessfulChartRef = useRef('');
   const svgContentRef = useRef<string | null>(null);
+  const theme = useResolvedTheme();
 
   const diagramId = useMemo(() => {
     mermaidIdCounter += 1;
@@ -108,7 +110,8 @@ export function MermaidDiagram({ chart, className = '' }: MermaidDiagramProps) {
 
         mermaid.initialize({
           startOnLoad: false,
-          theme: 'dark',
+          // Mermaid's own palettes: calm greys on light, its dark set on dark.
+          theme: theme === 'dark' ? 'dark' : 'neutral',
           securityLevel: 'loose',
           fontFamily: 'inherit',
           suppressErrorRendering: true,
@@ -155,7 +158,7 @@ export function MermaidDiagram({ chart, className = '' }: MermaidDiagramProps) {
       isMounted = false;
       clearTimeout(timeoutId);
     };
-  }, [chart, diagramId]);
+  }, [chart, diagramId, theme]);
 
   useOverlayEscape(Boolean(expanded), () => setExpanded(false));
 

@@ -217,6 +217,7 @@ export function ArtifactPane({
     if (artifact.kind === 'svg') {
       const trimmed = artifact.content.trim();
       if (/^<svg[\s>]/i.test(trimmed)) {
+        // theme-constant: an SVG artifact is drawn for a white page (dark strokes on transparent).
         return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:16px;background:#fff;}</style></head><body>${trimmed}</body></html>`;
       }
     }

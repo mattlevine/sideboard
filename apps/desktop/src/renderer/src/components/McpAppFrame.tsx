@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentKind, MessagePart } from '@sideboard-ai/core';
+import { resolvedTheme, useResolvedTheme } from '../lib/app-theme';
 import { isVisibleMcpAppPart } from '../lib/turn-phases';
 import {
   agentTextToCallToolResult,
   embeddedMcpUiFromText,
   fitMcpAppHeight,
   guestBridgeEffects,
+  hostContextChangedNotification,
   legacyAck,
   legacyResponse,
   mcpUiContentSecurityPolicy,
@@ -227,6 +229,18 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
     return () => window.removeEventListener('message', onMessage);
   }, [url, input, result, isError, threadId]);
 
+  // A running app hears Light / Dark flips (MCP Apps host-context-changed).
+  const theme = useResolvedTheme();
+  const sentThemeRef = useRef(theme);
+  useEffect(() => {
+    if (sentThemeRef.current === theme) return;
+    sentThemeRef.current = theme;
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+    const { theme: next, styles } = hostContext(iframe);
+    iframe.contentWindow?.postMessage(hostContextChangedNotification({ theme: next, styles }), '*');
+  }, [theme]);
+
   if (!url) return null;
   return (
     <iframe
@@ -261,9 +275,9 @@ async function loadView(
 
 function hostContext(iframe: HTMLIFrameElement): Record<string, unknown> {
   const style = getComputedStyle(document.documentElement);
-  const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   return {
-    theme: dark ? 'dark' : 'light',
+    // Settings → Appearance → Theme, as resolved (System follows macOS).
+    theme: resolvedTheme(),
     displayMode: 'inline',
     availableDisplayModes: ['inline'],
     platform: 'desktop',
@@ -275,7 +289,10 @@ function hostContext(iframe: HTMLIFrameElement): Record<string, unknown> {
     styles: {
       variables: {
         '--color-background-primary': style.getPropertyValue('--bg').trim() || undefined,
+        '--color-background-secondary': style.getPropertyValue('--bg-elevated').trim() || undefined,
         '--color-text-primary': style.getPropertyValue('--text').trim() || undefined,
+        '--color-text-secondary': style.getPropertyValue('--muted').trim() || undefined,
+        '--color-border-primary': style.getPropertyValue('--border').trim() || undefined,
       },
     },
   };

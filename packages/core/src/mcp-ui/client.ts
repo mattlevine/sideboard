@@ -8,6 +8,7 @@ export {
 } from './meta.js';
 export {
   guestBridgeEffects,
+  hostContextChangedNotification,
   legacyAck,
   legacyResponse,
   resourceTeardownRequest,

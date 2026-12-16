@@ -16,7 +16,7 @@
   border-radius: var(--radius-xl);
   border: 1px solid var(--border);
   background: var(--bg-elevated);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-md);
   color: var(--text);
   -webkit-app-region: no-drag;
 }

@@ -56,6 +56,7 @@ export default defineConfig({
           __dirname,
           '../../packages/core/src/store/usage-on-limit.ts',
         ),
+        '@sideboard/app-theme': resolve(__dirname, '../../packages/core/src/store/app-theme.ts'),
         '@sideboard/context-estimate': resolve(
           __dirname,
           '../../packages/core/src/composer/context-estimate.ts',

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { guestBridgeEffects, toolInputNotification, toolResultNotification } from './bridge.js';
+import {
+  guestBridgeEffects,
+  hostContextChangedNotification,
+  toolInputNotification,
+  toolResultNotification,
+} from './bridge.js';
 
 describe('guestBridgeEffects', () => {
   it('answers ui/initialize and marks the app ready', () => {
@@ -96,5 +101,15 @@ describe('tool notifications', () => {
     expect(toolResultNotification({ content: [], structuredContent: { n: 1 } }).method).toBe(
       'ui/notifications/tool-result',
     );
+  });
+});
+
+describe('hostContextChangedNotification', () => {
+  it('sends the new theme as a host-context-changed notification', () => {
+    expect(hostContextChangedNotification({ theme: 'light' })).toEqual({
+      jsonrpc: '2.0',
+      method: 'ui/notifications/host-context-changed',
+      params: { theme: 'light' },
+    });
   });
 });

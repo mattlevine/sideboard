@@ -8,6 +8,9 @@ import htmlWorker from 'monaco-editor/language/html/html.worker.js?worker';
 import tsWorker from 'monaco-editor/language/typescript/ts.worker.js?worker';
 import { App } from './App';
 import { installManualWindowDrag } from './lib/manual-window-drag';
+// Order matters: palettes, then highlight.js colors, then app rules (which win ties).
+import './styles/theme.css';
+import './styles/syntax.css';
 import './styles/global.css';
 
 self.MonacoEnvironment = {

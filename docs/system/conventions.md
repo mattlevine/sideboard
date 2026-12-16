@@ -36,7 +36,7 @@ A change to a screen a person sees is judged for visual design as well as behavi
 Desktop chrome rules (`apps/desktop/src/renderer/src/styles/global.css`):
 
 - Type, corner radius, and weight come from the `:root` tokens: `--text-2xs`…`--text-xl` (10 / 11 / 12 / 13 / 15 / 18px), `--radius-xs`…`--radius-pill`, and weights 400 / 500 / 600. Do not add a new px size or radius. Chat text keeps `--font-size-chat`.
-- Colors come from the `:root` tokens too. `scripts/check-css-tokens.mjs` (CI, next to the line ratchet) freezes the raw hex / `rgba()` / `font-size: Npx` literals left in the renderer CSS: a file may lose them, never gain them. After removing some, refresh with `--write`.
+- Colors come from the tokens in `styles/theme.css`, the one file that defines colors (see "Colors and themes" below).
 - Idle is the default, so it draws nothing: no ring in the sidebar status slot, no dot or "idle" word on a Board chat row. Marks are for running, blocked, error, uncommitted changes, and unread (a solid accent dot).
 - The selected sidebar row is a neutral fill (`--text` at 8%), the same as a selected nested chat and the active nav item (Board, Needs you). Accent blue is for the one primary action and unread, not for "you are here".
 - The left sidebar has two fills only: hover (`--bg-hover`) and "you are here" (`--text` at 8%). Structure is never a fill: an open workspace (or Orchestration) is not a card; its chats hang off a 1px `--border-subtle` guide under the parent's status mark (`.worktree-chats`). Blocked is the yellow stripe and pause mark once; the reason line is `--text-secondary`, not yellow.
@@ -81,6 +81,18 @@ Phone rules (`apps/mobile`):
 - A wide markdown table scrolls sideways with a visible indicator and a right-edge fade while columns are hidden (`TableScroll` in `apps/mobile/markdown-blocks.tsx`). The table takes the touch, and prose and links inside it drop the bubble's long-press (`holdStartsSelect`), so holding or swiping a cell or a PR link scrolls the table instead of opening select-text; a tap still opens the link. A hold opens select-text only if the bubble on screen still has that id and text (`startTextTool`).
 
 To review a busy screen with real-looking content, seed the per-worktree dev store (`.sideboard/dev-app-data/threads/*.json`, `order.json`) with idle or failed chats only. A `running` or `queued` chat makes the dev app start an agent.
+
+### Colors and themes
+
+The desktop has a Light and a Dark palette (Settings → Appearance → Theme: System, Light, Dark; System is the default). Decided 2026-12-16:
+
+- **One place.** `apps/desktop/src/renderer/src/styles/theme.css` holds both palettes with the same token names: dark in `:root`, light in `@media (prefers-color-scheme: light) { :root { … } }`, then theme-independent derived tokens (`--wash-*`, brand marks). The main process sets Electron `nativeTheme.themeSource` from the setting (`apps/desktop/src/main/native-theme.ts`), so the media query, native menus, scrollbars, the title bar, and the window background agree from the first paint, in every window. Do not add a second switch (`data-theme`, a class on `body`).
+- **Meaning, not value.** A token means the same thing in both themes. Each attention state keeps its hue (failed `--err` red, needs input `--blocked` amber, ready for review `--accent` blue with `--state-review` for its text, working `--muted` neutral), and so does each PR state (`--pr-*`), diff (`--diff-*`), and composer chip. Light is designed, not inverted: a white reading column, one calm step for sidebars and cards (`--bg-elevated`), softer shadows, and darker inks of the same hues.
+- **Tints are mixes.** A hue's fill or border is `color-mix(in srgb, var(--hue) N%, transparent)`; faint fills of the text color are `--wash-1/2/3`; overlays are `--scrim`; elevation is `--shadow-xs/sm/md/lg`. Do not write a second `rgba()` of a token.
+- **Libraries that take colors in JS** read tokens at runtime: `themeToken('--bg')` and `useResolvedTheme()` in `renderer/src/lib/app-theme.ts` (xterm via `xtermTheme()`, Monaco, Mermaid, MCP App host context, which also gets `ui/notifications/host-context-changed`). highlight.js colors are `--syntax-*` in `styles/syntax.css`; do not import a highlight.js theme.
+- **Fixed in both themes** only when the content demands it (Claude's brand orange, a QR code, the white page behind a sandboxed SVG or React artifact): mark the literal with a `theme-constant:` comment on that line or the one above.
+- **CI.** `scripts/check-css-tokens.mjs` (Ratchets) fails on a new raw hex / `rgb()` / `hsl()` / named color in any renderer CSS file other than `theme.css`, a new unmarked color literal in renderer `.ts` / `.tsx`, a token defined in one palette but not the other, or a text token below WCAG AA (4.5:1; glyph-only 3:1) on `--bg` and `--bg-elevated` in either theme. `node scripts/theme-contrast.mjs` prints every contrast check. Raw `font-size: Npx` stays frozen as before; refresh the baseline with `--write` only after removing literals.
+- **Phone** (`apps/mobile/`) is still dark-only. A follow-up needs: a light palette in `apps/mobile/styles.ts` with the same token names and hues, `useColorScheme()` (or the synced desktop setting) to pick it, `StatusBar` style and navigation theme to follow it, and the same contrast check over that palette.
 
 ## Docs
 

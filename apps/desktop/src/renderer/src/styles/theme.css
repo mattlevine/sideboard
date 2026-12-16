@@ -1,0 +1,351 @@
+/*
+ * Sideboard color palettes: the one place colors are defined.
+ *
+ * Two palettes with the same token names. Dark is the default block; the
+ * light block applies under `prefers-color-scheme: light`. The main process
+ * sets Electron `nativeTheme.themeSource` from Settings → Appearance → Theme
+ * (System / Light / Dark), which drives that media query in every window, so
+ * first paint, native menus, scrollbars and the title bar all agree.
+ *
+ * Rules (docs/system/conventions.md, "Colors and themes"):
+ * - Components use these tokens, never raw hex / rgb() / named colors.
+ *   scripts/check-css-tokens.mjs fails CI on a new literal outside this file.
+ * - A token means the same thing in both palettes; only its value changes.
+ *   Each attention state keeps its hue: red = failed, amber = needs input,
+ *   blue = ready for review, neutral = working.
+ * - Tints and borders of a hue are `color-mix(in srgb, var(--hue) N%, transparent)`,
+ *   not a second rgba() literal.
+ * - Text tokens meet WCAG AA (4.5:1) on --bg and --bg-elevated in both
+ *   palettes; theme-contrast.test.ts checks them.
+ */
+
+/* ── Dark (default) ──────────────────────────────────────────────────────── */
+:root {
+  color-scheme: dark;
+
+  /* Near-black chrome: the chat column is the deepest surface (--bg); both
+     sidebars, cards and menus sit one step up (--bg-elevated). */
+  --bg: #121212;
+  --bg-elevated: #18191a;
+  --bg-hover: #242424;
+  --bg-input: #2a2a2a;
+  --border: #2e2e32;
+  --border-subtle: #262626;
+  --border-strong: #3a3a3c;
+  --text: #ededed;
+  --text-secondary: #c6c6c6;
+  --muted: #9b9b9b;
+  --muted-dim: #6b6b6b;
+
+  --accent: #007fd4;
+  --accent-dim: #0e639c;
+  /* Primary button on hover: one step brighter than --accent-dim, white still AA. */
+  --accent-hover: #1270b3;
+  --accent-soft: #094771;
+  /* Text and glyphs on --accent / --accent-dim fills (primary buttons, switches). */
+  --on-accent: #ffffff;
+  /* Chat markdown: link text and the code-span fill (.md and .md-inline). */
+  --link: #3794ff;
+  --code-bg: #0e0e0e;
+  --selection: #264f78;
+  --info: #75beff;
+  --info-strong: #9cdcfe;
+
+  --ok: #4ade80;
+  --warn: #cca700;
+  --blocked: #f5a524;
+  --err: #f87171;
+  /* Caffeinate “awake”: the menu-bar tray's yellow, and the ink on it. */
+  --awake: #ffc428;
+  --awake-ink: #1a1208;
+  /* The same yellow as a glyph on the sidebar (footer cup). */
+  --awake-glyph: var(--awake);
+
+  /* Ready for review as text. Its stripe and glyph are --accent; failed is
+     --err, needs input --blocked, working --muted (docs/system/attention.md). */
+  --state-review: #3d9bff;
+
+  /* Pull request states: the base hue (status words, tints) and a stronger
+     ink for text on that hue's tint. */
+  --pr-draft: var(--info);
+  --pr-draft-strong: var(--info-strong);
+  --pr-pending: #e2b340;
+  --pr-pending-strong: #f0c14d;
+  --pr-approved: #6fcf97;
+  --pr-approved-strong: #8fd9a8;
+  --pr-conflict: #ff7b72;
+  --pr-conflict-strong: #ffa198;
+  --pr-closed: #9aa0a6;
+  --pr-closed-strong: #b0b5ba;
+  --pr-merged: #d2a8ff;
+  --pr-merged-strong: #e2c5ff;
+  --pr-queued: #6fdbd4;
+  --pr-queued-strong: #9ee8e2;
+
+  /* Diffs: line tints, the gutter bar, and +/− counts. */
+  --diff-add: #6cc788;
+  --diff-del: #f07a72;
+  --diff-add-bg: rgba(60, 140, 70, 0.18);
+  --diff-del-bg: rgba(180, 60, 50, 0.18);
+  --diff-add-bg-strong: rgba(60, 140, 70, 0.3);
+  --diff-del-bg-strong: rgba(180, 60, 50, 0.3);
+  --diff-add-gutter: #4a9a58;
+  --diff-del-gutter: #a05048;
+  --git-modified: #c4a574;
+
+  /* Composer chips: Fast / effort (amber) and Plan (blue). */
+  --fast: #e2c48a;
+  --fast-icon: #d4a84b;
+  --fast-base: #c99442;
+  --plan: #b8d4f5;
+  --plan-icon: #7eb3ef;
+  --plan-strong: #9ec5f5;
+  --plan-base: #5c8ed3;
+
+  /* Attachment kinds in the composer tray. */
+  --kind-issue: #c4b5fd;
+  --kind-file: #d4a574;
+  --kind-diff: #7dd3fc;
+  --kind-code: #86efac;
+
+  /* Terminal, run and setup panels: a warm surface with its own greys. */
+  --term-bg: #141210;
+  --term-fg: #e8e4df;
+  --term-muted: #9a9590;
+  --term-dim: #6f6a65;
+  --term-faint: #4a4540;
+  --term-border: #3a3530;
+  --term-border-hover: #5a554f;
+  --term-rule: #2a2622;
+  --term-menu-bg: #1a1714;
+  --term-menu-border: #322e2a;
+  --term-accent: #c4a484;
+  --term-selection: #3a3530;
+  /* xterm ANSI colors (xterm.js defaults). */
+  --ansi-black: #2e3436;
+  --ansi-red: #cc0000;
+  --ansi-green: #4e9a06;
+  --ansi-yellow: #c4a000;
+  --ansi-blue: #3465a4;
+  --ansi-magenta: #75507b;
+  --ansi-cyan: #06989a;
+  --ansi-white: #d3d7cf;
+  --ansi-bright-black: #555753;
+  --ansi-bright-red: #ef2929;
+  --ansi-bright-green: #8ae234;
+  --ansi-bright-yellow: #fce94f;
+  --ansi-bright-blue: #729fcf;
+  --ansi-bright-magenta: #ad7fa8;
+  --ansi-bright-cyan: #34e2e2;
+  --ansi-bright-white: #eeeeec;
+
+  /* Code highlighting (highlight.js classes and the diff tokenizer). */
+  --syntax-text: #dcdcdc;
+  --syntax-keyword: #569cd6;
+  --syntax-type: #4ec9b0;
+  --syntax-number: #b5cea8;
+  --syntax-string: #ce9178;
+  --syntax-regexp: #d16969;
+  --syntax-comment: #6a9955;
+  --syntax-meta: #9b9b9b;
+  --syntax-variable: #c586c0;
+  --syntax-attr: #9cdcfe;
+  --syntax-selector: #d7ba7d;
+
+  /* Chat search: every hit, and the current one. */
+  --search-hit-bg: #7a5f14;
+  --search-hit-fg: #fff6cc;
+  --search-current-bg: #e6c200;
+  --search-current-fg: #1a1a1a;
+
+  /* The one high-contrast button (Send hover, Approve plan, Create). */
+  --inverse-bg: #e8eaed;
+  --inverse-bg-hover: #ffffff;
+  --inverse-fg: #111111;
+  /* Stop a running turn. */
+  --danger-fill: #b33b3b;
+  --danger-fill-hover: #c24040;
+
+  /* Surfaces that stay a document page in both themes: HTML previews, the
+     pairing QR code. */
+  --paper: #ffffff;
+  /* Behind images with transparency (file preview). */
+  --checker: #2a2a2a;
+
+  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim-strong: rgba(0, 0, 0, 0.8);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 12px 40px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.55);
+}
+
+/* ── Light ───────────────────────────────────────────────────────────────── */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+
+    /* White reading column; sidebars, cards and menus one calm step off it. */
+    --bg: #ffffff;
+    --bg-elevated: #f6f6f7;
+    --bg-hover: #ececee;
+    --bg-input: #efeff1;
+    --border: #dfdfe3;
+    --border-subtle: #eaeaed;
+    --border-strong: #c9c9cf;
+    --text: #1d1d1f;
+    --text-secondary: #3c3c43;
+    --muted: #6b6b72;
+    --muted-dim: #8e8e95;
+
+    --accent: #0969da;
+    --accent-dim: #0860ca;
+    --accent-hover: #0757b8;
+    --accent-soft: #d6e8fc;
+    --on-accent: #ffffff;
+    --link: #0969da;
+    --code-bg: #f2f2f4;
+    --selection: #b6d6fb;
+    --info: #0969da;
+    --info-strong: #0550ae;
+
+    --ok: #1a7f37;
+    --warn: #8a6100;
+    --blocked: #b45309;
+    --err: #cf222e;
+    --awake: #f5b400;
+    --awake-ink: #1a1208;
+    /* Yellow alone disappears on white: a deep gold for the glyph. */
+    --awake-glyph: #a16207;
+
+    --state-review: #0969da;
+
+    --pr-draft: var(--info);
+    --pr-draft-strong: var(--info-strong);
+    --pr-pending: #8a6100;
+    --pr-pending-strong: #6e4d00;
+    --pr-approved: #1a7f37;
+    --pr-approved-strong: #116329;
+    --pr-conflict: #cf222e;
+    --pr-conflict-strong: #a40e26;
+    --pr-closed: #59636e;
+    --pr-closed-strong: #424a53;
+    --pr-merged: #8250df;
+    --pr-merged-strong: #6639ba;
+    --pr-queued: #17747b;
+    --pr-queued-strong: #0f5b61;
+
+    --diff-add: #1a7f37;
+    --diff-del: #cf222e;
+    --diff-add-bg: #e8f6ec;
+    --diff-del-bg: #fdecea;
+    --diff-add-bg-strong: #c8ecd2;
+    --diff-del-bg-strong: #fbd2cd;
+    --diff-add-gutter: #2da44e;
+    --diff-del-gutter: #e5534b;
+    --git-modified: #8a6116;
+
+    --fast: #7a5200;
+    --fast-icon: #a06d00;
+    --fast-base: #c99442;
+    --plan: #0b5cad;
+    --plan-icon: #1f6fd1;
+    --plan-strong: #0b5cad;
+    --plan-base: #5c8ed3;
+
+    --kind-issue: #7c3aed;
+    --kind-file: #9a6a2f;
+    --kind-diff: #0369a1;
+    --kind-code: #15803d;
+
+    --term-bg: #fbfaf8;
+    --term-fg: #2a2723;
+    --term-muted: #6b665f;
+    --term-dim: #8c867e;
+    --term-faint: #cfc9c1;
+    --term-border: #ddd7cf;
+    --term-border-hover: #c3bcb3;
+    --term-rule: #ece7e1;
+    --term-menu-bg: #ffffff;
+    --term-menu-border: #e3ddd5;
+    --term-accent: #8a6a46;
+    --term-selection: #e6dfd5;
+    /* GitHub's light terminal palette: every color reads on a light page. */
+    --ansi-black: #24292f;
+    --ansi-red: #cf222e;
+    --ansi-green: #116329;
+    --ansi-yellow: #4d2d00;
+    --ansi-blue: #0969da;
+    --ansi-magenta: #8250df;
+    --ansi-cyan: #1b7c83;
+    --ansi-white: #6e7781;
+    --ansi-bright-black: #57606a;
+    --ansi-bright-red: #a40e26;
+    --ansi-bright-green: #1a7f37;
+    --ansi-bright-yellow: #633c01;
+    --ansi-bright-blue: #218bff;
+    --ansi-bright-magenta: #a475f9;
+    --ansi-bright-cyan: #3192aa;
+    --ansi-bright-white: #8c959f;
+
+    --syntax-text: #1f2328;
+    --syntax-keyword: #cf222e;
+    --syntax-type: #953800;
+    --syntax-number: #0550ae;
+    --syntax-string: #0a3069;
+    --syntax-regexp: #116329;
+    --syntax-comment: #6e7781;
+    --syntax-meta: #57606a;
+    --syntax-variable: #8250df;
+    --syntax-attr: #0550ae;
+    --syntax-selector: #116329;
+
+    --search-hit-bg: #fff1a8;
+    --search-hit-fg: #1d1d1f;
+    --search-current-bg: #f5c400;
+    --search-current-fg: #1d1d1f;
+
+    --inverse-bg: #1d1d1f;
+    --inverse-bg-hover: #000000;
+    --inverse-fg: #ffffff;
+    --danger-fill: #c62828;
+    --danger-fill-hover: #ab1f1f;
+
+    --paper: #ffffff;
+    --checker: #e8e8eb;
+
+    --scrim: rgba(24, 24, 28, 0.28);
+    --scrim-strong: rgba(10, 10, 12, 0.8);
+    --shadow-xs: 0 1px 2px rgba(16, 18, 24, 0.14);
+    --shadow-sm: 0 1px 2px rgba(16, 18, 24, 0.06), 0 6px 20px rgba(16, 18, 24, 0.1);
+    --shadow-md: 0 1px 3px rgba(16, 18, 24, 0.08), 0 12px 32px rgba(16, 18, 24, 0.14);
+    --shadow-lg: 0 2px 6px rgba(16, 18, 24, 0.08), 0 20px 48px rgba(16, 18, 24, 0.18);
+  }
+}
+
+/* ── Derived (same formula in both themes) ───────────────────────────────── */
+:root {
+  /* Faint fills of the text color: rows on hover, quiet cards, chevrons. */
+  --wash-1: color-mix(in srgb, var(--text) 3%, transparent);
+  --wash-2: color-mix(in srgb, var(--text) 5%, transparent);
+  --wash-3: color-mix(in srgb, var(--text) 8%, transparent);
+
+  /* Settings → Appearance tiles draw each theme, whichever is active. */
+  --swatch-dark-bg: #121212;
+  --swatch-dark-side: #18191a;
+  --swatch-dark-line: #3a3a3c;
+  --swatch-light-bg: #ffffff;
+  --swatch-light-side: #f6f6f7;
+  --swatch-light-line: #d4d4d9;
+
+  /* Brand marks keep their colors in both themes. */
+  --brand-linear: #5e6ad2;
+  --brand-linear-deep: #222326;
+  --brand-github: #24292f;
+  --brand-abletime: #0f766e;
+  --brand-abletime-deep: #134e4a;
+  --brand-plate: #004070;
+  --brand-cube-light: #e8dcc8;
+  --brand-cube-mid: #c4a574;
+  --brand-cube-dark: #8a6d4b;
+}

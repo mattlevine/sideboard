@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Editor, { loader, type BeforeMount, type OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import * as monaco from 'monaco-editor';
@@ -11,6 +11,7 @@ import {
 } from '../lib/monacoTsDefaults';
 import { joinWorktreePath, shutdownTsDiagnostics } from '../lib/tsserverLanguageService';
 import { PanePreloader } from './PanePreloader';
+import { themeToken, useResolvedTheme, type ResolvedTheme } from '../lib/app-theme';
 
 loader.config({ monaco });
 // Disable worker diagnostics before any model is created.
@@ -18,17 +19,22 @@ disableMonacoTsDiagnostics(monaco);
 // Drop any leftover tsserver session from a previous HMR / session.
 void shutdownTsDiagnostics();
 
-const SIDEBOARD_DARK = 'sideboard-dark';
+const SIDEBOARD_THEME: Record<ResolvedTheme, string> = {
+  dark: 'sideboard-dark',
+  light: 'sideboard-light',
+};
 
-function defineSideboardTheme(monacoApi: typeof monaco) {
-  monacoApi.editor.defineTheme(SIDEBOARD_DARK, {
-    base: 'vs-dark',
+/** Monaco takes literal colors: read the surface from theme.css on each theme. */
+function defineSideboardTheme(monacoApi: typeof monaco, theme: ResolvedTheme) {
+  const bg = themeToken('--bg');
+  monacoApi.editor.defineTheme(SIDEBOARD_THEME[theme], {
+    base: theme === 'dark' ? 'vs-dark' : 'vs',
     inherit: true,
     rules: [],
     colors: {
-      'editor.background': '#121212',
-      'editorGutter.background': '#121212',
-      'minimap.background': '#121212',
+      'editor.background': bg,
+      'editorGutter.background': bg,
+      'minimap.background': bg,
     },
   });
 }
@@ -81,6 +87,10 @@ export function CodeView({
     ? `inmemory://sideboard/${encodeURIComponent(modelNonce)}/${absPath.replace(/^[/\\]+/, '')}`
     : absPath;
 
+  const theme = useResolvedTheme();
+  // Define before <Editor> applies the name: its setTheme effect runs before ours.
+  useMemo(() => defineSideboardTheme(monaco, theme), [theme]);
+
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const onAddReferenceRef = useRef(onAddReference);
@@ -132,7 +142,7 @@ export function CodeView({
   }, [refAction]);
 
   const handleBeforeMount: BeforeMount = (monacoApi) => {
-    defineSideboardTheme(monacoApi);
+    defineSideboardTheme(monacoApi, theme);
     disableMonacoTsDiagnostics(monacoApi);
   };
 
@@ -285,7 +295,7 @@ export function CodeView({
         language={language}
         value={value}
         height={height}
-        theme={SIDEBOARD_DARK}
+        theme={SIDEBOARD_THEME[theme]}
         beforeMount={handleBeforeMount}
         onMount={handleMount}
         onChange={(next) => {

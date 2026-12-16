@@ -2,7 +2,6 @@ import { lazy, memo, Suspense, useMemo, useRef, type ComponentProps, type ReactN
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import 'highlight.js/styles/vs2015.css';
 import {
   isKnownDirectoryPath,
   parseFilePathLink,
