@@ -8,11 +8,10 @@ import { CloudConnectorAuth, CONSENT_TTL_MS, type PendingConsent } from '../conn
 import { createConnectorHttp } from '../connector/http.js';
 import type { ConnectorRequest, ConnectorResponse } from '../connector/ipc.js';
 import { GRANTABLE_SCOPES, projectName, projectRef } from '../connector/policy.js';
-import type { ConnectorGrant } from '../connector/store.js';
-import type { CloudToolAccess, Receipt as ToolReceipt, TurnStatus, WorkspaceView } from '../connector/tools.js';
 import type { CloudHost } from './cloud-host.js';
 import { deniedResponse, featureAllowed } from './host-admission.js';
-import { openCards, raiseCard, resolveCard, type CardSpec } from './host-journal-ops.js';
+import { raiseCard, resolveCard, type CardSpec } from './host-journal-ops.js';
+import { ConnectorAccess, type AskOrigin } from './connector-access.js';
 
 /**
  * The cloud host's assistant connector, trusted half (docs/system/self-hosted-cloud.md
@@ -53,7 +52,6 @@ export type AssistantsView = {
   url: string | null;
 };
 
-type AskOrigin = { askId: string; grantId: string; kind: 'merge' | 'archive'; workspaceId: string; createdAt: number };
 
 export type CloudConnectorOptions = {
   fetchImpl?: typeof fetch;
@@ -64,7 +62,6 @@ export type CloudConnectorOptions = {
   version?: string;
 };
 
-const ID_SAFE = /^[A-Za-z0-9._:-]{1,128}$/;
 const newOpId = () => randomBytes(16).toString('base64url');
 
 function writeAtomic(path: string, contents: string): void {
@@ -86,8 +83,7 @@ export class CloudConnector {
   private readonly trackers = new Map<string, Set<AbortController>>();
   private readonly asksPath: string;
   private sweeper: NodeJS.Timeout | null = null;
-  /** Turn ids seen when this connector last sent to a chat: a wait right after a send waits for the next turn. */
-  private readonly sentAt = new Map<string, string | null>();
+  private readonly tools: ConnectorAccess;
   /** Told when the child should change (on/off, lock); S3b-c's launcher listens. */
   onChange: (() => void) | null = null;
 
@@ -102,13 +98,14 @@ export class CloudConnector {
       revoked: (id) => host.state.revokedConnectors.includes(id),
     });
     this.asksPath = join(host.store.dir, 'connector-asks.json');
+    this.tools = new ConnectorAccess(host, { auth: this.auth, knownProjects: () => this.knownProjects(), asks: () => this.asks(), saveAsks: (a) => this.saveAsks(a), ...(opts.waitPollMs !== undefined ? { waitPollMs: opts.waitPollMs } : {}) });
     this.handle = createConnectorHttp({
       auth: this.auth,
       origin: () => this.origin,
       denied: () => this.denied(),
       consentProjects: () => this.consentProjects(),
       onConsent: (p) => this.raiseConsent(p),
-      access: (grant) => this.access(grant),
+      access: (grant) => this.tools.access(grant),
       track: (grantId) => this.track(grantId),
       audit: (event, data) => host.audit(event, data),
       version: opts.version ?? 'cloud',
@@ -370,173 +367,6 @@ export class CloudConnector {
 
   // ── The tools' view of the host ─────────────────────────────────────────────
 
-  private views(): WorkspaceView[] {
-    const rows = new Map((this.host.workspace?.rows() ?? []).map((r) => [r.workspaceId, r]));
-    const cards = Object.values(openCards(this.host));
-    const asks = this.asks();
-    return this.host.machines.all().map((m) => {
-      const row = rows.get(m.workspaceId);
-      const chats = Object.values(row?.chats ?? {});
-      const open = Object.values(row?.asks ?? {}).filter((a) => !a.resolvedBy);
-      const hostCards = asks.filter((a) => a.workspaceId === m.workspaceId && cards.some((c) => c.askId === a.askId)).length;
-      const lifecycle = row?.lifecycle ?? (m.state === 'archived' ? 'archived' : 'live');
-      const status: WorkspaceView['status'] =
-        lifecycle !== 'live'
-          ? lifecycle
-          : m.state === 'failed' || m.state === 'quarantined'
-            ? 'failed'
-            : m.state === 'creating' || m.state === 'starting'
-              ? 'starting'
-              : open.length > 0
-                ? 'needs-you'
-                : chats.some((c) => c.turn?.state === 'running' || c.turn?.state === 'stopping')
-                  ? 'running'
-                  : 'idle';
-      return {
-        id: m.workspaceId,
-        project: projectRef(m.project),
-        // The title the workspace was created with; the row's title can come from a chat's first message.
-        title: m.title || row?.title || '',
-        branch: m.branch,
-        repo: m.repo,
-        status,
-        machine: m.state,
-        needsYou: open.length + hostCards,
-        updatedAt: row?.updatedAt ?? m.createdAt,
-        chats: chats.map((c) => ({ chatId: c.chatId, turnId: c.turn?.turnId ?? null, state: (c.turn?.state as WorkspaceView['chats'][number]['state']) ?? null, owner: c.owner })),
-        asks: open.map((a) => ({ askId: a.askId, chatId: a.chatId, createdAt: a.at })),
-        machineId: m.machineId || null,
-        volumeId: m.volumeId,
-      };
-    });
-  }
-
-  private access(grant: ConnectorGrant): CloudToolAccess {
-    const projects = new Set(grant.projects);
-    const principal = `connector:${grant.id}`;
-    const mine = () => this.views().filter((w) => projects.has(w.project));
-    const forward = async (ws: WorkspaceView, kind: string, payload: Record<string, unknown>): Promise<ToolReceipt> => {
-      const hooks = this.host.workspaceHooks;
-      const opId = newOpId();
-      if (!hooks) return { opId, outcome: 'refused' };
-      const target = `workspace:${ws.id}`;
-      const op = { opId, kind, target, principal, payload, fp: opFingerprint({ kind, target, principal, payload }), createdAt: this.host.now() };
-      const r = await hooks.forward(ws.id, op, true);
-      const state = String(r.state ?? 'unknown');
-      const queued = (r.outcome as { queued?: unknown } | undefined)?.queued === true;
-      return { opId, outcome: state === 'applied' ? (queued ? 'queued' : 'applied') : state === 'refused' ? 'refused' : 'unknown' };
-    };
-    const access: CloudToolAccess = {
-      projects: () => {
-        const known = this.knownProjects();
-        return grant.projects.map((id) => ({ id, name: projectName(known.get(id) ?? id) }));
-      },
-      workspaces: () => mine(),
-      workspace: (id) => mine().find((w) => w.id === id) ?? null,
-      hostAsks: () => {
-        const open = openCards(this.host);
-        return this.asks()
-          .filter((a) => a.grantId === grant.id && open[a.askId])
-          .map((a) => ({ askId: a.askId, workspaceId: a.workspaceId, kind: a.kind, createdAt: a.createdAt }));
-      },
-      wait: (ws, chatId, timeoutMs, signal) => this.waitTurn(ws.id, chatId, timeoutMs, signal, mine),
-      create: async (spec, signal) => {
-        const path = this.knownProjects().get(spec.project);
-        const hooks = this.host.workspaceHooks;
-        if (!path || !hooks) return { error: 'create_refused' };
-        // The grant's daily cap, before anything reaches the pool (and so the Machines API).
-        if (!this.auth.takeCreate(grant.id, this.auth.settings.dailyCreates)) {
-          this.host.audit('connector-create-capped', { grant: grant.id, principal });
-          return { error: 'create_cap' };
-        }
-        if (signal.aborted) return { error: 'revoked' };
-        const opId = newOpId();
-        const payload = { project: path, repo: spec.repo, branch: spec.branch, title: spec.title, harness: spec.harness };
-        const r = await hooks.hostOp('create', { opId, fp: opFingerprint({ kind: 'create', target: 'host', principal, payload }), payload, principal }, { at: this.host.now() });
-        if (!r || r.state === 'refused') return { error: 'create_refused' };
-        if (r.state === 'unknown') return { error: 'create_unknown' };
-        const id = String(r.outcome.workspaceId ?? '');
-        this.host.audit('connector-created', { grant: grant.id, principal, workspace: id, opId });
-        return { id, status: 'starting' };
-      },
-      send: async (ws, chatId, text, signal) => {
-        const before = ws.chats.find((c) => c.chatId === chatId);
-        this.sentAt.set(`${ws.id}/${chatId}`, before?.turnId ?? null);
-        // Verbatim: no git-button phrase is expanded and nothing is granted by the text (§17.2, T11b).
-        const receipt = await forward(ws, 'send', { chatId, text });
-        if (receipt.outcome === 'refused') this.sentAt.delete(`${ws.id}/${chatId}`);
-        // A chat this assistant started is owned by its grant (§17.3); a compare-and-set from no owner.
-        if (!before && receipt.outcome !== 'refused' && !signal.aborted) {
-          await forward(ws, 'adopt', { chatId, expectedOwner: null, owner: principal }).catch(() => undefined);
-        }
-        return receipt;
-      },
-      stop: async (ws, chatId) => {
-        const chat = ws.chats.find((c) => c.chatId === chatId);
-        if (!chat?.turnId || (chat.state !== 'running' && chat.state !== 'stopping')) return { opId: newOpId(), outcome: 'applied' };
-        return forward(ws, 'stop', { chatId, turnId: chat.turnId });
-      },
-      askMerge: (ws, target) => {
-        if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(ws.repo)) return { error: 'invalid' };
-        const askId = `merge-${randomBytes(9).toString('base64url')}`;
-        this.saveAsks([...this.asks(), { askId, grantId: grant.id, kind: 'merge', workspaceId: ws.id, createdAt: this.host.now() }]);
-        raiseCard(this.host, {
-          askId,
-          kind: 'merge',
-          fields: { repo: ws.repo, pr: target.pr, base: target.base, headSha: target.headSha, method: target.method, workspace: ws.id },
-          display: { title: `Merge PR #${target.pr}?`, detail: `${ws.repo} into ${target.base} at ${target.headSha.slice(0, 12)} (${target.method}). Asked by an assistant (${grant.clientName.slice(0, 60)}).` },
-        });
-        this.host.audit('connector-ask', { grant: grant.id, principal, kind: 'merge', askId, workspace: ws.id });
-        return { askId };
-      },
-      askArchive: (ws) => {
-        if (!ws.machineId || !ws.volumeId || !ID_SAFE.test(ws.machineId) || !ID_SAFE.test(ws.volumeId)) return { error: 'invalid' };
-        const askId = `archive-${randomBytes(9).toString('base64url')}`;
-        this.saveAsks([...this.asks(), { askId, grantId: grant.id, kind: 'archive', workspaceId: ws.id, createdAt: this.host.now() }]);
-        raiseCard(this.host, {
-          askId,
-          kind: 'archive',
-          fields: { workspaceId: ws.id, machineId: ws.machineId, volumeId: ws.volumeId },
-          display: { title: 'Archive a cloud workspace?', detail: `Its machine and volume are deleted after a device keeps the chat record. Asked by an assistant (${grant.clientName.slice(0, 60)}).` },
-        });
-        this.host.audit('connector-ask', { grant: grant.id, principal, kind: 'archive', askId, workspace: ws.id });
-        return { askId };
-      },
-    };
-    return access;
-  }
-
-  /**
-   * `wait_for_turn`, status only (§17.2): until the chat's turn ends, a
-   * question opens, the time runs out, or the grant is revoked.
-   */
-  private async waitTurn(workspaceId: string, chatId: string, timeoutMs: number, signal: AbortSignal, mine: () => WorkspaceView[]): Promise<TurnStatus> {
-    const deadline = this.host.now() + timeoutMs;
-    const key = `${workspaceId}/${chatId}`;
-    for (;;) {
-      const ws = mine().find((w) => w.id === workspaceId);
-      const chat = ws?.chats.find((c) => c.chatId === chatId);
-      const asked = Boolean(ws?.asks.some((a) => a.chatId === chatId));
-      const running = chat?.state === 'running' || chat?.state === 'stopping';
-      // Right after a send, the turn it starts may not be in the rows yet: wait for a turn other than the one seen then.
-      const pending = this.sentAt.has(key) && (chat?.turnId ?? null) === this.sentAt.get(key) && !running;
-      if (!pending && this.sentAt.has(key)) this.sentAt.delete(key);
-      const ended = chat?.turnId && !running && !pending;
-      if (asked || ended || signal.aborted || this.host.now() >= deadline || !ws) {
-        const outcome = asked ? 'asked' : ended ? (chat!.state === 'done' ? 'completed' : chat!.state === 'failed' ? 'failed' : 'canceled') : null;
-        return {
-          chatId,
-          turnId: chat?.turnId ?? null,
-          stillRunning: Boolean(running || pending),
-          outcome,
-          failureClass: outcome === 'failed' ? 'harness-exit' : null,
-          endedAt: ended ? (ws?.updatedAt ?? null) : null,
-          needsYou: (ws?.needsYou ?? 0) > 0,
-        };
-      }
-      await new Promise((r) => setTimeout(r, this.opts.waitPollMs ?? 200));
-    }
-  }
 }
 
 export { CONSENT_TTL_MS, GRANTABLE_SCOPES };
