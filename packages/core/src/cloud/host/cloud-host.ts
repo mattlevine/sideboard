@@ -103,8 +103,7 @@ export class CloudHost implements HostOpContext {
   mcp: CloudMcpBroker = stubMcpBroker(this);
   /** S3: the shared broker behind `mcp` (shared-broker.ts): card answers, Lock, revocation and hold reach it here. */
   readonly mcpBroker: SharedMcpBroker;
-  /** S3b: the assistant connector's trusted half (connector.ts). Revocation, Lock and card answers reach it here. */
-  readonly connector: CloudConnector;
+  readonly connector: CloudConnector; // S3b: the assistant connector's trusted half (connector.ts)
 
   constructor(readonly opts: CloudHostOptions) {
     this.now = opts.now ?? Date.now;
@@ -112,7 +111,6 @@ export class CloudHost implements HostOpContext {
     const store = opts.store;
     this.journalPageMs = opts.journalPageMs ?? 250;
     this.journal = new HostJournal(store.dir, this.now);
-    // S3b: this host enforces `revoke-connector` and serves the connector (§19.1 R3, R6).
     this.features = opts.features === undefined ? { proto: 1, journal: 1, logKinds: [...KNOWN_LOG_KINDS], connector: true } : opts.features;
     this.identity = store.identity();
     this.locked = store.locked();
