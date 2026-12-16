@@ -3250,3 +3250,10 @@ Each fix has a production-path test that fails without it.
 - **Stack names** may not contain `-ws`, `-p-` or `-all`, the segments Sideboard appends, so no stack's prefix or label can cover another's. Both `stack.toml` parsing and `assertStackName` enforce it.
 - **`--recover` on Sprites** now says: Lock from this Mac, `destroy`, then deploy again.
 - **A missing fixture row fails CI.** A row the fixture must answer, with no recorded result, reads `MISSING on Sprites` in the `spc` table.
+- **The rerun** (Lock's new order touches what S2-15 and S2-21 measured): `sprites-fixture.sh all` on stack `sbsp-b0dbf2`, $1 cap. 32/32 rows passed, and teardown was scoped and verified.
+  - S2-15: three running workspaces cold with no checkpoint within 2 s.
+  - S2-21: host, fork and usage tokens each got 401 after the Mac's Lock.
+  - Two earlier attempts each led to a fix:
+    - **A product gap.** The budget stop (S2-23) once missed §21.13's minute: a workspace re-cloned moments before had no usage row yet, so every reading failed closed as "stale". A Sprite started within the staleness window now counts as recorded, because its unrecorded spend is bounded by that window. Past it, a missing row still fails the reading. With the fix the stop landed in 1 s.
+    - **A fixture race.** The host signalled ready before its control API listened.
+  - **Spend:** 3.0¢ of Sprites usage across the three runs, plus under 1¢ of Fly.
