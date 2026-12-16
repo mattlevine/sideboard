@@ -122,25 +122,13 @@ export function startSpritesPool(
     // Preview (§1, §7): every launch carries raw credentials, so every workspace is tainted.
     tainted: () => true,
   });
-  // API keys as Connectors (§21.6): those kinds' raw values never reach the workspace.
-  const release = host.launchEnvProvider;
-  if (release) {
-    host.launchEnvProvider = async (machine, req, launchId) => {
-      const r = await release(machine, req, launchId);
-      if ('refused' in r) return r;
-      // A connector key revoked from any device (`revoke-secret` for `sprites:<id>`) is withheld from every launch (§21.23).
-      const revoked = new Set(host.state.revoked);
-      const list = connectorsFor(env.connectors, machine.project).filter((c) => !revoked.has(`${connectorItemId(c.id)}@1`));
-      return list.length ? { ...r, ...applyConnectors(r, list) } : r;
-    };
-  }
+  installSpritesConnectors(host, env.connectors);
   // Stops the host did not make (idle, a spend limit, the self-stop, a suspend) forget the pin too (§21.3).
   const watcher = new ChangeWatcher({ api: hostApi, stack: env.stack, onStopped: (sprite, status) => hooks.onInvalidate(sprite, null, `changefeed ${status}`) });
   const sync = () => void watcher.sync().catch(() => {});
   sync();
   setInterval(sync, 60_000).unref?.();
   host.spritesStack = true;
-  host.connectorItems = Object.entries(env.connectors).flatMap(([project, list]) => list.map((c) => ({ id: connectorItemId(c.id), name: c.key ?? `${c.kind} key`, project })));
   const pool = new WorkspacePoolManager(host, workspaces, compute, env.config, env.limits);
   pool.start();
   const route = new PublicRoute({ accept: (s) => host.router.acceptStream(s), audit: (event, data) => host.audit(event, data) });
@@ -150,4 +138,23 @@ export function startSpritesPool(
     (err: unknown) => log(`workspace router did not start: ${err instanceof Error ? err.message : String(err)}`),
   );
   return { pool, route, watcher };
+}
+
+/**
+ * API keys as Connectors on the host (§21.6, §21.23): each connector key is a revocable item
+ * (`sprites:<connection id>`, listed in `status`), and every launch of a project gets its connectors'
+ * gateway address and placeholder in place of the raw key. A key revoked from any device is withheld
+ * from every later launch; its project's running launches end (host-effects.ts), Mac online or not.
+ */
+export function installSpritesConnectors(host: CloudHost, connectors: Record<string, ProjectConnector[]>): void {
+  host.connectorItems = Object.entries(connectors).flatMap(([project, list]) => list.map((c) => ({ id: connectorItemId(c.id), name: c.key ?? `${c.kind} key`, project })));
+  const release = host.launchEnvProvider;
+  if (!release) return;
+  host.launchEnvProvider = async (machine, req, launchId) => {
+    const r = await release(machine, req, launchId);
+    if ('refused' in r) return r;
+    const revoked = new Set(host.state.revoked);
+    const list = connectorsFor(connectors, machine.project).filter((c) => !revoked.has(`${connectorItemId(c.id)}@1`));
+    return list.length ? { ...r, ...applyConnectors(r, list) } : r;
+  };
 }

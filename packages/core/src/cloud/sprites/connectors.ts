@@ -87,9 +87,17 @@ export const CONNECTOR_KEY_NAMES: Record<string, ConnectorKind> = { ANTHROPIC_AP
 
 /** Lock and `destroy`, from the Mac: every connection scoped under this stack, deleted. Returns the ids that failed. */
 export async function deleteStackConnectors(admin: SpritesApi, stack: string): Promise<{ deleted: string[]; failed: string[] }> {
-  const mine = (await admin.listConnections()).filter((c) => c.name.startsWith(`sideboard ${stack} `) || (c.accessPolicy.spriteLabels ?? []).some((l) => l.startsWith(`${stack}-p-`)));
+  const mine = (await admin.listConnections()).filter((c) => c.name.startsWith(`sideboard ${stack} `) || (c.accessPolicy.spriteLabels ?? []).some((l) => isStackLabel(stack, l)));
   const deleted: string[] = [];
   const failed: string[] = [];
   for (const c of mine) await admin.deleteConnection(c.id).then(() => deleted.push(c.id), () => failed.push(c.id));
   return { deleted, failed };
+}
+
+/**
+ * This stack's own labels, exactly: `<stack>-all`, or `<stack>-p-` and an 8-character project id (naming.ts).
+ * A prefix match would also take another stack's (stack `foo` would catch `foo-p`'s `foo-p-all`).
+ */
+export function isStackLabel(stack: string, label: string): boolean {
+  return label === stackLabel(stack) || new RegExp(`^${stack.replace(/[^a-z0-9]/g, (c) => `\\${c}`)}-p-[a-z2-7]{8}$`).test(label);
 }

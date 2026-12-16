@@ -7,6 +7,8 @@ import { verifyLease } from './host/launch-bearers.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
 import { startWorkspaces, type TestMachine } from './testing/workspace-stack.js';
+import { CONNECTOR_PLACEHOLDER } from './sprites/connectors.js';
+import { installSpritesConnectors } from './sprites/serve-sprites.js';
 import { openControl, pinnedRequest } from './workspace/host-link.js';
 
 /**
@@ -161,6 +163,33 @@ describe('workspace machines (S2a, in-process)', () => {
     expect(next).not.toContain(key);
     expect(next).toContain(other);
     expect(stack.host.store.audit().some((e) => e.event === 'launches-killed' && e.data.workspace === a.workspaceId)).toBe(true);
+  });
+
+  it('a Sprites connector key revoked on the phone, the Mac offline, kills its project’s running turn; the next launch has neither its gateway address nor its placeholder (§21.23)', async () => {
+    const mac = await setup([env('/a', 'A_OTHER', canary())]);
+    const phone = await addPhone(stack, mac);
+    // As startSpritesPool does from the deploy's env: /a's Anthropic key is connection `connA1` (ids only on the host).
+    installSpritesConnectors(stack.host, { '/a': [{ kind: 'anthropic', id: 'connA1', key: 'ANTHROPIC_API_KEY' }] });
+    const a = await ws.machine({ project: '/a', harness: ws.recorder(120_000) });
+    const b = await ws.machine({ project: '/b', harness: ws.recorder(120_000) });
+    a.start();
+    b.start();
+    await until(() => a.host.connected && b.host.connected, 5000, 'connected');
+    await workspaceOp(mac, a.workspaceId, 'send', { chatId: 'c', text: 'long' });
+    await workspaceOp(mac, b.workspaceId, 'send', { chatId: 'c', text: 'long' });
+    await until(() => a.host.runningTurns() === 1 && b.host.runningTurns() === 1 && transcriptJson(a, 'c').length > 0, 10_000, 'turns running');
+    expect(transcriptJson(a, 'c')[0]!.env).toMatchObject({ ANTHROPIC_BASE_URL: 'http://127.10.0.2/v1/gateway/custom_api/connA1', ANTHROPIC_API_KEY: CONNECTOR_PLACEHOLDER });
+    mac.close(); // the Mac, which deletes the connection, is offline
+    expect((await revokeSecret(phone, 'sprites:connA1', 1)).state).toBe('revoked-on-host');
+    await until(() => a.host.runningTurns() === 0, 10_000, 'A killed');
+    expect(b.host.runningTurns()).toBe(1); // another project is untouched
+    expect(a.host.store.chat('c')!.turns.at(-1)!.state).toBe('killed');
+    await workspaceOp(phone, a.workspaceId, 'send', { chatId: 'c2', text: 'again' });
+    await until(() => transcriptJson(a, 'c2').length > 0, 10_000, 'next launch');
+    const next = transcriptJson(a, 'c2')[0]!.env;
+    expect(next.ANTHROPIC_BASE_URL).toBeUndefined();
+    expect(JSON.stringify(next)).not.toContain(CONNECTOR_PLACEHOLDER);
+    expect(next.A_OTHER).toBeTruthy(); // the project's other keys stay
   });
 
   it('each launch begins an MCP launch with its workspace, launch and project ids, and ends it on exit, on a dropped connection, and on revoke', async () => {

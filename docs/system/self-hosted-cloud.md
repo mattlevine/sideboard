@@ -3294,3 +3294,6 @@ Each fix has a production-path test that fails without it.
     - The sync path only rotates (`PUT`) a connector that is still live, and never creates one. Creating a connector takes an approval.
   - **"Also in my cloud"** routes connector keys to Sprites the same way approval does.
   - Each is tested through the agent and a real phone client against the cloud stack and the fake platform, and mutation-checked.
+- **Third review (#621).**
+  - **A phone's revoke ends running launches.** Even with the Mac offline, a revoked connector key now ends its project's running launches, exactly as a revoked vault key does: the host calls the workspace hook for every newly revoked connector item. Every later launch lacks the gateway address and the placeholder (`installSpritesConnectors`). Tested with a real phone revoke and the Mac offline.
+  - **Lock and `destroy` match this stack's connector labels exactly:** `<stack>-all`, or `<stack>-p-` plus an 8-character project id (`isStackLabel`). A stack `foo` no longer catches `foo-p`'s connectors.
