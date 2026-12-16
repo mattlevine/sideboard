@@ -255,12 +255,21 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     await flyExec(s, dir, ['sh', '-c', 'kill -STOP "$(cat /tmp/host.pid)"']);
     // One exec session from outside, open the whole time: a client whose requests outlive the 8-minute watch (the default aborts at 120 s).
     const long = await admin(s, 'checks-held', { timeoutMs: 10 * 60_000 });
-    let heldUntil: number | null = null;
-    let held = 'open';
-    void long.exec(A, ['sh', '-c', 'while true; do date +%s; sleep 1; done'], { user: 'root', timeoutMs: 9 * 60_000 }).then(
-      () => ((heldUntil = Date.now() - freezeAt), (held = 'ended')),
-      (e: Error) => ((heldUntil = Date.now() - freezeAt), (held = `ended: ${e.message.slice(0, 60)}`)),
-    );
+    // The platform can drop an exec stream (once at 258 s, exec_stream_lost): reopen at once, so a session is open the
+    // whole time. Never once A has stopped: an exec would wake a cold Sprite.
+    const sessions: { from: number; to: number | null; end: string }[] = [];
+    let holding = true;
+    void (async () => {
+      while (holding && (await org.getSprite(A))?.status === 'running') {
+        const rec = { from: Date.now() - freezeAt, to: null as number | null, end: '' };
+        sessions.push(rec);
+        await long.exec(A, ['sh', '-c', 'while true; do date +%s; sleep 1; done'], { user: 'root', timeoutMs: 9 * 60_000 }).then(
+          () => (rec.end = 'ended'),
+          (e: Error) => (rec.end = e.message.slice(0, 50)),
+        );
+        rec.to = Date.now() - freezeAt;
+      }
+    })();
     const seen: Record<string, number> = {};
     while (Date.now() - freezeAt < 8 * 60_000 && Object.keys(seen).length < 2) {
       await new Promise((r) => setTimeout(r, 5000));
@@ -273,12 +282,17 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     await new Promise((r) => setTimeout(r, 60_000));
     const centsAfter = Number((await control(s, dir, '/meter')).cents);
     record('S2-26', centsAfter > centsBefore, `the host frozen ${Math.round((Date.now() - freezeAt) / 60_000)} min with two workspaces running; the meter read ${centsBefore.toFixed(3)} cents before and ${centsAfter.toFixed(3)} cents after, from /v1/usage, with no host event in between`);
-    const sessionOk = heldUntil === null || heldUntil >= (seen[A] ?? Infinity) - 5000; // the session lasted until A stopped
+    holding = false;
+    // Held: no gap over 5 s between sessions, and one open when A stopped.
+    const gaps = sessions.slice(1).map((x, i) => x.from - (sessions[i]!.to ?? x.from));
+    const last = sessions.at(-1);
+    const sessionOk = sessions.length > 0 && gaps.every((g) => g <= 5000) && Boolean(last && last.from < (seen[A] ?? 0) && (last.to === null || last.to >= (seen[A] ?? Infinity) - 5000));
+    const held = `${sessions.length} session(s), gaps ${gaps.map((g) => `${Math.round(g / 1000)} s`).join(', ') || 'none'}, the last ${last?.to === null ? 'still open' : `ended at ${Math.round((last?.to ?? 0) / 1000)} s (${last?.end})`}`;
     // §21.13: A cold within one watchdog interval of lease expiry (5 min); B, with no session, asleep within hold (6 min) + 30 s;
     // and a thawed host never starts either again (review blocker 10): both still not running a minute after the thaw.
     const afterThaw = await Promise.all([A, B].map(async (n) => (await org.getSprite(n))?.status));
     const ok27 = sessionOk && aState === 'cold' && seen[A] !== undefined && seen[A]! < 5 * 60_000 + 60_000 && seen[B] !== undefined && seen[B]! <= 6.5 * 60_000 && bState !== 'running' && afterThaw.every((x) => x !== 'running');
-    record('S2-27', ok27, `host frozen; A's exec session ${held} at ${heldUntil === null ? 'never' : `${Math.round(heldUntil / 1000)} s`}; A left running after ${Math.round((seen[A] ?? NaN) / 1000)} s and was ${aState}; B (no session) left running after ${Math.round((seen[B] ?? NaN) / 1000)} s and was ${bState}; a minute after the thaw: A ${afterThaw[0]}, B ${afterThaw[1]}`);
+    record('S2-27', ok27, `host frozen; exec held open on A from outside: ${held}; A left running after ${Math.round((seen[A] ?? NaN) / 1000)} s and was ${aState}; B (no session) left running after ${Math.round((seen[B] ?? NaN) / 1000)} s and was ${bState}; a minute after the thaw: A ${afterThaw[0]}, B ${afterThaw[1]}`);
 
     await guard('S2-13');
     // S2-13: A's Sprite lost; the host re-clones onto a new fork of the template.
