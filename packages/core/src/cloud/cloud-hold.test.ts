@@ -155,7 +155,7 @@ describe('S1 checks: hold, crashes, revoke states', () => {
     await expect(copied.openSession()).rejects.toThrow('owner_bound');
     expect(stack.host.state.owner).toBe(owner.device.publicKey);
     expect(events(stack, 'handshake-refused').map((e) => e.data.reason)).toContain('owner_bound');
-  });
+  }, 30_000); // Near the 5 s default alone; the full src/cloud run on CI is slower.
 
   it('tells the original Mac when another device claimed the host first (check 22, host half)', async () => {
     stack = await startCloudStack();

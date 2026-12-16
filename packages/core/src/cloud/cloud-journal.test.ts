@@ -204,7 +204,7 @@ describe('journal and reconnect order (§19.1 R1)', () => {
     expect(corruptAuditSeqs(stack.host.store.audit(), stack.host.store.auditSpine())).toEqual([firstSeq, midSeq]);
     const res = await mac.continueAudit();
     expect(res.brk).toMatchObject({ reason: 'corrupt', seqs: [firstSeq, midSeq] });
-  });
+  }, 30_000); // Near the 5 s default alone; the full src/cloud run on CI is slower.
 
   it('recovers from a crash between the audit body and spine writes, and from a torn last line: no shorter for clients (review of #594, finding 1) (check 27)', async () => {
     stack = await startCloudStack();
