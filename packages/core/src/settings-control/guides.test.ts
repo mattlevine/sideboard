@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+const REPO = join(import.meta.dirname, '../../../..');
 import { updateMacCloudState } from '../cloud/mac-state.js';
 import { defaultStackConfig, writeStackConfig } from '../cloud/stack-config.js';
 import { agentUnavailableMessage } from '../detect/detect.js';
@@ -67,8 +69,11 @@ describe('setup guides', () => {
     expect(guide.source).toBe('docs/cloud-preview.md');
     expect(guide.steps.map((s) => s.id)).toEqual(['switch', 'keys', 'init', 'deploy', 'approve', 'key', 'workspace', 'local-copies']);
     const commands = [...new Set(guide.steps.flatMap((s) => (s.action.kind === 'person' && s.action.command ? [s.action.command] : [])))];
-    expect(commands).toEqual(['sideboard cloud init --name <name> --org <fly-org>', 'sideboard cloud deploy --workspaces']);
-    expect(JSON.stringify(guide)).not.toMatch(/sprites-org/);
+    expect(commands).toEqual(['sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>', 'sideboard cloud deploy --workspaces']);
+    // The init line is the doc's, and every flag in it is one the CLI takes.
+    expect(readFileSync(join(REPO, 'docs/cloud-preview.md'), 'utf8')).toContain(commands[0]);
+    const cli = readFileSync(join(REPO, 'packages/cli/src/cloud-command.ts'), 'utf8');
+    for (const flag of commands.join(' ').match(/--[a-z-]+/g) ?? []) expect(cli, flag).toMatch(new RegExp(`'${flag}[ ']`));
     expect(guide.steps.find((s) => s.id === 'deploy')?.how).toMatch(/human-only; agents cannot run it/);
     expect(guide.steps.find((s) => s.id === 'local-copies')?.optional).toBe(true);
   });

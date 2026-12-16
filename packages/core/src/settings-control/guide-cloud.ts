@@ -72,8 +72,8 @@ export const CLOUD_GUIDE: SetupGuide = {
     {
       id: 'init',
       title: 'Write the stack file',
-      how: `The person runs, in their terminal: sideboard cloud init --name <name> --org <fly-org>. It writes ~/.sideboard/cloud/stack.toml and prints the plan and estimate. A Sprites stack also needs its Sprites org in [sprites] org of that file (${CLOUD_PREVIEW_DOC} says how). Before it: Fly login and the workspace bundle.`,
-      action: { kind: 'person', link: settingsPaneLink('cloud'), command: 'sideboard cloud init --name <name> --org <fly-org>' },
+      how: `The person runs, in their terminal: sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org> (the Sprites org slug is in the Sprites dashboard). It writes ~/.sideboard/cloud/stack.toml and prints the plan and estimate. Before it: Fly login and the workspace bundle (${CLOUD_PREVIEW_DOC}).`,
+      action: { kind: 'person', link: settingsPaneLink('cloud'), command: 'sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>' },
       check: (ctx) => (ctx.cloud()?.configured ? done('The stack file is written.') : todo('No stack file on this Mac yet.')),
     },
     {
