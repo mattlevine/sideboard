@@ -71,9 +71,11 @@ export class PinMismatchError extends Error {
  * edge and the Sprite's TLS-terminating egress proxy both see this request.
  * Everything that authenticates runs inside, in the pinned TLS.
  */
-export function openOuterStream(url: string, timeoutMs: number): Promise<Duplex> {
+export function openOuterStream(url: string, timeoutMs: number, address?: string): Promise<Duplex> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, { perMessageDeflate: false, handshakeTimeout: timeoutMs, maxPayload: 1024 * 1024 });
+    // `address`: the route's address, resolved by root at boot; inside a Sprite the agent's stub never answers that name (§21.5).
+    const lookup = address ? (_h: string, _o: unknown, cb: (e: null, a: string, f: number) => void) => cb(null, address, address.includes(':') ? 6 : 4) : undefined;
+    const ws = new WebSocket(url, { perMessageDeflate: false, handshakeTimeout: timeoutMs, maxPayload: 1024 * 1024, ...(lookup ? { lookup: lookup as never } : {}) });
     ws.once('open', () => resolve(createWebSocketStream(ws)));
     ws.once('unexpected-response', (_req, res) => {
       ws.terminate();
@@ -99,10 +101,11 @@ export async function connectPinned(opts: {
   timeoutMs?: number;
   onMismatch?: (presented: string | null) => void;
   outerUrl?: string;
+  outerAddress?: string;
   clientSecretKey?: string;
 }): Promise<tls.TLSSocket> {
   const timeoutMs = opts.timeoutMs ?? 10_000;
-  const outer = opts.outerUrl ? await openOuterStream(opts.outerUrl, timeoutMs) : null;
+  const outer = opts.outerUrl ? await openOuterStream(opts.outerUrl, timeoutMs, opts.outerAddress) : null;
   const client = opts.clientSecretKey ? identityCertificate(opts.clientSecretKey) : null;
   return new Promise((resolve, reject) => {
     const socket = tls.connect({

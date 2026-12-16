@@ -1,0 +1,79 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+/**
+ * The mediated route to the Sprites Connector gateway (docs/system/self-hosted-cloud.md
+ * §21.5, T3f). `http://sprite.internal` serves the gateway the harness needs
+ * **and** the Sprite's control API (`/v1/self/stop`, `/checkpoint`,
+ * keep-awake, automations, mailbox) on one address, which nftables cannot
+ * tell apart. So uid `sbgw` runs only this forwarder, and nftables lets no
+ * other uid but root reach `sprite.internal` (sprites-firewall.ts).
+ *
+ * It forwards only `/v1/gateway/<provider>/<connection id>/<path>` for the
+ * connections this launch may use, and refuses everything else: any `%`
+ * (no encoded traversal), a backslash, `//`, a `.` or `..` segment, and
+ * `/v1/gateway/list`. Measured on a real Sprite (§21.5): through this route
+ * agent, sideboard and egress reached the gateway, and every control path,
+ * traversal and other connection id was refused.
+ */
+
+export const GATEWAY_ROUTE = { host: '127.10.0.2', port: 80 } as const;
+export const SPRITE_INTERNAL = { host: '198.18.0.1', port: 80, name: 'sprite.internal' } as const;
+
+const SEGMENT = /^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/;
+
+/** The path to forward, or null. `allowed` holds `<provider>/<connection id>` pairs. */
+export function gatewayPath(rawUrl: string, allowed: ReadonlySet<string>): string | null {
+  if (!rawUrl.startsWith('/') || rawUrl.length > 4096) return null;
+  const q = rawUrl.indexOf('?');
+  const path = q < 0 ? rawUrl : rawUrl.slice(0, q);
+  if (/[%\\]/.test(path) || path.includes('//')) return null;
+  const parts = path.split('/').slice(1);
+  if (parts.some((p) => p === '.' || p === '..')) return null;
+  const [v1, gateway, provider, id, ...rest] = parts;
+  if (v1 !== 'v1' || gateway !== 'gateway' || !provider || !id) return null;
+  if (!/^[a-z0-9_]{1,40}$/.test(provider) || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
+  if (!allowed.has(`${provider}/${id}`)) return null;
+  if (rest.some((p) => p !== '' && !SEGMENT.test(p))) return null;
+  return rawUrl;
+}
+
+const HOP = ['connection', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'upgrade', 'keep-alive', 'transfer-encoding'];
+
+export type GatewayRouteOptions = {
+  allowed: () => ReadonlySet<string>;
+  upstream?: { host: string; port: number };
+  onRefuse?: (method: string, path: string) => void;
+};
+
+export function startGatewayRoute(o: GatewayRouteOptions, listen: { host: string; port: number } = GATEWAY_ROUTE): Promise<{ port: number; close(): Promise<void> }> {
+  const up = o.upstream ?? SPRITE_INTERNAL;
+  const server = http.createServer((req, res) => {
+    const path = gatewayPath(req.url ?? '', o.allowed());
+    if (!path) {
+      o.onRefuse?.(req.method ?? '', (req.url ?? '').slice(0, 200));
+      res.writeHead(403, { 'content-type': 'text/plain' });
+      res.end('refused by the sideboard gateway route\n');
+      req.resume();
+      return;
+    }
+    const headers: http.OutgoingHttpHeaders = { ...req.headers, host: SPRITE_INTERNAL.name };
+    for (const h of HOP) delete headers[h];
+    const proxied = http.request({ host: up.host, port: up.port, method: req.method, path, headers }, (r) => {
+      // Redirects come back unchanged and are not followed (§21.6): a client that follows one leaves this route.
+      res.writeHead(r.statusCode ?? 502, r.headers);
+      r.pipe(res);
+    });
+    proxied.on('error', () => {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    });
+    req.pipe(proxied);
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(listen.port, listen.host, () =>
+      resolve({ port: (server.address() as AddressInfo).port, close: () => new Promise<void>((r) => server.close(() => r())) }),
+    );
+  });
+}

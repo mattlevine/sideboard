@@ -275,6 +275,11 @@ export class FakeSprites {
 
   setPolicy(t: FakeToken, name: string, rules: NetworkRule[]): void {
     this.check(t, 'update', name);
+    rules.forEach((r, i) => {
+      // Measured: private, link-local and 6PN addresses get 400 `invalid_policy_address`.
+      if ('address' in r && /^(10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|0\.|fd|fc|fe80|::1)/i.test(r.address)) throw new FakeSpritesError(400, { error: 'invalid_policy_address', rule: i });
+      if ('domain' in r && !/^(\*|(\*\.)?[a-z0-9.-]+)$/.test(r.domain)) throw new FakeSpritesError(400, { error: 'invalid_policy_domain', rule: i });
+    });
     this.get(name).policy = rules.map((r) => ({ ...r }));
   }
 

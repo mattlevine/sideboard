@@ -103,6 +103,8 @@ export type WorkspaceBoot = {
   hostPort: number;
   /** Sprites (§21.4): `wss://<stack>-host.fly.dev/v1/ws`; the pinned TLS runs inside it. Absent on Machines. */
   hostUrl?: string;
+  /** Sprites (§21.6): the Connector gateway connections (`<provider>/<id>`) this project's launches may use, through `sbgw`. */
+  gateway?: string[];
   stackProtocol: number;
   /** The default allowlist plus the project's `egress_allow` (§2.5). */
   egressAllow: string[];

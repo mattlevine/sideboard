@@ -8,6 +8,8 @@ import { startStubDns, type DnsDecision } from './stub-dns.js';
 import { SENTINEL_V4, STUB_V4 } from './egress-policy.js';
 import { DirectSpawner, WorkspaceHost, type AgentProcess, type AgentSpawner } from './workspace-host.js';
 import { WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
+import { BOOT_KEY_PATH, BOOT_TOKEN_PATH, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
+import { startGatewayRoute } from './gateway-route.js';
 
 /**
  * The processes of the workspace image (docs/system/self-hosted-cloud.md §7),
@@ -22,15 +24,24 @@ import { WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
 export const AGENT_EXEC = '/app/dist/agent-exec.js';
 const NODE = process.execPath;
 
-function readBoot(): { boot: WorkspaceBoot; pin: string; token: string } {
+const SPRITES = process.env.SIDEBOARD_WS_SPRITES === '1';
+/** Machines: the boot files from `files`. Sprites (§21.3): non-secret ones on disk, this boot's key and token in tmpfs. */
+function readBoot(): { boot: WorkspaceBoot; pin: string; token: string; bootKey?: string } {
+  const at = (p: string) => readFileSync(p, 'utf8').trim();
+  if (SPRITES) {
+    const boot = JSON.parse(at(`${SPRITE_BOOT_DIR}/workspace.json`)) as WorkspaceBoot;
+    return { boot, pin: at(`${SPRITE_BOOT_DIR}/host.pub`), token: at(BOOT_TOKEN_PATH), bootKey: at(BOOT_KEY_PATH) };
+  }
   const boot = JSON.parse(readFileSync(WORKSPACE_PATHS.workspace, 'utf8')) as WorkspaceBoot;
-  return { boot, pin: readFileSync(WORKSPACE_PATHS.hostKey, 'utf8').trim(), token: readFileSync(WORKSPACE_PATHS.machineToken, 'utf8').trim() };
+  return { boot, pin: at(WORKSPACE_PATHS.hostKey), token: at(WORKSPACE_PATHS.machineToken) };
 }
 
-function target(boot: WorkspaceBoot, pin: string): HostTarget {
-  // The supervisor resolved the host's address before the firewall went up.
+function target(boot: WorkspaceBoot, pin: string, bootKey?: string): HostTarget {
+  // The supervisor resolved the host's address (on Sprites, its public route) before the firewall went up.
   const addr = process.env.SIDEBOARD_WS_HOST_ADDR?.trim() || boot.hostAddress;
-  return { host: addr, port: boot.hostPort, pin, onMismatch: (k) => console.error(`cloud host key mismatch (presented ${k ?? 'none'}); sent nothing`) };
+  const onMismatch = (k: string | null) => console.error(`cloud host key mismatch (presented ${k ?? 'none'}); sent nothing`);
+  if (boot.hostUrl) return { host: '', port: 0, pin, outerUrl: boot.hostUrl, outerAddress: addr || undefined, clientSecretKey: bootKey, onMismatch };
+  return { host: addr, port: boot.hostPort, pin, onMismatch };
 }
 
 /** Spawn as uid `agent`: sudo to the one fixed helper, env on stdin. */
@@ -65,7 +76,7 @@ export class SudoAgentSpawner implements AgentSpawner {
 
 /** uid `sideboard`. */
 export function startWorkspaceHostFromEnv(): WorkspaceHost {
-  const { boot, pin, token } = readBoot();
+  const { boot, pin, token, bootKey } = readBoot();
   const taint = (() => {
     try {
       return readFileSync('/run/sideboard/taint-state', 'utf8').trim() as 'present' | 'absent' | 'unreadable';
@@ -76,7 +87,7 @@ export function startWorkspaceHostFromEnv(): WorkspaceHost {
   const command = process.env.SIDEBOARD_WS_HARNESS_CMD?.trim();
   const host = new WorkspaceHost({
     boot,
-    target: target(boot, pin),
+    target: target(boot, pin, bootKey),
     machineToken: token,
     storeDir: WORKSPACE_PATHS.store,
     checkoutDir: WORKSPACE_PATHS.checkout,
@@ -99,9 +110,9 @@ export function startWorkspaceHostFromEnv(): WorkspaceHost {
 
 /** uid `egress`: the stub on 127.0.0.53:53 and the proxy on 127.10.0.1:80/443, refusals audited through 8791. */
 export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> {
-  const { boot, pin, token } = readBoot();
+  const { boot, pin, token, bootKey } = readBoot();
   const allow = boot.egressAllow;
-  const router = target(boot, pin);
+  const router = target(boot, pin, bootKey);
   const pending: { event: string; data: Record<string, unknown> }[] = [];
   const flush = () => {
     if (pending.length === 0) return;
@@ -147,4 +158,11 @@ export function pipeLines(stream: NodeJS.ReadableStream | null, prefix: string):
 
 export function bootFilesPresent(): boolean {
   return existsSync(WORKSPACE_PATHS.workspace) && existsSync(WORKSPACE_PATHS.hostKey) && existsSync(WORKSPACE_PATHS.machineToken);
+}
+
+/** uid `sbgw` (Sprites, §21.5): the only route to the Connector gateway, for this project's connections. */
+export async function startGatewayFromEnv(): Promise<{ close(): Promise<void> }> {
+  const { boot } = readBoot();
+  const allowed = new Set(boot.gateway ?? []);
+  return startGatewayRoute({ allowed: () => allowed, onRefuse: (m, p) => console.log(`gateway refused ${m} ${p}`) });
 }
