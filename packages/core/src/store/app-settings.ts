@@ -372,6 +372,12 @@ export interface AdvancedAppSettings {
    * Conductor: `scripts.auto_run_after_setup` (default off).
    */
   autoRunAfterSetup?: boolean;
+  /** Settings → Notifications: a chat needs input. Omitted = on. */
+  notifyNeedsInput?: boolean;
+  /** Settings → Notifications: a chat failed (agent error or CI). Omitted = on. */
+  notifyFailed?: boolean;
+  /** Settings → Notifications: a turn finished, only while Sideboard is in the background. Omitted = on. */
+  notifyFinished?: boolean;
   /**
    * Keep the Mac awake with `caffeinate` while any agent turn is running.
    * Conductor: General → “Caffeinate while agents are running”.
@@ -937,6 +943,9 @@ function normalizeAdvanced(raw: unknown): AdvancedAppSettings {
   }
   if (typeof source.autoRunAfterSetup === 'boolean') {
     out.autoRunAfterSetup = source.autoRunAfterSetup;
+  }
+  for (const key of NOTIFY_KEYS) {
+    if (typeof source[key] === 'boolean') out[key] = source[key];
   }
   if (typeof source.caffeinateWhileRunning === 'boolean') {
     out.caffeinateWhileRunning = source.caffeinateWhileRunning;
@@ -2090,6 +2099,9 @@ export function updateAdvancedSettings(
   if (typeof patch.autoRunAfterSetup === 'boolean') {
     advanced.autoRunAfterSetup = patch.autoRunAfterSetup;
   }
+  for (const key of NOTIFY_KEYS) {
+    if (typeof patch[key] === 'boolean') advanced[key] = patch[key];
+  }
   if (typeof patch.caffeinateWhileRunning === 'boolean') {
     advanced.caffeinateWhileRunning = patch.caffeinateWhileRunning;
   }
@@ -2223,6 +2235,20 @@ export function gitBranchPrefixSetting(
   settings: AppSettings = loadAppSettings(),
 ): string | null {
   return sanitizeGitBranchPrefix(settings.advanced.branchPrefix);
+}
+
+const NOTIFY_KEYS = ['notifyNeedsInput', 'notifyFailed', 'notifyFinished'] as const;
+
+/** Which desktop notifications are on (Settings → Notifications). All on by default. */
+export type NotificationPrefs = { needsInput: boolean; failed: boolean; finished: boolean };
+
+export function notificationPrefs(settings: AppSettings = loadAppSettings()): NotificationPrefs {
+  const a = settings.advanced;
+  return {
+    needsInput: a.notifyNeedsInput !== false,
+    failed: a.notifyFailed !== false,
+    finished: a.notifyFinished !== false,
+  };
 }
 
 export function autoRunAfterSetupEnabled(settings: AppSettings = loadAppSettings()): boolean {

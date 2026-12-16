@@ -1,0 +1,245 @@
+import { lastAssistantMessageText } from '../agents/message-parts.js';
+import { resolveOrchestratorAncestor, type AncestorNode } from '../orchestrator/orchestrator-ancestor.js';
+import type { AgentBlockSource } from '../types/agent-block.js';
+import type { MessagePart, Thread } from '../types/thread.js';
+import { personNeedsYouBlock } from './agent-block-view.js';
+import { isClosedPrState, isMergedPrState, isOpenPrState } from './pr-state.js';
+
+/**
+ * What a chat needs from the person, as one value. Every surface reads this:
+ * Needs you, the sidebar glyphs, the Board header, the dock badge, desktop
+ * notifications, the phone list and phone pushes. Definitions and glyphs:
+ * docs/system/attention.md.
+ */
+export type Attention =
+  | 'needs_input'
+  | 'failed'
+  | 'ready_for_review'
+  | 'working'
+  | 'idle'
+  | 'done';
+
+/** Most urgent first. Sorting and rollups use this order. */
+export const ATTENTION_ORDER: readonly Attention[] = [
+  'needs_input',
+  'failed',
+  'ready_for_review',
+  'working',
+  'idle',
+  'done',
+];
+
+/** The one word for each state, on every surface. */
+export const ATTENTION_LABEL: Record<Attention, string> = {
+  needs_input: 'Needs input',
+  failed: 'Failed',
+  ready_for_review: 'Ready for review',
+  working: 'Working',
+  idle: 'Idle',
+  done: 'Done',
+};
+
+/** Why a chat is in its state. Surfaces word a row from this, never from raw status. */
+export type AttentionCause =
+  | Exclude<AgentBlockSource, 'reported'>
+  | 'error'
+  | 'ci'
+  | 'turn'
+  | 'review_requested'
+  | 'running'
+  | 'queued'
+  | 'archived'
+  | 'merged'
+  | 'closed'
+  | 'none';
+
+export type ChatAttention = {
+  attention: Attention;
+  cause: AttentionCause;
+  /** One line: the question, the error, or the latest reply. Empty when there is nothing to say. */
+  reason: string;
+  /** When the chat entered this state (ISO). Sorts rows newest first. */
+  at: string;
+};
+
+export type AttentionThread = Pick<
+  Thread,
+  | 'id'
+  | 'status'
+  | 'agentBlock'
+  | 'dismissedQuestionSignature'
+  | 'lastError'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'prUrl'
+  | 'prState'
+  | 'prChecksFailed'
+> & {
+  messages?: Array<{ role: string; ts?: string; text?: string; origin?: string; parts?: MessagePart[] }>;
+};
+
+export type AttentionContext = {
+  /**
+   * When the person last had this chat open (desktop or phone). `null` or
+   * omitted: the caller does not track it, so no turn counts as unseen.
+   */
+  seenAt?: string | null;
+  /** GitHub lists this chat's pull request under `review-requested:@me`. */
+  reviewRequested?: boolean;
+};
+
+/** Collapse whitespace so a reason fits on one line. */
+export function attentionOneLine(text: string, max = 200): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+}
+
+/** Timestamp of the newest agent message, or null when the agent has not replied. */
+export function latestAgentReplyAt(thread: Pick<AttentionThread, 'messages'>): string | null {
+  let max = '';
+  for (const m of thread.messages ?? []) {
+    if (m.role === 'agent' && typeof m.ts === 'string' && m.ts > max) max = m.ts;
+  }
+  return max || null;
+}
+
+/** The newest agent reply, as one line. Empty when the agent has not replied. */
+export function latestAgentReplyText(thread: Pick<AttentionThread, 'messages'>): string {
+  const messages = thread.messages ?? [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.role !== 'agent') continue;
+    const text = lastAssistantMessageText(m.parts) || m.text?.trim() || '';
+    if (text) return attentionOneLine(text);
+  }
+  return '';
+}
+
+/**
+ * True when the latest finished turn has a reply the person has not seen:
+ * its newest agent message is later than `seenAt`. A turn still running is
+ * never unseen (it has not finished).
+ */
+export function hasUnseenTurn(thread: AttentionThread, seenAt: string | null | undefined): boolean {
+  if (!seenAt) return false;
+  if (thread.status === 'running' || thread.status === 'queued') return false;
+  const replyAt = latestAgentReplyAt(thread);
+  return replyAt != null && replyAt > seenAt;
+}
+
+/**
+ * The attention state of one chat. First match wins:
+ *
+ * 1. `done`: archived.
+ * 2. `needs_input`: the person must answer (ask_user, plan approval, a
+ *    permission prompt, an artifact/form decision). A `reported` wake is for
+ *    the orchestrator, not the person, and does not count.
+ * 3. `failed`: the agent stopped with an error (`status` error / broken).
+ * 4. `working`: running or queued.
+ * 5. `failed`: the open pull request's CI is failing (`prChecksFailed`).
+ * 6. `done`: the pull request merged or closed.
+ * 7. `ready_for_review`: your review is requested on its pull request, or
+ *    the latest finished turn is unseen (see {@link hasUnseenTurn}).
+ * 8. `idle`.
+ */
+export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {}): ChatAttention {
+  if (thread.status === 'archived') return { attention: 'done', cause: 'archived', reason: '', at: thread.updatedAt };
+
+  const block = personNeedsYouBlock(thread);
+  if (block && block.source !== 'reported') {
+    return { attention: 'needs_input', cause: block.source, reason: attentionOneLine(block.reason), at: block.at };
+  }
+
+  if (thread.status === 'error' || thread.status === 'broken') {
+    return {
+      attention: 'failed',
+      cause: 'error',
+      reason: attentionOneLine(thread.lastError?.trim() || 'Stopped with an error'),
+      at: thread.updatedAt,
+    };
+  }
+
+  if (thread.status === 'running' || thread.status === 'queued') {
+    return { attention: 'working', cause: thread.status, reason: '', at: thread.updatedAt };
+  }
+
+  if (thread.prChecksFailed === true && isOpenPrState(thread.prUrl, thread.prState)) {
+    return { attention: 'failed', cause: 'ci', reason: 'CI failing', at: thread.updatedAt };
+  }
+
+  if (isMergedPrState(thread.prUrl, thread.prState)) {
+    return { attention: 'done', cause: 'merged', reason: '', at: thread.updatedAt };
+  }
+  if (isClosedPrState(thread.prUrl, thread.prState)) {
+    return { attention: 'done', cause: 'closed', reason: '', at: thread.updatedAt };
+  }
+
+  if (ctx.reviewRequested && isOpenPrState(thread.prUrl, thread.prState)) {
+    return { attention: 'ready_for_review', cause: 'review_requested', reason: 'Review requested', at: thread.updatedAt };
+  }
+  if (hasUnseenTurn(thread, ctx.seenAt)) {
+    return {
+      attention: 'ready_for_review',
+      cause: 'turn',
+      reason: latestAgentReplyText(thread),
+      at: latestAgentReplyAt(thread) ?? thread.updatedAt,
+    };
+  }
+
+  return { attention: 'idle', cause: 'none', reason: '', at: thread.updatedAt };
+}
+
+/** The most urgent state in a group (a workspace's chats, an orchestrator's tree). */
+export function rollupAttention(states: Iterable<Attention>): Attention {
+  let best = ATTENTION_ORDER.length - 1;
+  let any = false;
+  for (const state of states) {
+    any = true;
+    const at = ATTENTION_ORDER.indexOf(state);
+    if (at >= 0 && at < best) best = at;
+  }
+  return any ? ATTENTION_ORDER[best]! : 'idle';
+}
+
+/** True for the states Needs you always lists, and that notify and count on the dock. */
+export function isUrgentAttention(attention: Attention): boolean {
+  return attention === 'needs_input' || attention === 'failed';
+}
+
+/** Chat counts per state. */
+export function countAttention(states: Iterable<Attention>): Record<Attention, number> {
+  const out: Record<Attention, number> = {
+    needs_input: 0,
+    failed: 0,
+    ready_for_review: 0,
+    working: 0,
+    idle: 0,
+    done: 0,
+  };
+  for (const state of states) out[state] += 1;
+  return out;
+}
+
+/**
+ * Board header / summary line in the shared vocabulary, urgent first, zeros
+ * dropped: "2 need input · 1 failed · 3 working".
+ */
+export function attentionSummary(counts: Record<Attention, number>): string {
+  const parts: string[] = [];
+  if (counts.needs_input) parts.push(`${counts.needs_input} need${counts.needs_input === 1 ? 's' : ''} input`);
+  if (counts.failed) parts.push(`${counts.failed} failed`);
+  if (counts.working) parts.push(`${counts.working} working`);
+  return parts.join(' · ');
+}
+
+/**
+ * True when this chat's turns go to an orchestrator above it, which reviews
+ * them. Needs you then lists it only when it needs input or failed; its
+ * finished turns are the orchestrator's to read.
+ */
+export function reportsToOrchestrator<T extends AncestorNode>(
+  thread: T,
+  find: (id: string) => T | null | undefined,
+): boolean {
+  return resolveOrchestratorAncestor(thread, find).ok;
+}

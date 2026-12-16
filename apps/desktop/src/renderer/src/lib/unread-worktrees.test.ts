@@ -1,167 +1,127 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Thread } from '@sideboard-ai/core';
 import {
-  baselineUnreadWorktrees,
-  countUnreadChats,
-  getWorktreeLastSeen,
+  chatSeenAt,
   isChatUnread,
-  isWorktreeUnread,
+  isGroupUnread,
   latestAgentResponseAt,
+  loadChatSeen,
   markChatSeen,
   markChatUnread,
-  markWorktreeSeen,
-  unreadChatKey,
   unreadWorktreeKey,
 } from './unread-worktrees';
 
-function installLocalStorage(): void {
-  const store = new Map<string, string>();
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: {
-      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
-      setItem: (k: string, v: string) => {
-        store.set(k, String(v));
-      },
-      removeItem: (k: string) => {
-        store.delete(k);
-      },
-      clear: () => store.clear(),
-    },
-  });
-}
+const T0 = '2026-08-01T00:00:00.000Z';
+const T1 = '2026-08-01T10:00:00.000Z';
+const T2 = '2026-08-01T10:05:00.000Z';
 
-function thread(partial: Partial<Thread> & Pick<Thread, 'id' | 'worktreePath'>): Thread {
+function thread(id: string, messages: Thread['messages'] = [], over: Partial<Thread> = {}): Thread {
   return {
-    id: partial.id,
-    title: partial.title ?? 't',
-    sourceType: partial.sourceType ?? 'branch',
-    sourceRef: partial.sourceRef ?? 'main',
-    branchName: partial.branchName ?? 'feature',
-    worktreePath: partial.worktreePath,
-    repoPath: partial.repoPath ?? '/repo',
-    agent: partial.agent ?? 'claude',
-    model: partial.model ?? null,
-    effort: partial.effort ?? 'high',
-    fast: partial.fast ?? false,
-    planMode: partial.planMode ?? false,
-    sessionId: partial.sessionId ?? null,
-    autonomy: partial.autonomy ?? 'default',
-    sourceIsFork: partial.sourceIsFork ?? false,
-    status: partial.status ?? 'idle',
-    queue: partial.queue ?? [],
-    parentThreadId: partial.parentThreadId ?? null,
-    devPort: partial.devPort ?? null,
-    prUrl: partial.prUrl ?? null,
-    prTitle: partial.prTitle ?? null,
-    prState: partial.prState ?? null,
-    stackId: partial.stackId ?? null,
-    stackLayer: partial.stackLayer ?? null,
-    userSetTitle: partial.userSetTitle ?? false,
-    createdAt: partial.createdAt ?? '2026-08-01T00:00:00.000Z',
-    updatedAt: partial.updatedAt ?? '2026-08-01T00:00:00.000Z',
-    messages: partial.messages ?? [],
-    attachments: partial.attachments ?? [],
-  };
+    id,
+    title: id,
+    sourceType: 'branch',
+    sourceRef: 'main',
+    branchName: 'feature',
+    worktreePath: '/wt',
+    repoPath: '/repo',
+    agent: 'claude',
+    status: 'idle',
+    queue: [],
+    parentThreadId: null,
+    prUrl: null,
+    prTitle: null,
+    prState: null,
+    createdAt: T0,
+    updatedAt: T0,
+    messages,
+    attachments: [],
+    ...over,
+  } as Thread;
 }
 
-describe('unread-worktrees', () => {
-  beforeEach(() => {
-    installLocalStorage();
-    localStorage.clear();
-  });
+const reply = (ts: string) => ({ role: 'agent' as const, text: 'yo', ts });
 
-  afterEach(() => {
-    localStorage.clear();
-  });
+let shared: Record<string, string>;
+let local: Map<string, string>;
+const api = {
+  getChatSeen: vi.fn(async () => ({ ...shared })),
+  importChatSeen: vi.fn(async (map: Record<string, string>) => {
+    for (const [id, at] of Object.entries(map)) if (!shared[id] || shared[id]! > at) shared[id] = at;
+    return Object.keys(map).length;
+  }),
+  markChatSeen: vi.fn(async (id: string, at: string) => {
+    shared[id] = at;
+    return true;
+  }),
+  markChatUnseen: vi.fn(async () => true),
+};
 
+beforeEach(() => {
+  shared = {};
+  local = new Map();
+  vi.clearAllMocks();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => local.get(k) ?? null,
+    setItem: (k: string, v: string) => void local.set(k, v),
+    removeItem: (k: string) => void local.delete(k),
+  });
+  vi.stubGlobal('window', { sideboard: api });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('shared seen marks on the desktop', () => {
   it('normalizes worktree keys', () => {
-    expect(
-      unreadWorktreeKey(
-        thread({ id: '1', worktreePath: '/tmp/wt/', repoPath: '/repo' }),
-      ),
-    ).toBe('/tmp/wt');
+    expect(unreadWorktreeKey(thread('1', [], { worktreePath: '/tmp/wt/' }))).toBe('/tmp/wt');
   });
 
   it('finds the latest agent response timestamp', () => {
-    const group = [
-      thread({
-        id: 'a',
-        worktreePath: '/wt',
-        messages: [
-          { role: 'user', text: 'hi', ts: '2026-08-01T10:00:00.000Z' },
-          { role: 'agent', text: 'yo', ts: '2026-08-01T10:01:00.000Z' },
-        ],
-      }),
-      thread({
-        id: 'b',
-        worktreePath: '/wt',
-        messages: [{ role: 'agent', text: 'later', ts: '2026-08-01T11:00:00.000Z' }],
-      }),
-    ];
-    expect(latestAgentResponseAt(group)).toBe('2026-08-01T11:00:00.000Z');
+    expect(latestAgentResponseAt([thread('a', [reply(T1)]), thread('b', [reply(T2)])])).toBe(T2);
   });
 
-  it('baselines historical activity so rows are not unread on first load', () => {
-    const group = [
-      thread({
-        id: 'a',
-        worktreePath: '/wt',
-        messages: [{ role: 'agent', text: 'old', ts: '2026-08-01T10:00:00.000Z' }],
-      }),
-    ];
-    expect(baselineUnreadWorktrees(group)).toBe(true);
-    expect(getWorktreeLastSeen('/wt')).toBe('2026-08-01T10:00:00.000Z');
-    expect(isWorktreeUnread('/wt', '2026-08-01T10:00:00.000Z', { active: false })).toBe(
-      false,
-    );
-  });
-
-  it('marks unread after a newer agent response until seen', () => {
-    expect(markWorktreeSeen('/wt', '2026-08-01T10:00:00.000Z')).toBe(true);
-    expect(
-      isWorktreeUnread('/wt', '2026-08-01T10:05:00.000Z', { active: false }),
-    ).toBe(true);
-    expect(
-      isWorktreeUnread('/wt', '2026-08-01T10:05:00.000Z', { active: true }),
-    ).toBe(false);
-    expect(markWorktreeSeen('/wt', '2026-08-01T10:05:00.000Z')).toBe(true);
-    expect(
-      isWorktreeUnread('/wt', '2026-08-01T10:05:00.000Z', { active: false }),
-    ).toBe(false);
-  });
-
-  it('tracks unread per chat and can mark unread again', () => {
-    const t = thread({
-      id: 'a',
-      worktreePath: '/wt',
-      messages: [{ role: 'agent', text: 'yo', ts: '2026-08-01T10:05:00.000Z' }],
-    });
-    expect(baselineUnreadWorktrees([t])).toBe(true);
+  it('a reply at the mark is seen (the Mac baselines history to its newest reply)', async () => {
+    const t = thread('a', [reply(T2)]);
+    shared = { a: T2 };
+    await loadChatSeen();
     expect(isChatUnread(t, { active: false })).toBe(false);
-    expect(markChatUnread(t)).toBe(true);
+  });
+
+  it('a reply newer than the mark is unread until seen; the open chat never is', async () => {
+    shared = { a: T1 };
+    await loadChatSeen();
+    const t = thread('a', [reply(T2)]);
     expect(isChatUnread(t, { active: false })).toBe(true);
     expect(isChatUnread(t, { active: true })).toBe(false);
+    expect(isGroupUnread([t], { activeChatId: null })).toBe(true);
     expect(markChatSeen(t)).toBe(true);
+    expect(api.markChatSeen).toHaveBeenCalledWith('a', T2);
     expect(isChatUnread(t, { active: false })).toBe(false);
-    expect(getWorktreeLastSeen(unreadChatKey('a'))).toBe('2026-08-01T10:05:00.000Z');
   });
 
-  it('counts unread chats excluding the open one', () => {
-    const a = thread({
-      id: 'a',
-      worktreePath: '/wt',
-      messages: [{ role: 'agent', text: 'yo', ts: '2026-08-01T10:05:00.000Z' }],
-    });
-    const b = thread({
-      id: 'b',
-      worktreePath: '/wt',
-      messages: [{ role: 'agent', text: 'hi', ts: '2026-08-01T10:06:00.000Z' }],
-    });
-    baselineUnreadWorktrees([a, b]);
-    markChatUnread(a);
-    markChatUnread(b);
-    expect(countUnreadChats([a, b], { activeChatId: 'a', viewIsThread: true })).toBe(1);
-    expect(countUnreadChats([a, b], { activeChatId: 'a', viewIsThread: false })).toBe(2);
+  it('can mark a chat unread again, and tells the Mac store', async () => {
+    shared = { a: T2 };
+    await loadChatSeen();
+    const t = thread('a', [reply(T2)]);
+    expect(markChatUnread(t)).toBe(true);
+    expect(api.markChatUnseen).toHaveBeenCalledWith('a');
+    expect(isChatUnread(t, { active: false })).toBe(true);
+  });
+
+  it('a chat with no mark counts from its creation, so its first reply is unread', async () => {
+    shared = {};
+    await loadChatSeen();
+    expect(chatSeenAt(thread('new'))).toBe(T0);
+    expect(isChatUnread(thread('new', [reply(T1)]), { active: false })).toBe(true);
+  });
+
+  it('imports the old localStorage chat marks once, then drops them', async () => {
+    local.set('sideboard.lastSeenByWorktree', JSON.stringify({ 'chat:a': T1, '/wt': T2 }));
+    shared = { a: T2 };
+    await loadChatSeen();
+    expect(api.importChatSeen).toHaveBeenCalledWith({ a: T1 });
+    expect(local.has('sideboard.lastSeenByWorktree')).toBe(false);
+    expect(isChatUnread(thread('a', [reply(T2)]), { active: false })).toBe(true);
   });
 });

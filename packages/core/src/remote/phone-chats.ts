@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { classifyWorktreeListBadges, groupHomeBoardWorktrees, issueBlockedByIds, personNeedsYouBlock } from '../board/home-board.js';
-import { orchestratorErrorNeedsYou } from '../board/needs-you-orchestrator.js';
+import { classifyWorktreeListBadges, groupHomeBoardWorktrees, issueBlockedByIds, personNeedsYouBlock, type Attention } from '../board/home-board.js';
+import { chatAttentionSeen } from '../store/chat-seen.js';
 import { workspaceRowLabel, workspaceTagsFromGroup, worktreeAnchorLabel } from '../git/worktree-labels.js';
 import {
   isAcpHarnessId,
@@ -83,7 +83,8 @@ export interface PhoneChatSummary extends PhoneOrgFields, PhoneLeadFields {
   prUrl?: string;
   prNumber?: string;
   prStatus?: string;
-  /** Person wait (permission, ask, plan, decision), or an orchestrator that errored. Not a reported wake. */
+  attention?: Attention; // the row's word and dot (board/attention.ts)
+  /** Needs input or failed: the row sits in Needs you. Not a reported wake. */
   needsYou?: boolean;
   /** An orchestration chat, so a Needs you row can say so. */
   orchestrator?: boolean;
@@ -568,12 +569,13 @@ function parsePhoneCreate(value: object): PhoneControlRequest | 'invalid' {
 }
 
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
-function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
-  const block = personNeedsYouBlock(thread);
-  const failed = !block && isGlobalThread(thread) ? orchestratorErrorNeedsYou(thread, readThread) : null;
-  if (!block) return failed ? { needsYou: true, blockedReason: failed.reason } : {};
+function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'attention' | 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
+  const { attention, reason } = chatAttentionSeen(thread);
+  if (attention === 'failed') return { attention, needsYou: true, blockedReason: reason };
+  const block = attention === 'needs_input' ? personNeedsYouBlock(thread) : null;
+  if (!block) return { attention };
   const turnImage = latestTurnImagePath(thread.messages, thread.worktreePath);
-  const base = { needsYou: true as const, blockedReason: block.reason, ...(turnImage ? { turnImage } : {}) };
+  const base = { attention, needsYou: true as const, blockedReason: block.reason, ...(turnImage ? { turnImage } : {}) };
   if (block.source === 'decision' && block.decision) {
     return { ...base, decision: phoneListDecision(block.decision) };
   }

@@ -1,7 +1,8 @@
 import type { Thread, Workspace } from '@sideboard-ai/core';
 import { workspaceTagsFromGroup, worktreeDisplayLabelForGroup } from '@sideboard/worktree-labels';
-import { sidebarQuestionThreadId, worktreeAgentBlock, worktreeBoardStatus } from '../lib/home-board';
-import { isWorktreeUnread, latestAgentResponseAt, unreadWorktreeKey } from '../lib/unread-worktrees';
+import { sidebarQuestionThreadId } from '../lib/home-board';
+import { unreadWorktreeKey } from '../lib/unread-worktrees';
+import { attentionText, groupAttentionView } from '../lib/attention-view';
 import { orderWorktreeChatsForKey, pickWorktreeChat } from '../lib/worktree-tabs';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
 import { ChatCard } from './BoardChatCard';
@@ -61,15 +62,11 @@ export function WorktreeCard({
   const newest = [...group].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!;
   const primary = pickWorktreeChat(group, selectedId) ?? oldest;
   const chats = orderWorktreeChatsForKey(group, unreadWorktreeKey(oldest));
-  const status = worktreeBoardStatus(group);
-  const block = worktreeAgentBlock(group);
+  // Same attention state as the sidebar row (docs/system/attention.md).
+  const state = groupAttentionView(group);
+  const urgent = state.attention === 'needs_input' || state.attention === 'failed';
   const repo = workspaceName(oldest.repoPath, workspaces);
   const label = worktreeDisplayLabelForGroup(group);
-  const unread = isWorktreeUnread(
-    unreadWorktreeKey(primary),
-    latestAgentResponseAt(group),
-    { active: false },
-  );
   const { stat, loaded } = useWorktreeDirtyStat(
     primary.id,
     primary.worktreePath,
@@ -85,7 +82,7 @@ export function WorktreeCard({
 
   return (
     <article
-      className={`board-card board-card-worktree${archiving ? ' is-archiving' : ''}${block ? ' is-blocked' : ''}`}
+      className={`board-card board-card-worktree${archiving ? ' is-archiving' : ''}${state.attention === 'needs_input' ? ' is-blocked' : state.attention === 'failed' ? ' is-failed' : ''}`}
       aria-busy={archiving}
       onClick={openWorktree}
     >
@@ -94,12 +91,11 @@ export function WorktreeCard({
           <span className="thread-archive-spinner" aria-hidden />
         ) : (
           <ThreadStatusIcon
-            status={status}
+            state={state}
             dirty={dirty}
             dirtyLoaded={loaded}
             additions={stat?.additions ?? 0}
             deletions={stat?.deletions ?? 0}
-            unread={unread} blockedReason={block?.reason}
           />
         )}
         <div
@@ -135,7 +131,7 @@ export function WorktreeCard({
                   .filter(Boolean)
                   .join(' · ')}
           </div>
-          {block ? <div className="thread-blocked-reason" title={block.reason}>{block.reason}</div> : null}
+          {urgent && state.reason ? <div className="thread-blocked-reason" title={attentionText(state)}>{state.reason}</div> : null}
           <WorkspaceTags tags={workspaceTagsFromGroup(group)} board />
         </div>
       </div>

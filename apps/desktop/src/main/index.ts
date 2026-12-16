@@ -238,6 +238,7 @@ import {
 import { closeTsServer, setupTsServer } from './tsserver';
 import { startDesktopHost, stopDesktopHost } from './desktop-host';
 import { installDeepLinks } from './deep-link';
+import { installAttention } from './attention-main';
 import { stopComputerUseBridge, syncComputerUseBridge, syncComputerUseFromPatch } from './computer-use-bridge';
 
 /** Walk up from `startDir` to the nearest `.git` (worktree root or repo checkout). */
@@ -906,26 +907,9 @@ function setupNotifications(): void {
     ) {
       syncCaffeinate();
     }
-
-    const watching =
-      (mainWindow?.isFocused() ?? false) &&
-      'threadId' in event &&
-      event.threadId === visibleThreadId;
-    if (watching || !Notification.isSupported()) return;
-
-    if (event.type === 'turn_finished' && !event.routineStop) {
-      new Notification({
-        title: 'Sideboard',
-        body: `Turn finished (${event.threadId.slice(0, 8)})`,
-      }).show();
-    }
-    if (event.type === 'error') {
-      new Notification({
-        title: 'Sideboard error',
-        body: event.message,
-      }).show();
-    }
   });
+  // Needs input, failed, and (in the background) finished (docs/system/attention.md).
+  installAttention({ window: () => mainWindow, visibleChatId: () => visibleThreadId, show: showMainWindow });
 }
 
 function registerIpc(): void {

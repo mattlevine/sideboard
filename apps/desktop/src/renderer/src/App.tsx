@@ -68,12 +68,13 @@ import { normalizePreviewUrl } from './lib/preview-url';
 import { readSidebarPref, readSidebarWidth, writeSidebarWidth } from './lib/left-sidebar-prefs';
 import { isRightSidebarShown, readRightSidebarBesideArtifact, readRightSidebarOpen, readRightSidebarWidth, writeRightSidebarWidth } from './lib/right-sidebar-prefs';
 import {
-  baselineUnreadWorktrees,
-  countUnreadChats,
+  loadChatSeen,
   markChatSeen,
   markChatUnread,
+  subscribeChatSeen,
   unreadWorktreeKey,
 } from './lib/unread-worktrees';
+import { useNeedsYouCount } from './lib/needs-you-reviews';
 import { readWorktreeSort, writeWorktreeSort } from './lib/worktree-sort';
 import { readWorktreeOwnership, writeWorktreeOwnership } from './lib/worktree-ownership';
 import type { AppView } from './lib/app-view';
@@ -108,6 +109,9 @@ export function App() {
   const archivedRef = useRef<Thread[]>([]);
   const archivedHydratedRef = useRef(false);
   const settingsOpenRef = useRef(false);
+  // Notification clicks arrive in a mount-time listener; these follow the latest handlers.
+  const openThreadRef = useRef<(id: string) => void>(() => undefined);
+  const showPageRef = useRef<(page: AppView) => void>(() => undefined);
   // Do not copy state back onto these refs each render: an urgent
   // setSelectedId can re-render before startTransition commits and restore
   // the pre-refresh lists so a following refreshThread reapplies onto stale data.
@@ -692,6 +696,11 @@ export function App() {
     const offUpdateError = window.sideboardUpdate.onError(() => {
       setAppUpdate((prev) => (prev?.phase === 'available' ? null : prev));
     });
+    // A desktop notification was clicked: open its chat, or Needs you for a burst.
+    const offOpenAttention = window.sideboard.onOpenAttention?.(({ chatId }) => {
+      if (chatId) openThreadRef.current(chatId);
+      else showPageRef.current('needs-you');
+    });
     const offOpenSettings = window.sideboardUpdate.onOpenSettings(() => {
       openSettings('agents', settingsFocusProjectRef.current);
     });
@@ -711,6 +720,7 @@ export function App() {
       offReady();
       offUpdateError();
       offOpenSettings();
+      offOpenAttention?.();
       offQuoteSelection?.();
       offFindChat?.();
     };
@@ -892,10 +902,19 @@ export function App() {
     setOpenFilePath(null);
   }, [selectedId]);
 
-  // Seed last-seen so historical rows don't all flash unread on first launch.
+  // Seen marks are shared with the phone (core store/chat-seen.ts). Load them,
+  // re-render on change, and refresh when the window comes back (the phone
+  // may have opened chats meanwhile).
   useEffect(() => {
-    baselineUnreadWorktrees(threads);
-  }, [threads]);
+    const off = subscribeChatSeen(() => setUnreadEpoch((n) => n + 1));
+    void loadChatSeen();
+    const onFocus = () => void loadChatSeen();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      off();
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
 
   // While a chat is open, keep it marked seen so finishes while watching
   // don't light up the nested row when you navigate away.
@@ -905,25 +924,21 @@ export function App() {
       threads.find((t) => t.id === selectedId) ??
       archived.find((t) => t.id === selectedId);
     if (!selectedThread) return;
-    if (markChatSeen(selectedThread)) setUnreadEpoch((n) => n + 1);
+    markChatSeen(selectedThread);
   }, [view, selectedId, threads, archived]);
 
+  // The dock badge is the Needs you count: the same number as the sidebar's Needs you row.
+  const needsYouCount = useNeedsYouCount(threads, archived);
   useEffect(() => {
-    const n = countUnreadChats(threads, {
-      activeChatId: selectedId,
-      viewIsThread: view === 'thread',
-    });
-    void window.sideboard.setDockBadge?.(n, view === 'thread' ? selectedId : null);
-  }, [threads, selectedId, view, unreadEpoch]);
+    void window.sideboard.setDockBadge?.(needsYouCount, view === 'thread' ? selectedId : null);
+  }, [needsYouCount, selectedId, view]);
 
   function onSelect(id: string, multi: boolean) {
     setView('thread');
     setSelectedId(id);
     void refreshThread(id);
     const selectedThread = threads.find((t) => t.id === id);
-    if (selectedThread && !multi) {
-      if (markChatSeen(selectedThread)) setUnreadEpoch((n) => n + 1);
-    }
+    if (selectedThread && !multi) markChatSeen(selectedThread);
     if (!multi) {
       setMultiSelected(new Set([id]));
       return;
@@ -1162,6 +1177,8 @@ export function App() {
     setView(page);
     setSelectedId(null);
   };
+  openThreadRef.current = openThread;
+  showPageRef.current = showPage;
 
   const chatNav = useChatHistoryNav({ selectedId, inChat: view === 'thread', exists: (id) => threads.some((t) => t.id === id), open: openThreadByRef });
   const appStyle = {
@@ -1210,7 +1227,7 @@ export function App() {
             githubLogin={githubLogin}
             projectReviewLabels={projectReviewLabels}
             onOpenPr={openPrForThread}
-            onMarkUnread={(thread) => { if (markChatUnread(thread)) setUnreadEpoch((n) => n + 1); }}
+            onMarkUnread={(thread) => { markChatUnread(thread); }}
             onRenameChat={(id, title) => void window.sideboard.renameThread(id, title).then(() => refresh())}
             onSetWorkspaceTags={(id, tags) => {
               void window.sideboard.setWorkspaceTags(id, tags).then(() => refresh()).catch((err: unknown) => {

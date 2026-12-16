@@ -1,9 +1,6 @@
 import type { ReactNode } from 'react';
-import type { ThreadStatus } from '@sideboard-ai/core';
-import {
-  type ThreadStatusKind,
-  threadStatusKind,
-} from '../lib/thread-status-kind';
+import type { ChatAttention } from '../lib/home-board';
+import { attentionGlyph, attentionText, type AttentionGlyph } from '../lib/attention-view';
 
 const stroke = {
   fill: 'none' as const,
@@ -21,35 +18,18 @@ function Glyph({ children }: { children: ReactNode }) {
   );
 }
 
-function labelFor(
-  kind: ThreadStatusKind,
-  opts: { additions: number; deletions: number; dirtyLoaded: boolean },
-): string {
-  switch (kind) {
-    case 'running':
-      return 'Running';
-    case 'queued':
-      return 'Queued';
-    case 'error':
-      return 'Error';
-    case 'blocked':
-      return 'Blocked';
-    case 'archived':
-      return 'Archived';
-    case 'dirty':
-      // `getWorktreeDirtyStat` counts tracked lines only (numstat vs HEAD);
-      // porcelain dirt with 0/0 means the change is untracked files.
-      if (!opts.dirtyLoaded) return 'Uncommitted changes';
-      if (opts.additions === 0 && opts.deletions === 0) return 'Uncommitted untracked files';
-      return `Uncommitted +${opts.additions} −${opts.deletions}`;
-    default:
-      return 'Idle';
-  }
+function dirtyLabel(opts: { additions: number; deletions: number; dirtyLoaded: boolean }): string {
+  // `getWorktreeDirtyStat` counts tracked lines only (numstat vs HEAD);
+  // porcelain dirt with 0/0 means the change is untracked files.
+  if (!opts.dirtyLoaded) return 'Idle · uncommitted changes';
+  if (opts.additions === 0 && opts.deletions === 0) return 'Idle · uncommitted untracked files';
+  return `Idle · uncommitted +${opts.additions} −${opts.deletions}`;
 }
 
-function KindGlyph({ kind, unread }: { kind: ThreadStatusKind; unread: boolean }) {
-  switch (kind) {
-    case 'running':
+/** One shape per attention state (docs/system/attention.md). */
+function KindGlyph({ glyph }: { glyph: AttentionGlyph }) {
+  switch (glyph) {
+    case 'working':
       return (
         <Glyph>
           <path d="M21 12a9 9 0 1 1-6.219-8.56" {...stroke} />
@@ -62,7 +42,7 @@ function KindGlyph({ kind, unread }: { kind: ThreadStatusKind; unread: boolean }
           <polyline points="12 6 12 12 16 14" {...stroke} />
         </Glyph>
       );
-    case 'error':
+    case 'failed':
       return (
         <Glyph>
           <path
@@ -72,12 +52,18 @@ function KindGlyph({ kind, unread }: { kind: ThreadStatusKind; unread: boolean }
           <path d="M12 9v4M12 17h.01" {...stroke} />
         </Glyph>
       );
-    case 'blocked':
+    case 'needs_input':
       return (
         <Glyph>
           <circle cx="12" cy="12" r="10" {...stroke} />
           <line x1="10" x2="10" y1="15" y2="9" {...stroke} />
           <line x1="14" x2="14" y1="15" y2="9" {...stroke} />
+        </Glyph>
+      );
+    case 'ready_for_review':
+      return (
+        <Glyph>
+          <circle cx="12" cy="12" r="5" fill="currentColor" />
         </Glyph>
       );
     case 'dirty':
@@ -97,53 +83,33 @@ function KindGlyph({ kind, unread }: { kind: ThreadStatusKind; unread: boolean }
         </Glyph>
       );
     default:
-      // Idle draws nothing (CSS hides it) unless a reply is unread: then a solid dot.
-      return (
-        <Glyph>
-          {unread ? (
-            <circle cx="12" cy="12" r="5" fill="currentColor" />
-          ) : (
-            <circle cx="12" cy="12" r="9" {...stroke} />
-          )}
-        </Glyph>
-      );
+      // Idle and done draw nothing; the slot keeps rows aligned.
+      return <Glyph>{null}</Glyph>;
   }
 }
 
+/**
+ * A chat's or workspace's attention glyph: shape and color per state, and
+ * the state word with its reason as the accessible label and tooltip.
+ */
 export function ThreadStatusIcon({
-  status,
+  state,
   dirty = false,
   dirtyLoaded = false,
   additions = 0,
   deletions = 0,
-  unread = false,
-  blockedReason = null,
 }: {
-  status: ThreadStatus;
+  state: Pick<ChatAttention, 'attention' | 'cause' | 'reason'>;
   dirty?: boolean;
   dirtyLoaded?: boolean;
   additions?: number;
   deletions?: number;
-  unread?: boolean;
-  /** Why this agent is waiting on a person. Wins over the running spinner. */
-  blockedReason?: string | null;
 }) {
-  const reason = blockedReason?.trim() || '';
-  const kind = threadStatusKind(status, dirty && dirtyLoaded, Boolean(reason));
-  const label =
-    kind === 'blocked' && reason
-      ? reason
-      : kind === 'idle' && unread
-        ? 'Unread reply'
-        : labelFor(kind, { additions, deletions, dirtyLoaded });
+  const glyph = attentionGlyph(state, dirty && dirtyLoaded);
+  const label = glyph === 'dirty' ? dirtyLabel({ additions, deletions, dirtyLoaded }) : attentionText(state);
   return (
-    <span
-      className={`thread-status-icon is-${kind}${unread ? ' is-unread' : ''}`}
-      title={label}
-      aria-label={label}
-      role="img"
-    >
-      <KindGlyph kind={kind} unread={unread} />
+    <span className={`thread-status-icon is-${glyph}`} title={label} aria-label={label} role="img">
+      <KindGlyph glyph={glyph} />
     </span>
   );
 }

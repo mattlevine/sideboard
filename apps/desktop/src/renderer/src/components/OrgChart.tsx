@@ -17,12 +17,16 @@ function RollupBadge({ node }: { node: OrgTreeNode }) {
   );
 }
 
-/** Count + most urgent status for an orchestrator (sidebar rows). */
+/**
+ * Subtree count for an orchestrator (sidebar rows). Neutral on purpose: each
+ * row's glyph and Needs you carry attention (docs/system/attention.md), and the
+ * fleet's "blocked" mixes failures with orchestrator-only wakes.
+ */
 export function OrgRollupBadge({ node }: { node: OrgTreeNode | null | undefined }) {
   const badge = orgRollupBadge(node);
   if (!badge) return null;
   return (
-    <span className={`org-rollup is-${badge.urgency}`} title={badge.title}>
+    <span className="org-rollup" title={badge.title}>
       {badge.text}
     </span>
   );

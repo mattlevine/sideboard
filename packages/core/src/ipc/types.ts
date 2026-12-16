@@ -140,6 +140,14 @@ export interface IpcApi
   loginManagedAccount(id: string): Promise<AgentSetupActionResult>;
   /** macOS Dock unread count. The open chat rides along so a focused window can skip that chat's banner. */
   setDockBadge(count: number, visibleThreadId?: string | null): Promise<void>;
+  /** When the person last saw each chat (store/chat-seen.ts), by chat id. */
+  getChatSeen(): Promise<Record<string, string>>;
+  markChatSeen(id: string, at: string): Promise<boolean>;
+  markChatUnseen(id: string): Promise<boolean>;
+  /** One-time import of the desktop's older localStorage marks. */
+  importChatSeen(map: Record<string, string>): Promise<number>;
+  /** A desktop notification was clicked: open that chat, or Needs you when `chatId` is null. */
+  onOpenAttention(listener: (request: { chatId: string | null }) => void): () => void;
   /** Brightsy login + connected teams (shared by CLI, Brightsy agent, and Claude MCP). */
   getBrightsySession(): Promise<BrightsySession>;
   /**

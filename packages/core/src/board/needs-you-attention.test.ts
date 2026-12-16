@@ -28,7 +28,7 @@ function chat(id: string, over: Partial<Thread> = {}): Thread {
 const orch = (id: string, over: Partial<Thread> = {}) =>
   chat(id, { sourceType: 'orchestration', repoPath: '__global__', worktreePath: '/g', branchName: 'global', ...over });
 
-describe('Needs you: orchestrators', () => {
+describe('Needs you: from attention', () => {
   it('lists an orchestrator waiting on the person, labelled as an orchestrator', () => {
     const rows = listNeedsYouChats([
       orch('release', { agentBlock: { source: 'plan', reason: 'Plan is ready', at } }),
@@ -41,37 +41,42 @@ describe('Needs you: orchestrators', () => {
     expect(rows[0]).toMatchObject({ source: 'plan', answer: { kind: 'plan' } });
   });
 
-  it('lists an orchestrator that errored, and not a workspace that errored', () => {
+  it('lists every chat that failed — orchestrators, sub-orchestrators and workers — in a Failed group after Needs input', () => {
     const rows = listNeedsYouChats([
       orch('billing', { status: 'error', lastError: 'codex exited 1', updatedAt: '2026-12-02T00:00:00.000Z' }),
       orch('backfill', { status: 'broken' }),
-      chat('ws', { status: 'error', lastError: 'tests failed' }),
-    ]);
-    expect(rows.map((r) => r.thread.id)).toEqual(['billing', 'backfill']);
-    expect(rows[0]).toMatchObject({ source: 'error', reason: 'codex exited 1', answer: null, orchestrator: true });
-    expect(rows[1]!.reason).toBe('The orchestrator stopped with an error.');
-  });
-
-  it('skips a sub-orchestrator that errored (its parent was woken) unless the parent is gone', () => {
-    const rows = listNeedsYouChats([
       orch('release'),
       orch('notes', { parentThreadId: 'release', subOrchestrator: true, status: 'error', lastError: 'boom' }),
-      orch('orphan', { parentThreadId: 'archived-boss', subOrchestrator: true, status: 'error', lastError: 'boom' }),
+      chat('ws', { status: 'error', lastError: 'gh: authentication required' }),
+      chat('asks', { agentBlock: { source: 'plan', reason: 'Plan is ready', at } }),
     ]);
-    expect(rows.map((r) => r.thread.id)).toEqual(['orphan']);
+    expect(rows.map((r) => [r.thread.id, r.attention])).toEqual([
+      ['asks', 'needs_input'],
+      ['billing', 'failed'],
+      ['backfill', 'failed'],
+      ['notes', 'failed'],
+      ['ws', 'failed'],
+    ]);
+    expect(rows[1]).toMatchObject({ source: 'error', reason: 'codex exited 1', answer: null, orchestrator: true });
+    expect(rows[2]!.reason).toBe('Stopped with an error');
+    expect(rows[4]).toMatchObject({ source: 'error', reason: 'gh: authentication required' });
+    expect(rows[4]!.orchestrator).toBeUndefined();
   });
 
-  it('lists an errored fork of an orchestrator (it reports to no one)', () => {
-    const rows = listNeedsYouChats([orch('release'), orch('fork', { parentThreadId: 'release', status: 'error' })]);
-    expect(rows.map((r) => r.thread.id)).toEqual(['fork']);
+  it('lists a workspace whose pull request CI is failing, unless its agent is working on it', () => {
+    const pr = { prUrl: 'https://github.com/o/r/pull/9', prState: 'OPEN', prChecksFailed: true };
+    const rows = listNeedsYouChats([chat('ci', pr), chat('fixing', { ...pr, status: 'running' })]);
+    expect(rows.map((r) => [r.thread.id, r.source, r.reason])).toEqual([['ci', 'ci', 'CI failing']]);
   });
 
-  it('finds a continued sub-orchestrator parent among archived chats', () => {
-    const sub = orch('notes', { parentThreadId: 'release', subOrchestrator: true, status: 'archived', quotaContinuationIds: ['notes2'] });
-    const next = orch('notes2', { parentThreadId: 'notes', status: 'error', lastError: 'boom' });
-    const live = [orch('release'), next];
-    expect(listNeedsYouChats(live).map((r) => r.thread.id)).toEqual(['notes2']);
-    expect(listNeedsYouChats(live, [sub])).toEqual([]);
+  it('leaves out working, idle, ready-for-review and done chats', () => {
+    const rows = listNeedsYouChats([
+      chat('run', { status: 'running' }),
+      chat('idle'),
+      chat('merged', { prUrl: 'https://github.com/o/r/pull/1', prState: 'MERGED' }),
+      chat('archived', { status: 'archived', lastError: 'old' }),
+    ]);
+    expect(rows).toEqual([]);
   });
 
   it('skips a reported block and a healthy orchestrator', () => {

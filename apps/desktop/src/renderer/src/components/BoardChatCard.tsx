@@ -5,8 +5,10 @@ import {
   compactPreview,
   latestVisibleMessageText,
   markdownPreviewSource,
-  visibleAgentBlock,
+  ATTENTION_LABEL,
 } from '../lib/home-board';
+import { chatAttentionView } from '../lib/attention-view';
+import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { useLiveThread } from '../lib/live-paint-context';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { MarkdownMessage } from './MarkdownMessage';
@@ -76,12 +78,14 @@ export function ChatCard({
       : markdownPreviewSource(previewText)
     : '';
   const canStop = t.status === 'running' || t.status === 'queued';
-  const block = visibleAgentBlock(t);
+  const state = chatAttentionView(t);
+  const urgent = state.attention === 'needs_input' || state.attention === 'failed';
   const title = threadDisplayTitle(t);
   const repeatsTitle = solo && sameTitle(title, workspaceTitle);
   return (
     <div
-      className={`board-card board-card-chat${block ? ' is-blocked' : ''}`}
+      // The workspace card carries the stripe; a chat row inside it says its state with the glyph and word.
+      className="board-card board-card-chat"
       role="button"
       tabIndex={0}
       {...(archiving ? {} : chatPreview.trigger(t.id, { prefer: 'right' }))}
@@ -98,22 +102,22 @@ export function ChatCard({
       }}
     >
       <div className="board-card-top">
-        <span className={`dot ${block ? 'blocked' : t.status}`} />
+        <ThreadStatusIcon state={state} />
         <div className="board-open">
           {repeatsTitle ? null : <div className="thread-title">{title}</div>}
           <div className="thread-meta">
             {[
               t.agent,
-              // Idle is the default; only a state worth noticing earns a word.
-              block ? 'blocked' : t.status === 'idle' || t.status === 'stopped' ? null : t.status,
+              // Idle and done are the default; only a state worth noticing earns its word.
+              state.attention === 'idle' || state.attention === 'done' ? null : ATTENTION_LABEL[state.attention].toLowerCase(),
               t.queue.length ? `q${t.queue.length}` : null,
               relativeTime(t.updatedAt),
             ]
               .filter(Boolean)
               .join(' · ')}
           </div>
-          {block && !solo ? (
-            <div className="thread-blocked-reason">{block.reason}</div>
+          {urgent && !solo && state.reason ? (
+            <div className="thread-blocked-reason">{state.reason}</div>
           ) : null}
         </div>
       </div>

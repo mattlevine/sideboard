@@ -1,50 +1,41 @@
+import { chatAttention, type Attention } from '../board/attention.js';
+import { attentionNotes, type AttentionNote } from '../board/attention-notes.js';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
+import { listThreads } from '../store/thread-store.js';
 import type { OrchestratorEvent } from '../types/thread.js';
 import { isPhoneBoardEvent, subscribePhoneBoard } from './phone-board-sync.js';
-import { listPhoneSidebar, type PhoneSidebar } from './phone-chats.js';
-import { pushNotes, type PushKind } from './push.js';
+import type { PushKind } from './push.js';
 
-export function needingChatIds(sidebar: PhoneSidebar): string[] {
-  const ids: string[] = [];
-  for (const chat of sidebar.orchestration) {
-    if (chat.needsYou && chat.id) ids.push(chat.id);
-  }
-  for (const project of sidebar.projects) {
-    for (const worktree of project.worktrees) {
-      for (const chat of worktree.chats) {
-        if (chat.needsYou && chat.id) ids.push(chat.id);
-      }
-    }
-  }
-  return ids;
+/**
+ * Every live chat's attention state. Seen marks are left out: the watchers
+ * act on needs input, failed, and finished, none of which depend on them.
+ */
+export function liveAttentionStates(): Map<string, Attention> {
+  const out = new Map<string, Attention>();
+  for (const thread of listThreads()) out.set(thread.id, chatAttention(thread).attention);
+  return out;
 }
 
 /**
- * While this Mac is connected to Sideboard's relay, tell it when a chat
- * starts needing someone or a turn finishes. The relay drops a phone that
- * is already connected.
+ * Call `onNotes` with each batch of attention changes (`attentionNotes`):
+ * on a finished or failed turn right away, on other store changes after a
+ * short debounce. Desktop notifications and phone pushes both run on this.
  */
-export function startPhonePushWatch(opts: {
-  enabled: () => boolean;
-  send: (note: { chatId: string; kind: PushKind }) => void;
-  needsYou?: () => string[];
+export function startAttentionWatch(opts: {
+  onNotes: (notes: AttentionNote[], event: OrchestratorEvent | null) => void;
+  states?: () => Map<string, Attention>;
   events?: (listener: (event: OrchestratorEvent) => void) => () => void;
   subscribe?: (notify: () => void) => () => void;
   debounceMs?: number;
 }): () => void {
-  const needsYou = opts.needsYou ?? (() => needingChatIds(listPhoneSidebar()));
-  const read = () => new Set(needsYou());
-  let needing = read();
+  const read = opts.states ?? liveAttentionStates;
+  let before: Map<string, Attention> = read();
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const flush = (event: OrchestratorEvent | null) => {
-    const after = read();
-    if (!opts.enabled()) {
-      needing = after;
-      return;
-    }
-    for (const note of pushNotes({ event, before: needing, after })) opts.send(note);
-    needing = after;
+    const { notes, next } = attentionNotes({ event, before, after: read() });
+    before = next;
+    if (notes.length) opts.onNotes(notes, event);
   };
 
   const schedule = () => {
@@ -72,4 +63,34 @@ export function startPhonePushWatch(opts: {
     offEvents();
     offFiles();
   };
+}
+
+/** Phone push kind for an attention note. */
+export function pushKindFor(kind: AttentionNote['kind']): PushKind {
+  return kind === 'needs_input' ? 'needs_you' : kind;
+}
+
+/**
+ * While this Mac is connected to Sideboard's relay, tell it when a chat
+ * starts needing someone, fails, or finishes a turn. The relay drops a phone
+ * that is already connected.
+ */
+export function startPhonePushWatch(opts: {
+  enabled: () => boolean;
+  send: (note: { chatId: string; kind: PushKind }) => void;
+  states?: () => Map<string, Attention>;
+  events?: (listener: (event: OrchestratorEvent) => void) => () => void;
+  subscribe?: (notify: () => void) => () => void;
+  debounceMs?: number;
+}): () => void {
+  return startAttentionWatch({
+    states: opts.states,
+    events: opts.events,
+    subscribe: opts.subscribe,
+    debounceMs: opts.debounceMs,
+    onNotes: (notes) => {
+      if (!opts.enabled()) return;
+      for (const note of notes) opts.send({ chatId: note.chatId, kind: pushKindFor(note.kind) });
+    },
+  });
 }

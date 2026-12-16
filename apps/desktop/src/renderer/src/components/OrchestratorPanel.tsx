@@ -13,7 +13,7 @@ import {
   type OrderBoard,
   type WaterfallChain,
 } from '@sideboard/order-view';
-import { personNeedsYouBlock, visibleAgentBlock } from '../lib/home-board';
+import { chatAttention, countAttention, visibleAgentBlock } from '../lib/home-board';
 import { useLiveThread } from '../lib/live-paint-context';
 import { useChatPreview } from '../lib/chat-preview-context';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
@@ -54,10 +54,6 @@ interface Props {
   onSelectPrPage?: () => void;
   onClosePrPage?: () => void;
   onScheduleThis?: (prefill: ScheduleThisPrefill) => void;
-}
-
-function countStatus(threads: Thread[], status: Thread['status']): number {
-  return threads.filter((t) => t.status === status).length;
 }
 
 /** Small plan badge: prefer a distinct label; if it matches the title, show state. */
@@ -259,11 +255,12 @@ export function OrchestratorPanel({
     return map;
   }, [rosterChildren, ownerChains]);
 
-  // Person asks only — reported notify_orchestrator wakes stay off "Needs you".
-  const needsYouCount = useMemo(
-    () => rosterChildren.filter((c) => personNeedsYouBlock(c)).length,
+  // One attention model (docs/system/attention.md): reported notify_orchestrator wakes are not "needs input".
+  const counts = useMemo(
+    () => countAttention(rosterChildren.map((c) => chatAttention(c).attention)),
     [rosterChildren],
   );
+  const needsYouCount = counts.needs_input;
   const blockedCount = useMemo(
     () =>
       rosterChildren.filter((c) => visibleAgentBlock(c)?.source === 'reported').length,
@@ -284,17 +281,13 @@ export function OrchestratorPanel({
 
   const childSummary = useMemo(() => {
     if (rosterChildren.length === 0) return null;
-    const running = countStatus(rosterChildren, 'running');
-    const queued = countStatus(rosterChildren, 'queued');
-    const error = countStatus(rosterChildren, 'error');
-    // Needs you / Blocked show as the highlighted chip beside this text, not here too.
+    // Needs input shows as the highlighted chip beside this text, not here too.
     const parts = [
-      running ? `${running} running` : null,
-      queued ? `${queued} queued` : null,
-      error ? `${error} failed` : null,
+      counts.working ? `${counts.working} working` : null,
+      counts.failed ? `${counts.failed} failed` : null,
     ].filter(Boolean);
     return parts.join(' · ');
-  }, [rosterChildren]);
+  }, [rosterChildren, counts]);
 
   const org = useMemo(() => {
     const roots = buildOrgTree(orgThreads ?? []);
@@ -323,8 +316,8 @@ export function OrchestratorPanel({
               {childSummary ? ` · ${childSummary}` : ''}
             </span>
             {needsYouCount > 0 ? (
-              <span className="child-chip-needs" title="Agents waiting on you">
-                {needsYouCount} need{needsYouCount === 1 ? 's' : ''} you
+              <span className="child-chip-needs" title="Agents waiting on your input">
+                {needsYouCount} need{needsYouCount === 1 ? 's' : ''} input
               </span>
             ) : blockedCount > 0 ? (
               <span className="child-chip-needs" title="Agents that notified the orchestrator">

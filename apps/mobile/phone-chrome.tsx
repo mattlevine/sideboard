@@ -13,7 +13,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { AgentKindIcon, agentKindLabel, type AcpHarness } from './agent-icons';
-import { rowStatus } from './labels';
+import { rowStatus, type PhoneAttention } from './labels';
 import { ToolImage } from './markdown';
 import { InlineMarkdownText } from './inline-markdown-text';
 import { canAnswerInline, needsYouRowReason, rowShowsAsk } from './phone-display';
@@ -41,6 +41,7 @@ export type PhoneChat = {
   prUrl?: string;
   prNumber?: string;
   prStatus?: string;
+  attention?: PhoneAttention; // the Mac's state (core board/attention.ts); absent from older Macs
   needsYou?: boolean;
   orchestrator?: boolean;
   blockedReason?: string;

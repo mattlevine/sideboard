@@ -1,31 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 import { palette } from './styles';
+import { worktreeStatusKind, WORKTREE_KIND_LABEL as LABEL, type WorktreeIconKind } from './labels';
 
-/** Same marks as the desktop sidebar: project tile, worktree status glyph. */
-export type WorktreeIconKind = 'running' | 'blocked' | 'queued' | 'error' | 'archived' | 'idle';
-
-const LABEL: Record<WorktreeIconKind, string> = {
-  running: 'Running',
-  blocked: 'Needs you',
-  queued: 'Queued',
-  error: 'Error',
-  archived: 'Archived',
-  idle: 'Idle',
-};
-
-/** Busiest chat wins, matching the desktop rule that a running agent beats idle. */
-export function worktreeStatusKind(
-  chats: { status: string; needsYou?: boolean }[],
-): WorktreeIconKind {
-  const statuses = chats.map((chat) => chat.status);
-  if (statuses.includes('running')) return 'running';
-  if (chats.some((chat) => chat.needsYou)) return 'blocked';
-  if (statuses.includes('queued')) return 'queued';
-  if (statuses.some((status) => status === 'error' || status === 'broken')) return 'error';
-  if (statuses.length > 0 && statuses.every((status) => status === 'archived')) return 'archived';
-  return 'idle';
-}
+export { worktreeStatusKind, type WorktreeIconKind };
 
 /** Desktop find mark: a ring with a short handle. */
 export function SearchGlyph({ active = false }: { active?: boolean }) {
@@ -69,10 +47,11 @@ export function WorktreeStatusIcon({ kind }: { kind: WorktreeIconKind }) {
       importantForAccessibility={kind === 'idle' ? 'no-hide-descendants' : 'auto'}
       style={styles.slot}
     >
-      {kind === 'running' ? <RunningMark /> : null}
-      {kind === 'blocked' ? <View style={[styles.ring, styles.ringBlocked]} /> : null}
+      {kind === 'working' ? <RunningMark /> : null}
+      {kind === 'needs_input' ? <View style={[styles.ring, styles.ringBlocked]} /> : null}
+      {kind === 'ready_for_review' ? <View style={styles.readyDot} /> : null}
       {kind === 'queued' ? <QueuedMark /> : null}
-      {kind === 'error' ? <ErrorMark /> : null}
+      {kind === 'failed' ? <ErrorMark /> : null}
       {kind === 'archived' ? <ArchivedMark /> : null}
       {/* Idle is the default, so it draws nothing; the empty slot keeps names aligned. */}
     </View>
@@ -172,15 +151,17 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     borderWidth: 1.5,
   },
-  ringBlocked: { borderColor: palette.warn, backgroundColor: palette.warn },
-  ringRun: { borderColor: palette.warn, borderTopColor: 'transparent' },
-  ringQueue: { borderColor: palette.warn },
+  ringBlocked: { borderColor: palette.blocked, backgroundColor: palette.blocked },
+  // Working is neutral, as on the desktop: the motion says it.
+  ringRun: { borderColor: palette.muted, borderTopColor: 'transparent' },
+  ringQueue: { borderColor: palette.muted },
+  readyDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: palette.accent },
   clockHour: {
     position: 'absolute',
     width: 1.5,
     height: 4,
     borderRadius: 1,
-    backgroundColor: palette.warn,
+    backgroundColor: palette.muted,
     top: 3,
   },
   clockMinute: {
@@ -188,7 +169,7 @@ const styles = StyleSheet.create({
     width: 3.5,
     height: 1.5,
     borderRadius: 1,
-    backgroundColor: palette.warn,
+    backgroundColor: palette.muted,
     left: 6.5,
     top: 6,
   },

@@ -3,6 +3,7 @@ import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { outboundReplyFromTurn } from '../orchestrator/outbound-turn-reply.js';
 import { latestPendingPlanQuestions } from '../plan/ask-user.js';
 import { readThread } from '../store/thread-store.js';
+import { markChatSeen } from '../store/chat-seen.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
 import type { RemoteAskQuestion } from './protocol.js';
 import { encodePhoneControl, phoneAskQuestions, readPhoneThread, type PhoneControlReply } from './phone-chats.js';
@@ -31,6 +32,8 @@ let phoneOpenChatId: string | null = null;
 
 export function setPhoneOpenChat(id: string | null): void {
   phoneOpenChatId = id?.trim() || null;
+  // Opening a chat on the phone is seeing it, as on the desktop (store/chat-seen.ts).
+  if (phoneOpenChatId) markChatSeen(phoneOpenChatId, new Date().toISOString());
 }
 
 export function getPhoneOpenChat(): string | null {
@@ -230,5 +233,7 @@ export function deliverPhoneTurn(
     finishPhoneTurn(id, generation);
     if (chatGeneration.get(id) !== generation) return;
     emitChatTurn(opts, id, id);
+    // The phone watched this turn land: it is seen there, as on the desktop.
+    if (phoneOpenChatId === id) markChatSeen(id, new Date().toISOString());
   });
 }

@@ -17,7 +17,10 @@ import {
   type BoardOwnershipFilter,
   type NeedsYouReviewPr,
   type WorktreeSortMode,
+  countAttention,
 } from '../lib/home-board';
+import { boardMetaParts, chatAttentionView } from '../lib/attention-view';
+import { useChatSeenEpoch } from '../lib/unread-worktrees';
 import { SidebarViewMenu } from './SidebarViewMenu';
 import { NeedsYouList } from './NeedsYouList';
 import { WorktreeCard } from './BoardWorktreeCard';
@@ -126,8 +129,22 @@ export function GlobalBoard({
   // Assistant sign-ins and MCP Reconnects sit above the inbox (NeedsYouList) and count here like the sidebar badge.
   const needsYouCount = needsYouRows.length + reviewRows.length + useNeedsYouSignInCount();
 
+  const seenEpoch = useChatSeenEpoch();
+  // Header counts every live chat's attention state, in the same words as Needs you
+  // and the sidebar (docs/system/attention.md). Run slots stay in the tooltip.
+  const counts = useMemo(
+    () => countAttention(threads.map((t) => chatAttentionView(t).attention)),
+    [threads, seenEpoch],
+  );
+
   // Cards on the board, so a closed-unmerged workspace (in no column) is not counted.
   const worktreeCount = Object.values(byColumn).reduce((n, groups) => n + groups.length, 0);
+  const boardMeta = boardMetaParts(counts, worktreeCount).map((part, i) => (
+    <span key={part.text}>
+      {i > 0 ? ' · ' : null}
+      <span className={part.tone ? `board-meta-${part.tone}` : undefined}>{part.text}</span>
+    </span>
+  ));
   const hasBoardContent = allWorktrees.length > 0;
 
   function shownFor(col: BoardColumnId): number {
@@ -201,18 +218,7 @@ export function GlobalBoard({
                 ? 'Nothing waiting'
                 : 'Checking reviews…'
               : null
-            : runtime
-              ? [
-                  `${runtime.running} of ${runtime.maxConcurrent} running`,
-                  runtime.queued ? `${runtime.queued} queued` : null,
-                  `${worktreeCount} workspace${worktreeCount === 1 ? '' : 's'}`,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              : '…'}
-          {!needsYouOpen && runtime?.error ? (
-            <span className="board-meta-error"> · {runtime.error} failed</span>
-          ) : null}
+            : boardMeta}
         </span>
         <div className="actions">
           {!needsYouOpen ? (

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   issueBlockedByIds,
   latestVisibleMessageText,
-  worktreeBoardStatus,
+  type ChatAttention,
   type WorktreeListBadge,
 } from '@sideboard/home-board';
 import type { Thread } from '@sideboard-ai/core';
@@ -57,7 +57,7 @@ export function WorktreeEditCard({
   onKeepOpen,
   onOpenPr,
   chatOrderKey,
-  blockedReason = null,
+  state,
   prBadge = null,
 }: {
   open: boolean;
@@ -74,8 +74,8 @@ export function WorktreeEditCard({
   onOpenPr?: () => void;
   /** Same key as the nested chat list, so the card shows the chat listed first. */
   chatOrderKey?: string;
-  /** The sidebar row's agent block, so the title's status icon matches the row's. */
-  blockedReason?: string | null;
+  /** The sidebar row's attention state, so the title's glyph matches the row's. */
+  state: ChatAttention;
   /** The sidebar row's path-to-merge badge (`classifyWorktreeListBadges`); the card shows the same one. */
   prBadge?: WorktreeListBadge | null;
 }) {
@@ -148,7 +148,7 @@ export function WorktreeEditCard({
     >
       {/* Same header as the chat hover card: status, title, age; then agent · workspace, git, PR. */}
       <div className="chat-preview-head">
-        <ThreadStatusIcon status={worktreeBoardStatus(group)} blockedReason={blockedReason} />
+        <ThreadStatusIcon state={state} />
         <button type="button" className="chat-preview-title is-button" title={label} onClick={onOpen}>
           {label}
         </button>

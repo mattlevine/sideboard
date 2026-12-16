@@ -13,6 +13,8 @@ export const palette = {
   accentSoft: '#094771',
   ok: '#4ade80',
   warn: '#cca700',
+  /** Needs input, as on the desktop (`--blocked`). */
+  blocked: '#f5a524',
   err: '#f87171',
 };
 
@@ -184,6 +186,8 @@ export const styles = StyleSheet.create({
   dotOff: { backgroundColor: palette.muted },
   dotWarn: { backgroundColor: palette.warn },
   dotRun: { backgroundColor: palette.accent },
+  /** Ready for review: the desktop's accent dot. */
+  dotReady: { backgroundColor: palette.accent },
   dotErr: { backgroundColor: palette.err },
   preview: { color: palette.muted, fontSize: 13, lineHeight: 18, marginTop: 4 },
   previewNeed: { color: palette.secondary },
