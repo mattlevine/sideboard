@@ -9,7 +9,7 @@
 # the machine when the cloud host's signed lease runs out. No Fly credential
 # and no flyctl config are in the image (§2.4). The base is pinned by digest
 # (T10); harness CLIs are pinned by version.
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@9.12.3 --activate
 
@@ -23,7 +23,7 @@ COPY apps/workspace apps/workspace
 RUN pnpm --filter @sideboard-ai/core build && pnpm --filter @sideboard-ai/workspace build \
  && pnpm --filter @sideboard-ai/workspace deploy --prod /out
 
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
 ARG HARNESSES=1
 ARG CLAUDE_CODE_VERSION=2.1.347
 ARG CODEX_VERSION=0.177.4

@@ -4,7 +4,7 @@
 # The base image is pinned by digest (T10). The process runs as an unprivileged
 # user, keeps its state on the /data volume, and listens on no port: its only
 # connection is outbound to the relay. There is no EXPOSE on purpose.
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@9.12.3 --activate
 
@@ -18,7 +18,7 @@ COPY apps/cloud-host apps/cloud-host
 RUN pnpm --filter @sideboard-ai/core build && pnpm --filter @sideboard-ai/cloud-host build \
  && pnpm --filter @sideboard-ai/cloud-host deploy --prod /out
 
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
 ENV NODE_ENV=production
 ENV SIDEBOARD_CLOUD_DATA_DIR=/data
 RUN groupadd --system --gid 10001 sideboard \
