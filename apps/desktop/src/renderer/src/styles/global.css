@@ -9765,6 +9765,22 @@ button.linkish:hover {
   background: var(--bg-hover);
 }
 
+/* In Changes, the row and its @ (add to chat) share one fill, so the @ sits inside its row
+   instead of past the fill's end at the panel edge. */
+.right-file-wrap {
+  border-radius: var(--radius-sm);
+}
+
+.right-file-wrap:hover,
+.right-file-wrap:has(> .right-file.active) {
+  background: var(--bg-hover);
+}
+
+.right-file-wrap > .right-file:hover,
+.right-file-wrap > .right-file.active {
+  background: transparent;
+}
+
 .right-file-path {
   overflow: hidden;
   text-overflow: ellipsis;
