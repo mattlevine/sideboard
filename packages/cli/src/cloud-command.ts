@@ -120,9 +120,10 @@ export function registerCloudCommand(program: Command): void {
     .requiredOption('--name <name>', 'stack name: <name>-host on network <name>-cloud')
     .requiredOption('--org <slug>', 'Fly org (a dedicated org for the stack is recommended)')
     .option('--region <region>', 'Fly region', 'sjc')
+    .option('--sprites-org <slug>', 'Sprites org slug for cloud workspaces (shown in the Sprites dashboard)')
     .option('--release <version>', 'Sideboard release for the cloud host image')
-    .action((opts: { name: string; org: string; region: string; release?: string }) =>
-      run(() => cloudInit(deps(), { name: opts.name, org: opts.org, region: opts.region, release: opts.release ?? CLI_VERSION }))(),
+    .action((opts: { name: string; org: string; region: string; spritesOrg?: string; release?: string }) =>
+      run(() => cloudInit(deps(), { name: opts.name, org: opts.org, region: opts.region, release: opts.release ?? CLI_VERSION, ...(opts.spritesOrg ? { spritesOrg: opts.spritesOrg } : {}) }))(),
     );
   cloud.command('plan').description('Desired against actual; changes nothing').action(run(() => cloudPlan(deps())));
   cloud

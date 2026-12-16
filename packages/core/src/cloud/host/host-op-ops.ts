@@ -7,6 +7,8 @@ import { openCards, resolveCard } from './host-journal-ops.js';
 import { applyCloudMcpPolicyChange, parseCloudMcpPolicyChange } from '../mcp-item.js';
 import { adoptPushedMcpGrants } from './mcp-vault.js';
 
+export const NO_WORKSPACES_REASON = 'Your cloud host has no workspaces yet. Run sideboard cloud deploy --workspaces on the Mac that deployed it.';
+
 /**
  * Operations with durable receipts (docs/system/self-hosted-cloud.md §18.3,
  * §19.1 R2), step 6 of the reconnect order.
@@ -151,6 +153,8 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     return;
   }
   // S2b's workspace operations the cloud host owns (`create`, `wake`): the receipt is written with the effect.
+  // A host deployed without `--workspaces` has no hooks: say what to run, not a protocol error (docs/cloud-preview.md).
+  if (!host.workspaceHooks && (kind === 'create' || kind === 'wake')) return refuse(NO_WORKSPACES_REASON);
   const workspaceOp = host.workspaceHooks?.hostOp(kind, { opId, fp, payload, principal }, { at });
   if (!workspaceOp) return refuse(`unknown operation kind: ${kind}`);
   void workspaceOp.then((done) => {

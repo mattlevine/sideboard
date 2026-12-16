@@ -158,7 +158,7 @@ async function maybeWorkspaces(deps: CloudCliDeps, config: StackConfig, wanted: 
   if (!wanted) return;
   if (config.workspaces.provider === 'sprites') {
     if (!deps.sprites) throw new Error('Cloud workspaces on Sprites need the Sprites setup on this Mac.');
-    if (!config.sprites.org) throw new Error('Set [sprites] org in stack.toml to your Sprites org slug (it is not the Fly org name).');
+    if (!config.sprites.org) throw new Error('No Sprites org yet: run sideboard cloud init again with --sprites-org <slug> (shown in the Sprites dashboard), or set [sprites] org in stack.toml.');
     const { convergeSpritesWorkspaces } = await import('./deploy-sprites.js');
     await convergeSpritesWorkspaces({ ...deps, sprites: deps.sprites }, config);
     return;
@@ -293,6 +293,6 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
     }
     await wait(deps, 2000);
   }
-  deps.out('Still waiting for approval. After you approve on this Mac, run sideboard cloud status to finish.');
+  deps.out(`Still waiting for approval. After you approve on this Mac, run sideboard cloud ${opts.workspaces ? 'deploy --workspaces' : 'status'} to finish.`);
   return { code, approved: false };
 }

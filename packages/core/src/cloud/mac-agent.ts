@@ -10,7 +10,7 @@ import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
 import { defaultSpritesMacDeps, followForgottenDevice, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
-import { connectionOfItem, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
+import { connectionOfItem, connectorKindFor, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
@@ -39,7 +39,7 @@ import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from './cl
  * unless marked, and a shared key is never released to a launch in preview.
  * An MCP server is never marked: its credentials stay on the cloud host.
  */
-export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean; kind?: 'env' | 'mcp'; signIn?: boolean };
+export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean; kind?: 'env' | 'mcp'; signIn?: boolean; connector?: boolean }; // connector: a Sprites Connector key (§21.23)
 
 export type MacCloudStatus = {
   configured: boolean;
@@ -312,7 +312,7 @@ export class MacCloudAgent {
       .filter((k) => !k.ambiguous && !k.orphaned)
       .map((k): CloudCandidate => {
         const id = `env:${k.repoPath ?? ''}:${k.key}`;
-        return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env' };
+        return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(this.dir, k.key)) };
       });
     const mcp = cloudMcpServers().map((s): CloudCandidate => {
       const id = mcpItemId(s.id);

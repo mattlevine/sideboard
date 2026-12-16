@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import type { CloudStackView } from '@sideboard-ai/core';
 import { useCloudStatus } from '../lib/cloud-status';
 import { CloudMcpPolicy } from './CloudMcpPolicy';
+import { CLOUD_PREVIEW_DOCS } from './CloudPreviewSetting';
 
 /**
  * Settings → Cloud, read-only (docs/system/self-hosted-cloud.md §9.4, S1c).
- * Shown only behind the hidden Cloud workspaces (preview) switch. Changes go
+ * Shown only while Settings → Advanced → Cloud workspaces (preview) is on. Changes go
  * through `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
  * Below it, the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable.
  */
@@ -20,12 +21,19 @@ export function CloudSettings() {
     return (
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">My cloud</div>
-        <p className="settings-hint">No cloud host yet. Run sideboard cloud init, then sideboard cloud deploy, in a terminal.</p>
+        <p className="settings-hint">
+          No cloud host yet. In a terminal, run <code>sideboard cloud init</code>, then <code>sideboard cloud deploy --workspaces</code>, and approve it in
+          Needs you.{' '}
+          <button type="button" className="settings-link" onClick={() => void window.sideboard.openExternal(CLOUD_PREVIEW_DOCS)}>
+            Try the cloud preview
+          </button>{' '}
+          has the steps.
+        </p>
       </div>
     );
   }
   const health = !stack.approved
-    ? 'Waiting for approval on this Mac'
+    ? 'Waiting for your approval in Needs you'
     : status?.online
       ? status.hold
         ? 'Online, waiting for one of your devices'
@@ -38,7 +46,13 @@ export function CloudSettings() {
     ['Image', stack.image ?? 'Not deployed'],
     ['Pairing code', stack.code ?? '—'],
     ['Secrets in the cloud', String(stack.secretsInCloud)],
-    ['Limits', `${stack.limits.maxRunning} running · ${stack.limits.maxMachines} machines · ${stack.limits.maxMachineHours} machine-hours a month`],
+    ['Workspaces', stack.provider === 'sprites' ? 'Fly Sprites' : 'Fly Machines'],
+    [
+      'Limits',
+      stack.sprites
+        ? `${stack.limits.maxRunning} running · $${stack.sprites.maxMonthlyCents / 100} a month · $${stack.sprites.spendLimitCents / 100} per workspace`
+        : `${stack.limits.maxRunning} running · ${stack.limits.maxMachines} machines · ${stack.limits.maxMachineHours} machine-hours a month`,
+    ],
   ];
   return (
     <>

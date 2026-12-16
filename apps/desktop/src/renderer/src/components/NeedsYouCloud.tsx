@@ -14,7 +14,8 @@ import { NeedsYouCloudAsks } from './NeedsYouCloudAsks';
  * are in preview, only cloud-only keys reach a workspace (§2.5). The plan-terms
  * note is T7 (§8): API keys only in the cloud, and separate spend-capped ones.
  * An MCP server (S3) has no cloud-only mark: its credentials stay on the cloud
- * host and never reach a workspace. Above it, any `mcp-write` asks from cloud
+ * host and never reach a workspace. Nor does a key that a Sprites stack keeps
+ * as a Connector (Anthropic, OpenAI; §21.23): it never reaches a workspace either. Above it, any `mcp-write` asks from cloud
  * workspaces (NeedsYouCloudAsks).
  */
 export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
@@ -85,7 +86,7 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
           </div>
           {candidates.length > 0 ? (
             <div className="cloud-approve-items">
-              <div className="settings-hint">Also in my cloud (sent once, encrypted to this host):</div>
+              <div className="settings-hint">Also in my cloud (off until you check it):</div>
               {candidates.map((c) => (
                 <div key={c.id} className="cloud-approve-row">
                   <label className="cloud-approve-item">
@@ -96,7 +97,9 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
                       {c.signIn ? ' · signs in again for your cloud' : ''}
                     </span>
                   </label>
-                  {chosen.has(c.id) && c.kind !== 'mcp' ? (
+                  {chosen.has(c.id) && c.connector ? (
+                    <div className="cloud-approve-item cloud-approve-only settings-hint">Kept by Sprites as a Connector: a workspace gets a placeholder, never the key</div>
+                  ) : chosen.has(c.id) && c.kind !== 'mcp' ? (
                     <label className="cloud-approve-item cloud-approve-only">
                       <input type="checkbox" checked={cloudOnly.has(c.id)} disabled={busy} onChange={() => flip(setCloudOnly, c.id)} />
                       <span>Cloud-only key</span>
@@ -108,9 +111,9 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
             </div>
           ) : null}
           <div className="settings-hint cloud-approve-terms">
-            Cloud workspaces use API keys only: an Anthropic API key (or Bedrock, Vertex) and an OpenAI API key. Signing in with a Claude or ChatGPT plan inside a
-            machine comes later, and several unattended agents may not count as ordinary use of a plan. Use separate, spend-capped keys for the cloud: an Anthropic
-            Console workspace key with a monthly limit, an OpenAI project key with a hard limit, and a fine-grained GitHub token for the cloud repos.
+            Cloud workspaces use API keys only: Anthropic (or Bedrock, Vertex) and OpenAI. Signing in with a Claude or ChatGPT plan in a cloud workspace comes later,
+            and several unattended agents may not count as ordinary use of a plan. Use separate, spend-capped keys for the cloud: an Anthropic Console workspace
+            key with a monthly limit, an OpenAI project key with a hard limit, and a fine-grained GitHub token for the cloud repos.
           </div>
           {message ? <div className="settings-hint">{message}</div> : null}
         </div>

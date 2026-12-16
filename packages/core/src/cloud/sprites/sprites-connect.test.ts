@@ -78,6 +78,8 @@ describe('the Mac’s approval on Sprites (SP-d)', () => {
     agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir, spritesMac: macDeps(server) });
     await agent.start();
     const ids = agent.candidates().filter((c) => c.key === 'ANTHROPIC_API_KEY' || c.key === 'OTHER_TOKEN').map((c) => c.id);
+    // The approval sheet shows the Connector key without a cloud-only mark, and the other key with one.
+    expect(agent.candidates().filter((c) => ids.includes(c.id)).map((c) => [c.key, c.connector])).toEqual(expect.arrayContaining([['ANTHROPIC_API_KEY', true], ['OTHER_TOKEN', false]]));
     const approved = await agent.approve(ids);
     expect(approved).toMatchObject({ ok: true });
     expect(approved.message).toMatch(/1 key went to Sprites Connectors .*deploy --workspaces/);
