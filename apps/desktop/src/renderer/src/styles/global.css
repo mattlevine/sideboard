@@ -13214,15 +13214,20 @@ body:has(.update-banner) .team-toast-stack {
   white-space: nowrap;
 }
 
+/* Same as .needs-you-retry: the reason is in the error color, the action is not. */
 .add-agent-error-retry {
   flex: none;
   padding: 0;
-  border: 0;
+  border: none;
   background: none;
-  color: inherit;
+  color: var(--text-secondary);
   font: inherit;
-  text-decoration: underline;
   cursor: pointer;
+}
+
+.add-agent-error-retry:hover {
+  color: var(--text);
+  text-decoration: underline;
 }
 
 /* Under the row, aligned with the title text; outside the hover-action column so it never reflows. */
