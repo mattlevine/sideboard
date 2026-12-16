@@ -130,7 +130,7 @@ async function upHost(dir: string, api: SpritesHttp): Promise<void> {
   await fly.createApp({ name: app, org: 'personal', network: stackNetworkName(s.stack) });
   s.host = app;
   writeState(dir, s);
-  await fly.createMachine(app, { name: app, region: 'iad', image: hostBundleImage(bundle), env: { SIDEBOARD_CLOUD_LABEL: s.stack }, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 512 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': s.stack, 'sideboard-role': 'host', 'sideboard-release': s.release }, services: [], restart: 'always' });
+  await fly.createMachine(app, { name: app, region: 'iad', image: hostBundleImage(bundle), env: { SIDEBOARD_CLOUD_LABEL: s.stack, NODE_ENV: 'test' }, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 512 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': s.stack, 'sideboard-role': 'host', 'sideboard-release': s.release }, services: [], restart: 'always' });
   const cfg = { stack: s.stack, release: s.release, templateCheckpoint: s.checkpoint, projectTemplates: s.projectTemplates, connectors: { '/a': [{ kind: 'anthropic', id: s.connector!.id }] }, limits: { maxRunning: 3, maxMachines: 6, maxMonthlyCents: 250 } };
   const version = await fly.setSecrets(app, { SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN: s.tokens!.host, SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN: s.tokens!.fork, SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN: s.tokens!.usage, SIDEBOARD_CLOUD_SPRITES: JSON.stringify(cfg) });
   await fly.restartMachine(app, app, version);

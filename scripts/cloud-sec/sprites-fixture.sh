@@ -53,7 +53,7 @@ estimate() {
   workspaces       2-3 Sprites, ~45 min running each (CPU, memory, disk)    $0.30
   probes, forks    3 short-lived Sprites                                    $0.02
   connector calls  a dozen requests to postman-echo.com                     $0
-  total            about $0.37; the run stops itself (fixture cap $2) if usage passes $1.50
+  total            about $0.37; the run stops itself if this stack's usage passes SPRITES_FIXTURE_GUARD_CENTS (default 150, a $2 cap)
 EOF
 }
 

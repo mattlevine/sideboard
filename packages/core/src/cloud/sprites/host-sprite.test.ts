@@ -74,10 +74,11 @@ describe('the host Sprite’s scripts (§21.24)', () => {
     expect(rules).not.toMatch(/\blog\b/); // the Sprite kernel has no nft log (phase 3)
   });
 
-  it('the launcher drops to sbhost with no groups and no new privileges, and passes the platform CA paths sudo dropped (SP check H-3, in-process half)', () => {
+  it('the launcher drops to sbhost with no groups and no new privileges, and passes the platform CA paths sudo dropped, only those that exist (SP check H-3, in-process half)', () => {
     const l = hostLauncherScript();
     expect(l).toContain("'--reuid=sbhost', '--regid=sbhost', '--clear-groups', '--no-new-privs'");
     for (const [k, v] of Object.entries(SPRITE_CA_ENV)) expect(l).toContain(`"${k}":"${v}"`);
+    expect(l).toContain('.filter(([, p]) => fs.existsSync(p))'); // the host Sprite has no egress proxy, so no CA file (run 2)
     expect(l).not.toMatch(/uid: 0|spawn\('\/usr\/local\/bin\/node'/); // never the host as root
   });
 

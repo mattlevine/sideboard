@@ -74,14 +74,17 @@ exec /usr/local/bin/node --no-warnings ${LIB}/launch.cjs
 /**
  * The launcher (root): drops to `sbhost` with no supplementary groups and no new
  * privileges, and hands the host its env. `sudo` reset the environment, so the
- * platform's egress CA paths are set here (§21.22 item 9).
+ * platform's egress CA paths are set here (§21.22 item 9), each only if the file
+ * exists: a Sprite with no network policy has no egress proxy and no CA (measured
+ * on the host Sprite, SP-e fixture run 2), and Node warns on a missing one.
  */
 export function hostLauncherScript(): string {
   return `'use strict';
 const fs = require('fs');
 const { spawn } = require('child_process');
 const cfg = JSON.parse(fs.readFileSync(${JSON.stringify(HOST_ENV_PATH)}, 'utf8'));
-const env = { PATH: '/usr/local/bin:/usr/bin:/bin', NODE_ENV: 'production', HOME: ${JSON.stringify(HOST_DATA_DIR)}, ...${JSON.stringify(SPRITE_CA_ENV)}, ...cfg.env, ...cfg.secrets, SIDEBOARD_CLOUD_DATA_DIR: ${JSON.stringify(HOST_DATA_DIR)} };
+const ca = Object.fromEntries(Object.entries(${JSON.stringify(SPRITE_CA_ENV)}).filter(([, p]) => fs.existsSync(p)));
+const env = { PATH: '/usr/local/bin:/usr/bin:/bin', NODE_ENV: 'production', HOME: ${JSON.stringify(HOST_DATA_DIR)}, ...ca, ...cfg.env, ...cfg.secrets, SIDEBOARD_CLOUD_DATA_DIR: ${JSON.stringify(HOST_DATA_DIR)} };
 const child = spawn('setpriv', ['--reuid=sbhost', '--regid=sbhost', '--clear-groups', '--no-new-privs', '--', '/usr/local/bin/node', '--no-warnings', ${JSON.stringify(`${HOST_APP_DIR}/dist/index.js`)}], { env, stdio: 'inherit' });
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => child.kill(sig));
 child.on('exit', (code) => process.exit(code ?? 1));
