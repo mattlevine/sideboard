@@ -98,7 +98,9 @@ export class SpritesHostFly implements FlyApi {
     this.own(input.name);
     const api = await this.api();
     if (!(await api.getSprite(this.name))) await api.createSprite({ name: this.name, config: HOST_SPRITE_CONFIG });
-    await api.updateSprite(this.name, { url: { auth: 'sprite', privateAccess: 'admins' }, spendLimitCents: this.d.spendLimitCents });
+    // Two updates: the platform refuses a spend limit with any other field (measured, 400 `spend_limit_cannot_be_combined_with_other_fields`).
+    await api.updateSprite(this.name, { url: { auth: 'sprite', privateAccess: 'admins' } });
+    await api.updateSprite(this.name, { spendLimitCents: this.d.spendLimitCents });
   }
 
   async deleteApp(name: string): Promise<void> {

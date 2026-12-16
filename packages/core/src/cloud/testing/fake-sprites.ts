@@ -382,6 +382,8 @@ export class FakeSprites {
   update(t: FakeToken, name: string, patch: { labels?: string[]; config?: Sprite['config']; spend_limit?: { amount_cents: number } | null; url_settings?: { auth?: string; private_access?: string; services?: Record<string, { auth?: string }> } }): Sprite {
     this.check(t, 'update', name);
     const s = this.get(name);
+    // Measured on the real API (SP-e fixture run 1): a spend limit goes alone.
+    if (patch.spend_limit !== undefined && (patch.labels || patch.config || patch.url_settings)) throw new FakeSpritesError(400, { error: { code: 'spend_limit_cannot_be_combined_with_other_fields', message: 'spend_limit cannot be combined with other Sprite update fields' } });
     if (patch.url_settings) {
       if (this.restricted(t)) throw deny('resource_unspecified');
       // Measured: only HTTP services can be public (400 `public_service_not_http`).
