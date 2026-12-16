@@ -1169,7 +1169,7 @@ export default function App() {
     panes.setPane('chat');
   }
 
-  const { sendText, answerFromList, decideFromList } = usePhoneOutbound({
+  const { sendText, sendAnswer, answerFromList, decideFromList } = usePhoneOutbound({
     activeChatIdRef,
     files,
     links,
@@ -1636,7 +1636,7 @@ export default function App() {
             />
           ) : null}
           <PhoneChatError chat={activeChat} />
-          <PhoneAsks questions={transcript.questions} chatId={activeChatId ?? ''} onChatLink={openChat} onPick={sendText} />
+          <PhoneAsks questions={transcript.questions} chatId={activeChatId ?? ''} onChatLink={openChat} onAnswer={sendAnswer} />
         </ScrollView>
         {chatNotice}
         {error ? <Text style={[styles.error, styles.errorPad]}>{error}</Text> : null}
