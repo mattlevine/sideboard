@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { bootstrapKeyPair, generateOwnerSecret, generateSigningKeyPair } from '../cloud/keys.js';
 import { signLogEntry, signOwnerBound } from '../cloud/revocation-log.js';
-import { hostInZone, verifyEdgeCredential } from '../edge/protocol.js';
+import { EDGE_CREDENTIAL_TTL_MS, hostInZone, verifyEdgeCredential } from '../edge/protocol.js';
 import { RelayAccountStore } from './accounts.js';
 import { RelayCloudStore } from './cloud-store.js';
 import type { DnsProvider } from './dns-provider.js';
@@ -139,14 +139,28 @@ describe('relay: a cloud host’s own assistant address (S3b)', () => {
 
   it('(s3b check 3, relay half) the relay remembers the last edge credential’s expiry for a cloud host, which Lock reports', async () => {
     const s = await stack();
-    expect(s.edgeExpiry.reachableUntil(s.host.deviceId)).toBeNull();
+    expect(s.cloud.hasAssistantAddress(s.host.deviceId)).toBe(false);
     const issued = (await (await s.session(s.host)).json()) as EdgeSessionResponse;
+    expect(s.cloud.hasAssistantAddress(s.host.deviceId)).toBe(true);
     expect(s.edgeExpiry.reachableUntil(s.host.deviceId)).toBe(issued.expiresAt);
-    // A Mac's credential is not a cloud host's.
+    // A Mac's credential is not a cloud host's: nothing is recorded for it.
     await s.session(s.mac);
-    expect(s.edgeExpiry.reachableUntil(s.mac.deviceId)).toBeNull();
+    expect(s.edgeExpiry.reachableUntil(s.mac.deviceId, Date.now() + EDGE_CREDENTIAL_TTL_MS)).toBeNull();
     // Once it has run out there is nothing left to report.
     expect(s.edgeExpiry.reachableUntil(s.host.deviceId, issued.expiresAt + 1)).toBeNull();
+  });
+
+  it('(s3b check 3, relay half) within one credential lifetime of a relay restart, a host with no record is unknown, not null; after it, null', () => {
+    const startedAt = 1_000_000;
+    const expiry = new EdgeExpiry(startedAt);
+    // A credential issued before the restart may still be live: Lock must say "up to 10 minutes".
+    expect(expiry.reachableUntil('cloud-a', startedAt + 1)).toBe('unknown');
+    expect(expiry.reachableUntil('cloud-a', startedAt + EDGE_CREDENTIAL_TTL_MS - 1)).toBe('unknown');
+    // Every credential from before the restart has run out.
+    expect(expiry.reachableUntil('cloud-a', startedAt + EDGE_CREDENTIAL_TTL_MS)).toBeNull();
+    // One issued after the restart is known exactly.
+    expiry.note('cloud-b', startedAt + 5 * 60_000 + EDGE_CREDENTIAL_TTL_MS);
+    expect(expiry.reachableUntil('cloud-b', startedAt + 6 * 60_000)).toBe(startedAt + 5 * 60_000 + EDGE_CREDENTIAL_TTL_MS);
   });
 
   it('a relay without a cloud store refuses cloud devices and still serves Macs', async () => {

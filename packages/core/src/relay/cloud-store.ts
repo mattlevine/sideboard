@@ -486,4 +486,9 @@ export class RelayCloudStore {
       throw err;
     }
   }
+
+  /** Whether this cloud host has an assistant address (an `mcp_hosts` row, S3b). */
+  hasAssistantAddress(deviceId: string): boolean {
+    return this.db.prepare('SELECT 1 FROM mcp_hosts WHERE device_id = ?').get(deviceId) !== undefined;
+  }
 }

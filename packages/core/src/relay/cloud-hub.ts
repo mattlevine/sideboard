@@ -394,7 +394,9 @@ export class CloudRelayHub {
       return;
     }
     // Read before the forget: how long a frozen host's assistant address can still be reached (no new credential is issued).
-    const edgeReachableUntil = this.opts.edgeExpiry?.reachableUntil(deviceId, this.now()) ?? null;
+    const until = this.opts.edgeExpiry?.reachableUntil(deviceId, this.now()) ?? null;
+    // Unknown only matters for a host that has an assistant address at all.
+    const edgeReachableUntil = until === 'unknown' && !this.store.hasAssistantAddress(deviceId) ? null : until;
     this.store.forget(deviceId, this.now());
     this.opts.onLog?.(`cloud host ${deviceId} forgotten by lock; evidence kept as a tombstone`);
     send(socket, { type: 'cloud_forgotten', deviceId, edgeReachableUntil });
