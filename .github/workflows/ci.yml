@@ -75,8 +75,13 @@ jobs:
         run: node scripts/cloud-sec/checks.mjs --slice s3 --out .context/cloud-sec/s3-checks.md src/cloud
       - name: Sprites provider checks (fake Sprites; §21.13)
         run: node scripts/cloud-sec/checks.mjs --slice spc --out .context/cloud-sec/sp-checks.md src/cloud/sprites src/cloud/workspace/sprites-workspace.test.ts
+      # S3b: the connector child's isolation in the cloud host image (built by e2e.sh above), and the
+      # edge e2e (Pebble, a real edge and relay, the child, the MCP SDK client and the MCP Inspector).
+      - name: S3b edge e2e (Pebble, the edge, the connector child, the MCP Inspector)
+        run: E2E_OUT="$PWD/.context/cloud-sec/s3b-edge" bash scripts/mcp-edge-local-e2e.sh --cloud
       - name: S3b checks (assistants on the cloud host)
-        run: node scripts/cloud-sec/checks.mjs --slice s3b-b --out .context/cloud-sec/s3b-checks.md
+        if: always()
+        run: CLOUD_SEC_E2E=1 CLOUD_SEC_IMAGE=sideboard-cloud-host:dev S3B_EDGE_RESULT="$PWD/.context/cloud-sec/s3b-edge/cloud/result.json" node scripts/cloud-sec/checks.mjs --slice s3b-c --out .context/cloud-sec/s3b-checks.md
       - name: Checklist tables
         if: always()
         run: |

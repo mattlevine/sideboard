@@ -24,6 +24,17 @@ ENV SIDEBOARD_CLOUD_DATA_DIR=/data
 RUN groupadd --system --gid 10001 sideboard \
  && useradd --system --uid 10001 --gid sideboard --home-dir /data --shell /usr/sbin/nologin sideboard \
  && mkdir -p /data && chown sideboard:sideboard /data && chmod 0700 /data
+# S3b: the assistant connector's child runs as its own uid, through one fixed launcher
+# (apps/cloud-host/connector-launch.sh). `sudo` is the only way the host reaches it: one
+# rule, no arguments, fd 3 kept (closefrom_override for `-C 4`). util-linux gives unshare
+# and setpriv. Nothing here runs unless the person turns Assistants on.
+RUN apt-get update && apt-get install -y --no-install-recommends sudo \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system --gid 10004 connector \
+ && useradd --system --uid 10004 --gid connector --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin connector \
+ && printf '%s\n' 'Defaults!/usr/local/bin/sideboard-connector-launch closefrom_override' 'Defaults!/usr/local/bin/sideboard-connector-launch !requiretty' 'sideboard ALL=(root) NOPASSWD: /usr/local/bin/sideboard-connector-launch ""' > /etc/sudoers.d/sideboard-connector \
+ && chmod 0440 /etc/sudoers.d/sideboard-connector && visudo -cf /etc/sudoers.d/sideboard-connector
+COPY --chown=root:root --chmod=0755 apps/cloud-host/connector-launch.sh /usr/local/bin/sideboard-connector-launch
 COPY --from=build /out /app
 WORKDIR /app
 USER sideboard

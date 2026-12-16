@@ -86,6 +86,8 @@ export class CloudConnector {
   private readonly tools: ConnectorAccess;
   /** Told when the child should change (on/off, lock); S3b-c's launcher listens. */
   onChange: (() => void) | null = null;
+  /** Why the child cannot run on this host (no isolated launcher), or null. Turning Assistants on is refused with it. */
+  launchBlocked: string | null = null;
 
   constructor(
     private readonly host: CloudHost,
@@ -171,6 +173,7 @@ export class CloudConnector {
     if (this.host.locked) return { ok: false, reason: 'locked' };
     const next = { ...this.auth.settings };
     if (change.on === true && !next.on) {
+      if (this.launchBlocked) return { ok: false, reason: this.launchBlocked };
       let relay: string[] = [];
       try {
         relay = await (this.opts.relayFeatures ?? (() => relayCloudFeatures(this.relayOrigin(), this.opts.fetchImpl)))();

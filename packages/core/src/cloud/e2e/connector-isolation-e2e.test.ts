@@ -1,0 +1,194 @@
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+/**
+ * S3b check 5 (docs/system/self-hosted-cloud.md §16 S3b, §17.1): the connector
+ * child as the production launcher starts it, inside the cloud host image as a
+ * Linux container. The host's side is played by a small driver running as uid
+ * `sideboard` (what `serve-cloud.ts` runs as), spawning exactly what
+ * `isolatedLauncher()` spawns: `sudo -n -C 4 /usr/local/bin/sideboard-connector-launch`
+ * with the IPC socket on fd 3. Then, as root from outside, the child's
+ * `/proc/<pid>` and its mount namespace are inspected.
+ *
+ * Canaries stand in for the vault file, its key, the ACME account key and the
+ * relay host secret on /data, and a listening Unix socket stands in for Fly's
+ * `/.fly/api`. The container gets CAP_SYS_ADMIN (and no seccomp or AppArmor
+ * profile) so root can make namespaces, as it can on a Fly Machine or a Sprite,
+ * and CAP_SYS_PTRACE so the inspecting root can read another uid's /proc entries.
+ *
+ *   CLOUD_SEC_E2E=1 CLOUD_SEC_IMAGE=sideboard-cloud-host:s3b \
+ *     pnpm --filter @sideboard-ai/core exec vitest run src/cloud/e2e/connector-isolation-e2e.test.ts
+ */
+
+const RUN = process.env.CLOUD_SEC_E2E === '1';
+const IMAGE = process.env.CLOUD_SEC_IMAGE || 'sideboard-cloud-host:dev';
+const CANARY = `SBX_CANARY_${randomBytes(10).toString('hex')}`;
+const name = `s3b-iso-${randomBytes(4).toString('hex')}`;
+
+function docker(...args: string[]): string {
+  return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+/** Run a shell line in the container as `user`; the output, or the error's output. */
+function sh(user: string, script: string): { ok: boolean; out: string } {
+  try {
+    return { ok: true, out: docker('exec', '-u', user, name, 'sh', '-c', script) };
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string };
+    return { ok: false, out: `${e.stdout ?? ''}${e.stderr ?? ''}`.trim() };
+  }
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The host's side: what isolatedLauncher() spawns, as uid sideboard, holding fd 3 open. */
+const DRIVER = `
+const { spawn } = require('node:child_process');
+const child = spawn('sudo', ['-n', '-C', '4', '/usr/local/bin/sideboard-connector-launch'], { env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
+child.on('exit', (c) => { require('fs').appendFileSync('/tmp/driver.log', 'exit ' + c + '\\n'); process.exit(0); });
+child.stdio[3].on('data', () => {});
+setInterval(() => {}, 1 << 30);
+`;
+
+/** What root reads about the child from outside: its pid, environment, descriptors, status, mounts, /dev. */
+const INSPECT = `
+const fs = require('fs');
+const pids = fs.readdirSync('/proc').filter((p) => /^\\d+$/.test(p));
+let pid = null;
+for (const p of pids) {
+  try {
+    const cmd = fs.readFileSync('/proc/' + p + '/cmdline', 'utf8');
+    const uid = /Uid:\\s+(\\d+)/.exec(fs.readFileSync('/proc/' + p + '/status', 'utf8'))?.[1];
+    if (cmd.includes('connector-child.cjs') && uid === '10004') pid = p;
+  } catch {}
+}
+if (!pid) { console.log(JSON.stringify({ pid: null })); process.exit(0); }
+const fds = fs.readdirSync('/proc/' + pid + '/fd').map((fd) => { try { return [fd, fs.readlinkSync('/proc/' + pid + '/fd/' + fd)]; } catch { return [fd, '?']; } });
+const status = fs.readFileSync('/proc/' + pid + '/status', 'utf8');
+const field = (k) => new RegExp('^' + k + ':[ \\t]*(.*)$', 'm').exec(status)?.[1]?.trim();
+const mounts = fs.readFileSync('/proc/' + pid + '/mountinfo', 'utf8').trim().split('\\n').map((l) => { const f = l.split(' '); const sep = f.indexOf('-'); return { point: f[4], opts: f[5], fstype: f[sep + 1] }; });
+console.log(JSON.stringify({
+  pid,
+  environ: fs.readFileSync('/proc/' + pid + '/environ', 'utf8').split('\\0').filter(Boolean),
+  fds,
+  uid: field('Uid'), gid: field('Gid'), groups: field('Groups'),
+  noNewPrivs: field('NoNewPrivs'), capEff: field('CapEff'), capBnd: field('CapBnd'), capAmb: field('CapAmb'), capInh: field('CapInh'),
+  mounts,
+}));
+`;
+
+describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the production launcher starts it', () => {
+  let info: {
+    pid: string | null;
+    environ: string[];
+    fds: [string, string][];
+    uid: string;
+    gid: string;
+    groups: string;
+    noNewPrivs: string;
+    capEff: string;
+    capBnd: string;
+    capAmb: string;
+    capInh: string;
+    mounts: { point: string; opts: string; fstype: string }[];
+  };
+
+  beforeAll(async () => {
+    docker('run', '-d', '--name', name, '--user', 'root', '--cap-add', 'SYS_ADMIN', '--cap-add', 'SYS_PTRACE', '--security-opt', 'seccomp=unconfined', '--security-opt', 'apparmor=unconfined', '--entrypoint', 'sleep', IMAGE, 'infinity');
+    // The trusted host's secrets on /data (canaries), owned by the host's uid, as deploy and the host write them.
+    sh(
+      'root',
+      `set -e; mkdir -p /data/connector-acme; for f in vault.json vault.key relay.key connector-acme/acme-account.pem; do echo ${CANARY} > /data/$f; done; chown -R sideboard:sideboard /data; chmod -R go-rwx /data; mkdir -p /.fly`,
+    );
+    // Fly's Machines API socket, listening.
+    docker('exec', '-d', '-u', 'root', name, 'node', '-e', "require('net').createServer((s) => s.end('HTTP/1.1 200 OK\\r\\n\\r\\nmachines')).listen('/.fly/api')");
+    await sleep(500);
+    docker('exec', '-d', '-u', 'sideboard', name, 'node', '-e', DRIVER);
+    for (let i = 0; i < 50; i++) {
+      await sleep(200);
+      info = JSON.parse(docker('exec', '-u', 'root', name, 'node', '-e', INSPECT));
+      if (info.pid) break;
+    }
+    if (!info?.pid) throw new Error(`the child did not start: ${sh('root', 'cat /tmp/driver.log').out}`);
+  }, 60_000);
+
+  afterAll(() => {
+    try {
+      docker('rm', '-f', name);
+    } catch {
+      // already gone
+    }
+  });
+
+  it('(s3b check 5) only PATH and CONNECTOR_IPC_FD in /proc/<pid>/environ', () => {
+    expect(info.environ.map((e) => e.split('=')[0]).sort()).toEqual(['CONNECTOR_IPC_FD', 'PATH']);
+    expect(info.environ).toContain('CONNECTOR_IPC_FD=3');
+  });
+
+  it('(s3b check 5) only the IPC socket among its open descriptors: no regular file, no other socket, no inherited handle', () => {
+    const targets = info.fds.map(([, t]) => t);
+    const sockets = targets.filter((t) => t.startsWith('socket:'));
+    // stdin, stdout and stderr are /dev/null; fd 3 is the IPC socket. With no
+    // certificate yet the child opens no tunnel, so the IPC socket is its only socket.
+    expect(info.fds.find(([fd]) => fd === '3')?.[1]).toMatch(/^socket:/);
+    for (const fd of ['0', '1', '2']) expect(info.fds.find(([n]) => n === fd)?.[1]).toBe('/dev/null');
+    expect(sockets).toHaveLength(1);
+    const files = targets.filter((t) => t.startsWith('/') && t !== '/dev/null');
+    expect(files).toEqual([]);
+    // Everything else is Node's own event loop (anon inodes, pipes).
+    expect(targets.every((t) => t === '/dev/null' || /^(socket|pipe|anon_inode):/.test(t))).toBe(true);
+  });
+
+  it('(s3b check 5) uid connector, no groups, no capabilities, no_new_privs', () => {
+    expect(info.uid.split(/\s+/)).toEqual(['10004', '10004', '10004', '10004']);
+    expect(info.gid.split(/\s+/)).toEqual(['10004', '10004', '10004', '10004']);
+    expect(info.groups ?? '').toBe('');
+    expect(info.noNewPrivs).toBe('1');
+    for (const caps of [info.capEff, info.capBnd, info.capAmb, info.capInh]) expect(caps).toBe('0000000000000000');
+  });
+
+  it('(s3b check 5) no read access to the vault file, its key, the ACME account key or the relay host secret, checked as uid connector', () => {
+    for (const f of ['vault.json', 'vault.key', 'relay.key', 'connector-acme/acme-account.pem']) {
+      // Inside the child's mount namespace, as its uid: /data is an empty, unreadable tmpfs.
+      const inside = sh('root', `nsenter -t ${info.pid} -m -- setpriv --reuid=connector --regid=connector --clear-groups cat /data/${f}`);
+      expect(inside.ok).toBe(false);
+      expect(inside.out).not.toContain(CANARY);
+      // And outside it too: the files are the host uid's, mode 0600 under a 0700 /data.
+      const outside = sh('connector', `cat /data/${f}`);
+      expect(outside.ok).toBe(false);
+      expect(outside.out).not.toContain(CANARY);
+    }
+    // Root sees the canaries, so the probe is meaningful.
+    expect(sh('root', 'cat /data/vault.key').out).toContain(CANARY);
+  });
+
+  it('(s3b check 5) no access to the host’s /.fly/api socket: absent from the child’s mount namespace, and a connection fails', () => {
+    expect(sh('root', 'node -e "require(\'net\').connect(\'/.fly/api\').on(\'data\', (d) => { console.log(String(d)); process.exit(0); })"').out).toContain('machines');
+    expect(sh('root', `nsenter -t ${info.pid} -m -- test -e /.fly/api`).ok).toBe(false);
+    const probe = sh('root', `nsenter -t ${info.pid} -m -- setpriv --reuid=connector --regid=connector --clear-groups node -e "require('net').connect('/.fly/api').on('data', (d) => { console.log(String(d)); process.exit(0); }).on('error', (e) => { console.log('refused ' + e.code); process.exit(1); })"`);
+    expect(probe.ok).toBe(false);
+    expect(probe.out).toMatch(/refused (ENOENT|EACCES)/);
+  });
+
+  it('(s3b check 5) no privileged mounts: /proc/sys and /sys read-only, no writable host path, only the standard device nodes', () => {
+    const byPoint = new Map(info.mounts.map((m) => [m.point, m]));
+    const ro = (point: string) => byPoint.get(point)?.opts.split(',').includes('ro');
+    expect(ro('/')).toBe(true);
+    expect(ro('/proc/sys')).toBe(true);
+    expect(ro('/sys')).toBe(true);
+    // The only writable mounts are the child's own: a private /tmp, a fresh /dev tmpfs, its own /proc.
+    const writable = info.mounts.filter((m) => m.opts.split(',').includes('rw')).map((m) => `${m.point} ${m.fstype}`);
+    for (const w of writable) expect(['/tmp tmpfs', '/dev tmpfs', '/proc proc']).toContain(w);
+    expect(byPoint.get('/data')?.fstype).toBe('tmpfs');
+    const dev = sh('root', `nsenter -t ${info.pid} -m -- ls -A /dev`).out.split(/\s+/).sort();
+    expect(dev).toEqual(['full', 'null', 'random', 'tty', 'urandom', 'zero']);
+    // Only the child is in its pid namespace.
+    const procs = sh('root', `nsenter -t ${info.pid} -m -p -- ls /proc`).out.split(/\s+/).filter((p) => /^\d+$/.test(p));
+    expect(procs.length).toBeLessThanOrEqual(2);
+  });
+
+  it('(s3b check 5) the launcher takes no arguments and the host cannot run anything else as root', () => {
+    expect(sh('sideboard', 'sudo -n -C 4 /usr/local/bin/sideboard-connector-launch --evil').ok).toBe(false);
+    expect(sh('sideboard', 'sudo -n /bin/sh -c id').ok).toBe(false);
+    expect(sh('sideboard', 'sudo -n -u connector /usr/local/bin/node -e 1').ok).toBe(false);
+  });
+});

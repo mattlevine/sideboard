@@ -1716,6 +1716,28 @@ Checklist (run on the local edge end-to-end test: `scripts/mcp-edge-local-e2e.sh
     - *Phone-only approval (§17.4):* consent, merge and archive cards the connector raised are refused when the owner Mac signs them. Every enrolled client other than the owner was added as a phone (`enrollPhone`); if Macs are ever added as clients, `add-client` needs a device kind.
     - *Refresh:* the resource and scopes are checked before the token is consumed (a refresh cannot widen scopes). The old refresh token and the new pair change in one write, in memory and on disk.
   - **Checks.** `node scripts/cloud-sec/checks.mjs --slice s3b-b` (or `s3b` for the whole stack) reports S3b's 14 rows from tests tagged `(s3b check N…)`. A row another PR in the stack completes reads "partial so far". Row 14 is S4's.
+- **The connector child, its launcher, ACME and the tunnel (S3b-c).**
+  - **The child** (`cloud/connector/child.ts`, bundled alone as `dist/connector-child.cjs`: tunnel, TLS, the HTTP front and IPC; no store, vault or relay code). It opens the edge tunnel only once it holds both a certificate and an edge session, so with no certificate the edge has nowhere to send a ClientHello and drops it. Every request goes to the host over IPC (`connector/ipc.ts`: length-prefixed JSON, strict parsers, exactly §17.1's message list). It has no stderr in production: the IPC socket is its only channel, and its last error rides in `stats`.
+  - **The runner** (`cloud/host/connector-launch.ts`, `ConnectorRunner`). It follows `connectorTarget()` from the host's state every second, and synchronously on Lock or off:
+    - started in hold or serving, stopped when off, locked or stopped;
+    - it gets the host's edge session (`/mcp-edge/session` with the cloud device id and host secret);
+    - it runs ACME DNS-01 itself, with the account key and the issued key under `/data/connector-acme/`;
+    - it hands the child the certificate and key, the tunnel credential (never the DNS one), and `state`; it renews the credential 3 minutes before expiry and the certificate at two thirds of its life;
+    - Lock closes the tunnel before `lock-confirm` is signed.
+  - **Provider-agnostic.** The runner and child need only outbound connections (the relay and the edge), so they run the same on a Machine host and a Sprite host. A Sprite host image needs the same three things as the Fly image: `sudo`, the `connector` user and the launcher script.
+  - **The production launcher** (`apps/cloud-host/connector-launch.sh`, root-owned at `/usr/local/bin/sideboard-connector-launch`). The host runs as uid `sideboard` and reaches it only through `sudo -n -C 4` (one sudoers rule, no arguments, `closefrom_override` so fd 3, the IPC socket, survives). It makes mount and pid namespaces (`unshare --kill-child`) and remounts every existing mount read-only, in that namespace only. Then:
+    - a new `/dev` tmpfs with `null zero full random urandom tty` only;
+    - a fresh `/proc`, with `/proc/sys` read-only, and `/sys` read-only;
+    - a private `/tmp`;
+    - empty read-only tmpfs over `/data` and `/.fly`.
+
+    It then `setpriv`s to uid and gid `connector` (10004), with no groups, no capabilities and `no_new_privs`, and runs Node under `env -i PATH=… CONNECTOR_IPC_FD=3`.
+
+    Without that script (not Linux, or an older image) the connector does not start, and turning Assistants on is refused with the reason. The direct launcher is for tests and the Mac-run e2e only (`SIDEBOARD_CONNECTOR_LAUNCH=direct` with test hooks).
+  - **Checks.**
+    - `src/cloud/e2e/connector-isolation-e2e.test.ts` runs the real image with the real launcher, as Docker on Linux, and inspects the child from outside: environment, descriptors, uid and capabilities, canaries on `/data`, a listening `/.fly/api`, mounts, `/dev`, and sudo's limits (check 5).
+    - `scripts/mcp-edge-local-e2e.sh --cloud` (Pebble, challtestsrv, a real edge and relay, the cloud host, the child process, a phone client, the MCP SDK client and the MCP Inspector) covers checks 1, 3, 7, 8, 10 and 13 through the edge, and Lock's tunnel close.
+    - CI's `cloud-sec` job runs both, and `checks.mjs --slice s3b-c` reads the e2e's `result.json` (`s3b-edge-result.test.ts`).
 
 ### S4 Egress placeholder injection and the GitHub App
 

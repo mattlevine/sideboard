@@ -8,6 +8,7 @@ import { ROUTER_PORT } from '../workspace/wire.js';
 import { ADOPT_ENV, parseAdoptEnv } from './pool-adopt.js';
 import { parseSpritesEnv, SPRITES_SECRET_ENV, startSpritesPool, type SpritesServe } from '../sprites/serve-sprites.js';
 import type { SpritesApi } from '../sprites/sprites-api.js';
+import { ConnectorRunner, directLauncher, isolatedLauncher, isolatedLauncherAvailable } from './connector-launch.js';
 
 /**
  * `sideboard serve --cloud`: the cloud host process (docs/system/self-hosted-cloud.md
@@ -32,6 +33,12 @@ import type { SpritesApi } from '../sprites/sprites-api.js';
  *
  * Sprites (§21, sprites/serve-sprites.ts): SIDEBOARD_CLOUD_SPRITES and its two tokens run
  * the pool on Sprites instead, with the router on loopback behind the one public route.
+ * S3b (assistants, off until the person turns them on):
+ *   SIDEBOARD_CONNECTOR_ENTRY      the child's entry (default /app/dist/connector-child.js); the isolated
+ *                                  launcher script runs that path, this one is for the direct launcher
+ *   SIDEBOARD_CONNECTOR_LAUNCH     `direct` only with SIDEBOARD_CLOUD_TEST_HOOKS=1 (tests, a Mac e2e); otherwise
+ *                                  the isolated launcher (connector-launch.ts), or the connector does not start
+ * The connector adds no listener: the child dials out to the edge.
  *
  * Every secret is read once and removed from `process.env`.
  */
@@ -88,7 +95,7 @@ export function vaultKeysFromEnv(env: NodeJS.ProcessEnv): { generation: number; 
   return out.sort((a, b) => a.generation - b.generation);
 }
 
-export type CloudServeHandle = { host: CloudHost; pool: WorkspacePoolManager | null; stop: () => void };
+export type CloudServeHandle = { host: CloudHost; pool: WorkspacePoolManager | null; connector: ConnectorRunner | null; stop: () => void };
 
 export type ServeOptions = {
   /** Tests: the Machines API for the workspaces app (default: FlyHttp with the token). */
@@ -154,12 +161,32 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
       (err: unknown) => log(`workspace router did not start: ${err instanceof Error ? err.message : String(err)}`),
     );
   }
+  // S3b: the assistant connector's child, started only when the person turns Assistants on (connector-launch.ts).
+  let connector: ConnectorRunner | null = null;
+  if (!host.locked) {
+    const testHooks = env.SIDEBOARD_CLOUD_TEST_HOOKS === '1';
+    const launcher =
+      testHooks && env.SIDEBOARD_CONNECTOR_LAUNCH === 'direct'
+        ? directLauncher(env.SIDEBOARD_CONNECTOR_ENTRY?.trim() || '/app/dist/connector-child.js')
+        : isolatedLauncherAvailable()
+          ? isolatedLauncher()
+          : null;
+    if (launcher) {
+      const u = new URL(relayUrl);
+      connector = new ConnectorRunner(host, { launcher, relayOrigin: `${u.protocol === 'wss:' ? 'https:' : 'http:'}//${u.host}`, log });
+      connector.start();
+    } else {
+      host.connector.launchBlocked = 'this cloud host image has no isolated launcher for the connector; redeploy the host';
+    }
+  }
   return {
     host,
     pool,
+    connector,
     stop: () => {
       void sprites?.route.close();
       sprites?.watcher.close();
+      connector?.close();
       pool?.close();
       workspaces?.close();
       host.stop();
