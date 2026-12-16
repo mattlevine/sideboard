@@ -2,6 +2,7 @@ import { createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { bearerToken, EDGE_CREDENTIAL_TTL_MS, hostInZone, signEdgeCredential, verifyEdgeCredential } from '../edge/protocol.js';
 import type { RelayAccountStore } from './accounts.js';
+import { CLOUD_DEVICE_PREFIX, type RelayCloudStore } from './cloud-store.js';
 import type { DnsProvider } from './dns-provider.js';
 
 /**
@@ -71,6 +72,8 @@ export function relayEdgeHttp(
   cfg: RelayEdgeConfig,
   store: RelayAccountStore | null,
   log: (line: string) => void = () => {},
+  /** S3b: cloud hosts get their own `m-…` name, keyed by the cloud device (§17.1). */
+  cloud: RelayCloudStore | null = null,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<boolean> {
   const privateKey: KeyObject = createPrivateKey(cfg.signingKey);
   const publicKey: KeyObject = createPublicKey(privateKey);
@@ -88,7 +91,12 @@ export function relayEdgeHttp(
       const body = await readJson(req);
       const deviceId = str(body?.deviceId);
       // Verify, never enroll: enrolling is the phone/desktop sign-in (host_register), so a forgotten Mac stays forgotten.
-      const auth = store.verifyHost({ accountToken: str(body?.accountToken), deviceId, hostSecret: str(body?.hostSecret) });
+      // A cloud host (S3b) presents its device id and host secret, with no account token; it holds none.
+      const auth = deviceId.startsWith(CLOUD_DEVICE_PREFIX)
+        ? cloud
+          ? cloud.verifyHost({ deviceId, hostSecret: str(body?.hostSecret) })
+          : { ok: false as const, message: 'This relay does not offer assistant addresses to cloud hosts.' }
+        : store.verifyHost({ accountToken: str(body?.accountToken), deviceId, hostSecret: str(body?.hostSecret) });
       if (!auth.ok) {
         send(res, 401, { error: auth.message });
         return true;

@@ -12,6 +12,8 @@
  */
 export const RELAY_FEATURE_LOG_KINDS_OPEN = 'log-kinds-open';
 
+/** S3b: this relay gives cloud hosts an assistant address (`/mcp-edge/session` for a cloud device). */
+export const RELAY_FEATURE_CLOUD_EDGE = 'cloud-edge';
 export const CLOUD_RELAY_FEATURES = ['device-kinds', 'enroll', RELAY_FEATURE_LOG_KINDS_OPEN] as const;
 
 export type CloudEvidenceError = 'not-found' | 'forbidden' | 'challenge';

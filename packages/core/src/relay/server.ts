@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { assertRelayPublicOrigin, boundedSend, relayClientIp, REMOTE_MAX_PAYLOAD, startRelaySocketPing } from './server-util.js';
 import { CloudRelayHub } from './cloud-hub.js';
 import { handleRelayCloudHttp } from './cloud-http.js';
-import { CLOUD_RELAY_FEATURES } from './cloud-protocol.js';
+import { CLOUD_RELAY_FEATURES, RELAY_FEATURE_CLOUD_EDGE } from './cloud-protocol.js';
 import { RelayCloudStore } from './cloud-store.js';
 
 export { assertRelayPublicOrigin, relayClientIp, startRelaySocketPing };
@@ -129,7 +129,7 @@ export async function startRelayServer(
   const accountStore = accountsPath ? new RelayAccountStore(accountsPath) : null;
   // Cloud hosts need accounts: enrollment and attaching are per account (self-hosted-cloud.md §5.1).
   const cloudStore = accountsPath && accountStore ? new RelayCloudStore(accountsPath, opts.cloudLimits ?? {}) : null;
-  const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log) : null;
+  const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log, cloudStore) : null;
   const slackTokenKey = (opts.slackTokenKey ?? process.env.SIDEBOARD_SLACK_TOKEN_KEY ?? '').trim();
   const slackApps =
     accountsPath && slackTokenKey
@@ -199,7 +199,7 @@ export async function startRelayServer(
     oauth: Boolean(clientSecret),
     phoneSockets: remoteSockets,
     accounts: Boolean(accountStore),
-    features: cloudHub ? [...CLOUD_RELAY_FEATURES] : [],
+    features: cloudHub ? [...CLOUD_RELAY_FEATURES, ...(edgeHttp ? [RELAY_FEATURE_CLOUD_EDGE] : [])] : [],
     providers: {
       github: Boolean(relayOAuth.github),
       cursor: Boolean(relayOAuth.cursor),

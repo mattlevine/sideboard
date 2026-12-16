@@ -134,6 +134,7 @@ export class RelayCloudStore {
         created_at INTEGER NOT NULL,
         PRIMARY KEY (device_id, entry_id)
       );
+      CREATE TABLE IF NOT EXISTS mcp_hosts (device_id TEXT PRIMARY KEY, label TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS cloud_ledger (
         device_id TEXT PRIMARY KEY,
         seq INTEGER NOT NULL,
@@ -262,6 +263,21 @@ export class RelayCloudStore {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  /**
+   * A cloud host asking for its assistant address (S3b, §17.1): its device id
+   * and host secret, as at `host_register`. Verify only; never enrolls. The
+   * relay vouches for a registered cloud device whatever its hold state.
+   */
+  verifyHost(input: { deviceId: string; hostSecret: string }): { ok: true; accountId: string } | { ok: false; message: string } {
+    const deviceId = input.deviceId.trim();
+    if (!deviceId.startsWith(CLOUD_DEVICE_PREFIX)) return { ok: false, message: 'not a cloud host' };
+    const row = this.db.prepare('SELECT account_id, host_secret_hash FROM cloud_devices WHERE device_id = ?').get(deviceId) as
+      | { account_id: string; host_secret_hash: string }
+      | undefined;
+    if (!row || !sameHash(row.host_secret_hash, sha256(input.hostSecret.trim()))) return { ok: false, message: 'cloud host not recognized' };
+    return { ok: true, accountId: row.account_id };
   }
 
   device(deviceId: string): CloudDeviceRow | null {
@@ -490,6 +506,8 @@ export class RelayCloudStore {
       this.db.prepare('DELETE FROM cloud_enrollments WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM cloud_log WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM cloud_ledger WHERE device_id = ?').run(id);
+      // Its assistant address goes at once (S3b): a new host gets a new random name.
+      this.db.prepare('DELETE FROM mcp_hosts WHERE device_id = ?').run(id);
       this.db.exec('COMMIT');
       return true;
     } catch (err) {

@@ -1693,6 +1693,10 @@ Checklist (run on the local edge end-to-end test: `scripts/mcp-edge-local-e2e.sh
 13. **Off by default.** A fresh stack has no `mcp_hosts` row and no tunnel. Turning Assistants on against a relay without `log-kinds-open` is refused, with the reason.
 14. **Tainted workspaces never return transcript content (after S4).** With `cloud:transcripts` granted after S4, a tainted workspace holding a canary in its reply, progress, error and ask text returns the `cloud:read` shapes for **every** tool. A sweep of all response shapes has 0 canary hits. An untainted workspace returns the transcript fields.
 
+#### S3b, as built
+
+- **Relay (S3b-a).** `/mcp-edge/session` takes a cloud device: `{deviceId: "cloud-…", hostSecret}`, the same secret as `host_register`, checked by `RelayCloudStore.verifyHost`. No account token: the cloud host holds none. It only verifies and never enrolls, and it vouches for a registered cloud device whatever the host's hold state (R4). The name is the device's own `mcp_hosts` row, made on the first request, so a stack whose host never asks has none (check 13). Forgetting the cloud host deletes the row in the same transaction as the R7 tombstone, so the name is freed at once and a new host draws a new random one. The tunnel and DNS credentials are the existing ones (`tunnel` and `dns` audiences, 10 minutes), naming only that host. The edge is unchanged. The relay advertises `cloud-edge` in `/health` features when it runs an edge. **Deploy:** this is a relay deploy, separate from the host, and done with the person.
+
 ### S4 Egress placeholder injection and the GitHub App
 
 PRs: secret rules on 8791; `sbx_secret_…` placeholders in launch env; the GitHub App with per-repo installation tokens; branch and merge rules checked against device-signed grants; `egress = "none"`.
