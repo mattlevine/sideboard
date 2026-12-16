@@ -2446,16 +2446,18 @@ Revised 2026-12-15 after the design review of #611: the tokens, project scope, i
   - `deploy` and `upgrade` build the template with the person's org login. It is built from the default image, with the pinned `claude` and `codex` CLIs and Sideboard core installed, and one checkpoint.
   - The org login also sets what forks inherit and restricted tokens cannot change: the network policy (the project-independent base), the config (`auto_idle: "warm"`, measured inherited), and the default `http` service.
   - A workspace is a fork of the template, then a clone. A custom image (`config.image_url`) is the alternative; phase 1 picks one.
-- **Two tokens on the host, both minted by `deploy` from the person's org login with a 90-day TTL, with disjoint powers:**
+- **Tokens with disjoint powers.** The host holds three, minted by `deploy` from the person's org login with a 90-day TTL: the fork, host and usage tokens. The Mac mints a fourth for each checkpoint recovery, and the host never holds it:
 
   | Token | Scope | Can | Cannot (measured 403) | Blast radius if stolen |
   |---|---|---|---|---|
   | **Fork token** | `name_prefix: "<stack>-ws-"`, `sprites: {"<stack>-ws-tpl-<release>": ["fork"], "*": ["create"]}` ("A fork is a create: it needs `fork` on the source and `create` on `*`"), `max_sprites` = the create budget | Fork the template; create a Sprite under `<stack>-ws-` | Read, exec, checkpoint or change any Sprite, the template included; create outside the prefix; exceed `max_sprites` (`sprite_create_limit`) | At most `max_sprites` new Sprites under the prefix, which it cannot run code in. Cost and clutter, bounded; `status` lists them |
-  | **Host token** | `name_prefix: "<stack>-ws-w-"`, actions `read exec fs start stop destroy checkpoint restore services update` (no `create`, `fork`, `proxy`, `automations`, `mailbox`) | Run every workspace: exec, keep-awake, policy replace, stop, destroy, checkpoints | Touch the template (outside its prefix); create; set labels, config (`auto_idle`) or spend limits; touch Connectors or tokens | Every workspace, as the cloud host already can: read checkouts, run code, widen a workspace's egress policy, destroy. **Not** the template, so a stolen host token cannot plant a backdoor in future workspaces, and recovery (§18.5) re-forks from a template the attacker never touched |
+  | **Host token** | `name_prefix: "<stack>-ws-w-"`, actions `read exec fs start stop destroy checkpoint services update` (no `create`, `fork`, `restore`, `proxy`, `automations`, `mailbox`; an in-place restore with `restore` got 403 `Forbidden` anyway, measured, while the org login's worked) | Run every workspace: exec, keep-awake, policy replace, stop, destroy, checkpoints | Touch the template (outside its prefix); create; set labels, config (`auto_idle`) or spend limits; touch Connectors or tokens | Every workspace, as the cloud host already can: read checkouts, run code, widen a workspace's egress policy, destroy. **Not** the template, so a stolen host token cannot plant a backdoor in future workspaces, and recovery (§18.5) re-forks from a template the attacker never touched |
   | **Usage token** | `privileges: ["usage.read"]` | Read usage for the whole org | Read or change any Sprite | Usage figures for the org (in the default dedicated org, only the stack's) |
+  | **Recovery token**, minted by the **Mac** for one recovery, never held by the host | `name_prefix: "<workspace name>"`, `sprites: {"<workspace name>": ["fork"], "*": ["create"]}`, `max_sprites: 1`, `ttl: 600` | Fork **that** workspace's checkpoint into `<workspace name>-r<n>` | Fork the template, fork another workspace, a name outside its prefix, read, exec, restore, a second fork (`sprite_create_limit`), minting children (all measured 403) | One new Sprite under that workspace's own name, for 10 minutes |
 
   - The fork token names one template by name, so `upgrade` mints a new one and revokes the old one.
-  - None of the three can raise or set a spend limit, change idle config, read tokens or touch Connectors.
+  - None of the four can raise or set a spend limit, change idle config, read tokens or touch Connectors.
+  - **Workspace ids have a fixed length** (10 base32 characters), so no workspace's name is a prefix of another's. That is what makes a recovery token's `name_prefix` cover one workspace and its own recoveries only.
 - **Wake and idle.** The host holds the Sprite awake with a keep-awake hold while a turn, run script, terminal or attached client needs it. Measured: the host token's `keep-awake` works without full access. When the hold lapses, the platform puts the Sprite to sleep 30 s later.
 - **Idle mode is warm, set on the template.**
   - The template has `auto_idle: "warm"`, which forks inherit (the host token cannot set config: "this token cannot update a sprite's provider parameters").
@@ -2483,7 +2485,18 @@ Revised 2026-12-15 after the design review of #611: the tokens, project scope, i
     - A Sprite that resumes from a suspend still holds the old key and token in memory. Both are already dead at the host.
     - Before accepting it again, the host runs `sb-rekey` over exec, pins the new key, and the workspace host reconnects with it.
     - So a suspend image or a checkpoint can bring back only credentials the host no longer accepts.
-- **Recovery.** A lost or broken Sprite is replaced by a fork of its latest untainted checkpoint, or by a new fork of the template plus a re-clone (the only path for a tainted one). After a host loss, `--recover` re-adopts Sprites listed under `<stack>-ws-w-` against the verified inventory (§18.5, unchanged).
+- **Recovery (revised after the second review).** Two paths, and neither widens the template's isolation:
+  - **Re-clone, from the host, always available** (the phone can start it): a new fork of the template plus a clone of the pushed branch. This is the only path for a tainted workspace, and it needs only the fork token.
+  - **From a checkpoint, from the Mac** (an untainted workspace, from S4):
+    1. `sideboard cloud recover <workspace>` (or Settings → Cloud) mints the recovery token above with the person's org login.
+    2. It forks the workspace's latest checkpoint into `<workspace name>-r<n>`, then revokes the token.
+    3. The host adopts the new Sprite (it is under `<stack>-ws-w-`), re-keys it (per-boot key, above) and destroys the old one.
+  - **Measured:**
+    - the recovery token forked `sbsp-ws-w-p1-aaaa01`'s checkpoint into `sbsp-ws-w-p1-aaaa01-r1`, and the host token read that workspace's own work in it;
+    - the same token got 403 on the template, on workspace `aaaa02`, on a name outside its prefix, and on a second fork;
+    - the host's fork token got 403 on the workspace checkpoint, and the host token could not fork it.
+  - **No host-only checkpoint path.** The host cannot restore in place (403 above) and cannot fork a workspace. So a checkpoint recovery waits for the Mac; the host's re-clone does not.
+  - After a host loss, `--recover` re-adopts Sprites listed under `<stack>-ws-w-` against the verified inventory (§18.5, unchanged).
 - **Fork to cloud (§20, S2c).** Unchanged. The new workspace is a fork of the template, then a clone of the PR's head. The platform word "fork" (a Sprite from a checkpoint) never copies anything from the Mac.
 - **Taint without labels or metadata.** The three records of §7 become:
   1. the root-owned marker on the Sprite's disk;
@@ -2502,7 +2515,7 @@ Revised 2026-12-15 after the design review of #611: the tokens, project scope, i
 - **Shutdown that does not depend on the host (finding 6).** Keep-awake expiry alone does not bound spend: an exec session, a shell or an inbound URL connection keeps a Sprite awake. Two independent stops:
   1. **The in-VM self-stop lease.**
      - The supervisor's watchdog (root) holds the host's signed lease (S2a) and is allowed to use `/.sprite/api.sock`.
-     - When the lease runs out, it ends every process and calls `stop --cold`. Measured: the host stopped renewing while an exec session was held open from outside, and the Sprite went `cold` within 3 s of the lease's expiry. The session ended and did not wake it.
+     - When the lease runs out, it ends every process and calls `stop --cold`. **Measured with a positive control** (second review): a streaming exec session from outside printed a heartbeat every second, and 74 heartbeats arrived through 02:01:31, the lease's expiry. The watchdog logged "02:01:31 lease expired; stopping cold". The Sprite was `cold` at 02:01:33, and the session's stream ended there with `control_plane_unavailable`. It stayed `cold` at every 5 s poll for the next 2 min 20 s, and nothing woke it (§21.18). (The first run's session never started, because the CLI got a 404, so it proved nothing about a live session.)
      - A local root exploit (T2b) can kill the watchdog, but then nothing holds a session except the host (exec) or the person.
   2. **Spend limits.**
      - The host cannot set one: `spend_limit` is ignored on create and on fork (measured `amount_cents: null` both times) and refused on `PUT` (403).
@@ -2696,7 +2709,7 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 - **The lease has two independent stops** (revised, finding 6).
   - **The platform's:** the host renews a 5-minute keep-awake hold each minute while the budget allows, and stops renewing on a gap. With no session open, the platform sleeps the Sprite within 30 s.
   - **The workspace's own:** an exec session, a shell or an inbound URL connection also keeps a Sprite awake, so the S2a watchdog stays. It holds the host's signed lease and, when the lease runs out, kills every process and calls `stop --cold` through the root-only socket.
-  - Measured: the Sprite went `cold` within 3 s of the lease's expiry while an exec session was held open from outside.
+  - **Measured with a positive control** (second review): a streaming exec session from outside printed a heartbeat every second, and 74 heartbeats arrived through 02:01:31, the lease's expiry. The watchdog logged "02:01:31 lease expired; stopping cold". The Sprite was `cold` at 02:01:33, and the session's stream ended there with `control_plane_unavailable`. It stayed `cold` at every 5 s poll for the next 2 min 20 s, and nothing woke it (§21.18).
 - **Hard caps.** No restricted token can set a spend limit:
   - one in the body of a create or a fork is dropped (measured both);
   - `PUT` gets 403;
@@ -2787,7 +2800,7 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 | 9 DNS the one exception | **Platform:** every resolver is answered by the platform. Ours: uid separation on the stub | §21.5 |
 | 10 Firewall cannot be changed | Ours, unchanged (our nftables). Plus: the guest cannot change the platform policy (403) | §21.5 |
 | 11, 12 Router binding, surface | Ours, unchanged, over the new transport | — |
-| 13 Recovery | **Changed:** a fork of the latest untainted checkpoint, or the template plus a re-clone, with what was lost recorded | §21.8 |
+| 13 Recovery | **Changed:** the host re-clones (a fork of the template plus the pushed branch), with what was lost recorded. A checkpoint recovery is check 16 in S4, from the Mac | §21.8 |
 | 14 Revoke reaches a running turn | Ours, plus deleting a Connector: next call refused within 1 s (measured 0.56 s) | §21.6 |
 | 15 Lock with machines | **Changed:** with 3 running workspaces holding checkpoints, every one is `cold` within 30 s per the changefeed, with checkpoints deleted one at a time first under a 15 s budget. Stopped workspaces are not woken. Gateway calls then fail | §21.3: 5 deletes + stop = 5.5 s |
 | 16 What is recoverable | **Changed:** checkpoint lists are empty after revoke, archive and Lock for every tainted Sprite (the invariant: deleted before every stop). A checkpoint fork of an untainted one contains no machine token, launch bearer, per-boot key or harness login (those live only in tmpfs and memory). Swap is off. No credential appears in the journal | §21.3: tmpfs, `/dev/shm` and processes absent from a checkpoint fork |
@@ -2799,7 +2812,7 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 | 22, 25, 29 Concurrent and slow starts | Ours, unchanged, against Sprite states | — |
 | 23, 24 Budget crossing, emergency stop | **Changed:** in dollars from `/v1/usage`, within one metering interval plus the usage lag (about 1 minute) | §21.9 |
 | 26 Time across restarts | **Changed:** usage is read from Fly for the gap, and needs no host events | §21.9 |
-| 27 Leases without the host | **Changed:** with the host frozen, **and with an exec session held open from outside**, the in-VM lease stops the Sprite cold within one watchdog interval of expiry. With no session open, the platform also sleeps it within hold + 30 s. Plus a spend-limit stop where the Mac set one (measured 3.3 min) | §21.3: `cold` within 3 s of expiry with a session open |
+| 27 Leases without the host | **Changed:** with the host frozen, **and with an exec session held open from outside**, the in-VM lease stops the Sprite cold within one watchdog interval of expiry. With no session open, the platform also sleeps it within hold + 30 s. Plus a spend-limit stop where the Mac set one (measured 3.3 min) | §21.18: heartbeat every second until expiry, `cold` 2 s later, still `cold` 2 min 20 s later |
 | 28, 31 WireGuard | **Gone with (b)**, except: `status` flags any `sprites-*` WireGuard peer in the org | §21.4 |
 | 30 Missing event history | **Changed:** a stale or missing usage row blocks renewal | §21.9 |
 | 32–39 | Ours, unchanged (host, relay and journal logic) | — |
@@ -2822,7 +2835,7 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 | 10, 11, 13, 14 Merge bound to head and target; immediate merges only | **Ours**, unchanged |
 | 12 Suspend after S4 | **Changed:** an untainted Sprite whose keys are all connectors may suspend. One with a raw or per-machine login may not |
 | 15, 17, 18 Taint | Ours, unchanged, with the disk marker, the host ledger and the empty-checkpoint invariant in place of Machines metadata (restricted tokens cannot set labels) |
-| 16 Snapshot recovery | **Changed:** a fork of the latest untainted checkpoint, with no canary in it |
+| 16 Snapshot recovery | **Changed:** from the Mac, with a recovery token for that one workspace (§21.3). Its checkpoint is forked into `<workspace>-r<n>`, the host adopts it, and the checkout, `.context/` and chat store are intact with no canary in them. The same token is refused on the template and on another workspace, and the host's tokens cannot fork it. Measured for the token (§21.3) |
 
 ### 21.14 Cost on Sprites
 
@@ -2876,7 +2889,7 @@ The design review of #611 agreed with the public pinned transport, and requested
 | 3 | Cross-workspace authentication without a source address | Machine tokens are bound to a per-boot Ed25519 key, generated in tmpfs, read and pinned by the host over the Sprites exec API, and presented as the TLS client certificate inside the pinned TLS. **Measured** with the router's TLS stack: B's valid token over A's key gets 401. S2 check 2 keeps its intent, with the source address replaced by the proved key | §21.3, §21.4 |
 | 4 | Token delivery and suspend | Nothing is delivered by `fs/write`, which starts a stopped Sprite (measured). Keys are generated inside at every start and re-keyed on resume. Pins, tokens and launch bearers die at the host on any stop or suspend. **Measured what a platform checkpoint captures:** the rootfs only (`/home`, `/var/tmp`). Not `/run` tmpfs, `/dev/shm` or processes. Swap is a separate device and is turned off. `sudo` command lines land in the persistent journal, so no value rides on argv. Idle goes to `warm`, never to suspend: a warm stop cleared tmpfs and processes (measured), and forks inherit `auto_idle: "warm"` from the template (measured) | §21.3 |
 | 5 | Lock could not delete checkpoints after a cold stop | Lock deletes a running Sprite's checkpoints **first**, one at a time (parallel got 409), within a 15 s budget, then stops it cold: 5 deletes + stop = 5.5 s. **Measured otherwise than the docs:** deleting a cold Sprite's checkpoint answered 204 and **started** it, so Lock never touches stopped Sprites. Tainted Sprites keep no checkpoints when stopped (an invariant) | §21.3, §21.10 |
-| 6 | Keep-awake expiry did not bound spend | The in-VM self-stop lease stays as an independent stop. **Measured:** with the host gone and an exec session held open from outside, the Sprite went `cold` within 3 s of the lease's expiry, and the session did not wake it. A spend limit "at creation" is not possible for a restricted token: dropped on create and on fork, 403 on `PUT`, not inherited from the template (all measured). So limits come from the Mac at the next sync, and the gap until then is stated in T3b | §21.3, §21.9, §21.12 |
+| 6 | Keep-awake expiry did not bound spend | The in-VM self-stop lease stays as an independent stop. **Measured** (corrected in the second round, §21.18: the first run's session had failed to start): with the host gone and a session proven live by a 1 s heartbeat up to the lease's expiry, the Sprite went `cold` 2 s later and stayed cold for the next 2 minutes. A spend limit "at creation" is not possible for a restricted token: dropped on create and on fork, 403 on `PUT`, not inherited from the template (all measured). So limits come from the Mac at the next sync, and the gap until then is stated in T3b | §21.3, §21.9, §21.12 |
 | 7 | S4 claims | The gateway **injects** on every permitted request rather than swapping an exact placeholder. It also overwrote a wrong agent value and stripped `Authorization` and `Cookie`, and a placeholder in the query or body passed unchanged. S4 check 7 is reworded for Connector keys, and is unchanged for GitHub on the host. **Redirect re-run against an allowed endpoint that redirects:** the 302 came back unchanged, and the next hop carried no credential | §21.6, §21.13 |
 | 8 | The spike's stream authenticated in the outer header | Recorded: the 720 s run sent its canary token in the outer upgrade header, and again inside. It shows the pinned stream survives both proxies, not the final inner-only authentication, which checks 2 and 19 test | §21.4 |
 
@@ -2894,3 +2907,73 @@ The design review of #611 agreed with the public pinned transport, and requested
   - the connector deleted (`connections: []`);
   - the CLI's org token revoked (the next call got 401, and children die with it), and the CLI logged out.
   - No Fly app, Machine, IP, WireGuard peer or Fly token was created in this round.
+
+### 21.18 Second review round (2026-12-15)
+
+The second review confirmed six findings resolved, and left two. Both are fixed above, with a third live spike.
+
+**Finding 1: checkpoint recovery had no permission path.** §21.3's fork token may fork only the release template, but S4 check 16 forks a workspace's checkpoint. Neither of the host's tokens can do that, by design:
+- the fork token got 403 `sprite_action_not_allowed (:fork)` on a workspace checkpoint;
+- the host token got the same.
+
+The host token's `restore` would not cover it either: an in-place restore got 403 `Forbidden` with it, and 200 with the org login. So checkpoint recovery runs **from the Mac**, with a token minted for that one workspace (§21.3, "Recovery"). The re-clone path stays on the host. Measured with the exact token, `{"name_prefix":"sbsp-ws-w-p1-aaaa01","max_sprites":1,"ttl":600,"sprites":{"sbsp-ws-w-p1-aaaa01":["fork"],"*":["create"]}}`:
+
+| Request with the recovery token | Result |
+|---|---|
+| Fork the template `sbsp-ws-tpl-r2` | 403 `sprite_action_not_allowed (:fork), sprite_name_prefix` |
+| Fork another workspace (`sbsp-ws-w-p1-aaaa02`), even into a name inside its own prefix | 403 `sprite_action_not_allowed (:fork), sprite_name_prefix` |
+| Fork `aaaa01` into a name outside its prefix (`…aaaa03`) | 403 `sprite_name_prefix` |
+| Read, exec or restore `aaaa01` | 403 each |
+| **Fork `aaaa01`'s checkpoint into `sbsp-ws-w-p1-aaaa01-r1`** | **200** |
+| A second fork | 403 `sprite_create_limit` |
+| Mint a child | 403 "a token with a create limit cannot mint children" |
+| *Afterwards, the host token:* exec on `…aaaa01-r1` | 200, and the output was `aaaa01`'s own work (`work-of-aaaa01`), not the template's or `aaaa02`'s |
+
+**Finding 6: the active-session test needed a positive control.** The first run's "session" never started (`failed to start sprite command … 404`). The re-run:
+1. forked a fresh workspace from the template (`auto_idle: "warm"`);
+2. installed the root watchdog with a 75 s lease that nobody renewed;
+3. held no keep-awake;
+4. opened a streaming exec session from outside that printed a heartbeat every second;
+5. logged each heartbeat's arrival and the Sprite's status every ~5 s, through expiry and for two more minutes.
+
+The saved log, abridged (times UTC; 27 status polls after the stop, all `cold`):
+
+```text
+02:00:13.144 install the watchdog (root) with a 75 s lease that nobody renews
+watchdog pid 54; lease expires at 02:01:31
+02:00:17.618 open the exec session (streaming, 1 s heartbeat, 10 min timeout); no keep-awake renewal from here on
+02:00:18.037 {"data":"hb 1 02:00:17\n","type":"stdout"}
+02:00:23.062 status=running heartbeats=6 last: recv 02:00:22.047 hb 5 (guest 02:00:21)
+  … one heartbeat a second …
+02:01:27.752 status=running heartbeats=71 last: recv 02:01:27.429 hb 70 (guest 02:01:27)
+02:01:30.445 {"data":"hb 73 02:01:30\n","type":"stdout"}
+02:01:31.454 {"data":"hb 74 02:01:31\n","type":"stdout"}
+02:01:33.029 {"error":{"code":"control_plane_unavailable","details":{"id":"sbsp-ws-w-p1-lease"},…},"type":"error"}
+02:01:33.051 SESSION STREAM ENDED
+02:01:33.334 status=cold heartbeats=75 last: recv 02:01:31.454 hb 74 (guest 02:01:31)
+  … status=cold at every poll …
+02:03:53.743 status=cold heartbeats=75 last: recv 02:01:31.454 hb 74 (guest 02:01:31)
+== watchdog log (read only after the 2-minute window, because reading it wakes the Sprite):
+02:01:31 lease expired (exp 1797386491); stopping cold
+{"accepted":"stop","mode":"cold","wake_after_ms":null}
+```
+
+- The session was live up to the lease's expiry: heartbeat 74 at 02:01:31.
+- The self-stop cold-stopped the Sprite within 2 s, which ended the session.
+- It stayed `cold` for 2 min 20 s.
+- The full log is attached to #611.
+
+**The third spike** (2026-12-15, ~02:00–02:10 UTC):
+- `personal` / `matt-levine-454`, canaries only.
+- Created:
+  - the template `sbsp-ws-tpl-r2`;
+  - workspaces `sbsp-ws-w-p1-aaaa01`, `sbsp-ws-w-p1-aaaa02` and `sbsp-ws-w-p1-lease`;
+  - the recovered `sbsp-ws-w-p1-aaaa01-r1`;
+  - three minted child tokens (each revoked).
+- **Spend:** $0.0096 at list price by `/v1/usage` (CPU $0.0003, memory $0.0006, storage writes $0.0087).
+- **Teardown, verified:**
+  - every Sprite destroyed (`GET /v1/sprites`: none, `running: 0`), and no connections;
+  - every org token revoked.
+- **Stray tokens, caught and revoked.** After an earlier `sprite logout`, each `sprite org auth` minted an org token server-side but saved nothing locally, so five unused "Sprite SDK Token"s were left active (`last_used: null`).
+  - A token minted directly through `POST /v1/organizations/{org}/tokens` with the Fly login listed and revoked all five, then revoked itself; the next call got 401.
+  - `deploy` and `rotate` must list and revoke by id the tokens they mint, and `status` should flag unexpected org tokens.
