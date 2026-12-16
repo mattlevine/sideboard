@@ -4,7 +4,7 @@ import {
   sidebarParentSelectId,
 } from '@sideboard/home-board';
 import { worktreeAnchorLabel, workspaceTagsFromGroup } from '@sideboard/worktree-labels';
-import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
+import type { Thread } from '@sideboard-ai/core';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { worktreeMainChat } from '../lib/worktree-tabs';
 import { loadThreadDefaults } from '../lib/thread-defaults';
@@ -16,7 +16,6 @@ import {
   worktreeSidebarMeta,
 } from '../lib/sidebar-chat-expand';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
-import { AgentOptionsPicker } from './AgentOptionsPicker';
 import type { NewChatTabOptions } from './ChatTabs';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { WorktreeEditCard } from './WorktreeEditCard';
@@ -109,23 +108,8 @@ export function WorktreeSidebarRow({
 }) {
   const [gitCardOpen, setGitCardOpenState] = useState(false);
   const [collapsedWhileSelected, setCollapsedWhileSelected] = useState(false);
-  const [addOpen, setAddOpen] = useState(false);
   const [tagEditorOpen, setTagEditorOpen] = useState(false);
   const tagBtnRef = useRef<HTMLButtonElement>(null);
-  const [addDefaults, setAddDefaults] = useState<{
-    agent: AgentKind;
-    acpHarness?: AcpHarnessId | null;
-    model: string | null;
-    autonomy: Autonomy;
-    effort: ThinkingEffort;
-    fast: boolean;
-  }>({
-    agent: 'claude',
-    model: null,
-    autonomy: 'full',
-    effort: 'high',
-    fast: false,
-  });
   const rowRef = useRef<HTMLDivElement>(null);
   const gitCloseTimer = useRef<number | null>(null);
   const { stat, loaded } = useWorktreeDirtyStat(
@@ -222,10 +206,11 @@ export function WorktreeSidebarRow({
     setCollapsedWhileSelected((was) => !was);
   }
 
-  async function openAddAgent() {
+  /** New chat on this workspace with the Settings → Agents default. No picker. */
+  async function addDefaultAgent() {
     setGitCardOpen(false);
     const defaults = await loadThreadDefaults();
-    setAddDefaults({
+    onAddAgent?.(primary.id, {
       agent: defaults.agent,
       acpHarness: defaults.agent === 'acp' ? (defaults.acpHarness ?? 'gemini') : null,
       model: defaults.model,
@@ -233,7 +218,6 @@ export function WorktreeSidebarRow({
       effort: defaults.effort,
       fast: defaults.fast,
     });
-    setAddOpen(true);
   }
 
   return (
@@ -253,7 +237,7 @@ export function WorktreeSidebarRow({
         {...chatPreviewProps}
         onMouseEnter={(e) => {
           if (orch) chatPreviewProps.onMouseEnter?.(e);
-          else if (!addOpen && !tagEditorOpen) setGitCardOpen(true);
+          else if (!tagEditorOpen) setGitCardOpen(true);
         }}
         onMouseLeave={() => {
           if (orch) chatPreviewProps.onMouseLeave?.();
@@ -341,7 +325,7 @@ export function WorktreeSidebarRow({
           </div>
           {!archiving && (showWorktreeActions || onSetTags) ? (
             <div
-              className={`worktree-row-actions${addOpen || tagEditorOpen ? ' is-open' : ''}`}
+              className={`worktree-row-actions${tagEditorOpen ? ' is-open' : ''}`}
               onClick={(e) => e.stopPropagation()}
             >
               {onSetTags && !orch ? (
@@ -377,7 +361,7 @@ export function WorktreeSidebarRow({
                   className="icon-btn worktree-add-agent-btn"
                   aria-label={`Add agent to ${parentTitle}`}
                   title="Add agent"
-                  onClick={() => void openAddAgent()}
+                  onClick={() => void addDefaultAgent()}
                 >
                   +
                 </button>
@@ -438,23 +422,6 @@ export function WorktreeSidebarRow({
           onClose={() => setTagEditorOpen(false)}
         />
       ) : null}
-      <AgentOptionsPicker
-        open={addOpen}
-        value={addDefaults}
-        title="Add agent"
-        confirmLabel="Add agent"
-        onClose={() => setAddOpen(false)}
-        onApply={(next) => {
-          onAddAgent?.(primary.id, {
-            agent: next.agent,
-            acpHarness: next.acpHarness,
-            model: next.model,
-            autonomy: next.autonomy,
-            effort: next.effort,
-            fast: next.fast,
-          });
-        }}
-      />
       {expanded ? (
         <WorktreeNestedChats
           chats={group}
