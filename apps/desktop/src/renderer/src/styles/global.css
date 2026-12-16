@@ -5915,10 +5915,12 @@ button.chat-preview-title.is-button:hover {
 }
 
 /* Agent picker stacks these as column rows — don't share/shrink height when
-   Cursor adds the Fast row (would squash agents / permissions / effort). */
+   Cursor adds the Fast row (would squash agents / permissions / effort).
+   The rows wrap, so every agent shows; the composer strip above scrolls. */
 .agent-options-picker > .composer-picker-team-chips {
   flex: 0 0 auto;
   min-height: auto;
+  flex-wrap: wrap;
 }
 
 .composer-picker-team-chips::-webkit-scrollbar {
