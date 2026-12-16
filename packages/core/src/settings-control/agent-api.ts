@@ -1,7 +1,8 @@
 /**
- * The three agent methods, shared by injected MCP (`mcp/settings-tools.ts`) and
- * Agent RPC (`settings.get`, `settings.request`, `guides.check`), so both
- * transports give the same answers.
+ * The three agent methods behind the orchestration MCP tools
+ * (`mcp/settings-tools.ts`). Agent RPC does not expose them yet: an RPC call
+ * carries no verified orchestrator identity, and `set_setting` must know which
+ * chat's card it raises (docs/system/agent-rpc.md, follow-up).
  */
 import { stampAskUserBlock } from '../orchestrator/agent-block.js';
 import { checkSetupGuide, findSetupGuide, SETUP_GUIDES, type CheckedGuide, type GuideContext } from './guides.js';
@@ -34,7 +35,7 @@ export type RequestSettingResult =
       requestId: string;
       /** The card, in ask_user's shape: the composer, Needs you, and the phone read it from this result. */
       questions: [{ question: string; header?: string; forPerson: true; options: Array<{ label: string; description?: string }> }];
-      changes: Array<{ key: string; from: unknown; to: unknown; risk: string | null; link: string }>;
+      changes: Array<{ key: string; from: unknown; to: unknown; requested: boolean; risk: string | null; link: string }>;
       message: string;
     }
   | { ok: false; error: string };
@@ -66,7 +67,7 @@ export function requestSettingChangeForAgent(
     ok: true,
     requestId: request.id,
     questions: [question],
-    changes: request.changes.map((c) => ({ key: c.key, from: c.from, to: c.to, risk: c.risk, link: settingsPaneLink(c.pane) })),
+    changes: request.changes.map((c) => ({ key: c.key, from: c.from, to: c.to, requested: c.requested, risk: c.risk, link: settingsPaneLink(c.pane) })),
     message:
       'The confirmation card is on Needs you (Mac and phone). Stop now and wait for the person. Their answer on the card applies or declines it; then call get_settings to confirm the value.',
   };

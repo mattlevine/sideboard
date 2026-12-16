@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { updateMacCloudState } from '../cloud/mac-state.js';
+import { defaultStackConfig, writeStackConfig } from '../cloud/stack-config.js';
+import { agentUnavailableMessage } from '../detect/detect.js';
 import type { AppSettings } from '../store/app-settings.js';
 import { setupGuideForAgent } from './agent-api.js';
-import { checkSetupGuide, findSetupGuide, SETUP_GUIDES, type GuideContext } from './guides.js';
+import { checkSetupGuide, cloudSnapshot, findSetupGuide, sameResource, SETUP_GUIDES, type CloudSnapshot, type GuideContext } from './guides.js';
 import { findSetting } from './registry.js';
 
 function settings(patch: { advanced?: AppSettings['advanced']; integrations?: AppSettings['integrations']; defaults?: AppSettings['defaults'] } = {}): AppSettings {
@@ -31,93 +37,157 @@ function ctx(over: Partial<GuideContext> = {}): GuideContext {
   };
 }
 
+const cloud = (patch: Partial<CloudSnapshot> = {}): CloudSnapshot => ({
+  configured: true,
+  deployed: true,
+  approved: true,
+  locked: false,
+  modelKeys: [],
+  workspaces: 0,
+  ...patch,
+});
+
 describe('setup guides', () => {
-  it('every setting step names an allowlisted setting and every step has a check and a way to do it', () => {
+  it('every setting step names a writable setting; every person step links a pane', () => {
     for (const guide of SETUP_GUIDES) {
       for (const step of guide.steps) {
         expect(typeof step.check, `${guide.id}/${step.id}`).toBe('function');
         if (step.action.kind === 'setting') {
-          for (const c of step.action.changes) expect(findSetting(c.key), c.key).toBeDefined();
-        } else if (step.action.kind === 'person') {
-          expect(step.action.link).toMatch(/^sideboard:\/\/settings\//);
+          for (const c of step.action.changes) expect(findSetting(c.key)?.writable, c.key).toBe(true);
         } else {
-          expect(step.action.consent).toMatch(/Fly/);
+          expect(step.action.link).toMatch(/^sideboard:\/\/settings\//);
         }
       }
     }
   });
 
-  it('cloud preview: checks follow the real state, step by step', async () => {
+  it('cloud preview: the commands are the CLI’s, and the person runs them', () => {
     const guide = findSetupGuide('cloud-preview')!;
     expect(guide.source).toBe('docs/cloud-preview.md');
-
-    const fresh = await checkSetupGuide(guide, ctx());
-    expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo']);
-    expect(fresh.next).toBe('switch');
-    expect(fresh).toMatchObject({ done: 0, total: 5 });
-
-    const on = ctx({ settings: () => settings({ advanced: { cloudWorkspacesPreview: true } }) });
-    expect((await checkSetupGuide(guide, on)).next).toBe('deploy');
-
-    const deployed = ctx({
-      settings: () => settings({ advanced: { cloudWorkspacesPreview: true } }),
-      cloud: () => ({ deployed: true, approved: true, secretsInCloud: 1, workspaces: 0 }),
-    });
-    const almost = await checkSetupGuide(guide, deployed);
-    expect(almost.next).toBe('workspace');
-    expect(almost.steps.find((s) => s.id === 'key')?.detail).toBe('1 secret in the cloud (values not shown).');
-
-    const all = await checkSetupGuide(
-      guide,
-      ctx({
-        settings: () => settings({ advanced: { cloudWorkspacesPreview: true } }),
-        cloud: () => ({ deployed: true, approved: true, secretsInCloud: 2, workspaces: 1 }),
-      }),
-    );
-    expect(all).toMatchObject({ next: null, done: 5, total: 5 });
+    const commands = guide.steps.flatMap((s) => (s.action.kind === 'person' && s.action.command ? [s.action.command] : []));
+    expect(commands).toEqual(['sideboard cloud init --name <name> --org <fly-org>', 'sideboard cloud deploy --workspaces']);
+    expect(JSON.stringify(guide)).not.toMatch(/sprites-org/);
+    expect(guide.steps.find((s) => s.id === 'deploy')?.how).toMatch(/human-only; agents cannot run it/);
   });
 
-  it('assistant connector: reachability is probed, not assumed', async () => {
+  it('cloud preview: checks follow the real state, step by step', async () => {
+    const guide = findSetupGuide('cloud-preview')!;
+    const fresh = await checkSetupGuide(guide, ctx());
+    expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo', 'todo']);
+    expect(fresh).toMatchObject({ next: 'switch', done: 0, total: 6 });
+    const on = settings({ advanced: { cloudWorkspacesPreview: true } });
+    expect((await checkSetupGuide(guide, ctx({ settings: () => on }))).next).toBe('init');
+    expect((await checkSetupGuide(guide, ctx({ settings: () => on, cloud: () => cloud({ deployed: false }) }))).next).toBe('deploy');
+    const noKey = await checkSetupGuide(guide, ctx({ settings: () => on, cloud: () => cloud() }));
+    expect(noKey.next).toBe('key');
+    const keyed = await checkSetupGuide(
+      guide,
+      ctx({ settings: () => on, cloud: () => cloud({ modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }),
+    );
+    expect(keyed.steps.find((s) => s.id === 'key')).toMatchObject({ status: 'done', detail: 'ANTHROPIC_API_KEY (Sprites Connector). Values not shown.' });
+    expect(keyed.next).toBe('workspace');
+    const locked = await checkSetupGuide(
+      guide,
+      ctx({ settings: () => on, cloud: () => cloud({ locked: true, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }),
+    );
+    expect(locked.steps.find((s) => s.id === 'key')?.status).toBe('todo');
+  });
+
+  describe('which cloud keys count', () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'sb-guide-cloud-'));
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    it('Machines stack: only a cloud-only model key whose pushed version was not revoked', () => {
+      writeStackConfig(defaultStackConfig({ name: 'demo', release: '0.1.0', org: 'acme', provider: 'machines' }), dir);
+      updateMacCloudState(
+        (s) => ({
+          ...s,
+          stack: {
+            pushed: {
+              'env::GITHUB_TOKEN': { version: 1, revision: 'r', cloudOnly: true },
+              'env::OPENAI_API_KEY': { version: 2, revision: 'r', cloudOnly: false },
+              'env::ANTHROPIC_API_KEY': { version: 3, revision: 'r', cloudOnly: true },
+            },
+          },
+        }),
+        dir,
+      );
+      expect(cloudSnapshot(dir)?.modelKeys).toEqual([{ key: 'ANTHROPIC_API_KEY', where: 'vault' }]);
+      updateMacCloudState(
+        (s) => ({ ...s, client: { ...s.client, log: [{ kind: 'revoke-secret', target: { secret: 'env::ANTHROPIC_API_KEY', version: 3 } }] as never } }),
+        dir,
+      );
+      expect(cloudSnapshot(dir)?.modelKeys).toEqual([]);
+    });
+
+    it('Sprites stack: a recorded model Connector, until Lock', () => {
+      writeStackConfig(defaultStackConfig({ name: 'demo', release: '0.1.0', org: 'acme', provider: 'sprites', spritesOrg: 'acme' }), dir);
+      updateMacCloudState(
+        (s) => ({ ...s, stack: { sprites: { connectors: { '': [{ kind: 'anthropic', id: 'c1', key: 'ANTHROPIC_API_KEY', revision: 'r' }] } } } }),
+        dir,
+      );
+      expect(cloudSnapshot(dir)).toMatchObject({ locked: false, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] });
+      updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), sprites: { ...(s.stack?.sprites as object), lockedAt: 1 } } }), dir);
+      expect(cloudSnapshot(dir)).toMatchObject({ locked: true, modelKeys: [] });
+    });
+  });
+
+  it('assistant connector: reachability is probed, and only a grant for this address counts', async () => {
     const guide = findSetupGuide('ai-assistant')!;
     const probed: string[] = [];
     const on = settings({ integrations: { mcpHttpEnabled: true, mcpEdgeEnabled: true } });
-    const listening = {
-      at: '2026-12-16T00:00:00Z',
-      state: 'listening' as const,
-      mcpUrl: 'http://127.0.0.1:38480/mcp',
-      edge: { state: 'connected', url: 'https://m-abc.example.test/mcp' },
-    };
-    const down = await checkSetupGuide(
-      guide,
-      ctx({ settings: () => on, connector: () => listening, reachable: async (u) => (probed.push(u), false) }),
-    );
-    expect(probed).toEqual(['https://m-abc.example.test/mcp']);
+    const url = 'https://m-abc.example.test/mcp';
+    const listening = { at: '2026-12-16T00:00:00Z', state: 'listening' as const, mcpUrl: 'http://127.0.0.1:38480/mcp', edge: { state: 'connected', url } };
+    const down = await checkSetupGuide(guide, ctx({ settings: () => on, connector: () => listening, reachable: async (u) => (probed.push(u), false) }));
+    expect(probed).toEqual([url]);
     expect(down.next).toBe('reachable');
-    expect(down.steps.find((s) => s.id === 'reachable')?.detail).toMatch(/did not answer/);
-
-    const up = await checkSetupGuide(
-      guide,
-      ctx({ settings: () => on, connector: () => listening, reachable: async () => true, connectorGrants: () => ['Claude', 'Claude'] }),
-    );
-    expect(up.next).toBeNull();
-    expect(up.steps.find((s) => s.id === 'claude-ai')?.detail).toBe('Approved: Claude.');
-    // The cloud-host step is optional and does not hold the guide open.
-    expect(up.steps.find((s) => s.id === 'cloud-host')).toMatchObject({ optional: true, status: 'todo' });
-  });
-
-  it('agents: a check that throws reports todo with its message', async () => {
-    const guide = findSetupGuide('agents')!;
-    const out = await checkSetupGuide(
+    const otherAddress = await checkSetupGuide(
       guide,
       ctx({
-        settings: () => settings({ defaults: { agent: 'codex' } }),
-        agent: async () => {
-          throw new Error('codex timed out');
-        },
+        settings: () => on,
+        connector: () => listening,
+        reachable: async () => true,
+        connectorGrants: () => [
+          { clientName: 'Claude', resource: 'http://127.0.0.1:38480/mcp' },
+          { clientName: 'Old', resource: 'https://m-old.example.test/mcp' },
+        ],
       }),
     );
-    expect(out.steps[0]).toMatchObject({ status: 'done', detail: 'Default agent: codex.' });
-    expect(out.steps[1]).toMatchObject({ status: 'todo', detail: 'Check failed: codex timed out' });
+    expect(otherAddress.next).toBe('claude-ai');
+    const up = await checkSetupGuide(
+      guide,
+      ctx({ settings: () => on, connector: () => listening, reachable: async () => true, connectorGrants: () => [{ clientName: 'Claude', resource: `${url}/` }] }),
+    );
+    expect(up.next).toBeNull();
+    expect(up.steps.find((s) => s.id === 'claude-ai')?.detail).toBe(`Approved for ${url}: Claude.`);
+    expect(up.steps.find((s) => s.id === 'cloud-host')).toMatchObject({ optional: true, status: 'todo' });
+    expect(sameResource('HTTPS://M-abc.example.test/mcp/', url)).toBe(true);
+  });
+
+  it('agents: a stored choice finishes a step; signed out reads differently from not installed', async () => {
+    const guide = findSetupGuide('agents')!;
+    const implicit = await checkSetupGuide(guide, ctx({ agent: async () => ({ installed: true, authenticated: true }) }));
+    expect(implicit.steps.map((s) => [s.id, s.status])).toEqual([
+      ['default-agent', 'todo'],
+      ['agent-ready', 'done'],
+      ['permissions', 'todo'],
+      ['context', 'todo'],
+    ]);
+    const chosen = await checkSetupGuide(
+      guide,
+      ctx({ settings: () => settings({ defaults: { agent: 'claude', autonomy: 'full' } }), agent: async () => ({ installed: true, authenticated: false }) }),
+    );
+    expect(chosen.steps[0]).toMatchObject({ status: 'done', detail: 'Default agent: claude.' });
+    expect(chosen.steps[1]!.detail).toMatch(/installed but signed out/);
+    const missing = await checkSetupGuide(guide, ctx({ agent: async () => ({ installed: false, authenticated: false }) }));
+    expect(missing.steps[1]!.detail).toMatch(/not installed/);
+    expect(agentUnavailableMessage('codex', { installed: true, authenticated: false })).toBe('codex is installed but signed out');
+    expect(agentUnavailableMessage('codex', { installed: false, authenticated: false })).toBe('codex is not installed');
+    const timeout = await checkSetupGuide(guide, ctx({ agent: async () => Promise.reject(new Error('codex detect timed out after 8s')) }));
+    expect(timeout.steps[1]).toMatchObject({ status: 'todo', detail: 'Check failed: codex detect timed out after 8s' });
   });
 
   it('lists guides without an id and refuses an unknown one', async () => {

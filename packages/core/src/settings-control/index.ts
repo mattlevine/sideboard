@@ -13,7 +13,7 @@ import {
   type SettingSection,
   type SettingValue,
 } from './registry.js';
-import { pendingSettingsRequest, readSettingsAudit, type SettingsAuditEntry } from './requests.js';
+import { pendingSettingsRequest, readSettingsAudit, recoverSettingsRequests, type SettingsAuditEntry } from './requests.js';
 
 export * from './registry.js';
 export * from './requests.js';
@@ -27,6 +27,8 @@ export type SettingView = {
   value: SettingValue;
   shown: string;
   kind: string;
+  /** False: it changes only with another setting, so set_setting refuses it. */
+  writable: boolean;
   values?: readonly string[];
   range?: string;
   link: string;
@@ -48,6 +50,7 @@ export function isSettingSection(value: unknown): value is SettingSection {
 
 /** Every allowlisted setting (or one section) with its current value. Never a secret. */
 export function readSettingsView(opts: { section?: SettingSection; chatId?: string } = {}): SettingsReadView {
+  recoverSettingsRequests();
   const settings = loadAppSettings();
   const rows = SETTINGS_REGISTRY.filter((d) => !opts.section || d.section === opts.section).map((d) => {
     const value = d.read(settings);
@@ -59,6 +62,7 @@ export function readSettingsView(opts: { section?: SettingSection; chatId?: stri
       value,
       shown: formatSettingValue(d, value),
       kind: d.kind,
+      writable: d.writable,
       ...(d.values ? { values: d.values } : {}),
       ...(d.kind === 'number' ? { range: `${d.min}–${d.max}` } : {}),
       link: settingsPaneLink(d.pane),
@@ -74,7 +78,7 @@ export function readSettingsView(opts: { section?: SettingSection; chatId?: stri
           at: e.at,
           outcome: e.outcome,
           ...(e.note ? { note: e.note } : {}),
-          changes: e.changes.map((c) => `${c.key}: ${String(c.from)} → ${String(c.to)}`),
+          changes: e.changes.map((c) => `${c.key}: ${String(c.from)} → ${String(c.to)}${c.requested === false ? ' (follows)' : ''}`),
         }))
       : [],
   };

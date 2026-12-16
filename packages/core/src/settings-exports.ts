@@ -2,10 +2,10 @@
 export { recordPersonGitButton, recordPersonSend } from './store/person-send.js';
 export {
   isSettingsPane,
-  onSettingsApplied,
+  onSettingsOutcome,
   settingsPaneLink,
   SETTINGS_PANES,
   writeConnectorStatusSnapshot,
-  type SettingsAppliedEvent,
+  type SettingsOutcomeEvent,
   type SettingsPane,
 } from './settings-control/index.js';

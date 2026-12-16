@@ -134,11 +134,12 @@ export function isAskUserToolName(name: string | undefined | null): boolean {
 /**
  * `set_setting` raises the same card as ask_user: its result carries the
  * question (forPerson). Only a result with questions counts, so a refused call
- * never marks the chat as waiting.
+ * never marks the chat as waiting. Names as each harness shows them: Claude
+ * `mcp__sideboard__set_setting`, OpenCode `sideboard_set_setting`, bare.
  */
 export function isSettingsCardToolName(name: string | undefined | null): boolean {
   if (!name) return false;
-  return /^set_setting$/i.test(name.replace(/^mcp__sideboard(?:_rpc)?__/i, ''));
+  return /^set_setting$/i.test(name.replace(/^(?:mcp__sideboard(?:_rpc)?__|sideboard_)/i, ''));
 }
 
 export type ToolPartLike = {
@@ -160,7 +161,7 @@ export function lastTopLevelToolIsAskUser(
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]!;
     if (part.type === 'tool' && !part.parentId) {
-      return isAskUserToolName(part.name);
+      return isQuestionCardPart(part);
     }
   }
   return false;
@@ -186,6 +187,16 @@ function questionsFromToolPart(part: ToolPartLike): PlanQuestion[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * A top-level tool part that leaves a question card for the person: ask_user,
+ * or a set_setting whose result carries its card.
+ */
+export function isQuestionCardPart(part: ToolPartLike): boolean {
+  if (part.type !== 'tool' || part.parentId) return false;
+  if (isAskUserToolName(part.name)) return true;
+  return isSettingsCardToolName(part.name) && questionsFromToolResult(part).length > 0;
 }
 
 /** Newest top-level ask-user tool with parseable questions. Nested calls do not count. */

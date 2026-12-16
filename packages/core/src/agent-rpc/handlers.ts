@@ -16,12 +16,6 @@ import { resolveFileRefContent } from '../util/file-ref-node.js';
 import { handlePermissionAsk } from './permission-handler.js';
 import { createWorkspaceInCloud } from '../cloud/cloud-create.js';
 import {
-  getSettingsForAgent,
-  requestSettingChangeForAgent,
-  setupGuideForAgent,
-} from '../settings-control/agent-api.js';
-import { readThread } from '../store/thread-store.js';
-import {
   holdElapsedJobResult,
   holdElapsedTurnResult,
   holdUntilDone,
@@ -289,16 +283,5 @@ export function createAgentRpcDispatcher(): Record<string, AgentRpcHandler> {
     'permission.ask': handlePermissionAsk,
     // §9.4: the Lead's create_workspace host:"cloud"; the desktop's cloud client does it, behind the preview switch.
     'cloud.createWorkspace': (params) => createWorkspaceInCloud(params),
-    // The Lead's settings and setup guides (docs/system/safety.md "Settings the Lead changes").
-    // Same logic as the orchestration MCP tools; the person's answer on the card is what applies a change.
-    'settings.get': async (params, ctx) => getSettingsForAgent(asRecord(params), ctx.threadId ?? undefined),
-    'settings.request': async (params, ctx) => {
-      const chatId = ctx.threadId ?? undefined;
-      return requestSettingChangeForAgent(asRecord(params), {
-        chatId,
-        title: chatId ? readThread(chatId)?.title : undefined,
-      });
-    },
-    'guides.check': (params) => setupGuideForAgent(asRecord(params)),
   };
 }
