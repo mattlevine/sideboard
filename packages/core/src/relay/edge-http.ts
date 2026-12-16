@@ -75,7 +75,10 @@ const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 function cloudHostAuth(cloud: RelayCloudStore | null, deviceId: string, hostSecret: string): { ok: true; accountId: string } | { ok: false; message: string } {
   if (!cloud) return { ok: false, message: 'This relay does not offer assistant addresses to cloud hosts.' };
   const accountId = cloud.hostSecretAccount(deviceId, hostSecret);
-  return accountId ? { ok: true, accountId } : { ok: false, message: 'cloud host not recognized' };
+  if (!accountId) return { ok: false, message: 'cloud host not recognized' };
+  // A valid Lock ends the assistant address at once, even if `cloud_forget` never finished. Hold does not.
+  if (cloud.lockApplies(deviceId)) return { ok: false, message: 'this cloud host is locked' };
+  return { ok: true, accountId };
 }
 
 /** The `/mcp-edge/*` handler. Build it once per relay: it holds the per-Mac TXT rate limits. */

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { bootstrapKeyPair, generateOwnerSecret, generateSigningKeyPair } from '../cloud/keys.js';
+import { signLogEntry, signOwnerBound } from '../cloud/revocation-log.js';
 import { hostInZone, verifyEdgeCredential } from '../edge/protocol.js';
 import { RelayAccountStore } from './accounts.js';
 import { RelayCloudStore } from './cloud-store.js';
@@ -42,15 +43,17 @@ async function stack() {
   const account = accounts.signIn({ issuer: 'github', subject: 'u1', email: 'a@example.test', emailVerified: true });
   const mac = { accountToken: account.credential, deviceId: 'mac-1', deviceLabel: 'Studio', hostSecret: 'secret-1' };
   expect(accounts.authorizeHost(mac)).toMatchObject({ ok: true });
-  const enrolled = cloud.enroll(account.credential, 'My cloud', bootstrapKeyPair(generateOwnerSecret()).publicKey);
+  const ownerSecret = generateOwnerSecret();
+  const identity = generateSigningKeyPair();
+  const enrolled = cloud.enroll(account.credential, 'My cloud', bootstrapKeyPair(ownerSecret).publicKey);
   if (!enrolled.ok) throw new Error(enrolled.message);
   const host = { deviceId: enrolled.deviceId, hostSecret: 'h'.repeat(43) };
-  expect(cloud.register({ ...host, identityKey: generateSigningKeyPair().publicKey, enrollToken: enrolled.enrollToken })).toMatchObject({ ok: true });
+  expect(cloud.register({ ...host, identityKey: identity.publicKey, enrollToken: enrolled.enrollToken })).toMatchObject({ ok: true });
   const session = (body: object) => fetch(`${base}/mcp-edge/session`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
   const txt = (method: 'PUT' | 'DELETE', credential: string, value?: string) =>
     fetch(`${base}/mcp-edge/acme-txt`, { method, headers: { authorization: `Bearer ${credential}` }, body: value ? JSON.stringify({ value }) : undefined });
   const mcpHostRows = () => (accounts as unknown as { db: { prepare(q: string): { all(): unknown[] } } }).db.prepare('SELECT device_id FROM mcp_hosts').all();
-  return { accounts, cloud, mac, host, session, txt, records, mcpHostRows };
+  return { accounts, cloud, mac, host, session, txt, records, mcpHostRows, ownerSecret, identity };
 }
 
 const DIGEST = 'Wq9H0w7d7mJ8w1mY8x0b4m6m2O2kq0rVwR9W1gQ8cHk';
@@ -103,6 +106,33 @@ describe('relay: a cloud host’s own assistant address (S3b)', () => {
     expect(s.cloud.register({ ...next, identityKey: generateSigningKeyPair().publicKey, enrollToken: again.enrollToken })).toMatchObject({ ok: true });
     const after = (await (await s.session(next)).json()) as EdgeSessionResponse;
     expect(after.host).not.toBe(before.host);
+  });
+
+  it('(s3b check 3, relay half) a valid Lock in the relay’s log stops edge credentials at once, before any forget; hold does not', async () => {
+    const s = await stack();
+    // Hold (no device online, nothing locked): the host still gets its address.
+    expect((await s.session(s.host)).status).toBe(200);
+    const owner = generateSigningKeyPair();
+    const bound = signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret: s.ownerSecret, host: s.identity.publicKey, counter: 1, time: 1 });
+    expect(s.cloud.appendLog(s.host.deviceId, [bound])?.accepted).toEqual([bound.id]);
+    expect((await s.session(s.host)).status).toBe(200);
+    const lock = signLogEntry(owner.secretKey, { host: s.identity.publicKey, counter: 2, kind: 'lock', target: {}, time: 2 });
+    expect(s.cloud.appendLog(s.host.deviceId, [lock])?.accepted).toEqual([lock.id]);
+    // The device is still there (cloud_forget never ran), and the relay no longer vouches for its address.
+    expect(s.cloud.device(s.host.deviceId)).not.toBeNull();
+    const refused = await s.session(s.host);
+    expect(refused.status).toBe(401);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/locked/);
+  });
+
+  it('revoking the account deletes the cloud host’s mcp_hosts row in the same transaction', async () => {
+    const s = await stack();
+    await s.session(s.host);
+    await s.session(s.mac);
+    expect(s.mcpHostRows()).toHaveLength(2);
+    const accountId = s.cloud.device(s.host.deviceId)!.accountId;
+    s.accounts.revokeAccount(accountId);
+    expect(s.mcpHostRows()).toEqual([]);
   });
 
   it('a relay without a cloud store refuses cloud devices and still serves Macs', async () => {

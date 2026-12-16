@@ -239,6 +239,8 @@ export class RelayAccountStore {
       // Cloud hosts belong to the account too: their sign-in, enrollments and the relay's copies (relay/cloud-store.ts).
       const has = (t: string) => this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
       if (has('cloud_devices')) {
+        // S3b: a cloud host's assistant address goes with it, in this transaction.
+        this.db.prepare('DELETE FROM mcp_hosts WHERE device_id IN (SELECT device_id FROM cloud_devices WHERE account_id = ?)').run(id);
         for (const t of ['cloud_log', 'cloud_ledger']) this.db.prepare(`DELETE FROM ${t} WHERE device_id IN (SELECT device_id FROM cloud_devices WHERE account_id = ?)`).run(id);
         this.db.prepare('DELETE FROM cloud_devices WHERE account_id = ?').run(id);
         this.db.prepare('DELETE FROM cloud_enrollments WHERE account_id = ?').run(id);

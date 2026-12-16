@@ -240,6 +240,12 @@ export class RelayCloudStore {
     }
   }
 
+  /** S3b (§17.1): a valid `lock` in the relay's computed state for this device (the relay stops vouching, even before `cloud_forget`). */
+  lockApplies(deviceId: string): boolean {
+    const device = this.device(deviceId);
+    return device ? this.state(device).lockIds.length > 0 : false;
+  }
+
   /** S3b (§17.1): the account of a cloud device whose host secret this is, or null. Verifies only. */
   hostSecretAccount(deviceId: string, hostSecret: string): string | null {
     const row = this.db.prepare('SELECT account_id, host_secret_hash FROM cloud_devices WHERE device_id = ?').get(deviceId.trim()) as { account_id: string; host_secret_hash: string } | undefined;
