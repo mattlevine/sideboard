@@ -273,6 +273,18 @@ describe('htmlFragmentsToMarkdown', () => {
     const darkOnly = pic.replace(/\s*<source media="\(prefers-color-scheme: light\)"[^>]*>/, '');
     expect(htmlFragmentsToMarkdown(darkOnly, 'light')).toBe('![Badge](https://img.example/badge.png)');
   });
+
+  it('reads each <source> on its own when srcset comes before media', () => {
+    const pic = [
+      '<picture>',
+      '  <source srcset="https://img.example/a-light.png" media="(prefers-color-scheme: light)">',
+      '  <source srcset="https://img.example/a-dark.png" media="(prefers-color-scheme: dark)">',
+      '  <img src="https://img.example/a.png" alt="A">',
+      '</picture>',
+    ].join('\n');
+    expect(htmlFragmentsToMarkdown(pic, 'light')).toBe('![A](https://img.example/a-light.png)');
+    expect(htmlFragmentsToMarkdown(pic, 'dark')).toBe('![A](https://img.example/a-dark.png)');
+  });
 });
 
 describe('preparePrCommentBody', () => {

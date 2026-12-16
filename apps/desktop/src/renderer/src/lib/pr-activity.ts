@@ -306,19 +306,27 @@ export function unwrapIndentedHtml(text: string): string {
   return out.join('\n');
 }
 
-/** A `<picture>` source for the active theme, then the other scheme, then `<img src>`. */
+/** A `<picture>` source for the active theme, then `<img src>`, then the other scheme. */
 function pickPictureSrc(
   pictureHtml: string,
   theme: 'light' | 'dark',
 ): { src: string; alt: string } {
-  const source = (scheme: string) =>
-    pictureHtml.match(
-      new RegExp(`prefers-color-scheme:\\s*${scheme}[\\s\\S]{0,120}?srcset=["']([^"']+)`, 'i'),
-    )?.[1];
-  const other = theme === 'dark' ? 'light' : 'dark';
+  // Each <source> on its own, so attribute order (srcset before media) never
+  // lets one source's media match the next one's srcset.
+  const sources = [...pictureHtml.matchAll(/<source\b[^>]*>/gi)].map((m) => ({
+    media: htmlAttr(m[0], 'media') ?? '',
+    srcset: htmlAttr(m[0], 'srcset'),
+  }));
+  const forScheme = (scheme: 'light' | 'dark') =>
+    sources.find((s) => new RegExp(`prefers-color-scheme:\\s*${scheme}\\b`, 'i').test(s.media))?.srcset;
   const img = pictureHtml.match(/<img\b([^>]*)>/i)?.[0] ?? '';
+  const other = theme === 'dark' ? 'light' : 'dark';
   return {
-    src: firstSrcsetUrl(source(theme)) ?? htmlAttr(img, 'src') ?? firstSrcsetUrl(source(other)) ?? '',
+    src:
+      firstSrcsetUrl(forScheme(theme)) ??
+      htmlAttr(img, 'src') ??
+      firstSrcsetUrl(forScheme(other)) ??
+      '',
     alt: htmlAttr(img, 'alt') ?? '',
   };
 }

@@ -14,9 +14,11 @@
  *   state rule) draws. Without one, it is tested on every surface text sits
  *   on: canvas (--bg), cards and sidebars (--bg-elevated), and each neutral
  *   hover / selected / active row fill found in the CSS, laid over both.
- * - A translucent fill is laid over canvas and card.
+ * - A translucent fill is laid over every surface above (canvas, card, rows).
  * - Code and diff text (`.tool-diff*`, `.hljs*`, `tok-*`, PR page diffs) is
  *   also tested on every diff-line fill (add, delete, strong, selected).
+ * - Control boundaries: the fill of a switch track, checkbox, or radio needs
+ *   3:1 on canvas and card (WCAG non-text contrast).
  * - Graphics: inset stripes (`box-shadow: inset … var(--x)`), opaque
  *   `background` on glyph selectors (gutters, dots, bars), and `stroke`/`fill`.
  * - Exempt: disabled controls, the Appearance tiles (an illustration), brand
@@ -226,6 +228,8 @@ function rendererRules() {
 const EXEMPT = /switch-knob|::before|::after|run-hero|:disabled|\[disabled\]|\.is-disabled|theme-swatch|picker-logo|brand-mark|workspace-glyph|::selection|::-webkit-scrollbar|::placeholder/;
 const GLYPH =
   /(?:^|\s)(?:svg|path)\b|[\s>+~.#-](?:icon|glyph|spinner|chevron|caret|dot|knob|ring|tick|bar|gutter|stripe|mark|cube|logo|bolt|arrow|indicator|meter-fill|bar-fill|kbd-key)(?:[\s.:#[)-]|$)/i;
+// A control whose fill is its boundary: switch tracks, checkboxes, radios (not knobs or labels).
+const CONTROL = /(?:^|[\s.])[\w-]*(?:switch|checkbox|radio)(?![\w-])(?![^ ]*(?:knob|label|row|hint))/;
 const STATE = /:hover|\.active\b|\.selected\b|\.is-active\b|\.is-selected\b|\.is-current\b|\[aria-selected|\[aria-current/;
 const CODE = /tool-diff|\.hljs|tok-|diff-line|\.md pre|code-view/;
 const DIFF_FILL = /tool-diff-line|hljs-addition|hljs-deletion/;
@@ -327,11 +331,13 @@ export function contrastResults(parsed = parseThemeCss(), rules = rendererRules(
         rows.push({ theme, file: r.file, selector: r.selector, prop, fg: fgValue, surface, ratio, min, ok: ratio >= min - 1e-9 });
       }
     };
-    const fillsOver = (fill) => {
+    const fillsOver = (fill, under = surfaces) => {
       const c = ev(fill);
       if (!c || c[3] === 0) return null;
       if (c[3] >= 1) return [[fill, c]];
-      return bases.map(([n, b]) => [`${fill} on ${n}`, composite(c, b)]);
+      // A tint (a pill, a chip) shows whatever is under it: canvas, card, or a
+      // hover / selected / active row (the terminal panels for --term-* chips).
+      return under.map(([n, b]) => [`${fill} on ${n}`, composite(c, b)]);
     };
 
     for (const r of rules) {
@@ -349,7 +355,7 @@ export function contrastResults(parsed = parseThemeCss(), rules = rendererRules(
         if (fg && fg[3] > 0) {
           fg[3] *= opacity;
           const fill = own ?? siblings.map((s) => fillOf(s.decls)).find(Boolean);
-          let list = fill ? fillsOver(fill) : null;
+          let list = fill ? fillsOver(fill, /var\(--term-/.test(colorValue) ? termSurfaces : surfaces) : null;
           if (glyph && fill) list = null; // a bar or dot with a fill draws no text
           if (!list && glyph && fill) {
             // nothing to test: handled as a graphic below
@@ -377,6 +383,12 @@ export function contrastResults(parsed = parseThemeCss(), rules = rendererRules(
       if (stripe) {
         const c = ev(stripe);
         if (c && c[3] >= 1) push(r, 'box-shadow inset', stripe, c, surfaces, GRAPHIC);
+      }
+      // Control boundaries (WCAG 1.4.11): a switch track, checkbox, or radio is
+      // seen only by its fill, so that fill needs 3:1 on the surface it sits on.
+      if (own && CONTROL.test(r.selector)) {
+        const c = ev(own);
+        if (c && c[3] >= 1) push(r, 'background (control)', own, c, bases, GRAPHIC);
       }
       // Structural neutrals (tracks, toolbars, hover fills) are not marks.
       if (glyph && own && !/^var\(--(?:bg|bg-[a-z]+|border[a-z-]*|wash-\d|text|muted-dim|code-bg)\)$|^color-mix\(in srgb, var\(--(?:text|bg)/.test(own)) {

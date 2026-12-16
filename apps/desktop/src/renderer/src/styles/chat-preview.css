@@ -67,7 +67,7 @@
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--blocked) 12%, transparent);
-  color: var(--blocked);
+  color: var(--blocked-text);
   font-size: var(--text-sm);
 }
 
@@ -83,7 +83,7 @@
 .chat-preview-ask-header {
   display: block;
   margin-bottom: 2px;
-  color: var(--blocked);
+  color: var(--blocked-text);
   font-size: var(--text-xs);
   font-weight: 600;
 }

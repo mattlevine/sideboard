@@ -974,7 +974,7 @@ body.resizing-panels webview {
 }
 
 .schema-badge.published {
-  color: var(--ok);
+  color: var(--pr-approved-strong);
   border-color: color-mix(in srgb, var(--ok) 35%, transparent);
   background: color-mix(in srgb, var(--ok) 8%, transparent);
 }
@@ -990,7 +990,7 @@ body.resizing-panels webview {
 
 .schema-error,
 .schema-error-panel {
-  color: var(--err);
+  color: var(--err-strong);
   font-size: var(--text-md);
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--err) 35%, transparent);
@@ -1044,7 +1044,7 @@ body.resizing-panels webview {
 .schema-rte-btn.active {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-strong);
 }
 
 .schema-rte-btn:disabled {
@@ -1432,7 +1432,7 @@ body.resizing-panels webview {
 
 .schema-mode-btn.active {
   border-color: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-strong);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
@@ -1514,7 +1514,7 @@ body.resizing-panels webview {
   border-radius: var(--radius-md);
   text-align: center;
   font-size: var(--text-sm);
-  color: var(--accent);
+  color: var(--accent-strong);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   pointer-events: none;
 }
@@ -1620,7 +1620,7 @@ body.resizing-panels webview {
 .schema-md-toolbar button.active {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-strong);
 }
 
 .schema-md-input {
@@ -5386,7 +5386,7 @@ button.chat-preview-title.is-button:hover {
   font-size: var(--text-sm);
   line-height: 1.4;
   font-weight: 500;
-  color: var(--blocked);
+  color: var(--blocked-text);
   overflow-wrap: anywhere;
 }
 
@@ -7334,7 +7334,7 @@ button.chat-earlier-toggle:hover {
 
 .plan-questions-chat-brief-label {
   flex-shrink: 0;
-  color: var(--blocked);
+  color: var(--blocked-text);
   font-weight: 500;
 }
 
@@ -8697,7 +8697,7 @@ button.chat-earlier-toggle:hover {
 .pr-link.merged .pr-pill {
   background: color-mix(in srgb, var(--pr-merged) 14%, transparent);
   border-color: color-mix(in srgb, var(--pr-merged) 45%, transparent);
-  color: var(--pr-merged);
+  color: var(--pr-merged-strong);
 }
 
 .pr-link.merged .pr-status {
@@ -8707,7 +8707,7 @@ button.chat-earlier-toggle:hover {
 .pr-link.queued .pr-pill {
   background: color-mix(in srgb, var(--pr-queued) 14%, transparent);
   border-color: color-mix(in srgb, var(--pr-queued) 45%, transparent);
-  color: var(--pr-queued);
+  color: var(--pr-queued-strong);
 }
 
 .pr-link.queued .pr-status {
@@ -8717,7 +8717,7 @@ button.chat-earlier-toggle:hover {
 .pr-link.closed .pr-pill {
   background: color-mix(in srgb, var(--pr-closed) 12%, transparent);
   border-color: color-mix(in srgb, var(--pr-closed) 40%, transparent);
-  color: var(--pr-closed);
+  color: var(--pr-closed-strong);
 }
 
 .pr-link.closed .pr-status {
@@ -8731,7 +8731,7 @@ button.chat-earlier-toggle:hover {
 .pr-link.conflicts .pr-pill {
   background: color-mix(in srgb, var(--pr-conflict) 12%, transparent);
   border-color: color-mix(in srgb, var(--pr-conflict) 50%, transparent);
-  color: var(--pr-conflict);
+  color: var(--pr-conflict-strong);
 }
 
 .pr-link.conflicts .pr-status {
@@ -8756,7 +8756,7 @@ button.chat-earlier-toggle:hover {
 .pr-link.approved .pr-pill {
   background: color-mix(in srgb, var(--pr-approved) 10%, transparent);
   border-color: color-mix(in srgb, var(--pr-approved) 35%, transparent);
-  color: var(--pr-approved);
+  color: var(--pr-approved-strong);
 }
 
 .pr-link.approved .pr-status {
@@ -8766,7 +8766,7 @@ button.chat-earlier-toggle:hover {
 .pr-link.rejected .pr-pill {
   background: color-mix(in srgb, var(--pr-conflict) 12%, transparent);
   border-color: color-mix(in srgb, var(--pr-conflict) 45%, transparent);
-  color: var(--pr-conflict);
+  color: var(--pr-conflict-strong);
 }
 
 .pr-link.rejected .pr-status {
@@ -11790,7 +11790,7 @@ body:has(.update-banner) .team-toast-stack {
   line-height: 1.25;
   padding: 1px 6px;
   border-radius: var(--radius-pill);
-  color: var(--blocked);
+  color: var(--blocked-text);
   border: 1px solid color-mix(in srgb, var(--blocked) 35%, var(--border));
   background: color-mix(in srgb, var(--blocked) 12%, var(--bg));
 }
@@ -11979,7 +11979,7 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .org-rollup.is-blocked {
-  color: var(--blocked);
+  color: var(--blocked-text);
   border-color: color-mix(in srgb, var(--blocked) 35%, var(--border));
   background: color-mix(in srgb, var(--blocked) 12%, var(--bg));
 }
@@ -12014,7 +12014,7 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .board-meta-needs_input {
-  color: var(--blocked);
+  color: var(--blocked-text);
 }
 
 .board-meta-failed {
@@ -12170,7 +12170,7 @@ body:has(.update-banner) .team-toast-stack {
 .board-badge.is-merged {
   border-color: color-mix(in srgb, var(--pr-merged) 55%, transparent);
   background: color-mix(in srgb, var(--pr-merged) 12%, transparent);
-  color: var(--pr-merged);
+  color: var(--pr-merged-strong);
 }
 
 /* Left sidebar only: a PR closed without merging. Muted, a faint red edge so it
@@ -12826,7 +12826,7 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .needs-you-kind {
-  color: var(--blocked);
+  color: var(--blocked-text);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -13237,7 +13237,7 @@ body:has(.update-banner) .team-toast-stack {
 }
 
 .board-card-status-word.is-needs_input {
-  color: var(--blocked);
+  color: var(--blocked-text);
 }
 
 .board-card-status-word.is-failed {
@@ -14512,7 +14512,7 @@ body:has(.update-banner) .team-toast-stack {
   padding: 8px 10px;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--err) 12%, transparent);
-  color: var(--err);
+  color: var(--err-strong);
   font-size: var(--text-sm);
 }
 
@@ -14994,7 +14994,7 @@ body:has(.update-banner) .team-toast-stack {
   margin-top: 2px;
   border: none;
   border-radius: var(--radius-pill);
-  background: var(--border);
+  background: var(--control-off);
   cursor: pointer;
   padding: 0;
   transition: background 0.15s ease;
@@ -15446,7 +15446,7 @@ body:has(.update-banner) .team-toast-stack {
   margin: 0 10px 8px 24px;
   font-size: var(--text-xs);
   line-height: 1.35;
-  color: var(--blocked);
+  color: var(--blocked-text);
 }
 
 .orgc-card.is-error .orgc-reason,

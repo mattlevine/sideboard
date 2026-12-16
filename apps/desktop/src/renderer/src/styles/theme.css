@@ -32,6 +32,8 @@
   --border: #2e2e32;
   --border-subtle: #262626;
   --border-strong: #3a3a3c;
+  /* An off switch track: a control boundary, 3:1 on cards. */
+  --control-off: #727277;
   --text: #ededed;
   --text-secondary: #c6c6c6;
   --muted: #9b9b9b;
@@ -42,6 +44,8 @@
   /* Primary button on hover: one step brighter than --accent-dim, white still AA. */
   --accent-hover: #1270b3;
   --accent-soft: #094771;
+  /* Accent text on an accent tint (active toggles, drop hints). */
+  --accent-strong: #8cc4ff;
   /* Text and glyphs on --accent / --accent-dim fills (primary buttons, switches). */
   --on-accent: #ffffff;
   /* Chat markdown: link text and the code-span fill (.md and .md-inline). */
@@ -55,6 +59,9 @@
   --warn: #cca700;
   --blocked: #f5a524;
   --err: #f87171;
+  /* Text on a tint of its own hue: error notes, needs-input notes. */
+  --err-strong: #ffa3a3;
+  --blocked-text: var(--blocked);
   /* Caffeinate “awake”: the menu-bar tray's yellow, and the ink on it. */
   --awake: #ffc428;
   --awake-ink: #1a1208;
@@ -195,6 +202,7 @@
     --border: #dfdfe3;
     --border-subtle: #eaeaed;
     --border-strong: #c9c9cf;
+    --control-off: #86868c;
     --text: #1d1d1f;
     --text-secondary: #3c3c43;
     --muted: #5e5e65;
@@ -204,6 +212,7 @@
     --accent-dim: #0860ca;
     --accent-hover: #0757b8;
     --accent-soft: #d6e8fc;
+    --accent-strong: #0550ae;
     --on-accent: #ffffff;
     --link: #0a5cc2;
     --code-bg: #f2f2f4;
@@ -213,8 +222,11 @@
 
     --ok: #16702f;
     --warn: #7b5700;
-    --blocked: #9f4706;
+    --blocked: #b37000;
     --err: #bf1e2b;
+    --err-strong: #a3121e;
+    /* Needs input: --blocked is the amber stripe and glyph (3:1); text takes the deeper ink. */
+    --blocked-text: #7a5000;
     --awake: #f5b400;
     --awake-ink: #1a1208;
     /* Yellow alone disappears on white: a deep gold for the glyph. */
@@ -271,7 +283,7 @@
     --term-rule: #ece7e1;
     --term-menu-bg: #ffffff;
     --term-menu-border: #e3ddd5;
-    --term-accent: #7a5b39;
+    --term-accent: #74552f;
     --term-selection: #e6dfd5;
     /* GitHub's light terminal palette: every color reads on a light page. */
     --ansi-black: #24292f;
