@@ -17,7 +17,11 @@ import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprite
 import { rekeyHandler } from '../testing/sprites-guest.js';
 import { canary, startCloudStack, type CloudStack } from '../testing/cloud-stack.js';
 import { startGatewayRoute } from '../workspace/gateway-route.js';
-import { connectorsFor, connectorLaunchEnv } from './connectors.js';
+import { connectorItemId, connectorsFor, connectorLaunchEnv } from './connectors.js';
+import { connectSpritesKeys } from '../cli/sprites-connectors.js';
+import { revokeSecret } from '../client/client-flows.js';
+import { MemoryClientStore } from '../client/client-state.js';
+import { generateSigningKeyPair } from '../keys.js';
 import { projectLabel, stackLabel } from './naming.js';
 import { parseSpritesEnv } from './serve-sprites.js';
 import { mintOrgToken, SpritesHttp } from './sprites-http.js';
@@ -93,6 +97,95 @@ describe('the Mac’s approval on Sprites (SP-d)', () => {
     expect(server.fake.connections.get(conn!.id)!.credential).toBe(second);
     expect(server.fake.connections.size).toBe(1);
     expect(JSON.stringify(s.host.store.vault())).not.toContain(second);
+  });
+});
+
+describe('connector keys after the second review (#621)', () => {
+  let stack: CloudStack | null = null;
+  let agent: MacCloudAgent | null = null;
+  afterEach(async () => {
+    agent?.stop();
+    agent = null;
+    await stack?.close();
+    stack = null;
+  });
+
+  /** An approved Sprites stack whose Anthropic key went to a connector, with the host listing it as its env would make it. */
+  async function approved() {
+    const server = await startFakeSprites();
+    cleanup.push(() => server.close());
+    sprites(server);
+    const dir = mkdtempSync(join(tmpdir(), 'sbsp-connector-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    writeStackConfig(defaultStackConfig({ name: STACK, release: '0.9.1', org: 'personal', spritesOrg: ORG }), dir);
+    // A deployed stack: the Mac's Lock acts on it.
+    updateMacCloudState((st) => ({ ...st, stack: { sprites: { template: 'sbsp-ws-tpl-0-9-1' } } }), dir);
+    const value = canary();
+    saveEnvironmentPatch({ ANTHROPIC_API_KEY: value });
+    stack = await startCloudStack();
+    const s = stack;
+    updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), dir);
+    agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir, spritesMac: macDeps(server), rowsPollMs: 200 });
+    await agent.start();
+    const id = agent.candidates().find((c) => c.key === 'ANTHROPIC_API_KEY')!.id;
+    expect((await agent.approve([id])).ok).toBe(true);
+    const [conn] = [...server.fake.connections.values()];
+    s.host.connectorItems = [{ id: connectorItemId(conn!.id), name: 'ANTHROPIC_API_KEY', project: '' }]; // as startSpritesPool sets it from the deploy's env
+    return { server, dir, s, agent, conn: conn!, item: connectorItemId(conn!.id) };
+  }
+
+  it('the desktop lists a connector key and revokes it on its own: the connection is deleted, the record dropped, the host withholds it', async () => {
+    const { server, dir, s, agent: a, item, conn } = await approved();
+    expect(a.cloudSecrets().map((r) => r.id)).toContain(item);
+    await a.revoke(item, 1);
+    expect(server.fake.connections.has(conn.id)).toBe(false);
+    expect(JSON.stringify(readMacCloudState(dir).stack?.sprites)).not.toContain(conn.id);
+    expect(s.host.state.revoked).toContain(`${item}@1`);
+    expect(a.cloudSecrets().map((r) => r.id)).not.toContain(item);
+  });
+
+  it('the phone lists the connector key on the host and revokes it; the Mac deletes the connection', async () => {
+    const { server, s, agent: a, item, conn } = await approved();
+    const phoneKey = generateSigningKeyPair();
+    const enrolled = await a.enrollPhone(phoneKey.publicKey, 'Phone');
+    const phone = s.client({ store: new MemoryClientStore({ device: phoneKey, pinnedHostKey: enrolled.hostKey }), credentials: { sessionTokens: [s.phoneSession] } });
+    await phone.connect();
+    await phone.openSession();
+    const listed = ((await phone.request({ type: 'status' }, ['status'])).secrets as { id: string; kind: string }[]).find((x) => x.id === item);
+    expect(listed).toMatchObject({ kind: 'connector' });
+    await revokeSecret(phone, item, 1);
+    for (let i = 0; i < 100 && server.fake.connections.has(conn.id); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(server.fake.connections.has(conn.id)).toBe(false);
+    expect(((await phone.request({ type: 'status' }, ['status'])).secrets as { id: string }[]).some((x) => x.id === item)).toBe(false);
+    phone.close();
+  }, 20_000);
+
+  it('Lock is final for connectors: after it, a key edit and a sync create nothing, and an approval is refused', async () => {
+    const { server, agent: a } = await approved();
+    await a.lockMyCloud();
+    expect(server.fake.connections.size).toBe(0);
+    saveEnvironmentPatch({ ANTHROPIC_API_KEY: canary() });
+    await a.syncSecrets();
+    expect(server.fake.connections.size).toBe(0);
+    await expect(connectSpritesKeys(a.cloudDir, macDeps(server), [{ project: '', key: 'ANTHROPIC_API_KEY', value: canary(), revision: 'r9' }])).rejects.toThrow(/locked/);
+    expect(server.fake.connections.size).toBe(0);
+  });
+
+  it('a sync only rotates a live connector: one deleted elsewhere is not re-created by a key edit (that takes an approval)', async () => {
+    const { server, agent: a, conn } = await approved();
+    await new SpritesHttp(server.fake.orgToken(), server.url).deleteConnection(conn.id); // gone in the dashboard, or revoked elsewhere
+    saveEnvironmentPatch({ ANTHROPIC_API_KEY: canary() });
+    await a.syncSecrets();
+    expect(server.fake.connections.size).toBe(0);
+  });
+
+  it('“Also in my cloud” routes a connector key to Sprites, as approval does', async () => {
+    const { server, s, agent: a } = await approved();
+    saveEnvironmentPatch({ OPENAI_API_KEY: canary() });
+    const id = a.candidates().find((c) => c.key === 'OPENAI_API_KEY')!.id;
+    await a.addToCloud([id]);
+    expect([...server.fake.connections.values()].map((c) => c.accessPolicy.spriteLabels)).toEqual([[stackLabel(STACK)], [stackLabel(STACK)]]);
+    expect(s.host.store.vault().items.map((i) => i.name)).not.toContain('OPENAI_API_KEY');
   });
 });
 

@@ -3283,3 +3283,14 @@ Each fix has a production-path test that fails without it.
   - Through `deploy`, and the host's own parser and pool code: a `/repo/a` workspace forks its project's template and reaches its project's key and the stack's. A `/repo/b` workspace reaches only the stack's.
   - Mutation-checked: pushing every key, or minting the fork token without the project templates, fails them.
 - **Not built:** the desktop does not run `deploy` itself after an approval, so the person runs `sideboard cloud deploy --workspaces`. Until then, that project's launches carry neither the key nor the connector's address.
+- **Second review (#621).**
+  - **One key, revoked on its own, from either device.** A connector key is a cloud secret with the item id `sprites:<connection id>`, version 1. A re-approved key is a new connection, so an old revoke never hides it.
+    - The desktop lists recorded connectors in `cloudSecrets()`. The host lists them in `status` from its env (key names and projects only), so the phone sees them too.
+    - Either device signs `revoke-secret`. The host withholds that connector from every launch at once.
+    - The Mac deletes the connection with a short-lived org token (`DELETE …/connections/{id}`) and drops the record: at once when the desktop revokes, or, for a phone's revoke, when its poll syncs the log.
+  - **Lock is final for connectors.**
+    - The Mac's Lock deletes the stack's connectors and drops their records.
+    - `connectSpritesKeys` refuses once the stack is locked, until a deploy clears the mark.
+    - The sync path only rotates (`PUT`) a connector that is still live, and never creates one. Creating a connector takes an approval.
+  - **"Also in my cloud"** routes connector keys to Sprites the same way approval does.
+  - Each is tested through the agent and a real phone client against the cloud stack and the fake platform, and mutation-checked.

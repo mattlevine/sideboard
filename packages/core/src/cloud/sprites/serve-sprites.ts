@@ -5,7 +5,7 @@ import type { HostWorkspaces } from '../host/host-workspaces.js';
 import { PublicRoute, PUBLIC_ROUTE_PATH } from '../host/public-route.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
 import { ChangeWatcher } from './changefeed.js';
-import { applyConnectors, connectorLaunchEnv, connectorsFor, type ConnectorKind, type ProjectConnector } from './connectors.js';
+import { applyConnectors, connectorItemId, connectorLaunchEnv, connectorsFor, type ConnectorKind, type ProjectConnector } from './connectors.js';
 import { assertStackName, templateName } from './naming.js';
 import { pinHooks } from './pin-hooks.js';
 import type { SpritesApi } from './sprites-api.js';
@@ -51,7 +51,9 @@ export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
   const connectors: Record<string, ProjectConnector[]> = {};
   for (const [project, list] of Object.entries((v.connectors ?? {}) as Record<string, unknown>)) {
     if (!Array.isArray(list)) continue;
-    connectors[project] = list.filter((c): c is ProjectConnector => !!c && typeof c === 'object' && ['anthropic', 'openai'].includes((c as { kind?: string }).kind as ConnectorKind) && /^[A-Za-z0-9_-]{1,64}$/.test(String((c as { id?: string }).id)));
+    connectors[project] = list
+      .filter((c): c is ProjectConnector => !!c && typeof c === 'object' && ['anthropic', 'openai'].includes((c as { kind?: string }).kind as ConnectorKind) && /^[A-Za-z0-9_-]{1,64}$/.test(String((c as { id?: string }).id)))
+      .map((c) => ({ kind: c.kind, id: c.id, ...(typeof c.key === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(c.key) ? { key: c.key } : {}) }));
   }
   // project → its labeled template (§21.6): names only under this release's template, checkpoints as `deploy` recorded them.
   const projectTemplates: SpritesEnv['projectTemplates'] = {};
@@ -126,7 +128,9 @@ export function startSpritesPool(
     host.launchEnvProvider = async (machine, req, launchId) => {
       const r = await release(machine, req, launchId);
       if ('refused' in r) return r;
-      const list = connectorsFor(env.connectors, machine.project);
+      // A connector key revoked from any device (`revoke-secret` for `sprites:<id>`) is withheld from every launch (§21.23).
+      const revoked = new Set(host.state.revoked);
+      const list = connectorsFor(env.connectors, machine.project).filter((c) => !revoked.has(`${connectorItemId(c.id)}@1`));
       return list.length ? { ...r, ...applyConnectors(r, list) } : r;
     };
   }
@@ -136,6 +140,7 @@ export function startSpritesPool(
   sync();
   setInterval(sync, 60_000).unref?.();
   host.spritesStack = true;
+  host.connectorItems = Object.entries(env.connectors).flatMap(([project, list]) => list.map((c) => ({ id: connectorItemId(c.id), name: c.key ?? `${c.kind} key`, project })));
   const pool = new WorkspacePoolManager(host, workspaces, compute, env.config, env.limits);
   pool.start();
   const route = new PublicRoute({ accept: (s) => host.router.acceptStream(s), audit: (event, data) => host.audit(event, data) });

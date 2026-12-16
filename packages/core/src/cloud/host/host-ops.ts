@@ -46,6 +46,8 @@ export type HostOpContext = {
   lockNow(): Omit<LockConfirm, 'sig'>;
   /** S3: the MCP broker, for Settings → Cloud's policy view in `status`. */
   readonly mcpBroker?: { policyView(): CloudMcpPolicyView };
+  /** Sprites: the stack's connector keys, by item id (`sprites:<connection id>`); names only, the values live at the gateway (§21.23). */
+  readonly connectorItems?: { id: string; name: string; project: string }[];
 };
 
 function statusOf(ctx: HostOpContext): Record<string, unknown> {
@@ -65,7 +67,11 @@ function statusOf(ctx: HostOpContext): Record<string, unknown> {
     // S3: the broker's policy and the tools each server last listed; names only.
     ...(!ctx.locked && ctx.mcpBroker ? { mcp: ctx.mcpBroker.policyView() } : {}),
     // Names, projects and versions only. Values never leave the vault in a status.
-    secrets: vault.items.map((item) => ({ id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version })),
+    secrets: [
+      ...vault.items.map((item) => ({ id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version })),
+      // Connector keys (§21.23), so any device can revoke one; one that is revoked is no longer listed.
+      ...(ctx.locked ? [] : (ctx.connectorItems ?? []).filter((c) => !ctx.state.revoked.includes(`${c.id}@1`)).map((c) => ({ ...c, kind: 'connector', version: 1 }))),
+    ],
   };
 }
 

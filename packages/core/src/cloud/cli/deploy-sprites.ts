@@ -91,10 +91,10 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     });
     deps.out(`Workspace template ${template.name} (checkpoint ${template.checkpoint}).`);
     // Connectors (SP-d): each project with one gets its labeled template, which the fork token names; the host gets ids only.
-    const recorded = ((readMacCloudState(deps.dir).stack?.sprites as { connectors?: Record<string, { kind: ConnectorKind; id: string }[]> } | undefined)?.connectors ?? {}) as Record<string, { kind: ConnectorKind; id: string }[]>;
+    const recorded = ((readMacCloudState(deps.dir).stack?.sprites as { connectors?: Record<string, { kind: ConnectorKind; id: string; key?: string }[]> } | undefined)?.connectors ?? {}) as Record<string, { kind: ConnectorKind; id: string; key?: string }[]>;
     const projectTemplates: Record<string, { name: string; checkpoint: string }> = {};
     for (const project of Object.keys(recorded).filter((p) => p && (recorded[p] ?? []).length > 0)) projectTemplates[project] = await ensureProjectTemplate(admin, { stack: config.name, release: config.release, template, project });
-    const connectors = Object.fromEntries(Object.entries(recorded).map(([p, list]) => [p, list.map(({ kind, id }) => ({ kind, id }))]));
+    const connectors = Object.fromEntries(Object.entries(recorded).map(([p, list]) => [p, list.map(({ kind, id, key }) => ({ kind, id, ...(key ? { key } : {}) }))]));
     const tokens = await mintStackTokens(admin, { stack: config.name, release: config.release, maxSprites: config.sprites.maxSprites, projectTemplates: Object.values(projectTemplates).map((t) => t.name) });
     children = [tokens.fork.id, tokens.host.id, tokens.usage.id];
     const app = hostAppName(config.name);
@@ -121,7 +121,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     committed = true;
     // The previous root stays pending until the host runs on the new tokens; a failed restart keeps both alive.
     const pendingRevoke = prior && prior !== rootId ? [prior] : [];
-    updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), root: rootId, tokenIds: children, template: template.name, checkpoint: template.checkpoint, hostUrl: spritesEnv.hostUrl, pendingRevoke, needsDeploy: false } } }), deps.dir);
+    updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), root: rootId, tokenIds: children, template: template.name, checkpoint: template.checkpoint, hostUrl: spritesEnv.hostUrl, pendingRevoke, needsDeploy: false, lockedAt: undefined } } }), deps.dir);
     await restartWithPending(deps, config, version);
   } catch (err) {
     // Before the cutover the host never saw these tokens: revoking the root ends every one this run minted.

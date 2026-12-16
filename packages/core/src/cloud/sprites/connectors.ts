@@ -28,7 +28,10 @@ export const CONNECTOR_KINDS: Record<ConnectorKind, { baseApiUrl: string; auth: 
 /** What the harness holds where the key used to be. Never a credential: the gateway overwrites whatever is sent. */
 export const CONNECTOR_PLACEHOLDER = 'sbx_connector_placeholder';
 
-export type ProjectConnector = { kind: ConnectorKind; id: string };
+export type ProjectConnector = { kind: ConnectorKind; id: string; key?: string };
+
+/** A connector key as a revocable item: one connection, one id (a re-approved key is a new connection, never hidden by an old revoke). */
+export const connectorItemId = (connectionId: string): string => `sprites:${connectionId}`;
 
 export async function connectProjectKey(admin: SpritesApi, o: { stack: string; project: string; kind: ConnectorKind; credential: string; baseApiUrl?: string }): Promise<Connection> {
   const k = CONNECTOR_KINDS[o.kind];

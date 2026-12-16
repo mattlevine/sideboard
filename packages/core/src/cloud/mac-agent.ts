@@ -10,7 +10,7 @@ import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
 import { defaultSpritesMacDeps, followForgottenDevice, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
-import { connectorKeys, connectorKindFor, connectSpritesKeys, rotateChangedConnectors } from './cli/sprites-connectors.js';
+import { connectionOfItem, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
@@ -225,13 +225,8 @@ export class MacCloudAgent {
     this.changed();
   }
 
-  /** The relay forgot this cloud device (a Lock from the phone): the Sprites half of Lock, once (cli/sprites-mac.ts). */
-  private following: Promise<void> | null = null;
-  private followForgotten(): void {
-    this.following ??= followForgottenDevice(this.dir, this.opts.spritesMac)
-      .then((text) => void (text && ((this.error = text), this.changed())))
-      .finally(() => (this.following = null));
-  }
+  private following: Promise<void> | null = null; // the relay forgot this device (a phone Lock): the Sprites half, once
+  private followForgotten = () => void (this.following ??= followForgottenDevice(this.dir, this.opts.spritesMac).then((t) => void (t && ((this.error = t), this.changed()))).finally(() => (this.following = null)));
 
   private reconnecting = false;
   private rowsTimer: ReturnType<typeof setInterval> | null = null;
@@ -247,6 +242,7 @@ export class MacCloudAgent {
     this.rowsTimer ??= setInterval(() => void this.rows(), this.opts.rowsPollMs ?? 5000);
     this.rowsTimer.unref?.();
     const c = this.client;
+    void followConnectorRevokes(this.dir, this.mac, c).catch(() => {}); // a connector key revoked on the phone (§21.23)
     if (!c?.role || c.hold || this.rowsBusy || !cloudWorkspacesEnabled()) return;
     this.rowsBusy = true;
     try {
@@ -348,8 +344,9 @@ export class MacCloudAgent {
   /** "Also in my cloud" after approval: sign in for the cloud where needed, then push. */
   async addToCloud(ids: string[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
     if (!this.client?.role) throw new Error('Your cloud host is not connected.');
-    await this.prepareMcp(ids);
-    const result = await this.pushes.add(ids);
+    const { pushIds } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), ids); // connector keys go to Sprites, as at approval
+    await this.prepareMcp(pushIds);
+    const result = await this.pushes.add(pushIds);
     this.changed();
     return { stored: result.stored, refused: result.refused, ...(result.queued ? { queued: result.queued } : {}) };
   }
@@ -361,17 +358,11 @@ export class MacCloudAgent {
     const view = this.status().view;
     if (view.kind !== 'approve' || !this.client) return { ok: false, message: 'Approve is off: the cloud host key did not match, or the session is not open.' };
     const state = readMacCloudState(this.dir);
-    // On Sprites, an Anthropic or OpenAI key goes to a Connector, never to the host's vault (§21.6, SP-d).
-    const toConnector = this.candidates().filter((c) => ids.includes(c.id) && c.kind === 'env' && connectorKindFor(this.dir, c.key));
-    const pushIds = ids.filter((id) => !toConnector.some((c) => c.id === id));
-    this.pushes.mark(cloudOnly.filter((id) => pushIds.includes(id)));
-    let connectorNote = '';
+    let [pushIds, connectorNote] = [ids, '']; // on Sprites an Anthropic or OpenAI key goes to a Connector, never the vault (§21.23)
     try {
+      ({ pushIds, note: connectorNote } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), ids));
+      this.pushes.mark(cloudOnly.filter((id) => pushIds.includes(id)));
       await this.prepareMcp(pushIds);
-      if (toConnector.length) {
-        const done = await connectSpritesKeys(this.dir, this.opts.spritesMac ?? defaultSpritesMacDeps(), connectorKeys(toConnector));
-        connectorNote = ` ${toConnector.length} key${toConnector.length === 1 ? '' : 's'} went to Sprites Connectors (never to the host).${done.needsDeploy ? ' Run sideboard cloud deploy --workspaces to give your cloud host the new connector.' : ''}`;
-      }
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) };
     }
@@ -387,7 +378,7 @@ export class MacCloudAgent {
       return { ok: false, message: result.message };
     }
     this.pushes.record(refs, result.stored);
-    updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir);
+    updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir), connectorNote && void this.rows(); // a connector key: follow revokes now
     this.changed();
     return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.${connectorNote}` };
   }
@@ -424,12 +415,10 @@ export class MacCloudAgent {
   /** Versioned sync of pushed items, then (on Sprites) a connector rotation for each key whose value changed here. */
   syncSecrets = async (): Promise<string[]> => {
     const stored = await this.pushes.sync();
-    await rotateChangedConnectors(this.dir, this.opts.spritesMac ?? defaultSpritesMacDeps(), this.candidates()).catch((err: unknown) => {
-      this.error = `A key's Sprites Connector was not updated: ${err instanceof Error ? err.message : String(err)}`;
-      this.changed();
-    });
+    await rotateChangedConnectors(this.dir, this.mac, this.candidates()).catch((err: unknown) => void ((this.error = `A key's Sprites Connector was not updated: ${String((err as Error)?.message ?? err)}`), this.changed()));
     return stored;
   };
+  private get mac(): SpritesMacDeps { return this.opts.spritesMac ?? defaultSpritesMacDeps(); } // prettier-ignore
 
   /** The owner signs a phone onto the client list (§2.3). The phone gets the host key and the bootstrap anchor. */
   async enrollPhone(publicKey: string, label: string): Promise<{ deviceId: string; hostKey: string; bootstrapKey: string; label: string }> {
@@ -452,7 +441,8 @@ export class MacCloudAgent {
         const state = this.revokeState(c.id, version);
         const signed = this.client?.state.log.some((e) => e.kind === 'revoke-secret' && (e.target as { secret: string }).secret === c.id);
         return { id: c.id, key: c.key, project: c.project, version, revoke: signed ? state : null, cloudOnly: pushed[c.id]!.cloudOnly === true };
-      });
+      })
+      .concat(connectorSecretRows(this.dir).map((r) => ({ ...r, revoke: null, cloudOnly: true }))); // connector keys, each revocable (§21.23)
   }
 
   /** The client list as this Mac's log says (Settings → Remote → Cloud). */
@@ -477,6 +467,8 @@ export class MacCloudAgent {
     if (!this.client) throw new Error('No cloud host on this Mac.');
     if (!this.client.attached) await this.client.reattach().catch(() => undefined);
     const result = await revokeSecret(this.client, secret, version, { hostTimeoutMs: 3000 });
+    const connection = connectionOfItem(secret); // a connector key: the host withholds it now; its connection goes here (§21.23)
+    if (connection) await deleteConnectorKey(this.dir, this.mac, connection);
     this.changed();
     return result.state;
   }
@@ -494,11 +486,10 @@ export class MacCloudAgent {
     const startedAt = Date.now();
     if (!this.client.isOpen()) await this.client.connect().catch(() => undefined);
     const result = await lockCloud(this.client, { startedAt });
-    // This Mac does the Sprites half itself, so the phone's "when your Mac next connects" line is replaced by its outcome.
+    // This Mac ends the Sprites credentials itself (Fly login: root, Connectors, running workspaces), so its outcome
+    // replaces the phone's "when your Mac next connects" line. A failure is kept for the next Lock to retry.
     this.lock = { ...result, text: lockResultText(result).filter((l) => l !== SPRITES_MAC_HALF_TEXT) };
     this.changed();
-    // On Sprites, the credentials end here, with the person's Fly login: the stack root, its Connectors, and any
-    // workspace a frozen host left running (review blocker 4). A failure is kept for the next Lock to retry.
     const sprites = await lockSpritesText(this.dir, this.opts.spritesMac);
     if (sprites) {
       this.lock = { ...this.lock, sprites, text: [...this.lock.text, sprites] };

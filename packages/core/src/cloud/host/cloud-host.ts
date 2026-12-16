@@ -80,6 +80,8 @@ export class CloudHost implements HostOpContext {
   lockStatement: HostStatement<LockConfirm> | null = null;
   /** Set by the Sprites pool: Lock's statement then says the Mac still has its half to do (§21.22a). */
   spritesStack = false;
+  /** Sprites: connector keys as revocable items (host-ops.ts status; serve-sprites.ts withholds a revoked one). */
+  connectorItems: { id: string; name: string; project: string }[] = [];
   readonly journal: HostJournal;
   readonly journalPageMs: number;
   /** R4: `booted` once the relay's copies are first merged; `ending` from drain() and stop(). R6: `features`, in the signed `ready`. */
