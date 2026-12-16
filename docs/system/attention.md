@@ -10,7 +10,7 @@ First match wins.
 |---|---|---|
 | `done` | Done | The chat is archived. |
 | `needs_input` | Needs input | The person must answer: `ask_user`, a plan waiting for approval, a permission prompt, or an artifact/form decision (`agentBlock` via `personNeedsYouBlock`). A `reported` wake is for the orchestrator, not the person, and does not count. An ask stamped mid-turn counts only once it is on screen; a skipped question does not count. |
-| `failed` | Failed | The agent stopped with an error (`status` `error` or `broken`), or its process died (`stopped` with a `crash` stop record, written by `writeCrashStop`). An intentional stop (`stop.kind: 'stop'`) is not a failure. The reason is `lastError`, or the crash note; when the orchestrator cleared `lastError` because the agent's final reply already explains the failure, that reply (`failureReason`). |
+| `failed` | Failed | The agent stopped with an error (`status` `error` or `broken`), or its process died (`stopped` with a `crash` stop record, written by `writeCrashStop`). An intentional stop (`stop.kind: 'stop'`) is not a failure. The reason is `lastError`, or the crash note; when the orchestrator cleared `lastError` because the turn's stored message already explains the failure, the failure from that message (`failureReason`): the failure appended after a partial reply first, then a failed tool part that ends the turn, then the reply itself. The UI list copy carries it as `lastError`, since its preview drops the appended part. |
 | `working` | Working | `running` or `queued`. |
 | `failed` | Failed | The open pull request's CI is failing (`prChecksFailed`) and the agent is not working. A working agent is probably fixing it. |
 | `done` | Done | The pull request merged or closed. |
@@ -18,7 +18,7 @@ First match wins.
 | `idle` | Idle | Nothing new. |
 
 **Unseen.** A turn is unseen when the chat's newest agent message is later than the chat's seen mark, and the chat is not running. Marks live in `chat-seen.json` in the app data directory (`store/chat-seen.ts`). They are kept in their own file, not on the thread record, so marking a chat never races a turn rewriting that record and never bumps `updatedAt`.
-- Opening a chat on the desktop or the phone marks it seen. So does every turn the phone is sent (`emitChatTurn`: a watched turn, or the reply to a prompt sent from the phone), and a turn finishing while that chat is open on the desktop.
+- Opening a chat on the desktop or the phone marks it seen. So does a turn the phone is sent (`emitChatTurn`: a watched turn, or the reply to a prompt sent from the phone) while that chat is still open on a connected phone; a disconnect or a step back to the chat list clears the open chat, and the reply then waits as ready for review. On the desktop, a turn that finishes while its chat is open is marked seen.
 - The phone list refreshes when only a chat's state changes: `phoneBoardKey` includes `attention`, and the board watcher includes `chat-seen.json`.
 - A chat with no mark counts from its creation, so a new chat's first reply is unseen.
 - On first run every existing chat is marked seen up to its newest reply, so history does not light up. The desktop's older per-chat `localStorage` marks are imported once; the older mark wins, so an unread chat stays unread.

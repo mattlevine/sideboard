@@ -151,8 +151,10 @@ export function emitChatTurn(
     emitControl(opts, { op: 'error', chatId, message: 'That agent is not on this Mac.' });
     return;
   }
-  // Every turn the phone is sent (a watched turn, or the reply to a phone prompt) is seen there.
-  markChatSeen(thread.id, new Date().toISOString());
+  // The shared delivery path (a watched turn, or the reply to a phone prompt). The reply is seen
+  // only while the chat is still open on a connected phone: a disconnect or a step back to the
+  // chat list clears the open chat, and the reply then waits as ready for review.
+  if (phoneOpenChatId === thread.id) markChatSeen(thread.id, new Date().toISOString());
   if (thread.status === 'stopped') {
     emitControl(opts, { op: 'stopped', chatId });
     return;

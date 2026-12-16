@@ -117,23 +117,51 @@ export function latestAgentReplyText(thread: Pick<AttentionThread, 'messages'>):
 }
 
 /**
- * Why a chat failed, in one line. `lastError` when it is set; when the
- * orchestrator cleared it because the agent's own final message already
- * explains the failure, that message (the failed turn's reply, after the
- * last user message).
+ * Why a chat failed, in one line. `lastError` when it is set. When the
+ * orchestrator cleared it because the turn's stored message already explains
+ * the failure, the failure from that message (the failed turn's, after the
+ * last user message), in this order:
+ * 1. the failure appended after the reply (`turnFailChatText` stores
+ *    `${reply}\n\n${failure}` while the text part holds only the reply);
+ * 2. a failed tool part that ends the turn;
+ * 3. the stored text when it is not the reply (the failure alone);
+ * 4. the last text, when it is itself the explanation.
  */
 export function failureReason(thread: Pick<AttentionThread, 'lastError' | 'messages'>): string {
   const recorded = thread.lastError?.trim();
   if (recorded) return attentionOneLine(recorded);
+  return recoveredFailure(thread) ?? 'Stopped with an error';
+}
+
+/** Steps 1–4 of {@link failureReason}: the failure the failed turn's message holds, or null. */
+export function recoveredFailure(thread: Pick<AttentionThread, 'messages'>): string | null {
+  const failed = failedTurnMessage(thread);
+  if (!failed) return null;
+  const stored = failed.text?.trim() ?? '';
+  const said = lastAssistantMessageText(failed.parts);
+  if (stored && said) {
+    const at = stored.lastIndexOf(said);
+    const appended = at >= 0 ? stored.slice(at + said.length).trim() : '';
+    if (appended) return attentionOneLine(appended);
+  }
+  const last = failed.parts?.at(-1);
+  if (last?.type === 'tool' && last.status === 'error') {
+    const why = (last.result || last.description || last.name || '').trim();
+    if (why) return attentionOneLine(why);
+  }
+  if (stored && (!said || !stored.includes(said))) return attentionOneLine(stored);
+  return said ? attentionOneLine(said) : null;
+}
+
+/** The failed turn's agent message: the newest agent message after the last user message. */
+function failedTurnMessage(thread: Pick<AttentionThread, 'messages'>) {
   const messages = thread.messages ?? [];
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (m.role === 'user') break;
-    if (m.role !== 'agent') continue;
-    const text = lastAssistantMessageText(m.parts) || m.text?.trim() || '';
-    if (text) return attentionOneLine(text);
+    if (m.role === 'user') return null;
+    if (m.role === 'agent' && (m.text?.trim() || m.parts?.length)) return m;
   }
-  return 'Stopped with an error';
+  return null;
 }
 
 /**

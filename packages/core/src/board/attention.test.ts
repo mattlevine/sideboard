@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '../types/thread.js';
+import { slimThreadForUiList } from '../store/thread-list.js';
 import {
   ATTENTION_LABEL,
   ATTENTION_ORDER,
@@ -207,6 +208,49 @@ describe('chatAttention: review fixes', () => {
     // A reply from an earlier turn is not this failure's explanation.
     const older = chat({ status: 'error', messages: [{ role: 'agent', text: 'Done earlier', ts: T1 }, { role: 'user', text: 'again', ts: T2 }] });
     expect(chatAttention(older).reason).toBe('Stopped with an error');
+  });
+});
+
+describe('failureReason: the failure, not the partial reply', () => {
+  const turn = (agent: Record<string, unknown>) =>
+    chat({ status: 'error', lastError: null, messages: [{ role: 'user', text: 'build it', ts: T1 }, { role: 'agent', ts: T2, ...agent } as never] });
+
+  it('prefers the failure appended after partial output (invalid API key) over the last text part', () => {
+    const c = turn({
+      text: 'I will check the build now.\n\nInvalid API key · Please run /login',
+      parts: [{ type: 'text', text: 'I will check the build now.' }],
+    });
+    expect(chatAttention(c).reason).toBe('Invalid API key · Please run /login');
+  });
+
+  it('uses a failed tool part that ends the turn', () => {
+    const c = turn({
+      text: 'Running the migration.',
+      parts: [
+        { type: 'text', text: 'Running the migration.' },
+        { type: 'tool', id: 't', name: 'Bash', status: 'error', result: 'psql: connection refused' },
+      ],
+    });
+    expect(chatAttention(c).reason).toBe('psql: connection refused');
+  });
+
+  it('uses the stored text when the turn has no reply text, and the reply when it is itself the explanation', () => {
+    expect(chatAttention(turn({ text: 'exit 1: spawn claude ENOENT', parts: [] })).reason).toBe('exit 1: spawn claude ENOENT');
+    const limit = "You've hit your session limit · resets 3pm";
+    expect(chatAttention(turn({ text: limit, parts: [{ type: 'text', text: limit }] })).reason).toBe(limit);
+  });
+
+  it('the list copy carries the same failure (its preview drops the appended part)', () => {
+    const full = turn({
+      text: 'I will check the build now.\n\nInvalid API key · Please run /login',
+      parts: [{ type: 'text', text: 'I will check the build now.' }],
+    });
+    const slim = slimThreadForUiList(full);
+    expect(slim.lastError).toBe('Invalid API key · Please run /login');
+    expect(chatAttention(slim).reason).toBe('Invalid API key · Please run /login');
+    // A recorded lastError, or a healthy chat, is left alone.
+    expect(slimThreadForUiList({ ...full, lastError: 'boom' }).lastError).toBe('boom');
+    expect(slimThreadForUiList({ ...full, status: 'idle' }).lastError).toBeNull();
   });
 });
 

@@ -7,7 +7,7 @@ import { markChatSeen, readChatSeenMap } from '../store/chat-seen.js';
 import { createEmptyThread, updateThread, writeThread } from '../store/thread-store.js';
 import { isPhoneBoardDataFile, phoneBoardKey } from './phone-board-sync.js';
 import { listPhoneSidebar, type PhoneChatSummary } from './phone-chats.js';
-import { emitChatTurn } from './phone-live.js';
+import { emitChatTurn, setPhoneOpenChat } from './phone-live.js';
 import { refreshPhoneReviewPrs, resetPhoneReviewPrSnapshot } from './phone-review-prs.js';
 
 describe('phone list attention', () => {
@@ -92,12 +92,23 @@ describe('phone list attention', () => {
     expect(isPhoneBoardDataFile(joinPath(dataDir, 'chat-seen.json'))).toBe(true);
   });
 
-  it('a turn the phone is sent (including the reply to a phone prompt) is marked seen', () => {
+  it('a delivered reply is seen only while the chat is still open on a connected phone', () => {
     const thread = worker('phone-sent');
     updateThread(thread.id, { status: 'stopped' });
-    const out: unknown[] = [];
-    emitChatTurn({ onOutbound: (msg) => out.push(msg) }, thread.id, thread.id);
-    expect(readChatSeenMap()[thread.id]).toBeTruthy();
-    expect(out.length).toBe(1);
+    const deliver = () => emitChatTurn({ onOutbound: () => undefined }, thread.id, thread.id);
+    // The phone left for the chat list, or disconnected, before the reply landed.
+    setPhoneOpenChat(null);
+    deliver();
+    expect(readChatSeenMap()[thread.id]).toBeUndefined();
+    // Another chat is open on the phone.
+    setPhoneOpenChat('someone-else');
+    deliver();
+    expect(readChatSeenMap()[thread.id]).toBeUndefined();
+    // Still open on the phone. Opening marks it too, so park the mark in the past first.
+    setPhoneOpenChat(thread.id);
+    markChatSeen(thread.id, '2000-01-01T00:00:00.000Z', { force: true });
+    deliver();
+    expect(readChatSeenMap()[thread.id]! > '2000-01-01T00:00:00.000Z').toBe(true);
+    setPhoneOpenChat(null);
   });
 });
