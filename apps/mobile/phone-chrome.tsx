@@ -66,25 +66,17 @@ export type PhoneChat = {
   role?: string;
 };
 
-export type PhonePrBadgeId = 'new' | 'draft' | 'pending' | 'review' | 'approved' | 'merged' | 'closed';
+/** The workspace's one pull request label (core `prLabel`), as on the desktop sidebar. */
+export type PhonePrBadgeId = 'new' | 'draft' | 'pending' | 'review' | 'changes_requested' | 'ci_failing' | 'conflicts' | 'approved' | 'merged' | 'closed';
 
 export type PhonePrBadge = {
   id: PhonePrBadgeId;
+  /** The word: Pending, Review, CI failing, … */
   label: string;
   title: string;
-  /** Red dot: merge conflicts, failing checks, or changes requested. */
-  conflict?: boolean;
 };
 
-const PHONE_PR_BADGE_IDS = new Set<PhonePrBadgeId>([
-  'new',
-  'draft',
-  'pending',
-  'review',
-  'approved',
-  'merged',
-  'closed',
-]);
+const PHONE_PR_BADGE_IDS = new Set<PhonePrBadgeId>(['new', 'draft', 'pending', 'review', 'changes_requested', 'ci_failing', 'conflicts', 'approved', 'merged', 'closed']);
 
 export type PhoneHistoryChat = {
   id: string;
@@ -420,6 +412,9 @@ const PR_BADGE_TONE: Record<PhonePrBadgeId, { box: ViewStyle; text: TextStyle }>
   draft: { box: styles.prBadgeDraft, text: styles.prBadgeTextDraft },
   pending: { box: styles.prBadgePending, text: styles.prBadgeTextPending },
   review: { box: styles.prBadgeReview, text: styles.prBadgeTextReview },
+  changes_requested: { box: styles.prBadgeFix, text: styles.prBadgeTextFix },
+  ci_failing: { box: styles.prBadgeFix, text: styles.prBadgeTextFix },
+  conflicts: { box: styles.prBadgeFix, text: styles.prBadgeTextFix },
   approved: { box: styles.prBadgeApproved, text: styles.prBadgeTextApproved },
   merged: { box: styles.prBadgeMerged, text: styles.prBadgeTextMerged },
   closed: { box: styles.prBadgeClosed, text: styles.prBadgeTextClosed },
@@ -434,13 +429,7 @@ export function phonePrBadge(value: unknown): PhonePrBadge | undefined {
   const id = badge.id as PhonePrBadgeId;
   const label = typeof badge.label === 'string' && badge.label.trim() ? badge.label.trim() : id;
   const title = typeof badge.title === 'string' && badge.title.trim() ? badge.title.trim() : label;
-  const conflict = (value as { conflict?: unknown }).conflict === true;
-  return {
-    id,
-    label,
-    title,
-    ...(conflict ? { conflict } : {}),
-  };
+  return { id, label, title };
 }
 
 export function PrBadge({ badge }: { badge: PhonePrBadge }) {
@@ -448,7 +437,6 @@ export function PrBadge({ badge }: { badge: PhonePrBadge }) {
   return (
     <View style={[styles.prBadge, tone.box]} accessibilityLabel={badge.title}>
       <Text style={[styles.prBadgeText, tone.text]}>{badge.label}</Text>
-      {badge.conflict ? <View style={styles.prBadgeConflictDot} /> : null}
     </View>
   );
 }

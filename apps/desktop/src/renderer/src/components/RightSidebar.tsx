@@ -25,7 +25,8 @@ import { ChangesScopeMenu } from './ChangesScopeMenu';
 import { AGENT_ADD_SETUP_PROMPT, AGENT_SETUP_PROMPT } from '../lib/agent-setup-prompt';
 import { setupPanelActions } from '../lib/setup-panel-actions';
 import { followThreadPrMeta } from '../lib/follow-thread-pr';
-import { prPillModifier, prPillStatusLabel, summarizeChecks, hasMergeConflictChecks, hasBranchBehindChecks, classifyMergeIssue, checksFromRuns, checksTabShortLabel } from '../lib/pr-format';
+import { threadPrFacts, usePrViewer } from '../lib/pr-viewer';
+import { prPillLabel, prPillTone, summarizeChecks, hasMergeConflictChecks, hasBranchBehindChecks, classifyMergeIssue, checksFromRuns, checksTabShortLabel } from '../lib/pr-format';
 import {
   primaryGitAction,
   primaryGitIcon,
@@ -894,6 +895,7 @@ export function RightSidebar({
     });
   }
 
+  const prViewer = usePrViewer();
   const prUrl = prMeta?.url ?? thread.prUrl ?? null;
   const num = prMeta?.number != null ? String(prMeta.number) : prNumber(prUrl);
   const prState = (prMeta?.state ?? thread.prState ?? '').toUpperCase();
@@ -918,23 +920,16 @@ export function RightSidebar({
     !mergeConflicts &&
     (hasBranchBehindChecks(prChecks) || mergeIssue === 'behind');
   const checkFlags = checksFromRuns(prChecks);
-  const pillOpts = {
-    merged: prMerged,
-    closed: prClosed,
-    draft: prDraft,
-    reviewDecision: prReviewDecision,
-    mergeConflicts,
-    branchBehind,
-    inMergeQueue,
-    baseRefName: prMeta?.baseRefName,
-    ...checkFlags,
-  };
-  const pillModifier = prUrl ? prPillModifier(pillOpts) : '';
-  const pillStatus = prUrl ? prPillStatusLabel(pillOpts) : '';
-  const shortPillStatus =
-    pillModifier === 'merged' ||
-    pillModifier === 'closed' ||
-    pillModifier === 'queued';
+  // The sidebar row's label and words (docs/system/attention.md); live `gh` data wins once loaded.
+  const synced = threadPrFacts(thread, prViewer);
+  const pillLabel = prUrl
+    ? prPillLabel({ merged: prMerged, closed: prClosed, draft: prDraft, mergeConflicts, inMergeQueue, owner: synced.owner, inReview: synced.inReview,
+        reviewDecision: prReviewDecision ?? (prMeta ? null : synced.reviewDecision),
+        checksFailed: prChecks ? checkFlags.checksFailed : synced.ciFailing })
+    : null;
+  const pillModifier = prPillTone(pillLabel?.id);
+  const pillStatus = pillLabel?.word ?? '';
+  const shortPillStatus = pillModifier === 'merged' || pillModifier === 'closed';
   /** Local work that still needs to land before merge. */
   const hasLocalChanges =
     Boolean(diff?.dirty) || (diff?.unpushed ?? 0) > 0;
@@ -970,6 +965,14 @@ export function RightSidebar({
     checksFailed: checkFlags.checksFailed,
     checksPending: checkFlags.checksPending,
   });
+
+  // A status-only git button (look at the checks or the PR) says the label's word, and the
+  // pill does not repeat it: one label per PR (docs/system/attention.md).
+  const gitShowsLabel =
+    (gitAction === 'checks-failing' || gitAction === 'needs-approval' || gitAction === 'changes-requested') &&
+    pillLabel != null;
+  const gitText = gitShowsLabel && pillLabel ? pillLabel.word : primaryGitLabel(gitAction);
+  const showPillStatus = Boolean(pillStatus) && pillStatus !== gitText;
 
   function openPrSurface() {
     if (onOpenPr) onOpenPr();
@@ -1254,7 +1257,7 @@ export function RightSidebar({
                 >
                   <span className="pr-pill-num">{num ? `#${num}` : 'PR'}</span>
                 </button>
-                {pillStatus ? (
+                {showPillStatus ? (
                   <button
                     type="button"
                     className={`pr-pill-status${shortPillStatus ? ' is-short' : ''}`}
@@ -1308,11 +1311,11 @@ export function RightSidebar({
                         : gitAction === 'ready-for-review'
                           ? 'Ask the agent to mark this draft pull request ready for review'
                           : gitAction === 'checks-failing'
-                          ? 'CI failed — open Checks'
+                          ? 'CI is failing — open Checks'
                           : gitAction === 'checks-pending'
                           ? 'CI still running — open Checks'
                           : gitAction === 'needs-approval'
-                          ? 'Waiting for a required approving review — open the pull request'
+                          ? `${pillLabel?.title ?? 'Waiting for review'} — open the pull request`
                           : gitAction === 'changes-requested'
                           ? 'A reviewer requested changes — open the pull request'
                           : gitAction === 'merge'
@@ -1327,7 +1330,7 @@ export function RightSidebar({
                 <span className="btn-icon" aria-hidden>
                   {primaryGitIcon(gitAction)}
                 </span>
-                <span className="btn-text">{primaryGitLabel(gitAction)}</span>
+                <span className="btn-text">{gitText}</span>
               </button>
               {!prMerged && !prClosed && (
                 <>

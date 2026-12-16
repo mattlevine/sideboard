@@ -302,7 +302,7 @@ export {
   groupHomeBoardWorktrees,
   classifyWorktreeColumn,
   classifyWorktreeListBadges,
-  reviewLabelForRepo,
+  reviewLabelForRepo, worktreePrLabelFacts, PR_LABEL_WORD, prLabel,
   worktreeBoardStatus,
   isPersonNeedsYouSource,
   personNeedsYouBlock,
@@ -321,7 +321,7 @@ export type {
   BoardPin,
   HomeBoardLoaded,
   HomeBoardRemoteData,
-  WorktreeListBadge,
+  WorktreeListBadge, PrLabel, PrLabelFacts, PrLabelId, PrOwner,
   WorktreeSortMode,
 } from './board/home-board.js';
 export { loadBrightsyConfig, brightsyConfigPath } from './brightsy/config.js';

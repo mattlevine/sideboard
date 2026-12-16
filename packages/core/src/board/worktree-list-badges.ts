@@ -10,26 +10,17 @@ import {
   classifyWorktreeOwnership,
   normalizeViewerLogin,
 } from './worktree-ownership.js';
+import { prLabel, type PrLabelFacts, type PrLabelId } from './pr-label.js';
 
-export type WorktreeListBadgeId =
-  | 'new'
-  | 'draft'
-  | 'pending'
-  | 'review'
-  | 'approved'
-  | 'merged'
-  | 'closed';
+export type WorktreeListBadgeId = PrLabelId;
 
+/** The workspace's one pull request label (`prLabel`), as a pill. */
 export type WorktreeListBadge = {
   id: WorktreeListBadgeId;
+  /** The visible word: Pending, Review, CI failing, … */
   label: string;
   title: string;
   mod: string;
-  /**
-   * Red dot on the status pill. Merge conflicts, failing checks, or changes
-   * requested. The title names which.
-   */
-  conflict?: boolean;
 };
 
 export type WorktreeListBadgeThread = Pick<
@@ -100,22 +91,8 @@ function groupPrLabels(group: Array<Pick<Thread, 'prLabels'>>): string[] {
   return out;
 }
 
-function listBadge(
-  id: WorktreeListBadgeId,
-  title: string,
-  note?: string,
-): WorktreeListBadge {
-  return {
-    id,
-    label: id,
-    title: note ? `${title} · ${note}` : title,
-    mod: `is-${id}`,
-    ...(note ? { conflict: true } : {}),
-  };
-}
-
 function hasMergeConflict(thread: WorktreeListBadgeThread): boolean {
-  if (!isOpenPrState(thread.prUrl, thread.prState)) return false;
+  if (!isOpenPrState(thread.prUrl, thread.prState) || thread.prIsInMergeQueue) return false;
   return (
     classifyPrMergeIssue({
       mergeable: thread.prMergeable ?? null,
@@ -125,57 +102,59 @@ function hasMergeConflict(thread: WorktreeListBadgeThread): boolean {
   );
 }
 
-/**
- * Why the red dot is on. Open PRs only. Failing checks outrank requested
- * changes. Behind-base is an update, not a dot. The merge queue hides both.
- */
-function blockerNote(group: WorktreeListBadgeThread[]): string | undefined {
-  const open = group.filter(
-    (thread) => isOpenPrState(thread.prUrl, thread.prState) && !thread.prIsInMergeQueue,
+function hasFailingChecks(thread: WorktreeListBadgeThread): boolean {
+  if (!isOpenPrState(thread.prUrl, thread.prState) || thread.prIsInMergeQueue) return false;
+  return (
+    thread.prChecksFailed === true ||
+    mergeStateSuggestsCheckFailure({
+      mergeStateStatus: thread.prMergeStateStatus ?? null,
+      reviewDecision: thread.prReviewDecision ?? null,
+    })
   );
-  const parts: string[] = [];
-  if (
-    open.some(
-      (thread) =>
-        thread.prChecksFailed ||
-        mergeStateSuggestsCheckFailure({
-          mergeStateStatus: thread.prMergeStateStatus ?? null,
-          reviewDecision: thread.prReviewDecision ?? null,
-        }),
-    )
-  ) {
-    parts.push('checks failing');
-  } else if (
-    open.some(
-      (thread) =>
-        !thread.prIsDraft &&
-        (thread.prReviewDecision ?? '').trim().toUpperCase() === 'CHANGES_REQUESTED',
-    )
-  ) {
-    parts.push('changes requested');
-  }
-  if (open.some(hasMergeConflict)) parts.push('merge conflicts');
-  return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
 /**
- * Sidebar / phone / board pills for where a checkout is on the path to merge.
- * Cowboy worktrees keep the separate cowboy badge. A closed PR stays unlabeled
- * unless `opts.closed` is set: the desktop left sidebar and the phone list
- * pass it, so a PR closed without merging shows a muted Closed pill there. The
- * Board has no card for it (`classifyWorktreeColumn` is null).
- * A reopened PR (`OPEN` again) takes its normal pill.
- *
- * New is no pull request. Draft is your draft. Pending is your published PR
- * waiting for review. Review is someone else's open PR, including their drafts.
- * Approved is an open non-draft PR GitHub has approved. Merged is merged.
- * A red dot on that pill means merge conflicts, failing checks, or changes
- * requested. The title says which. There is no second badge.
- *
- * Yours is pending when the project ready-for-review label (Settings →
- * Projects) is on the PR; if that label is unset, a published PR counts.
- * Without a viewer login, pending and review stay off so someone else's PR
- * is not labeled as yours. New, approved, and merged do not need the login.
+ * The facts `prLabel` reads, for a workspace's chats. Any merged PR makes it
+ * merged; closed means every PR closed without merging. Whose it is comes from
+ * the PR author against the viewer's GitHub login (`classifyWorktreeOwnership`);
+ * an empty login leaves it unknown.
+ */
+export function worktreePrLabelFacts(
+  group: WorktreeListBadgeThread[],
+  viewerLogin = '',
+  reviewLabel = '',
+): PrLabelFacts {
+  const open = group.filter((t) => isOpenPrState(t.prUrl, t.prState));
+  const published = open.filter((t) => !t.prIsDraft);
+  const readyLabel = reviewLabel.trim();
+  return {
+    hasPr: group.some((t) => Boolean(t.prUrl?.trim())),
+    merged: group.some((t) => isMergedPrState(t.prUrl, t.prState)),
+    closed: isClosedUnmergedGroup(group),
+    draft: open.length > 0 && published.length === 0,
+    inMergeQueue: open.length > 0 && open.every((t) => t.prIsInMergeQueue),
+    ciFailing: open.some(hasFailingChecks),
+    conflicts: open.some(hasMergeConflict),
+    reviewDecision: group.some((t) => isApprovedOpenPr(t))
+      ? 'APPROVED'
+      : published.some((t) => (t.prReviewDecision ?? '').trim().toUpperCase() === 'CHANGES_REQUESTED')
+        ? 'CHANGES_REQUESTED'
+        : null,
+    owner: normalizeViewerLogin(viewerLogin)
+      ? classifyWorktreeOwnership(group, viewerLogin) === 'mine'
+        ? 'mine'
+        : 'theirs'
+      : null,
+    inReview: readyLabel ? labelsInclude(groupPrLabels(group), readyLabel) : true,
+  };
+}
+
+/**
+ * The workspace's pull request pill for the sidebar, Board, hover cards and
+ * phone: at most one, from `prLabel` (docs/system/attention.md, "Pull request
+ * label"). Cowboy worktrees keep their separate cowboy badge. A PR closed
+ * without merging is labeled only when `opts.closed` is set (the left sidebar
+ * and the phone list); the Board has no card for it.
  */
 export function classifyWorktreeListBadges(
   group: WorktreeListBadgeThread[],
@@ -184,37 +163,8 @@ export function classifyWorktreeListBadges(
   opts: { closed?: boolean } = {},
 ): WorktreeListBadge[] {
   if (group.length === 0 || group.some((t) => t.cowboy)) return [];
-
-  if (group.some((t) => isMergedPrState(t.prUrl, t.prState))) {
-    return [listBadge('merged', 'Merged')];
-  }
-  const note = blockerNote(group);
-  if (group.some((t) => isApprovedOpenPr(t))) {
-    return [listBadge('approved', 'Approved, not merged', note)];
-  }
-
-  if (isClosedUnmergedGroup(group)) {
-    return opts.closed ? [listBadge('closed', 'Closed without merging')] : [];
-  }
-  const open = group.filter((t) => isOpenPrState(t.prUrl, t.prState));
-  if (open.length === 0) return [listBadge('new', 'No pull request')];
-
-  const ownership = classifyWorktreeOwnership(group, viewerLogin);
-  if (ownership === 'reviewing') {
-    return [listBadge('review', "Someone else's PR", note)];
-  }
-
-  // Without a viewer login we cannot tell mine vs reviewing, so skip
-  // pending and draft — an empty login would badge someone else's PR as yours.
-  if (!normalizeViewerLogin(viewerLogin)) return [];
-
-  if (!open.some((t) => !t.prIsDraft)) {
-    return [listBadge('draft', 'Draft pull request', note)];
-  }
-
-  const readyLabel = reviewLabel.trim();
-  const inReview = readyLabel ? labelsInclude(groupPrLabels(group), readyLabel) : true;
-  if (!inReview) return [];
-
-  return [listBadge('pending', 'Waiting for review', note)];
+  const label = prLabel(worktreePrLabelFacts(group, viewerLogin, reviewLabel));
+  if (!label) return [];
+  if (label.id === 'closed' && !opts.closed) return [];
+  return [{ id: label.id, label: label.word, title: label.title, mod: `is-${label.id}` }];
 }

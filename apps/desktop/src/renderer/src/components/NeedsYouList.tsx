@@ -42,7 +42,8 @@ function needsYouKindLabel(source: NeedsYouChat<Thread>['source']): string {
     case 'decision':
       return 'Decision';
     case 'ci':
-      return 'CI';
+      // The pull request label's words (docs/system/attention.md); the row does not repeat them below.
+      return 'CI failing';
     default:
       return 'Error';
   }
@@ -72,6 +73,8 @@ function needsYouPlace(
 
 /** The question, permission, or plan, apart from which checkout and chat it belongs to. */
 function needsYouSubject(row: NeedsYouChat<Thread>): string {
+  // "CI failing" is the row's kind already.
+  if (row.source === 'ci') return '';
   const answer = row.answer;
   if (answer?.kind === 'ask') {
     if (answer.questions.length === 1) return answer.questions[0]?.question?.trim() || row.reason.trim();
@@ -356,7 +359,8 @@ function NeedsYouRow({
   const showSubject = Boolean(subject) && (singleAsk != null || (subject !== chatName && subject !== worktreeName));
   const open = () => onOpenThread(row.thread.id);
   const previewProps = useChatPreview().trigger(row.thread.id);
-  const showReason = reasonWorthShowing(showSubject ? subject : chatName, row.reason)
+  const showReason = row.source !== 'ci'
+    && reasonWorthShowing(showSubject ? subject : chatName, row.reason)
     && row.reason.trim() !== worktreeName
     && !(answer?.kind === 'decision' && decisionReasonEchoesTitle(row.reason, answer.decision));
 

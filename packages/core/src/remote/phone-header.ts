@@ -1,6 +1,10 @@
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { isGlobalThread } from '../store/global-workspace.js';
 import type { Thread } from '../types/thread.js';
+import { prLabel } from '../board/pr-label.js';
+import { worktreePrLabelFacts } from '../board/worktree-list-badges.js';
+import { loadAppSettings, resolveProjectReviewLabel } from '../store/app-settings.js';
+import { phoneViewerLogin } from './phone-viewer-login.js';
 
 /** Actions the phone header can ask the Mac to run. Opens stay on the phone. */
 export const PHONE_HEADER_GIT_ACTIONS = [
@@ -45,7 +49,13 @@ export type PhoneHeaderThread = Pick<
   | 'prIsInMergeQueue'
   | 'prChecksFailed'
   | 'cowboy'
->;
+> &
+  Partial<Pick<Thread, 'prAuthorLogin' | 'prReviewerLogins' | 'sourceType' | 'prLabels'>>;
+
+/** Who is looking: Pending (mine) and Review (theirs) need the viewer's GitHub login. */
+export type PhoneHeaderViewer = { login: string; reviewLabel: string };
+
+const NO_VIEWER: PhoneHeaderViewer = { login: '', reviewLabel: '' };
 
 export type PhoneHeaderDiff = {
   dirty: boolean;
@@ -65,7 +75,11 @@ const HIDDEN: PhoneHeader = {
 };
 
 /** Same right-sidebar header the desktop paints, from the thread cache plus one diff. */
-export function phoneHeaderFrom(thread: PhoneHeaderThread, diff: PhoneHeaderDiff | null): PhoneHeader {
+export function phoneHeaderFrom(
+  thread: PhoneHeaderThread,
+  diff: PhoneHeaderDiff | null,
+  viewer: PhoneHeaderViewer = NO_VIEWER,
+): PhoneHeader {
   if (isGlobalThread(thread)) return HIDDEN;
   const branch = thread.branchName.trim().replace(/^thread\//, '');
   if (!branch) return HIDDEN;
@@ -76,7 +90,7 @@ export function phoneHeaderFrom(thread: PhoneHeaderThread, diff: PhoneHeaderDiff
   const deletions = ready ? Math.max(0, Math.trunc(uncommitted?.deletions ?? 0)) : 0;
   const unpushed = ready ? Math.max(0, Math.trunc(diff?.unpushed ?? 0)) : 0;
   const dirty = ready && (Boolean(diff?.dirty) || additions > 0 || deletions > 0);
-  const pr = prSnapshot(thread);
+  const pr = prSnapshot(thread, viewer);
   const action = ready ? headerAction(pr, { dirty: Boolean(diff?.dirty), unpushed }) : null;
 
   const lines = [branch];
@@ -104,18 +118,31 @@ export function phoneHeaderFrom(thread: PhoneHeaderThread, diff: PhoneHeaderDiff
 /** Pull-request chip for the phone header. Same number and status as the desktop pill. */
 export function phonePrPill(
   thread: PhoneHeaderThread,
+  viewer: PhoneHeaderViewer = NO_VIEWER,
 ): { url: string; number: string; status: string } | null {
-  const pr = prSnapshot(thread);
+  const pr = prSnapshot(thread, viewer);
   if (!pr.url) return null;
   return { url: pr.url, number: pr.number, status: pr.status };
 }
 
+/** The viewer for a thread's project: the cached GitHub login and the project's ready-for-review label. */
+export function phoneHeaderViewer(repoPath: string): PhoneHeaderViewer {
+  let reviewLabel = '';
+  try {
+    reviewLabel = resolveProjectReviewLabel(loadAppSettings(), repoPath);
+  } catch {
+    reviewLabel = '';
+  }
+  return { login: phoneViewerLogin(), reviewLabel };
+}
+
 export async function readPhoneHeader(thread: Thread): Promise<PhoneHeader> {
-  const pending = phoneHeaderFrom(thread, null);
+  const viewer = phoneHeaderViewer(thread.repoPath);
+  const pending = phoneHeaderFrom(thread, null, viewer);
   if (!pending.visible) return pending;
   try {
     const diff = await getOrchestrator().diff(thread.id, { includePatches: false });
-    return phoneHeaderFrom(thread, diff);
+    return phoneHeaderFrom(thread, diff, viewer);
   } catch {
     return pending;
   }
@@ -137,7 +164,7 @@ type PrSnap = {
   review: string;
 };
 
-function prSnapshot(thread: PhoneHeaderThread): PrSnap {
+function prSnapshot(thread: PhoneHeaderThread, viewer: PhoneHeaderViewer): PrSnap {
   const url = thread.prUrl?.trim() || '';
   const number = url.match(/\/pull\/(\d+)/)?.[1] ?? '';
   const state = (thread.prState ?? '').toUpperCase();
@@ -155,7 +182,12 @@ function prSnapshot(thread: PhoneHeaderThread): PrSnap {
   return {
     url,
     number,
-    status: pillStatus({ url, merged, closed, draft, inMergeQueue, mergeConflicts, branchBehind, checksFailed, review }),
+    // The same label and words as the desktop sidebar and chat header (docs/system/attention.md).
+    status: url
+      ? (prLabel(
+          worktreePrLabelFacts([{ ...thread, sourceType: thread.sourceType ?? 'branch' }], viewer.login, viewer.reviewLabel),
+        )?.word ?? '')
+      : '',
     merged,
     closed,
     open,
@@ -167,30 +199,6 @@ function prSnapshot(thread: PhoneHeaderThread): PrSnap {
     checksFailed,
     review: review.toUpperCase(),
   };
-}
-
-function pillStatus(pr: {
-  url: string;
-  merged: boolean;
-  closed: boolean;
-  draft: boolean;
-  inMergeQueue: boolean;
-  mergeConflicts: boolean;
-  branchBehind: boolean;
-  checksFailed: boolean;
-  review: string;
-}): string {
-  if (!pr.url) return '';
-  if (pr.merged) return 'Merged';
-  if (pr.closed) return 'Closed';
-  if (pr.inMergeQueue) return 'Queued';
-  if (pr.mergeConflicts) return 'Merge conflicts';
-  if (pr.branchBehind) return 'Behind base';
-  if (pr.draft) return 'Draft';
-  if (pr.checksFailed) return 'Checks failing';
-  if (pr.review === 'CHANGES_REQUESTED') return 'Changes requested';
-  if (pr.review !== 'APPROVED') return 'Needs approval';
-  return 'Approved';
 }
 
 function headerAction(
@@ -216,8 +224,9 @@ function headerAction(
       ? { id: 'ready-for-review', label: 'Ready for review' }
       : { id: 'commit-push', label: 'Commit & push' };
   }
-  if (pr.checksFailed) return { id: 'open-checks', label: 'Checks failing' };
+  // Status-only actions say the PR label's word; the phone hides the pill's copy of it.
+  if (pr.checksFailed) return { id: 'open-checks', label: 'CI failing' };
   if (pr.review === 'CHANGES_REQUESTED') return { id: 'open-pr', label: 'Changes requested' };
-  if (pr.review !== 'APPROVED') return { id: 'open-pr', label: 'Needs approval' };
+  if (pr.review !== 'APPROVED') return { id: 'open-pr', label: pr.status || 'Open PR' };
   return { id: 'merge', label: 'Merge' };
 }

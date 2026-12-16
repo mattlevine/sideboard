@@ -21,6 +21,7 @@ import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { chatAttentionView } from '../lib/attention-view';
 import { isGlobalThread } from '../lib/global-workspace';
 import { WorktreeCardPrButton, WorktreeCardTopLive } from './WorktreeCardParts';
+import { prBadgeFor, usePrViewer } from '../lib/pr-viewer';
 import '../styles/chat-preview.css';
 
 type Prefer = 'below' | 'right';
@@ -295,9 +296,11 @@ export function ChatPreviewCardBody({
   const live = useLiveThread(thread.id);
   const fields = useChatPreviewFields(thread);
   const model = chatPreviewModel(thread, { fields, liveParts: live.parts });
+  // The same PR label as the sidebar row and Board card; the branch shows here, not on the card.
+  const prWord = prBadgeFor([thread], usePrViewer())?.label ?? model.pr?.label;
   const meta = worktree
     ? []
-    : [model.branch, model.pr ? `#${model.pr.number} ${model.pr.label}` : null].filter(Boolean);
+    : [model.branch, model.pr ? `#${model.pr.number} ${prWord}` : null].filter(Boolean);
   // The workspace's PR usually sits on its first chat, not on every nested one.
   const prThread = worktree ? (worktree.group.find((t) => t.prUrl) ?? thread) : thread;
   return (

@@ -5,9 +5,9 @@ import {
 } from '@sideboard/home-board';
 
 /**
- * Path-to-merge pills on sidebar and Home worktree titles. `showClosed` is the
- * left sidebar only: a PR closed without merging gets a Closed pill there, and
- * the Board card stays unlabeled.
+ * The workspace's one pull request label (`prLabel`, docs/system/attention.md)
+ * on sidebar rows and Board cards. `showClosed` is the left sidebar only: a PR
+ * closed without merging gets a Closed label there, and the Board has no card.
  */
 export function WorktreePrBadges({
   group,
@@ -30,13 +30,8 @@ export function WorktreePrBadges({
   return (
     <>
       {badges.map((badge) => (
-        <span
-          key={badge.id}
-          className={`board-badge ${badge.mod}${badge.conflict ? ' has-conflict' : ''}`}
-          title={badge.title}
-        >
+        <span key={badge.id} className={`board-badge ${badge.mod}`} title={badge.title}>
           {badge.label}
-          {badge.conflict ? <span className="board-badge-conflict" aria-hidden /> : null}
         </span>
       ))}
     </>

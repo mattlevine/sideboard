@@ -42,9 +42,9 @@ describe('phone sidebar Closed badge', () => {
         .projects.find((row) => row.path === '/tmp/sideboard')
         ?.worktrees.find((worktree) => worktree.chats.some((chat) => chat.id === shut.id))?.badge;
     // Closed needs no viewer login, like New and Merged.
-    expect(badgeOf('')).toEqual({ id: 'closed', label: 'closed', title: 'Closed without merging' });
+    expect(badgeOf('')).toEqual({ id: 'closed', label: 'Closed', title: 'Closed without merging' });
 
     writeThread({ ...shut, prState: 'OPEN', prIsDraft: true });
-    expect(badgeOf('matt')).toEqual({ id: 'draft', label: 'draft', title: 'Draft pull request' });
+    expect(badgeOf('matt')).toEqual({ id: 'draft', label: 'Draft', title: 'Draft pull request' });
   });
 });

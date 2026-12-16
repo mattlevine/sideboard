@@ -80,11 +80,12 @@ export function primaryGitLabel(action: PrimaryGitAction): string {
     case 'ready-for-review':
       return 'Ready for review';
     case 'checks-failing':
-      return 'Checks failing';
+      return 'CI failing';
     case 'checks-pending':
       return 'Checks pending';
     case 'needs-approval':
-      return 'Needs approval';
+      // The chat header shows the PR label here (Pending / Review); this is the fallback before the login loads.
+      return 'Open PR';
     case 'changes-requested':
       return 'Changes requested';
     case 'merge':

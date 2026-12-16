@@ -53,10 +53,11 @@ export type BoardColumnId =
   | 'approved'
   | 'done';
 
+/** PR stages. "Open", not "Review": it holds your Pending PRs and the ones you Review (docs/system/attention.md). */
 export const BOARD_COLUMN_DEFS: { id: BoardColumnId; title: string }[] = [
   { id: 'new', title: 'New' },
   { id: 'draft', title: 'Draft' },
-  { id: 'review', title: 'Review' },
+  { id: 'review', title: 'Open' },
   { id: 'approved', title: 'Approved' },
   { id: 'done', title: 'Merged' },
 ];
@@ -238,9 +239,12 @@ export {
 
 export { classifyThreadColumn, classifyWorktreeColumn };
 
+export { PR_LABEL_WORD, prLabel, type PrLabel, type PrLabelFacts, type PrLabelId, type PrOwner } from './pr-label.js';
+
 export {
   classifyWorktreeListBadges,
   reviewLabelForRepo,
+  worktreePrLabelFacts,
   type WorktreeListBadge,
   type WorktreeListBadgeId,
   type WorktreeListBadgeThread,

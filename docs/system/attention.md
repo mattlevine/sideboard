@@ -36,6 +36,42 @@ First match wins.
 - **Phone:** each chat summary carries `attention`. `needsYou` is set for needs input and failed, and the row's status line and workspace glyph use the same words and order.
 - **Orchestrator roster:** "N agents · 2 working · 1 failed", with an "N needs input" chip.
 
+## Pull request label
+
+Decided 2026-12-16. A workspace's pull request has one label, `prLabel()` in `packages/core/src/board/pr-label.ts`. The sidebar row, the Board card, the hover cards, the chat header pill and git button, Needs you and the phone all show it, with the same words. It replaced the yellow "pending" chip with a red dot, which meant both "waiting for review" and "CI failing".
+
+| Label | Meaning |
+|---|---|
+| New | No pull request yet. |
+| Draft | A draft, yours or someone else's: not asking for review yet. |
+| Pending | **Your** pull request, waiting for someone else to review it. |
+| Review | **Someone else's** pull request, waiting for your review. |
+| Changes requested | A reviewer sent it back. |
+| CI failing | A check failed (`prChecksFailed`, or GitHub's `UNSTABLE` / blocked-while-approved merge state). |
+| Conflicts | It cannot merge until the branch is updated. |
+| Approved | Approved, not merged. |
+| Merged | Merged. |
+| Closed | Closed without merging. The sidebar only; the Board has no card for it. |
+
+**Precedence.** First match: New, Merged, Closed, **CI failing**, Conflicts, Draft, Changes requested, Approved, then Review or Pending.
+- CI failing outranks Pending and Review, and every other open state. The glyph already calls that chat failed (the state table above), so a label saying Pending beside a red triangle would disagree with it, and a review of a red build is wasted: the next move is a fix, whoever's pull request it is.
+- Conflicts come next: they block the merge too.
+- A pull request in the merge queue skips CI failing, Conflicts and Changes requested. The queue reports them.
+- The other open problems go in the label's tooltip ("CI is failing · also merge conflicts"), never in a second element.
+
+**Mine or theirs.** The pull request's author against the viewer's GitHub login (`gh`, `getGitHubStatus().login`; `classifyWorktreeOwnership`). A checkout made from someone else's pull request, or one that requested your review, is theirs. Until the login loads there is no Pending or Review label, so someone else's pull request is never called yours; the other labels do not need it. When the project's ready-for-review GitHub label is set (Settings → Projects), your published pull request is Pending only once it carries that label.
+
+**Colors.** Blue is your move to review (Review, as Ready for review). Neutral is waiting on someone else (Pending, New). Red is something to change before merge (CI failing, Conflicts, Changes requested). Green is Approved, purple Merged; Draft is dashed. No label is yellow: amber is only Needs input.
+
+**No repeats.** The label is the only place a surface says it:
+- The reason line under a sidebar row or a Board chat row drops "CI failing" when the label says it (`attentionReasonLine`).
+- The chat header's git button says the label's word when it only opens the checks or the PR (CI failing, Pending, Review, Changes requested), and the pill beside it then shows just the number. Behind base, pending checks and the merge queue are not labels; the git button says Update, Checks pending or Queued.
+- With the right column closed, the header shows the label as the PR chip. A CI failing chip opens Checks; there is no separate Checks chip.
+- Needs you names a CI row "CI failing" and does not repeat it underneath. Review requests are the Review group.
+- The phone's pill hides its word when the action button already says it.
+
+**Board card.** The first line is the workspace's state word and, at its right, the pull request label; in a column too narrow for both, the label wraps under the word, and neither truncates. The title follows and wraps to two lines. Then chats · project · age. The chat rows carry the reason (the error or the question), unless the row's preview already says it. The branch is in each chat's hover card, not on the card. The open, published column is **Open**, not Review: it holds your Pending pull requests and the ones you Review.
+
 ## Glyphs and colors
 
 Each glyph and color means exactly one state, everywhere. The glyph's accessible label and tooltip are the state word and the reason, so state is never color alone.

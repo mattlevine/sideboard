@@ -63,7 +63,7 @@ describe('primaryGitAction', () => {
     expect(primaryGitAction({ ...open, reviewDecision: 'REVIEW_REQUIRED' })).toBe(
       'needs-approval',
     );
-    expect(primaryGitLabel('needs-approval')).toBe('Needs approval');
+    expect(primaryGitLabel('needs-approval')).toBe('Open PR');
     expect(primaryGitIcon('needs-approval')).toBe('○');
     expect(
       primaryGitAction({ ...open, reviewDecision: 'CHANGES_REQUESTED' }),
@@ -104,7 +104,7 @@ describe('primaryGitAction', () => {
 
   it('does not offer Merge while CI is red or still running', () => {
     expect(primaryGitAction({ ...open, checksFailed: true })).toBe('checks-failing');
-    expect(primaryGitLabel('checks-failing')).toBe('Checks failing');
+    expect(primaryGitLabel('checks-failing')).toBe('CI failing');
     expect(
       primaryGitAction({ ...open, reviewDecision: 'APPROVED', checksPending: true }),
     ).toBe('checks-pending');

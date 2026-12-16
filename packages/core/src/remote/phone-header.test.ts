@@ -85,17 +85,39 @@ describe('phoneHeaderFrom', () => {
     });
   });
 
-  it('updates a branch that is behind its base', () => {
+  it('updates a branch that is behind its base; behind is not a label', () => {
+    const behind = thread({
+      prUrl: 'https://github.com/acme/app/pull/4',
+      prState: 'OPEN',
+      prMergeStateStatus: 'BEHIND',
+      prAuthorLogin: 'matt',
+    });
+    const header = phoneHeaderFrom(behind, clean, { login: 'matt', reviewLabel: '' });
+    expect(header).toMatchObject({ prStatus: 'Pending', action: 'resolve-conflicts', actionLabel: 'Update' });
+    // Before the login loads: no Pending or Review guess.
+    expect(phoneHeaderFrom(behind, clean).prStatus).toBeUndefined();
+  });
+
+  it('uses the sidebar words: Pending is mine, Review is theirs, CI failing first', () => {
+    const open = { prUrl: 'https://github.com/acme/app/pull/7', prState: 'OPEN' as const };
+    const viewer = { login: 'matt', reviewLabel: '' };
+    expect(phoneHeaderFrom(thread({ ...open, prAuthorLogin: 'matt' }), clean, viewer)).toMatchObject({
+      prStatus: 'Pending',
+      action: 'open-pr',
+      actionLabel: 'Pending',
+    });
+    expect(phoneHeaderFrom(thread({ ...open, prAuthorLogin: 'sam', sourceType: 'pr' }), clean, viewer)).toMatchObject({
+      prStatus: 'Review',
+      actionLabel: 'Review',
+    });
     expect(
-      phoneHeaderFrom(
-        thread({
-          prUrl: 'https://github.com/acme/app/pull/4',
-          prState: 'OPEN',
-          prMergeStateStatus: 'BEHIND',
-        }),
-        clean,
-      ),
-    ).toMatchObject({ prStatus: 'Behind base', action: 'resolve-conflicts', actionLabel: 'Update' });
+      phoneHeaderFrom(thread({ ...open, prAuthorLogin: 'matt', prChecksFailed: true }), clean, viewer),
+    ).toMatchObject({ prStatus: 'CI failing', action: 'open-checks', actionLabel: 'CI failing' });
+    // Before the login loads the action still opens the PR.
+    expect(phoneHeaderFrom(thread({ ...open, prAuthorLogin: 'matt' }), clean)).toMatchObject({
+      action: 'open-pr',
+      actionLabel: 'Open PR',
+    });
   });
 
   it('labels a clean cowboy checkout as push', () => {

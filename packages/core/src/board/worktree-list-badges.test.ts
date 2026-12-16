@@ -46,7 +46,7 @@ describe('classifyWorktreeListBadges', () => {
   it('badges new and merged, and leaves a closed PR unlabeled', () => {
     expect(
       classifyWorktreeListBadges([thread({ id: 'wip', sourceType: 'ticket' })], 'matt').map(
-        (badge) => badge.label,
+        (badge) => badge.id,
       ),
     ).toEqual(['new']);
     expect(
@@ -60,7 +60,7 @@ describe('classifyWorktreeListBadges', () => {
           }),
         ],
         'matt',
-      ).map((badge) => badge.label),
+      ).map((badge) => badge.id),
     ).toEqual(['merged']);
     expect(
       classifyWorktreeListBadges(
@@ -90,7 +90,7 @@ describe('classifyWorktreeListBadges', () => {
           }),
         ],
         'matt',
-      ).map((badge) => badge.label),
+      ).map((badge) => badge.id),
     ).toEqual(['draft']);
     expect(
       classifyWorktreeListBadges(
@@ -138,7 +138,7 @@ describe('classifyWorktreeListBadges', () => {
     ).toEqual([]);
   });
 
-  it('shows review for someone else\'s open PR, including their drafts', () => {
+  it('shows Review for someone else\'s open PR, and Draft for their draft', () => {
     expect(
       classifyWorktreeListBadges(
         [
@@ -152,8 +152,8 @@ describe('classifyWorktreeListBadges', () => {
           }),
         ],
         'matt',
-      ).map((b) => b.label),
-    ).toEqual(['review']);
+      ).map((b) => b.id),
+    ).toEqual(['draft']);
     expect(
       classifyWorktreeListBadges(
         [
@@ -168,7 +168,7 @@ describe('classifyWorktreeListBadges', () => {
         ],
         'matt',
         'eng-review',
-      ).map((b) => b.label),
+      ).map((b) => b.id),
     ).toEqual(['review']);
   });
 
@@ -186,7 +186,7 @@ describe('classifyWorktreeListBadges', () => {
         ],
         'matt',
         'eng-review',
-      ).map((b) => b.label),
+      ).map((b) => b.id),
     ).toEqual(['pending']);
     expect(
       classifyWorktreeListBadges(
@@ -199,7 +199,7 @@ describe('classifyWorktreeListBadges', () => {
           }),
         ],
         'matt',
-      ).map((b) => b.label),
+      ).map((b) => b.id),
     ).toEqual(['pending']);
     expect(
       classifyWorktreeListBadges(
@@ -214,7 +214,7 @@ describe('classifyWorktreeListBadges', () => {
         ],
         'matt',
         'design-review',
-      ).map((b) => b.label),
+      ).map((b) => b.id),
     ).toEqual(['pending']);
   });
 
@@ -233,7 +233,7 @@ describe('classifyWorktreeListBadges', () => {
         ],
         'matt',
         'eng-review',
-      ).map((badge) => badge.label),
+      ).map((badge) => badge.id),
     ).toEqual(['approved']);
     expect(
       classifyWorktreeListBadges(
@@ -248,11 +248,11 @@ describe('classifyWorktreeListBadges', () => {
           }),
         ],
         'matt',
-      ).map((badge) => badge.label),
+      ).map((badge) => badge.id),
     ).toEqual(['approved']);
   });
 
-  it('marks merge conflicts with a dot on the open-PR badge', () => {
+  it('says merge conflicts in the one label, never as a dot', () => {
     const conflicting = classifyWorktreeListBadges(
       [
         thread({
@@ -266,24 +266,23 @@ describe('classifyWorktreeListBadges', () => {
       ],
       'matt',
     );
-    expect(conflicting.map((badge) => badge.label)).toEqual(['approved']);
-    expect(conflicting[0]).toMatchObject({
-      conflict: true,
-      title: 'Approved, not merged · merge conflicts',
-    });
-    const behind = classifyWorktreeListBadges(
-      [
-        thread({
-          id: 'behind',
-          prUrl: 'https://github.com/acme/app/pull/9',
-          prState: 'OPEN',
-          prAuthorLogin: 'matt',
-          prMergeStateStatus: 'BEHIND',
-        }),
-      ],
-      'matt',
-    )[0];
-    expect(behind?.conflict).toBeUndefined();
+    expect(conflicting).toEqual([
+      { id: 'conflicts', label: 'Conflicts', title: 'Merge conflicts with the base branch', mod: 'is-conflicts' },
+    ]);
+    expect(
+      classifyWorktreeListBadges(
+        [
+          thread({
+            id: 'behind',
+            prUrl: 'https://github.com/acme/app/pull/9',
+            prState: 'OPEN',
+            prAuthorLogin: 'matt',
+            prMergeStateStatus: 'BEHIND',
+          }),
+        ],
+        'matt',
+      ).map((badge) => badge.id),
+    ).toEqual(['pending']);
     expect(
       classifyWorktreeListBadges(
         [
@@ -297,11 +296,11 @@ describe('classifyWorktreeListBadges', () => {
           }),
         ],
         'matt',
-      )[0]?.conflict,
-    ).toBeUndefined();
+      ).map((badge) => badge.id),
+    ).toEqual(['pending']);
   });
 
-  it('marks failing checks and requested changes with the same red dot', () => {
+  it('says CI failing and changes requested in the label, CI first', () => {
     const failing = classifyWorktreeListBadges(
       [
         thread({
@@ -316,11 +315,9 @@ describe('classifyWorktreeListBadges', () => {
       ],
       'matt',
     );
-    expect(failing.map((badge) => badge.label)).toEqual(['approved']);
-    expect(failing[0]).toMatchObject({
-      conflict: true,
-      title: 'Approved, not merged · checks failing · merge conflicts',
-    });
+    expect(failing).toEqual([
+      { id: 'ci_failing', label: 'CI failing', title: 'CI is failing · also merge conflicts', mod: 'is-ci_failing' },
+    ]);
 
     expect(
       classifyWorktreeListBadges(
@@ -335,33 +332,27 @@ describe('classifyWorktreeListBadges', () => {
           }),
         ],
         'matt',
-      )[0],
-    ).toMatchObject({
-      id: 'approved',
-      conflict: true,
-      title: 'Approved, not merged · checks failing',
-    });
+      ).map((badge) => badge.id),
+    ).toEqual(['ci_failing']);
 
-    expect(
-      classifyWorktreeListBadges(
-        [
-          thread({
-            id: 'changes',
-            prUrl: 'https://github.com/acme/app/pull/14',
-            prState: 'OPEN',
-            prAuthorLogin: 'matt',
-            prReviewDecision: 'CHANGES_REQUESTED',
-            prLabels: ['eng-review'],
-          }),
-        ],
-        'matt',
-        'eng-review',
-      )[0],
-    ).toMatchObject({
-      id: 'pending',
-      conflict: true,
-      title: 'Waiting for review · changes requested',
-    });
+    for (const author of ['matt', 'sam']) {
+      expect(
+        classifyWorktreeListBadges(
+          [
+            thread({
+              id: 'changes',
+              prUrl: 'https://github.com/acme/app/pull/14',
+              prState: 'OPEN',
+              prAuthorLogin: author,
+              prReviewDecision: 'CHANGES_REQUESTED',
+              prLabels: ['eng-review'],
+            }),
+          ],
+          'matt',
+          'eng-review',
+        ).map((badge) => badge.label),
+      ).toEqual(['Changes requested']);
+    }
 
     expect(
       classifyWorktreeListBadges(
@@ -378,14 +369,15 @@ describe('classifyWorktreeListBadges', () => {
         ],
         'matt',
         'eng-review',
-      )[0]?.title,
-    ).toBe('Waiting for review · checks failing');
+      )[0],
+    ).toMatchObject({ id: 'ci_failing', title: 'CI is failing · also changes requested' });
 
+    // CI failing does not say whose it is, so it shows before the viewer login loads.
     expect(
       classifyWorktreeListBadges(
         [
           thread({
-            id: 'hidden',
+            id: 'no-login',
             prUrl: 'https://github.com/acme/app/pull/16',
             prState: 'OPEN',
             prAuthorLogin: 'matt',
@@ -395,8 +387,25 @@ describe('classifyWorktreeListBadges', () => {
         ],
         '',
         'eng-review',
-      ),
-    ).toEqual([]);
+      ).map((badge) => badge.id),
+    ).toEqual(['ci_failing']);
+
+    // Someone else's red build is CI failing too, not Review.
+    expect(
+      classifyWorktreeListBadges(
+        [
+          thread({
+            id: 'theirs-red',
+            sourceType: 'pr',
+            prUrl: 'https://github.com/acme/app/pull/18',
+            prState: 'OPEN',
+            prAuthorLogin: 'sam',
+            prChecksFailed: true,
+          }),
+        ],
+        'matt',
+      ).map((badge) => badge.id),
+    ).toEqual(['ci_failing']);
 
     expect(
       classifyWorktreeListBadges(
@@ -412,8 +421,8 @@ describe('classifyWorktreeListBadges', () => {
           }),
         ],
         'matt',
-      )[0]?.conflict,
-    ).toBeUndefined();
+      ).map((badge) => badge.id),
+    ).toEqual(['approved']);
   });
 
   it('badges a closed-unmerged PR Closed only when the sidebar asks', () => {
@@ -427,7 +436,7 @@ describe('classifyWorktreeListBadges', () => {
     expect(classifyWorktreeListBadges([closed], 'matt')).toEqual([]);
     // Left sidebar: its own muted state, not Merged.
     expect(classifyWorktreeListBadges([closed], 'matt', '', { closed: true })).toEqual([
-      { id: 'closed', label: 'closed', title: 'Closed without merging', mod: 'is-closed' },
+      { id: 'closed', label: 'Closed', title: 'Closed without merging', mod: 'is-closed' },
     ]);
     // Lowercase state, someone else's PR, and no viewer login still read as closed.
     expect(
