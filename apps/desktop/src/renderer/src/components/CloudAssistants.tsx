@@ -76,7 +76,7 @@ export function CloudAssistants() {
     <div className="settings-section settings-section-card cloud-assistants">
       <div className="settings-section-title">Assistants</div>
       <p className="settings-hint">
-        Let claude.ai or ChatGPT create and steer your cloud workspaces while this Mac is off. Each sign-in asks you on your phone or here, with a code to match. Assistants see status, never chat text.
+        Let claude.ai or ChatGPT create and steer your cloud workspaces while this Mac is off. Each sign-in asks you on your phone, with a code to match. Assistants see status, never chat text.
       </p>
       <div className="settings-mac-row">
         <span>{view.on ? 'On' : 'Off'}</span>
