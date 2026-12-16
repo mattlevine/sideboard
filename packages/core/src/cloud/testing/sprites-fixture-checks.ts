@@ -257,8 +257,10 @@ echo "raw:$(t bash -c 'exec 3<>/dev/tcp/1.1.1.1/443 && echo open')"`;
     // S2-5: a probe Sprite outside the stack (no `<stack>-all` label) reaches neither the host nor any workspace.
     const probeName = `${s.stack}-probe`;
     await org.createSprite({ name: probeName });
+    // A default Sprite has no /usr/local/bin/node: resolve with getent (its resolv.conf is the platform's), and record the address.
     const p5 = (await inVm(org, probeName, `t(){ out=$(timeout 10 "$@" 2>&1); echo "rc=$? $(echo "$out" | tr '\\n' ' ' | cut -c1-60)"; }
-IP=${LINK_IP}
+IP=$(getent ahostsv4 ${hostLinkAddress(s.stack)} | head -1 | cut -d' ' -f1)
+echo "link-ip:$IP"
 echo "link:$(t bash -c "exec 3<>/dev/tcp/$IP/8791 && echo open")"
 echo "host-url:$(t curl -s -m 8 -o /dev/null -w '[%{http_code}]' ${hostUrl})"
 echo "host-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${s.host}--default.sprite.internal/)"
@@ -266,8 +268,10 @@ echo "ws-url:$(t curl -s -m 8 -o /dev/null -w '[%{http_code}]' https://${A}.spri
 echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}--default.sprite.internal/)"`)).out;
     await org.destroySprite(probeName);
     const l5 = (k: string) => line(p5, k);
-    record('S2-5', !/rc=0 open/.test(l5('link')) && !/\[2\d\d\]/.test(l5('host-url')) && failed(l5('host-int')) && !/\[2\d\d\]/.test(l5('ws-url')) && failed(l5('ws-int')), p5.replace(/\n/g, '; '));
-    record('H-4', opened(h4.sideboard) && opened(h4.egress) && !opened(h4.agent) && !/rc=0 open/.test(l5('link')), `inside workspace A, the link resolved to ${h4.ip}: sideboard ${h4.sideboard}; egress ${h4.egress}; agent ${h4.agent}; from a Sprite without the stack's label: ${l5('link')}`);
+    // The refusal counts only if the name resolved to the service proxy: an unresolved name proves nothing (run 3).
+    const probeResolved = /^link-ip:198\.1[89]\.\d+\.\d+$/.test(l5('link-ip'));
+    record('S2-5', probeResolved && !/rc=0 open/.test(l5('link')) && !/\[2\d\d\]/.test(l5('host-url')) && failed(l5('host-int')) && !/\[2\d\d\]/.test(l5('ws-url')) && failed(l5('ws-int')), p5.replace(/\n/g, '; '));
+    record('H-4', /^198\.1[89]\./.test(h4.ip) && opened(h4.sideboard) && opened(h4.egress) && !opened(h4.agent) && probeResolved && !/rc=0 open/.test(l5('link')), `inside workspace A, the link resolved to ${h4.ip}: sideboard ${h4.sideboard}; egress ${h4.egress}; agent ${h4.agent}; from a Sprite without the stack's label, the name resolved to ${l5('link-ip').slice(8) || 'nothing'} and: ${l5('link')}`);
 
     await guard('S2-27');
     // S2-27: the host frozen (SIGSTOP), an exec session held open on A from outside; the in-VM lease stops A cold.
@@ -368,7 +372,7 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     const hours = (Date.now() - Date.parse(s.startedAt)) / 3_600_000;
     const cps = (await org.listCheckpoints(s.host!)).length;
     record('H-2', hostAtStart?.status === 'running' && hostNow?.status === 'running' && hostNow.lastStartAt === hostAtStart.lastStartAt && cps === 0, `the host Sprite ran the whole ${Math.round(hours * 60)} min of checks without a stop or wake (started ${hostAtStart?.lastStartAt}, now ${hostNow?.status}, started ${hostNow?.lastStartAt}), with ${cps} checkpoints; its usage ${hostCents.toFixed(2)} cents, about $${((hostCents / 100 / Math.max(hours, 0.01)) * 730).toFixed(2)} a month at this rate`);
-    const h3 = (await hostExec(s, dir, ['sh', '-c', `ps -o uid=,args= -C node | grep -c '^ *10020 .*/app-host/dist/index.js'; stat -c '%a %U' ${HOST_ENV_PATH}; setpriv --reuid=10020 --regid=10020 --clear-groups cat ${HOST_ENV_PATH} 2>&1 | head -c 60; echo; IP=$(/usr/local/bin/node -e "const r=new (require('dns').promises.Resolver)();r.setServers(['127.0.0.1']);r.resolve4('sprite.internal').then(a=>console.log(a[0]))"); setpriv --reuid=10020 --regid=10020 --clear-groups timeout 6 curl -s -m 5 -o /dev/null -w 'sbhost-control:[%{http_code}]' -X POST http://$IP/checkpoint; echo " rc=$?"; test -e /.fly/run/egress/extra-ca.pem && echo 'egress: through the platform proxy' || echo 'egress: direct (no network policy, no egress CA)'`])).out.trim().split('\n');
+    const h3 = (await hostExec(s, dir, ['sh', '-c', `ps -eo uid=,args= | grep -c '^ *10020 .*/app-host/dist/index.js'; stat -c '%a %U' ${HOST_ENV_PATH}; setpriv --reuid=10020 --regid=10020 --clear-groups cat ${HOST_ENV_PATH} 2>&1 | head -c 60 | tr -d '\\n'; echo; IP=$(/usr/local/bin/node -e "const r=new (require('dns').promises.Resolver)();r.setServers(['127.0.0.1']);r.resolve4('sprite.internal').then(a=>console.log(a[0]))"); setpriv --reuid=10020 --regid=10020 --clear-groups timeout 6 curl -s -m 5 -o /dev/null -w 'sbhost-control:[%{http_code}]' -X POST http://$IP/checkpoint; echo " rc=$?"; test -e /.fly/run/egress/extra-ca.pem && echo 'egress: through the platform proxy' || echo 'egress: direct (no network policy, no egress CA)'`])).out.trim().split('\n');
     const services = JSON.stringify(await (await fetch(`https://api.sprites.dev/v1/sprites/${s.host}/services`, { headers: { authorization: `Bearer ${tokenOf(org)}`, 'sprites-api-version': '2026-12-01' } })).json());
     const leaked = [s.tokens!.host, s.tokens!.fork, s.tokens!.usage].some((t) => services.includes(t)) || /SIDEBOARD_CLOUD_SPRITES_|VAULT_KEY/.test(services);
     record('H-3', h3[0] === '1' && h3[1] === '400 root' && /Permission denied/.test(h3[2] ?? '') && /\[000\]/.test(h3[3] ?? '') && !leaked, `host process as uid 10020: ${h3[0]}; ${HOST_ENV_PATH}: ${h3[1]}; sbhost reading it: ${(h3[2] ?? '').trim()}; sbhost to sprite.internal/checkpoint: ${h3[3]}; a credential in the services API's answer: ${leaked}; ${h3[4] ?? ''}`);
