@@ -21,7 +21,7 @@ import { ToolImageThumbs } from './ToolImageThumbs';
 import { ActivityMark } from './ActivityMark';
 import { ToolDiffPopover } from './ToolDiffPopover';
 import { ToolRowFooter } from './McpAppFrame';
-import { isHiddenChatTool, isVisibleMcpAppPart, persistentTracePartIndexes, phaseDurationMs, splitTurnPhases } from '../lib/turn-phases';
+import { isHiddenChatTool, isVisibleMcpAppPart, persistentTracePartIndexes, splitTurnPhases, traceDurationMs } from '../lib/turn-phases';
 import { toolChipLabel, toolChips } from '../lib/tool-label';
 
 type ToolPart = Extract<MessagePart, { type: 'tool' }>;
@@ -148,11 +148,11 @@ function workLabel(durationMs: number | null): string {
 function traceHeader(
   parts: Extract<MessagePart, { type: 'thinking' | 'tool' }>[],
   live: boolean,
-  fallbackMs: number | null,
+  timing: { turnMs: number | null; soleTrace: boolean; lastTrace: boolean },
 ): { wave: string } | { text: string } {
   const hasWork = parts.some((p) => p.type === 'tool');
   if (live) return { wave: hasWork ? 'Working' : 'Thinking' };
-  const spanMs = phaseDurationMs(parts) ?? fallbackMs;
+  const spanMs = traceDurationMs(parts, timing);
   if (hasWork) return { text: workLabel(spanMs) };
   return { text: thoughtLabel(spanMs) };
 }
@@ -394,6 +394,7 @@ export function AgentMessage({
     }
     return -1;
   })();
+  const traceCount = phases.filter((p) => p.kind === 'trace').length;
   const hasTextPhase = phases.some((p) => p.kind === 'text');
 
   function togglePhase(index: number) {
@@ -538,11 +539,11 @@ export function AgentMessage({
         const live = Boolean(streaming && i === livePhaseIndex);
         const open = openPhases.has(i);
         const keepMcpApps = !open && persistentTracePartIndexes(phase.parts, agent).length > 0;
-        const header = traceHeader(
-          phase.parts,
-          live,
-          !live && i === lastTraceIndex ? durationMs ?? null : null,
-        );
+        const header = traceHeader(phase.parts, live, {
+          turnMs: streaming ? null : (durationMs ?? null),
+          soleTrace: traceCount === 1,
+          lastTrace: i === lastTraceIndex,
+        });
         return (
           <div key={`${phase.kind}-${i}`} className="turn-transcript">
             <button

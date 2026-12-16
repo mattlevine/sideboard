@@ -76,6 +76,23 @@ export function splitTurnPhases(topParts: MessagePart[]): TurnPhase[] {
   return phases.filter((p) => p.kind !== 'text' || p.text.trim());
 }
 
+/**
+ * The "Worked for" time on a trace header. The turn's `durationMs` (the host's
+ * clock from the turn's start to its end, also the footer's number) is the one
+ * source when the turn has a single trace phase: part timestamps miss the model
+ * time before the first tool and after the last, so their span disagreed with
+ * the footer. Text between phases splits a turn; then each phase is timed by its
+ * parts, and the last falls back to the turn's time when its parts carry none.
+ */
+export function traceDurationMs(
+  parts: ReadonlyArray<object>,
+  opts: { turnMs?: number | null; soleTrace: boolean; lastTrace: boolean },
+): number | null {
+  const turnMs = opts.turnMs != null && Number.isFinite(opts.turnMs) ? opts.turnMs : null;
+  if (opts.soleTrace && turnMs != null) return turnMs;
+  return phaseDurationMs(parts) ?? (opts.lastTrace ? turnMs : null);
+}
+
 export function phaseDurationMs(
   parts: ReadonlyArray<object>,
   opts?: { live?: boolean; now?: number },

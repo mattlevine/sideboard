@@ -4,6 +4,7 @@ import {
   isVisibleMcpAppPart,
   persistentTracePartIndexes,
   phaseDurationMs,
+  traceDurationMs,
   splitTurnPhases,
 } from './turn-phases';
 
@@ -182,5 +183,29 @@ describe('phaseDurationMs', () => {
         now: 1000 + 62_000,
       }),
     ).toBe(62_000);
+  });
+});
+
+describe('traceDurationMs', () => {
+  const parts = [
+    { startedAt: 1000, updatedAt: 4000 },
+    { startedAt: 2000, updatedAt: 245_000 },
+  ];
+
+  it("uses the turn's own duration for a turn's only trace, so header and footer agree", () => {
+    expect(traceDurationMs(parts, { turnMs: 292_000, soleTrace: true, lastTrace: true })).toBe(292_000);
+  });
+
+  it('times each phase by its parts when text splits the turn', () => {
+    expect(traceDurationMs(parts, { turnMs: 292_000, soleTrace: false, lastTrace: true })).toBe(244_000);
+  });
+
+  it("falls back to the turn's time only on the last phase when parts carry no times", () => {
+    expect(traceDurationMs([{}], { turnMs: 5000, soleTrace: false, lastTrace: true })).toBe(5000);
+    expect(traceDurationMs([{}], { turnMs: 5000, soleTrace: false, lastTrace: false })).toBeNull();
+  });
+
+  it('uses the part span when the turn has no recorded duration', () => {
+    expect(traceDurationMs(parts, { turnMs: null, soleTrace: true, lastTrace: true })).toBe(244_000);
   });
 });
