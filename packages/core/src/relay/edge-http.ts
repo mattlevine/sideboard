@@ -67,6 +67,17 @@ function send(res: ServerResponse, status: number, body?: unknown): void {
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
+/**
+ * A cloud host asking for its assistant address (S3b, §17.1): its device id and
+ * host secret, as at `host_register`. Verify only; never enroll. The relay
+ * vouches for a registered cloud device whatever its hold state.
+ */
+function cloudHostAuth(cloud: RelayCloudStore | null, deviceId: string, hostSecret: string): { ok: true; accountId: string } | { ok: false; message: string } {
+  if (!cloud) return { ok: false, message: 'This relay does not offer assistant addresses to cloud hosts.' };
+  const accountId = cloud.hostSecretAccount(deviceId, hostSecret);
+  return accountId ? { ok: true, accountId } : { ok: false, message: 'cloud host not recognized' };
+}
+
 /** The `/mcp-edge/*` handler. Build it once per relay: it holds the per-Mac TXT rate limits. */
 export function relayEdgeHttp(
   cfg: RelayEdgeConfig,
@@ -93,9 +104,7 @@ export function relayEdgeHttp(
       // Verify, never enroll: enrolling is the phone/desktop sign-in (host_register), so a forgotten Mac stays forgotten.
       // A cloud host (S3b) presents its device id and host secret, with no account token; it holds none.
       const auth = deviceId.startsWith(CLOUD_DEVICE_PREFIX)
-        ? cloud
-          ? cloud.verifyHost({ deviceId, hostSecret: str(body?.hostSecret) })
-          : { ok: false as const, message: 'This relay does not offer assistant addresses to cloud hosts.' }
+        ? cloudHostAuth(cloud, deviceId, str(body?.hostSecret))
         : store.verifyHost({ accountToken: str(body?.accountToken), deviceId, hostSecret: str(body?.hostSecret) });
       if (!auth.ok) {
         send(res, 401, { error: auth.message });

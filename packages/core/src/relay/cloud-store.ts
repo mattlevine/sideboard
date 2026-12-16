@@ -1,8 +1,8 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { openDatabase, sameHash, sha256 } from './cloud-store-db.js';
 import { isPublicKey } from '../cloud/keys.js';
 import {
   computeLogState,
@@ -56,31 +56,6 @@ export type CloudLogAppendResult = {
   /** Entries stored by this append (checked, parsed), for the host to merge at once. */
   added: LogEntry[];
 };
-
-function thisModuleFile(): string {
-  // eslint-disable-next-line camelcase
-  const cjsFile = typeof __filename !== 'undefined' ? __filename : '';
-  return cjsFile || process.argv[1] || join(process.cwd(), 'package.json');
-}
-
-function openDatabase(filePath: string): DatabaseSync {
-  const req = createRequire(thisModuleFile());
-  const specifier = 'node:sqlite';
-  const { DatabaseSync: SqliteDatabase } = req(specifier) as typeof import('node:sqlite');
-  const db = new SqliteDatabase(filePath);
-  db.exec('PRAGMA journal_mode = WAL');
-  return db;
-}
-
-function sha256(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
-function sameHash(a: string, b: string): boolean {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual(left, right);
-}
 
 function newDeviceId(): string {
   const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
@@ -265,19 +240,10 @@ export class RelayCloudStore {
     }
   }
 
-  /**
-   * A cloud host asking for its assistant address (S3b, §17.1): its device id
-   * and host secret, as at `host_register`. Verify only; never enrolls. The
-   * relay vouches for a registered cloud device whatever its hold state.
-   */
-  verifyHost(input: { deviceId: string; hostSecret: string }): { ok: true; accountId: string } | { ok: false; message: string } {
-    const deviceId = input.deviceId.trim();
-    if (!deviceId.startsWith(CLOUD_DEVICE_PREFIX)) return { ok: false, message: 'not a cloud host' };
-    const row = this.db.prepare('SELECT account_id, host_secret_hash FROM cloud_devices WHERE device_id = ?').get(deviceId) as
-      | { account_id: string; host_secret_hash: string }
-      | undefined;
-    if (!row || !sameHash(row.host_secret_hash, sha256(input.hostSecret.trim()))) return { ok: false, message: 'cloud host not recognized' };
-    return { ok: true, accountId: row.account_id };
+  /** S3b (§17.1): the account of a cloud device whose host secret this is, or null. Verifies only. */
+  hostSecretAccount(deviceId: string, hostSecret: string): string | null {
+    const row = this.db.prepare('SELECT account_id, host_secret_hash FROM cloud_devices WHERE device_id = ?').get(deviceId.trim()) as { account_id: string; host_secret_hash: string } | undefined;
+    return row && sameHash(row.host_secret_hash, sha256(hostSecret.trim())) ? row.account_id : null;
   }
 
   device(deviceId: string): CloudDeviceRow | null {
@@ -506,8 +472,7 @@ export class RelayCloudStore {
       this.db.prepare('DELETE FROM cloud_enrollments WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM cloud_log WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM cloud_ledger WHERE device_id = ?').run(id);
-      // Its assistant address goes at once (S3b): a new host gets a new random name.
-      this.db.prepare('DELETE FROM mcp_hosts WHERE device_id = ?').run(id);
+      this.db.prepare('DELETE FROM mcp_hosts WHERE device_id = ?').run(id); // its assistant address (S3b)
       this.db.exec('COMMIT');
       return true;
     } catch (err) {
