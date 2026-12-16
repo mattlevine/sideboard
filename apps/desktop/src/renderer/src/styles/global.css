@@ -607,15 +607,11 @@ body.resizing-panels webview {
   height: 40px;
 }
 
-.pane-preloader-mark .activity-mark-brand.brand-mark-md .brand-mark-plate,
 .pane-preloader-mark .activity-mark-brand.brand-mark-md .brand-mark-cube {
+  --mark-offset: 3px;
   width: 22px;
   height: 22px;
   border-radius: var(--radius-xs);
-}
-
-.pane-preloader-mark .activity-mark-brand.brand-mark-md .brand-mark-plate {
-  transform: rotate(14deg) translate(3px, 3px);
 }
 
 .pane-preloader-mark .activity-mark-glow {
@@ -1849,56 +1845,33 @@ body.resizing-panels webview {
   height: 44px;
 }
 
-.brand-mark-plate,
+/* The mark, as in the app icon: a tilted outline square with an accent plate
+   offset behind it. The plate is the cube's own shadow, so only its offset edge
+   shows and the inside is whatever surface the mark sits on, in either theme. */
 .brand-mark-cube {
+  --mark-offset: 2.5px;
   position: absolute;
-  border-radius: var(--radius-xs);
-  box-sizing: border-box;
-}
-
-.brand-mark-sm .brand-mark-plate,
-.brand-mark-sm .brand-mark-cube {
   width: 14px;
   height: 14px;
+  box-sizing: border-box;
+  border: 1.75px solid var(--text);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  box-shadow: var(--mark-offset) var(--mark-offset) 0 var(--accent);
+  transform: rotate(14deg);
 }
 
-.brand-mark-md .brand-mark-plate,
 .brand-mark-md .brand-mark-cube {
+  --mark-offset: 3.5px;
   width: 22px;
   height: 22px;
-  border-radius: var(--radius-xs);
 }
 
-.brand-mark-lg .brand-mark-plate,
 .brand-mark-lg .brand-mark-cube {
+  --mark-offset: 4px;
   width: 28px;
   height: 28px;
   border-radius: var(--radius-sm);
-}
-
-/* Blue offset plate behind the outline cube (matches app icon). */
-.brand-mark-plate {
-  background: var(--brand-plate);
-  transform: rotate(14deg) translate(2px, 2px);
-}
-
-.brand-mark-sm .brand-mark-plate {
-  transform: rotate(14deg) translate(2.5px, 2.5px);
-}
-
-.brand-mark-md .brand-mark-plate {
-  transform: rotate(14deg) translate(3.5px, 3.5px);
-}
-
-.brand-mark-lg .brand-mark-plate {
-  transform: rotate(14deg) translate(4px, 4px);
-}
-
-.brand-mark-cube {
-  border: 1.75px solid var(--text);
-  background: transparent;
-  transform: rotate(14deg);
-  box-shadow: none;
 }
 
 .brand-mark-md .brand-mark-cube,
@@ -4108,25 +4081,17 @@ mark.chat-search-hit.chat-search-current {
   animation: activity-spin 2.8s ease-in-out infinite;
 }
 
-.activity-mark-brand.brand-mark-sm .brand-mark-plate,
 .activity-mark-brand.brand-mark-sm .brand-mark-cube {
+  --mark-offset: 1.5px;
   width: 11px;
   height: 11px;
 }
 
-.activity-mark-brand.brand-mark-md .brand-mark-plate,
 .activity-mark-brand.brand-mark-md .brand-mark-cube {
+  --mark-offset: 2px;
   width: 16px;
   height: 16px;
   border-radius: var(--radius-xs);
-}
-
-.activity-mark-brand.brand-mark-sm .brand-mark-plate {
-  transform: rotate(14deg) translate(1.5px, 1.5px);
-}
-
-.activity-mark-brand.brand-mark-md .brand-mark-plate {
-  transform: rotate(14deg) translate(2px, 2px);
 }
 
 .activity-mark-queued .activity-mark-brand {
@@ -4153,7 +4118,6 @@ mark.chat-search-hit.chat-search-current {
   height: 16px;
 }
 
-.tool-chip-activity .activity-mark-brand.brand-mark-sm .brand-mark-plate,
 .tool-chip-activity .activity-mark-brand.brand-mark-sm .brand-mark-cube {
   width: 10px;
   height: 10px;
@@ -13671,10 +13635,6 @@ body:has(.update-banner) .team-toast-stack {
   animation: create-mark-float 2.4s ease-in-out infinite;
 }
 
-.create-processing-mark .brand-mark-plate {
-  animation: create-mark-plate 2.4s ease-in-out infinite;
-}
-
 .create-processing-mark .brand-mark-cube {
   animation: create-mark-cube 2.4s ease-in-out infinite;
 }
@@ -13807,25 +13767,16 @@ body:has(.update-banner) .team-toast-stack {
   }
 }
 
-@keyframes create-mark-plate {
-  0%,
-  100% {
-    transform: rotate(14deg) translate(4px, 4px);
-    opacity: 0.85;
-  }
-  50% {
-    transform: rotate(18deg) translate(6px, 5px);
-    opacity: 1;
-  }
-}
-
+/* The cube tilts back while its plate slides out a little further. */
 @keyframes create-mark-cube {
   0%,
   100% {
     transform: rotate(14deg);
+    box-shadow: 4px 4px 0 var(--accent);
   }
   50% {
     transform: rotate(10deg);
+    box-shadow: 6px 5px 0 var(--accent);
   }
 }
 
@@ -13833,7 +13784,6 @@ body:has(.update-banner) .team-toast-stack {
   .create-processing-ring,
   .create-processing-core,
   .create-processing-mark,
-  .create-processing-mark .brand-mark-plate,
   .create-processing-mark .brand-mark-cube,
   .create-processing-dots span,
   .create-submit-spinner {

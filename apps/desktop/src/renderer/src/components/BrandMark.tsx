@@ -1,4 +1,4 @@
-/** Sideboard mark — tilted outline cube over a blue offset plate. */
+/** Sideboard mark: a tilted outline square with an accent plate offset behind it (global.css). */
 export function BrandMark({
   className = '',
   size = 'md',
@@ -11,7 +11,6 @@ export function BrandMark({
       className={`brand-mark brand-mark-${size}${className ? ` ${className}` : ''}`}
       aria-hidden
     >
-      <span className="brand-mark-plate" />
       <span className="brand-mark-cube" />
     </span>
   );
