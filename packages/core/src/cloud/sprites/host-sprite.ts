@@ -67,9 +67,23 @@ table inet sideboard-host {
 }
 EOF_NFT
 chmod 0600 /.sprite/api.sock 2>/dev/null || true
-exec /usr/local/bin/node --no-warnings ${LIB}/launch.cjs
+exec ${HOST_NAMESPACE} /usr/local/bin/node --no-warnings ${LIB}/launch.cjs
 `;
 }
+
+/**
+ * The host and everything it starts run in a private mount namespace where the
+ * platform's tmpfs over `/proc/sys/kernel/random/boot_id` is gone. That file
+ * overmount keeps `/proc` from being "fully visible", so the kernel refuses a
+ * fresh proc mount in a user namespace: bubblewrap (the S3b connector's sandbox)
+ * fails with "Can't mount proc on /newroot/proc" (measured on a Sprite,
+ * 2026-12-16). Removed in this namespace only, as root, it works for a non-root
+ * uid; the rest of the Sprite keeps the platform's mounts.
+ */
+const HOST_NAMESPACE = `unshare --mount --propagation private -- sh -c 'umount /proc/sys/kernel/random/boot_id 2>/dev/null; exec "$@"' sideboard-host`;
+
+/** As root, in the host's namespace: can `sbhost` start a bubblewrap sandbox with its own user, pid and proc? (S3b, §21.24b) */
+export const SANDBOX_PROBE = `${HOST_NAMESPACE} setpriv --reuid=${HOST_UID} --regid=${HOST_UID} --clear-groups --no-new-privs -- bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --new-session --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp -- true`;
 
 /**
  * The launcher (root): drops to `sbhost` with no supplementary groups and no new
@@ -125,7 +139,9 @@ export function hostSetupScript(bundle: { path: string; sha256: string }): strin
   return `set -eu
 export DEBIAN_FRONTEND=noninteractive
 echo "${bundle.sha256}  ${bundle.path}" | sha256sum -c - >/dev/null
-${TEMPLATE_INSTALL_STEP}getent group sbhost >/dev/null || groupadd --system --gid ${HOST_UID} sbhost
+${TEMPLATE_INSTALL_STEP}apt-get install -y -q --no-install-recommends bubblewrap >/tmp/apt-install-bwrap.log 2>&1 || { tail -5 /tmp/apt-install-bwrap.log >&2; echo "apt-get install bubblewrap failed" >&2; exit 1; }
+for tool in bwrap setpriv unshare; do command -v "$tool" >/dev/null || { echo "$tool is missing after the install" >&2; exit 1; }; done
+getent group sbhost >/dev/null || groupadd --system --gid ${HOST_UID} sbhost
 id -u sbhost >/dev/null 2>&1 || useradd --system --uid ${HOST_UID} --gid sbhost --home-dir ${HOST_DATA_DIR} --shell /usr/sbin/nologin sbhost
 NODE="$(ls -d /usr/local/share/mise/installs/node/*/bin/node 2>/dev/null | sort -V | tail -1)"; [ -n "$NODE" ] || NODE="$(command -v node)"
 [ "$NODE" = /usr/local/bin/node ] || ln -sf "$(readlink -f "$NODE")" /usr/local/bin/node
@@ -140,6 +156,7 @@ echo ${b64(hostLauncherScript())} | base64 -d > ${LIB}/launch.cjs
 echo ${b64(hostEnvToolScript())} | base64 -d > ${LIB}/env.cjs
 chown root:root ${WRAPPER} ${LIB}/launch.cjs ${LIB}/env.cjs && chmod 0755 ${WRAPPER} && chmod 0644 ${LIB}/launch.cjs ${LIB}/env.cjs
 [ -f ${HOST_ENV_PATH} ] || { printf '{"version":0,"env":{},"secrets":{}}' > ${HOST_ENV_PATH}; chmod 0400 ${HOST_ENV_PATH}; }
+${SANDBOX_PROBE} || { echo "bubblewrap cannot start a sandbox with its own user, pid and proc namespaces for sbhost here; the connector (S3b) would have none" >&2; exit 1; }
 rm -f "${bundle.path}"
 echo host-ready
 `;

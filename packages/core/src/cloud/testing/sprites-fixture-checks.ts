@@ -379,6 +379,15 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     const leaked = [s.tokens!.host, s.tokens!.fork, s.tokens!.usage].some((t) => services.includes(t)) || /SIDEBOARD_CLOUD_SPRITES_|VAULT_KEY/.test(services);
     record('H-3', h3[0] === '1' && h3[1] === '400 root' && /Permission denied/.test(h3[2] ?? '') && /\[000\]/.test(h3[3] ?? '') && !leaked, `host process as uid 10020: ${h3[0]}; ${HOST_ENV_PATH}: ${h3[1]}; sbhost reading it: ${(h3[2] ?? '').trim()}; sbhost to sprite.internal/checkpoint: ${h3[3]}; a credential in the services API's answer: ${leaked}; ${h3[4] ?? ''}`);
 
+    // H-6 (S3b's sandbox): inside the live host's mount namespace, sbhost starts bubblewrap with its own user, pid and proc
+    // namespaces; in the Sprite's default namespace the same fails (the platform's boot_id overmount), as the control.
+    const sb = (await hostExec(s, dir, ['sh', '-c', `cat > /tmp/sbsandbox.sh <<'SH'
+setpriv --reuid=10020 --regid=10020 --clear-groups --no-new-privs -- bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --new-session --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp -- sh -c 'echo uid=$(id -u) pids=$(ls /proc | grep -c "^[0-9]")'
+SH
+P=$(cat /tmp/host.pid); echo "host-ns: $(nsenter -t $P -m -- sh /tmp/sbsandbox.sh 2>&1 | tail -1)"; echo "default-ns: $(sh /tmp/sbsandbox.sh 2>&1 | tail -1)"; rm -f /tmp/sbsandbox.sh; echo "bwrap: $(bwrap --version)"`])).out.trim();
+    const inHost = /host-ns: uid=10020 pids=(\d+)/.exec(sb);
+    record('H-6', Boolean(inHost && Number(inHost[1]) < 10) && /default-ns: .*Can't mount proc/.test(sb), sb.replace(/\n/g, '; '));
+
     await guard('Lock');
     // S2-15 (§21.13): three running workspaces holding checkpoints, and a stopped one that Lock must not wake.
     const c = await control(s, dir, '/create', { project: '/c', title: 'C' });

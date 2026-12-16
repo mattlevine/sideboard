@@ -67,6 +67,7 @@ export const SP_CHECKS = {
   'H-3': { owner: 'spc', local: ['in-process half'], sprites: 'the host runs as sbhost; the env file is 0400 root; sbhost reaches no control API; no credential in a service env' },
   'H-4': { owner: 'spc', local: ['in-process half', 'fake sprites'], sprites: 'sideboard and egress reach the link from a workspace, agent never; a Sprite without the label never' },
   'H-5': { owner: 'spc', local: ['fake sprites'], sprites: 'the Mac’s Lock deletes the link grant first and cold-stops the host last' },
+  'H-6': { owner: 'spc', local: ['in-process half'], sprites: 'in the live host’s mount namespace, sbhost starts bubblewrap with its own user, pid and proc (S3b’s connector sandbox); the Sprite’s default namespace cannot' },
   'S4-1': { owner: 'spc', local: ['fake sprites'], sprites: 'the harness through a real Connector' },
   'S4-2': { owner: 'spc', local: ['fake sprites'] },
   'S4-3': { owner: 'spc', local: ['fake sprites'] },

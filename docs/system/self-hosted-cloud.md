@@ -3523,3 +3523,22 @@ What the runs found, each fixed with a test that fails without the fix:
 **The real host bundle on a Sprite.** The fixture runs its own harness bundle, so the `apps/cloud-host` bundle `deploy` installs (225 MB, from the image's build stage) was also loaded once on a throwaway Sprite with Node v26. It stopped at the config check (`SIDEBOARD_CLOUD_VAULT_KEY is required`), so every module loads. A full `deploy` against the real relay needs the person's approval on the Mac and is theirs to run.
 
 **Spend for this change:** 6.25¢ for the spike and 5.91¢ for the five fixture runs (0.03, 0.92, 1.67, 1.54 and 1.75), plus under 0.1¢ for the bundle check: about 12.2¢ in all, at list prices.
+
+### 21.24b The host Sprite and S3b's sandbox (2026-12-16)
+
+S3b's connector runs in a bubblewrap sandbox under `setpriv`, so the host Sprite must carry both tools and allow user namespaces. Measured on a throwaway Sprite (Ubuntu 26.04.1, kernel `6.1.189-s2`, no AppArmor user-namespace restriction):
+
+- **User namespaces work for a non-root uid.** `unshare --user --map-root-user` as uid 10020 ran.
+- **A fresh `/proc` did not, at first.** bwrap with a new pid namespace failed with `Can't mount proc on /newroot/proc: Operation not permitted`, as `unshare --pid --mount-proc` did. bwrap without a fresh proc worked.
+  - The cause is the platform's tmpfs over the file `/proc/sys/kernel/random/boot_id`. While a file under `/proc` is overmounted, the kernel does not count `/proc` as fully visible, and it refuses a new proc mount in a user namespace. The binfmt_misc mount sits on an empty directory, which the kernel allows.
+- **The fix, in a private mount namespace only.** Root unmounts that overmount there and then starts bwrap as a non-root uid. The sandbox then had its own user, pid, ipc and uts namespaces and a fresh `/proc`, and its egress worked. The host's uid-based nftables rule still applied inside it: a blocked address got 000. The Sprite's own mount namespace kept the platform's mount.
+
+What SP-e does with this (`sprites/host-sprite.ts`):
+1. **The host's setup installs `bubblewrap`** (`setpriv` and `unshare` come with util-linux) and checks all three exist.
+2. **The root wrapper starts the host in that private mount namespace**, after the firewall: `unshare --mount --propagation private` removes the `boot_id` overmount there, then execs the launcher. The host and every child it starts, the connector's sandbox included, can mount a fresh `/proc`.
+3. **The setup fails closed.** Unless `sbhost` can start a bwrap sandbox with its own user, pid and proc namespaces inside that namespace (`SANDBOX_PROBE`), it stops before `host-ready`. A host that S3b could not sandbox is never deployed.
+4. **Fixture row H-6.** From root on the live host Sprite, `nsenter` into the host process's mount namespace and start that sandbox as uid 10020. As the control, the same command in the Sprite's default namespace must fail.
+
+**Run 6 (`sbsp-cf85e6`): 37 of 37 rows pass, for 1.58¢.** H-6 was `host-ns: uid=10020 pids=5` (a fresh proc showing only the sandbox's own processes). The default namespace gave `Can't mount proc on /newroot/proc`, as expected for the control. The host's setup, including its fail-closed probe, ran on a real Sprite. Teardown was verified.
+
+The connector's own uid and its launch belong to S3b (`serve-cloud.ts`'s connector launcher). SP-e changes neither. When S3b lands, its uid is created in the host Sprite's setup next to `sbhost`.

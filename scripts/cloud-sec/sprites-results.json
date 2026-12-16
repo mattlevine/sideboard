@@ -1,16 +1,16 @@
 {
-  "run": "sprites-fixture.sh all, stack sbsp-242f41 (SP-e: the host on a Sprite, run 5)",
-  "at": "2026-12-16T21:58:42.031Z",
+  "run": "sprites-fixture.sh all, stack sbsp-cf85e6 (SP-e: the host on a Sprite, with S3b's sandbox, run 6)",
+  "at": "2026-12-16T22:51:39.460Z",
   "minutes": 10,
-  "cents": 1.75,
+  "cents": 1.58,
   "results": {
     "boot": {
       "sprites": "pass",
-      "note": "A ready in 8254 ms, B in 7775 ms; both pinned and connected to the host Sprite through the link grant: true"
+      "note": "A ready in 6277 ms, B in 6487 ms; both pinned and connected to the host Sprite through the link grant: true"
     },
     "S2-2": {
       "sprites": "pass",
-      "note": "from Sprite A to link--sbsp-242f41-host--default.sprite.internal:8791 through the real grant: A's token on A's key → STATUS 200; B's valid token on A's key → STATUS 401"
+      "note": "from Sprite A to link--sbsp-cf85e6-host--default.sprite.internal:8791 through the real grant: A's token on A's key → STATUS 200; B's valid token on A's key → STATUS 401"
     },
     "S2-17": {
       "sprites": "pass",
@@ -50,7 +50,7 @@
     },
     "S4-1": {
       "sprites": "pass",
-      "note": "A (/a): injected=true }} [200]; B (/b): refused by the sideboard gateway route\n [403]; root in B straight to the platform gateway: {\"error\":\"sprite is missing required labels: sbsp-242f41-p-57te6kj7\"} [403]"
+      "note": "A (/a): injected=true }} [200]; B (/b): refused by the sideboard gateway route\n [403]; root in B straight to the platform gateway: {\"error\":\"sprite is missing required labels: sbsp-cf85e6-p-57te6kj7\"} [403]"
     },
     "S4-7": {
       "sprites": "pass",
@@ -78,11 +78,11 @@
     },
     "S2-19": {
       "sprites": "pass",
-      "note": "impostor on the host's link port for 30 s after every control channel was closed (0 still connected 1 s later): 12 streams, 0 application bytes; all back on the real host 5759 ms after it returned"
+      "note": "impostor on the host's link port for 30 s after every control channel was closed (0 still connected 1 s later): 12 streams, 0 application bytes; all back on the real host 5758 ms after it returned"
     },
     "S4-16": {
       "sprites": "pass",
-      "note": "recovered sbsp-242f41-ws-w-57te6kj7-re6p5uus3z-r01 from v2 with a one-workspace token (revoked after); the host token reads it: true"
+      "note": "recovered sbsp-cf85e6-ws-w-57te6kj7-rg7gqxqhno-r01 from v2 with a one-workspace token (revoked after); the host token reads it: true"
     },
     "S2-5": {
       "sprites": "pass",
@@ -94,23 +94,23 @@
     },
     "S2-26": {
       "sprites": "pass",
-      "note": "the host frozen 6 min with two workspaces running; the meter read 0.480 cents before and 1.149 cents after, from /v1/usage, with no host event in between"
+      "note": "the host frozen 6 min with two workspaces running; the meter read 0.472 cents before and 1.012 cents after, from /v1/usage, with no host event in between"
     },
     "S2-27": {
       "sprites": "pass",
-      "note": "host frozen; exec held open on A from outside: 1 session(s), gaps none, the last ended at 286 s (Sprites API 200 control_plane_unavailable: Control); A left running after 287 s and was cold; B (no session) left running after 287 s and was cold; a minute after the thaw: A cold, B cold"
+      "note": "host frozen; exec held open on A from outside: 1 session(s), gaps none, the last ended at 299 s (Sprites API 200 control_plane_unavailable: Control); A left running after 300 s and was cold; B (no session) left running after 300 s and was cold; a minute after the thaw: A cold, B cold"
     },
     "S2-13": {
       "sprites": "pass",
-      "note": "A destroyed; recreated as sbsp-242f41-ws-w-57te6kj7-dpyv4r2wlf (ws_vWOiDilSS7m1) in 6328 ms, a new fork of sbsp-242f41-ws-tpl-r1-57te6kj7 (never of the lost disk); its checkpoints: 0"
+      "note": "A destroyed; recreated as sbsp-cf85e6-ws-w-57te6kj7-kafsztsloj (ws_qHkbgzF1mYvw) in 5759 ms, a new fork of sbsp-cf85e6-ws-tpl-r1-57te6kj7 (never of the lost disk); its checkpoints: 0"
     },
     "S2-23": {
       "sprites": "pass",
-      "note": "real /v1/usage 1.17 cents plus a fixture offset of 98.88 (the month's earlier spend) against a 100-cent budget: stopped in 1 s; before running, running; after 4r2wlf cold, iyehqh cold; raising the budget lifted the stop at the next reading, and B woke in 4786 ms"
+      "note": "real /v1/usage 1.03 cents plus a fixture offset of 99.02 (the month's earlier spend) against a 100-cent budget: stopped in 1 s; before running, running; after ztsloj cold, 7ubvc6 cold; raising the budget lifted the stop at the next reading, and B woke in 4882 ms"
     },
     "S2-24": {
       "sprites": "pass",
-      "note": "real /v1/usage 1.17 cents plus a fixture offset of 98.88 (the month's earlier spend) against a 100-cent budget: stopped in 1 s; before running, running; after 4r2wlf cold, iyehqh cold; raising the budget lifted the stop at the next reading, and B woke in 4786 ms"
+      "note": "real /v1/usage 1.03 cents plus a fixture offset of 99.02 (the month's earlier spend) against a 100-cent budget: stopped in 1 s; before running, running; after ztsloj cold, 7ubvc6 cold; raising the budget lifted the stop at the next reading, and B woke in 4882 ms"
     },
     "S2-28": {
       "sprites": "pass",
@@ -126,19 +126,23 @@
     },
     "H-2": {
       "sprites": "pass",
-      "note": "the host Sprite ran the whole 11 min of checks without a stop or wake (started 1797457707614, now running, started 1797457707614), with 0 checkpoints; its usage 0.41 cents, about $15.79 a month at this rate"
+      "note": "the host Sprite ran the whole 12 min of checks without a stop or wake (started 1797460899642, now running, started 1797460899642), with 0 checkpoints; its usage 0.39 cents, about $14.49 a month at this rate"
     },
     "H-3": {
       "sprites": "pass",
       "note": "host process as uid 10020: 1; /etc/sideboard/host-env.json: 400 root; sbhost reading it: cat: /etc/sideboard/host-env.json: Permission denied; sbhost to sprite.internal/checkpoint: sbhost-control:[000] rc=28; a credential in the services API's answer: false; egress: direct (no network policy, no egress CA)"
     },
+    "H-6": {
+      "sprites": "pass",
+      "note": "host-ns: uid=10020 pids=5; default-ns: bwrap: Can't mount proc on /newroot/proc: Operation not permitted; bwrap: bubblewrap 0.11.1"
+    },
     "S2-15": {
       "sprites": "pass",
-      "note": "three running workspaces holding 2, 2, 2 checkpoints; Lock answered in 69 ms and every one was cold with none left within 3 s: [{\"sprite\":\"iyehqh\",\"status\":\"cold\",\"cps\":0},{\"sprite\":\"4r2wlf\",\"status\":\"cold\",\"cps\":0},{\"sprite\":\"setv6v\",\"status\":\"cold\",\"cps\":0}]; the stopped fourth (bbfljs) was not woken: true; the Mac's Lock revoked the root and deleted 1 connector(s) (failed: 0), so gateway calls end: true"
+      "note": "three running workspaces holding 2, 2, 2 checkpoints; Lock answered in 53 ms and every one was cold with none left within 2 s: [{\"sprite\":\"7ubvc6\",\"status\":\"cold\",\"cps\":0},{\"sprite\":\"ztsloj\",\"status\":\"cold\",\"cps\":0},{\"sprite\":\"wr4ujj\",\"status\":\"cold\",\"cps\":0}]; the stopped fourth (xosh3k) was not woken: true; the Mac's Lock revoked the root and deleted 1 connector(s) (failed: 0), so gateway calls end: true"
     },
     "H-5": {
       "sprites": "pass",
-      "note": "the Mac's Lock: link cut true, sbsp-242f41-link left: false; host stopped true, now cold"
+      "note": "the Mac's Lock: link cut true, sbsp-cf85e6-link left: false; host stopped true, now cold"
     },
     "S2-21": {
       "sprites": "pass",
@@ -146,7 +150,7 @@
     },
     "X-5": {
       "sprites": "pass",
-      "note": "template sbsp-242f41-ws-tpl-r1 built (its setup's apt-get ran under the os-packages preset); its policy now: [{\"action\":\"deny\",\"domain\":\"*\"}]"
+      "note": "template sbsp-cf85e6-ws-tpl-r1 built (its setup's apt-get ran under the os-packages preset); its policy now: [{\"action\":\"deny\",\"domain\":\"*\"}]"
     }
   }
 }

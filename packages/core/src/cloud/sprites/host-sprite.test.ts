@@ -9,7 +9,7 @@ import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprite
 import { hostGuest } from '../testing/sprites-host-guest.js';
 import { SPRITE_CA_ENV } from '../workspace/sprites-supervisor.js';
 import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from './host-fly.js';
-import { ensureLinkGrant, hostEnvToolScript, hostLauncherScript, hostPosture, hostSetupScript, hostWrapperScript, HOST_ENV_PATH, HOST_UID, linkGrant } from './host-sprite.js';
+import { ensureLinkGrant, SANDBOX_PROBE, hostEnvToolScript, hostLauncherScript, hostPosture, hostSetupScript, hostWrapperScript, HOST_ENV_PATH, HOST_UID, linkGrant } from './host-sprite.js';
 import { bundleDigest } from './template-setup.js';
 import { SpritesHttp } from './sprites-http.js';
 
@@ -69,9 +69,24 @@ describe('the host Sprite’s scripts (§21.24)', () => {
     // The relay, the edge, the Sprites API: allowed. Root (the wrapper) keeps the control socket's network.
     expect(sbhost('3.231.209.127', 443)).toBe('accept');
     expect(verdict(rules, { uid: 0, daddr: '127.0.0.1', dport: 44199, proto: 'tcp', origDaddr: '198.18.0.2', origDport: 80 })).toBe('accept');
-    expect(script.indexOf('nft -f -')).toBeLessThan(script.indexOf('exec /usr/local/bin/node'));
+    expect(script.indexOf('nft -f -')).toBeLessThan(script.indexOf('exec unshare --mount'));
     expect(script).toContain('chmod 0600 /.sprite/api.sock');
     expect(rules).not.toMatch(/\blog\b/); // the Sprite kernel has no nft log (phase 3)
+  });
+
+  it('the host and its children run where bubblewrap can mount a fresh /proc: a private mount namespace without the boot_id overmount, entered after the firewall (SP check H-6, in-process half)', () => {
+    const w = hostWrapperScript();
+    const last = w.trim().split('\n').at(-1)!;
+    expect(last).toMatch(/^exec unshare --mount --propagation private -- sh -c 'umount \/proc\/sys\/kernel\/random\/boot_id 2>\/dev\/null; exec "\$@"' sideboard-host \/usr\/local\/bin\/node /);
+    expect(w.indexOf('nft -f -')).toBeLessThan(w.indexOf('unshare --mount'));
+    const setup = hostSetupScript({ path: '/tmp/sideboard-cloud-host.tgz', sha256: bundleDigest(Buffer.from('b')) });
+    expect(setup).toContain('apt-get install -y -q --no-install-recommends bubblewrap');
+    expect(setup).toContain('for tool in bwrap setpriv unshare;');
+    // Fails closed before host-ready unless sbhost can start a sandbox with its own user, pid and proc, in that namespace.
+    const probe = setup.indexOf(SANDBOX_PROBE);
+    expect(probe).toBeGreaterThan(0);
+    expect(probe).toBeLessThan(setup.indexOf('echo host-ready'));
+    expect(SANDBOX_PROBE).toMatch(/^unshare --mount .* setpriv --reuid=10020 .* bwrap --unshare-user --unshare-pid .* --proc \/proc /);
   });
 
   it('the launcher drops to sbhost with no groups and no new privileges, and passes the platform CA paths sudo dropped, only those that exist (SP check H-3, in-process half)', () => {
