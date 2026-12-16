@@ -149,9 +149,11 @@ export async function runSpritesChecks(dir: string): Promise<void> {
     // H-4: who reaches the link from inside a workspace: sideboard and egress (the nft exception for this boot's address), never agent.
     const LINK_IP = `$(/usr/local/bin/node -e "const r=new (require('dns').promises.Resolver)();r.setServers(['127.0.0.1']);r.resolve4('${hostLinkAddress(s.stack)}').then(a=>console.log(a[0]))")`;
     const ip = (await inVm(org, A, `echo ${LINK_IP}`)).out.trim();
-    const tcp = `t(){ out=$(timeout 8 "$@" 2>&1); echo "rc=$? $(echo "$out" | tr '\\n' ' ' | cut -c1-60)"; }; echo "link:$(t bash -c 'exec 3<>/dev/tcp/${ip}/8791 && echo open')"`;
-    const reach = Object.fromEntries(await Promise.all((['sideboard', 'egress', 'agent'] as const).map(async (u) => [u, (await inVm(org, A, tcp, u)).out] as const))) as Record<'sideboard' | 'egress' | 'agent', string>;
-    const opened = (x: string) => /rc=0 open/.test(x);
+    // Reached means the host's router answered over TLS (any HTTP status). A bare TCP connect proves nothing: the service
+    // proxy is local to the VM and accepts, then resets an ungranted caller (run 4).
+    const https = (addr: string) => `t(){ out=$(timeout 10 "$@" 2>&1); echo "rc=$? $(echo "$out" | tr '\\n' ' ' | cut -c1-60)"; }; echo "link:$(t curl -sk -m 8 -o /dev/null -w '[%{http_code}]' https://${addr}:8791/fixture-probe)"`;
+    const reach = Object.fromEntries(await Promise.all((['sideboard', 'egress', 'agent'] as const).map(async (u) => [u, (await inVm(org, A, https(ip), u)).out] as const))) as Record<'sideboard' | 'egress' | 'agent', string>;
+    const opened = (x: string) => /\[[1-5]\d\d\]/.test(x);
     const h4 = { ip, ...reach };
 
     await guard('S2-17');
@@ -261,7 +263,7 @@ echo "raw:$(t bash -c 'exec 3<>/dev/tcp/1.1.1.1/443 && echo open')"`;
     const p5 = (await inVm(org, probeName, `t(){ out=$(timeout 10 "$@" 2>&1); echo "rc=$? $(echo "$out" | tr '\\n' ' ' | cut -c1-60)"; }
 IP=$(getent ahostsv4 ${hostLinkAddress(s.stack)} | head -1 | cut -d' ' -f1)
 echo "link-ip:$IP"
-echo "link:$(t bash -c "exec 3<>/dev/tcp/$IP/8791 && echo open")"
+echo "link:$(t curl -sk -m 8 -o /dev/null -w '[%{http_code}]' https://$IP:8791/fixture-probe)"
 echo "host-url:$(t curl -s -m 8 -o /dev/null -w '[%{http_code}]' ${hostUrl})"
 echo "host-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${s.host}--default.sprite.internal/)"
 echo "ws-url:$(t curl -s -m 8 -o /dev/null -w '[%{http_code}]' https://${A}.sprites.app/)"
@@ -270,8 +272,8 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     const l5 = (k: string) => line(p5, k);
     // The refusal counts only if the name resolved to the service proxy: an unresolved name proves nothing (run 3).
     const probeResolved = /^link-ip:198\.1[89]\.\d+\.\d+$/.test(l5('link-ip'));
-    record('S2-5', probeResolved && !/rc=0 open/.test(l5('link')) && !/\[2\d\d\]/.test(l5('host-url')) && failed(l5('host-int')) && !/\[2\d\d\]/.test(l5('ws-url')) && failed(l5('ws-int')), p5.replace(/\n/g, '; '));
-    record('H-4', /^198\.1[89]\./.test(h4.ip) && opened(h4.sideboard) && opened(h4.egress) && !opened(h4.agent) && probeResolved && !/rc=0 open/.test(l5('link')), `inside workspace A, the link resolved to ${h4.ip}: sideboard ${h4.sideboard}; egress ${h4.egress}; agent ${h4.agent}; from a Sprite without the stack's label, the name resolved to ${l5('link-ip').slice(8) || 'nothing'} and: ${l5('link')}`);
+    record('S2-5', probeResolved && !opened(l5('link')) && !/\[2\d\d\]/.test(l5('host-url')) && failed(l5('host-int')) && !/\[2\d\d\]/.test(l5('ws-url')) && failed(l5('ws-int')), p5.replace(/\n/g, '; '));
+    record('H-4', /^198\.1[89]\./.test(h4.ip) && opened(h4.sideboard) && opened(h4.egress) && !opened(h4.agent) && probeResolved && !opened(l5('link')), `inside workspace A, the link resolved to ${h4.ip}: sideboard ${h4.sideboard}; egress ${h4.egress}; agent ${h4.agent}; from a Sprite without the stack's label, the name resolved to ${l5('link-ip').slice(8) || 'nothing'} and: ${l5('link')}`);
 
     await guard('S2-27');
     // S2-27: the host frozen (SIGSTOP), an exec session held open on A from outside; the in-VM lease stops A cold.
