@@ -48,6 +48,8 @@ export type HostOpContext = {
   readonly mcpBroker?: { policyView(): CloudMcpPolicyView };
   /** Sprites: the stack's connector keys, by item id (`sprites:<connection id>`); names only, the values live at the gateway (§21.23). */
   readonly connectorItems?: { id: string; name: string; project: string }[];
+  /** S3b: Settings → Cloud → Assistants (connector.ts). */
+  readonly connector?: { view(): import('./connector.js').AssistantsView };
 };
 
 function statusOf(ctx: HostOpContext): Record<string, unknown> {
@@ -66,6 +68,8 @@ function statusOf(ctx: HostOpContext): Record<string, unknown> {
     ownerConflict: ctx.state.ownerConflict,
     // S3: the broker's policy and the tools each server last listed; names only.
     ...(!ctx.locked && ctx.mcpBroker ? { mcp: ctx.mcpBroker.policyView() } : {}),
+    // S3b: Assistants on or off, the projects a consent proposes, and the grants (names and hosts, never tokens).
+    ...(!ctx.locked && ctx.connector ? { assistants: ctx.connector.view() } : {}),
     // Names, projects and versions only. Values never leave the vault in a status.
     secrets: [
       ...vault.items.map((item) => ({ id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version })),

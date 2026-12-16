@@ -23,6 +23,7 @@ import { MachineRegistry } from './machine-registry.js';
 import type { WorkspaceHooks } from './host-workspaces.js';
 import { stubMcpBroker, type CloudMcpBroker } from './mcp-broker.js';
 import { SharedMcpBroker } from './shared-broker.js';
+import { CloudConnector } from './connector.js';
 import type { CloudHostOptions, CrashPoint } from './host-options.js';
 
 /**
@@ -101,6 +102,8 @@ export class CloudHost implements HostOpContext {
   mcp: CloudMcpBroker = stubMcpBroker(this);
   /** S3: the shared broker behind `mcp` (shared-broker.ts): card answers, Lock, revocation and hold reach it here. */
   readonly mcpBroker: SharedMcpBroker;
+  /** S3b: the assistant connector's trusted half (connector.ts). Revocation, Lock and card answers reach it here. */
+  readonly connector: CloudConnector;
 
   constructor(readonly opts: CloudHostOptions) {
     this.now = opts.now ?? Date.now;
@@ -108,7 +111,8 @@ export class CloudHost implements HostOpContext {
     const store = opts.store;
     this.journalPageMs = opts.journalPageMs ?? 250;
     this.journal = new HostJournal(store.dir, this.now);
-    this.features = opts.features === undefined ? { proto: 1, journal: 1, logKinds: [...KNOWN_LOG_KINDS], connector: false } : opts.features;
+    // S3b: this host enforces `revoke-connector` and serves the connector (§19.1 R3, R6).
+    this.features = opts.features === undefined ? { proto: 1, journal: 1, logKinds: [...KNOWN_LOG_KINDS], connector: true } : opts.features;
     this.identity = store.identity();
     this.locked = store.locked();
     this.machines = new MachineRegistry(store.dir);
@@ -123,6 +127,8 @@ export class CloudHost implements HostOpContext {
     this.bootstrap = new Set(store.bootstrapKeys());
     for (const e of ledgerFind(this.ledger, 'owner-final')) if (typeof e.data.entryId === 'string') this.committed.add(e.data.entryId);
     this.state = this.compute();
+    // Before applyEffects at boot: a revoke-connector in the saved log applies before any OAuth or tool path (§17.5).
+    this.connector = new CloudConnector(this, opts.connector ?? {});
     // Before an owner is bound, only the current owner secret counts: a
     // `deploy --re-pair` replaces the secret, so a binding made with the old
     // one is refused. Once bound, the set is kept for restores (§2.7).
@@ -201,6 +207,7 @@ export class CloudHost implements HostOpContext {
     if (mode === 'draining') return void (this.ending ??= 'draining');
     this.ending = 'stopped';
     this.mcpBroker.endAll('stopped');
+    this.connector.close();
     this.link?.stop();
     this.link = null;
     // A stopped host writes nothing: a successor may already have loaded the same files (host-store.ts `close`).

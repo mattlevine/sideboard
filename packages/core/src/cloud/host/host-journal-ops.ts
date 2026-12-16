@@ -112,13 +112,22 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
  * "Allow `<tool>` on `<server>`?" and the arguments summarized); it is never
  * signed, so nothing in it can change what an answer approves.
  */
-export type CardSpec = { askId: string; kind: string; fields: Record<string, unknown>; display?: { title: string; detail?: string } };
+export type CardSpec = { askId: string; kind: string; fields: Record<string, unknown>; display?: { title: string; detail?: string; consent?: ConsentDisplay } };
+
+/**
+ * S3b: what a `connector-consent` card shows beside its signed fields (§17.4):
+ * three codes to match against the browser's, the redirect host, how the app
+ * was identified (`cimd`: metadata fetched from an allowed host; `dcr`:
+ * self-registered), its self-reported name, and the scopes and projects.
+ */
+export type ConsentDisplay = { codes: string[]; redirectHost: string; verification: 'cimd' | 'dcr'; clientName: string; scopes: string[]; projectNames: string[] };
 
 /**
  * Cards that die with their boot instead of being raised again: an
  * `mcp-write` card holds an agent's call, and that request ended with the
  * process (§2.6). The agent asks again in the new boot.
  */
+// A consent card (S3b) is raised again: its pending /authorize is kept on disk until it expires (connector/auth.ts).
 const BOOT_ONLY_KINDS = new Set(['mcp-write']);
 
 const askBody = (host: CloudHost, card: CardSpec) => ({

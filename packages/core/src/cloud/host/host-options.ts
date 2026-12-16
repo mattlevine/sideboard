@@ -5,6 +5,8 @@ import type { CloudHostStore } from './host-store.js';
 export type CrashPoint = 'after-owner-check' | 'after-provisional' | 'after-op-commit';
 
 export type CloudHostOptions = {
+  /** S3b: the assistant connector's options (tests stub the relay's features and CIMD fetches). */
+  connector?: import('./connector.js').CloudConnectorOptions;
   store: CloudHostStore;
   relayUrl: string;
   deviceId: string;
