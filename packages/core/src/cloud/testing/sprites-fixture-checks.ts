@@ -82,11 +82,13 @@ export async function runSpritesChecks(dir: string): Promise<void> {
   const host = new SpritesHttp(s.tokens!.host);
   const org = await admin(s, 'checks');
   const t0 = Date.now();
-  // The run's cap is $2 (Sprites and the Fly host): stop at $1.50 of this stack's Sprites usage, before the next step spends more.
+  // The run's cap (Sprites and the Fly host): stop at SPRITES_FIXTURE_GUARD_CENTS of this stack's Sprites usage (default
+  // 150, for a $2 cap; 75 for a $1 cap), before the next step spends more.
+  const guardCents = Number(process.env.SPRITES_FIXTURE_GUARD_CENTS ?? 150);
   const guard = async (step: string) => {
     const c = stackCents(await org.usage(s.startedAt), `${s.stack}-`);
     console.log(`[check] spend before ${step}: ${c.toFixed(2)} cents`);
-    if (c > 150) throw new Error(`spend guard: ${c.toFixed(0)} cents before ${step}`);
+    if (c > guardCents) throw new Error(`spend guard: ${c.toFixed(0)} cents before ${step}`);
   };
   try {
     // Boot: two workspaces in two projects, through the real product path.
