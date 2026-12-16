@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import { toB64url } from '../encoding.js';
 import type { CloudHost } from './cloud-host.js';
 import { openCards, raiseCard, resolveCard } from './host-journal-ops.js';
 import type { WorkspacePoolManager } from './host-pool.js';
@@ -68,4 +70,19 @@ export function closeLastMonthNotices(host: CloudHost, since: number): void {
     const m = /^(?:spend|budget)-(?:80|100)-(\d+)$/.exec(askId);
     if (m && Number(m[1]) !== since) resolveCard(host, askId, 'month-ended');
   }
+}
+
+/**
+ * A cap's refusal shows one open notice for that cap, so a burst of refusals does not pile
+ * up (S2 check 22). It closes when that cap next admits something (closeCapNotices), so a
+ * later refusal raises a new one, which a device has not dismissed.
+ */
+export function raiseCapNotice(host: CloudHost, cap: string, title: string, data: Record<string, unknown>): void {
+  if (Object.values(openCards(host)).some((c) => c.kind === 'notice' && c.fields.cap === cap)) return;
+  raiseCard(host, { askId: `cap-${cap}-${toB64url(randomBytes(6))}`, kind: 'notice', fields: { title, cap, ...data } });
+}
+
+/** An admission passed these caps: their open notices are no longer true. */
+export function closeCapNotices(host: CloudHost, caps: readonly string[]): void {
+  for (const [askId, c] of Object.entries(openCards(host))) if (c.kind === 'notice' && caps.includes(String(c.fields.cap))) resolveCard(host, askId, 'cap-admitted');
 }

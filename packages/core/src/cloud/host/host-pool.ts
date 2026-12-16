@@ -1,5 +1,3 @@
-import { randomBytes } from 'node:crypto';
-import { toB64url } from '../encoding.js';
 import { ledgerFind } from '../host-ledger.js';
 import type { FlyMachineState } from '../fly/fly-api.js';
 import { FlyHttpError } from '../fly/fly-http.js';
@@ -10,8 +8,8 @@ import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
 import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
-import { openCards, raiseCard } from './host-journal-ops.js';
-import { closeLastMonthNotices, liftBudgetIfUnder, meterCost } from './pool-cost.js';
+import { raiseCard } from './host-journal-ops.js';
+import { closeCapNotices, closeLastMonthNotices, liftBudgetIfUnder, meterCost, raiseCapNotice } from './pool-cost.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
@@ -177,8 +175,7 @@ export class WorkspacePoolManager {
 
   private refuse(cap: string, data: Record<string, string | number | boolean | null>, title: string): { ok: false; reason: string } {
     this.host.audit('cap-refused', { cap, ...data });
-    const askId = `cap-${cap}-${toB64url(randomBytes(6))}`; // one open card per cap, not one per refusal
-    if (!Object.values(openCards(this.host)).some((c) => c.kind === 'notice' && c.fields.cap === cap)) raiseCard(this.host, { askId, kind: 'notice', fields: { title, cap, ...data } });
+    raiseCapNotice(this.host, cap, title, data); // one open notice per cap, closed when the cap next admits (pool-cost.ts)
     return { ok: false, reason: title };
   }
 
@@ -194,6 +191,7 @@ export class WorkspacePoolManager {
     this.reservations.set(machineId, { key: machineId, machineId, workspaceId: row.workspaceId, opId: null, at: this.now(), unknown: false });
     this.persist();
     this.host.audit('start-admitted', { workspace: row.workspaceId, machine: machineId, running: running.size + 1 });
+    closeCapNotices(this.host, ['max_machine_hours', 'max_running']);
     return { ok: true };
   }
 
@@ -212,6 +210,7 @@ export class WorkspacePoolManager {
     if (!running.has(key) && running.size >= this.limits.maxRunning) return this.refuse('max_running', { running: running.size, max: this.limits.maxRunning }, `${this.limits.maxRunning} cloud workspaces are already running`);
     this.reservations.set(key, { key, machineId: null, workspaceId: workspaceId ?? '', opId, at: this.now(), unknown: false });
     this.persist();
+    closeCapNotices(this.host, ['sizes', 'max_machines', 'max_creates_per_hour', 'max_machine_hours', 'max_running']);
     return { ok: true };
   }
 
