@@ -17,7 +17,7 @@ import { applyConnectors, CONNECTOR_PLACEHOLDER, connectorLaunchEnv, connectProj
 import { rowCents } from './cost.js';
 import { workspacePolicy } from './egress.js';
 import { lockSprites, recoverFromCheckpoint, spritesPeers, urlPosture } from './mac-ops.js';
-import { forkTokenSpec, projectLabel, projectPrefix, recoveryName } from './naming.js';
+import { forkTokenSpec, projectLabel, projectPrefix, recoveryName, stackLabel } from './naming.js';
 import { ensureProjectTemplate, ensureTemplate, mintStackTokens } from './provision.js';
 import { SpritesApiError } from './sprites-api.js';
 import { SpritesHttp } from './sprites-http.js';
@@ -86,8 +86,8 @@ describe('Connectors for API keys (§21.6, S4 on Sprites)', () => {
   it('a connector covers no workspace name, so the host still creates them; a name-prefix policy would have stopped every create (measured in phase 3)', async () => {
     const s = await stack();
     await connectProjectKey(s.admin, { stack: STACK, project: '/repo/a', kind: 'anthropic', credential: CANARY });
-    expect(s.fake.get(await s.workspace('/repo/a', 'op1')).labels).toEqual([projectLabel(STACK, '/repo/a')]);
-    expect(s.fake.get(await s.workspace('/repo/b', 'op2')).labels).toEqual([]);
+    expect(s.fake.get(await s.workspace('/repo/a', 'op1')).labels).toEqual([stackLabel(STACK), projectLabel(STACK, '/repo/a')]);
+    expect(s.fake.get(await s.workspace('/repo/b', 'op2')).labels).toEqual([stackLabel(STACK)]);
     // The design phase 3 replaced: a policy by name prefix covers the names, and no restricted token may create there.
     await s.admin.createCustomApiConnection({ name: 'by prefix', baseApiUrl: 'https://api.anthropic.com', credential: CANARY, auth: { method: 'custom_header', header: 'x-api-key' }, accessPolicy: { namePrefix: projectPrefix(STACK, '/repo/c') } });
     await expect(s.workspace('/repo/c', 'op3')).rejects.toThrow(/covered by a grant or access policy/);
@@ -101,7 +101,7 @@ describe('Connectors for API keys (§21.6, S4 on Sprites)', () => {
     const ws = await s.workspace('/repo/a', 'op1');
     const c = await connectProjectKey(s.admin, { stack: STACK, project: '/repo/a', kind: 'anthropic', credential: CANARY, baseApiUrl: up.url });
     expect(c.accessPolicy).toMatchObject({ spriteLabels: [projectLabel(STACK, '/repo/a')], namePrefix: undefined });
-    expect(s.fake.get(ws).labels).toEqual([projectLabel(STACK, '/repo/a')]);
+    expect(s.fake.get(ws).labels).toEqual([stackLabel(STACK), projectLabel(STACK, '/repo/a')]);
     const launch = applyConnectors({ env: { ANTHROPIC_API_KEY: CANARY, OTHER: 'x' }, released: ['ANTHROPIC_API_KEY', 'OTHER'] }, [{ kind: 'anthropic', id: c.id }]);
     expect(JSON.stringify(launch)).not.toContain(CANARY);
     expect(launch.env).toMatchObject({ ANTHROPIC_API_KEY: CONNECTOR_PLACEHOLDER, ANTHROPIC_BASE_URL: `http://127.10.0.2/v1/gateway/custom_api/${c.id}`, OTHER: 'x' });

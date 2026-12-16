@@ -5,7 +5,7 @@ import type { HostWorkspaces } from '../host/host-workspaces.js';
 import { PublicRoute, PUBLIC_ROUTE_PATH } from '../host/public-route.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
 import { ChangeWatcher } from './changefeed.js';
-import { applyConnectors, connectorLaunchEnv, type ConnectorKind, type ProjectConnector } from './connectors.js';
+import { applyConnectors, connectorLaunchEnv, connectorsFor, type ConnectorKind, type ProjectConnector } from './connectors.js';
 import { assertStackName, templateName } from './naming.js';
 import { pinHooks } from './pin-hooks.js';
 import type { SpritesApi } from './sprites-api.js';
@@ -80,7 +80,8 @@ export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
       egressAllow: Array.isArray(v.egressAllow) ? v.egressAllow.filter((h): h is string => typeof h === 'string') : [],
       preview: true,
       channelKeys: true,
-      connectors: Object.fromEntries(Object.entries(connectors).map(([p, list]) => [p, connectorLaunchEnv(list).gateway])),
+      // The gateway list per project, the stack-wide keys included (connectorsFor); `''` covers a project with none of its own.
+      connectors: Object.fromEntries([...new Set([...Object.keys(connectors), ''])].map((p) => [p, connectorLaunchEnv(connectorsFor(connectors, p)).gateway])),
     },
     limits: {
       maxRunning: int(l.maxRunning, 1, 10) ?? 3,
@@ -125,7 +126,7 @@ export function startSpritesPool(
     host.launchEnvProvider = async (machine, req, launchId) => {
       const r = await release(machine, req, launchId);
       if ('refused' in r) return r;
-      const list = env.connectors[machine.project] ?? [];
+      const list = connectorsFor(env.connectors, machine.project);
       return list.length ? { ...r, ...applyConnectors(r, list) } : r;
     };
   }

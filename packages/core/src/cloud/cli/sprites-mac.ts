@@ -51,7 +51,7 @@ const spritesState = (dir: string) => (readMacCloudState(dir).stack?.sprites ?? 
 const setSprites = (dir: string, patch: Partial<SpritesState> & Record<string, unknown>) =>
   updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), ...patch } } }), dir);
 
-async function withOrgToken<T>(deps: SpritesMacDeps, config: StackConfig, what: string, fn: (admin: SpritesApi) => Promise<T>): Promise<T> {
+export async function withOrgToken<T>(deps: SpritesMacDeps, config: StackConfig, what: string, fn: (admin: SpritesApi) => Promise<T>): Promise<T> {
   const description = `sideboard ${config.name} ${what}`;
   const admin = deps.api(await deps.mintOrgToken(await deps.flyLoginToken(), config.sprites.org, description));
   try {

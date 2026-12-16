@@ -9,7 +9,8 @@ import { lockResultText, revokeState, SPRITES_MAC_HALF_TEXT, type LockResult, ty
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
-import { followForgottenDevice, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
+import { defaultSpritesMacDeps, followForgottenDevice, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
+import { connectorKeys, connectorKindFor, connectSpritesKeys, rotateChangedConnectors } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
@@ -360,13 +361,21 @@ export class MacCloudAgent {
     const view = this.status().view;
     if (view.kind !== 'approve' || !this.client) return { ok: false, message: 'Approve is off: the cloud host key did not match, or the session is not open.' };
     const state = readMacCloudState(this.dir);
-    this.pushes.mark(cloudOnly.filter((id) => ids.includes(id)));
+    // On Sprites, an Anthropic or OpenAI key goes to a Connector, never to the host's vault (§21.6, SP-d).
+    const toConnector = this.candidates().filter((c) => ids.includes(c.id) && c.kind === 'env' && connectorKindFor(this.dir, c.key));
+    const pushIds = ids.filter((id) => !toConnector.some((c) => c.id === id));
+    this.pushes.mark(cloudOnly.filter((id) => pushIds.includes(id)));
+    let connectorNote = '';
     try {
-      await this.prepareMcp(ids);
+      await this.prepareMcp(pushIds);
+      if (toConnector.length) {
+        const done = await connectSpritesKeys(this.dir, this.opts.spritesMac ?? defaultSpritesMacDeps(), connectorKeys(toConnector));
+        connectorNote = ` ${toConnector.length} key${toConnector.length === 1 ? '' : 's'} went to Sprites Connectors (never to the host).${done.needsDeploy ? ' Run sideboard cloud deploy --workspaces to give your cloud host the new connector.' : ''}`;
+      }
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) };
     }
-    const refs = this.pushes.refs(ids, {});
+    const refs = this.pushes.refs(pushIds, {});
     const result = await approveCloudHost(this.client, {
       ownerSecret: state.ownerSecret!,
       items: { refs },
@@ -380,7 +389,7 @@ export class MacCloudAgent {
     this.pushes.record(refs, result.stored);
     updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir);
     this.changed();
-    return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.` };
+    return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.${connectorNote}` };
   }
 
   /** Where: Cloud (§9.4). The cloud host owns the create; a lost answer is retried by the outbox under the same opId. */
@@ -412,7 +421,15 @@ export class MacCloudAgent {
   }
 
   /** Versioned sync: marked items whose value changed go up with the next version, one push at a time, until settled. */
-  syncSecrets = (): Promise<string[]> => this.pushes.sync();
+  /** Versioned sync of pushed items, then (on Sprites) a connector rotation for each key whose value changed here. */
+  syncSecrets = async (): Promise<string[]> => {
+    const stored = await this.pushes.sync();
+    await rotateChangedConnectors(this.dir, this.opts.spritesMac ?? defaultSpritesMacDeps(), this.candidates()).catch((err: unknown) => {
+      this.error = `A key's Sprites Connector was not updated: ${err instanceof Error ? err.message : String(err)}`;
+      this.changed();
+    });
+    return stored;
+  };
 
   /** The owner signs a phone onto the client list (§2.3). The phone gets the host key and the bootstrap anchor. */
   async enrollPhone(publicKey: string, label: string): Promise<{ deviceId: string; hostKey: string; bootstrapKey: string; label: string }> {
