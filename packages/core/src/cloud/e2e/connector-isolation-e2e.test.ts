@@ -17,6 +17,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
  * profile) so root can make namespaces, as it can on a Fly Machine or a Sprite,
  * and CAP_SYS_PTRACE so the inspecting root can read another uid's /proc entries.
  *
+ * No user namespaces: the launcher runs as root through sudo and makes mount and
+ * pid namespaces with util-linux's `unshare` and `setpriv` (both in the base
+ * image), so a host needs root with CAP_SYS_ADMIN, as a Fly Machine and a
+ * Sprite (root in a Firecracker VM) give it. Partial until it runs on both.
+ *
  *   CLOUD_SEC_E2E=1 CLOUD_SEC_IMAGE=sideboard-cloud-host:s3b \
  *     pnpm --filter @sideboard-ai/core exec vitest run src/cloud/e2e/connector-isolation-e2e.test.ts
  */
@@ -119,12 +124,12 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
     }
   });
 
-  it('(s3b check 5) only PATH and CONNECTOR_IPC_FD in /proc/<pid>/environ', () => {
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) only PATH and CONNECTOR_IPC_FD in /proc/<pid>/environ', () => {
     expect(info.environ.map((e) => e.split('=')[0]).sort()).toEqual(['CONNECTOR_IPC_FD', 'PATH']);
     expect(info.environ).toContain('CONNECTOR_IPC_FD=3');
   });
 
-  it('(s3b check 5) only the IPC socket among its open descriptors: no regular file, no other socket, no inherited handle', () => {
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) only the IPC socket among its open descriptors: no regular file, no other socket, no inherited handle', () => {
     const targets = info.fds.map(([, t]) => t);
     const sockets = targets.filter((t) => t.startsWith('socket:'));
     // stdin, stdout and stderr are /dev/null; fd 3 is the IPC socket. With no
@@ -138,7 +143,7 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
     expect(targets.every((t) => t === '/dev/null' || /^(socket|pipe|anon_inode):/.test(t))).toBe(true);
   });
 
-  it('(s3b check 5) uid connector, no groups, no capabilities, no_new_privs', () => {
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) uid connector, no groups, no capabilities, no_new_privs', () => {
     expect(info.uid.split(/\s+/)).toEqual(['10004', '10004', '10004', '10004']);
     expect(info.gid.split(/\s+/)).toEqual(['10004', '10004', '10004', '10004']);
     expect(info.groups ?? '').toBe('');
@@ -146,7 +151,7 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
     for (const caps of [info.capEff, info.capBnd, info.capAmb, info.capInh]) expect(caps).toBe('0000000000000000');
   });
 
-  it('(s3b check 5) no read access to the vault file, its key, the ACME account key or the relay host secret, checked as uid connector', () => {
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) no read access to the vault file, its key, the ACME account key or the relay host secret, checked as uid connector', () => {
     for (const f of ['vault.json', 'vault.key', 'relay.key', 'connector-acme/acme-account.pem']) {
       // Inside the child's mount namespace, as its uid: /data is an empty, unreadable tmpfs.
       const inside = sh('root', `nsenter -t ${info.pid} -m -- setpriv --reuid=connector --regid=connector --clear-groups cat /data/${f}`);
@@ -161,7 +166,7 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
     expect(sh('root', 'cat /data/vault.key').out).toContain(CANARY);
   });
 
-  it('(s3b check 5) no access to the host’s /.fly/api socket: absent from the child’s mount namespace, and a connection fails', () => {
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) no access to the host’s /.fly/api socket: absent from the child’s mount namespace, and a connection fails', () => {
     expect(sh('root', 'node -e "require(\'net\').connect(\'/.fly/api\').on(\'data\', (d) => { console.log(String(d)); process.exit(0); })"').out).toContain('machines');
     expect(sh('root', `nsenter -t ${info.pid} -m -- test -e /.fly/api`).ok).toBe(false);
     const probe = sh('root', `nsenter -t ${info.pid} -m -- setpriv --reuid=connector --regid=connector --clear-groups node -e "require('net').connect('/.fly/api').on('data', (d) => { console.log(String(d)); process.exit(0); }).on('error', (e) => { console.log('refused ' + e.code); process.exit(1); })"`);
@@ -169,7 +174,7 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
     expect(probe.out).toMatch(/refused (ENOENT|EACCES)/);
   });
 
-  it('(s3b check 5) no privileged mounts: /proc/sys and /sys read-only, no writable host path, only the standard device nodes', () => {
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) no privileged mounts: /proc/sys and /sys read-only, no writable host path, only the standard device nodes', () => {
     const byPoint = new Map(info.mounts.map((m) => [m.point, m]));
     const ro = (point: string) => byPoint.get(point)?.opts.split(',').includes('ro');
     expect(ro('/')).toBe(true);
@@ -186,7 +191,7 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
     expect(procs.length).toBeLessThanOrEqual(2);
   });
 
-  it('(s3b check 5) the launcher takes no arguments and the host cannot run anything else as root', () => {
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) the launcher takes no arguments and the host cannot run anything else as root', () => {
     expect(sh('sideboard', 'sudo -n -C 4 /usr/local/bin/sideboard-connector-launch --evil').ok).toBe(false);
     expect(sh('sideboard', 'sudo -n /bin/sh -c id').ok).toBe(false);
     expect(sh('sideboard', 'sudo -n -u connector /usr/local/bin/node -e 1').ok).toBe(false);

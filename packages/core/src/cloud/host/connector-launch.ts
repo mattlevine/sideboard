@@ -349,3 +349,26 @@ export class ConnectorRunner {
 export function isolatedLauncherAvailable(script = CONNECTOR_LAUNCH_SCRIPT): boolean {
   return process.platform === 'linux' && existsSync(script);
 }
+
+/**
+ * `serve-cloud.ts`'s one call (S3b). Env:
+ * - `SIDEBOARD_CONNECTOR_LAUNCH=direct` with `SIDEBOARD_CLOUD_TEST_HOOKS=1` (tests, a Mac e2e) uses the direct
+ *   launcher on `SIDEBOARD_CONNECTOR_ENTRY` (default /app/dist/connector-child.cjs);
+ * - otherwise the isolated launcher, or no connector at all: turning Assistants on is then refused with why.
+ */
+export function startConnectorFromEnv(host: CloudHost, env: NodeJS.ProcessEnv, relayUrl: string, log: (line: string) => void): ConnectorRunner | null {
+  const launcher =
+    env.SIDEBOARD_CLOUD_TEST_HOOKS === '1' && env.SIDEBOARD_CONNECTOR_LAUNCH === 'direct'
+      ? directLauncher(env.SIDEBOARD_CONNECTOR_ENTRY?.trim() || '/app/dist/connector-child.cjs')
+      : isolatedLauncherAvailable()
+        ? isolatedLauncher()
+        : null;
+  if (!launcher) {
+    host.connector.launchBlocked = 'this cloud host image has no isolated launcher for the connector; redeploy the host';
+    return null;
+  }
+  const u = new URL(relayUrl);
+  const runner = new ConnectorRunner(host, { launcher, relayOrigin: `${u.protocol === 'wss:' ? 'https:' : 'http:'}//${u.host}`, log });
+  runner.start();
+  return runner;
+}
