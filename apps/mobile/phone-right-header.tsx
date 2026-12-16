@@ -102,7 +102,7 @@ export function prTone(status: string): { border: string; color: string; dashed:
   if (status === 'Merged') return { border: 'rgba(210, 168, 255, 0.55)', color: '#e8d4ff', dashed: false };
   if (status === 'Closed') return { border: 'rgba(154, 160, 166, 0.5)', color: '#b0b5ba', dashed: false };
   if (status === 'Approved') return { border: 'rgba(111, 207, 151, 0.55)', color: '#8fd9a8', dashed: false };
-  if (status === 'Pending') return { border: palette.border, color: palette.secondary, dashed: false };
+  if (status === 'Pending' || status === 'Open') return { border: palette.border, color: palette.secondary, dashed: false };
   if (status === 'Changes requested' || status === 'Conflicts' || status === 'CI failing') {
     return { border: 'rgba(255, 123, 114, 0.55)', color: '#ffa198', dashed: false };
   }

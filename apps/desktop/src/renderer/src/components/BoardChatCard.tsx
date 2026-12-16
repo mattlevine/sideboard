@@ -5,9 +5,8 @@ import {
   compactPreview,
   latestVisibleMessageText,
   markdownPreviewSource,
-  ATTENTION_LABEL,
 } from '../lib/home-board';
-import { attentionReasonLine, chatAttentionView } from '../lib/attention-view';
+import { attentionReasonLine, chatAttentionView, chatMetaStateWord } from '../lib/attention-view';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { useLiveThread } from '../lib/live-paint-context';
 import { useChatPreview } from '../lib/chat-preview-context';
@@ -114,8 +113,7 @@ export function ChatCard({
           <div className="thread-meta">
             {[
               t.agent,
-              // Idle and done are the default; only a state worth noticing earns its word.
-              state.attention === 'idle' || state.attention === 'done' ? null : ATTENTION_LABEL[state.attention].toLowerCase(),
+              chatMetaStateWord(state.attention, solo),
               t.queue.length ? `q${t.queue.length}` : null,
               relativeTime(t.updatedAt),
             ]

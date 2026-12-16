@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { classifyWorktreeListBadges, groupHomeBoardWorktrees, issueBlockedByIds, personNeedsYouBlock, type Attention } from '../board/home-board.js';
+import { classifyWorktreeListBadges, groupHomeBoardWorktrees, needsYouReviewRows, issueBlockedByIds, personNeedsYouBlock, type Attention } from '../board/home-board.js';
 import { chatAttentionSeen } from '../store/chat-seen.js';
 import { workspaceRowLabel, workspaceTagsFromGroup, worktreeAnchorLabel } from '../git/worktree-labels.js';
 import {
@@ -599,7 +599,7 @@ function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'attention' | 'n
 }
 
 function summarize(thread: Thread, viewer?: PhoneHeaderViewer): PhoneChatSummary {
-  const pr = phonePrPill(thread, viewer ?? phoneHeaderViewer(thread.repoPath));
+  const pr = phonePrPill(thread, viewer ?? phoneHeaderViewer(thread));
   return {
     id: thread.id,
     title: thread.title?.trim() || 'Untitled',
@@ -657,10 +657,9 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
       worktrees: groupHomeBoardWorktrees(repoThreads).map((group) => {
         const tags = workspaceTagsFromGroup(group);
         // Same ladder as the desktop sidebar, Closed included (a closed PR is off the Board).
-        const viewer = { login: viewerLogin, reviewLabel: resolveProjectReviewLabel(settings, path) };
-        const badge = classifyWorktreeListBadges(group, viewerLogin, viewer.reviewLabel, {
-          closed: true,
-        })[0];
+        const reviewRequested = group.some((t) => phoneReviewChatIds().has(t.id));
+        const viewer = { login: viewerLogin, reviewLabel: resolveProjectReviewLabel(settings, path), reviewRequested };
+        const badge = classifyWorktreeListBadges(group, viewerLogin, viewer.reviewLabel, { closed: true, reviewRequested })[0];
         const blockedBy = issueBlockedByIds(group);
         return {
           ...workspaceRowLabel(group),
@@ -671,13 +670,12 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
         };
       }),
     }));
-  return {
-    orchestration: listPhoneChats(everything),
-    projects,
-    leadSupported: true,
-    defaults: phoneAccountDefaults(),
-    ...phoneReviewPrFields(),
-  };
+  const orchestration = listPhoneChats(everything);
+  // Review rows follow label precedence (`needsYouReviewRows`): a chat already in Needs you is not listed twice.
+  const listed = new Set([...orchestration, ...projects.flatMap((p) => p.worktrees.flatMap((w) => w.chats))].filter((c) => c.needsYou).map((c) => c.id));
+  const reviewFields = phoneReviewPrFields();
+  const reviews = reviewFields.reviews && needsYouReviewRows(reviewFields.reviews, threads, listed).map(({ label: _label, ...pr }) => pr);
+  return { orchestration, projects, leadSupported: true, defaults: phoneAccountDefaults(), ...reviewFields, ...(reviews ? { reviews } : {}) };
 }
 
 export { listPhoneHistory } from './phone-history.js';

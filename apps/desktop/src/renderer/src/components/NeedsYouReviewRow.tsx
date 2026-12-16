@@ -1,4 +1,4 @@
-import type { NeedsYouReviewPr } from '../lib/home-board';
+import type { NeedsYouReviewItem } from '../lib/needs-you-reviews';
 import { ChatTurnImage } from './ToolImageThumbs';
 
 /**
@@ -13,7 +13,7 @@ export function NeedsYouReviewRow({
   error,
   onOpen,
 }: {
-  pr: NeedsYouReviewPr;
+  pr: NeedsYouReviewItem;
   busy: boolean;
   disabled: boolean;
   error: string;
@@ -26,7 +26,7 @@ export function NeedsYouReviewRow({
       aria-busy={busy}
     >
       <div className="needs-you-kicker">
-        <span className="needs-you-kind is-ready_for_review">Review</span>
+        <span className="needs-you-kind is-ready_for_review" title={pr.label.title}>{pr.label.word}</span>
         <span className="needs-you-sep" aria-hidden>·</span>
         <span className="board-badge is-review">{`#${pr.number}`}</span>
         <button type="button" className="needs-you-open" disabled={busy || disabled} onClick={onOpen}>

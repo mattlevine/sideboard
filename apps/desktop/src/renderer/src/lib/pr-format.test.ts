@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrCheckRun } from '@sideboard-ai/core';
+import { primaryGitAction } from './primary-git-action';
 import {
   checkStatusLabel,
   classifyMergeIssue,
@@ -7,6 +8,7 @@ import {
   hasBranchBehindChecks,
   hasMergeConflictChecks,
   isPrApproved,
+  chatHeaderCi,
   prPillLabel,
   prPillTone,
   checksFromRuns,
@@ -38,27 +40,27 @@ describe('chat header PR label', () => {
   const open = { merged: false, closed: false, draft: false, reviewDecision: null };
   const word = (opts: Parameters<typeof prPillLabel>[0]) => prPillLabel(opts)?.word ?? null;
 
-  it('uses the sidebar words: Pending is mine, Review is theirs', () => {
-    expect(word({ ...open, owner: 'mine' })).toBe('Pending');
-    expect(word({ ...open, owner: 'theirs' })).toBe('Review');
-    expect(word({ ...open, reviewDecision: 'REVIEW_REQUIRED', owner: 'mine' })).toBe('Pending');
-    // Before the login loads there is no waiting word rather than a guess.
-    expect(word({ ...open, owner: null })).toBeNull();
-    expect(word({ ...open, owner: 'mine', inReview: false })).toBeNull();
+  it('uses the sidebar words: Pending is mine, Review when asked, Open otherwise', () => {
+    expect(word({ ...open, viewerRole: 'author' })).toBe('Pending');
+    expect(word({ ...open, viewerRole: 'reviewer' })).toBe('Review');
+    expect(word({ ...open, reviewDecision: 'REVIEW_REQUIRED', viewerRole: 'author' })).toBe('Pending');
+    // Unknown author or review requests: the neutral word, not a guess.
+    expect(word({ ...open, viewerRole: null })).toBe('Open');
+    expect(word({ ...open, viewerRole: 'author', inReview: false })).toBe('Open');
   });
 
   it('prefers lifecycle over review decision', () => {
     expect(word({ ...open, merged: true, reviewDecision: 'REVIEW_REQUIRED' })).toBe('Merged');
     expect(word({ ...open, closed: true, reviewDecision: 'APPROVED' })).toBe('Closed');
-    expect(word({ ...open, draft: true, reviewDecision: 'REVIEW_REQUIRED', owner: 'mine' })).toBe('Draft');
+    expect(word({ ...open, draft: true, reviewDecision: 'REVIEW_REQUIRED', viewerRole: 'author' })).toBe('Draft');
   });
 
   it('says CI failing first, then Conflicts, then Changes requested', () => {
     expect(word({ ...open, reviewDecision: 'APPROVED', checksFailed: true, mergeConflicts: true })).toBe('CI failing');
     expect(word({ ...open, draft: true, mergeConflicts: true })).toBe('Conflicts');
     expect(word({ ...open, reviewDecision: 'CHANGES_REQUESTED', mergeConflicts: true })).toBe('Conflicts');
-    expect(word({ ...open, reviewDecision: 'CHANGES_REQUESTED', owner: 'mine' })).toBe('Changes requested');
-    expect(word({ ...open, reviewDecision: 'APPROVED', owner: 'theirs' })).toBe('Approved');
+    expect(word({ ...open, reviewDecision: 'CHANGES_REQUESTED', viewerRole: 'author' })).toBe('Changes requested');
+    expect(word({ ...open, reviewDecision: 'APPROVED', viewerRole: 'reviewer' })).toBe('Approved');
   });
 
   it('keeps the merge queue out of the label; the git button says Queued', () => {
@@ -69,7 +71,8 @@ describe('chat header PR label', () => {
 
   it('maps each label to one pill tone', () => {
     expect(prPillTone('draft')).toBe('draft');
-    expect(prPillTone('pending')).toBe('pending');
+    expect(prPillTone('pending')).toBe('neutral');
+    expect(prPillTone('open')).toBe('neutral');
     expect(prPillTone('review')).toBe('open');
     expect(prPillTone('ci_failing')).toBe('rejected');
     expect(prPillTone('changes_requested')).toBe('rejected');
@@ -78,6 +81,25 @@ describe('chat header PR label', () => {
     expect(prPillTone('merged')).toBe('merged');
     expect(prPillTone('closed')).toBe('closed');
     expect(prPillTone(null)).toBe('');
+  });
+});
+
+describe('chatHeaderCi', () => {
+  const pr = { prMerged: false, prClosed: false, cowboy: false, hasPr: true, prDraft: false, inMergeQueue: false, mergeConflicts: false, branchBehind: false, hasLocalChanges: false, originInSync: true, reviewDecision: null };
+
+  it('drives the label and the git button from one CI state: a cached failure opens Checks', () => {
+    // Live checks not loaded (null), last sync said CI failed.
+    const ci = chatHeaderCi(null, true);
+    expect(prPillLabel({ merged: false, closed: false, draft: false, reviewDecision: null, checksFailed: ci.checksFailed })?.word).toBe('CI failing');
+    expect(primaryGitAction({ ...pr, ...ci })).toBe('checks-failing');
+  });
+
+  it('prefers the live checks once loaded', () => {
+    const pass = [{ name: 'test', bucket: 'pass', state: 'SUCCESS', kind: 'ci' }] as PrCheckRun[];
+    expect(chatHeaderCi(pass, true)).toEqual({ checksFailed: false, checksPending: false });
+    const pending = [{ name: 'test', bucket: 'pending', state: 'PENDING', kind: 'ci' }] as PrCheckRun[];
+    expect(chatHeaderCi(pending, false)).toEqual({ checksFailed: false, checksPending: true });
+    expect(chatHeaderCi(null, false)).toEqual({ checksFailed: false, checksPending: false });
   });
 });
 

@@ -7866,13 +7866,13 @@ button.chat-earlier-toggle:hover {
   color: #75beff;
 }
 
-.right-top.pending .pr-pill {
+.right-top.neutral .pr-pill {
   background: transparent;
   border-color: var(--border);
   color: var(--text-secondary);
 }
 
-.right-top.pending .pr-status {
+.right-top.neutral .pr-status {
   color: var(--text-secondary);
 }
 
@@ -8805,13 +8805,13 @@ button.chat-earlier-toggle:hover {
   color: #9cdcfe;
 }
 
-.pr-link.pending .pr-pill {
+.pr-link.neutral .pr-pill {
   background: transparent;
   border-color: var(--border);
   color: var(--text-secondary);
 }
 
-.pr-link.pending .pr-status {
+.pr-link.neutral .pr-status {
   color: var(--text-secondary);
 }
 
@@ -12194,7 +12194,7 @@ body:has(.update-banner) .team-toast-stack {
 
 /* Pull request labels (docs/system/attention.md, "Pull request label"). One label,
    one color per meaning: blue is your move to review (as Ready for review), neutral is
-   waiting on someone else, red is something to change before merge. No yellow: amber
+   waiting on someone else or not known (Pending, Open), red is something to change before merge. No yellow: amber
    is only Needs input. */
 .board-badge.is-review {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
@@ -12202,7 +12202,8 @@ body:has(.update-banner) .team-toast-stack {
   color: color-mix(in srgb, var(--accent) 55%, var(--text));
 }
 
-.board-badge.is-pending {
+.board-badge.is-pending,
+.board-badge.is-open {
   border-color: var(--border);
   color: var(--text-secondary, var(--muted));
 }

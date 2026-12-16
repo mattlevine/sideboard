@@ -239,16 +239,13 @@ export {
 
 export { classifyThreadColumn, classifyWorktreeColumn };
 
-export { PR_LABEL_WORD, prLabel, type PrLabel, type PrLabelFacts, type PrLabelId, type PrOwner } from './pr-label.js';
+export { PR_LABEL_WORD, prLabel, type PrLabel, type PrLabelFacts, type PrLabelId, type PrViewerRole } from './pr-label.js';
 
 export {
-  classifyWorktreeListBadges,
-  reviewLabelForRepo,
-  worktreePrLabelFacts,
-  type WorktreeListBadge,
-  type WorktreeListBadgeId,
-  type WorktreeListBadgeThread,
+  classifyWorktreeListBadges, reviewLabelForRepo, worktreePrLabelFacts,
+  type WorktreeListBadge, type WorktreeListBadgeId, type WorktreeListBadgeThread,
 } from './worktree-list-badges.js';
+export { needsYouReviewRows } from './needs-you-review-rows.js';
 
 export { issueBlockedByIds, issueBlockedLabel } from './issue-blocked-view.js';
 export * from './attention.js';

@@ -1,5 +1,5 @@
 import type { PrCheckRun } from '@sideboard-ai/core';
-import { prLabel, type PrLabel, type PrLabelId, type PrOwner } from '@sideboard/home-board';
+import { prLabel, type PrLabel, type PrLabelId, type PrViewerRole } from '@sideboard/home-board';
 
 /** True when GitHub reports an approving review (`reviewDecision === APPROVED`). */
 export function isPrApproved(decision: string | null | undefined): boolean {
@@ -39,11 +39,11 @@ export function prPillLabel(opts: {
   inMergeQueue?: boolean;
   /** CI failed (from `gh pr checks`). */
   checksFailed?: boolean;
-  /** Whose pull request; null while the viewer's login is unknown. */
-  owner?: PrOwner | null;
+  /** The viewer's part: author, requested reviewer, or unknown (null). */
+  viewerRole?: PrViewerRole | null;
   /** False when the project's ready-for-review label is set and missing. */
   inReview?: boolean;
-}): PrLabel | null {
+}): PrLabel {
   return prLabel({
     hasPr: true,
     merged: opts.merged,
@@ -53,7 +53,7 @@ export function prPillLabel(opts: {
     ciFailing: opts.checksFailed,
     conflicts: opts.mergeConflicts,
     reviewDecision: opts.reviewDecision,
-    owner: opts.owner ?? null,
+    viewerRole: opts.viewerRole ?? null,
     inReview: opts.inReview,
   });
 }
@@ -61,8 +61,10 @@ export function prPillLabel(opts: {
 /** CSS tone for the chat header pill and the hover card's PR button, by label. */
 export function prPillTone(id: PrLabelId | null | undefined): string {
   switch (id) {
-    case 'draft':
     case 'pending':
+    case 'open':
+      return 'neutral';
+    case 'draft':
     case 'approved':
     case 'merged':
     case 'closed':
@@ -230,6 +232,22 @@ export function checksFromRuns(checks: PrCheckRun[] | null | undefined): {
     checksPending: s.failed === 0 && s.pending > 0,
     checksPassed: s.failed === 0 && s.pending === 0 && s.passed > 0,
   };
+}
+
+/**
+ * The chat header's one CI state, for both its label and its git button: the
+ * live `gh pr checks` rows once they load, else the last synced
+ * `prChecksFailed`. Pending is only known live.
+ */
+export function chatHeaderCi(
+  liveChecks: PrCheckRun[] | null | undefined,
+  syncedFailed: boolean | null | undefined,
+): { checksFailed: boolean; checksPending: boolean } {
+  if (liveChecks) {
+    const live = checksFromRuns(liveChecks);
+    return { checksFailed: live.checksFailed, checksPending: live.checksPending };
+  }
+  return { checksFailed: Boolean(syncedFailed), checksPending: false };
 }
 
 /** Compact Checks tab label (narrow right sidebar). CI only — not behind/conflicts/review. */

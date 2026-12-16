@@ -321,7 +321,7 @@ export type {
   BoardPin,
   HomeBoardLoaded,
   HomeBoardRemoteData,
-  WorktreeListBadge, PrLabel, PrLabelFacts, PrLabelId, PrOwner,
+  WorktreeListBadge, PrLabel, PrLabelFacts, PrLabelId, PrViewerRole,
   WorktreeSortMode,
 } from './board/home-board.js';
 export { loadBrightsyConfig, brightsyConfigPath } from './brightsy/config.js';

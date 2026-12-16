@@ -1,8 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  classifyWorktreeListBadges,
-  sidebarParentSelectId,
-} from '@sideboard/home-board';
+import { sidebarParentSelectId } from '@sideboard/home-board';
 import { worktreeAnchorLabel, workspaceTagsFromGroup } from '@sideboard/worktree-labels';
 import type { Thread } from '@sideboard-ai/core';
 import { useChatPreview } from '../lib/chat-preview-context';
@@ -21,7 +18,8 @@ import type { NewChatTabOptions } from './ChatTabs';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { WorktreeEditCard } from './WorktreeEditCard';
 import { WorktreeNestedChats } from './WorktreeNestedChats';
-import { IssueBlockedLine, WorktreePrBadges } from './WorktreePrBadges';
+import { IssueBlockedLine, WorktreePrBadge } from './WorktreePrBadges';
+import { workspacePrBadge } from '../lib/pr-viewer';
 import { WorkspaceTagEditor, WorkspaceTags } from './WorkspaceTags';
 
 function TagIcon() {
@@ -165,7 +163,7 @@ export function WorktreeSidebarRow({
   const state = groupAttentionView(group, { active, selectedId });
   // Same badge as this row's title pill; the workspace card and each chat's hover card show it too.
   const prBadge =
-    classifyWorktreeListBadges(group, githubLogin ?? '', reviewLabel ?? '', { closed: true })[0] ?? null;
+    workspacePrBadge(group, githubLogin, reviewLabel, { closed: true });
   // The PR label says "CI failing" itself; the reason line does not repeat it.
   const reasonLine = attentionReasonLine(state, prBadge?.id);
   const expandKey = groupKey?.trim() || unreadWorktreeKey(primary);
@@ -302,14 +300,7 @@ export function WorktreeSidebarRow({
               <span className="thread-title-text">{parentTitle}</span>
               {titleAction}
               {primary.cowboy ? <span className="board-badge">cowboy</span> : null}
-              {orch ? null : (
-                <WorktreePrBadges
-                  group={group}
-                  viewerLogin={githubLogin}
-                  reviewLabel={reviewLabel}
-                  showClosed
-                />
-              )}
+              {orch ? null : <WorktreePrBadge badge={prBadge} />}
             </div>
             <IssueBlockedLine group={group} />
             {reasonLine ? (

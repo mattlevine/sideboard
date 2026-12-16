@@ -43,6 +43,17 @@ export function rowShowsAsk(chat: {
   return Boolean(chat.ask?.questions.some((question) => question.options.length > 0));
 }
 
+/**
+ * A chat as its workspace lists it: a reason that only repeats the workspace's
+ * pull request label ("CI failing" under a CI failing label) is dropped there.
+ * Needs you lists the chat on its own and keeps the reason.
+ */
+export function chatUnderWorktreeLabel<T extends { blockedReason?: string }>(chat: T, badge?: { label?: string }): T {
+  const reason = chat.blockedReason?.trim().toLowerCase();
+  if (!reason || reason !== badge?.label?.trim().toLowerCase()) return chat;
+  return { ...chat, blockedReason: undefined };
+}
+
 /** The secondary line under a Needs you row's title. */
 export function needsYouRowReason(chat: { title: string; blockedReason?: string }): string {
   return rowReason(chat.blockedReason, chat.title);

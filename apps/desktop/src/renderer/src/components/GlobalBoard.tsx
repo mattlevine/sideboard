@@ -9,13 +9,11 @@ import {
   groupHomeBoardWorktrees,
   isHomeBoardThread,
   listNeedsYouChats,
-  needsYouReviewChatId,
   visiblePage,
   worktreeMatchesOwnership,
   reviewLabelForRepo,
   type BoardColumnId,
   type BoardOwnershipFilter,
-  type NeedsYouReviewPr,
   type WorktreeSortMode,
   countAttention,
 } from '../lib/home-board';
@@ -26,7 +24,7 @@ import { NeedsYouList } from './NeedsYouList';
 import { WorktreeCard } from './BoardWorktreeCard';
 import { RefreshIcon } from './Icons';
 import { ConfirmDialog } from './ConfirmDialog';
-import { pullNeedsYouReviews, useNeedsYouReviews, useNeedsYouSignInCount } from '../lib/needs-you-reviews';
+import { needsYouReviewItems, pullNeedsYouReviews, useNeedsYouReviews, useNeedsYouSignInCount } from '../lib/needs-you-reviews';
 import type { CreateRequestMode } from '../lib/create-route';
 
 interface Props {
@@ -119,12 +117,8 @@ export function GlobalBoard({
 
   const needsYouRows = useMemo(() => listNeedsYouChats(threads, archived), [threads, archived]);
   const reviewRows = useMemo(
-    () =>
-      reviews.prs.map((pr): NeedsYouReviewPr => ({
-        ...pr,
-        chatId: needsYouReviewChatId(pr, threads),
-      })),
-    [reviews.prs, threads],
+    () => needsYouReviewItems(reviews.prs, threads, new Set(needsYouRows.map((row) => row.thread.id))),
+    [reviews.prs, threads, needsYouRows],
   );
   // Assistant sign-ins and MCP Reconnects sit above the inbox (NeedsYouList) and count here like the sidebar badge.
   const needsYouCount = needsYouRows.length + reviewRows.length + useNeedsYouSignInCount();

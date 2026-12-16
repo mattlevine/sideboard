@@ -1,7 +1,8 @@
 import type { Thread, Workspace } from '@sideboard-ai/core';
 import { workspaceTagsFromGroup, worktreeDisplayLabelForGroup } from '@sideboard/worktree-labels';
 import { unreadWorktreeKey } from '../lib/unread-worktrees';
-import { ATTENTION_LABEL, classifyWorktreeListBadges } from '@sideboard/home-board';
+import { ATTENTION_LABEL } from '@sideboard/home-board';
+import { workspacePrBadge } from '../lib/pr-viewer';
 import { attentionOpenChatId, attentionText, groupAttentionView } from '../lib/attention-view';
 import { orderWorktreeChatsForKey, pickWorktreeChat } from '../lib/worktree-tabs';
 import { useWorktreeDirtyStat } from '../lib/worktree-diff-stat';
@@ -70,7 +71,7 @@ export function WorktreeCard({
   const chats = orderWorktreeChatsForKey(group, unreadWorktreeKey(oldest));
   // Same attention state as the sidebar row (docs/system/attention.md).
   const state = groupAttentionView(group);
-  const badge = classifyWorktreeListBadges(group, githubLogin ?? '', reviewLabel ?? '')[0] ?? null;
+  const badge = workspacePrBadge(group, githubLogin, reviewLabel);
   const statusWord = state.cause === 'queued' ? 'Queued' : ATTENTION_LABEL[state.attention];
   const repo = workspaceName(oldest.repoPath, workspaces);
   const label = worktreeDisplayLabelForGroup(group);

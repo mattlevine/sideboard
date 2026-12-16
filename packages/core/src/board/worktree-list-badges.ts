@@ -1,4 +1,4 @@
-import { classifyPrMergeIssue, mergeStateSuggestsCheckFailure } from '../git/pr-gates.js';
+import { classifyPrMergeIssue } from '../git/pr-gates.js';
 import type { Thread } from '../types/thread.js';
 import {
   isApprovedOpenPr,
@@ -6,11 +6,8 @@ import {
   isMergedPrState,
   isOpenPrState,
 } from './pr-state.js';
-import {
-  classifyWorktreeOwnership,
-  normalizeViewerLogin,
-} from './worktree-ownership.js';
-import { prLabel, type PrLabelFacts, type PrLabelId } from './pr-label.js';
+import { loginsInclude, normalizeViewerLogin } from './worktree-ownership.js';
+import { prLabel, type PrLabelFacts, type PrLabelId, type PrViewerRole } from './pr-label.js';
 
 export type WorktreeListBadgeId = PrLabelId;
 
@@ -102,27 +99,44 @@ function hasMergeConflict(thread: WorktreeListBadgeThread): boolean {
   );
 }
 
+/**
+ * CI evidence is the synced check result (`prChecksFailed`), the same signal
+ * the attention model reads. A merge state such as `BLOCKED` or `UNSTABLE` is
+ * not taken as a CI failure: branch rules and pending checks cause those too.
+ */
 function hasFailingChecks(thread: WorktreeListBadgeThread): boolean {
   if (!isOpenPrState(thread.prUrl, thread.prState) || thread.prIsInMergeQueue) return false;
-  return (
-    thread.prChecksFailed === true ||
-    mergeStateSuggestsCheckFailure({
-      mergeStateStatus: thread.prMergeStateStatus ?? null,
-      reviewDecision: thread.prReviewDecision ?? null,
-    })
-  );
+  return thread.prChecksFailed === true;
+}
+
+/**
+ * The viewer's part, from evidence only (`PrViewerRole`): the author's login
+ * is the viewer's, or the viewer's review is requested by name
+ * (`prReviewerLogins`, GitHub's review requests) or through a team
+ * (`reviewRequested`: the shared review-requested:@me snapshot lists this PR).
+ */
+function viewerRole(
+  group: WorktreeListBadgeThread[],
+  viewerLogin: string,
+  reviewRequested: boolean,
+): PrViewerRole | null {
+  const me = normalizeViewerLogin(viewerLogin);
+  if (me && group.some((t) => normalizeViewerLogin(t.prAuthorLogin) === me)) return 'author';
+  if (reviewRequested) return 'reviewer';
+  if (me && group.some((t) => loginsInclude(t.prReviewerLogins, me))) return 'reviewer';
+  return null;
 }
 
 /**
  * The facts `prLabel` reads, for a workspace's chats. Any merged PR makes it
- * merged; closed means every PR closed without merging. Whose it is comes from
- * the PR author against the viewer's GitHub login (`classifyWorktreeOwnership`);
- * an empty login leaves it unknown.
+ * merged; closed means every PR closed without merging. `viewerRole` is never
+ * guessed (see `viewerRole`).
  */
 export function worktreePrLabelFacts(
   group: WorktreeListBadgeThread[],
   viewerLogin = '',
   reviewLabel = '',
+  opts: { reviewRequested?: boolean } = {},
 ): PrLabelFacts {
   const open = group.filter((t) => isOpenPrState(t.prUrl, t.prState));
   const published = open.filter((t) => !t.prIsDraft);
@@ -140,11 +154,7 @@ export function worktreePrLabelFacts(
       : published.some((t) => (t.prReviewDecision ?? '').trim().toUpperCase() === 'CHANGES_REQUESTED')
         ? 'CHANGES_REQUESTED'
         : null,
-    owner: normalizeViewerLogin(viewerLogin)
-      ? classifyWorktreeOwnership(group, viewerLogin) === 'mine'
-        ? 'mine'
-        : 'theirs'
-      : null,
+    viewerRole: viewerRole(group, viewerLogin, Boolean(opts.reviewRequested)),
     inReview: readyLabel ? labelsInclude(groupPrLabels(group), readyLabel) : true,
   };
 }
@@ -154,17 +164,18 @@ export function worktreePrLabelFacts(
  * phone: at most one, from `prLabel` (docs/system/attention.md, "Pull request
  * label"). Cowboy worktrees keep their separate cowboy badge. A PR closed
  * without merging is labeled only when `opts.closed` is set (the left sidebar
- * and the phone list); the Board has no card for it.
+ * and the phone list); the Board has no card for it. `reviewRequested`: the
+ * shared review-requested:@me snapshot lists one of these chats' PR, which
+ * covers team requests the cached reviewer logins do not.
  */
 export function classifyWorktreeListBadges(
   group: WorktreeListBadgeThread[],
   viewerLogin = '',
   reviewLabel = '',
-  opts: { closed?: boolean } = {},
+  opts: { closed?: boolean; reviewRequested?: boolean } = {},
 ): WorktreeListBadge[] {
   if (group.length === 0 || group.some((t) => t.cowboy)) return [];
-  const label = prLabel(worktreePrLabelFacts(group, viewerLogin, reviewLabel));
-  if (!label) return [];
+  const label = prLabel(worktreePrLabelFacts(group, viewerLogin, reviewLabel, opts));
   if (label.id === 'closed' && !opts.closed) return [];
   return [{ id: label.id, label: label.word, title: label.title, mod: `is-${label.id}` }];
 }

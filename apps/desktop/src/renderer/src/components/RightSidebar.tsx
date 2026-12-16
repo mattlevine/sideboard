@@ -26,7 +26,7 @@ import { AGENT_ADD_SETUP_PROMPT, AGENT_SETUP_PROMPT } from '../lib/agent-setup-p
 import { setupPanelActions } from '../lib/setup-panel-actions';
 import { followThreadPrMeta } from '../lib/follow-thread-pr';
 import { threadPrFacts, usePrViewer } from '../lib/pr-viewer';
-import { prPillLabel, prPillTone, summarizeChecks, hasMergeConflictChecks, hasBranchBehindChecks, classifyMergeIssue, checksFromRuns, checksTabShortLabel } from '../lib/pr-format';
+import { chatHeaderCi, prPillLabel, prPillTone, summarizeChecks, hasMergeConflictChecks, hasBranchBehindChecks, classifyMergeIssue, checksTabShortLabel } from '../lib/pr-format';
 import {
   primaryGitAction,
   primaryGitIcon,
@@ -919,13 +919,12 @@ export function RightSidebar({
     !inMergeQueue &&
     !mergeConflicts &&
     (hasBranchBehindChecks(prChecks) || mergeIssue === 'behind');
-  const checkFlags = checksFromRuns(prChecks);
-  // The sidebar row's label and words (docs/system/attention.md); live `gh` data wins once loaded.
+  // The sidebar row's label and words (docs/system/attention.md). One CI state drives the label and the git button.
   const synced = threadPrFacts(thread, prViewer);
+  const ci = chatHeaderCi(prChecks, synced.ciFailing);
   const pillLabel = prUrl
-    ? prPillLabel({ merged: prMerged, closed: prClosed, draft: prDraft, mergeConflicts, inMergeQueue, owner: synced.owner, inReview: synced.inReview,
-        reviewDecision: prReviewDecision ?? (prMeta ? null : synced.reviewDecision),
-        checksFailed: prChecks ? checkFlags.checksFailed : synced.ciFailing })
+    ? prPillLabel({ merged: prMerged, closed: prClosed, draft: prDraft, mergeConflicts, inMergeQueue, viewerRole: synced.viewerRole, inReview: synced.inReview,
+        reviewDecision: prReviewDecision ?? (prMeta ? null : synced.reviewDecision), checksFailed: ci.checksFailed })
     : null;
   const pillModifier = prPillTone(pillLabel?.id);
   const pillStatus = pillLabel?.word ?? '';
@@ -962,8 +961,8 @@ export function RightSidebar({
     hasLocalChanges,
     originInSync,
     reviewDecision: prReviewDecision,
-    checksFailed: checkFlags.checksFailed,
-    checksPending: checkFlags.checksPending,
+    checksFailed: ci.checksFailed,
+    checksPending: ci.checksPending,
   });
 
   // A status-only git button (look at the checks or the PR) says the label's word, and the

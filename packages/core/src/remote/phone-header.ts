@@ -4,6 +4,7 @@ import type { Thread } from '../types/thread.js';
 import { prLabel } from '../board/pr-label.js';
 import { worktreePrLabelFacts } from '../board/worktree-list-badges.js';
 import { loadAppSettings, resolveProjectReviewLabel } from '../store/app-settings.js';
+import { phoneReviewChatIds } from './phone-review-prs.js';
 import { phoneViewerLogin } from './phone-viewer-login.js';
 
 /** Actions the phone header can ask the Mac to run. Opens stay on the phone. */
@@ -52,8 +53,8 @@ export type PhoneHeaderThread = Pick<
 > &
   Partial<Pick<Thread, 'prAuthorLogin' | 'prReviewerLogins' | 'sourceType' | 'prLabels'>>;
 
-/** Who is looking: Pending (mine) and Review (theirs) need the viewer's GitHub login. */
-export type PhoneHeaderViewer = { login: string; reviewLabel: string };
+/** Who is looking: Pending needs the viewer's GitHub login; Review needs a review request for them. */
+export type PhoneHeaderViewer = { login: string; reviewLabel: string; reviewRequested?: boolean };
 
 const NO_VIEWER: PhoneHeaderViewer = { login: '', reviewLabel: '' };
 
@@ -125,19 +126,20 @@ export function phonePrPill(
   return { url: pr.url, number: pr.number, status: pr.status };
 }
 
-/** The viewer for a thread's project: the cached GitHub login and the project's ready-for-review label. */
-export function phoneHeaderViewer(repoPath: string): PhoneHeaderViewer {
+/** The viewer for a chat: the cached GitHub login, its project's ready-for-review label, and whether the review snapshot asks for the viewer's review. */
+export function phoneHeaderViewer(thread: Pick<Thread, 'id' | 'repoPath'>): PhoneHeaderViewer {
+  const repoPath = thread.repoPath;
   let reviewLabel = '';
   try {
     reviewLabel = resolveProjectReviewLabel(loadAppSettings(), repoPath);
   } catch {
     reviewLabel = '';
   }
-  return { login: phoneViewerLogin(), reviewLabel };
+  return { login: phoneViewerLogin(), reviewLabel, reviewRequested: phoneReviewChatIds().has(thread.id) };
 }
 
 export async function readPhoneHeader(thread: Thread): Promise<PhoneHeader> {
-  const viewer = phoneHeaderViewer(thread.repoPath);
+  const viewer = phoneHeaderViewer(thread);
   const pending = phoneHeaderFrom(thread, null, viewer);
   if (!pending.visible) return pending;
   try {
@@ -177,17 +179,16 @@ function prSnapshot(thread: PhoneHeaderThread, viewer: PhoneHeaderViewer): PrSna
   const mergeState = (thread.prMergeStateStatus ?? '').toUpperCase();
   const mergeConflicts = open && !inMergeQueue && (mergeable === 'CONFLICTING' || mergeState === 'DIRTY');
   const branchBehind = open && !inMergeQueue && !mergeConflicts && mergeState === 'BEHIND';
-  const checksFailed = Boolean(thread.prChecksFailed);
+  // One read of the evidence drives both the label and the action (docs/system/attention.md).
+  const facts = worktreePrLabelFacts([{ ...thread, sourceType: thread.sourceType ?? 'branch' }], viewer.login, viewer.reviewLabel, {
+    reviewRequested: viewer.reviewRequested,
+  });
+  const checksFailed = open && Boolean(facts.ciFailing);
   const review = (open && !draft ? thread.prReviewDecision : '') ?? '';
   return {
     url,
     number,
-    // The same label and words as the desktop sidebar and chat header (docs/system/attention.md).
-    status: url
-      ? (prLabel(
-          worktreePrLabelFacts([{ ...thread, sourceType: thread.sourceType ?? 'branch' }], viewer.login, viewer.reviewLabel),
-        )?.word ?? '')
-      : '',
+    status: url ? prLabel(facts).word : '',
     merged,
     closed,
     open,
@@ -227,6 +228,6 @@ function headerAction(
   // Status-only actions say the PR label's word; the phone hides the pill's copy of it.
   if (pr.checksFailed) return { id: 'open-checks', label: 'CI failing' };
   if (pr.review === 'CHANGES_REQUESTED') return { id: 'open-pr', label: 'Changes requested' };
-  if (pr.review !== 'APPROVED') return { id: 'open-pr', label: pr.status || 'Open PR' };
+  if (pr.review !== 'APPROVED') return { id: 'open-pr', label: pr.status || 'Open' };
   return { id: 'merge', label: 'Merge' };
 }

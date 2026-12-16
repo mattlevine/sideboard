@@ -6,7 +6,14 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { cloudNeedsYou, useCloudStatus } from './cloud-status';
 import type { Thread } from '@sideboard-ai/core';
-import { listNeedsYouChats, type NeedsYouReviewSnapshot } from './home-board';
+import {
+  listNeedsYouChats,
+  needsYouReviewChatId,
+  needsYouReviewRows,
+  type NeedsYouReviewPr,
+  type NeedsYouReviewSnapshot,
+  type PrLabel,
+} from './home-board';
 import { useConnectorPending } from './connector-status';
 import { useMcpSignInsNeeded } from './mcp-servers-status';
 
@@ -72,9 +79,29 @@ export function useNeedsYouSignInCount(): number {
 /** Chats waiting on you, pull requests waiting on your review, and the sign-in rows — the sidebar badge. */
 const NO_ARCHIVED: Thread[] = [];
 
+/** A Ready for review row: the snapshot's PR, its live chat, and its shared label. */
+export type NeedsYouReviewItem = NeedsYouReviewPr & { label: PrLabel };
+
+/**
+ * The Ready for review rows, by label precedence (`needsYouReviewRows`): a PR
+ * whose chat is already a Needs you row, or whose CI is failing, is not listed
+ * again. The list, the Board's count and the sidebar badge all use this.
+ */
+export function needsYouReviewItems(
+  prs: NeedsYouReviewPr[],
+  threads: Thread[],
+  chatRowIds: ReadonlySet<string>,
+): NeedsYouReviewItem[] {
+  const withChat = prs.map((pr) => ({ ...pr, chatId: needsYouReviewChatId(pr, threads) }));
+  return needsYouReviewRows(withChat, threads, chatRowIds);
+}
+
 export function useNeedsYouCount(threads: Thread[], archived: Thread[] = NO_ARCHIVED): number {
   const reviews = useNeedsYouReviews();
   const signIns = useNeedsYouSignInCount();
-  const chats = useMemo(() => listNeedsYouChats(threads, archived).length, [threads, archived]);
-  return chats + reviews.prs.length + signIns;
+  const count = useMemo(() => {
+    const chats = listNeedsYouChats(threads, archived);
+    return chats.length + needsYouReviewItems(reviews.prs, threads, new Set(chats.map((row) => row.thread.id))).length;
+  }, [threads, archived, reviews.prs]);
+  return count + signIns;
 }

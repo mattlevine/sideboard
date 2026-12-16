@@ -67,7 +67,7 @@ export type PhoneChat = {
 };
 
 /** The workspace's one pull request label (core `prLabel`), as on the desktop sidebar. */
-export type PhonePrBadgeId = 'new' | 'draft' | 'pending' | 'review' | 'changes_requested' | 'ci_failing' | 'conflicts' | 'approved' | 'merged' | 'closed';
+export type PhonePrBadgeId = 'new' | 'draft' | 'pending' | 'review' | 'open' | 'changes_requested' | 'ci_failing' | 'conflicts' | 'approved' | 'merged' | 'closed';
 
 export type PhonePrBadge = {
   id: PhonePrBadgeId;
@@ -76,7 +76,7 @@ export type PhonePrBadge = {
   title: string;
 };
 
-const PHONE_PR_BADGE_IDS = new Set<PhonePrBadgeId>(['new', 'draft', 'pending', 'review', 'changes_requested', 'ci_failing', 'conflicts', 'approved', 'merged', 'closed']);
+const PHONE_PR_BADGE_IDS = new Set<PhonePrBadgeId>(['new', 'draft', 'pending', 'review', 'open', 'changes_requested', 'ci_failing', 'conflicts', 'approved', 'merged', 'closed']);
 
 export type PhoneHistoryChat = {
   id: string;
@@ -412,6 +412,7 @@ const PR_BADGE_TONE: Record<PhonePrBadgeId, { box: ViewStyle; text: TextStyle }>
   draft: { box: styles.prBadgeDraft, text: styles.prBadgeTextDraft },
   pending: { box: styles.prBadgePending, text: styles.prBadgeTextPending },
   review: { box: styles.prBadgeReview, text: styles.prBadgeTextReview },
+  open: { box: styles.prBadgePending, text: styles.prBadgeTextPending },
   changes_requested: { box: styles.prBadgeFix, text: styles.prBadgeTextFix },
   ci_failing: { box: styles.prBadgeFix, text: styles.prBadgeTextFix },
   conflicts: { box: styles.prBadgeFix, text: styles.prBadgeTextFix },

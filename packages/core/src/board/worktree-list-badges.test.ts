@@ -77,7 +77,7 @@ describe('classifyWorktreeListBadges', () => {
     ).toEqual([]);
   });
 
-  it('badges your draft, and leaves a published PR unlabeled until it is in review', () => {
+  it('badges your draft, and calls a published PR Open until it is in review', () => {
     expect(
       classifyWorktreeListBadges(
         [
@@ -104,72 +104,41 @@ describe('classifyWorktreeListBadges', () => {
         ],
         'matt',
         'eng-review',
-      ),
-    ).toEqual([]);
+      ).map((badge) => badge.id),
+    ).toEqual(['open']);
   });
 
-  it('does not badge as pending before the viewer login loads', () => {
+  it('says Open, not Pending or Review, before the viewer login loads', () => {
+    const open = { prUrl: 'https://github.com/acme/app/pull/5', prState: 'OPEN' as const };
     expect(
-      classifyWorktreeListBadges(
-        [
-          thread({
-            id: 'theirs',
-            sourceType: 'pr',
-            prUrl: 'https://github.com/acme/app/pull/5',
-            prState: 'OPEN',
-            prAuthorLogin: 'sam',
-          }),
-        ],
-        '',
-      ),
-    ).toEqual([]);
-    expect(
-      classifyWorktreeListBadges(
-        [
-          thread({
-            id: 'mine',
-            prUrl: 'https://github.com/acme/app/pull/6',
-            prState: 'OPEN',
-            prAuthorLogin: 'matt',
-          }),
-        ],
-        '',
-      ),
-    ).toEqual([]);
+      classifyWorktreeListBadges([thread({ id: 'theirs', sourceType: 'pr', ...open, prAuthorLogin: 'sam', prReviewerLogins: ['matt'] })], '')
+        .map((b) => b.id),
+    ).toEqual(['open']);
+    expect(classifyWorktreeListBadges([thread({ id: 'mine', ...open, prAuthorLogin: 'matt' })], '').map((b) => b.id)).toEqual(['open']);
   });
 
-  it('shows Review for someone else\'s open PR, and Draft for their draft', () => {
+  it('says Review only when the viewer\'s review is requested', () => {
+    const open = { sourceType: 'pr' as const, prUrl: 'https://github.com/acme/app/pull/5', prState: 'OPEN' as const, prAuthorLogin: 'sam' };
+    // Requested by name.
+    expect(classifyWorktreeListBadges([thread({ id: 'asked', ...open, prReviewerLogins: ['Lee', 'Matt'] })], 'matt').map((b) => b.id)).toEqual(['review']);
+    // Sam's PR that requested only Lee is not Matt's to review: Open, not Review.
+    expect(classifyWorktreeListBadges([thread({ id: 'lee', ...open, prReviewerLogins: ['lee'] })], 'matt').map((b) => b.id)).toEqual(['open']);
+    // A checkout of someone else's PR with no request is Open too.
+    expect(classifyWorktreeListBadges([thread({ id: 'none', ...open })], 'matt').map((b) => b.id)).toEqual(['open']);
+    // Requested through a team: the review-requested:@me snapshot lists it.
     expect(
-      classifyWorktreeListBadges(
-        [
-          thread({
-            id: 'theirs-draft',
-            sourceType: 'pr',
-            prUrl: 'https://github.com/acme/app/pull/9',
-            prState: 'OPEN',
-            prIsDraft: true,
-            prAuthorLogin: 'sam',
-          }),
-        ],
-        'matt',
-      ).map((b) => b.id),
-    ).toEqual(['draft']);
-    expect(
-      classifyWorktreeListBadges(
-        [
-          thread({
-            id: 'theirs',
-            sourceType: 'pr',
-            prUrl: 'https://github.com/acme/app/pull/5',
-            prState: 'OPEN',
-            prAuthorLogin: 'sam',
-            prLabels: ['eng-review'],
-          }),
-        ],
-        'matt',
-        'eng-review',
-      ).map((b) => b.id),
+      classifyWorktreeListBadges([thread({ id: 'team', ...open, prReviewerLogins: [] })], 'matt', '', { reviewRequested: true }).map((b) => b.id),
     ).toEqual(['review']);
+    // Their draft is a draft either way.
+    expect(classifyWorktreeListBadges([thread({ id: 'd', ...open, prIsDraft: true, prReviewerLogins: ['matt'] })], 'matt').map((b) => b.id)).toEqual(['draft']);
+  });
+
+  it('says Pending only when the viewer is the author', () => {
+    const open = { prUrl: 'https://github.com/acme/app/pull/6', prState: 'OPEN' as const };
+    expect(classifyWorktreeListBadges([thread({ id: 'mine', ...open, prAuthorLogin: 'Matt' })], 'matt').map((b) => b.id)).toEqual(['pending']);
+    // An unknown author is not the viewer: Open, not Pending.
+    expect(classifyWorktreeListBadges([thread({ id: 'unknown', ...open, prAuthorLogin: null })], 'matt').map((b) => b.id)).toEqual(['open']);
+    expect(classifyWorktreeListBadges([thread({ id: 'sam', ...open, prAuthorLogin: 'sam' })], 'matt').map((b) => b.id)).toEqual(['open']);
   });
 
   it('shows pending for your PR once it is in review', () => {
@@ -319,6 +288,7 @@ describe('classifyWorktreeListBadges', () => {
       { id: 'ci_failing', label: 'CI failing', title: 'CI is failing · also merge conflicts', mod: 'is-ci_failing' },
     ]);
 
+    // A merge state is not CI evidence: UNSTABLE (or BLOCKED while approved) without a failed check stays Approved.
     expect(
       classifyWorktreeListBadges(
         [
@@ -333,7 +303,7 @@ describe('classifyWorktreeListBadges', () => {
         ],
         'matt',
       ).map((badge) => badge.id),
-    ).toEqual(['ci_failing']);
+    ).toEqual(['approved']);
 
     for (const author of ['matt', 'sam']) {
       expect(

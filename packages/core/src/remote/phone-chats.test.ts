@@ -369,7 +369,10 @@ describe('phone orchestration chats', () => {
       prUrl: 'https://github.com/acme/app/pull/5',
       prState: 'OPEN',
       prAuthorLogin: 'sam',
+      prReviewerLogins: ['matt'],
     });
+    // Sam's PR that asked only Lee: not Matt's to review.
+    const lees = createEmptyThread({ ...theirs, title: 'lees', sourceRef: '7', branchName: 'thread/lees', worktreePath: '/tmp/sideboard-lees', prUrl: 'https://github.com/acme/app/pull/7', prReviewerLogins: ['lee'] });
     const draft = createEmptyThread({
       title: 'draft',
       sourceType: 'branch',
@@ -385,6 +388,7 @@ describe('phone orchestration chats', () => {
     });
     writeThread(mine);
     writeThread(theirs);
+    writeThread(lees);
     writeThread(draft);
 
     const labeled = listPhoneSidebar('matt').projects.find((row) => row.path === '/tmp/sideboard');
@@ -399,13 +403,10 @@ describe('phone orchestration chats', () => {
     expect(badge(theirs.id)).toEqual({
       id: 'review',
       label: 'Review',
-      title: "Someone else's pull request, waiting for your review",
+      title: 'Your review is requested',
     });
-    expect(badge(draft.id)).toEqual({
-      id: 'draft',
-      label: 'Draft',
-      title: 'Draft pull request',
-    });
+    expect(badge(lees.id)?.id).toBe('open');
+    expect(badge(draft.id)).toEqual({ id: 'draft', label: 'Draft', title: 'Draft pull request' });
     const mineChat = labeled?.worktrees.flatMap((worktree) => worktree.chats).find((chat) => chat.id === mine.id);
     expect(mineChat).toMatchObject({
       prUrl: 'https://github.com/acme/app/pull/4',
@@ -417,7 +418,7 @@ describe('phone orchestration chats', () => {
       unlabeled?.worktrees.find((worktree) => worktree.chats.some((chat) => chat.id === id))?.badge;
     // Without the viewer's login there is no Pending or Review; labels that do not say whose stay.
     expect(quiet(mine.id)?.id).toBe('ci_failing');
-    expect(quiet(theirs.id)).toBeUndefined();
+    expect(quiet(theirs.id)?.id).toBe('open');
     expect(quiet(draft.id)?.id).toBe('draft');
   });
 

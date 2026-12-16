@@ -3,15 +3,17 @@
  * sidebar, Board cards, hover cards, the chat header, Needs you and the phone.
  * See docs/system/attention.md, "Pull request label".
  *
- * The two waiting words name whose move it is:
- * - **Pending**: your pull request, waiting for someone else to review it.
- * - **Review**: someone else's pull request, waiting for your review.
+ * The two waiting words name whose move it is, and are never guessed:
+ * - **Pending**: you are the author, and it waits for someone else's review.
+ * - **Review**: your review is requested on it.
+ * When neither is known, an open pull request is just **Open**.
  */
 export type PrLabelId =
   | 'new'
   | 'draft'
   | 'pending'
   | 'review'
+  | 'open'
   | 'changes_requested'
   | 'ci_failing'
   | 'conflicts'
@@ -24,6 +26,7 @@ export const PR_LABEL_WORD: Record<PrLabelId, string> = {
   draft: 'Draft',
   pending: 'Pending',
   review: 'Review',
+  open: 'Open',
   changes_requested: 'Changes requested',
   ci_failing: 'CI failing',
   conflicts: 'Conflicts',
@@ -36,7 +39,8 @@ const PR_LABEL_TITLE: Record<PrLabelId, string> = {
   new: 'No pull request yet',
   draft: 'Draft pull request',
   pending: 'Your pull request, waiting for review',
-  review: "Someone else's pull request, waiting for your review",
+  review: 'Your review is requested',
+  open: 'Open pull request',
   changes_requested: 'A reviewer requested changes',
   ci_failing: 'CI is failing',
   conflicts: 'Merge conflicts with the base branch',
@@ -45,8 +49,14 @@ const PR_LABEL_TITLE: Record<PrLabelId, string> = {
   closed: 'Closed without merging',
 };
 
-/** Whose pull request it is. `null` while the viewer's GitHub login is unknown. */
-export type PrOwner = 'mine' | 'theirs';
+/**
+ * The viewer's part in the pull request, from evidence only: `author` when the
+ * PR's author is the viewer's GitHub login, `reviewer` when the viewer's review
+ * is requested (by name, or through a team in the review-requested snapshot).
+ * `null` when neither is known: the author or the requests are missing, the
+ * viewer's login has not loaded, or the viewer is neither.
+ */
+export type PrViewerRole = 'author' | 'reviewer';
 
 export type PrLabelFacts = {
   hasPr: boolean;
@@ -60,7 +70,7 @@ export type PrLabelFacts = {
   conflicts?: boolean;
   /** GitHub `reviewDecision`: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or empty. */
   reviewDecision?: string | null;
-  owner: PrOwner | null;
+  viewerRole: PrViewerRole | null;
   /**
    * Your published pull request is in review. False only when the project's
    * ready-for-review GitHub label (Settings → Projects) is set and not on it.
@@ -97,13 +107,14 @@ function make(id: PrLabelId, also: string[] = []): PrLabel {
  * 5. **Draft**: not asking for review yet (yours or theirs).
  * 6. **Changes requested**: a reviewer sent it back.
  * 7. **Approved**.
- * 8. **Review** when it is someone else's, **Pending** when it is yours.
- *    Without the viewer's login there is no waiting label, so someone else's
- *    pull request is never called yours.
+ * 8. **Review** when your review is requested, **Pending** when you are the
+ *    author (and it is in review), otherwise **Open**. Nothing is guessed: an
+ *    unknown author is not you, and someone else's pull request is not yours
+ *    to review unless you were asked.
  *
  * A pull request in the merge queue skips 3, 4 and 6.
  */
-export function prLabel(facts: PrLabelFacts): PrLabel | null {
+export function prLabel(facts: PrLabelFacts): PrLabel {
   if (!facts.hasPr) return make('new');
   if (facts.merged) return make('merged');
   if (facts.closed) return make('closed');
@@ -119,9 +130,8 @@ export function prLabel(facts: PrLabelFacts): PrLabel | null {
   if (facts.draft) return make('draft');
   if (changes) return make('changes_requested');
   if (decision === 'APPROVED') return make('approved', [queued ? 'in the merge queue' : '']);
-  if (facts.owner === 'theirs') return make('review', [queued ? 'in the merge queue' : '']);
-  if (facts.owner === 'mine' && facts.inReview !== false) {
-    return make('pending', [queued ? 'in the merge queue' : '']);
-  }
-  return null;
+  const also = [queued ? 'in the merge queue' : ''];
+  if (facts.viewerRole === 'reviewer') return make('review', also);
+  if (facts.viewerRole === 'author' && facts.inReview !== false) return make('pending', also);
+  return make('open', also);
 }

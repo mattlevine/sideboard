@@ -13,7 +13,7 @@ import { NeedsYouCloudRows, useCloudRows } from './NeedsYouCloudRows';
 import { needsYouSettledEmpty, useCloudStatus } from '../lib/cloud-status';
 import { NeedsYouMcpSignIns } from './McpServersSettings';
 import { useMcpSignInsNeeded } from '../lib/mcp-servers-status';
-import { pullNeedsYouReviews } from '../lib/needs-you-reviews';
+import { pullNeedsYouReviews, type NeedsYouReviewItem } from '../lib/needs-you-reviews';
 import { NeedsYouAsk } from './NeedsYouAsk';
 import { InlineMarkdown } from './InlineMarkdown';
 import { MarkdownMessage } from './MarkdownMessage';
@@ -125,7 +125,8 @@ export function NeedsYouList({
   onRefresh,
 }: {
   rows: NeedsYouChat<Thread>[];
-  reviews: NeedsYouReviewPr[];
+  /** Ready for review rows, with their shared label (`needsYouReviewItems`). */
+  reviews: NeedsYouReviewItem[];
   reviewsReady: boolean;
   reviewsError?: string;
   workspaces: Workspace[];
@@ -272,7 +273,7 @@ export function NeedsYouList({
           {reviews.map((pr) => (
             <NeedsYouIndexItem
               key={pr.url}
-              kind="Review"
+              kind={pr.label.word}
               tone="ready_for_review"
               title={`${pr.repoName} #${pr.number}`}
               subtitle={pr.title}

@@ -9,6 +9,7 @@ import {
   attentionGlyph,
   attentionOpenChatId,
   attentionReasonLine,
+  chatMetaStateWord,
   attentionText,
   boardMetaParts,
   chatAttentionView,
@@ -206,5 +207,18 @@ describe('attentionReasonLine', () => {
     expect(attentionReasonLine({ attention: 'failed', cause: 'error', reason: 'gh: auth' }, 'ci_failing')).toBe('gh: auth');
     expect(attentionReasonLine({ attention: 'needs_input', cause: 'ask_user', reason: 'Which base?' }, 'pending')).toBe('Which base?');
     expect(attentionReasonLine({ attention: 'ready_for_review', cause: 'turn', reason: 'Done.' }, 'pending')).toBe('');
+  });
+});
+
+describe('chatMetaStateWord', () => {
+  it('says the state once on a single-chat card: the card header has it', () => {
+    expect(chatMetaStateWord('working', true)).toBeNull();
+    expect(chatMetaStateWord('failed', true)).toBeNull();
+  });
+  it('keeps it on each chat of a multi-chat card, and never for idle or done', () => {
+    expect(chatMetaStateWord('working', false)).toBe('working');
+    expect(chatMetaStateWord('failed', false)).toBe('failed');
+    expect(chatMetaStateWord('idle', false)).toBeNull();
+    expect(chatMetaStateWord('done', false)).toBeNull();
   });
 });
