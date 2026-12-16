@@ -62,8 +62,8 @@ describe('S3b: steering cloud workspaces from an assistant with the Mac off', ()
     expect(Object.keys(waited.structuredContent!).sort()).toEqual(['chatId', 'endedAt', 'failureClass', 'needsYou', 'outcome', 'stillRunning', 'turnId']);
     expect(waited.structuredContent).toMatchObject({ stillRunning: false, outcome: 'completed' });
     const listed = await call(c, 'read_board');
-    // The title is bounded metadata from the person or the assistant (the create, or a chat's first message), never a reply.
-    expect((listed.structuredContent!.workspaces as { id: string; title: string }[]).find((w) => w.id === ws)?.title.length).toBeLessThanOrEqual(120);
+    // The workspace keeps its own title: a chat's first message never becomes it (§17.2).
+    expect((listed.structuredContent!.workspaces as { id: string; title: string }[]).find((w) => w.id === ws)?.title).toBe('Fix the login bug');
     const followUp = await call(c, 'send_to_chat', { workspaceId: ws, text: 'Now add a test.' });
     expect(followUp.structuredContent).toMatchObject({ outcome: 'applied' });
     await call(c, 'wait_for_turn', { workspaceId: ws, timeoutSeconds: 20 });

@@ -61,8 +61,8 @@ export class ConnectorAccess {
       return {
         id: m.workspaceId,
         project: projectRef(m.project),
-        // The title the workspace was created with; the row's title can come from a chat's first message.
-        title: m.title || row?.title || '',
+        // The workspace's own title (its create, or a title a sender set); never a chat's auto title from message text.
+        title: m.title,
         branch: m.branch,
         repo: m.repo,
         status,
@@ -81,10 +81,23 @@ export class ConnectorAccess {
     const projects = new Set(grant.projects);
     const principal = `connector:${grant.id}`;
     const mine = () => this.views().filter((w) => projects.has(w.project));
-    const forward = async (ws: WorkspaceView, kind: string, payload: Record<string, unknown>): Promise<ToolReceipt> => {
+    /** The grant still counts, and its request was not revoked: checked again right before every dispatch (§17.5). */
+    const live = (signal: AbortSignal) => !signal.aborted && this.ctx.auth.live(grant.id) !== null;
+    const forward = async (ws: WorkspaceView, kind: string, payload: Record<string, unknown>, signal: AbortSignal): Promise<ToolReceipt> => {
       const hooks = this.host.workspaceHooks;
       const opId = newOpId();
-      if (!hooks) return { opId, outcome: 'refused' };
+      if (!hooks || !live(signal)) return { opId, outcome: 'refused' };
+      // A stopped or provisioning machine is woken first, as its own step; a revoke meanwhile dispatches nothing.
+      if (this.host.machines.byWorkspace(ws.id)?.state !== 'started') {
+        const wakePayload = { workspaceId: ws.id };
+        await hooks
+          .hostOp('wake', { opId: newOpId(), fp: opFingerprint({ kind: 'wake', target: 'host', principal, payload: wakePayload }), payload: wakePayload, principal }, { at: this.host.now() })
+          .catch(() => null);
+        if (!live(signal)) {
+          this.host.audit('connector-not-dispatched', { grant: grant.id, principal, kind, workspace: ws.id, reason: 'revoked during wake' });
+          return { opId, outcome: 'refused' };
+        }
+      }
       const target = `workspace:${ws.id}`;
       const op = { opId, kind, target, principal, payload, fp: opFingerprint({ kind, target, principal, payload }), createdAt: this.host.now() };
       const r = await hooks.forward(ws.id, op, true);
@@ -115,7 +128,7 @@ export class ConnectorAccess {
           this.host.audit('connector-create-capped', { grant: grant.id, principal });
           return { error: 'create_cap' };
         }
-        if (signal.aborted) return { error: 'revoked' };
+        if (!live(signal)) return { error: 'revoked' };
         const opId = newOpId();
         const payload = { project: path, repo: spec.repo, branch: spec.branch, title: spec.title, harness: spec.harness };
         const r = await hooks.hostOp('create', { opId, fp: opFingerprint({ kind: 'create', target: 'host', principal, payload }), payload, principal }, { at: this.host.now() });
@@ -129,18 +142,18 @@ export class ConnectorAccess {
         const before = ws.chats.find((c) => c.chatId === chatId);
         this.sentAt.set(`${ws.id}/${chatId}`, before?.turnId ?? null);
         // Verbatim: no git-button phrase is expanded and nothing is granted by the text (§17.2, T11b).
-        const receipt = await forward(ws, 'send', { chatId, text });
+        const receipt = await forward(ws, 'send', { chatId, text }, signal);
         if (receipt.outcome === 'refused') this.sentAt.delete(`${ws.id}/${chatId}`);
         // A chat this assistant started is owned by its grant (§17.3); a compare-and-set from no owner.
         if (!before && receipt.outcome !== 'refused' && !signal.aborted) {
-          await forward(ws, 'adopt', { chatId, expectedOwner: null, owner: principal }).catch(() => undefined);
+          await forward(ws, 'adopt', { chatId, expectedOwner: null, owner: principal }, signal).catch(() => undefined);
         }
         return receipt;
       },
-      stop: async (ws, chatId) => {
+      stop: async (ws, chatId, signal) => {
         const chat = ws.chats.find((c) => c.chatId === chatId);
         if (!chat?.turnId || (chat.state !== 'running' && chat.state !== 'stopping')) return { opId: newOpId(), outcome: 'applied' };
-        return forward(ws, 'stop', { chatId, turnId: chat.turnId });
+        return forward(ws, 'stop', { chatId, turnId: chat.turnId }, signal);
       },
       askMerge: (ws, target) => {
         if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(ws.repo)) return { error: 'invalid' };

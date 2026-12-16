@@ -251,7 +251,7 @@ export class WorkspaceHost {
 
   private row(c: Chat): Record<string, unknown> {
     const last = c.turns[c.turns.length - 1];
-    return { chatId: c.chatId, title: c.title, state: c.state, owner: c.owner, turn: last ? { turnId: last.turnId, state: last.state } : null, queued: c.queue.length };
+    return { chatId: c.chatId, title: c.title, ...(c.autoTitle ? { autoTitle: true } : {}), state: c.state, owner: c.owner, turn: last ? { turnId: last.turnId, state: last.state } : null, queued: c.queue.length };
   }
 
   /** Every operation is decided here, its receipt committed with its effect (§18.3). */
@@ -284,7 +284,7 @@ export class WorkspaceHost {
           const text = typeof p.text === 'string' ? p.text.slice(0, 100_000) : '';
           if (!text) return { events: [], receipt: receipt('refused', { reason: 'empty' }) };
           const created = !chat;
-          chat ??= { chatId, title: typeof p.title === 'string' ? p.title.slice(0, 200) : text.slice(0, 60), state: 'open', owner: null, turns: [], queue: [], createdAt: this.now() };
+          chat ??= { chatId, title: typeof p.title === 'string' ? p.title.slice(0, 200) : text.slice(0, 60), ...(typeof p.title === 'string' ? {} : { autoTitle: true }), state: 'open', owner: null, turns: [], queue: [], createdAt: this.now() };
           if (chat.state === 'archived') return { events: [], receipt: receipt('refused', { reason: 'archived' }) };
           const busy = this.running.has(chatId);
           if (busy) chat.queue.push({ opId, text, at: this.now() });

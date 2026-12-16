@@ -98,6 +98,8 @@ export type CloudConnectorAuthOptions = {
   cimdHosts?: readonly string[];
   /** The merged revocation log says this grant is revoked (§17.5). */
   revoked: (grantId: string) => boolean;
+  /** A parked request expired, on whichever path noticed (sweep, a browser poll, a new /authorize): resolve its card. */
+  onExpired?: (pending: PendingConsent) => void;
 };
 
 export class CloudConnectorAuth {
@@ -338,6 +340,7 @@ export class CloudConnectorAuth {
     }
     for (const [key, row] of this.codes) if (row.expiresAt < this.now()) this.codes.delete(key);
     if (this.pruneClients() || out.length > 0) this.persist();
+    for (const p of out) this.opts.onExpired?.(p);
     return out;
   }
 
@@ -421,20 +424,21 @@ export class CloudConnectorAuth {
     if (grantType === 'refresh_token') {
       const key = hash(form.get('refresh_token') ?? '');
       const row = this.file.tokens.find((t) => t.hash === key);
-      this.file.tokens = this.file.tokens.filter((t) => t.hash !== key); // rotate
+      // Validated in full before anything is consumed: a wrong resource or scope leaves the token as it was.
       const grant = row ? this.live(row.grantId) : null;
       if (!row || row.kind !== 'refresh' || row.expiresAt < this.now() || !grant || grant.clientId !== client.client_id) {
-        this.persist();
         throw new OAuthError('invalid_grant', 'Refresh token is invalid, expired, or revoked');
       }
       if (resource && resource !== grant.resource) throw new OAuthError('invalid_target', `resource must be ${grant.resource}`);
-      const asked = form.get('scope') ? parseCloudScopes(form.get('scope')).filter((s) => row.scopes.includes(s)) : row.scopes;
-      return this.issue(grant, asked);
+      const asked = form.get('scope') ? parseCloudScopes(form.get('scope')) : row.scopes;
+      if (asked.some((s) => !row.scopes.includes(s))) throw new OAuthError('invalid_scope', 'A refresh cannot widen the grant’s scopes');
+      // Rotate atomically: the old refresh token goes and the new pair arrives in one write, in memory and on disk.
+      return this.issue(grant, asked, key);
     }
     throw new OAuthError('unsupported_grant_type', 'grant_type must be authorization_code or refresh_token');
   }
 
-  private issue(grant: ConnectorGrant, scopes: CloudScope[]): TokenResponse {
+  private issue(grant: ConnectorGrant, scopes: CloudScope[], replaces?: string): TokenResponse {
     const access = opaque();
     const refresh = opaque();
     const now = this.now();
@@ -442,7 +446,7 @@ export class CloudConnectorAuth {
       { hash: hash(access), grantId: grant.id, scopes, expiresAt: now + ACCESS_TTL_MS, kind: 'access' },
       { hash: hash(refresh), grantId: grant.id, scopes, expiresAt: now + REFRESH_TTL_MS, kind: 'refresh' },
     ];
-    this.file.tokens.push(...rows);
+    this.file.tokens = [...this.file.tokens.filter((t) => t.hash !== replaces), ...rows];
     this.persist();
     return { access_token: access, token_type: 'Bearer', expires_in: Math.floor(ACCESS_TTL_MS / 1000), refresh_token: refresh, scope: scopes.join(' ') };
   }

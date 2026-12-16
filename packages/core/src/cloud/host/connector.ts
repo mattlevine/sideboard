@@ -96,6 +96,8 @@ export class CloudConnector {
       now: host.now,
       fetchImpl: opts.fetchImpl,
       revoked: (id) => host.state.revokedConnectors.includes(id),
+      // Every expiry path (the sweep, a browser poll, a new /authorize) resolves the card at once.
+      onExpired: (p) => resolveCard(host, p.authRequestId, 'expired'),
     });
     this.asksPath = join(host.store.dir, 'connector-asks.json');
     this.tools = new ConnectorAccess(host, { auth: this.auth, knownProjects: () => this.knownProjects(), asks: () => this.asks(), saveAsks: (a) => this.saveAsks(a), ...(opts.waitPollMs !== undefined ? { waitPollMs: opts.waitPollMs } : {}) });
@@ -260,6 +262,25 @@ export class CloudConnector {
     };
     raiseCard(this.host, card);
     this.host.audit('connector-consent-asked', { authRequestId: p.authRequestId, client: p.clientName.slice(0, 80), verified: p.verified, redirectHost: p.redirectHost, scopes: p.scopes, projects: p.projects });
+  }
+
+  /**
+   * Before `answerCard` commits a verified answer (security review of #624): a
+   * reason to refuse, or null. Only for cards this connector raised.
+   * - Consent whose request expired is refused, so no device is told "Allowed" with no grant.
+   * - Consent, merge and archive are the phone's to sign (§17.4): the owner Mac's signature is
+   *   refused. Today every enrolled client other than the owner was added as a phone
+   *   (`enrollPhone`); if Macs are ever added as clients, `add-client` needs a device kind.
+   */
+  precommit(card: CardSpec, signer: string): string | null {
+    const mine = card.kind === 'connector-consent' ? card.askId.startsWith('ar_') : (card.kind === 'merge' || card.kind === 'archive') && this.asks().some((a) => a.askId === card.askId);
+    if (!mine) return null;
+    if (signer === this.host.state.owner) return 'answer on your phone: assistant consent, merges and archives are approved there';
+    if (card.kind === 'connector-consent' && this.auth.consent(card.askId)?.status !== 'pending') {
+      resolveCard(this.host, card.askId, 'expired');
+      return 'expired';
+    }
+    return null;
   }
 
   /** After `answerCard` committed a verified device answer for a card the connector raised. */

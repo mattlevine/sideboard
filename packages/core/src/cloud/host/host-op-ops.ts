@@ -220,6 +220,9 @@ function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId:
     pending,
   });
   if (!checked.ok) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: checked.reason }, at });
+  // S3b: an expired consent, or an assistant's card signed by anyone but a phone, is refused before any receipt applies.
+  const gate = host.connector?.precommit(card, checked.signer);
+  if (gate) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: gate }, at });
   // First valid answer wins: the journal records it, then the receipt.
   resolveCard(host, card.askId, row.client!, { decision: checked.decision, opId });
   host.audit('card-answered', { askId: card.askId, kind: card.kind, decision: checked.decision, client: row.client, opId });
