@@ -13195,6 +13195,25 @@ body:has(.update-banner) .team-toast-stack {
   text-decoration: underline;
 }
 
+/* Reviews failed: one line, the reason truncates and Retry stays put at its end. */
+.needs-you-error.needs-you-error-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.needs-you-error-line .needs-you-error-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.needs-you-error-line .needs-you-retry {
+  flex: none;
+}
+
 /* Add agent (+) could not read Settings → Agents: say so where the + is, offer Retry. */
 .add-agent-error {
   display: inline-flex;

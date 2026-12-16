@@ -279,8 +279,9 @@ export function NeedsYouList({
             />
           ))}
           {reviewsError ? (
-            <p className="needs-you-error">
-              {reviewsError}{' '}
+            // One line: the project list truncates (full text in the tooltip) so Retry never wraps or moves.
+            <p className="needs-you-error needs-you-error-line" title={reviewsError}>
+              <span className="needs-you-error-text">{reviewsError}</span>
               <button type="button" className="needs-you-retry" onClick={() => pullNeedsYouReviews(true)}>
                 Retry
               </button>
