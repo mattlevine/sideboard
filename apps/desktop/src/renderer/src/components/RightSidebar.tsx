@@ -48,6 +48,7 @@ import {
   writeTerminalSplit,
 } from '../lib/right-sidebar-prefs';
 import { eventOnWorktree, sameWorktreePath } from '../lib/worktree-events';
+import { errorText } from '../lib/ipc-error';
 import { RunOutputPanel, type RunClearRequest } from './RunOutputPanel';
 import { SetupOutputStream } from './SetupOutputStream';
 
@@ -735,7 +736,7 @@ export function RightSidebar({
     } catch (err) {
       if (worktreeKeyRef.current !== forWorktree) return;
       setPrChecks(null);
-      setPrChecksError(err instanceof Error ? err.message : String(err));
+      setPrChecksError(errorText(err));
     } finally {
       if (worktreeKeyRef.current === forWorktree) setPrChecksLoading(false);
     }

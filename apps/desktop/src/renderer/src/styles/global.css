@@ -9228,6 +9228,13 @@ button.chat-earlier-toggle:hover {
   padding: 0;
 }
 
+/* A panel's explanatory line (no PR yet, no checks) is a sentence, not a clipped meta row. */
+.pr-panel > p.thread-meta {
+  margin: 0;
+  white-space: normal;
+  line-height: 1.4;
+}
+
 .pr-panel-header {
   display: flex;
   align-items: flex-start;

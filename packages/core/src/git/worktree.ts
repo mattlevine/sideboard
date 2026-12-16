@@ -818,7 +818,8 @@ async function readGhPrChecks(
   const errText = stderr.trim();
   // gh exits 1 on failing checks and 8 while pending — still parse JSON when present.
   if (!stdout.trim()) {
-    if (/no pull requests found/i.test(errText)) return null;
+    // A checkout with no remote cannot have a PR; that is "no PR", not an error.
+    if (/no pull requests found|no git remotes found/i.test(errText)) return null;
     if (/auth|login|HTTP\s*401|credentials|token/i.test(errText)) {
       throw new Error(errText);
     }
