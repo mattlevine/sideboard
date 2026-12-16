@@ -332,14 +332,6 @@ export function WorktreeSidebarRow({
                 ) : null}
               </div>
             ) : null}
-            {addError ? (
-              <AddAgentError
-                className="is-row"
-                message={addError}
-                label="Defaults didn't load."
-                onRetry={() => void addDefaultAgent()}
-              />
-            ) : null}
           </div>
           {!archiving && (showWorktreeActions || onSetTags) ? (
             <div
@@ -423,6 +415,15 @@ export function WorktreeSidebarRow({
             />
           ) : null}
         </div>
+        {/* Full row width, outside the column the hover actions narrow, so it never reflows under the pointer. */}
+        {addError ? (
+          <AddAgentError
+            className="is-row"
+            message={addError}
+            label="Defaults didn't load."
+            onRetry={() => void addDefaultAgent()}
+          />
+        ) : null}
         {!orch ? (
           <WorkspaceTags
             tags={workspaceTagsFromGroup(group)}

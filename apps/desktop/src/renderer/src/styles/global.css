@@ -13225,17 +13225,11 @@ body:has(.update-banner) .team-toast-stack {
   cursor: pointer;
 }
 
-/* The row narrows while its hover actions show: wrap rather than clip the reason. */
+/* Under the row, aligned with the title text; outside the hover-action column so it never reflows. */
 .add-agent-error.is-row {
   display: flex;
-  flex-wrap: wrap;
-  column-gap: 6px;
-  row-gap: 0;
+  padding: 0 8px 6px 19px;
   font-size: var(--font-size-tiny);
-}
-
-.add-agent-error.is-row .add-agent-error-text {
-  white-space: normal;
 }
 
 .needs-you-card.needs-you-review {
