@@ -14,7 +14,10 @@ import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
 import { FakeFly } from '../testing/fake-fly.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
 import { startCloudStack, type CloudStack } from '../testing/cloud-stack.js';
+import { hostGuest } from '../testing/sprites-host-guest.js';
 import { connectProjectKey } from './connectors.js';
+import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from './host-fly.js';
+import { ensureLinkGrant } from './host-sprite.js';
 import { workspaceSpriteName } from './naming.js';
 import { ensureTemplate, mintStackTokens } from './provision.js';
 import { SpritesApiError, type SpritesApi } from './sprites-api.js';
@@ -33,7 +36,10 @@ afterEach(async () => {
   for (const c of cleanup.splice(0).reverse()) await c();
 });
 
-/** A deployed Sprites stack as `deploy` leaves it: a root, its three tokens, a template, a running workspace with checkpoints, a connector. */
+/**
+ * A deployed Sprites stack as `deploy` leaves it: a root, its three tokens, a template, a running workspace with
+ * checkpoints, a connector, and the host Sprite (§21.24) with its link grant and the workspace's open link.
+ */
 async function deployed(server: FakeSpritesServer, dir: string) {
   writeStackConfig(defaultStackConfig({ name: STACK, release: '0.9.1', org: 'personal', spritesOrg: ORG }), dir);
   const description = `sideboard ${STACK} stack root`;
@@ -48,7 +54,15 @@ async function deployed(server: FakeSpritesServer, dir: string) {
   await connectProjectKey(admin, { stack: STACK, project: '/repo/a', kind: 'anthropic', credential: 'SBX_CANARY_mac' });
   updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { root, tokenIds: [tokens.fork.id, tokens.host.id, tokens.usage.id] } } }), dir);
   const host = new SpritesHttp(tokens.host.token, server.url);
-  return { root, ws, host, template };
+  // The host Sprite, through the adapter the CLI uses; the grant; and the workspace's open link to it.
+  server.fake.onExec(hostGuest());
+  const bundle = Buffer.from('host bundle');
+  const hostFly = new SpritesHostFly({ stack: STACK, flyOrg: 'personal', spendLimitCents: 2000, admin: async () => orgSession(server.fake.orgToken(hostAccessDescription(STACK)), (t) => new SpritesHttp(t, server.url), hostAccessDescription(STACK)), hostBundle: async () => bundle });
+  await hostFly.createApp({ name: `${STACK}-host`, org: 'personal', network: `${STACK}-cloud` });
+  await hostFly.createMachine(`${STACK}-host`, { name: `${STACK}-host`, region: 'iad', image: hostBundleImage(bundle), env: {}, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': STACK, 'sideboard-role': 'host', 'sideboard-release': '0.9.1' }, services: [], restart: 'always' });
+  await ensureLinkGrant(admin, STACK);
+  const link = server.fake.plane.openLink(ws, `${STACK}-host`, 'link')!;
+  return { root, ws, host, template, hostFly, link };
 }
 
 function macDeps(server: FakeSpritesServer, wrap: (api: SpritesApi) => SpritesApi = (a) => a): SpritesMacDeps {
@@ -121,7 +135,7 @@ describe('destroy on Sprites (review blocker 4)', () => {
     const other = 'other-ws-w-aaaaaaaa-bbbbbbbbbb';
     await new SpritesHttp(server.fake.orgToken(), server.url).createSprite({ name: other }); // not this stack's
     const failing = new Set([d.root]);
-    const deps = { fly: new FakeFly({}), relay: { origin: '', relayUrl: '', accountToken: '' }, resolveImage: async () => '', dir, out: () => {}, sprites: { ...macDeps(server, failingRevoke(failing)), bundle: async () => Buffer.from(''), exposeRoute: async () => '' } };
+    const deps = { fly: d.hostFly, relay: { origin: '', relayUrl: '', accountToken: '' }, resolveImage: async () => '', dir, out: () => {}, sprites: { ...macDeps(server, failingRevoke(failing)), bundle: async () => Buffer.from('') } };
 
     await expect(destroy(deps as never, STACK)).rejects.toThrow(/Run sideboard cloud destroy again/);
     expect((readMacCloudState(dir).stack?.sprites as { pendingRevoke: string[] }).pendingRevoke).toEqual([d.root]);
@@ -130,7 +144,8 @@ describe('destroy on Sprites (review blocker 4)', () => {
     failing.clear();
     await destroy(deps as never, STACK);
     await expect(d.host.listSprites()).rejects.toMatchObject({ status: 401 });
-    expect([...server.fake.sprites.keys()]).toEqual([other]);
+    expect([...server.fake.sprites.keys()]).toEqual([other]); // the host Sprite too (§21.24)
+    expect(server.fake.plane.grants.size).toBe(0);
     expect(server.fake.connections.size).toBe(0);
     expect(readMacCloudState(dir).stack).toBeUndefined();
   });
@@ -155,7 +170,7 @@ describe('deploy --recover on Sprites (review blocker 5)', () => {
       tokens: { createDeployToken: async () => ({ id: 'x', token: 'y' }), revokeToken: async () => {} },
       dir,
       out: () => {},
-      sprites: { ...macDeps(server, (api) => new Proxy(api, { get: (t, p, r) => ((spritesCalls.push(String(p)), Reflect.get(t, p, r) as (...a: unknown[]) => unknown).bind?.(t) ?? Reflect.get(t, p, r)) })), bundle: async () => Buffer.from(''), exposeRoute: async () => '' },
+      sprites: { ...macDeps(server, (api) => new Proxy(api, { get: (t, p, r) => ((spritesCalls.push(String(p)), Reflect.get(t, p, r) as (...a: unknown[]) => unknown).bind?.(t) ?? Reflect.get(t, p, r)) })), bundle: async () => Buffer.from('') },
     };
     await expect(recover(deps as never, { confirm: STACK })).rejects.toThrow(/not available for cloud workspaces on Sprites\. Lock your cloud .*run sideboard cloud destroy, then deploy again .*Nothing was changed/);
     await expect(adoptMachineByHand(deps as never, 'm1')).rejects.toThrow(/not available for cloud workspaces on Sprites/);
@@ -176,11 +191,10 @@ describe('Lock, then destroy; Lock’s order (second review)', () => {
     const d = await deployed(server, dir);
     expect(await lockSpritesStack(dir, macDeps(server))).toMatchObject({ failed: [] });
     expect((readMacCloudState(dir).stack?.sprites as { root?: string }).root).toBeUndefined();
-    const deps = { fly: new FakeFly({}), relay: { origin: '', relayUrl: '', accountToken: '' }, resolveImage: async () => '', dir, out: () => {}, sprites: { ...macDeps(server), bundle: async () => Buffer.from(''), exposeRoute: async () => '' } };
+    const deps = { fly: d.hostFly, relay: { origin: '', relayUrl: '', accountToken: '' }, resolveImage: async () => '', dir, out: () => {}, sprites: { ...macDeps(server), bundle: async () => Buffer.from('') } };
     await destroy(deps as never, STACK);
-    expect([...server.fake.sprites.keys()]).toEqual([]); // the template and the workspace are gone
-    expect(server.fake.get).toBeDefined();
-    void d;
+    expect([...server.fake.sprites.keys()]).toEqual([]); // the template, the workspace and the host are gone
+    expect(server.fake.plane.grants.size).toBe(0);
     expect(readMacCloudState(dir).stack).toBeUndefined();
   });
 
@@ -204,6 +218,43 @@ describe('Lock, then destroy; Lock’s order (second review)', () => {
     expect(first('revokeToken')).toBeGreaterThanOrEqual(0);
     expect(first('stopSprite')).toBeGreaterThan(first('revokeToken'));
     expect(first('stopSprite')).toBeGreaterThan(first('deleteConnection'));
+  });
+});
+
+describe('Lock and the host Sprite (§21.24)', () => {
+  it('the Mac’s Lock cuts every workspace’s link first, before any token is revoked; last, it deletes any host checkpoint and cold-stops the host (SP check H-5, fake sprites)', async () => {
+    const server = await startFakeSprites();
+    cleanup.push(() => server.close());
+    const dir = mkdtempSync(join(tmpdir(), 'sbsp-lock-host-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const d = await deployed(server, dir);
+    const admin = new SpritesHttp(server.fake.orgToken(), server.url);
+    await admin.createCheckpoint(`${STACK}-host`, 'should never exist'); // a checkpoint would hold the vault's disk and key
+    expect(d.link.open).toBe(true);
+    const order: string[] = [];
+    const watch = (api: SpritesApi) =>
+      new Proxy(api, {
+        get(target, prop, recv) {
+          const v = Reflect.get(target, prop, recv) as unknown;
+          if (prop === 'deleteGrant' || prop === 'revokeToken' || prop === 'stopSprite' || prop === 'deleteCheckpoint') return async (...a: unknown[]) => (order.push(`${String(prop)} ${String(a[0])}`), (v as (...x: unknown[]) => unknown).apply(target, a));
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+    const r = await lockSpritesStack(dir, macDeps(server, watch));
+    expect(r).toMatchObject({ failed: [], linkCut: true, hostStopped: true });
+    expect(order[0]).toBe('deleteGrant link');
+    expect(order.findIndex((o) => o.startsWith('revokeToken'))).toBeGreaterThan(0);
+    expect(d.link.open).toBe(false); // the workspace's open link ended with the grant
+    expect(server.fake.plane.grants.size).toBe(0);
+    expect(server.fake.plane.openLink(d.ws, `${STACK}-host`, 'link')).toBeNull();
+    // The host last: its checkpoint deleted while it ran, then a cold stop (memory and tmpfs cleared).
+    const hostOps = order.filter((o) => o.endsWith(`${STACK}-host`));
+    expect(hostOps).toEqual([`deleteCheckpoint ${STACK}-host`, `stopSprite ${STACK}-host`]);
+    expect(order.indexOf(`stopSprite ${STACK}-host`)).toBeGreaterThan(order.lastIndexOf(`stopSprite ${d.ws}`)); // after every workspace; then only Lock's own token is revoked
+    expect(server.fake.get(`${STACK}-host`).checkpoints).toHaveLength(0);
+    expect(server.fake.get(`${STACK}-host`).status).toBe('cold');
+    // A second Lock finds the grant already gone, and that is not a failure.
+    expect(await lockSpritesStack(dir, macDeps(server))).toMatchObject({ failed: [], linkCut: true });
   });
 });
 

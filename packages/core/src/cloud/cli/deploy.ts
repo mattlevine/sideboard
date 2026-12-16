@@ -114,8 +114,7 @@ export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, o
   const have = want ? await deps.fly.getMachineEnv(app, machine.id) : {};
   const envDiffers = want !== null && Object.entries(want).some(([k, v]) => have[k] !== v);
   if (!opts.force && !envDiffers && target <= num(state.stack?.machineSecretsVersion)) return;
-  // A Sprites stack's host has its one public route (§21.4); a Machines stack's host has no service at all.
-  const version = await deps.fly.restartMachine(app, machine.id, target || undefined, envDiffers ? want! : undefined, { allowSpritesRoute: config.workspaces.provider === 'sprites' });
+  const version = await deps.fly.restartMachine(app, machine.id, target || undefined, envDiffers ? want! : undefined);
   await deps.fly.waitMachine(app, machine.id, 'started', 120, version);
   updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), machineSecretsVersion: target } }), deps.dir);
 }

@@ -1,6 +1,6 @@
 import { verifyLease } from '../host/launch-bearers.js';
 import { BOOT_KEY_PATH, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
-import { dnatPort, parseLoopbackListeners, spritesRuleset } from './sprites-firewall.js';
+import { dnatPort, isServiceProxyAddress, parseLoopbackListeners, spritesRuleset } from './sprites-firewall.js';
 import { LEASE_MS, WORKSPACE_PATHS } from './wire.js';
 
 /**
@@ -108,8 +108,8 @@ export async function runSpritesSupervisor(sys: Sys, o: SpritesSupervisorOptions
   const bootRaw = sys.read(`${SPRITE_BOOT_DIR}/workspace.json`);
   const pin = sys.read(`${SPRITE_BOOT_DIR}/host.pub`)?.trim();
   if (!bootRaw || !pin) throw new Error('missing boot files');
-  const boot = JSON.parse(bootRaw) as { hostUrl?: string };
-  if (!boot.hostUrl?.startsWith('wss://')) throw new Error('workspace.json has no wss:// hostUrl');
+  const boot = JSON.parse(bootRaw) as { hostAddress?: string; hostPort?: number };
+  if (!boot.hostAddress?.endsWith('.sprite.internal') || !boot.hostPort) throw new Error('workspace.json names no host link (…sprite.internal)');
 
   // 1–2. No swap, then the firewall, before anything else runs.
   sys.run('swapoff', ['-a']);
@@ -118,8 +118,10 @@ export async function runSpritesSupervisor(sys: Sys, o: SpritesSupervisorOptions
   const fly = dnatPort(sys.run('nft', ['list', 'table', 'ip6', 's2fly']));
   if (fly) platformLoopback.push({ addr: '::1', port: fly, proto: 'tcp' });
   if (!dial) throw new Error('could not find the sprite.internal DNAT target; not starting');
-  const hostAddr = await sys.resolve(new URL(boot.hostUrl).hostname);
-  sys.run('nft', ['-f', '-'], spritesRuleset({ uids: SPRITES_UIDS, platformLoopback, dialPort: dial }));
+  // The link's fake IP for this boot (§21.24): the one address in 198.18.0.0/15 that sideboard and egress may reach.
+  const hostAddr = await sys.resolve(boot.hostAddress);
+  if (!isServiceProxyAddress(hostAddr)) throw new Error(`the host link resolved to ${hostAddr}, not a service-grant address; not starting`);
+  sys.run('nft', ['-f', '-'], spritesRuleset({ uids: SPRITES_UIDS, platformLoopback, dialPort: dial, link: { addr: hostAddr, port: boot.hostPort } }));
   sys.log(`firewall installed (dial ${dial}, ${platformLoopback.length} platform listeners closed)`);
   sys.run('sh', ['-c', spritesLayoutScript(SPRITES_UIDS, sys.now())]);
 

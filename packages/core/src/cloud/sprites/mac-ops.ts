@@ -34,9 +34,13 @@ export async function applySpendLimits(admin: SpritesApi, stack: string, cents: 
  * tokens). `known` holds the ids `deploy` recorded; anything else active is
  * flagged for the person, never revoked automatically.
  */
-export async function auditOrgTokens(admin: SpritesApi, known: Set<string>): Promise<{ unexpected: { id: string; description: string; lastUsedAt: string | null }[] }> {
+/**
+ * `ownDescriptions`: this command's own short-lived tokens (the host Sprite's access, §21.24). The command revokes every
+ * token with that description when it ends, so naming another token that way hides it for one command at most.
+ */
+export async function auditOrgTokens(admin: SpritesApi, known: Set<string>, ownDescriptions: Set<string> = new Set()): Promise<{ unexpected: { id: string; description: string; lastUsedAt: string | null }[] }> {
   const own = (id: string) => [...known].some((k) => k === id || k.endsWith(`:${id}`) || k.startsWith(`${id}:`));
-  return { unexpected: (await admin.listTokens()).filter((t) => !t.revoked && !own(t.id)).map((t) => ({ id: t.id, description: t.description, lastUsedAt: t.lastUsedAt })) };
+  return { unexpected: (await admin.listTokens()).filter((t) => !t.revoked && !own(t.id) && !ownDescriptions.has(t.description)).map((t) => ({ id: t.id, description: t.description, lastUsedAt: t.lastUsedAt })) };
 }
 
 /** `fly wireguard list <org>` rows that Sprites made (`sprites-…`): the stack never needs one (§21.4, S2 checks 28 and 31). */

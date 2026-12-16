@@ -4,9 +4,11 @@ import { auditOrgTokens, applySpendLimits, spritesPeers, urlPosture } from '../s
 import { ensureProjectTemplate, ensureTemplate, mintStackTokens, revokeTokens } from '../sprites/provision.js';
 import type { ConnectorKind } from '../sprites/connectors.js';
 import type { SpritesApi } from '../sprites/sprites-api.js';
-import { bundleDigest, templateSetupScript } from '../sprites/template-setup.js';
+import { hostAccessDescription } from '../sprites/host-fly.js';
+import { ensureLinkGrant, hostPosture } from '../sprites/host-sprite.js';
+import { hostLinkAddress } from '../sprites/naming.js';
+import { templateSetupScript, uploadBundle } from '../sprites/template-setup.js';
 import type { StackConfig } from '../stack-config.js';
-import { PUBLIC_ROUTE_PATH } from '../host/public-route.js';
 import { hostMachine, restartWithPending, type CloudCliDeps } from './deploy.js';
 
 /**
@@ -21,10 +23,12 @@ import { hostMachine, restartWithPending, type CloudCliDeps } from './deploy.js'
  *    Mac computed (uploaded in parts, checked before anything runs), with
  *    `auto_idle: "warm"` and a deny-all base policy.
  * 3. The fork, host and usage tokens, children of that root.
- * 4. The host's public route (shared IPv4, 443 → 8080 behind Fly's TLS edge).
+ * 4. The link grant (§21.24): every workspace of the stack (`<stack>-all`) may
+ *    call `link` on exactly the host Sprite. Only the org login can create it.
  * 5. The host's secrets: the three tokens and the non-secret
- *    `SIDEBOARD_CLOUD_SPRITES`; the host restarts on them. Only then is the
- *    previous root (and every token under it) revoked.
+ *    `SIDEBOARD_CLOUD_SPRITES`, into the host Sprite's root-only env file; the
+ *    host restarts on them. Only then is the previous root (and every token
+ *    under it) revoked.
  * 6. Every workspace's spend limit, and the org-token audit.
  *
  * A run that fails before the host's secrets change revokes its own root, so
@@ -40,26 +44,11 @@ export type SpritesDeployDeps = {
   api(token: string): SpritesApi;
   /** The workspace bundle for a release (`pnpm deploy --prod` of apps/workspace, as a .tgz). */
   bundle(release: string): Promise<Buffer>;
-  /** Give the host app its one public route; returns the route's host name (`<app>.fly.dev`). */
-  exposeRoute(app: string, machineId: string): Promise<string>;
   /** `fly wireguard list <org>`, for the `sprites-*` peer check. */
   wireguardList?(flyOrg: string): Promise<string>;
 };
 
-const PART = 12 * 1024 * 1024;
 const BUNDLE_PATH = '/tmp/sideboard-workspace.tgz';
-
-async function uploadBundle(admin: SpritesApi, sprite: string, bytes: Buffer): Promise<string> {
-  const parts: string[] = [];
-  for (let i = 0; i * PART < bytes.length; i++) {
-    const path = `${BUNDLE_PATH}.part${String(i).padStart(3, '0')}`;
-    await admin.writeFile(sprite, path, bytes.subarray(i * PART, (i + 1) * PART).toString('base64'), '0600');
-    parts.push(path);
-  }
-  const r = await admin.exec(sprite, ['sh', '-c', `cat ${parts.join(' ')} | base64 -d > ${BUNDLE_PATH} && rm -f ${parts.join(' ')}`], { user: 'root', timeoutMs: 120_000 });
-  if (r.exitCode !== 0) throw new Error(`the bundle did not assemble on the template: ${r.stderr.slice(0, 200)}`);
-  return bundleDigest(bytes);
-}
 
 export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: SpritesDeployDeps }, config: StackConfig): Promise<{ template: string; root: string; tokens: string[]; unexpectedTokens: string[] }> {
   const s = deps.sprites;
@@ -72,7 +61,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
   const fresh = (await admin.listTokens()).filter((t) => t.description === description && !t.revoked && !known.has(t.id));
   if (fresh.length !== 1) throw new Error(`the new stack root token is not listed alone (${fresh.length} candidates); nothing was changed. Revoke stray "${description}" tokens in the Sprites dashboard.`);
   const rootId = fresh[0]!.id;
-  // The cutover is `setSecrets`: from then on Fly holds the new tokens, so the new root must live (review blocker 6).
+  // The cutover is `setSecrets`: from then on the host holds the new tokens, so the new root must live (review blocker 6).
   let committed = false;
   const prior = (readMacCloudState(deps.dir).stack?.sprites as { root?: string } | undefined)?.root;
   let template: { name: string; checkpoint: string };
@@ -84,7 +73,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
       policy: [{ action: 'deny', domain: '*' }],
       // The bundle is read only when the release's template is built: a redeploy (a new key's connector) needs none.
       prepare: async (name) => {
-        const sha256 = await uploadBundle(admin, name, await s.bundle(config.release));
+        const sha256 = await uploadBundle(admin, name, await s.bundle(config.release), BUNDLE_PATH);
         const r = await admin.exec(name, ['sh', '-c', templateSetupScript({ path: BUNDLE_PATH, sha256 })], { user: 'root', timeoutMs: 600_000 });
         if (r.exitCode !== 0 || !r.stdout.includes('template-ready')) throw new Error(`the template setup failed: ${(r.stderr || r.stdout).slice(-300)}`);
       },
@@ -98,15 +87,12 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     const tokens = await mintStackTokens(admin, { stack: config.name, release: config.release, maxSprites: config.sprites.maxSprites, projectTemplates: Object.values(projectTemplates).map((t) => t.name) });
     children = [tokens.fork.id, tokens.host.id, tokens.usage.id];
     const app = hostAppName(config.name);
-    const machine = await hostMachine(deps, config);
-    if (!machine) throw new Error('Deploy the cloud host first.');
-    const routeHost = await s.exposeRoute(app, machine.id);
+    if (!(await hostMachine(deps, config))) throw new Error('Deploy the cloud host first.');
+    await ensureLinkGrant(admin, config.name);
     const spritesEnv = {
       stack: config.name,
       release: config.release,
       templateCheckpoint: template.checkpoint,
-      hostUrl: `wss://${routeHost}${PUBLIC_ROUTE_PATH}`,
-      routePort: 8080,
       connectors,
       projectTemplates,
       egressAllow: config.workspaces.egressAllow,
@@ -121,7 +107,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     committed = true;
     // The previous root stays pending until the host runs on the new tokens; a failed restart keeps both alive.
     const pendingRevoke = prior && prior !== rootId ? [prior] : [];
-    updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), root: rootId, tokenIds: children, template: template.name, checkpoint: template.checkpoint, hostUrl: spritesEnv.hostUrl, pendingRevoke, needsDeploy: false, lockedAt: undefined } } }), deps.dir);
+    updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), root: rootId, tokenIds: children, template: template.name, checkpoint: template.checkpoint, hostAddress: hostLinkAddress(config.name), pendingRevoke, needsDeploy: false, lockedAt: undefined } } }), deps.dir);
     await restartWithPending(deps, config, version);
   } catch (err) {
     // Before the cutover the host never saw these tokens: revoking the root ends every one this run minted.
@@ -134,7 +120,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
   await revokePending(admin, deps).catch((err) => warn('Revoking the previous stack root', err));
   await applySpendLimits(admin, config.name, config.sprites.spendLimitCents).catch((err) => warn('Setting spend limits', err));
   const unexpected: string[] = [];
-  await auditOrgTokens(admin, new Set([rootId, ...children]))
+  await auditOrgTokens(admin, new Set([rootId, ...children]), new Set([hostAccessDescription(config.name)]))
     .then((audit) => {
       for (const t of audit.unexpected) deps.out(`Unexpected Sprites org token: ${t.description} (${t.id}); revoke it in the Sprites dashboard if it is not yours.`);
       unexpected.push(...audit.unexpected.map((t) => t.id));
@@ -168,8 +154,11 @@ export async function spritesStatusProblems(deps: CloudCliDeps & { sprites: Spri
     await revokePending(admin, deps).catch((err) => problems.push(`A previous Sprites stack root is still live: ${err instanceof Error ? err.message : String(err)}.`));
     const limits = await applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
     if (limits.set.length) deps.out(`Spend limit set on ${limits.set.length} new workspace(s).`);
+    problems.push(...(await hostPosture(admin, config.name)));
     const tokens = await admin.listTokens();
-    for (const t of tokens) if (!t.revoked && t.id !== st.root && t.description !== description && !(st.pendingRevoke ?? []).includes(t.id)) problems.push(`Unexpected Sprites org token "${t.description}" (${t.id}); revoke it in the Sprites dashboard if it is not yours.`);
+    // This command's own short-lived tokens (status, and the host Sprite's access for this run) are not unexpected.
+    const own = new Set([description, hostAccessDescription(config.name)]);
+    for (const t of tokens) if (!t.revoked && t.id !== st.root && !own.has(t.description) && !(st.pendingRevoke ?? []).includes(t.id)) problems.push(`Unexpected Sprites org token "${t.description}" (${t.id}); revoke it in the Sprites dashboard if it is not yours.`);
     for (const u of urlPosture(await admin.listSprites(), config.name)) problems.push(`${u.name}'s URL is ${u.auth}/${u.privateAccess}; a workspace's must stay sprite/admins (T14).`);
     for (const p of spritesPeers((await deps.sprites.wireguardList?.(config.fly.org)) ?? '')) problems.push(`WireGuard peer ${p} is in the org; the stack never needs one (remove it with fly wireguard remove).`);
   } finally {

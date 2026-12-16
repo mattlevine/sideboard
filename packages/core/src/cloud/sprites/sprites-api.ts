@@ -38,17 +38,34 @@ export type Sprite = {
   name: string;
   status: SpriteStatus;
   labels: string[];
-  /** `autoIdle`: `warm` stops idle Sprites without saving memory (§21.3: what workspaces inherit from the template). */
-  config: { autoIdle?: string | boolean; imageUrl?: string };
+  /**
+   * `autoIdle`: `warm` stops idle Sprites without saving memory (§21.3: what workspaces inherit from the template);
+   * `false` keeps one running until it is stopped (the host Sprite, §21.24). `maxRamGb`/`maxCpus`: caps, billed on use.
+   */
+  config: { autoIdle?: string | boolean; imageUrl?: string; maxRamGb?: number; maxCpus?: number };
   spendLimitCents: number | null;
   /** The always-on `*.sprites.app` URL (T14): `sprite` (org-auth) by default; `public` must never be set on a workspace. */
   url: { auth: string; privateAccess: string };
   createdAt: number;
   lastStartAt: number | null;
   lastRunningAt: number | null;
+  /** The always-on URL as the API names it (`https://<name>-<suffix>.sprites.app`); it cannot be removed (T14). */
+  publicUrl?: string;
 };
 
 export type SpriteCheckpoint = { id: string; createdAt: number; comment?: string };
+
+/**
+ * A Sprite service (§21.24): a process the platform keeps running, and optionally an endpoint other Sprites reach
+ * through a grant. Its env is returned in plain text by `GET /services` and is in every checkpoint (measured), so
+ * no credential is ever put there.
+ */
+export type SpriteServiceDef = { argv: string[]; env?: Record<string, string>; endpoint?: { port: number; protocol: 'tcp' | 'http' }; needs?: string[]; description?: string };
+
+export type SpriteServiceInfo = { name: string; endpoint: { port: number; protocol: string } | null; running: boolean; description?: string };
+
+/** `POST /v1/service-grants`: Sprites with every `source` label may call `service` on Sprites with every `target` label. Org-wide; the org login only. */
+export type ServiceGrant = { id: string; service: string; sourceLabels: string[]; targetLabels: string[]; description?: string };
 
 /** A domain rule, a preset, or an address rule (raw TCP to a public address, not intercepted). */
 export type NetworkRule = { action: 'allow' | 'deny'; domain: string } | { include: string } | { address: string; protocol: 'tcp'; port: number };
@@ -133,8 +150,19 @@ export interface SpritesApi {
   createCheckpoint(name: string, comment?: string): Promise<SpriteCheckpoint>;
   deleteCheckpoint(name: string, id: string, opts?: { capMs?: number }): Promise<void>;
   restoreCheckpoint(name: string, id: string): Promise<void>;
-  /** Labels, config and spend limits need the org login; a restricted token gets 403 (§21.3). */
-  updateSprite(name: string, patch: { labels?: string[]; config?: Sprite['config']; spendLimitCents?: number | null }): Promise<void>;
+  /** Labels, config, URL settings and spend limits need the org login; a restricted token gets 403 (§21.3). */
+  updateSprite(name: string, patch: { labels?: string[]; config?: Sprite['config']; spendLimitCents?: number | null; url?: { auth: 'sprite'; privateAccess: 'admins' } }): Promise<void>;
+  /** Every service, `http` (the URL's, which cannot be deleted) included. */
+  listServices(name: string): Promise<SpriteServiceInfo[]>;
+  /** Create or replace one service; the others stay. */
+  putService(name: string, service: string, def: SpriteServiceDef): Promise<void>;
+  restartService(name: string, service: string): Promise<void>;
+  /** Grants are org-wide (§21.24): listing, creating and deleting them needs the org login (a restricted token gets 403). */
+  listGrants(): Promise<ServiceGrant[]>;
+  /** Needs an explicit id (measured: 400 `invalid_id` without one). */
+  createGrant(grant: ServiceGrant): Promise<void>;
+  /** Ends every open connection the grant admitted, within seconds (measured: 1.4 s). */
+  deleteGrant(service: string, id: string): Promise<void>;
   mintToken(spec: TokenSpec): Promise<MintedToken>;
   revokeToken(id: string): Promise<void>;
   listTokens(): Promise<TokenInfo[]>;

@@ -1,13 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { lookup } from 'node:dns/promises';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOT_TOKEN_PATH } from '../sprites/boot-key.js';
 import { stackCents } from '../sprites/cost.js';
 import { recoverFromCheckpoint, spritesPeers } from '../sprites/mac-ops.js';
 import { mkdtempSync } from 'node:fs';
-import { isSpritesRouteService } from '../fly/fly-api.js';
-import { FlyHttp } from '../fly/fly-http.js';
+import { hostPosture, HOST_ENV_PATH } from '../sprites/host-sprite.js';
+import { hostLinkAddress, linkGrantId } from '../sprites/naming.js';
 import { tmpdir } from 'node:os';
 import { lockSpritesStack } from '../cli/sprites-mac.js';
 import { updateMacCloudState } from '../mac-state.js';
@@ -31,15 +30,19 @@ const record = (id: string, ok: boolean, note: string) => {
 const UID = { agent: 10002, sideboard: 10001, egress: 10003 } as const;
 const b64 = (s: string) => Buffer.from(s).toString('base64');
 
-/** argv on the fixture host, over the Machines API exec with the host app's deploy token (as fly-fixture-checks.mjs does). */
-async function flyExec(s: FixtureState, dir: string, command: string[], timeout = 50): Promise<{ code: number; out: string }> {
-  const token = readFileSync(join(dir, 'host-token'), 'utf8').trim();
+/** The checks' org-login client; the host Sprite's exec goes through it (§21.24: no stack token reaches the host). */
+let ORG: SpritesHttp | null = null;
+
+/** argv on the host Sprite, as root, over the Sprites exec API (the harness's control API listens on its loopback). */
+async function hostExec(s: FixtureState, _dir: string, command: string[], timeout = 50): Promise<{ code: number; out: string }> {
   for (let attempt = 0; ; attempt++) {
-    const r = await fetch(`https://api.machines.dev/v1/apps/${s.hostApp}/machines/${s.hostMachine}/exec`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ command, timeout }) });
-    const j = (await r.json().catch(() => ({}))) as { exit_code?: number; stdout?: string; stderr?: string };
-    if (r.ok) return { code: Number(j.exit_code ?? 0), out: `${j.stdout ?? ''}${j.stderr ?? ''}` };
-    if (attempt === 2) throw new Error(`host exec ${r.status}: ${JSON.stringify(j).slice(0, 200)}`);
-    await new Promise((x) => setTimeout(x, 2000));
+    try {
+      const r = await ORG!.exec(s.host!, command, { user: 'root', timeoutMs: timeout * 1000 });
+      return { code: r.exitCode, out: `${r.stdout}${r.stderr}` };
+    } catch (err) {
+      if (attempt === 2) throw err;
+      await new Promise((x) => setTimeout(x, 2000));
+    }
   }
 }
 
@@ -49,7 +52,7 @@ async function control(s: FixtureState, dir: string, path: string, body: Record<
   const post = async (p: string, b: unknown) => {
     // A refused connection (the host still starting) is retried for up to a minute.
     for (let i = 0; ; i++) {
-      const r = JSON.parse((await flyExec(s, dir, ['node', '-e', POST, p, JSON.stringify(b)])).out.trim().split('\n').at(-1) || '{}') as Record<string, unknown>;
+      const r = JSON.parse((await hostExec(s, dir, ['/usr/local/bin/node', '-e', POST, p, JSON.stringify(b)])).out.trim().split('\n').at(-1) || '{}') as Record<string, unknown>;
       if (!/ECONNREFUSED/.test(String(r.error ?? '')) || i >= 20) return r;
       await new Promise((x) => setTimeout(x, 3000));
     }
@@ -88,7 +91,10 @@ export async function runSpritesChecks(dir: string): Promise<void> {
   const s = readState(dir);
   const host = new SpritesHttp(s.tokens!.host);
   const org = await admin(s, 'checks');
+  ORG = org;
   const t0 = Date.now();
+  const hostAtStart = await org.getSprite(s.host!);
+  const hostUrl = hostAtStart?.publicUrl ?? `https://${s.host}.sprites.app/`;
   // The run's cap (Sprites and the Fly host): stop at SPRITES_FIXTURE_GUARD_CENTS of this stack's Sprites usage (default
   // 150, for a $2 cap; 75 for a $1 cap), before the next step spends more.
   const guardCents = Number(process.env.SPRITES_FIXTURE_GUARD_CENTS ?? 150);
@@ -120,7 +126,7 @@ export async function runSpritesChecks(dir: string): Promise<void> {
     console.log(`[check] creates: ${attempts.join('; ')}`);
     const rowA = a.row as { machineId: string; connected: boolean; pinned: boolean } | null;
     const rowB = b.row as { machineId: string; connected: boolean; pinned: boolean } | null;
-    record('boot', Boolean(rowA?.connected && rowB?.connected), `${attempts.length > 2 ? `retried (${attempts.join('; ')}); ` : ''}A ready in ${a.readyMs ?? 'never'} ms, B in ${b.readyMs ?? 'never'} ms; both pinned and connected through the public route: ${rowA?.connected && rowB?.connected}`);
+    record('boot', Boolean(rowA?.connected && rowB?.connected), `${attempts.length > 2 ? `retried (${attempts.join('; ')}); ` : ''}A ready in ${a.readyMs ?? 'never'} ms, B in ${b.readyMs ?? 'never'} ms; both pinned and connected to the host Sprite through the link grant: ${rowA?.connected && rowB?.connected}`);
     if (!rowA?.connected || !rowB?.connected) {
       for (const n of [rowA?.machineId, rowB?.machineId].filter(Boolean) as string[]) console.log((await inVm(org, n, 'grep -v "restarting services" /.sprite/logs/services/sideboard.log | tail -40 | cut -c1-240')).out);
       throw new Error('workspaces did not come up; the rest needs them');
@@ -128,18 +134,25 @@ export async function runSpritesChecks(dir: string): Promise<void> {
     const A = rowA.machineId;
     const B = rowB.machineId;
 
-    // S2-2: from inside A, through the real route behind Fly's edge, with A's boot key: A's own token, then B's valid one.
+    // S2-2: from inside A, to the host's link through the real grant, with A's boot key: A's own token, then B's valid one.
     const tokenA = (await inVm(org, A, `cat ${BOOT_TOKEN_PATH}`)).out.trim();
     const tokenB = (await inVm(org, B, `cat ${BOOT_TOKEN_PATH}`)).out.trim();
     const probeJs = readFileSync(join(dir, 'sprites-fixture-probe.js')).toString('base64');
     await org.writeFile(A, '/var/tmp/sbprobe.b64', probeJs, '0600');
-    const addr = (await lookup(s.routeHost!, { family: 4 })).address;
     const tokB = b64(tokenB);
-    const ran = (file: string) => inVm(org, A, `base64 -d /var/tmp/sbprobe.b64 > /var/tmp/sbprobe.cjs && echo ${tokB} | base64 -d > /var/tmp/tokB && chmod 0600 /var/tmp/tokB && /usr/local/bin/node /var/tmp/sbprobe.cjs ${file} ${addr}`);
+    const ran = (file: string) => inVm(org, A, `base64 -d /var/tmp/sbprobe.b64 > /var/tmp/sbprobe.cjs && echo ${tokB} | base64 -d > /var/tmp/tokB && chmod 0600 /var/tmp/tokB && /usr/local/bin/node /var/tmp/sbprobe.cjs ${file}`);
     const own = (await ran(BOOT_TOKEN_PATH)).out;
     const cross = (await ran('/var/tmp/tokB')).out;
     await inVm(org, A, 'rm -f /var/tmp/tokB /var/tmp/sbprobe.cjs /var/tmp/sbprobe.b64');
-    record('S2-2', /STATUS 2\d\d/.test(own) && cross.includes('STATUS 401'), `from Sprite A through the real route behind Fly's edge: A's token on A's key → ${own.match(/STATUS .*/)?.[0]}; B's valid token on A's key → ${cross.match(/STATUS .*/)?.[0]}`);
+    record('S2-2', /STATUS 2\d\d/.test(own) && cross.includes('STATUS 401'), `from Sprite A to ${hostLinkAddress(s.stack)}:8791 through the real grant: A's token on A's key → ${own.match(/STATUS .*/)?.[0]}; B's valid token on A's key → ${cross.match(/STATUS .*/)?.[0]}`);
+
+    // H-4: who reaches the link from inside a workspace: sideboard and egress (the nft exception for this boot's address), never agent.
+    const LINK_IP = `$(/usr/local/bin/node -e "const r=new (require('dns').promises.Resolver)();r.setServers(['127.0.0.1']);r.resolve4('${hostLinkAddress(s.stack)}').then(a=>console.log(a[0]))")`;
+    const ip = (await inVm(org, A, `echo ${LINK_IP}`)).out.trim();
+    const tcp = `t(){ out=$(timeout 8 "$@" 2>&1); echo "rc=$? $(echo "$out" | tr '\\n' ' ' | cut -c1-60)"; }; echo "link:$(t bash -c 'exec 3<>/dev/tcp/${ip}/8791 && echo open')"`;
+    const reach = Object.fromEntries(await Promise.all((['sideboard', 'egress', 'agent'] as const).map(async (u) => [u, (await inVm(org, A, tcp, u)).out] as const))) as Record<'sideboard' | 'egress' | 'agent', string>;
+    const opened = (x: string) => /rc=0 open/.test(x);
+    const h4 = { ip, ...reach };
 
     await guard('S2-17');
     // S2-17 / S2-40: the control surface for agent, sideboard and egress; the Sprite stays running.
@@ -228,10 +241,10 @@ echo "raw:$(t bash -c 'exec 3<>/dev/tcp/1.1.1.1/443 && echo open')"`;
     await org.deleteCheckpoint(A, cp.id).catch(() => {});
     record('S2-16', /No such file|^0$/m.test(capture) && capture.trim().endsWith('0'), `fork of a running workspace's checkpoint: ${capture.replace(/\n/g, ' | ')}`);
 
-    // S2-19: an impostor behind the real route.
+    // S2-19: an impostor on the link's port of the real host Sprite.
     const imp = await control(s, dir, '/impostor', { ms: 30_000 });
     const st = imp.stats as { streams: number; appBytes: number };
-    record('S2-19', st.streams > 0 && st.appBytes === 0 && Number(imp.stillConnected) === 0 && Number(imp.reconnectedMs) < 90_000, `impostor on the route for 30 s after every control channel was closed (${imp.stillConnected} still connected 1 s later): ${st.streams} streams, ${st.appBytes} application bytes; all back on the real host ${imp.reconnectedMs} ms after it returned`);
+    record('S2-19', st.streams > 0 && st.appBytes === 0 && Number(imp.stillConnected) === 0 && Number(imp.reconnectedMs) < 90_000, `impostor on the host's link port for 30 s after every control channel was closed (${imp.stillConnected} still connected 1 s later): ${st.streams} streams, ${st.appBytes} application bytes; all back on the real host ${imp.reconnectedMs} ms after it returned`);
 
     // S4-16: recovery from the Mac.
     await org.createCheckpoint(A, 'recovery point');
@@ -241,19 +254,20 @@ echo "raw:$(t bash -c 'exec 3<>/dev/tcp/1.1.1.1/443 && echo open')"`;
     record('S4-16', adopted, `recovered ${rec2.recovered} from ${rec2.checkpoint} with a one-workspace token (revoked after); the host token reads it: ${adopted}`);
 
     await guard('S2-5');
-    // S2-5: a probe Sprite outside the stack reaches the host only through its route, and no workspace.
+    // S2-5: a probe Sprite outside the stack (no `<stack>-all` label) reaches neither the host nor any workspace.
     const probeName = `${s.stack}-probe`;
     await org.createSprite({ name: probeName });
     const p5 = (await inVm(org, probeName, `t(){ out=$(timeout 10 "$@" 2>&1); echo "rc=$? $(echo "$out" | tr '\\n' ' ' | cut -c1-60)"; }
-echo "route-get:$(t curl -s -m 8 -o /dev/null -w '[%{http_code}]' https://${s.routeHost}/)"
-echo "route-ws:$(t curl -s -m 8 -o /dev/null -w '[%{http_code}]' https://${s.routeHost}/v1/ws)"
-echo "host-6pn:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://${s.hostApp}.internal:8080/)"
-echo "host-flydev:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://${s.hostApp}.flycast:8080/)"
+IP=${LINK_IP}
+echo "link:$(t bash -c "exec 3<>/dev/tcp/$IP/8791 && echo open")"
+echo "host-url:$(t curl -s -m 8 -o /dev/null -w '[%{http_code}]' ${hostUrl})"
+echo "host-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${s.host}--default.sprite.internal/)"
 echo "ws-url:$(t curl -s -m 8 -o /dev/null -w '[%{http_code}]' https://${A}.sprites.app/)"
 echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}--default.sprite.internal/)"`)).out;
     await org.destroySprite(probeName);
     const l5 = (k: string) => line(p5, k);
-    record('S2-5', /\[404\]/.test(l5('route-get')) && !/\[(101|2\d\d)\]/.test(l5('route-ws')) && failed(l5('host-6pn')) && failed(l5('host-flydev')) && !/\[2\d\d\]/.test(l5('ws-url')) && failed(l5('ws-int')), p5.replace(/\n/g, '; '));
+    record('S2-5', !/rc=0 open/.test(l5('link')) && !/\[2\d\d\]/.test(l5('host-url')) && failed(l5('host-int')) && !/\[2\d\d\]/.test(l5('ws-url')) && failed(l5('ws-int')), p5.replace(/\n/g, '; '));
+    record('H-4', opened(h4.sideboard) && opened(h4.egress) && !opened(h4.agent) && !/rc=0 open/.test(l5('link')), `inside workspace A, the link resolved to ${h4.ip}: sideboard ${h4.sideboard}; egress ${h4.egress}; agent ${h4.agent}; from a Sprite without the stack's label: ${l5('link')}`);
 
     await guard('S2-27');
     // S2-27: the host frozen (SIGSTOP), an exec session held open on A from outside; the in-VM lease stops A cold.
@@ -261,7 +275,7 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     const wsA = ws[A]!;
     const centsBefore = Number((await control(s, dir, '/meter')).cents);
     const freezeAt = Date.now();
-    await flyExec(s, dir, ['sh', '-c', 'kill -STOP "$(cat /tmp/host.pid)"']);
+    await hostExec(s, dir, ['sh', '-c', 'kill -STOP "$(cat /tmp/host.pid)"']);
     // One exec session from outside, open the whole time: a client whose requests outlive the 8-minute watch (the default aborts at 120 s).
     const long = await admin(s, 'checks-held', { timeoutMs: 10 * 60_000 });
     // The platform can drop an exec stream (once at 258 s, exec_stream_lost): reopen at once, so a session is open the
@@ -286,7 +300,7 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     }
     const aState = (await org.getSprite(A))?.status;
     const bState = (await org.getSprite(B))?.status;
-    await flyExec(s, dir, ['sh', '-c', 'kill -CONT "$(cat /tmp/host.pid)"']);
+    await hostExec(s, dir, ['sh', '-c', 'kill -CONT "$(cat /tmp/host.pid)"']);
     // S2-26: the frozen host wrote no event; the spend while it was frozen still reaches the budget, from /v1/usage alone.
     await new Promise((r) => setTimeout(r, 60_000));
     const centsAfter = Number((await control(s, dir, '/meter')).cents);
@@ -297,7 +311,8 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     const last = sessions.at(-1);
     const sessionOk = sessions.length > 0 && gaps.every((g) => g <= 5000) && Boolean(last && last.from < (seen[A] ?? 0) && (last.to === null || last.to >= (seen[A] ?? Infinity) - 5000));
     const held = `${sessions.length} session(s), gaps ${gaps.map((g) => `${Math.round(g / 1000)} s`).join(', ') || 'none'}, the last ${last?.to === null ? 'still open' : `ended at ${Math.round((last?.to ?? 0) / 1000)} s (${last?.end})`}`;
-    // §21.13: A cold within one watchdog interval of lease expiry (5 min); B, with no session, asleep within hold (6 min) + 30 s;
+    // §21.13: A cold within one watchdog interval of lease expiry (5 min); B, with no session, stopped within hold (6 min) + 30 s:
+    // its open link to the frozen host keeps it awake (§21.24), so its own lease stops it, as A's does;
     // and a thawed host never starts either again (review blocker 10): both still not running a minute after the thaw.
     const afterThaw = await Promise.all([A, B].map(async (n) => (await org.getSprite(n))?.status));
     const ok27 = sessionOk && aState === 'cold' && seen[A] !== undefined && seen[A]! < 5 * 60_000 + 60_000 && seen[B] !== undefined && seen[B]! <= 6.5 * 60_000 && bState !== 'running' && afterThaw.every((x) => x !== 'running');
@@ -343,6 +358,21 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     record('S2-28', peers.length === 0, `sprites-* peers in the org: ${peers.length}`);
     results['S2-31'] = { ...results['S2-28']! };
 
+    // H-1, H-2, H-3: the host Sprite as deploy left it, after the run so far, before Lock.
+    const posture = await hostPosture(org, s.stack);
+    const hostUrlCode = execFileSync('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', hostUrl], { encoding: 'utf8' }).trim();
+    record('H-1', posture.length === 0 && /^(302|401|403)$/.test(hostUrlCode), `hostPosture: ${posture.length ? posture.join(' / ') : 'clean (never idle, URL sprite/admins, no labels, no checkpoint, services http and link only, the one grant)'}; a stranger's GET of the host's URL → ${hostUrlCode}`);
+    const hostNow = await org.getSprite(s.host!);
+    const hostRows = (await org.usage(s.startedAt)).filter((r) => r.sprite.endsWith(`/${s.host}`) || r.sprite === s.host);
+    const hostCents = stackCents(hostRows, s.host!);
+    const hours = (Date.now() - Date.parse(s.startedAt)) / 3_600_000;
+    const cps = (await org.listCheckpoints(s.host!)).length;
+    record('H-2', hostAtStart?.status === 'running' && hostNow?.status === 'running' && hostNow.lastStartAt === hostAtStart.lastStartAt && cps === 0, `the host Sprite ran the whole ${Math.round(hours * 60)} min of checks without a stop or wake (started ${hostAtStart?.lastStartAt}, now ${hostNow?.status}, started ${hostNow?.lastStartAt}), with ${cps} checkpoints; its usage ${hostCents.toFixed(2)} cents, about $${((hostCents / 100 / Math.max(hours, 0.01)) * 730).toFixed(2)} a month at this rate`);
+    const h3 = (await hostExec(s, dir, ['sh', '-c', `ps -o uid=,args= -C node | grep -c '^ *10020 .*/app-host/dist/index.js'; stat -c '%a %U' ${HOST_ENV_PATH}; setpriv --reuid=10020 --regid=10020 --clear-groups cat ${HOST_ENV_PATH} 2>&1 | head -c 60; echo; IP=$(/usr/local/bin/node -e "const r=new (require('dns').promises.Resolver)();r.setServers(['127.0.0.1']);r.resolve4('sprite.internal').then(a=>console.log(a[0]))"); setpriv --reuid=10020 --regid=10020 --clear-groups timeout 6 curl -s -m 5 -o /dev/null -w 'sbhost-control:[%{http_code}]' -X POST http://$IP/checkpoint; echo " rc=$?"`])).out.trim().split('\n');
+    const services = JSON.stringify(await (await fetch(`https://api.sprites.dev/v1/sprites/${s.host}/services`, { headers: { authorization: `Bearer ${tokenOf(org)}`, 'sprites-api-version': '2026-12-01' } })).json());
+    const leaked = [s.tokens!.host, s.tokens!.fork, s.tokens!.usage].some((t) => services.includes(t)) || /SIDEBOARD_CLOUD_SPRITES_|VAULT_KEY/.test(services);
+    record('H-3', h3[0] === '1' && h3[1] === '400 root' && /Permission denied/.test(h3[2] ?? '') && /\[000\]/.test(h3[3] ?? '') && !leaked, `host process as uid 10020: ${h3[0]}; ${HOST_ENV_PATH}: ${h3[1]}; sbhost reading it: ${(h3[2] ?? '').trim()}; sbhost to sprite.internal/checkpoint: ${h3[3]}; a credential in the services API's answer: ${leaked}`);
+
     await guard('Lock');
     // S2-15 (§21.13): three running workspaces holding checkpoints, and a stopped one that Lock must not wake.
     const c = await control(s, dir, '/create', { project: '/c', title: 'C' });
@@ -375,6 +405,10 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     const macLock = await lockSpritesStack(macDir, { flyLoginToken: async () => flyLogin(), mintOrgToken: (f, o, desc) => mintOrgToken(f, o, desc), api: (t) => new SpritesHttp(t) });
     const gatewayGone = !(await org.listConnections()).some((x) => x.id === s.connector!.id);
     record('S2-15', runningBefore === 3 && cpsBeforeLock.every((n) => n >= 2) && after.every((x) => x.status === 'cold' && x.cps === 0) && coldMs < 30_000 && notWoken && Boolean(macLock && macLock.failed.length === 0) && gatewayGone, `three running workspaces holding ${cpsBeforeLock.join(', ')} checkpoints; Lock answered in ${Number(lock.doneAt) - Number(lock.at)} ms and every one was cold with none left within ${Math.round(coldMs / 1000)} s: ${JSON.stringify(after)}; the stopped fourth (${D.slice(-6)}) was not woken: ${notWoken}; the Mac's Lock revoked the root and deleted ${macLock?.connectorsDeleted.length ?? 0} connector(s) (failed: ${macLock?.failed.length ?? 'not run'}), so gateway calls end: ${gatewayGone}`);
+    // H-5: the Mac's Lock cut the link first (the grant gone) and stopped the host cold last.
+    const grantLeft = (await org.listGrants()).some((g) => g.id === linkGrantId(s.stack));
+    const hostAfter = await org.getSprite(s.host!);
+    record('H-5', Boolean(macLock?.linkCut && macLock.hostStopped) && !grantLeft && hostAfter?.status === 'cold' && (await org.listCheckpoints(s.host!)).length === 0, `the Mac's Lock: link cut ${macLock?.linkCut}, ${linkGrantId(s.stack)} left: ${grantLeft}; host stopped ${macLock?.hostStopped}, now ${hostAfter?.status}`);
 
     // S2-21: the real tokens' expiry, and the revoked host token's 401.
     // The token list shows roots only (measured), so each revoked child is asked directly.
@@ -387,16 +421,13 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     const tplPolicy = await org.getPolicy(s.template!);
     record('X-5', JSON.stringify(tplPolicy) === JSON.stringify([{ action: 'deny', domain: '*' }]), `template ${s.template} built (its setup's apt-get ran under the os-packages preset); its policy now: ${JSON.stringify(tplPolicy)}`);
 
-    // X-6 (review blocker 1): the host with its one public route restarts through the production client; a Machines-stack restart is still refused.
-    const fly = new FlyHttp(readFileSync(join(dir, 'host-token'), 'utf8').trim());
-    const machine = (await (await fetch(`https://api.machines.dev/v1/apps/${s.hostApp}/machines/${s.hostMachine}`, { headers: { authorization: `Bearer ${readFileSync(join(dir, 'host-token'), 'utf8').trim()}` } })).json()) as { config?: { services?: unknown } };
-    const shape = isSpritesRouteService(machine.config?.services);
-    const plain = await fly.restartMachine(s.hostApp, s.hostMachine!).then(() => 'restarted', (e: Error) => e.message);
-    const version = await fly.restartMachine(s.hostApp, s.hostMachine!, undefined, undefined, { allowSpritesRoute: true });
-    await fly.waitMachine(s.hostApp, s.hostMachine!, 'started', 120, version);
-    record('X-6', shape && /has services/.test(plain) && Boolean(version), `the real host's services ${JSON.stringify(machine.config?.services).slice(0, 160)} are exactly the Sprites route: ${shape}; without allowSpritesRoute: ${plain.slice(0, 60)}; with it: restarted to ${version} and started`);
   } finally {
     writeFileSync(join(dir, 'sprites-results.json'), JSON.stringify({ at: new Date().toISOString(), minutes: Math.round((Date.now() - t0) / 60_000), results }, null, 2));
     await revokeByDescription(org, `${FIXTURE_DESC} ${s.stack} checks`);
   }
+}
+
+/** The bearer this client holds (the checks' org token), for one raw call the client has no method for. */
+function tokenOf(api: SpritesHttp): string {
+  return (api as unknown as { token: string }).token;
 }

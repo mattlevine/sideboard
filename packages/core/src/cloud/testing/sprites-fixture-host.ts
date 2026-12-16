@@ -1,27 +1,27 @@
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { writeFileSync } from 'node:fs';
 import tls from 'node:tls';
-import type { Duplex } from 'node:stream';
 import { HostWorkspaces } from '../host/host-workspaces.js';
 import { identityCertificate } from '../identity-tls.js';
 import { generateSigningKeyPair } from '../keys.js';
 import { createCloudWorkspace, lockCloud } from '../client/client-flows.js';
-import { parseSpritesEnv, startSpritesPool } from '../sprites/serve-sprites.js';
+import { LINK_HANDSHAKE_TIMEOUT_MS, parseSpritesEnv, startSpritesPool } from '../sprites/serve-sprites.js';
+import { ROUTER_PORT } from '../workspace/wire.js';
 import { canary, startCloudStack } from './cloud-stack.js';
 import { addPhone, approveAsOwner } from './flows.js';
 
 /**
  * The cloud host of the Sprites fixture (scripts/cloud-sec/sprites-fixture.sh;
- * docs/system/self-hosted-cloud.md §21.13, phase 3), on a Fly machine with the
- * one public route (443 → 8080). Core's real cloud host, Sprites pool, router
- * and public route from this commit, with what `deploy` and the person would
- * supply played in-process: a relay on loopback and the owner's approval with
- * canary keys only. The pool calls the real Sprites API with the stack's real
- * host, fork and usage tokens (Fly secrets on this app), so the workspaces are
- * real Sprites forked from the real template.
+ * docs/system/self-hosted-cloud.md §21.13, §21.24), on the stack's host Sprite
+ * as the `link` service: installed by the production adapter (host-fly.ts), run
+ * by the real wrapper as `sbhost` behind its firewall, with the stack's tokens
+ * from the root-only env file. Core's real cloud host, Sprites pool and router
+ * on 8791 from this commit, with what the person would supply played
+ * in-process: a relay on loopback and the owner's approval with canary keys
+ * only. Workspaces reach it through the stack's one grant.
  *
- * A control API on 127.0.0.1:9790, reached only through `fly machine exec`,
- * drives creates, wakes, stops, Lock, the budget and check 19's impostor.
+ * A control API on 127.0.0.1:9790, reached only through the Sprites exec API
+ * as root, drives creates, wakes, stops, Lock, the budget and check 19's impostor.
  * No real API key, OAuth grant or GitHub credential ever enters it.
  */
 
@@ -47,10 +47,7 @@ async function main(): Promise<void> {
   const served = startSpritesPool(host, workspaces, env, tokens, log);
   const pool = served.pool;
   const realMonthCents = pool.fly.monthCents?.bind(pool.fly);
-  let impostor: { accept(s: Duplex): void; stats: { streams: number; appBytes: number } } | null = null;
-  const realAccept = (s: Duplex) => host.router.acceptStream(s);
-  (served.route as unknown as { o: { accept(s: Duplex): boolean } }).o.accept = (s) => (impostor ? (impostor.accept(s), true) : realAccept(s));
-  log(`cloud host ${host.identity.publicKey}; route on :${env.routePort}`);
+  log(`cloud host ${host.identity.publicKey}; link on :${ROUTER_PORT} as uid ${process.getuid?.()}`);
 
   const rows = () => host.machines.all().map((r) => ({ workspaceId: r.workspaceId, machineId: r.machineId, project: r.project, state: r.state, pinned: Boolean(r.bootKey), connected: Boolean(r.machineId && host.router.control(r.machineId)) }));
   const untilReady = async (workspaceId: string, timeoutMs: number) => {
@@ -99,18 +96,22 @@ async function main(): Promise<void> {
       return { at, doneAt: Date.now(), ...locked };
     },
     '/impostor': async (b) => {
-      // Every stream on the route goes to a TLS server with another key; count what the workspaces send after the handshake.
+      // The router leaves the link's port and a TLS server with another key takes it; count what the workspaces send after the handshake.
       const k = generateSigningKeyPair();
       const { cert, key } = identityCertificate(k.secretKey);
       const stats = { streams: 0, appBytes: 0 };
       const server = tls.createServer({ cert, key, minVersion: 'TLSv1.3' }, (s) => s.on('data', (d: Buffer) => (stats.appBytes += d.length)));
-      impostor = { accept: (s) => (stats.streams++, server.emit('connection', s)), stats };
+      const socks = new Set<import('node:net').Socket>();
+      server.on('connection', (c: import('node:net').Socket) => (stats.streams++, socks.add(c), c.on('close', () => socks.delete(c))));
       const connectedBefore = rows().filter((r) => r.connected).length;
-      for (const r of rows()) if (r.machineId) host.router.control(r.machineId)?.close('fixture impostor');
+      await host.router.close(); // closes every control channel
+      await new Promise<void>((res) => server.listen(ROUTER_PORT, '::', () => res()));
       await new Promise((res) => setTimeout(res, 1000));
       const stillConnected = rows().filter((r) => r.connected).length; // 0: every channel really dropped
       await new Promise((res) => setTimeout(res, Number(b.ms ?? 30_000) - 1000));
-      impostor = null;
+      for (const c of socks) c.destroy();
+      await new Promise<void>((res) => server.close(() => res()));
+      await host.router.listen({ port: ROUTER_PORT, host: '::', handshakeTimeoutMs: LINK_HANDSHAKE_TIMEOUT_MS });
       const t0 = Date.now();
       // Every workspace that was connected before, whatever the row's state says.
       while (Date.now() - t0 < 90_000 && rows().filter((r) => r.machineId && r.connected).length < connectedBefore) await new Promise((res) => setTimeout(res, 250));

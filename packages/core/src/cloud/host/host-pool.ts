@@ -52,7 +52,6 @@ export type PoolConfig = {
   preview: boolean;
   /** Sprites (§21.3): rows bind to a per-boot key pinned over exec instead of a token in `files` and an address. */
   channelKeys?: boolean;
-  hostUrl?: string; // Sprites (§21.4): the host's public route, in each workspace's boot config
   connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 

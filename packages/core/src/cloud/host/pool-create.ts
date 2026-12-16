@@ -118,7 +118,6 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       branch: row.branch,
       hostAddress: pool.config.hostAddress,
       hostPort: pool.config.hostPort,
-      ...(pool.config.hostUrl ? { hostUrl: pool.config.hostUrl } : {}),
       // A project with no connector of its own still reaches the stack-wide ones (`''`, SP-d).
       ...((pool.config.connectors?.[row.project] ?? pool.config.connectors?.['']) ? { gateway: pool.config.connectors[row.project] ?? pool.config.connectors[''] } : {}),
       stackProtocol: STACK_PROTOCOL,

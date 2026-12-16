@@ -3420,7 +3420,7 @@ The question was whether the cloud host itself can run on a Sprite, reached by i
    - The host runs the same code as the image (`startCloudHostFromEnv`). It ships as the `apps/cloud-host` bundle, whose SHA-256 the Mac checks on the Sprite before anything runs, as the template does. Upgrade uploads the next bundle and restarts the service; `/data` stays.
 2. **Setup, as root, at every boot.**
    - The host runs as uid `sbhost`, never `sprite`, which has passwordless sudo.
-   - nftables drops `sbhost`'s traffic to `198.18.0.0/15`: the control API could suspend or checkpoint the host. The rules are lost on a cold start, so a `fw` service the host `needs` reinstalls them.
+   - nftables drops `sbhost`'s traffic to `198.18.0.0/15`: the control API could suspend or checkpoint the host. The rules are lost on a cold start, so the `link` service's root wrapper reinstalls them on every start, before it starts the host.
    - `/data` is 0700 `sbhost`.
 3. **Credentials.**
    - The env that was Fly secrets is written by the Mac through the API to `/etc/sideboard/host.env` (0400 root), which the wrapper reads before dropping to `sbhost`.
@@ -3428,7 +3428,7 @@ The question was whether the cloud host itself can run on a Sprite, reached by i
    - It is not in the service env, because the API returns that in plain text on `GET /services`, and a checkpoint holds both anyway.
    - The invariant: **the host Sprite has no checkpoint and is never suspended**, so no copy of `/data`, that file or tmpfs is at rest anywhere but the live disk.
 4. **The link.**
-   - The host's `host` service has a TCP endpoint on 8791. The router listens there directly, with the same TLS 1.3, pinned identity, per-boot client key and `FIXED_SURFACE` as §21.4. It has no outer WebSocket, and its handshake timeout is 10 s.
+   - The host's `link` service runs the host and has a TCP endpoint on 8791. The router listens there directly, with the same TLS 1.3, pinned identity, per-boot client key and `FIXED_SURFACE` as §21.4. It has no outer WebSocket, and its handshake timeout is 10 s.
    - The Mac creates one grant, `<stack>-link`, from `<stack>-all` (every workspace, §21.23) to `sprite.sprite:<stack>-host`.
    - The public route (`PublicRoute`, `exposeRoute`, Fly's `allowSpritesRoute`) is removed.
 5. **The workspace.**
@@ -3446,7 +3446,7 @@ The question was whether the cloud host itself can run on a Sprite, reached by i
    - it has no checkpoints;
    - `auto_idle` is `false`;
    - its URL is `sprite`/`admins`;
-   - its services are exactly `http` (nothing listening) and `host`;
+   - its services are exactly `http` (nothing listening) and `link`;
    - the grants naming it are exactly `<stack>-link`. Any other, such as `sprite.exec` on the host, is flagged.
 
 **Threat-model deltas.**

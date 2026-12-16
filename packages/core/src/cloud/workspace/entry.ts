@@ -40,11 +40,10 @@ function readBoot(): { boot: WorkspaceBoot; pin: string; token: string; bootKey?
 }
 
 function target(boot: WorkspaceBoot, pin: string, bootKey?: string): HostTarget {
-  // The supervisor resolved the host's address (on Sprites, its public route) before the firewall went up.
+  // The supervisor resolved the host's address before the firewall went up: on Sprites the link's fake IP, the only one it lets through (§21.24).
   const addr = process.env.SIDEBOARD_WS_HOST_ADDR?.trim() || boot.hostAddress;
   const onMismatch = (k: string | null) => console.error(`cloud host key mismatch (presented ${k ?? 'none'}); sent nothing`);
-  if (boot.hostUrl) return { host: '', port: 0, pin, outerUrl: boot.hostUrl, outerAddress: addr || undefined, clientSecretKey: bootKey, onMismatch };
-  return { host: addr, port: boot.hostPort, pin, onMismatch };
+  return { host: addr, port: boot.hostPort, pin, onMismatch, ...(bootKey ? { clientSecretKey: bootKey } : {}) };
 }
 
 /** On Sprites, the platform CA variables the supervisor handed this host (sprites-supervisor.ts SPRITE_CA_ENV), for each harness; elsewhere none. */

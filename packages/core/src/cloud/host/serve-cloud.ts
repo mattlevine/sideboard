@@ -32,7 +32,7 @@ import { startConnectorFromEnv, type ConnectorRunner } from './connector-launch.
  * With both, the host listens on 8791 (the router) and runs the pool; without them it keeps S1's no-listener posture.
  *
  * Sprites (§21, sprites/serve-sprites.ts): SIDEBOARD_CLOUD_SPRITES and its two tokens run
- * the pool on Sprites instead, with the router on loopback behind the one public route.
+ * the pool on Sprites instead, with the router on the host Sprite's `link` service (§21.24).
  * S3b: the assistant connector (connector-launch.ts `startConnectorFromEnv`); no listener, the child dials out.
  *
  * Every secret is read once and removed from `process.env`.
@@ -163,7 +163,6 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
     pool,
     connector,
     stop: () => {
-      void sprites?.route.close();
       sprites?.watcher.close();
       connector?.close();
       pool?.close();

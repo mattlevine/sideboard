@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { deleteStackConnectors } from '../sprites/connectors.js';
 import { deleteCheckpointsWhileRunning } from '../sprites/lock-order.js';
+import { linkGrant } from '../sprites/host-sprite.js';
 import { applySpendLimits } from '../sprites/mac-ops.js';
-import { stackPrefix, workspacePrefix } from '../sprites/naming.js';
+import { hostSpriteName, stackPrefix, workspacePrefix } from '../sprites/naming.js';
 import { revokeTokens } from '../sprites/provision.js';
 import { isNotFound, type SpritesApi } from '../sprites/sprites-api.js';
 import { mintOrgToken, SpritesHttp } from '../sprites/sprites-http.js';
@@ -94,7 +95,16 @@ async function revokeStackRoots(admin: SpritesApi, dir: string): Promise<string[
   return failed;
 }
 
-export type SpritesLockResult = { stopped: string[]; connectorsDeleted: string[]; failed: string[] };
+export type SpritesLockResult = { stopped: string[]; connectorsDeleted: string[]; failed: string[]; linkCut: boolean; hostStopped: boolean };
+
+/** Delete the one grant to the host (§21.24): every workspace's open link ends within seconds (measured 1.4 s). Absent is done. */
+async function cutLink(admin: SpritesApi, stack: string): Promise<boolean> {
+  const g = linkGrant(stack);
+  return admin.deleteGrant(g.service, g.id).then(
+    () => true,
+    (err: unknown) => isNotFound(err),
+  );
+}
 
 /** A Sprites stack this Mac runs (or ran): Lock and `destroy` act on it whether or not a live root is still recorded. */
 function spritesStack(dir: string): StackConfig | null {
@@ -103,10 +113,14 @@ function spritesStack(dir: string): StackConfig | null {
 }
 
 /**
- * Lock my cloud, the Mac's half. First the stack root is revoked, which ends
- * every token the host held, so nothing it holds can start a workspace while
- * the rest runs. Then the stack's Connectors are deleted, and running
- * workspaces are stopped cold in Lock's order (a frozen host may not have).
+ * Lock my cloud, the Mac's half. First the link grant is deleted, which cuts
+ * every workspace off from the host (§21.24). Then the stack root is revoked,
+ * which ends every token the host held, so nothing it holds can start a
+ * workspace while the rest runs. Then the stack's Connectors are deleted, and
+ * running workspaces are stopped cold in Lock's order (a frozen host may not
+ * have). Last, the host Sprite: any checkpoint deleted (none is expected; one
+ * would hold the vault's disk and key), then a cold stop, which clears its
+ * memory and tmpfs.
  * Idempotent: a second Lock (or the one run when the Mac learns its cloud
  * device was forgotten) finds no root and still stops and deletes. Nothing for
  * a Machines stack, or a Sprites stack never deployed.
@@ -116,6 +130,7 @@ export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defau
   const st = spritesState(dir) as SpritesState & { template?: string };
   if (!config || (!st.root && !(st.pendingRevoke ?? []).length && !st.template && !st.lockedAt)) return null;
   return withOrgToken(deps, config, 'lock', async (admin) => {
+    const linkCut = await cutLink(admin, config.name);
     const revokeFailed = await revokeStackRoots(admin, dir);
     const connectors = await deleteStackConnectors(admin, config.name);
     const stopped: string[] = [];
@@ -124,9 +139,18 @@ export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defau
       await deleteCheckpointsWhileRunning(admin, s.name, 15_000);
       await admin.stopSprite(s.name, { cold: true }).then(() => stopped.push(s.name), () => {});
     }
+    const host = hostSpriteName(config.name);
+    let hostStopped = false;
+    if (await admin.getSprite(host).catch(() => null)) {
+      await deleteCheckpointsWhileRunning(admin, host, 15_000);
+      hostStopped = await admin.stopSprite(host, { cold: true }).then(
+        () => true,
+        () => false,
+      );
+    }
     // The deleted connectors' records go too: nothing recorded survives Lock to be rotated or revived (§21.23).
     setSprites(dir, { lockedAt: Date.now(), connectors: {} });
-    return { stopped, connectorsDeleted: connectors.deleted, failed: [...revokeFailed, ...connectors.failed] };
+    return { stopped, connectorsDeleted: connectors.deleted, failed: [...(linkCut ? [] : ['the link grant']), ...revokeFailed, ...connectors.failed], linkCut, hostStopped };
   });
 }
 
@@ -142,6 +166,8 @@ export async function destroySpritesStack(dir: string, deps: SpritesMacDeps): Pr
   return withOrgToken(deps, config, 'destroy', async (admin) => {
     const failed: string[] = [];
     const destroyed: string[] = [];
+    // The host Sprite itself goes with the host app (host-fly.ts deleteApp); its grant goes first here.
+    if (!(await cutLink(admin, config.name))) failed.push('the link grant');
     for (const s of await admin.listSprites()) {
       if (!s.name.startsWith(stackPrefix(config.name))) continue;
       await admin.destroySprite(s.name).then(
@@ -159,7 +185,7 @@ export async function destroySpritesStack(dir: string, deps: SpritesMacDeps): Pr
 /** The Mac's half of Lock, as one line for the Lock result (or nothing for a Machines stack). */
 export async function lockSpritesText(dir: string, deps?: SpritesMacDeps): Promise<string | undefined> {
   return lockSpritesStack(dir, deps).then(
-    (r) => (r ? (r.failed.length ? `Sprites: could not revoke or delete ${r.failed.join(', ')}; Lock again to retry.` : `Sprites: stack tokens revoked, ${r.connectorsDeleted.length} connector(s) deleted, ${r.stopped.length} workspace(s) stopped.`) : undefined),
+    (r) => (r ? (r.failed.length ? `Sprites: could not revoke or delete ${r.failed.join(', ')}; Lock again to retry.` : `Sprites: workspaces cut off from the host, stack tokens revoked, ${r.connectorsDeleted.length} connector(s) deleted, ${r.stopped.length} workspace(s) stopped${r.hostStopped ? ', the host stopped' : ''}.`) : undefined),
     (err: unknown) => `Sprites: not locked (${err instanceof Error ? err.message : String(err)}); Lock again to retry.`,
   );
 }

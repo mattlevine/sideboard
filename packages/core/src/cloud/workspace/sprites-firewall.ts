@@ -11,12 +11,13 @@ import { GATEWAY_ROUTE } from './gateway-route.js';
  *   (dev servers, test suites), **except every listener the platform had on
  *   loopback at boot**: its DNS on 127.0.0.1:53, the `s2dial` target behind
  *   `sprite.internal`, the `s2fly` 6PN proxy, and anything else it runs.
- * - `sideboard`: DNS to the platform resolver and HTTPS out (the host's
- *   public route is an allowed name in the platform policy).
+ * - `sideboard`: DNS to the platform resolver, HTTPS out, and the cloud host's
+ *   link: exactly the address its grant name resolved to at boot, on 8791
+ *   (matched by `ct original`, like `sprite.internal`; §21.24).
  * - `egress`: the same, plus HTTP and HTTPS out, and loopback answers.
  * - `sbgw`: only `sprite.internal` (matched by `ct original`, because the
  *   platform DNATs it to loopback before this hook), and loopback answers.
- * - every service uid (sideboard, agent, egress): nothing in 198.18.0.0/15
+ * - every service uid (sideboard, agent, egress): nothing else in 198.18.0.0/15
  *   (`sprite.internal` and service grants), nothing on the platform's loopback
  *   listeners, nothing in `fdaa::/16`.
  * - root: unrestricted. The Sprite's disk is served to root over the network
@@ -33,7 +34,15 @@ export type SpritesFirewallSpec = {
   platformLoopback: { addr: '127.0.0.1' | '::1'; port: number; proto: 'tcp' | 'udp' }[];
   /** The DNAT target of `sprite.internal` (`table ip s2dial`): only `sbgw` reaches it. */
   dialPort: number | null;
+  /** The host's link (§21.24): the fake IP its grant name resolved to at boot, and 8791. Only `sideboard` and `egress` reach it. */
+  link: { addr: string; port: number } | null;
 };
+
+/** A grant name resolves to a fake IP in 198.18.0.0/15; anything else is not the platform's service proxy. */
+export function isServiceProxyAddress(addr: string): boolean {
+  const m = /^198\.(18|19)\.(\d{1,3})\.(\d{1,3})$/.exec(addr);
+  return !!m && Number(m[2]) <= 255 && Number(m[3]) <= 255;
+}
 
 /** `ss -Hltnu` rows on loopback: what the platform runs there before any of ours start. */
 export function parseLoopbackListeners(ss: string): SpritesFirewallSpec['platformLoopback'] {
@@ -62,6 +71,7 @@ export function dnatPort(nftTable: string): number | null {
  */
 export function spritesRuleset(spec: SpritesFirewallSpec): string {
   const { sideboard, agent, egress, sbgw } = spec.uids;
+  if (spec.link && (!isServiceProxyAddress(spec.link.addr) || !Number.isInteger(spec.link.port) || spec.link.port < 1 || spec.link.port > 65535)) throw new Error(`the host link ${spec.link.addr}:${spec.link.port} is not a service-grant address`);
   const svc = `{ ${sideboard}, ${agent}, ${egress} }`;
   const net = `{ ${sideboard}, ${egress} }`;
   const platform = [...spec.platformLoopback];
@@ -90,7 +100,9 @@ export function spritesRuleset(spec: SpritesFirewallSpec): string {
     // The platform resolver, so the route can look `sprite.internal` up before each use (a fake-IP name, gateway-route.ts).
     `    meta skuid ${sbgw} ip daddr 127.0.0.1 meta l4proto { tcp, udp } th dport 53 accept`,
     `    meta skuid ${sbgw} drop`,
-    // Every service uid: never sprite.internal, service grants, the 6PN proxy, or a platform loopback listener.
+    // sideboard and egress: the host's link, by its original destination, and nothing else the service proxy offers (§21.24).
+    ...(spec.link ? [`    meta skuid ${net} ct original ip daddr ${spec.link.addr} ct original proto-dst ${spec.link.port} accept`] : []),
+    // Every service uid: never sprite.internal, any other service grant, the 6PN proxy, or a platform loopback listener.
     `    meta skuid ${svc} ct original ip daddr 198.18.0.0/15 counter drop`,
     `    meta skuid ${svc} ip6 daddr fdaa::/16 counter drop`,
     // sideboard and egress resolve through the platform's resolver; it is the one platform listener they may use.

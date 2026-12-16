@@ -19,12 +19,13 @@ afterEach(async () => {
 });
 
 describe('the Sprites fixture’s teardown (review blocker 3)', () => {
-  it('removes this run’s Sprites, connector and tokens, and leaves another sbsp- stack in the same org alone', async () => {
+  it('removes this run’s Sprites (its host Sprite included), link grant, connector and tokens, and leaves another sbsp- stack in the same org alone', async () => {
     const server = await startFakeSprites();
     cleanup.push(() => server.close());
     const org = new SpritesHttp(server.fake.orgToken(), server.url);
     const make = async (stack: string) => {
-      for (const n of [`${stack}-ws-tpl-r1`, `${stack}-ws-w-aaaaaaaa-bbbbbbbbbb`, `${stack}-probe`]) await org.createSprite({ name: n });
+      for (const n of [`${stack}-ws-tpl-r1`, `${stack}-ws-w-aaaaaaaa-bbbbbbbbbb`, `${stack}-probe`, `${stack}-host`]) await org.createSprite({ name: n });
+      await org.createGrant({ id: `${stack}-link`, service: 'link', sourceLabels: [`${stack}-all`], targetLabels: [`sprite.sprite:${stack}-host`] });
       const c = await org.createCustomApiConnection({ name: `sideboard ${stack} anthropic`, baseApiUrl: 'https://postman-echo.com', credential: 'SBX_CANARY_x', auth: { method: 'custom_header', header: 'x-api-key' }, accessPolicy: { spriteLabels: [`${stack}-p-aaaaaaaa`] } });
       await mintOrgToken(server.fake.flyLogin, 'o', `sbsp fixture ${stack} stack root`, server.url);
       return c.id;
@@ -33,8 +34,10 @@ describe('the Sprites fixture’s teardown (review blocker 3)', () => {
     await make('sbsp-bbb222');
     const report = await downScoped(org, org, { stack: 'sbsp-aaa111', connectorIds: [mine] }, { self: [], settleMs: 0 });
     expect(report.ok).toBe(true);
-    expect(report.destroyed.sort()).toEqual(['sbsp-aaa111-probe', 'sbsp-aaa111-ws-tpl-r1', 'sbsp-aaa111-ws-w-aaaaaaaa-bbbbbbbbbb']);
-    expect([...server.fake.sprites.keys()].sort()).toEqual(['sbsp-bbb222-probe', 'sbsp-bbb222-ws-tpl-r1', 'sbsp-bbb222-ws-w-aaaaaaaa-bbbbbbbbbb']);
+    expect(report.destroyed.sort()).toEqual(['sbsp-aaa111-host', 'sbsp-aaa111-probe', 'sbsp-aaa111-ws-tpl-r1', 'sbsp-aaa111-ws-w-aaaaaaaa-bbbbbbbbbb']);
+    expect([...server.fake.sprites.keys()].sort()).toEqual(['sbsp-bbb222-host', 'sbsp-bbb222-probe', 'sbsp-bbb222-ws-tpl-r1', 'sbsp-bbb222-ws-w-aaaaaaaa-bbbbbbbbbb']);
+    expect(report.deletedGrants).toEqual(['sbsp-aaa111-link']);
+    expect([...server.fake.plane.grants.values()].map((g) => g.id)).toEqual(['sbsp-bbb222-link']);
     expect([...server.fake.connections.values()].map((c) => c.name)).toEqual(['sideboard sbsp-bbb222 anthropic']);
     const live = (await org.listTokens()).filter((t) => !t.revoked).map((t) => t.description);
     expect(live).toContain('sbsp fixture sbsp-bbb222 stack root');

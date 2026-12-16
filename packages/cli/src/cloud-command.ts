@@ -15,7 +15,12 @@ import {
   cloudWorkspacesStatus,
   FlyctlTokens,
   FlyHttp,
+  hostAccessDescription,
+  hostBundleImage,
   mintOrgToken,
+  orgSession,
+  readStackConfig,
+  SpritesHostFly,
   SpritesHttp,
   loadAppSettings,
   remoteAccountHttpOrigin,
@@ -49,37 +54,50 @@ function flyToken(): string {
 }
 
 /**
- * Sprites (§21.3): the workspace bundle comes from SIDEBOARD_SPRITES_BUNDLE (a
- * `pnpm deploy --prod` of apps/workspace, as a .tgz) until the release
- * workflow publishes one; the host's public route is two flyctl calls.
+ * Sprites (§21.3, §21.24): the workspace bundle comes from SIDEBOARD_SPRITES_BUNDLE
+ * and the host's from SIDEBOARD_SPRITES_HOST_BUNDLE (`pnpm deploy --prod` of
+ * apps/workspace and apps/cloud-host, as .tgz) until the release workflow
+ * publishes them. The host is a Sprite; it has no route to expose.
  */
+function bundleAt(env: string): Buffer {
+  const path = process.env[env]?.trim();
+  if (!path) throw new Error(`Set ${env} to the bundle (.tgz) for this release.`);
+  return readFileSync(path);
+}
+
 function spritesDeps(): NonNullable<CloudCliDeps['sprites']> {
   return {
     flyLoginToken: async () => flyToken(),
     mintOrgToken: (fly, org, description) => mintOrgToken(fly, org, description),
     api: (token) => new SpritesHttp(token),
-    bundle: async () => {
-      const path = process.env.SIDEBOARD_SPRITES_BUNDLE?.trim();
-      if (!path) throw new Error('Set SIDEBOARD_SPRITES_BUNDLE to the workspace bundle (.tgz) for this release.');
-      return readFileSync(path);
-    },
-    exposeRoute: async (app, machineId) => {
-      const fly = (args: string[]) => execFileSync('fly', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 });
-      if (!/v4\s.*shared/.test(fly(['ips', 'list', '-a', app]))) fly(['ips', 'allocate-v4', '--shared', '-a', app]);
-      fly(['machine', 'update', machineId, '-a', app, '--port', '443:8080/tcp:tls:http', '--yes']);
-      return `${app}.fly.dev`;
-    },
+    bundle: async () => bundleAt('SIDEBOARD_SPRITES_BUNDLE'),
     wireguardList: async (org) => execFileSync('fly', ['wireguard', 'list', org], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 }),
   };
 }
 
+/** Host Sprites this command opened: each holds a short-lived org token that `run` revokes when the command ends. */
+const openHosts: SpritesHostFly[] = [];
+
 function deps(): CloudCliDeps {
   const integrations = loadAppSettings().integrations;
   const relayUrl = remoteRelayUrl(integrations.remoteRelayUrl);
+  const config = readStackConfig();
+  // A Sprites stack's host is a Sprite (§21.24): the host's deploy, status and destroy drive it through the same calls.
+  const onSprites = config?.workspaces.provider === 'sprites' && config.sprites.org ? config : null;
+  const host = onSprites
+    ? new SpritesHostFly({
+        stack: onSprites.name,
+        flyOrg: onSprites.fly.org,
+        spendLimitCents: onSprites.sprites.spendLimitCents,
+        admin: async () => orgSession(await mintOrgToken(flyToken(), onSprites.sprites.org, hostAccessDescription(onSprites.name)), (t) => new SpritesHttp(t), hostAccessDescription(onSprites.name)),
+        hostBundle: async () => bundleAt('SIDEBOARD_SPRITES_HOST_BUNDLE'),
+      })
+    : null;
+  if (host) openHosts.push(host);
   return {
-    fly: new FlyHttp(flyToken()),
+    fly: host ?? new FlyHttp(flyToken()),
     relay: { origin: remoteAccountHttpOrigin(relayUrl), relayUrl, accountToken: integrations.remoteAccountToken?.trim() ?? '' },
-    resolveImage: (release) => resolveCloudHostImage(release),
+    resolveImage: host ? async () => hostBundleImage(bundleAt('SIDEBOARD_SPRITES_HOST_BUNDLE')) : (release) => resolveCloudHostImage(release),
     tokens: new FlyctlTokens(),
     resolveWorkspaceImage: (release) => resolveWorkspaceImage(release),
     sprites: spritesDeps(),
@@ -108,6 +126,8 @@ function run(fn: () => Promise<unknown>): () => Promise<void> {
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;
+    } finally {
+      for (const h of openHosts.splice(0)) await h.close().catch((err: unknown) => console.error(`Revoking the host Sprite's access token failed (${err instanceof Error ? err.message : String(err)}); status flags it.`));
     }
   };
 }

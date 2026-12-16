@@ -7,7 +7,9 @@ import type { NetworkRule } from './sprites-api.js';
  * nothing in the VM can change it (the guest gets 403 `network_policy_read_only`).
  *
  * - The project's allowlist (§2.5's defaults plus `egress_allow`) as domain
- *   rules, the cloud host's public route, then `deny *`.
+ *   rules, then `deny *`. The cloud host is not on it: a workspace reaches the
+ *   host through the stack's service grant, which the policy does not govern
+ *   (measured under deny-all, §21.24).
  * - **No address rules.** They let raw TCP out uninspected to a public
  *   address; the platform refuses private ones anyway (400
  *   `invalid_policy_address`). An IP literal in an allowlist is refused here.
@@ -20,7 +22,7 @@ import type { NetworkRule } from './sprites-api.js';
 
 const NAME = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-export function workspacePolicy(allow: string[], hostUrl: string | undefined): NetworkRule[] {
+export function workspacePolicy(allow: string[]): NetworkRule[] {
   const names = new Set<string>();
   for (const raw of allow) {
     const h = raw.trim().toLowerCase();
@@ -29,6 +31,5 @@ export function workspacePolicy(allow: string[], hostUrl: string | undefined): N
     if (!NAME.test(h)) throw new Error(`egress: ${JSON.stringify(raw)} is not a host name`);
     names.add(h);
   }
-  if (hostUrl) names.add(new URL(hostUrl).hostname.toLowerCase());
   return [...[...names].sort().map((domain): NetworkRule => ({ action: 'allow', domain })), { action: 'deny', domain: '*' }];
 }

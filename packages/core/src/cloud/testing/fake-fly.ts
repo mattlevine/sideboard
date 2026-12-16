@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FlyHttpError } from '../fly/fly-http.js';
-import { isSpritesRouteService, type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume } from '../fly/fly-api.js';
+import { type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume } from '../fly/fly-api.js';
 import { FLY_EVENTS_LIMIT, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 
 /**
@@ -362,12 +362,12 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
   /** Services set outside this API (flyctl `machine update --port`), by machine id: restartMachine refuses them as FlyHttp does. */
   readonly services = new Map<string, unknown[]>();
 
-  async restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>, opts: { allowSpritesRoute?: boolean } = {}) {
+  async restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>) {
     this.record('restartMachine', app, { id, minSecretsVersion, ...(env ? { env } : {}) });
     const machine = this.app(app).machines.find((m) => m.id === id);
     if (!machine) throw new Error('Fly: machine not found');
     const services = this.services.get(id) ?? [];
-    if (services.length > 0 && !(opts.allowSpritesRoute && isSpritesRouteService(services))) throw new Error(`Fly: machine ${id} has services; the cloud host must have none. Not restarting it.`);
+    if (services.length > 0) throw new Error(`Fly: machine ${id} has services; the cloud host must have none. Not restarting it.`);
     if (env) machine.spec = { ...machine.spec, env: { ...machine.spec.env, ...env } };
     this.hooks.stop?.(app, machine);
     const dir = await this.hooks.boot?.(app, machine, this.envFor(app, machine.spec));
