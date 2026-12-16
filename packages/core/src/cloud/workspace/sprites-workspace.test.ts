@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -8,7 +8,8 @@ import { generateSigningKeyPair } from '../keys.js';
 import { machineTokenHash, signLease } from '../host/launch-bearers.js';
 import { BOOT_KEY_PATH, parseRekey, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
 import { workspacePolicy } from '../sprites/egress.js';
-import { bundleDigest, templateSetupScript } from '../sprites/template-setup.js';
+import { bundleDigest, TEMPLATE_INSTALL_STEP, templateSetupScript } from '../sprites/template-setup.js';
+import { spawnSync } from 'node:child_process';
 import { verdict, type Packet } from '../testing/nft-eval.js';
 import { cachedResolve, gatewayPath, inFakeRange, startGatewayRoute } from './gateway-route.js';
 import { fsTypeOf, rekey } from './rekey.js';
@@ -308,6 +309,27 @@ describe('the supervisor on a real Sprite (phase 3 findings)', () => {
     chmodSync(dir, 0o700);
     rekey({ sprite: 'sbsp-ws-w-a', bootDir: dir, chown: false, mounts: `tmpfs ${dir} tmpfs rw 0 0\n` });
     expect(statSync(dir).mode & 0o777).toBe(0o750);
+  });
+});
+
+describe('the template’s package install (review rerun)', () => {
+  // The production step, run by sh against stub tools: a failed install must stop the setup, never report it ready.
+  const run = (o: { update: number; install: number; tools: string[] }) => {
+    const bin = mkdtempSync(join(tmpdir(), 'sbsp-apt-'));
+    cleanup.push(() => rmSync(bin, { recursive: true, force: true }));
+    const stub = (name: string, body: string) => (writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`), chmodSync(join(bin, name), 0o755));
+    stub('apt-get', `[ "$1" = update ] && exit ${o.update}; exit ${o.install}`);
+    stub('sleep', 'exit 0');
+    stub('tail', 'exit 0');
+    for (const t of o.tools) stub(t, 'exit 0');
+    return spawnSync('/bin/sh', ['-eu', '-c', TEMPLATE_INSTALL_STEP], { env: { PATH: bin }, encoding: 'utf8' });
+  };
+  it('stops on a failed update or install, and on a missing tool; passes only with every tool the supervisor runs', () => {
+    expect(run({ update: 100, install: 0, tools: ['nft', 'setpriv', 'visudo', 'sudo'] })).toMatchObject({ status: 1, stderr: expect.stringMatching(/apt-get update failed/) });
+    expect(run({ update: 0, install: 100, tools: ['nft', 'setpriv', 'visudo', 'sudo'] })).toMatchObject({ status: 1, stderr: expect.stringMatching(/apt-get install failed/) });
+    expect(run({ update: 0, install: 0, tools: ['setpriv', 'visudo', 'sudo'] })).toMatchObject({ status: 1, stderr: expect.stringMatching(/nft is missing/) });
+    expect(run({ update: 0, install: 0, tools: ['nft', 'setpriv', 'visudo', 'sudo'] }).status).toBe(0);
+    expect(templateSetupScript({ path: '/tmp/x.tgz', sha256: bundleDigest(Buffer.from('b')) })).toContain(TEMPLATE_INSTALL_STEP);
   });
 });
 

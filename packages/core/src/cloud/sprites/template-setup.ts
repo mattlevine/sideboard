@@ -27,6 +27,17 @@ import { SPRITE_BOOT_DIR } from './boot-key.js';
 
 export type TemplateBundle = { path: string; sha256: string };
 
+/**
+ * The packages, as their own commands (review rerun): an `apt-get update && apt-get install` list
+ * hid a failed update from `set -e`, so a template once reported ready with no nftables and every
+ * workspace's supervisor then refused to start. The update is retried; the setup stops unless the
+ * tools the supervisor runs exist afterwards.
+ */
+export const TEMPLATE_INSTALL_STEP = `for i in 1 2 3; do apt-get update -q >/tmp/apt-update.log 2>&1 && break; [ "$i" = 3 ] && { tail -5 /tmp/apt-update.log >&2; echo "apt-get update failed" >&2; exit 1; }; sleep 5; done
+apt-get install -y -q --no-install-recommends nftables util-linux sudo >/tmp/apt-install.log 2>&1 || { tail -5 /tmp/apt-install.log >&2; echo "apt-get install failed" >&2; exit 1; }
+for tool in nft setpriv visudo sudo; do command -v "$tool" >/dev/null || { echo "$tool is missing after the install" >&2; exit 1; }; done
+`;
+
 export function bundleDigest(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -37,8 +48,7 @@ export function templateSetupScript(bundle: TemplateBundle): string {
   return `set -eu
 export DEBIAN_FRONTEND=noninteractive
 echo "${bundle.sha256}  ${bundle.path}" | sha256sum -c - >/dev/null
-apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends nftables util-linux sudo >/dev/null
-getent group sbsvc >/dev/null || groupadd --system --gid 10010 sbsvc
+${TEMPLATE_INSTALL_STEP}getent group sbsvc >/dev/null || groupadd --system --gid 10010 sbsvc
 for spec in sideboard:10001:/nonexistent:/usr/sbin/nologin agent:10002:/work/home:/bin/bash egress:10003:/nonexistent:/usr/sbin/nologin sbgw:10004:/nonexistent:/usr/sbin/nologin; do
   IFS=: read -r name uid home shell <<EOF_SPEC
 $spec
