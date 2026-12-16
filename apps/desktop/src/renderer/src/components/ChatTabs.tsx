@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort, Thread } from '@sideboard-ai/core';
 import { ORCHESTRATOR_AGENT_KINDS } from '@sideboard/orchestrator-capable';
 import { isOrchestratorThread } from '../lib/global-workspace';
@@ -8,9 +8,14 @@ import {
   workspaceChromeCrumbs,
   type WorkspaceChromeCrumb,
 } from '../lib/workspace-chrome';
-import { AgentOptionsPicker } from './AgentOptionsPicker';
+import { AddAgentError } from './AddAgentError';
 import { GitChangeBadge, type GitFileChange } from './GitChangeBadge';
-import { loadOrchestratorDefaults, loadThreadDefaults } from '../lib/thread-defaults';
+import {
+  DEFAULTS_LOAD_ERROR,
+  loadOrchestratorDefaults,
+  loadThreadDefaults,
+  type ThreadDefaults,
+} from '../lib/thread-defaults';
 
 export type NewChatTabOptions = {
   agent?: AgentKind;
@@ -120,22 +125,6 @@ export function ChatTabs({
   onNewTab,
   onFindChat,
 }: Props) {
-  const [newOpen, setNewOpen] = useState(false);
-  const [newTabDefaults, setNewTabDefaults] = useState<{
-    agent: AgentKind;
-    acpHarness?: AcpHarnessId | null;
-    model: string | null;
-    autonomy: Autonomy;
-    effort: ThinkingEffort;
-    fast: boolean;
-  }>({
-    agent: 'claude',
-    model: null,
-    autonomy: 'full',
-    effort: 'high',
-    fast: false,
-  });
-
   const activeChat = useMemo(
     () => chats.find((c) => c.id === activeChatId) ?? chats[0],
     [chats, activeChatId],
@@ -156,17 +145,27 @@ export function ChatTabs({
   const urlActive = Boolean(activeUrl) && !changesActive && !prPageActive;
   const fileActive = Boolean(activeFilePath) && !changesActive && !urlActive && !prPageActive;
 
-  async function openNewTabPicker() {
-    const defaults = orchAgentsOnly
-      ? await loadOrchestratorDefaults()
-      : await loadThreadDefaults();
+  // Settings could not be read: show it beside the +, create nothing until Retry works.
+  const [addError, setAddError] = useState<string | null>(null);
+  useEffect(() => setAddError(null), [activeChatId]);
+
+  /** Open a new chat on the Settings → Agents default. No picker: switch agents from the composer chip. */
+  async function addDefaultAgentTab() {
+    setAddError(null);
+    let defaults: ThreadDefaults;
+    try {
+      defaults = orchAgentsOnly ? await loadOrchestratorDefaults() : await loadThreadDefaults();
+    } catch (err) {
+      setAddError(err instanceof Error && err.message ? err.message : DEFAULTS_LOAD_ERROR);
+      return;
+    }
     let agent = defaults.agent;
     let model = defaults.model;
     if (orchAgentsOnly && !(ORCHESTRATOR_AGENT_KINDS as readonly string[]).includes(agent)) {
       agent = 'claude';
       model = null;
     }
-    setNewTabDefaults({
+    onNewTab({
       agent,
       acpHarness: agent === 'acp' ? (defaults.acpHarness ?? 'gemini') : null,
       model,
@@ -174,7 +173,6 @@ export function ChatTabs({
       effort: defaults.effort,
       fast: defaults.fast,
     });
-    setNewOpen(true);
   }
 
   return (
@@ -226,28 +224,13 @@ export function ChatTabs({
             className="chat-tab-add"
             title="Add agent"
             aria-label="Add agent"
-            onClick={() => void openNewTabPicker()}
+            onClick={() => void addDefaultAgentTab()}
           >
             +
           </button>
-          <AgentOptionsPicker
-            open={newOpen}
-            value={newTabDefaults}
-            title="Add agent"
-            confirmLabel="Add agent"
-            allowedAgents={orchAgentsOnly ? ORCHESTRATOR_AGENT_KINDS : undefined}
-            onClose={() => setNewOpen(false)}
-            onApply={(next) => {
-              onNewTab({
-                agent: next.agent,
-                acpHarness: next.acpHarness,
-                model: next.model,
-                autonomy: next.autonomy,
-                effort: next.effort,
-                fast: next.fast,
-              });
-            }}
-          />
+          {addError ? (
+            <AddAgentError message={addError} onRetry={() => void addDefaultAgentTab()} />
+          ) : null}
         </div>
         <div className="workspace-chrome-actions">
           {planUsage}

@@ -14,7 +14,7 @@ import {
   automationEditorShouldCloseOnEscape,
 } from '../lib/automation-escape';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
-import { loadOrchestratorDefaults, type ThreadDefaults } from '../lib/thread-defaults';
+import { DEFAULTS_LOAD_ERROR, loadOrchestratorDefaults, type ThreadDefaults } from '../lib/thread-defaults';
 
 export interface ScheduleThisRequest {
   nonce: number;
@@ -59,6 +59,9 @@ const FALLBACK_DEFAULTS: ThreadDefaults = {
   fast: false,
   autonomy: 'full',
 };
+
+/** Settings → Agents could not be read: the form shows the last known defaults, so say so before Save. */
+const DEFAULTS_NOT_LOADED_NOTE = `${DEFAULTS_LOAD_ERROR} Check the agent options before you save.`;
 
 export function SchedulesSettings({
   scheduleRequest = null,
@@ -113,13 +116,17 @@ export function SchedulesSettings({
     const request = scheduleRequest;
     let cancelled = false;
     void (async () => {
-      const next = await loadOrchestratorDefaults().catch(() => defaultsRef.current);
+      let note: string | null = null;
+      const next = await loadOrchestratorDefaults().catch(() => {
+        note = DEFAULTS_NOT_LOADED_NOTE;
+        return defaultsRef.current;
+      });
       if (cancelled) return;
       setDefaults(next);
       setEditingId(null);
       setForm(formFromScheduleThis(request.prefill, next));
       setShowForm(true);
-      setError(null);
+      setError(note);
       onScheduleRequestConsumed?.();
     })();
     return () => {
@@ -153,21 +160,29 @@ export function SchedulesSettings({
   }, [targetThreads]);
 
   async function openCreate() {
-    const next = await loadOrchestratorDefaults().catch(() => defaults);
+    let note: string | null = null;
+    const next = await loadOrchestratorDefaults().catch(() => {
+      note = DEFAULTS_NOT_LOADED_NOTE;
+      return defaults;
+    });
     setDefaults(next);
     setEditingId(null);
     setForm(emptyForm(next));
     setShowForm(true);
-    setError(null);
+    setError(note);
   }
 
   async function openEdit(row: ScheduledTask) {
-    const next = await loadOrchestratorDefaults().catch(() => defaults);
+    let note: string | null = null;
+    const next = await loadOrchestratorDefaults().catch(() => {
+      note = DEFAULTS_NOT_LOADED_NOTE;
+      return defaults;
+    });
     setDefaults(next);
     setEditingId(row.id);
     setForm(formFromTask(row, next));
     setShowForm(true);
-    setError(null);
+    setError(note);
   }
 
   async function save(prompt: string) {

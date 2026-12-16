@@ -25,7 +25,7 @@ One project has many workspaces. One workspace has many chats (sibling tabs shar
 ## What each is for
 
 - **New workspace** when the work needs its own files or PR (ticket, PR, named branch, or a fork that must not share dirty files). A ticket/PR/named branch may have only one live workspace — `create_workspace` returns that checkout (`alreadyStarted`). Add another agent on it with `fork_chat`.
-- **Add agent** / `fork_chat` when a second conversation should share the same files (review, second harness, provider switch).
+- **Add agent** / `fork_chat` when a second conversation should share the same files (review, second harness, provider switch). The desktop **+** (chat header and sidebar workspace row) opens the new chat on the Settings → Agents default (orchestrator default for an orchestration) with no picker; switch harness or model from the composer's agent chip. If Settings cannot be read, it creates nothing and shows an inline Retry. The defaults loaders reject rather than guess an agent or autonomy.
 - **Agent** is *which CLI* runs the chat, not the name of the workspace.
 - **Archive a workspace** (`archive_workspace`) when the checkout should leave Home. **Archive one agent** (`archive_chat`) when other agents should keep the files. `list_archive` is Settings → History. `search_chats` finds a phrase in stored messages, including archived chats. `restore_workspace` / `restore_chat` bring a checkout or one agent back.
 
