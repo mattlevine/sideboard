@@ -2,7 +2,21 @@ import { mkdirSync, mkdtempSync, writeFileSync, existsSync, lstatSync, readFileS
 import { execFileSync, spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// These tests are about what a setup / run script does in the worktree, not
+// the host. Without the stubs, the file's first spawn also ran the host's
+// login shell (`captureLoginEnv`, its own 5s timeout) and `gh auth token`
+// (8s), cold, while every worker was starting; on a loaded CI runner that
+// alone passed the 5s test timeout. `conductor-env.test.ts` covers the real
+// login-shell capture. The script itself still runs through `bash -lc`/`zsh -lc`.
+vi.mock('./login-env.js', () => ({
+  captureLoginEnv: async () => ({ ...process.env }),
+}));
+vi.mock('../git/git-auth-mode.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../git/git-auth-mode.js')>()),
+  resolveAgentGitAuthEnv: async () => ({}),
+}));
 import {
   buildWorkspaceScriptEnv,
   copyConfiguredFiles,
@@ -11,8 +25,6 @@ import {
   killDetachedRunTree,
   killListenersOnPorts,
   listRunScripts,
-  reservePort,
-  reservePortRange,
   resolveFilesToCopy,
   runConventionSetup,
   runWorkspaceSetup,
@@ -20,6 +32,7 @@ import {
   stripNestedElectronEnv,
 } from './conductor.js';
 import { loadWorktreeRunPorts } from './worktree-run-ports.js';
+import { occupyPort, stillAlive } from './listener-fixture.js';
 import {
   classifyListener,
   isUnderWorktree,
@@ -432,30 +445,6 @@ describe('reapWorktreeListeners guard', () => {
   });
 });
 
-describe('reservePort', () => {
-  it('holds the port until release so a second reserve cannot steal it', async () => {
-    const { createServer } = await import('node:net');
-    const held = await reservePort();
-    const conflict = await new Promise<boolean>((resolve) => {
-      const server = createServer();
-      server.once('error', () => resolve(true));
-      server.listen(held.port, '127.0.0.1', () => {
-        server.close(() => resolve(false));
-      });
-    });
-    expect(conflict).toBe(true);
-    await held.release();
-    const free = await new Promise<boolean>((resolve) => {
-      const server = createServer();
-      server.once('error', () => resolve(false));
-      server.listen(held.port, '127.0.0.1', () => {
-        server.close(() => resolve(true));
-      });
-    });
-    expect(free).toBe(true);
-  });
-});
-
 describe('isUnderWorktree', () => {
   it('accepts this worktree and nested dirs, not siblings or unrelated', () => {
     const parent = mkdtempSync(join(tmpdir(), 'sideboard-this-cwd-'));
@@ -499,8 +488,12 @@ describe('killDetachedRunTree', () => {
   it('SIGTERMs leftover process-group children after wrap exits', async () => {
     const wt = mkdtempSync(join(tmpdir(), 'sideboard-reap-wrap-'));
     const childPidFile = join(wt, 'child.pid');
+    // Write then rename: the test polls for the file, and a plain writeFileSync
+    // is visible (empty) before its bytes land.
     const childCode =
-      `require('fs').writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));` +
+      `const fs = require('fs');` +
+      `fs.writeFileSync(${JSON.stringify(childPidFile + '.tmp')}, String(process.pid));` +
+      `fs.renameSync(${JSON.stringify(childPidFile + '.tmp')}, ${JSON.stringify(childPidFile)});` +
       'setInterval(() => {}, 1000);';
     const wrapCode = `
       const { spawn } = require('child_process');
@@ -543,45 +536,6 @@ describe('killDetachedRunTree', () => {
   });
 });
 
-/**
- * Spawn a listener in `cwd` on a port the child picks itself (`listen(0)`) and
- * holds for the whole test — never a port this test released back to the OS,
- * which anything on the Mac could have taken by the time the reap runs.
- */
-async function occupyPort(cwd: string) {
-  const child = spawn(
-    process.execPath,
-    [
-      '-e',
-      `const s = require('net').createServer().listen(0, '127.0.0.1', () => process.stdout.write(String(s.address().port) + '\\n'));`,
-    ],
-    { cwd, stdio: ['ignore', 'pipe', 'ignore'] },
-  );
-  let ready = false;
-  const port = await new Promise<number>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('child did not listen')), 4000);
-    child.stdout?.once('data', (buf: Buffer) => {
-      ready = true;
-      clearTimeout(timer);
-      resolve(Number.parseInt(String(buf).trim(), 10));
-    });
-    child.once('error', (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    child.once('exit', (code) => {
-      if (ready) return;
-      clearTimeout(timer);
-      reject(new Error(`child exited ${code}`));
-    });
-  });
-  return { child, port };
-}
-
-async function stillAlive(child: ReturnType<typeof spawn>): Promise<boolean> {
-  await new Promise((r) => setTimeout(r, 150));
-  return child.exitCode === null && child.signalCode === null;
-}
 
 describe('killListenersOnPorts with real listeners', () => {
   it('leaves a listener in an unrelated checkout alone', async () => {
@@ -616,125 +570,6 @@ describe('killListenersOnPorts with real listeners', () => {
       killListenersOnPorts([port], wt);
       await exited;
       expect(child.signalCode).toBe('SIGTERM');
-    } finally {
-      child.kill('SIGKILL');
-    }
-  });
-});
-
-describe('reservePortRange sticky ports', () => {
-  it('reuses preferred ports when they are free', async () => {
-    const first = await reservePortRange(2);
-    const ports = first.map((h) => h.port);
-    await Promise.all(first.map((h) => h.release()));
-    const again = await reservePortRange(2, { preferred: ports });
-    expect(again.map((h) => h.port)).toEqual(ports);
-    await Promise.all(again.map((h) => h.release()));
-  });
-
-  it('kills a leftover listener in this worktree and reuses the port', async () => {
-    const wt = mkdtempSync(join(tmpdir(), 'sideboard-reclaim-'));
-    const { child, port } = await occupyPort(wt);
-    try {
-      const held = await reservePortRange(1, { preferred: [port], worktreePath: wt });
-      expect(held[0]!.port).toBe(port);
-      await held[0]!.release();
-    } finally {
-      child.kill('SIGKILL');
-    }
-  });
-
-  it('does not steal a sibling worktree listener', async () => {
-    const parent = mkdtempSync(join(tmpdir(), 'sideboard-sib-'));
-    const here = join(parent, 'nycfc');
-    const other = join(parent, 'ajax');
-    mkdirSync(here);
-    mkdirSync(other);
-    const { child, port } = await occupyPort(other);
-    try {
-      const held = await reservePortRange(1, { preferred: [port], worktreePath: here });
-      expect(held[0]!.port).not.toBe(port);
-      await held[0]!.release();
-      expect(await stillAlive(child)).toBe(true);
-    } finally {
-      child.kill('SIGKILL');
-    }
-  });
-
-  it('does not steal a listener from an unrelated checkout (not a sibling)', async () => {
-    const here = mkdtempSync(join(tmpdir(), 'sideboard-unrel-here-'));
-    const elsewhere = mkdtempSync(join(tmpdir(), 'sideboard-unrel-other-'));
-    const { child, port } = await occupyPort(elsewhere);
-    try {
-      const held = await reservePortRange(1, { preferred: [port], worktreePath: here });
-      expect(held[0]!.port).not.toBe(port);
-      await held[0]!.release();
-      expect(await stillAlive(child)).toBe(true);
-    } finally {
-      child.kill('SIGKILL');
-    }
-  });
-
-  it('does not reclaim a held preferred port without a worktree path', async () => {
-    const wt = mkdtempSync(join(tmpdir(), 'sideboard-reclaim-nowt-'));
-    const { child, port } = await occupyPort(wt);
-    try {
-      const held = await reservePortRange(1, { preferred: [port] });
-      expect(held[0]!.port).not.toBe(port);
-      await held[0]!.release();
-      expect(await stillAlive(child)).toBe(true);
-    } finally {
-      child.kill('SIGKILL');
-    }
-  });
-
-  it('keeps SIDEBOARD_PORT when a sibling holds a later slot in the range', async () => {
-    const parent = mkdtempSync(join(tmpdir(), 'sideboard-sib-slot-'));
-    const here = join(parent, 'nycfc');
-    const other = join(parent, 'ajax');
-    mkdirSync(here);
-    mkdirSync(other);
-    const { child, port: siblingPort } = await occupyPort(other);
-    // SIDEBOARD_PORT is free (we only just released our own hold on it); the
-    // later slot is the sibling's live listener.
-    const first = await reservePort();
-    const ports = [first.port, siblingPort];
-    await first.release();
-    try {
-      const held = await reservePortRange(2, { preferred: ports, worktreePath: here });
-      expect(held[0]!.port).toBe(ports[0]);
-      expect(held).toHaveLength(2);
-      await Promise.all(held.map((h) => h.release()));
-      expect(await stillAlive(child)).toBe(true);
-    } finally {
-      child.kill('SIGKILL');
-    }
-  });
-
-  it('leaves another script’s free reserved ports alone', async () => {
-    const blocked = await reservePortRange(3);
-    const avoid = blocked.map((h) => h.port);
-    await Promise.all(blocked.map((h) => h.release()));
-    const held = await reservePortRange(3, { avoid });
-    try {
-      expect(held.map((h) => h.port).some((p) => avoid.includes(p))).toBe(false);
-    } finally {
-      await Promise.all(held.map((h) => h.release()));
-    }
-  });
-
-  it('does not kill another script when its port is reserved', async () => {
-    const wt = mkdtempSync(join(tmpdir(), 'sideboard-avoid-kill-'));
-    const { child, port } = await occupyPort(wt);
-    try {
-      const held = await reservePortRange(1, {
-        preferred: [port],
-        worktreePath: wt,
-        avoid: [port],
-      });
-      expect(held[0]!.port).not.toBe(port);
-      await held[0]!.release();
-      expect(await stillAlive(child)).toBe(true);
     } finally {
       child.kill('SIGKILL');
     }

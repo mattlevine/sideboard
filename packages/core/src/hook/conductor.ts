@@ -25,7 +25,8 @@ import {
   type RunScript,
 } from './settings.js';
 import { stripNestedElectronEnv } from './nested-electron-env.js';
-import { applySavedEnvironment, withoutSavedValues } from '../store/env-scope.js';
+import { applySavedEnvironment } from '../store/env-scope.js';
+import { captureLoginEnv } from './login-env.js';
 import { applyWorktreePkgCacheEnv } from './worktree-pkg-cache.js';
 import { findConventionSetup } from './convention-setup.js';
 import { runCursorWorktreeSetup } from './cursor-worktrees.js';
@@ -85,6 +86,7 @@ export type SetupRunResult = {
 
 export type { RepoSettings, RunScript };
 export { stripNestedElectronEnv } from './nested-electron-env.js';
+export { captureLoginEnv } from './login-env.js';
 export type ConductorSettings = RepoSettings;
 export {
   hasConductorHook,
@@ -236,47 +238,6 @@ function isGitignored(repoPath: string, rel: string): boolean {
   } catch {
     return false;
   }
-}
-
-/**
- * Capture a login-shell environment (Conductor-style) so non-interactive
- * scripts see PATH / nvm / asdf / etc. Falls back to `process.env`. Saved
- * Settings → Environment values are kept out of the shell and the cache;
- * `buildWorkspaceScriptEnv` resolves them per spawn.
- */
-let cachedLoginEnv: NodeJS.ProcessEnv | null = null;
-
-export async function captureLoginEnv(): Promise<NodeJS.ProcessEnv> {
-  if (cachedLoginEnv) return { ...cachedLoginEnv };
-  const base = withoutSavedValues(process.env);
-  const shell =
-    process.env.SHELL?.trim() ||
-    (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
-  try {
-    const result = await execa(shell, ['-l', '-c', 'env -0'], {
-      env: base,
-      extendEnv: false,
-      reject: false,
-      timeout: 5_000,
-    });
-    if (result.exitCode === 0 && result.stdout) {
-      const env: NodeJS.ProcessEnv = { ...base };
-      for (const entry of result.stdout.split('\0')) {
-        if (!entry) continue;
-        const eq = entry.indexOf('=');
-        if (eq <= 0) continue;
-        const key = entry.slice(0, eq);
-        const value = entry.slice(eq + 1);
-        if (key) env[key] = value;
-      }
-      cachedLoginEnv = env;
-      return { ...env };
-    }
-  } catch {
-    // fall through
-  }
-  cachedLoginEnv = base;
-  return { ...cachedLoginEnv };
 }
 
 export interface WorkspaceScriptEnvOpts {
