@@ -41,9 +41,18 @@ function hashed(domain: string, value: string, n: number): string {
   return base32(createHash('sha256').update(`sideboard-sprites/${domain}\n${value}`).digest(), n);
 }
 
-/** Stack names are already `[a-z0-9-]` (stack.toml); this refuses anything a Sprite name cannot carry. */
+/**
+ * The segments Sideboard appends to a stack name (`-ws-`, `-p-`, `-all`). A stack name containing one could sit
+ * inside another stack's prefix or label (stack `foo` owns `foo-ws-`; a stack `foo-ws-x` would be under it), so
+ * no stack name may contain them (second review).
+ */
+export const RESERVED_STACK_SEGMENTS = ['-ws', '-p-', '-all'] as const;
+
+/** Stack names are already `[a-z0-9-]` (stack.toml); this refuses anything a Sprite name cannot carry, or that could cover another stack. */
 export function assertStackName(stack: string): void {
   if (!/^[a-z][a-z0-9-]{0,23}$/.test(stack) || stack.endsWith('-')) throw new Error(`stack name ${JSON.stringify(stack)} cannot name Sprites`);
+  const seg = RESERVED_STACK_SEGMENTS.find((x) => stack.includes(x));
+  if (seg) throw new Error(`stack name ${JSON.stringify(stack)} contains "${seg}", which Sideboard appends to stack names`);
 }
 
 export const projectSlug = (project: string): string => hashed('project', project, 8);

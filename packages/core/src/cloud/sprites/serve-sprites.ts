@@ -134,6 +134,7 @@ export function startSpritesPool(
   const sync = () => void watcher.sync().catch(() => {});
   sync();
   setInterval(sync, 60_000).unref?.();
+  host.spritesStack = true;
   const pool = new WorkspacePoolManager(host, workspaces, compute, env.config, env.limits);
   pool.start();
   const route = new PublicRoute({ accept: (s) => host.router.acceptStream(s), audit: (event, data) => host.audit(event, data) });

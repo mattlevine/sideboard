@@ -89,6 +89,7 @@ export function lockNow(host: CloudHost) {
     upstreamRevocations: grants.length,
     answering: false as const,
     time: host.now(),
+    ...(host.spritesStack ? { macHalf: 'sprites' as const } : {}),
   };
   host.lockStatement = signHostStatement(host.identity.secretKey, body);
   for (const [channel, row] of host.sessions) {

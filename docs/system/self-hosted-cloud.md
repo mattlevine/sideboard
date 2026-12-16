@@ -2634,10 +2634,10 @@ The TLS 1.3 handshake gains a client certificate, so this is a `stackProtocol` b
 - **Only the person's org token can create or change a connector.** The host's prefix token got 403 on list, create and delete.
 
 **What it covers and what it does not:**
-- **API keys (Anthropic, OpenAI, custom HTTP APIs): covered.** One credential per connector, in a header, a custom header, the query or the path. The harness is pointed at the gateway (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, or a `base_url` per tool), with a placeholder key that the gateway overwrites. Access per project is by name: `name_prefix: "<stack>-ws-w-<proj8>-"` (§21.3), because restricted tokens cannot set labels. Measured: another project's Sprite got 403 "sprite name must start with 'sbsp-ws-w-p1-'". Extra fixed headers beyond the one credential are not documented.
+- **API keys (Anthropic, OpenAI, custom HTTP APIs): covered.** One credential per connector, in a header, a custom header, the query or the path. The harness is pointed at the gateway (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, or a `base_url` per tool), with a placeholder key that the gateway overwrites. Access per project is by **label**, not by name: `sprite_labels: ["<stack>-p-<proj8>"]`, or `["<stack>-all"]` for a key with no project. **Corrected in phase 3 (§21.22 item 10):** a `name_prefix` policy covers those names, and no restricted token may create or fork under a covered name, so the host could make no workspace for a project with a key. The project's workspaces fork its labeled template (§21.23).
 - **GitHub: not enough for S4.** The GitHub connector is OAuth with `repo` and `read:org` (every repo the person can reach), and its gateway is `api.github.com` only. Per-repo is a path allowlist (`/repos/o/r/*`). It does not carry git smart-HTTP to `github.com`, parse GraphQL, or check device-signed merge approvals. So S4's GitHub App, per-repo installation tokens and merge rules stay on the cloud host, reached over §21.4's transport like `/inject/`.
 - **MCP OAuth servers: our S3 broker stays.** A refresh token can be stored, but automatic renewal by the gateway is not documented. Our broker also does per-tool lists, `mcp-write` asks and per-launch bearers, which the gateway cannot (it knows only which Sprite is calling).
-- **Lock:** stopping the Sprites cuts gateway use (calls must come from a running Sprite). Deleting the connectors is the person's step (§21.3).
+- **Lock:** stopping the Sprites cuts gateway use (calls must come from a running Sprite). The Mac's half of Lock deletes the stack's connectors with the person's Fly login (§21.22a).
 
 **Where the credential lives changes** (§6.1): API keys move from the vault (relay push) to Sprites Connectors, created by the Mac at approval with the person's Fly login. The phone cannot rotate them; the Mac can, and the vault no longer holds them. Accepted, under T6b: Fly already holds the machine.
 
@@ -3231,3 +3231,22 @@ The rows the review changed:
 | X-6 | The real host's services are exactly the route (TCP 443, TLS and HTTP, to 8080). `FlyHttp` refused a plain restart and restarted it with `allowSpritesRoute` |
 
 **Spend:** 5.74¢ of Sprites usage for the review's reruns, from `/v1/usage` (four stacks, plus two probe Sprites for the install fault). The Fly host machines added well under 1¢. The cap was $2.
+
+### 21.22b Second review (2026-12-16): three guarantees, and the notes
+
+The second review found 9 of the 10 first-round fixes held. Every reverted fix failed its own test. Three guarantees were still lost:
+- **#616, Lock then `destroy`** is fixed here.
+- **#621, revoking one connector key** is in §21.23.
+- **#621, Lock staying final for connectors** is in §21.23.
+
+Each fix has a production-path test that fails without it.
+
+- **Lock, then `destroy`.** Lock clears the live root, and `destroy` used to return early with no root, leaving the template and workspaces behind. Lock and `destroy` now act on any Sprites stack (`provider = "sprites"` and `sprites.org`), live root or not. Tested: the Mac's Lock, then `destroy`, leaves no Sprite.
+- **Lock's order.** The Mac's Lock revokes the stack root first, so nothing the host held can start a workspace. Then it deletes the Connectors, then stops workspaces.
+- **A Lock from the phone (accepted for preview, as the reviewer proposed).**
+  - The host's signed Lock confirmation carries `macHalf: "sprites"`, and the phone's Lock result adds "Sprites tokens end when your Mac next connects."
+  - When the Mac learns its cloud device was forgotten, it runs the Sprites half once (`forgottenFor`). It learns this from the relay's `forgotten` close, or from "not found" for a device it had bound.
+  - `lockSpritesStack` is idempotent. Tested through a real phone Lock against the cloud stack.
+- **Stack names** may not contain `-ws`, `-p-` or `-all`, the segments Sideboard appends, so no stack's prefix or label can cover another's. Both `stack.toml` parsing and `assertStackName` enforce it.
+- **`--recover` on Sprites** now says: Lock from this Mac, `destroy`, then deploy again.
+- **A missing fixture row fails CI.** A row the fixture must answer, with no recorded result, reads `MISSING on Sprites` in the `spc` table.

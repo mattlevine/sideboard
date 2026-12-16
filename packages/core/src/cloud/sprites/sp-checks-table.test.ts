@@ -30,4 +30,14 @@ describe('the spc checklist table (review blocker 9)', () => {
     expect(t.table).toMatch(/\| S2-15 \| FAIL on Sprites: two workspaces, not three/);
     expect(t.failed).toBe(true);
   });
+
+  it('a row the fixture must answer with no recorded result fails the run (second review)', async () => {
+    const { SP_CHECKS, spTable } = await load();
+    const byCheck = allLocalPass(SP_CHECKS);
+    const pass = Object.fromEntries(Object.entries(SP_CHECKS).filter(([, r]) => r.sprites).map(([id]) => [id, { sprites: 'pass', note: 'ok' }]));
+    const { 'S2-27': _dropped, ...missing } = pass;
+    const t = spTable({ slice: 'spc', byCheck, runFailed: false, results: missing });
+    expect(t.table).toMatch(/\| S2-27 \| MISSING on Sprites: no recorded fixture result/);
+    expect(t.failed).toBe(true);
+  });
 });

@@ -74,27 +74,36 @@ async function revokeStackRoots(admin: SpritesApi, dir: string): Promise<string[
 
 export type SpritesLockResult = { stopped: string[]; connectorsDeleted: string[]; failed: string[] };
 
+/** A Sprites stack this Mac runs (or ran): Lock and `destroy` act on it whether or not a live root is still recorded. */
+function spritesStack(dir: string): StackConfig | null {
+  const config = readStackConfig(dir);
+  return config && config.workspaces.provider === 'sprites' && config.sprites.org ? config : null;
+}
+
 /**
- * Lock my cloud, the Mac's half: running workspaces stopped cold in Lock's
- * order (a frozen host may not have), the stack's Connectors deleted, then the
- * stack root revoked, which ends every token the host held. Nothing for a
- * Machines stack, or a Sprites stack never deployed.
+ * Lock my cloud, the Mac's half. First the stack root is revoked, which ends
+ * every token the host held, so nothing it holds can start a workspace while
+ * the rest runs. Then the stack's Connectors are deleted, and running
+ * workspaces are stopped cold in Lock's order (a frozen host may not have).
+ * Idempotent: a second Lock (or the one run when the Mac learns its cloud
+ * device was forgotten) finds no root and still stops and deletes. Nothing for
+ * a Machines stack, or a Sprites stack never deployed.
  */
 export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defaultSpritesMacDeps()): Promise<SpritesLockResult | null> {
-  const config = readStackConfig(dir);
-  const st = spritesState(dir);
-  if (!config || config.workspaces.provider !== 'sprites' || !config.sprites.org || (!st.root && !(st.pendingRevoke ?? []).length)) return null;
+  const config = spritesStack(dir);
+  const st = spritesState(dir) as SpritesState & { template?: string };
+  if (!config || (!st.root && !(st.pendingRevoke ?? []).length && !st.template && !st.lockedAt)) return null;
   return withOrgToken(deps, config, 'lock', async (admin) => {
+    const revokeFailed = await revokeStackRoots(admin, dir);
+    const connectors = await deleteStackConnectors(admin, config.name);
     const stopped: string[] = [];
     for (const s of await admin.listSprites()) {
       if (!s.name.startsWith(workspacePrefix(config.name)) || s.status !== 'running') continue;
       await deleteCheckpointsWhileRunning(admin, s.name, 15_000);
       await admin.stopSprite(s.name, { cold: true }).then(() => stopped.push(s.name), () => {});
     }
-    const connectors = await deleteStackConnectors(admin, config.name);
-    const failed = [...(await revokeStackRoots(admin, dir)), ...connectors.failed];
     setSprites(dir, { lockedAt: Date.now() });
-    return { stopped, connectorsDeleted: connectors.deleted, failed };
+    return { stopped, connectorsDeleted: connectors.deleted, failed: [...revokeFailed, ...connectors.failed] };
   });
 }
 
@@ -104,9 +113,9 @@ export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defau
  * if any of it failed; the root ids stay recorded, so `destroy` again retries.
  */
 export async function destroySpritesStack(dir: string, deps: SpritesMacDeps): Promise<{ destroyed: string[] }> {
-  const config = readStackConfig(dir);
-  const st = spritesState(dir);
-  if (!config || !config.sprites.org || (!st.root && !(st.pendingRevoke ?? []).length)) return { destroyed: [] };
+  // A Sprites stack, live root or not (second review, 1): after a Lock the root is gone but its Sprites are not.
+  const config = spritesStack(dir);
+  if (!config) return { destroyed: [] };
   return withOrgToken(deps, config, 'destroy', async (admin) => {
     const failed: string[] = [];
     const destroyed: string[] = [];
@@ -122,4 +131,27 @@ export async function destroySpritesStack(dir: string, deps: SpritesMacDeps): Pr
     if (failed.length) throw new Error(`Sprites: could not remove ${failed.join(', ')}. Run sideboard cloud destroy again; nothing else was deleted.`);
     return { destroyed };
   });
+}
+
+/** The Mac's half of Lock, as one line for the Lock result (or nothing for a Machines stack). */
+export async function lockSpritesText(dir: string, deps?: SpritesMacDeps): Promise<string | undefined> {
+  return lockSpritesStack(dir, deps).then(
+    (r) => (r ? (r.failed.length ? `Sprites: could not revoke or delete ${r.failed.join(', ')}; Lock again to retry.` : `Sprites: stack tokens revoked, ${r.connectorsDeleted.length} connector(s) deleted, ${r.stopped.length} workspace(s) stopped.`) : undefined),
+    (err: unknown) => `Sprites: not locked (${err instanceof Error ? err.message : String(err)}); Lock again to retry.`,
+  );
+}
+
+/**
+ * A Lock signed elsewhere (the phone has no Fly login) makes the relay forget this Mac's cloud device. When the
+ * Mac learns that (the relay's `forgotten` close, or "not found" for a device it had bound), it runs the Sprites
+ * half of Lock itself, once per device (recorded as `forgottenFor`); `lockSpritesStack` is idempotent besides.
+ * Preview: until then the phone's Lock says "Sprites tokens end when your Mac next connects" (§21.22a).
+ */
+export async function followForgottenDevice(dir: string, deps?: SpritesMacDeps): Promise<string | undefined> {
+  const st = readMacCloudState(dir);
+  const device = st.relay?.deviceId ?? '';
+  if (!device || (st.stack?.sprites as { forgottenFor?: string } | undefined)?.forgottenFor === device) return undefined;
+  const text = await lockSpritesText(dir, deps);
+  if (text && !/^Sprites: (not locked|could not)/.test(text)) setSprites(dir, { forgottenFor: device });
+  return text;
 }

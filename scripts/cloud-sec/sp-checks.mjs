@@ -112,7 +112,8 @@ export function spTable({ slice, byCheck, runFailed, results = SPRITES_RESULTS }
     else if (!owned(id)) result = passing.length ? `partial (rest in ${row.owner})` : `not in ${slice} (${row.owner})`;
     else if (row.local.length > 0 && !haveHalves) result = passing.length ? 'INCOMPLETE' : 'MISSING';
     else if (row.inherits && row.local.length === 0) result = `inherited: S2 check ${row.inherits} (provider-independent host logic, s2-checks.mjs)`;
-    else if (row.sprites && fixture?.sprites !== 'pass') result = fixture?.sprites ? `FAIL on Sprites: ${cell(fixture.note)}` : 'partial (needs Sprites)';
+    // A row the fixture must answer and did not is missing, and fails like a failure (second review).
+    else if (row.sprites && fixture?.sprites !== 'pass') result = fixture?.sprites ? `FAIL on Sprites: ${cell(fixture.note)}` : 'MISSING on Sprites: no recorded fixture result';
     else result = row.inherits ? `pass (and S2 check ${row.inherits})` : 'pass';
     // Any failure, a recorded one on real Sprites included ("FAIL on Sprites: …"), fails the run.
     if (/^(FAIL|MISSING|INCOMPLETE)\b/.test(result)) failed = true;

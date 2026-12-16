@@ -4,7 +4,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { destroy } from '../cli/manage.js';
 import { adoptMachineByHand, recover } from '../cli/recover.js';
-import type { SpritesMacDeps } from '../cli/sprites-mac.js';
+import { lockSpritesStack, type SpritesMacDeps } from '../cli/sprites-mac.js';
+import { lockCloud } from '../client/client-flows.js';
+import { lockResultText, MemoryClientStore, SPRITES_MAC_HALF_TEXT } from '../client/client-state.js';
+import { generateSigningKeyPair } from '../keys.js';
 import { MacCloudAgent } from '../mac-agent.js';
 import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
@@ -154,7 +157,7 @@ describe('deploy --recover on Sprites (review blocker 5)', () => {
       out: () => {},
       sprites: { ...macDeps(server, (api) => new Proxy(api, { get: (t, p, r) => ((spritesCalls.push(String(p)), Reflect.get(t, p, r) as (...a: unknown[]) => unknown).bind?.(t) ?? Reflect.get(t, p, r)) })), bundle: async () => Buffer.from(''), exposeRoute: async () => '' },
     };
-    await expect(recover(deps as never, { confirm: STACK })).rejects.toThrow(/not available for cloud workspaces on Sprites.*Nothing was changed/);
+    await expect(recover(deps as never, { confirm: STACK })).rejects.toThrow(/not available for cloud workspaces on Sprites\. Lock your cloud .*run sideboard cloud destroy, then deploy again .*Nothing was changed/);
     await expect(adoptMachineByHand(deps as never, 'm1')).rejects.toThrow(/not available for cloud workspaces on Sprites/);
     expect(relayCalls).toEqual([]);
     expect(fly.calls).toEqual([]);
@@ -162,4 +165,90 @@ describe('deploy --recover on Sprites (review blocker 5)', () => {
     expect(JSON.stringify(readMacCloudState(dir))).toBe(before);
     await d.host.listSprites(); // the stack's tokens are untouched
   });
+});
+
+describe('Lock, then destroy; Lock’s order (second review)', () => {
+  it('after the Mac’s Lock, destroy still removes the stack’s Sprites, though no live root is recorded', async () => {
+    const server = await startFakeSprites();
+    cleanup.push(() => server.close());
+    const dir = mkdtempSync(join(tmpdir(), 'sbsp-lock-destroy-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const d = await deployed(server, dir);
+    expect(await lockSpritesStack(dir, macDeps(server))).toMatchObject({ failed: [] });
+    expect((readMacCloudState(dir).stack?.sprites as { root?: string }).root).toBeUndefined();
+    const deps = { fly: new FakeFly({}), relay: { origin: '', relayUrl: '', accountToken: '' }, resolveImage: async () => '', dir, out: () => {}, sprites: { ...macDeps(server), bundle: async () => Buffer.from(''), exposeRoute: async () => '' } };
+    await destroy(deps as never, STACK);
+    expect([...server.fake.sprites.keys()]).toEqual([]); // the template and the workspace are gone
+    expect(server.fake.get).toBeDefined();
+    void d;
+    expect(readMacCloudState(dir).stack).toBeUndefined();
+  });
+
+  it('the Mac’s Lock revokes the stack root before it stops any workspace', async () => {
+    const server = await startFakeSprites();
+    cleanup.push(() => server.close());
+    const dir = mkdtempSync(join(tmpdir(), 'sbsp-lock-order-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    await deployed(server, dir);
+    const order: string[] = [];
+    const watch = (api: SpritesApi) =>
+      new Proxy(api, {
+        get(target, prop, recv) {
+          const v = Reflect.get(target, prop, recv) as unknown;
+          if (prop === 'revokeToken' || prop === 'stopSprite' || prop === 'deleteConnection') return async (...a: unknown[]) => (order.push(String(prop)), (v as (...x: unknown[]) => unknown).apply(target, a));
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+    await lockSpritesStack(dir, macDeps(server, watch));
+    const first = (op: string) => order.indexOf(op);
+    expect(first('revokeToken')).toBeGreaterThanOrEqual(0);
+    expect(first('stopSprite')).toBeGreaterThan(first('revokeToken'));
+    expect(first('stopSprite')).toBeGreaterThan(first('deleteConnection'));
+  });
+});
+
+describe('a Lock from the phone on Sprites (second review; preview limit)', () => {
+  let stack: CloudStack | null = null;
+  let agent: MacCloudAgent | null = null;
+  afterEach(async () => {
+    agent?.stop();
+    agent = null;
+    await stack?.close();
+    stack = null;
+  });
+
+  it('the phone’s Lock says the Mac ends the Sprites tokens; the Mac, learning its device was forgotten, does so once', async () => {
+    const server = await startFakeSprites();
+    cleanup.push(() => server.close());
+    const dir = mkdtempSync(join(tmpdir(), 'sbsp-phone-lock-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const d = await deployed(server, dir);
+    stack = await startCloudStack();
+    const s = stack;
+    s.host.spritesStack = true; // as startSpritesPool sets it
+    updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), dir);
+    let mints = 0;
+    const deps = macDeps(server);
+    agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir, spritesMac: { ...deps, mintOrgToken: (f, o, desc) => ((mints += desc.endsWith(' lock') ? 1 : 0), deps.mintOrgToken(f, o, desc)) } });
+    await agent.start();
+    expect((await agent.approve([])).ok).toBe(true);
+    const phoneKey = generateSigningKeyPair();
+    const enrolled = await agent.enrollPhone(phoneKey.publicKey, 'Phone');
+    const phone = s.client({ store: new MemoryClientStore({ device: phoneKey, pinnedHostKey: enrolled.hostKey }), credentials: { sessionTokens: [s.phoneSession] } });
+    await phone.connect();
+    await phone.openSession();
+    const result = await lockCloud(phone);
+    expect(result).toMatchObject({ hostConfirmed: true, macHalf: 'sprites' });
+    expect(lockResultText(result)).toContain(SPRITES_MAC_HALF_TEXT);
+    // The relay forgot the device: the Mac's channel closes with `forgotten`, and it runs the Sprites half.
+    for (let i = 0; i < 100 && (await d.host.listSprites().then(() => 'live', () => 'revoked')) === 'live'; i++) await new Promise((r) => setTimeout(r, 100));
+    await expect(d.host.listSprites()).rejects.toMatchObject({ status: 401 });
+    expect(server.fake.connections.size).toBe(0);
+    expect((readMacCloudState(dir).stack?.sprites as { forgottenFor?: string }).forgottenFor).toBe(s.deviceId);
+    // Once: a later "not found" for the same device does not run it again.
+    await (agent as unknown as { reconnect(): Promise<void> }).reconnect().catch(() => {});
+    await new Promise((r) => setTimeout(r, 300));
+    expect(mints).toBe(1);
+    phone.close();
+  }, 20_000);
 });

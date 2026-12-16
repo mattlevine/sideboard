@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { defaultStackConfig, formatStackConfig, parseStackConfig } from '../stack-config.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
 import { rekeyHandler } from '../testing/sprites-guest.js';
 import { LABELS } from '../fly/fly-workspaces.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
 import { BOOT_TOKEN_PATH } from './boot-key.js';
-import { forkTokenSpec, hostTokenSpec, opSlug, parseWorkspaceSpriteName, projectPrefix, recoveryName, recoveryTokenSpec, STACK_TOKEN_TTL, templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
+import { assertStackName, forkTokenSpec, hostTokenSpec, opSlug, parseWorkspaceSpriteName, projectPrefix, recoveryName, recoveryTokenSpec, STACK_TOKEN_TTL, templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
 import { ensureTemplate, mintStackTokens } from './provision.js';
 import { SpritesApiError } from './sprites-api.js';
 import { SpritesHttp } from './sprites-http.js';
@@ -83,6 +84,13 @@ describe('the Sprites client (phase 3)', () => {
 });
 
 describe('Sprites names (§21.3)', () => {
+  it('no stack name may contain a segment Sideboard appends, so no stack’s prefix or label covers another’s (second review)', () => {
+    for (const bad of ['foo-ws', 'foo-ws-x', 'foo-p-1', 'foo-all', 'a-allison']) {
+      expect(() => assertStackName(bad)).toThrow(/Sideboard appends/);
+      expect(() => parseStackConfig(formatStackConfig({ ...defaultStackConfig({ name: 'okname', release: '0.9.1', org: 'o' }), name: bad }))).toThrow(/must not contain/);
+    }
+    for (const good of ['foo', 'sbsp-df307b', 'my-work']) expect(() => assertStackName(good)).not.toThrow();
+  });
   it('derive scope from the name: fixed lengths, so no workspace’s name is a prefix of another’s', () => {
     const a = workspaceSpriteName(STACK, '/repo/a', 'op-1');
     const b = workspaceSpriteName(STACK, '/repo/a', 'op-2');

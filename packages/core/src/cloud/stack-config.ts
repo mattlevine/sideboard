@@ -102,6 +102,8 @@ export function parseStackConfig(text: string): StackConfig {
   if (raw.schema !== undefined && raw.schema !== 1) fail('this CLI reads schema 1');
   const name = str(raw, 'name', '');
   if (!STACK_NAME_RE.test(name)) fail('name must be 3–22 lowercase letters, digits or dashes, starting with a letter');
+  // Sprites prefixes and labels append these; a name with one could fall under another stack's (sprites/naming.ts).
+  for (const seg of ['-ws', '-p-', '-all']) if (name.includes(seg)) fail(`name must not contain "${seg}"`);
   const release = str(raw, 'release', '');
   if (!/^\d+\.\d+\.\d+$/.test(release)) fail('release must be a Sideboard version like 0.1.392');
   if (str(raw, 'provider', 'fly') !== 'fly') fail('provider must be "fly" (the only provider so far)');

@@ -218,13 +218,13 @@ export async function recover(
  * host while the old root (and every token the lost host held) stayed live,
  * and the Sprites pool would ignore the pending adoption. So it refuses, before
  * any relay, Fly or Sprites call (review blocker 5, §21.22). On Sprites a lost
- * host is: Lock from the Mac (revokes the root), then `deploy --workspaces`;
+ * host is: Lock from the Mac (revokes the root), `destroy`, then `deploy --workspaces`;
  * workspaces re-clone their pushed branches (S2-13), and a checkpoint is
  * recovered from the Mac (S4-16).
  */
 function refuseOnSprites(config: StackConfig): void {
   if (config.workspaces.provider === 'sprites') {
-    throw new Error('deploy --recover is not available for cloud workspaces on Sprites. Lock your cloud from this Mac (it revokes the Sprites stack root), then run sideboard cloud deploy --workspaces; workspaces re-clone their pushed branches. Nothing was changed.');
+    throw new Error('deploy --recover is not available for cloud workspaces on Sprites. Lock your cloud from this Mac (it revokes the Sprites stack root), run sideboard cloud destroy, then deploy again (sideboard cloud deploy --workspaces); workspaces re-clone their pushed branches. Nothing was changed.');
   }
 }
 
