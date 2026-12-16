@@ -17,7 +17,8 @@ export const TURN_STATE = ['running', 'stopping', 'done', 'failed', 'stopped', '
 export const TURN_OUTCOME = ['completed', 'failed', 'canceled', 'asked'] as const;
 export const FAILURE_CLASS = ['harness-exit'] as const;
 export const ASK_KIND = ['question', 'merge', 'archive'] as const;
-export const RECEIPT_OUTCOME = ['applied', 'queued', 'refused', 'unknown'] as const;
+/** `owner-offline`: the workspace was not up after its wake, so nothing was dispatched. */
+export const RECEIPT_OUTCOME = ['applied', 'queued', 'refused', 'owner-offline', 'unknown'] as const;
 export const PR_STATE = ['open', 'closed', 'merged', 'unknown'] as const;
 export const CHECKS_STATE = ['passing', 'failing', 'pending', 'none', 'unknown'] as const;
 export const MERGEABLE_STATE = ['mergeable', 'conflicting', 'unknown'] as const;

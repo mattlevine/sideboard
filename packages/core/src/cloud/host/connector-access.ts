@@ -100,10 +100,13 @@ export class ConnectorAccess {
       }
       const target = `workspace:${ws.id}`;
       const op = { opId, kind, target, principal, payload, fp: opFingerprint({ kind, target, principal, payload }), createdAt: this.host.now() };
-      const r = await hooks.forward(ws.id, op, true);
+      // Never wake here: a wake that failed or timed out above is not retried inside forward, where no
+      // grant check follows it. A workspace that is not up answers owner-offline and nothing is dispatched.
+      const r = await hooks.forward(ws.id, op, false);
       const state = String(r.state ?? 'unknown');
       const queued = (r.outcome as { queued?: unknown } | undefined)?.queued === true;
-      return { opId, outcome: state === 'applied' ? (queued ? 'queued' : 'applied') : state === 'refused' ? 'refused' : 'unknown' };
+      if (state === 'owner-offline') this.host.audit('connector-not-dispatched', { grant: grant.id, principal, kind, workspace: ws.id, reason: 'workspace not up after its wake' });
+      return { opId, outcome: state === 'applied' ? (queued ? 'queued' : 'applied') : state === 'refused' ? 'refused' : state === 'owner-offline' ? 'owner-offline' : 'unknown' };
     };
     const access: CloudToolAccess = {
       projects: () => {
@@ -143,9 +146,10 @@ export class ConnectorAccess {
         this.sentAt.set(`${ws.id}/${chatId}`, before?.turnId ?? null);
         // Verbatim: no git-button phrase is expanded and nothing is granted by the text (§17.2, T11b).
         const receipt = await forward(ws, 'send', { chatId, text }, signal);
-        if (receipt.outcome === 'refused') this.sentAt.delete(`${ws.id}/${chatId}`);
+        const sent = receipt.outcome !== 'refused' && receipt.outcome !== 'owner-offline';
+        if (!sent) this.sentAt.delete(`${ws.id}/${chatId}`);
         // A chat this assistant started is owned by its grant (§17.3); a compare-and-set from no owner.
-        if (!before && receipt.outcome !== 'refused' && !signal.aborted) {
+        if (!before && sent && !signal.aborted) {
           await forward(ws, 'adopt', { chatId, expectedOwner: null, owner: principal }, signal).catch(() => undefined);
         }
         return receipt;

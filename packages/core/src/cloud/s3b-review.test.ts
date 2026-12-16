@@ -69,6 +69,47 @@ describe('S3b review: revoke during a wake (#624, 3)', () => {
   }, 60_000);
 });
 
+describe('S3b second review: no wake inside forward (#624, blocker)', () => {
+  it('(s3b check 3) a first wake that fails is not retried inside forward: a revoke that would land during a second wake has nothing to race, and nothing is dispatched', async () => {
+    env = await connectorEnv();
+    const s = await signIn(env);
+    const { c, ws } = await workspace(env, s.access);
+    await env.pool.pool.stop(ws, 'idle');
+    await until(() => env!.stack.host.machines.byWorkspace(ws)?.state === 'stopped', 10_000, 'stopped');
+    const host = env.stack.host;
+    const machineId = host.machines.byWorkspace(ws)!.machineId!;
+    // Until a second wake runs, the machine reads stopped and has no control connection (the fake agent cannot reconnect early).
+    let secondWakes = 0;
+    const byWorkspace = host.machines.byWorkspace.bind(host.machines);
+    host.machines.byWorkspace = (id) => {
+      const row = byWorkspace(id);
+      return id === ws && row && secondWakes === 0 ? { ...row, state: 'stopped' } : row;
+    };
+    const control = host.router.control.bind(host.router);
+    host.router.control = (id) => (id === machineId && secondWakes === 0 ? null : control(id));
+    // 1. The connector's own wake fails.
+    const hooks = host.workspaceHooks!;
+    const hostOp = hooks.hostOp.bind(hooks);
+    hooks.hostOp = async (kind, op, ctx) => (kind === 'wake' ? { state: 'refused', outcome: { reason: 'test: the wake failed' } } : hostOp(kind, op, ctx));
+    // 2. Any second wake (the old forward(…, wake: true)) is where the revoke lands.
+    const deps = env.pool.pool.workspaces.deps;
+    const wake = deps.wake!.bind(deps);
+    deps.wake = async (id) => {
+      secondWakes += 1;
+      host.mergeEntries([env!.phone.sign('revoke-connector', { grantId: s.grantId })], 'client');
+      return wake(id);
+    };
+    const res = await rawMcp(env, s.access, { id: 1, method: 'tools/call', params: { name: 'send_to_chat', arguments: { workspaceId: ws, text: 'start work' } } });
+    expect(res.status).toBe(200);
+    const body = JSON.parse(res.text) as { result: { structuredContent?: { outcome?: string } } };
+    expect(body.result.structuredContent?.outcome).toBe('owner-offline');
+    expect(secondWakes).toBe(0);
+    expect(audits(env, 'connector-not-dispatched').at(-1)!.data).toMatchObject({ reason: 'workspace not up after its wake', kind: 'send' });
+    expect(host.workspace?.rows().find((r) => r.workspaceId === ws)?.chats.main).toBeUndefined();
+    await c.close();
+  }, 60_000);
+});
+
 describe('S3b review: no message text in a title (#624, 4)', () => {
   it('(s3b check 4) a first message never becomes the workspace title an assistant reads with cloud:read', async () => {
     env = await connectorEnv();
