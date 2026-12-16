@@ -24,9 +24,10 @@ export function runnerText(runner: CloudAssistantsView['runner'] | undefined): s
 /**
  * Settings → Cloud → Assistants (docs/system/self-hosted-cloud.md §17.1, S3b). Off by default.
  * Turning it on gives the cloud host its own assistant address (claude.ai, ChatGPT reach your
- * cloud workspaces while this Mac is off). Consent happens on your devices, never here alone:
- * each sign-in is a card in Needs you, on this Mac and on your phone. Revoke writes a
- * revocation-log entry; "Revoked on your cloud host" shows only with the host's acknowledgement.
+ * cloud workspaces while this Mac is off). Each sign-in is approved on the phone, which signs
+ * it; this Mac's Needs you shows the request for information only, and the host refuses this
+ * Mac's signature on it (§17.4). Revoke writes a revocation-log entry; "Revoked on your cloud
+ * host" shows only with the host's acknowledgement.
  */
 export function CloudAssistants() {
   const status = useCloudStatus();

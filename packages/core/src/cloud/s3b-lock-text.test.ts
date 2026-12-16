@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { lockCloud } from './client/client-flows.js';
 import { lockResultText, type LockResult } from './client/client-state.js';
+import { canary, startCloudStack, type CloudStack } from './testing/cloud-stack.js';
+import { addPhone, approveAsOwner } from './testing/flows.js';
 
 /** S3b (§17.5; security review, finding 12): Lock's assistant address is its own, third result. */
 
@@ -25,4 +28,37 @@ describe('Lock: three separate results', () => {
     expect(lockResultText({ ...base, connector: { grantsRevoked: 0, tunnelClosed: true }, edgeReachableUntil: null })).toHaveLength(2);
     expect(lockResultText(base)).toHaveLength(2);
   });
+});
+
+describe('Lock after a recent relay restart (second review of #623)', () => {
+  let stack: CloudStack | null = null;
+  afterEach(async () => {
+    await stack?.close();
+    stack = null;
+  });
+  const item = () => ({ id: 'A', project: '/repo', name: 'A', kind: 'env' as const, version: 1, value: canary(), cloudOnly: true });
+
+  it('(s3b check 3, relay half) a frozen host with an assistant address, a relay that restarted minutes ago: Lock says up to 10 minutes, not nothing', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack, [item()]);
+    const phone = await addPhone(stack, mac);
+    await phone.attest();
+    // The host had an assistant address before the restart; this relay (just started) has issued it nothing since.
+    stack.accounts.mcpHostLabel(stack.deviceId);
+    stack.host.freeze();
+    const result = await lockCloud(phone, { hostWaitMs: 500 });
+    expect(result.hostConfirmed).toBe(false);
+    const text = lockResultText(result);
+    expect(text[text.length - 1]).toBe('Your assistant address can stay reachable for up to 10 minutes, until its edge credential runs out.');
+  }, 30_000);
+
+  it('the same, for a host that never had an assistant address: no address line', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack, [item()]);
+    const phone = await addPhone(stack, mac);
+    await phone.attest();
+    stack.host.freeze();
+    const result = await lockCloud(phone, { hostWaitMs: 500 });
+    expect(lockResultText(result).join(' ')).not.toMatch(/assistant address/i);
+  }, 30_000);
 });

@@ -225,13 +225,15 @@ export async function lockCloud(client: CloudClient, opts: { hostWaitMs?: number
   const c = hostConfirmed ? confirmed?.connector : undefined;
   const until = forgotten?.edgeReachableUntil;
   const edgeReachableUntil = typeof until === 'number' && Number.isFinite(until) ? until : until === null ? null : undefined;
+  // `unknown`: the relay restarted recently and a credential from before may be live, so Lock says "up to 10 minutes".
+  const addressUnknown = until === 'unknown';
   const connector = c && typeof c.grantsRevoked === 'number' && typeof c.tunnelClosed === 'boolean' ? { grantsRevoked: c.grantsRevoked, tunnelClosed: c.tunnelClosed } : null;
   const result: LockResult = {
     relayDisconnect,
     hostConfirmed,
     elapsedMs: client.now() - started,
     ...(hostConfirmed && confirmed?.macHalf === 'sprites' ? { macHalf: 'sprites' as const } : {}),
-    ...(connector || edgeReachableUntil !== undefined ? { connector, ...(edgeReachableUntil !== undefined ? { edgeReachableUntil } : {}) } : {}),
+    ...(connector || edgeReachableUntil !== undefined || addressUnknown ? { connector, ...(edgeReachableUntil !== undefined ? { edgeReachableUntil } : {}) } : {}),
   };
   client.state.localAudit.push({ time: client.now(), event: 'lock', data: { ...result, lockId: entry.id } });
   if (relayDisconnect) client.state.relayAcked = [...new Set([...client.state.relayAcked, entry.id])];
