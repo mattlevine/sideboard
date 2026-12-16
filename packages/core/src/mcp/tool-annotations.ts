@@ -122,6 +122,10 @@ export const SIDEBOARD_TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = {
   // Settings-backed context and env
   get_viewer_context: read('Get user context'),
   update_viewer_context: write('Update user context', replaces),
+  get_settings: read('Get settings'),
+  // Raises a confirmation card; the person's answer applies it.
+  set_setting: write('Ask to change settings', replaces),
+  get_setup_guide: read('Check a setup guide'),
   list_env: read('List environment variables'),
   list_mcp_servers: read('List registered MCP servers'),
   set_env: write('Set environment variable', replaces),

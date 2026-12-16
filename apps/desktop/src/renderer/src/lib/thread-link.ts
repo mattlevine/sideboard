@@ -1,4 +1,5 @@
 import { parseArtifactLink, parseSideboardFileLink } from './chat-open-link';
+import { parseSettingsLink } from './settings-link';
 
 /** Deep link to a Sideboard chat (legacy thread:// still parsed). */
 
@@ -6,7 +7,7 @@ export const THREAD_LINK_PREFIX = 'sideboard://chat/';
 
 const LINK_RE = /^sideboard:\/\/(?:chat|thread)\/([A-Za-z0-9_-]+)\/?$/i;
 const BARE_LINK_RE =
-  /(?<!\]\()(?<!href=["'])sideboard:\/\/(?:(?:chat|thread)\/[A-Za-z0-9_-]+\/?|artifact\/[^\s)]+|file\/[^\s)]+)/gi;
+  /(?<!\]\()(?<!href=["'])sideboard:\/\/(?:(?:chat|thread)\/[A-Za-z0-9_-]+\/?|artifact\/[^\s)]+|file\/[^\s)]+|settings\/[a-z-]+\/?)/gi;
 
 /** Build a markdown-safe deep link for a chat id (full or short prefix). */
 export function threadLinkUrl(threadId: string): string {
@@ -25,13 +26,15 @@ export function parseThreadLink(href: string): string | null {
  */
 function sideboardOpenLink(value: string): boolean {
   return Boolean(
-    parseThreadLink(value) || parseArtifactLink(value) || parseSideboardFileLink(value),
+    parseThreadLink(value) || parseArtifactLink(value) || parseSideboardFileLink(value) || parseSettingsLink(value),
   );
 }
 
 function linkifyLabel(url: string): string {
   const threadId = parseThreadLink(url);
   if (threadId) return threadId.length > 8 ? threadId.slice(0, 8) : threadId;
+  const pane = parseSettingsLink(url);
+  if (pane) return `Settings → ${pane[0]!.toUpperCase()}${pane.slice(1)}`;
   const artifact = parseArtifactLink(url);
   if (artifact) return artifact.length > 28 ? `${artifact.slice(0, 28)}…` : artifact;
   const file = parseSideboardFileLink(url);

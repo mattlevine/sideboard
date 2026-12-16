@@ -1,15 +1,24 @@
+import { resolveSettingsAnswer, type PersonAnswerVia } from '../settings-control/requests.js';
 import type { Thread } from '../types/thread.js';
 import { personGitButtonText, recordPersonSyncEvent } from './orchestrator-sync.js';
 
 /**
  * What a person's own message records before it reaches the agent: the owning
- * orchestrator's next turn hears what they wrote (`recordPersonSyncEvent`).
+ * orchestrator's next turn hears what they wrote (`recordPersonSyncEvent`), and
+ * a settings card that chat raised (`set_setting`) is decided by it, so the
+ * change is in place before the agent's turn starts.
  * Call only from the person's send paths (desktop `person-send-ipc.ts`, phone
- * `runPhonePrompt`), never from `Orchestrator.send`, which agents also call.
+ * `runPhonePrompt`), never from `Orchestrator.send`, which agents also call:
+ * that is what keeps another agent's "allow" from approving a setting.
  * Never throws.
  */
-export function recordPersonSend(chat: Pick<Thread, 'id'> | null | undefined, message: string): void {
+export function recordPersonSend(
+  chat: Pick<Thread, 'id'> | null | undefined,
+  message: string,
+  via: PersonAnswerVia = 'desktop',
+): void {
   recordPersonSyncEvent(chat, message);
+  if (chat?.id) resolveSettingsAnswer({ chatId: chat.id, message, via });
 }
 
 /** A git button the person pressed, for the owning orchestrator's digest. Never throws. */

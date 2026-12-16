@@ -10,7 +10,7 @@ Canonical instructions for agents working **on this repository** (not for Sidebo
 | [attention.md](attention.md) | One attention state per chat (needs input, failed, ready for review, working, idle, done): definitions, glyphs, Needs you, notifications; the one pull request label (Pending is yours, Review is theirs) |
 | [agent-orchestration.md](agent-orchestration.md) | `taskState`, `notify_orchestrator`, orchestration cap, plans, deferred Slack reports, why not A2A HTTP / Claude Agent Teams |
 | [conventions.md](conventions.md) | Build, test, docs, release |
-| [safety.md](safety.md) | Human-only land/purge, user-gated merge, secrets, remote control |
+| [safety.md](safety.md) | Human-only land/purge, user-gated merge, secrets, remote control, settings the Lead changes (person-confirmed cards, audit) |
 | [deploy.md](deploy.md) | Marketing site + relay on Fly |
 | [self-hosted-cloud.md](self-hosted-cloud.md) | Self-hosted cloud workspaces (cloud host + workspace machines on Fly), approved 2026-12-14: threat model, decisions, slices with security checklists. §21 (proposed 2026-12-15): workspaces on Fly Sprites, with phase 0 evidence |
 | [slack-marketplace.md](slack-marketplace.md) | Slack collaboration scopes and Marketplace checklist. The remote is still the phone |

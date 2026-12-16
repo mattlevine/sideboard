@@ -131,6 +131,16 @@ export function isAskUserToolName(name: string | undefined | null): boolean {
   return ASK_USER_TOOL_RE.test(name) || /^ask_user$/i.test(base);
 }
 
+/**
+ * `set_setting` raises the same card as ask_user: its result carries the
+ * question (forPerson). Only a result with questions counts, so a refused call
+ * never marks the chat as waiting.
+ */
+export function isSettingsCardToolName(name: string | undefined | null): boolean {
+  if (!name) return false;
+  return /^set_setting$/i.test(name.replace(/^mcp__sideboard(?:_rpc)?__/i, ''));
+}
+
 export type ToolPartLike = {
   type: string;
   id?: string;
@@ -156,6 +166,16 @@ export function lastTopLevelToolIsAskUser(
   return false;
 }
 
+function questionsFromToolResult(part: ToolPartLike): PlanQuestion[] {
+  const raw = part.result?.trim();
+  if (!raw || !raw.startsWith('{')) return [];
+  try {
+    return parsePlanQuestionsInput(JSON.parse(raw) as unknown);
+  } catch {
+    return [];
+  }
+}
+
 function questionsFromToolPart(part: ToolPartLike): PlanQuestion[] {
   const fromInput = parsePlanQuestionsInput(part.input);
   if (fromInput.length) return fromInput;
@@ -175,8 +195,10 @@ export function extractPendingPlanQuestions(
   if (!parts?.length) return null;
   for (let i = parts.length - 1; i >= 0; i--) {
     const p = parts[i]!;
-    if (p.type !== 'tool' || p.parentId || !isAskUserToolName(p.name)) continue;
-    const questions = questionsFromToolPart(p);
+    if (p.type !== 'tool' || p.parentId) continue;
+    const card = isSettingsCardToolName(p.name);
+    if (!card && !isAskUserToolName(p.name)) continue;
+    const questions = card ? questionsFromToolResult(p) : questionsFromToolPart(p);
     if (!questions.length) continue;
     return {
       id: p.id || `ask-${i}`,

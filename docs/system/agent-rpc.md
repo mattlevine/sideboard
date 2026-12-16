@@ -78,6 +78,14 @@ every `runtime.progress` slice also bumps that guard via
 so the log pane updates during the hold. MCP `wait_for_job` / `wait_for_turn`
 stay 45s for unmigrated harnesses.
 
+Settings methods (no native tool yet; orchestration Claude still uses MCP):
+`settings.get`, `settings.request`, and `guides.check` call
+`settings-control/agent-api.ts`, the same code as the orchestration MCP tools
+`get_settings`, `set_setting`, and `get_setup_guide`. `settings.request` takes
+the caller from `ctx.threadId` and only raises a card. The person's answer
+applies the change ([safety.md](safety.md) "Settings the Lead changes"). When
+Cursor orchestration exposes them as `customTools`, omit those names from its MCP.
+
 A harness hook that cannot reach the socket returns `{ ok: false, error }`
 as the tool result; it never throws into the runner.
 

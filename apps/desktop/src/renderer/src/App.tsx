@@ -83,6 +83,7 @@ import { readWorktreeSort, writeWorktreeSort } from './lib/worktree-sort';
 import { readWorktreeOwnership, writeWorktreeOwnership } from './lib/worktree-ownership';
 import type { AppView } from './lib/app-view';
 import { routeCreateRequest, type CreateRequestMode, type CreateState } from './lib/create-route';
+import { onOpenSettingsRequest } from './lib/settings-link';
 import {
   orderWorktreeChatsForKey,
   writeLastWorktreeChatId,
@@ -337,6 +338,7 @@ export function App() {
     setSettingsInitialProject(project);
     setSettingsOpen(true);
   }, []);
+  useEffect(() => onOpenSettingsRequest((pane) => openSettings(pane)), [openSettings]);
   const settingsPaths = useMemo(() => settingsProjectPaths(threads.map((t) => t.repoPath)), [threads]);
   /** Settings → Advanced → Show cost (when available) (default off). */
   const [showCost, setShowCost] = useState(false);
@@ -517,7 +519,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void window.sideboard.getAppSettings().then((s) => {
+    // Reload when a settings card the person answered changed something (settings:changed).
+    const load = () => void window.sideboard.getAppSettings().then((s) => {
       setShowCost(Boolean(s.advanced?.showCost));
       applyChatTextScale(resolveChatTextScale(s.advanced?.chatTextScale));
       setFollowUpBehavior(s.advanced?.followUpBehavior === 'queue' ? 'queue' : 'steer');
@@ -526,6 +529,8 @@ export function App() {
       );
       setWakeOnGithubEdgesAllowed(Boolean(s.advanced?.wakeOrchestratorOnGithubEdges)); setProjectReviewLabels(projectReviewLabelsFromSettings(s.projects));
     });
+    load();
+    return window.sideboard.onAppSettingsChanged(load);
   }, []);
 
   useEffect(() => {

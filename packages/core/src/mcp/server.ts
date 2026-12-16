@@ -96,6 +96,7 @@ import { classifyTurnFailure } from '../agents/turn-failure-class.js';
 import { registerOrderTools } from './order-tools.js';
 import { registerPeerTools } from './peer-tools.js';
 import { registerMcpServersTool } from './mcp-servers-tool.js';
+import { registerSettingsTools } from './settings-tools.js';
 import { registerAskUserTool, registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
 import {
   attachSideboardCard,
@@ -238,6 +239,10 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
   }
 
   if (!worktreeProfile) {
+  registerSettingsTools(server, () => {
+    const chatId = callerOrchestratorId();
+    return { chatId, title: chatId ? orch.getThread(chatId)?.title : undefined };
+  });
   server.tool(
     'list_projects',
     'One line per registered project: name, path (the repoPath other tools take), origin as host:owner/repo, and project context when set.',
