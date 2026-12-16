@@ -283,13 +283,15 @@ export async function createCloudWorkspace(
   client: CloudClient,
   spec: CloudWorkspaceSpec,
   opts: { timeoutMs?: number; opId?: string } = {},
-): Promise<{ view: string; workspaceId?: string; reason?: string; opId: string }> {
+): Promise<{ view: string; workspaceId?: string; machineId?: string; reason?: string; opId: string }> {
   if (client.restricted) throw new RestrictedError();
   const item = enqueue(client, 'create', spec as unknown as Record<string, unknown>, opts.opId ? { opId: opts.opId } : {});
   try {
     const done = await sendOp(client, item, opts.timeoutMs ?? 120_000);
     const id = typeof done.outcome?.workspaceId === 'string' ? done.outcome.workspaceId : undefined;
-    return { view: done.view, opId: item.op.opId, ...(id ? { workspaceId: id } : {}), ...(done.note ? { reason: done.note } : {}) };
+    // On Sprites the machine id is the Sprite's name: the Mac sets its spend limit (§21.9).
+    const machineId = typeof done.outcome?.machineId === 'string' ? done.outcome.machineId : undefined;
+    return { view: done.view, opId: item.op.opId, ...(id ? { workspaceId: id } : {}), ...(machineId ? { machineId } : {}), ...(done.note ? { reason: done.note } : {}) };
   } catch (err) {
     if (err instanceof QueuedError) return { view: 'queued', reason: err.reason, opId: item.op.opId };
     throw err;

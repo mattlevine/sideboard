@@ -70,6 +70,19 @@ describe('the desktop client role (MacCloudAgent)', () => {
     expect(s.host.locked).toBe(true);
   });
 
+  it('keeps a pushed key listed and revocable after its local copy is deleted (review of #626)', async () => {
+    saveEnvironmentPatch({ GH_TOKEN: canary() });
+    const s = await setup();
+    const candidate = agent!.candidates().find((c) => c.key === 'GH_TOKEN')!;
+    expect((await agent!.approve([candidate.id], [candidate.id])).ok).toBe(true);
+    saveEnvironmentPatch({ GH_TOKEN: null });
+    expect(agent!.candidates().some((c) => c.key === 'GH_TOKEN')).toBe(false);
+    expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, key: 'GH_TOKEN', project: '', version: 1, revoke: null, cloudOnly: true }]);
+    expect(await agent!.revoke(candidate.id, 1)).toBe('revoked-on-host');
+    expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, key: 'GH_TOKEN', revoke: 'revoked-on-host' }]);
+    expect(s.host.state.revoked).toContain(`${candidate.id}@1`);
+  });
+
   it('keeps Approve off when the relay key does not match the exec key (check 1, desktop half)', async () => {
     const s = await setup(generateSigningKeyPair().publicKey);
     const status = agent!.status();

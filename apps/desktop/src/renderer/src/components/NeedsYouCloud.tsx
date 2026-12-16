@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { CloudCandidate, MacCloudStatus } from '@sideboard-ai/core';
 import '../styles/connectors.css';
 import { NeedsYouCloudAsks } from './NeedsYouCloudAsks';
+import { NeedsYouCloudNotices } from './NeedsYouCloudNotices';
 
 /**
  * "Approve your cloud host" above the Needs you inbox
@@ -22,6 +23,7 @@ export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
   return (
     <>
       <NeedsYouCloudAsks asks={status?.asks ?? []} />
+      <NeedsYouCloudNotices notices={status?.notices ?? []} />
       <CloudApproval status={status} />
     </>
   );

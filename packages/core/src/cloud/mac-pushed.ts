@@ -47,6 +47,14 @@ export function recordPushed(refs: SecretRef[], stored: string[], dir: string, o
  * at a time, settled with the host before a version is assigned, and the
  * record of what the host stored, with S2b's cloud-only marks (§2.5).
  */
+/** A pushed item's name and project from its id (`env:<project>:<KEY>`, `mcp:<id>`), for a row whose local copy is gone. */
+export function pushedItemName(id: string): { key: string; project: string } {
+  if (!id.startsWith('env:')) return { key: id, project: '' };
+  const rest = id.slice(4);
+  const at = rest.lastIndexOf(':');
+  return { key: rest.slice(at + 1), project: rest.slice(0, Math.max(at, 0)) };
+}
+
 export class MacPushes {
   private readonly serial = new SerialSync();
   /** Marked cloud-only on the approval sheet (kept with the push record, never with a value). */

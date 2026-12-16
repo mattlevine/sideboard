@@ -15,8 +15,8 @@ export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
 import type { PolicyConfirmation } from './mcp-policy-widen.js';
-import { MacPushes, MacSecretSource, type Pushed } from './mac-pushed.js';
-import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from './client/mcp-asks.js';
+import { MacPushes, MacSecretSource, pushedItemName, type Pushed } from './mac-pushed.js';
+import { answerMcpAsk, McpAskWatcher, openCloudCards, type CloudMcpAsk, type CloudNotice } from './client/mcp-asks.js';
 
 /**
  * The desktop's client role for the cloud host (docs/system/self-hosted-cloud.md
@@ -51,10 +51,10 @@ export type MacCloudStatus = {
   error: string | null;
   /** `sprites`: the Mac's half of Lock on a Sprites stack (cli/sprites-mac.ts), or why it did not finish. */
   lock: (LockResult & { text: string[]; sprites?: string }) | null;
-  /** Open `mcp-write` asks from cloud workspaces, for Needs you (S3). */
+  /** For Needs you: open `mcp-write` asks from cloud workspaces (S3), and the host's notices (budgets, caps). */
   asks: CloudMcpAsk[];
+  notices: CloudNotice[];
 };
-
 
 /** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
 const WATCH_MS = 1000;
@@ -114,7 +114,7 @@ export class MacCloudAgent {
       }),
       error: this.error,
       lock: this.lock,
-      asks: openMcpAsks(c),
+      ...openCloudCards(c),
     };
   }
 
@@ -389,7 +389,7 @@ export class MacCloudAgent {
     if (this.client.hold) return { ok: false, reason: 'Your cloud host is waiting for one of your devices.' };
     const done = await createCloudWorkspace(this.client, spec);
     if (done.view === 'applied' && done.workspaceId) {
-      const note = await limitNewWorkspaces(this.dir, this.mac); // its spend limit before its first turn: the host cannot set one (§21.9)
+      const note = await limitNewWorkspaces(this.dir, this.mac, done.machineId); // its spend limit before its first turn: the host cannot set one (§21.9)
       if (opts.prompt) await workspaceOp(this.client, done.workspaceId, 'send', { chatId: 'main', text: opts.prompt, title: spec.title }); // the first send, through the outbox
       return { ok: true, workspaceId: done.workspaceId, ...(note ? { note } : {}) };
     }
@@ -434,13 +434,13 @@ export class MacCloudAgent {
   /** Secrets this Mac pushed, with the state of any revoke it signed. Names only. */
   cloudSecrets(): { id: string; key: string; project: string; version: number; revoke: RevokeState | null; cloudOnly: boolean }[] {
     const pushed = (readMacCloudState(this.dir).stack?.pushed ?? {}) as Pushed;
-    return this.candidates()
-      .filter((c) => c.id in pushed)
-      .map((c) => {
-        const version = pushed[c.id]!.version;
-        const state = this.revokeState(c.id, version);
-        const signed = this.client?.state.log.some((e) => e.kind === 'revoke-secret' && (e.target as { secret: string }).secret === c.id);
-        return { id: c.id, key: c.key, project: c.project, version, revoke: signed ? state : null, cloudOnly: pushed[c.id]!.cloudOnly === true };
+    const local = new Map(this.candidates().map((c) => [c.id, c]));
+    return Object.keys(pushed)
+      .map((id) => {
+        const { key, project } = local.get(id) ?? pushedItemName(id); // still listed, and revocable, after the local copy is deleted
+        const version = pushed[id]!.version;
+        const signed = this.client?.state.log.some((e) => e.kind === 'revoke-secret' && (e.target as { secret: string }).secret === id);
+        return { id, key, project, version, revoke: signed ? this.revokeState(id, version) : null, cloudOnly: pushed[id]!.cloudOnly === true };
       })
       .concat(connectorSecretRows(this.dir).map((r) => ({ ...r, revoke: null, cloudOnly: true }))); // connector keys, each revocable (§21.23)
   }

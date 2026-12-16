@@ -47,7 +47,7 @@ import { createModalHasDraft } from '../lib/create-modal-draft';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useSpeechDictation } from '../lib/use-speech-dictation';
 import { cloudPreviewOn } from './CloudPreviewSetting';
-import { createInCloud } from '../lib/create-in-cloud';
+import { CLOUD_NO_PLAN, createInCloud } from '../lib/create-in-cloud';
 
 type Mode = 'create' | 'orchestration';
 
@@ -355,7 +355,9 @@ export function CreateModal({
       ? s.agent === 'acp' && s.acpHarness === (options.acpHarness ?? 'gemini')
       : s.agent === options.agent,
   );
-  const agentOk = Boolean(agentStatus?.installed && agentStatus.authenticated);
+  /** Where: Cloud runs the harness on the cloud host, so this Mac's sign-in for it does not gate Create. */
+  const inCloud = where === 'cloud' && cloudAllowed && mode !== 'orchestration';
+  const agentOk = inCloud || Boolean(agentStatus?.installed && agentStatus.authenticated);
 
   async function addWorkspace() {
     setError(null);
@@ -423,9 +425,9 @@ export function CreateModal({
     setError(null);
     setNotice(null);
 
-    if (where === 'cloud' && cloudAllowed && mode !== 'orchestration') {
+    if (inCloud) {
       setBusy(true);
-      const made = await createInCloud({ repoPath, selection, prompt: dictated ?? prompt, agent: options.agent, attachments: attachments.length });
+      const made = await createInCloud({ repoPath, selection, prompt: dictated ?? prompt, agent: options.agent, attachments: attachments.length, planMode: options.planMode });
       setBusy(false);
       // A refusal keeps the draft; only a create that carried it clears it.
       if (!made.ok) return void setError(made.error);
@@ -845,7 +847,7 @@ export function CreateModal({
         <div
           className={`create-body${createDragOver ? ' drag-over' : ''}`}
         >
-          {where === 'cloud' && cloudAllowed && mode !== 'orchestration' && (
+          {inCloud && (
             <div className="composer-plan-banner">
               Cloud (preview): a new workspace on your cloud host from the pushed branch, with this prompt as its first message. Claude or Codex only; attachments, local changes, chats and env stay on this Mac.
             </div>
@@ -858,7 +860,7 @@ export function CreateModal({
           )}
           {options.planMode && (
             <div className="composer-plan-banner">
-              Plan mode stays on until you turn it off (no file edits).
+              {inCloud ? CLOUD_NO_PLAN : 'Plan mode stays on until you turn it off (no file edits).'}
             </div>
           )}
           <ComposerAttachmentChips

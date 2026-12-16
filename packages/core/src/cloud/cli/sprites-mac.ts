@@ -65,18 +65,22 @@ export async function withOrgToken<T>(deps: SpritesMacDeps, config: StackConfig,
 
 /**
  * After a create from this Mac (Where: Cloud, the Lead), set the stack's spend limit on
- * its new workspace at once: the host's tokens cannot (§21.9), so it was otherwise
+ * the new workspace's Sprite at once: the host's tokens cannot (§21.9), so it was otherwise
  * unlimited until the next `cloud status` or `deploy --workspaces`. A phone's create still
- * waits for those. Returns what to tell the person when it did not happen, else null.
+ * waits for those. `sprite` is the created Sprite's name (the create's machine id); the
+ * limit counts only if that Sprite was among those limited. Returns what to tell the
+ * person when it was not, else null.
  */
-export async function limitNewWorkspaces(dir: string, deps: SpritesMacDeps): Promise<string | null> {
+export async function limitNewWorkspaces(dir: string, deps: SpritesMacDeps, sprite: string | undefined): Promise<string | null> {
   const config = readStackConfig(dir);
   if (!config || config.workspaces.provider !== 'sprites' || !config.sprites.org || spritesState(dir).lockedAt) return null;
+  const notSet = (why: string) => `Its spend limit is not set yet (${why.replace(/\.$/, '')}). Run sideboard cloud status to set it.`;
+  if (!sprite) return notSet('your cloud host did not name the new Sprite');
   try {
-    await withOrgToken(deps, config, 'spend limit', (admin) => applySpendLimits(admin, config.name, config.sprites.spendLimitCents));
-    return null;
+    const done = await withOrgToken(deps, config, 'spend limit', (admin) => applySpendLimits(admin, config.name, config.sprites.spendLimitCents));
+    return done.set.includes(sprite) || done.ok.includes(sprite) ? null : notSet(`Sprites did not list ${sprite} yet`);
   } catch (err) {
-    return `Its spend limit is not set yet (${String(err instanceof Error ? err.message : err).replace(/\.$/, '')}). Run sideboard cloud status to set it.`;
+    return notSet(String(err instanceof Error ? err.message : err));
   }
 }
 

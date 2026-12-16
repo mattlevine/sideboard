@@ -26,7 +26,7 @@ Settings → Advanced → **Cloud workspaces (preview)**. It is off by default. 
 
    **Not as project keys.** A project key is stored as `<PROJECT>_ANTHROPIC_API_KEY`, and it reaches the cloud under that name. So it is not turned into a Connector, the clone does not find a prefixed GitHub token, and the harness does not find a prefixed Anthropic key. Per-project keys come later.
 
-   **While an account key is in Settings → Environment, every agent on this Mac gets it too.** A local Claude Code run would bill the cloud key. Step 7 removes the Mac's copies once the cloud has them.
+   **While an account key is in Settings → Environment, every agent on this Mac gets it too.** A local Claude Code run bills the cloud key, and a local agent can read the GitHub token. Step 7 covers the trade-off.
 2. **Build the workspace bundle** from a Sideboard checkout at your release's tag. Releases do not publish it yet:
 
    ```bash
@@ -54,7 +54,9 @@ Settings → Advanced → **Cloud workspaces (preview)**. It is off by default. 
    - The sheet lists your Settings → Environment keys and MCP servers. Everything is off. Check `ANTHROPIC_API_KEY`. It goes to a Sprites Connector, never into a workspace: the workspace gets a placeholder, and Fly's gateway adds the key on the way to Anthropic.
    - Check `GH_TOKEN` and mark it **Cloud-only key**. It goes to the cloud host's vault and is released into each workspace's environment. During the preview, a workspace gets only keys marked cloud-only.
 6. **`deploy` finishes on its own.** After the approval it builds the workspace template from your bundle, mints the stack's Sprites tokens, and gives them to the host. If you approve after it stopped waiting, or approve a new key later, run `sideboard cloud deploy --workspaces` again.
-7. **Take the cloud keys off this Mac.** Once `deploy` has finished, delete `ANTHROPIC_API_KEY` and `GH_TOKEN` from Settings → Environment, so local agents stop getting them. The Connector and the vault copy stay. Revoke them in Settings → Remote → Cloud. To change a key later, put the new value back in Settings → Environment: at the next sync the Connector is updated in place, and the vault gets a new version. Then delete it again.
+7. **Know what stays in sync.** An approved key follows Settings → Environment: when you change its value here, the next sync updates the Connector in place or pushes a new vault version, without asking again.
+   - **Keeping the keys here** means local agents get them too (above).
+   - **Deleting them here** keeps the cloud's copies, still listed under Settings → Remote → Cloud, where Revoke works. But a key with the same name added here later, even a different one, goes to the cloud at the next sync without asking ([#629](https://github.com/mattlevine/sideboard/issues/629)). Delete one only if you won't reuse that name for another key, or revoke the cloud copy first.
 
 `sideboard cloud status` shows health, the code, the relay state and any problem.
 
@@ -62,8 +64,10 @@ Settings → Advanced → **Cloud workspaces (preview)**. It is off by default. 
 
 New workspace → ⋯ → **Where: Cloud**. Pick a **branch** that is pushed to GitHub, write the first message, and Create. The workspace is a fresh clone of that branch on your cloud host. Nothing local goes with it: no uncommitted changes, attachments, chats or env. Claude or Codex only.
 
-- **A pull request starts from its head branch.** The host does not start from a PR itself yet (that is Fork to cloud, later). A PR from a fork cannot start in the cloud, because its branch is not on your repo.
-- **Creating from this Mac sets the workspace's spend limit at once**, before its first turn. That needs your Fly login on this Mac. If it could not, the notice says so: run `sideboard cloud status`. A workspace created from the phone gets its limit at the next `sideboard cloud status` or `deploy --workspaces`.
+- **A pull request starts from its head branch.** The host does not start from a PR itself yet (that is Fork to cloud, later). A PR from a fork is refused, because its branch is on the fork. The same name on your repo, often `main`, is other code.
+- **Plan mode does not run in the cloud yet.** With Plan on, Create says so instead of starting a workspace that would edit files.
+- **This Mac does not need the agent signed in.** The harness runs on the cloud host with the cloud keys.
+- **Creating from this Mac sets the workspace's spend limit at once**, before its first turn. That needs your Fly login on this Mac. It sets the limit on the new workspace's own Sprite and checks that it took. If it could not, the notice says so: run `sideboard cloud status`. A workspace created from the phone gets its limit at the next `sideboard cloud status` or `deploy --workspaces`.
 
 It shows under **Cloud workspaces** in Needs you. Its questions and approvals wait there and on your phone. It stops when idle.
 
@@ -71,7 +75,7 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 
 ## What to expect
 
-- **Cost.** The host is about $2.34 a month. A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget Needs you warns you; at 100% the host stops every running workspace until the month turns. A per-workspace spend limit is set only from the Mac (above).
+- **Cost.** The host is about $2.34 a month. A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget, Needs you shows a notice from your cloud (Dismiss hides it on this Mac). At 100% the host stops every running workspace until the month turns, and Needs you says so. A per-workspace spend limit is set only from the Mac (above).
 - **Egress is an allowlist.** Workspaces reach GitHub, the model APIs and package registries, not the whole internet.
 
 ## What is enforced today

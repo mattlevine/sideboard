@@ -23,14 +23,16 @@ const macDeps = (server: FakeSpritesServer): SpritesMacDeps => ({
   api: (t) => new SpritesHttp(t, server.url),
 });
 
-async function stack() {
+const CREATED = `${STACK}-ws-w-p1aaaaaa-aaaaaaaaaa`;
+
+async function stack(seed = true) {
   const server = await startFakeSprites();
   cleanup.push(() => server.close());
   const dir = mkdtempSync(join(tmpdir(), 'sbsp-limit-'));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   writeStackConfig(defaultStackConfig({ name: STACK, release: '0.9.1', org: 'personal', spritesOrg: ORG }), dir);
   const admin = new SpritesHttp(await mintOrgToken(server.fake.flyLogin, ORG, 'seed', server.url), server.url);
-  await admin.createSprite({ name: `${STACK}-ws-w-p1aaaaaa-aaaaaaaaaa` });
+  if (seed) await admin.createSprite({ name: CREATED });
   await admin.createSprite({ name: 'other-sprite' });
   return { server, dir };
 }
@@ -38,8 +40,8 @@ async function stack() {
 describe('the spend limit on a workspace made from this Mac', () => {
   it('is set at once on the stack’s workspaces, and nowhere else', async () => {
     const { server, dir } = await stack();
-    expect(await limitNewWorkspaces(dir, macDeps(server))).toBeNull();
-    expect(server.fake.sprites.get(`${STACK}-ws-w-p1aaaaaa-aaaaaaaaaa`)!.spendLimitCents).toBe(2000);
+    expect(await limitNewWorkspaces(dir, macDeps(server), CREATED)).toBeNull();
+    expect(server.fake.sprites.get(CREATED)!.spendLimitCents).toBe(2000);
     expect(server.fake.sprites.get('other-sprite')!.spendLimitCents).toBeNull();
     // Its short-lived org token is revoked afterwards.
     expect([...server.fake.tokens.values()].filter((t) => t.description === `sideboard ${STACK} spend limit` && !t.revoked)).toEqual([]);
@@ -48,9 +50,17 @@ describe('the spend limit on a workspace made from this Mac', () => {
   it('says to run cloud status when it cannot, and does nothing on a locked stack', async () => {
     const { server, dir } = await stack();
     const noLogin = { ...macDeps(server), flyLoginToken: async () => { throw new Error('No Fly login on this Mac (fly auth login).'); } };
-    expect(await limitNewWorkspaces(dir, noLogin)).toBe('Its spend limit is not set yet (No Fly login on this Mac (fly auth login)). Run sideboard cloud status to set it.');
+    expect(await limitNewWorkspaces(dir, noLogin, CREATED)).toBe('Its spend limit is not set yet (No Fly login on this Mac (fly auth login)). Run sideboard cloud status to set it.');
     updateMacCloudState((st) => ({ ...st, stack: { sprites: { lockedAt: 1 } } }), dir);
-    expect(await limitNewWorkspaces(dir, macDeps(server))).toBeNull();
-    expect(server.fake.sprites.get(`${STACK}-ws-w-p1aaaaaa-aaaaaaaaaa`)!.spendLimitCents).toBeNull();
+    expect(await limitNewWorkspaces(dir, macDeps(server), CREATED)).toBeNull();
+    expect(server.fake.sprites.get(CREATED)!.spendLimitCents).toBeNull();
+  });
+
+  it('warns when the new Sprite is not among those limited, though the call succeeded', async () => {
+    // An empty listing (Sprites lags, or the name is wrong): nothing was limited, so it is not "set".
+    const { server, dir } = await stack(false);
+    expect(await limitNewWorkspaces(dir, macDeps(server), CREATED)).toBe(`Its spend limit is not set yet (Sprites did not list ${CREATED} yet). Run sideboard cloud status to set it.`);
+    // No name from the host at all.
+    expect(await limitNewWorkspaces(dir, macDeps(server), undefined)).toMatch(/did not name the new Sprite/);
   });
 });
