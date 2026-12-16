@@ -217,6 +217,28 @@ describe('coalesced wake regressions', () => {
     }
   });
 
+  it('2c. a child that reports after Stop does not restart the stopped parent', async () => {
+    asDesktopHost();
+    const parent = lead({ status: 'running' });
+    const child = worker('panel', parent.id);
+    const host = busyHost(parent.id);
+    const tw = turnWakes(host.orch, (id) => id === parent.id);
+    host.orch.stop(parent.id, { clearQueue: false, notifyParent: false }); // the Stop button
+    host.internal.activeTurns.delete(parent.id);
+    host.drains.mockClear();
+    await tw.turn(child.id, 'Finished after the Stop');
+    await tw.closeWindow();
+    await notifyOrchestrator({ child, reason: 'blocked', message: 'Need creds', send: send(host.orch) });
+    host.orch.adoptPersistedQueues(); // what the desktop's store watcher runs
+    await tick(WAKE_STEER_RETRY_MS + 300);
+    const after = readThread(parent.id)!;
+    expect(after.status).toBe('stopped');
+    expect(after.queue).toHaveLength(1); // kept for the person's next message
+    expect(after.queue[0]).toContain('Need creds');
+    expect(host.drains).not.toHaveBeenCalled();
+    expect(host.kill).toHaveBeenCalledTimes(1); // only the Stop itself
+  });
+
   it('3. two chat queues never pass maxConcurrent while a drain awaits', async () => {
     asDesktopHost();
     const orch = new Orchestrator({ maxConcurrent: 1 });

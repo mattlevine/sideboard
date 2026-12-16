@@ -412,19 +412,22 @@ export async function enqueueWake(
       host.activeTurns.has(thread.id) ||
       host.startingTurns.has(thread.id) ||
       current.status === 'running';
+    // The person's Stop parks the parent: the wake waits in its queue for their next message.
+    // A crash stop is not theirs; that wake still runs (`crashStrandedWake`).
+    const parked = !inFlight && current.status === 'stopped' && current.stop?.kind === 'stop';
     const patch: Partial<Thread> = { queue, queueAttachments, queuedWake: wake };
-    if (!inFlight) patch.status = 'queued';
+    if (!inFlight && !parked) patch.status = 'queued';
     const pid = current.agentPid;
     if (typeof pid === 'number' && pid > 0 && !host.pidAlive(pid)) {
       patch.agentPid = null;
     }
     updateThread(thread.id, patch);
     host.emit({ type: 'queue_changed', threadId: thread.id, queue });
-    if (!inFlight) {
+    if (!inFlight && !parked) {
       host.emit({ type: 'status_changed', threadId: thread.id, status: 'queued' });
     }
-    if (interrupt && (inFlight || index > 0)) steerIndex = index;
-    if (thisProcessShouldDrainAgentQueues() && steerIndex === null) {
+    if (interrupt && !parked && (inFlight || index > 0)) steerIndex = index;
+    if (thisProcessShouldDrainAgentQueues() && steerIndex === null && !parked) {
       host.armDrain(thread.id);
     }
     return host.requireThread(thread.id);
