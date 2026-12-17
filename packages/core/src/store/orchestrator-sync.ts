@@ -99,6 +99,17 @@ export function recordTurnSyncEvent(input: {
   }
 }
 
+/** A wait delivered these events (`orchestrator/wait-inbox.ts`): the next digest does not repeat them. Never throws. */
+export function dropSyncEvents(orchestratorId: string, ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  const gone = new Set(ids);
+  try {
+    updateOrchestratorSync(orchestratorId, (s) => ({ ...s, events: s.events.filter((e) => !gone.has(e.id)) }));
+  } catch (err) {
+    console.warn('[sideboard] could not drop delivered events from the orchestrator digest', err);
+  }
+}
+
 /**
  * Cloud workspace facts for the Lead's next digest (self-hosted-cloud.md §17.3,
  * §18.3), each once by its source event id, however often a page is applied.

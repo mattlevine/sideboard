@@ -1,34 +1,19 @@
 import { readThread, updateThread, withThreadLock, findThreadByRef } from '../store/thread-store.js';
-import { readTurnLiveParts } from '../store/turn-live.js';
 import { removeQueuedItem, shiftQueuedItem } from '../composer/consume-attachments.js';
 import { isDismissedAskUserBlock } from '../board/agent-block-view.js';
-import { lastAgentReply } from '../threads/injected-notices.js';
-import type { OrchestratorEvent, Thread, ThreadAttachment } from '../types/thread.js';
-import { observeChild } from './child-turn-wake.js';
-import {
-  askWakeKey,
-  deliveredByDigest,
-  isTurnEndKind,
-  pruneQueuedWake,
-  wakeSteerVerdict,
-  type QueuedWake,
-  type WakeItem,
-} from './queued-wake.js';
-import { orchestratorsAnswerAsks } from '../store/app-settings.js';
-import { isUnclaimedSteerRequest, nextSteerRequest } from './steer-request.js';
+import { isInternalAgentStatusText } from '../agents/message-parts.js';
+import { isInjectedNoticeText } from '../threads/injected-notices.js';
+import type { MessagePart, OrchestratorEvent, Thread, ThreadAttachment } from '../types/thread.js';
+import { observeChild, readChildSince } from './child-turn-wake.js';
+import { askWakeKey, deliveredByDigest, isTurnEndKind, pruneQueuedWake, type QueuedWake } from './queued-wake.js';
+import { isUnclaimedSteerRequest } from './steer-request.js';
 
 /**
- * The orchestrator's side of a parent's queued wake (`queued-wake.ts`): when
- * to interrupt for it, and what to drop when it starts or when a digest
- * already delivered it. Desktop host only (the process that drains queues).
- *
- * A deferred interrupt is bound to one wake (`SteerRequest.wakeId`): it only
- * ever steers that wake while it is still the front queue item, and Stop,
- * removing or editing the wake, or the wake starting, cancels it.
+ * The orchestrator's side of a parent's queued wake (`queued-wake.ts`): what
+ * to drop when it starts, when a wait takes it (`wait-inbox.ts`), or when a
+ * digest already delivered it. A wake never interrupts a running turn.
+ * Desktop host only for draining; pruning is shared with the wait.
  */
-
-/** How often a deferred wake steer re-checks the parent's turn for a safe point. */
-export const WAKE_STEER_RETRY_MS = 1_000;
 
 type Emit = (event: OrchestratorEvent) => void;
 const resolveRef = (ref: string) => findThreadByRef(ref)?.id ?? null;
@@ -42,107 +27,36 @@ export function frontWake(thread: Thread | null | undefined, wakeId?: string): Q
 }
 
 /**
- * Whether `finishSteer` should interrupt. Acting on a persisted request
- * (`fromRequest`: reconcile, a deferred retry), one bound to a wake that is no
- * longer the front item has `lapsed`: claim it and do nothing (it must not
- * stop a turn for whatever is at the front now). A direct steer (the person
- * promoting an item) is never lapsed. A steer whose front
- * item is the queued wake waits for a safe point in the running turn
- * (`wakeSteerVerdict`). Any other steer (the person, send_to_peer, ask_git) is `now`.
+ * Whether `finishSteer` should interrupt. A request from an older build bound
+ * to a wake (`SteerRequest.wakeId`) that is no longer the front item has
+ * `lapsed`: claim it and do nothing. When the front item is the queued wake
+ * and a turn is in flight, never interrupt (`after-turn`): child news reaches
+ * a running parent through its wait (`wait-inbox.ts`) or runs after the turn.
+ * Any other steer (the person, send_to_peer, ask_git) is `now`.
  */
 export function wakeSteerGate(
   threadId: string,
   inFlight: boolean,
   fromRequest: boolean,
-): 'now' | 'wait' | 'after-turn' | 'lapsed' {
+): 'now' | 'after-turn' | 'lapsed' {
   const thread = readThread(threadId);
   const req = thread?.steerRequest;
   if (fromRequest && thread && req?.wakeId && isUnclaimedSteerRequest(req) && !frontWake(thread, req.wakeId)) return 'lapsed';
-  const wake = frontWake(thread);
-  if (!wake || !inFlight) return 'now';
-  // Judge only what still justifies stopping the turn now: a question that was
-  // answered, replaced, or became forPerson while the steer waited no longer does.
-  return wakeSteerVerdict(readTurnLiveParts(threadId), urgentNow(wake), resolveRef);
+  return frontWake(thread) && inFlight ? 'after-turn' : 'now';
 }
 
-/**
- * Whether an item that asked to interrupt still should, checked right before
- * the stop: a question must still be pending on the child and still be one an
- * orchestrator may answer (Settings allows it, no question is forPerson).
- * Blocked children and halts stay urgent.
- */
-export function stillUrgent(childId: string, item: WakeItem): boolean {
-  if (!item.interrupt) return false;
-  if (item.kind !== 'input-required') return true;
-  const child = readThread(childId);
-  if (!item.askKey || !askStillPending(child, item.askKey)) return false;
-  if (child?.agentBlock?.questions?.some((q) => q.forPerson)) return false;
-  try {
-    return orchestratorsAnswerAsks();
-  } catch {
-    return false;
-  }
-}
-
-/** The wake with the interrupt flag kept only on items that are still urgent. */
-function urgentNow(wake: QueuedWake): QueuedWake {
-  return {
-    ...wake,
-    children: wake.children.map((c) => ({
-      ...c,
-      items: c.items.map((i) => (i.interrupt && !stillUrgent(c.childId, i) ? { ...i, interrupt: undefined } : i)),
-    })),
-  };
-}
-
-/** Deferred wake steers: one retry timer per parent, bound to one wake. */
-export class WakeSteerRetry {
-  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
-
-  /**
-   * Keep an unclaimed steer request bound to the front wake (a restart or
-   * reconcile retries too) and re-check soon, while the turn is still in flight here.
-   */
-  hold(threadId: string, opts: { inFlight: () => boolean; steer: () => void }): void {
-    const pending = readThread(threadId);
-    const wake = frontWake(pending);
-    if (!pending || !wake) return;
-    const req = nextSteerRequest(pending.steerRequest, wake.id);
-    if (req !== pending.steerRequest) updateThread(threadId, { steerRequest: req });
-    if (this.timers.has(threadId)) return;
-    const timer = setTimeout(() => {
-      this.timers.delete(threadId);
-      const thread = readThread(threadId);
-      const live = thread?.steerRequest;
-      // The wake started, was edited or removed, or Stop canceled this request.
-      if (!thread || !live?.wakeId || !isUnclaimedSteerRequest(live) || !frontWake(thread, live.wakeId)) return;
-      // The turn ended first: the wake runs as the next turn, no interrupt.
-      if (!opts.inFlight()) return;
-      opts.steer();
-    }, WAKE_STEER_RETRY_MS);
-    timer.unref?.();
-    this.timers.set(threadId, timer);
-  }
-
-  clear(threadId: string): void {
-    const timer = this.timers.get(threadId);
-    if (timer) clearTimeout(timer);
-    this.timers.delete(threadId);
-  }
-
-  /** Stop, or the wake left the queue: drop the timer and claim a request bound to a wake. */
-  cancel(threadId: string): void {
-    this.clear(threadId);
-    const thread = readThread(threadId);
-    if (thread?.steerRequest?.wakeId && isUnclaimedSteerRequest(thread.steerRequest)) {
-      updateThread(threadId, { steerRequest: claimed(thread) });
-    }
+/** Stop: claim an older build's interrupt still bound to a queued wake, so a restart does not act on it. */
+export function dropWakeSteer(threadId: string): void {
+  const thread = readThread(threadId);
+  if (thread?.steerRequest?.wakeId && isUnclaimedSteerRequest(thread.steerRequest)) {
+    updateThread(threadId, { steerRequest: claimed(thread) });
   }
 }
 
 /**
- * Patch for a queue change that touches item `index` (edit, remove): when it
- * is the queued wake, let go of the record and of an interrupt bound to it.
+ * Patch for a queue change that touches item `index` (edit, remove, take):
+ * when it is the queued wake, let go of the record and of an older build's
+ * interrupt bound to it.
  */
 export function wakeQueueEditPatch(thread: Thread, index: number): Partial<Thread> {
   const wake = thread.queuedWake;
@@ -159,22 +73,45 @@ export function askStillPending(child: Thread | null | undefined, askKey: string
   return askWakeKey(child.id, block) === askKey;
 }
 
+/** The parent's last `n` real turns' tool parts, oldest first (one reply per turn). */
+export function recentTurnParts(thread: Thread, n = 2): MessagePart[] {
+  const turns: MessagePart[][] = [];
+  for (let i = thread.messages.length - 1; i >= 0 && turns.length < n; i--) {
+    const m = thread.messages[i]!;
+    if (m.role !== 'agent' || m.origin === 'continue' || isInjectedNoticeText(m.text) || isInternalAgentStatusText(m.text)) continue;
+    turns.unshift(m.parts ?? []);
+  }
+  return turns.flat();
+}
+
 /**
- * The parent is about to run its queued wake: drop items it already has — a
- * turn end its last turn read with wait_for_turn / get_turn_result, or a
- * question the person has since answered. A question still pending stays,
- * even while the child is mid-turn. Null when nothing is left.
+ * Drop the items the parent already has: news its current turn (`live`, while
+ * it runs) or its previous turn read with wait_for_turn / get_turn_result on
+ * that child after the event (a turn end it saw finished, or a block or
+ * question it saw), or a question the person has since answered. A wait still
+ * in flight on that child gets its turn end there. Null when nothing is left.
  */
-export function pruneWakeAtStart(thread: Thread, wake: QueuedWake): QueuedWake | null {
-  const parts = lastAgentReply(thread.messages)?.parts;
+export function pruneSeenWake(thread: Thread, wake: QueuedWake, live: readonly MessagePart[] = []): QueuedWake | null {
+  const done = recentTurnParts(thread);
+  const parts = [...done, ...live];
   return pruneQueuedWake(wake, (c, item) => {
+    const at = Date.parse(item.at);
+    const since = Number.isFinite(at) ? at : 0;
     if (isTurnEndKind(item.kind)) {
-      const ended = Date.parse(item.at);
-      return observeChild(parts, c.childId, Number.isFinite(ended) ? ended : 0, resolveRef, { canceled: item.kind === 'canceled' }) === 'seen';
+      const opts = { canceled: item.kind === 'canceled' };
+      // The newest watch on that child decides: a live one (in flight counts), else the last turns'.
+      const now = observeChild(live, c.childId, since, resolveRef, opts);
+      if (now === 'seen' || now === 'in-flight') return true;
+      return now === null && observeChild(done, c.childId, since, resolveRef, opts) === 'seen';
     }
-    if (item.kind === 'input-required' && item.askKey) return !askStillPending(readThread(c.childId), item.askKey);
-    return false;
+    if (item.kind === 'input-required' && item.askKey && !askStillPending(readThread(c.childId), item.askKey)) return true;
+    return readChildSince(parts, c.childId, since, resolveRef);
   });
+}
+
+/** The parent is about to run its queued wake: what is left after `pruneSeenWake`. */
+export function pruneWakeAtStart(thread: Thread, wake: QueuedWake): QueuedWake | null {
+  return pruneSeenWake(thread, wake);
 }
 
 /** A turn starting now delivered a digest: the queued wake drops exactly the events and questions it carried. */

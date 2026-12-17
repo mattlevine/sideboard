@@ -83,8 +83,8 @@ export function forgetChildHalt(childId: string): void {
 /**
  * Wake the chat's report target (`reportTargetOf`: a Review chat's requester,
  * else the nearest orchestration ancestor) so it notices a child that stopped/errored.
- * `send` should honor the user's follow-up setting (steer interrupts; queue
- * waits).
+ * `send` folds it into the parent's queued wake (`ChildTurnWakes.childHalted`):
+ * it never interrupts, whatever the follow-up setting says.
  */
 export function notifyParentOfChildHalt(
   child: Thread,

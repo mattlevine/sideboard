@@ -302,8 +302,9 @@ import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
 import { peekOrchestratorTurnInbox } from './sync-digest.js';
 import { createChildTurnWakes } from './child-turn-wake.js';
+import { takeWaitEvents, type WaitEvent } from './wait-inbox.js';
 import type { WakeNotice } from './queued-wake.js';
-import { crashStrandedWake, pruneWakeForDigest, takeQueuedPrompt, wakeQueueEditPatch, wakeSteerGate, WakeSteerRetry } from './wake-drain.js';
+import { crashStrandedWake, dropWakeSteer, pruneWakeForDigest, takeQueuedPrompt, wakeQueueEditPatch, wakeSteerGate } from './wake-drain.js';
 import { armSchedules } from './schedule-runner.js'; import { armChatFollowUps } from './chat-follow-up-runner.js';
 import {
   coordinatorSystemPrompt,
@@ -395,7 +396,6 @@ export class Orchestrator {
    * queue). Cleared when the user sends or promotes a queued message again.
    */
   private readonly haltDrain = new Set<string>();
-  private readonly wakeSteerRetry = new WakeSteerRetry();
   /** Coalesced wakes when an owned chat's turn ends (`child-turn-wake.ts`). */
   private readonly childWakes = createChildTurnWakes(this, (id) => this.activeTurns.has(id) || this.startingTurns.has(id));
   /** WIP snapshot SHA at the start of the latest agent turn (per thread). */
@@ -1144,16 +1144,17 @@ export class Orchestrator {
     return thread;
   }
 
-  /** `wake`: child → parent notices, folded into the parent's one queued wake (`queued-wake.ts`) instead of queueing `prompt`. */
+  /**
+   * `wake`: child → parent notices, folded into the parent's one queued wake
+   * (`queued-wake.ts`) instead of queueing `prompt`. A wake never interrupts,
+   * whatever `followUp` says.
+   */
   async send(
     threadRef: string,
     prompt: string,
     opts?: { followUp?: SendFollowUp; attachments?: Thread['attachments']; wake?: readonly WakeNotice[] },
   ): Promise<Thread> {
-    if (opts?.wake?.length) {
-      const sent = await enqueueWake(this.sendHost(), threadRef, opts.wake, { followUp: opts.followUp === 'steer' ? 'steer' : 'queue' });
-      return sent.steerIndex !== null ? this.sendQueuedMessageNow(sent.thread.id, sent.steerIndex, sent.thread.queuedWake?.id) : sent.thread;
-    }
+    if (opts?.wake?.length) return enqueueWake(this.sendHost(), threadRef, opts.wake);
     const sent = await enqueueThreadSend(this.sendHost(), threadRef, prompt, opts);
     if (sent.shouldSteer && sent.thread.queue.length > 0) {
       return this.sendQueuedMessageNow(sent.thread.id, sent.thread.queue.length - 1);
@@ -1222,7 +1223,7 @@ export class Orchestrator {
   }
 
   /** Promote a queued prompt to run next, interrupting the in-flight turn. */
-  async sendQueuedMessageNow(threadRef: string, index: number, wakeId?: string /* that queued wake: a handoff binds to it */): Promise<Thread> {
+  async sendQueuedMessageNow(threadRef: string, index: number): Promise<Thread> {
     const thread = this.requireThread(threadRef);
     const handoff = !thisProcessShouldDrainAgentQueues();
     const promoted = await withThreadLock(thread.id, async () => {
@@ -1232,7 +1233,7 @@ export class Orchestrator {
       this.haltDrain.delete(thread.id);
       updateThread(thread.id, {
         ...next,
-        ...(handoff ? { steerRequest: nextSteerRequest(current.steerRequest, wakeId) } : {}),
+        ...(handoff ? { steerRequest: nextSteerRequest(current.steerRequest) } : {}),
       });
       this.emit({ type: 'queue_changed', threadId: thread.id, queue: next.queue });
       return true;
@@ -1243,12 +1244,11 @@ export class Orchestrator {
 
   /** Desktop host: interrupt the live turn and start the front-of-queue prompt. */
   private finishSteer(threadId: string, notifyParent = true, fromRequest = false /* a persisted steerRequest, not a direct steer */): Thread {
-    // A queued wake interrupts only at a safe point (`wake-drain.ts`); `after-turn`: the turn already watches that child.
+    // A queued wake at the front never interrupts the turn (`wake-drain.ts`): it runs after it.
     const inFlight = () => this.activeTurns.has(threadId) || this.startingTurns.has(threadId);
     const verdict = wakeSteerGate(threadId, inFlight(), fromRequest);
-    if (verdict === 'wait') return this.wakeSteerRetry.hold(threadId, { inFlight, steer: () => this.finishSteer(threadId, true, true) }), this.requireThread(threadId);
-    if (verdict === 'lapsed') return this.wakeSteerRetry.cancel(threadId), this.requireThread(threadId);
-    this.wakeSteerRetry.clear(threadId), claimSteerRequest(threadId);
+    claimSteerRequest(threadId);
+    if (verdict === 'lapsed') return this.requireThread(threadId);
     if (verdict === 'after-turn') return this.armDrain(threadId), this.requireThread(threadId);
     this.haltDrain.delete(threadId);
     const pid = this.requireThread(threadId).agentPid;
@@ -2066,7 +2066,8 @@ export class Orchestrator {
         if (exitCode === 0) {
           this.crashContinued.delete(threadId);
           this.maybeEnqueueJobContinue(threadId, chatText, parts);
-          settleChildReportAfterTurn(readThread(threadId), chatText, (id, prompt) => this.send(id, prompt));
+          // A child → parent notice: queue, never steer (the parent is idle here anyway).
+          settleChildReportAfterTurn(readThread(threadId), chatText, (id, prompt) => this.send(id, prompt, { followUp: 'queue' }));
         } else {
           const blob = [chatText, detail].filter(Boolean).join('\n');
           const failedOver = await isolateQuotaFailover(() =>
@@ -2166,7 +2167,7 @@ export class Orchestrator {
     // Only sticky-mark when a turn is in flight — otherwise a later send/runTurn
     // would inherit a stale stop and treat a normal finish as intentional stop.
     if (inFlight) this.stoppedTurns.add(thread.id);
-    if (!continueQueue) this.wakeSteerRetry.cancel(thread.id); // Stop cancels an interrupt deferred for the queued wake
+    if (!continueQueue) dropWakeSteer(thread.id); // Stop cancels an older build's interrupt bound to the queued wake
     if (clearQueue && thread.queue.length > 0) {
       this.haltDrain.delete(thread.id);
       updateThread(thread.id, { queue: [], queueAttachments: [], queuedWake: null });
@@ -2902,13 +2903,14 @@ export class Orchestrator {
     return created;
   }
 
+  /** `until`: also return (with the chat as it is) once this holds, e.g. the caller has news to take (`wait-inbox.ts`). */
   async waitForTurn(
     threadRef: string,
     timeoutMs = 600_000,
-    opts?: { resolveIfStillRunning?: boolean },
+    opts?: { resolveIfStillRunning?: boolean; until?: () => boolean },
   ): Promise<Thread> {
     const thread = this.healStaleReportedActivity(this.requireThread(threadRef));
-    if (!this.threadLooksLive(thread)) {
+    if (!this.threadLooksLive(thread) || opts?.until?.()) {
       return thread;
     }
     const start = Date.now();
@@ -2952,7 +2954,7 @@ export class Orchestrator {
           return;
         }
         const current = this.healStaleReportedActivity(raw);
-        if (!this.threadLooksLive(current)) {
+        if (!this.threadLooksLive(current) || opts?.until?.()) {
           finish(() => resolve(current));
           return;
         }
@@ -2966,6 +2968,11 @@ export class Orchestrator {
       };
       timer = setInterval(() => { try { tick(); } catch (err) { finish(() => reject(err)); } }, 200);
     });
+  }
+
+  /** A wait in `callerId`'s turn takes its queued wake as events (`wait-inbox.ts`). */
+  takeWaitEvents(callerId: string | null | undefined, opts: { waitingOn?: string } = {}): Promise<WaitEvent[]> {
+    return takeWaitEvents(callerId, { ...opts, emit: (e) => this.emit(e) });
   }
 
   getThreadUsage(threadRef: string): {

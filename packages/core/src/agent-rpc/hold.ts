@@ -54,9 +54,15 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
       return last;
     }
     last = result;
-    if (!last.stillRunning) return last;
+    // News for the caller (`wait-inbox.ts`) ends the hold too.
+    if (!last.stillRunning || hasEvents(last)) return last;
     opts.onProgress(last);
   }
+}
+
+function hasEvents(result: unknown): boolean {
+  const events = (result as { events?: unknown } | null)?.events;
+  return Array.isArray(events) && events.length > 0;
 }
 
 function deltaOf(result: unknown): string | undefined {

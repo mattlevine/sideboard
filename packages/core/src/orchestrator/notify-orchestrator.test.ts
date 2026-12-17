@@ -66,7 +66,7 @@ describe('notify_orchestrator', () => {
     return { parent, child };
   }
 
-  it('steers the orchestration parent on blocked so a long coordinator turn reads it', async () => {
+  it('queues blocked for the orchestration parent: it never interrupts (a wait takes it)', async () => {
     const { parent, child } = orchParent();
     const sends: Array<{ id: string; prompt: string; opts: { followUp: 'queue' | 'steer'; wake?: unknown[] } }> =
       [];
@@ -81,8 +81,8 @@ describe('notify_orchestrator', () => {
     expect(result).toEqual({ ok: true, parentThreadId: parent.id });
     expect(sends).toHaveLength(1);
     expect(sends[0]!.id).toBe(parent.id);
-    expect(sends[0]!.opts).toMatchObject({ followUp: 'steer', wake: [{ childId: child.id, kind: 'blocked', text: 'Waiting on VPN.' }] });
-    expect(sends[0]!.prompt).toContain('continue that work');
+    expect(sends[0]!.opts).toMatchObject({ followUp: 'queue', wake: [{ childId: child.id, kind: 'blocked', text: 'Waiting on VPN.' }] });
+    expect(sends[0]!.prompt).not.toContain('stopped your previous turn');
     expect(sends[0]!.prompt).toContain('sideboard://chat/');
     expect(sends[0]!.prompt).toContain('is blocked');
     expect(sends[0]!.prompt).toContain('Waiting on VPN.');

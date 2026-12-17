@@ -3,6 +3,7 @@ import { needsCoordinatorAction, type TaskState } from '../orchestrator/task-sta
 import type { AgentBlockSource } from '../types/agent-block.js';
 import type { TokenUsage } from '../types/thread.js';
 import { waitingChildNext } from '../orchestrator/notify-orchestrator.js';
+import type { WaitEvent } from '../orchestrator/wait-inbox.js';
 
 /**
  * MCP clients (Cursor, Claude Code) often kill a tool call around 60s.
@@ -138,6 +139,13 @@ export type WaitForTurnToolResult = {
   failureClass?: TurnFailureClass | null;
   hint: string | undefined;
   incomplete: boolean;
+  /**
+   * News from other chats the caller owns that arrived during the wait
+   * (`wait-inbox.ts`). A wait returns early for it; it is delivered here and
+   * starts no turn. Omitted when there is none.
+   */
+  events?: WaitEvent[];
+  eventsHint?: string;
 };
 
 export function waitForTurnToolResult(input: {

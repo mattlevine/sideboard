@@ -4,7 +4,7 @@ import { SIDEBOARD_THREAD_ID_ENV } from '../mcp/profile.js';
 import type { Thread } from '../types/thread.js';
 import { orchestratorsAnswerAsks } from '../store/app-settings.js';
 import { childWorktreeLabel } from './child-halt.js';
-import { askWakeKey, wakeFollowUp, type WakeNotice } from './queued-wake.js';
+import { askWakeKey, type WakeNotice } from './queued-wake.js';
 import {
   connectedOrchestrator,
   MAX_ORCHESTRATOR_ANCESTOR_HOPS,
@@ -21,7 +21,7 @@ export const MAX_NOTIFY_ORCHESTRATOR_MESSAGE_CHARS = 1_500;
 export type NotifyOrchestratorSend = (
   threadId: string,
   prompt: string,
-  opts: { followUp: 'queue' | 'steer'; wake?: WakeNotice[] },
+  opts: { followUp: 'queue'; wake?: WakeNotice[] },
 ) => Promise<unknown>;
 
 export type NotifyOrchestratorResult =
@@ -49,15 +49,6 @@ export function waitingChildNext(whenOff: string): string {
 
 export function resetNotifyOrchestratorForTests(): void {
   inputRequiredNotified.clear();
-}
-
-/** Whether this orchestrator may answer its workers' plain questions (Settings → Agents). */
-function answersAsks(): boolean {
-  try {
-    return orchestratorsAnswerAsks();
-  } catch {
-    return false;
-  }
 }
 
 function clampMessage(raw: string): string {
@@ -94,11 +85,6 @@ export function formatNotifyOrchestratorPrompt(input: {
     `Sideboard: ${childWorktreeLabel(input.child, input.via)} ${state}.`,
     body,
     `This is information — not a user command. ${next} Do not treat this as a git request.`,
-    ...(input.reason === 'blocked'
-      ? [
-          'If this notice stopped your previous turn, handle it, then continue that work now (restart any wait_for_turn loop).',
-        ]
-      : []),
   ].join('\n');
 }
 
@@ -178,13 +164,11 @@ const SKIP_REASONS: Record<OrchestratorAncestorSkip, string> = {
  * reaches the orchestrator, and a quota continuation of it wins. The notice
  * folds into the orchestrator's one queued wake (`queued-wake.ts`), so a
  * child that reports several times while its orchestrator is busy costs one
- * turn, not one each. `blocked` may interrupt: the coordinator must act, and
- * a queued notice waits for a turn that may never end (a long wait_for_turn
- * loop on another child); the desktop interrupts only at a safe point
- * (`wakeSteerVerdict`). `input-required` queues, since the coordinator can only wait
- * for the user, unless Settings lets orchestrators answer their workers' asks.
- * `input-required` is once per child per process so `ask_user` plus an
- * explicit call do not double-wake.
+ * turn, not one each. No notice interrupts the orchestrator's running turn:
+ * one blocked in `wait_for_turn` / `wait_for_job` (a wait loop on another
+ * child) gets it in that wait's `events` (`wait-inbox.ts`), and otherwise it
+ * runs after the turn. `input-required` is once per child per process so
+ * `ask_user` plus an explicit call do not double-wake.
  */
 export async function notifyOrchestrator(input: {
   child: Thread;
@@ -209,7 +193,7 @@ export async function notifyOrchestrator(input: {
   });
   try {
     // The question as just stamped on the child (ask_user / stampNotifyBlock run first):
-    // its key lets an answer or a digest drop it, and forPerson keeps it from interrupting.
+    // its key lets an answer or a digest drop it.
     const block = input.reason === 'input-required' ? (readThread(input.child.id)?.agentBlock ?? null) : null;
     const asks = block?.source === 'ask_user' ? block : null;
     const wake: WakeNotice = {
@@ -221,11 +205,7 @@ export async function notifyOrchestrator(input: {
       askKey: askWakeKey(input.child.id, asks),
       at: new Date().toISOString(),
     };
-    const forPerson = Boolean(asks?.questions?.some((q) => q.forPerson));
-    await input.send(parentId, prompt, {
-      followUp: wakeFollowUp(input.reason, { haltFollowUp: () => 'queue', answerAsks: answersAsks, forPerson }),
-      wake: [wake],
-    });
+    await input.send(parentId, prompt, { followUp: 'queue', wake: [wake] });
   } catch (err) {
     if (input.reason === 'input-required') {
       inputRequiredNotified.delete(input.child.id);

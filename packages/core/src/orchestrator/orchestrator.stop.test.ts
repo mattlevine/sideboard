@@ -1,3 +1,4 @@
+import { updateAdvancedSettings } from '../store/app-settings.js';
 import { noteTurnLiveEvent } from '../store/turn-live.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
@@ -231,7 +232,7 @@ describe('Orchestrator.stop force-stop', () => {
     expect(String(send.mock.calls[0]?.[1])).toContain('stopped before finishing');
   });
 
-  it('steers the Sideboard child-halt notice on the parent when follow-up is steer', async () => {
+  it('queues the Sideboard child-halt notice on the parent without interrupting it, even when follow-up is steer', async () => {
     writeFileSync(join(dataDir, 'desktop-host.pid'), `${process.pid}\n`);
     const { parent, child } = seedOrchChild();
     const orch = new Orchestrator();
@@ -264,17 +265,18 @@ describe('Orchestrator.stop force-stop', () => {
     runningParent.status = 'running';
     runningParent.queue = ['later'];
     writeThread(runningParent);
-    // The parent's turn has replied, so interrupting it is safe (`wakeSteerVerdict`).
+    // The parent's turn has replied: an interrupt used to be safe here. A child notice no longer interrupts.
     noteTurnLiveEvent(parent.id, { type: 'stdout', data: 'Checking the fleet.' });
+    updateAdvancedSettings({ followUpBehavior: 'steer' });
 
     orch.stop(child.id);
     await vi.waitFor(() => {
-      expect(parentKill).toHaveBeenCalledOnce();
+      expect(readThread(parent.id)!.queue.some((q) => q.includes('stopped before finishing'))).toBe(true);
     });
     const after = readThread(parent.id)!;
-    expect(after.queue[0]).toMatch(/^Sideboard:/);
-    expect(after.queue[0]).toContain('stopped before finishing');
-    expect(after.queue).toContain('later');
+    expect(parentKill).not.toHaveBeenCalled();
+    // Behind the parent's own queued message, not promoted ahead of it.
+    expect(after.queue).toEqual(['later', expect.stringMatching(/^Sideboard:/)]);
     expect(drainQueue).toHaveBeenCalledWith(parent.id);
   });
 

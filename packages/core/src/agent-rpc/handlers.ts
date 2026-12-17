@@ -13,6 +13,7 @@ import {
 import { macosComputerUseRunner, performComputerUse } from '../computer-use/computer-use.js';
 import { computerUseEnabled } from '../store/app-settings.js';
 import { stampPresentedDecision } from '../orchestrator/agent-block.js';
+import { waitEventFields, waitInboxReady } from '../orchestrator/wait-inbox.js';
 import { resolveFileRefContent } from '../util/file-ref-node.js';
 import { handlePermissionAsk } from './permission-handler.js';
 import { createWorkspaceInCloud } from '../cloud/cloud-create.js';
@@ -164,8 +165,15 @@ export async function handlePresentArtifact(
 export type JobWaitFn = (
   cwd: string,
   id: string,
-  opts?: { timeoutMs?: number },
+  opts?: { timeoutMs?: number; until?: () => boolean },
 ) => Promise<WaitForJobResult>;
+
+/** The caller's queued wake as wait events (`wait-inbox.ts`), on the desktop's orchestrator so the queue change is emitted. */
+async function takeCallerEvents(callerId: string | null | undefined, waitingOn?: string) {
+  if (!waitInboxReady(callerId)) return {};
+  const { getOrchestrator } = await import('../orchestrator/orchestrator.js');
+  return waitEventFields(await getOrchestrator().takeWaitEvents(callerId, { waitingOn }));
+}
 
 /** Test seam: a shorter hold than `AGENT_RPC_JOB_HOLD_MAX_MS`. */
 type HoldOptions = { holdMs?: number };
@@ -186,7 +194,10 @@ export async function handleJobWait(
   const last = await holdUntilDone({
     holdMs: opts.holdMs ?? AGENT_RPC_JOB_HOLD_MAX_MS,
     sliceMs: AGENT_RPC_JOB_SLICE_MS,
-    slice: (timeoutMs) => waitFn(cwd, id, { timeoutMs }),
+    slice: async (timeoutMs) => {
+      const result = await waitFn(cwd, id, { timeoutMs, until: () => waitInboxReady(ctx.threadId) });
+      return { ...result, ...(await takeCallerEvents(ctx.threadId)) };
+    },
     onProgress: (result) => ctx.notify('runtime.progress', result),
     onLate: (pending) => lateJobDeltas.keep(key, pending),
   });
@@ -204,22 +215,27 @@ export async function handleJobStop(
   return stopDetachedJob(jobCwd(rec), id, reason ? { reason } : undefined);
 }
 
+/** `callerId`: the chat whose turn waits; its children's news returns the wait early as `events`. */
 export type TurnWaitFn = (
   ref: string,
   timeoutMs: number,
+  callerId?: string | null,
 ) => Promise<WaitForTurnToolResult>;
 
 async function defaultTurnWait(
   ref: string,
   timeoutMs: number,
+  callerId?: string | null,
 ): Promise<WaitForTurnToolResult> {
   const { getOrchestrator } = await import('../orchestrator/orchestrator.js');
   const orch = getOrchestrator();
   const thread = await orch.waitForTurn(ref, timeoutMs, {
     resolveIfStillRunning: true,
+    until: () => waitInboxReady(callerId),
   });
+  const events = await takeCallerEvents(callerId, thread.id);
   const result = orch.getTurnResult(thread.id);
-  return waitForTurnToolResult({
+  return { ...waitForTurnToolResult({
     id: thread.id,
     status: result.status,
     taskState: result.taskState,
@@ -231,7 +247,7 @@ async function defaultTurnWait(
     usage: result.usage,
     blockedReason: result.blockedReason,
     blockedSource: result.blockedSource,
-  });
+  }), ...events };
 }
 
 export async function handleTurnWait(
@@ -253,7 +269,7 @@ export async function handleTurnWait(
   const last = await holdUntilDone({
     holdMs,
     sliceMs: AGENT_RPC_JOB_SLICE_MS,
-    slice: (timeoutMs) => waitFn(ref, timeoutMs),
+    slice: (timeoutMs) => waitFn(ref, timeoutMs, ctx.threadId ?? null),
     onProgress: (result) => ctx.notify('runtime.progress', result),
   });
   return last ?? holdElapsedTurnResult(ref);

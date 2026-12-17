@@ -13,7 +13,10 @@ import { ChildTurnWakes } from './child-turn-wake.js';
 import { notifyOrchestrator, resetNotifyOrchestratorForTests } from './notify-orchestrator.js';
 import { Orchestrator } from './orchestrator.js';
 import { peekOrchestratorTurnInbox } from './sync-digest.js';
-import { pruneWakeForDigest, WAKE_STEER_RETRY_MS } from './wake-drain.js';
+import { pruneWakeForDigest } from './wake-drain.js';
+
+/** Longer than the old deferred-interrupt retry (1s): a child notice that still interrupted would have by now. */
+const AFTER_OLD_RETRY_MS = 1_500;
 
 /**
  * Regressions from the review of the coalesced wake (#612), each through the
@@ -120,7 +123,6 @@ describe('coalesced wake regressions', () => {
       turnInFlight: () => false,
       liveParts: () => [],
       send: (id, prompt, opts) => orch.send(id, prompt, opts),
-      haltFollowUp: () => 'steer',
       recordTurn: recordTurnSyncEvent,
       setTimer: (fn) => (timers.push(fn), fn),
       clearTimer: () => undefined,
@@ -171,7 +173,7 @@ describe('coalesced wake regressions', () => {
     expect(host.prompts).toHaveLength(1);
   });
 
-  describe('2. a deferred interrupt is bound to its wake', () => {
+  describe('2. a child notice never interrupts the parent (was: a deferred interrupt bound to its wake)', () => {
     afterEach(() => clearTurnLive(parentIdForLive));
     let parentIdForLive = '';
 
@@ -183,14 +185,33 @@ describe('coalesced wake regressions', () => {
       const host = busyHost(parent.id);
       noteTurnLiveEvent(parent.id, { type: 'tool_use', id: 'push', name: 'Bash', input: { command: 'git push' } });
       await notifyOrchestrator({ child, reason: 'blocked', message: 'Need creds', send: send(host.orch) });
-      expect(readThread(parent.id)!.steerRequest?.wakeId).toBe(readThread(parent.id)!.queuedWake?.id);
+      expect(readThread(parent.id)!.steerRequest ?? null).toBeNull();
       host.drains.mockClear();
       host.orch.stop(parent.id, { clearQueue: false, notifyParent: false });
       host.internal.activeTurns.delete(parent.id); // the killed turn unwinds
       noteTurnLiveEvent(parent.id, { type: 'tool_result', id: 'push', content: 'ok' });
-      await tick(WAKE_STEER_RETRY_MS + 500);
+      await tick(AFTER_OLD_RETRY_MS);
       expect(host.drains).not.toHaveBeenCalled();
+      expect(host.kill).toHaveBeenCalledOnce(); // the Stop, not the notice
       expect(readThread(parent.id)!.status).toBe('stopped');
+    });
+
+    it('an older build’s interrupt bound to the wake is claimed by Stop and lapses on reconcile', async () => {
+      asDesktopHost();
+      const parent = lead({ status: 'running' });
+      parentIdForLive = parent.id;
+      const child = worker('panel', parent.id);
+      const host = busyHost(parent.id);
+      await notifyOrchestrator({ child, reason: 'blocked', message: 'Need creds', send: send(host.orch) });
+      const wakeId = readThread(parent.id)!.queuedWake!.id;
+      updateThread(parent.id, { steerRequest: { requestId: 'old', requestedAt: new Date().toISOString(), wakeId } });
+      // Reconcile while the turn runs: a wake at the front never stops it.
+      host.orch.adoptPersistedQueues();
+      await tick(50);
+      expect(host.kill).not.toHaveBeenCalled();
+      expect(readThread(parent.id)!.steerRequest?.claimedAt).toBeTruthy();
+      updateThread(parent.id, { steerRequest: { requestId: 'old2', requestedAt: new Date().toISOString(), wakeId } });
+      host.orch.stop(parent.id, { clearQueue: false, notifyParent: false });
       expect(readThread(parent.id)!.steerRequest?.claimedAt).toBeTruthy();
     });
 
@@ -203,14 +224,14 @@ describe('coalesced wake regressions', () => {
         const host = busyHost(parent.id);
         noteTurnLiveEvent(parent.id, { type: 'tool_use', id: 'push', name: 'Bash', input: { command: 'git push' } });
         await notifyOrchestrator({ child, reason: 'blocked', message: 'Need creds', send: send(host.orch) });
-        expect(readThread(parent.id)!.queue[0]).toContain('Need creds');
-        if (how === 'removed') await host.orch.removeQueuedMessage(parent.id, 0);
-        else await host.orch.editQueuedMessage(parent.id, 0, 'Ignore the creds note');
+        expect(readThread(parent.id)!.queue[1]).toContain('Need creds');
+        if (how === 'removed') await host.orch.removeQueuedMessage(parent.id, 1);
+        else await host.orch.editQueuedMessage(parent.id, 1, 'Ignore the creds note');
         // The push ends and an unrelated deploy runs; reconcile and the retry both look.
         noteTurnLiveEvent(parent.id, { type: 'tool_result', id: 'push', content: 'ok' });
         noteTurnLiveEvent(parent.id, { type: 'tool_use', id: 'deploy', name: 'Bash', input: { command: 'fly deploy' } });
         host.orch.adoptPersistedQueues();
-        await tick(WAKE_STEER_RETRY_MS + 500);
+        await tick(AFTER_OLD_RETRY_MS);
         expect(host.kill).not.toHaveBeenCalled();
         expect(readThread(parent.id)!.queuedWake ?? null).toBeNull();
       });
@@ -292,7 +313,7 @@ describe('coalesced wake regressions', () => {
     });
   });
 
-  describe('2d. a deferred question interrupt is rechecked right before the stop (real drain loop)', () => {
+  describe('2d. a question the orchestrator may answer never stops its turn (real drain loop)', () => {
     let liveId = '';
     afterEach(() => clearTurnLive(liveId));
 
@@ -309,8 +330,8 @@ describe('coalesced wake regressions', () => {
       noteTurnLiveEvent(parent.id, { type: 'tool_use', id: 'push', name: 'Bash', input: { command: 'git push' } });
       await askUser(orch, child, [{ question: 'Use pnpm?' }]);
       const first = turnsOf(turns, parent.id)[0]!;
-      expect(first.kill).not.toHaveBeenCalled(); // deferred while the push runs
-      expect(readThread(parent.id)!.steerRequest?.wakeId).toBeTruthy();
+      expect(first.kill).not.toHaveBeenCalled();
+      expect(readThread(parent.id)!.steerRequest ?? null).toBeNull(); // was: a deferred interrupt
       return { parent, child, orch, turns, drain, first };
     }
 
@@ -318,7 +339,7 @@ describe('coalesced wake regressions', () => {
       const { parent, child, turns, drain, first } = await deferredQuestion();
       clearAgentBlock(child.id); // the person answered it in the worker's chat
       noteTurnLiveEvent(parent.id, { type: 'tool_result', id: 'push', content: 'ok' });
-      await tick(WAKE_STEER_RETRY_MS + 500);
+      await tick(AFTER_OLD_RETRY_MS);
       expect(first.kill).not.toHaveBeenCalled();
       first.end(); // the parent's turn ends on its own
       await drain;
@@ -332,7 +353,7 @@ describe('coalesced wake regressions', () => {
       resetNotifyOrchestratorForTests();
       await askUser(orch, child, [{ question: 'Your preferred name?', forPerson: true }]);
       noteTurnLiveEvent(parent.id, { type: 'tool_result', id: 'push', content: 'ok' });
-      await tick(WAKE_STEER_RETRY_MS + 500);
+      await tick(AFTER_OLD_RETRY_MS);
       expect(first.kill).not.toHaveBeenCalled();
       first.end();
       await tick(200);
@@ -461,7 +482,7 @@ describe('coalesced wake regressions', () => {
     expect(after.queue[0]).toContain('Which font?');
   });
 
-  it('8. a forPerson question never interrupts, even when orchestrators may answer asks', async () => {
+  it('8. no question interrupts, forPerson or one orchestrators may answer', async () => {
     asMcpProcess();
     updateDefaultsSettings({ orchestratorsAnswerAsks: true });
     const parent = lead({ status: 'running' });
@@ -470,9 +491,10 @@ describe('coalesced wake regressions', () => {
     await askUser(orch, child, [{ question: 'Your preferred name?', forPerson: true }]);
     expect(readThread(parent.id)!.steerRequest ?? null).toBeNull();
     expect(readThread(parent.id)!.queue).toHaveLength(1);
-    // A plain question from the same child still may.
+    // Was: a plain question from the same child interrupted. It folds into the same wake.
     resetNotifyOrchestratorForTests();
     await askUser(orch, child, [{ question: 'Use pnpm?' }]);
-    expect(readThread(parent.id)!.steerRequest?.requestId).toBeTruthy();
+    expect(readThread(parent.id)!.steerRequest ?? null).toBeNull();
+    expect(readThread(parent.id)!.queue).toHaveLength(1);
   });
 });

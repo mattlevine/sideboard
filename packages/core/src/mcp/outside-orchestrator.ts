@@ -6,7 +6,9 @@
  * ownership, cap, ownedBy, peer notes) marked with `Thread.externalHost`.
  * Sideboard never runs a turn for it (Orchestrator.drainQueue skips it), so
  * its queue — child wakes, messages typed to it in Sideboard — is held and
- * handed to the outside chat on that chat's next Sideboard tool call.
+ * handed to the outside chat on that chat's next Sideboard tool call. Its
+ * wait_for_turn / wait_for_job return early for a held child wake and take it
+ * as `events` (`orchestrator/wait-inbox.ts`), before the rest is appended.
  *
  * Identity: one user-level MCP config serves every outside chat, so env in
  * that config cannot tell chats apart. Claude Code starts one server per chat
@@ -219,7 +221,9 @@ export class OutsideOrchestrator {
       const items = t.queue.slice(0, HELD_ITEMS_PER_RESULT);
       const queue = t.queue.slice(items.length);
       const queueAttachments = (t.queueAttachments ?? []).slice(items.length);
-      this.deps.update(id, { queue, queueAttachments, status: t.status === 'queued' ? 'idle' : t.status });
+      // Handed over here, the folded wake is delivered: later notices start a new one.
+      const wakeTaken = Boolean(t.queuedWake && items.includes(t.queuedWake.text));
+      this.deps.update(id, { queue, queueAttachments, status: t.status === 'queued' ? 'idle' : t.status, ...(wakeTaken ? { queuedWake: null } : {}) });
       return { held: items, left: queue.length };
     });
     const t = this.deps.getThread(id);

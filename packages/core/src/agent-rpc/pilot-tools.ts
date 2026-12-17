@@ -45,7 +45,7 @@ export const PILOT_TOOL_DESCRIPTIONS: Record<PilotToolName, string> = {
 };
 
 export const WAIT_FOR_TURN_DESCRIPTION =
-  'Wait for a chat’s current or queued turn to finish. Returns a progress snapshot instead after about 45s on MCP or 2 minutes on Agent RPC. taskState is submitted, working, input-required (ask_user), completed, failed, or canceled. stillRunning is true for submitted and working; text and usage are then empty. blockedReason says why the chat waits on a person. On failed, lastError and text give the failure; failureClass auth, quota, or refused will not pass on retry. When finished, text is this turn’s reply and usage is its tokens and costUsd (sessionCostUsd is the provider session total). lastActivityAt is the latest transcript stamp.';
+  'Wait for a chat’s current or queued turn to finish. Returns a progress snapshot instead after about 45s on MCP or 2 minutes on Agent RPC. taskState is submitted, working, input-required (ask_user), completed, failed, or canceled. stillRunning is true for submitted and working; text and usage are then empty. blockedReason says why the chat waits on a person. On failed, lastError and text give the failure; failureClass auth, quota, or refused will not pass on retry. When finished, text is this turn’s reply and usage is its tokens and costUsd (sessionCostUsd is the provider session total). lastActivityAt is the latest transcript stamp. May return early with events: news from your other chats, delivered here instead of a later turn.';
 
 export const WAIT_FOR_TURN_SCHEMA: Record<string, unknown> = {
   type: 'object',

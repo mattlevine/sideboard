@@ -335,6 +335,8 @@ export async function waitForDetachedJob(
   opts?: {
     timeoutMs?: number;
     sleep?: (ms: number) => Promise<void>;
+    /** Also return (still running) once this holds: the caller has news to take (`wait-inbox.ts`). */
+    until?: () => boolean;
   },
 ): Promise<WaitForJobResult> {
   const jobId = sanitizeDetachedJobId(id);
@@ -365,11 +367,13 @@ export async function waitForDetachedJob(
       progress: 'No detached job. Start one first.',
     });
   }
+  const poll = opts?.until ? 500 : 2_000;
   while (Date.now() < deadline) {
     snap = snapshotJob(dir);
     if (snap.exitCode === 0 && !snap.running) return toResult(jobId, snap);
     if (!snap.running) return toResult(jobId, snap, { failed: true });
-    await sleep(Math.min(2_000, Math.max(50, deadline - Date.now())));
+    if (opts?.until?.()) return toResult(jobId, snap);
+    await sleep(Math.min(poll, Math.max(50, deadline - Date.now())));
   }
   snap = snapshotJob(dir);
   return toResult(jobId, snap);
