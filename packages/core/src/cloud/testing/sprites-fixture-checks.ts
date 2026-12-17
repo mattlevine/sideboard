@@ -14,6 +14,7 @@ import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
 import { mintOrgToken } from '../sprites/sprites-http.js';
 import { SpritesHttp } from '../sprites/sprites-http.js';
 import { admin, flyLogin, readState, revokeByDescription, FIXTURE_DESC, type FixtureState } from './sprites-fixture-ops.js';
+import { judgeLauncherProbe, launcherProbeScript, newCanary } from './sprites-fixture-launcher.js';
 
 /**
  * The checks of the Sprites fixture (docs/system/self-hosted-cloud.md §21.13),
@@ -380,7 +381,7 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     record('H-3', h3[0] === '1' && h3[1] === '400 root' && /Permission denied/.test(h3[2] ?? '') && /\[000\]/.test(h3[3] ?? '') && !leaked, `host process as uid 10001: ${h3[0]}; ${HOST_ENV_PATH}: ${h3[1]}; sideboard reading it: ${(h3[2] ?? '').trim()}; sideboard to sprite.internal/checkpoint: ${h3[3]}; a credential in the services API's answer: ${leaked}; ${h3[4] ?? ''}`);
 
     // H-6: the host Sprite is ready for S3b's launcher (#627): what it needs from the host, checked on the real VM.
-    // S3b's own isolation probes need its launcher and child, so they run with its bundle (§21.24b), not here.
+    // S3b's own isolation probes, with the shipped launcher and child, are H-7 and H-8 below.
     const ready = (await hostExec(s, dir, ['sh', '-c', `echo "sudo: $(/usr/bin/sudo --version | head -1) $(stat -c %A "$(readlink -f /usr/bin/sudo)")"
 echo "ids: $(id sideboard) | $(id connector)"
 echo "resolv: $([ -L /etc/resolv.conf ] && echo link || echo file) $(grep -c ^nameserver /etc/resolv.conf)"
@@ -396,6 +397,14 @@ echo "net: $(setpriv --reuid=10004 --regid=10004 --clear-groups timeout 8 curl -
       /resolv: file [1-9]/.test(rl('resolv')) && hasCaps(rl('caps')) &&
       pidns > 0 && pidns < 5 && /failed=0/.test(rl('ro')) && /internet=200/.test(rl('net')) && /dns=ok/.test(rl('net')) && /control=000/.test(rl('net'));
     record('H-6', h6ok, ready.replace(/\n/g, '; '));
+
+    // H-7, H-8: S3b check 5 on the real host Sprite. The shipped launcher (main's connector-launch.sh, installed by the
+    // host's real setup) starts the shipped child as the host would, and S3b's isolation probes run from the child's own
+    // root and cwd (sprites-fixture-launcher.ts). One exec, no retry: the script starts a launcher.
+    const iso = await ORG!.writeFile(s.host!, '/tmp/sb-iso.sh', launcherProbeScript(newCanary()), '0700').then(() => ORG!.exec(s.host!, ['sh', '/tmp/sb-iso.sh'], { user: 'root', timeoutMs: 150_000 }));
+    const launcher = judgeLauncherProbe(`${iso.stdout}${iso.stderr}`);
+    record('H-7', launcher.h7.ok, launcher.h7.note);
+    record('H-8', launcher.h8.ok, launcher.h8.note);
 
     await guard('Lock');
     // S2-15 (§21.13): three running workspaces holding checkpoints, and a stopped one that Lock must not wake.

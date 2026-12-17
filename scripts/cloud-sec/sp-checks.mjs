@@ -68,6 +68,9 @@ export const SP_CHECKS = {
   'H-4': { owner: 'spc', local: ['in-process half', 'fake sprites'], sprites: 'sideboard and egress reach the link from a workspace, agent never; a Sprite without the label never' },
   'H-5': { owner: 'spc', local: ['fake sprites'], sprites: 'the Mac’s Lock deletes the link grant first and cold-stops the host last' },
   'H-6': { owner: 'spc', local: ['in-process half'], sprites: 'the host Sprite is ready for S3b’s launcher: the original sudo setuid, sideboard and connector uids, resolv.conf a file, root’s capabilities, a mount and pid namespace with a fresh /proc, every mount remountable read-only, the connector uid online but off the control API' },
+  // S3b check 5 on a real host Sprite: the shipped launcher (main, with #633) and child, probed from the child's root and cwd.
+  'H-7': { owner: 'spc', local: [], sprites: 'the shipped launcher starts the shipped child on the host Sprite as the host would (sudo -n -C 4, fd 3): only PATH and CONNECTOR_IPC_FD, only the IPC socket open, uid and gid connector, no groups, no capabilities, no_new_privs' },
+  'H-8': { owner: 'spc', local: [], sprites: 'the child’s isolation on the host Sprite, from its own root and cwd: only /dev and /tmp writable, the stacked /run read-only, /data, /.sprite and /etc/sideboard empty, no vault canary or host env readable, no control socket, standard /dev, its own pid namespace; DNS and the internet reachable, sprite.internal not' },
   'S4-1': { owner: 'spc', local: ['fake sprites'], sprites: 'the harness through a real Connector' },
   'S4-2': { owner: 'spc', local: ['fake sprites'] },
   'S4-3': { owner: 'spc', local: ['fake sprites'] },

@@ -66,10 +66,14 @@ build() {
     e.buildSync({ ...common, entryPoints: ["src/cloud/testing/sprites-fixture-ops.ts"], outfile: out + "/sprites-fixture-ops.cjs" });
     e.buildSync({ ...common, entryPoints: ["src/cloud/testing/sprites-fixture-probe.ts"], outfile: out + "/sprites-fixture-probe.js" });
     e.buildSync({ ...common, external: [...common.external, "better-sqlite3"], entryPoints: ["src/cloud/testing/sprites-fixture-host.ts"], outfile: out + "/host/dist/index.js" });
+    // S3b check 5 (H-7, H-8): the shipped connector child, bundled alone as apps/cloud-host/tsup.config.ts does.
+    e.buildSync({ ...common, target: "node22", entryPoints: ["src/cloud/connector/child-main.ts"], outfile: out + "/host/dist/connector-child.cjs" });
   ' "$BIN")
+  # And the shipped launcher, unpatched: the host's real setup installs it and its one sudoers rule from the bundle.
+  cp apps/cloud-host/connector-launch.sh "$BIN/host/connector-launch.sh"
   cp "$BIN/sprites-fixture-probe.js" "$STATE/sprites-fixture-probe.js"
   # The host bundle as deploy installs one: a .tgz with dist/index.js, whose SHA-256 the setup checks (T10).
-  tar -czf "$STATE/host-bundle.tgz" -C "$BIN/host" dist
+  tar -czf "$STATE/host-bundle.tgz" -C "$BIN/host" dist connector-launch.sh
   if [ "${SPRITES_FIXTURE_SKIP_BUILD:-}" != "1" ] || [ ! -f "$STATE/workspace-bundle.tgz" ]; then
     say "building the workspace bundle (linux/amd64, apps/workspace's build stage)"
     docker buildx build --platform linux/amd64 --load --target build -f apps/workspace/Dockerfile -t sideboard-workspace-build:sprites-fixture . > /dev/null
