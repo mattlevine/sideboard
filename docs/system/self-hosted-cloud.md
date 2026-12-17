@@ -2921,7 +2921,7 @@ Rates read 2026-12-15 ([pricing](https://fly.io/pricing.md), [Sprites overview](
 
 | Line | Basis | $ |
 |---|---|---|
-| Cloud host | A Machine in `iad` (§10). **On a Sprite (§21.24): about $12–13 a month, measured on a toy load**; the fixture measures the real host | 2.34 / month |
+| Cloud host | A Machine in `iad` (§10). **On a Sprite (§21.24, §21.24c): $12–16 a month** ($12.19 quiet, $13.89–15.79 with setup); `cloud plan` quotes it for a Sprites stack | 2.34 / month |
 | Kept workspace, asleep | ~3 GB cold at $0.02, plus ~1 write a minute (measured) | ~0.28 / month |
 | Workspace awake, idle | Measured: ~0.3 CPU-s a minute, ~380 MB, ~80 writes a minute | ~0.032 / hour |
 | Workspace awake, working | Assumed 0.5 vCPU busy and 1.5 GB average, plus the measured writes | ~0.076 / hour |
@@ -3468,7 +3468,7 @@ Code: `sprites/host-sprite.ts` (setup, wrapper, launcher, env tool, grant, postu
 - **One converge for both providers.**
   - `deploy`, `status`, `rotate vault-key` and `destroy` drive the host through `SpritesHostFly`, a `FlyApi` over the Sprite. The Machines host code path is unchanged.
   - A release's host "image" is `sideboard-cloud-host-bundle@sha256:<hex>`, the digest of the `apps/cloud-host` bundle (`SIDEBOARD_SPRITES_HOST_BUNDLE` until the release workflow publishes one). The adapter refuses a bundle with any other digest before it uploads anything.
-  - The adapter holds one org token, `sideboard <stack> host access`, which is revoked when the command ends. The token audits skip only this command's own tokens.
+  - The adapter holds one org token of its own, `sideboard <stack> host access #<nonce>`, revoked by id when the command ends (§21.24d). The token audits exempt only the sessions open in this process.
 - **The host Sprite.**
   - Created with `auto_idle: false` and caps of 2 GiB and 2 vCPU (billed on use).
   - URL `sprite`/`admins`, no labels, and its own spend limit, sent in an update of its own: the API refuses a spend limit combined with any other field (400 `spend_limit_cannot_be_combined_with_other_fields`, fixture run 1).
@@ -3482,8 +3482,8 @@ Code: `sprites/host-sprite.ts` (setup, wrapper, launcher, env tool, grant, postu
   - The supervisor resolves the link's name through the platform resolver, refuses to start unless the answer is in `198.18.0.0/15`, and lets `sideboard` and `egress` reach exactly that address on 8791 (`ct original`).
   - Workspace egress policies no longer list the host.
   - `stackProtocol` is 3.
-- **Idle.** On Sprites the pool stops an idle workspace after 6 minutes, the old hold, because an open link keeps it awake.
-- **Lock** deletes the grant, revokes the root, deletes the connectors, cold-stops the workspaces, then deletes any host checkpoint and cold-stops the host. `destroy` removes the grant and the host Sprite with the host app.
+- **Idle.** On Sprites the pool stops an idle workspace after stack.toml's `idle_stop`, which `deploy --workspaces` sends (§21.24c, §21.24d); an open link keeps a workspace awake, so the platform's sleep never comes.
+- **Lock** deletes the grant, revokes the root, deletes the connectors, cold-stops the workspaces, then deletes every host checkpoint (running or not), checks none is left, and cold-stops the host. Each failure is reported and retried by the next Lock (§21.24d). `destroy` removes the grant and the host Sprite with the host app, only if it is the Sprite this Mac created.
 - **Removed:** `PublicRoute`, `exposeRoute`, `allowSpritesRoute`/`isSpritesRouteService`, `hostUrl` in the boot and env, and the outer WebSocket in `connectPinned`.
 - **The fake platform** models services (env in plain text, in checkpoints), org-only grants with explicit ids, built-in labels, links that keep their caller awake and end with their grant, `auto_idle: false`, and the spend-limit rule.
 
@@ -3607,14 +3607,35 @@ The bubblewrap measurements from earlier the same day are not used: S3b runs as 
 
 **2. The host stops idle workspaces; the platform's idle sleep no longer does.**
 - **Decision.**
-  - On Sprites, the pool stops a workspace that has had no turn, run script, terminal or attached client for `idle_stop` (default **6 minutes**, the old keep-awake hold), with a stop through the API.
+  - On Sprites, the pool stops a workspace that has had no turn, run script, terminal or attached client for stack.toml's `idle_stop` (15 minutes by default, as on Machines), with a stop through the API. `deploy --workspaces` sends it (§21.24d: it once did not, and the host fell back to 6 minutes, the old keep-awake hold). Set `idle_stop = "6m"` to keep the old hold's length.
   - The in-VM lease (§21.20) still stops a workspace whose host is gone.
   - The per-Sprite spend limit and the dollar budget still cap all of it.
 - **Why.**
   - An open link keeps a Sprite awake: measured, a workspace holding its link stayed running for 31 minutes and slept within 30 s of the link closing. So with the host reached through a grant, the platform's sleep 30 s after the hold lapses never comes.
   - Closing the channel when idle would take away the host's way to reach the workspace. A raw connection reopened by code in the VM keeps it awake just as well (measured: 4 minutes, until stopped).
   - A stop through the API is the one thing code in the VM cannot block. Measured: a warm stop ended a held, raw-connection workspace at once, and it stayed stopped.
-  - 6 minutes keeps an idle workspace awake about as long as the old hold did.
+  - The stack's own `idle_stop` decides how long an idle workspace stays up, on Sprites as on Machines; `6m` matches the old hold.
 - **What changes.**
   - The guarantee that an idle workspace stops moves from "the platform, with no host" to "the host, or the lease when the host is gone". Real Sprites confirmed the second half: with the host frozen and both links open, each workspace stopped itself on its lease at about 290 s (S2-27).
-  - An idle episode costs at most about 6 minutes awake, about $0.003.
+  - An idle episode costs at most `idle_stop` awake: about $0.008 at the default 15 minutes, $0.003 at 6.
+
+### 21.24d The security review of #630 (2026-12-16)
+
+The transport held: the grant plus the router's pinned per-boot client key, with no public route. Ten P1s and a P2 were in the host's deploy, Lock and status paths. Each fix has a test in `sprites/host-review.test.ts` that runs the production path against the fake platform and fails without it.
+
+1. **The first deploy could not bootstrap.** `deploy` reads and sets the host's secrets (vault key, owner secret, enroll token) before it creates the machine, but the env tool came with the machine's setup. Now `createApp` installs the env tool and its empty file (`hostEnvBootstrapScript`), as a Fly app has its secrets store from the start. The fake host guest answers the env tool only after a script installed it, and the fixture deploys the host in `deploy`'s own order (`getApp`, `createApp`, `listSecrets`, `setSecrets`, volume, `createMachine`, restart), so neither can mask the order again.
+2. **Ownership is not a name.** Anyone in the org can create `<stack>-host`. At create, the Mac records the host's **birth** (`stack.sprites.hostBirth`): the creation time and the `*.sprites.app` URL the platform assigned, whose suffix is random. A later Sprite of that name matches neither. `getApp` reports any other Sprite as not this stack's, so `deploy` and `destroy` refuse it through their existing checks; `deleteApp` refuses it itself; Lock leaves it running and says so; `status` names it. A second Mac has no birth record, so it cannot adopt or delete the host: recovery is Lock, `destroy` and deploy from the Mac that created it.
+3. **The 6PN firewall covers both sides of `s2fly`.** The platform DNATs `fdaa::/16` to `[::1]:<port>` before the filter hook, so `ip6 daddr fdaa::/16` never saw that traffic. The wrapper now drops, for `sideboard` and `connector`: `ct original ip6 daddr fdaa::/16`, `ip6 daddr fdaa::/16`, and `[::1]:<the s2fly port>`, as it already did for `s2dial` (`ct original ip daddr 198.18.0.0/15` and `127.0.0.1:<the s2dial port>`).
+4. **The wrapper fails closed.** The host does not start if: `nft` cannot list tables; `s2dial` is missing or names no port; `s2fly` is present and names no port; the ruleset does not load or is not listed after; the control socket is missing, `chmod 0600` fails, or `ls` still shows it open to others. A Sprite without `s2fly` still starts: nothing translates 6PN there, and the `fdaa::/16` rules stay.
+5. **The grant audit errs toward a line.** A grant names the host when every target label is one the host carries, its own `sprite.sprite:` label, or any other built-in `sprite.*` label (the cluster label `sprite.cluster:default` names every Sprite). A grant with no target labels names every Sprite. Each is flagged unless it is the stack's own link grant.
+6. **Lock reports a failed host stop.** The stop's error is in `failed`, so Lock's line says it is not done, the phone-Lock follow-up does not record the device as handled, and the next Lock retries. A workspace's failed stop is reported the same way. `lockedAt` records that Lock ran, not that it finished.
+7. **Lock deletes the host's checkpoints whether it runs or not.** A checkpoint holds the vault's disk and key. Lock lists them, deletes each (on a stopped host the delete starts it, measured), lists again, and reports any still there by id. Then it cold-stops the host unless it is already cold: a suspended host still has its memory. Every request is bounded by Lock's 30 s host budget, and a timeout is a failure, not a pass.
+8. **Lock and status follow the host Sprite, not the workspaces' state.** Lock runs for any Sprites stack whose host exists, even before `deploy --workspaces`; it returns nothing only when nothing is recorded and there is no host. `status` checks the host's posture whenever the org is set, and says separately that workspaces are not deployed.
+9. **Status never wakes the host.** The adapter's reads (`listSecrets`, `getMachineEnv`, `exec`) answer 412 on a Sprite that is not running, as Fly exec does on a stopped Machine, instead of starting it. `status` does not finish a bootstrap on a stopped host Sprite (that reads its env and may restart it). `plan` reads a stopped host's secrets as unknown.
+10. **Each command has its own org token** (`sprites/org-session.ts`). The mint returns no id, so the description carries a nonce, `<base> #<12 hex>`, and the session finds its one token by that exact description. `close` revokes that id only, and a failed revoke is thrown and reported. Audits exempt only the sessions open in this process, by id: a session token another command left behind is listed, worded as one ("a command running now, or one that ended without revoking it").
+11. **The link grant is matched by service and id**, in `ensureLinkGrant` and in `status`. A grant of another service with the id `<stack>-link` is not ours to replace.
+
+Spec alignment, in the same change:
+- **`idle_stop`** from stack.toml now reaches the host's pool through `deploy --workspaces` (`SIDEBOARD_CLOUD_SPRITES.idleStopMs`). §21.24c says so.
+- **`cloud plan`** quotes $12–16 a month for a Sprites stack's host, and $2.34 for a Machines stack's.
+

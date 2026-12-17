@@ -50,6 +50,15 @@ export const CONNECTOR_LAUNCH = '/usr/local/bin/sideboard-connector-launch';
 export const CONNECTOR_SUDOERS_PATH = '/etc/sudoers.d/sideboard-connector';
 export const CONNECTOR_SUDOERS = [`Defaults!${CONNECTOR_LAUNCH} closefrom_override`, `Defaults!${CONNECTOR_LAUNCH} !requiretty`, `${HOST_USER} ALL=(root) NOPASSWD: ${CONNECTOR_LAUNCH} ""`];
 
+/**
+ * What the platform assigned the host Sprite at create, recorded on this Mac (`stack.sprites.hostBirth`): its
+ * creation time and its `*.sprites.app` URL, whose suffix is random. A later Sprite of the same name matches
+ * neither, so the name alone never makes a Sprite this stack's host (review 2).
+ */
+export type HostBirth = { createdAt: number; url: string | null };
+export const birthOf = (s: Sprite): HostBirth => ({ createdAt: s.createdAt, url: s.publicUrl ?? null });
+export const sameBirth = (a: HostBirth | undefined, s: Sprite): boolean => !!a && a.createdAt > 0 && a.createdAt === s.createdAt && a.url === (s.publicUrl ?? null);
+
 /** Caps, not reservations: CPU and memory are billed on use (§21.24 measured ~0.6 GiB in use). */
 export const HOST_SPRITE_CONFIG: Sprite['config'] = { autoIdle: false, maxRamGb: 2, maxCpus: 2 };
 
@@ -64,10 +73,13 @@ export function parseLinkDescription(d: string | undefined): { release: string; 
 }
 
 /**
- * Root, on every boot, before the host:
- * - the firewall for the host's and the connector's uids (`ct original` matches the service proxy's fake IPs and
- *   `sprite.internal` before the platform's DNAT, as on workspaces);
- * - the control socket closed to all but root;
+ * Root, on every boot, before the host. Each step fails closed: if it cannot be done, the host does not start.
+ * - the firewall for the host's and the connector's uids, on both sides of each platform DNAT (review 3): the
+ *   service proxy and `sprite.internal` (198.18.0.0/15, DNATed by `s2dial` to 127.0.0.1:<port>) and 6PN
+ *   (fdaa::/16, DNATed by `s2fly` to [::1]:<port> before this hook sees it). `ct original` matches the address
+ *   before the DNAT; the loopback port rule matches it after. `s2dial` must be there (it always is, measured);
+ *   `s2fly`, when it is there, must name its port;
+ * - the control socket closed to all but root, and checked (review 4);
  * - `/etc/resolv.conf` as a regular file in the root filesystem: the platform makes it a link into `/.fly/run`
  *   (measured), which the connector's launcher hides, so the child would lose DNS;
  * - then the launcher.
@@ -76,23 +88,35 @@ export function hostWrapperScript(): string {
   const skuid = `{ ${HOST_UID}, ${CONNECTOR_UID} }`;
   return `#!/bin/sh
 set -eu
-DIAL="$(nft list table ip s2dial 2>/dev/null | sed -n 's/.*dnat to 127\\.0\\.0\\.1:\\([0-9]*\\).*/\\1/p' | head -1)"
-# Built here, not in a \${DIAL:+…} expansion: the uid set's braces would end that expansion early (it did once).
-DIAL_RULE=""
-[ -z "$DIAL" ] || DIAL_RULE="meta skuid ${skuid} ip daddr 127.0.0.1 tcp dport $DIAL counter drop"
-nft -f - <<EOF_NFT
+die() { echo "sideboard-host: $*; the host does not start" >&2; exit 1; }
+TABLES="$(nft list tables)" || die "nft cannot list the platform's tables"
+DIAL="$(nft list table ip s2dial | sed -n 's/.*dnat to 127\\.0\\.0\\.1:\\([0-9]*\\).*/\\1/p' | head -1)" || die "the platform's s2dial table cannot be read"
+[ -n "$DIAL" ] || die "the platform's s2dial table names no loopback port (sprite.internal cannot be fenced)"
+FLY_RULE=""
+if printf '%s\\n' "$TABLES" | grep -q '^table ip6 s2fly$'; then
+  FLY="$(nft list table ip6 s2fly | sed -n 's/.*dnat to \\[::1\\]:\\([0-9]*\\).*/\\1/p' | head -1)" || die "the platform's s2fly table cannot be read"
+  [ -n "$FLY" ] || die "the platform's s2fly table names no loopback port (6PN cannot be fenced)"
+  # Built here, not in a \${…:+…} expansion: the uid set's braces would end that expansion early (it did once).
+  FLY_RULE="meta skuid ${skuid} ip6 daddr ::1 tcp dport $FLY counter drop"
+fi
+nft -f - <<EOF_NFT || die "the firewall did not load"
 table inet sideboard-host {}
 delete table inet sideboard-host
 table inet sideboard-host {
   chain output {
     type filter hook output priority 0; policy accept;
     meta skuid ${skuid} ct original ip daddr 198.18.0.0/15 counter drop
+    meta skuid ${skuid} ip daddr 127.0.0.1 tcp dport $DIAL counter drop
+    meta skuid ${skuid} ct original ip6 daddr fdaa::/16 counter drop
     meta skuid ${skuid} ip6 daddr fdaa::/16 counter drop
-    \$DIAL_RULE
+    \$FLY_RULE
   }
 }
 EOF_NFT
-chmod 0600 /.sprite/api.sock 2>/dev/null || true
+nft list table inet sideboard-host >/dev/null || die "the firewall is not in place"
+[ -e /.sprite/api.sock ] || die "the control socket /.sprite/api.sock is not there to close"
+chmod 0600 /.sprite/api.sock || die "the control socket could not be closed"
+case "$(ls -ld /.sprite/api.sock)" in ?rw-------*) ;; *) die "the control socket is still open to others" ;; esac
 if [ -s /.fly/run/resolv.conf ] && { [ -L /etc/resolv.conf ] || ! cmp -s /.fly/run/resolv.conf /etc/resolv.conf; }; then
   cp /.fly/run/resolv.conf /etc/resolv.conf.sb && chmod 0644 /etc/resolv.conf.sb && mv -f /etc/resolv.conf.sb /etc/resolv.conf
 fi
@@ -177,14 +201,11 @@ EOF_SPEC
   id -u "$name" >/dev/null 2>&1 || useradd --system --uid "$uid" --gid "$name" --no-create-home --home-dir "$home" --shell /usr/sbin/nologin "$name"
   [ "$(id -u "$name"):$(id -g "$name"):$(id -G "$name")" = "$uid:$uid:$uid" ] || { echo "$name is not $uid:$uid with no other groups" >&2; exit 1; }
 done
-NODE="$(ls -d /usr/local/share/mise/installs/node/*/bin/node 2>/dev/null | sort -V | tail -1)"; [ -n "$NODE" ] || NODE="$(command -v node)"
-[ "$NODE" = /usr/local/bin/node ] || ln -sf "$(readlink -f "$NODE")" /usr/local/bin/node
-rm -rf ${HOST_APP_DIR}.next && mkdir -p ${HOST_APP_DIR}.next && tar -xzf "${bundle.path}" -C ${HOST_APP_DIR}.next
+${envToolLines()}rm -rf ${HOST_APP_DIR}.next && mkdir -p ${HOST_APP_DIR}.next && tar -xzf "${bundle.path}" -C ${HOST_APP_DIR}.next
 test -f ${HOST_APP_DIR}.next/dist/index.js
 chown -R root:root ${HOST_APP_DIR}.next && chmod -R go-w ${HOST_APP_DIR}.next
 rm -rf ${HOST_APP_DIR}.prev && { [ ! -d ${HOST_APP_DIR} ] || mv ${HOST_APP_DIR} ${HOST_APP_DIR}.prev; } && mv ${HOST_APP_DIR}.next ${HOST_APP_DIR}
 mkdir -p ${HOST_DATA_DIR} && chown ${HOST_USER}:${HOST_USER} ${HOST_DATA_DIR} && chmod 0700 ${HOST_DATA_DIR}
-mkdir -p /etc/sideboard ${LIB} && chmod 0700 /etc/sideboard && chmod 0755 ${LIB}
 # S3b's connector: its launcher and its one sudoers rule, from a bundle that carries them; otherwise neither.
 if [ -f ${HOST_APP_DIR}/connector-launch.sh ]; then
   test -f ${HOST_APP_DIR}/dist/connector-child.cjs || { echo "the bundle has the connector launcher but no dist/connector-child.cjs" >&2; exit 1; }
@@ -200,11 +221,27 @@ else
 fi
 echo ${b64(hostWrapperScript())} | base64 -d > ${WRAPPER}
 echo ${b64(hostLauncherScript())} | base64 -d > ${LIB}/launch.cjs
-echo ${b64(hostEnvToolScript())} | base64 -d > ${LIB}/env.cjs
-chown root:root ${WRAPPER} ${LIB}/launch.cjs ${LIB}/env.cjs && chmod 0755 ${WRAPPER} && chmod 0644 ${LIB}/launch.cjs ${LIB}/env.cjs
-[ -f ${HOST_ENV_PATH} ] || { printf '{"version":0,"env":{},"secrets":{}}' > ${HOST_ENV_PATH}; chmod 0400 ${HOST_ENV_PATH}; }
+chown root:root ${WRAPPER} ${LIB}/launch.cjs && chmod 0755 ${WRAPPER} && chmod 0644 ${LIB}/launch.cjs
 rm -f "${bundle.path}" /tmp/sideboard-host-setup.sh
 echo host-ready
+`;
+}
+
+/** The env tool and its file (root only), shared by `createApp` (before any secret is set, review 1) and the setup. */
+function envToolLines(): string {
+  return `NODE="$(ls -d /usr/local/share/mise/installs/node/*/bin/node 2>/dev/null | sort -V | tail -1)"; [ -n "$NODE" ] || NODE="$(command -v node)"
+[ "$NODE" = /usr/local/bin/node ] || ln -sf "$(readlink -f "$NODE")" /usr/local/bin/node
+mkdir -p /etc/sideboard ${LIB} && chmod 0700 /etc/sideboard && chmod 0755 ${LIB}
+echo ${Buffer.from(hostEnvToolScript()).toString('base64')} | base64 -d > ${LIB}/env.cjs
+chown root:root ${LIB}/env.cjs && chmod 0644 ${LIB}/env.cjs
+[ -f ${HOST_ENV_PATH} ] || { printf '{"version":0,"env":{},"secrets":{}}' > ${HOST_ENV_PATH}; chmod 0400 ${HOST_ENV_PATH}; }
+`;
+}
+
+/** Root, at `createApp`: only the env tool and its empty file, so `deploy` can set secrets before the machine exists. */
+export function hostEnvBootstrapScript(): string {
+  return `set -eu
+${envToolLines()}echo env-ready
 `;
 }
 
@@ -225,17 +262,23 @@ const sameGrant = (a: ServiceGrant, b: ServiceGrant) => a.service === b.service 
 /** Create the link grant, or replace one with the right id but other labels. Org login only. */
 export async function ensureLinkGrant(admin: SpritesApi, stack: string): Promise<'created' | 'replaced' | 'kept'> {
   const want = linkGrant(stack);
-  const have = (await admin.listGrants()).find((g) => g.id === want.id);
+  // By service and id (review 11): a grant of another service may share the id, and is not ours to delete.
+  const have = (await admin.listGrants()).find((g) => g.id === want.id && g.service === want.service);
   if (have && sameGrant(have, want)) return 'kept';
   if (have) await admin.deleteGrant(have.service, have.id);
   await admin.createGrant(want);
   return have ? 'replaced' : 'created';
 }
 
-/** Whether a grant names this stack's host: by its built-in name label, or by any label the host carries. */
-function namesHost(g: ServiceGrant, host: Sprite | null, stack: string): boolean {
+/**
+ * Whether a grant may admit something to this stack's host (review 5): every target label is one the host
+ * carries, its own name label, or a built-in label that is not another Sprite's name (`sprite.cluster:default`
+ * names every Sprite in the cluster, measured on the fake's model). A grant with no target labels names every
+ * Sprite. Unknown built-ins count as naming the host: the audit errs toward a line, never toward silence.
+ */
+export function namesHost(g: ServiceGrant, host: Sprite | null, stack: string): boolean {
   const labels = [`sprite.sprite:${hostSpriteName(stack)}`, ...(host?.labels ?? [])];
-  return g.targetLabels.length > 0 && g.targetLabels.every((l) => labels.includes(l));
+  return g.targetLabels.every((l) => labels.includes(l) || (l.startsWith('sprite.') && !l.startsWith('sprite.sprite:')));
 }
 
 /**
@@ -243,10 +286,12 @@ function namesHost(g: ServiceGrant, host: Sprite | null, stack: string): boolean
  * only while the host has no checkpoint and never suspends; nothing but the
  * one link grant may name it; its URL stays private with nothing behind it.
  */
-export async function hostPosture(admin: SpritesApi, stack: string): Promise<string[]> {
+export async function hostPosture(admin: SpritesApi, stack: string, mine?: { birth: HostBirth | undefined }): Promise<string[]> {
   const name = hostSpriteName(stack);
   const host = await admin.getSprite(name);
   if (!host) return [`The cloud host Sprite ${name} does not exist.`];
+  // Ownership first (review 2): nothing below describes this stack's host if the Sprite is someone else's.
+  if (mine && !sameBirth(mine.birth, host)) return [`${name} is not the Sprite this Mac created (its creation time or URL differ); Lock, deploy and destroy leave it alone.`];
   const problems: string[] = [];
   if (host.config.autoIdle !== false) problems.push(`${name} would sleep when idle (auto_idle ${JSON.stringify(host.config.autoIdle)}); the host must stay running, so it never has a suspend image.`);
   if (host.url.auth !== 'sprite' || host.url.privateAccess !== 'admins') problems.push(`${name}'s URL is ${host.url.auth}/${host.url.privateAccess}; it must stay sprite/admins (T14).`);
@@ -262,6 +307,6 @@ export async function hostPosture(admin: SpritesApi, stack: string): Promise<str
       if (!sameGrant(g, want)) problems.push(`The link grant ${g.id} admits ${g.sourceLabels.join('+')} to ${g.targetLabels.join('+')}; deploy recreates it.`);
     } else if (namesHost(g, host, stack)) problems.push(`Grant ${g.id} (${g.service}) names the cloud host; only ${want.id} may. Delete it if it is not yours (T15).`);
   }
-  if (!grants.some((g) => g.id === want.id)) problems.push(`The link grant ${want.id} is missing; workspaces cannot reach the host (deploy --workspaces creates it).`);
+  if (!grants.some((g) => g.id === want.id && g.service === want.service)) problems.push(`The link grant ${want.id} is missing; workspaces cannot reach the host (deploy --workspaces creates it).`);
   return problems;
 }

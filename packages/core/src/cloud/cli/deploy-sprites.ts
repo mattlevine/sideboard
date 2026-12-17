@@ -1,15 +1,16 @@
 import { hostAppName } from '../fly/fly-api.js';
 import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
-import { auditOrgTokens, applySpendLimits, spritesPeers, urlPosture } from '../sprites/mac-ops.js';
+import { auditOrgTokens, applySpendLimits, spritesPeers, unexpectedTokenLine, urlPosture } from '../sprites/mac-ops.js';
+import { withOrgSession } from '../sprites/org-session.js';
 import { ensureProjectTemplate, ensureTemplate, mintStackTokens, revokeTokens } from '../sprites/provision.js';
 import type { ConnectorKind } from '../sprites/connectors.js';
 import type { SpritesApi } from '../sprites/sprites-api.js';
-import { hostAccessDescription } from '../sprites/host-fly.js';
-import { ensureLinkGrant, hostPosture } from '../sprites/host-sprite.js';
+import { ensureLinkGrant, hostPosture, type HostBirth } from '../sprites/host-sprite.js';
 import { hostLinkAddress } from '../sprites/naming.js';
 import { templateSetupScript, uploadBundle } from '../sprites/template-setup.js';
 import type { StackConfig } from '../stack-config.js';
 import { hostMachine, restartWithPending, type CloudCliDeps } from './deploy.js';
+import { idleMs } from './workspaces.js';
 
 /**
  * `deploy --workspaces` on Sprites (docs/system/self-hosted-cloud.md §21.3), from
@@ -96,6 +97,8 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
       connectors,
       projectTemplates,
       egressAllow: config.workspaces.egressAllow,
+      // stack.toml's idle_stop: the pool stops an idle workspace after it (§21.24c); the host's own default applies only when none is sent.
+      idleStopMs: idleMs(config.workspaces.idleStop),
       limits: { maxRunning: config.limits.maxRunning, maxMachines: config.limits.maxMachines, maxMachineHours: config.limits.maxMachineHours, maxCreatesPerHour: config.limits.maxCreatesPerHour, maxMonthlyCents: config.limits.maxMonthlyCents },
     };
     const version = await deps.fly.setSecrets(app, {
@@ -120,9 +123,9 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
   await revokePending(admin, deps).catch((err) => warn('Revoking the previous stack root', err));
   await applySpendLimits(admin, config.name, config.sprites.spendLimitCents).catch((err) => warn('Setting spend limits', err));
   const unexpected: string[] = [];
-  await auditOrgTokens(admin, new Set([rootId, ...children]), new Set([hostAccessDescription(config.name)]))
+  await auditOrgTokens(admin, new Set([rootId, ...children]))
     .then((audit) => {
-      for (const t of audit.unexpected) deps.out(`Unexpected Sprites org token: ${t.description} (${t.id}); revoke it in the Sprites dashboard if it is not yours.`);
+      for (const t of audit.unexpected) deps.out(unexpectedTokenLine(t));
       unexpected.push(...audit.unexpected.map((t) => t.id));
     })
     .catch((err) => warn('The org token audit', err));
@@ -139,30 +142,31 @@ async function revokePending(admin: SpritesApi, deps: CloudCliDeps): Promise<voi
 }
 
 /**
- * `status` on Sprites (§21.9, §21.12): with a short-lived org token (revoked
- * before returning), re-apply every workspace's spend limit, flag org tokens
- * this stack did not mint, a workspace URL that is not private, and any
- * `sprites-*` WireGuard peer (the stack never needs one).
+ * `status` on Sprites (§21.9, §21.12, §21.24): with a short-lived org token of its own (revoked by id before
+ * returning; a failed revoke is a problem), re-apply every workspace's spend limit, check the host Sprite's posture
+ * (whether or not `deploy --workspaces` ever ran: review 8), and flag org tokens this stack did not mint (another
+ * command's session token included: review 10), a workspace URL that is not private, and any `sprites-*`
+ * WireGuard peer (the stack never needs one). Nothing here execs on the host, so status never wakes it (review 9).
  */
 export async function spritesStatusProblems(deps: CloudCliDeps & { sprites: SpritesDeployDeps }, config: StackConfig): Promise<string[]> {
-  const st = readMacCloudState(deps.dir).stack?.sprites as { root?: string; pendingRevoke?: string[] } | undefined;
-  if (!config.sprites.org || !st?.root) return ['Cloud workspaces on Sprites are not deployed yet (deploy --workspaces).'];
-  const description = `sideboard ${config.name} status`;
-  const admin = deps.sprites.api(await deps.sprites.mintOrgToken(await deps.sprites.flyLoginToken(), config.sprites.org, description));
+  if (!config.sprites.org) return ['No Sprites org yet: run sideboard cloud init again with --sprites-org <slug>.'];
+  const st = readMacCloudState(deps.dir).stack?.sprites as { root?: string; pendingRevoke?: string[]; tokenIds?: string[]; hostBirth?: HostBirth } | undefined;
+  const fly = await deps.sprites.flyLoginToken();
   const problems: string[] = [];
   try {
-    await revokePending(admin, deps).catch((err) => problems.push(`A previous Sprites stack root is still live: ${err instanceof Error ? err.message : String(err)}.`));
-    const limits = await applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
-    if (limits.set.length) deps.out(`Spend limit set on ${limits.set.length} new workspace(s).`);
-    problems.push(...(await hostPosture(admin, config.name)));
-    const tokens = await admin.listTokens();
-    // This command's own short-lived tokens (status, and the host Sprite's access for this run) are not unexpected.
-    const own = new Set([description, hostAccessDescription(config.name)]);
-    for (const t of tokens) if (!t.revoked && t.id !== st.root && !own.has(t.description) && !(st.pendingRevoke ?? []).includes(t.id)) problems.push(`Unexpected Sprites org token "${t.description}" (${t.id}); revoke it in the Sprites dashboard if it is not yours.`);
-    for (const u of urlPosture(await admin.listSprites(), config.name)) problems.push(`${u.name}'s URL is ${u.auth}/${u.privateAccess}; a workspace's must stay sprite/admins (T14).`);
-    for (const p of spritesPeers((await deps.sprites.wireguardList?.(config.fly.org)) ?? '')) problems.push(`WireGuard peer ${p} is in the org; the stack never needs one (remove it with fly wireguard remove).`);
-  } finally {
-    for (const t of await admin.listTokens().catch(() => [])) if (t.description === description && !t.revoked) await admin.revokeToken(t.id).catch(() => {});
+    await withOrgSession((d) => deps.sprites.mintOrgToken(fly, config.sprites.org, d), deps.sprites.api, `sideboard ${config.name} status`, async ({ api: admin }) => {
+      if (!st?.root) problems.push('Cloud workspaces on Sprites are not deployed yet (deploy --workspaces).');
+      await revokePending(admin, deps).catch((err) => problems.push(`A previous Sprites stack root is still live: ${err instanceof Error ? err.message : String(err)}.`));
+      const limits = await applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
+      if (limits.set.length) deps.out(`Spend limit set on ${limits.set.length} new workspace(s).`);
+      problems.push(...(await hostPosture(admin, config.name, { birth: st?.hostBirth })));
+      const audit = await auditOrgTokens(admin, new Set([...(st?.root ? [st.root] : []), ...(st?.pendingRevoke ?? []), ...(st?.tokenIds ?? [])]));
+      for (const t of audit.unexpected) problems.push(unexpectedTokenLine(t));
+      for (const u of urlPosture(await admin.listSprites(), config.name)) problems.push(`${u.name}'s URL is ${u.auth}/${u.privateAccess}; a workspace's must stay sprite/admins (T14).`);
+      for (const p of spritesPeers((await deps.sprites.wireguardList?.(config.fly.org)) ?? '')) problems.push(`WireGuard peer ${p} is in the org; the stack never needs one (remove it with fly wireguard remove).`);
+    });
+  } catch (err) {
+    problems.push(`Sprites status did not finish: ${err instanceof Error ? err.message : String(err)}`);
   }
   return problems;
 }

@@ -17,6 +17,8 @@ import {
   FlyHttp,
   hostAccessDescription,
   hostBundleImage,
+  macBirthRecord,
+  macCloudDir,
   mintOrgToken,
   orgSession,
   readStackConfig,
@@ -89,7 +91,8 @@ function deps(): CloudCliDeps {
         stack: onSprites.name,
         flyOrg: onSprites.fly.org,
         spendLimitCents: onSprites.sprites.spendLimitCents,
-        admin: async () => orgSession(await mintOrgToken(flyToken(), onSprites.sprites.org, hostAccessDescription(onSprites.name)), (t) => new SpritesHttp(t), hostAccessDescription(onSprites.name)),
+        birth: macBirthRecord(macCloudDir()),
+        admin: () => orgSession((description) => mintOrgToken(flyToken(), onSprites.sprites.org, description), (t) => new SpritesHttp(t), hostAccessDescription(onSprites.name)),
         hostBundle: async () => bundleAt('SIDEBOARD_SPRITES_HOST_BUNDLE'),
       })
     : null;

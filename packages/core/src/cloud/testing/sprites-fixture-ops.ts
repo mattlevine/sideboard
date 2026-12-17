@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { hostAppName, stackNetworkName } from '../fly/fly-api.js';
 import { connectProjectKey } from '../sprites/connectors.js';
 import { hostBundleImage, SpritesHostFly } from '../sprites/host-fly.js';
-import { ensureLinkGrant } from '../sprites/host-sprite.js';
+import { ensureLinkGrant, type HostBirth } from '../sprites/host-sprite.js';
 import { stackCents } from '../sprites/cost.js';
 import { ensureProjectTemplate, ensureTemplate, mintStackTokens } from '../sprites/provision.js';
 import { mintOrgToken, SpritesHttp } from '../sprites/sprites-http.js';
@@ -30,6 +30,8 @@ export type FixtureState = {
   release: string;
   /** The host Sprite, `<stack>-host` (§21.24). */
   host?: string;
+  /** The host Sprite's birth record (ownership, review 2): the Mac's Lock in the checks needs it. */
+  hostBirth?: HostBirth;
   root?: string;
   template?: string;
   checkpoint?: string;
@@ -117,22 +119,29 @@ async function up(dir: string): Promise<void> {
 }
 
 /**
- * The host Sprite (§21.24), through the production adapter (host-fly.ts) as `deploy` drives it: created never-idle and
- * private, this commit's fixture-host bundle checked and installed by the real setup, the stack's tokens into the
- * root-only env file, `link` restarted on them; then the one grant. Up when the harness writes its pid.
+ * The host Sprite (§21.24), through the production adapter (host-fly.ts) in `deploy`'s own order (cli/deploy.ts, review
+ * 1): `getApp`, `createApp` (never-idle, private, its birth recorded, the env tool installed), `listSecrets` and
+ * `setSecrets` **before** the machine exists (deploy sets the vault key and owner secret there; here a canary vault
+ * key and the stack's tokens), `listVolumes`/`createVolume`, then `createMachine` with this commit's fixture-host
+ * bundle checked and installed by the real setup, and `restartMachine` on the secrets version. Then the one grant.
+ * Up when the harness writes its pid.
  */
 async function upHost(dir: string, api: SpritesHttp): Promise<void> {
   const s = readState(dir);
   const bundle = readFileSync(join(dir, 'host-bundle.tgz'));
   const app = hostAppName(s.stack);
-  const fly = new SpritesHostFly({ stack: s.stack, flyOrg: 'personal', spendLimitCents: 100, admin: async () => ({ api, revoke: async () => {} }), hostBundle: async () => bundle });
+  const birth = { read: () => readState(dir).hostBirth, write: (b: HostBirth | undefined) => writeState(dir, { ...readState(dir), hostBirth: b }) };
+  const fly = new SpritesHostFly({ stack: s.stack, flyOrg: 'personal', spendLimitCents: 100, birth, admin: async () => ({ api, revoke: async () => {} }), hostBundle: async () => bundle });
   const t0 = Date.now();
+  if (await fly.getApp(app)) throw new Error(`${app} already exists`);
   await fly.createApp({ name: app, org: 'personal', network: stackNetworkName(s.stack) });
-  s.host = app;
-  writeState(dir, s);
-  await fly.createMachine(app, { name: app, region: 'iad', image: hostBundleImage(bundle), env: { SIDEBOARD_CLOUD_LABEL: s.stack, NODE_ENV: 'test' }, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 512 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': s.stack, 'sideboard-role': 'host', 'sideboard-release': s.release }, services: [], restart: 'always' });
+  writeState(dir, { ...readState(dir), host: app });
+  if ((await fly.listSecrets(app)).length) throw new Error('a new host has secrets');
   const cfg = { stack: s.stack, release: s.release, templateCheckpoint: s.checkpoint, projectTemplates: s.projectTemplates, connectors: { '/a': [{ kind: 'anthropic', id: s.connector!.id }] }, limits: { maxRunning: 3, maxMachines: 6, maxMonthlyCents: 250 } };
-  const version = await fly.setSecrets(app, { SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN: s.tokens!.host, SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN: s.tokens!.fork, SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN: s.tokens!.usage, SIDEBOARD_CLOUD_SPRITES: JSON.stringify(cfg) });
+  const vault = `SBX_CANARY_vault_${Math.random().toString(36).slice(2, 12)}`;
+  const version = await fly.setSecrets(app, { SIDEBOARD_CLOUD_VAULT_KEY: vault, SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN: s.tokens!.host, SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN: s.tokens!.fork, SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN: s.tokens!.usage, SIDEBOARD_CLOUD_SPRITES: JSON.stringify(cfg) });
+  if (!(await fly.listVolumes(app)).some((v) => v.name === 'host_data')) await fly.createVolume(app);
+  await fly.createMachine(app, { name: app, region: 'iad', image: hostBundleImage(bundle), env: { SIDEBOARD_CLOUD_LABEL: s.stack, NODE_ENV: 'test' }, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 512 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': s.stack, 'sideboard-role': 'host', 'sideboard-release': s.release }, services: [], restart: 'always' });
   await fly.restartMachine(app, app, version);
   console.log(`[sprites-fixture] link grant: ${await ensureLinkGrant(api, s.stack)}`);
   for (let i = 0; i < 60; i++) {

@@ -1,4 +1,7 @@
 import { HOST_ENV_PATH } from '../sprites/host-sprite.js';
+
+/** Where the env tool lives once a script installed it (host-sprite.ts `envToolLines`). Before that, `node` cannot find it. */
+export const HOST_ENV_TOOL_PATH = '/usr/local/lib/sideboard-host/env.cjs';
 import { bundleDigest } from '../sprites/template-setup.js';
 import type { ExecHandler } from './fake-sprites.js';
 
@@ -7,7 +10,9 @@ import type { ExecHandler } from './fake-sprites.js';
  * is the workspace's: it assembles the uploaded bundle, runs the setup only if the
  * bundle's SHA-256 is the one the script pins (T10), and answers the root-only env
  * tool (`names`, `env`, `apply <patch>`) on the env file in the Sprite's disk, the
- * patch deleted after it is read. The real tool's script is tested on its own
+ * patch deleted after it is read. The tool answers only once a script installed it
+ * (`createApp`'s env bootstrap, or the setup): before that the call fails as node
+ * would, so a deploy that sets secrets first fails here as on a real Sprite (review 1). The real tool's script is tested on its own
  * (host-sprite.test.ts); this is its contract, for flows through the platform.
  */
 export function hostGuest(): ExecHandler {
@@ -22,6 +27,12 @@ export function hostGuest(): ExecHandler {
       s.disk.set(assemble[3]!, b64);
       return { exitCode: 0, stdout: '', stderr: '' };
     }
+    if (sh?.includes('echo env-ready') && !sh.includes('echo host-ready')) {
+      if (user !== 'root') return { exitCode: 1, stdout: '', stderr: 'not root' };
+      s.disk.set(HOST_ENV_TOOL_PATH, 'env tool');
+      if (!s.disk.has(HOST_ENV_PATH)) s.disk.set(HOST_ENV_PATH, JSON.stringify({ version: 0, env: {}, secrets: {} }));
+      return { exitCode: 0, stdout: 'env-ready\n', stderr: '' };
+    }
     if (sh?.includes('echo host-ready')) {
       if (user !== 'root') return { exitCode: 1, stdout: '', stderr: 'not root' };
       const pinned = /^echo "([0-9a-f]{64})  (\S+)" \| sha256sum -c -/m.exec(sh);
@@ -29,11 +40,13 @@ export function hostGuest(): ExecHandler {
       if (!pinned || !bytes || bundleDigest(bytes) !== pinned[1]) return { exitCode: 1, stdout: '', stderr: 'sha256sum: WARNING: 1 computed checksum did NOT match' };
       s.disk.delete(pinned[2]!);
       s.disk.set('/app/dist/index.js', '');
+      s.disk.set(HOST_ENV_TOOL_PATH, 'env tool');
       if (!s.disk.has(HOST_ENV_PATH)) s.disk.set(HOST_ENV_PATH, JSON.stringify({ version: 0, env: {}, secrets: {} }));
       return { exitCode: 0, stdout: 'host-ready\n', stderr: '' };
     }
     if (argv[0] === '/usr/local/bin/node' && argv[1]?.endsWith('/env.cjs')) {
       if (user !== 'root') return { exitCode: 1, stdout: '', stderr: 'EACCES' };
+      if (!s.disk.has(HOST_ENV_TOOL_PATH)) return { exitCode: 1, stdout: '', stderr: `Error: Cannot find module '${HOST_ENV_TOOL_PATH}'` };
       const cur = JSON.parse(s.disk.get(HOST_ENV_PATH) ?? '{"version":0,"env":{},"secrets":{}}') as { version: number; env: Record<string, string>; secrets: Record<string, string> };
       if (argv[2] === 'names') return { exitCode: 0, stdout: JSON.stringify({ version: cur.version, names: Object.keys(cur.secrets) }), stderr: '' };
       if (argv[2] === 'env') return { exitCode: 0, stdout: JSON.stringify({ version: cur.version, env: cur.env }), stderr: '' };

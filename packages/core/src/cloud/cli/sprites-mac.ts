@@ -2,9 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { deleteStackConnectors } from '../sprites/connectors.js';
 import { deleteCheckpointsWhileRunning } from '../sprites/lock-order.js';
-import { linkGrant } from '../sprites/host-sprite.js';
+import type { HostBirthRecord } from '../sprites/host-fly.js';
+import { linkGrant, sameBirth, type HostBirth } from '../sprites/host-sprite.js';
 import { applySpendLimits } from '../sprites/mac-ops.js';
 import { hostSpriteName, stackPrefix, workspacePrefix } from '../sprites/naming.js';
+import { withOrgSession } from '../sprites/org-session.js';
 import { revokeTokens } from '../sprites/provision.js';
 import { isNotFound, type SpritesApi } from '../sprites/sprites-api.js';
 import { mintOrgToken, SpritesHttp } from '../sprites/sprites-http.js';
@@ -17,7 +19,8 @@ import { readStackConfig, type StackConfig } from '../stack-config.js';
  * stack root (and with it the host, fork and usage tokens), the stack's
  * Connectors, and every running workspace if the host is frozen or worse.
  *
- * Each runs with a short-lived org token it revokes itself. The root ids stay
+ * Each runs with a short-lived org token of its own (org-session.ts), revoked by
+ * id when it ends; a failed revoke is reported. The root ids stay
  * in `state.json` (`stack.sprites.pendingRevoke`) until their revoke succeeds,
  * so a failure is retried by the next Lock, `status` or `destroy`.
  */
@@ -48,20 +51,19 @@ export function defaultSpritesMacDeps(): SpritesMacDeps {
   };
 }
 
-type SpritesState = { root?: string; pendingRevoke?: string[]; lockedAt?: number };
+type SpritesState = { root?: string; pendingRevoke?: string[]; lockedAt?: number; hostBirth?: HostBirth };
 const spritesState = (dir: string) => (readMacCloudState(dir).stack?.sprites ?? {}) as SpritesState;
 const setSprites = (dir: string, patch: Partial<SpritesState> & Record<string, unknown>) =>
   updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), ...patch } } }), dir);
 
 export async function withOrgToken<T>(deps: SpritesMacDeps, config: StackConfig, what: string, fn: (admin: SpritesApi) => Promise<T>): Promise<T> {
-  const description = `sideboard ${config.name} ${what}`;
-  const admin = deps.api(await deps.mintOrgToken(await deps.flyLoginToken(), config.sprites.org, description));
-  try {
-    return await fn(admin);
-  } finally {
-    // Its own token last: revoking it ends this client.
-    for (const t of await admin.listTokens().catch(() => [])) if (t.description === description && !t.revoked) await admin.revokeToken(t.id).catch(() => {});
-  }
+  const fly = await deps.flyLoginToken();
+  return withOrgSession((d) => deps.mintOrgToken(fly, config.sprites.org, d), deps.api, `sideboard ${config.name} ${what}`, (s) => fn(s.api));
+}
+
+/** The host Sprite's birth record (host-fly.ts, review 2), kept in `state.json` next to the stack's other Sprites state. */
+export function macBirthRecord(dir: string): HostBirthRecord {
+  return { read: () => spritesState(dir).hostBirth, write: (b) => setSprites(dir, { hostBirth: b }) };
 }
 
 /**
@@ -95,7 +97,58 @@ async function revokeStackRoots(admin: SpritesApi, dir: string): Promise<string[
   return failed;
 }
 
-export type SpritesLockResult = { stopped: string[]; connectorsDeleted: string[]; failed: string[]; linkCut: boolean; hostStopped: boolean };
+export type SpritesLockResult = { stopped: string[]; connectorsDeleted: string[]; failed: string[]; linkCut: boolean; hostStopped: boolean; host: 'stopped' | 'absent' | 'failed' | 'not-ours' };
+
+const msg = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** One request, bounded: past `capMs` it fails (never resolves as if it had worked). */
+async function within<T>(capMs: number, what: string, f: (capMs: number) => Promise<T>): Promise<T> {
+  if (capMs <= 0) throw new Error(`no time left for ${what}`);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([f(capMs), new Promise<never>((_, rej) => (timer = setTimeout(() => rej(new Error(`${what} timed out`)), capMs)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The host Sprite's half of Lock (reviews 6, 7). Only the Sprite this Mac created (review 2). Every checkpoint is
+ * deleted whether the host runs or not: a checkpoint holds the vault's disk and key, and deleting one starts a
+ * stopped Sprite (measured), which the cold stop after it undoes. Then the list is read again, and any checkpoint
+ * still there is reported. Then a cold stop unless it is already cold (a suspended one still has its memory).
+ * Every failure is reported, so Lock says it is not done and the next Lock retries; nothing is swallowed.
+ */
+async function lockHost(admin: SpritesApi, stack: string, birth: HostBirth | undefined, budgetMs: number): Promise<{ host: SpritesLockResult['host']; failed: string[] }> {
+  const deadline = Date.now() + budgetMs;
+  const left = () => deadline - Date.now();
+  const name = hostSpriteName(stack);
+  const failed: string[] = [];
+  let host;
+  try {
+    host = await within(left(), `reading ${name}`, (capMs) => admin.getSprite(name, { capMs }));
+  } catch (err) {
+    return { host: 'failed', failed: [`the host Sprite (could not read it: ${msg(err)})`] };
+  }
+  if (!host) return { host: 'absent', failed: [] };
+  if (!sameBirth(birth, host)) return { host: 'not-ours', failed: [`${name}, which is not the Sprite this Mac created (left alone)`] };
+  try {
+    const cps = await within(left(), `listing ${name}'s checkpoints`, (capMs) => admin.listCheckpoints(name, { capMs }));
+    for (const cp of cps) await within(left(), `deleting checkpoint ${cp.id}`, (capMs) => admin.deleteCheckpoint(name, cp.id, { capMs })).catch((err) => failed.push(`the host's checkpoint ${cp.id} (${msg(err)})`));
+    const still = await within(left(), `listing ${name}'s checkpoints again`, (capMs) => admin.listCheckpoints(name, { capMs }));
+    if (still.length) failed.push(`the host's checkpoint(s) ${still.map((c) => c.id).join(', ')}, still there: each holds a copy of the vault's disk and key`);
+  } catch (err) {
+    failed.push(`the host's checkpoints (${msg(err)})`);
+  }
+  // Always the stop, even when the checkpoint step failed or ran out of time: it clears the host's memory and tmpfs.
+  const now = await admin.getSprite(name).catch(() => null);
+  if (now?.status === 'cold') return { host: failed.length ? 'failed' : 'stopped', failed };
+  const stopped = await admin.stopSprite(name, { cold: true }).then(
+    () => true,
+    (err: unknown) => (failed.push(`the host Sprite's cold stop (${msg(err)})`), false),
+  );
+  return { host: stopped && !failed.length ? 'stopped' : 'failed', failed };
+}
 
 /** Delete the one grant to the host (§21.24): every workspace's open link ends within seconds (measured 1.4 s). Absent is done. */
 async function cutLink(admin: SpritesApi, stack: string): Promise<boolean> {
@@ -122,35 +175,37 @@ function spritesStack(dir: string): StackConfig | null {
  * would hold the vault's disk and key), then a cold stop, which clears its
  * memory and tmpfs.
  * Idempotent: a second Lock (or the one run when the Mac learns its cloud
- * device was forgotten) finds no root and still stops and deletes. Nothing for
- * a Machines stack, or a Sprites stack never deployed.
+ * device was forgotten) finds no root and still stops and deletes. It runs for
+ * any Sprites stack, deployed in full or in part (review 8): a host Sprite that
+ * exists is locked whether or not `deploy --workspaces` ever ran. Nothing for a
+ * Machines stack, and null for a Sprites stack with nothing recorded and no host.
  */
 export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defaultSpritesMacDeps()): Promise<SpritesLockResult | null> {
   const config = spritesStack(dir);
+  if (!config) return null;
   const st = spritesState(dir) as SpritesState & { template?: string };
-  if (!config || (!st.root && !(st.pendingRevoke ?? []).length && !st.template && !st.lockedAt)) return null;
+  const recorded = Boolean(st.root || (st.pendingRevoke ?? []).length || st.template || st.lockedAt || st.hostBirth);
   return withOrgToken(deps, config, 'lock', async (admin) => {
+    if (!recorded && !(await admin.getSprite(hostSpriteName(config.name)))) return null;
     const linkCut = await cutLink(admin, config.name);
     const revokeFailed = await revokeStackRoots(admin, dir);
     const connectors = await deleteStackConnectors(admin, config.name);
     const stopped: string[] = [];
+    const stopFailed: string[] = [];
     for (const s of await admin.listSprites()) {
       if (!s.name.startsWith(workspacePrefix(config.name)) || s.status !== 'running') continue;
       await deleteCheckpointsWhileRunning(admin, s.name, 15_000);
-      await admin.stopSprite(s.name, { cold: true }).then(() => stopped.push(s.name), () => {});
-    }
-    const host = hostSpriteName(config.name);
-    let hostStopped = false;
-    if (await admin.getSprite(host).catch(() => null)) {
-      await deleteCheckpointsWhileRunning(admin, host, 15_000);
-      hostStopped = await admin.stopSprite(host, { cold: true }).then(
-        () => true,
-        () => false,
+      await admin.stopSprite(s.name, { cold: true }).then(
+        () => stopped.push(s.name),
+        (err: unknown) => stopFailed.push(`${s.name}'s cold stop (${msg(err)})`),
       );
     }
+    const host = await lockHost(admin, config.name, spritesState(dir).hostBirth, 30_000);
     // The deleted connectors' records go too: nothing recorded survives Lock to be rotated or revived (§21.23).
+    // `lockedAt` records that Lock ran, not that it finished: `failed` says what is left, and the next Lock retries it.
     setSprites(dir, { lockedAt: Date.now(), connectors: {} });
-    return { stopped, connectorsDeleted: connectors.deleted, failed: [...(linkCut ? [] : ['the link grant']), ...revokeFailed, ...connectors.failed], linkCut, hostStopped };
+    const failed = [...(linkCut ? [] : ['the link grant']), ...revokeFailed, ...connectors.failed, ...stopFailed, ...host.failed];
+    return { stopped, connectorsDeleted: connectors.deleted, failed, linkCut, hostStopped: host.host === 'stopped', host: host.host };
   });
 }
 
@@ -185,7 +240,7 @@ export async function destroySpritesStack(dir: string, deps: SpritesMacDeps): Pr
 /** The Mac's half of Lock, as one line for the Lock result (or nothing for a Machines stack). */
 export async function lockSpritesText(dir: string, deps?: SpritesMacDeps): Promise<string | undefined> {
   return lockSpritesStack(dir, deps).then(
-    (r) => (r ? (r.failed.length ? `Sprites: could not revoke or delete ${r.failed.join(', ')}; Lock again to retry.` : `Sprites: workspaces cut off from the host, stack tokens revoked, ${r.connectorsDeleted.length} connector(s) deleted, ${r.stopped.length} workspace(s) stopped${r.hostStopped ? ', the host stopped' : ''}.`) : undefined),
+    (r) => (r ? (r.failed.length ? `Sprites: could not revoke or stop everything (${r.failed.join('; ')}). Lock again to retry.` : `Sprites: workspaces cut off from the host, stack tokens revoked, ${r.connectorsDeleted.length} connector(s) deleted, ${r.stopped.length} workspace(s) stopped${r.hostStopped ? ', the host stopped' : ''}.`) : undefined),
     (err: unknown) => `Sprites: not locked (${err instanceof Error ? err.message : String(err)}); Lock again to retry.`,
   );
 }

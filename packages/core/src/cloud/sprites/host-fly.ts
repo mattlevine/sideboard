@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { hostAppName, stackNetworkName, STACK_LABEL, type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume } from '../fly/fly-api.js';
-import { ensureLinkGrant, hostEnvTool, hostSetupScript, HOST_SPRITE_CONFIG, linkGrant, linkService, parseLinkDescription } from './host-sprite.js';
+import { birthOf, ensureLinkGrant, hostEnvBootstrapScript, sameBirth, type HostBirth, hostEnvTool, hostSetupScript, HOST_SPRITE_CONFIG, linkGrant, linkService, parseLinkDescription } from './host-sprite.js';
 import { hostSpriteName, HOST_LINK_SERVICE } from './naming.js';
-import { isNotFound, type SpritesApi } from './sprites-api.js';
+import { openOrgSession } from './org-session.js';
+import { isNotFound, SpritesApiError, type Sprite, type SpritesApi } from './sprites-api.js';
 import { bundleDigest, uploadBundle } from './template-setup.js';
 
 /**
@@ -13,15 +14,23 @@ import { bundleDigest, uploadBundle } from './template-setup.js';
  *
  * | FlyApi                         | On the host Sprite                                                         |
  * |--------------------------------|----------------------------------------------------------------------------|
- * | createApp                      | create it: `auto_idle: false`, URL sprite/admins, its spend limit, no labels |
+ * | getApp                         | the Sprite, only if it is the one this Mac created (its birth record)        |
+ * | createApp                      | create it: `auto_idle: false`, URL sprite/admins, its spend limit, no labels; record its birth; install the env tool |
  * | set/unset/listSecrets          | `/etc/sideboard/host-env.json` (0400 root), through the root-only env tool  |
  * | createVolume / listVolumes     | its own disk (`/data`, 0700 `sideboard`): nothing to create                    |
  * | createMachine                  | upload the host bundle, check its SHA-256 against the image digest, set up, start `link` |
  * | restartMachine / waitMachine   | restart `link` (the env file is read at each start)                         |
  * | exec                           | the exec API, as root                                                        |
  * | listIps                        | none: the host has no route at all                                          |
- * | deleteApp                      | delete the link grant and the Sprite (its disk and checkpoints go with it)  |
+ * | deleteApp                      | delete the link grant and the Sprite (its disk and checkpoints go with it), only if it is ours |
  *
+ * **Reads never wake the host** (`listSecrets`, `getMachineEnv`, `exec`): on a Sprite that is not running they
+ * answer 412, as Fly exec does on a stopped Machine, because an exec would start a locked host (review 9).
+ *
+ * **Ownership** (review 2): the name alone proves nothing (anyone in the org can create `<stack>-host`). At
+ * create, the Mac records what the platform assigned that Sprite and no later one can match: its creation time
+ * and its `*.sprites.app` URL (whose suffix is random). `getApp` reports any other Sprite of that name as not
+ * this stack's, so `deploy` and `destroy` refuse it, and `deleteApp` refuses it again itself.
  * The image a release names is `sideboard-cloud-host-bundle@sha256:<hex>`, the
  * digest of the bundle `hostBundle` returns (T10: the same pin as an image).
  * Calls use one org token minted from the person's Fly login, revoked by `close()`.
@@ -35,8 +44,18 @@ export const hostAccessDescription = (stack: string) => `sideboard ${stack} host
 
 export const hostBundleImage = (bytes: Buffer) => `${HOST_BUNDLE_IMAGE}@sha256:${bundleDigest(bytes)}`;
 
+export type HostBirthRecord = { read(): HostBirth | undefined; write(b: HostBirth | undefined): void };
+/** For the fixture and tests: a record in memory. */
+export function memoryBirthRecord(): HostBirthRecord {
+  let b: HostBirth | undefined;
+  return { read: () => b, write: (x) => void (b = x) };
+}
+export const NOT_OURS_NETWORK = '(a Sprite this Mac did not create)';
+
 export type SpritesHostFlyDeps = {
   stack: string;
+  /** The host Sprite's birth record on this Mac (ownership, review 2). */
+  birth: HostBirthRecord;
   flyOrg: string;
   spendLimitCents: number;
   /** An org-login client for the Sprites org, and how to revoke it when done (`close`). */
@@ -70,6 +89,18 @@ export class SpritesHostFly implements FlyApi {
     if (app !== hostAppName(this.d.stack)) throw new Error(`Sprites stack ${this.d.stack}: no app ${app} (only ${hostAppName(this.d.stack)}, the host Sprite)`);
   }
 
+  /** The host Sprite, only if this Mac created it. */
+  private async ours(api: SpritesApi): Promise<{ sprite: Sprite | null; ours: boolean }> {
+    const sprite = await api.getSprite(this.name);
+    return { sprite, ours: !!sprite && sameBirth(this.d.birth.read(), sprite) };
+  }
+
+  /** Reads never wake it (review 9): 412 unless it is running, like Fly exec on a stopped Machine. */
+  private async awake(): Promise<void> {
+    const s = await (await this.api()).getSprite(this.name);
+    if (s?.status !== 'running') throw new SpritesApiError(412, 'host_not_running', `the host Sprite ${this.name} is ${s?.status ?? 'missing'}; a read does not wake it`);
+  }
+
   private async root(argv: string[], timeoutMs = 60_000): Promise<FlyExecResult> {
     const r = await (await this.api()).exec(this.name, argv, { user: 'root', timeoutMs });
     return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode };
@@ -92,32 +123,50 @@ export class SpritesHostFly implements FlyApi {
 
   async getApp(name: string): Promise<{ name: string; org: string; network: string } | null> {
     if (name !== hostAppName(this.d.stack)) return null;
-    return (await (await this.api()).getSprite(this.name)) ? { name, org: this.d.flyOrg, network: stackNetworkName(this.d.stack) } : null;
+    const { sprite, ours } = await this.ours(await this.api());
+    if (!sprite) return null;
+    return { name, org: this.d.flyOrg, network: ours ? stackNetworkName(this.d.stack) : NOT_OURS_NETWORK };
   }
 
   async createApp(input: { name: string; org: string; network: string }): Promise<void> {
     this.own(input.name);
     const api = await this.api();
-    if (!(await api.getSprite(this.name))) await api.createSprite({ name: this.name, config: HOST_SPRITE_CONFIG });
+    const have = await this.ours(api);
+    if (have.sprite && !have.ours) throw new Error(`A Sprite named ${this.name} exists that this Mac did not create; nothing was changed. Delete it in the Sprites dashboard if it is yours, or pick another stack name.`);
+    if (!have.sprite) {
+      await api.createSprite({ name: this.name, config: HOST_SPRITE_CONFIG });
+      const created = await api.getSprite(this.name);
+      if (!created || created.createdAt <= 0) throw new Error(`the platform did not list ${this.name} with its creation time after creating it`);
+      this.d.birth.write(birthOf(created));
+    }
     // Two updates: the platform refuses a spend limit with any other field (measured, 400 `spend_limit_cannot_be_combined_with_other_fields`).
     await api.updateSprite(this.name, { url: { auth: 'sprite', privateAccess: 'admins' } });
     await api.updateSprite(this.name, { spendLimitCents: this.d.spendLimitCents });
+    // The env tool and its empty file now, as a Fly app has its secrets store from the start: `deploy` sets the
+    // vault key and owner secret before it creates the machine (review 1).
+    const r = await this.root(['sh', '-c', hostEnvBootstrapScript()], 120_000);
+    if (r.exitCode !== 0 || !r.stdout.includes('env-ready')) throw new Error(`the host's env tool could not be installed: ${(r.stderr || r.stdout).slice(-300)}`);
   }
 
   async deleteApp(name: string): Promise<void> {
     this.own(name);
     const api = await this.api();
+    const have = await this.ours(api);
+    if (have.sprite && !have.ours) throw new Error(`${this.name} is not the Sprite this Mac created (its creation time or URL differ); nothing was deleted.`);
     const g = linkGrant(this.d.stack);
     await api.deleteGrant(g.service, g.id).catch((err: unknown) => {
       if (!isNotFound(err)) throw err;
     });
-    await api.destroySprite(this.name).catch((err: unknown) => {
-      if (!isNotFound(err)) throw err;
-    });
+    if (have.sprite)
+      await api.destroySprite(this.name).catch((err: unknown) => {
+        if (!isNotFound(err)) throw err;
+      });
+    this.d.birth.write(undefined);
   }
 
   async listSecrets(app: string): Promise<string[]> {
     this.own(app);
+    await this.awake();
     return (await this.envTool<{ names: string[] }>('names')).names;
   }
 
@@ -191,6 +240,7 @@ export class SpritesHostFly implements FlyApi {
 
   async getMachineEnv(app: string): Promise<Record<string, string>> {
     this.own(app);
+    await this.awake();
     return (await this.envTool<{ env: Record<string, string> }>('env')).env;
   }
 
@@ -210,6 +260,7 @@ export class SpritesHostFly implements FlyApi {
   async exec(app: string, id: string, cmd: string[]): Promise<FlyExecResult> {
     this.own(app);
     if (id !== this.name) throw new Error(`no machine ${id}`);
+    await this.awake();
     return this.root(cmd);
   }
 
@@ -224,17 +275,8 @@ export class SpritesHostFly implements FlyApi {
   }
 }
 
-/**
- * An org-login client and its revoke, for one CLI command. `mintOrgToken` returns no id, so the revoke finds this
- * command's tokens by description and revokes the newest (the one in use) last: after it, the next call is 401.
- */
-export function orgSession(token: string, api: (token: string) => SpritesApi, description: string): { api: SpritesApi; revoke(): Promise<void> } {
-  const a = api(token);
-  return {
-    api: a,
-    revoke: async () => {
-      const mine = (await a.listTokens()).filter((t) => t.description === description && !t.revoked).sort((x, y) => x.createdAt.localeCompare(y.createdAt));
-      for (const t of mine) await a.revokeToken(t.id).catch(() => {});
-    },
-  };
+/** An org-login session for one CLI command (org-session.ts): its own token, revoked alone by `close()`, and a failed revoke thrown. */
+export async function orgSession(mint: (description: string) => Promise<string>, api: (token: string) => SpritesApi, base: string): Promise<{ api: SpritesApi; revoke(): Promise<void> }> {
+  const s = await openOrgSession(mint, api, base);
+  return { api: s.api, revoke: () => s.close() };
 }

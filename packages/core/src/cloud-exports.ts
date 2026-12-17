@@ -41,6 +41,8 @@ export { cloudSpecFor } from './mcp/create-cloud-workspace.js';
 export type { CloudRow } from './cloud/workspace-rows.js';
 export { SpritesHttp, mintOrgToken } from './cloud/sprites/sprites-http.js';
 export { SpritesHostFly, hostBundleImage, hostAccessDescription, orgSession } from './cloud/sprites/host-fly.js';
+export { macBirthRecord } from './cloud/cli/sprites-mac.js';
+export { macCloudDir } from './cloud/mac-state.js';
 export type { SpritesApi } from './cloud/sprites/sprites-api.js';
 /** S3b: assistants on the cloud host (Settings → Cloud → Assistants, consent and write asks in Needs you). */
 export type { CloudAssistantsView, CloudConsentAsk, CloudWriteAsk } from './cloud/client/assistants.js';

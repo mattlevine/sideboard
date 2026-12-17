@@ -1,15 +1,16 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runHostWrapper } from '../testing/host-wrapper-run.js';
 import { verdict } from '../testing/nft-eval.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
 import { hostGuest } from '../testing/sprites-host-guest.js';
 import { SPRITE_CA_ENV } from '../workspace/sprites-supervisor.js';
-import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from './host-fly.js';
-import { CONNECTOR_LAUNCH, CONNECTOR_SUDOERS, CONNECTOR_SUDOERS_PATH, CONNECTOR_UID, ensureLinkGrant, hostEnvToolScript, hostLauncherScript, hostPosture, hostSetupScript, hostWrapperScript, HOST_ENV_PATH, HOST_UID, linkGrant } from './host-sprite.js';
+import { hostAccessDescription, hostBundleImage, memoryBirthRecord, orgSession, SpritesHostFly } from './host-fly.js';
+import { CONNECTOR_LAUNCH, CONNECTOR_SUDOERS, CONNECTOR_SUDOERS_PATH, CONNECTOR_UID, ensureLinkGrant, hostEnvToolScript, hostLauncherScript, hostPosture, hostSetupScript, HOST_ENV_PATH, HOST_UID, linkGrant } from './host-sprite.js';
 import { bundleDigest } from './template-setup.js';
 import { SpritesHttp } from './sprites-http.js';
 
@@ -26,35 +27,11 @@ afterEach(async () => {
   for (const c of cleanup.splice(0).reverse()) await c();
 });
 
-/**
- * The wrapper as a shell runs it (a regex standing in for the shell once hid a broken expansion): `nft` is a stub
- * that reports the platform's DNAT port and records the ruleset it is given; the socket, resolv.conf and the final
- * exec point into a temp dir. Returns the ruleset nft received and what ran after it.
- */
-function runWrapper(): { ruleset: string; ran: string; sockMode: string; resolv: { link: boolean; body: string } } {
-  const dir = mkdtempSync(join(tmpdir(), 'sbsp-wrapper-'));
-  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-  const bin = join(dir, 'bin');
-  mkdirSync(bin);
-  writeFileSync(join(bin, 'nft'), `#!/bin/sh\nif [ "$1" = list ]; then echo '  chain output { type nat hook output priority -100; ip daddr 198.18.0.0/15 dnat to 127.0.0.1:44199 }'; else cat > ${join(dir, 'ruleset')}; fi\n`, { mode: 0o755 });
-  mkdirSync(join(dir, 'sprite'));
-  writeFileSync(join(dir, 'sprite', 'api.sock'), '', { mode: 0o666 });
-  mkdirSync(join(dir, 'flyrun'));
-  writeFileSync(join(dir, 'flyrun', 'resolv.conf'), 'nameserver 127.0.0.1\n');
-  symlinkSync(join(dir, 'flyrun', 'resolv.conf'), join(dir, 'resolv.conf'));
-  const script = hostWrapperScript()
-    .replaceAll('/.sprite/api.sock', join(dir, 'sprite', 'api.sock'))
-    .replaceAll('/.fly/run/resolv.conf', join(dir, 'flyrun', 'resolv.conf'))
-    .replaceAll('/etc/resolv.conf', join(dir, 'resolv.conf'))
-    .replace(/^exec \/usr\/local\/bin\/node .*$/m, `echo EXEC > ${join(dir, 'ran')}`);
-  writeFileSync(join(dir, 'wrapper.sh'), script);
-  execFileSync('/bin/sh', [join(dir, 'wrapper.sh')], { env: { PATH: `${bin}:/usr/bin:/bin` } });
-  return {
-    ruleset: readFileSync(join(dir, 'ruleset'), 'utf8'),
-    ran: existsSync(join(dir, 'ran')) ? readFileSync(join(dir, 'ran'), 'utf8').trim() : '',
-    sockMode: (statSync(join(dir, 'sprite', 'api.sock')).mode & 0o777).toString(8),
-    resolv: { link: lstatSync(join(dir, 'resolv.conf')).isSymbolicLink(), body: readFileSync(join(dir, 'resolv.conf'), 'utf8') },
-  };
+/** The wrapper as a shell runs it, on a platform as measured (testing/host-wrapper-run.ts): it must start the host. */
+function runWrapper() {
+  const r = runHostWrapper({}, (f) => cleanup.push(f));
+  expect([r.status, r.stderr]).toEqual([0, '']);
+  return r;
 }
 
 describe('the host Sprite’s scripts (§21.24)', () => {
@@ -178,7 +155,7 @@ async function platform() {
   server.fake.onExec(hostGuest());
   const admin = new SpritesHttp(server.fake.orgToken(), server.url);
   const bundle = Buffer.from('host bundle');
-  const fly = new SpritesHostFly({ stack: STACK, flyOrg: 'personal', spendLimitCents: 2000, admin: async () => orgSession(server.fake.orgToken(hostAccessDescription(STACK)), (t) => new SpritesHttp(t, server.url), hostAccessDescription(STACK)), hostBundle: async () => bundle });
+  const fly = new SpritesHostFly({ stack: STACK, flyOrg: 'personal', spendLimitCents: 2000, birth: memoryBirthRecord(), admin: async () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription(STACK)), hostBundle: async () => bundle });
   const spec = (image: string) => ({ name: HOST, region: 'iad', image, env: { SIDEBOARD_CLOUD_LABEL: STACK }, guest: { cpuKind: 'shared' as const, cpus: 1, memoryMb: 256 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': STACK, 'sideboard-role': 'host', 'sideboard-release': '0.9.1' }, services: [] as [], restart: 'always' as const });
   return { server, admin, bundle, fly, spec };
 }

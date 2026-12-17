@@ -9,7 +9,8 @@ import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprite
 import { startFakeGateway } from '../testing/fake-sprites-gateway.js';
 import { bootCredentials, rekeyHandler } from '../testing/sprites-guest.js';
 import { hostGuest } from '../testing/sprites-host-guest.js';
-import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from './host-fly.js';
+import { hostAccessDescription, hostBundleImage, memoryBirthRecord, orgSession, SpritesHostFly } from './host-fly.js';
+import { parseSpritesEnv } from './serve-sprites.js';
 import { hostPosture, HOST_ENV_PATH } from './host-sprite.js';
 import { startGatewayRoute } from '../workspace/gateway-route.js';
 import { defaultStackConfig, formatStackConfig, parseStackConfig, writeStackConfig } from '../stack-config.js';
@@ -325,7 +326,7 @@ describe('the audits (§21.12)', () => {
     cleanup.push(() => server.close());
     server.fake.onExec(rekeyHandler());
     // The setup script's apt-get needs the package mirrors; under a deny-all policy it fails, as on a real Sprite (review blocker 2).
-    server.fake.onExec((sp, argv) => (argv[0] === 'sh' && /sha256sum|base64 -d/.test(argv[2] ?? '') && !/host-ready|sideboard-cloud-host/.test(argv[2] ?? '') ? (/apt-get/.test(argv[2] ?? '') && !server.fake.allowsHost(sp.name, 'archive.ubuntu.com') ? { exitCode: 100, stdout: '', stderr: 'E: Failed to fetch http://archive.ubuntu.com/ubuntu' } : { exitCode: 0, stdout: 'template-ready\n', stderr: '' }) : null));
+    server.fake.onExec((sp, argv) => (argv[0] === 'sh' && /sha256sum|base64 -d/.test(argv[2] ?? '') && !/host-ready|env-ready|sideboard-cloud-host/.test(argv[2] ?? '') ? (/apt-get/.test(argv[2] ?? '') && !server.fake.allowsHost(sp.name, 'archive.ubuntu.com') ? { exitCode: 100, stdout: '', stderr: 'E: Failed to fetch http://archive.ubuntu.com/ubuntu' } : { exitCode: 0, stdout: 'template-ready\n', stderr: '' }) : null));
     const stray = server.fake.orgToken('Sprite SDK Token');
     const dir = mkdtempSync(join(tmpdir(), 'sbsp-deploy-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -352,6 +353,9 @@ describe('the audits (§21.12)', () => {
     const secrets = hostEnvFile(server).secrets;
     expect(Object.keys(secrets).sort()).toEqual(['SIDEBOARD_CLOUD_SPRITES', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN']);
     expect(JSON.parse(secrets.SIDEBOARD_CLOUD_SPRITES!)).not.toHaveProperty('hostUrl');
+    // stack.toml's idle_stop reaches the host's pool (§21.24c); before, the host always fell back to six minutes.
+    expect(JSON.parse(secrets.SIDEBOARD_CLOUD_SPRITES!).idleStopMs).toBe(15 * 60_000);
+    expect(parseSpritesEnv(secrets.SIDEBOARD_CLOUD_SPRITES)?.config.idleStopMs).toBe(15 * 60_000);
     // No credential in any service's env: the API returns that in plain text and a checkpoint holds it.
     for (const svc of ['http', 'link']) expect(JSON.stringify(server.fake.plane.serviceDef('sbsp-host', svc) ?? {})).not.toMatch(/fm2_|SIDEBOARD_CLOUD_SPRITES_/);
     expect(server.fake.get('sbsp-host').services.get('link')?.running).toBe(true);
@@ -375,7 +379,7 @@ describe('deploy’s cutover (review blocker 6)', () => {
     const server = await startFakeSprites();
     cleanup.push(() => server.close());
     server.fake.onExec(rekeyHandler());
-    server.fake.onExec((_s, argv) => (argv[0] === 'sh' && /sha256sum|base64 -d/.test(argv[2] ?? '') && !/host-ready|sideboard-cloud-host/.test(argv[2] ?? '') ? { exitCode: 0, stdout: 'template-ready\n', stderr: '' } : null));
+    server.fake.onExec((_s, argv) => (argv[0] === 'sh' && /sha256sum|base64 -d/.test(argv[2] ?? '') && !/host-ready|env-ready|sideboard-cloud-host/.test(argv[2] ?? '') ? { exitCode: 0, stdout: 'template-ready\n', stderr: '' } : null));
     const dir = mkdtempSync(join(tmpdir(), 'sbsp-cutover-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const config = defaultStackConfig({ name: 'sbsp', release: '0.9.1', org: 'personal', spritesOrg: 'matt-levine-454' });
@@ -446,7 +450,7 @@ describe('stack.toml provider (§21.15)', () => {
 async function spriteHost(server: FakeSpritesServer): Promise<SpritesHostFly> {
   server.fake.onExec(hostGuest());
   const bundle = Buffer.from('host bundle');
-  const fly = new SpritesHostFly({ stack: 'sbsp', flyOrg: 'personal', spendLimitCents: 2000, admin: async () => orgSession(server.fake.orgToken(hostAccessDescription('sbsp')), (t) => new SpritesHttp(t, server.url), hostAccessDescription('sbsp')), hostBundle: async () => bundle });
+  const fly = new SpritesHostFly({ stack: 'sbsp', flyOrg: 'personal', spendLimitCents: 2000, birth: memoryBirthRecord(), admin: async () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription('sbsp')), hostBundle: async () => bundle });
   await fly.createApp({ name: 'sbsp-host', org: 'personal', network: 'sbsp-cloud' });
   await fly.createMachine('sbsp-host', { name: 'sbsp-host', region: 'iad', image: hostBundleImage(bundle), env: { SIDEBOARD_CLOUD_LABEL: 'sbsp' }, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': 'sbsp', 'sideboard-role': 'host', 'sideboard-release': '0.9.1' }, services: [], restart: 'always' });
   return fly;

@@ -425,7 +425,7 @@ echo "net: $(setpriv --reuid=10004 --regid=10004 --clear-groups timeout 8 curl -
     // The Mac's half, through the production path (cli/sprites-mac.ts, what the desktop's Lock runs): this stack's root and connectors.
     const macDir = mkdtempSync(join(tmpdir(), 'sbsp-mac-'));
     writeStackConfig(defaultStackConfig({ name: s.stack, release: '0.9.1', org: 'personal', spritesOrg: s.org }), macDir);
-    updateMacCloudState((st) => ({ ...st, stack: { sprites: { root: s.root } } }), macDir);
+    updateMacCloudState((st) => ({ ...st, stack: { sprites: { root: s.root, hostBirth: s.hostBirth } } }), macDir);
     const macLock = await lockSpritesStack(macDir, { flyLoginToken: async () => flyLogin(), mintOrgToken: (f, o, desc) => mintOrgToken(f, o, desc), api: (t) => new SpritesHttp(t) });
     const gatewayGone = !(await org.listConnections()).some((x) => x.id === s.connector!.id);
     record('S2-15', runningBefore === 3 && cpsBeforeLock.every((n) => n >= 2) && after.every((x) => x.status === 'cold' && x.cps === 0) && coldMs < 30_000 && notWoken && Boolean(macLock && macLock.failed.length === 0) && gatewayGone, `three running workspaces holding ${cpsBeforeLock.join(', ')} checkpoints; Lock answered in ${Number(lock.doneAt) - Number(lock.at)} ms and every one was cold with none left within ${Math.round(coldMs / 1000)} s: ${JSON.stringify(after)}; the stopped fourth (${D.slice(-6)}) was not woken: ${notWoken}; the Mac's Lock revoked the root and deleted ${macLock?.connectorsDeleted.length ?? 0} connector(s) (failed: ${macLock?.failed.length ?? 'not run'}), so gateway calls end: ${gatewayGone}`);

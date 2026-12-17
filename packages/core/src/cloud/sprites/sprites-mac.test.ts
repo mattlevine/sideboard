@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { destroy } from '../cli/manage.js';
 import { adoptMachineByHand, recover } from '../cli/recover.js';
-import { lockSpritesStack, type SpritesMacDeps } from '../cli/sprites-mac.js';
+import { lockSpritesStack, macBirthRecord, type SpritesMacDeps } from '../cli/sprites-mac.js';
 import { lockCloud } from '../client/client-flows.js';
 import { lockResultText, MemoryClientStore, SPRITES_MAC_HALF_TEXT } from '../client/client-state.js';
 import { generateSigningKeyPair } from '../keys.js';
@@ -57,7 +57,7 @@ async function deployed(server: FakeSpritesServer, dir: string) {
   // The host Sprite, through the adapter the CLI uses; the grant; and the workspace's open link to it.
   server.fake.onExec(hostGuest());
   const bundle = Buffer.from('host bundle');
-  const hostFly = new SpritesHostFly({ stack: STACK, flyOrg: 'personal', spendLimitCents: 2000, admin: async () => orgSession(server.fake.orgToken(hostAccessDescription(STACK)), (t) => new SpritesHttp(t, server.url), hostAccessDescription(STACK)), hostBundle: async () => bundle });
+  const hostFly = new SpritesHostFly({ stack: STACK, flyOrg: 'personal', spendLimitCents: 2000, birth: macBirthRecord(dir), admin: async () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription(STACK)), hostBundle: async () => bundle });
   await hostFly.createApp({ name: `${STACK}-host`, org: 'personal', network: `${STACK}-cloud` });
   await hostFly.createMachine(`${STACK}-host`, { name: `${STACK}-host`, region: 'iad', image: hostBundleImage(bundle), env: {}, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': STACK, 'sideboard-role': 'host', 'sideboard-release': '0.9.1' }, services: [], restart: 'always' });
   await ensureLinkGrant(admin, STACK);
@@ -280,7 +280,7 @@ describe('a Lock from the phone on Sprites (second review; preview limit)', () =
     updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), dir);
     let mints = 0;
     const deps = macDeps(server);
-    agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir, spritesMac: { ...deps, mintOrgToken: (f, o, desc) => ((mints += desc.endsWith(' lock') ? 1 : 0), deps.mintOrgToken(f, o, desc)) } });
+    agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir, spritesMac: { ...deps, mintOrgToken: (f, o, desc) => ((mints += / lock #[0-9a-f]{12}$/.test(desc) ? 1 : 0), deps.mintOrgToken(f, o, desc)) } });
     await agent.start();
     expect((await agent.approve([])).ok).toBe(true);
     const phoneKey = generateSigningKeyPair();
