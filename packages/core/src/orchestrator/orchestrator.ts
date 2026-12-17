@@ -3841,6 +3841,8 @@ export async function startOrchestration(opts: {
   ephemeralAutomationId?: string;
   /** Sidebar / History label. Defaults to the soccer nickname. */
   ephemeralTitle?: string;
+  /** Called once the chat exists, before its goal is sent (an automation records it). */
+  onChatCreated?: (threadId: string) => void;
 }): Promise<Thread> {
   const repoPath = opts.repoPath?.trim();
   const goal = opts.goal.trim();
@@ -3860,6 +3862,7 @@ export async function startOrchestration(opts: {
       attachments: opts.attachments,
     });
     const ready = markEphemeralAutomation(thread.id, opts);
+    opts.onChatCreated?.(ready.id);
     if (goal) {
       return orch.send(ready.id, goal);
     }
@@ -3902,6 +3905,7 @@ export async function startOrchestration(opts: {
     sourceRef: goal,
   });
   const ready = markEphemeralAutomation(updated.id, opts);
+  opts.onChatCreated?.(ready.id);
   if (goal) {
     return orch.send(ready.id, goal);
   }

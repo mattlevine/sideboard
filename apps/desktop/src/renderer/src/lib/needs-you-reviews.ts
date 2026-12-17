@@ -16,6 +16,7 @@ import {
 } from './home-board';
 import { useConnectorPending } from './connector-status';
 import { useMcpSignInsNeeded } from './mcp-servers-status';
+import { useFailingAutomations } from './schedules-status';
 
 const POLL_MS = 60_000;
 
@@ -71,9 +72,9 @@ export function useNeedsYouReviews(): NeedsYouReviewSnapshot {
   return useSyncExternalStore(subscribe, () => snapshot);
 }
 
-/** Rows above the Needs you inbox: assistant sign-ins and MCP server Reconnects. */
+/** Rows above the Needs you inbox: assistant sign-ins, MCP server Reconnects, and automations that keep failing. */
 export function useNeedsYouSignInCount(): number {
-  return useConnectorPending().length + useMcpSignInsNeeded().length + (cloudNeedsYou(useCloudStatus()) ? 1 : 0);
+  return useConnectorPending().length + useMcpSignInsNeeded().length + useFailingAutomations().length + (cloudNeedsYou(useCloudStatus()) ? 1 : 0);
 }
 
 /** Chats waiting on you, pull requests waiting on your review, and the sign-in rows — the sidebar badge. */

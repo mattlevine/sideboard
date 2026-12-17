@@ -13,6 +13,8 @@ import { NeedsYouCloudRows, useCloudRows } from './NeedsYouCloudRows';
 import { needsYouSettledEmpty, useCloudStatus, useDismissedNotices } from '../lib/cloud-status';
 import { NeedsYouMcpSignIns } from './McpServersSettings';
 import { useMcpSignInsNeeded } from '../lib/mcp-servers-status';
+import { NeedsYouAutomations } from './NeedsYouAutomations';
+import { useFailingAutomations } from '../lib/schedules-status';
 import { pullNeedsYouReviews, type NeedsYouReviewItem } from '../lib/needs-you-reviews';
 import { NeedsYouAsk } from './NeedsYouAsk';
 import { InlineMarkdown } from './InlineMarkdown';
@@ -138,6 +140,7 @@ export function NeedsYouList({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const connectorPending = useConnectorPending();
   const mcpSignIns = useMcpSignInsNeeded();
+  const failingAutomations = useFailingAutomations();
   const cloud = useCloudStatus();
   const cloudRows = useCloudRows(cloud);
   /** Chats blocked on you first ("Needs you now"), then reviews ("Can wait") — Linear's Priority split. */
@@ -173,7 +176,7 @@ export function NeedsYouList({
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   });
-  const settledEmpty = needsYouSettledEmpty({ reviewsReady, reviewsError, rows: rows.length, reviews: reviews.length, connectorPending: connectorPending.length, mcpSignIns: mcpSignIns.length, cloud, cloudRows: cloudRows.rows, dismissedNotices: useDismissedNotices() });
+  const settledEmpty = needsYouSettledEmpty({ reviewsReady, reviewsError, rows: rows.length, reviews: reviews.length, connectorPending: connectorPending.length, mcpSignIns: mcpSignIns.length, automations: failingAutomations.length, cloud, cloudRows: cloudRows.rows, dismissedNotices: useDismissedNotices() });
 
   async function openReview(pr: NeedsYouReviewPr) {
     if (busyUrl) return;
@@ -219,7 +222,7 @@ export function NeedsYouList({
             <span className="chat-empty-cube" />
           </div>
           <h3>Nothing needs you</h3>
-          <p>Chats that need input or failed, and pull requests ready for your review, land here.</p>
+          <p>Chats that need input or failed, automations that keep failing, and pull requests ready for your review, land here.</p>
         </div>
       </div>
     );
@@ -236,6 +239,7 @@ export function NeedsYouList({
       <NeedsYouCloudRows status={cloud} rows={cloudRows.rows} refresh={cloudRows.refresh} />
       <NeedsYouConnectors pending={connectorPending} />
       <NeedsYouMcpSignIns servers={mcpSignIns} />
+      <NeedsYouAutomations automations={failingAutomations} />
       <div className="needs-you-inbox" hidden={reviewsReady && !reviewsError && rows.length + reviews.length === 0}>
         <nav className="needs-you-index" aria-label="Waiting on you">
           {NEEDS_YOU_GROUPS.map((group) => {
