@@ -1,4 +1,4 @@
-import http from 'node:http';
+import net from 'node:net';
 import tls from 'node:tls';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,13 +6,14 @@ import { generateSigningKeyPair } from '../keys.js';
 import { connectPinned, identityCertificate, PinMismatchError } from '../identity-tls.js';
 import { LABELS } from '../fly/fly-workspaces.js';
 import { MachineRegistry, type WorkspaceRow } from '../host/machine-registry.js';
-import { PublicRoute, PUBLIC_ROUTE_PATH } from '../host/public-route.js';
 import { WorkspaceRouter, type MachineRecord } from '../host/router.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
 import { bootCredentials, rekeyHandler } from '../testing/sprites-guest.js';
 import { postAudit, type HostTarget } from '../workspace/host-link.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
-import { workspaceSpriteName } from './naming.js';
+import { hostSpriteName, HOST_LINK_SERVICE, stackLabel, workspaceSpriteName } from './naming.js';
+import { ensureLinkGrant, linkService } from './host-sprite.js';
+import { LINK_HANDSHAKE_TIMEOUT_MS } from './serve-sprites.js';
 import { pinHooks } from './pin-hooks.js';
 import { ensureTemplate, mintStackTokens } from './provision.js';
 import { SpritesHttp } from './sprites-http.js';
@@ -21,9 +22,10 @@ import { SpritesWorkspaceApi } from './sprites-workspaces.js';
 
 /**
  * The Sprites transport and the per-boot binding (docs/system/self-hosted-cloud.md
- * §21.3, §21.4): the host's public route, the router's own TLS inside it, and
- * machine tokens bound to the boot key pinned over the exec API. In-process,
- * with the fake platform behind the real HTTP client.
+ * §21.3, §21.24): the host's `link` service (the router's own TLS, reached
+ * through the stack's one grant), and machine tokens bound to the boot key
+ * pinned over the exec API. In-process, with the fake platform behind the real
+ * HTTP client.
  */
 
 const STACK = 'sbsp';
@@ -33,7 +35,7 @@ afterEach(async () => {
   for (const c of cleanup.splice(0).reverse()) await c();
 });
 
-async function stack(opts: { rekeyOutput?: Parameters<typeof rekeyHandler>[0] } = {}) {
+async function stack(opts: { rekeyOutput?: Parameters<typeof rekeyHandler>[0]; handshakeTimeoutMs?: number } = {}) {
   const server: FakeSpritesServer = await startFakeSprites();
   cleanup.push(() => server.close());
   server.fake.onExec(rekeyHandler(opts.rekeyOutput));
@@ -59,11 +61,8 @@ async function stack(opts: { rekeyOutput?: Parameters<typeof rekeyHandler>[0] } 
     releaseLaunchEnv: async () => ({ refused: 'not in this test' }),
     mcpHandle: (_req, res) => void res.writeHead(404).end(),
   });
-  await router.listen({ port: 0, host: '127.0.0.1' });
+  const { port } = await router.listen({ port: 0, host: '127.0.0.1', handshakeTimeoutMs: opts.handshakeTimeoutMs ?? LINK_HANDSHAKE_TIMEOUT_MS });
   cleanup.push(() => router.close());
-  const route = new PublicRoute({ accept: (s) => router.acceptStream(s), audit: (event, data) => audit.push({ event, data }), perSourcePerMinute: 50 });
-  const { port } = await route.listen({ port: 0, host: '127.0.0.1' });
-  cleanup.push(() => route.close());
   const compute = new SpritesWorkspaceApi({
     stack: STACK,
     release: '1',
@@ -74,8 +73,8 @@ async function stack(opts: { rekeyOutput?: Parameters<typeof rekeyHandler>[0] } 
     hooks: pinHooks({ machines, router, audit: (event, data) => audit.push({ event, data }) }),
     pollMs: 1,
   });
-  const url = `ws://127.0.0.1:${port}${PUBLIC_ROUTE_PATH}`;
-  const target = (secretKey?: string): HostTarget => ({ host: '', port: 0, pin: identity.publicKey, outerUrl: url, clientSecretKey: secretKey });
+  // The link as a workspace dials it: the address its grant name resolved to, 8791 (here the router's test port).
+  const target = (secretKey?: string): HostTarget => ({ host: '127.0.0.1', port, pin: identity.publicKey, ...(secretKey ? { clientSecretKey: secretKey } : {}) });
   async function workspace(project: string, opId: string, workspaceId: string) {
     const name = workspaceSpriteName(STACK, project, opId);
     const row: WorkspaceRow = { machineId: name, workspaceId, project, address: null, tokenHash: 'none', repo: '', branch: '', title: 't', volumeId: null, createdAt: 0, createOpId: opId, state: 'creating', taintMarker: null, lastActivity: null, bootKey: null };
@@ -92,21 +91,13 @@ async function stack(opts: { rekeyOutput?: Parameters<typeof rekeyHandler>[0] } 
     });
     return { name, creds: () => bootCredentials(server.fake.get(name)) };
   }
-  return { server, router, route, compute, machines, audit, url, target, workspace, identity };
+  return { server, router, port, compute, machines, audit, target, workspace, identity, admin };
 }
 
 const ok = (status: number) => status >= 200 && status < 300;
 
-describe('Sprites transport and binding (§21.3, §21.4)', () => {
-  it('dials the route by name at the address root resolved, under Node’s default family autoselection (phase 3: “Invalid IP address: undefined”)', async () => {
-    const s = await stack();
-    const a = await s.workspace('/repo/a', 'op-a', 'ws_aaaaaaaaaaaa');
-    const ca = a.creds();
-    const named = { ...s.target(ca.secretKey), outerUrl: s.url.replace('127.0.0.1', 'sbsp-route.invalid'), outerAddress: '127.0.0.1' };
-    expect(ok(await postAudit(named, ca.token, [{ event: 'hello', data: {} }]))).toBe(true);
-  });
-
-  it('over the public route a machine token counts only on its own boot key: B’s valid token over A’s channel gets 401 (SP check S2-2, in-process half)', async () => {
+describe('Sprites transport and binding (§21.3, §21.24)', () => {
+  it('over the link a machine token counts only on its own boot key: B’s valid token over A’s channel gets 401 (SP check S2-2, in-process half)', async () => {
     const s = await stack();
     const a = await s.workspace('/repo/a', 'op-a', 'ws_aaaaaaaaaaaa');
     const b = await s.workspace('/repo/b', 'op-b', 'ws_bbbbbbbbbbbb');
@@ -143,58 +134,40 @@ describe('Sprites transport and binding (§21.3, §21.4)', () => {
     expect(s.machines.byWorkspace('ws_aaaaaaaaaaaa')?.bootKey).toBeNull();
   });
 
-  it('the public route serves only the upgrade, and rate-limits before it (SP check S2-2, in-process half)', async () => {
+  it('a peer that never finishes TLS is dropped after the handshake timeout: an open link keeps a workspace awake (§21.24)', async () => {
+    const s = await stack({ handshakeTimeoutMs: 300 });
+    const started = Date.now();
+    const closedAfter = await new Promise<number>((resolve) => {
+      const sock = net.connect(s.port, '127.0.0.1');
+      sock.on('error', () => {});
+      sock.on('close', () => resolve(Date.now() - started));
+    });
+    expect(closedAfter).toBeLessThan(3000);
+    expect(LINK_HANDSHAKE_TIMEOUT_MS).toBe(10_000); // production: Node's default of 120 s held a raw connection open for minutes (measured)
+  });
+
+  it('only a Sprite carrying the stack’s label reaches the host’s link, and deleting the grant ends an open link (§21.24) (SP check H-4, fake sprites)', async () => {
     const s = await stack();
-    const port = Number(new URL(s.url).port);
-    const plain = await fetch(`http://127.0.0.1:${port}/`);
-    expect(plain.status).toBe(404);
-    const post = await fetch(`http://127.0.0.1:${port}${PUBLIC_ROUTE_PATH}`, { method: 'POST', body: 'x' });
-    expect(post.status).toBe(404);
-    const upgrade = (path: string) =>
-      new Promise<number>((resolve) => {
-        const req = http.request({ host: '127.0.0.1', port, path, headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' } });
-        req.on('upgrade', (res, sock) => (sock.destroy(), resolve(res.statusCode ?? 0)));
-        req.on('response', (res) => resolve(res.statusCode ?? 0));
-        req.end();
-      });
-    expect(await upgrade('/v1/control')).toBe(404);
-    expect(await upgrade('/mcp/x')).toBe(404);
-    const limited = new PublicRoute({ accept: () => false, audit: (event, data) => s.audit.push({ event, data }), perSourcePerMinute: 2 });
-    const lp = (await limited.listen({ port: 0, host: '127.0.0.1' })).port;
-    cleanup.push(() => limited.close());
-    const codes: number[] = [];
-    for (let i = 0; i < 3; i++) {
-      codes.push(
-        await new Promise<number>((resolve) => {
-          const req = http.request({ host: '127.0.0.1', port: lp, path: PUBLIC_ROUTE_PATH, headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' } });
-          req.on('upgrade', (res, sock) => (sock.destroy(), resolve(res.statusCode ?? 0)));
-          req.on('response', (res) => resolve(res.statusCode ?? 0));
-          req.end();
-        }),
-      );
-    }
-    expect(codes).toEqual([101, 101, 429]);
-    expect(s.audit.some((e) => e.event === 'public-route-refused' && e.data.status === 429)).toBe(true);
+    const host = hostSpriteName(STACK);
+    await s.admin.createSprite({ name: host, config: { autoIdle: false } });
+    await s.admin.putService(host, HOST_LINK_SERVICE, linkService('1', 'img'));
+    const a = await s.workspace('/repo/a', 'op-a', 'ws_aaaaaaaaaaaa');
+    expect(s.server.fake.get(a.name).labels).toContain(stackLabel(STACK)); // inherited from the template
+    await s.admin.createSprite({ name: 'sbsp-other', labels: ['other'] });
+    expect(s.server.fake.plane.openLink(a.name, host, HOST_LINK_SERVICE)).toBeNull(); // no grant yet
+    expect(await ensureLinkGrant(s.admin, STACK)).toBe('created');
+    expect(await ensureLinkGrant(s.admin, STACK)).toBe('kept');
+    const link = s.server.fake.plane.openLink(a.name, host, HOST_LINK_SERVICE);
+    expect(link?.open).toBe(true);
+    expect(s.server.fake.plane.openLink('sbsp-other', host, HOST_LINK_SERVICE)).toBeNull();
+    expect(s.server.fake.plane.openLink(a.name, host, 'http')).toBeNull(); // the grant names `link` only
+    const g = (await s.admin.listGrants())[0]!;
+    await s.admin.deleteGrant(g.service, g.id);
+    expect(link?.open).toBe(false);
+    expect(s.server.fake.plane.openLink(a.name, host, HOST_LINK_SERVICE)).toBeNull();
   });
 
-  it('the outer upgrade carries no credential: no machine token, key or bearer in what the edge and egress proxy see (SP check S2-2, in-process half)', async () => {
-    const seen: http.IncomingHttpHeaders[] = [];
-    const spy = http.createServer();
-    spy.on('upgrade', (req, socket) => (seen.push(req.headers), socket.end('HTTP/1.1 404 Not Found\r\n\r\n')));
-    await new Promise<void>((r) => spy.listen(0, '127.0.0.1', () => r()));
-    cleanup.push(() => new Promise((r) => spy.close(() => r())));
-    const key = generateSigningKeyPair();
-    const url = `ws://127.0.0.1:${(spy.address() as AddressInfo).port}${PUBLIC_ROUTE_PATH}`;
-    await expect(postAudit({ host: '', port: 0, pin: key.publicKey, outerUrl: url, clientSecretKey: key.secretKey }, 'sbm_SBX_CANARY_token', [])).rejects.toThrow(/refused the upgrade/);
-    const all = JSON.stringify(seen);
-    expect(seen).toHaveLength(1);
-    expect(all).not.toContain('SBX_CANARY');
-    expect(all).not.toContain(key.publicKey);
-    expect(seen[0].authorization).toBeUndefined();
-    expect(seen[0]['x-sideboard-machine']).toBeUndefined();
-  });
-
-  it('an impostor behind the route gets the ClientHello and nothing after it (SP check S2-19, in-process half)', async () => {
+  it('an impostor at the link’s address gets the ClientHello and nothing after it (SP check S2-19, in-process half)', async () => {
     const impostor = generateSigningKeyPair();
     const { cert, key } = identityCertificate(impostor.secretKey);
     let appBytes = 0;
@@ -202,13 +175,12 @@ describe('Sprites transport and binding (§21.3, §21.4)', () => {
     const fake = tls.createServer({ cert, key, minVersion: 'TLSv1.3' }, (sock) => {
       sock.on('data', (d: Buffer) => (appBytes += d.length));
     });
-    const audit: Audit[] = [];
-    const route = new PublicRoute({ accept: (stream) => (reached++, fake.emit('connection', stream), true), audit: (event, data) => audit.push({ event, data }) });
-    const { port } = await route.listen({ port: 0, host: '127.0.0.1' });
-    cleanup.push(() => route.close());
+    fake.on('connection', () => reached++);
+    await new Promise<void>((r) => fake.listen(0, '127.0.0.1', () => r()));
+    cleanup.push(() => new Promise((r) => fake.close(() => r())));
     const real = generateSigningKeyPair();
     const boot = generateSigningKeyPair();
-    const target = { host: '', port: 0, pin: real.publicKey, outerUrl: `ws://127.0.0.1:${port}${PUBLIC_ROUTE_PATH}`, clientSecretKey: boot.secretKey };
+    const target = { host: '127.0.0.1', port: (fake.address() as AddressInfo).port, pin: real.publicKey, clientSecretKey: boot.secretKey };
     await expect(connectPinned(target)).rejects.toBeInstanceOf(PinMismatchError);
     await expect(postAudit(target, 'sbm_SBX_CANARY_token', [{ event: 'x', data: {} }])).rejects.toBeInstanceOf(PinMismatchError);
     await new Promise((r) => setTimeout(r, 50));

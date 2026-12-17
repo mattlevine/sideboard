@@ -43,7 +43,7 @@ function accountKeys(settings: AppSettings): string[] {
 export const CLOUD_GUIDE: SetupGuide = {
   id: 'cloud-preview',
   title: 'Cloud workspaces (preview)',
-  summary: `Run workspaces on a cloud host in the person's own Fly account. ${CLOUD_PREVIEW_DOC} has the details of each step (Fly login, Sprites, the workspace bundle, cost); this guide adds the checks.`,
+  summary: `Run workspaces on a cloud host in the person's own Fly account. ${CLOUD_PREVIEW_DOC} has the details of each step (Fly login, Sprites, the workspace and host bundles, cost); this guide adds the checks.`,
   source: CLOUD_PREVIEW_DOC,
   steps: [
     {
@@ -72,7 +72,7 @@ export const CLOUD_GUIDE: SetupGuide = {
     {
       id: 'init',
       title: 'Write the stack file',
-      how: `The person runs, in their terminal: sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org> (the Sprites org slug is in the Sprites dashboard). It writes ~/.sideboard/cloud/stack.toml and prints the plan and estimate. Before it: Fly login and the workspace bundle (${CLOUD_PREVIEW_DOC}).`,
+      how: `The person runs, in their terminal: sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org> (the Sprites org slug is in the Sprites dashboard). It writes ~/.sideboard/cloud/stack.toml and prints the plan and estimate. Before it: Fly login, and the workspace and host bundles (SIDEBOARD_SPRITES_BUNDLE, SIDEBOARD_SPRITES_HOST_BUNDLE; ${CLOUD_PREVIEW_DOC}).`,
       action: { kind: 'person', link: settingsPaneLink('cloud'), command: 'sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>' },
       check: (ctx) => (ctx.cloud()?.configured ? done('The stack file is written.') : todo('No stack file on this Mac yet.')),
     },

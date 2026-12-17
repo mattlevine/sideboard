@@ -17,9 +17,10 @@ function record(s: Sprite): Record<string, unknown> {
     name: s.name,
     status: s.status,
     labels: s.labels,
-    config: { auto_idle: s.config.autoIdle ?? true, image_url: s.config.imageUrl ?? null },
+    config: { auto_idle: s.config.autoIdle ?? true, image_url: s.config.imageUrl ?? null, ...(s.config.maxRamGb !== undefined ? { max_ram_gb: s.config.maxRamGb } : {}), ...(s.config.maxCpus !== undefined ? { max_cpus: s.config.maxCpus } : {}) },
     spend_limit: { amount_cents: s.spendLimitCents, reached: false },
     url_settings: { auth: s.url.auth, private_access: s.url.privateAccess },
+    ...(s.publicUrl ? { url: s.publicUrl } : {}),
     created_at_ms: s.createdAt,
     last_start: s.lastStartAt === null ? null : { at_ms: s.lastStartAt },
     last_running_at: s.lastRunningAt === null ? null : new Date(s.lastRunningAt).toISOString(),
@@ -92,23 +93,44 @@ async function route(fake: FakeSprites, method: string, path: string, query: URL
       return { status: 200, json: { connection: connectionJson(viewConnection(c)) } };
     }
   }
+  if (p[1] === 'service-grants') {
+    if (method === 'GET' && p.length === 2) return { status: 200, json: { data: fake.plane.listGrants(t).map((g) => ({ id: g.id, service_name: g.service, source: { labels_all: g.sourceLabels }, target: { labels_all: g.targetLabels }, description: g.description ?? null, scope: 'org' })) } };
+    if (method === 'POST' && p.length === 2) {
+      const b = json() as { id?: string; service_name?: string; source?: { labels_all?: string[] }; target?: { labels_all?: string[] }; description?: string };
+      const g = fake.plane.createGrant(t, { id: b.id, service: b.service_name, sourceLabels: b.source?.labels_all, targetLabels: b.target?.labels_all, description: b.description });
+      return { status: 200, json: { id: g.id, service_name: g.service, scope: 'org', type: 'service_grant' } };
+    }
+    if (method === 'DELETE' && p.length === 4) return (fake.plane.deleteGrant(t, p[2]!, p[3]!), { status: 200, json: null });
+  }
   if (p[1] !== 'sprites') return { status: 404, json: { error: 'not found' } };
   const name = p[2];
   const sub = p.slice(3).join('/');
   if (!name) {
     if (method === 'GET') return { status: 200, json: { data: fake.list(t).map(record) } };
     if (method === 'POST') {
-      const b = json() as { name: string; labels?: string[]; config?: { auto_idle?: string | boolean } };
-      const config = b.config ? { autoIdle: b.config.auto_idle } : undefined;
-      return { status: 201, json: record(fake.create(t, { name: b.name, labels: b.labels, config: config && config.autoIdle !== undefined ? config : undefined })) };
+      const b = json() as { name: string; labels?: string[]; config?: RawConfig };
+      const config = b.config ? configFrom(b.config) : undefined;
+      return { status: 201, json: record(fake.create(t, { name: b.name, labels: b.labels, config: config && Object.keys(config).length > 0 ? config : undefined })) };
     }
   }
   if (sub === '' && method === 'GET') return (fake.check(t, 'read', name), { status: 200, json: record(fake.view(fake.get(name))) });
   if (sub === '' && method === 'DELETE') return (fake.destroy(t, name), { status: 204 });
   if (sub === '' && method === 'PUT') {
-    const b = json() as { labels?: string[]; config?: { auto_idle?: string | boolean }; spend_limit?: { amount_cents: number } | null };
-    return { status: 200, json: record(fake.update(t, name, { labels: b.labels, config: b.config ? { autoIdle: b.config.auto_idle } : undefined, spend_limit: b.spend_limit })) };
+    const b = json() as { labels?: string[]; config?: RawConfig; spend_limit?: { amount_cents: number } | null; url_settings?: { auth?: string; private_access?: string; services?: Record<string, { auth?: string }> } };
+    return { status: 200, json: record(fake.update(t, name, { labels: b.labels, config: b.config ? configFrom(b.config) : undefined, spend_limit: b.spend_limit, url_settings: b.url_settings })) };
   }
+  // Services (§21.24): the map, one definition with its env, create or replace, restart, delete.
+  if (sub === 'services' && method === 'GET') {
+    const list = fake.plane.listServices(t, name);
+    return { status: 200, json: { data: Object.fromEntries(list.map((x) => [x.name, { endpoint: x.endpoint, description: x.description ?? null, process: fake.plane.serviceDef(name, x.name) ? { argv: fake.plane.serviceDef(name, x.name)!.argv, env: fake.plane.serviceDef(name, x.name)!.env ?? null } : null, runtime: { running: x.running } }])) } };
+  }
+  if (p[3] === 'services' && p[4] && p.length === 5 && method === 'PUT') {
+    const b = json() as { process?: { argv?: string[]; env?: Record<string, string> }; endpoint?: { port: number; protocol: 'tcp' | 'http' }; needs?: string[]; description?: string };
+    fake.plane.putService(t, name, p[4], { argv: b.process?.argv ?? [], ...(b.process?.env ? { env: b.process.env } : {}), ...(b.endpoint ? { endpoint: b.endpoint } : {}), ...(b.needs ? { needs: b.needs } : {}), ...(b.description ? { description: b.description } : {}) });
+    return { status: 200, json: { data: {} } };
+  }
+  if (p[3] === 'services' && p[4] && p[5] === 'restart' && method === 'POST') return (fake.plane.restartService(t, name, p[4]), { status: 200, json: null });
+  if (p[3] === 'services' && p[4] && p.length === 5 && method === 'DELETE') return (fake.plane.deleteService(t, name, p[4]), { status: 204 });
   if (sub === 'fork' && method === 'POST') {
     const b = json() as { id?: string; new_sprite_name?: string };
     if (!b.id) return { status: 400, json: { error: { code: 'missing_checkpoint_id', message: 'Missing checkpoint id: pass the checkpoint as "id".' } } };
@@ -210,4 +232,10 @@ function connectionJson(c: ReturnType<typeof viewConnection>): Record<string, un
     provider_info: { base_api_url: c.baseApiUrl },
     access_policy: { name_prefix: c.accessPolicy.namePrefix, sprite_labels: c.accessPolicy.spriteLabels, allowed_endpoints: c.accessPolicy.allowedEndpoints, blocked_endpoints: c.accessPolicy.blockedEndpoints },
   };
+}
+
+type RawConfig = { auto_idle?: string | boolean; max_ram_gb?: number; max_cpus?: number };
+
+function configFrom(c: RawConfig): Sprite['config'] {
+  return { ...(c.auto_idle !== undefined ? { autoIdle: c.auto_idle } : {}), ...(c.max_ram_gb !== undefined ? { maxRamGb: c.max_ram_gb } : {}), ...(c.max_cpus !== undefined ? { maxCpus: c.max_cpus } : {}) };
 }

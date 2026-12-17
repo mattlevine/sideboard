@@ -50,10 +50,24 @@ export const RESERVED_STACK_SEGMENTS = ['-ws', '-p-', '-all'] as const;
 
 /** Stack names are already `[a-z0-9-]` (stack.toml); this refuses anything a Sprite name cannot carry, or that could cover another stack. */
 export function assertStackName(stack: string): void {
-  if (!/^[a-z][a-z0-9-]{0,23}$/.test(stack) || stack.endsWith('-')) throw new Error(`stack name ${JSON.stringify(stack)} cannot name Sprites`);
+  // No `--` either: the host's internal address splits on it (`link--<stack>-host--default.sprite.internal`, §21.24).
+  if (!/^[a-z][a-z0-9-]{0,23}$/.test(stack) || stack.endsWith('-') || stack.includes('--')) throw new Error(`stack name ${JSON.stringify(stack)} cannot name Sprites`);
   const seg = RESERVED_STACK_SEGMENTS.find((x) => stack.includes(x));
   if (seg) throw new Error(`stack name ${JSON.stringify(stack)} contains "${seg}", which Sideboard appends to stack names`);
 }
+
+/**
+ * The cloud host's own Sprite (§21.24). Outside `<stack>-ws-`, so no stack token
+ * (fork, host, recovery) can start, stop, exec into, checkpoint or suspend it:
+ * only the person's login, through the Mac.
+ */
+export const hostSpriteName = (stack: string): string => `${stack}-host`;
+/** The host's one service with an endpoint: the router, TCP on 8791. */
+export const HOST_LINK_SERVICE = 'link';
+/** The one grant naming the host: every workspace of the stack (`<stack>-all`) may call `link` on exactly this Sprite. */
+export const linkGrantId = (stack: string): string => `${stack}-link`;
+/** How a workspace reaches the host: the grant's internal address (measured: `<service>--<sprite>--default.sprite.internal`). */
+export const hostLinkAddress = (stack: string): string => `${HOST_LINK_SERVICE}--${hostSpriteName(stack)}--default.sprite.internal`;
 
 export const projectSlug = (project: string): string => hashed('project', project, 8);
 export const opSlug = (opId: string): string => hashed('op', opId, 10);

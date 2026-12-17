@@ -166,9 +166,9 @@ function s3Report(out) {
 
 if (S3) process.exit(s3Report(outPath) ? 1 : 0);
 
-/** Tags with string ids: `(SP check S2-2, fake sprites)`, `(SP checks X-1 and X-2, fake sprites)`. */
+/** Tags with string ids: `(SP check S2-2, fake sprites)`, `(SP checks X-1 and X-2, fake sprites)`, `(SP check H-1, fake sprites)` (the host Sprite, §21.24). */
 function collectSp() {
-  const TAG_SP = /\(SP checks? ((?:S2|S4|X)-\d+(?:\s*(?:,|and)\s*(?:S2|S4|X)-\d+)*)(?:,\s*([^)]*))?\)/gi;
+  const TAG_SP = /\(SP checks? ((?:S2|S4|X|H)-\d+(?:\s*(?:,|and)\s*(?:S2|S4|X|H)-\d+)*)(?:,\s*([^)]*))?\)/gi;
   const byId = new Map();
   for (const file of results.testResults ?? []) {
     for (const test of file.assertionResults ?? []) {

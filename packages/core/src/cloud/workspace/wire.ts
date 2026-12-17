@@ -45,8 +45,13 @@ import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
  * public route (an outer WebSocket with the same pinned TLS inside), and
  * present its per-boot key as the TLS client certificate; the router binds
  * machine tokens to that key instead of a source address. Routes unchanged.
+ *
+ * 3 (Sprites, §21.24): the host is a Sprite and the public route is gone. A
+ * Sprites workspace dials `hostAddress` (the host's `link` grant address)
+ * directly, with the same pinned TLS and per-boot client key; `hostUrl` is no
+ * longer in the boot. Routes unchanged.
  */
-export const STACK_PROTOCOL = 2;
+export const STACK_PROTOCOL = 3;
 export const ROUTER_PORT = 8791;
 
 /** The name the agent uses for the MCP proxy; the egress proxy routes it to the pinned 8791, never to DNS. */
@@ -98,11 +103,9 @@ export type WorkspaceBoot = {
   project: string;
   repo: string;
   branch: string;
-  /** The cloud host's private address (`<name>-host.internal` on Fly) and port. */
+  /** The cloud host's private address and port: `<name>-host.internal` on Fly; on Sprites the grant address `link--<stack>-host--default.sprite.internal` (§21.24). */
   hostAddress: string;
   hostPort: number;
-  /** Sprites (§21.4): `wss://<stack>-host.fly.dev/v1/ws`; the pinned TLS runs inside it. Absent on Machines. */
-  hostUrl?: string;
   /** Sprites (§21.6): the Connector gateway connections (`<provider>/<id>`) this project's launches may use, through `sbgw`. */
   gateway?: string[];
   stackProtocol: number;

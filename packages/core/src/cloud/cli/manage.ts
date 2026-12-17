@@ -15,6 +15,8 @@ import { checkRelay, finishBootstrap, hostMachine, isVaultKeyName, OWNER_SECRET_
  */
 
 export const HOST_MONTHLY_USD = 2.34;
+/** A Sprites stack's host is a Sprite that never sleeps: $12.19 a month measured quiet, $13.89–15.79 with setup (§21.24c). */
+export const HOST_SPRITE_MONTHLY_USD = { low: 12, high: 16 } as const;
 
 export async function init(
   deps: CloudCliDeps,
@@ -44,11 +46,21 @@ export async function plan(deps: CloudCliDeps): Promise<PlanRow[]> {
   const app = hostAppName(config.name);
   const exists = await deps.fly.getApp(app);
   const state = readMacCloudState(deps.dir);
-  const secrets = exists ? await deps.fly.listSecrets(app) : [];
-  const volumes = exists ? await deps.fly.listVolumes(app) : [];
-  const machine = exists ? await hostMachine(deps, config) : null;
+  // Read-only (§9.1). A stopped host Sprite answers a read with 412 rather than wake (review 9), and a host whose
+  // create was interrupted answers 409 rather than be repaired here (third review, 4): its secrets are unknown here.
+  let setupIncomplete = false;
+  const ours = exists !== null && exists.org === config.fly.org && exists.network === stackNetworkName(config.name);
+  const secrets = ours
+    ? await deps.fly.listSecrets(app).catch((err: unknown) => {
+        const status = (err as { status?: unknown }).status;
+        if (status === 409) setupIncomplete = true;
+        return status === 412 || status === 409 ? [] : Promise.reject(err);
+      })
+    : [];
+  const volumes = ours ? await deps.fly.listVolumes(app) : [];
+  const machine = ours ? await hostMachine(deps, config) : null;
   const rows: PlanRow[] = [
-    { step: `App ${app} on network ${stackNetworkName(config.name)}`, done: Boolean(exists) },
+    { step: `App ${app} on network ${stackNetworkName(config.name)}`, done: ours },
     { step: 'Relay enrollment (cloud device)', done: Boolean(state.relay?.deviceId) },
     { step: 'Vault key (Fly secret)', done: secrets.some(isVaultKeyName) },
     { step: 'Volume host_data (1 GB, no scheduled snapshots)', done: volumes.some((v) => v.name === 'host_data') },
@@ -56,7 +68,10 @@ export async function plan(deps: CloudCliDeps): Promise<PlanRow[]> {
     { step: 'Approved from this Mac', done: Boolean(state.ownerBound) },
   ];
   for (const row of rows) deps.out(`${row.done ? '✓' : '·'} ${row.step}`);
-  deps.out(`Estimate: $${HOST_MONTHLY_USD.toFixed(2)} a month for the cloud host (shared-cpu-1x 256 MB and its volume).`);
+  if (exists && !ours) deps.out(`${app} exists in org "${exists.org}" on network "${exists.network}", not this stack's. Plan read nothing from it.`);
+  if (setupIncomplete) deps.out(`The cloud host's setup is incomplete (an earlier deploy stopped part-way); run sideboard cloud deploy to finish it.`);
+  if (config.workspaces.provider === 'sprites') deps.out(`Estimate: $${HOST_SPRITE_MONTHLY_USD.low}–${HOST_SPRITE_MONTHLY_USD.high} a month for the cloud host Sprite (always on, billed on use), plus workspaces while they run.`);
+  else deps.out(`Estimate: $${HOST_MONTHLY_USD.toFixed(2)} a month for the cloud host (shared-cpu-1x 256 MB and its volume).`);
   return rows;
 }
 
@@ -79,7 +94,12 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
   const config = requireConfig(deps);
   const app = hostAppName(config.name);
   const problems: string[] = [];
-  const machine = (await deps.fly.getApp(app)) ? await hostMachine(deps, config) : null;
+  const existing = await deps.fly.getApp(app);
+  // An app (or host Sprite) of this name that is not this stack's is reported, and nothing on it is touched: no exec,
+  // no bootstrap, no restart (second review, 2). On Sprites the adapter also refuses any guest access to it.
+  const foreign = existing !== null && (existing.org !== config.fly.org || existing.network !== stackNetworkName(config.name));
+  if (foreign) problems.push(`${app} exists in org "${existing.org}" on network "${existing.network}", not this stack's. Status read nothing from it and changed nothing.`);
+  const machine = existing && !foreign ? await hostMachine(deps, config) : null;
   const ips = machine ? await deps.fly.listIps(app) : [];
   const publicIps = ips.filter((ip) => !/private/i.test(ip.type)).map((ip) => ip.address);
   // On Sprites the host has one route, on the shared IPv4 (§21.4, T6); anything else public is a problem.
@@ -113,7 +133,10 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
     relay = row ? { deviceId: row.deviceId, online: row.online, ownerBound: row.ownerBound } : null;
     if (!row) problems.push('The relay no longer lists this cloud host (locked or destroyed).');
   }
-  if (machine && (await finishBootstrap(deps, config)) === 'waiting') deps.out('Waiting for approval on the Mac that deployed it.');
+  // A stopped host Sprite is left stopped (review 9): finishing a bootstrap reads its env and may restart it, either of
+  // which would wake a host that Lock stopped. A Machine is converged as before.
+  const asleep = sprites && machine !== null && machine.state !== 'started';
+  if (machine && !asleep && (await finishBootstrap(deps, config)) === 'waiting') deps.out('Waiting for approval on the Mac that deployed it.');
   if (sprites && deps.sprites) problems.push(...(await (await import('./deploy-sprites.js')).spritesStatusProblems({ ...deps, sprites: deps.sprites }, config)));
   const after = readMacCloudState(deps.dir);
   return {
@@ -139,12 +162,14 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
  * state is kept until the relay has forgotten the device.
  */
 export async function destroy(deps: CloudCliDeps, confirm: string): Promise<void> {
-  const config = requireConfig(deps);
+  // Lenient (third review, 3): destroy never depends on settings only deploy uses.
+  const config = requireConfig(deps, { teardown: true });
   if (confirm !== config.name) throw new Error(`Type the stack name (${config.name}) to destroy it.`);
   // Sprites first (review blocker 4): the stack's Sprites, Connectors and roots, while the root ids are still on this
   // Mac. A failure stops here with everything kept, so `destroy` again retries.
   const gone = await destroySpritesStack(deps.dir ?? macCloudDir(), deps.sprites ?? defaultSpritesMacDeps());
   if (gone.destroyed.length) deps.out(`Destroyed ${gone.destroyed.length} Sprite(s); the stack's Sprites tokens and Connectors are revoked.`);
+  if (gone.skipped) deps.out(gone.skipped);
   const app = hostAppName(config.name);
   const existing = await deps.fly.getApp(app);
   if (existing) {

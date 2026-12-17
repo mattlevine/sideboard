@@ -213,10 +213,17 @@ export class WorkspaceRouter {
     return [...this.controls.entries()].filter(([, c]) => !c.closed).map(([id]) => id);
   }
 
-  listen(opts: { port?: number; host?: string } = {}): Promise<{ port: number }> {
+  /**
+   * `handshakeTimeoutMs`: on Sprites (§21.24) the link is a grant service, and an open connection keeps the
+   * workspace awake, so a peer that never finishes TLS is dropped after this long (Node's default is 120 s).
+   */
+  listen(opts: { port?: number; host?: string; handshakeTimeoutMs?: number } = {}): Promise<{ port: number }> {
     const { cert, key } = identityCertificate(this.host.identity.secretKey);
     // A client certificate is asked for, never required here: Sprites workspaces present their boot key; Machines present none.
-    const server = https.createServer({ cert, key, minVersion: 'TLSv1.3', requestTimeout: 30_000, requestCert: true, rejectUnauthorized: false }, (req, res) => void this.onRequest(req, res));
+    const server = https.createServer(
+      { cert, key, minVersion: 'TLSv1.3', requestTimeout: 30_000, requestCert: true, rejectUnauthorized: false, ...(opts.handshakeTimeoutMs ? { handshakeTimeout: opts.handshakeTimeoutMs } : {}) },
+      (req, res) => void this.onRequest(req, res),
+    );
     server.on('upgrade', (req, socket, head) => this.onUpgrade(req, socket, head));
     server.on('tlsClientError', () => {
       // A peer that refused our key (a pin mismatch) or spoke something else. Nothing was sent to it.
@@ -226,16 +233,6 @@ export class WorkspaceRouter {
       server.once('error', reject);
       server.listen(opts.port ?? ROUTER_PORT, opts.host ?? '::', () => resolve({ port: (server.address() as AddressInfo).port }));
     });
-  }
-
-  /**
-   * A byte stream the public route (public-route.ts) took from the outer
-   * WebSocket: the router's own TLS server runs on it, exactly as on 8791.
-   */
-  acceptStream(stream: Duplex): boolean {
-    if (!this.server) return false;
-    this.server.emit('connection', stream);
-    return true;
   }
 
   async close(): Promise<void> {

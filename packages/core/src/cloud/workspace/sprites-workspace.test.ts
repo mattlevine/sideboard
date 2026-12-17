@@ -98,7 +98,8 @@ describe('the gateway route (uid sbgw, §21.5)', () => {
 });
 
 describe('the firewall inside a Sprite (§21.5, T3f)', () => {
-  const rules = spritesRuleset({ uids: SPRITES_UIDS, platformLoopback: [...parseLoopbackListeners(SS), { addr: '::1', port: dnatPort(S2FLY)!, proto: 'tcp' }], dialPort: dnatPort(S2DIAL) });
+  const LINK = { addr: '198.18.0.3', port: 8791 };
+  const rules = spritesRuleset({ uids: SPRITES_UIDS, platformLoopback: [...parseLoopbackListeners(SS), { addr: '::1', port: dnatPort(S2FLY)!, proto: 'tcp' }], dialPort: dnatPort(S2DIAL), link: LINK });
   const { sideboard, agent, egress, sbgw } = SPRITES_UIDS;
   const out = (uid: number, daddr: string, dport: number, more: Partial<Packet> = {}) => verdict(rules, { uid, daddr, dport, proto: 'tcp', ...more });
 
@@ -148,6 +149,24 @@ describe('the firewall inside a Sprite (§21.5, T3f)', () => {
     expect(out(0, '172.16.0.5', 10809)).toBe('accept');
   });
 
+  it('sideboard and egress reach the host’s link (its boot address, 8791) and nothing else the service proxy offers; agent and sbgw never (§21.24) (SP checks S2-2 and H-4, in-process half)', () => {
+    // What the filter hook sees after the platform's DNAT: the dial target, with the original tuple naming the link's fake IP.
+    const toLink = { origDaddr: LINK.addr, origDport: LINK.port };
+    expect(out(sideboard, '127.0.0.1', 44199, toLink)).toBe('accept');
+    expect(out(egress, '127.0.0.1', 44199, toLink)).toBe('accept');
+    expect(out(agent, '127.0.0.1', 44199, toLink)).toBe('drop');
+    expect(out(sbgw, '127.0.0.1', 44199, toLink)).toBe('drop');
+    // Another port on the link's address, or the link's port on another grant's address: still dropped.
+    expect(out(sideboard, '127.0.0.1', 44199, { origDaddr: LINK.addr, origDport: 22 })).toBe('drop');
+    expect(out(sideboard, '127.0.0.1', 44199, { origDaddr: '198.18.0.4', origDport: LINK.port })).toBe('drop');
+    expect(out(sideboard, '127.0.0.1', 44199, { origDaddr: '198.18.0.2', origDport: 80 })).toBe('drop'); // sprite.internal
+    // Without a link in the spec (the rule this change adds), the host is unreachable.
+    const none = spritesRuleset({ uids: SPRITES_UIDS, platformLoopback: parseLoopbackListeners(SS), dialPort: dnatPort(S2DIAL), link: null });
+    expect(verdict(none, { uid: sideboard, daddr: '127.0.0.1', proto: 'tcp', dport: 44199, ...toLink })).toBe('drop');
+    // Only a service-proxy address can be the link.
+    expect(() => spritesRuleset({ uids: SPRITES_UIDS, platformLoopback: [], dialPort: null, link: { addr: '10.0.0.1', port: 8791 } })).toThrow(/not a service-grant address/);
+  });
+
   it('accepts nothing from outside the VM: the URL’s default http service reaches no dev server (SP check S2-41, in-process half)', () => {
     expect(verdict(rules, { uid: -1, daddr: '172.16.11.150', proto: 'tcp', dport: 8080, iif: 'eth0' }, 'input')).toBe('drop');
     expect(verdict(rules, { uid: -1, daddr: '127.0.0.1', proto: 'tcp', dport: 8080, iif: 'lo' }, 'input')).toBe('accept');
@@ -175,7 +194,7 @@ function fakeSys(over: Partial<Sys> & { files?: Map<string, string>; mtimes?: Ma
     read: (p) => files.get(p) ?? null,
     mtime: (p) => mtimes.get(p) ?? null,
     now: () => clock,
-    resolve: async () => '3.231.209.127',
+    resolve: async () => '198.18.0.3',
     spawn: (service, uid, caps, env): Child => {
       const exits: ((code: number | null) => void)[] = [];
       const s = { service, uid, caps, env, killed: false, exit: (code: number | null) => exits.forEach((fn) => fn(code)) };
@@ -195,12 +214,26 @@ function fakeSys(over: Partial<Sys> & { files?: Map<string, string>; mtimes?: Ma
 
 function bootFiles(pin: string): Map<string, string> {
   return new Map([
-    [`${SPRITE_BOOT_DIR}/workspace.json`, JSON.stringify({ workspaceId: 'ws_aaaaaaaaaaaa', hostUrl: 'wss://sbsp-host.fly.dev/v1/ws' })],
+    [`${SPRITE_BOOT_DIR}/workspace.json`, JSON.stringify({ workspaceId: 'ws_aaaaaaaaaaaa', hostAddress: 'link--sbsp-host--default.sprite.internal', hostPort: 8791 })],
     [`${SPRITE_BOOT_DIR}/host.pub`, `${pin}\n`],
   ]);
 }
 
 describe('the supervisor inside a Sprite (§21.3, §21.9)', () => {
+  it('lets sideboard and egress reach exactly the address the host’s link name resolved to, hands that address to the services, and refuses a link outside the service proxy (§21.24)', async () => {
+    const host = generateSigningKeyPair();
+    const f = fakeSys({ files: bootFiles(host.publicKey) });
+    let ruleset = '';
+    const run = f.sys.run;
+    f.sys.run = (cmd, args, input) => ((cmd === 'nft' && args[0] === '-f' ? (ruleset = input ?? '') : ''), run(cmd, args, input));
+    await runSpritesSupervisor(f.sys, { firstLeaseMs: 60_000 });
+    expect(ruleset).toContain('ct original ip daddr 198.18.0.3 ct original proto-dst 8791 accept');
+    expect(f.spawned.find((sp) => sp.service === 'host')!.env.SIDEBOARD_WS_HOST_ADDR).toBe('198.18.0.3');
+    const off = fakeSys({ files: bootFiles(host.publicKey), resolve: async () => '3.231.209.127' });
+    await expect(runSpritesSupervisor(off.sys, { firstLeaseMs: 60_000 })).rejects.toThrow(/not a service-grant address/);
+    expect(off.spawned).toHaveLength(0);
+  });
+
   it('turns swap off and installs the firewall and the socket lock before any service; services carry no token (SP checks S2-17 and S2-4, in-process half)', async () => {
     const host = generateSigningKeyPair();
     const f = fakeSys({ files: bootFiles(host.publicKey) });
@@ -352,13 +385,13 @@ describe('sideboard-rekey (§21.3)', () => {
 });
 
 describe('the platform policy and the template (§21.3, §21.5)', () => {
-  it('a workspace’s policy allows names only, the host’s route included, then denies the rest (SP checks S2-8 and S2-18, in-process half)', () => {
-    const rules = workspacePolicy(['registry.npmjs.org', 'api.anthropic.com', 'mcp.sideboard.internal', '*.githubusercontent.com'], 'wss://sbsp-host.fly.dev/v1/ws');
+  it('a workspace’s policy allows names only, then denies the rest; the host is not on it, the grant is its way in (SP checks S2-8 and S2-18, in-process half; §21.24)', () => {
+    const rules = workspacePolicy(['registry.npmjs.org', 'api.anthropic.com', 'mcp.sideboard.internal', '*.githubusercontent.com']);
     expect(rules.at(-1)).toEqual({ action: 'deny', domain: '*' });
-    expect(rules.map((r) => ('domain' in r ? r.domain : '?'))).toEqual(['*.githubusercontent.com', 'api.anthropic.com', 'registry.npmjs.org', 'sbsp-host.fly.dev', '*']);
+    expect(rules.map((r) => ('domain' in r ? r.domain : '?'))).toEqual(['*.githubusercontent.com', 'api.anthropic.com', 'registry.npmjs.org', '*']);
     expect(rules.some((r) => 'address' in r)).toBe(false);
-    expect(() => workspacePolicy(['10.0.0.1'], undefined)).toThrow(/address/);
-    expect(() => workspacePolicy(['evil.example/path'], undefined)).toThrow(/not a host name/);
+    expect(() => workspacePolicy(['10.0.0.1'])).toThrow(/address/);
+    expect(() => workspacePolicy(['evil.example/path'])).toThrow(/not a host name/);
   });
 
   it('the template script checks the bundle’s pinned digest first and makes the four uids (SP check S2-4, in-process half)', () => {
@@ -372,7 +405,7 @@ describe('the platform policy and the template (§21.3, §21.5)', () => {
 
   it('what a real Sprite refuses or drops is not in the template or the ruleset (phase 3): no nft `log`, no sudo `syslog`, SPRITE_NAME set past sudo', () => {
     // The Sprite kernel has no nft log expression (the whole ruleset fails to load), sudo-rs refuses `syslog`, and the service's sudo resets the env.
-    expect(spritesRuleset({ uids: SPRITES_UIDS, platformLoopback: parseLoopbackListeners(SS), dialPort: dnatPort(S2DIAL) })).not.toMatch(/\blog\b/);
+    expect(spritesRuleset({ uids: SPRITES_UIDS, platformLoopback: parseLoopbackListeners(SS), dialPort: dnatPort(S2DIAL), link: { addr: '198.18.0.3', port: 8791 } })).not.toMatch(/\blog\b/);
     const script = templateSetupScript({ path: '/tmp/sideboard-workspace.tgz', sha256: bundleDigest(Buffer.from('bundle')) });
     expect(script).not.toMatch(/!syslog/);
     expect(script).toContain('export SPRITE_NAME="$(cat /proc/sys/kernel/hostname)"');

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { SPRITE_BOOT_DIR } from './boot-key.js';
+import type { SpritesApi } from './sprites-api.js';
 
 /**
  * What `deploy` runs as root on a new release template, with the person's org
@@ -73,4 +74,19 @@ SPRITE_ENV_SOCKET=/.sprite/api.sock /.sprite/bin/sprite-env services create side
 rm -f "${bundle.path}"
 echo template-ready
 `;
+}
+
+const PART = 12 * 1024 * 1024;
+
+/** Upload a bundle in parts through the files API, then assemble it as root; returns its SHA-256 for the setup to check. */
+export async function uploadBundle(admin: SpritesApi, sprite: string, bytes: Buffer, path: string): Promise<string> {
+  const parts: string[] = [];
+  for (let i = 0; i * PART < bytes.length; i++) {
+    const part = `${path}.part${String(i).padStart(3, '0')}`;
+    await admin.writeFile(sprite, part, bytes.subarray(i * PART, (i + 1) * PART).toString('base64'), '0600');
+    parts.push(part);
+  }
+  const r = await admin.exec(sprite, ['sh', '-c', `cat ${parts.join(' ')} | base64 -d > ${path} && rm -f ${parts.join(' ')}`], { user: 'root', timeoutMs: 120_000 });
+  if (r.exitCode !== 0) throw new Error(`the bundle did not assemble on ${sprite}: ${r.stderr.slice(0, 200)}`);
+  return bundleDigest(bytes);
 }

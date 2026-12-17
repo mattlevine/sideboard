@@ -67,6 +67,15 @@ export function defaultStackConfig(input: { name: string; release: string; org: 
   };
 }
 
+function checkedIdleStop(text: string): string {
+  try {
+    idleStopMs(text);
+  } catch (err) {
+    fail(`[workspaces] ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return text;
+}
+
 function fail(message: string): never {
   throw new Error(`stack.toml: ${message}`);
 }
@@ -92,7 +101,26 @@ function num(t: Record<string, unknown>, key: string, fallback: number, min: num
   return v;
 }
 
-export function parseStackConfig(text: string): StackConfig {
+/**
+ * `idle_stop` (`90s`, `15m`, `2h`) in ms, within what both hosts accept: 1 minute to 24 hours. Outside it, a host
+ * would quietly fall back to its default (6 or 15 minutes), so the value is refused here instead (second review, 7).
+ */
+export const IDLE_STOP_RANGE_MS = { min: 60_000, max: 24 * 3_600_000 } as const;
+export function idleStopMs(text: string): number {
+  const m = /^(\d+)(s|m|h)$/.exec(text.trim());
+  if (!m) throw new Error(`idle_stop must look like 15m (got ${JSON.stringify(text)})`);
+  const ms = Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[m[2] as 's' | 'm' | 'h'];
+  if (ms < IDLE_STOP_RANGE_MS.min || ms > IDLE_STOP_RANGE_MS.max) throw new Error(`idle_stop must be between 1m and 24h (got ${JSON.stringify(text)})`);
+  return ms;
+}
+
+/**
+ * `teardown`: for Lock, the forgotten-device cleanup and `destroy` (third review, 3). They must work with any
+ * stack.toml that names the stack, so settings only `deploy` uses (`idle_stop`) are read as written, unchecked.
+ */
+export type StackConfigReadOptions = { teardown?: boolean };
+
+export function parseStackConfig(text: string, opts: StackConfigReadOptions = {}): StackConfig {
   let raw: Record<string, unknown>;
   try {
     raw = parseToml(text) as Record<string, unknown>;
@@ -139,7 +167,7 @@ export function parseStackConfig(text: string): StackConfig {
       provider,
       size: wsSize,
       volumeGb: num(ws, 'volume_gb', 10, 1, 500),
-      idleStop: str(ws, 'idle_stop', '15m'),
+      idleStop: opts.teardown ? str(ws, 'idle_stop', '15m') : checkedIdleStop(str(ws, 'idle_stop', '15m')),
       idleMode: 'stop',
       archiveAfter: str(ws, 'archive_after', '14d'),
       egress: 'allowlist',
@@ -199,9 +227,9 @@ max_monthly_cents    = ${c.limits.maxMonthlyCents}
 `;
 }
 
-export function readStackConfig(dir = macCloudDir()): StackConfig | null {
+export function readStackConfig(dir = macCloudDir(), opts: StackConfigReadOptions = {}): StackConfig | null {
   const path = stackConfigPath(dir);
-  return existsSync(path) ? parseStackConfig(readFileSync(path, 'utf8')) : null;
+  return existsSync(path) ? parseStackConfig(readFileSync(path, 'utf8'), opts) : null;
 }
 
 export function writeStackConfig(config: StackConfig, dir = macCloudDir()): void {

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import type { CustomApiConnection, ExecResult, NetworkRule, Sprite, SpriteAction, SpriteCheckpoint, SpriteStatus, TokenInfo, TokenSpec } from '../sprites/sprites-api.js';
+import type { CustomApiConnection, ExecResult, NetworkRule, Sprite, SpriteAction, SpriteCheckpoint, SpriteServiceDef, SpriteStatus, TokenInfo, TokenSpec } from '../sprites/sprites-api.js';
+import { FakeServicePlane } from './fake-sprites-plane.js';
 
 /**
  * A fake Sprites platform that enforces what the phase 0 spikes measured on a
@@ -32,10 +33,16 @@ export class FakeSpritesError extends Error {
   }
 }
 
-const deny = (why: string) => new FakeSpritesError(403, { error: `token does not allow this request: ${why}` });
+export const deny = (why: string) => new FakeSpritesError(403, { error: `token does not allow this request: ${why}` });
 const notFound = () => new FakeSpritesError(404, { error: 'sprite not found', code: 'not_found' });
 
-type FakeToken = { id: string; token: string; parent: string | null; spec: TokenSpec | null; revoked: boolean; creates: number; description: string; createdAt: number; lastUsedAt: number | null };
+/** `def: null` is the default `http` service (the URL's, port 8080), which cannot be deleted. */
+export type FakeService = { def: SpriteServiceDef | null; running: boolean };
+const copyServices = (m: Map<string, FakeService>) => new Map([...m].map(([k, v]) => [k, { def: v.def ? { ...v.def, ...(v.def.env ? { env: { ...v.def.env } } : {}) } : null, running: v.running }]));
+
+
+
+export type FakeToken = { id: string; token: string; parent: string | null; spec: TokenSpec | null; revoked: boolean; creates: number; description: string; createdAt: number; lastUsedAt: number | null };
 
 export type FakeSprite = {
   name: string;
@@ -44,6 +51,8 @@ export type FakeSprite = {
   config: Sprite['config'];
   spendLimitCents: number | null;
   url: Sprite['url'];
+  /** The always-on URL, `https://<name>-<random>.sprites.app`: a Sprite created again under the same name gets another. */
+  publicUrl: string;
   createdAt: number;
   lastStartAt: number | null;
   lastRunningAt: number | null;
@@ -52,7 +61,9 @@ export type FakeSprite = {
   disk: Map<string, string>;
   /** Cleared by a warm or cold stop; kept by a suspend; never in a checkpoint. */
   tmpfs: Map<string, string>;
-  checkpoints: { id: string; createdAt: number; comment?: string; disk: Map<string, string> }[];
+  checkpoints: { id: string; createdAt: number; comment?: string; disk: Map<string, string>; services: Map<string, FakeService> }[];
+  /** Definitions, env included: a checkpoint holds them and a restore brings them back (measured, §21.24). */
+  services: Map<string, FakeService>;
   nextCheckpoint: number;
   keepAwakeUntil: number;
   lastActivity: number;
@@ -68,6 +79,8 @@ export const IDLE_RATES = { cpuPerSec: 0.005, memoryBytes: 380e6, writesPerSec: 
 export type ExecHandler = (sprite: FakeSprite, argv: string[], user: string) => ExecResult | null;
 
 export const IDLE_MS = 30_000;
+/** The exec API's limit on one argument, in bytes (measured: 8,192 runs, 8,193 is `invalid_argv`). */
+export const EXEC_ARG_MAX = 8192;
 const MAX_HOLD_MS = 3_600_000;
 
 /** Platform presets for `{ include }`: the OS package mirrors a Sprite's `apt-get` uses (Ubuntu 26.04, measured working in phase 3). */
@@ -212,7 +225,7 @@ export class FakeSprites {
   }
 
   view(s: FakeSprite): Sprite {
-    return { name: s.name, status: s.status, labels: [...s.labels], config: { ...s.config }, spendLimitCents: s.spendLimitCents, url: { ...s.url }, createdAt: s.createdAt, lastStartAt: s.lastStartAt, lastRunningAt: s.lastRunningAt };
+    return { name: s.name, status: s.status, labels: [...s.labels], config: { ...s.config }, spendLimitCents: s.spendLimitCents, url: { ...s.url }, publicUrl: s.publicUrl, createdAt: s.createdAt, lastStartAt: s.lastStartAt, lastRunningAt: s.lastRunningAt };
   }
 
   list(t: FakeToken): Sprite[] {
@@ -228,7 +241,7 @@ export class FakeSprites {
   }
 
   private blank(name: string): FakeSprite {
-    return { name, status: 'running', labels: [], config: {}, spendLimitCents: null, url: { auth: 'sprite', privateAccess: 'admins' }, createdAt: this.now(), lastStartAt: this.now(), lastRunningAt: null, policy: [], disk: new Map(), tmpfs: new Map(), checkpoints: [], nextCheckpoint: 1, keepAwakeUntil: 0, lastActivity: this.now(), sessions: 0, busy: false };
+    return { name, status: 'running', labels: [], config: {}, spendLimitCents: null, url: { auth: 'sprite', privateAccess: 'admins' }, publicUrl: `https://${name}-${randomBytes(4).toString('hex')}.sprites.app`, createdAt: this.now(), lastStartAt: this.now(), lastRunningAt: null, policy: [], disk: new Map(), tmpfs: new Map(), checkpoints: [], nextCheckpoint: 1, services: new Map([['http', { def: null, running: false }]]), keepAwakeUntil: 0, lastActivity: this.now(), sessions: 0, busy: false };
   }
 
   /** Measured: no restricted token may create or fork into a name a connection's `name_prefix` covers, whatever its own prefix. */
@@ -265,7 +278,7 @@ export class FakeSprites {
     if (this.sprites.has(newName)) throw new FakeSpritesError(409, { error: 'sprite already exists' });
     this.spendCreate(t);
     const s = this.blank(newName);
-    Object.assign(s, { status: 'cold' as SpriteStatus, lastStartAt: null, labels: [...src.labels], config: { ...src.config }, policy: src.policy.map((r) => ({ ...r })), disk: new Map(cp.disk) });
+    Object.assign(s, { status: 'cold' as SpriteStatus, lastStartAt: null, labels: [...src.labels], config: { ...src.config }, policy: src.policy.map((r) => ({ ...r })), disk: new Map(cp.disk), services: copyServices(cp.services) });
     this.sprites.set(newName, s);
     return this.view(s);
   }
@@ -290,7 +303,9 @@ export class FakeSprites {
     s.status = mode === 'suspend' ? 'suspended' : mode;
     s.keepAwakeUntil = 0;
     s.sessions = 0;
+    for (const l of this.plane.links) if (l.open && (l.source === s.name || l.target === s.name)) this.plane.closeLink(l);
     if (mode !== 'suspend') s.tmpfs.clear();
+    for (const svc of s.services.values()) svc.running = false;
     this.notify(s);
   }
 
@@ -304,6 +319,8 @@ export class FakeSprites {
 
   exec(t: FakeToken, name: string, argv: string[], user: string): ExecResult {
     this.check(t, 'exec', name);
+    // Measured: any argument over 8,192 bytes is refused (`invalid_argv`, SP-e).
+    if (argv.some((a) => Buffer.byteLength(a) > EXEC_ARG_MAX)) throw new FakeSpritesError(400, { error: { code: 'invalid_argv', message: 'Invalid argv.' } });
     const s = this.get(name);
     this.wake(s);
     s.lastActivity = this.now();
@@ -336,7 +353,7 @@ export class FakeSprites {
     this.check(t, 'checkpoint', name);
     const s = this.get(name);
     this.wake(s);
-    const cp = { id: `v${s.nextCheckpoint++}`, createdAt: this.now(), comment, disk: new Map(s.disk) };
+    const cp = { id: `v${s.nextCheckpoint++}`, createdAt: this.now(), comment, disk: new Map(s.disk), services: copyServices(s.services) };
     s.checkpoints.push(cp);
     return { id: cp.id, createdAt: cp.createdAt, comment };
   }
@@ -363,13 +380,24 @@ export class FakeSprites {
     const cp = s.checkpoints.find((c) => c.id === id);
     if (!cp) throw new FakeSpritesError(404, { error: { code: 'checkpoint_not_found' } });
     s.disk = new Map(cp.disk);
+    s.services = copyServices(cp.services);
     s.tmpfs.clear();
     this.wake(s);
   }
 
-  update(t: FakeToken, name: string, patch: { labels?: string[]; config?: Sprite['config']; spend_limit?: { amount_cents: number } | null }): Sprite {
+  update(t: FakeToken, name: string, patch: { labels?: string[]; config?: Sprite['config']; spend_limit?: { amount_cents: number } | null; url_settings?: { auth?: string; private_access?: string; services?: Record<string, { auth?: string }> } }): Sprite {
     this.check(t, 'update', name);
     const s = this.get(name);
+    // Measured on the real API (SP-e fixture run 1): a spend limit goes alone.
+    if (patch.spend_limit !== undefined && (patch.labels || patch.config || patch.url_settings)) throw new FakeSpritesError(400, { error: { code: 'spend_limit_cannot_be_combined_with_other_fields', message: 'spend_limit cannot be combined with other Sprite update fields' } });
+    if (patch.url_settings) {
+      if (this.restricted(t)) throw deny('resource_unspecified');
+      // Measured: only HTTP services can be public (400 `public_service_not_http`).
+      for (const [svc, v] of Object.entries(patch.url_settings.services ?? {})) {
+        if (v.auth === 'public' && s.services.get(svc)?.def?.endpoint?.protocol === 'tcp') throw new FakeSpritesError(400, { error: { code: 'public_service_not_http', message: 'Only HTTP services can be public.' } });
+      }
+      s.url = { auth: patch.url_settings.auth ?? s.url.auth, privateAccess: patch.url_settings.private_access ?? s.url.privateAccess };
+    }
     if (patch.labels && this.restricted(t)) throw new FakeSpritesError(403, { error: 'this token cannot choose sprite labels' });
     if (patch.config && this.restricted(t)) throw new FakeSpritesError(403, { error: "this token cannot update a sprite's provider parameters" });
     if (patch.spend_limit !== undefined && this.restricted(t)) throw deny('resource_unspecified');
@@ -395,6 +423,9 @@ export class FakeSprites {
     return false;
   }
 
+  /** Services, grants and links (§21.24): fake-sprites-plane.ts. */
+  readonly plane: FakeServicePlane = new FakeServicePlane(this);
+
   /** Advance the clock; idle Sprites go to sleep 30 s after the last hold, session or exec. */
   tick(ms: number): void {
     this.clock += ms;
@@ -405,7 +436,8 @@ export class FakeSprites {
         Object.assign(u, { cpuSec: u.cpuSec + sec * IDLE_RATES.cpuPerSec, memoryByteSec: u.memoryByteSec + sec * IDLE_RATES.memoryBytes, writes: u.writes + sec * IDLE_RATES.writesPerSec, at: this.now() });
         this.usage.set(s.name, u);
       }
-      if (s.status !== 'running' || s.sessions > 0 || s.keepAwakeUntil > this.now()) continue;
+      // `auto_idle: false` (the host Sprite, §21.24) keeps it running until it is stopped.
+      if (s.status !== 'running' || s.config.autoIdle === false || s.sessions > 0 || s.keepAwakeUntil > this.now()) continue;
       if (this.now() - Math.max(s.lastActivity, s.keepAwakeUntil) < IDLE_MS) continue;
       this.stopNow(s, s.config.autoIdle === 'warm' ? 'warm' : 'suspend');
     }

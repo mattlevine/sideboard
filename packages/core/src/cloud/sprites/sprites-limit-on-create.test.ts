@@ -6,6 +6,7 @@ import { limitNewWorkspaces, type SpritesMacDeps } from '../cli/sprites-mac.js';
 import { updateMacCloudState } from '../mac-state.js';
 import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
+import { birthOf } from './host-sprite.js';
 import { mintOrgToken, SpritesHttp } from './sprites-http.js';
 
 // A Mac-side create sets the new workspace's spend limit at once (the host's tokens cannot, §21.9),
@@ -34,6 +35,9 @@ async function stack(seed = true) {
   const admin = new SpritesHttp(await mintOrgToken(server.fake.flyLogin, ORG, 'seed', server.url), server.url);
   if (seed) await admin.createSprite({ name: CREATED });
   await admin.createSprite({ name: 'other-sprite' });
+  // The stack's host, created from this Mac (its birth recorded): spend limits change workspaces only under it (third review).
+  await admin.createSprite({ name: `${STACK}-host` });
+  updateMacCloudState((st) => ({ ...st, stack: { sprites: { hostBirth: { ...birthOf(server.fake.view(server.fake.get(`${STACK}-host`))), stack: STACK, org: ORG }, deployedFor: { stack: STACK, org: ORG } } } }), dir);
   return { server, dir };
 }
 

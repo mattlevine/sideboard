@@ -3,7 +3,7 @@ import { enrollRemoteCloudHost, listRemoteCloudHosts, relayCloudFeatures, setRem
 import { CLOUD_RELAY_FEATURES } from '../../relay/cloud-protocol.js';
 import { bootstrapKeyPair, generateOwnerSecret, isPublicKey, pairingCode } from '../keys.js';
 import { consumeOwnerSecret, readMacCloudState, updateMacCloudState } from '../mac-state.js';
-import { HOST_SIZES, readStackConfig, type StackConfig } from '../stack-config.js';
+import { HOST_SIZES, readStackConfig, type StackConfig, type StackConfigReadOptions } from '../stack-config.js';
 import { hostAppName, stackNetworkName, STACK_LABEL, type FlyApi, type FlyMachine, type FlyMachineSpec } from '../fly/fly-api.js';
 import type { FlyTokens } from './workspaces.js';
 
@@ -42,8 +42,8 @@ export const APPROVAL_GRACE_MS = 2 * 60_000;
 
 const wait = (deps: CloudCliDeps, ms: number) => (deps.sleep ?? ((t) => new Promise((r) => setTimeout(r, t))))(ms);
 
-export function requireConfig(deps: CloudCliDeps): StackConfig {
-  const config = readStackConfig(deps.dir);
+export function requireConfig(deps: CloudCliDeps, opts: StackConfigReadOptions = {}): StackConfig {
+  const config = readStackConfig(deps.dir, opts);
   if (!config) throw new Error('No ~/.sideboard/cloud/stack.toml. Run sideboard cloud init first.');
   return config;
 }
@@ -114,8 +114,7 @@ export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, o
   const have = want ? await deps.fly.getMachineEnv(app, machine.id) : {};
   const envDiffers = want !== null && Object.entries(want).some(([k, v]) => have[k] !== v);
   if (!opts.force && !envDiffers && target <= num(state.stack?.machineSecretsVersion)) return;
-  // A Sprites stack's host has its one public route (§21.4); a Machines stack's host has no service at all.
-  const version = await deps.fly.restartMachine(app, machine.id, target || undefined, envDiffers ? want! : undefined, { allowSpritesRoute: config.workspaces.provider === 'sprites' });
+  const version = await deps.fly.restartMachine(app, machine.id, target || undefined, envDiffers ? want! : undefined);
   await deps.fly.waitMachine(app, machine.id, 'started', 120, version);
   updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), machineSecretsVersion: target } }), deps.dir);
 }
@@ -183,6 +182,8 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
   } else if (existing.network !== network || existing.org !== config.fly.org) {
     throw new Error(`${app} exists in org "${existing.org}" on network "${existing.network}", not this stack's. Pick another stack name.`);
   }
+  // Only after the ownership check above: a host this stack created whose setup an interrupted create left incomplete.
+  else await deps.fly.prepareApp?.(app);
   // An update an earlier run could not finish (a renewed device id, a newer secrets version).
   await convergeMachine(deps, config);
 

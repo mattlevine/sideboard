@@ -8,7 +8,10 @@ import {
   type MintedToken,
   type NetworkRule,
   type Sprite,
+  type ServiceGrant,
   type SpriteCheckpoint,
+  type SpriteServiceDef,
+  type SpriteServiceInfo,
   type SpritesApi,
   type SpriteStatus,
   type TokenInfo,
@@ -39,12 +42,18 @@ export function spriteFromRecord(r: Raw): Sprite {
     name: String(r.name ?? ''),
     status,
     labels: Array.isArray(r.labels) ? r.labels.map(String) : [],
-    config: { autoIdle: config.auto_idle as string | boolean | undefined, imageUrl: typeof config.image_url === 'string' ? config.image_url : undefined },
+    config: {
+      autoIdle: config.auto_idle as string | boolean | undefined,
+      imageUrl: typeof config.image_url === 'string' ? config.image_url : undefined,
+      ...(typeof config.max_ram_gb === 'number' ? { maxRamGb: config.max_ram_gb } : {}),
+      ...(typeof config.max_cpus === 'number' ? { maxCpus: config.max_cpus } : {}),
+    },
     spendLimitCents: typeof spend.amount_cents === 'number' ? spend.amount_cents : null,
     url: { auth: String(((r.url_settings ?? {}) as Raw).auth ?? 'sprite'), privateAccess: String(((r.url_settings ?? {}) as Raw).private_access ?? 'admins') },
     createdAt: created,
     lastStartAt: lastStart && typeof lastStart.at_ms === 'number' ? lastStart.at_ms : null,
     lastRunningAt: lastRunning !== null && Number.isFinite(lastRunning) ? lastRunning : null,
+    ...(typeof r.url === 'string' ? { publicUrl: r.url } : {}),
   };
 }
 
@@ -132,7 +141,7 @@ export class SpritesHttp implements SpritesApi {
   async createSprite(input: { name: string; labels?: string[]; config?: Sprite['config'] }): Promise<Sprite> {
     const body: Raw = { name: input.name };
     if (input.labels) body.labels = input.labels;
-    if (input.config?.autoIdle !== undefined) body.config = { auto_idle: input.config.autoIdle };
+    if (input.config) body.config = configBody(input.config);
     return spriteFromRecord(await this.json('POST', '/v1/sprites', body));
   }
 
@@ -215,12 +224,54 @@ export class SpritesHttp implements SpritesApi {
     await this.call('POST', `${this.sprite(name)}/restore`, { id });
   }
 
-  async updateSprite(name: string, patch: { labels?: string[]; config?: Sprite['config']; spendLimitCents?: number | null }): Promise<void> {
+  async updateSprite(name: string, patch: { labels?: string[]; config?: Sprite['config']; spendLimitCents?: number | null; url?: { auth: 'sprite'; privateAccess: 'admins' } }): Promise<void> {
     const body: Raw = {};
     if (patch.labels) body.labels = patch.labels;
-    if (patch.config) body.config = { auto_idle: patch.config.autoIdle };
+    if (patch.config) body.config = configBody(patch.config);
     if (patch.spendLimitCents !== undefined) body.spend_limit = patch.spendLimitCents === null ? null : { amount_cents: patch.spendLimitCents };
+    if (patch.url) body.url_settings = { auth: patch.url.auth, private_access: patch.url.privateAccess };
     await this.call('PUT', this.sprite(name), body);
+  }
+
+  async listServices(name: string): Promise<SpriteServiceInfo[]> {
+    const r = await this.json('GET', `${this.sprite(name)}/services`);
+    return Object.entries((r.data ?? {}) as Record<string, Raw>).map(([svc, v]) => {
+      const ep = v.endpoint as Raw | null | undefined;
+      const rt = (v.runtime ?? {}) as Raw;
+      return { name: svc, endpoint: ep && typeof ep.port === 'number' ? { port: ep.port, protocol: String(ep.protocol ?? '') } : null, running: rt.running === true, ...(typeof v.description === 'string' ? { description: v.description } : {}) };
+    });
+  }
+
+  async putService(name: string, service: string, def: SpriteServiceDef): Promise<void> {
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(service) || service.startsWith('sprite')) throw new SpritesApiError(400, 'bad_name', 'not a service name');
+    const body: Raw = { process: { argv: def.argv, ...(def.env ? { env: def.env } : {}) } };
+    if (def.endpoint) body.endpoint = def.endpoint;
+    if (def.needs) body.needs = def.needs;
+    if (def.description) body.description = def.description;
+    await this.call('PUT', `${this.sprite(name)}/services/${service}`, body);
+  }
+
+  async restartService(name: string, service: string): Promise<void> {
+    await this.call('POST', `${this.sprite(name)}/services/${encodeURIComponent(service)}/restart`);
+  }
+
+  async listGrants(): Promise<ServiceGrant[]> {
+    const r = await this.json('GET', '/v1/service-grants');
+    return ((r.data ?? []) as Raw[]).map((g) => ({
+      id: String(g.id),
+      service: String(g.service_name),
+      sourceLabels: (((g.source ?? {}) as Raw).labels_all as string[] | undefined) ?? [],
+      targetLabels: (((g.target ?? {}) as Raw).labels_all as string[] | undefined) ?? [],
+      ...(typeof g.description === 'string' ? { description: g.description } : {}),
+    }));
+  }
+
+  async createGrant(g: ServiceGrant): Promise<void> {
+    await this.call('POST', '/v1/service-grants', { id: g.id, service_name: g.service, source: { labels_all: g.sourceLabels }, target: { labels_all: g.targetLabels }, ...(g.description ? { description: g.description } : {}) });
+  }
+
+  async deleteGrant(service: string, id: string): Promise<void> {
+    await this.call('DELETE', `/v1/service-grants/${encodeURIComponent(service)}/${encodeURIComponent(id)}`);
   }
 
   async mintToken(spec: TokenSpec): Promise<MintedToken> {
@@ -354,4 +405,12 @@ function connectionOf(c: Raw): Connection {
       blockedEndpoints: Array.isArray(policy.blocked_endpoints) ? policy.blocked_endpoints.map(String) : undefined,
     },
   };
+}
+
+function configBody(c: Sprite['config']): Raw {
+  const out: Raw = {};
+  if (c.autoIdle !== undefined) out.auto_idle = c.autoIdle;
+  if (c.maxRamGb !== undefined) out.max_ram_gb = c.maxRamGb;
+  if (c.maxCpus !== undefined) out.max_cpus = c.maxCpus;
+  return out;
 }

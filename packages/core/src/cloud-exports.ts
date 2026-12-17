@@ -28,7 +28,7 @@ export type { CloudStatus } from './cloud/cli/manage.js';
 export { FlyHttp } from './cloud/fly/fly-http.js';
 export { resolveCloudHostImage, resolveWorkspaceImage } from './cloud/fly/images.js';
 export { cloudRotateFlyToken, cloudWorkspacesStatus, FlyctlTokens } from './cloud/cli/workspaces.js';
-export { readStackConfig } from './cloud/stack-config.js';
+export { readStackConfig, type StackConfigReadOptions } from './cloud/stack-config.js';
 export { readMacCloudState } from './cloud/mac-state.js';
 export { startEgressFromEnv, startGatewayFromEnv, startWorkspaceHostFromEnv } from './cloud/workspace/entry.js';
 export { runSpritesSupervisor } from './cloud/workspace/sprites-supervisor.js';
@@ -40,6 +40,9 @@ export type { CloudWorkspaceSpec } from './cloud/client/client-flows.js';
 export { cloudSpecFor } from './mcp/create-cloud-workspace.js';
 export type { CloudRow } from './cloud/workspace-rows.js';
 export { SpritesHttp, mintOrgToken } from './cloud/sprites/sprites-http.js';
+export { SpritesHostFly, hostBundleImage, hostAccessDescription, orgSession } from './cloud/sprites/host-fly.js';
+export { macBirthRecord } from './cloud/cli/sprites-mac.js';
+export { macCloudDir } from './cloud/mac-state.js';
 export type { SpritesApi } from './cloud/sprites/sprites-api.js';
 /** S3b: assistants on the cloud host (Settings → Cloud → Assistants, consent and write asks in Needs you). */
 export type { CloudAssistantsView, CloudConsentAsk, CloudWriteAsk } from './cloud/client/assistants.js';

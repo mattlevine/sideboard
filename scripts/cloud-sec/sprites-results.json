@@ -1,15 +1,16 @@
 {
-  "run": "sprites-fixture.sh all, stack sbsp-b0dbf2 (second-review rerun)",
-  "at": "2026-12-16T18:38:59.827Z",
-  "minutes": 9,
+  "run": "sprites-fixture.sh all, stack sbsp-a6bace (SP-e with S3b check 5 on the real host Sprite: main's launcher with #633 and the shipped child, run 9)",
+  "at": "2026-12-17T03:49:17.464Z",
+  "minutes": 10,
+  "cents": 1.5,
   "results": {
     "boot": {
       "sprites": "pass",
-      "note": "A ready in 6256 ms, B in 5777 ms; both pinned and connected through the public route: true"
+      "note": "A ready in 8413 ms, B in 6077 ms; both pinned and connected to the host Sprite through the link grant: true"
     },
     "S2-2": {
       "sprites": "pass",
-      "note": "from Sprite A through the real route behind Fly's edge: A's token on A's key → STATUS 200; B's valid token on A's key → STATUS 401"
+      "note": "from Sprite A to link--sbsp-a6bace-host--default.sprite.internal:8791 through the real grant: A's token on A's key → STATUS 200; B's valid token on A's key → STATUS 401"
     },
     "S2-17": {
       "sprites": "pass",
@@ -49,7 +50,7 @@
     },
     "S4-1": {
       "sprites": "pass",
-      "note": "A (/a): injected=true }} [200]; B (/b): refused by the sideboard gateway route\n [403]; root in B straight to the platform gateway: {\"error\":\"sprite is missing required labels: sbsp-b0dbf2-p-57te6kj7\"} [403]"
+      "note": "A (/a): injected=true }} [200]; B (/b): refused by the sideboard gateway route\n [403]; root in B straight to the platform gateway: {\"error\":\"sprite is missing required labels: sbsp-a6bace-p-57te6kj7\"} [403]"
     },
     "S4-7": {
       "sprites": "pass",
@@ -77,35 +78,39 @@
     },
     "S2-19": {
       "sprites": "pass",
-      "note": "impostor on the route for 30 s after every control channel was closed (0 still connected 1 s later): 12 streams, 0 application bytes; all back on the real host 6010 ms after it returned"
+      "note": "impostor on the host's link port for 30 s after every control channel was closed (0 still connected 1 s later): 12 streams, 0 application bytes; all back on the real host 5757 ms after it returned"
     },
     "S4-16": {
       "sprites": "pass",
-      "note": "recovered sbsp-b0dbf2-ws-w-57te6kj7-mn7nv52axs-r01 from v2 with a one-workspace token (revoked after); the host token reads it: true"
+      "note": "recovered sbsp-a6bace-ws-w-57te6kj7-vbgphrn5jt-r01 from v2 with a one-workspace token (revoked after); the host token reads it: true"
     },
     "S2-5": {
       "sprites": "pass",
-      "note": "route-get:rc=0 [404] ; route-ws:rc=0 [404] ; host-6pn:rc=6 [000] ; host-flydev:rc=6 [000] ; ws-url:rc=0 [302] ; ws-int:rc=56 [000]"
+      "note": "link-ip:198.18.0.1; link:rc=35 [000] ; host-url:rc=0 [302] ; host-int:rc=56 [000] ; ws-url:rc=0 [302] ; ws-int:rc=56 [000]"
+    },
+    "H-4": {
+      "sprites": "pass",
+      "note": "inside workspace A, the link resolved to 198.18.0.1: sideboard link:rc=0 [404]; egress link:rc=0 [404]; agent link:rc=28 [000]; from a Sprite without the stack's label, the name resolved to 198.18.0.1 and: link:rc=35 [000] "
     },
     "S2-26": {
       "sprites": "pass",
-      "note": "the host frozen 6 min with two workspaces running; the meter read 0.588 cents before and 1.069 cents after, from /v1/usage, with no host event in between"
+      "note": "the host frozen 6 min with two workspaces running; the meter read 0.470 cents before and 0.912 cents after, from /v1/usage, with no host event in between"
     },
     "S2-27": {
       "sprites": "pass",
-      "note": "host frozen; exec held open on A from outside: 1 session(s), gaps none, the last ended at 287 s (Sprites API 200 control_plane_unavailable: Control); A left running after 288 s and was cold; B (no session) left running after 288 s and was cold; a minute after the thaw: A cold, B cold"
+      "note": "host frozen; exec held open on A from outside: 1 session(s), gaps none, the last ended at 301 s (Sprites API 200 control_plane_unavailable: Control); A left running after 305 s and was cold; B (no session) left running after 300 s and was cold; a minute after the thaw: A cold, B cold"
     },
     "S2-13": {
       "sprites": "pass",
-      "note": "A destroyed; recreated as sbsp-b0dbf2-ws-w-57te6kj7-lvwvkn6zt5 (ws_9uBot9bAoXiI) in 9741 ms, a new fork of sbsp-b0dbf2-ws-tpl-r1-57te6kj7 (never of the lost disk); its checkpoints: 0"
+      "note": "A destroyed; recreated as sbsp-a6bace-ws-w-57te6kj7-uem5y7lpwn (ws_bPUded_sIODg) in 7112 ms, a new fork of sbsp-a6bace-ws-tpl-r1-57te6kj7 (never of the lost disk); its checkpoints: 0"
     },
     "S2-23": {
       "sprites": "pass",
-      "note": "real /v1/usage 1.09 cents plus a fixture offset of 98.96 (the month's earlier spend) against a 100-cent budget: stopped in 1 s; before running, running; after kn6zt5 cold, uot3pr cold; raising the budget lifted the stop at the next reading, and B woke in 5739 ms"
+      "note": "real /v1/usage 1.01 cents plus a fixture offset of 99.04 (the month's earlier spend) against a 100-cent budget: stopped in 2 s; before running, running; after y7lpwn cold, ilphhr cold; raising the budget lifted the stop at the next reading, and B woke in 5195 ms"
     },
     "S2-24": {
       "sprites": "pass",
-      "note": "real /v1/usage 1.09 cents plus a fixture offset of 98.96 (the month's earlier spend) against a 100-cent budget: stopped in 1 s; before running, running; after kn6zt5 cold, uot3pr cold; raising the budget lifted the stop at the next reading, and B woke in 5739 ms"
+      "note": "real /v1/usage 1.01 cents plus a fixture offset of 99.04 (the month's earlier spend) against a 100-cent budget: stopped in 2 s; before running, running; after y7lpwn cold, ilphhr cold; raising the budget lifted the stop at the next reading, and B woke in 5195 ms"
     },
     "S2-28": {
       "sprites": "pass",
@@ -115,9 +120,37 @@
       "sprites": "pass",
       "note": "sprites-* peers in the org: 0"
     },
+    "H-1": {
+      "sprites": "pass",
+      "note": "hostPosture: clean (never idle, URL sprite/admins, no labels, no checkpoint, services http and link only, the one grant); a stranger's GET of the host's URL → 302"
+    },
+    "H-2": {
+      "sprites": "pass",
+      "note": "the host Sprite ran the whole 13 min of checks without a stop or wake (started 1797478746555, now running, started 1797478746555), with 0 checkpoints; its usage 0.31 cents, about $10.97 a month at this rate"
+    },
+    "H-3": {
+      "sprites": "pass",
+      "note": "host process as uid 10001: 1; /etc/sideboard/host-env.json: 400 root; sideboard reading it: cat: /etc/sideboard/host-env.json: Permission denied; sideboard to sprite.internal/checkpoint: sideboard-control:[000] rc=28; a credential in the services API's answer: false; egress: direct (no network policy, no egress CA)"
+    },
+    "H-6": {
+      "sprites": "pass",
+      "note": "sudo: Sudo version 1.9.17p2 -rwsr-xr-x; ids: uid=10001(sideboard) gid=10001(sideboard) groups=10001(sideboard) | uid=10004(connector) gid=10004(connector) groups=10004(connector); resolv: file 1; caps: 000001ffffffffff; pidns: 3; ro: failed=0 ; net: internet=200 dns=ok control=000"
+    },
+    "H-7": {
+      "sprites": "pass",
+      "note": "launcher: 768d68c279b9c96e 755 root; child: present; pid: 984 driver: ; why: ; env: CONNECTOR_IPC_FD PATH  ipc=3; fds: 0=/dev/null 1=/dev/null 10=anon_inode:[eventfd] 11=anon_inode:[eventpoll] 12=anon_inode:[io_uring] 13=pipe: 14=pipe: 15=anon_inode:[eventfd] 16=anon_inode:[eventpoll] 17=anon_inode:[io_uring] 18=pipe: 19=pipe: 2=/dev/null 20=anon_inode:[eventfd] 21=/dev/null 3=socket: 4=anon_inode:[eventpoll] 5=anon_inode:[io_uring] 6=pipe: 7=pipe: 8=pipe: 9=pipe: ; ids: Uid: 10004 10004 10004 10004;Gid: 10004 10004 10004 10004;Groups: ;CapInh: 0000000000000000;CapEff: 0000000000000000;CapBnd: 0000000000000000;CapAmb: 0000000000000000;NoNewPrivs: 1;"
+    },
+    "H-8": {
+      "sprites": "pass",
+      "note": "writes: absent:/.fly/bin absent:/.fly/run refused:. refused:/ refused:/.fly refused:/.sprite refused:/data refused:/etc/machine-id refused:/etc/sideboard refused:/proc refused:/proc/sys refused:/proc/sys/kernel/hostname refused:/run refused:/run/credentials/systemd-journald.service refused:/sys refused:/sys/fs/cgroup refused:/sys/fs/fuse/connections refused:/sys/kernel/debug writable:/dev writable:/tmp ; hidden: /data=0 /.sprite=0 /etc/sideboard=0 /.fly=0 ; outside: api.sock=socket host-env=present canary=readable-by-root; reads: /data/.sb-iso/vault.key=refused /data/.sb-iso/vault.json=refused /data/.sb-iso/acme.key=refused /data/.sb-iso/relay.secret=refused /etc/sideboard/host-env.json=refused  direct=refused; sock: refused EACCES; dev: full null random tty urandom zero ; procs: 2; stacked: run=2 proc=3; net: dns=ok internet=200 control=timeout; after: children=0"
+    },
     "S2-15": {
       "sprites": "pass",
-      "note": "three running workspaces holding 2, 2, 2 checkpoints; Lock answered in 72 ms and every one was cold with none left within 2 s: [{\"sprite\":\"uot3pr\",\"status\":\"cold\",\"cps\":0},{\"sprite\":\"kn6zt5\",\"status\":\"cold\",\"cps\":0},{\"sprite\":\"4xh267\",\"status\":\"cold\",\"cps\":0}]; the stopped fourth (dgdrtw) was not woken: true; the Mac's Lock revoked the root and deleted 1 connector(s) (failed: 0), so gateway calls end: true"
+      "note": "three running workspaces holding 2, 2, 2 checkpoints; Lock answered in 67 ms and every one was cold with none left within 2 s: [{\"sprite\":\"ilphhr\",\"status\":\"cold\",\"cps\":0},{\"sprite\":\"y7lpwn\",\"status\":\"cold\",\"cps\":0},{\"sprite\":\"wgoprw\",\"status\":\"cold\",\"cps\":0}]; the stopped fourth (4tu352) was not woken: true; the Mac's Lock revoked the root and deleted 1 connector(s) (failed: 0), so gateway calls end: true"
+    },
+    "H-5": {
+      "sprites": "pass",
+      "note": "the Mac's Lock: link cut true, sbsp-a6bace-link left: false; host stopped true, now cold"
     },
     "S2-21": {
       "sprites": "pass",
@@ -125,11 +158,7 @@
     },
     "X-5": {
       "sprites": "pass",
-      "note": "template sbsp-b0dbf2-ws-tpl-r1 built (its setup's apt-get ran under the os-packages preset); its policy now: [{\"action\":\"deny\",\"domain\":\"*\"}]"
-    },
-    "X-6": {
-      "sprites": "pass",
-      "note": "the real host's services [{\"protocol\":\"tcp\",\"internal_port\":8080,\"ports\":[{\"port\":443,\"handlers\":[\"tls\",\"http\"]}],\"force_instance_key\":null}] are exactly the Sprites route: true; without allowSpritesRoute: Fly: machine 82d4d66f766358 has services; the cloud host mus; with it: restarted to 01MA02D0PF8AKP6YCSD55YF3H9 and started"
+      "note": "template sbsp-a6bace-ws-tpl-r1 built (its setup's apt-get ran under the os-packages preset); its policy now: [{\"action\":\"deny\",\"domain\":\"*\"}]"
     }
   }
 }

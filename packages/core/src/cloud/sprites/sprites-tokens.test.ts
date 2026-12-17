@@ -210,11 +210,11 @@ describe('Sprites creates (§21.3)', () => {
   it('each workspace gets a names-only policy before its first start, and the platform refuses private addresses (SP check S2-18, fake sprites)', async () => {
     const s = await stack();
     const spec = createSpec('/repo/a', 'op-1', 'ws_aaaaaaaaaaaa');
-    spec.files[2] = { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify({ workspaceId: 'ws_aaaaaaaaaaaa', egressAllow: ['registry.npmjs.org', 'mcp.sideboard.internal'], hostUrl: 'wss://sbsp-host.fly.dev/v1/ws' }) };
+    spec.files[2] = { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify({ workspaceId: 'ws_aaaaaaaaaaaa', egressAllow: ['registry.npmjs.org', 'mcp.sideboard.internal'], hostAddress: 'link--sbsp-host--default.sprite.internal', hostPort: 8791 }) };
     const m = await compute(s).createWorkspaceMachine('', spec);
+    // The host is not on it: a workspace reaches the host through the link grant, which the policy does not govern (§21.24).
     expect(s.server.fake.get(m.id).policy).toEqual([
       { action: 'allow', domain: 'registry.npmjs.org' },
-      { action: 'allow', domain: 'sbsp-host.fly.dev' },
       { action: 'deny', domain: '*' },
     ]);
     for (const address of ['10.0.0.1', '169.254.169.254', '127.0.0.2', 'fdaa::3']) {
@@ -245,13 +245,14 @@ describe('Sprites creates (§21.3)', () => {
 
 
 describe('serve --cloud on Sprites (§21.4)', () => {
-  it('takes the route only as wss://…/v1/ws, and treats the host, fork and usage tokens as secrets (SP check S2-2, in-process half)', async () => {
+  it('points every workspace at the host’s link by its grant name, never a route the env names, and treats the host, fork and usage tokens as secrets (SP check S2-2, in-process half; §21.24)', async () => {
     const { parseSpritesEnv, SPRITES_SECRET_ENV } = await import('./serve-sprites.js');
     const base = { stack: STACK, release: RELEASE, templateCheckpoint: 'v1' };
-    expect(() => parseSpritesEnv(JSON.stringify({ ...base, hostUrl: 'ws://sbsp-host.fly.dev/v1/ws' }))).toThrow(/wss/);
-    expect(() => parseSpritesEnv(JSON.stringify({ ...base, hostUrl: 'wss://sbsp-host.fly.dev/v1/control' }))).toThrow(/wss/);
-    const env = parseSpritesEnv(JSON.stringify({ ...base, hostUrl: 'wss://sbsp-host.fly.dev/v1/ws' }))!;
-    expect(env.config).toMatchObject({ channelKeys: true, hostUrl: 'wss://sbsp-host.fly.dev/v1/ws', image: templateName(STACK, RELEASE) });
+    // An env that still names a public route gets no say: the link's address comes from the stack name alone.
+    const env = parseSpritesEnv(JSON.stringify({ ...base, hostUrl: 'wss://evil.example/v1/ws', hostAddress: 'evil.example' }))!;
+    expect(env.config).toMatchObject({ channelKeys: true, hostAddress: `link--${STACK}-host--default.sprite.internal`, hostPort: 8791, image: templateName(STACK, RELEASE) });
+    expect(env.config).not.toHaveProperty('hostUrl');
+    expect(env.config.idleStopMs).toBe(6 * 60_000); // an open link keeps a workspace awake: the pool stops an idle one when its hold would have lapsed
     expect(SPRITES_SECRET_ENV).toEqual(['SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN']);
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(new URL('../host/serve-cloud.ts', import.meta.url), 'utf8')).toMatch(/SECRET_ENV = \[[^\]]*\.\.\.SPRITES_SECRET_ENV\]/);

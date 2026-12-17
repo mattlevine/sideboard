@@ -1,4 +1,5 @@
 import { deleteStackConnectors } from './connectors.js';
+import { isSessionToken, liveSessionIds } from './org-session.js';
 import { parseWorkspaceSpriteName, recoveryName, recoveryTokenSpec, workspacePrefix } from './naming.js';
 import { revokeTokens } from './provision.js';
 import type { Sprite, SpritesApi } from './sprites-api.js';
@@ -34,9 +35,22 @@ export async function applySpendLimits(admin: SpritesApi, stack: string, cents: 
  * tokens). `known` holds the ids `deploy` recorded; anything else active is
  * flagged for the person, never revoked automatically.
  */
+/**
+ * `ownDescriptions`: this command's own short-lived tokens (the host Sprite's access, §21.24). The command revokes every
+ * token with that description when it ends, so naming another token that way hides it for one command at most.
+ */
 export async function auditOrgTokens(admin: SpritesApi, known: Set<string>): Promise<{ unexpected: { id: string; description: string; lastUsedAt: string | null }[] }> {
   const own = (id: string) => [...known].some((k) => k === id || k.endsWith(`:${id}`) || k.startsWith(`${id}:`));
-  return { unexpected: (await admin.listTokens()).filter((t) => !t.revoked && !own(t.id)).map((t) => ({ id: t.id, description: t.description, lastUsedAt: t.lastUsedAt })) };
+  // This process's own open sessions only, by id (review 10): a session token any other command left live is listed.
+  const live = liveSessionIds();
+  return { unexpected: (await admin.listTokens()).filter((t) => !t.revoked && !own(t.id) && !live.has(t.id)).map((t) => ({ id: t.id, description: t.description, lastUsedAt: t.lastUsedAt })) };
+}
+
+/** The audit's line for one unexpected org token. */
+export function unexpectedTokenLine(t: { id: string; description: string }): string {
+  return isSessionToken(t)
+    ? `A Sideboard command's Sprites org token "${t.description}" (${t.id}) is live: a command running now, or one that ended without revoking it. Revoke it in the Sprites dashboard if none is running.`
+    : `Unexpected Sprites org token "${t.description}" (${t.id}); revoke it in the Sprites dashboard if it is not yours.`;
 }
 
 /** `fly wireguard list <org>` rows that Sprites made (`sprites-…`): the stack never needs one (§21.4, S2 checks 28 and 31). */
