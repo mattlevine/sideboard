@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { hostAppName, stackNetworkName, STACK_LABEL, type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume } from '../fly/fly-api.js';
-import { birthOf, ensureLinkGrant, hostEnvBootstrapScript, sameBirth, type HostBirth, hostEnvTool, hostSetupScript, HOST_SPRITE_CONFIG, linkGrant, linkService, parseLinkDescription } from './host-sprite.js';
+import { birthOf, ensureLinkGrant, hostEnvBootstrapScript, hostEnvCheckScript, sameBirth, type HostBirth, hostEnvTool, hostSetupScript, HOST_SPRITE_CONFIG, linkGrant, linkService, parseLinkDescription } from './host-sprite.js';
 import { hostSpriteName, HOST_LINK_SERVICE } from './naming.js';
 import { openOrgSession } from './org-session.js';
 import { isNotFound, SpritesApiError, type Sprite, type SpritesApi } from './sprites-api.js';
@@ -67,6 +67,8 @@ export type SpritesHostFlyDeps = {
 
 export class SpritesHostFly implements FlyApi {
   private session: Promise<{ api: SpritesApi; revoke(): Promise<void> }> | null = null;
+  /** Whether this session has seen the env tool in place (or installed it). */
+  private envReady = false;
   constructor(private readonly d: SpritesHostFlyDeps) {}
 
   private get name(): string {
@@ -95,10 +97,47 @@ export class SpritesHostFly implements FlyApi {
     return { sprite, ours: !!sprite && sameBirth(this.d.birth.read(), sprite) };
   }
 
-  /** Reads never wake it (review 9): 412 unless it is running, like Fly exec on a stopped Machine. */
+  /**
+   * The gate in front of every guest access (second review, 2): the host Sprite exists and is the one this Mac
+   * created, or nothing on it is read, run or changed. A replacement of the same name is refused here.
+   */
+  private async mine(): Promise<{ api: SpritesApi; sprite: Sprite }> {
+    const api = await this.api();
+    const { sprite, ours } = await this.ours(api);
+    if (!sprite) throw new SpritesApiError(404, 'not_found', `the host Sprite ${this.name} does not exist`);
+    if (!ours) throw new Error(`${this.name} is not the Sprite this Mac created (its creation time or URL differ); nothing on it was read or changed.`);
+    return { api, sprite };
+  }
+
+  /** Reads never wake it (review 9): 412 unless it is running, like Fly exec on a stopped Machine. Ours first. */
   private async awake(): Promise<void> {
-    const s = await (await this.api()).getSprite(this.name);
-    if (s?.status !== 'running') throw new SpritesApiError(412, 'host_not_running', `the host Sprite ${this.name} is ${s?.status ?? 'missing'}; a read does not wake it`);
+    const { sprite } = await this.mine();
+    if (sprite.status !== 'running') throw new SpritesApiError(412, 'host_not_running', `the host Sprite ${this.name} is ${sprite.status}; a read does not wake it`);
+  }
+
+  /**
+   * What `createApp` sets up after the create, idempotent: the URL, the spend limit, then the env tool and its file
+   * (last, so a tool in place means the rest is done). A create interrupted part-way is finished by the next command
+   * that needs the tool (second review, 4): `deploy` skips `createApp` for a host that already exists.
+   */
+  private async converge(api: SpritesApi): Promise<void> {
+    // Two updates: the platform refuses a spend limit with any other field (measured, 400 `spend_limit_cannot_be_combined_with_other_fields`).
+    await api.updateSprite(this.name, { url: { auth: 'sprite', privateAccess: 'admins' } });
+    await api.updateSprite(this.name, { spendLimitCents: this.d.spendLimitCents });
+    // The env tool and its empty file, as a Fly app has its secrets store from the start: `deploy` sets the
+    // vault key and owner secret before it creates the machine (review 1).
+    const r = await this.root(['sh', '-c', hostEnvBootstrapScript()], 120_000);
+    if (r.exitCode !== 0 || !r.stdout.includes('env-ready')) throw new Error(`the host's env tool could not be installed: ${(r.stderr || r.stdout).slice(-300)}`);
+    this.envReady = true;
+  }
+
+  /** Once per session, before the env tool's first use: is it there? If not, finish the setup. */
+  private async ensureEnvTool(): Promise<void> {
+    if (this.envReady) return;
+    const { api } = await this.mine();
+    const r = await this.root(['sh', '-c', hostEnvCheckScript()]);
+    if (r.exitCode === 0 && r.stdout.includes('env-present')) this.envReady = true;
+    else await this.converge(api);
   }
 
   private async root(argv: string[], timeoutMs = 60_000): Promise<FlyExecResult> {
@@ -107,6 +146,7 @@ export class SpritesHostFly implements FlyApi {
   }
 
   private async envTool<T>(cmd: 'names' | 'env' | 'apply', patch?: object): Promise<T> {
+    await this.ensureEnvTool();
     let arg: string | undefined;
     if (patch) {
       arg = `/tmp/sb-host-patch-${randomBytes(8).toString('hex')}.json`;
@@ -139,13 +179,7 @@ export class SpritesHostFly implements FlyApi {
       if (!created || created.createdAt <= 0) throw new Error(`the platform did not list ${this.name} with its creation time after creating it`);
       this.d.birth.write(birthOf(created));
     }
-    // Two updates: the platform refuses a spend limit with any other field (measured, 400 `spend_limit_cannot_be_combined_with_other_fields`).
-    await api.updateSprite(this.name, { url: { auth: 'sprite', privateAccess: 'admins' } });
-    await api.updateSprite(this.name, { spendLimitCents: this.d.spendLimitCents });
-    // The env tool and its empty file now, as a Fly app has its secrets store from the start: `deploy` sets the
-    // vault key and owner secret before it creates the machine (review 1).
-    const r = await this.root(['sh', '-c', hostEnvBootstrapScript()], 120_000);
-    if (r.exitCode !== 0 || !r.stdout.includes('env-ready')) throw new Error(`the host's env tool could not be installed: ${(r.stderr || r.stdout).slice(-300)}`);
+    await this.converge(api);
   }
 
   async deleteApp(name: string): Promise<void> {
@@ -172,11 +206,13 @@ export class SpritesHostFly implements FlyApi {
 
   async setSecrets(app: string, values: Record<string, string>): Promise<number> {
     this.own(app);
+    await this.mine();
     return (await this.envTool<{ version: number }>('apply', { secrets: values })).version;
   }
 
   async unsetSecrets(app: string, names: string[]): Promise<number> {
     this.own(app);
+    await this.mine();
     return (await this.envTool<{ version: number }>('apply', { unset: names })).version;
   }
 
@@ -186,7 +222,7 @@ export class SpritesHostFly implements FlyApi {
 
   async listVolumes(app: string): Promise<FlyVolume[]> {
     this.own(app);
-    return (await (await this.api()).getSprite(this.name)) ? [this.disk()] : [];
+    return (await this.ours(await this.api())).ours ? [this.disk()] : [];
   }
 
   async createVolume(app: string): Promise<FlyVolume> {
@@ -197,8 +233,9 @@ export class SpritesHostFly implements FlyApi {
   async listMachines(app: string): Promise<FlyMachine[]> {
     if (app !== hostAppName(this.d.stack)) return [];
     const api = await this.api();
-    const sprite = await api.getSprite(this.name);
-    if (!sprite) return [];
+    // No machine unless the Sprite is the one this Mac created: nothing upstream may treat a replacement as the host (second review, 2).
+    const { sprite, ours } = await this.ours(api);
+    if (!sprite || !ours) return [];
     const link = (await api.listServices(this.name)).find((s) => s.name === HOST_LINK_SERVICE);
     if (!link) return [];
     const installed = parseLinkDescription(await this.linkDescriptionOf(api));
@@ -218,7 +255,7 @@ export class SpritesHostFly implements FlyApi {
     const bytes = await this.d.hostBundle(release);
     // T10: the bundle on the Sprite is the one the release pins, or nothing runs.
     if (hostBundleImage(bytes) !== spec.image) throw new Error(`the host bundle for ${release} is ${hostBundleImage(bytes)}, not the pinned ${spec.image}`);
-    const api = await this.api();
+    const { api } = await this.mine();
     const sha256 = await uploadBundle(api, this.name, bytes, BUNDLE_PATH);
     // Through a file: the exec API refuses any argument over 8,192 bytes (measured, 400 `invalid_argv`). No secret is in it.
     await api.writeFile(this.name, SETUP_PATH, hostSetupScript({ path: BUNDLE_PATH, sha256 }), '0700');
@@ -233,6 +270,7 @@ export class SpritesHostFly implements FlyApi {
   async restartMachine(app: string, id: string, _minSecretsVersion?: number, env?: Record<string, string>): Promise<string | undefined> {
     this.own(app);
     if (id !== this.name) throw new Error(`no machine ${id}`);
+    await this.mine();
     const version = env ? (await this.envTool<{ version: number }>('apply', { env })).version : (await this.envTool<{ version: number }>('names')).version;
     await (await this.api()).restartService(this.name, HOST_LINK_SERVICE);
     return String(version);
@@ -246,7 +284,7 @@ export class SpritesHostFly implements FlyApi {
 
   async waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number): Promise<void> {
     this.own(app);
-    const api = await this.api();
+    const { api } = await this.mine();
     const deadline = Date.now() + timeoutSeconds * 1000;
     for (;;) {
       const sprite = await api.getSprite(id);

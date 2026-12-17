@@ -4,19 +4,22 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { deploy, ENROLL_TOKEN_ENV, OWNER_SECRET_ENV, VAULT_KEY_ENV, type CloudCliDeps } from '../cli/deploy.js';
 import { spritesStatusProblems } from '../cli/deploy-sprites.js';
-import { destroy, plan, status } from '../cli/manage.js';
-import { followForgottenDevice, lockSpritesStack, macBirthRecord, type SpritesMacDeps } from '../cli/sprites-mac.js';
+import { destroy, plan, rotateVaultKey, status } from '../cli/manage.js';
+import { destroySpritesStack, followForgottenDevice, lockSpritesStack, macBirthRecord, type SpritesMacDeps } from '../cli/sprites-mac.js';
+import { idleMs } from '../cli/workspaces.js';
 import { generateSigningKeyPair } from '../keys.js';
 import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
-import { defaultStackConfig, readStackConfig, writeStackConfig } from '../stack-config.js';
+import { defaultStackConfig, formatStackConfig, parseStackConfig, readStackConfig, writeStackConfig } from '../stack-config.js';
 import { startCliStack } from '../testing/cli-stack.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
 import { runHostWrapper, type WrapperWorld } from '../testing/host-wrapper-run.js';
 import { verdict } from '../testing/nft-eval.js';
+import type { ExecHandler } from '../testing/fake-sprites.js';
 import { hostGuest } from '../testing/sprites-host-guest.js';
 import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from './host-fly.js';
 import { CONNECTOR_UID, ensureLinkGrant, hostPosture, HOST_ENV_PATH, HOST_UID } from './host-sprite.js';
 import { auditOrgTokens, unexpectedTokenLine } from './mac-ops.js';
+import { workspaceSpriteName } from './naming.js';
 import { openOrgSession } from './org-session.js';
 import { SpritesApiError, type SpritesApi } from './sprites-api.js';
 import { mintOrgToken, SpritesHttp } from './sprites-http.js';
@@ -53,13 +56,14 @@ const spritesDeps = (server: FakeSpritesServer, wrap: (a: SpritesApi) => Sprites
 });
 
 /** The CLI on a Sprites stack: the real relay and Mac state (cli-stack.ts), the host adapter on the fake platform. */
-async function cliOnSprites() {
+async function cliOnSprites(first?: ExecHandler) {
   const stack = await startCliStack();
   cleanup.push(() => stack.close());
   const server = await startFakeSprites();
   cleanup.push(() => server.close());
   const execs: { sprite: string; argv: string[] }[] = [];
   server.fake.onExec((s, argv) => (execs.push({ sprite: s.name, argv }), null));
+  if (first) server.fake.onExec(first);
   server.fake.onExec(hostGuest());
   const identity = generateSigningKeyPair().publicKey;
   server.fake.onExec((_s, argv) => (argv.join(' ') === 'cat /data/identity.pub' ? { exitCode: 0, stdout: `${identity}\n`, stderr: '' } : null));
@@ -110,7 +114,7 @@ describe('the host on a Sprite: the security review of #630', () => {
     const c = await cliOnSprites();
     await c.admin.createSprite({ name: 'matt-host' }); // anyone in the org can take the name
     await expect(deploy(c.deps, { waitForApprovalMs: 0 })).rejects.toThrow(/not this stack's/);
-    await expect(destroy(c.deps, 'matt')).rejects.toThrow(/not this stack’s.*Nothing was deleted/);
+    await expect(destroy(c.deps, 'matt')).rejects.toThrow(/matt-host is not the Sprite this Mac created .*Nothing was deleted/);
     await expect(c.fly.deleteApp('matt-host')).rejects.toThrow(/not the Sprite this Mac created/);
     const lock = await lockSpritesStack(c.dir, spritesDeps(c.server));
     expect(lock).toMatchObject({ host: 'not-ours', hostStopped: false });
@@ -228,11 +232,12 @@ describe('the host on a Sprite: the security review of #630', () => {
     await expect(b.api.listSprites()).resolves.toEqual([]); // the concurrent client still works
     const c = await openOrgSession(mint, (t) => failing(api(t), 'revokeToken', () => true), 'sideboard sbsp lock');
     await expect(c.close()).rejects.toThrow(/could not revoke the org token "sideboard sbsp lock #[0-9a-f]{12}"/);
-    // Only this process's open sessions are exempt: a's is gone; c's is still live and open here; one another command left is listed.
+    // Only sessions still open here are exempt (b's). c's revoke failed and the command let go of it, so it is listed
+    // (second review, 5), as is one another command left.
     const left = 'sideboard sbsp lock #0123456789ab';
     server.fake.orgToken(left);
     const audit = await auditOrgTokens(b.api, new Set());
-    expect(audit.unexpected.map((t) => t.description)).toEqual([left]);
+    expect(audit.unexpected.map((t) => t.description).sort()).toEqual([c.description, left].sort());
     expect(unexpectedTokenLine(audit.unexpected[0]!)).toMatch(/^A Sideboard command's Sprites org token .* is live/);
     await b.close();
   });
@@ -243,5 +248,92 @@ describe('the host on a Sprite: the security review of #630', () => {
     expect((await hostPosture(h.admin, 'sbsp')).join('\n')).toMatch(/The link grant sbsp-link is missing/);
     expect(await ensureLinkGrant(h.admin, 'sbsp')).toBe('created');
     expect((await h.admin.listGrants()).map((g) => `${g.service}/${g.id}:${g.targetLabels.join(',')}`).sort()).toEqual(['link/sbsp-link:sprite.sprite:sbsp-host', 'other/sbsp-link:sprite.sprite:elsewhere']);
+  });
+
+  it('second review 1: with a host this Mac did not create, destroy and Lock change nothing of the stack before checking it; Lock revokes only this Mac’s roots', async () => {
+    const h = await bareHost();
+    const ws = workspaceSpriteName('sbsp', '/repo/a', 'op1');
+    await h.admin.createSprite({ name: ws });
+    await ensureLinkGrant(h.admin, 'sbsp');
+    // The host is replaced: same name, not the Sprite this Mac created.
+    await h.admin.destroySprite('sbsp-host');
+    // Created on the same tick of the fake's clock: only the platform's URL tells the two apart, as on Sprites.
+    await h.admin.createSprite({ name: 'sbsp-host' });
+    const description = 'sideboard sbsp stack root';
+    const root = new SpritesHttp(await mintOrgToken(h.server.fake.flyLogin, ORG, description, h.server.url), h.server.url);
+    const rootId = (await h.admin.listTokens()).find((t) => t.description === description)!.id;
+    updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), root: rootId } } }), h.dir);
+    const untouched = async () => [h.server.fake.get(ws).status, (await h.admin.listGrants()).some((g) => g.id === 'sbsp-link')];
+    await expect(destroySpritesStack(h.dir, h.mac)).rejects.toThrow(/sbsp-host is not the Sprite this Mac created .*Nothing was deleted/);
+    expect(await untouched()).toEqual(['running', true]);
+    await expect(root.listSprites()).resolves.toBeDefined(); // destroy revoked nothing either
+    const lock = await lockSpritesStack(h.dir, h.mac);
+    expect(lock).toMatchObject({ host: 'not-ours', linkCut: false, stopped: [] });
+    expect(lock!.failed[0]).toMatch(/not the Sprite this Mac created: only this Mac's stack tokens were revoked/);
+    expect(await untouched()).toEqual(['running', true]);
+    expect(h.server.fake.get('sbsp-host').status).toBe('running');
+    await expect(root.listSprites()).rejects.toMatchObject({ status: 401 }); // this Mac's own root, by id
+  });
+
+  it('second review 2: status and rotation never reach into a replacement host; the adapter refuses any guest access to it', async () => {
+    const c = await cliOnSprites();
+    await deploy(c.deps, { waitForApprovalMs: 0 });
+    await c.admin.destroySprite('matt-host');
+    // Created on the same tick of the fake's clock: only the platform's URL tells the two apart, as on Sprites.
+    await c.admin.createSprite({ name: 'matt-host' });
+    await c.admin.putService('matt-host', 'link', { argv: ['true'], endpoint: { port: 8791, protocol: 'tcp' }, description: 'Sideboard cloud host router: x (release=0.1.392 image=y)' });
+    const execs = c.execs.length;
+    const s = await status(c.deps);
+    expect(s.machine).toBeNull();
+    expect(s.problems.join('\n')).toMatch(/matt-host exists in org "sideboard-stack" on network "\(a Sprite this Mac did not create\)", not this stack's/);
+    await expect(rotateVaultKey(c.deps)).rejects.toThrow(/No cloud host machine to rotate/);
+    for (const call of [() => c.fly.setSecrets('matt-host', { X: 'y' }), () => c.fly.restartMachine('matt-host', 'matt-host'), () => c.fly.exec('matt-host', 'matt-host', ['true']), () => c.fly.getMachineEnv('matt-host')]) await expect(call()).rejects.toThrow(/not the Sprite this Mac created/);
+    expect(await c.fly.listMachines('matt-host')).toEqual([]);
+    expect([c.execs.length, c.server.fake.get('matt-host').disk.has(HOST_ENV_PATH)]).toEqual([execs, false]);
+  });
+
+  it('second review 4: a first deploy interrupted after the Sprite is created finishes on the next deploy', async () => {
+    let interrupt = true;
+    const c = await cliOnSprites((sp, argv) => (sp.name === 'matt-host' && interrupt && /echo env-ready/.test(argv.join(' ')) ? ((interrupt = false), { exitCode: 137, stdout: '', stderr: 'Killed' }) : null));
+    await expect(deploy(c.deps, { waitForApprovalMs: 0 })).rejects.toThrow(/env tool could not be installed/);
+    expect(c.server.fake.get('matt-host')).toBeDefined(); // created and recorded, not set up
+    const again = await deploy(c.deps, { waitForApprovalMs: 0 });
+    expect(again.approved).toBe(false);
+    const host = c.server.fake.get('matt-host');
+    expect([host.url, host.spendLimitCents]).toEqual([{ auth: 'sprite', privateAccess: 'admins' }, 2000]);
+    expect(Object.keys((JSON.parse(host.disk.get(HOST_ENV_PATH)!) as { secrets: object }).secrets).sort()).toEqual([ENROLL_TOKEN_ENV, OWNER_SECRET_ENV, VAULT_KEY_ENV].sort());
+  });
+
+  it('second review 6: Lock keeps time for the host’s cold stop, and bounds the stop itself', async () => {
+    const hang = (method: keyof SpritesApi, until: () => boolean) => (a: SpritesApi) =>
+      new Proxy(a, {
+        get(t, prop, r) {
+          const v = Reflect.get(t, prop, r) as unknown;
+          if (typeof v !== 'function') return v;
+          const f = (v as (...x: unknown[]) => unknown).bind(t);
+          return prop === method ? (...x: unknown[]) => (until() && x[0] === 'sbsp-host' ? new Promise(() => {}) : f(...x)) : f;
+        },
+      });
+    // The checkpoint listing never answers: the reserve still stops the host.
+    let h = await bareHost(hang('listCheckpoints', () => true));
+    let t0 = Date.now();
+    let lock = await lockSpritesStack(h.dir, h.mac, { hostBudgetMs: 900 });
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(lock!.failed.join()).toMatch(/the host's checkpoints \(listing sbsp-host's checkpoints timed out\)/);
+    expect(h.server.fake.get('sbsp-host').status).toBe('cold');
+    // The stop itself never answers: Lock returns on time and says so.
+    h = await bareHost(hang('stopSprite', () => true));
+    t0 = Date.now();
+    lock = await lockSpritesStack(h.dir, h.mac, { hostBudgetMs: 900 });
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(lock).toMatchObject({ host: 'failed', hostStopped: false });
+    expect(lock!.failed.join()).toMatch(/the host Sprite's cold stop \(sbsp-host's cold stop timed out\)/);
+  });
+
+  it('second review 7: idle_stop outside 1m–24h is refused when stack.toml is read, not quietly replaced', () => {
+    const toml = (v: string) => formatStackConfig(defaultStackConfig({ name: 'sbsp', release: '0.9.1', org: 'personal', spritesOrg: ORG })).replace(/idle_stop\s*=\s*"15m"/, `idle_stop = "${v}"`);
+    for (const bad of ['30s', '59s', '25h', '15', 'soon']) expect(() => parseStackConfig(toml(bad))).toThrow(/idle_stop must/);
+    for (const ok of ['1m', '90s', '6m', '24h']) expect(parseStackConfig(toml(ok)).workspaces.idleStop).toBe(ok);
+    expect(() => idleMs('30s')).toThrow(/between 1m and 24h/);
   });
 });

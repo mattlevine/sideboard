@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { hostAppName, stackNetworkName } from '../fly/fly-api.js';
 import { workspacesAppName } from '../fly/fly-workspaces.js';
-import type { StackConfig } from '../stack-config.js';
+import { idleStopMs, type StackConfig } from '../stack-config.js';
 import { hostMachine, type CloudCliDeps } from './deploy.js';
 
 /**
@@ -84,12 +84,8 @@ function durationMs(text: string): number {
   return Number(m[1]) * 60 * 60 * 1000;
 }
 
-/** `15m`, `1h`, `90s` → ms. */
-export function idleMs(text: string): number {
-  const m = /^(\d+)(s|m|h)$/.exec(text.trim());
-  if (!m) throw new Error(`idle_stop must look like 15m (got ${text})`);
-  return Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[m[2] as 's' | 'm' | 'h'];
-}
+/** `15m`, `1h`, `90s` → ms, within the range both hosts accept (stack-config.ts `idleStopMs`). */
+export const idleMs = (text: string): number => idleStopMs(text);
 
 type TokenState = { id: string; name: string; expiresAt: number };
 

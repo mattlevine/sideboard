@@ -245,6 +245,11 @@ ${envToolLines()}echo env-ready
 `;
 }
 
+/** Root: whether the env tool, its file and node are in place (a create interrupted before the bootstrap has none). */
+export function hostEnvCheckScript(): string {
+  return `test -x /usr/local/bin/node && test -f ${LIB}/env.cjs && test -f ${HOST_ENV_PATH} && echo env-present`;
+}
+
 export const hostEnvTool = (cmd: 'names' | 'env' | 'apply', arg?: string): string[] => ['/usr/local/bin/node', `${LIB}/env.cjs`, cmd, ...(arg ? [arg] : [])];
 
 /** The `link` service: the wrapper as root (through the default user's sudo), and the router's endpoint. */

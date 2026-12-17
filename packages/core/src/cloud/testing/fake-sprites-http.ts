@@ -20,6 +20,7 @@ function record(s: Sprite): Record<string, unknown> {
     config: { auto_idle: s.config.autoIdle ?? true, image_url: s.config.imageUrl ?? null, ...(s.config.maxRamGb !== undefined ? { max_ram_gb: s.config.maxRamGb } : {}), ...(s.config.maxCpus !== undefined ? { max_cpus: s.config.maxCpus } : {}) },
     spend_limit: { amount_cents: s.spendLimitCents, reached: false },
     url_settings: { auth: s.url.auth, private_access: s.url.privateAccess },
+    ...(s.publicUrl ? { url: s.publicUrl } : {}),
     created_at_ms: s.createdAt,
     last_start: s.lastStartAt === null ? null : { at_ms: s.lastStartAt },
     last_running_at: s.lastRunningAt === null ? null : new Date(s.lastRunningAt).toISOString(),

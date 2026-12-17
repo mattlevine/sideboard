@@ -51,6 +51,8 @@ export type FakeSprite = {
   config: Sprite['config'];
   spendLimitCents: number | null;
   url: Sprite['url'];
+  /** The always-on URL, `https://<name>-<random>.sprites.app`: a Sprite created again under the same name gets another. */
+  publicUrl: string;
   createdAt: number;
   lastStartAt: number | null;
   lastRunningAt: number | null;
@@ -223,7 +225,7 @@ export class FakeSprites {
   }
 
   view(s: FakeSprite): Sprite {
-    return { name: s.name, status: s.status, labels: [...s.labels], config: { ...s.config }, spendLimitCents: s.spendLimitCents, url: { ...s.url }, createdAt: s.createdAt, lastStartAt: s.lastStartAt, lastRunningAt: s.lastRunningAt };
+    return { name: s.name, status: s.status, labels: [...s.labels], config: { ...s.config }, spendLimitCents: s.spendLimitCents, url: { ...s.url }, publicUrl: s.publicUrl, createdAt: s.createdAt, lastStartAt: s.lastStartAt, lastRunningAt: s.lastRunningAt };
   }
 
   list(t: FakeToken): Sprite[] {
@@ -239,7 +241,7 @@ export class FakeSprites {
   }
 
   private blank(name: string): FakeSprite {
-    return { name, status: 'running', labels: [], config: {}, spendLimitCents: null, url: { auth: 'sprite', privateAccess: 'admins' }, createdAt: this.now(), lastStartAt: this.now(), lastRunningAt: null, policy: [], disk: new Map(), tmpfs: new Map(), checkpoints: [], nextCheckpoint: 1, services: new Map([['http', { def: null, running: false }]]), keepAwakeUntil: 0, lastActivity: this.now(), sessions: 0, busy: false };
+    return { name, status: 'running', labels: [], config: {}, spendLimitCents: null, url: { auth: 'sprite', privateAccess: 'admins' }, publicUrl: `https://${name}-${randomBytes(4).toString('hex')}.sprites.app`, createdAt: this.now(), lastStartAt: this.now(), lastRunningAt: null, policy: [], disk: new Map(), tmpfs: new Map(), checkpoints: [], nextCheckpoint: 1, services: new Map([['http', { def: null, running: false }]]), keepAwakeUntil: 0, lastActivity: this.now(), sessions: 0, busy: false };
   }
 
   /** Measured: no restricted token may create or fork into a name a connection's `name_prefix` covers, whatever its own prefix. */

@@ -27,6 +27,10 @@ export function hostGuest(): ExecHandler {
       s.disk.set(assemble[3]!, b64);
       return { exitCode: 0, stdout: '', stderr: '' };
     }
+    if (sh?.includes('echo env-present')) {
+      const ok = user === 'root' && s.disk.has(HOST_ENV_TOOL_PATH) && s.disk.has(HOST_ENV_PATH);
+      return ok ? { exitCode: 0, stdout: 'env-present\n', stderr: '' } : { exitCode: 1, stdout: '', stderr: '' };
+    }
     if (sh?.includes('echo env-ready') && !sh.includes('echo host-ready')) {
       if (user !== 'root') return { exitCode: 1, stdout: '', stderr: 'not root' };
       s.disk.set(HOST_ENV_TOOL_PATH, 'env tool');

@@ -10,9 +10,9 @@ import type { SpritesApi, TokenInfo } from './sprites-api.js';
  * command's token (the desktop's Lock while `cloud status` runs) keeps
  * working, and a failed revoke throws instead of passing silently.
  *
- * Audits exempt only the sessions this process has open (`liveSessionIds`).
- * A session token another process left behind (one that crashed before its
- * `close`) is listed like any other unexpected token.
+ * Audits exempt only the sessions this process has open (`liveSessionIds`):
+ * from `open` until `close` is called. A session token whose revoke failed,
+ * or one another process left behind, is listed like any other unexpected token.
  */
 
 export type OrgSession = { api: SpritesApi; id: string; description: string; close(): Promise<void> };
@@ -43,14 +43,15 @@ export async function openOrgSession(mint: (description: string) => Promise<stri
     api: a,
     id,
     description,
-    close: () =>
-      (closed ??= a.revokeToken(id).then(
-        () => void live.delete(id),
-        (err: unknown) => {
-          closed = null; // a retry may succeed
-          throw new Error(`could not revoke the org token "${description}" (${id}): ${err instanceof Error ? err.message : String(err)}`);
-        },
-      )),
+    close: () => {
+      // The command lets go of the session here, whether or not the revoke works (second review, 5): from now on an
+      // audit in this process lists the token if it is still live, as it would from any other process.
+      live.delete(id);
+      return (closed ??= a.revokeToken(id).catch((err: unknown) => {
+        closed = null; // a retry may succeed
+        throw new Error(`could not revoke the org token "${description}" (${id}): ${err instanceof Error ? err.message : String(err)}`);
+      }));
+    },
   };
 }
 

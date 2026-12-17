@@ -83,7 +83,12 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
   const config = requireConfig(deps);
   const app = hostAppName(config.name);
   const problems: string[] = [];
-  const machine = (await deps.fly.getApp(app)) ? await hostMachine(deps, config) : null;
+  const existing = await deps.fly.getApp(app);
+  // An app (or host Sprite) of this name that is not this stack's is reported, and nothing on it is touched: no exec,
+  // no bootstrap, no restart (second review, 2). On Sprites the adapter also refuses any guest access to it.
+  const foreign = existing !== null && (existing.org !== config.fly.org || existing.network !== stackNetworkName(config.name));
+  if (foreign) problems.push(`${app} exists in org "${existing.org}" on network "${existing.network}", not this stack's. Status read nothing from it and changed nothing.`);
+  const machine = existing && !foreign ? await hostMachine(deps, config) : null;
   const ips = machine ? await deps.fly.listIps(app) : [];
   const publicIps = ips.filter((ip) => !/private/i.test(ip.type)).map((ip) => ip.address);
   // On Sprites the host has one route, on the shared IPv4 (§21.4, T6); anything else public is a problem.
