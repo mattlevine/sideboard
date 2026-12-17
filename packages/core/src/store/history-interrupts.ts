@@ -54,9 +54,10 @@ export function isDeliberateStop(thread: Pick<Thread, 'status' | 'stop' | 'lastE
 
 /**
  * True when `message` is the turn a deliberate stop cut off: the chat's last
- * message, saved as the stopped turn unwound. Any later status clears the stop
- * record, so no turn ran after it. A turn saved before the stop (Stop on an
- * idle chat) is not it.
+ * message, saved at or after `stop.at` as the stopped turn unwound. Any later
+ * status clears the stop record, so no turn ran after it. A turn saved before
+ * the stop (Stop on an idle chat) is not it. Without a stop time (an archived
+ * chat) nothing places the turn after the stop, so its errors still count.
  */
 export function isStoppedTurn(
   thread: Pick<Thread, 'status' | 'stop' | 'lastError'>,
@@ -64,9 +65,8 @@ export function isStoppedTurn(
   next: ThreadMessage | undefined,
 ): boolean {
   if (next || message.role !== 'agent' || !isDeliberateStop(thread)) return false;
-  const stopAt = thread.stop ? Date.parse(thread.stop.at) : NaN;
-  if (!Number.isFinite(stopAt)) return !thread.stop;
-  return Date.parse(message.ts) >= stopAt - STOP_SKEW_MS;
+  const stopAt = Date.parse(thread.stop?.at ?? '');
+  return Number.isFinite(stopAt) && Date.parse(message.ts) >= stopAt - STOP_SKEW_MS;
 }
 
 /**

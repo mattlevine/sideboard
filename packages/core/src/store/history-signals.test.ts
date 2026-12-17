@@ -274,6 +274,7 @@ describe('interrupted tool calls', () => {
 });
 
 describe('deliberate stops', () => {
+  const failed = agentWithToolError;
   const digest = (threads: Thread[]) => digestHistorySignals({ sinceMs: WEEK_AGO, untilMs: NOW, threads });
   const reason = "Paused for the night at the person's request; resume tomorrow with the client-journal id fix on #603.";
   const cutOff =
@@ -305,13 +306,27 @@ describe('deliberate stops', () => {
     expect(formatHistorySignals(d)).toContain('Skipped 1 chat stopped on purpose');
   });
 
-  it('still skips the stop after archive drops the record and keeps its reason', () => {
+  it('after archive, skips the stop but still counts the turn errors it can no longer place', () => {
+    // Archive drops the record and its time, keeping only the reason, so a cut-off call
+    // there may predate the stop. Here a restart cut the turn off an hour before a
+    // stop_chat with a reason, then the chat was archived.
     const d = digest([
-      thread('archived', [stoppedTurn()], { agent: 'claude', lastError: reason, stop: null, updatedAt: '2026-12-02T11:00:00.000Z' }),
+      thread('archived', [failed('mcp__sideboard__wait_for_turn', 'Connection closed', '2026-12-02T09:00:00.000Z')], {
+        agent: 'claude',
+        lastError: reason,
+        stop: null,
+        updatedAt: '2026-12-02T11:00:00.000Z',
+      }),
     ]);
-    expect(d.signals).toEqual([]);
+    expect(d.signals).toHaveLength(1);
+    expect(d.signals[0]).toMatchObject({
+      kind: 'tool-error',
+      owner: 'sideboard',
+      label: 'mcp__sideboard__wait_for_turn: Connection closed',
+      count: 1,
+    });
     expect(d.stops).toBe(1);
-    expect(d.interrupts).toBe(2);
+    expect(d.interrupts).toBe(0);
   });
 
   it('still counts a crash stop and the calls it cut off', () => {
