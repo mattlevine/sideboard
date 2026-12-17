@@ -240,7 +240,8 @@ export function createPilotRpcExecutors(
         typeof context?.toolCallId === 'string' ? context.toolCallId : undefined;
       try {
         const id = trimmed(args.id);
-        return await callJob('job.wait', args, {
+        // The calling chat: an orchestrator's wait takes its children's news (`wait-inbox.ts`).
+        return await callJob('job.wait', { ...args, ...(threadId ? { threadId } : {}) }, {
           onLate: (pending) => {
             lateDeltas.keep(id, pending);
             return holdElapsedJobResult(id);
@@ -258,7 +259,7 @@ export function createPilotRpcExecutors(
       waitToolCallId =
         typeof context?.toolCallId === 'string' ? context.toolCallId : undefined;
       try {
-        return await call('turn.wait', args, {
+        return await call('turn.wait', { ...args, ...(threadId ? { threadId } : {}) }, {
           onLate: () => holdElapsedTurnResult(trimmed(args.ref)),
         });
       } finally {

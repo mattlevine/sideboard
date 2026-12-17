@@ -9,6 +9,7 @@ import {
 import { turnReports, waitForTurnUntilNews, withWaitEvents, type WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 import { macosComputerUseRunner, performComputerUse } from '../computer-use/computer-use.js';
 import { computerUseEnabled } from '../store/app-settings.js';
+import { readThread } from '../store/thread-store.js';
 import { stampPresentedDecision } from '../orchestrator/agent-block.js';
 import { waitInboxReady, type WaitReports } from '../orchestrator/wait-inbox.js';
 import { resolveFileRefContent } from '../util/file-ref-node.js';
@@ -33,7 +34,24 @@ export type AgentRpcCallContext = {
   cwd: string;
   threadId?: string | null;
   notify: AgentRpcNotify;
+  /** Aborted when the connection closes: the caller will never read the reply. */
+  signal?: AbortSignal;
 };
+
+/** The chat a held wait acts for: `threadId` in params (the hook sends it), else the context's. */
+function waitCaller(rec: Record<string, unknown>, ctx: AgentRpcCallContext): string | null {
+  return str(rec.threadId).trim() || ctx.threadId?.trim() || null;
+}
+
+/**
+ * The caller can still read this reply: its connection is open and its turn
+ * is running. A hold can outlive the turn (up to its cap); taking news then
+ * would remove it from the queue for a reply nobody reads.
+ */
+function callerListening(callerId: string | null, ctx: AgentRpcCallContext): boolean {
+  if (ctx.signal?.aborted) return false;
+  return !callerId || readThread(callerId)?.status === 'running';
+}
 
 export type AgentRpcHandler = (
   params: unknown,
@@ -168,11 +186,11 @@ export type JobWaitFn = (
 /**
  * The reply plus the caller's news as `events` (`wait-inbox.ts`), taken here,
  * once the hold is over, on the desktop's orchestrator (so the queue change is
- * emitted). Slices only return early for news; a slice a timed-out hold
- * abandoned never takes it.
+ * emitted), and only while the caller is still listening. Slices only return
+ * early for news; a slice a timed-out hold abandoned never takes it.
  */
-async function withCallerEvents<T extends object>(callerId: string | null | undefined, reply: T, reports?: WaitReports) {
-  if (!waitInboxReady(callerId)) return reply;
+async function withCallerEvents<T extends object>(callerId: string | null, ctx: AgentRpcCallContext, reply: T, reports?: WaitReports) {
+  if (!waitInboxReady(callerId) || !callerListening(callerId, ctx)) return reply;
   const { getOrchestrator } = await import('../orchestrator/orchestrator.js');
   return withWaitEvents(getOrchestrator(), callerId, reply, reports);
 }
@@ -193,15 +211,18 @@ export async function handleJobWait(
   if (!id) throw invalidParams('id is required');
   const cwd = jobCwd(rec);
   const key = `${cwd}\0${id}`;
+  const caller = waitCaller(rec, ctx);
+  // News for a listening caller ends the hold; so does a caller that stopped listening.
+  const stop = () => waitInboxReady(caller) || !callerListening(caller, ctx);
   const last = await holdUntilDone({
     holdMs: opts.holdMs ?? AGENT_RPC_JOB_HOLD_MAX_MS,
     sliceMs: AGENT_RPC_JOB_SLICE_MS,
-    slice: (timeoutMs) => waitFn(cwd, id, { timeoutMs, until: () => waitInboxReady(ctx.threadId) }),
+    slice: (timeoutMs) => waitFn(cwd, id, { timeoutMs, until: stop }),
     onProgress: (result) => ctx.notify('runtime.progress', result),
     onLate: (pending) => lateJobDeltas.keep(key, pending),
-    done: () => waitInboxReady(ctx.threadId),
+    done: stop,
   });
-  return withCallerEvents(ctx.threadId, lateJobDeltas.merge(key, last ?? holdElapsedJobResult(id)));
+  return withCallerEvents(caller, ctx, lateJobDeltas.merge(key, last ?? holdElapsedJobResult(id)));
 }
 
 export async function handleJobStop(
@@ -220,15 +241,18 @@ export type TurnWaitFn = (
   ref: string,
   timeoutMs: number,
   callerId?: string | null,
+  /** Return early (still running) once this holds; default: the caller has news. */
+  until?: () => boolean,
 ) => Promise<WaitForTurnToolResult>;
 
 async function defaultTurnWait(
   ref: string,
   timeoutMs: number,
   callerId?: string | null,
+  until?: () => boolean,
 ): Promise<WaitForTurnToolResult> {
   const { getOrchestrator } = await import('../orchestrator/orchestrator.js');
-  return waitForTurnUntilNews(getOrchestrator(), ref, timeoutMs, callerId);
+  return waitForTurnUntilNews(getOrchestrator(), ref, timeoutMs, callerId, until);
 }
 
 export async function handleTurnWait(
@@ -247,15 +271,17 @@ export async function handleTurnWait(
   const cap = opts.holdMs ?? AGENT_RPC_JOB_HOLD_MAX_MS;
   const holdMs =
     requested !== undefined ? Math.min(Math.max(1_000, Math.floor(requested)), cap) : cap;
+  const caller = waitCaller(rec, ctx);
+  const stop = () => waitInboxReady(caller) || !callerListening(caller, ctx);
   const last = await holdUntilDone({
     holdMs,
     sliceMs: AGENT_RPC_JOB_SLICE_MS,
-    slice: (timeoutMs) => waitFn(ref, timeoutMs, ctx.threadId ?? null),
+    slice: (timeoutMs) => waitFn(ref, timeoutMs, caller, stop),
     onProgress: (result) => ctx.notify('runtime.progress', result),
-    done: () => waitInboxReady(ctx.threadId),
+    done: stop,
   });
   const reply = last ?? holdElapsedTurnResult(ref);
-  return withCallerEvents(ctx.threadId, reply, turnReports(reply));
+  return withCallerEvents(caller, ctx, reply, turnReports(reply));
 }
 
 async function handleComputerAct(

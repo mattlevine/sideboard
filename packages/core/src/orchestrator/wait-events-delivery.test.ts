@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,7 +43,8 @@ it('a timed-out RPC slice must not consume an event that no response delivers', 
   const b = thread('bravo', parent);
   const orch = new Orchestrator();
   // The handler's default slice: it waits and returns early for news, and takes nothing.
-  const slice = (ref: string, timeout: number, caller?: string | null) => waitForTurnUntilNews(orch, ref, timeout, caller);
+  const slice = (ref: string, timeout: number, caller?: string | null, until?: () => boolean) =>
+    waitForTurnUntilNews(orch, ref, timeout, caller, until);
   const ctx = { cwd: dir, threadId: parent.id, notify: () => undefined };
   const reply = await handleTurnWait({ ref: a.id }, ctx, slice, { holdMs: 50 });
   expect(reply.events).toBeUndefined();
@@ -106,4 +107,63 @@ it('a running Slack parent waiting on A must receive sibling B completion', asyn
   wakes.turnEnded(b.id, { stopped: false, startedAt: Date.now() - 1000 });
   await sleep(20);
   expect(send, 'A waiting Slack parent needs B as an event, even though idle Slack completion wakes are suppressed').toHaveBeenCalled();
+});
+
+describe('a wait whose caller is gone takes nothing (final review of #644)', () => {
+  const sliceFor = (orch: Orchestrator) => (ref: string, timeout: number, caller?: string | null, until?: () => boolean) =>
+    waitForTurnUntilNews(orch, ref, timeout, caller, until);
+
+  it('an RPC hold whose caller’s turn ended returns early and leaves the news queued', async () => {
+    const parent = thread('parent');
+    const a = thread('alpha', parent);
+    const b = thread('bravo', parent);
+    const started = Date.now();
+    const pending = handleTurnWait({ ref: a.id }, { cwd: dir, threadId: parent.id, notify: () => undefined }, sliceFor(new Orchestrator()), { holdMs: 20_000 });
+    await sleep(50);
+    updateThread(parent.id, { status: 'stopped' }); // the caller's turn is over: nobody reads this reply
+    queueFailure(parent, b);
+    const reply = await pending;
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(reply.events).toBeUndefined();
+    expect(readThread(parent.id)!.queuedWake, 'B must wait for a turn that reads it').toBeTruthy();
+    expect(readOrchestratorSync(parent.id).events).toHaveLength(1);
+  });
+
+  it('an RPC hold whose connection closed (a steer) leaves the news queued', async () => {
+    const parent = thread('parent');
+    const a = thread('alpha', parent);
+    const b = thread('bravo', parent);
+    const closed = new AbortController();
+    const pending = handleTurnWait({ ref: a.id }, { cwd: dir, threadId: parent.id, notify: () => undefined, signal: closed.signal }, sliceFor(new Orchestrator()), { holdMs: 20_000 });
+    await sleep(50);
+    closed.abort();
+    queueFailure(parent, b);
+    const reply = await pending;
+    expect(reply.events).toBeUndefined();
+    expect(readThread(parent.id)!.queuedWake).toBeTruthy();
+    expect(readOrchestratorSync(parent.id).events).toHaveLength(1);
+  });
+
+  it('an RPC wait knows its caller from params (the hook sends threadId) and delivers to a listening one', async () => {
+    const parent = thread('parent');
+    const a = thread('alpha', parent);
+    const b = thread('bravo', parent);
+    queueFailure(parent, b);
+    const reply = await handleTurnWait({ ref: a.id, threadId: parent.id }, { cwd: dir, notify: () => undefined }, sliceFor(new Orchestrator()), { holdMs: 2_000 });
+    expect(reply.events).toEqual([expect.objectContaining({ chatId: b.id, kind: 'failed' })]);
+    expect(readThread(parent.id)!.queuedWake ?? null).toBeNull();
+  });
+
+  it('a cancelled MCP wait_for_turn leaves the news queued', async () => {
+    const parent = thread('parent');
+    const a = thread('alpha', parent);
+    const b = thread('bravo', parent);
+    queueFailure(parent, b);
+    const cancelled = new AbortController();
+    cancelled.abort();
+    const reply = await waitForTurnWithEvents(new Orchestrator(), a.id, 1_000, parent.id, cancelled.signal);
+    expect(reply.events).toBeUndefined();
+    expect(readThread(parent.id)!.queuedWake).toBeTruthy();
+    expect(readOrchestratorSync(parent.id).events).toHaveLength(1);
+  });
 });

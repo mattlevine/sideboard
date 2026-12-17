@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
-import { waitEventFields, waitInboxReady } from '../orchestrator/wait-inbox.js';
+import { waitInboxReady } from '../orchestrator/wait-inbox.js';
 import { needsCoordinatorAction } from '../orchestrator/task-state.js';
 import { listBranches, listPrs, resolveProjectRemoteTag, canonicalizeRepoPath } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
@@ -59,7 +59,7 @@ import {
   MAX_RUN_LOG_CHARS,
   sliceRunLogOutput,
 } from '../store/run-log.js';
-import { mcpWaitTaskHint, mcpWaitForTurnTimeoutMs, waitForTurnWithEvents } from './wait-for-turn.js';
+import { mcpWaitTaskHint, mcpWaitForTurnTimeoutMs, waitForTurnWithEvents, withWaitEvents } from './wait-for-turn.js';
 import {
   mcpWaitForJobTimeoutMs,
   stopDetachedJob,
@@ -507,13 +507,14 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
           .describe('Job id given to detached-job.cjs start'),
         timeoutMs: z.number().optional(),
       },
-      async ({ id, timeoutMs }) => {
+      async ({ id, timeoutMs }, extra) => {
         const caller = waitCallerId();
         const result = await waitForDetachedJob(process.cwd(), id, {
           timeoutMs: mcpWaitForJobTimeoutMs(timeoutMs),
           until: () => waitInboxReady(caller),
         });
-        return mcpJson({ ...result, ...waitEventFields(await orch.takeWaitEvents(caller)) });
+        // A cancelled call's reply is never read: leave the news queued.
+        return mcpJson(extra.signal.aborted ? result : await withWaitEvents(orch, caller, result));
       },
     );
 
@@ -1160,7 +1161,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
       ref: z.string(),
       timeoutMs: z.number().optional(),
     },
-    async ({ ref, timeoutMs }) => mcpJson(await waitForTurnWithEvents(orch, ref, mcpWaitForTurnTimeoutMs(timeoutMs), waitCallerId())),
+    async ({ ref, timeoutMs }, extra) => mcpJson(await waitForTurnWithEvents(orch, ref, mcpWaitForTurnTimeoutMs(timeoutMs), waitCallerId(), extra.signal)),
   );
   }
 

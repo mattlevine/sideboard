@@ -139,15 +139,18 @@ export class AgentRpcServer {
   }
 
   private attach(ws: WebSocket): void {
+    // A held call (turn.wait / job.wait) must not act for a caller that is gone (a steer kills the agent).
+    const closed = new AbortController();
+    ws.on('close', () => closed.abort());
     ws.on('message', (data) => {
-      void this.onMessage(ws, data.toString());
+      void this.onMessage(ws, data.toString(), closed.signal);
     });
     ws.on('error', () => {
       // A misbehaving client must not take the desktop down; the socket closes itself.
     });
   }
 
-  private async onMessage(ws: WebSocket, raw: string): Promise<void> {
+  private async onMessage(ws: WebSocket, raw: string, signal: AbortSignal): Promise<void> {
     const parsed = parseRpcFrame(raw);
     if (parsed === undefined) {
       sendJson(ws, rpcError(null, RPC_PARSE_ERROR, 'Parse error'));
@@ -172,6 +175,7 @@ export class AgentRpcServer {
     const ctx: AgentRpcCallContext = {
       cwd: this.cwd(),
       notify: (method, params) => sendJson(ws, rpcNotify(method, params)),
+      signal,
     };
     try {
       const result = await handler(parsed.params, ctx);

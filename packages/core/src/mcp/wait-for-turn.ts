@@ -194,8 +194,9 @@ export async function waitForTurnUntilNews(
   ref: string,
   timeoutMs: number,
   callerId?: string | null,
+  until: () => boolean = () => waitInboxReady(callerId),
 ): Promise<WaitForTurnToolResult> {
-  const thread = await orch.waitForTurn(ref, timeoutMs, { resolveIfStillRunning: true, until: () => waitInboxReady(callerId) });
+  const thread = await orch.waitForTurn(ref, timeoutMs, { resolveIfStillRunning: true, until });
   const r = orch.getTurnResult(thread.id);
   return waitForTurnToolResult({
     id: thread.id,
@@ -230,13 +231,17 @@ export async function withWaitEvents<T extends object>(
 /** What a `wait_for_turn` result reports about the chat it waited on. */
 export const turnReports = (r: Pick<WaitForTurnToolResult, 'id' | 'stillRunning'>): WaitReports => ({ chatId: r.id, stillRunning: r.stillRunning });
 
-/** MCP `wait_for_turn`: one call that waits and returns, so it takes the news itself. */
+/**
+ * MCP `wait_for_turn`: one call that waits and returns, so it takes the news
+ * itself, unless the client cancelled the call (`signal`): nobody reads that reply.
+ */
 export async function waitForTurnWithEvents(
   orch: Pick<Orchestrator, 'waitForTurn' | 'getTurnResult' | 'takeWaitEvents'>,
   ref: string,
   timeoutMs: number,
   callerId?: string | null,
+  signal?: AbortSignal,
 ): Promise<WaitForTurnToolResult> {
   const result = await waitForTurnUntilNews(orch, ref, timeoutMs, callerId);
-  return withWaitEvents(orch, callerId, result, turnReports(result));
+  return signal?.aborted ? result : withWaitEvents(orch, callerId, result, turnReports(result));
 }
