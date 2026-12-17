@@ -3,7 +3,8 @@ import { needsCoordinatorAction, type TaskState } from '../orchestrator/task-sta
 import type { AgentBlockSource } from '../types/agent-block.js';
 import type { TokenUsage } from '../types/thread.js';
 import { waitingChildNext } from '../orchestrator/notify-orchestrator.js';
-import type { WaitEvent } from '../orchestrator/wait-inbox.js';
+import { waitEventFields, waitInboxReady, type WaitEvent } from '../orchestrator/wait-inbox.js';
+import type { Orchestrator } from '../orchestrator/orchestrator.js';
 
 /**
  * MCP clients (Cursor, Claude Code) often kill a tool call around 60s.
@@ -179,5 +180,36 @@ export function waitForTurnToolResult(input: {
     failureClass,
     hint: mcpWaitTaskHint(input.taskState, input.status, blockedReason, failureClass),
     incomplete: needsCoordinatorAction(input.taskState) || waiting,
+  };
+}
+
+/**
+ * MCP `wait_for_turn` / Agent RPC `turn.wait`: wait on `ref`, returning early
+ * when `callerId` has news, which comes back as `events` (`wait-inbox.ts`).
+ */
+export async function waitForTurnWithEvents(
+  orch: Pick<Orchestrator, 'waitForTurn' | 'getTurnResult' | 'takeWaitEvents'>,
+  ref: string,
+  timeoutMs: number,
+  callerId?: string | null,
+): Promise<WaitForTurnToolResult> {
+  const thread = await orch.waitForTurn(ref, timeoutMs, { resolveIfStillRunning: true, until: () => waitInboxReady(callerId) });
+  const events = waitInboxReady(callerId) ? await orch.takeWaitEvents(callerId, { waitingOn: thread.id }) : [];
+  const r = orch.getTurnResult(thread.id);
+  return {
+    ...waitForTurnToolResult({
+      id: thread.id,
+      status: r.status,
+      taskState: r.taskState,
+      text: r.text,
+      lastError: r.lastError,
+      stillRunning: r.stillRunning,
+      progress: r.progress,
+      lastActivityAt: r.lastActivityAt,
+      usage: r.usage,
+      blockedReason: r.blockedReason,
+      blockedSource: r.blockedSource,
+    }),
+    ...waitEventFields(events),
   };
 }

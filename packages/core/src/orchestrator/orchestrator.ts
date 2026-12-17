@@ -1144,11 +1144,7 @@ export class Orchestrator {
     return thread;
   }
 
-  /**
-   * `wake`: child → parent notices, folded into the parent's one queued wake
-   * (`queued-wake.ts`) instead of queueing `prompt`. A wake never interrupts,
-   * whatever `followUp` says.
-   */
+  /** `wake`: child → parent notices, folded into the parent's one queued wake (`queued-wake.ts`) instead of queueing `prompt`; never an interrupt. */
   async send(
     threadRef: string,
     prompt: string,
@@ -2066,8 +2062,7 @@ export class Orchestrator {
         if (exitCode === 0) {
           this.crashContinued.delete(threadId);
           this.maybeEnqueueJobContinue(threadId, chatText, parts);
-          // A child → parent notice: queue, never steer (the parent is idle here anyway).
-          settleChildReportAfterTurn(readThread(threadId), chatText, (id, prompt) => this.send(id, prompt, { followUp: 'queue' }));
+          settleChildReportAfterTurn(readThread(threadId), chatText, (id, prompt) => this.send(id, prompt, { followUp: 'queue' })); // child → parent: never steer
         } else {
           const blob = [chatText, detail].filter(Boolean).join('\n');
           const failedOver = await isolateQuotaFailover(() =>
@@ -2971,9 +2966,7 @@ export class Orchestrator {
   }
 
   /** A wait in `callerId`'s turn takes its queued wake as events (`wait-inbox.ts`). */
-  takeWaitEvents(callerId: string | null | undefined, opts: { waitingOn?: string } = {}): Promise<WaitEvent[]> {
-    return takeWaitEvents(callerId, { ...opts, emit: (e) => this.emit(e) });
-  }
+  takeWaitEvents(callerId: string | null | undefined, opts: { waitingOn?: string } = {}): Promise<WaitEvent[]> { return takeWaitEvents(callerId, { ...opts, emit: (e) => this.emit(e) }); }
 
   getThreadUsage(threadRef: string): {
     /** Billed totals across all agent turns (includes costUsd when providers reported it). */

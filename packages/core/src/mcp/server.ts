@@ -59,11 +59,7 @@ import {
   MAX_RUN_LOG_CHARS,
   sliceRunLogOutput,
 } from '../store/run-log.js';
-import {
-  mcpWaitTaskHint,
-  mcpWaitForTurnTimeoutMs,
-  waitForTurnToolResult,
-} from './wait-for-turn.js';
+import { mcpWaitTaskHint, mcpWaitForTurnTimeoutMs, waitForTurnWithEvents } from './wait-for-turn.js';
 import {
   mcpWaitForJobTimeoutMs,
   stopDetachedJob,
@@ -1164,30 +1160,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
       ref: z.string(),
       timeoutMs: z.number().optional(),
     },
-    async ({ ref, timeoutMs }) => {
-      const caller = waitCallerId();
-      const thread = await orch.waitForTurn(ref, mcpWaitForTurnTimeoutMs(timeoutMs), {
-        resolveIfStillRunning: true,
-        until: () => waitInboxReady(caller),
-      });
-      const events = await orch.takeWaitEvents(caller, { waitingOn: thread.id });
-      const result = orch.getTurnResult(thread.id);
-      return mcpJson({
-        ...waitForTurnToolResult({
-          id: thread.id,
-          status: result.status,
-          taskState: result.taskState,
-          text: result.text,
-          lastError: result.lastError,
-          stillRunning: result.stillRunning,
-          progress: result.progress,
-          lastActivityAt: result.lastActivityAt,
-          usage: result.usage,
-          blockedReason: result.blockedReason, blockedSource: result.blockedSource,
-        }),
-        ...waitEventFields(events),
-      });
-    },
+    async ({ ref, timeoutMs }) => mcpJson(await waitForTurnWithEvents(orch, ref, mcpWaitForTurnTimeoutMs(timeoutMs), waitCallerId())),
   );
   }
 

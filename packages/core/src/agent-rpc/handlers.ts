@@ -6,10 +6,7 @@ import {
   waitForDetachedJob,
   type WaitForJobResult,
 } from '../mcp/wait-for-job.js';
-import {
-  waitForTurnToolResult,
-  type WaitForTurnToolResult,
-} from '../mcp/wait-for-turn.js';
+import { waitForTurnWithEvents, type WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 import { macosComputerUseRunner, performComputerUse } from '../computer-use/computer-use.js';
 import { computerUseEnabled } from '../store/app-settings.js';
 import { stampPresentedDecision } from '../orchestrator/agent-block.js';
@@ -169,10 +166,10 @@ export type JobWaitFn = (
 ) => Promise<WaitForJobResult>;
 
 /** The caller's queued wake as wait events (`wait-inbox.ts`), on the desktop's orchestrator so the queue change is emitted. */
-async function takeCallerEvents(callerId: string | null | undefined, waitingOn?: string) {
+async function takeCallerEvents(callerId: string | null | undefined) {
   if (!waitInboxReady(callerId)) return {};
   const { getOrchestrator } = await import('../orchestrator/orchestrator.js');
-  return waitEventFields(await getOrchestrator().takeWaitEvents(callerId, { waitingOn }));
+  return waitEventFields(await getOrchestrator().takeWaitEvents(callerId));
 }
 
 /** Test seam: a shorter hold than `AGENT_RPC_JOB_HOLD_MAX_MS`. */
@@ -228,26 +225,7 @@ async function defaultTurnWait(
   callerId?: string | null,
 ): Promise<WaitForTurnToolResult> {
   const { getOrchestrator } = await import('../orchestrator/orchestrator.js');
-  const orch = getOrchestrator();
-  const thread = await orch.waitForTurn(ref, timeoutMs, {
-    resolveIfStillRunning: true,
-    until: () => waitInboxReady(callerId),
-  });
-  const events = await takeCallerEvents(callerId, thread.id);
-  const result = orch.getTurnResult(thread.id);
-  return { ...waitForTurnToolResult({
-    id: thread.id,
-    status: result.status,
-    taskState: result.taskState,
-    text: result.text,
-    lastError: result.lastError,
-    stillRunning: result.stillRunning,
-    progress: result.progress,
-    lastActivityAt: result.lastActivityAt,
-    usage: result.usage,
-    blockedReason: result.blockedReason,
-    blockedSource: result.blockedSource,
-  }), ...events };
+  return waitForTurnWithEvents(getOrchestrator(), ref, timeoutMs, callerId);
 }
 
 export async function handleTurnWait(
