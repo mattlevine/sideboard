@@ -476,8 +476,6 @@ export function ThreadPanel({
   const workspaceRef = useRef<HTMLDivElement>(null);
   const prevRightTabCount = useRef(0);
   const [filePicker, setFilePicker] = useState<RightColumnFilePicker | null>(null);
-  /** Live tabs closed during this stream: a growing fence must not reopen each tick. */
-  const closedLiveIds = useRef(new Set<string>());
   /** Last show_plan result already opened, so a refresh does not restore a closed tab. */
   const showPlanSigRef = useRef('');
 
@@ -1858,10 +1856,7 @@ export function ThreadPanel({
     setRightSession((prev) => {
       if (!prev) return prev;
       const closed = prev.tabs.find((t) => t.id === id);
-      if (closed) {
-        rememberClosedRightPane(thread.id, closed);
-        if (/^(schema-|files-)?live/.test(id)) closedLiveIds.current.add(id);
-      }
+      if (closed) rememberClosedRightPane(thread.id, closed);
       const tabs = prev.tabs.filter((t) => t.id !== id);
       if (!tabs.length) return rememberRightPaneSession(thread.id, null);
       const activeId =
@@ -2031,8 +2026,7 @@ export function ThreadPanel({
     if (!chatViewOpen) return;
 
     // A pane the person closed opens again only for a newer version of it.
-    const allowed = (pane: RightPaneContent) =>
-      mayAutoOpen(thread.id, pane) && !closedLiveIds.current.has(pane.id);
+    const allowed = (pane: RightPaneContent) => mayAutoOpen(thread.id, pane);
 
     if (showStreaming) {
       const planPanes = showPlanPanes(liveParts);
@@ -2059,7 +2053,6 @@ export function ThreadPanel({
       });
       return;
     }
-    closedLiveIds.current.clear();
 
     let freshOpening: RightPaneContent[] | null = null;
     let freshSig = '';

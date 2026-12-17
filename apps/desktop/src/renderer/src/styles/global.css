@@ -1325,6 +1325,24 @@ body.resizing-panels webview {
   font-size: var(--text-xs);
 }
 
+.earlier-artifacts-filter {
+  margin: 2px 0 6px;
+}
+
+/* The rows scroll; the heading, filter, and Show more stay put. */
+.earlier-artifacts-rows {
+  max-height: min(360px, 55vh);
+  overflow-y: auto;
+}
+
+.earlier-artifacts-menu .earlier-artifacts-more {
+  justify-content: center;
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--text-secondary);
+}
+
 .right-column-tab-close {
   flex-shrink: 0;
   opacity: 0.55;

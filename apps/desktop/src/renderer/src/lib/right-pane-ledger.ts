@@ -36,21 +36,35 @@ function hash(value: string): string {
   return (h >>> 0).toString(36);
 }
 
-/** Stable identity of a pane across renders, republishes, and restarts. */
+/**
+ * Stable identity of a pane across renders, republishes, and restarts. A fence
+ * is its turn and index (`anchor`), so it keeps one key while it streams in;
+ * an old message without part times falls back to its content.
+ */
 export function paneKey(pane: RightPaneContent): string {
+  if (pane.source === 'fence' && !isFilesPane(pane)) {
+    if (pane.anchor) return `fence:${pane.anchor}`;
+    if (isSchemaPane(pane)) {
+      const { title, resource, records, record } = pane;
+      return `fence:${hash(JSON.stringify({ title, schema: resource?.schema, records, record }))}`;
+    }
+    if (isDocumentPane(pane)) return `fence:${hash(`${pane.title}\n${pane.content}`)}`;
+  }
   if (isSchemaPane(pane)) {
     return `schema:${pane.datasource}:${pane.resourceId ?? pane.title}:${pane.recordId ?? ''}`;
   }
   if (isFilesPane(pane)) return `files:${pane.datasource}:${pane.path ?? ''}`;
-  if (pane.source === 'tool') return pane.id;
-  return `fence:${hash(`${pane.title}\n${pane.content}`)}`;
+  return pane.id;
 }
 
 /**
  * Which presentation of a pane this is. A republish (a new tool call) is a new
- * version; a log is one artifact for its whole job, so more output is not.
+ * version. A log is one artifact for its whole job, and a fence is one
+ * presentation however far it has streamed, so neither has later versions:
+ * an agent that rewrites a fence writes a new one, which is a new pane.
  */
 export function paneVersion(pane: RightPaneContent): string {
+  if (pane.source === 'fence') return 'fence';
   if (isDocumentPane(pane) && pane.kind === 'log') return 'log';
   if (pane.presentedBy) return pane.presentedBy;
   if (isDocumentPane(pane)) return hash(pane.content);
@@ -233,7 +247,7 @@ export function retireStaleTabs(
   return { tabs, activeId };
 }
 
-/** One pane a chat presented: its newest version and when that was presented. */
+/** One pane a chat presented: its newest version and when that was presented (ms). */
 export interface ChatPaneEntry {
   key: string;
   pane: RightPaneContent;
@@ -262,9 +276,16 @@ export function chatPaneEntries(messages: readonly ThreadMessage[]): ChatPaneEnt
   const byKey = new Map<string, ChatPaneEntry>();
   messages.forEach((message, index) => {
     if (message.origin === 'continue') return;
-    const at = Date.parse(message.ts) || 0;
+    // A tool pane was presented when its call started; a fence by the turn's last write.
+    const startedAt = new Map<string, number>();
+    let turnAt = Date.parse(message.ts) || 0;
+    for (const part of message.parts ?? []) {
+      if (part.type === 'tool' && typeof part.startedAt === 'number') startedAt.set(part.id, part.startedAt);
+      if (typeof part.updatedAt === 'number') turnAt = Math.max(turnAt, part.updatedAt);
+    }
     for (const pane of panesOf(message, index)) {
       const key = paneKey(pane);
+      const at = (pane.presentedBy && startedAt.get(pane.presentedBy)) || turnAt;
       const prev = byKey.get(key);
       const merged =
         prev && isDocumentPane(prev.pane) && isDocumentPane(pane)
@@ -275,6 +296,20 @@ export function chatPaneEntries(messages: readonly ThreadMessage[]): ChatPaneEnt
     }
   });
   return [...byKey.values()].reverse();
+}
+
+/** Rows the Earlier menu shows at a time; Show more adds another page. */
+export const EARLIER_PAGE = 25;
+
+/** The Earlier menu's rows: title matches for `query`, the first `limit`, and how many more match. */
+export function earlierArtifactRows(
+  entries: readonly ChatPaneEntry[],
+  query: string,
+  limit: number,
+): { rows: ChatPaneEntry[]; more: number } {
+  const needle = query.trim().toLowerCase();
+  const hits = needle ? entries.filter((entry) => entry.pane.title.toLowerCase().includes(needle)) : [...entries];
+  return { rows: hits.slice(0, limit), more: Math.max(0, hits.length - limit) };
 }
 
 /** Resolve a remembered open list against the transcript. */

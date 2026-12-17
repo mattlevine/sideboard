@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { MessagePart, ThreadMessage } from '@sideboard-ai/core';
+import { appendCompactedMessages } from '@sideboard/context-compact';
 import { latestRightPaneContent, type RightPaneContent } from './right-pane';
 import {
   forgetRightPaneMemory,
@@ -12,6 +13,8 @@ import {
 } from './right-pane-memory';
 import {
   chatPaneEntries,
+  EARLIER_PAGE,
+  earlierArtifactRows,
   isPaneClosed,
   loadChatPaneLedgers,
   MAX_COLUMN_TABS,
@@ -259,5 +262,91 @@ describe('old artifacts retire', () => {
     expect(ids).toContain(panes[0]!.id);
     expect(ids).toContain(panes[panes.length - 1]!.id);
     expect(ids).not.toContain(panes[1]!.id);
+  });
+});
+
+/** The review's probes (PR #641), as tests. */
+describe('restore, compaction, and fence identity', () => {
+  beforeEach(freshInstall);
+
+  const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+  it('a republish that finished while the chat was not open reopens on restore', async () => {
+    const first = turn(later(-60_000), presentPart('call-1', 'report', 'Report', body('Report')));
+    const pane = presented(first, 0);
+    rememberRightPaneSession('chat', { tabs: [pane], activeId: pane.id });
+    rememberClosedRightPane('chat', pane);
+    rememberRightPaneSession('chat', null);
+    await restartApp();
+    const republish = turn(later(60_000), presentPart('call-2', 'report', 'Report', body('Report v2')));
+    const restored = restoreRightPaneSession('chat', [first, republish]);
+    expect(restored?.tabs.map((t) => paneKey(t))).toEqual([paneKey(pane)]);
+    expect(isPaneClosed('chat', pane)).toBe(false);
+  });
+
+  it('a version closed mid-turn stays closed on restore though its turn ended later', async () => {
+    const finished = turn(later(60_000), presentPart('call-1', 'report', 'Report', body('Report')));
+    const pane = presented(finished, 0);
+    rememberRightPaneSession('chat', { tabs: [pane], activeId: pane.id });
+    rememberClosedRightPane('chat', pane);
+    rememberRightPaneSession('chat', null);
+    await restartApp();
+    expect(restoreRightPaneSession('chat', [finished])).toBeNull();
+  });
+
+  it('a new artifact presented while the chat was not open opens on restore; older ones do not', async () => {
+    const seen = turn(later(-60_000), presentPart('call-1', 'report', 'Report', body('Report')));
+    rememberRightPaneSession('chat', null);
+    await restartApp();
+    const fresh = turn(later(60_000), presentPart('call-2', 'notes', 'Notes', body('Notes')));
+    expect(restoreRightPaneSession('chat', [seen, fresh])?.tabs.map((t) => t.title)).toEqual(['Notes']);
+  });
+
+  it('a tool artifact survives compaction: listed in Earlier and reopens with its content', () => {
+    const first = turn(later(0), presentPart('call-1', 'report', 'Report', body('Report')));
+    const [entry] = chatPaneEntries(appendCompactedMessages(undefined, [first]));
+    expect(entry?.key).toBe(paneKey(presented(first, 0)));
+    const reopened = reopenRightPane('chat', null, entry!.pane);
+    expect(reopened.tabs[0]).toMatchObject({ title: 'Report', content: body('Report') });
+  });
+
+  it('a fence closed while it streams stays closed as it grows, after a chat switch, and once stored', () => {
+    const head = '```html\n<!DOCTYPE html><html><head><title>Report</title></head><body>' + 'Report body. '.repeat(20);
+    const parts = (text: string): MessagePart[] => [{ type: 'text', text, startedAt: 1_000, updatedAt: 2_000 }];
+    const live = latestRightPaneContent(head, parts(head), 'live')!;
+    rememberRightPaneSession('chat', { tabs: [live], activeId: live.id });
+    rememberClosedRightPane('chat', live);
+    const grown = head + '<p>More output</p>';
+    expect(mayAutoOpen('chat', latestRightPaneContent(grown, parts(grown), 'live')!)).toBe(false);
+    forgetRightPaneMemory();
+    const done = grown + '</body></html>\n```';
+    const stored = latestRightPaneContent(done, parts(done), 'msg-3')!;
+    expect(paneKey(stored)).toBe(paneKey(live));
+    expect(mayAutoOpen('chat', stored)).toBe(false);
+    // A fence in a later turn is a new pane.
+    const next = latestRightPaneContent(done, [{ type: 'text', text: done, startedAt: 9_000 }], 'live')!;
+    expect(mayAutoOpen('chat', next)).toBe(true);
+  });
+
+  it('an inline schema fence has one key in the live pane and in the transcript index', () => {
+    const text =
+      '```schema\n' +
+      JSON.stringify({ title: 'Rows', datasource: 'inline', schema: { type: 'object', properties: { name: { type: 'string' } } }, records: [] }) +
+      '\n```';
+    for (const parts of [undefined, [{ type: 'text', text, startedAt: 5 } as MessagePart]]) {
+      const message: ThreadMessage = { role: 'agent', text, ts: later(0), parts };
+      const pane = latestRightPaneContent(text, parts, 'msg-0')!;
+      expect(paneKey(pane)).toBe(chatPaneEntries([message])[0]!.key);
+    }
+  });
+
+  it('the Earlier menu reaches every artifact: Show more pages, and a filter', () => {
+    const entries = Array.from({ length: 70 }, (_, i) => {
+      const pane = presented(turn(later(0), presentPart(`c${i}`, `a${i}`, `Artifact ${i}`, body(`A${i}`))), i);
+      return { key: paneKey(pane), pane, at: i };
+    });
+    expect(earlierArtifactRows(entries, '', EARLIER_PAGE)).toMatchObject({ more: 70 - EARLIER_PAGE });
+    expect(earlierArtifactRows(entries, '', EARLIER_PAGE * 3).rows).toHaveLength(70);
+    expect(earlierArtifactRows(entries, 'artifact 69', EARLIER_PAGE).rows.map((r) => r.pane.title)).toEqual(['Artifact 69']);
   });
 });

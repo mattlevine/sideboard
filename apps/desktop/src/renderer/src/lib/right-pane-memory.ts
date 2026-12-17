@@ -1,9 +1,16 @@
 import type { ThreadMessage } from '@sideboard-ai/core';
-import { focusPane, restoredRightPaneSession, type RightPaneContent, type RightPaneSession } from './right-pane';
+import {
+  focusPane,
+  restoredRightPaneSession,
+  upsertRightPaneTab,
+  type RightPaneContent,
+  type RightPaneSession,
+} from './right-pane';
 import {
   chatPaneEntries,
   clearClosedPane,
   getChatPaneLedger,
+  mayAutoOpen,
   paneKey,
   retireStaleTabs,
   sessionFromLedger,
@@ -78,7 +85,21 @@ export function restoreRightPaneSession(
   const touched = touchedFor(threadId);
   let session: RightPaneSession | null;
   if (ledger) {
-    session = sessionFromLedger(ledger, chatPaneEntries(messages));
+    const entries = chatPaneEntries(messages);
+    session = sessionFromLedger(ledger, entries);
+    // Presented since the person last had this chat open (a turn that ran while
+    // the app was closed or the chat was not on screen): open it as a live turn
+    // would, unless the person closed that very version.
+    const open = new Set((session?.tabs ?? []).map(paneKey));
+    for (const entry of [...entries].reverse()) {
+      if (entry.at < ledger.at || open.has(entry.key) || !mayAutoOpen(threadId, entry.pane)) continue;
+      clearClosedPane(threadId, entry.pane);
+      touched.set(entry.key, touchTime(entry.at));
+      session = upsertRightPaneTab(session?.tabs ?? [], entry.pane, {
+        activate: false,
+        activeId: session?.activeId ?? null,
+      });
+    }
   } else {
     session = restoredRightPaneSession([...messages]);
     if (session) {

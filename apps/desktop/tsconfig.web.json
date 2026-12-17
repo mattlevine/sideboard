@@ -20,6 +20,7 @@
       "@sideboard/usage": ["../../packages/core/src/agents/usage.ts"],
       "@sideboard/app-theme": ["../../packages/core/src/store/app-theme.ts"],
       "@sideboard/context-estimate": ["../../packages/core/src/composer/context-estimate.ts"],
+      "@sideboard/context-compact": ["../../packages/core/src/composer/context-compact.ts"],
       "@sideboard/worktree-labels": ["../../packages/core/src/git/worktree-labels.ts"],
       "@sideboard/brightsy-targets": ["../../packages/core/src/agents/brightsy-targets.ts"],
       "@sideboard/gh-errors": ["../../packages/core/src/git/gh-errors.ts"],

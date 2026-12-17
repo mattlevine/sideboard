@@ -1,8 +1,5 @@
-import {
-  compactSummaryPart,
-  isInternalAgentStatusText,
-  lastAssistantMessageText,
-} from '../agents/message-parts.js';
+import { compactSummaryPart } from '../agents/message-parts.js';
+import { appendCompactedMessages } from './compact-archive.js';
 import { clipToolResultForStore } from '../agents/error-detail.js';
 import type { MessagePart, Thread, ThreadMessage } from '../types/thread.js';
 import {
@@ -12,6 +9,8 @@ import {
   estimateThreadChars,
 } from './context-estimate.js';
 import { summarizeConversation } from './summarize.js';
+
+export { appendCompactedMessages, compactArchiveProse, messagesForCompactArchive } from './compact-archive.js';
 
 export {
   applyForwardOccupancy,
@@ -377,42 +376,6 @@ export function buildBrightsySessionSeed(
   }
   blocks.push('Continue from this context. Do not repeat the summary unless asked.');
   return blocks.join('\n');
-}
-
-/**
- * User / agent prose from a turn that is about to leave {@link Thread.messages}.
- * Drops tools, thinking, continue notes, prior summaries, and empty bodies so
- * the archive stays searchable without re-inflating occupancy.
- */
-export function compactArchiveProse(message: ThreadMessage): ThreadMessage | null {
-  if (message.origin === 'continue') return null;
-  if (message.role === 'summary') return null;
-  let text = (message.text ?? '').trim();
-  if (!text && message.role === 'agent') {
-    text = lastAssistantMessageText(message.parts).trim();
-  }
-  if (!text || isInternalAgentStatusText(text)) return null;
-  return { role: message.role, text, ts: message.ts, ...(message.usage ? { usage: message.usage } : {}) };
-}
-
-/** Prose rows to append when `older` is replaced by a summary. */
-export function messagesForCompactArchive(older: ThreadMessage[]): ThreadMessage[] {
-  const out: ThreadMessage[] = [];
-  for (const message of older) {
-    const prose = compactArchiveProse(message);
-    if (prose) out.push(prose);
-  }
-  return out;
-}
-
-export function appendCompactedMessages(
-  existing: ThreadMessage[] | undefined,
-  older: ThreadMessage[],
-): ThreadMessage[] {
-  const next = messagesForCompactArchive(older);
-  if (!existing?.length) return next;
-  if (!next.length) return existing;
-  return [...existing, ...next];
 }
 
 export function applyCompaction(
