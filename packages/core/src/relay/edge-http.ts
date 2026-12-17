@@ -2,6 +2,8 @@ import { createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { bearerToken, EDGE_CREDENTIAL_TTL_MS, hostInZone, signEdgeCredential, verifyEdgeCredential } from '../edge/protocol.js';
 import type { RelayAccountStore } from './accounts.js';
+import { CLOUD_DEVICE_PREFIX, type RelayCloudStore } from './cloud-store.js';
+import type { EdgeExpiry } from './edge-expiry.js';
 import type { DnsProvider } from './dns-provider.js';
 
 /**
@@ -66,11 +68,29 @@ function send(res: ServerResponse, status: number, body?: unknown): void {
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
+/**
+ * A cloud host asking for its assistant address (S3b, §17.1): its device id and
+ * host secret, as at `host_register`. Verify only; never enroll. The relay
+ * vouches for a registered cloud device whatever its hold state.
+ */
+function cloudHostAuth(cloud: RelayCloudStore | null, deviceId: string, hostSecret: string): { ok: true; accountId: string } | { ok: false; message: string } {
+  if (!cloud) return { ok: false, message: 'This relay does not offer assistant addresses to cloud hosts.' };
+  const accountId = cloud.hostSecretAccount(deviceId, hostSecret);
+  if (!accountId) return { ok: false, message: 'cloud host not recognized' };
+  // A valid Lock ends the assistant address at once, even if `cloud_forget` never finished. Hold does not.
+  if (cloud.lockApplies(deviceId)) return { ok: false, message: 'this cloud host is locked' };
+  return { ok: true, accountId };
+}
+
 /** The `/mcp-edge/*` handler. Build it once per relay: it holds the per-Mac TXT rate limits. */
 export function relayEdgeHttp(
   cfg: RelayEdgeConfig,
   store: RelayAccountStore | null,
   log: (line: string) => void = () => {},
+  /** S3b: cloud hosts get their own `m-…` name, keyed by the cloud device (§17.1). */
+  cloud: RelayCloudStore | null = null,
+  /** S3b: the last credential's expiry per cloud host, which Lock reports (§17.5). */
+  edgeExpiry: EdgeExpiry | null = null,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<boolean> {
   const privateKey: KeyObject = createPrivateKey(cfg.signingKey);
   const publicKey: KeyObject = createPublicKey(privateKey);
@@ -88,7 +108,10 @@ export function relayEdgeHttp(
       const body = await readJson(req);
       const deviceId = str(body?.deviceId);
       // Verify, never enroll: enrolling is the phone/desktop sign-in (host_register), so a forgotten Mac stays forgotten.
-      const auth = store.verifyHost({ accountToken: str(body?.accountToken), deviceId, hostSecret: str(body?.hostSecret) });
+      // A cloud host (S3b) presents its device id and host secret, with no account token; it holds none.
+      const auth = deviceId.startsWith(CLOUD_DEVICE_PREFIX)
+        ? cloudHostAuth(cloud, deviceId, str(body?.hostSecret))
+        : store.verifyHost({ accountToken: str(body?.accountToken), deviceId, hostSecret: str(body?.hostSecret) });
       if (!auth.ok) {
         send(res, 401, { error: auth.message });
         return true;
@@ -104,6 +127,7 @@ export function relayEdgeHttp(
         dnsCredential: signEdgeCredential(privateKey, { host, deviceId, exp: expiresAt }, 'dns'),
         expiresAt,
       };
+      if (deviceId.startsWith(CLOUD_DEVICE_PREFIX)) edgeExpiry?.note(deviceId, expiresAt);
       send(res, 200, out);
       return true;
     }

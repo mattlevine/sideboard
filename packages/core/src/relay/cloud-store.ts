@@ -1,8 +1,8 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { openDatabase, sameHash, sha256 } from './cloud-store-db.js';
 import { isPublicKey } from '../cloud/keys.js';
 import {
   computeLogState,
@@ -57,31 +57,6 @@ export type CloudLogAppendResult = {
   added: LogEntry[];
 };
 
-function thisModuleFile(): string {
-  // eslint-disable-next-line camelcase
-  const cjsFile = typeof __filename !== 'undefined' ? __filename : '';
-  return cjsFile || process.argv[1] || join(process.cwd(), 'package.json');
-}
-
-function openDatabase(filePath: string): DatabaseSync {
-  const req = createRequire(thisModuleFile());
-  const specifier = 'node:sqlite';
-  const { DatabaseSync: SqliteDatabase } = req(specifier) as typeof import('node:sqlite');
-  const db = new SqliteDatabase(filePath);
-  db.exec('PRAGMA journal_mode = WAL');
-  return db;
-}
-
-function sha256(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
-function sameHash(a: string, b: string): boolean {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual(left, right);
-}
-
 function newDeviceId(): string {
   const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
   return `${CLOUD_DEVICE_PREFIX}${[...randomBytes(16)].map((b) => alphabet[b % 32]).join('')}`;
@@ -134,6 +109,7 @@ export class RelayCloudStore {
         created_at INTEGER NOT NULL,
         PRIMARY KEY (device_id, entry_id)
       );
+      CREATE TABLE IF NOT EXISTS mcp_hosts (device_id TEXT PRIMARY KEY, label TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS cloud_ledger (
         device_id TEXT PRIMARY KEY,
         seq INTEGER NOT NULL,
@@ -262,6 +238,18 @@ export class RelayCloudStore {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  /** S3b (§17.1): a valid `lock` in the relay's computed state for this device (the relay stops vouching, even before `cloud_forget`). */
+  lockApplies(deviceId: string): boolean {
+    const device = this.device(deviceId);
+    return device ? this.state(device).lockIds.length > 0 : false;
+  }
+
+  /** S3b (§17.1): the account of a cloud device whose host secret this is, or null. Verifies only. */
+  hostSecretAccount(deviceId: string, hostSecret: string): string | null {
+    const row = this.db.prepare('SELECT account_id, host_secret_hash FROM cloud_devices WHERE device_id = ?').get(deviceId.trim()) as { account_id: string; host_secret_hash: string } | undefined;
+    return row && sameHash(row.host_secret_hash, sha256(hostSecret.trim())) ? row.account_id : null;
   }
 
   device(deviceId: string): CloudDeviceRow | null {
@@ -490,11 +478,17 @@ export class RelayCloudStore {
       this.db.prepare('DELETE FROM cloud_enrollments WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM cloud_log WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM cloud_ledger WHERE device_id = ?').run(id);
+      this.db.prepare('DELETE FROM mcp_hosts WHERE device_id = ?').run(id); // its assistant address (S3b)
       this.db.exec('COMMIT');
       return true;
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  /** Whether this cloud host has an assistant address (an `mcp_hosts` row, S3b). */
+  hasAssistantAddress(deviceId: string): boolean {
+    return this.db.prepare('SELECT 1 FROM mcp_hosts WHERE device_id = ?').get(deviceId) !== undefined;
   }
 }

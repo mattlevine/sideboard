@@ -77,6 +77,8 @@ export class CloudRelayHub {
       relayOrigin?: () => string;
       /** Clock for tombstones and evidence challenges; tests move it. */
       now?: () => number;
+      /** S3b: the last edge credential's expiry per cloud host, returned by `cloud_forget` (§17.5). */
+      edgeExpiry?: import('./edge-expiry.js').EdgeExpiry;
       /** Tests make these small. */
       timings?: { sweepMs?: number; windowMs?: number; costlyPerWindow?: number; hostCostlyPerWindow?: number; frameBytesPerWindow?: number; hostQueueLimit?: number };
     } = {},
@@ -391,9 +393,13 @@ export class CloudRelayHub {
       send(socket, { type: 'error', message: 'lock entry not found' });
       return;
     }
+    // Read before the forget: how long a frozen host's assistant address can still be reached (no new credential is issued).
+    const until = this.opts.edgeExpiry?.reachableUntil(deviceId, this.now()) ?? null;
+    // Unknown only matters for a host that has an assistant address at all.
+    const edgeReachableUntil = until === 'unknown' && !this.store.hasAssistantAddress(deviceId) ? null : until;
     this.store.forget(deviceId, this.now());
     this.opts.onLog?.(`cloud host ${deviceId} forgotten by lock; evidence kept as a tombstone`);
-    send(socket, { type: 'cloud_forgotten', deviceId });
+    send(socket, { type: 'cloud_forgotten', deviceId, edgeReachableUntil });
     this.forgotten(deviceId, 'This cloud host was locked.');
   }
 

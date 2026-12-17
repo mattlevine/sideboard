@@ -12,6 +12,8 @@
  */
 export const RELAY_FEATURE_LOG_KINDS_OPEN = 'log-kinds-open';
 
+/** S3b: this relay gives cloud hosts an assistant address (`/mcp-edge/session` for a cloud device). */
+export const RELAY_FEATURE_CLOUD_EDGE = 'cloud-edge';
 export const CLOUD_RELAY_FEATURES = ['device-kinds', 'enroll', RELAY_FEATURE_LOG_KINDS_OPEN] as const;
 
 export type CloudEvidenceError = 'not-found' | 'forbidden' | 'challenge';
@@ -86,7 +88,8 @@ export type CloudRelayMessage =
   | { type: 'cloud_log_added'; entries: unknown[] }
   | { type: 'cloud_log_ack'; accepted: string[]; refused: { id: string; reason: string }[]; committed: boolean }
   | { type: 'cloud_ledger_ack'; result: 'stored' | 'kept' | 'invalid' }
-  | { type: 'cloud_forgotten'; deviceId: string }
+  /** S3b: `edgeReachableUntil` is the last edge credential's expiry (ms), null when none is live, `unknown` shortly after a relay restart (§17.5). */
+  | { type: 'cloud_forgotten'; deviceId: string; edgeReachableUntil?: number | null | 'unknown' }
   /** `accountId` is the authenticated caller's account, which the step-2 signature names. */
   | { type: 'cloud_evidence_challenge'; challenge: string; accountId: string; expiresAt: number }
   /** Step 1 refused: the credential is missing, has both fields, or does not authenticate. Says nothing about `deviceId`. */
