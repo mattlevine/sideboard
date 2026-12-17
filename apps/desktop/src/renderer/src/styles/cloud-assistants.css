@@ -1,0 +1,69 @@
+/* Assistants on the cloud host (S3b): Settings → Cloud → Assistants, and the consent row in Needs you. */
+.cloud-consent {
+  align-items: flex-start;
+}
+
+.cloud-consent-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.cloud-consent-facts dt {
+  color: var(--text-secondary);
+}
+
+.cloud-consent-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cloud-assistants-subtitle {
+  margin-top: 12px;
+  font-weight: 600;
+  font-size: var(--text-sm);
+}
+
+.cloud-assistants-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cloud-assistants-projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 6px;
+}
+
+.cloud-assistants-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cloud-assistants-limit {
+  width: 72px;
+}
+
+.cloud-assistants-meta {
+  display: block;
+}
+
+.cloud-assistants-error {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Assistants' consent, merge and archive are answered on the phone (§17.4): the Mac says so in place of buttons. */
+.cloud-on-phone {
+  align-self: center;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { IpcApi } from '@sideboard-ai/core';
 import { attentionApi } from './attention-api';
 import { connectorApi, leadSettingsApi } from './settings-apis';
+import { cloudApi } from './cloud-api';
 
 /** Subscribe to one main-process channel; returns the unsubscribe. */
 function listen<T>(channel: string, listener: (payload: T) => void): () => void {
@@ -103,24 +104,7 @@ const api: IpcApi = {
   disconnectRemoteAccount: () => ipcRenderer.invoke('disconnectRemoteAccount'),
   listRemoteAccountMacs: () => ipcRenderer.invoke('listRemoteAccountMacs'),
   forgetRemoteAccountMac: (deviceId) => ipcRenderer.invoke('forgetRemoteAccountMac', deviceId),
-  listRemoteCloudHosts: () => ipcRenderer.invoke('listRemoteCloudHosts'),
-  getCloudStatus: () => ipcRenderer.invoke('getCloudStatus'),
-  onCloudChanged: (listener) => listen('cloud:changed', listener),
-  listCloudCandidates: () => ipcRenderer.invoke('listCloudCandidates'),
-  approveCloudHost: (ids, cloudOnly) => ipcRenderer.invoke('approveCloudHost', ids, cloudOnly),
-  createCloudWorkspace: (input) => ipcRenderer.invoke('createCloudWorkspace', input),
-  confirmCloudOnly: (ids) => ipcRenderer.invoke('confirmCloudOnly', ids),
-  answerCloudMcpAsk: (askId, decision) => ipcRenderer.invoke('answerCloudMcpAsk', askId, decision),
-  getCloudMcpPolicy: () => ipcRenderer.invoke('getCloudMcpPolicy'),
-  setCloudMcpPolicy: (change, confirmed) => ipcRenderer.invoke('setCloudMcpPolicy', change, confirmed),
-  listCloudRows: () => ipcRenderer.invoke('listCloudRows'),
-  answerCloudAsk: (workspaceId, chatId, askId, answer) => ipcRenderer.invoke('answerCloudAsk', workspaceId, chatId, askId, answer),
-  lockMyCloud: () => ipcRenderer.invoke('lockMyCloud'),
-  listCloudClients: () => ipcRenderer.invoke('listCloudClients'),
-  removeCloudClient: (publicKey) => ipcRenderer.invoke('removeCloudClient', publicKey),
-  listCloudSecrets: () => ipcRenderer.invoke('listCloudSecrets'),
-  revokeCloudSecret: (id, version) => ipcRenderer.invoke('revokeCloudSecret', id, version),
-  getCloudStack: () => ipcRenderer.invoke('getCloudStack'),
+  ...cloudApi,
   setSlackListen: (opts) => ipcRenderer.invoke('setSlackListen', opts),
   getCaffeinateHold: () => ipcRenderer.invoke('getCaffeinateHold'),
   onCaffeinateHoldChanged: (listener) => listen('caffeinate-hold:changed', listener),

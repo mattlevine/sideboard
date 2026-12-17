@@ -22,14 +22,14 @@ import { SIDEBOARD_TOOL_ANNOTATIONS } from './tool-annotations.js';
  * external profile must not change them.
  */
 const ORCHESTRATION_TOOLS = [
-  'add_project', 'add_stack_layer', 'archive_chat', 'archive_workspace', 'ask_git', 'ask_user',
+  'add_project', 'add_stack_layer', 'adopt_chat', 'archive_chat', 'archive_workspace', 'ask_git', 'ask_user',
   'clear_dependency', 'computer_use', 'create_follow_up', 'create_orchestrator', 'create_pr_stack',
   'create_schedule', 'create_workspace', 'delete_env', 'delete_follow_up', 'delete_schedule',
   'execute_plan', 'fanout', 'fork_chat', 'fork_workspace', 'get_chat', 'get_diff', 'get_pr_checks',
   'get_pr_stack', 'get_run_log', 'get_settings', 'get_setup_guide', 'get_turn_result', 'get_viewer_context', 'github_comment',
   'github_create_issue', 'github_download_attachment', 'github_get_issue', 'github_list_projects',
   'github_search_issues', 'github_update_issue', 'list_archive', 'list_board', 'list_branches',
-  'list_chats', 'list_env', 'list_follow_ups', 'list_issues', 'list_mcp_servers', 'list_models', 'list_order', 'list_org',
+  'list_chats', 'list_cloud_chats', 'list_env', 'list_follow_ups', 'list_issues', 'list_mcp_servers', 'list_models', 'list_order', 'list_org',
   'list_projects', 'list_prs', 'list_run_scripts', 'list_schedules', 'note_orchestrator',
   'open_pr_stack_layers', 'present_artifact', 'present_files', 'present_plan', 'present_schema',
   'remove_project', 'request_review', 'restore_chat', 'restore_workspace', 'run_dev_script',

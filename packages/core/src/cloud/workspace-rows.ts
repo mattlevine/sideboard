@@ -31,7 +31,12 @@ export type CloudRow = {
   updatedAt: number;
 };
 
-export type CloudDigestFact = { id: string; workspaceId: string; fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person' };
+export type CloudDigestFact = {
+  id: string;
+  workspaceId: string;
+  /** S3b: 'started by an assistant' when a chat's owner becomes a connector grant (§17.3 "created while you were away"). */
+  fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person' | 'started by an assistant';
+};
 
 const SOURCE_ID = /^(ws_[A-Za-z0-9_-]+):([A-Za-z0-9_-]+):(\d+)$/;
 
@@ -99,9 +104,12 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       }
       row.lifecycle = 'archiving';
       return null;
-    case 'owner':
-      if (chatId) chatFor(row, chatId).owner = typeof b.owner === 'string' ? str(b.owner) : null;
-      return null;
+    case 'owner': {
+      const owner = typeof b.owner === 'string' ? str(b.owner) : null;
+      if (chatId) chatFor(row, chatId).owner = owner;
+      // S3b (§17.3): the Lead learns, as a fact with an origin and never a name, that an assistant started work here.
+      return owner?.startsWith('connector:') ? { id: e.id, workspaceId, fact: 'started by an assistant' } : null;
+    }
     case 'ask': {
       const askId = str(b.askId, 64);
       if (!askId) return null;

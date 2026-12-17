@@ -1,5 +1,6 @@
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
+import { answerConsent, answerWriteAsk, openConsentAsks, openWriteAsks, type CloudConsentAsk, type CloudWriteAsk } from '../../packages/core/src/cloud/client/assistants';
 
 /**
  * The phone's `mcp-write` asks (docs/system/self-hosted-cloud.md §2.6, §4,
@@ -38,9 +39,13 @@ export function phoneAskRetryMs(attempt: number, retry = PHONE_ASK_RETRY): numbe
   return Math.min(retry.maxMs, retry.firstMs * 2 ** Math.min(attempt, 20));
 }
 
+/** S3b: an assistant's consent (pick the browser's code among three) and its merge or archive requests. */
+export type PhoneAssistantAsks = { consents: CloudConsentAsk[]; writes: CloudWriteAsk[] };
+
 export class PhoneAskFeed {
   private client: CloudClient | null = null;
   private asks: CloudMcpAsk[] = [];
+  private assistantAsks: PhoneAssistantAsks = { consents: [], writes: [] };
   private readonly listeners = new Set<(asks: CloudMcpAsk[]) => void>();
   private readonly watcher: McpAskWatcher;
   private running = false;
@@ -136,6 +141,24 @@ export class PhoneAskFeed {
     this.refresh();
   }
 
+  /** S3b's cards waiting on this phone. */
+  assistants(): PhoneAssistantAsks {
+    return this.assistantAsks;
+  }
+
+  /** Allow needs the code the person picked to be the browser's; a wrong pick signs nothing. */
+  async answerConsent(askId: string, decision: 'allow' | 'deny', code: string | null): Promise<{ ok: boolean; message: string }> {
+    const result = await answerConsent(this.client, askId, decision, code);
+    this.refresh();
+    return result;
+  }
+
+  async answerWrite(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {
+    const result = await answerWriteAsk(this.client, askId, decision);
+    this.refresh();
+    return result;
+  }
+
   /** The person's Allow or Deny, signed with this phone's key. */
   async answer(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {
     const result = await answerMcpAsk(this.client, askId, decision);
@@ -145,8 +168,12 @@ export class PhoneAskFeed {
 
   private refresh(): void {
     const next = this.running ? openMcpAsks(this.client) : [];
-    const same = next.length === this.asks.length && next.every((a, i) => a.askId === this.asks[i]!.askId);
+    const assistants = this.running ? { consents: openConsentAsks(this.client), writes: openWriteAsks(this.client) } : { consents: [], writes: [] };
+    const ids = (a: { askId: string }[]) => a.map((x) => x.askId).join(',');
+    const same =
+      ids(next) === ids(this.asks) && ids(assistants.consents) === ids(this.assistantAsks.consents) && ids(assistants.writes) === ids(this.assistantAsks.writes);
     this.asks = next;
+    this.assistantAsks = assistants;
     if (!same) for (const listener of this.listeners) listener(next);
   }
 }

@@ -445,11 +445,11 @@ export class CloudClient {
     return attestHost(this);
   }
 
-  /** Ask the relay to forget the cloud device for a stored `lock` entry (Lock's relay half). */
-  async forget(lockId: string, timeoutMs = 3000): Promise<boolean> {
-    if (!this.sendRelay({ type: 'cloud_forget', lockId, deviceId: this.opts.deviceId, ...this.opts.credentials })) return false;
+  /** Lock's relay half: forget the cloud device for a stored `lock` entry. The relay's `cloud_forgotten` (S3b: with `edgeReachableUntil`), or null. */
+  async forget(lockId: string, timeoutMs = 3000): Promise<Record<string, unknown> | null> {
+    if (!this.sendRelay({ type: 'cloud_forget', lockId, deviceId: this.opts.deviceId, ...this.opts.credentials })) return null;
     const reply = await this.waitRelay('cloud_forgotten', timeoutMs);
-    return reply?.type === 'cloud_forgotten';
+    return reply?.type === 'cloud_forgotten' ? reply : null;
   }
 
   /** See client-ledger.ts: the checkpoint only moves forward, along the pinned host's signed chain. */

@@ -400,6 +400,8 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 10,
   },
+  /** S3b: the code the person picked on a consent card. */
+  optionPicked: { backgroundColor: palette.accentDim, borderWidth: 1, borderColor: palette.accent },
   optionNum: {
     width: 22,
     height: 22,

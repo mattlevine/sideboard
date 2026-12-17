@@ -42,6 +42,12 @@ export interface RemoteAccountIpc {
   /** S2d: cloud workspace rows on the board, from the cloud host's journal. */
   listCloudRows(): Promise<(import('../cloud/workspace-rows.js').CloudRow & { answered: Record<string, string> })[]>;
   answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: string): Promise<{ ok: boolean; reason?: string }>;
+  /** S3b: Settings → Cloud → Assistants (off by default), from the host's status. Null when the host is not connected. */
+  getCloudAssistants(): Promise<import('../cloud/client/assistants.js').CloudAssistantsView | null>;
+  /** On or off, the projects a consent proposes, the daily create limit. On is refused, with why, when revocation cannot be enforced. */
+  setCloudAssistants(change: { on?: boolean; projects?: string[]; dailyCreates?: number }): Promise<{ ok: boolean; message: string }>;
+  /** A `revoke-connector` entry: three states, never merged; "Revoked on your cloud host" only with the host's signed acknowledgement. */
+  revokeCloudAssistant(grantId: string): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
   /** Lock my cloud: two results, never merged. */
   lockMyCloud(): Promise<MacCloudStatus['lock']>;
 }

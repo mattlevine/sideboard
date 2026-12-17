@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { readAssistants, revokeConnector, type CloudAssistantsView } from '../../packages/core/src/cloud/client/assistants';
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { setCloudRandom, generateSigningKeyPair } from '../../packages/core/src/cloud/keys';
@@ -253,4 +254,18 @@ export async function lockFromPhone(relayUrl: string, sessionTokens: string[]): 
     closePhoneCloud();
     client.close();
   }
+}
+
+/** S3b: the assistants connected to the cloud host (Settings → Cloud → Assistants), names and hosts only. */
+export async function phoneAssistants(relayUrl: string, sessionTokens: string[]): Promise<CloudAssistantsView | null> {
+  live ??= phoneClient(relayUrl, sessionTokens);
+  if (!live.role) await live.resume();
+  return readAssistants(live).catch(() => null);
+}
+
+/** S3b: revoke an assistant from the phone (a `revoke-connector` entry): one of the three states, never merged. */
+export async function revokeAssistantFromPhone(relayUrl: string, sessionTokens: string[], grantId: string): Promise<string> {
+  live ??= phoneClient(relayUrl, sessionTokens);
+  const result = await revokeConnector(live, grantId);
+  return REVOKE_STATE_TEXT[result.state];
 }

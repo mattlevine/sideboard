@@ -123,6 +123,7 @@ import {
 } from '../board/home-board.js';
 import { getGitHubStatus } from '../integrations/github.js';
 import { createCloudWorkspaceFromTool } from './create-cloud-workspace.js';
+import { registerAdoptChatTool } from './adopt-chat-tool.js';
 import { ACP_HARNESS_ID_VALUES, type ThreadAttachment } from '../types/thread.js';
 
 function previewHint(preview: DevPreview): string {
@@ -946,6 +947,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
   // The lead agent's memory. Only the lead's own MCP child gets it.
   if (callerIsLeadAgent(callerOrchestratorId())) registerLeadMemoryTool(server);
   registerAnswerAskTool(server, orch, callerOrchestratorId);
+  registerAdoptChatTool(server, callerOrchestratorId); // S3b (§17.3): a cloud chat's compare-and-set
 
   // Fleet read, peer notes, and sub-orchestrators. Worktree agents never get these.
   registerOrgTools(server, {

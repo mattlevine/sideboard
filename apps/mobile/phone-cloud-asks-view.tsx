@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { consentScopeText, consentVerificationText } from '../../packages/core/src/cloud/client/assistants';
 import { AppState, Pressable, Text, View } from 'react-native';
 import type { CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
 import { closePhoneCloud, hydratePhoneCloud, onPhoneCloudEnrolled, openPhoneCloudSession } from './phone-cloud';
@@ -29,7 +30,8 @@ function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
       return openPhoneCloudSession(relayUrl, sessionTokens);
     });
     feed.subscribe((asks) => {
-      for (const count of counters) count(asks.length);
+      const a = feed?.assistants();
+      for (const count of counters) count(asks.length + (a?.consents.length ?? 0) + (a?.writes.length ?? 0));
     });
     if (AppState.currentState !== 'background') void feed.start();
   }
@@ -66,9 +68,10 @@ export function usePhoneCloudAsks(relayUrl: string, sessionTokens: string[]): { 
 
 /** How many asks are open (for "Nothing needs you"), from whichever feed is running. */
 export function usePhoneCloudAskCount(): number {
-  const [count, setCount] = useState(() => feed?.current().length ?? 0);
+  const total = () => (feed ? feed.current().length + feed.assistants().consents.length + feed.assistants().writes.length : 0);
+  const [count, setCount] = useState(total);
   useEffect(() => {
-    setCount(feed?.current().length ?? 0);
+    setCount(total());
     counters.add(setCount);
     return () => void counters.delete(setCount);
   }, []);
@@ -84,7 +87,17 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens }: { relayUrl: string; 
   const { asks, feed: current } = usePhoneCloudAsks(relayUrl, sessionTokens);
   const [busy, setBusy] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
-  if (asks.length === 0) return null;
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const assistants = current?.assistants() ?? { consents: [], writes: [] };
+  if (asks.length === 0 && assistants.consents.length === 0 && assistants.writes.length === 0) return null;
+  const run = (askId: string, p: Promise<{ ok: boolean; message: string }>) => {
+    setBusy(askId);
+    void p
+      .then((result) => {
+        if (!result.ok) setNotes((prev) => ({ ...prev, [askId]: result.message }));
+      })
+      .finally(() => setBusy(null));
+  };
   const answer = (askId: string, decision: 'allow' | 'deny') => {
     if (!current || busy) return;
     setBusy(askId);
@@ -108,6 +121,59 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens }: { relayUrl: string; 
               <Text style={styles.optionLabel}>{busy === row.askId ? 'Sending…' : 'Allow'}</Text>
             </Pressable>
             <Pressable accessibilityRole="button" style={styles.option} disabled={busy === row.askId} onPress={() => answer(row.askId, 'deny')}>
+              <Text style={styles.optionLabel}>Deny</Text>
+            </Pressable>
+          </View>
+        </View>
+      ))}
+      {assistants.consents.map((c) => (
+        <View key={c.askId} style={styles.row}>
+          <View style={styles.rowMain}>
+            <Text style={styles.rowTitle}>Allow an assistant to use your cloud?</Text>
+            <Text style={styles.hint}>Pick the code your browser shows:</Text>
+            {c.codes.map((code) => (
+              <Pressable
+                key={code}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: picked[c.askId] === code }}
+                style={[styles.option, picked[c.askId] === code ? styles.optionPicked : null]}
+                onPress={() => setPicked((prev) => ({ ...prev, [c.askId]: code }))}
+              >
+                <Text style={styles.optionLabel}>{code}</Text>
+              </Pressable>
+            ))}
+            <Text style={styles.hint}>Returns to: {c.redirectHost}</Text>
+            <Text style={styles.hint}>{consentVerificationText(c)}</Text>
+            <Text style={styles.hint}>Calls itself “{c.clientName}” (self-reported)</Text>
+            <Text style={styles.hint}>
+              {consentScopeText(c.scopes)} · {c.projectNames.join(', ')}
+            </Text>
+            {notes[c.askId] ? <Text style={styles.error}>{notes[c.askId]}</Text> : null}
+            <Pressable
+              accessibilityRole="button"
+              style={styles.option}
+              disabled={busy === c.askId || !picked[c.askId]}
+              onPress={() => current && run(c.askId, current.answerConsent(c.askId, 'allow', picked[c.askId] ?? null))}
+            >
+              <Text style={styles.optionLabel}>{busy === c.askId ? 'Sending…' : picked[c.askId] ? 'Allow' : 'Pick the code first'}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" style={styles.option} disabled={busy === c.askId} onPress={() => current && run(c.askId, current.answerConsent(c.askId, 'deny', null))}>
+              <Text style={styles.optionLabel}>Deny</Text>
+            </Pressable>
+          </View>
+        </View>
+      ))}
+      {assistants.writes.map((w) => (
+        <View key={w.askId} style={styles.row}>
+          <View style={styles.rowMain}>
+            <Text style={styles.rowTitle}>{w.title}</Text>
+            {w.detail ? <Text style={styles.optionDesc}>{w.detail}</Text> : null}
+            <Text style={styles.hint}>Cloud workspace {w.workspace} · asked by an assistant</Text>
+            {notes[w.askId] ? <Text style={styles.error}>{notes[w.askId]}</Text> : null}
+            <Pressable accessibilityRole="button" style={styles.option} disabled={busy === w.askId} onPress={() => current && run(w.askId, current.answerWrite(w.askId, 'allow'))}>
+              <Text style={styles.optionLabel}>{busy === w.askId ? 'Sending…' : w.kind === 'merge' ? 'Approve merge' : 'Archive'}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" style={styles.option} disabled={busy === w.askId} onPress={() => current && run(w.askId, current.answerWrite(w.askId, 'deny'))}>
               <Text style={styles.optionLabel}>Deny</Text>
             </Pressable>
           </View>

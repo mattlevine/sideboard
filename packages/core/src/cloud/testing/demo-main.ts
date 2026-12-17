@@ -15,9 +15,13 @@ import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
  * in the dev app's cloud dir. Prints the relay URL and an account token for
  * the dev store. Canary values only.
  *
- *   node <bundle> --dir <scratch> --cloud-dir <dev store>/cloud --port 47920 [--sprites-org <slug>]
+ *   node <bundle> --dir <scratch> --cloud-dir <dev store>/cloud --port 47920 [--sprites-org <slug>] [--assistants [--runner-file <path>]]
  *
  * With `--sprites-org`, the stack runs its workspaces on Sprites (§21), as a new stack does.
+ * `--assistants` (S3b): the connector's HTTP front on 127.0.0.1:<port + 1>,
+ * in-process (no edge, no child), so Settings → Cloud → Assistants and the
+ * consent row can be looked at. A Mac has no isolated launcher, so the demo
+ * lifts that refusal for itself.
  */
 const args = process.argv.slice(2);
 const arg = (n: string) => args[args.indexOf(n) + 1]!;
@@ -35,7 +39,7 @@ const macToken = accounts.signIn({ issuer: 'https://github.com', subject: 'demo'
 const ownerSecret = generateOwnerSecret();
 const enrollment = await enrollRemoteCloudHost({ accountToken: macToken, origin, label: 'demo', bootstrapKey: bootstrapKeyPair(ownerSecret).publicKey });
 const data = join(dir, 'host-data');
-startCloudHostFromEnv(
+const served = startCloudHostFromEnv(
   {
     SIDEBOARD_CLOUD_VAULT_KEY: randomBytes(32).toString('hex'),
     SIDEBOARD_CLOUD_RELAY_URL: relayUrl,
@@ -55,3 +59,27 @@ updateMacCloudState(
 );
 writeFileSync(join(dir, 'demo.json'), JSON.stringify({ relayUrl, macToken }));
 console.log(JSON.stringify({ relayUrl, ready: true }));
+if (args.includes('--assistants')) {
+  const { createConnectorFront } = await import('../connector/front.js');
+  const front = createConnectorFront((req) => served.host.connector.handle({ ...req, reqId: 1 }));
+  await new Promise<void>((r) => front.server.listen(port + 1, '127.0.0.1', () => r()));
+  served.host.connector.setOrigin(`http://127.0.0.1:${port + 1}`);
+  served.host.connector.launchBlocked = null;
+  // The demo host has no workspaces or pushed keys yet: two fixed projects so a consent can be raised.
+  const { projectRef } = await import('../connector/policy.js');
+  served.host.connector.knownProjects = () => new Map(['/demo/alpha', '/demo/beta'].map((p) => [projectRef(p), p]));
+  // `--runner-file <path>`: what the connector child reports, read on every status, so the Address row's line can be looked at
+  // in each state. The file holds `{ "state": "serving" | "starting" | "certificate" | "error", "error"?: string }`.
+  const runnerFile = args.includes('--runner-file') ? arg('--runner-file') : null;
+  if (runnerFile) {
+    served.host.connector.runnerStatus = () => {
+      try {
+        const r = JSON.parse(readFileSync(runnerFile, 'utf8')) as { state: 'serving' | 'starting' | 'certificate' | 'error'; error?: string };
+        return { state: r.state, error: r.state === 'error' ? (r.error ?? 'the connector stopped') : null, tunnel: r.state === 'serving' ? 'connected' : null };
+      } catch {
+        return null;
+      }
+    };
+  }
+  console.log(JSON.stringify({ assistants: `http://127.0.0.1:${port + 1}/mcp` }));
+}

@@ -17,9 +17,15 @@ export function useCloudStatus(): MacCloudStatus | null {
   return store.use();
 }
 
-/** True when the cloud host needs this person (an Approve, a key mismatch to look at, or an `mcp-write` ask). */
+/** True when the cloud host needs this person: an Approve, a key mismatch, an `mcp-write` ask, or an assistant's consent, merge or archive (S3b, answered on the phone). */
 export function cloudNeedsYou(status: MacCloudStatus | null): boolean {
-  return status?.view.kind === 'approve' || status?.view.kind === 'mismatch' || (status?.asks?.length ?? 0) > 0;
+  return (
+    status?.view.kind === 'approve' ||
+    status?.view.kind === 'mismatch' ||
+    (status?.asks?.length ?? 0) > 0 ||
+    (status?.consents?.length ?? 0) > 0 ||
+    (status?.writeAsks?.length ?? 0) > 0
+  );
 }
 
 /** Notices this Mac dismissed (the host keeps them): one store, so Needs you and the notices row agree. */

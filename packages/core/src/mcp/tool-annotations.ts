@@ -70,6 +70,8 @@ export const SIDEBOARD_TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = {
   restore_workspace: write('Restore workspace', { idempotent: true }),
   run_setup: write('Run workspace setup'),
   request_review: write('Request review', remote),
+  adopt_chat: write('Adopt a cloud chat', { openWorld: true }),
+  list_cloud_chats: read('List cloud chats and their owners'),
   ask_git: write('Ask agent to commit, push, or open PR', { destructive: true, openWorld: true }),
   set_workspace_tags: write('Set workspace tags', replaces),
   set_wake_on_github_edges: write('Wake on CI and review requests', { idempotent: true }),

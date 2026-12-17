@@ -1,0 +1,36 @@
+import { ipcRenderer, type IpcRendererEvent } from 'electron';
+import type { IpcApi } from '@sideboard-ai/core';
+
+/** The cloud host's client role (docs/system/self-hosted-cloud.md; main: `cloud-client.ts`), S1 to S3b. */
+
+function listen<T>(channel: string, listener: (value: T) => void): () => void {
+  const handler = (_e: IpcRendererEvent, value: T) => listener(value);
+  ipcRenderer.on(channel, handler);
+  return () => void ipcRenderer.removeListener(channel, handler);
+}
+
+type CloudKeys = 'listRemoteCloudHosts' | 'getCloudStatus' | 'onCloudChanged' | 'listCloudCandidates' | 'approveCloudHost' | 'createCloudWorkspace' | 'confirmCloudOnly' | 'answerCloudMcpAsk' | 'getCloudMcpPolicy' | 'setCloudMcpPolicy' | 'listCloudRows' | 'answerCloudAsk' | 'lockMyCloud' | 'listCloudClients' | 'removeCloudClient' | 'listCloudSecrets' | 'revokeCloudSecret' | 'getCloudStack' | 'getCloudAssistants' | 'setCloudAssistants' | 'revokeCloudAssistant';
+
+export const cloudApi: Pick<IpcApi, CloudKeys> = {
+  listRemoteCloudHosts: () => ipcRenderer.invoke('listRemoteCloudHosts'),
+  getCloudStatus: () => ipcRenderer.invoke('getCloudStatus'),
+  onCloudChanged: (listener) => listen('cloud:changed', listener),
+  listCloudCandidates: () => ipcRenderer.invoke('listCloudCandidates'),
+  approveCloudHost: (ids, cloudOnly) => ipcRenderer.invoke('approveCloudHost', ids, cloudOnly),
+  createCloudWorkspace: (input) => ipcRenderer.invoke('createCloudWorkspace', input),
+  confirmCloudOnly: (ids) => ipcRenderer.invoke('confirmCloudOnly', ids),
+  answerCloudMcpAsk: (askId, decision) => ipcRenderer.invoke('answerCloudMcpAsk', askId, decision),
+  getCloudMcpPolicy: () => ipcRenderer.invoke('getCloudMcpPolicy'),
+  setCloudMcpPolicy: (change, confirmed) => ipcRenderer.invoke('setCloudMcpPolicy', change, confirmed),
+  listCloudRows: () => ipcRenderer.invoke('listCloudRows'),
+  answerCloudAsk: (workspaceId, chatId, askId, answer) => ipcRenderer.invoke('answerCloudAsk', workspaceId, chatId, askId, answer),
+  lockMyCloud: () => ipcRenderer.invoke('lockMyCloud'),
+  listCloudClients: () => ipcRenderer.invoke('listCloudClients'),
+  removeCloudClient: (publicKey) => ipcRenderer.invoke('removeCloudClient', publicKey),
+  listCloudSecrets: () => ipcRenderer.invoke('listCloudSecrets'),
+  revokeCloudSecret: (id, version) => ipcRenderer.invoke('revokeCloudSecret', id, version),
+  getCloudStack: () => ipcRenderer.invoke('getCloudStack'),
+  getCloudAssistants: () => ipcRenderer.invoke('getCloudAssistants'),
+  setCloudAssistants: (change) => ipcRenderer.invoke('setCloudAssistants', change),
+  revokeCloudAssistant: (grantId) => ipcRenderer.invoke('revokeCloudAssistant', grantId),
+};

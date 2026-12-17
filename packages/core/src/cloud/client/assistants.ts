@@ -107,3 +107,52 @@ export async function setAssistants(client: CloudClient, change: AssistantsChang
     throw err;
   }
 }
+
+/** An assistant's merge or archive request (§17.4), waiting for a device's signature over the exact target. */
+export type CloudWriteAsk = { askId: string; kind: 'merge' | 'archive'; title: string; detail: string | null; workspace: string; fields: Record<string, unknown> };
+
+/** Open `merge` and `archive` cards of the host's current boot. */
+export function openWriteAsks(client: CloudClient | null): CloudWriteAsk[] {
+  if (!client?.boot) return [];
+  return client.state.cards
+    .filter((c) => (c.kind === 'merge' || c.kind === 'archive') && !c.resolvedBy && c.boot === client.boot)
+    .map((c) => ({
+      askId: c.askId,
+      kind: c.kind as 'merge' | 'archive',
+      title: c.display?.title ?? (c.kind === 'merge' ? `Merge PR #${String(c.fields.pr)}?` : 'Archive a cloud workspace?'),
+      detail: c.display?.detail ?? null,
+      workspace: String(c.fields.workspace ?? c.fields.workspaceId ?? ''),
+      fields: { ...c.fields },
+    }));
+}
+
+/** Sign and send the person's answer to a merge or archive card. */
+export async function answerWriteAsk(client: CloudClient | null, askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {
+  if (!client?.role) return { ok: false, message: 'Your cloud host is not connected.' };
+  if (!openWriteAsks(client).some((a) => a.askId === askId)) return { ok: false, message: 'That request was already answered or has expired.' };
+  try {
+    const done = await answerCard(client, askId, decision);
+    if (done.view === 'applied') return { ok: true, message: decision === 'allow' ? 'Approved.' : 'Denied.' };
+    if (done.view === 'queued') return { ok: false, message: 'Not delivered yet; it will be sent when your cloud host is back.' };
+    return { ok: false, message: `Your cloud host refused the answer (${String(done.outcome?.reason ?? done.view)}).` };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Settings → Cloud → Assistants, from the host's `status` (names and hosts, never tokens). */
+export type CloudAssistantsView = {
+  on: boolean;
+  projects: { id: string; name: string; chosen: boolean }[];
+  dailyCreates: number;
+  grants: { id: string; clientName: string; verified: boolean; redirectHost: string; scopes: string[]; projects: string[]; createdAt: number; lastUsedAt: number | null; revokedAt: number | null }[];
+  url: string | null;
+  /** The connector child's state on the host, and why it is not serving (S3b-c). */
+  runner?: { state: 'off' | 'starting' | 'certificate' | 'serving' | 'error'; error: string | null; tunnel: string | null } | null;
+};
+
+export async function readAssistants(client: CloudClient | null): Promise<CloudAssistantsView | null> {
+  if (!client?.role) return null;
+  const status = await client.request({ type: 'status' }, ['status']);
+  return (status.assistants as CloudAssistantsView | undefined) ?? null;
+}

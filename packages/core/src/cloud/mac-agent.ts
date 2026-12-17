@@ -1,4 +1,5 @@
 import { listEnvKeys } from '../store/env-vars.js';
+import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { cloudWorkspacesEnabled } from './cloud-create.js';
 import { boardRows, processCloudRows } from './mac-rows.js';
@@ -54,7 +55,7 @@ export type MacCloudStatus = {
   /** For Needs you: open `mcp-write` asks from cloud workspaces (S3), and the host's notices (budgets, caps). */
   asks: CloudMcpAsk[];
   notices: CloudNotice[];
-};
+} & MacAssistantsStatus;
 
 /** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
 const WATCH_MS = 1000;
@@ -105,22 +106,20 @@ export class MacCloudAgent {
       online: c?.hostOnline ?? false,
       role: c?.role ?? null,
       hold: c?.hold ?? true,
-      view: cloudApprovalView({
-        ownerBound: Boolean(state.ownerBound),
-        execKey: state.execKey ?? null,
-        hasOwnerSecret: Boolean(state.ownerSecret),
-        relayKey: this.relayKey,
-        mismatch: this.mismatch,
-      }),
+      view: cloudApprovalView({ ownerBound: Boolean(state.ownerBound), execKey: state.execKey ?? null, hasOwnerSecret: Boolean(state.ownerSecret), relayKey: this.relayKey, mismatch: this.mismatch }),
       error: this.error,
       lock: this.lock,
       ...openCloudCards(c),
+      ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
     };
   }
 
   /** Settings → Cloud (S3, preview only): the MCP policy, and one change to it. */
   mcpPolicy = () => readCloudMcpPolicy(this.client);
   setMcpPolicy = (change: CloudMcpPolicyChange, confirmed?: PolicyConfirmation | null) => changeCloudMcpPolicy(this.client, change, confirmed);
+
+  /** S3b: Settings → Cloud → Assistants, Needs you's info-only rows, and the Lead's adopt_chat (mac-assistants.ts). */
+  readonly assistants = macAssistantsApi(() => this.client, () => this.changed());
 
   /** The person's Allow or Deny for an `mcp-write` ask, signed with this Mac's key (§4). */
   async answerAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {
